@@ -61,7 +61,7 @@ jobs:
 
           encoded_author = urllib.parse.quote(author, safe="")
           check_req = urllib.request.Request(
-              f"{api_base}/repos/{repo}/assignees/{encoded_author}",
+              f"{api_base}/repos/{repo}/issues/{pr_number}/assignees/{encoded_author}",
               method="GET",
               headers=headers,
           )
@@ -72,7 +72,7 @@ jobs:
                       sys.exit(0)
           except urllib.error.HTTPError as exc:
               if exc.code == 404:
-                  print(f"User {author!r} is not assignable in {repo}; skipping.")
+                  print(f"User {author!r} is not assignable to PR #{pr_number} in {repo}; skipping.")
                   sys.exit(0)
               err_body = exc.read().decode("utf-8", errors="replace")
               print(f"Failed checking assignability of {author!r}: HTTP {exc.code}: {err_body}", file=sys.stderr)
