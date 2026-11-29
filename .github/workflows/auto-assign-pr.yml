@@ -1,0 +1,104 @@
+name: Auto-Assign PR Author
+
+# Automatically assigns newly opened pull requests (both ready-for-review and
+# draft) to the user who opened the PR when that user is assignable in this
+# repository. Uses `pull_request_target` so the assignment works for fork PRs
+# as well; never checks out or executes PR code.
+
+on:
+  pull_request_target:
+    types: [opened]
+
+permissions:
+  issues: write
+  pull-requests: write
+
+concurrency:
+  group: auto-assign-pr-${{ github.event.pull_request.number }}
+  cancel-in-progress: false
+
+jobs:
+  assign-author:
+    name: Assign PR author
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Assign pull request to author
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          PR_AUTHOR: ${{ github.event.pull_request.user.login }}
+          PR_AUTHOR_TYPE: ${{ github.event.pull_request.user.type }}
+          GITHUB_API_URL: ${{ github.api_url }}
+        run: |
+          set -euo pipefail
+          python3 - <<'PY'
+          import json
+          import os
+          import sys
+          import urllib.error
+          import urllib.parse
+          import urllib.request
+
+          token = os.environ["GH_TOKEN"]
+          repo = os.environ["REPO"]
+          pr_number = os.environ["PR_NUMBER"]
+          author = os.environ["PR_AUTHOR"].strip()
+          author_type = os.environ.get("PR_AUTHOR_TYPE", "")
+          api_base = os.environ.get("GITHUB_API_URL", "https://api.github.com").rstrip("/")
+
+          if not author or author_type == "Bot" or author.endswith("[bot]"):
+              print(f"PR #{pr_number} author {author!r} (type={author_type!r}) is a bot or empty; skipping.")
+              sys.exit(0)
+
+          headers = {
+              "Accept": "application/vnd.github+json",
+              "Authorization": f"Bearer {token}",
+              "X-GitHub-Api-Version": "2022-11-28",
+              "Content-Type": "application/json",
+          }
+
+          encoded_author = urllib.parse.quote(author, safe="")
+          check_req = urllib.request.Request(
+              f"{api_base}/repos/{repo}/assignees/{encoded_author}",
+              method="GET",
+              headers=headers,
+          )
+          try:
+              with urllib.request.urlopen(check_req, timeout=30) as resp:
+                  if resp.status != 204:
+                      print(f"Unexpected status {resp.status} checking assignability of {author!r}; skipping.")
+                      sys.exit(0)
+          except urllib.error.HTTPError as exc:
+              if exc.code == 404:
+                  print(f"User {author!r} is not assignable in {repo}; skipping.")
+                  sys.exit(0)
+              err_body = exc.read().decode("utf-8", errors="replace")
+              print(f"Failed checking assignability of {author!r}: HTTP {exc.code}: {err_body}", file=sys.stderr)
+              raise
+
+          assign_req = urllib.request.Request(
+              f"{api_base}/repos/{repo}/issues/{pr_number}/assignees",
+              data=json.dumps({"assignees": [author]}).encode("utf-8"),
+              method="POST",
+              headers=headers,
+          )
+          try:
+              with urllib.request.urlopen(assign_req, timeout=30) as resp:
+                  data = json.loads(resp.read().decode("utf-8"))
+          except urllib.error.HTTPError as exc:
+              err_body = exc.read().decode("utf-8", errors="replace")
+              print(f"Failed assigning PR #{pr_number} to {author!r}: HTTP {exc.code}: {err_body}", file=sys.stderr)
+              raise
+
+          assignees = [a.get("login", "").lower() for a in data.get("assignees", [])]
+          if author.lower() not in assignees:
+              print(
+                  f"Assignment API succeeded but {author!r} not in assignees {assignees!r} for PR #{pr_number}.",
+                  file=sys.stderr,
+              )
+              sys.exit(1)
+
+          print(f"Assigned PR #{pr_number} in {repo} to {author}.")
+          PY
