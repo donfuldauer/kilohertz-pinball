@@ -178,7 +178,7 @@ You are **done** when all applicable conditions hold on the current `headRefOid`
      `rules-wasm` when skipped by path filters), `status == "COMPLETED"` and
      `conclusion == "SUCCESS"`;
    - for `StatusContext` entries, `state == "SUCCESS"`.
-2. **CodeRabbit approved on the current head (gates only, per §1):** on every gate review PR,
+2. **CodeRabbit approved on the current head (gates only, per §1; waived for an `unreviewed` gate, §3.D):** on every gate review PR,
    `coderabbitai` has an effective `APPROVED` review covering that review PR's current head (§1,
    including its RUN_LOG-row-commit exception)
    that has not been superseded by a later
@@ -325,9 +325,7 @@ reviewed that review PR's current head (§1) (for example after a fix push, or r
 gh pr comment <R> --body "@coderabbitai review"
 ```
 
-(Use `@coderabbitai full review` for the first pass on a newly opened review PR.) Ask at most three
-times per head commit (`docs/PROCESS.md` P6 "Gate reviews" step 5). If it still does not review
-after three asks, record the status in `docs/RUN_LOG.md`, stop, and inform the user. Otherwise
+(Use `@coderabbitai full review` for the first pass on a newly opened review PR.) Ask at most once per head commit, and not at all after a rate-limit notice (`docs/PROCESS.md` P6 "Gate reviews" step 5). If CodeRabbit is unavailable (it reports a rate, review, usage or plan limit, or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after the push and that one ask), do not wait, re-ask or inform the user: disposition and resolve every thread it already posted (§3.A) and merge the gate as `unreviewed` (`docs/PROCESS.md` P6 "Gate reviews" step 6, "Unreviewed gate"), recording that in its `docs/RUN_LOG.md` row. Otherwise
 schedule the next check-in (§4).
 
 ### E. All findings resolved, checks green, and verification passed, but CodeRabbit has not approved yet (gates only)
@@ -366,8 +364,7 @@ your current session:
    For a split missed gate, print the same snapshot for each area PR `<R>` in place of `<P>`,
    with the gate-head check runs of §1 in place of `statusCheckRollup`.
    When the wakeup notification arrives, go back to §1 and act on the updated state. Repeat until
-   §2 holds (or stop after a reasonable retry limit on stalled checks/rate limits and report to the
-   user).
+   §2 holds (or stop after a reasonable retry limit on stalled checks and report to the user; a CodeRabbit rate limit is never a stop: §3.D).
 3. **Unattended monitoring across sessions (Antigravity App):**
    The owner can configure a persistent `/automation` job that periodically runs `pr-watch` on open
    PRs.
