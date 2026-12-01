@@ -30,7 +30,7 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
      counts, §1 step 2). If no such issue and PR can be identified (for example the last open
      entry was a "None" condition), change the label without a comment and say so in the RUN_LOG
      row.
-   - **Red `main` comes first.** Read `main`'s last push CI run (`gh run list --branch main
+   - **Red `main` comes first.** Read `main`'s last push CI run (`gh run list --workflow ci --branch main
      --event push --limit 1`). If it is red, apply §1 step 5's check; when it says to take the
      fix, the fix issue is this session's candidate before any other (claim it with step 4).
    - **Resume abandoned work next.** Candidates are open issues labelled `in-progress` (a closed

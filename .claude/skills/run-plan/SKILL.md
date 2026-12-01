@@ -33,7 +33,7 @@ the `plan-from-spec` skill instead.
 ## 1. Pick ready work
 
 **Red `main` comes first** (PROCESS.md P6 "Merge conditions", red-`main` ownership). Before
-picking, and after each merge, read `main`'s last push CI run (`gh run list --branch main --event
+picking, and after each merge, read `main`'s last push CI run (`gh run list --workflow ci --branch main --event
 push --limit 1`). If it is red and there is neither an open PR that fixes or reverts the failing
 run nor a fix issue for it with a governing claim (`work-issue` §1 step 4), the fix is the first
 issue this loop works: claim the existing fix issue, or create a `work-unit` fix issue for the
