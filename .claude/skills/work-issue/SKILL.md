@@ -369,8 +369,14 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
        with `main` or a required check needs it; later work belongs to the next gate.
      - Batch fix commits, push once per round, re-run `work-verifier`, then post
        `@coderabbitai review` on the review PR (`add_issue_comment` or `gh pr comment`); at most
-       two more asks if it does not review the head, then the RUN_LOG row of P6 "Gate reviews"
-       step 5.
+       one re-ask per head if it does not review it.
+     - **CodeRabbit rate-limited or unavailable** (it reports a rate, review, usage or plan limit,
+       or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after the
+       push and one re-ask): ask at most once per head and never after a rate-limit notice; do not
+       wait out the quota, sleep-poll or schedule check-ins for it, and never stop or ask a person.
+       Disposition and resolve the threads it already posted, then merge the gate as `unreviewed`
+       (P6 "Gate reviews" step 6, "Unreviewed gate"; the RUN_LOG row records the reason) and
+       no `reviewed <sha>`, so the next gate's review covers it.
      - When CodeRabbit's approval is all that is missing, post `@coderabbitai approve`.
   4. Commit the gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues, and the
      round rows' `fix paths` if not committed yet) before the final verifier run. A missed gate
@@ -383,7 +389,8 @@ green; branch up to date with `main` where P6 requires it; `main`'s last push CI
 work-verifier result `pass` for the head; for a gate issue, the pre-merge conditions of P6 "Gate
 reviews" step 6: CodeRabbit approved the gate's reviewed head on every review PR of the gate
 (area PRs built from the reviewed head) with no outstanding change request, every thread replied
-to and resolved; the head that merges is either that reviewed head or the reviewed head plus the
+to and resolved (or, for an `unreviewed` gate, every posted thread resolved and the approval and
+reviewed-head conditions waived); the head that merges is either that reviewed head or the reviewed head plus the
 single documentation-only RUN_LOG-row commit of §6 step 4, which is not itself reviewed; CI with
 `pr-checks`, the last work-verifier `pass`, and the phase's automated gates, and a milestone's
 exit criteria, are on that final head, and the merge names it; the P5 phase gate on `main` is
