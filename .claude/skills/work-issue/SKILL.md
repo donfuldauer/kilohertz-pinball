@@ -132,34 +132,39 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
       other governing claim because you are resuming it as abandoned work: then the issue with
       the lower `KP-NNN` plan ID wins, so two abandoned overlapping issues never block each
       other). **Red-`main` fix exception** (PROCESS.md P6 "Merge conditions", red-`main`
-      ownership). A claim for a red-`main` fix issue (claimed or created under step 5 or under
-      step 0 "Red `main` comes first") does not lose this comparison to the claim or reservation
-      of an issue whose PR is open and waiting for `main` to be green, for the paths they share;
-      every other overlap, including one with an issue that has no open PR or whose PR is not
-      waiting on red `main`, is settled by the rule above. The waiting issue keeps its claim: it
-      is not released, keeps `in-progress`, and its PR stays open and waiting until the fix
+      ownership). An issue **waits on the red-`main` fix** when its PR is open and waiting for
+      `main` to be green, or when its session paused it under step 5 to take that fix (its claim
+      is live; its PR may not be open yet). A claim for a red-`main` fix issue (claimed or
+      created under step 5 or under step 0 "Red `main` comes first") does not lose this
+      comparison to the claim or reservation of an issue that waits on the red-`main` fix, for
+      the paths they share. This includes the session's own paused issue: a fix that needs paths
+      of the issue its own session paused proceeds. Every other overlap, including one with an
+      issue that has no open PR and was not paused for this fix, or whose PR is not waiting on
+      red `main`, is settled by the rule above. The waiting issue keeps its claim: it is not
+      released, keeps `in-progress`, and its PR, if open, stays open and waiting until the fix
       merges. Right after its claim wins under this exception, the fix session posts one comment
       on the waiting issue, `Red-main fix #<F> holds <shared paths> until it merges (PR #<P>)`
       (PR #<P> once it is open), and notes the same on its own claim comment; it never edits the
-      waiting issue's labels, body or claim. The waiting session honours that comment on its next
-      §7 or step 5 read: it pushes nothing to its PR branch that touches the shared paths until
-      the fix PR has merged; after the merge it merges `main` into its branch (resolving
-      conflicts on the shared paths by keeping the fix's changes unless its own brief requires
-      otherwise), re-runs its checks, and only then continues to §7. The reservation of the
-      shared paths returns to the waiting issue alone when the fix PR merges or closes, or its
-      issue is marked blocked. **Re-verify a loss once.** Two sessions can each lose at the same
-      moment: one to the plan-ID tie-break against an abandoned issue, the other to the first
-      one's claim before it is released. So before releasing a losing claim, wait about 30
-      seconds, then repeat with fresh reads the dependency check of §1 step 2 (every dependency
-      still satisfied), the checks of step 4.2 (issue still open and not blocked, governing
-      claim still yours and, without an issue number, the candidate still qualifies) and this
-      overlap check. If all of them pass and you now win against every live overlapping claim,
-      continue. Otherwise release your claim; if the dependency check failed, act as in §1 step
-      2 (report the unsatisfied dependencies and which of them are ready, or, without an issue
-      number, move on to the next candidate), and for any other failure act as in step 4.2. This
-      cannot let two overlapping sessions both proceed: a session only proceeds after a check in
-      which its claim beats every live overlapping claim, and the lower comment ID always beats
-      the higher.
+      waiting issue's labels, body or claim. The waiting session honours that comment on its
+      next step 5 or §7 read and when it resumes a paused issue: it pushes nothing that touches
+      the shared paths to the issue's branch until the fix PR has merged; after the merge it
+      merges `main` into its branch (resolving conflicts on the shared paths by keeping the
+      fix's changes unless its own brief requires otherwise), re-runs its checks, and only then
+      resumes where it stopped (§2–§7). The reservation of the shared paths returns to the
+      waiting issue alone when the fix PR merges or closes, or the fix issue is marked blocked.
+      **Re-verify a loss once.** Two sessions can each lose at the same moment: one to the
+      plan-ID tie-break against an abandoned issue, the other to the first one's claim before it
+      is released. So before releasing a losing claim, wait about 30 seconds, then repeat with
+      fresh reads the dependency check of §1 step 2 (every dependency still satisfied), the
+      checks of step 4.2 (issue still open and not blocked, governing claim still yours and,
+      without an issue number, the candidate still qualifies) and this overlap check. If all of
+      them pass and you now win against every live overlapping claim, continue. Otherwise
+      release your claim; if the dependency check failed, act as in §1 step 2 (report the
+      unsatisfied dependencies and which of them are ready, or, without an issue number, move on
+      to the next candidate), and for any other failure act as in step 4.2. This cannot let two
+      overlapping sessions both proceed: a session only proceeds after a check in which its
+      claim beats every live overlapping claim, and the lower comment ID always beats the
+      higher.
    4. Only after the claim holds, run the §1 step 2 dependency check once more with fresh reads.
       If a dependency is no longer satisfied, release your claim and act as in §1 step 2.
       Otherwise add the `in-progress` label and remove `ready` (`issue_write` with the full new
@@ -180,9 +185,12 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
    (failing run, job and first error in the body; labels, phase and tracking issue as for
    discovered work) and claim it. Work that fix issue through §2–§7 to merge with priority over
    this issue: this issue's claim stays live (do not release it) and its PR waits. Then resume
-   this issue where it stopped. The fix never deadlocks against this issue's waiting PR: its PR
-   is a red-`main` fix PR, exempt from the ordering wait (§5 step 2, §7 step 0), and its claim
-   may take paths this issue shares with it (step 4.3, red-`main` fix exception).
+   this issue where it stopped. The fix never deadlocks against this issue, whether this
+   issue's PR is open or not yet opened: its PR is a red-`main` fix PR, exempt from the ordering
+   wait (§5 step 2, §7 step 0), and its claim may take paths this issue shares with it, since
+   this issue waits on the red-`main` fix (step 4.3, red-`main` fix exception). This issue then
+   pushes nothing touching the shared paths until the fix merges, and merges `main` and re-runs
+   its checks before it resumes.
 
 ## 2. Branch
 

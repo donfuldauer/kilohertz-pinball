@@ -480,10 +480,12 @@ explicitly on a gate review PR.)
      from "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even
      a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to
      be green; every other merge condition and the gate test still apply to it. Its fix issue's
-     claim also takes the paths it shares with an issue whose PR is open and waiting for `main` to
-     be green, without losing the overlap comparison; that waiting issue keeps its claim and its
-     PR waits, does not push changes to the shared paths until the fix merges, and then merges
-     `main` into its branch before it resumes (`work-issue` §1 step 4.3);
+     claim also takes the paths it shares with an issue that waits on the fix (its PR is open and
+     waiting for `main` to be green, or its session paused it to take this fix, PR possibly not
+     yet open, including the fix session's own issue), without losing the overlap comparison;
+     that waiting issue keeps its claim (and its PR, if open, waits), does not push changes to
+     the shared paths until the fix merges, and then merges `main` into its branch and re-runs
+     its checks before it resumes (`work-issue` §1 step 4.3);
    - the work-verifier's last result is `pass` for the head commit;
    - the issue is not a gate issue, or its gate review is approved (below).
 

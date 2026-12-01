@@ -39,15 +39,17 @@ run nor a fix issue for it with a governing claim (`work-issue` §1 step 4), the
 issue this loop works: claim the existing fix issue, or create a `work-unit` fix issue for the
 failure under PROCESS.md P7 and claim it, and run `work-issue` on it ahead of every other
 candidate. Open PRs of other issues wait for it (their claims stay live) and resume once `main`
-is green. The fix is exempt from their reservations for the paths it shares with them and from
-the ordering wait behind them (`work-issue` §1 step 4.3, red-`main` fix exception, and §2 below).
+is green. The fix is exempt from the reservations of every issue that waits on it (an open PR
+waiting for `main` to be green, or an issue a session paused to take this fix, PR possibly not
+yet open) for the paths they share, and from the ordering wait behind them (`work-issue` §1 step
+4.3, red-`main` fix exception, and §2 below).
 
 The units of work are GitHub issues. An issue is **ready** when it is open, labelled `ready`
 (every issue in its "Depends on" list is satisfied: closed as completed by a merged PR, or
 explicitly replaced as `work-issue` §1 step 2 describes), not `in-progress`, not labelled
 `status:blocked-failure` or `blocked`, and no open PR of a non-blocked issue owns any of its
-paths (a red-`main` fix issue ignores an open PR that is waiting for `main` to be green, for the
-paths they share, `work-issue` §1 step 4.3). List them with
+paths (a red-`main` fix issue ignores, for the paths they share, the PR of an issue that waits
+on the red-`main` fix, `work-issue` §1 step 4.3). List them with
 `gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:issue is:open label:work-unit label:ready' -F per_page=100 -F page=<N>`,
 paging explicitly with N = 1, 2, … until a page returns fewer than 100 items (do not use
 `gh api --paginate`: this environment's proxy blocks it because it follows numeric-ID links).
@@ -58,8 +60,10 @@ Reserve the owned paths (each issue's "Owned paths" section) of every active iss
 labelled `in-progress`, with an open PR, or that has a governing claim (`work-issue` §1 step 4),
 until it merges or is marked blocked. Issues labelled `status:blocked-failure` or `blocked`
 reserve nothing. Overlapping claims are settled by `work-issue` §1 step 4.3; a red-`main` fix
-issue is exempt from the reservations of issues whose PR is waiting for `main` to be green, for
-the shared paths, and those issues keep their claims (its red-`main` fix exception). Go through the
+issue is exempt from the reservations of issues that wait on the red-`main` fix (PR open and
+waiting for `main` to be green, or paused under `work-issue` §1 step 5 for this fix, PR possibly
+not yet open), for the shared paths, and those issues keep their claims (its red-`main` fix
+exception). Go through the
 candidates in plan order (ascending `KP-NNN`): start a candidate if its owned paths overlap no
 reservation, and reserve its paths before considering the next candidate (so of two overlapping
 ready issues the earlier one starts). Stop at a sensible parallelism (default 3 at once; the
