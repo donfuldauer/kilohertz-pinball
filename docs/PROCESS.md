@@ -475,7 +475,17 @@ explicitly on a gate review PR.)
      for the failure under P7 and claims it, and works that issue to merge with priority over its
      own PR (its own PR waits, and its own claim stays live), then resumes its own work. A session
      started with no issue number that finds `main` red chooses that fix issue before any other
-     candidate;
+     candidate. A **red-`main` fix PR** is an open PR that fixes or reverts the failing `main` push
+     CI run (the PR of the fix issue found or created under red-`main` ownership). It is exempt
+     from "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even
+     a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to
+     be green; every other merge condition and the gate test still apply to it. Its fix issue's
+     claim also takes the paths it shares with an issue that waits on the fix (its PR is open and
+     waiting for `main` to be green, or its session paused it to take this fix, PR possibly not
+     yet open, including the fix session's own issue), without losing the overlap comparison;
+     that waiting issue keeps its claim (and its PR, if open, waits), does not push changes to
+     the shared paths until the fix merges, and then merges `main` into its branch and re-runs
+     its checks before it resumes (`work-issue` §1 step 4.3);
    - the work-verifier's last result is `pass` for the head commit;
    - the issue is not a gate issue, or its gate review is approved (below).
 
@@ -524,7 +534,9 @@ verifier or CodeRabbit, and that result decides how the PR merges; (2) an issue 
 waits (it does not merge; the session works on other issues) while another open `work-unit` issue
 of the same phase, or of the same tracking issue, has an open non-draft PR and a lower `KP-NNN`
 number, except an issue that depends on the ready PR's issue (a prerequisite, such as a blocking
-fix issue created under "Review PR" step 4, never waits for the issue that waits for it); when that
+fix issue created under "Review PR" step 4, never waits for the issue that waits for it), and
+except a red-`main` fix PR ("Merge conditions", red-`main` ownership), which never waits on this
+rule, even for a lower-numbered PR that is waiting for `main` to be green; when that
 PR merges or closes, or its issue is marked blocked (P7), it runs the gate test again, so the
 higher-numbered issue always tests last and becomes the gate issue; (3) backstop: after every
 routine merge, the Orchestrator re-reads the phase's open `work-unit` issues (and the tracking
