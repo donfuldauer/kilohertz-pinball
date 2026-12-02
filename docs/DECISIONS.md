@@ -11213,3 +11213,15 @@ requested=1000 faults=0 mean_run_s=1.2 tests_passed_total=4000`. Every run print
 **Rationale:** run 45937279226 (job 140327353744): `codesign --verify --deep --strict` on the ditto-extracted .app failed with "code object is not signed at all / In subcomponent .../Contents/MacOS/tables/greybox.pinbundle". codesign treats non-Mach-O files under Contents/MacOS as nested code and keeps their signature in extended attributes; the deterministic zip stores only bytes and modes, so the signatures are lost. Files in Contents/Resources are sealed by hash in `_CodeSignature/CodeResources`, which survives the zip. It also satisfies KP-060's AC that the .app signature verifies. Revises the "7.2 — Package layout" entry (its rejected alternative `Contents/Resources/tables` is now chosen).
 
 **Alternatives:** AppleDouble (`._*`/`__MACOSX`) entries in the zip, which are nondeterministic and junk for non-Apple unzippers; relaxing the verify (dropping `--deep` or `--strict`), which fails KP-060's AC; tables beside the .app, which are lost when the app is moved.
+## #216 — Follow-up to "#86 — The audio thread's placeholder telemetry encoder stays"
+
+**Decision:** The audio thread's placeholder telemetry encoder and `AudioStats.telemetry_datagrams`
+(with the private `audio_datagrams` atomic) are removed. The sim thread's `TelemetryFeed` plus the
+sender thread from `open_telemetry` are the single telemetry path. No replacement stat is added:
+the sender's `TelemetryReport` is only available at `TelemetryLink::stop()`. The audio thread keeps
+feeding haptic impulses to the SSF exciter mixer and counting them in `haptic_events`.
+`threads_run_the_table_and_feed_the_audio_thread` asserts against that remaining path.
+**Rationale:** Two telemetry paths, one of which sent nothing real, measured a placeholder. The
+removal changes no sim output and keeps the audio loop allocation-free.
+**Alternatives:** Making the stat read the sender's report (needs new live-counter plumbing between
+`audio.rs` and `threads.rs`). Keeping the placeholder (two paths, one of which sends nothing real).
