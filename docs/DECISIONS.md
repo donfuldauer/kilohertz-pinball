@@ -8747,6 +8747,48 @@ frame and an ordering hazard with the present).
 
 **Alternatives:** Keep clamping to 0 in `screen_motion` and return `None` only in the new function: rejected, the two would differ and the wrapper must equal the old behaviour for the same cameras.
 
+## #90 KP-010 — layout.toml element structs stay unchanged; styles bind from table.toml
+
+**Decision:** `LayoutManifest`, `Playfield`, `Wall`, `Post`, `Lane`, `Ramp`, `Deck`, `Insert` and `LampDef` gain no fields. Every new key lives in `table.toml` (`[theme]`, `[[materials]]`, `[[part_styles]]`, `[[parts]]`); a `layout.toml` element gets a style, a look (`material`) and a rotation through a `[[parts]]` entry with `bind = "<section>[<n>]"` (`walls`, `posts`, `lanes`, `ramps`, `decks`, `inserts`). Layout elements without a bound part resolve as parts too (kind `wall`, `post`, `lane_guide`, `wireform` or `lane_guide` by spline kind, `deck`, `insert`), named by their array path. The brief's `surface` key on walls and decks is replaced by the bound part's `material` under the same agreement rule (entry "Looks and plays agree for layout elements").
+**Rationale:** the brief allowed new optional fields on the layout structs on the premise that no struct literal of them exists outside pin_core. That premise is false: `grep -rnE "\b(Wall|Post|Lane|Ramp|Deck|Insert|LayoutManifest|Playfield)\s*\{" crates --include=*.rs` finds literals in `pin_tablegen` (`src/layout/tests.rs`, `tests/spec_4_3_invalid.rs`, `tests/random_layouts.rs`, `tests/clearance_props.rs`, `tests/fix_round1.rs`, `tests/ramp_entry.rs`, `tests/spec_4_3_bundle.rs`, `tests/fixtures/spec_4_3/support.rs`), and `pin_tablegen/src/layout/mod.rs` copies `Post` by value (`let p = self.layout.posts[i];`), so adding a `String` field would also remove `Copy`. `LampDef` literals exist in `crates/pin_core/tests/kp008_lamp_position.rs`, whose assertions this unit may not edit (R10). Adding a field to any of them breaks crates this pin_core-only, additive PR may not touch (R1, R2); the brief says existing tests win and the design adapts. Binding from `table.toml` keeps one place for every style and covers table elements and layout elements with one mechanism.
+**Alternatives:** add the fields and edit pin_tablegen's literals (outside the owned paths; a breaking contract change for its tests); a second layout file for part data (another schema with no consumer); `#[serde(flatten)]` wrappers (incompatible with `deny_unknown_fields`). A later contract change can add `id`/`style` keys to the layout structs once pin_tablegen builds them with `..Default::default()` (reported as a request).
+
+## #90 KP-010 — Key layout and legacy-key precedence
+
+**Decision:** `[[materials]]` and `[[part_styles]]` entries are flat tables; a style is `id`, `kind`, optional `base` and the style fields inline (one macro defines `StyleFields`, `PartStyleDef` and `StyleField` from one field list, so the key sets cannot drift). A `[[parts]]` entry is `id`, `kind`, `style`, `bind`, `position`, `rotation_deg`, `material` and an `overrides` table of the same optional fields as a style. Precedence: instance (`material`, `overrides`) > table style and its `base` chain > built-in style > kind default; the kind default is the built-in style whose id is the kind's name and is the root of every chain. A table style with a built-in id overrides it field by field and may not give `base` or change `kind`. For a `layout.toml` element its own keys are instance values that win over everything (post `radius` as diameter 2r and `rubber`, wall/deck `material`, insert `shape`/`size`, positions, points, deck `z`); a legacy value whose field the bound kind does not accept is dropped (a rubber ring bound to a post takes no diameter). Unset heights of posts, walls and lane guides resolve to `playfield.wall_height`. Parsing `table.toml` runs the full table-side resolution (names, chains, binds to table elements, unknown or missing `physical`); only the layout binds and the material-pair check need another file (`LayoutManifest::resolve_parts`, `TableManifest::check_physical_pairs`). The checks are skipped when a table has none of the new sections.
+**Rationale:** every style definition lives in `table.toml` (entry above), so everything a part names can be resolved at parse, and a table that parses has resolvable parts; field-by-field overrides follow #89's precedent; legacy keys winning keeps today's tables identical (REQ-BUILD-005).
+**Alternatives:** a nested `fields = { … }` table in style definitions (one more level for every style); deferring all name resolution to a separate call (lets broken tables parse); letting a style override a legacy key (changes what today's tables mean).
+
+## #90 KP-010 — [[parts]] plus bind instead of fields on mech, flipper, spline and switch
+
+**Decision:** mechs, flippers, lamps, splines and switches get styles from `[[parts]]` entries with `bind = "<id>"` or `"<section>:<id>"` (the qualified form resolves an id used in two sections; a plain id matching two is an error). Allowed kinds per element: bumper → `pop_bumper`, sling → `slingshot`, drop target, spinner and gate → the same kind, other mechs → `decoration`; flippers → `flipper_bat` and `flipper_rubber` (one of each); lamps insert / gi / flasher → `insert` / `gi_bulb` / `flasher_dome`; splines wireform → `wireform`, guide → `lane_guide` or `plastic_ramp`; switches target → `standup_target` or `drop_target`, spinner → `spinner`, ring → `pop_bumper`, others → `decoration`. One part per element. A bound part's position is the element's (a spline's part sits at the origin, its points being absolute); `position` may be given only when the element has none (a lamp or switch without one) and must be given then.
+**Rationale:** `MechDef`, `FlipperDef`, `SplineDef` and `SwitchDef` are built with struct literals in five other crates, so they cannot gain fields in this PR; a bind keeps the element as the single source of where it is and what it does, and the part as the source of how it looks.
+**Alternatives:** `style` fields on those structs (breaking); a bound part that overrides the element's position (two sources of truth).
+
+## #90 KP-010 — Built-in library and style names
+
+**Decision:** built-ins are data, loaded once (`OnceLock`) from `crates/pin_core/data/materials.toml` and `crates/pin_core/data/part_styles.toml` and validated as a whole (every kind has a default without `base`, every style resolves, every style material and ring size exists, every `physical` is an Appendix C name). Materials: the seven physical names (`physical` = themselves; colours, metallic, roughness and alpha are the generator's flat placeholder materials converted to sRGB), `chrome`, `brushed_steel`, `brass`, `rubber_black`, `rubber_white`, `rubber_red`, `rubber_blue`, `acrylic_clear`, `plastic_white`, `plastic_black`, `plastic_translucent`, `plastic_uv`, `ceramic_pearl`, `wood_clearcoat`, `wood_painted`, and the visual-only `insert_lens` and `lamp_lens`. Styles: one default per kind (id = kind name) plus `post_chrome`, `post_rubber`, `rubber_ring_white`, `rubber_ring_red`, `flipper_rubber_red`, `wireform_chrome`, `plastic_ramp_clear`, `wall_painted`. Ring sizes `ring_8` … `ring_76`, named by inner diameter in mm (8.0 to 76.2 mm, sections 3.2 / 4.8 mm). Defaults that the generator has: post `steel` (rubber posts play as `rubber` through their own key), height unset (= `wall_height`); lane guide and wireform `steel`; wireform tube 1.5 mm, 8 sides; wall `wood`, deck `acrylic`; insert lift 0.1 mm. Other numbers (bumper 76 mm, star post 16 mm with 8 points, targets 25 × 30 mm …) are design values. The kind list is the REQ-BUILD-003 list plus `wall`, `lane_guide`, `deck` (a raised `[[decks]]` level, ball-touchable, which no listed kind describes) and `decoration`; ball-touchable kinds are all but `plastic`, `gi_bulb`, `flasher_dome`, `insert` and `decoration`. Physical names stay a `String` in `MaterialDef` so an unknown one is reported when a part uses it, naming the part.
+**Rationale:** data, not code (REQ-BUILD-001, #89 precedent); generic lower-case names; defaults that reproduce the generator (REQ-BUILD-005).
+**Alternatives:** mapping decks to `plastic_ramp` (a different part) or `plastic` (not ball-touchable); hard-coded Rust tables; typing `physical` as `Material` (an unknown name would be a parse error that cannot name the part using it).
+
+## #90 KP-010 — Rotation convention
+
+**Decision:** `rotation_deg = [rx, ry, rz]`, degrees, rotations about the fixed playfield axes x, y, z applied in that order (z last), each counter-clockwise looking from the positive axis toward the origin; a part-local point p maps to `position + Rz(rz)·Ry(ry)·Rx(rx)·p` (right-handed playfield frame: x across from the left edge, y up the table, z up from the surface). Default `[0, 0, 0]`; each angle within ±360°, each coordinate within ±5000 mm (the generator's limit). `Placement::rotation_matrix` uses `libm` in `f64`. A scalar yaw is not accepted.
+**Rationale:** three angles give z-and-rotation placement for plastics, flashers and decorations (REQ-BUILD-002); fixed-axis x-y-z with z last equals intrinsic yaw-pitch-roll, the common convention, and the common case (a yaw only) is just `rz`.
+**Alternatives:** yaw plus tilt (cannot express a roll); quaternions (not hand-editable); intrinsic z-y-x written in that order (the same matrix but easier to misread).
+
+## #90 KP-010 — Looks and plays agree for layout elements
+
+**Decision:** for a wall, post or deck the element's own key fixes the physical material (as the generator does today). Its look is the bound part's `material`, else the named style's material, and must name a library material whose `physical` equals the element's (an error naming the part, the material and both physicals otherwise). When no style is named, the kind default's material is used only if it plays the same; otherwise the element's physical name is used (a rubber post resolves to `rubber`, a steel post to `steel`, walls and decks to their own material). Lane guides and ramps have no legacy material key and follow normal precedence (default `steel`).
+**Rationale:** "a part that looks like rubber also plays like rubber" (REQ-BUILD-004) without letting a style silently change how today's tables play.
+**Alternatives:** a separate `surface` key on walls and decks (impossible without struct changes); letting the style's physical material win (changes the generator's input semantics behind its back).
+
+## #90 KP-010 — Theme and palette precedence
+
+**Decision:** `[theme]` has `title` (default `meta.name`), `palette` (1 to 16 `#rrggbb`, each validated, errors name `theme.palette[i]`; when present it replaces `meta.palette` for the art generators), `motif` (an id up to 32 characters, default `geometric`) and `fonts` (role id → font name, at most 8, names of letters, digits, space, `-`, `_`, `.` only, so no paths). `TableManifest::effective_theme()` returns the resolved `Theme`; without `theme.palette` it parses `meta.palette` and skips entries that are not colours, because `meta.palette` stays unvalidated so today's tables behave identically. An empty `[theme]` is allowed and equals no theme.
+**Rationale:** one place for the art generators to read; no change to how existing tables parse.
+**Alternatives:** validating `meta.palette` (could reject a table that parses today); merging the two palettes (ambiguous order).
+
 ## #86 — Telemetry is encoded on the sim thread
 
 **Decision:** The app encodes UDP telemetry on the sim thread: `TableSim::step_1ms` fills a `TelemetryState` through a `TelemetryFeed` (`pin_app::orchestrator`) after the sim step and pushes the encoded datagrams through `pin_audio::telemetry`'s wait-free ring to the `pin-telemetry` sender thread (1 ms poll), opened per engine by `open_telemetry` before the sim thread starts and stopped after it was joined. A failed `push_batch` calls `force_full_state` (protocol §4 rule 6) and is counted.
@@ -9234,6 +9276,66 @@ weakened).
 **Rationale:** `show_rows` needs one constant height. Computing it from the active text styles keeps the row legible at every `ui_scale`. Badges that do not fit are shown in full, wrapped, in the details column, so nothing is lost, and the existing layout tests (no text beyond the panel's inner edge) still hold.
 **Alternatives:** Wrapped badge rows of varying height (rejected: they cannot be virtualised with `show_rows`). A fixed height in points regardless of style (rejected: it would clip text if the style changes).
 
+## #180 — Web audio ABI, record format and pending list
+
+**Decision:** The `pwa_*` C ABI and the 16-byte command record are exactly as the brief fixes them, with no deviations. Four points the brief left open: (1) `pwa_submit` and `pwa_trigger` count as "accepted" only the records that entered the pending list. A valid record dropped because the list is full counts in stat 0, not in the return value, so for every submit `returned + Δstat0 + Δstat1 = records offered` (a trailing partial record included). (2) `pwa_trigger` with an id above 65535 counts in stat 1 (rejected), like the same record sent through `pwa_submit`. (3) Every function also accepts a null engine pointer and then does nothing: it returns null, 0 or NaN, and `pwa_register` returns `-6` (an added code that a pointer from `pwa_new` can never produce). (4) The pending list has 256 entries (the same as the command buffer, so one full `pwa_submit` always fits an empty list). It is kept sorted by (effective quantum, arrival) with a stable insert into a `Vec` whose capacity is never exceeded, so neither the insert nor the release allocates. `pwa_stage` reserves its growth with `try_reserve_exact` and returns null when the memory cannot be had, so a huge request on wasm32 fails cleanly and does not abort.
+**Rationale:** "1 = accepted, 0 = rejected or dropped" for `pwa_trigger` already treats a drop as not accepted, and `pwa_submit` follows the same rule. The null-pointer guard costs one branch per call and turns a host bug into a no-op rather than a wasm trap. 256 entries cover 64 quanta (about 170 ms at 48 kHz) of a heavy trigger load.
+**Alternatives:** Counting dropped records as accepted (rejected: `pwa_trigger` says otherwise). Trapping on null (rejected: a panic in wasm is an abort and kills the audio for the page). A binary heap for the pending list (rejected: not stable for equal quanta without an extra sequence key, and not needed at 256 entries).
+
+## #180 — Web audio wasm built with default flags
+
+**Decision:** `pin_web_audio.wasm` is built with `cargo build -p pin_web_audio --release --target wasm32-unknown-unknown`: no RUSTFLAGS, no `+simd128`, and no profile overrides (a member crate cannot set profiles, and `panic = "abort"` is already the wasm32-unknown-unknown behaviour). The browser test's nested build also strips `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and the coverage wrappers, so it builds the same module even under `cargo llvm-cov`.
+**Rationale:** Bit-for-bit parity with native `Mixer::render` (R3) holds with the default flags. The Chromium test shows the same digest, `a08428a4c4bc78aa`, from the worklet, from the fallback and from native x86_64. The module has no imports, its only exports are `memory` and the nine `pwa_*` functions, and it is 45 KiB. `simd128` would only matter for speed. It is not needed for one 128-frame quantum at a time, and an explicit SIMD feature is the kind of width-dependent float change R3 asks us to avoid.
+**Alternatives:** Building with `-C target-feature=+simd128` like the S6 spike (rejected: no measured need, and one more flag for every build and CI job to carry).
+
+## #180 — Web audio fallback transport and block queue
+
+**Decision:** When the worklet cannot instantiate wasm (it posts `{type:'error'}`, or `addModule` or construction throws), `audio.js` instantiates the same wasm on the main thread with the asynchronous `WebAssembly.instantiate` and renders 128-frame quanta through the same ABI. It posts each quantum to the JS-only `pin-web-audio-fallback` processor as one planar block (128 left floats, then 128 right) in a transferred `ArrayBuffer`. There is no SharedArrayBuffer, so COOP/COEP is never needed (D43). The processor copies blocks into preallocated storage of `maxBlocks` blocks. `createWebAudio` takes an optional `maxBlocks`: 64 by default for a realtime context, and for an `OfflineAudioContext` the context length in quanta (at least 64), so `prerender` of a whole offline render fits. `prerender(n)` returns a Promise that resolves after a stats round trip to the processor, and `stats()` makes the same round trip first. Awaiting either therefore proves that every earlier message has reached the processor, which makes the offline render deterministic. The realtime pump is `setInterval` every 10 ms. It estimates the blocks consumed from `ctx.currentTime` and keeps at least 8 queued.
+**Rationale:** A transferred postMessage is the only cross-thread transport that works under the strict CSP with no cross-origin isolation. A planar layout matches the processor's output arrays, so the copy is two straight loops. The round-trip barrier uses the port's in-order delivery and needs no timer.
+**Alternatives:** A SharedArrayBuffer ring (rejected: it needs COOP/COEP, which D43 excludes). Interleaved blocks (rejected: it needs an extra deinterleave in the processor). Pumping from `requestAnimationFrame` (rejected by the brief: rAF stops in background tabs).
+
+## #180 — Gesture test: context created outside page.evaluate
+
+**Decision:** The Chromium gesture test creates its `AudioContext` from the page's module script at load time (`wa_index.html?gesture`), not from `page.evaluate`. It asserts `suspended` at creation and again 300 ms later, then clicks with `page.mouse.click` and asserts `running`, together with the `pin_web_audio latency:` console line. The browser is launched with Playwright's default arguments (no autoplay flag).
+**Rationale:** Playwright runs `page.evaluate` with a user gesture (`navigator.userActivation.isActive` is true inside it). A context created there starts `running` under every autoplay policy, which is what the first attempt showed. A context created at module load has no activation, so the default policy keeps it `suspended` until the real click, which is what REQ-WEB-022 "starts on the first user gesture" needs shown.
+**Alternatives:** Forcing `--autoplay-policy=user-gesture-required` (rejected: it did not help, because the evaluate gesture still counts, and it is not the default policy). Checking only that `resume` is called (rejected: it does not show the browser's real gating).
+
+## #180 — Worklet stats reply carries quantum sizes
+
+**Decision:** The worklet's `{type:'stats'}` reply carries `stats: [stat0..stat8]` and also `quantumFrames: {min, max}` and `processCalls`, both taken from `process`. The Chromium test uses them to assert that every quantum is 128 frames (600 calls, min = max = 128). The worklet itself does not compute a digest. The digest is computed in the page from the rendered `AudioBuffer`, and the brief makes the in-worklet digest optional.
+**Rationale:** The quantum size is checked where it happens and costs two compares per quantum. Adding hashing to the shipped worklet would put test code in production.
+**Alternatives:** A test-only worklet with a digest, as in S6 (rejected: the test would then not exercise the shipped `worklet.js`).
+
+## #180 (tester) — "`at` in the past" tested by suspending the offline context
+
+**Decision:** The Chromium protocol test checks a `cmds` record with `at` in the past by suspending the `OfflineAudioContext` at exactly 1.0 s (quantum 375 at 48 kHz, a time that is exact in binary). While the context is suspended, the test reads the worklet's stats (quantum index 375, 48 000 frames), posts one record with `at = 10`, waits for a stats round trip and resumes. The expected digest is native S6 plus the same trigger at quantum 375. Records posted before `startRendering()` use `at = quantum` (the S6 script), and the brief's "next quantum" and past-`at` cases at quantum 0 are covered natively in `spec_kp086_protocol.rs`.
+**Rationale:** Before the first render q = 0, so no `at` is in the past at quantum 0, and "apply at quantum 0" cannot tell a past `at` from a present one. A suspend at a quantum boundary is the only black-box way to post a message at a known q in an offline render. 1.0 s avoids rounding of the suspend time to a different quantum.
+**Alternatives:** Treating `at = 0` posted before rendering as "past" (rejected: it is the present quantum and proves nothing). A realtime context (rejected: q at arrival is not deterministic).
+
+## #180 (tester) — Spec model counts only records that enter the pending list as accepted
+
+**Decision:** The independent model in `tests/spec_kp086/oracle.rs` returns from `pwa_submit` and `pwa_trigger` only the records that entered the pending list. A valid record dropped because the list holds 256 entries counts in stat 0, not in the return value.
+**Rationale:** The brief's `pwa_trigger` says "1 accepted, 0 rejected or dropped", so a dropped record is not accepted, and `pwa_submit` "returns the number accepted" under the same meaning.
+**Alternatives:** Counting a dropped record as accepted (rejected: it contradicts the `pwa_trigger` contract).
+
+## #180 (tester) — Gesture test context created at page load
+
+**Decision:** The gesture test page (`/?gesture`) creates its realtime `AudioContext` and calls `resumeOnGesture(ctx, document)` from the module script at load time, not from `page.evaluate`. The browser is launched with Playwright's default arguments.
+**Rationale:** Playwright runs `page.evaluate` with a user activation, so a context created there starts `running` under the default autoplay policy. The first run showed `running` before any input. A context created at load has no activation, so the default policy keeps it `suspended` until the real `page.mouse.click`, which is what "starts on the first user gesture" needs shown.
+**Alternatives:** `--autoplay-policy=user-gesture-required` (rejected: the brief asks for the default policy, and the evaluate activation would still count).
+
+## #180 — Invalid wasm rejects createWebAudio; fallback only when the worklet cannot run the module
+
+**Decision:** `createWebAudio` rejects with an error when the mixer wasm is invalid. The worklet
+processor posts exactly one `{type:'error', error:<string>}` and outputs silence. The main-thread
+fallback (U6) is selected only when the worklet cannot run the module (for example `worklet.js`
+cannot load), and its output still equals native S6 bit for bit.
+
+**Rationale:** The fallback is for browsers that cannot instantiate wasm inside the worklet. It runs
+the same module on the main thread, so an invalid module cannot be rescued there. Silently
+resolving would hide a broken build.
+
+**Alternatives:** Resolve with a silent fallback: rejected, it hides a corrupt artifact.
 ## #164 KP-070 — Ownership extensions used for the backend feature split
 
 **Decision:** Besides the owned files, the unit made exactly these edits, each the minimum the feature split needs. `lua/api.rs`: the RNG helpers `next_u64`, `project`, `range`, `unit_float` are deleted and imported from `crate::rng` (`project` and `pin_core::{Pcg32, Rng}` only under `#[cfg(test)]`, because only the inline tests still name them). `wasm/host.rs`: the one import `crate::lua::api::range` became `crate::rng::range`. `lua/sandbox.rs`: one `#[cfg(feature = "wasmtime")]` on `syntax_check`, whose only caller is the hot-reload module. `wasm/limits.rs`: `wasmparser` is imported directly instead of `wasmtime::wasmparser`; `super::EXPORTS` became `super::EXPORT_NAMES` (the re-export check only needs the names); the WAT branch of `precheck` and the `truncated` helper it uses are gated on `wasmtime` (see "Pre-scan without wasmtime" below). No cost, limit or message changed. `crates/pin_script/Cargo.toml` lists the 26 existing suites under `[[test]]` with `required-features = ["lua", "wasmtime"]`, so `--no-default-features` builds skip them; with the default features they build and run unmodified.
@@ -10912,6 +11014,217 @@ Cold arithmetic before this change: about 2 min set-up + about 23 min build + ab
 **Rationale:** A red `main` blocked every session's merges, and nobody owned the fix, so every session waited and the plan stalled (as with #220 itself).
 
 **Alternatives:** Leave the fix to whoever the owner assigns (rejected: it stalls every session until a person acts, against R8).
+
+## #257 KP-119 — diagnostic workflow parameterised for profiler_gpu
+
+**Decision:** Phase 1 of #257 extends `.github/workflows/diag-srgb-blend-warp.yml` (file name kept;
+`name:` now `diag-gpu-warp (KP-100 / #209 srgb_blend_gpu, KP-119 / #257 profiler_gpu)`) instead of
+adding a second workflow. A new ubuntu `setup` job picks the target, the modes and the run count
+and passes them on as job outputs; the diagnose matrix is `fromJSON` of its `modes` output.
+- `workflow_dispatch` inputs: `target` (choice `profiler_gpu` | `srgb_blend_gpu`, default
+  `profiler_gpu`), `runs` (default `"50"`), `modes` (comma-separated, default `as-is,serial`;
+  allowed `as-is`, `serial`, `validation`, `pageheap`, `contended`; duplicates dropped, an unknown
+  mode, an empty list or a non-positive `runs` fail the setup job as an input error).
+- A push has no inputs, so the branch decides: `issue/209-*` keeps the old behaviour
+  (`srgb_blend_gpu`, `as-is,serial,validation,pageheap`, 200 runs); `issue/257-*` runs
+  `profiler_gpu` in `as-is,serial` with 200 runs. Both stay behind `paths:` on this file; still no
+  `pull_request` trigger, no reference from `ci.yml`, not a required check; `concurrency` per ref
+  and `permissions: contents: read` unchanged.
+- Target map: `srgb_blend_gpu` → package `pin_render`, working directory `crates/pin_render`;
+  `profiler_gpu` → `pin_app`, `crates/pin_app` (also its `CARGO_MANIFEST_DIR`). The build filters
+  cargo's JSON on the target name exactly as before. "Runner facts" prints the first line of
+  `cargo tree -i wgpu` and of `cargo tree -i wgpu-hal` for that package.
+- Names carry the target: binary artifact `diag-bin-<target>`, log artifacts
+  `logs-<target>-<mode>`, rust-cache key suffix `-diag-<target>`, job names
+  `diagnose <target> (<mode>)`.
+- A new disjoint class `fail_fast` = exit 0xC0000409 sits next to `heap_corruption` = 0xC0000374;
+  RESULT is `RESULT mode=… target=… runs=… pass=… fail=… heap_corruption=… fail_fast=… timeout=…
+  other_exit=… runs_with_FAILED_or_panic_lines=… requested=… faults=… mean_run_s=… adapters=…
+  tests_passed_total=…` (plus the validation, contended and `stopped=` fields). `faults` is now
+  reported for every mode; `$faultRx` also matches `misaligned pointer dereference`.
+- A run is a fault in every mode (not only `pageheap`) when it exits 0xC0000374 or 0xC0000409 or
+  its output matches `$faultRx`; the loop stops starting runs after three faults in any mode.
+  The failure excerpt now starts at the `panicked at` line just before the first fault signal (or
+  `non-unwinding panic`) and keeps 120 lines of the full backtrace, followed by the first 20
+  panic/abort lines of the stream; without a fault signal it falls back to the old first-panic
+  excerpt (80 lines).
+- The 82-minute budget, the 90-minute job cap and the 300 s per-run timeout are unchanged; the
+  RESULT line gains `mean_run_s` (mean wall time of the counted runs), so a run cut by
+  `stopped=time_budget_after_run_N` shows how many runs a job can hold for this heavier binary.
+- Optional `contended` mode (only when `modes` names it): each run starts two more copies of the
+  same exe (own processes, own devices) with the same args and env just before the counted one,
+  waits for them with the same 300 s timeout from their start, logs their exits in the per-run line
+  (`companions=`) and counts them separately (`companion_runs`, `companion_nonpass`,
+  `companion_faults`); the RESULT classes count the main process only.
+
+**Rationale:** The #257 incident (misaligned pointer dereference in windows-core under wgpu-hal
+dx12 `Device::load_shader`, from `PostChain::new` in `profiler_gpu`) is a non-unwinding panic,
+which aborts with STATUS_STACK_BUFFER_OVERRUN 0xC0000409 through `__fastfail`; that is a different
+mechanism from 0xC0000374, the heap manager's corruption fail-fast seen in #209, so lumping it into
+`other_exit` or `heap_corruption` would hide which incident recurred. Comparing `as-is` (libtest's
+parallel threads, several `TableRenderer::new` pipelines on one device) with `serial`
+(`--test-threads=1`) separates the threading candidate from a single-thread defect. The
+Orchestrator reads runs through GitHub MCP job logs and cannot open artifacts, so the rate inputs
+(`runs`, the classes, `faults`) and the stack text are written to the job log. Stopping after three
+faults in every mode keeps a high-rate reproduction from spending the job on repeats; the rate is
+still `faults / runs` over the runs that ran. The 200-run push default is kept for symmetry with
+#209 and the time guard reports how far it got rather than the timeouts being raised silently.
+Extending the existing file keeps one reviewed harness (exit-code classification, page heap,
+always-undo) for both incidents. `ci.yml` is owned by open PR #196 (#163) and root `Cargo.toml` /
+`Cargo.lock` by open PRs #256, #253 and #196, and a wgpu update is out of scope, so they are not
+touched; the diagnosis uses the unmodified test binary at the workspace's pinned versions.
+
+**Alternatives:** A second workflow file for profiler_gpu (duplicates the harness; two copies to
+keep in step). Renaming the file to a neutral name (out of scope: the owned path is named). Folding
+0xC0000409 into `heap_corruption` or `other_exit` (loses the distinction above). Keeping the
+three-fault stop for `pageheap` only (a 200-run as-is job with a high fault rate would spend its
+whole budget on repeats). Raising the per-run timeout or the job cap for the heavier binary (would
+change the #209 behaviour silently; `mean_run_s` and `stopped=` show the need first). Dispatch
+default `modes` of all four modes (the #257 comparison needs only as-is and serial; `srgb_blend_gpu`
+on dispatch now names its modes explicitly, its push default is unchanged).
+
+## #257 KP-119 — profiler_gpu WARP fault: reproduction, upstream and mitigation
+
+Failure under diagnosis: intermittent WARP/DX12 crashes of the `pin_app` test binary
+`profiler_gpu` (`crates/pin_app/tests/profiler_gpu.rs`), first recorded in "#209 KP-100 — Addendum:
+a stack from main (profiler_gpu, 13714be)". Diagnostic workflow:
+`.github/workflows/diag-srgb-blend-warp.yml` at head b94c733 (the #257 phase 1 commit), runner
+`windows-latest` (Windows Server 2025), adapter "Microsoft Basic Render Driver (Dx12, Cpu)", wgpu
+30.0.1, wgpu-hal 30.0.1, windows-core 0.62.2, rustc 1.97.0. Modes: `as-is` (the binary as CI runs it,
+libtest's default thread pool, four tests on one shared device), `serial` (`--test-threads=1`),
+`contended` (as-is while two companion processes run the same binary, each with its own device).
+
+| Run (head b94c733) | Mode | Runs | Passes | Failures | Exit codes of the failures |
+|---|---|---|---|---|---|
+| push [45961967410](https://github.com/donfuldauer/kilohertz-pinball/actions/runs/45961967410) | as-is | 200 | 200 | 0 | none |
+| push 45961967410 | serial | 200 | 200 | 0 | none |
+| dispatch [45966001147](https://github.com/donfuldauer/kilohertz-pinball/actions/runs/45966001147) | as-is | 2500 | 2498 | 2 | 0xC0000374 (run-786), 0xC0000409 (run-1419) |
+| dispatch 45966001147 | serial | 2500 | 2500 | 0 | none |
+| dispatch 45966001147 | contended | 1839 (time budget) | 1839 | 0 | none; companions 3678 runs, 0 non-pass |
+
+Both faults (as-is job 140397101646) came after two tests had passed, in
+`hud_draws_hud_lines_only_when_enabled`, inside `pin_render::pbr::renderer::make_pipelines` →
+`Device::create_render_pipeline`:
+
+- run-786, exit 0xC0000374 (STATUS_HEAP_CORRUPTION): panic at `wgpu-30.0.1 src/backend/wgpu_core.rs:1414`,
+  "Validation Error / Internal error in ShaderStages(VERTEX | FRAGMENT) shader: Unspecified error
+  (0x80004005)", then the process died of heap corruption.
+- run-1419, exit 0xC0000409 (fail fast): panic at `windows-core-0.62.2 src/interface.rs:41`,
+  "misaligned pointer dereference: address must be a multiple of 0x8 but is 0x1", stack
+  `Interface::assume_vtable` → `IUnknown::clone` → `ID3DBlob` clone → `wgpu_hal::dx12::Device::load_shader`
+  → `create_render_pipeline`.
+
+**Reproduction rate.** as-is 2 / 2700 (0.074 %) over both runs; serial 0 / 2700; contended
+(separate devices, separate processes) 0 / 1839 main and 0 / 3678 companion runs. Combined with
+the #209 data for the sibling binary `srgb_blend_gpu` (790 clean diagnostic runs): 2 faults in
+3490 diagnostic runs of the two binaries in the shared-device modes (0.057 %); in ordinary CI #209
+counted about 2 in 850 binary runs. The fault needs several threads creating pipelines on one
+device in one process; separate devices under CPU contention do not trigger it.
+
+**Upstream.** gfx-rs/wgpu#10547 (https://github.com/gfx-rs/wgpu/issues/10547), "DX12: the shader
+cache shares FXC blobs across threads, but FXC's ID3DBlob reference count isn't thread-safe
+(use-after-free, heap corruption)", reported against wgpu / wgpu-core / wgpu-hal 30.0.1, windows
+0.62.2, WARP, FXC (d3dcompiler_47, no DXC). Its symptoms are both of ours: STATUS_HEAP_CORRUPTION
+and the windows-core misaligned-pointer assertion in `IUnknown::clone` via `ID3DBlob::clone` during
+`create_render_pipeline`; the Internal error 0x80004005 of run-786 is consistent with a freed blob
+handed to the pipeline. Closed as completed on 2026-11-11 by PR gfx-rs/wgpu#10805 "Fix FXC shader
+cache use-after-free across threads, fixes #10547" (https://github.com/gfx-rs/wgpu/pull/10805),
+merged to trunk as commit b036222 (the cache stores copies of the bytecode, not FXC blobs). **No
+fixed release:** wgpu-hal 30.0.2 (2026-11-12) is the latest on crates.io and does not contain it;
+the v30.0.2 and v30.0.1 changelog sections were checked and mention neither FXC, the shader cache,
+#10547 nor #10805. The upstream issue exists, so nothing needs filing (no P8 line). The wgpu update
+is follow-up #265 (KP-123), blocked until a wgpu release contains #10805.
+
+**Decision:** Case A of the issue. `profiler_gpu.rs` serialises its use of the one shared device:
+a process-wide `static GPU_LOCK: Mutex<()>` and a helper `serial()` (poison-tolerant,
+`unwrap_or_else(PoisonError::into_inner)`, so one failed test does not mask the others); each of
+the four tests binds `let _serial = serial();` as its first statement and holds it to its end,
+because the fault state is shared by every call into the device and queue, not only by
+`renderer()`. The file gains only added lines (the doc paragraph, the static, the helper, one line
+per test); every assertion, message, constant and test name is unchanged, the one-`GpuContext`
+`OnceLock` stays, no test is skipped or ignored (R10), and no dependency or manifest changes.
+
+**Rationale:** The lock goes in on the strength of the confirmed upstream root cause plus the
+absence of a fixed release (issue deliverable 3), not on the statistical power of 2 vs 0 alone
+(2 / 2700 against 0 / 2700 is suggestive but not conclusive by itself). The #209 decision rule
+(a lock only if serialising removes the failure) is met: serial was 0 / 2700, and the upstream
+mechanism (FXC blob reference counts raced by threads sharing the device's shader cache) explains
+why only the multi-threaded, one-device mode fails and why separate-device contention does not. A
+flake is not a root cause (R10): the root cause is named, the test keeps every assertion, and the
+lock removes only the upstream race, not any behaviour under test (the four tests never needed
+concurrency; the w8f-q6 evidence is per test).
+
+**Alternatives:** Update wgpu now (out of scope here: open PRs #256, #253 and #196 touch root
+`Cargo.toml` and `Cargo.lock`, and no release contains the fix; tracked in #265). Vendor or patch
+wgpu-hal with #10805 backported through `[patch.crates-io]` (rejected: touches the root manifest
+and adds a fork to maintain). Switch the DX12 backend to DXC (needs a manifest / feature change and
+`dxcompiler.dll` on every runner and player machine). `--test-threads=1` in CI or docs only (not
+owned: `ci.yml` belongs to #163 / PR #196, and a doc-only rule does not protect the binary). Lock
+the other GPU test binaries too, such as `srgb_blend_gpu` (not owned here, and its #209 data showed
+0 faults in 790 runs); #265 reconsiders all of them, this lock included, once the fixed release
+lands. `#[ignore]`, `cfg`-skips or a `serial_test`-style dependency (R10; no manifest change).
+
+**Residual production risk.** The app itself can create pipelines from more than one thread on one
+device, so on DX12 with FXC (Windows without DXC) it is exposed to the same upstream race until
+#265 lands. Found by reading: in threaded presentation, `add_slot`
+(`crates/pin_app/src/orchestrator/present.rs`) builds each slot's `TableRenderer` (PBR, post chain,
+debug and display pipelines: `pin_render` `pbr/renderer.rs`, `post/chain.rs`, `debug/renderer.rs`,
+`displays/*`) on the calling thread and then spawns a `presenter-<window>` thread whose body
+(`run_presenter` → `FrameCopy::with_source`, `crates/pin_app/src/orchestrator/presenter.rs`)
+creates its blit pipeline on that thread when the copy path is a blit; the next slot's renderer is
+then built on the calling thread while the earlier presenter may still be building its pipeline.
+`pin_render::gpu::surfaces` `spawn_presenter` likewise builds `Blit::new` on its presenter thread.
+The app's `gpu_lock` covers surface configure and submission, not pipeline creation. The fix for
+that path is the wgpu update in #265, not a test lock; this entry does not change production code.
+
+**Acceptance evidence:** 1000 of 1000 green WARP runs of `profiler_gpu` with the lock, at least
+the 50 of 50 the issue requires: dispatch
+[45984385100](https://github.com/donfuldauer/kilohertz-pinball/actions/runs/45984385100) on head
+eda21cc (the lock commit; the later merge of `main`, 8b45ceb, adds only `main`'s changes), job 140461582961, mode `as-is` (libtest's default thread pool, one
+shared device, as CI runs it): `RESULT mode=as-is target=profiler_gpu runs=1000 pass=1000 fail=0
+heap_corruption=0 fail_fast=0 timeout=0 other_exit=0 runs_with_FAILED_or_panic_lines=0
+requested=1000 faults=0 mean_run_s=1.2 tests_passed_total=4000`. Every run printed `tests=4/0/0`
+(4 passed, 0 failed, 0 ignored).
+
+## #90 KP-010 gate r1 — resolver fixes
+
+**Decision:** (2) A layout wall, post or deck treats its material as explicitly chosen only when the part instance (`material` / `overrides.material`) or a named style layer of the chain sets it; layers of the kind default (the built-in style named after the kind and a table style overriding it) do not count, so a named style that only changes, say, the height inherits a default material that gives way to the element's. (3) That fallback uses the library entry named after the element's physical material when it plays as that material (a table replacement supplies its finish), else the built-in entry of that id; a replacement whose `physical` is not an Appendix C name is still an error. (4) `shape = "star"` without `star_points` is an error for every kind. `decoration` gains `star_points`, because the existing suite accepted a star decoration and `decoration` is the catch-all kind; the other kinds that accept `shape` (`post`, `standup_target`, `plastic`, `insert`) cannot be stars, and `star_post` is a star by kind (it has no `shape` key, so "`shape = "star"` on a `star_post`" is not expressible and the brief's test uses a star decoration instead). (5) At `table.toml` parse, a part bound to `walls[n]`, `posts[n]` or `decks[n]` is resolved with the ball-touchable physical-material check skipped (flag `defer_physical` on the internal resolution input); everything else (names, chain, kind, material ids, rings, outline, star points, placement, the material keys) is still checked, and `LayoutManifest::resolve_parts` checks the physical material after the element is applied. Lane, ramp and insert binds, table binds and stand-alone parts keep the parse-time check. (8) `lane_guide` accepts `width`; a lane's `width` reaches its part through a separate authoritative-layout channel applied after legacy keys, so the kind's field list cannot drop it and styles and overrides cannot change it. Ramps whose spline is a guide get no width (a ramp has no lane width).
+**Rationale:** SPEC A.5 says the kind default's material gives way to the element's and only a material the part or a named style chooses must agree; a table replacing a library id must not change how today's layout posts play (REQ-BUILD-004, REQ-BUILD-005); A.5 says `star` needs `star_points` without a kind exception, and keeping one kind where it is usable is the smallest change that leaves the shape meaningful; the parse-time check must not reject a part the layout resolves; the lane width is an element key that wins (A.5) and the existing legacy channel drops fields the kind does not accept.
+**Alternatives:** (2) treating any named style as explicit (rejects height-only styles, the finding); (3) erroring when the replacement plays differently (breaks a layout post the table never touched); (4) rejecting `star` for every kind that takes `shape` with no usable combination (a dead enum value), or adding `shape` to `star_post` (would let a star post be round); (5) a separate placeholder entrypoint (more code for the same flag); (8) adding the width to the legacy fields only (works while `lane_guide` accepts `width`, but that channel drops any field the bound kind does not accept, so an authoritative value would silently depend on the kind's field list).
+
+## #90 KP-010 gate r4 — red-main fix exceptions
+
+**Decision:** A **red-`main` fix PR** (an open PR that fixes or reverts the failing `main` push CI run, the PR of the fix issue found or created under red-`main` ownership) is defined once in PROCESS.md P6 "Merge conditions" and is explicitly exempt from P6 "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to be green; every other merge condition and the gate test still apply. The exemption is stated in PROCESS.md ordering rule (2) and the red-`main` bullet, `work-issue` §5 step 2, §7 preamble and §7 step 0, and `run-plan` §2. The waiting PR is unchanged: it waits because `main` is red, and it is not made to depend on the fix issue. A narrow reservation exception is added to `work-issue` §1 step 4.3 and mirrored in `run-plan` §1 and the PROCESS.md red-`main` bullet: a red-`main` fix issue's claim does not lose the overlap comparison to an issue whose PR is open and waiting for `main` to be green, for the shared paths only; every other overlap keeps the lower-claim-ID rule. The waiting issue keeps its claim, `in-progress` and its open PR; the fix session posts one comment on the waiting issue (`Red-main fix #<F> holds <shared paths> until it merges (PR #<P>)`), notes the same on its own claim comment and never edits the waiting issue's labels, body or claim; the waiting session pushes nothing touching the shared paths until the fix merges, then merges `main` into its branch (keeping the fix's changes on conflicts unless its own brief requires otherwise), re-runs its checks and only then continues to §7. The shared paths' reservation returns to the waiting issue alone when the fix PR merges or closes, or its issue is marked blocked. `work-issue` §1 step 5 points to both exceptions. Round-4 follow-up (reply 4761963077): an issue **waits on the red-`main` fix** when its PR is open and waiting for a green `main` or when its session paused it under `work-issue` §1 step 5 to take the fix before its PR was opened (claim live), and the reservation exception covers both cases with the same rules, including the fix session's own paused issue; the waiting issue merges `main` and re-runs its checks before it resumes wherever it stopped (§2–§7). This supersedes the deferral of the finding to #274 KP-126; `Closes #274` goes in PR #214.
+**Rationale:** CodeRabbit thread 4761856817 on gate review PR #269 found two deadlocks: (a) when the waiting PR's issue is lower-numbered in the fix issue's phase, the ordering check makes the fix PR wait for the PR that waits for the fix; (b) when the fix needs a path the waiting issue owns, step 4.3 makes the later fix claim lose to the retained original claim, so the fix cannot start while the waiting PR cannot merge. A verified workflow correctness defect is never deferred (P6 "Gate reviews" step 4), so the deferral was refused and the fix is made on the gate branch. An explicit exemption names the case where it is checked, keeps the rest of the ordering and overlap rules unchanged, and keeps the red-`main` ownership rule of #220 KP-104 (the waiting PR waits, its claim stays live; only a fix or revert merges while `main` is red).
+**Alternatives:** Treating every waiting PR as depending on the fix issue so the existing "depends on the ready PR's issue" exception covers it: rejected, it adds a dependency that is in no issue body and is easy to forget. Releasing the waiting issue's claim so the fix can take its paths: rejected, the claim must stay live so no other session takes those paths. Letting the fix wait for a person to settle the conflict: rejected, R8 (never wait on a person).
+
+## #141 — release artifact check runs in CI (package.py --check)
+
+**Decision:** `scripts/package.py --target <T> --out <dir> [--version <V>] --check` verifies the finished archive, `.sha256` and `PACKAGE_MANIFEST.json` against each other and the package layout (read-only, stdlib only, exit 0 `CHECK OK` / 1 problems on stderr / 2 usage), and the `package` job in `release.yml` runs it on all three legs before `upload-artifact`, teeing the result into the job log and `$GITHUB_STEP_SUMMARY`. A macOS-only step then unzips with `ditto -x -k`, requires both `x86_64` and `arm64` in `lipo -archs` of the packaged executable, and runs `codesign --verify --deep --strict` plus `codesign -dv` on the `.app`. The check allows (but does not require) `Kilohertz Pinball.app/Contents/_CodeSignature/` files in the manifest on macOS and `dof_bridge/` files on Windows. The PR `dry-run` job is unchanged. The old `WorkflowTextTest.test_forbidden_strings` ban on the word `codesign` in the workflow was narrowed to "only `codesign --verify` / `-dv`, never signing", because the brief requires the verify step.
+
+**Rationale:** The agent session cannot download workflow artifacts (the artifact blob host is blocked), so the evidence has to be produced inside CI where it is readable from the log. The manifest is written after the ad-hoc codesign, so on macOS it legitimately lists the signature files, which vary by tool version. The dry-run deletes the archive, so `--check` does not apply there.
+
+**Alternatives:** A separate verification job that downloads the artifacts (adds a job and still leaves the evidence out of the packaging step). Python `extractall` for the macOS unzip (drops modes and signature resources, so it would not test what a user gets). Requiring an exact `_CodeSignature` file list (brittle across Xcode versions).
+
+## #141 — macOS tables in Contents/Resources/tables (revises 7.2 package layout)
+
+**Decision:** macOS packages carry the tables at `Kilohertz Pinball.app/Contents/Resources/tables/<name>.pinbundle`. Windows and Linux are unchanged (`tables/` beside the executable). `package.py --check` rejects non-Mach-O files under `Contents/MacOS/` (first 4 bytes not a Mach-O or fat magic; only the engine executable path is exempt, because the test fixtures use a fake engine and CI's `lipo -archs` verifies the real one). The app-side lookup is #258 (KP-120).
+
+**Rationale:** run 45937279226 (job 140327353744): `codesign --verify --deep --strict` on the ditto-extracted .app failed with "code object is not signed at all / In subcomponent .../Contents/MacOS/tables/greybox.pinbundle". codesign treats non-Mach-O files under Contents/MacOS as nested code and keeps their signature in extended attributes; the deterministic zip stores only bytes and modes, so the signatures are lost. Files in Contents/Resources are sealed by hash in `_CodeSignature/CodeResources`, which survives the zip. It also satisfies KP-060's AC that the .app signature verifies. Revises the "7.2 — Package layout" entry (its rejected alternative `Contents/Resources/tables` is now chosen).
+
+**Alternatives:** AppleDouble (`._*`/`__MACOSX`) entries in the zip, which are nondeterministic and junk for non-Apple unzippers; relaxing the verify (dropping `--deep` or `--strict`), which fails KP-060's AC; tables beside the .app, which are lost when the app is moved.
+## #216 — Follow-up to "#86 — The audio thread's placeholder telemetry encoder stays"
+
+**Decision:** The audio thread's placeholder telemetry encoder and `AudioStats.telemetry_datagrams`
+(with the private `audio_datagrams` atomic) are removed. The sim thread's `TelemetryFeed` plus the
+sender thread from `open_telemetry` are the single telemetry path. No replacement stat is added:
+the sender's `TelemetryReport` is only available at `TelemetryLink::stop()`. The audio thread keeps
+feeding haptic impulses to the SSF exciter mixer and counting them in `haptic_events`.
+`threads_run_the_table_and_feed_the_audio_thread` asserts against that remaining path.
+**Rationale:** Two telemetry paths, one of which sent nothing real, measured a placeholder. The
+removal changes no sim output and keeps the audio loop allocation-free.
+**Alternatives:** Making the stat read the sender's report (needs new live-counter plumbing between
+`audio.rs` and `threads.rs`). Keeping the placeholder (two paths, one of which sends nothing real).
 
 
 ## #211 — Newton captive ball rests at an end stop under gravity

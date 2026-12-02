@@ -33,19 +33,23 @@ the `plan-from-spec` skill instead.
 ## 1. Pick ready work
 
 **Red `main` comes first** (PROCESS.md P6 "Merge conditions", red-`main` ownership). Before
-picking, and after each merge, read `main`'s last push CI run (`gh run list --branch main --event
+picking, and after each merge, read `main`'s last push CI run (`gh run list --workflow ci --branch main --event
 push --limit 1`). If it is red and there is neither an open PR that fixes or reverts the failing
 run nor a fix issue for it with a governing claim (`work-issue` §1 step 4), the fix is the first
 issue this loop works: claim the existing fix issue, or create a `work-unit` fix issue for the
 failure under PROCESS.md P7 and claim it, and run `work-issue` on it ahead of every other
 candidate. Open PRs of other issues wait for it (their claims stay live) and resume once `main`
-is green.
+is green. The fix is exempt from the reservations of every issue that waits on it (an open PR
+waiting for `main` to be green, or an issue a session paused to take this fix, PR possibly not
+yet open) for the paths they share, and from the ordering wait behind them (`work-issue` §1 step
+4.3, red-`main` fix exception, and §2 below).
 
 The units of work are GitHub issues. An issue is **ready** when it is open, labelled `ready`
 (every issue in its "Depends on" list is satisfied: closed as completed by a merged PR, or
 explicitly replaced as `work-issue` §1 step 2 describes), not `in-progress`, not labelled
 `status:blocked-failure` or `blocked`, and no open PR of a non-blocked issue owns any of its
-paths. List them with
+paths (a red-`main` fix issue ignores, for the paths they share, the PR of an issue that waits
+on the red-`main` fix, `work-issue` §1 step 4.3). List them with
 `gh api -X GET search/issues -f q='repo:donfuldauer/kilohertz-pinball is:issue is:open label:work-unit label:ready' -F per_page=100 -F page=<N>`,
 paging explicitly with N = 1, 2, … until a page returns fewer than 100 items (do not use
 `gh api --paginate`: this environment's proxy blocks it because it follows numeric-ID links).
@@ -55,7 +59,11 @@ Take them in plan order (ascending `KP-NNN` plan ID). If an argument named a tra
 Reserve the owned paths (each issue's "Owned paths" section) of every active issue, meaning one
 labelled `in-progress`, with an open PR, or that has a governing claim (`work-issue` §1 step 4),
 until it merges or is marked blocked. Issues labelled `status:blocked-failure` or `blocked`
-reserve nothing. Overlapping claims are settled by `work-issue` §1 step 4.3. Go through the
+reserve nothing. Overlapping claims are settled by `work-issue` §1 step 4.3; a red-`main` fix
+issue is exempt from the reservations of issues that wait on the red-`main` fix (PR open and
+waiting for `main` to be green, or paused under `work-issue` §1 step 5 for this fix, PR possibly
+not yet open), for the shared paths, and those issues keep their claims (its red-`main` fix
+exception). Go through the
 candidates in plan order (ascending `KP-NNN`): start a candidate if its owned paths overlap no
 reservation, and reserve its paths before considering the next candidate (so of two overlapping
 ready issues the earlier one starts). Stop at a sensible parallelism (default 3 at once; the
@@ -69,7 +77,8 @@ issues never share a working tree. Keep going with other ready issues while a PR
 or a gate review. Run at most one gate review at a time (PROCESS.md P6): a second gate issue
 waits, with its PR open, until the first gate closes out. Within one phase, a ready PR waits while
 a lower-numbered issue of the phase has an open PR (unless that issue depends on the ready PR's
-issue, as a gate issue waiting for its blocking fix does; a `status:blocked-failure` issue never holds a PR waiting, P6 "Gate issue"; a blocked core issue still counts as open for gate detection, since P7 item 5 halts its dependents, while an optional one that P7 item 4 skips does not count), and the gate test is re-run immediately
+issue, as a gate issue waiting for its blocking fix does, or the ready PR is a red-`main` fix
+PR, which never waits on this ordering, PROCESS.md P6 "Merge conditions"; a `status:blocked-failure` issue never holds a PR waiting, P6 "Gate issue"; a blocked core issue still counts as open for gate detection, since P7 item 5 halts its dependents, while an optional one that P7 item 4 skips does not count), and the gate test is re-run immediately
 before each merge (PROCESS.md P6 "Gate issue"), so the phase's last issue always gets its gate review.
 
 ## 3. Discovered work

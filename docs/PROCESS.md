@@ -141,7 +141,7 @@ agent's recommendation on a judgement call is the decision: it is recorded once,
 no confirmation, and is not added to `docs/HUMAN_QUEUE.md`. Only a later DECISIONS.md entry (or
 the repository owner) changes it. `docs/HUMAN_QUEUE.md` is kept only for the P8 items an agent
 cannot do or decide itself. Consequently: a `[Fable wanted]` note goes in the unit's
-`docs/RUN_LOG.md` row; a CodeRabbit that never reviews a gate is a RUN_LOG row; a unit that fails P7 is
+`docs/RUN_LOG.md` row; a CodeRabbit that is rate-limited or never reviews a gate is an `unreviewed` gate's RUN_LOG row (P6); a unit that fails P7 is
 marked `blocked` in RUN_LOG with the `status:blocked-failure` label and an issue comment with the
 failure history; a deferred review finding becomes a new `work-unit` issue or a DECISIONS.md
 entry; a SPEC erratum is recorded in DECISIONS.md with one `[P8 spec]` queue line proposing the
@@ -475,7 +475,17 @@ explicitly on a gate review PR.)
      for the failure under P7 and claims it, and works that issue to merge with priority over its
      own PR (its own PR waits, and its own claim stays live), then resumes its own work. A session
      started with no issue number that finds `main` red chooses that fix issue before any other
-     candidate;
+     candidate. A **red-`main` fix PR** is an open PR that fixes or reverts the failing `main` push
+     CI run (the PR of the fix issue found or created under red-`main` ownership). It is exempt
+     from "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even
+     a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to
+     be green; every other merge condition and the gate test still apply to it. Its fix issue's
+     claim also takes the paths it shares with an issue that waits on the fix (its PR is open and
+     waiting for `main` to be green, or its session paused it to take this fix, PR possibly not
+     yet open, including the fix session's own issue), without losing the overlap comparison;
+     that waiting issue keeps its claim (and its PR, if open, waits), does not push changes to
+     the shared paths until the fix merges, and then merges `main` into its branch and re-runs
+     its checks before it resumes (`work-issue` §1 step 4.3);
    - the work-verifier's last result is `pass` for the head commit;
    - the issue is not a gate issue, or its gate review is approved (below).
 
@@ -524,7 +534,9 @@ verifier or CodeRabbit, and that result decides how the PR merges; (2) an issue 
 waits (it does not merge; the session works on other issues) while another open `work-unit` issue
 of the same phase, or of the same tracking issue, has an open non-draft PR and a lower `KP-NNN`
 number, except an issue that depends on the ready PR's issue (a prerequisite, such as a blocking
-fix issue created under "Review PR" step 4, never waits for the issue that waits for it); when that
+fix issue created under "Review PR" step 4, never waits for the issue that waits for it), and
+except a red-`main` fix PR ("Merge conditions", red-`main` ownership), which never waits on this
+rule, even for a lower-numbered PR that is waiting for `main` to be green; when that
 PR merges or closes, or its issue is marked blocked (P7), it runs the gate test again, so the
 higher-numbered issue always tests last and becomes the gate issue; (3) backstop: after every
 routine merge, the Orchestrator re-reads the phase's open `work-unit` issues (and the tracking
@@ -560,8 +572,7 @@ branch, step 4).
 the previous gate review. Git tags are not used (D39), so the reviewed commit is recorded in
 `docs/RUN_LOG.md`:
 
-1. **Base.** The base commit is the `reviewed <sha>` recorded in the newest gate-review row of
-   `docs/RUN_LOG.md`, which is that gate's **reviewed head** (step 6), never a merge commit. If
+1. **Base.** The base commit is the `reviewed <sha>` recorded in the newest gate-review row of `docs/RUN_LOG.md` that has one (an `unreviewed` gate's row has none and is skipped), which is that gate's **reviewed head** (step 6), never a merge commit. If
    the latest gate's reviewed head is not recorded yet, use the reviewed head of that gate's
    review: the commit CodeRabbit's approving review covered on its review PR (`commit.oid` of
    that review, which is the review PR's `headRefOid` at approval), or, for a split review, the
@@ -642,12 +653,18 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    review is open unless the gate issue's PR conflicts with `main` or a required check needs a
    change from `main`: a merge brings in whatever else merged meanwhile, which CodeRabbit then
    reviews too, and that work belongs to the next gate's review. If
-   CodeRabbit has not reviewed the head commit (paused or rate-limited), ask once more, wait as
-   long as it says, and ask at most twice more; if it still has not reviewed, both PRs stay open,
-   a `docs/RUN_LOG.md` row records it, and the run continues with work that does not depend on
-   them. When every thread is resolved or meets a resolve condition above, every other condition
+   CodeRabbit has not reviewed the head commit, follow "CodeRabbit unavailable" below. When every thread is resolved or meets a resolve condition above, every other condition
    holds, and CodeRabbit's approval is what is needed to clear "Automatic approval withheld",
    post a plain comment `@coderabbitai approve` on the review PR.
+
+   **CodeRabbit unavailable.** CodeRabbit is never waited on past its limits. It is
+   unavailable for the head when it reports a rate limit, a review, usage or plan limit, or that
+   the review was paused, skipped or failed (and has not reviewed that head since), or when it has
+   not reviewed the head 15 minutes after the push and one re-ask. Ask at most once per head
+   (`@coderabbitai review`), and not at all after a rate-limit notice (asking only spends quota);
+   never wait out a quota reset, sleep-poll or schedule check-ins for it. Disposition and resolve
+   every thread it already posted as step 4 says (a blocking finding still blocks), and the gate
+   merges as `unreviewed` (step 6). This is never a reason to stop the run or ask a person.
 6. **Gate merge conditions.** Pre-merge, on the candidate head (the gate issue's PR head, merged
    with `main` where the routine conditions require it): the routine merge conditions above,
    with CI green on that head; on every review PR of the gate, CodeRabbit has finished reviewing
@@ -680,6 +697,15 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    finding is open, and CodeRabbit still withholds approval after `@coderabbitai approve`, the
    gate is recorded as `capped` in its `docs/RUN_LOG.md` row (with the open change request and
    the deferred issues) and merges on the other conditions.
+
+   **Unreviewed gate:** when CodeRabbit is unavailable (step 5), the gate merges (a missed gate
+   closes out) on every other condition of this step: CI green with every required check, the
+   work-verifier's last result `pass`, the phase's automated gates (and a milestone's exit
+   criteria), and every thread CodeRabbit did post dispositioned and resolved with no blocking
+   finding open; the reviewed-head and approval conditions are waived. Its `docs/RUN_LOG.md` row
+   records `unreviewed (<rate limit | review limit | no review after 15 min>)` and **no**
+   `reviewed <sha>`, so the next gate review's base ("Review PR" step 1) stays the last reviewed
+   head and that review covers this gate's changes too. The run continues without waiting.
 
    **Missed gate.** This paragraph applies only to a gate opened by the backstop ("Gate issue"
    (3)), which has no gate issue PR to merge; every gate with a gate issue PR keeps the text
