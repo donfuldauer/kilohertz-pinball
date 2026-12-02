@@ -30,6 +30,9 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
      counts, §1 step 2). If no such issue and PR can be identified (for example the last open
      entry was a "None" condition), change the label without a comment and say so in the RUN_LOG
      row.
+   - **Red `main` comes first.** Read `main`'s last push CI run (`gh run list --workflow ci --branch main
+     --event push --limit 1`). If it is red, apply §1 step 5's check; when it says to take the
+     fix, the fix issue is this session's candidate before any other (claim it with step 4).
    - **Resume abandoned work next.** Candidates are open issues labelled `in-progress` (a closed
      issue that still carries the label is skipped) and your open PRs. Neither may belong to an
      issue labelled `status:blocked-failure` or `blocked`; those wait for a person or for their
@@ -128,19 +131,40 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
       issue or open PR with no governing claim wins outright, unless your issue also has no
       other governing claim because you are resuming it as abandoned work: then the issue with
       the lower `KP-NNN` plan ID wins, so two abandoned overlapping issues never block each
-      other). **Re-verify a loss once.** Two sessions can each lose at the same moment: one to
-      the plan-ID tie-break against an abandoned issue, the other to the first one's claim
-      before it is released. So before releasing a losing claim, wait about 30 seconds, then
-      repeat with fresh reads the dependency check of §1 step 2 (every dependency still
-      satisfied), the checks of step 4.2 (issue still open and not blocked, governing claim
-      still yours and, without an issue number, the candidate still qualifies) and this overlap
-      check. If all of them pass and you now win against every live overlapping claim,
-      continue. Otherwise release your claim; if the dependency check failed, act as in §1
-      step 2 (report the unsatisfied dependencies and which of them are ready, or, without an
-      issue number, move on to the next candidate), and for any other failure act as in step
-      4.2. This cannot let two overlapping sessions both proceed: a session only proceeds after
-      a check in which its claim beats every live overlapping claim, and the lower comment ID
-      always beats the higher.
+      other). **Red-`main` fix exception** (PROCESS.md P6 "Merge conditions", red-`main`
+      ownership). An issue **waits on the red-`main` fix** when its PR is open and waiting for
+      `main` to be green, or when its session paused it under step 5 to take that fix (its claim
+      is live; its PR may not be open yet). A claim for a red-`main` fix issue (claimed or
+      created under step 5 or under step 0 "Red `main` comes first") does not lose this
+      comparison to the claim or reservation of an issue that waits on the red-`main` fix, for
+      the paths they share. This includes the session's own paused issue: a fix that needs paths
+      of the issue its own session paused proceeds. Every other overlap, including one with an
+      issue that has no open PR and was not paused for this fix, or whose PR is not waiting on
+      red `main`, is settled by the rule above. The waiting issue keeps its claim: it is not
+      released, keeps `in-progress`, and its PR, if open, stays open and waiting until the fix
+      merges. Right after its claim wins under this exception, the fix session posts one comment
+      on the waiting issue, `Red-main fix #<F> holds <shared paths> until it merges (PR #<P>)`
+      (PR #<P> once it is open), and notes the same on its own claim comment; it never edits the
+      waiting issue's labels, body or claim. The waiting session honours that comment on its
+      next step 5 or §7 read and when it resumes a paused issue: it pushes nothing that touches
+      the shared paths to the issue's branch until the fix PR has merged; after the merge it
+      merges `main` into its branch (resolving conflicts on the shared paths by keeping the
+      fix's changes unless its own brief requires otherwise), re-runs its checks, and only then
+      resumes where it stopped (§2–§7). The reservation of the shared paths returns to the
+      waiting issue alone when the fix PR merges or closes, or the fix issue is marked blocked.
+      **Re-verify a loss once.** Two sessions can each lose at the same moment: one to the
+      plan-ID tie-break against an abandoned issue, the other to the first one's claim before it
+      is released. So before releasing a losing claim, wait about 30 seconds, then repeat with
+      fresh reads the dependency check of §1 step 2 (every dependency still satisfied), the
+      checks of step 4.2 (issue still open and not blocked, governing claim still yours and,
+      without an issue number, the candidate still qualifies) and this overlap check. If all of
+      them pass and you now win against every live overlapping claim, continue. Otherwise
+      release your claim; if the dependency check failed, act as in §1 step 2 (report the
+      unsatisfied dependencies and which of them are ready, or, without an issue number, move on
+      to the next candidate), and for any other failure act as in step 4.2. This cannot let two
+      overlapping sessions both proceed: a session only proceeds after a check in which its
+      claim beats every live overlapping claim, and the lower comment ID always beats the
+      higher.
    4. Only after the claim holds, run the §1 step 2 dependency check once more with fresh reads.
       If a dependency is no longer satisfied, release your claim and act as in §1 step 2.
       Otherwise add the `in-progress` label and remove `ready` (`issue_write` with the full new
@@ -152,6 +176,21 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
       clears `status:blocked-failure` replaces it with `ready` (as §7 step 3 does for
       dependencies), and the person who reopens a closed issue for more work adds `ready` when
       reopening it; either makes the issue selectable again.
+5. **Red `main` (PROCESS.md P6 "Merge conditions", red-`main` ownership).** After the claim
+   holds, and again whenever §7 finds `main`'s last push CI red, read `main`'s last push CI run.
+   If it is red, check for (i) an open PR that fixes or reverts the failing run, and (ii) a fix
+   issue for the failure with a governing claim (step 4's rules). If either exists, continue; your
+   PR waits at §7 until `main` is green. If neither exists, take the fix first: claim the existing
+   fix issue with step 4, or create a `work-unit` fix issue for the failure under PROCESS.md P7
+   (failing run, job and first error in the body; labels, phase and tracking issue as for
+   discovered work) and claim it. Work that fix issue through §2–§7 to merge with priority over
+   this issue: this issue's claim stays live (do not release it) and its PR waits. Then resume
+   this issue where it stopped. The fix never deadlocks against this issue, whether this
+   issue's PR is open or not yet opened: its PR is a red-`main` fix PR, exempt from the ordering
+   wait (§5 step 2, §7 step 0), and its claim may take paths this issue shares with it, since
+   this issue waits on the red-`main` fix (step 4.3, red-`main` fix exception). This issue then
+   pushes nothing touching the shared paths until the fix merges, and merges `main` and re-runs
+   its checks before it resumes.
 
 ## 2. Branch
 
@@ -247,9 +286,20 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
    `git -c push.negotiate=true push -u origin <branch>`.
 2. Decide whether `#<N>` is a **gate issue** (`docs/PROCESS.md` P6 "Gate reviews"): it carries
    `review:gate`, or it is the only open `work-unit` issue left with its `phase:*` label or among
-   its tracking issue's sub-issues. Check with the label search (explicit paging) and the tracking
-   issue's sub-issues. Re-check just before merging: an issue that was not a gate when the PR
-   opened becomes one if every other issue of its phase merged meanwhile. Ignore any retired
+   its tracking issue's sub-issues (not counting a `status:blocked-failure` issue that P7 item 4
+   skips; a blocked core issue still counts). A review fix issue of an open gate review (its body
+   names the review PR and the finding) is never a gate issue (P6 "Gate issue", "Review fix
+   issues"). Check with the label search (explicit paging) and
+   the tracking issue's sub-issues. Re-check just before merging (§7): an issue that was not a
+   gate when the PR opened becomes one if every other issue of its phase merged meanwhile. Ordering (P6 "Gate
+   issue"): while another open `work-unit` issue of the same phase or tracking issue has an open
+   non-draft PR and a lower `KP-NNN` number (other than an issue that depends on `#<N>`, such as a
+   gate issue waiting for this blocking fix; a `status:blocked-failure` issue never holds a PR
+   waiting, P6 "Gate issue"; a blocked core issue still counts as open for gate detection, since P7 item 5 halts its dependents, while an optional one that P7 item 4 skips does not count), this PR waits instead of merging, and the gate test
+   runs again when that PR merges or closes or its issue is marked blocked. A red-`main` fix PR
+   (PROCESS.md P6 "Merge conditions", red-`main` ownership) is exempt from this ordering: it never
+   waits for another issue's PR on it, even a lower-numbered one that is waiting for `main` to be
+   green; the gate test and every other merge condition still apply. Ignore any retired
    `review:skip` / `review:sanity` / `review:full` label or review-mode note on the issue.
 3. Create the PR (`create_pull_request`, or `gh pr create --base main --head <branch>`). No
    `review:*` label. The body follows `.github/pull_request_template.md`, starts with
@@ -274,23 +324,31 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
   `work-verifier` are green. If CodeRabbit posted findings anyway (a person asked it to), account
   for them as below first.
 - **Gate issues:** run the gate review of PROCESS.md P6 before merging:
-  1. Base: the `reviewed <sha>` in the newest gate-review row of `docs/RUN_LOG.md` (or the merge
-     commit of the previous gate issue's PR if that is not recorded yet; if there is no gate
-     review yet, `4113e42`). Push `review-base/<gate>` at it
+  1. Base: the `reviewed <sha>` in the newest gate-review row of `docs/RUN_LOG.md`, which is the
+     previous gate's reviewed head, never a merge commit (if that is not recorded yet, the
+     previous gate's reviewed head: the commit CodeRabbit's approving review covered on its
+     review PR, from §7 step 4; if there is no gate review yet, `4113e42`). Push
+     `review-base/<gate>` at it
      (`git push origin <sha>:refs/heads/review-base/<gate>`), where `<gate>` is the phase label
      without `phase:` (for example `12-rendering`) or the milestone (`M1`). No git tags (D39).
   2. Open the review-only PR: head `<branch>` (this issue's branch), base `review-base/<gate>`,
      title `Gate review: <phase or milestone> (do not merge)`, body linking this issue's PR, the
      issues closed since the base, and the phase or milestone exit criteria. Post
      `@coderabbitai full review` on it. If CodeRabbit says the diff is too large, split it into
-     area review PRs as P6 "Gate reviews" step 3 describes.
+     area review PRs as P6 "Gate reviews" step 3 describes: rebuild each area PR from the
+     current head after every fix push, record the head SHA it was built from in its description
+     or a comment, and close the oversized review PR without merging.
   3. Each CodeRabbit round (or push) is one batch, handled with the `triage` skill's §2 procedure
      and PROCESS.md P6:
      - Read with `pull_request_read` (or `gh pr view` / `gh pr checks` / `gh api`): the review
        PR's reviews, review comments and threads, issue comments (CodeRabbit's summary), and the
        head commit's status and check runs.
      - Fixes are committed on `<branch>`, so they land in both PRs; gate-review Fixer briefs may
-       own paths outside the issue's owned paths (contracts still change only under R2).
+       own paths outside the issue's owned paths (contracts still change only under R2); list
+       each round's fix-brief OWNED PATHS in its RUN_LOG round row (`fix paths: <paths>`) so the
+       owned-path check of every verifier run of the gate allows them (P5 unit gate item 8). A
+       missed gate has no `<branch>`: its fixes go through review fix issues merged to `main` as
+       routine PRs, never to the review branch (P6 "Gate issue", "Review fix issues").
      - Every finding gets exactly one disposition (Fixed / Not a defect / Deferred) recorded as a
        reply (`add_reply_to_pull_request_comment` or `gh api` review-comment reply), reason and
        evidence first. Deferred items become new `work-unit` issues in a later phase or milestone;
@@ -311,24 +369,67 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
        with `main` or a required check needs it; later work belongs to the next gate.
      - Batch fix commits, push once per round, re-run `work-verifier`, then post
        `@coderabbitai review` on the review PR (`add_issue_comment` or `gh pr comment`); at most
-       two more asks if it does not review the head, then the RUN_LOG row of P6 "Gate reviews"
-       step 5.
+       one re-ask per head if it does not review it.
+     - **CodeRabbit rate-limited or unavailable** (it reports a rate, review, usage or plan limit,
+       or a paused, skipped or failed review, or it has not reviewed the head 15 minutes after the
+       push and one re-ask): ask at most once per head and never after a rate-limit notice; do not
+       wait out the quota, sleep-poll or schedule check-ins for it, and never stop or ask a person.
+       Disposition and resolve the threads it already posted, then merge the gate as `unreviewed`
+       (P6 "Gate reviews" step 6, "Unreviewed gate"; the RUN_LOG row records the reason) and
+       no `reviewed <sha>`, so the next gate's review covers it.
      - When CodeRabbit's approval is all that is missing, post `@coderabbitai approve`.
-  4. Commit the gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues) before
-     the final verifier run.
+  4. Commit the gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues, and the
+     round rows' `fix paths` if not committed yet) before the final verifier run. A missed gate
+     has no `<branch>`: its row goes through a documentation-only PR off `main` (§7 step 3).
 
 ## 7. Merge
 
 When every P6 merge condition holds on the head commit (`pr-checks` and every other PR check
 green; branch up to date with `main` where P6 requires it; `main`'s last push CI green; last
-work-verifier result `pass` for the head; for a gate issue, CodeRabbit reviewed the head on every
-review PR of the gate with no outstanding change request, every thread replied to and resolved,
-and the P5 phase gate holds):
+work-verifier result `pass` for the head; for a gate issue, the pre-merge conditions of P6 "Gate
+reviews" step 6: CodeRabbit approved the gate's reviewed head on every review PR of the gate
+(area PRs built from the reviewed head) with no outstanding change request, every thread replied
+to and resolved (or, for an `unreviewed` gate, every posted thread resolved and the approval and
+reviewed-head conditions waived); the head that merges is either that reviewed head or the reviewed head plus the
+single documentation-only RUN_LOG-row commit of §6 step 4, which is not itself reviewed; CI with
+`pr-checks`, the last work-verifier `pass`, and the phase's automated gates, and a milestone's
+exit criteria, are on that final head, and the merge names it; the P5 phase gate on `main` is
+confirmed after the merge):
 
+If `main`'s last push CI is red, only a PR that fixes or reverts the failing run may merge
+(PROCESS.md P6). When this PR is not that fix, run §1 step 5 now: unless an open fix or revert PR
+or a fix issue with a governing claim exists, take the fix issue first and come back to this PR
+once `main` is green. When this PR is that fix (a red-`main` fix PR), it skips step 0's ordering
+wait; step 0's gate test still applies.
+
+0. Immediately before the merge call, after the last wait for CI, the verifier or CodeRabbit,
+   run §5 step 2's gate test and ordering check again. If a lower-numbered issue of the phase
+   or tracking issue now has an open non-draft PR (other than one that depends on `#<N>`; a `status:blocked-failure` issue never holds a PR
+   waiting, P6 "Gate issue"; a blocked core issue still counts as open for gate detection, since P7 item 5 halts its dependents, while an optional one that P7 item 4 skips does not count), wait;
+   if `#<N>` has become a gate issue, run §6's gate review first instead of merging. A red-`main`
+   fix PR skips this ordering wait (§5 step 2), even for a lower-numbered PR waiting for `main` to
+   be green, but still runs the gate test.
 1. Merge with a merge commit: `merge_pull_request` (method `merge`) or
-   `gh pr merge <P> --merge --match-head-commit <sha>`, naming the head SHA.
+   `gh pr merge <P> --merge --match-head-commit <sha>`, naming the head SHA. Merge only a PR
+   whose base is `main` (`gh pr view <P> --json baseRefName` is `main`); a review-only PR (base
+   `review-base/<gate>`) is never merged, it is closed as step 4 says.
 2. Do not delete the branch or check that it was deleted: the repository deletes merged branches automatically.
-3. **Unblock dependents.** List the open issues labelled `work-unit` and `blocked` (label search,
+3. **Missed-gate backstop** (routine merges): re-read the open `work-unit` issues of `#<N>`'s
+   phase label and its tracking issue's open sub-issues, counted as in §5 step 2. If either set is empty
+   (the phase's: a phase gate; the tracking issue's: a milestone gate; usually both at once, which
+   is one review), a gate was missed (unless a review of that gate G is already open: then the
+   backstop does not fire for G, and a review fix issue of that review is never a gate issue; P6
+   "Gate issue", "Review fix issues"): open its review now as P6 "Gate issue" (3) describes (`review/<gate>-missed` at the merge commit,
+   against `review-base/<gate>`), one gate review at a time, and record no phase-gate row until
+   it is approved. That review PR is never merged. Its candidate head is its reviewed head (the
+   commit CodeRabbit last approved on it; for a split review, the gate-head SHA the area PRs
+   record as built-from), and CI, `main`'s last push CI, the last work-verifier `pass` and the
+   phase's automated gates must hold on that head before the approval is recorded. Then close
+   it out as P6 "Gate reviews" step 6 ("Missed gate") says, in place of step 4's gate-issue
+   close-out: close every review PR unmerged with a comment naming the reviewed head and linking
+   the review fix PRs, delete the review branches, and commit the gate's RUN_LOG row (with
+   `reviewed <reviewed head sha>`) on a fresh branch off `main` through an ordinary
+   documentation-only PR. Then **unblock dependents.** List the open issues labelled `work-unit` and `blocked` (label search,
    explicit paging) and re-check each one's "Depends on" list, whether or not it names `#<N>`
    (a dependency on a cancelled issue can be covered by a replacement issue). For each whose
    dependencies are now all satisfied (§1 step 2, replacements included), replace its `blocked`
@@ -353,7 +454,15 @@ and the P5 phase gate holds):
    and release this session's claim (`Released: merged in PR #<P>`).
    For a gate issue, also close every gate review PR without merging (comment with the merge
    commit), delete `review-base/<gate>` and any `review/<gate>-*` branches (leave them if the
-   proxy refuses), and record `reviewed <merge sha>` for the gate in the next PR's RUN_LOG row.
+   proxy refuses), and record `reviewed <reviewed head sha>` for the gate in the next PR's
+   RUN_LOG row, linking the merge commit separately (P6 "Gate reviews" steps 6 and 7). The
+   reviewed head is the commit CodeRabbit last reviewed and approved, never the merge commit:
+   capture it **before** the step 1 merge call with
+   `gh pr view <R> --json headRefOid,reviews --jq '{head: .headRefOid, approved: [.reviews[] | select(.author.login == "coderabbitai" and .state == "APPROVED") | .commit.oid] | last}'`
+   on the step-2 review PR `<R>` (`approved` must equal `head`, or `head` may be one
+   documentation-only commit adding the gate's RUN_LOG row on top of `approved`; record
+   `approved`); for a split review, record the gate-head SHA the approved area PRs record as
+   built-from. Do not read the head after the merge or use the merge commit.
 5. Remove the issue's worktree from the main checkout (if a worktree was used):
    `git worktree remove ../kilohertz-issue-<N>`.
 6. Tell the user: what merged, the PR link, the issues it unblocked, and the next ready issues

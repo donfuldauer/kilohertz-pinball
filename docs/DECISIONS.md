@@ -8747,6 +8747,48 @@ frame and an ordering hazard with the present).
 
 **Alternatives:** Keep clamping to 0 in `screen_motion` and return `None` only in the new function: rejected, the two would differ and the wrapper must equal the old behaviour for the same cameras.
 
+## #90 KP-010 — layout.toml element structs stay unchanged; styles bind from table.toml
+
+**Decision:** `LayoutManifest`, `Playfield`, `Wall`, `Post`, `Lane`, `Ramp`, `Deck`, `Insert` and `LampDef` gain no fields. Every new key lives in `table.toml` (`[theme]`, `[[materials]]`, `[[part_styles]]`, `[[parts]]`); a `layout.toml` element gets a style, a look (`material`) and a rotation through a `[[parts]]` entry with `bind = "<section>[<n>]"` (`walls`, `posts`, `lanes`, `ramps`, `decks`, `inserts`). Layout elements without a bound part resolve as parts too (kind `wall`, `post`, `lane_guide`, `wireform` or `lane_guide` by spline kind, `deck`, `insert`), named by their array path. The brief's `surface` key on walls and decks is replaced by the bound part's `material` under the same agreement rule (entry "Looks and plays agree for layout elements").
+**Rationale:** the brief allowed new optional fields on the layout structs on the premise that no struct literal of them exists outside pin_core. That premise is false: `grep -rnE "\b(Wall|Post|Lane|Ramp|Deck|Insert|LayoutManifest|Playfield)\s*\{" crates --include=*.rs` finds literals in `pin_tablegen` (`src/layout/tests.rs`, `tests/spec_4_3_invalid.rs`, `tests/random_layouts.rs`, `tests/clearance_props.rs`, `tests/fix_round1.rs`, `tests/ramp_entry.rs`, `tests/spec_4_3_bundle.rs`, `tests/fixtures/spec_4_3/support.rs`), and `pin_tablegen/src/layout/mod.rs` copies `Post` by value (`let p = self.layout.posts[i];`), so adding a `String` field would also remove `Copy`. `LampDef` literals exist in `crates/pin_core/tests/kp008_lamp_position.rs`, whose assertions this unit may not edit (R10). Adding a field to any of them breaks crates this pin_core-only, additive PR may not touch (R1, R2); the brief says existing tests win and the design adapts. Binding from `table.toml` keeps one place for every style and covers table elements and layout elements with one mechanism.
+**Alternatives:** add the fields and edit pin_tablegen's literals (outside the owned paths; a breaking contract change for its tests); a second layout file for part data (another schema with no consumer); `#[serde(flatten)]` wrappers (incompatible with `deny_unknown_fields`). A later contract change can add `id`/`style` keys to the layout structs once pin_tablegen builds them with `..Default::default()` (reported as a request).
+
+## #90 KP-010 — Key layout and legacy-key precedence
+
+**Decision:** `[[materials]]` and `[[part_styles]]` entries are flat tables; a style is `id`, `kind`, optional `base` and the style fields inline (one macro defines `StyleFields`, `PartStyleDef` and `StyleField` from one field list, so the key sets cannot drift). A `[[parts]]` entry is `id`, `kind`, `style`, `bind`, `position`, `rotation_deg`, `material` and an `overrides` table of the same optional fields as a style. Precedence: instance (`material`, `overrides`) > table style and its `base` chain > built-in style > kind default; the kind default is the built-in style whose id is the kind's name and is the root of every chain. A table style with a built-in id overrides it field by field and may not give `base` or change `kind`. For a `layout.toml` element its own keys are instance values that win over everything (post `radius` as diameter 2r and `rubber`, wall/deck `material`, insert `shape`/`size`, positions, points, deck `z`); a legacy value whose field the bound kind does not accept is dropped (a rubber ring bound to a post takes no diameter). Unset heights of posts, walls and lane guides resolve to `playfield.wall_height`. Parsing `table.toml` runs the full table-side resolution (names, chains, binds to table elements, unknown or missing `physical`); only the layout binds and the material-pair check need another file (`LayoutManifest::resolve_parts`, `TableManifest::check_physical_pairs`). The checks are skipped when a table has none of the new sections.
+**Rationale:** every style definition lives in `table.toml` (entry above), so everything a part names can be resolved at parse, and a table that parses has resolvable parts; field-by-field overrides follow #89's precedent; legacy keys winning keeps today's tables identical (REQ-BUILD-005).
+**Alternatives:** a nested `fields = { … }` table in style definitions (one more level for every style); deferring all name resolution to a separate call (lets broken tables parse); letting a style override a legacy key (changes what today's tables mean).
+
+## #90 KP-010 — [[parts]] plus bind instead of fields on mech, flipper, spline and switch
+
+**Decision:** mechs, flippers, lamps, splines and switches get styles from `[[parts]]` entries with `bind = "<id>"` or `"<section>:<id>"` (the qualified form resolves an id used in two sections; a plain id matching two is an error). Allowed kinds per element: bumper → `pop_bumper`, sling → `slingshot`, drop target, spinner and gate → the same kind, other mechs → `decoration`; flippers → `flipper_bat` and `flipper_rubber` (one of each); lamps insert / gi / flasher → `insert` / `gi_bulb` / `flasher_dome`; splines wireform → `wireform`, guide → `lane_guide` or `plastic_ramp`; switches target → `standup_target` or `drop_target`, spinner → `spinner`, ring → `pop_bumper`, others → `decoration`. One part per element. A bound part's position is the element's (a spline's part sits at the origin, its points being absolute); `position` may be given only when the element has none (a lamp or switch without one) and must be given then.
+**Rationale:** `MechDef`, `FlipperDef`, `SplineDef` and `SwitchDef` are built with struct literals in five other crates, so they cannot gain fields in this PR; a bind keeps the element as the single source of where it is and what it does, and the part as the source of how it looks.
+**Alternatives:** `style` fields on those structs (breaking); a bound part that overrides the element's position (two sources of truth).
+
+## #90 KP-010 — Built-in library and style names
+
+**Decision:** built-ins are data, loaded once (`OnceLock`) from `crates/pin_core/data/materials.toml` and `crates/pin_core/data/part_styles.toml` and validated as a whole (every kind has a default without `base`, every style resolves, every style material and ring size exists, every `physical` is an Appendix C name). Materials: the seven physical names (`physical` = themselves; colours, metallic, roughness and alpha are the generator's flat placeholder materials converted to sRGB), `chrome`, `brushed_steel`, `brass`, `rubber_black`, `rubber_white`, `rubber_red`, `rubber_blue`, `acrylic_clear`, `plastic_white`, `plastic_black`, `plastic_translucent`, `plastic_uv`, `ceramic_pearl`, `wood_clearcoat`, `wood_painted`, and the visual-only `insert_lens` and `lamp_lens`. Styles: one default per kind (id = kind name) plus `post_chrome`, `post_rubber`, `rubber_ring_white`, `rubber_ring_red`, `flipper_rubber_red`, `wireform_chrome`, `plastic_ramp_clear`, `wall_painted`. Ring sizes `ring_8` … `ring_76`, named by inner diameter in mm (8.0 to 76.2 mm, sections 3.2 / 4.8 mm). Defaults that the generator has: post `steel` (rubber posts play as `rubber` through their own key), height unset (= `wall_height`); lane guide and wireform `steel`; wireform tube 1.5 mm, 8 sides; wall `wood`, deck `acrylic`; insert lift 0.1 mm. Other numbers (bumper 76 mm, star post 16 mm with 8 points, targets 25 × 30 mm …) are design values. The kind list is the REQ-BUILD-003 list plus `wall`, `lane_guide`, `deck` (a raised `[[decks]]` level, ball-touchable, which no listed kind describes) and `decoration`; ball-touchable kinds are all but `plastic`, `gi_bulb`, `flasher_dome`, `insert` and `decoration`. Physical names stay a `String` in `MaterialDef` so an unknown one is reported when a part uses it, naming the part.
+**Rationale:** data, not code (REQ-BUILD-001, #89 precedent); generic lower-case names; defaults that reproduce the generator (REQ-BUILD-005).
+**Alternatives:** mapping decks to `plastic_ramp` (a different part) or `plastic` (not ball-touchable); hard-coded Rust tables; typing `physical` as `Material` (an unknown name would be a parse error that cannot name the part using it).
+
+## #90 KP-010 — Rotation convention
+
+**Decision:** `rotation_deg = [rx, ry, rz]`, degrees, rotations about the fixed playfield axes x, y, z applied in that order (z last), each counter-clockwise looking from the positive axis toward the origin; a part-local point p maps to `position + Rz(rz)·Ry(ry)·Rx(rx)·p` (right-handed playfield frame: x across from the left edge, y up the table, z up from the surface). Default `[0, 0, 0]`; each angle within ±360°, each coordinate within ±5000 mm (the generator's limit). `Placement::rotation_matrix` uses `libm` in `f64`. A scalar yaw is not accepted.
+**Rationale:** three angles give z-and-rotation placement for plastics, flashers and decorations (REQ-BUILD-002); fixed-axis x-y-z with z last equals intrinsic yaw-pitch-roll, the common convention, and the common case (a yaw only) is just `rz`.
+**Alternatives:** yaw plus tilt (cannot express a roll); quaternions (not hand-editable); intrinsic z-y-x written in that order (the same matrix but easier to misread).
+
+## #90 KP-010 — Looks and plays agree for layout elements
+
+**Decision:** for a wall, post or deck the element's own key fixes the physical material (as the generator does today). Its look is the bound part's `material`, else the named style's material, and must name a library material whose `physical` equals the element's (an error naming the part, the material and both physicals otherwise). When no style is named, the kind default's material is used only if it plays the same; otherwise the element's physical name is used (a rubber post resolves to `rubber`, a steel post to `steel`, walls and decks to their own material). Lane guides and ramps have no legacy material key and follow normal precedence (default `steel`).
+**Rationale:** "a part that looks like rubber also plays like rubber" (REQ-BUILD-004) without letting a style silently change how today's tables play.
+**Alternatives:** a separate `surface` key on walls and decks (impossible without struct changes); letting the style's physical material win (changes the generator's input semantics behind its back).
+
+## #90 KP-010 — Theme and palette precedence
+
+**Decision:** `[theme]` has `title` (default `meta.name`), `palette` (1 to 16 `#rrggbb`, each validated, errors name `theme.palette[i]`; when present it replaces `meta.palette` for the art generators), `motif` (an id up to 32 characters, default `geometric`) and `fonts` (role id → font name, at most 8, names of letters, digits, space, `-`, `_`, `.` only, so no paths). `TableManifest::effective_theme()` returns the resolved `Theme`; without `theme.palette` it parses `meta.palette` and skips entries that are not colours, because `meta.palette` stays unvalidated so today's tables behave identically. An empty `[theme]` is allowed and equals no theme.
+**Rationale:** one place for the art generators to read; no change to how existing tables parse.
+**Alternatives:** validating `meta.palette` (could reject a table that parses today); merging the two palettes (ambiguous order).
+
 ## #86 — Telemetry is encoded on the sim thread
 
 **Decision:** The app encodes UDP telemetry on the sim thread: `TableSim::step_1ms` fills a `TelemetryState` through a `TelemetryFeed` (`pin_app::orchestrator`) after the sim step and pushes the encoded datagrams through `pin_audio::telemetry`'s wait-free ring to the `pin-telemetry` sender thread (1 ms poll), opened per engine by `open_telemetry` before the sim thread starts and stopped after it was joined. A failed `push_batch` calls `force_full_state` (protocol §4 rule 6) and is counted.
@@ -9234,6 +9276,107 @@ weakened).
 **Rationale:** `show_rows` needs one constant height. Computing it from the active text styles keeps the row legible at every `ui_scale`. Badges that do not fit are shown in full, wrapped, in the details column, so nothing is lost, and the existing layout tests (no text beyond the panel's inner edge) still hold.
 **Alternatives:** Wrapped badge rows of varying height (rejected: they cannot be virtualised with `show_rows`). A fixed height in points regardless of style (rejected: it would clip text if the style changes).
 
+## #180 — Web audio ABI, record format and pending list
+
+**Decision:** The `pwa_*` C ABI and the 16-byte command record are exactly as the brief fixes them, with no deviations. Four points the brief left open: (1) `pwa_submit` and `pwa_trigger` count as "accepted" only the records that entered the pending list. A valid record dropped because the list is full counts in stat 0, not in the return value, so for every submit `returned + Δstat0 + Δstat1 = records offered` (a trailing partial record included). (2) `pwa_trigger` with an id above 65535 counts in stat 1 (rejected), like the same record sent through `pwa_submit`. (3) Every function also accepts a null engine pointer and then does nothing: it returns null, 0 or NaN, and `pwa_register` returns `-6` (an added code that a pointer from `pwa_new` can never produce). (4) The pending list has 256 entries (the same as the command buffer, so one full `pwa_submit` always fits an empty list). It is kept sorted by (effective quantum, arrival) with a stable insert into a `Vec` whose capacity is never exceeded, so neither the insert nor the release allocates. `pwa_stage` reserves its growth with `try_reserve_exact` and returns null when the memory cannot be had, so a huge request on wasm32 fails cleanly and does not abort.
+**Rationale:** "1 = accepted, 0 = rejected or dropped" for `pwa_trigger` already treats a drop as not accepted, and `pwa_submit` follows the same rule. The null-pointer guard costs one branch per call and turns a host bug into a no-op rather than a wasm trap. 256 entries cover 64 quanta (about 170 ms at 48 kHz) of a heavy trigger load.
+**Alternatives:** Counting dropped records as accepted (rejected: `pwa_trigger` says otherwise). Trapping on null (rejected: a panic in wasm is an abort and kills the audio for the page). A binary heap for the pending list (rejected: not stable for equal quanta without an extra sequence key, and not needed at 256 entries).
+
+## #180 — Web audio wasm built with default flags
+
+**Decision:** `pin_web_audio.wasm` is built with `cargo build -p pin_web_audio --release --target wasm32-unknown-unknown`: no RUSTFLAGS, no `+simd128`, and no profile overrides (a member crate cannot set profiles, and `panic = "abort"` is already the wasm32-unknown-unknown behaviour). The browser test's nested build also strips `RUSTFLAGS`, `CARGO_ENCODED_RUSTFLAGS` and the coverage wrappers, so it builds the same module even under `cargo llvm-cov`.
+**Rationale:** Bit-for-bit parity with native `Mixer::render` (R3) holds with the default flags. The Chromium test shows the same digest, `a08428a4c4bc78aa`, from the worklet, from the fallback and from native x86_64. The module has no imports, its only exports are `memory` and the nine `pwa_*` functions, and it is 45 KiB. `simd128` would only matter for speed. It is not needed for one 128-frame quantum at a time, and an explicit SIMD feature is the kind of width-dependent float change R3 asks us to avoid.
+**Alternatives:** Building with `-C target-feature=+simd128` like the S6 spike (rejected: no measured need, and one more flag for every build and CI job to carry).
+
+## #180 — Web audio fallback transport and block queue
+
+**Decision:** When the worklet cannot instantiate wasm (it posts `{type:'error'}`, or `addModule` or construction throws), `audio.js` instantiates the same wasm on the main thread with the asynchronous `WebAssembly.instantiate` and renders 128-frame quanta through the same ABI. It posts each quantum to the JS-only `pin-web-audio-fallback` processor as one planar block (128 left floats, then 128 right) in a transferred `ArrayBuffer`. There is no SharedArrayBuffer, so COOP/COEP is never needed (D43). The processor copies blocks into preallocated storage of `maxBlocks` blocks. `createWebAudio` takes an optional `maxBlocks`: 64 by default for a realtime context, and for an `OfflineAudioContext` the context length in quanta (at least 64), so `prerender` of a whole offline render fits. `prerender(n)` returns a Promise that resolves after a stats round trip to the processor, and `stats()` makes the same round trip first. Awaiting either therefore proves that every earlier message has reached the processor, which makes the offline render deterministic. The realtime pump is `setInterval` every 10 ms. It estimates the blocks consumed from `ctx.currentTime` and keeps at least 8 queued.
+**Rationale:** A transferred postMessage is the only cross-thread transport that works under the strict CSP with no cross-origin isolation. A planar layout matches the processor's output arrays, so the copy is two straight loops. The round-trip barrier uses the port's in-order delivery and needs no timer.
+**Alternatives:** A SharedArrayBuffer ring (rejected: it needs COOP/COEP, which D43 excludes). Interleaved blocks (rejected: it needs an extra deinterleave in the processor). Pumping from `requestAnimationFrame` (rejected by the brief: rAF stops in background tabs).
+
+## #180 — Gesture test: context created outside page.evaluate
+
+**Decision:** The Chromium gesture test creates its `AudioContext` from the page's module script at load time (`wa_index.html?gesture`), not from `page.evaluate`. It asserts `suspended` at creation and again 300 ms later, then clicks with `page.mouse.click` and asserts `running`, together with the `pin_web_audio latency:` console line. The browser is launched with Playwright's default arguments (no autoplay flag).
+**Rationale:** Playwright runs `page.evaluate` with a user gesture (`navigator.userActivation.isActive` is true inside it). A context created there starts `running` under every autoplay policy, which is what the first attempt showed. A context created at module load has no activation, so the default policy keeps it `suspended` until the real click, which is what REQ-WEB-022 "starts on the first user gesture" needs shown.
+**Alternatives:** Forcing `--autoplay-policy=user-gesture-required` (rejected: it did not help, because the evaluate gesture still counts, and it is not the default policy). Checking only that `resume` is called (rejected: it does not show the browser's real gating).
+
+## #180 — Worklet stats reply carries quantum sizes
+
+**Decision:** The worklet's `{type:'stats'}` reply carries `stats: [stat0..stat8]` and also `quantumFrames: {min, max}` and `processCalls`, both taken from `process`. The Chromium test uses them to assert that every quantum is 128 frames (600 calls, min = max = 128). The worklet itself does not compute a digest. The digest is computed in the page from the rendered `AudioBuffer`, and the brief makes the in-worklet digest optional.
+**Rationale:** The quantum size is checked where it happens and costs two compares per quantum. Adding hashing to the shipped worklet would put test code in production.
+**Alternatives:** A test-only worklet with a digest, as in S6 (rejected: the test would then not exercise the shipped `worklet.js`).
+
+## #180 (tester) — "`at` in the past" tested by suspending the offline context
+
+**Decision:** The Chromium protocol test checks a `cmds` record with `at` in the past by suspending the `OfflineAudioContext` at exactly 1.0 s (quantum 375 at 48 kHz, a time that is exact in binary). While the context is suspended, the test reads the worklet's stats (quantum index 375, 48 000 frames), posts one record with `at = 10`, waits for a stats round trip and resumes. The expected digest is native S6 plus the same trigger at quantum 375. Records posted before `startRendering()` use `at = quantum` (the S6 script), and the brief's "next quantum" and past-`at` cases at quantum 0 are covered natively in `spec_kp086_protocol.rs`.
+**Rationale:** Before the first render q = 0, so no `at` is in the past at quantum 0, and "apply at quantum 0" cannot tell a past `at` from a present one. A suspend at a quantum boundary is the only black-box way to post a message at a known q in an offline render. 1.0 s avoids rounding of the suspend time to a different quantum.
+**Alternatives:** Treating `at = 0` posted before rendering as "past" (rejected: it is the present quantum and proves nothing). A realtime context (rejected: q at arrival is not deterministic).
+
+## #180 (tester) — Spec model counts only records that enter the pending list as accepted
+
+**Decision:** The independent model in `tests/spec_kp086/oracle.rs` returns from `pwa_submit` and `pwa_trigger` only the records that entered the pending list. A valid record dropped because the list holds 256 entries counts in stat 0, not in the return value.
+**Rationale:** The brief's `pwa_trigger` says "1 accepted, 0 rejected or dropped", so a dropped record is not accepted, and `pwa_submit` "returns the number accepted" under the same meaning.
+**Alternatives:** Counting a dropped record as accepted (rejected: it contradicts the `pwa_trigger` contract).
+
+## #180 (tester) — Gesture test context created at page load
+
+**Decision:** The gesture test page (`/?gesture`) creates its realtime `AudioContext` and calls `resumeOnGesture(ctx, document)` from the module script at load time, not from `page.evaluate`. The browser is launched with Playwright's default arguments.
+**Rationale:** Playwright runs `page.evaluate` with a user activation, so a context created there starts `running` under the default autoplay policy. The first run showed `running` before any input. A context created at load has no activation, so the default policy keeps it `suspended` until the real `page.mouse.click`, which is what "starts on the first user gesture" needs shown.
+**Alternatives:** `--autoplay-policy=user-gesture-required` (rejected: the brief asks for the default policy, and the evaluate activation would still count).
+
+## #180 — Invalid wasm rejects createWebAudio; fallback only when the worklet cannot run the module
+
+**Decision:** `createWebAudio` rejects with an error when the mixer wasm is invalid. The worklet
+processor posts exactly one `{type:'error', error:<string>}` and outputs silence. The main-thread
+fallback (U6) is selected only when the worklet cannot run the module (for example `worklet.js`
+cannot load), and its output still equals native S6 bit for bit.
+
+**Rationale:** The fallback is for browsers that cannot instantiate wasm inside the worklet. It runs
+the same module on the main thread, so an invalid module cannot be rescued there. Silently
+resolving would hide a broken build.
+
+**Alternatives:** Resolve with a silent fallback: rejected, it hides a corrupt artifact.
+## #164 KP-070 — Ownership extensions used for the backend feature split
+
+**Decision:** Besides the owned files, the unit made exactly these edits, each the minimum the feature split needs. `lua/api.rs`: the RNG helpers `next_u64`, `project`, `range`, `unit_float` are deleted and imported from `crate::rng` (`project` and `pin_core::{Pcg32, Rng}` only under `#[cfg(test)]`, because only the inline tests still name them). `wasm/host.rs`: the one import `crate::lua::api::range` became `crate::rng::range`. `lua/sandbox.rs`: one `#[cfg(feature = "wasmtime")]` on `syntax_check`, whose only caller is the hot-reload module. `wasm/limits.rs`: `wasmparser` is imported directly instead of `wasmtime::wasmparser`; `super::EXPORTS` became `super::EXPORT_NAMES` (the re-export check only needs the names); the WAT branch of `precheck` and the `truncated` helper it uses are gated on `wasmtime` (see "Pre-scan without wasmtime" below). No cost, limit or message changed. `crates/pin_script/Cargo.toml` lists the 26 existing suites under `[[test]]` with `required-features = ["lua", "wasmtime"]`, so `--no-default-features` builds skip them; with the default features they build and run unmodified.
+**Rationale:** The brief allows these files for import paths and `#[cfg]` attributes only. `next_u64` must stay reachable from `lua/api.rs` (`math.random(0)` draws a raw 64-bit value), so it is `pub(crate)` in `rng.rs` rather than private. The existing suites drive both native backends and may not be edited, so the manifest is the only place to keep `cargo test -p pin_script --no-default-features` compiling.
+**Alternatives:** Keeping a private `next_u64` and calling `rng.next_u64()` in `api.rs` (rejected: an edit beyond imports). Per-suite feature sets (rejected: several suites mix both backends through shared support modules; one rule is simpler and loses nothing, since those suites run with the defaults in CI).
+
+## #164 KP-070 — Hot-reload gate
+
+**Decision:** `lua::reload` (the notify file watcher and `reload::syntax_check`) is compiled when `lua` and `wasmtime` are both on (`#[cfg(feature = "wasmtime")]` inside the `lua` module). The `wasmtime` feature carries `notify`.
+**Rationale:** The brief puts notify in the `wasmtime` feature. The web build has no file system to watch, and a separate `notify` feature would add a fourth switch for no current user. The default feature set keeps hot reload exactly as before.
+**Alternatives:** A separate `hot-reload` feature carrying notify (rejected: not asked for; a later unit can split it off without breaking the default). Putting notify under `lua` (rejected: contradicts the brief's feature lists and would pull a native-only watcher into the wasm32 Lua build).
+
+## #164 KP-070 — Module layout: `wasm` always built, `lua` stub, `EXPORT_NAMES`
+
+**Decision:** `pin_script::wasm` (the existing `wasm/mod.rs`) is always compiled. Its wasmtime parts (`host`, the engine, `PreparedModule`, `WasmScriptBackend`, the private helpers and the unit tests) carry `#[cfg(feature = "wasmtime")]` item by item. The engine-neutral parts stay unconditional: `WasmConfig` (re-exported from `crate::config`), `pub use limits::*`, the public limits (`MAX_STATE_BYTES`, `MAX_TABLES`, `MAX_TABLE_ELEMENTS`, `MAX_WASM_STACK_BYTES`, `MIN_HOST_STACK_BYTES`), `load` and a new private `EXPORT_NAMES: [&str; 6]`. `EXPORTS` (names plus ABI types, which use `host::V`) is wasmtime-only and takes its names from `EXPORT_NAMES`, so the list exists once. With `lua` off, `lib.rs` declares an inline stub `pub mod lua { pub use crate::config::LuaConfig; }`. `NameTables::lua_tables` is built when `lua` or `wasmtime` is on (the Wasm host also uses it).
+**Rationale:** The pre-scan must keep its path (`pin_script::wasm::check_limits` and friends), and its `super::` imports need one parent module under every feature set. Gating items in place keeps the diff small and every path unchanged, and it avoids a second copy of the module tree or of the export list.
+**Alternatives:** A `#[path]` stub module for `wasm` (rejected by the brief, and it would duplicate `load` and the names). Moving the backend into an inline submodule (rejected: re-indents about 800 lines of a file other units edit). Moving `EXPORTS` and `V` into `limits.rs` (rejected: `V` lives in `host.rs`, which this unit may only change by one import).
+
+## #164 KP-070 — Pre-scan without wasmtime: binary modules only
+
+**Decision:** With `wasmtime` off, `check_limits` (and `precheck`) accepts binary modules only. Text input returns `ScriptError::Load("module is not a Wasm binary (WAT text needs the `wasmtime` feature)")`. With `wasmtime` on, the WAT path is byte-for-byte the old one. `wasmparser` and `wasm-encoder` 0.261.0 are plain direct dependencies with their default features, which equal the features wasmtime already enables on that copy (`std`, `validate`, `features`, `component-model`, `hash-collections`, `simd`, `serde`), so the native feature set does not change. `wasmtime` keeps `reexport-wasmparser` because the existing suites name `wasmtime::wasmparser`.
+**Rationale:** The brief puts `wat` in the `wasmtime` feature, and web rules ship as binaries. Rejecting text with a clear load error is safe and keeps the scan engine-neutral.
+**Alternatives:** Making `wat` unconditional (rejected: the brief's feature lists, and it adds a large parser to the web module). Dropping `reexport-wasmparser` (rejected: `tests/wasm_operator_sweep.rs` fails to compile without it).
+
+## #164 KP-070 — `rng` helpers are public
+
+**Decision:** `pin_script::rng::{project, range, unit_float}` are `pub` with rustdoc, and their bodies and signatures are unchanged from `lua/api.rs`. `next_u64` is `pub(crate)`.
+**Rationale:** Lua `math.random` / `pinball.random` and the Wasm `pinball.random` import already draw through these helpers. The web backend (a later unit, possibly in another crate) and the black-box spec tests need the same functions to stay bit-identical (R3). `next_u64` is a one-line wrapper of `pin_core::Rng::next_u64` and adds nothing to the public API.
+**Alternatives:** `pub(crate)` (rejected: the web host core and tests outside the crate could not reuse them). A public `next_u64` (rejected: callers use `Rng::next_u64` directly).
+
+## #164 KP-070 — `TickBudget::begin_tick` semantics
+
+**Decision:** `TickBudget` stores the units left and the tick of the last `begin_tick` call (`Option<u64>`, `None` for a new budget). `begin_tick(t)` refills to `TICK_BUDGET_UNITS` when `t` differs from that tick, including an earlier tick (a rewound or restored sim) and the first call. A repeated call with the same `t` changes nothing. `reset()` refills and keeps the remembered tick. `grant(x) = min(x, left)`, and `consume` saturates at 0.
+**Rationale:** W11 calls `begin_tick(view.tick)` at the start of every callback, so whichever of a tick's `on_switch_edge` calls or `on_tick` runs first opens the tick's allowance, and later callbacks of the same tick share it (D45). Refilling on any change, not only on an increase, means a sim that restores or rewinds its tick counter can never be starved. The tick is `Option` so that tick 0 also refills on the first call.
+**Alternatives:** Refilling only when `t` increases (rejected: a restored replay could keep an exhausted budget). An explicit `end_tick` (rejected: the backend does not see the end of a tick; the next tick's first callback is the boundary).
+
+## #164 KP-070 — Web dependency pins (wasm-smith 0.261.0, arbitrary 1.5.0, wasmi 2.0.2 yanked)
+
+**Decision:** The pins are wasmi `=2.0.2` (default features off; `std`, `validate`, `auto-dispatch`, `deterministic`), wasmparser and wasm-encoder `=0.261.0`, wasm-bindgen `=0.2.130`, js-sys and web-sys `=0.3.107`, wasm-bindgen-futures `=0.4.80`, wasm-smith `=0.261.0` (a pin_script dev-dependency), and arbitrary `=1.5.0`. They are in root `[workspace.dependencies]`, `versions.toml` `[crates]` (wasmi's features under `[features]`), `spikes/Cargo.toml` and `spikes/Cargo.lock`, each with a compile and trivial-use check in `spikes/dep_smoke`. wasm-smith 0.261.0 is the only wasm-smith release that requires wasm-encoder `^0.261.0` (0.262 and 0.263 need their own wasm-tools releases), so it adds no wasmparser or wasm-encoder copy. Its `Module::new` takes an `arbitrary::Unstructured` and the crate does not re-export `arbitrary`, so `arbitrary` is pinned at the version wasm-smith resolves (1.5.0). wasmi 2.0.2 brings its own wasmparser 0.228.0, as the web spikes recorded. **wasmi 2.0.0–2.0.2 were yanked upstream when 2.0.3 shipped (2026-11-24).** The lockfiles hold 2.0.2 (and wasmi_core, wasmi_ir, wasmi_collections 2.0.2) through `cargo update -p <crate> --precise 2.0.2`, which cargo allows for yanked versions; `=2.0.2` then resolves from the lockfile.
+**Rationale:** SPEC D10 and §4 Phase 9 name wasmi 2.0.2, the version the spikes verified, and the brief requires it exactly. 2.0.3 fixes memory-unsafe `v128.store8_lane` / `v128.store16_lane` execution when `simd` is on without `memory64`. This unit enables neither feature and adds no wasmi code, so the defect cannot be reached here. 2.0.3 also makes `TrapCode` errors allocation-free, which matters for REQ-WEB-003 once the backend exists. The version is a SPEC statement, so moving it is a `[P8 spec]` queue line, and the backend unit can then bump the pin.
+**Alternatives:** Pinning 2.0.3 now (rejected: contradicts SPEC and the brief, and it was not spike-verified). Leaving `arbitrary` out (rejected: wasm-smith cannot be driven without it). wasm-smith 0.263.0 (rejected: it requires wasm-encoder 0.263, a second copy next to the 0.261 direct dependency).
 
 ## #149 — Late snapshot latch; check b gates the raw count
 
@@ -9311,6 +9454,1749 @@ what the brief requires, is asserted in full.
 **Alternatives:** Generate only timelines with a checked press and at most ten failures: rejected,
 it narrows the property; assert every failing press is named: rejected, it contradicts the
 existing cap.
+## #136 KP-055 — pin_tablegen command line: `--backbox` and `build`
+
+**Decision:** The layout command gains `--backbox <backbox_layout.toml>`
+(`pin_tablegen <layout.toml> --table <table.toml> --out <dir> [--force] [--backbox <file>]`): after
+`generate` it reads the file (the same 4 MiB bounded read), runs `parse_backbox_layout_bytes`,
+`generate_backbox` on the merged manifest and the VUK aim, and writes `playfield.glb`,
+`backbox.glb`, `backbox_colliders.glb` and one merged `table.toml` together (staged, under the
+`.tablegen-lock` lock, `table.toml` written once). Nothing is written when any step fails; the N4
+guard against overwriting a hand-written base applies on both paths; without `--backbox` the output
+is unchanged. A new subcommand `pin_tablegen build <src_dir> --out <out_dir>`
+(`pin_tablegen::backbox::build_from`, `run_build_cli`) builds a whole table bundle from a source
+folder: layout, table and backbox as above, then the `rules.lua`, `backglass.toml`, `layout.toml`,
+`glass.toml` copies plus every regular `display/*.toml` file (plain names read from `read_dir`,
+sorted; symlinks and subdirectories are skipped, a symlinked fixed source is refused), then
+`pin_assetgen::generate_kit` with the base table's `meta.name` as title, its palette and seed 0.
+The kit title is taken from `meta.name` because it equals "Feature Lab" for Feature Lab (no
+`--title` option). The library code lives in `crates/pin_tablegen/src/backbox/cli.rs`;
+`pin_tablegen` gains the internal dependency `pin_assetgen`.
+**Rationale:** The example existed only because the CLI could not read `backbox_layout.toml`
+("6.4 — build path"); a `build` subcommand keeps the placeholder kit inside the one build, so the
+bundle the tests build equals `build.sh`'s, and `build.sh` no longer builds pin_app (no SDL3
+headers). `pin_tablegen build` used to be read as a layout path named `build`; a layout file named
+exactly `build` must now be passed as `./build`.
+**Alternatives:** `build.sh` chaining the layout command with `--backbox`, file copies in shell and
+`pin_assetgen` (two implementations of the build, tests could not share it); a `--title` option
+(not needed while `meta.name` gives the same bytes).
+
+## #136 KP-055 — VUK aim is CLI logic, not backbox_layout.toml data
+
+**Decision:** `VUK_LATERAL_M_S` (0.35), `VUK_RISE_M_S` (2.1), `vuk_eject` and `aim_backbox_vuk`
+move unchanged (same `libm::atan2f` and `libm::hypot` operand order) into
+`pin_tablegen::backbox::cli` and are applied whenever `--backbox` is given (also by `build`).
+**Rationale:** Bit-for-bit the example's arithmetic, so the bundle and replay hashes are unchanged;
+it now sits under pin_tablegen's std-transcendental and min/max clippy ban (D9, "w8g-e"), with no
+`allow`. The generator still leaves the eject unset; the aim stays a build step as in "6.4 —
+backbox VUK aimed through the entry transition".
+**Alternatives:** An optional `[backbox.vuk]` data block in `backbox_layout.toml` (a schema change
+of a closed, `deny_unknown_fields` file and a generator change, both outside this issue; may come
+later if a second table needs a different aim).
+
+## #136 KP-055 — table.toml header comment kept byte-identical
+
+**Decision:** The merged `table.toml` written with a backbox keeps the exact comment line the
+example wrote, `# Backbox from backbox_layout.toml (build_feature_lab example).`, although the
+example is gone. Consequently `grep -rn build_feature_lab crates/` still finds that string literal
+in `crates/pin_tablegen/src/backbox/cli.rs`, and the pin_app test-support wrapper keeps the
+function name `build_feature_lab_bundle` (brief item 4); the retirement check is that no file,
+`[[example]]`, script or command refers to the example (`grep -rnw build_feature_lab` outside the
+literal finds nothing).
+**Rationale:** The acceptance criterion is byte-identity with the parent commit's bundle so replay
+hashes do not change; rewording the comment would change `table.toml`'s bytes.
+**Alternatives:** Reword the comment and re-baseline the golden digests (breaks acceptance 1 and
+needs a separate re-baseline); rename the test wrapper (the brief names it).
+
+## #136 KP-055 — Golden digests of the Feature Lab bundle
+
+**Decision:** `crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` holds one line per
+file (`<relative path> <len> <fnv1a64 hex>`, sorted, 55 files including `.tablegen-lock` and
+`rules.wasm`) of the bundle `tables/feature_lab/build.sh` wrote with the unmodified example at
+e87b2c7. `tests/backbox_cli.rs` builds with `pin_tablegen build`, adds build.sh's `rules.wasm` copy,
+and fails on a missing, extra or different file. The digests are regenerated only from a build
+whose output change is intended (a re-baseline in its own PR), never from new code to make it pass.
+**Rationale:** A hand-written FNV-1a needs no new dependency and a 55-line fixture is reviewable;
+storing the whole bundle would add ~2 MB of binaries.
+**Alternatives:** Commit the reference bundle (large); compare only the generated files (misses
+the copies and the kit).
+
+## #136 KP-055 — Supersedes "6.4 — build path (example, because the CLI lacks backbox)"
+
+**Decision:** The `build_feature_lab` example of pin_app is retired. `tables/feature_lab/build.sh`
+runs `cargo run -q -p pin_tablegen -- build . --out <out>`, copies `rules.wasm` and runs
+`pin_tablegen validate`; pin_app's tests build the bundle through `pin_tablegen::backbox::build_from`
+(`tests/feature_lab_support` keeps a small `build` wrapper module). The rest of the 6.4 build
+decision (what the build contains) stands.
+**Rationale:** The premise of the old entry (the CLI cannot read `backbox_layout.toml`) no longer
+holds.
+**Alternatives:** Keep the example as a thin wrapper (keeps the SDL3 build-header requirement for
+build.sh).
+
+## #209 KP-100 — diagnostic workflow design
+
+**Decision:** Phase 1 of #209 adds one stand-alone workflow, `.github/workflows/diag-srgb-blend-warp.yml`.
+It triggers only on `workflow_dispatch` (input `runs`, default 50; a push run uses 200) and on a push to an
+`issue/209-*` branch that changes the workflow file itself; it has no `pull_request` trigger, is
+not referenced from `ci.yml` and is not a required check. The push trigger stays after merge. A
+`build` job compiles the unmodified `srgb_blend_gpu` test binary once (`cargo test --no-run
+--message-format=json`, exe and pdb uploaded as an artifact); a `diagnose` job runs that exe
+directly, from `crates/pin_render` with the CI env, on four separate windows-latest runners
+(matrix `as-is`, `serial` = `--test-threads=1`, `validation` = `WGPU_VALIDATION=1 WGPU_DEBUG=1`,
+`pageheap` = full page heap under cdb). Every diagnostic step exits 0 whether tests pass or fail;
+only infrastructure errors (missing exe, log directory, Debugging Tools for the page-heap leg,
+page heap not set or not undone) fail it. Page heap is enabled with `gflags /p /enable <exe file
+name> /full` for that one image name and disabled in an `if: always()` step.
+
+Details fixed by this entry:
+- Exit codes are recorded as uint32 hex. RESULT classes are disjoint and add up to `runs`:
+  `pass` = exit 0 and a libtest `test result: ok.` line in the run's output (exit 0 without one
+  means the tests did not run and counts as `other_exit`), `fail` = 0x00000065 (libtest's
+  test-failure exit 101), `heap_corruption` = 0xC0000374, `timeout` = killed after 300 s,
+  `other_exit` = anything else. The RESULT line also
+  carries `runs_with_FAILED_or_panic_lines` and `requested`, plus `stopped=` when the loop stops
+  early. The loop stops starting runs 82 min after the job starts, so the logs are still uploaded
+  within the 90 min cap.
+- cdb runs without `-g`. The initial breakpoint is kept, so the `-c` commands are run at a
+  documented prompt before the debuggee runs (it is unclear whether `-c` runs before the
+  debuggee when `-g` skips that breakpoint). `-G` stays. The commands go through a script file
+  (`-c "$$><file"`), so no quotes nest inside a command-line argument. The brief's `c0000005`
+  handler is the same event as `av`, so a second `sxe` for it would only overwrite the `av`
+  command. It is replaced by `0xc0000409` (fail-fast), plus `bpe` (page-heap and verifier
+  breaks) and `epr` with `.lastevent` to recover the debuggee's exit code. cdb's stdin is closed,
+  so it cannot wait at a prompt.
+- The validation leg also runs the exe 3 extra times under cdb when cdb is available. Without a
+  logger installed, wgpu does not print the D3D12 debug layer's OutputDebugString text, but a
+  debugger receives it. These runs are counted separately (`dbg_runs`, `dbg_d3d12_errors`).
+- Evidence in the job log (the per-run artifacts cannot be downloaded from the agent
+  environment): every run line and `summary.tsv` row carries `tests=<passed>/<failed>/<ignored>`
+  from libtest's `test result:` line (`none` if absent; a `FAILED.` result line is reported too
+  but is not a pass) and `adapter="<text after 'adapter: '>"` (`none` if absent). The RESULT line
+  adds `adapters=<distinct adapters joined by ;>` and `tests_passed_total=<sum>`. The expected
+  passed count is not hard-coded.
+- Run count: `workflow_dispatch` keeps the default 50; a `push` run (empty `runs` input) uses 200
+  for as-is, serial and validation, for more evidence against the ~1/58 historic failure rate.
+  Pageheap stays at min(N, 20). The 82 min budget check before each run still bounds the loop.
+- The adapter line is matched as `] adapter:` because `context_for_tests` prints it as
+  `[<test name>] adapter: …`.
+
+**Rationale:** The trigger set keeps this workflow off every PR (R10 and SPEC §8: a diagnostic
+never gates or masks CI). After merge the `issue/209-*` branch is gone, so the push trigger cannot
+fire, and the path filter limits it to edits of this file. Keeping it costs nothing, and a later
+dispatch from `main` still works. Running the built exe directly, rather than `cargo test` 50
+times, gives the exact process exit code (cargo reports a child's crash in its own words and its
+own exit status), avoids 50 rebuild checks, and tests the same binary in every leg and run. Four
+runners keep each mode's results independent: page heap, the debug layer and a debugger cannot
+change the other legs' timing or heap. Exit 0 on test failure is deliberate, because the failure
+is the datum being collected; a red run would only mean the diagnosis is broken. Limiting page
+heap to the one image name keeps cargo, rustc and the runner's tools at normal speed, and the
+`always()` undo leaves the runner as it was.
+
+**Alternatives:**
+- A `pull_request` trigger or a `ci.yml` job: rejected, because it would run (and could fail)
+  on every PR, and `ci.yml` is owned by another open PR.
+- Removing the push trigger at merge: rejected; after merge it is inert and only adds a follow-up
+  edit.
+- `cargo test` in a loop: rejected (masked exit codes, cargo overhead).
+- One job running all modes in sequence: rejected (modes interfere; one 90 min cap).
+- Failing the job when a test fails: rejected (it hides the comparison between legs).
+- System-wide page heap or Application Verifier: rejected (it slows every process and adds checks
+  outside the hypothesis).
+- Passing the cdb commands inline with escaped quotes: rejected, because whether the nested
+  quoting survives depends on cdb's own command-line parsing, which cannot be checked from Linux.
+
+## #209 KP-100 — WARP srgb_blend_gpu heap corruption: findings
+
+Failure under diagnosis: `ci` run 45721320162, job 139580336913, where two `srgb_blend_gpu` tests
+FAILED at +0.628 s and the process then exited with 0xc0000374 (STATUS_HEAP_CORRUPTION). Re-run
+job 139597766656 passed. Diagnostic workflow: `.github/workflows/diag-srgb-blend-warp.yml`.
+
+Both runs used the same runner image as the original failure (ImageOS win25-vs2026, ImageVersion
+20261116.315.1, Windows Server 2025 Datacenter 10.0.26100), wgpu v30.0.1, rustc 1.97.0, adapter
+Microsoft Basic Render Driver (Dx12, Cpu). The D3D12 debug layer (d3d12SDKLayers.dll
+10.0.26100.33648) was present. Page heap was enabled with full traces for the test exe only
+(gflags, IFEO GlobalFlag 0x02000000, disabled afterwards); cdb 10.0.26100.9457.
+
+| Run | Mode | Runs | Passes | Failures | Heap corruption | Page-heap faults |
+|---|---|---|---|---|---|---|
+| A (45936104929, head 44b0779) | as-is | 50 | 50 | 0 | 0 | n/a |
+| A | serial | 50 | 50 | 0 | 0 | n/a |
+| A | validation | 50 | 50 | 0 | 0 | n/a |
+| A | pageheap | 20 | 20 | 0 | 0 | 0 |
+| B (45937445524, head ebc43fe) | as-is | 200 | 200 | 0 | 0 | n/a |
+| B | serial | 200 | 200 | 0 | 0 | n/a |
+| B | validation | 200 | 200 | 0 | 0 | n/a |
+| B | pageheap | 20 | 20 | 0 | 0 | 0 |
+| Total | concurrent (as-is + validation) | 500 | 500 | 0 | 0 | n/a |
+| Total | serial | 250 | 250 | 0 | 0 | n/a |
+| Total | pageheap | 40 | 40 | 0 | 0 | 0 |
+| Total | all | 790 | 790 | 0 | 0 | 0 |
+
+In run A "pass" meant exit 0. In run B "pass" meant exit 0 and a libtest `test result: ok.`
+(tests_passed_total 600 in each of as-is, serial and validation; 60 under page heap). The
+validation leg recorded d3d12_errors=0, d3d12_warnings=0, validation_lines=0. Its debugger
+sub-runs report cdb_exit=0x8007006D while the tests inside them passed (tests=3/0/0); that is a
+cdb exit artefact of those extra runs, not a test result.
+
+**Decision:** The failure is not reproduced in 790 runs (500 concurrent, 250 serial, 40 under full
+page heap); observed rate 0/790. The earlier failure remains one occurrence in about 58 earlier
+WARP runs on the same image (about 1/850 counting these). No panic text and no page-heap stack
+were captured because nothing failed. Conclusion (d), not reproduced: no hypothesis is confirmed
+or excluded. Against the candidates:
+- (a) native fault in WARP / the D3D12 runtime: not confirmed, not excluded; with (c) it is the
+  remaining explanation.
+- (b) wgpu-hal dx12 / wgpu-core threading with one device used by three threads: not confirmed,
+  not excluded. Serial and concurrent runs show no difference, because neither failed.
+- (c) device loss, then panics and a heap fail-fast in teardown: not confirmed, not excluded.
+- Page heap and the debug layer found no corrupting write and no API misuse on this path in the
+  runs made. That weighs against a deterministic bug in `pin_render` or in wgpu's use of D3D12 on
+  this test, and leaves a rare native or runtime fault ((a) or (c)) as the remaining explanation.
+
+The test-serialising lock is NOT added. The issue adds it "only if serialising the tests removes
+the failure", and the data cannot show that. No test is changed (R10): `srgb_blend_gpu.rs` and
+`.github/workflows/**` are untouched.
+
+Upstream report: not filed, because no stack or panic text exists to report. If the failure
+recurs, the diagnostic workflow (dispatch from `main`, `runs` input) is the reproduction tool, and
+the upstream report should carry wgpu 30.0.1, rustc 1.97.0, windows-2025-vs2026 20261116.315.1,
+adapter Microsoft Basic Render Driver (Dx12, Cpu), the stack and the repro rate. The next WARP
+failure of `srgb_blend_gpu` in `ci` is handled by dispatching the diagnostic workflow, not by
+re-running blind.
+
+**Rationale:** A flake is not a root cause (R10). With 0/790 failures, a one-in-850 event is
+still plausible at the earlier rate (expected about 0.9 failures in 790 runs, so seeing none is
+unremarkable), so the runs cannot show that serialising helps. A lock added now would be
+unverified and could mask a real fault, and the verification criterion for a lock (50 of 50 green)
+would pass with or without it. Recording the rate and the reproduction route keeps the evidence
+usable if it recurs.
+
+**Alternatives:**
+- Add a serialising lock to `srgb_blend_gpu.rs` anyway: rejected; the data does not support it
+  and it would hide the signal.
+- Skip, ignore or loosen the tests on WARP: rejected (R10).
+- File an upstream wgpu or Microsoft report now: rejected; no stack, panic text or reproducer.
+- Run more diagnostic runs until a failure appears: rejected for this issue; at about 1/850 the
+  cost is high, and the dispatchable workflow remains for a recurrence.
+
+## #209 KP-100 — Addendum: a stack from main (profiler_gpu, 13714be)
+
+Occurrence: push CI on `main` commit 13714be, run
+https://github.com/donfuldauer/kilohertz-pinball/actions/runs/45938526968, job 140308284621,
+`gpu-tests (x86_64-pc-windows-msvc, WARP)`. Same image family (windows-2025), rustc 1.97.0
+(build 2d8144b78), wgpu 30.0.1, wgpu-hal 30.0.1, windows-core 0.62.2, adapter Microsoft Basic
+Render Driver (Dx12, Cpu), Windows Server 2025 10.0.26100. The crashing binary is `pin_app`
+`tests/profiler_gpu.rs` (4 tests sharing one device; two had already passed); the test running was
+`hud_draws_hud_lines_only_when_enabled`. The change merged in 13714be (#238 KP-055) touched only
+`pin_tablegen` and table build files, nothing in `pin_render` or `pin_app` rendering. Trimmed log
+(frames 3-21 plus the panic and exit lines):
+
+```
+thread 'hud_draws_hud_lines_only_when_enabled' (4552) panicked at C:\Users\runneradmin\.cargo\registry\src\index.crates.io-1949cf8c6b5b557f\windows-core-0.62.2\src\interface.rs:41:18:
+misaligned pointer dereference: address must be a multiple of 0x8 but is 0xb5000000085
+stack backtrace:
+   0: std::panicking::panic_handler
+   1: core::panicking::panic_nounwind_fmt
+   2: core::panicking::panic_misaligned_pointer_dereference
+   3: windows_core::interface::Interface::assume_vtable            (windows-core-0.62.2\src\interface.rs:41)
+   4: windows_core::interface::Interface::vtable                   (interface.rs:29)
+   5: windows_core::unknown::impl$1::clone                         (unknown.rs:34)
+   6: windows::Win32::Graphics::Direct3D::impl$243::clone          (imp\mod.rs:64)
+   7: wgpu_hal::dx12::impl$186::clone                              (wgpu-hal-30.0.1\src\dx12\mod.rs:1351)
+   8: wgpu_hal::dx12::Device::load_shader                          (wgpu-hal-30.0.1\src\dx12\device.rs:415)
+   9: wgpu_hal::dx12::device::impl$1::create_render_pipeline       (device.rs:2069)
+  10: wgpu_hal::dynamic::device::impl$0::create_render_pipeline<wgpu_hal::dx12::Device>
+  11: wgpu_core::device::resource::Device::create_render_pipeline_inner (wgpu-core-30.0.1\src\device\resource.rs:4988)
+  12: wgpu_core::device::resource::Device::create_render_pipeline (resource.rs:4191)
+  13: wgpu_core::global::Global::device_create_general_render_pipeline (global.rs:1556)
+  14: wgpu_core::global::Global::device_create_render_pipeline     (global.rs:1367)
+  15: wgpu::backend::wgpu_core::impl$12::create_render_pipeline     (wgpu-30.0.1\src\backend\wgpu_core.rs:1408)
+  16: pin_render::post::chain::impl$1::new::closure$1               (crates\pin_render\src\post\chain.rs:407)
+  17: pin_render::post::chain::PostChain::new                       (chain.rs:443)
+  18: pin_app::orchestrator::view::TableRenderer::with_layer_format (view.rs:591)
+  19: pin_app::orchestrator::view::TableRenderer::new               (view.rs:560)
+  20: profiler_gpu::renderer                                        (tests\profiler_gpu.rs:57)
+  21: profiler_gpu::hud_draws_hud_lines_only_when_enabled           (tests\profiler_gpu.rs:298)
+thread caused non-unwinding panic. aborting.
+process didn't exit successfully: `...\profiler_gpu-2459c7e97214b8a6.exe` (exit code: 0xc0000409, STATUS_STACK_BUFFER_OVERRUN)
+```
+
+The Orchestrator re-ran the failed job once; that result goes in `docs/RUN_LOG.md`, not here.
+
+Interpretation (stated with care): Rust's debug-build alignment check caught wgpu-hal's dx12
+backend cloning a COM interface pointer. The clone impl is in `windows::Win32::Graphics::Direct3D`,
+so it is a `Direct3D` interface, and the call is inside `Device::load_shader`, the shader
+compilation path of render-pipeline creation. The value 0xb5000000085 is not a valid pointer, so
+the field it was read from held garbage. That points to memory corruption, or a data race or
+use-after-free on the dx12 device's shader-compiler state, while several test threads create
+pipelines on one shared device. It is the same family as the `srgb_blend_gpu` failure (concurrent
+tests on one WARP device, native-side corruption, then abort: 0xc0000374 there, 0xc0000409
+fail-fast here). It now favours hypothesis (b) (wgpu-hal dx12 threading or state on one device) or
+(a) (WARP or the D3D12 runtime writing into that memory) over (d), "not reproduced". It does not
+separate (a) from (b). It is not caused by `pin_render`: the `pin_render` frame is a safe
+`create_render_pipeline` call.
+
+Rate: 2 occurrences known on WARP (`srgb_blend_gpu` once, `profiler_gpu` once), against 790 clean
+diagnostic runs of `srgb_blend_gpu` plus the about 58 earlier `ci` runs. Roughly 2 in about 850
+test-binary runs.
+
+**Decision:** No test lock is added to `srgb_blend_gpu`. The issue's condition, that serialising
+removes the failure, is still not shown, and the crash is in pipeline creation, which every GPU
+test shares, so a per-file lock would not address it. An upstream report to wgpu (gfx-rs/wgpu) is
+now possible. Its ready-to-file text:
+
+> Title: dx12: misaligned/invalid COM pointer cloned in Device::load_shader during concurrent
+> create_render_pipeline on WARP (wgpu 30.0.1)
+>
+> Versions: wgpu 30.0.1, wgpu-hal 30.0.1, wgpu-core 30.0.1, windows-core 0.62.2, rustc 1.97.0
+> (build 2d8144b78), debug build, target x86_64-pc-windows-msvc.
+> Adapter: Microsoft Basic Render Driver (Dx12, Cpu). OS: Windows Server 2025 10.0.26100 (GitHub
+> Actions windows-2025 runner).
+>
+> Symptom: in a test binary where several test threads each create render pipelines on one shared
+> device, the process panics in `windows_core::Interface::assume_vtable` with "misaligned pointer
+> dereference: address must be a multiple of 0x8 but is 0xb5000000085", reached from
+> `wgpu_hal::dx12::Device::load_shader` (device.rs:415) cloning a Direct3D interface
+> (mod.rs:1351). The panic is non-unwinding, so the process aborts with 0xc0000409. A different
+> test binary on the same adapter failed once with 0xc0000374 (heap corruption) after test
+> failures, which may be the same underlying fault.
+>
+> Repro conditions: several threads calling `create_render_pipeline` on one device; the rate is
+> roughly 2 in about 850 test-binary runs; not reproduced in 790 targeted runs with the D3D12 debug
+> layer or full page heap.
+>
+> Stack: the trimmed stack above.
+
+Filing needs access outside this repository, so this session cannot file it. The text is ready for
+whoever files it; the next agent with access should file it and link the upstream issue here.
+
+**Rationale:** The earlier conclusion, "not reproduced", no longer holds as the whole picture: a
+second crash with a stack now exists and it lands in wgpu-hal dx12 code, not in `pin_render`. The
+evidence still cannot separate a wgpu-hal threading defect from a WARP or runtime fault, and it
+does not show that serialising one test file helps. A lock in `srgb_blend_gpu` would leave the
+`profiler_gpu` path and every other GPU test exposed, and would hide the signal. Recording the
+stack, the rate and a complete report keeps the evidence usable.
+
+**Alternatives:**
+- Re-run blind until green: rejected as a root cause (R10); the re-run is only logged.
+- A process-wide lock around pipeline creation in `pin_render`: rejected here; it is outside this
+  issue's owned paths and would hide a real concurrency bug. A follow-up issue may evaluate a wgpu
+  update, or a fix, once upstream answers.
+- A per-file lock in `srgb_blend_gpu`: rejected; see the Decision.
+
+
+## #138 KP-057 (tester) — How the black-box tests express the three-switch shot and the vertical flipper
+
+**Decision:** (1) The `drop_bank` shot on the scratch copy of `clean` is
+`["top_rollover", "bumper_ring", "right_eos"]`: the fixture has no third free switch, and an EOS
+switch is closed while its bat is at rest, so the tests force a switch open, then closed, then open
+(one closing edge) and never release it. (2) The vertical flipper is `lower_left` with
+`surface_normal = [0, -1, 0]`, pivot raised to 20 mm and rest angle -10 degrees (sweep +50 kept), so
+the bat clears the playfield and stays inside the table bounds. (3) Test 3a checks the vertical
+flipper's own button (`left_flipper` held by the bot) and a closing edge of `left_eos`, besides
+`predictions + cradles > 0`. On main the bot's only decision in that scenario is for the other
+flipper (the ball rolls to it later), so the global `BotStats` alone would pass on main. (4) The
+EndlessBall tests use `GameMonitor::with_endless_ticks(3000)` and `end_at_cap`, not the 300 s
+default, to keep each test short in debug builds.
+**Rationale:** Only existing fixture switches and the public API are used. Each test fails on main
+for the reason the brief states, and the scenarios stay emergent: several drop points and seeds,
+two tables and two hit-rate ratios.
+**Alternatives:** Declare three new positionless switches in the scratch table. Not chosen, because
+the brief asks for existing switches. Keep the -30 degree rest angle with a higher pivot. Not
+chosen, because the ball would start above the bounds margin of the 28 mm walls. Assert only the
+global stats for 3a. Not chosen, because that passes on main.
+
+## #138 KP-057 — shot progress is cleared on every drain and serve
+
+**Decision:** `GameMonitor` clears the partial progress of every `[[shots]]` entry whenever a ball
+leaves the table (drained or escaped; any vanished ball track in `observe_balls`) and whenever a new
+ball track appears (a serve or a multiball add, the `_ =>` arm that resets the slot's hit counts).
+Clearing happens before the tick's switch edges are processed. Completed shots stay counted
+(`shot_counts` never decreases), and a whole sequence on one ball inside its window still counts
+once. The window expiry is unchanged. Multiball caveat: progress is table-wide, not per ball, so a
+drain or an add-a-ball during multiball also drops the partial sequence of a ball still in play; the
+next full sequence on one ball is credited again.
+**Rationale:** This is the simplest reading of the issue ("cleared per ball on drain and serve") and
+removes the cross-ball credit (`drop_bank` drop 1 and 2 on one ball, drop 3 on the next). Per-ball
+progress would need a switch-to-ball attribution for every shot switch, and positionless switches
+have no reliable one. Under-crediting a rare multiball sequence is safer for coverage than crediting
+a sequence no single ball made.
+**Alternatives:** Per-ball progress keyed by the attributed ball (rejected: it depends on the
+attribution heuristic and needs per-slot state for every shot). Clearing only on drain (rejected:
+the issue names the serve too, and a ball added in multiball starts its own sequence).
+
+## #138 KP-057 — a positionless mech switch is credited to the ball nearest its mech
+
+**Decision:** Root cause confirmed: `credit_hits` credited a rising switch without a zone position to
+every tracked ball, so on a two-ball table the endless ball's most-hit switch could be another
+ball's switch (the new `autoplay_detectors` test names `bumper_ring` instead of `top_rollover` on
+main). The monitor now takes a switch's position from `TableInfo::switch_position_m`: the switch's
+own zone centre, else the position of the first mech in declaration order that names the switch
+and has a position (a bumper ring, a VUK switch). Such a switch is credited to the nearest ball by
+plane (x, y) distance, ties to the lowest slot, like a zoned switch. Only a switch with neither a
+zone nor a positioned mech keeps the old behaviour (credited to every ball). `GameOutcome.switch_hits`
+still comes from the simulation's rising-edge counts, so totals are unchanged.
+**Rationale:** The mech's position is the best table-data estimate of where the ball that closed the
+switch is, and nearest-ball attribution is the rule positioned switches already follow. It needs
+no new manifest data.
+**Alternatives:** Crediting the hit to no ball (rejected: an endless ball looping a bumper would be
+named after its position only). Splitting the hit across balls (rejected: the subject rule ranks
+whole hits). 3-D distance to the mech (rejected: positioned switches use the plane distance; one
+rule for both).
+
+## #138 KP-057 — the bot's flipper plane comes from the table's surface_normal
+
+**Decision:** `FlipperInfo` gains `surface_normal: Vec3`, read from the flipper's manifest
+`surface_normal` and normalised by `unit_normal_or_z`. A zero-length or non-finite normal falls back
+to world +Z, so the result is never NaN. `FlipperModel` gains `plane: FlipperPlane`, built with
+`FlipperPlane::from_normal`. That frame uses the physics' own `pin_physics::flipper::plane_axes`,
+so a bat angle in it is the simulation's bat angle. Any normal exactly along +Z gives
+`FlipperPlane::TABLE`, which projects to `(x, y)` bit for bit. The rest direction, the pivot, each
+ball's position and velocity, gravity, the "away" test (velocity against in-plane gravity) and the
+cradle speed are all expressed in that plane per flipper. For a flipper outside the table plane, a
+ball must also be within `slab_half_m` (bat radius + ball radius + 10 mm) of the plane through the
+pivot, so a ball elsewhere on the same layer whose projection happens to fall in the sector is
+ignored. A table-plane flipper has no slab test, as before. Without `TableInfo` (`Bot::new` without
+`with_table`), every flipper is modelled in the table plane, as before. The rest/launch test
+("near a flipper") uses the same plane and slab; it still judges rest by the table-plane speed.
+**Rationale:** The manifest normal is the physics' source, so it is the authoritative plane, and
+`FlipperSet` exposes no normal accessor (reading one would need a contract change to
+`pin_physics`). Keeping the +Z path literally the old code keeps decisions and RNG draw order
+bit-identical for every current playfield flipper, so the existing determinism, `spec_2_9_bot` and
+timing tests pass unchanged. No branch names a table (R7): the plane comes from geometry.
+**Alternatives:** Deriving the normal from two bat directions in `FlipperSet` (rejected: it needs
+the bat to move, and it is fragile at rest). A general projection for +Z too (rejected: `x*1 + y*0
++ z*0` can flip the sign of zero and is not guaranteed bit-identical). No slab test (rejected: a
+vertical flipper's projection collapses the whole layer onto its plane).
+
+## #231 tester — Too-low-deck scaling also measured on a fixed plan (flat decks)
+
+**Decision:** Besides the brief's constant-density linear-growth tests (two flat, then two ridged,
+decks 60 mm apart, 15 mm cells, ~8k / ~30k / ~75k triangles, the area growing with the count),
+`tests/clearance_index.rs` adds `spec_2_8_6_0_kp109_too_low_dense_deck_on_fixed_plan_pairs_grow_linearly`:
+the same flat too-low decks on one fixed 690 mm plan, the density growing with the count, with the
+same ≤ 1.25 × linear bound. The ridged decks are not asserted on the fixed plan. Ties in the
+too-low-deck verdict scenes are made observable by splitting the floor into several support meshes
+(the message names a node and layer, not a triangle), and the expected node is the first one in
+mesh order that reaches the minimum.
+**Rationale:** At constant density each support sees a constant number of ceiling triangles, so
+the pre-#231 code already grew linearly there (16,900 → 60,000 triangles: 784,996 → 2,858,256
+Fine pairs, 1.03 × linear), and the brief's test alone cannot tell the change apart. The #135
+"Known limit" (211,860 → 12,006,112 pairs for 8,405 → 74,420 triangles) is the fixed-plan shape,
+where pairs grew with the product of the two densities: on the pre-#231 code this test measured
+384,400 / 4,743,684 / 25,260,676 pairs (12.3 × for 3.6 × triangles) and failed, so it is the one
+that checks the issue's acceptance criterion. Ridged decks on a fixed plan put ridges finer than the
+ball under it, and every valley support ties the minimum only up to its own exact narrow-phase
+value: a sound prune by a bound cannot drop them without examining their reachable ceilings, so
+quadratic growth there is inherent to the scene, not a defect (it measured 384,400 → 25,260,676
+before and after the change).
+**Alternatives:** Only the constant-density tests (passes before the change: no evidence for
+#231). Also asserting the ridged fixed-plan scene (would fail on any verdict-preserving prune that
+must compute each tied valley support). Asserting the named support by triangle index (not
+observable through the public report).
+
+## #231 — headroom prune
+
+**Decision:** `headroom::decks` keeps the original sample loop and its iteration order (supports in
+`w.tris` order, the index's candidates ascending, the samples in order) and skips, uncounted, a
+(support, ceiling) pair only when a lower bound `F` on every headroom the loop would compute for
+it (f64, rounding included) proves the pair cannot change the kept entry of its ceiling mesh:
+
+1. `F >= kept` (the entry already kept for the mesh): every sample of the pair would fail the
+   existing `gap < kept` test, so the pair is a no-op.
+2. `F > seed`, where `seed` is a headroom that a valid sample of the mesh really has (allowed, not
+   in a transition zone, laterally free, below `need`). The reported entry is the FIRST sample in
+   loop order that reaches the minimum `M` of the valid headroom samples: the kept gap only ever
+   strictly decreases, and the first sample at `M` replaces anything above `M` and is never
+   replaced. `M <= seed < F`, so no sample of the pair reaches `M`, and dropping samples that do not
+   reach `M` leaves that first sample, its gap and its support unchanged (they only change which
+   intermediate entries existed, and so the wall-test counts).
+
+The seed of a ceiling mesh comes from a bound-only pass before the loop: for each mesh, the first
+pair (same order) with the lowest `F` below `need`, which is then sampled once (counted) with the
+original sample test; when it has no valid sample there is no seed. A table whose ceilings are
+all out of reach (every `F >= need`) has no seed and no entry, so nothing is pruned and its
+counter is unchanged (the #135 dense scenes with a high deck count exactly as before); a mesh
+with some `F < need` adds its one seed pair (and that pair's wall queries) to the counter. The prune is applied after the index query, identically for `SpatialIndex::Legacy` and
+`Fine`: the seed pair is chosen among the pairs the narrow phase does not skip at once (the same
+set from both indexes), and Fine's extra skips are no-ops, so `Fine <= Legacy` still holds.
+`IndexStats::pairs_examined` counts each candidate the query returns except the pruned pairs,
+plus one per seed pair (and its wall queries).
+
+The bound (`headroom_floor`), `F = r + |(gx, gy, D)|` evaluated with glam's `length` (the very
+operations the sample uses for `r + cp.distance(centre)`):
+
+- `F = r` unless the ceiling triangle is level (its three vertex heights equal). Every computed
+  headroom is at least `r` (`r + sqrt(non-negative)`), so this is always sound.
+- Level ceiling at height `h`: `closest_on_triangle` returns `h` exactly or NaN (every branch is a
+  vertex or adds products of the exact-zero height differences). The computed resting-centre
+  height `fl(z_at(q) + r / nz)` lies in `[zlo, zhi] = [fl(Zlo + r/nz), fl(Zhi + r/nz)]` by
+  monotonicity of rounding, with `Tri::z_at_bounds` giving `Zlo..Zhi` (exactly `p[0].z` for a
+  level support, where `z_at` multiplies exact zeros; otherwise the plane's values at the four
+  plan-box corners widened by `16 ε (|p0.z| + T)`, which covers the `3 ε (|p0.z| + T)` error of
+  `z_at` at the sample and at the corners). So `|dz| = fl(h - cz) >= D = fl(h - zhi)` when
+  `h >= zhi`, or `fl(cz - h) >= fl(zlo - h)` when `h <= zlo`, else `D = 0`.
+- Plan offsets `gx, gy` (`Tri::level_plan_clearance`): the gap per axis between the pair's
+  sample box and the ceiling's plan bounding box, minus a `16 ε` margin on the coordinate
+  magnitudes; zero unless the box is farther than `g0 = 4096 ε L² (D' + L)² / (l · 2A)` from the
+  ceiling's bounding box (`L`, `l` longest and shortest edge, `2A` twice the area, `D'` the size of
+  box and triangle together). For a level triangle the closest-point computation is planar. Its
+  vertex and edge branches return a vertex or `a + e·t` with `t` in `[0, 1]` (the divisions have
+  non-negative operands with the numerator at most the denominator), i.e. inside the bounding box
+  up to a few coordinate roundings, which the margin covers. Its interior branch returns
+  (approximately) the query point itself, which is why the plan term needs `g0`: the six dot
+  products carry `O(ε L (D' + L))` error and the three barycentric numerators `O(ε L² (D' + L)²)`;
+  a point at distance `g` outside the triangle has the deciding quantities of its exact Voronoi
+  region at least `g · 2A / L` (dot products) and `g · l · 2A` (numerators) from zero, except the
+  one that vanishes on the boundary with a neighbouring region, and whichever sign that one takes
+  the test of one of the two regions passes. With `g > g0` (a 4096 factor over the first-order
+  estimate) no error can reach those margins, so a vertex or an edge is returned. Slivers make `g0`
+  large and only switch the plan term off.
+- Monotonicity then gives `fl(fl(dx²) + fl(dy²)) + fl(dz²) >= fl(fl(gx²) + fl(gy²)) + fl(D²)`
+  term by term in the same order, and `sqrt` and `r +` are monotone, so `F <=` every computed
+  headroom of the pair (NaN samples never update anything).
+
+**Ties.** The tie argument is exactness, not a margin: for a level deck over a level floor, `F`
+with zero plan offsets is computed by the same f64 operations on the same operands as a sample
+straight under the deck (whose plan offsets are below half an ulp of `dz²` and vanish in the sum),
+so `F` equals that sample's headroom bit for bit. Rule 1 then drops every later tied pair
+(`F >= kept`, equality included) while the first support that reaches the minimum is the one kept
+(rule 2 is strict, so a pair whose `F` equals the seed is examined and can still be the first at the
+minimum). Margins appear only in sloped supports' height bounds and in the plan offsets; both only
+lower `F`, which makes pruning less aggressive, never unsound, and they are irrelevant to the flat
+tie.
+
+**Result (Fine, headroom counter alone, 79.4 mm ball, flat deck over the upper-right quarter of a
+514 × 1070 mm floor, 60 and 65 mm decks):** 211,588 pairs at 8,364 triangles and 11,941,240 at
+75,522 before; 2 and 2 after (one seed pair, one pair that reaches the minimum; every report the
+same). Legacy, which still counts every same-layer candidate of its plan-box query, falls from
+1,696,096 / 89,654,648 to 1,483,890 / 77,683,714. Wall time of the Fine headroom pass at 75 k
+triangles: 2.1 s before, 1.1 s after (test profile); what remains is the broad phase (the index
+queries, now two passes, and the bound per candidate), which still grows with the product of the
+densities but costs tens of nanoseconds per candidate instead of a sampled pair.
+
+This supersedes the "Known limit" paragraph of "#135 — clearance spatial index".
+
+Remaining limits: a sloped ceiling gets no bound beyond `r`, so a too-low deck that is not level
+(or a level deck under a fine support mesh whose minimum is only approached, not tied) is pruned
+only as far as rule 2 and the plan offsets allow; the bound-only passes keep the broad-phase cost.
+
+**Rationale:** The brief asks for a prune that provably keeps byte-identical reports, including
+which support the message names, and linear narrow-phase work on a flat too-low deck. Rule 1
+alone (the running minimum) left the band of supports just outside reach of the deck edge
+(headroom at or above `need`, so no entry yet) examined against every ceiling within reach, which
+measured 517 → 9,313 pairs for 9× the triangles; the seed (rule 2) removes that band without
+pruning against `need`, which would have changed the counts of tables that pass. Exact f64
+reproduction of the sample's operations is what makes flat ties prunable without a margin.
+
+**Alternatives:** Pruning against `need` directly (sound, but changes the counter of every passing
+table and of the #135 reference scenes). A margin on the running minimum (the #135 objection: it
+can drop the first tied support). Best-first ordering of the pairs (needs all pairs in memory,
+O(n·k)). A rigorous bound for sloped ceilings (needs the full branch analysis of the closest-point
+routine in 3D; left out to keep the proof small). Pruning whole BVH subtrees (would also cut the
+broad-phase time, but needs per-node level/mesh data in `geom.rs` and a per-mesh threshold inside
+the index; left for a follow-up if the broad phase matters).
+## #163 KP-069 — One assert script for every replay-hash leg
+
+**Decision:** The record / 10 replays / golden comparison lives in a single new file,
+`scripts/ci/replay_hash_assert.sh` (`<pin_sim> [<runner prefix>] [<golden>]`), run by the x86_64
+`replay-hash` job, both `replay-hash-cross` legs, the new `replay-hash-aarch64` job (with the
+`qemu-aarch64 -L /usr/aarch64-linux-gnu` prefix) and release.yml's Rosetta 2 verify leg (with the
+`/usr/bin/arch -x86_64` prefix). It strips `\r` from the golden and from pin_sim's output, compares
+only the `state_hash=` line, validates the golden's format, uses `mktemp -d` under `$TMPDIR` (not
+`$RUNNER_TEMP`) and is written for bash 3.2 and Git Bash. The new file is outside the issue's code
+paths but explicitly allowed by the brief.
+**Rationale:** Five legs on three shells must apply the same rule; one file means one place to fix,
+and it is the exact thing a person runs locally with a wrong golden (the brief's acceptance proof).
+`tests/spec_ci` now asserts the record/replay/golden logic in the script and that each leg calls it.
+**Alternatives:** the same inline block in every job (rejected: five copies drift, and the Rosetta
+leg lives in another workflow); a Rust test in pin_sim (rejected: crates/ is out of scope, and the
+gate is about the shipped binary under each runner).
+
+## #163 KP-069 — Seam digests on Windows checked from the printed lines
+
+**Decision:** Every replay-hash leg runs `ball_seam_bitident -- --nocapture`, captures it with
+`tee` under `set -euo pipefail`, and runs `replay_hash_assert.sh --seam-digests <log>`, which fails
+unless exactly five `[seam digest]` lines were printed and all say `same` (any `differs` fails).
+On x86_64 Linux and aarch64 the test's own `RECORDING_TARGET` assert already gates; on Windows
+x86_64 this CI-side check is the gate. Widening `RECORDING_TARGET` to Windows is requested from
+the Orchestrator as a change outside this issue's owned paths.
+**Rationale:** The amended D9 gates Windows x86_64 on the seam digests, and `crates/` is not owned
+here. Running the check on every leg makes the intent visible and is harmless where the test
+asserts. The exact-five rule also catches a run where `PRINT_SEAM_HASHES` short-circuits the test.
+**Alternatives:** editing `RECORDING_TARGET` now (rejected: outside owned paths); Windows report-only
+(rejected: D9 as amended gates it, and the spike measured it already equal).
+
+## #163 KP-069 — aarch64 path filter as a fourth `changes` output
+
+**Decision:** `changes` gets an `aarch64` output, computed in the existing NUL-separated loop with a
+`case` block next to `gpu` and `dof`: true for `crates/pin_core`, `pin_physics`, `pin_input`,
+`pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`,
+`versions.toml`, `.github/workflows/ci.yml` and the assert script. It defaults to true (push,
+dispatch, an unlistable diff) and is cleared only for a PR with a file list. `replay-hash-aarch64`
+runs when `aarch64 == 'true' || github.event_name != 'pull_request'` and is in `pr-checks`.
+**Rationale:** The cross build costs 2-4 min warm and 8-12 cold; PRs that cannot change simulation
+output (docs, render, app, tools) should not pay it, while fail-closed defaults keep the gate on
+whenever the diff is in doubt. Reusing the existing step keeps one diff listing and one place for
+the filters.
+**Alternatives:** a separate paths-filter action (rejected: a second diff source and a new action
+pin); running it on every code PR (rejected: cost with no coverage gain).
+
+## #163 KP-069 — No separate Independent Tester
+
+**Decision:** #163 has no Independent Tester pass; the Implementer updates `tests/spec_ci`
+(which this issue owns) and the work-verifier runs its mutation checks.
+**Rationale:** The deliverable is workflow structure plus a shell script; `tests/spec_ci` is the
+specification of that structure and is updated in the same PR by convention (DEVELOPMENT.md "CI").
+The behavioural part (wrong golden, CRLF, seam `differs` / four lines) is covered by tests that
+execute the script, and by the local qemu-aarch64 and wrong-golden runs in the report.
+**Alternatives:** a black-box spec test file by a second agent (rejected: it would read the same
+workflow text and duplicate `spec_ci_yml.rs`).
+
+## #163 KP-069 — First gate-review base is the PR #154 merge `5714c49`
+
+**Decision:** The first gate review (phase `30-web-prereq`, gate issue #163) uses `5714c49`, the
+merge commit of PR #154, as `review-base/30-web-prereq`. `docs/PROCESS.md` P6 and the `work-issue`
+skill name `4113e42` as "the last commit of the former per-PR review rhythm (the merge of PR
+#154)", but no commit `4113e42` exists in the repository; `5714c49` is the commit that description
+names.
+
+**Rationale:** The prose identifies the commit unambiguously; the abbreviated SHA does not resolve.
+Using the described commit keeps the review cumulative over everything merged since the rhythm
+changed.
+
+**Alternatives:** Base on `main` before #158 (would skip the M1 units merged since #154 from any
+gate review); stop and ask (R8 forbids waiting).
+
+## #163 gate review — windowed workflow filter, run.sh setup artifacts, spec_ci coverage
+
+**Decision:** (1) `windowed.yml` `pull_request.paths` gains `scripts/windowed/**`; the push trigger
+stays unfiltered. (2) `scripts/windowed/run.sh` rejects a non-empty `CARGO_BUILD_TARGET` with exit
+status 2, also under `--print-paths`, instead of resolving the executable. (3) After
+`--print-paths` has exited, `run.sh` creates the output directory and removes the previous run's
+`latency_trace.csv`, `pin_app_stderr.log`, `summary.txt` and `frame_*.png`; a later setup failure
+(tool check, grey-box build, `cargo build`) writes `verdict: FAIL (windowed setup: <what>)` to
+`summary.txt` through an `EXIT` trap that is cleared just before the final `exec`. (4) The
+workflow structure is asserted in the required Rust suite `tests/spec_ci/tests/spec_windowed_yml.rs`;
+the Python suite keeps its checks.
+
+**Rationale:** A harness script change must run the harness it changes. Rejecting
+`CARGO_BUILD_TARGET` keeps `--print-paths` and the measured binary identical with a small change;
+the CI workflow never sets it. Clearing before preflight means a failed retry cannot present the
+previous run's passing summary. The Python suite is not run in CI, so only a `tests/spec_ci` test
+makes a regression in triggers, concurrency, permissions, toolchain pin, upload or `pr-checks`
+independence fail a required check (DEVELOPMENT.md: `tests/spec_ci` asserts the workflow
+structure).
+
+**Alternatives:** Resolve the executable under `<target>/<triple>/release` (rejected: needs
+Cargo metadata or triple handling in sh, and the driver defaults already cover the unset case);
+drop `KP_PIN_APP` when the triple is set (rejected: `--print-paths` would no longer report the
+measured app); move the Python checks into Rust and delete them (rejected: no assertion is removed
+without an equal one, and the Python suite also runs `run.sh` itself).
+
+## #163 gate review — gate detection ordering, gate merge conditions and split reviews
+
+**Decision:** (1) Gate detection is made race-free by ordering, not by a lock: the gate test runs
+again immediately before every merge call, and a ready PR waits while another open `work-unit`
+issue of the same phase (or tracking issue) has an open non-draft PR with a lower `KP-NNN`
+number, so the higher-numbered issue always tests last and becomes the gate issue. A backstop
+after every routine merge re-reads the phase's open issues; if none is left, the missed gate's
+review opens at once on `review/<gate>-missed` (at the merge commit) against
+`review-base/<gate>`, and no phase-gate row is recorded until it is approved. (2) The gate merge
+conditions (PROCESS.md P6 "Gate reviews" step 6) are split: pre-merge checks on the candidate
+head (routine conditions, CI green, CodeRabbit approval on every review PR's current head, every
+thread dispositioned, the phase's automated gates and a milestone's exit criteria), and the P5
+phase gate on `main` as the post-merge confirmation recorded in `docs/RUN_LOG.md`; a red
+post-merge gate becomes new issues and never reverts the merge by itself. (3) Area review PRs
+are rebuilt from the current gate head after each fix push, record the gate-head SHA they were
+built from, and are approved on their own heads; the superseded oversized review PR is closed
+without merging and excluded from the approval requirement.
+
+**Rationale:** CodeRabbit findings on gate review PR #197 showed that two sessions could each
+merge one of a phase's last two issues as routine, that step 6 required a P5 phase gate on `main`
+that the unmerged last issue cannot yet satisfy, and that area PRs cannot share the gate head
+commit. The ordering rule uses only data the sessions already read (open issues, open PRs, plan
+IDs), needs no new label or tool, and leaves only a narrow window (a lower-numbered PR opening
+between another session's check and its merge), which the backstop closes without blocking any
+merge.
+
+**Alternatives:** a lock label or claim comment on the tracking issue held from detection to
+merge (rejected: a new label, and a crashed session would leave a stale lock a person must
+clear); blocking routine merges in a phase until all its PRs are ready (rejected: stalls parallel
+work); keeping the shared-head wording for area PRs (rejected: unsatisfiable by construction).
+
+## #163 gate review — trace stall window, trace permissions and harness hygiene
+
+**Decision:** (1) Stall window (finding I2): while the sim thread runs ticks of one catch-up
+batch (each already due when the previous tick started, `end_ns <= prev.drain_ns`) and a stall
+record exists, a batch tick that again starts more than `STALL_GAP_NS` late or after newly
+dropped ticks extends the record (original `start_drain`, its own drain as the new
+`end_drain`) instead of replacing it; a stall that starts outside a batch replaces the record,
+and the first tick that was not due clears it, as before. A press stamped in the window and
+delivered by any tick of the batch gets `stall = 1` with the original start and the extended end.
+The state stays in `SimTraceWriter`; nothing is carried from the scheduler. (2) Trace
+permissions (M2, CWE-732): the destination's `0o777` bits are copied to the temp file only when
+the temp file's owner and group (`fstat`) equal the destination's; otherwise the group bits are
+cleared and the owner and other bits kept; a new destination stays `0600`; special bits are never
+copied (`trace_mode`). (3) Temp name (M4): `.kp-trace.<pid>.<n>.tmp` in the destination's
+directory, still `create_new` with the same retry count, so a destination name at the file-name
+limit works. (4) App exit in the summary (M5): a failed app exit makes the overall
+`summary.txt` line `verdict: FAIL (app exit status <status>)`, appended after the measurement
+report, whose own verdict line is kept as `measurements verdict: ...`; a successful exit leaves
+the report unchanged.
+
+**Rationale:** (1) The writer already sees every tick's drain and end, so the batch rule it uses
+to keep the record also decides when a later delay belongs to the same stall; a press stamped in
+the original window was not applicable before the batch's catch-up, so its allowance must reach
+the tick that applied it (REQ-LAT-004: the stall is added to the bound until the catch-up ends).
+Extending (rather than keeping the first window unchanged) also covers a press stamped during the
+second delay; it never widens the bound for a press after the batch. Carrying the window from the
+scheduler would touch `SimLoop`'s hot path for no extra information. (2) The group of a new file
+in a setgid directory is the directory's, not the destination's; copying group bits would give
+that group read access the destination never granted. Clearing only group bits keeps owner access
+and never exceeds the destination's other bits (DECISIONS "#82 — Trace file permissions": never
+widen access). (3) A basename-derived temp name overflows `NAME_MAX` for long names and leaks the
+name into the directory listing; a fixed prefix with pid and counter is unique enough with
+`create_new`. (4) The job already fails on a failed exit; a summary that said `verdict: PASS`
+contradicted it. Keeping the measurement report keeps the evidence.
+
+**Alternatives:** (1) keep the first window unchanged for the batch (rejected: a press stamped
+during the second delay would lose its allowance); carry the window from `SimLoop` (rejected: no
+new information, a change to the sim loop's hot path). (2) `fchown` the temp file to the
+destination's group (rejected: needs membership or privilege and can fail; clearing is always
+possible); always `0600` (rejected: drops a deliberate same-group `0640`). (3) a random suffix
+(rejected: needs a random source; pid plus counter with `create_new` suffices). (4) replace the
+report with the exit failure (rejected: loses the measurements); leave the summary and rely on the
+job status (rejected: the artifact and the job disagree).
+
+## #163 gate review round 2 — windowed workflow trigger paths and run.sh failure summary
+
+**Decision:** `windowed.yml` `pull_request.paths` is now `crates/**`, `Cargo.toml`, `Cargo.lock`,
+`tables/**`, `scripts/windowed/**` and the workflow file; the push trigger to `main` stays
+unfiltered. `run.sh` no longer disables its EXIT trap or `exec`s Cargo: it runs
+`cargo test --release -p pin_app --test windowed` as a normal command, so Cargo's status is the
+script's status, and the trap writes `verdict: FAIL (windowed setup: <stage>)` only when the status
+is non-zero and `summary.txt` is missing or empty (the script clears old summaries first, so an
+existing one is the driver's). The workflow stays out of `pr-checks`.
+
+**Rationale:** `pin_app` is built from nearly every crate, so a change anywhere under `crates/` or in
+the lockfile can move key-to-photon latency or dropped ticks, and R12 wants real windowed evidence
+before merge, not only after the push to `main`. A Cargo compile or launch failure of the windowed
+test target never reaches the driver, which left no summary; keeping the trap active closes that gap
+without touching a summary the driver wrote.
+
+**Alternatives:** listing each dependency crate by hand (rejected: a new dependency would be
+missed silently); keeping the trap off and `exec` (rejected: no summary on a Cargo failure); having
+the trap `exit` with a fixed code (rejected: loses Cargo's status); adding the workflow to
+`pr-checks` (rejected: it becomes required only through the owner's repository setting, P8).
+
+## #163 gate review round 2 — gate ordering exceptions, optional blocked issues, area snapshots and commit-msg comment rule
+
+**Decision:** (1) PROCESS.md P6 "Gate issue" ordering rule (2): a ready PR does not wait for a
+lower-numbered open PR whose issue depends on the ready PR's issue; a prerequisite, such as a
+blocking fix issue created under "Review PR" step 4, never waits for the issue that waits for it.
+The brief's wording ("except an issue that the ready PR's issue depends on") read as excluding the
+other direction, which would not break the deadlock (the gate issue depends on the fix, not the fix
+on the gate), so the rule names the direction that does. (2) The gate test, rule (2) and the
+missed-gate backstop count one set: open `work-unit` issues of the phase (or open sub-issues of the
+tracking issue) minus `status:blocked-failure` issues that P7 item 4 skips; a blocked core issue
+still counts, so its phase does not become a gate while it is blocked. (3) Area review branches are
+rebuilt fresh with `git switch -C review/<gate>-<area> review-base/<gate>` and a committed
+`git restore --source=<gate head> --staged --worktree -- <paths>` snapshot; tested in a throw-away
+repository, it records deletions, also for a path the gate head removed entirely. (4) The
+commit-msg hook treats a message as empty only when every non-blank line (above a verbose-mode
+scissors line) is a template comment line: the configured `core.commentString` or
+`core.commentChar` (else `#`, also for `auto`) followed by a space, a tab or the line end.
+
+**Rationale:** each closes a CodeRabbit round-2 finding with one clause: the ordering rule could
+deadlock a gate issue against its own blocking fix; an optional blocked issue left open hid the
+phase's last issue and the backstop, so no gate review ran; `git checkout <rev> -- <paths>` is an
+overlay and keeps files the gate head deleted; `git stripspace --strip-comments` dropped a
+`git commit -m '#123 Fix'` subject that Git keeps (cleanup `whitespace` for `-m`), so the trailer
+was lost. A message the editor writes as `#123 Fix` alone is now treated as content and gets the
+trailer, after which Git commits it with only the trailer; that is the accepted cost, because the
+hook cannot tell the two cleanup modes apart.
+
+**Alternatives:** a lock label for the ordering rule (rejected: adds a label and a stale-lock
+failure mode; the dependency exception is enough); counting every blocked issue as open (rejected:
+an optional blocked issue would then prevent the phase's gate review forever, though P5 lets the
+phase finish); `git checkout` plus `git rm` of the deleted paths (rejected: two steps, and the
+deleted list must be computed; `git restore` does both); reading the commit's cleanup mode in the
+hook (not possible: Git passes the hook only the message file, and `auto` comment characters are
+not observable either).
+
+## #163 gate review round 2 — trace permission clamp, driver startup summary and retry deadline
+
+**Decision.** (A1) `trace_mode` keeps the destination's `0o777` bits unchanged only when the temp
+file has the destination's owner and group; otherwise (uid or gid differs) it returns
+`(bits & 0o700) | ((bits >> 3) & bits & 0o007)`: owner bits kept, group bits cleared, each other bit
+kept only if the old group class also had it. (A2) `release_held` skips the retry of a key that
+already had an attempt once the shared budget is spent (it stays in the failed list with its last
+error); a key's first attempt always runs with the 50 ms floor. (A4) A failure of Xvfb, of the app
+spawn or of taking the stderr pipe writes `summary.txt` through `startup_failed` (the spawn is
+factored into `spawn_app`) and writes no `pin_app_stderr.log`. (A3) The stderr capture reads byte
+lines, decodes lossily and logs a read error. (A5) `parse_trace` rejects timing fields above
+2^60 ns as unreadable output; the bound uses saturating adds and the slack uses `i128`.
+
+**Rationale.** With group 100 on the old file and another group on the new one, clearing group
+bits alone left the other bits granting access to users the old file kept out; limiting the other
+bits to the old group's bits never widens access. Skipping late retries keeps the cleanup within
+the one shared deadline. A startup failure must not leave the previous (or no) summary, since the
+preflight removed it. 2^60 ns is far above any real run and leaves room for sums in `u64`.
+
+**Alternatives.** Preserving the old file's group by `fchown` (rejected: needs privileges the
+process may lack). Counting a skipped retry as a new error (rejected: the last real error is the
+useful one). Checked arithmetic with errors in the evaluator instead of a parser range (rejected:
+range validation at the parse boundary covers every downstream use).
+
+## #163 gate review round 2 — trace replacement never widens ACL access
+
+**Decision.** Before the rename, the latency-trace commit probes the temp file with
+`fgetxattr(fd, "system.posix_acl_access", NULL, 0)` (`acl_state`). Present (the attribute exists)
+or Unknown (any errno other than ENODATA, ENOTSUP or EOPNOTSUPP) leaves the temp file at its created
+`0600` with no chmod (`trace_chmod` returns `KeepCreated`); Absent chmods it as `trace_mode` says
+(the rule of "#163 gate review round 2 — trace permission clamp, driver startup summary and retry
+deadline", unchanged). Off Linux the probe always answers Absent, so behaviour there is unchanged.
+`libc` becomes a direct, Linux-only dependency of `pin_app`.
+
+**Rationale.** A temp file created in a directory with a default ACL inherits its named entries,
+masked to nothing by the `0600` create mode; a chmod to the destination's group bits raises the ACL
+mask, so a named user the old destination denied could read the published trace (CWE-732).
+Leaving the `0600` mask keeps every named entry ineffective: the rule is a pure never-widens (the
+file can only end narrower than the destination), needs no privileges, and fails closed when the
+ACL state cannot be read. `libc` 0.2 is already in Cargo.lock through other crates (no new crate),
+and `unsafe` FFI is already used in `pin_app` (`platform/mod.rs`). A table test of the decision
+function covers every platform and a real-filesystem test (a hand-built default ACL naming another
+user) checks that the published file's mask stays `---`.
+
+**Alternatives.** Copying the destination's ACL xattr onto the temp file (rejected: the
+destination's ACL may name users the temp file's owner cannot reproduce, and a copy bug would
+widen; keeping `0600` provably never widens). Recomputing a mask by intersecting with the
+destination's mask (rejected: more code for the same guarantee). The `exacl` or `posix-acl` crates
+(rejected: new dependencies and lock entries for a single probe). Accepting the bound (overruled by
+the repository owner).
+
+## #163 gate review round 3 — destination ACL probe, libc workspace pin, retry timeout and gate-process wording
+
+**Decision.** (1) Trace replacement probes the temp file (`fgetxattr`) and the existing destination
+(`getxattr` on its path) for `system.posix_acl_access`; the two states combine fail-closed
+(`AclState::combine`: Unknown if either is Unknown, else Present if either is Present, else
+Absent). Present or Unknown on either keeps the temp file's created `0600` (no chmod); Absent on
+both chmods as `trace_mode` says; non-Linux is unchanged (the probes return Absent there). (2) libc
+is the exact workspace pin `=0.2.191` (root `[workspace.dependencies]`, under
+`# #163 KP-069 additions`) and pin_app inherits it with `libc.workspace = true`; Cargo.lock is
+unchanged. (3) A key-release retry is bounded by the remaining budget with no 50 ms floor
+(`key_up_retry_timeout`); a key's first attempt keeps the floor (`key_up_timeout`). (4)
+Gate-process wording (task A, no code): pr-watch monitors every review PR of a split gate (area PRs
+found by base `review-base/<gate>`) and judges each against its own head and recorded built-from
+SHA; a failed pre-merge check is edited on the PR that reported it; a blocked issue never holds
+another PR waiting (it still counts for gate detection); the missed-gate backstop fires when either
+the phase's or the tracking issue's set is empty. (5) Accepted bound: the commit-msg hook treats a
+message whose every non-blank line is the comment character followed by a space, tab or line end
+as empty, so `git commit -m '# fix'` gets no trailer; the hook cannot read the commit's cleanup
+mode and an editor-stripped `# fix` must still abort as empty. The round-3 regression test builds
+its destination ACL blob with a new test helper (`acl_blob`) instead of editing the round-2 test,
+which builds its blob inline and stays unchanged.
+
+**Rationale.** With no default ACL the temp file has no ACL even when the destination has
+named-user entries, so copying mode bits drops a denial (CWE-732); keeping the `0600` temp file
+never widens and needs no privilege. The repository's dependency policy is exact workspace pins. A
+floor on a retry can run up to 49 ms past the shared deadline the doc comment promises. The process
+items close the round-3 findings with one clause each (the backstop mirrors the gate definition,
+which is either scope).
+
+**Alternatives.** Copy the destination ACL (rejected: it may name users the temp file's owner
+cannot reproduce and a copy bug would widen). Probe only through the temp file (rejected: misses
+the finding). Skip a retry when less than 50 ms is left (rejected: needlessly drops a retry the
+budget still allows). A `prepare-commit-msg` hook to see `-m` (rejected for now: new hook and scope
+for a subject that is never a bare comment line; revisit if a real case appears). Accept the
+destination-ACL bound (overruled by the repository owner).
+
+## #163 gate review round 3 — gpu-tests job time after a manifest change
+
+**Decision:** Keep the `gpu-tests` 45-minute timeout and the current rust-cache configuration. A change to any Cargo manifest or `Cargo.lock` changes the rust-cache key, so the next run of each job starts cold. That run takes about 30 minutes instead of 15-21, and this is accepted as a one-off cost.
+
+**Rationale:** The issue-investigator compared the `gpu-tests` logs at 7d5c19b (16 and 21 min) with those at f5a810d (29 and 34 min):
+- The first slow run missed the cache, because round 2 changed `Cargo.lock` and `crates/pin_app/Cargo.toml`.
+- The second slow run restored the cache, but its runner compiled the identical `pin_app` source about four times slower.
+- The new round-2 tests (the windowed harness binary, the ACL and trace tests) finish in under a second.
+
+This is not a code or test regression.
+
+**Alternatives:**
+- Raise `timeout-minutes` to 60.
+- Add `restore-keys` to the cache step.
+
+Both are kept in reserve: if a warm-cache run exceeds about 30 minutes, adopt one of them in a CI unit.
+
+## #163 gate review round 4 — destination permission read from one inode, symlink destinations, fixture ACLs
+
+**Decision.** Three fixes in `crates/pin_app/src/main.rs`, all fail-closed to the temp file's
+created `0600`:
+1. Thread 4699765150 (CWE-732): the destination is inspected with `symlink_metadata`, so a symlink
+   (or any other non-regular file, or a missing file) supplies no permission bits; the published
+   file at the link path keeps `0600` and the link's target is untouched.
+2. Thread 4699765169 (CWE-367): the destination's mode, owner, group and access-ACL state come
+   from one inode. A new private `dest_inode_inputs` opens the regular-file destination read-only
+   once (on Linux with `O_NOFOLLOW | O_NONBLOCK`), requires the descriptor to be a regular file
+   with the inspected `(dev, ino)`, and takes `fstat` and `fgetxattr` from that descriptor. Any
+   open or `fstat` failure, or a mismatch, keeps `0600` with no chmod. The path-based probe
+   `acl_state_of_path` and its non-Linux stub are removed. `dest_inode_inputs` returns
+   `io::Result<Option<..>>` rather than a bare `Option`: an inspection error other than "not
+   found" is still returned, as before this round, so the commit behaviour for such paths does
+   not change. The round-3 NUL-byte path case is removed with the path API it tested.
+3. Thread 4699765184: the test helper `fresh_dir` removes any inherited
+   `system.posix_acl_default` (best effort), so the ACL-free fixtures hold whatever the temp root's
+   ACLs are; the inherited-ACL test installs its own default ACL after `fresh_dir`.
+
+**Rationale.** (i) The three fixes make the copied bits always describe the inode whose ACL was
+probed, never a symlink's target. (ii) Residual window: a writer that can create files in the
+destination directory can still replace the destination between our read and the rename. Such a
+writer can already delete or replace the trace, so the published trace is never more readable than
+the inode we read, and `rename(2)` offers no way to close the window further. (iii) Not a defect:
+thread 4699765195 (pass an absolute shared deadline through `run_bounded`). The overrun is bounded
+by scheduling jitter between sampling the remaining budget and starting the child timer, inside the
+documented 50 ms first-attempt floor of `release_held`. Threading an absolute deadline would change
+four signatures and about 12 test call sites for no observable gain. (iv) Deferred #201 (KP-097): pr-watch
+gate-issue-PR threads and the area-PR head (threads 4699765126 and 4699765141) go to M2 (#80),
+Depends on #163.
+
+**Alternatives.** A stat-before / stat-after `(dev, ino, ctime)` comparison on the path (rejected:
+weaker, open to ABA replacement). Copy no mode bits at all (rejected: changes the existing
+`0640 stays 0640` behaviour the tests cover). Return a bare `Option` from `dest_inode_inputs`
+(rejected: would silently turn an inspection error into a successful `0600` commit, a behaviour
+change outside these findings).
+
+## #163 gate review round 4 follow-up — pr-watch area-PR gate head and gate issue PR threads
+
+**Decision.** `pr-watch` §1 now says that a watcher started on an area PR first resolves the gate
+issue PR (the open PR into `main` whose head is the gate branch, named in the area PR's body), uses
+its `headRefOid` as the gate head for CI and the built-from comparison, and treats it as `<P>`. It
+also reads the gate issue PR's own review threads and review bodies (when it is not itself a review
+PR) and accounts for them before reporting completion (threads 4699765141 and 4699765126). The two
+items were first deferred to #201 (KP-097); they are fixed here instead, and #201 is closed as done
+by this change.
+
+**Rationale.** The area-PR case is a verified correctness defect (the built-from comparison always
+failed and CI was read from the area snapshot), and PROCESS P6 never defers verified correctness
+defects. The fix is one clause each, so it is cheaper than a separate work item.
+
+**Alternatives.** Keep the deferral to #201 (rejected: P6 forbids deferring a verified correctness
+defect). Rewrite §1 around separate area-PR and gate-PR modes (rejected: larger than needed).
+
+## #163 gate review round 5 — same-inode permission snapshot
+
+**Decision.** `dest_inode_inputs` now reads the destination's mode, owner, group and ACL state
+between two `fstat` calls of the one opened descriptor and uses them only if the two
+`InodeSnapshot`s (`dev`, `ino`, `mode`, `uid`, `gid`, `ctime`, `ctime_nsec`) are identical. A
+change in between, or a failed second `fstat`, gives `Ok(None)` and the trace keeps its created
+`0600`. The check lives in a private `dest_inode_inputs_with(dest, probe)` that takes the ACL
+probe as a closure, so a test can chmod the file inside the window and observe the fail-closed
+result (R8: this split was the brief's preferred option; the public behaviour and return type are
+unchanged).
+
+**Rationale.** `chmod`, `chown`, `setfacl` and `removexattr` all update `ctime`, which an
+unprivileged process cannot set, so any permission or ACL change between the mode read and the
+ACL probe is seen as a snapshot mismatch. Failing closed is the owner's rule for trace-file
+permission findings (they are fixed, not accepted as bounds). Residual: `ctime` has a finite
+granularity, so a change (or a change and revert) that leaves mode, owner, group and `ctime`
+identical within one timestamp tick is not detectable; a writer able to do that to the destination
+could also replace the trace itself. The round-4 rename residual (the destination can still be
+replaced between our read and the `rename(2)`) stays as recorded in round 4.
+
+**Alternatives.** Accept the race as a documented bound (rejected: the owner decided these
+findings are fixed). Probe the ACL with `fgetxattr` before `fstat` (rejected: only moves the race
+to the other order). Retry until two snapshots agree (rejected: unbounded; failing closed to
+`0600` is simpler and never widens access). `flock` or file leases (rejected: advisory, they do not
+stop `chmod` or `setfacl`).
+
+## #163 gate review round 5 — pr-watch gate issue PR from any review PR
+
+**Decision.** `.agents/skills/pr-watch/SKILL.md` §1: a watcher started on any review PR of a gate
+(the step-2 review PR or an area PR) first resolves the gate issue PR (for the step-2 review PR,
+the open PR into `main` with the same head branch; for an area PR, the PR named in its body) and
+treats it as `<P>`. On a gate the gate issue PR's own review threads and review bodies are always
+read, in addition to every review PR.
+
+**Rationale.** CodeRabbit showed the round-4 follow-up still missed a watcher started on an
+unsplit review PR (for example #197), which would never read the gate issue PR's (#196's) threads.
+It is a correctness defect in the watcher, so it is fixed rather than deferred (P6).
+
+**Alternatives.** Cover only the area-PR case (rejected: leaves the reported gap).
+
+## #163 gate review round 6 — trace published owner-only (0600)
+
+**Decision.** The repository owner decided: "Always 0600". Every committed `--latency-trace` file
+is published owner-only (`0600` on Unix), whether or not a destination already exists. The temp
+file is created `0600` (`OpenOptionsExt::mode(0o600)` with `create_new`, before any data is
+written), is never chmod-ed, and is renamed over the destination. Nothing is read from an existing
+destination: no mode, owner, group, ACL or inode. `trace_mode`, `AclState`, `TraceChmod`,
+`trace_chmod`, `acl_state`, `acl_state_from`, `InodeSnapshot`, `dest_inode_inputs`,
+`dest_inode_inputs_with` and `keep_dest_permissions` are removed, with their tests; `libc` is no
+longer a production dependency of `pin_app` (it stays a Linux-only dev-dependency for the test
+xattr helpers, with the root `=0.2.191` pin). A device written directly is unchanged.
+
+**Rationale.** CodeRabbit comment 4700710254: the destination can still change after the second
+`fstat` and before the rename (its owner can chmod `0644` to `0600` without write access to the
+parent directory), so with different owners and no ACL the trace could still be published `0604`.
+Any copy of the destination's bits races with a destination chmod after the last check (CWE-367)
+and can publish wider access than the destination now has (CWE-732); no further re-check closes
+that window. SPEC REQ-LAT-003 does not require keeping the destination's permissions. A trace holds
+input timing, so owner-only is the safe default. Accepted behaviour change: overwriting a trace
+that others could read makes it owner-only. With nothing chmod-ed, a directory default ACL gives
+the trace an ACL mask of `---`, so its named entries grant nothing. The ACL probe, the inode
+snapshot and libc in production are gone, so there is less unsafe FFI and no window left to race.
+
+**Alternatives.** Another re-check, or a chmod after the rename (rejected: still racy, and a chmod
+after the rename widens access to a file already published). A lock (rejected: an advisory lock
+cannot stop another user's chmod of their own file). Keeping only the ACL probe (rejected: not
+needed once nothing is chmod-ed).
+
+**Supersedes.** The permission-copy decisions of "#163 gate review round 3 — destination ACL
+probe, libc workspace pin, retry timeout and gate-process wording" (item 1, and item 2 as far as
+it makes libc a production dependency), "#163 gate review round 4 — destination permission read
+from one inode, symlink destinations, fixture ACLs" (the destination read; symlink destinations
+still publish `0600` and leave the target untouched) and "#163 gate review round 5 — same-inode
+permission snapshot"; the libc production-dependency part of "#163 gate review round 2 — trace
+replacement never widens ACL access". For the same reason the bit-copying rules of "#82 — Trace
+file permissions", "#163 gate review — trace stall window, trace permissions and harness hygiene"
+(item 2) and "#163 gate review round 2 — trace permission clamp, driver startup summary and retry
+deadline" (A1) no longer apply; their other items stand.
+
+## #163 gate review round 6 — directory-inherited ACLs on macOS and Windows
+
+**Decision.** The repository owner decided "Accept folder ACLs". On macOS (extended ACL entries
+inherited from the directory) and Windows (the DACL inherited from the parent directory), a
+directory ACL that grants other accounts access to new files is treated as the directory owner's
+deliberate choice to share files created there. The trace's baseline stays owner-only (created
+`0600`, never chmod-ed; round 6 "trace published owner-only (0600)"). No code clears inherited
+ACLs. On Linux, a directory default ACL is already neutralised because a file created with mode
+`0600` gets the ACL mask `---` (test
+`req_lat_003_default_acl_dir_never_opens_the_trace_to_named_users`). Finding: the CodeRabbit
+thread on `crates/pin_app/src/main.rs` line 315 (comment 4700770504).
+
+**Rationale.** This is standard behaviour for every tool that saves files: inheritance is how a
+directory owner shares a folder. Overriding it needs platform ACL code that PR CI cannot test (PR
+CI runs Linux only). The trace holds input timing, not secrets.
+
+**Alternatives.** Clear inherited ACLs on macOS through `acl_set_fd` (rejected by the owner:
+untested here, and it overrides a deliberate share). Also set a protected owner-only DACL on
+Windows (rejected by the owner, same reasons).
+
+## #163 gate review round 6 — pr-watch backstop path and disposition routing
+
+**Decision.** (1) `pr-watch` §1 gets a missed-gate backstop path: when the review PR is a P6
+backstop review (head `review/<gate>-missed`, base `review-base/<gate>`), its gate issue's PR has
+already merged, so the watcher resolves no gate issue PR. `<P>` is the backstop review PR itself,
+CI and the current head are read from its own `headRefOid`, and fixes land on `main` through
+ordinary PRs that are then merged into the review branch, as P6 "Gate issue" (3) says. P6 does
+not say which SHA CI reads; the review PR's own head is the choice most consistent with it (it is
+the commit CodeRabbit reviews). (2) `pr-watch` §5 step 4 posts each finding's disposition on the
+PR that contains it: a thread gets a reply in that thread, a review-body finding a top-level
+comment on that PR, so findings on the gate issue PR are answered there. Every finding still gets
+a disposition.
+
+**Rationale.** A backstop review has no open gate issue PR, so the round 5 resolution rule could
+not establish the head. A reply posted on a PR that does not hold the thread fails or goes
+unseen.
+
+**Alternatives.** Resolving the merged gate issue PR as `<P>` (rejected: it is closed and its head
+is not what is reviewed). Replying to every finding on the review PR (rejected: the reply API is
+per PR and the finding stays unanswered where it was raised).
+
+## #163 gate review round 7 — trace permission wording by platform; split missed-gate watch
+
+**Decision.** (1) Trace permission docs (`TraceSink`, `owner_only`, `commit`, `commit_trace`,
+`docs/DEVELOPMENT.md`) now say the owner-only guarantee is the Unix mode bits (`0600`, never
+chmod-ed): on Linux a directory default ACL gets mask `---`; on macOS inherited extended ACL
+entries are not removed and can grant other accounts access; on Windows `owner_only` is a no-op,
+so the trace takes the DACL inherited from its directory and there is no owner-only guarantee.
+Directory-inherited ACLs stay accepted (owner decision "Accept folder ACLs"). (2) pr-watch
+missed-gate backstop: for a split missed gate, `<P>` is the gate head (the `main` commit the
+backstop was cut at plus later merges, the SHA area PRs record as built-from; P6 is silent on how
+a split missed gate names it, so this follows P6 "Review PR" step 3 and the stale rule), each open
+area PR is a review PR `<R>` read in turn, and the gate completes only when every area PR is
+approved on its own head; fixes go through ordinary PRs to `main`, then area PRs are rebuilt.
+
+**Rationale.** Claiming "owner-only" overstated what mode bits give on macOS and Windows; the
+code is unchanged. The split case otherwise left the watcher with no resolvable PR.
+
+**Alternatives.** Clearing macOS ACLs or setting a Windows DACL (rejected by the owner decision);
+requiring a new single review PR after a split (contradicts P6 step 3).
+
+## #163 gate round 8 — dynamic mesh publication deferred
+
+**Decision:** the `dynamic_mesh_count` and `dynamic_meshes` doc comments in `pin_core::snapshot` gain a status note: the slot convention is normative for publishers, the production simulation does not publish slots yet (it sets the count to 0), publication is work-unit #103 (KP-023), and renderers (#108, KP-027) treat a count below the mech count as "draw the rest pose". Publication stays with #103.
+
+**Rationale:** this is not a contract shape change, the owning unit is scheduled and open, nothing reads slots before #108, and a doc-only status note is not an R2 contract change.
+
+**Alternatives:** implement publication here (rejected: simulation output work belongs to #103 and its gates); leave the doc as is (rejected: misleading).
+
+## #163 gate round 8 — dynamic mesh slot meaning
+
+**Decision:** each slot is a transform in world axes (metres, radians, quaternion [x,y,z,w]) applied to the moving part's rest pose. For each kind, the per-kind rule says whether translation is an absolute position (spinner, gate and diverter pivot or hinge; newton_ball and toys full transform) or an offset from the rest/home pose (drop_target z, sling/kickback, plunger, bumper ring). The per-kind rule wins over the "world transform" header. The `dynamic_meshes` doc says so; the SPEC edit is queued for the owner as a P8 line (`KP-008-slot-meaning`).
+
+**Rationale:** this matches how every per-kind rule is already written, so no per-kind rule changes and no renderer needs re-work; nothing reads slots until #108.
+
+**Alternatives:** all-absolute (rejected: changes every displacement rule and needs rest poses in the snapshot); all-offsets (rejected: pivots are positions).
+
+## #163 gate round 8 — Router swap also flushes owed gamepad-swap releases and resets the digital nudge
+
+**Decision.** `InputRouter::release_all` first emits any releases the router still owes from an earlier gamepad profile swap, then releases `HeldInputs::release_all` in order, resets the `DigitalNudge`, and emits a 0.0 axis for each nonzero nudge axis, all at the swap timestamp. Analog axes a gamepad last drove (triggers, plunger) are not neutralised.
+
+**Rationale.** The old router is dropped, so owed releases would otherwise never reach the simulation. Resetting the nudge keeps a later `poll` on the old router from re-emitting it and makes a second call emit nothing. Analog axes are absolute readings the new router updates on the next motion, and the user may still be holding the trigger; the finding concerned held digital inputs.
+
+**Alternatives.** Release only `held.release_all()` (owed releases lost). Neutralise every pad-driven analog axis as well (beyond the finding; would snap a still-held trigger to 0 until it next moves).
+
+## #163 gate round 9 — cabinet floor height must vary with x
+
+**Decision.** CodeRabbit comment 4703749514 on `docs/SPEC.md` (REQ-BUILD-002) is accepted as a SPEC erratum and deferred. Proposed SPEC wording: "their height above the floor is that plus the body bottom's height at that point, which the legs give: the body bottom is the plane through the four leg-top centres (each leg's effective length less `body.leg_overlap`), so its height at cabinet `(x, y)` varies linearly with `y` between the front and rear leg centrelines and with `x` between the left and right leg centrelines; with equal left and right legs it reduces to the present rule." The implementation (`body_bottom_height_mm(x, y)`, `floor_height_mm(x, y, z)`, a breaking `pin_core` API change under R2) is work-unit #217 (KP-103), which depends on #89 and on the owner's SPEC edit (`[P8 spec] [KP-009-floor-height-xy]`). This proposal is incomplete and is NOT ready to adopt. REQ-CAB-007 sets front and rear legs and left and right levelers independently, so the four leg-top centres need not be coplanar (for example, rectangular leg positions with effective lengths `h`, `h`, `h`, `h+1`, where no plane passes through all four). The proposed wording "the body bottom is the plane through the four leg-top centres" is undefined for that case. This entry deliberately does not choose a rule: the SPEC owner must define one, and may pick any rule (for example a least-squares plane, a plane through three designated legs, or a validation error for non-coplanar legs; these are examples of the kind of options, not a recommendation). #217 (KP-103) must not implement `body_bottom_height_mm(x, y)` / `floor_height_mm(x, y, z)` until the owner has edited SPEC.md with a rule that covers the non-coplanar case. Until then the current SPEC rule stays in force; neither the code nor the SPEC has changed.
+
+**Rationale.** With the right legs longer than the left, REQ-CAB-008 gives a positive body roll, but a height rule linear in `y` only gives the body bottom the same height at every `x`, so it cannot represent that roll. Nothing outside `cabinet.rs` and its tests consumes `floor_height_mm`, so no output is wrong today. SPEC edits are owner-only (P8), and a public `pin_core` signature change needs R2. The round-10 review (comment 4704516474) found the non-coplanar gap.
+
+**Alternatives.** Change the code now against the SPEC text (would contradict the SPEC until the owner edits it); edit SPEC.md directly (P8); choose a rule here (rejected: a SPEC rule is the owner's decision, P8).
+
+## #163 gate round 9 — gpu-tests-cross budget fails instead of clamping
+
+**Decision.** When the time left for the test step after the cache-save reserve (8 min on a miss, 1 min on an exact hit) is below `MIN_TEST_MIN` (10), the `Test-step budget` step emits `::error::` and exits 1 before the test step; no `minutes=` is written and the reserve is never reduced (CodeRabbit comment 4703749438).
+
+**Rationale.** The roughly 15 min test run cannot finish in under 10 min, and clamping to 1 min let the test step eat the cache-save reserve so the rust-cache post-step might not save. Failing early keeps the save (cache-on-failure), so the next run starts warm.
+
+**Alternatives.** Skip the test step silently (looks green with no GPU coverage); clamp to a minimum (what the review rejected).
+
+## #163 gate round 9 — roll clearance measured from the documented origin
+
+**Decision.** The containment checks (REQ-CAB-005) place the playfield from its documented origin, the front-left surface corner at cabinet (offset_x − width/2, inset, height) (REQ-BUILD-002). Mount roll turns the playfield about its left edge through that origin, so the right corners rise by width × sin(roll) and the left corners stay at mount.height; negative roll lowers the right side. Pitch raises the rear edge by length × sin(pitch) and puts it at y = inset + length × cos(pitch). The glass top sits (glass height + sheet thickness) × cos(pitch) × cos(roll) above each surface corner (small-angle composition, f64, libm). Every corner, surface and glass top, must be at or below the side wall top at its own y; for the backbox height test the highest glass-top corner governs (CodeRabbit comment 4703749502).
+
+**Rationale.** SPEC Appendix A fixes the origin at the front-left corner and says positive roll raises the right side. A centreline pivot understated the raised side: at 45° roll and height 80 the right corner is at 443.5 mm against a 404.7 mm wall, and the old check accepted it. At roll 0 the new numbers are bit-identical to the old pitch-only edge heights, so every preset and fixture is unchanged.
+
+**Alternatives.** Keep the centreline pivot with |sin| (contradicts the documented origin); pivot about the right edge for negative roll (the origin is fixed at front-left); full rotation-matrix composition (SPEC specifies independent angles with small-angle composition).
+
+## #163 gate round 9 — Vfs opens only regular files
+
+**Decision.** `Vfs::open_with_limits` refuses any path that is not a folder or a regular file: after the folder branch and the archive-extension check it returns `AssetError::Io("{path}: not a regular file")` when `!metadata.is_file()`, before `File::open`. The extension check stays first, so non-archive inputs keep their old error; symlinks to regular archives still open because `metadata` follows them. Both the table browser scan and table load go through this check (CodeRabbit comment 4703749487, second finding, CWE-400). The narrow race where the path's type changes between `metadata` and `open` is accepted: exploiting it needs write access to the table directory, and reads stay bounded by `read_bounded`.
+
+**Rationale.** A FIFO, device or socket named `x.zip` would block `File::open` or stall reads on the browser's I/O worker, a denial of service reachable from a table folder; R11 treats table inputs as untrusted. Checking the file type first is the minimal change and loosens no `ZipLimits` cap.
+
+**Alternatives.** Open with `O_NONBLOCK` and fstat the handle (closes the race but needs platform-specific code); refuse symlinks (breaks symlinked archives, which must keep working).
+
+## #163 gate round 9 — unregistered LCD scene images are skipped; ScoreTexture::set_image registers them
+
+**Decision.** The owner of an LCD `ScoreTexture` registers scene images with `ScoreTexture::set_image(ctx, file, image)`, which forwards through `ScoreRenderer::set_image` to `LcdRenderer::set_image`. It works before or after the first `update`; a successful call makes the next `update` redraw, and setting the same file again replaces the image in place. An `LcdItem::Image` whose file is not registered is skipped without error or log, and the rest of the scene still draws. A DMD score display refuses every image with `GpuError::InvalidArgument` (a DMD has no image layers). An invalid or oversized image is refused with `InvalidArgument`; the previous image of that file stays and the display is not marked changed (CodeRabbit comment 4703749506).
+
+**Rationale.** Bundles are untrusted (D25), so a missing image must never abort or blank the display. An explicit registration method keeps `ScoreTexture::new` unchanged (additive API) and matches the existing `LcdRenderer::set_image` contract; the render path does no logging, keeping I/O off the redraw path.
+
+**Alternatives.** Pass an `ImageSet` to `ScoreTexture::new` (changes the constructor; no later replacement); make an unregistered image an error from `update` (a bundle defect would blank the display); draw a placeholder for missing images (visible debug art).
+
+## #163 gate round 9 — close before swap
+
+**Decision.** The render thread records every window `CloseRequested` the close policy accepts, including events still queued in the window ring when it is stopped (one `record_close` helper, policy single-sourced in `ClosePolicy::quits`). After joining the old engine, `stop_for_swap` returns its final counters when `close_requested` is set; `swap_table` then returns `Swap::Closed`, starts nothing, and the event loop shuts down with those counters (CodeRabbit comment 4703749444).
+
+**Rationale.** A close the user issued before the swap must end the app regardless of render-thread timing; the join is a deterministic point to read the flag.
+
+**Alternatives.** Record closes in the main-thread forwarder (duplicates the close policy); start the new table then quit (opens a table the user asked to leave).
+
+## #163 gate round 9 — latency trace merged across engines
+
+**Decision.** After each successful table swap the stopped engine's trace collector is collected and appended to an accumulator; at shutdown `final_trace` appends the last engine and writes one file. `CollectedTrace::append` concatenates in engine order and offsets later frame numbers (frame table and row `frame` fields) and `event_seq` by one past the previous last value; tick numbers stay engine-local, overflows are summed and the last `run_end_ns` wins. The CSV format is unchanged. After a failed or cancelled swap the old collector is still held and collected at shutdown (CodeRabbit comment 4703749460). The run end is sampled when the event loop exits, before the browser worker is joined (comment 4703749463).
+
+**Rationale.** Each engine is joined separately, so a tick never meets another engine's frame; offsetting keeps frame and event numbers unique and ascending without a format change.
+
+**Alternatives.** One shared collector across engines (clocks and rings restart per engine); one file per engine (breaks the single `--latency-trace <file>` contract); dropping earlier engines (the reported loss).
+
+## #163 gate round 9 — browser selection must not alias the trace file
+
+**Decision.** While tracing, the table-browser I/O worker runs a guard before each load that compares the requested bundle with the trace destination using the same `is_bundle_file` logic as the startup `--table` check. On a match the load is not performed and the reply is a failed load with `--latency-trace: <path> is the selected table bundle`; the archive is untouched and the menu shows the error. A missing or separate destination is unaffected (CodeRabbit comment 4703749453).
+
+**Rationale.** The check stays on the I/O worker (no file I/O on the main thread) and fires before the archive is read.
+
+**Alternatives.** Check on the main thread when the load reply arrives (extra main-thread file I/O, wasted load); refuse at trace commit (the archive would already be overwritten).
+
+## #163 gate round 9 — I/O worker scan coalescing and submission errors
+
+**Decision.** `IoWorker::request_scan` queues a scan when none is in flight; otherwise the latest directory becomes the single follow-up, queued when the in-flight scan's reply arrives. Load requests are never held back (comment 4703749467). `try_request` returns an error (`the I/O worker is not running` / `the I/O worker has stopped`) when no reply can come; for a load the app passes it to `finish_load(id, Err)` so the menu leaves Loading, and for a scan it logs on stderr (comment 4703749471). `request` keeps its `()` signature.
+
+**Rationale.** The coalescing state is main-thread only (no lock); a burst costs at most two scans and a load waits behind at most the scan in flight.
+
+**Alternatives.** An atomic cleared by the worker (cross-thread state for no gain); change `request` to return `Result` (touches every caller); drop scans while one is in flight (loses the requested follow-up).
+
+## #163 gate round 9 — `--table=` is rejected
+
+**Decision.** `--table=<path>` is refused with `pin_app: --table=<path> is not supported; use --table <path>` and exit status 1, at the start of the windowed run and before the headless path; the `browser_dir` doc comment says the same (CodeRabbit comment 4703749482).
+
+**Rationale.** Every reader of `--table` takes only the separate form; an early, clear error removes the silent "no table, no browser" run.
+
+**Alternatives.** Accept `--table=` in every reader; leave it unreported.
+
+## #163 gate round 10 — trace publication blocked after a bundle alias
+
+**Decision.** When the table browser's guard on the I/O worker refuses a selection because the `--latency-trace` destination is that bundle (a `.zip` file) or lies inside it (a folder bundle, any depth, compared as canonical path components on both the resolved destination and the directory entry the rename replaces), it sets a shared `Arc<AtomicBool>`. The shutdown step `finish_trace` runs on the main thread after the engine threads and the I/O worker are joined; if the flag is set, or the menu's selection still waiting for an answer (`LoadRequested`/`Loading`) collides by the same test, it does not publish the trace: the sink is dropped (temp file removed, destination untouched), one `pin_app: --latency-trace: <dest> ...: the trace was not published` line is printed and the same text is merged into the run's failure. Otherwise the trace is committed as before, also for a failed run. `--table <folder> --latency-trace <folder>/<member>` is refused at start-up (`--latency-trace: <dest> is in the --table bundle`). A destination that does not exist, a sibling with a common name prefix and a hard link outside the folder are not collisions (CodeRabbit comments 4704457456 and 4704516459).
+
+**Rationale.** Round 9 refused the load but left publication on, so the shutdown rename still replaced the bundle (data loss, gate-blocking). A flag set by the guard keeps the check on the I/O worker (R4) and needs no orchestrator API change (R1). The worker stops before running a queued request's guard, so the flag alone misses a load queued at shutdown; the main thread repeats the same alias test for the unanswered selection once, after every thread is joined, beside the commit's own file I/O. Failing the run makes the missing requested artifact visible. Symlinked destinations are refused when either the link or its target is inside the bundle (conservative).
+
+**Alternatives.** A new `IoReply` variant (changes the worker API and still misses requests dropped at stop); a main-thread pre-check at selection time (filesystem access on the event loop, R4, and racy); refusing the load only (round 9: does not prevent the overwrite); publishing to a fallback path (an unrequested file); a warning without failing the run (a requested artifact silently missing).
+
+## #163 gate round 10 — containment bounds the playfield above the body bottom
+
+**Decision.** `CabinetGeometry::validate` check 3 now requires every playfield corner (surface and glass top) to be at z >= 0 (body bottom) as well as at or below the side-wall top; the error names `mount.height`, the edge and side, and the height. It is not a contract change request: it tightens a validation rule inside REQ-CAB-005 with no type, field, signature or file-format change, in the same class as the round-9 roll fix.
+
+**Rationale.** The review (comment 4704516466) showed that `rolled(-45.0)` (mount height 80 mm, pitch 0) puts the right corners about 283.5 mm below the body bottom, and the wall-top-only check accepted it; a negative pitch can do the same at the rear (height 20 mm at -6.5 degrees gives about -101 mm). Level and mildly negative roll or pitch inside the body stay valid; every preset and fixture is unchanged.
+
+**Alternatives.** A CHANGE_REQUESTS entry (rejected: no contract shape changes). Checking the surface only (rejected: the review asked for both, and the glass check costs nothing; the glass top is never below its surface corner, which a unit test documents). Clamping the corners (rejected: it would hide an invalid mount instead of naming `mount.height`).
+
+## #163 gate round 11 — Gate review boundary is the reviewed head, not the merge commit
+
+**Decision.** The `reviewed <sha>` recorded for a gate is its reviewed head: the exact commit CodeRabbit last reviewed and approved on every review PR (for a split review, the gate-head SHA the area PRs were built from). It is captured before the gate issue PR merges. Only a documentation-only commit adding the gate's RUN_LOG row may sit on top of it at merge time; any other commit, including a merge of `main`, needs another review round. The merge commit into `main` is linked in the RUN_LOG for the record but is never recorded as `reviewed`. The routine re-sync rule (re-sync only when files overlap) is unchanged. pr-watch and work-issue merge only PRs whose base is `main`; review-only PRs are always closed unmerged.
+
+**Rationale.** The gate issue PR merges with a merge commit, so the reviewed head is an ancestor of it. The next gate's cumulative diff from the reviewed head therefore still contains every commit that reached `main` after or during the review, and no commit ever falls into an unreviewed gap. Recording the merge commit silently marked those commits as reviewed. This needs no extra review round, no change to the routine merge rules and no git tags (D39).
+
+**Alternatives.** Make re-syncing the gate branch with `main` and re-reviewing the intervening `main` changes mandatory before recording `reviewed <merge sha>` (rejected: every routine merge during an open gate review would force another CodeRabbit round and can starve the gate, and a merge landing between approval and the gate merge would still slip through). Record the merge commit and list the uncovered commits separately (rejected: the base would no longer be one SHA).
+
+## #163 gate round 11 — Windowed run.sh honours KP_GREYBOX_BUNDLE and fails closed on cleanup
+
+**Decision.** `scripts/windowed/run.sh` takes the bundle from `KP_GREYBOX_BUNDLE` (default `<target>/greybox`; a relative value is resolved against the repository root). It installs its EXIT failure trap, with stage `cleanup`, before it removes the previous artifacts. It removes `summary.txt` first and on its own, and treats any summary as stale until cleanup has finished.
+
+**Rationale.** docs/DEVELOPMENT.md already documented the variable as an override, so the script now honours it. A stale PASS summary must never survive a failed cleanup.
+
+**Alternatives.** Document that only the direct `cargo test` command honours the override (rejected: the documented behaviour was the intended one). Keep installing the trap after cleanup (rejected: a cleanup failure then exits with no summary at all).
+
+## #163 gate round 11 — Glass sheet length bound
+
+**Decision.** `CabinetGeometry::check_consistency` rejects a cabinet when `glass_panel.length * cos(mount.pitch_deg)` is greater than `body.length`, and the error names `glass_panel.length`. The check sits next to the existing width span check.
+
+**Rationale.** It mirrors the existing upper bound on width and does not depend on the table. The sheet rests on the body, so its run along the cabinet cannot exceed the body's outer length. SPEC Appendix A.4 does not imply a tighter bound. All three presets (a 1092 mm sheet in 1308–1315 mm bodies) still pass.
+
+**Alternatives.** `body.length - wall_thickness` (rejected: SPEC does not state it). Using the total playfield pitch (body plus mount) instead of `mount.pitch_deg` (rejected: the brief names the mount pitch, and the difference is under 0.7% at the presets' 6.5 degree pitch). A containment check in `validate` (rejected: it does not depend on the table and would change the containment error order).
+
+## #163 gate round 11 — trace destination vs configuration file
+
+**Decision.** `--latency-trace` is refused at startup with `--latency-trace: <dest> is the configuration file` when the destination is the configuration file (the `--config` value, else `pin_app::ui::default_config_path`), or when the configuration path is one of the trace's sibling temp-file names. When both files exist they are compared by device and inode, so a symlink or hard link counts; when either does not exist yet, they are compared by absolute, lexically normalised path, with the parent directory canonicalised when it exists.
+
+**Rationale.** The shutdown commit renames over the destination and the menu saves the configuration during the run, so either could destroy the other. Refusing before anything is created matches the bundle-alias refusal, and one message keeps the REQ-LAT-003 refusal wording uniform.
+
+**Alternatives.** A separate message for the temp-file case (rejected: rare, and the destination is still the path the user typed). Allowing a hard link to the configuration because the rename only replaces the link (rejected: being conservative matches the `.zip` bundle rule).
+
+## #163 gate round 11 — POSIX ACL fixture required in CI
+
+**Decision.** When the ACL test's fixture `setxattr` fails with `ENOTSUP`, `EOPNOTSUPP`, `EPERM` or `ENODATA`, the test fails if `GITHUB_ACTIONS=true` or `KP_REQUIRE_POSIX_ACL=1`. Otherwise it prints one `SKIPPED ... (set KP_REQUIRE_POSIX_ACL=1 to fail instead)` line, documented as an unsupported environment and not a pass of the property. The nonblocking direct device open (`O_NONBLOCK`, then `fstat` on the descriptor, then clear `O_NONBLOCK`) uses `sdl3::libc`, which sdl3 re-exports unconditionally.
+
+**Rationale.** CI Linux runners provide POSIX ACLs, so the gate must not pass without exercising the property (R10), while developers on filesystems without ACLs can still run the suite. The libc re-export avoids a new dependency.
+
+**Alternatives.** Always fail (rejected: breaks local runs on tmpfs or overlay filesystems). `#[ignore]` (forbidden by R10). A direct `[target.'cfg(unix)'.dependencies] libc` entry in pin_app (cleaner, but adds a manifest change; can follow later).
+
+## #163 gate round 11 — Mip mean tolerance for chained rounding
+
+**Decision.** The display-texture mip shader weights each source texel by its overlap with the destination span (odd sides reduce 2t+1 texels with integer weights t-d, t, d+1; exact 2:1 reductions keep the byte-identical `(sum + 2) / 4` average). The random-size mip property asserts that every reduction step keeps the mean of the level above within 0.5 (exact integers) and that the 1x1 mip is within 0.5 × (number of reductions) of the whole-image average; it does not assert "within 1 byte" for every size up to 65x65.
+
+**Rationale.** Each level rounds to nearest once, so error builds up by up to 0.5 per level. The proptest found a 16x1 image (an exact 2:1 power-of-two chain, which must stay byte-identical to the old shader) whose 1x1 mip is 28 against an average of 26.5625, so a "within 1" assertion would contradict the byte-identity requirement. The per-step check is the property that shows every texel contributes; the old shader fails it on edge-only images.
+
+**Alternatives.** Carry higher precision between levels (rejected: breaks exact 2:1 byte identity and needs a non-Rgba8 intermediate). A fixed looser tolerance (rejected: arbitrary). Assert only the final level (rejected: does not show which step loses texels).
+
+## #163 gate round 11 — Which rejected input events the forwarder retains
+
+**Decision.** The event forwarder retains every button release and every axis-to-0.0 event that the full input ring rejects, whatever produced it (menu toggle, router swap, router flush or a physical key-up), in a fixed store with one entry per cabinet button or axis; the first entry keeps its place and timestamp. Retained events are retried oldest first before any later push and on every poll. While anything is retained, later presses and non-zero motion are dropped and counted in `input_dropped`. `replace_channels` discards the store. `ForwardStats` gains no field; the store is exposed as `EventForwarder::retained_releases()`.
+
+**Rationale.** A rejected release is what leaves an input stuck in the simulation, whatever its origin. Dropping later presses while a release is owed is the only way to guarantee nothing overtakes it without unbounded storage, and the ring is full in that case anyway. After a table swap the old simulation is gone, so its owed releases have no target.
+
+**Alternatives.** Retain only menu- or router-generated releases (rejected: leaves the same stuck input for physical releases). Queue presses too (rejected: unbounded, and changes the documented drop semantics). Keep the store across `replace_channels` (rejected: sends releases for presses the new simulation never saw).
+
+## #163 gate round 11 — Neutral axis events when the input router is replaced
+
+**Decision.** `InputRouter::release_all` sends one neutral event per analog axis that any routed pad or the digital nudge left non-zero, in `CabinetAxis::ALL` order (Plunger, NudgeX, NudgeY, LeftFlipper, RightFlipper), after the pending flush and the button releases, and clears every pad's emitted state.
+
+**Rationale.** This matches the order `MenuController::toggle` uses, is deterministic, keeps the earlier digital-nudge-only output identical, and covers every analog axis the retiring router left non-zero.
+
+**Alternatives.** Plunger and nudge only (rejected: leaves an analog flipper trigger stuck the same way). Digital nudge first, then pad axes (rejected: order would depend on the source, with a risk of duplicate events).
+
+## #163 gate round 11 — Latency trace installs only before the first tick
+
+**Decision.** `SimLoop::set_latency_trace` installs the writer only while `tick() == 0`. A later call drops the writer without installing it, leaves any installed trace untouched and increments `late_trace_refusals()`. It never panics and its signature is unchanged. `set_epoch_ns` after a tick-0 install still restarts the writer at the new epoch.
+
+**Rationale.** The writer seeds its previous-tick marks from the epoch, which is correct only for tick 1. Every caller (the sim thread spawn and the windowed tests) installs at tick 0, so supporting late installs would add state with no user. Refusing keeps REQ-LAT-003/004 rows truthful and keeps the call allocation-free.
+
+**Alternatives.** Seed a late writer with the loop's last tick end and drain marks (rejected: the loop would need the last drain time even without a trace, a clock read on every tick). Panic or `debug_assert!` on a late install (rejected by the brief). Return a `Result` (rejected: changes the signature and every caller).
+
+## #163 gate round 11 — Captive Newton balls in the snapshot
+
+**Decision.** `Simulation::publish_snapshot` publishes every captive Newton ball as an ordinary `balls` entry, after the free balls (ascending handle), in `[[mechs]]` order and chain ball index, truncated at `MAX_BALLS`; each dropped captive counts once per tick in `SimCounters::captive_balls_unpublished` (saturating). Each entry takes its position from the path, velocity = unit path tangent × path speed, the chain's profile and the mech's `layer`, identity orientation and zero angular velocity (captive spin and orientation are not modelled). A captive with a non-finite position or velocity is skipped. `balls_in_play` and `HostView::balls_in_play` stay free-only, so `balls()[..balls_in_play()]` are exactly the free balls. The publish tests check the captive against the path start to 1e-6 m at load; after load they require the published position to equal the solver's chain position exactly, with y within 1e-3 m, because the captive settles about 2e-5 m along the path under the playfield pitch.
+
+**Rationale.** SPEC Appendix A and DECISIONS "#88 KP-008 — Newton captive ball range" require captive balls as ordinary `balls` entries; without them no consumer, renderer included, sees a collidable ball (reproduced on a one-Newton fixture and on greybox, sky_deck and apex_circuit). Free balls first keeps the free-ball prefix stable. The snapshot is not hashed, so the replay digest (`state_hash=25097c21c2c3adc1`) is unchanged.
+
+**Alternatives.** Change the contract so the cradle slot carries the ball (rejected: the slot holds only a swing angle, and #88 rejected extra slots). Derive spin from rolling (rejected: there is no orientation state to match). Count captives in `balls_in_play` (rejected: rules end a ball on `balls_in_play() == 0`). Count one per tick instead of one per dropped captive (rejected: less informative; equal for one chain). Note for KP-025/KP-027: the Newton assembly mesh must not contain the ball, or it is drawn twice.
+
+## #163 gate round 11 — Optional `[art]` in an unpreset cabinet.toml
+
+**Decision.** The round 11 finding that a cabinet.toml without `preset` must give every key, `[art]` included, is rejected for code. The schema and the acceptance test keep treating an absent `[art]` table as an empty art map. The SPEC wording is raised as a P8 erratum in `docs/HUMAN_QUEUE.md` (`[KP-009-art-optional]`): add "`[art]` may be omitted; absent means no entries" to Appendix A.4.
+
+**Rationale.** A.4 defines `[art]` entries as additive, so an empty map and an absent table mean the same thing. Requiring the table would break every committed cabinet that has no art and would add nothing. SPEC edits are owner-only (P8), so the wording waits for the owner, and the code follows the intent until then.
+
+**Alternatives.** Require `[art]` in unpreset cabinets (rejected: breaks valid cabinets for no behavioural gain). Edit SPEC directly (rejected: owner-only, P8).
+
+## #163 gate round 12 — Trace destination checked against the config by file identity at shutdown
+
+**Decision.** `normalised_path` canonicalises the deepest existing ancestor of the unfolded path, so the filesystem resolves symlinks and `..`, and folds `.` and `..` lexically only in the components that do not exist yet. The final file name is never resolved. The run's configuration path, computed once by `open_latency_trace` (`config_path(args)`), is kept in the `TraceSink` (`config: Option<PathBuf>`). Before publication, `finish_trace` compares it with the trace destination by file identity: fresh metadata, device and inode on Unix, canonical path elsewhere. When both exist and are the same file, the trace is not published, the configuration keeps its bytes, and the run fails with `--latency-trace: <dest> is the configuration file: the trace was not published`. `finish_trace`'s signature is unchanged.
+
+**Rationale.** CodeRabbit round 12 found two ways the startup check could pass while the two paths named one file. A symlinked directory followed by `..` was folded before the symlink was resolved. Two spellings that differ only in case, both missing at startup, compare unequal on a case-sensitive string check but are one entry on a case-insensitive volume. The shutdown identity check covers the only case with something to overwrite: a configuration file that exists by then. Keeping the startup value avoids recomputing it after the run.
+
+**Alternatives.** An extra `config` parameter on `finish_trace` (rejected: it touches every call site and test for no gain). Recomputing `config_path(args)` at shutdown (rejected: the startup value is the one the run used). Guessing case-insensitivity at startup (rejected: the volume's behaviour is not portable to detect, and the shutdown identity check is exact). Known limit: on Windows `same_file` compares canonical paths, so a hard link to the configuration is not detected (pre-existing).
+
+## #163 gate round 12 — Mid-run epoch change keeps the latency-trace marks
+
+**Decision.** `SimLoop::set_epoch_ns` accepts an epoch change at any time and always updates the epoch. It restarts an installed latency-trace writer at the new epoch only while no tick has run (`tick == 0`). After that, the writer's previous-tick marks and stall state are kept. In `SimTraceWriter::delivered`, a press of an input first retires every pending watch of the same input released in the same tick, so a same-tick re-press's raise is credited only to the new press.
+
+**Rationale.** Mid-run epoch changes are used by `tests/input_epoch.rs` and are a valid way to re-anchor simulated time. A writer restart after tick 1 replaced tick 1's real marks with startup marks and erased a recorded stall, which corrupted the `prev_tick_end_sdl_ns`, `prev_drain_sdl_ns` and `stall` columns that verdict checks a and b read. The same-tick retirement uses `retain` on the fixed-capacity pending list, so it is allocation-free (R4).
+
+**Alternatives.** Reject mid-run epoch changes (rejected: breaks existing callers). Always restart the writer (the defect). Shift the writer's marks onto the new epoch (rejected: they are SDL-clock times, which an epoch change does not move).
+
+## #163 gate round 12 — Windowed verdict: frames before the press, stall window and attempt-bounded tests
+
+**Decision.** Check b rejects a selected frame whose `present_ns` is earlier than the press's `sdl_ts_ns`; equal times pass, and the in-flight allowance is unchanged. The stall allowance in check a applies only to a flagged row whose timestamp lies in `[prev_drain_sdl_ns, drain_sdl_ns)` (`in_stall_window`). A flagged row outside that window gets one check-a failure naming the window, its own lateness messages are not listed again, and it still counts in `stalled_presses`. The windowed driver resolves the app path once (`std::path::absolute`) for both the preflight check and the launch. A failed `pin_app_stderr.log` write is reported, after the drive's own failure when there is one. `render_presented` in `app_menu_surfaces.rs` is bounded by `MAX_ATTEMPTS = 1_000_000` render calls, and the harness timeout test waits on a completion signal: no test waits on or asserts wall-clock time.
+
+**Rationale.** These are the CodeRabbit round 12 findings 3, 11, 12, 13, 14 and 17, each verified against the code with a test that fails on the previous logic where a test applies. Recording a window failure once keeps the summary counts unchanged. R6 forbids wall-clock assertions, and a count bound keeps a surface that never presents from spinning forever with no diagnostic.
+
+**Alternatives.** Listing both the window failure and the lateness failure for one row (rejected: double-counts). An unbounded present loop relying only on the job timeout (rejected: no diagnostic history). Keeping the 15 s deadline (rejected under R6).
+
+## #163 gate round 12 — Review fix issues of an open gate review are not gate issues
+
+**Decision.** While a gate review of gate G is open (a `review/G-missed` backstop PR or its area PRs, or G's step 2 review PR or area PRs), a `work-unit` issue created under P6 "Review PR" step 4 for one of that review's findings is not a gate issue for G. Its body names the review PR and the finding. This holds even when it is the last open issue of the phase or tracking issue. Its PR merges on the routine conditions: ordering rule (2) does not hold it, and the backstop (3) does not fire for G while the review is open. Its changes reach the review through a merge (or fast-forward) of `main` into the review branch, or by rebuilding the area PRs, and they are reviewed in the next round. For missed gates every fix goes through such an issue on a fresh branch off `main`, never a push to the review-only branch. Split missed gates read CI from the gate-head commit's check runs, and dispatch a `ci.yml` run on `review/<gate>-missed` when none exists.
+
+**Rationale.** Without the exception, a blocking fix for a missed phase gate becomes a gate issue that waits for the open review, while that review cannot be approved until the fix lands: a deadlock (CodeRabbit round 12 finding 6). Scoping the exception to issues that name the review and finding leaves every other gate detection unchanged. The same round's findings 4 and 5 showed pr-watch still used a `<P>` PR that a split missed gate does not have, and pushed fixes to a branch that never merges.
+
+**Alternatives.** Pushing fixes directly to the review branch (rejected: the review PR is never merged, so fixes would never reach `main`). Closing the missed review and opening a new one after each fix (rejected: multiplies review rounds and breaks "one review at a time"). Giving fix issues a later phase label (rejected: hides phase work and moves the gate).
+
+## #163 gate round 12 — The RUN_LOG-row commit is the only unreviewed commit allowed above the reviewed head
+
+**Decision.** A gate's reviewed head is the commit CodeRabbit approved on every review PR. The merging head may carry exactly one documentation-only commit on top of it, changing `docs/RUN_LOG.md` and, when its rendering changes, the regenerated `docs/HUMAN_ACCEPTANCE.md`. That commit is exempt from the reviewed-head requirement, but not from CI (`pr-checks`) or the work-verifier on the final head. `reviewed <sha>` records the approved commit. Any other later commit, a merge of `main` included, needs another review round.
+
+**Rationale.** The gate's RUN_LOG row records the approval, so it can only be written after it; requiring a re-review of that log-only commit would never end (CodeRabbit round 12 finding 7). The commit falls inside the next gate's cumulative diff.
+
+**Alternatives.** Re-review after the log commit (rejected: never terminates). Committing the row in the next PR only (rejected: P6 step 7 and work-issue §6 step 4 require it on the gate branch before the final verifier run).
+
+## #163 gate round 12 — Display renderers use their owning queue; a foreign context is not rejected
+
+**Decision.** Every display renderer and display texture (`QuadRenderer`, `DmdRenderer`, and the `MipTexture` behind `BackglassTexture` and `ScoreTexture`) keeps the `wgpu::Queue` of the context it was created with. `MipTexture` also keeps the `wgpu::Device`. They use these for every upload, encoder and submit. The public `ctx`/`queue` arguments are kept and documented as "must come from the creating context". They are not checked: a different context is accepted, and the work runs on the owning queue. `needs_redraw` walks the lamp ids in place, with no allocation on an unchanged frame.
+
+**Rationale.** CodeRabbit round 12 finding 21: an upload through another context's queue made wgpu-core panic ("Cannot get non-existent resource"). An upload through the owning queue is correct whatever context is passed. `update`, `set_frame` and `set_draw_list` return `bool` and cannot report an error, so a rejection would not apply the same way across the API. D25 says rendering never aborts.
+
+**Alternatives.** Reject a foreign context with `GpuError::InvalidArgument` (rejected: `update` cannot report it, and accepting is always correct). A `debug_assert!` on device identity (rejected: panics in debug builds). Dropping the arguments (rejected: public signatures are frozen this round). Known limit: `encode(encoder, ..)` still records into the caller's encoder, which must come from the creating device (documented precondition).
+
+## #163 gate round 12 — Glass top checked at its own y
+
+**Decision.** `CabinetGeometry::validate` checks each playfield corner's glass sheet top against the side wall top at the glass top's own cabinet-frame y. The glass top lies along the playfield normal at `glass_y = y - g·sin(pitch)·cos(roll)`, where g is the glass height plus the sheet thickness. The surface corner is still checked at its own y. A glass y outside the body (in front of 0, or behind `body.length` under negative pitch) is checked against the wall at the nearest body end; it is neither rejected nor extrapolated. The backbox "behind" test compares `backbox.front_y` with the rearmost point over all surface and glass-top corners. The "above" test is unchanged. At pitch ±0 the offset is ±0, so every level result is bit-identical. For pitch ≥ 0 the backbox rear y is bit-identical to before.
+
+**Rationale.** It implements the round 9 decision: every corner, surface and glass top, is checked at its own y. CodeRabbit round 12 finding 20: classic_standard with `mount.inset` 50 and `mount.height` 290.7 put the glass top at 406.7 mm where the wall is 405.7 mm (y 36.8 mm), and the check passed against the 407.8 mm wall at y 50. An investigation measured every shipped preset, table and fixture: none changes verdict, and the smallest glass margin goes from 58.7 to 56.5 mm. Only private items change, so no contract change request is needed.
+
+**Alternatives.** Reject a glass top whose y lies outside the body (rejected: a new rule not in SPEC, and it would newly reject accepted mounts such as inset 19 at pitch 10°). Extrapolate the wall line beyond the body (rejected: no wall exists there). Known limit: for steep, minimal-inset mounts the glass top's front can lie over the front wall (y < wall thickness). Containment does not model the front wall's own height there; the side wall at y = 0 is used.
+
+## #163 gate round 12 — fmath std oracle stays bit-exact on x86_64
+
+**Decision.** CodeRabbit round 12 finding 18 is rejected. `crates/pin_core/tests/fmath_props.rs` keeps comparing `min_f32`/`max_f32`/`min_f64`/`max_f64` with std's `min`/`max` by exact bits on x86_64. No value-only assertion replaces it.
+
+**Rationale.** The reviewer's premise is correct: std documents no signed-zero or NaN-payload rule. But the test exists for D9 and REQ-WEB-002. `fmath` must return, bit for bit, what std returns on x86_64, so the x86_64-linux replay goldens hold on aarch64, Windows and wasm32 (fmath.rs module docs, with a measured table for rustc 1.97.0). A different zero sign or NaN payload changes the bits the simulation hashes (R3). The exact-bit check is the regression oracle that fails if a toolchain changes them. Weakening it is what R10 forbids. The portable reference rule already fixes operand selection on every target.
+
+**Alternatives.** A value-only std comparison (rejected: it removes the only bit-level link to the committed x86_64 digests). A comment-only note in the test (not needed; the module docs already say it).
+
+## #163 gate round 12 — #83 coverage recorded by a new row; row 575 stays
+
+**Decision.** CodeRabbit round 12 finding 23 is valid. The `#83` verifier row (row 575, `pass` at 0fcbfcb, "coverage not measured (cargo-llvm-cov missing)") stays byte-for-byte unchanged, because RUN_LOG is append-only. Coverage was measured with `cargo llvm-cov` 0.9.2 on the gate #163 round 12 tree, and one new `#83` verifier row records it: pin_render 97.16 %, pin_app 94.94 % lines; the files #83 owned, gpu/quality.rs 100.00 %, gpu/mod.rs 91.59 %, gpu/surfaces.rs 93.15 % and orchestrator/present.rs 93.66 %, are all above the 60 % floor. The row says the tool was missing at the 0fcbfcb pass and that the figures are of the later tree. A missing coverage tool is not an exception: a verifier run without it reports `blocked`, never `pass`.
+
+**Rationale.** Editing row 575 would rewrite history. Measuring the later tree is the honest, checkable substitute, and the #83 code is unchanged in it apart from later reviewed work. Had a floor been missed, the new row would record `fail` and the gap would become a work-unit issue (P7).
+
+**Alternatives.** Reply "pre-existing" and leave the gap (rejected: P5 has no exception, and the tool is available now). Edit row 575 (rejected: append-only). Measure at 0fcbfcb in a scratch worktree (not needed, since every floor is met on the current tree).
+
+
+## #163 gate round 13 — Windows hard-link identity stays a documented limit
+
+**Decision.** `same_file` keeps comparing canonical paths off Unix (device and inode on Unix). A hard link to the configuration or bundle on Windows is not detected by the shutdown identity check. The limit recorded in "#163 gate round 12 - Trace destination checked against the config by file identity at shutdown" stands.
+
+**Rationale.** Stable `std` has no Windows file-identity accessor (`file_index` and `volume_serial_number` are behind the unstable `windows_by_handle` feature), so a correct check needs `GetFileInformationByHandle` through a new dependency or unsafe code in `pin_app`. The rename that publishes the trace replaces only the destination's directory entry, so a second hard link to the configuration keeps its bytes: nothing is destroyed. The names that matter (two spellings of one entry on a case-insensitive volume) already compare equal through the canonical path. CodeRabbit round 13 finding 3 asked for the identity check; it concerns only an opt-in case-sensitive NTFS directory.
+
+**Alternatives.** Add `windows-sys` and compare volume serial and file index on Windows (rejected for now: a dependency and `unsafe` for a case without data loss; revisit if Windows hard-link aliasing of a configuration or bundle is ever shown to lose data). Skip or `cfg`-out the hard-link branch of the regression on Windows (rejected: weakens a test, R10).
+
+## #163 gate round 13 — Run limits count the current engine across table swaps
+
+**Decision.** `--run-frames N` and `--run-ticks M` keep counting the current engine's frames and ticks; `stop_for_swap` discards the stopped engine's counters for the run limits. The decision in "#85 - Table swap by restarting the engine threads" stands.
+
+**Rationale.** The new table runs from tick 0, and the limits exist so supervised and CI runs end after a known amount of simulation of the table they started or the one now running. Summing engines would make `--run-ticks` mean "ticks of all tables" and would let a swap satisfy a limit with the previous table's ticks. The stopped engines' counters are still reported (shutdown line and the banked trace). CodeRabbit round 13 finding 4 proposed accumulating.
+
+**Alternatives.** Accumulate the stopped engines' counters in the run loop (rejected: contradicts the #85 decision and changes the meaning of the flags for the swap tests). A separate flag for run totals (rejected: nothing needs it).
+
+## #163 gate round 13 — ACL fixture EPERM stays a local skip
+
+**Decision.** The ACL regression keeps the round 11 rule: an `EPERM` (with ENOTSUP, EOPNOTSUPP, ENODATA) from the fixture `setxattr` fails the test when `GITHUB_ACTIONS=true` or `KP_REQUIRE_POSIX_ACL=1`, and otherwise prints one `SKIPPED` line and returns.
+
+**Rationale.** `EPERM` is returned by filesystems that do not support the ACL attribute for the calling user, which is the same condition as "unsupported", so it cannot fail unconditionally without breaking local runs on tmpfs and overlay filesystems. The gate cannot pass without the property being exercised, because CI and `KP_REQUIRE_POSIX_ACL=1` make it fail. This is the documented trade-off of "#163 gate round 11 - POSIX ACL fixture required in CI" (R10 satisfied by the required branch, not weakened). CodeRabbit round 13 finding 5 asked for an unconditional failure.
+
+**Alternatives.** Fail on `EPERM` everywhere (rejected in round 11: breaks local runs). `#[ignore]` (forbidden, R10). Remove `EPERM` from the unsupported list (rejected: the CI and required-ACL branches already fail on it, and a local EPERM on an unsupported filesystem is the case the skip exists for).
+
+## #163 gate round 13 — Frame join and frame count across a same-tick re-press and an engine swap
+
+**Decision.** The latency-trace join bounds a press's frames by its next release of the same input inclusively, except when that release is followed, in delivery order, by a press of the same input in the same tick; then the bound is exclusive (`snap_tick < release tick`). After a table swap, `CollectedTrace::append` recomputes `frames_to_photon` of the later engine's rows over the combined frame table; F0 is the last frame of the longest leading run of the table presented at or before the press (equal to `last_frame_at_or_before` on a table in present order, which the monotonic SDL clock guarantees).
+
+**Rationale.** CodeRabbit round 13 findings 6 and 7. The release tick's snapshot after a same-tick re-press shows the re-press's bat, which the sim writer (round 12) already credits only to the re-press; the join must agree. REQ-LAT-001 counts frames from the press, and a press can be stamped before the earlier engine's last present; the windowed verdict checks against the combined table, and the leading-run rule is the verdict's own, so both agree even on a non-monotone table. The `append_merges_engines_in_order` fixture's presses were moved 500 ns before their presents so its hard-coded `frames_to_photon` values are self-consistent; a new loop asserts every row equals the recomputed value (R10: nothing weakened).
+
+**Alternatives.** Join across engines (rejected: round 9 keeps each engine's join local). Keep the engine-local count (rejected: disagrees with the combined table the file publishes). Fall back to the engine-local value on a non-monotone table (rejected: would disagree with the verdict).
+
+## #163 gate round 13 — Input forwarding reports only events that reached the ring
+
+**Decision.** `InputPath::push` and `EventForwarder::push_input` return whether the event was enqueued. The forwarder updates `last` and returns `Translated::Input` only on enqueue; an event that was dropped (ring full) or retained as a pending release returns `Translated::Ignored`.
+
+**Rationale.** CodeRabbit round 13 finding 8: the caller counted and traced events that never reached the sim, so the trace and the dropped-event count disagreed with what the sim applied. Reporting only enqueued events keeps both exact.
+
+**Alternatives.** A separate drop counter at the caller (rejected: duplicates the ring's own count). Report a retained release as `Input` (rejected: it has not reached the ring yet and is forwarded later).
+
+## #163 gate round 13 — Score texture validates the DMD spec before allocating
+
+**Decision.** `check_score_config` validates a DMD score display through `DmdSpec::new` and checks the texture against the device's maximum texture dimension, returning `GpuError::InvalidArgument` instead of panicking. `set_image` documents that an LCD with height 0 takes its height from the image, while an explicit height is checked. A GPU test samples the view's mip 1 through the single binding.
+
+**Rationale.** CodeRabbit round 13 findings 16, 17 and the body nitpick on `displays_textures_gpu.rs`: an invalid or oversized spec reached wgpu and panicked; the auto-height rule was undocumented; mip 1 sampling was not covered.
+
+**Alternatives.** Clamp an oversized spec (rejected: silently shows the wrong display). Validate only in the loader (rejected: the texture API is public to other callers).
+
+## #163 gate round 13 — Windowed verdict: run-end marker, drain bound and frame count
+
+**Decision.** (1) A press stamped after `# run_end_ns` (equal is fine) is reported once per row in check d (trace consistency), naming the press and the marker. That row gets neither the check-a tail excuse nor the check-b end exclusion, so a missing move also fails checks a and b on its own terms. (2) Check b rejects a selected frame presented before the row's `drain_sdl_ns`, for every row kind (equal passes; the present-before-press check runs first, one failure per row). (3) Check d compares the frame-row count with the shutdown line's `F frames` only when no overflow was recorded, and only for the windowed run (one playfield surface). (4) The driver's cleanup errors stop the preflight; a failed summary write is appended after the failure; the bounded-runner self-check runs after the cleanup (`driver::prepare`). (5) The finding-13 control uses a press at 57.095 s against a 57.1 s marker, plus a marker equal to the press stamp, rather than a press at 57 s against 57.1 s. Under the unchanged check-a tail rule (10 ticks), a press whose bat never moved and whose tick ended 99.7 ms before the marker correctly fails check a.
+
+**Rationale.** CodeRabbit round 13 findings 9 to 15. The marker is read after the last pump, so a later press stamp shows the marker itself is wrong; check d already holds the trace-integrity checks. The trace writer records the applying tick's drain (or a stall end at or before it), and the drawn snapshot is published after that drain on the same clock. The app counts any-surface presents while the trace counts playfield presents; they are equal only with one surface (round 12: 1534/1534; round 13: 1482/1482). The tail rule is outside this round's findings, so the control was adapted rather than loosening it.
+
+**Alternatives.** Reporting the marker contradiction in check a. Rejected: it is not a key-to-coil property, and check a still fails the unexcused row. Comparing against a playfield-only counter in the shutdown line. Rejected: that would change the app output, which is outside the owned paths. Widening the tail excuse to make the literal 57 s / 57.1 s control pass. Rejected: it would weaken check a (REQ-LAT-004).
+
+## #163 gate round 13 — Gate procedure: reviewed-head approval, missed-gate candidate head, owned paths of gate-review fixes
+
+**Decision.** (1) A gate issue PR merges when CodeRabbit approved the gate's reviewed head on every review PR. The merging head is that reviewed head, or the reviewed head plus the single documentation-only RUN_LOG-row commit. CI with `pr-checks`, the work-verifier `pass` and the phase's automated gates are required on the final head, and the merge names it (work-issue §7 now matches P6 step 6). (2) A missed gate (no gate issue PR) has its reviewed head as its candidate head, with nothing above it. Before the approval is recorded, CI (from that commit's check runs, dispatching `ci.yml` on `review/<gate>-missed` when none exists), `main`'s last push CI, the work-verifier `pass` and the phase's automated gates must hold on it. Its RUN_LOG row goes through an ordinary documentation-only PR off `main`, which closes no `work-unit` issue and does not re-trigger the backstop. Its close-out replaces step 7's merge: close the review PRs unmerged with a comment naming the reviewed head and linking the fix PRs, delete the review branches, unblock dependents (P6 "Review PR" step 6, "Missed gate"). (3) For a gate review's verifier runs, owned paths are the union of the gate issue's owned paths and every gate-review fix brief's OWNED PATHS. The Orchestrator records the latter as `fix paths` in the gate's RUN_LOG round rows on the gate branch. Anything outside the union and the shared files still fails, and fix briefs never list `pin_core` contract paths (R2). A missed gate's review head must have the tree of the `main` commit last merged into it (P5 unit gate item 8). pr-watch and the work-verifier role prompt follow the same rules. `docs/DEVELOPMENT.md` "Owned paths and shared files" states the gate-review exception. For gate #163 itself, the `fix paths` of rounds 1 to 12 are backfilled in one round 13 row (the union of files the round commits changed), because those rows predate the rule.
+
+**Rationale.** CodeRabbit round 13 findings 1, 19 and 20. The skill demanded approval of the log-only commit, which the round 12 decision exempts, so a finished gate would loop forever. The missed-gate flow pointed at a close-out that starts by merging a PR that does not exist, and named no head for CI and the verifier. The final verifier run on a gate PR would fail on fix paths that P6 step 4 explicitly permits. RUN_LOG rows are versioned on the gate branch and lie inside the next gate's diff, so the recorded paths can be audited and recomputed. A PR description is editable and unversioned.
+
+**Alternatives.** Re-review after the log commit (rejected: never terminates; round 12). Record the fix paths in the review PR description (rejected: unversioned, and absent for split reviews whose oversized PR is closed). Extend each gate issue's OWNED PATHS in its body (rejected: rewrites the issue after the fact and loses which round added which path). Let the next work-unit PR carry the missed gate's RUN_LOG row (rejected for the brief's explicit documentation-only PR; it would tie the record to an unrelated issue's merge). Push the row to the review branch (rejected: that branch never merges).
+
+## #163 gate round 13 — GPU-leg build step bounded by the cache-save reserve
+
+**Decision.** On the Windows and macOS GPU legs the build step's timeout is min(32, JOB_TIMEOUT_MIN - reserve - elapsed), computed by a `Build-step budget` step before the build with the same reserve (8 min on a cache miss, 1 min on an exact hit) and elapsed formula (rounded up plus 1 min) as the Test-step budget, clamped to at least 1 minute. This amends the #205 entry: the 32 minute build ceiling stays but is now a ceiling, not a fixed value. The job cap (45), cache-on-failure and MIN_TEST_MIN (10) are unchanged.
+
+**Rationale.** The reserve was applied only by the budget step after the build, which is skipped when the build times out, so with set-up over 5 minutes a timed-out build left under 8 minutes and the cache save could be cut off, leaving the next run cold.
+
+**Alternatives.** Raise the job cap (rejected: #205 fixes 45); lower the fixed ceiling (rejected: wastes time on fast set-up); one shared script for both steps (rejected: two short steps with a cross-reference are enough).
+
+Also (finding 18): the lavapipe worker cap is chosen only among settings that pass checks a to d, using the dropped ratio only to compare those.
+
+The spec test `tests/spec_ci/tests/spec_ci_gpu_cross_cache.rs` pinned the literal 32; it now pins the `build_budget` expression, the step order, the shared reserve formula, the clamp and `MAX_BUILD_MIN` = 32 (a one-file owned-path extension of brief F, made after the round 13 verifier run found the stale assertion; CodeRabbit round 13 finding 2).
+
+
+## #163 gate round 14 — merge of main: I/O worker budget seam and cabinet on a cancelled swap
+
+**Decision.** `main` (a211feb) is merged into the gate branch because #196 conflicted with it (P6 "Review PR" step 5). Every conflict keeps both sides. The I/O worker loop is `spawn_with_budget(handler(req, &AtomicU64))`: `spawn` and `spawn_guarded` both pass `serve(req, mixer, budget)`, and the gate's `spawn_with(handler(req))` test seam wraps it and is `#[cfg(test)]`. On `Swap::Closed` (a close pending at the swap) the cabinet is not detached in `swap_table`; `Cabinet::finish` on the shutdown path detaches it after every engine thread has been joined.
+
+**Rationale.** This keeps the gate's coalesced `(reply, coalesced)` protocol and main's per-load atomic budget read on one loop, and the guarded worker gets the budget too. No test-seam signature changes, so the gate's worker tests stay as they are. A cancelled swap ends the run, so detaching at shutdown gives main's single flush and single telemetry line.
+
+**Alternatives.** Passing the budget into `spawn_with` (rejected: it changes every gate test call site). Detaching in `swap_table` before returning `Closed` (equivalent result, but splits the detach across two places).
+
+## #163 gate round 14 — Trace never published over the config save scratch, the config recovery copy, or a file of the loaded bundle
+
+**Decision.** (1) `AppConfig::save_scratch_path` (`.<name>.tmp`) is the single computation of the config save's scratch file, used by `AppConfig::save` and `open_latency_trace`. A trace temp-file candidate that is that scratch file is skipped for the next candidate. (2) `AppConfig::recovery_path` (`<name>.bak`) is the single computation of the recovery copy a malformed configuration's load makes, used by `AppConfig::load`. The start-up `config_alias` refuses it, whether or not it exists yet, with `--latency-trace: <dest> is the configuration recovery copy`. The shutdown `config_identity_alias` refuses it by file identity. (3) `TraceSink` records the bundle loaded now: the `--table` path, then each bundle a browser swap started. At shutdown `finish_trace` applies the load guard's bundle-membership rule to it, alongside the unanswered-selection check.
+
+**Rationale.** CodeRabbit round 14 findings 4713880926, 4713880930 and 4713880925. Each lets the opt-in trace replace user data: the saved configuration, its only recovery copy, or a file added to the loaded bundle. The classifier first deferred them as contrived triggers under the round limit. They were reclassified as blocking because the round limit fixes verified correctness defects and data loss is one, however contrived the trigger. Sharing the path computations keeps the guard and the writer from drifting apart. All checks run on the main thread after the engine joins (R4).
+
+**Alternatives.** Fail start-up on a scratch collision (rejected: the candidate loop already moves on, and a later candidate always works). Recheck every bundle loaded during the run (not required by the finding: a swapped-out bundle's engine is joined, and a later issue can extend it). Known limit: paths that do not exist yet are compared as normalised paths, which are case-sensitive, as in rounds 11 and 12.
+
+## #163 gate round 14 — Windowed proptest oracle follows the round 13 release-tick rule
+
+**Decision.** The windowed proptest `req_lat_004_first_executed_tick_and_req_lat_001_frames` takes its frame bound from `oracle_frame_bound`. The bound is the release tick, exclusive, when a later row of the same input is a press in the same apply tick. Otherwise the release tick is included, and with no later release there is no bound. A fixed regression covers the finding's case.
+
+**Rationale.** CodeRabbit round 14 finding 4713880962: the oracle admitted the release tick in every case, which contradicts "#163 gate round 13 — Frame join and frame count across a same-tick re-press and an engine swap". The generator can produce that case, so the required windowed test could fail without a product regression. That made it a blocking failing-required-check risk under the round limit. The verifier reproduced the failure with the old bound (after 850 cases).
+
+**Alternatives.** Reuse `verdict::release_ticks` (rejected: it is inclusive, and changing the verdict's check b is deferred to #246 with finding 4713880969).
+
+## #163 gate round 14 — Config save scratch matched ignoring case; recovery-copy regression portable
+
+**Decision.** `open_latency_trace` also skips a trace temp-file candidate that has the same normalised parent directory as the config's save scratch file and a file name equal to it ignoring ASCII case (`same_entry_ignoring_case`; a name that is not UTF-8 is compared exactly). The regression `gate163_r14_config_recovery_copy_is_never_replaced_by_the_trace` uses a case variant of the recovery copy as its shutdown destination. On a case-insensitive volume that variant is the same entry, and start-up refusal is asserted. Otherwise a hard link stands in for the alias, on Unix only.
+
+**Rationale.** CodeRabbit round 14 follow-ups. 4714559537: on a case-insensitive volume, the default on macOS and Windows, a config named `KP-TRACE.<pid>.0` saves through `.KP-TRACE.<pid>.0.tmp`, which is the same entry as the trace candidate `.kp-trace.<pid>.0.tmp`. The exact comparison missed it, so the config could still be corrupted. Skipping a candidate costs nothing because the loop moves on, so matching conservatively is safe. 4714558269: non-Unix `same_file` compares canonical paths, a documented limit (DECISIONS "#163 gate round 13 — Windows hard-link identity stays a documented limit"). The unconditional hard-link assertion would therefore fail on the Windows CI leg after the merge. The Unix assertion is unchanged (R10).
+
+**Alternatives.** Detect the volume's case sensitivity at run time (rejected: more code for no gain over the conservative skip). Make the whole regression Unix-only (rejected: the case-insensitive branch exercises the start-up refusal on Windows and macOS).
+
+## #163 gate round 14 — Trace temp file suffix `.part`
+
+**Decision.** The `--latency-trace` sibling temp file is named `.kp-trace.<pid>.<n>.part`. The config save scratch (`AppConfig::save_scratch_path`) always ends in `.tmp`, so the two can never be the same directory entry, whatever the case folding or symlinked parent spelling. The exact and ASCII-case-insensitive same-parent skips stay as defence in depth. With `.part` they can no longer trigger, so their earlier regression no longer exercises them. The new `gate163_r14_trace_temp_suffix_is_never_a_config_scratch` pins the name separation instead. This supersedes the `.tmp` temp name in the earlier entry at the "#163 gate round 10" trace section.
+
+**Rationale.** CodeRabbit round 14 follow-up 4714804098 found a further alias: a case-insensitive Unix volume combined with a symlinked parent directory spelling defeats the same-parent comparison. Every comparison-based guard has another alias. Separating the two name classes closes the whole class without touching the filesystem.
+
+**Alternatives.** Keep adding path-comparison guards (rejected: unbounded). Canonicalise both paths (rejected: racy, and fails for files not created yet). Put the trace temp in another directory (rejected: breaks the same-filesystem atomic rename).
+
+## #163 gate — third merge of main: check b gates the raw count with the gate's frame-validity rules
+
+**Decision.** Merging origin/main 13714be (#149 late snapshot latch, #136 tablegen backbox CLI) into the gate branch keeps #149's check b. The raw count `n_raw <= 2` is the only frame gate, and `frame_count`, `a_failed`, `in_flight_shifted` and the adjusted max/p99 are removed. Every gate rule from rounds 12–14 is kept around that count:
+- the run-end marker in check d, with no tail excuse or end exclusion;
+- the stall-window check;
+- rejection of a selected frame presented before `sdl_ts_ns` or before `drain_sdl_ns` (equal times pass);
+- the frame-row count against the shutdown `F frames`.
+
+In threads.rs the gate's `record_close` and #149's `record_latch` sit side by side, and the trace records `latch.drawn()`. Some of #149's new windowed test fixtures broke the round 13 rules, so their timings were made consistent: `F frames` equals the fixture's frame-table rows (`ok_shutdown_for`, and the unit tests' `verdict()` helper), the in-flight table drains 0.1 ms after the press, and the property generator drains at the applying tick's end. No assertion changed.
+
+**Rationale.** #149 removes an allowance on the count. The gate rejects frames that cannot have shown the press. A real trace satisfies both: the verified 60 s run shows raw max 2 with every check PASS. #149 supersedes the round 12 phrase "the in-flight allowance is unchanged". The fixtures described impossible traces (frames presented before the drain they draw, and a shutdown line that disagrees with the frame table), so they were corrected rather than loosening the rules (R10).
+
+**Alternatives.** Keep the in-flight allowance (rejected by #149 and its DECISIONS entry). Exempt #149's fixtures from the drain or frame-count rules (rejected: it weakens round 13).
+
+## #266 — pruned headroom pair-count bound
+
+**Decision.** The bound was wrong; the pruning is correct and unchanged. `pruned_headroom_equals_unpruned` asserted `pairs <= ref_pairs + seed_cost` on the whole `pairs_examined` counter, but that counter also counts the wall queries of `laterally_free` inside `scan_pair`, and their number is not bounded by the unpruned loop. The property now asserts the strongest invariant the #231 design gives: the candidate-pair part of the counter (the counter less every wall query) is at most the unpruned legacy loop's candidate-pair part plus the seed pairs, and there is at most one seed pair per ceiling mesh. `worst_under` now returns a `Spent { seed, seed_pairs, walls }` breakdown instead of the bare `seed_cost`. `walls` is measured around each `scan_pair` call, and `seed_pairs` counts the seed pairs. This is additive: the iteration order, the prune rules, the entries and `IndexStats::pairs_examined` are unchanged, and `headroom::decks` ignores the breakdown. The other assertions (entry equality, `none.seed == 0` with `none.seed_pairs == 0` added, and `Fine <= Legacy` on the whole counter) stay; the root cause does not affect them, because the fine index only drops candidates that are skipped before any sample, so the kept sequence and the wall queries are the same. The three CI seeds are in `crates/pin_tablegen/proptest-regressions/clearance/headroom.txt`.
+
+**Rationale.** The seed `cc 9fc5bdc8…` (CI: 189 / 128 / 59) was instrumented with per-term counts (`cargo test -p pin_tablegen --lib pruned_headroom_equals_unpruned` with temporary eprintln output). In the final shrunk case, the unpruned legacy run had 72 candidates, 0 pruned and 56 wall queries (128). The pruned legacy run had 72 candidates, 4 pruned, so 68 counted; one seed pair (6, 8) with 58 wall queries (seed_cost 59); and 62 main-loop wall queries. In total that is 68 + 59 + 62 = 189 > 128 + 59 = 187. The candidate part is 68 + 1 <= 72 + 1. The excess is in the main loop's pair (support 6, ceiling 8). Unpruned, pairs (4, 8) and (4, 9) first lowered the kept gap to 0.024229, so (6, 8) was scanned with `limit = 0.024229` and made 40 wall queries. Pruned, rule 2 skipped (4, *) and (5, *) (floor > seed 0.023048), so (6, 8) was scanned with `limit = need = 0.028`, and more of its samples passed `gap < limit` and reached the wall test (58 queries). This confirms the working hypothesis and the #231 entry's own words ("only change which intermediate entries existed, and so the wall-test counts"). No pair is counted twice: the seed pair being scanned again in the main loop is the documented counter definition ("plus one per seed pair (and its wall queries)"), and the bound's `+ seed` term was meant to cover it. Fixing the code instead, for example by starting each mesh's `limit` at its seed, would change the `gap < limit` sequence (a sample with `gap == seed == M` would no longer be kept), so the result would no longer be bit-identical to the unpruned loop. The other two CI seeds (`9d3c91e6…`: 283 / 206 / 69; `69e7730a…`: 776 / 456 / 254) fail on the old assertion and pass on the new one. `PROPTEST_CASES=20000` passes with no new counterexample. A mutation that counts every pair the seed pass bounds fails the new assertion (candidate part 21 > 16 + 1), so the bound still catches a pruning that examines extra candidate pairs (R10).
+
+**Alternatives.** Keep the whole-counter bound and change `worst_under` so the pruned run makes no more wall queries (rejected: it either changes the kept-entry sequence or needs a second pass, and the pruning is not at fault). Drop the pair-count assertion (rejected: R10). Bound the extra wall queries by an algorithmic quantity (rejected: it depends on the full kept-gap history; no simple closed form is a true invariant).
+
+## #113 KP-032 — Gravity vector from pitch and roll
+
+**Decision.** (D-1, pre-decided.) At table load the simulation's gravity is `GRAVITY_M_S2 · (−sin φ, −cos φ·sin θ, −cos φ·cos θ)` in the playfield frame, with pitch `θ` and roll `φ` from `playfield_attitude` on the bundle's cabinet (`cabinet.toml` resolved against its preset, or preset `classic_standard` when the bundle has none). The composition is pitch first, then roll, so the vector is unit norm. It is computed in `f64` with `libm::sin` / `libm::cos` and each component is cast to `f32` once (`pin_sim::load::attitude_gravity`, public so tests can check the formula directly). The x component is written `0.0 − g·sin φ`, so a level cabinet gives `+0.0` as the old literal did, not `−0.0`. `meta.pitch_deg` is no longer read for gravity. A `cabinet.toml` that does not parse or resolve is `SimError::Build` naming `cabinet.toml`.
+
+**Rationale.** SPEC §7 REQ-CAB-008: the gravity direction is the derived attitude. The unit-norm composition keeps |g| = 9.81 for any leveler setting. Doing the trigonometry in `f64` matches the `f64` attitude and rounds once per component. For the shipped presets (6.5°, roll 0) the `f32` result happens to equal the old `sinf`/`cosf` vector bit for bit (the replay digest did not move; see the next entry).
+
+**Alternatives.** A small-angle `(−sin φ, −sin θ, −cos θ·cos φ)` (rejected: not unit norm). `f32` `sinf`/`cosf` on an `f32` pitch (rejected: the attitude is `f64`, and casting it before the trigonometry adds a second rounding).
+
+## #113 KP-032 — The sim does not enforce cabinet validation rules
+
+**Decision.** (D-2, pre-decided.) The simulation does not run `CabinetGeometry::validate` (the REQ-CAB-005 containment envelope) or the `meta.pitch_deg` 0.05° agreement rule. Only parsing and `CabinetManifest::resolve` (with its consistency check) run at load. A table whose levelers give a pitch other than `meta.pitch_deg` still loads and simulates at the derived pitch. A table without `cabinet.toml` gets `classic_standard` even if `meta.pitch_deg` differs.
+
+**Rationale.** The bundle validator owns those rules. The sim must play what the cabinet's legs say, so that lengthening the rear levelers steepens the game. Test: `req_cab_008_pitch_disagreeing_with_meta_still_loads`.
+
+**Alternatives.** Reject the disagreement at sim load (rejected: it would duplicate the validator and stop a leveler adjustment from loading).
+
+## #113 KP-032 — Replay digest re-baseline (not needed)
+
+**Decision.** (D-3, pre-decided: re-baseline only if the digest moves.) The golden was left unchanged. The 10 000-tick replay-fixture `state_hash` before and after this change is `25097c21c2c3adc1` (old = new). `scripts/ci/replay_hash_assert.sh` reports `golden: state_hash=25097c21c2c3adc1 (equal)`. Nothing pinned under `crates/pin_sim/tests/` changed, and the seam digests are unchanged.
+
+**Rationale.** The fixture has no `cabinet.toml`, so it gets `classic_standard` (6.5°, roll 0). The `f64`→`f32` gravity for that attitude is bit-identical to the old `f32` vector, so simulation output is unchanged for every existing table without a cabinet override.
+
+**Alternatives.** Re-baseline anyway (rejected: there is nothing to change, and R3 asks for one re-baseline only when output moves).
+
+## #113 KP-032 tests — Open-deck bundle and measurement for the rolling acceptance
+
+**Decision.** The rolling and lateral-drift spec tests (`req_cab_008_rolling_acceleration_*`, `req_cab_008_lateral_drift_with_2mm_leveler_difference`) do not use the replay fixture deck. Its longest open stretch up the table is about 0.85 m (flippers, posts, bumper and lanes block the rest), short of the brief's 1 m. The tests generate a scratch bundle with `pin_tablegen` instead: the standard 514 × 1070 mm playfield closed by a rectangular wall and nothing else, rules that launch nothing, and the fixture's `backglass.toml`. A `standard_steel` ball is spawned at rest at (0.257, 1.045, R) m. Ticks 20 onward are fitted, until the ball passes y = 0.04 m (1.004 m of travel), with a least-squares `s0 + v0·t + a/2·t²` on −y and −x. A spawn at rest with zero spin already satisfies the rolling constraint, so there is no sliding phase. c = 0 is set with `[physics] rolling_resistance = 0.0` and compared with the literal 5/7·g·sin θ. The default c (`PhysicsDefaults::builtin()`) is compared with 5/7·g·(sin θ − c·cos θ). Both use 0.1 %.
+
+**Rationale.** The brief allows a scratch bundle when the fixture has no open 1 m stretch. Fitting with a free offset and initial speed makes the result insensitive to the spawn tick's phase. Measured: c = 0 −0.0008 %, default c −0.0027 %, lateral +0.0010 %.
+
+**Alternatives.** Measure 0.85 m on the fixture (rejected: under the 1 m the brief asks for). Use the a1 time-to-distance method `a = 2d/t²` (rejected: it assumes the motion starts exactly at t = 0).
+
+## #113 KP-032 tests — Sign property for gravity y under random levelers
+
+**Decision.** In `req_cab_008_prop_leveler_quadruples`, "gravity y sign follows the sign of (rear − front)" means the change from the level cabinet. g.y itself is negative for every extension in 0..=44 mm, because the 6.5° mount pitch dominates. The test asserts that the pitch carried by gravity, atan2(−g.y, −g.z), is above / below / equal to 6.5° (1e-5 rad) as the rear pair is longer / shorter / equal to the front pair. It also asserts that g.y is below / above −9.81·cos φ·sin 6.5°. The x sign is asserted directly: g.x < 0 / > 0 / ≈ 0 (1e-6·g) as the right pair is longer / shorter / equal. Extensions are drawn in 0.25 mm steps, so equal pairs occur exactly.
+
+**Rationale.** A raw sign of g.y would be constant and test nothing. Comparing g.y with the level value alone fails when roll scales g.y by cos φ (proptest found fl 20, fr 21.25, rl 35, rr 6.25 mm). The pitch angle is what the levelers set.
+
+**Alternatives.** Compare raw g.y with the level value −9.81·sin 6.5° (rejected: wrong under roll).
+
+## #113 KP-032 tests — Gravity tolerance metric
+
+**Decision.** "Gravity equals the formula within 1e-5 relative" is checked as the vector error |g − g_formula| / |g_formula| ≤ 1e-5. For level cabinets the tests also assert g.x == 0 exactly. For the roll case they also assert g.x against −9.81·sin φ within 1e-5 relative.
+
+**Rationale.** A per-component relative error cannot be defined where a component is 0. The vector metric is the stricter of the readings that are always defined.
+
+**Alternatives.** A per-component relative error (rejected: undefined at x = 0).
+
+## #220 KP-104 — Cache saves only on main; cold-path cache-save reserve 5 min
+
+**Decision:** Every `Swatinem/rust-cache@v2` step in `ci.yml` (all eleven, every job) and in `spikes.yml`, `windowed.yml`, `rules-wasm.yml` and `soak.yml` gets `save-if: ${{ github.ref == 'refs/heads/main' }}`. No step had a `save-if` before, so no condition was merged; every other input is unchanged (`gpu-tests-cross` keeps `add-rust-environment-hash-key: false`, its `rustc-<version>-<Cargo.lock hash>` key and `cache-on-failure: true`; `replay-hash-aarch64` keeps its key; `spikes.yml` keeps its `workspaces`). Pull-request and branch runs restore `main`'s caches and never save; push, `workflow_dispatch` and scheduled runs on `main` still save. In the `gpu-tests-cross` `Build-step budget` and `Test-step budget` steps the cache-miss reserve goes from 8 to 5 min (`if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=5; fi` in both steps, kept in step); the exact-hit reserve stays 1 min, `JOB_TIMEOUT_MIN` 45, `MAX_BUILD_MIN` 32, `MIN_TEST_MIN` 10 and the job's `timeout-minutes: 45` are unchanged. This amends the 8-min reserve of the "#205 KP-099 — gpu-tests-cross build budget and robust cache save" entry; the rest of that entry stands. `tests/spec_ci` locks it (`every_rust_cache_step_saves_only_on_main`, `other_workflows_rust_cache_steps_save_only_on_main`, `gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit`; the #205 budget tests in `spec_ci_gpu_cross_cache.rs` now assert the 5-min reserve).
+
+**Rationale:** Findings. `main` went red at 74b2063 (merge of PR #256, which added the `pin_script` backend features wasmtime/wasmi and changed `Cargo.lock`, so the rust-cache key changed). Run 45995871784, job `gpu-tests (x86_64-pc-windows-msvc, WARP)`:
+- Attempt 1 (job 140501453838): cold restore (new key); build step 23.7 min; the test step had an 11-min budget and timed out with no test failing; the post step saved about 629 MB in about 1.2 min (12:56:40 to 12:57:50).
+- Attempt 2 (job 140526893287): rust-cache logged `No cache found` for the exact key attempt 1 had uploaded ("Sent 629288322 of 629288322 (100.0%)"; this action version prints no "Cache saved" line). Build 21 min 54 s. Budget line "elapsed 24 min, cache save reserve 8 min: test step gets 13 min". The test step timed out with every finished suite `ok` (it had reached `pin_render` `tests/spec_5_1_gpu.rs`). The save again took about 1.5 min (13:49:37 to 13:51:05).
+- The same pattern occurred on 8b764ea: attempt 1's save was not visible to attempt 2.
+- Last green reference (b86e511, warm cache): build 13.4 min, tests 9.5 min.
+
+Cause of the lost cache: the `actions/caches` and `actions/cache/usage` APIs return HTTP 403 through the agent session proxy, so eviction could not be confirmed; it is likely but unconfirmed. The circumstantial evidence: `ci.yml`, `spikes.yml`, `windowed.yml` and `rules-wasm.yml` run on `pull_request`, every rust-cache step saved per PR branch, and many PR branches are open at once, so PR caches fill the 10 GB repository cache limit and push `main`'s caches out (least recently used first) before the next run reads them. Note: a person can check this on the repository's Actions → Caches page against the 10 GB limit; this is not a P8 item, because the fix does not depend on it. With saves only on `main`, the set of caches is bounded by `main`'s keys, so `main`'s caches survive.
+
+Cold arithmetic before this change: about 2 min set-up + about 23 min build + about 14-16 min tests + 8 min reserve = 47-49 min, over the 45-min cap, so every cold run failed, and with eviction every run was cold. The measured save is 1.2-1.5 min, so 5 min (about 3 times the measured save) still covers a slow upload. After: 45 - 5 - (2 + 23) leaves about 15-16 min for the tests on a cold run (the budget script's 1-min set-up allowance and rounding included: 25 min elapsed gives 45 - 5 - 26 = 14 min, 23 min gives 16 min), enough for the 14-16 min the tests need, and the Build-step budget still caps the build at 32 min, so a 24-min cold build fits. A cold run that times out still saves on `main` (`cache-on-failure`), and the next run is warm.
+
+**Alternatives:** Raising the 45-min job cap (rejected, as in the #205 entry and the CI decision: every job stays within 45 min). Dropping wasmtime from the GPU-test build (out of scope: it changes coverage). Sharing cache keys across PR branches (not needed once PRs never save; PR runs already restore `main`'s caches). Lengthening the test budget instead of shortening the reserve (not possible inside the cap: the budget is what the cap leaves after the reserve). Known cost: a PR that changes `Cargo.lock` builds cold on every push, because its own runs no longer save; the Linux jobs fit the 45-min cap cold (the "#163 gate review round 3" entry measured about 30 min).
+
+## #220 KP-104 — Red-main ownership rule
+
+**Decision:** Process decision. At the owner's request (2026-11-27), PROCESS.md P6 "Merge conditions" gains an ownership clause, mirrored in the `work-issue` and `run-plan` skills. A session that finds `main`'s last push CI red checks for (i) an open PR that fixes or reverts the failing run, or (ii) a fix issue with a live governing claim (P1 claim rules). If neither exists, it takes the fix first: it claims the existing fix issue, or creates a `work-unit` fix issue for the failure under P7 and claims it, works that issue to merge with priority over its own PR (its own PR waits), and then resumes its own work. A session started with no issue number that finds `main` red chooses the fix issue before any other candidate. The existing merge rule is unchanged: while `main` is red only a PR that fixes or reverts the failing run may merge.
+
+**Rationale:** A red `main` blocked every session's merges, and nobody owned the fix, so every session waited and the plan stalled (as with #220 itself).
+
+**Alternatives:** Leave the fix to whoever the owner assigns (rejected: it stalls every session until a person acts, against R8).
+
+## #257 KP-119 — diagnostic workflow parameterised for profiler_gpu
+
+**Decision:** Phase 1 of #257 extends `.github/workflows/diag-srgb-blend-warp.yml` (file name kept;
+`name:` now `diag-gpu-warp (KP-100 / #209 srgb_blend_gpu, KP-119 / #257 profiler_gpu)`) instead of
+adding a second workflow. A new ubuntu `setup` job picks the target, the modes and the run count
+and passes them on as job outputs; the diagnose matrix is `fromJSON` of its `modes` output.
+- `workflow_dispatch` inputs: `target` (choice `profiler_gpu` | `srgb_blend_gpu`, default
+  `profiler_gpu`), `runs` (default `"50"`), `modes` (comma-separated, default `as-is,serial`;
+  allowed `as-is`, `serial`, `validation`, `pageheap`, `contended`; duplicates dropped, an unknown
+  mode, an empty list or a non-positive `runs` fail the setup job as an input error).
+- A push has no inputs, so the branch decides: `issue/209-*` keeps the old behaviour
+  (`srgb_blend_gpu`, `as-is,serial,validation,pageheap`, 200 runs); `issue/257-*` runs
+  `profiler_gpu` in `as-is,serial` with 200 runs. Both stay behind `paths:` on this file; still no
+  `pull_request` trigger, no reference from `ci.yml`, not a required check; `concurrency` per ref
+  and `permissions: contents: read` unchanged.
+- Target map: `srgb_blend_gpu` → package `pin_render`, working directory `crates/pin_render`;
+  `profiler_gpu` → `pin_app`, `crates/pin_app` (also its `CARGO_MANIFEST_DIR`). The build filters
+  cargo's JSON on the target name exactly as before. "Runner facts" prints the first line of
+  `cargo tree -i wgpu` and of `cargo tree -i wgpu-hal` for that package.
+- Names carry the target: binary artifact `diag-bin-<target>`, log artifacts
+  `logs-<target>-<mode>`, rust-cache key suffix `-diag-<target>`, job names
+  `diagnose <target> (<mode>)`.
+- A new disjoint class `fail_fast` = exit 0xC0000409 sits next to `heap_corruption` = 0xC0000374;
+  RESULT is `RESULT mode=… target=… runs=… pass=… fail=… heap_corruption=… fail_fast=… timeout=…
+  other_exit=… runs_with_FAILED_or_panic_lines=… requested=… faults=… mean_run_s=… adapters=…
+  tests_passed_total=…` (plus the validation, contended and `stopped=` fields). `faults` is now
+  reported for every mode; `$faultRx` also matches `misaligned pointer dereference`.
+- A run is a fault in every mode (not only `pageheap`) when it exits 0xC0000374 or 0xC0000409 or
+  its output matches `$faultRx`; the loop stops starting runs after three faults in any mode.
+  The failure excerpt now starts at the `panicked at` line just before the first fault signal (or
+  `non-unwinding panic`) and keeps 120 lines of the full backtrace, followed by the first 20
+  panic/abort lines of the stream; without a fault signal it falls back to the old first-panic
+  excerpt (80 lines).
+- The 82-minute budget, the 90-minute job cap and the 300 s per-run timeout are unchanged; the
+  RESULT line gains `mean_run_s` (mean wall time of the counted runs), so a run cut by
+  `stopped=time_budget_after_run_N` shows how many runs a job can hold for this heavier binary.
+- Optional `contended` mode (only when `modes` names it): each run starts two more copies of the
+  same exe (own processes, own devices) with the same args and env just before the counted one,
+  waits for them with the same 300 s timeout from their start, logs their exits in the per-run line
+  (`companions=`) and counts them separately (`companion_runs`, `companion_nonpass`,
+  `companion_faults`); the RESULT classes count the main process only.
+
+**Rationale:** The #257 incident (misaligned pointer dereference in windows-core under wgpu-hal
+dx12 `Device::load_shader`, from `PostChain::new` in `profiler_gpu`) is a non-unwinding panic,
+which aborts with STATUS_STACK_BUFFER_OVERRUN 0xC0000409 through `__fastfail`; that is a different
+mechanism from 0xC0000374, the heap manager's corruption fail-fast seen in #209, so lumping it into
+`other_exit` or `heap_corruption` would hide which incident recurred. Comparing `as-is` (libtest's
+parallel threads, several `TableRenderer::new` pipelines on one device) with `serial`
+(`--test-threads=1`) separates the threading candidate from a single-thread defect. The
+Orchestrator reads runs through GitHub MCP job logs and cannot open artifacts, so the rate inputs
+(`runs`, the classes, `faults`) and the stack text are written to the job log. Stopping after three
+faults in every mode keeps a high-rate reproduction from spending the job on repeats; the rate is
+still `faults / runs` over the runs that ran. The 200-run push default is kept for symmetry with
+#209 and the time guard reports how far it got rather than the timeouts being raised silently.
+Extending the existing file keeps one reviewed harness (exit-code classification, page heap,
+always-undo) for both incidents. `ci.yml` is owned by open PR #196 (#163) and root `Cargo.toml` /
+`Cargo.lock` by open PRs #256, #253 and #196, and a wgpu update is out of scope, so they are not
+touched; the diagnosis uses the unmodified test binary at the workspace's pinned versions.
+
+**Alternatives:** A second workflow file for profiler_gpu (duplicates the harness; two copies to
+keep in step). Renaming the file to a neutral name (out of scope: the owned path is named). Folding
+0xC0000409 into `heap_corruption` or `other_exit` (loses the distinction above). Keeping the
+three-fault stop for `pageheap` only (a 200-run as-is job with a high fault rate would spend its
+whole budget on repeats). Raising the per-run timeout or the job cap for the heavier binary (would
+change the #209 behaviour silently; `mean_run_s` and `stopped=` show the need first). Dispatch
+default `modes` of all four modes (the #257 comparison needs only as-is and serial; `srgb_blend_gpu`
+on dispatch now names its modes explicitly, its push default is unchanged).
+
+## #257 KP-119 — profiler_gpu WARP fault: reproduction, upstream and mitigation
+
+Failure under diagnosis: intermittent WARP/DX12 crashes of the `pin_app` test binary
+`profiler_gpu` (`crates/pin_app/tests/profiler_gpu.rs`), first recorded in "#209 KP-100 — Addendum:
+a stack from main (profiler_gpu, 13714be)". Diagnostic workflow:
+`.github/workflows/diag-srgb-blend-warp.yml` at head b94c733 (the #257 phase 1 commit), runner
+`windows-latest` (Windows Server 2025), adapter "Microsoft Basic Render Driver (Dx12, Cpu)", wgpu
+30.0.1, wgpu-hal 30.0.1, windows-core 0.62.2, rustc 1.97.0. Modes: `as-is` (the binary as CI runs it,
+libtest's default thread pool, four tests on one shared device), `serial` (`--test-threads=1`),
+`contended` (as-is while two companion processes run the same binary, each with its own device).
+
+| Run (head b94c733) | Mode | Runs | Passes | Failures | Exit codes of the failures |
+|---|---|---|---|---|---|
+| push [45961967410](https://github.com/donfuldauer/kilohertz-pinball/actions/runs/45961967410) | as-is | 200 | 200 | 0 | none |
+| push 45961967410 | serial | 200 | 200 | 0 | none |
+| dispatch [45966001147](https://github.com/donfuldauer/kilohertz-pinball/actions/runs/45966001147) | as-is | 2500 | 2498 | 2 | 0xC0000374 (run-786), 0xC0000409 (run-1419) |
+| dispatch 45966001147 | serial | 2500 | 2500 | 0 | none |
+| dispatch 45966001147 | contended | 1839 (time budget) | 1839 | 0 | none; companions 3678 runs, 0 non-pass |
+
+Both faults (as-is job 140397101646) came after two tests had passed, in
+`hud_draws_hud_lines_only_when_enabled`, inside `pin_render::pbr::renderer::make_pipelines` →
+`Device::create_render_pipeline`:
+
+- run-786, exit 0xC0000374 (STATUS_HEAP_CORRUPTION): panic at `wgpu-30.0.1 src/backend/wgpu_core.rs:1414`,
+  "Validation Error / Internal error in ShaderStages(VERTEX | FRAGMENT) shader: Unspecified error
+  (0x80004005)", then the process died of heap corruption.
+- run-1419, exit 0xC0000409 (fail fast): panic at `windows-core-0.62.2 src/interface.rs:41`,
+  "misaligned pointer dereference: address must be a multiple of 0x8 but is 0x1", stack
+  `Interface::assume_vtable` → `IUnknown::clone` → `ID3DBlob` clone → `wgpu_hal::dx12::Device::load_shader`
+  → `create_render_pipeline`.
+
+**Reproduction rate.** as-is 2 / 2700 (0.074 %) over both runs; serial 0 / 2700; contended
+(separate devices, separate processes) 0 / 1839 main and 0 / 3678 companion runs. Combined with
+the #209 data for the sibling binary `srgb_blend_gpu` (790 clean diagnostic runs): 2 faults in
+3490 diagnostic runs of the two binaries in the shared-device modes (0.057 %); in ordinary CI #209
+counted about 2 in 850 binary runs. The fault needs several threads creating pipelines on one
+device in one process; separate devices under CPU contention do not trigger it.
+
+**Upstream.** gfx-rs/wgpu#10547 (https://github.com/gfx-rs/wgpu/issues/10547), "DX12: the shader
+cache shares FXC blobs across threads, but FXC's ID3DBlob reference count isn't thread-safe
+(use-after-free, heap corruption)", reported against wgpu / wgpu-core / wgpu-hal 30.0.1, windows
+0.62.2, WARP, FXC (d3dcompiler_47, no DXC). Its symptoms are both of ours: STATUS_HEAP_CORRUPTION
+and the windows-core misaligned-pointer assertion in `IUnknown::clone` via `ID3DBlob::clone` during
+`create_render_pipeline`; the Internal error 0x80004005 of run-786 is consistent with a freed blob
+handed to the pipeline. Closed as completed on 2026-11-11 by PR gfx-rs/wgpu#10805 "Fix FXC shader
+cache use-after-free across threads, fixes #10547" (https://github.com/gfx-rs/wgpu/pull/10805),
+merged to trunk as commit b036222 (the cache stores copies of the bytecode, not FXC blobs). **No
+fixed release:** wgpu-hal 30.0.2 (2026-11-12) is the latest on crates.io and does not contain it;
+the v30.0.2 and v30.0.1 changelog sections were checked and mention neither FXC, the shader cache,
+#10547 nor #10805. The upstream issue exists, so nothing needs filing (no P8 line). The wgpu update
+is follow-up #265 (KP-123), blocked until a wgpu release contains #10805.
+
+**Decision:** Case A of the issue. `profiler_gpu.rs` serialises its use of the one shared device:
+a process-wide `static GPU_LOCK: Mutex<()>` and a helper `serial()` (poison-tolerant,
+`unwrap_or_else(PoisonError::into_inner)`, so one failed test does not mask the others); each of
+the four tests binds `let _serial = serial();` as its first statement and holds it to its end,
+because the fault state is shared by every call into the device and queue, not only by
+`renderer()`. The file gains only added lines (the doc paragraph, the static, the helper, one line
+per test); every assertion, message, constant and test name is unchanged, the one-`GpuContext`
+`OnceLock` stays, no test is skipped or ignored (R10), and no dependency or manifest changes.
+
+**Rationale:** The lock goes in on the strength of the confirmed upstream root cause plus the
+absence of a fixed release (issue deliverable 3), not on the statistical power of 2 vs 0 alone
+(2 / 2700 against 0 / 2700 is suggestive but not conclusive by itself). The #209 decision rule
+(a lock only if serialising removes the failure) is met: serial was 0 / 2700, and the upstream
+mechanism (FXC blob reference counts raced by threads sharing the device's shader cache) explains
+why only the multi-threaded, one-device mode fails and why separate-device contention does not. A
+flake is not a root cause (R10): the root cause is named, the test keeps every assertion, and the
+lock removes only the upstream race, not any behaviour under test (the four tests never needed
+concurrency; the w8f-q6 evidence is per test).
+
+**Alternatives:** Update wgpu now (out of scope here: open PRs #256, #253 and #196 touch root
+`Cargo.toml` and `Cargo.lock`, and no release contains the fix; tracked in #265). Vendor or patch
+wgpu-hal with #10805 backported through `[patch.crates-io]` (rejected: touches the root manifest
+and adds a fork to maintain). Switch the DX12 backend to DXC (needs a manifest / feature change and
+`dxcompiler.dll` on every runner and player machine). `--test-threads=1` in CI or docs only (not
+owned: `ci.yml` belongs to #163 / PR #196, and a doc-only rule does not protect the binary). Lock
+the other GPU test binaries too, such as `srgb_blend_gpu` (not owned here, and its #209 data showed
+0 faults in 790 runs); #265 reconsiders all of them, this lock included, once the fixed release
+lands. `#[ignore]`, `cfg`-skips or a `serial_test`-style dependency (R10; no manifest change).
+
+**Residual production risk.** The app itself can create pipelines from more than one thread on one
+device, so on DX12 with FXC (Windows without DXC) it is exposed to the same upstream race until
+#265 lands. Found by reading: in threaded presentation, `add_slot`
+(`crates/pin_app/src/orchestrator/present.rs`) builds each slot's `TableRenderer` (PBR, post chain,
+debug and display pipelines: `pin_render` `pbr/renderer.rs`, `post/chain.rs`, `debug/renderer.rs`,
+`displays/*`) on the calling thread and then spawns a `presenter-<window>` thread whose body
+(`run_presenter` → `FrameCopy::with_source`, `crates/pin_app/src/orchestrator/presenter.rs`)
+creates its blit pipeline on that thread when the copy path is a blit; the next slot's renderer is
+then built on the calling thread while the earlier presenter may still be building its pipeline.
+`pin_render::gpu::surfaces` `spawn_presenter` likewise builds `Blit::new` on its presenter thread.
+The app's `gpu_lock` covers surface configure and submission, not pipeline creation. The fix for
+that path is the wgpu update in #265, not a test lock; this entry does not change production code.
+
+**Acceptance evidence:** 1000 of 1000 green WARP runs of `profiler_gpu` with the lock, at least
+the 50 of 50 the issue requires: dispatch
+[45984385100](https://github.com/donfuldauer/kilohertz-pinball/actions/runs/45984385100) on head
+eda21cc (the lock commit; the later merge of `main`, 8b45ceb, adds only `main`'s changes), job 140461582961, mode `as-is` (libtest's default thread pool, one
+shared device, as CI runs it): `RESULT mode=as-is target=profiler_gpu runs=1000 pass=1000 fail=0
+heap_corruption=0 fail_fast=0 timeout=0 other_exit=0 runs_with_FAILED_or_panic_lines=0
+requested=1000 faults=0 mean_run_s=1.2 tests_passed_total=4000`. Every run printed `tests=4/0/0`
+(4 passed, 0 failed, 0 ignored).
+
+## #90 KP-010 gate r1 — resolver fixes
+
+**Decision:** (2) A layout wall, post or deck treats its material as explicitly chosen only when the part instance (`material` / `overrides.material`) or a named style layer of the chain sets it; layers of the kind default (the built-in style named after the kind and a table style overriding it) do not count, so a named style that only changes, say, the height inherits a default material that gives way to the element's. (3) That fallback uses the library entry named after the element's physical material when it plays as that material (a table replacement supplies its finish), else the built-in entry of that id; a replacement whose `physical` is not an Appendix C name is still an error. (4) `shape = "star"` without `star_points` is an error for every kind. `decoration` gains `star_points`, because the existing suite accepted a star decoration and `decoration` is the catch-all kind; the other kinds that accept `shape` (`post`, `standup_target`, `plastic`, `insert`) cannot be stars, and `star_post` is a star by kind (it has no `shape` key, so "`shape = "star"` on a `star_post`" is not expressible and the brief's test uses a star decoration instead). (5) At `table.toml` parse, a part bound to `walls[n]`, `posts[n]` or `decks[n]` is resolved with the ball-touchable physical-material check skipped (flag `defer_physical` on the internal resolution input); everything else (names, chain, kind, material ids, rings, outline, star points, placement, the material keys) is still checked, and `LayoutManifest::resolve_parts` checks the physical material after the element is applied. Lane, ramp and insert binds, table binds and stand-alone parts keep the parse-time check. (8) `lane_guide` accepts `width`; a lane's `width` reaches its part through a separate authoritative-layout channel applied after legacy keys, so the kind's field list cannot drop it and styles and overrides cannot change it. Ramps whose spline is a guide get no width (a ramp has no lane width).
+**Rationale:** SPEC A.5 says the kind default's material gives way to the element's and only a material the part or a named style chooses must agree; a table replacing a library id must not change how today's layout posts play (REQ-BUILD-004, REQ-BUILD-005); A.5 says `star` needs `star_points` without a kind exception, and keeping one kind where it is usable is the smallest change that leaves the shape meaningful; the parse-time check must not reject a part the layout resolves; the lane width is an element key that wins (A.5) and the existing legacy channel drops fields the kind does not accept.
+**Alternatives:** (2) treating any named style as explicit (rejects height-only styles, the finding); (3) erroring when the replacement plays differently (breaks a layout post the table never touched); (4) rejecting `star` for every kind that takes `shape` with no usable combination (a dead enum value), or adding `shape` to `star_post` (would let a star post be round); (5) a separate placeholder entrypoint (more code for the same flag); (8) adding the width to the legacy fields only (works while `lane_guide` accepts `width`, but that channel drops any field the bound kind does not accept, so an authoritative value would silently depend on the kind's field list).
+
+## #90 KP-010 gate r4 — red-main fix exceptions
+
+**Decision:** A **red-`main` fix PR** (an open PR that fixes or reverts the failing `main` push CI run, the PR of the fix issue found or created under red-`main` ownership) is defined once in PROCESS.md P6 "Merge conditions" and is explicitly exempt from P6 "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to be green; every other merge condition and the gate test still apply. The exemption is stated in PROCESS.md ordering rule (2) and the red-`main` bullet, `work-issue` §5 step 2, §7 preamble and §7 step 0, and `run-plan` §2. The waiting PR is unchanged: it waits because `main` is red, and it is not made to depend on the fix issue. A narrow reservation exception is added to `work-issue` §1 step 4.3 and mirrored in `run-plan` §1 and the PROCESS.md red-`main` bullet: a red-`main` fix issue's claim does not lose the overlap comparison to an issue whose PR is open and waiting for `main` to be green, for the shared paths only; every other overlap keeps the lower-claim-ID rule. The waiting issue keeps its claim, `in-progress` and its open PR; the fix session posts one comment on the waiting issue (`Red-main fix #<F> holds <shared paths> until it merges (PR #<P>)`), notes the same on its own claim comment and never edits the waiting issue's labels, body or claim; the waiting session pushes nothing touching the shared paths until the fix merges, then merges `main` into its branch (keeping the fix's changes on conflicts unless its own brief requires otherwise), re-runs its checks and only then continues to §7. The shared paths' reservation returns to the waiting issue alone when the fix PR merges or closes, or its issue is marked blocked. `work-issue` §1 step 5 points to both exceptions. Round-4 follow-up (reply 4761963077): an issue **waits on the red-`main` fix** when its PR is open and waiting for a green `main` or when its session paused it under `work-issue` §1 step 5 to take the fix before its PR was opened (claim live), and the reservation exception covers both cases with the same rules, including the fix session's own paused issue; the waiting issue merges `main` and re-runs its checks before it resumes wherever it stopped (§2–§7). This supersedes the deferral of the finding to #274 KP-126; `Closes #274` goes in PR #214.
+**Rationale:** CodeRabbit thread 4761856817 on gate review PR #269 found two deadlocks: (a) when the waiting PR's issue is lower-numbered in the fix issue's phase, the ordering check makes the fix PR wait for the PR that waits for the fix; (b) when the fix needs a path the waiting issue owns, step 4.3 makes the later fix claim lose to the retained original claim, so the fix cannot start while the waiting PR cannot merge. A verified workflow correctness defect is never deferred (P6 "Gate reviews" step 4), so the deferral was refused and the fix is made on the gate branch. An explicit exemption names the case where it is checked, keeps the rest of the ordering and overlap rules unchanged, and keeps the red-`main` ownership rule of #220 KP-104 (the waiting PR waits, its claim stays live; only a fix or revert merges while `main` is red).
+**Alternatives:** Treating every waiting PR as depending on the fix issue so the existing "depends on the ready PR's issue" exception covers it: rejected, it adds a dependency that is in no issue body and is easy to forget. Releasing the waiting issue's claim so the fix can take its paths: rejected, the claim must stay live so no other session takes those paths. Letting the fix wait for a person to settle the conflict: rejected, R8 (never wait on a person).
 
 ## #141 — release artifact check runs in CI (package.py --check)
 
