@@ -1,9 +1,11 @@
-//! Parts kits I and II: generated visual meshes for the playfield parts
-//! and every mechanism, and the bundle validator rules that keep what is
-//! drawn equal to what is hit (SPEC §7.4, REQ-VIS-001, REQ-VIS-002,
+//! Parts kits I, II and III: generated visual meshes for the playfield
+//! parts, every mechanism, the ramps, wireforms, plastics, lamps and the
+//! apron, and the bundle validator rules that keep what is drawn equal to
+//! what is hit (SPEC §7.4, REQ-VIS-001, REQ-VIS-002, REQ-VIS-004,
 //! REQ-VIS-006, REQ-VIS-007).
 //!
-//! Owners: #104 (KP-024, kit I), #106 (KP-025, kit II: mechs).
+//! Owners: #104 (KP-024, kit I), #106 (KP-025, kit II: mechs), #107
+//! (KP-026, kit III: ramps, wireforms, plastics, apron, lamps).
 //!
 //! # Visual nodes
 //!
@@ -52,6 +54,26 @@
 //! | `vuk` (scoops, saucers) | — | `rim`, `cup` | — | rim: a flush ring around the hole; cup: the hole below the playfield, the capture radius wide and at least 30 mm deep (REQ-VIS-007) |
 //! | `[[magnets]]` | — | `visual:magnet:<id>#cap` | — | a flush disc, [`MAGNET_CAP_RADIUS_MM`] in radius |
 //!
+//! ## Ramps, wireforms, plastics, lamps, apron (#107)
+//!
+//! After every mech and magnet node, in this order ([`table_kit3_visuals`];
+//! world space, identity transforms, `collider: false`, the owner's layer,
+//! `visual_of` = the owner):
+//!
+//! | part | owner | visual node | details |
+//! |---|---|---|---|
+//! | `[[splines]]` of kind `wireform` (id not `tablegen:`), `[[splines]]` order | the spline id | the two rail tubes on the physics rails ([`wireform_visual`]; radius and sides of the bound `wireform` part, else 1.5 mm and 8; material the part's, else `chrome`) | `#support<k>` (a rod under the wire, only on a layer-0 post); with a bound `plastic_ramp` part (bound to the spline, or to the `ramps[i]` using it when the layout is known) `#floor` (between the rails, `width` wide, [`FLOOR_DROP_MM`] below the rail axes), `#wall_left`, `#wall_right` (`height` tall, `thickness` thick, at the floor's edges), `#flap` ([`FLAP_LENGTH_MM`] before the spline start, in the floor's plane) |
+//! | `[[lamps]]` with a `position`, `[[lamps]]` order | `lamp:<id>` (layer 0) | gi: a bulb of the bound `gi_bulb` part (default 10 × 20 mm); flasher: a dome of the bound `flasher_dome` part (default 38 × 30 mm), each whole only where no ball can reach it, else a flush lens disc ([`lamp_visual`]); insert: the bound `insert` part's lens `lift` above the position (no node without a bound part) | — |
+//! | `[[parts]]` of kind `plastic` or `decoration`, not bound, `[[parts]]` order | `part:<id>` (layer 0) | a plate of the style's shape, bottom face exactly at the declared `z`, placed per SPEC A.5 ([`plastic_visual`]) | — |
+//! | the apron | `apron` (layer 0) | a box in front of the playfield's front edge ([`apron_visuals`]) | — |
+//! | the trough cover | `trough_cover` (layer 0) | a plate on the apron across the drain | — |
+//!
+//! Splines whose id starts `tablegen:`, lamps and parts of the backbox are
+//! skipped. Each owner has at most [`MAX_PART_VERTICES`] vertices; a value
+//! that makes a mesh impossible is a [`PartsError::InvalidPart`] naming
+//! the part (the generator reports it as `splines[i]`, `lamps[i]` or
+//! `parts[i]`).
+//!
 //! Flush pieces lie at most [`FLUSH_MM`] above the mech's playfield (the
 //! `z` of its `position`); every other vertex lies within
 //! [`VISUAL_TOLERANCE_MM`] of the collider's solid (REQ-VIS-006). Each
@@ -87,6 +109,21 @@
 //!   generator; a gate's or diverter's from the glb colliders bound to
 //!   it. A mech the solver refuses gets no footprint check (the loader
 //!   reports it). Magnets are not checked (no collider).
+//! * Kit III (#107): every wireform spline (not `tablegen:`) must have
+//!   its node `visual:<id>`, else [`VisualRule::UndrawnCollider`] naming
+//!   the spline, file `table.toml`, path `splines[i]`.
+//!   [`VisualRule::ColliderVisualMismatch`] naming the spline when its
+//!   tube centre line lies more than [`VISUAL_TOLERANCE_MM`] off the
+//!   physics rails (the vertices' distances to the nearer rail differ by
+//!   more than twice the tolerance), a vertex lies farther than the tube
+//!   radius plus the tolerance from them, or a rail is not inside its
+//!   tubes; naming the owner (the spline, `lamp:<id>`, `part:<id>`,
+//!   `apron`, `trough_cover`) when a kit-III node is a collider or on
+//!   another layer than its owner, or disagrees by more than the
+//!   tolerance (both directions) with the drawing the table's own
+//!   parameters give (supports, ramp floor, walls and flap, lamps,
+//!   plastics, apron); and naming `part:<id>` when a plastic's bottom is
+//!   not at its declared height (1 µm).
 //! * [`VisualRule::DrawnPassThrough`]: a ramp or wireform (a spline on a
 //!   layer above 0, or of kind wireform) or a deck (a glb collider on a
 //!   layer above 0) passes over a drawn layer-0 wall `walls[i]` lower than
@@ -99,17 +136,17 @@
 //! # Pending kinds
 //!
 //! Kinds no kit covers yet are skipped silently (no error, no warning):
-//! the `floor`, decks, ramp and wireform splines (the `ramps[i]` nodes),
-//! the trough, the apron, plastics, lamps, the backbox, and stand-up
-//! targets (a `target` switch has no collider owner yet, so nothing is
-//! drawn for it: DECISIONS.md "#106 — Stand-up targets are not drawn").
-//! Issue #107 (KP-026: ramps, wireforms, plastics, apron, lamps) moves
-//! its kinds out of this list when its kit lands. The REQ-VIS-006 guide-height
+//! the `floor`, decks, the layout's own `ramps[i]` and `inserts[i]` nodes
+//! (pre-existing drawings), the trough's switches, the backbox, and
+//! stand-up targets (a `target` switch has no collider owner yet, so
+//! nothing is drawn for it: DECISIONS.md "#106 — Stand-up targets are not
+//! drawn"). The REQ-VIS-006 guide-height
 //! recommendation (at least 1.2 ball diameters) is not enforced here
 //! (DECISIONS.md "#104 — Guide height of 1.2 ball diameters deferred").
 
 mod flipper;
 pub(crate) mod kit;
+mod kit3;
 mod mechs;
 mod surface;
 mod validate;
@@ -118,12 +155,20 @@ mod validate;
 mod tests;
 
 pub use flipper::{FlipperVisual, SHAFT_PROUD_M, flipper_visual};
+pub use kit3::{
+    APRON_DEPTH_MM, APRON_HEIGHT_MM, APRON_OWNER, FLAP_LENGTH_MM, FLASHER_DOME_MM, FLOOR_DROP_MM,
+    GI_BULB_MM, INSERT_SIZE_MM, KitScene, LAMP_PREFIX, LENS_LIFT_MM, MAX_OUTLINE_POINTS,
+    MAX_PART_SIZE_MM, MAX_PART_VERTICES, MAX_SUPPORTS, PART_PREFIX, PLATE_MM, PostFootprint,
+    RampStyle, SUPPORT_RADIUS_MM, TROUGH_COVER_DEPTH_MM, TROUGH_COVER_OWNER,
+    TROUGH_COVER_THICKNESS_MM, WireStyle, apron_visuals, ball_diameter_of, lamp_visual,
+    plastic_visual, rail_params, table_kit3_visuals, wire_model, wireform_visual,
+};
 pub use mechs::{
     BoundCollider, FLUSH_MM, HINGED_WIDTH_MM, MAGNET_CAP_RADIUS_MM, MAGNET_PREFIX, MAX_MECH_SIZE_M,
     MAX_MECH_VERTICES, MECH_FOOTPRINT_TOLERANCE_MM, MECH_PREFIX, MechCollider, MechDims,
     MechGenError, MechNode, NEWTON_PATH_MM, ResolvedMech, STANDARD_BALL_RADIUS_MM,
     VUK_CUP_DEPTH_MM, binds_collider, contact_parts, magnet_visual, mech_collider, mech_visual,
-    moving_parts, resolve_mech, static_details, table_mech_visuals,
+    moving_parts, resolve_mech, static_details, table_mech_visuals, table_visuals_with_layout,
 };
 pub use validate::{validate_bundle, validate_visuals};
 
@@ -173,6 +218,18 @@ pub enum PartsError {
         /// What is wrong.
         message: String,
     },
+    /// A kit-III part (#107: a wireform spline, a lamp, a plastic or
+    /// decoration) whose values make its mesh impossible, or a drawing
+    /// over the [`MAX_PART_VERTICES`] budget.
+    InvalidPart {
+        /// The spline id, `lamp:<id>` or the part id.
+        id: String,
+        /// The field at fault (`points`, `gauge`, `tube_radius`, `width`,
+        /// `outline`, ...).
+        field: String,
+        /// What is wrong.
+        message: String,
+    },
 }
 
 impl fmt::Display for PartsError {
@@ -183,6 +240,9 @@ impl fmt::Display for PartsError {
             }
             PartsError::InvalidMech { id, field, message } => {
                 write!(f, "mech `{id}`: `{field}` {message}")
+            }
+            PartsError::InvalidPart { id, field, message } => {
+                write!(f, "part `{id}`: `{field}` {message}")
             }
         }
     }

@@ -507,7 +507,25 @@ fn no_stray_geometry() {
             })
             || d_pt_polyline(p, &playfield_outline(&l.playfield), true) <= NEAR
     };
-    for m in s.meshes.iter().filter(|m| !is_kit_decoration(&m.name)) {
+    // #107: parts kit III nodes draw base-table wireforms, lamps, plastics,
+    // the apron and the trough cover, not layout elements; the kit's own
+    // validator checks them (`pin_tablegen::parts::validate_visuals`).
+    let kit3 = |name: &str| {
+        name.strip_prefix("visual:").is_some_and(|owner| {
+            owner.starts_with("lamp:")
+                || owner.starts_with("part:")
+                || owner == "apron"
+                || owner == "trough_cover"
+                || s.base.splines.iter().any(|w| {
+                    w.kind == pin_core::schema::table::SplineKind::Wireform && w.id == owner
+                })
+        })
+    };
+    for m in s
+        .meshes
+        .iter()
+        .filter(|m| !is_kit_decoration(&m.name) && !kit3(&m.name))
+    {
         for t in m.tris.iter().filter(|t| is_vertical(t)) {
             for p in t {
                 assert!(

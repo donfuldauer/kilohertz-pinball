@@ -322,7 +322,9 @@ fn req_vis_001_flipper_errors_name_the_field() {
     );
     let field = |r: Result<FlipperVisual, PartsError>| match r.unwrap_err() {
         PartsError::InvalidFlipper { field, .. } => field,
-        e @ PartsError::InvalidMech { .. } => panic!("not a flipper error: {e}"),
+        e @ (PartsError::InvalidMech { .. } | PartsError::InvalidPart { .. }) => {
+            panic!("not a flipper error: {e}")
+        }
     };
     assert_eq!(field(flipper_visual(&ok, f32::NAN, 0.0)), "bat_angle_deg");
     assert_eq!(field(flipper_visual(&ok, 0.0, 12.5)), "slide_mm");
@@ -359,7 +361,7 @@ fn req_vis_001_flipper_errors_name_the_field() {
 
 // ------------------------------------------------------------ bundles
 
-struct Dir(PathBuf);
+pub(super) struct Dir(pub(super) PathBuf);
 
 impl Drop for Dir {
     fn drop(&mut self) {
@@ -367,7 +369,7 @@ impl Drop for Dir {
     }
 }
 
-fn scratch(tag: &str) -> Dir {
+pub(super) fn scratch(tag: &str) -> Dir {
     static N: AtomicUsize = AtomicUsize::new(0);
     let dir = std::env::temp_dir().join(format!(
         "pin_tablegen_parts_unit_{tag}_{}_{}",
@@ -379,7 +381,7 @@ fn scratch(tag: &str) -> Dir {
     Dir(dir)
 }
 
-fn copy_dir(from: &Path, to: &Path) {
+pub(super) fn copy_dir(from: &Path, to: &Path) {
     std::fs::create_dir_all(to).unwrap();
     for entry in std::fs::read_dir(from).unwrap() {
         let entry = entry.unwrap();
@@ -392,7 +394,7 @@ fn copy_dir(from: &Path, to: &Path) {
     }
 }
 
-fn apex_dir() -> PathBuf {
+pub(super) fn apex_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../pin_assets/tests/fixtures/apex")
 }
 
@@ -529,14 +531,14 @@ fn kit_layout() -> LayoutManifest {
 }
 
 /// A loaded bundle: the apex fixture with the generated playfield.
-struct Loaded {
-    dir: Dir,
-    vfs: Vfs,
-    table: LoadedTable,
-    scene: GltfScene,
+pub(super) struct Loaded {
+    pub(super) dir: Dir,
+    pub(super) vfs: Vfs,
+    pub(super) table: LoadedTable,
+    pub(super) scene: GltfScene,
 }
 
-fn load_generated(g: &GeneratedTable, tag: &str) -> Loaded {
+pub(super) fn load_generated(g: &GeneratedTable, tag: &str) -> Loaded {
     let dir = scratch(tag);
     copy_dir(&apex_dir(), &dir.0);
     load_in(dir, g)
@@ -544,7 +546,7 @@ fn load_generated(g: &GeneratedTable, tag: &str) -> Loaded {
 
 /// Writes `g` into `dir` (with a placeholder backbox scene for the
 /// backglass) and loads it.
-fn load_in(dir: Dir, g: &GeneratedTable) -> Loaded {
+pub(super) fn load_in(dir: Dir, g: &GeneratedTable) -> Loaded {
     std::fs::write(dir.0.join("backbox.glb"), b"placeholder").unwrap();
     write_bundle(g, &dir.0).unwrap();
     let vfs = Vfs::open(&dir.0).unwrap();
@@ -921,12 +923,14 @@ fn req_vis_001_undrawn_collider_names_the_part() {
     });
     let r = validate_visuals(&table, &scene);
     assert!(r.is_ok(), "{:#?}", r.errors);
-    // Pending kinds (floor, decks, wireform splines, mechs) are skipped.
+    // Pending kinds (floor, decks) are skipped; #107 draws wireform
+    // splines (`visual:return_wireform`).
+    assert!(!l.scene.meshes.iter().any(|m| m.name == "visual:floor"));
     assert!(
-        !l.scene
+        l.scene
             .meshes
             .iter()
-            .any(|m| m.name == "visual:floor" || m.name == "visual:return_wireform")
+            .any(|m| m.name == "visual:return_wireform")
     );
 }
 
@@ -1762,7 +1766,25 @@ fn req_vis_002_generator_draws_every_mech_with_the_contract_names() {
         order.windows(2).all(|w| w[1] == w[0] + 1),
         "[[mechs]] then [[magnets]] order: {order:?}"
     );
-    assert_eq!(order.last().copied(), Some(scene.meshes.len() - 1));
+    // #107: only the kit-III nodes (here the wireform `return_wireform`)
+    // follow the last magnet.
+    let last = order.last().copied().unwrap();
+    assert!(
+        scene.meshes[last + 1..]
+            .iter()
+            .all(|m| m.name == "visual:return_wireform"
+                || m.name.starts_with("visual:return_wireform#")),
+        "{:?}",
+        scene.meshes[last + 1..]
+            .iter()
+            .map(|m| &m.name)
+            .collect::<Vec<_>>()
+    );
+    assert!(
+        scene.meshes[last + 1..]
+            .iter()
+            .any(|m| m.name == "visual:return_wireform")
+    );
     // The gate's flap is its bound collider, exactly.
     let flap = node_bounds(mesh(scene, "mech:walls[0].flap"));
     assert_eq!(flap, node_bounds(mesh(scene, "walls[0]")));

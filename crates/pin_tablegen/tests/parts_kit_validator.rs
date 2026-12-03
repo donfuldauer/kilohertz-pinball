@@ -18,7 +18,8 @@ use pin_assets::{GltfScene, LoadedTable, MeshData, NodeExtras, Vfs, load_table};
 use pin_core::schema::TableManifest;
 use pin_core::schema::table::{SplineDef, SplineKind};
 use pin_tablegen::parts::{
-    VisualFinding, VisualReport, VisualRule, validate_bundle, validate_visuals,
+    KitScene, VisualFinding, VisualReport, VisualRule, validate_bundle, validate_visuals,
+    wireform_visual,
 };
 
 // ------------------------------------------------------------------ helpers
@@ -222,6 +223,45 @@ fn deck(name: &str, layer: u8, x: [f32; 2], y: [f32; 2], z_mm: f32) -> MeshData 
     }
 }
 
+/// `scene` with the kit-III tube node (`visual:<id>`, issue #107) of every
+/// wireform spline of `table` that has none, as the generator draws it:
+/// the wireforms these tests add to `table.toml` are drawn, so only the
+/// rule under test can fire (#107 made an undrawn wireform an
+/// UndrawnCollider).
+fn drawn(scene: &GltfScene, table: &LoadedTable) -> GltfScene {
+    let mut s = scene.clone();
+    let kit = KitScene::new(&table.manifest, &[]);
+    for def in &table.manifest.splines {
+        let name = format!("visual:{}", def.id);
+        if def.kind != SplineKind::Wireform || s.meshes.iter().any(|m| m.name == name) {
+            continue;
+        }
+        let node = wireform_visual(def, None, None, &kit)
+            .unwrap_or_else(|e| panic!("{e}"))
+            .remove(0);
+        s.meshes.push(MeshData {
+            name: node.name,
+            normals: node.mesh.normals,
+            positions: node.mesh.positions,
+            uvs: vec![],
+            indices: node.mesh.indices,
+            material: None,
+            transform: [
+                [1.0, 0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0, 0.0],
+                [0.0, 0.0, 1.0, 0.0],
+                [0.0, 0.0, 0.0, 1.0],
+            ],
+            extras: NodeExtras {
+                collision_layer: Some(def.layer),
+                collider: false,
+                ..NodeExtras::default()
+            },
+        });
+    }
+    s
+}
+
 fn wall_top(i: usize, scene: &GltfScene) -> f32 {
     top_mm(scene, &format!("walls[{i}]")) as f32
 }
@@ -410,7 +450,7 @@ fn req_vis_006_ramp_through_a_drawn_wall_is_rejected_naming_ramp_and_wall() {
             m.splines
                 .push(ramp("ramp_a", SplineKind::Wireform, 1, &OVER_WALL_0, z));
         });
-        let r = validate_visuals(&t, &scene);
+        let r = validate_visuals(&t, &drawn(&scene, &t));
         let what = format!("ramp_a at {z} mm");
         if bad {
             assert_one(
@@ -435,7 +475,10 @@ fn req_vis_006_ramp_through_a_drawn_wall_is_rejected_naming_ramp_and_wall() {
             10.0,
         ));
     });
-    assert_clean("ramp clear of walls", &validate_visuals(&t, &scene));
+    assert_clean(
+        "ramp clear of walls",
+        &validate_visuals(&t, &drawn(&scene, &t)),
+    );
 }
 
 /// REQ-VIS-006: a layer-0 wireform is a ramp too, the wall top is the wall's
@@ -452,7 +495,7 @@ fn req_vis_006_clearance_uses_wall_height_kind_and_largest_ball() {
     });
     assert_one(
         "layer-0 wireform",
-        &validate_visuals(&t, &scene),
+        &validate_visuals(&t, &drawn(&scene, &t)),
         VisualRule::DrawnPassThrough,
         "wire_b",
         "walls[0]",
@@ -468,7 +511,7 @@ fn req_vis_006_clearance_uses_wall_height_kind_and_largest_ball() {
             m.splines
                 .push(ramp("ramp_c", SplineKind::Wireform, 1, &OVER_WALL_3, z));
         });
-        let r = validate_visuals(&t, &scene);
+        let r = validate_visuals(&t, &drawn(&scene, &t));
         if bad {
             assert_one(
                 "over walls[3]",
@@ -494,7 +537,7 @@ fn req_vis_006_clearance_uses_wall_height_kind_and_largest_ball() {
     });
     assert_one(
         "jumbo ball",
-        &validate_visuals(&t, &scene),
+        &validate_visuals(&t, &drawn(&scene, &t)),
         VisualRule::DrawnPassThrough,
         "ramp_a",
         "walls[0]",
@@ -534,7 +577,9 @@ fn req_vis_006_deck_too_low_over_a_wall_is_rejected_naming_the_deck() {
 /// REQ-VIS-001 (e): kinds not yet covered are skipped silently: the floor,
 /// a deck as a drawn part and a ramp's own visual give no error and no
 /// warning. (#106 moved mechs out of the pending kinds: the bumper mech is
-/// now drawn, as `mech:bumper_1.<part>`, and validates clean.)
+/// now drawn, as `mech:bumper_1.<part>`, and validates clean. #107 moved
+/// wireforms out: the added wireform is drawn here, and without its
+/// `visual:ramp_a` it is an UndrawnCollider naming it.)
 #[test]
 fn req_vis_001_pending_kinds_give_no_finding() {
     let (b, table, scene) = fixture_bundle("pending");
@@ -546,10 +591,21 @@ fn req_vis_001_pending_kinds_give_no_finding() {
         m.splines
             .push(ramp("ramp_a", SplineKind::Wireform, 1, &OVER_WALL_0, 80.0));
     });
-    let mut s = scene.clone();
+    let mut s = drawn(&scene, &t);
     s.meshes
         .push(deck("decks[0]", 1, [100.0, 140.0], [600.0, 700.0], 80.0));
     assert_clean("pending kinds", &validate_visuals(&t, &s));
+    let mut undrawn = scene.clone();
+    undrawn
+        .meshes
+        .push(deck("decks[0]", 1, [100.0, 140.0], [600.0, 700.0], 80.0));
+    assert_one(
+        "undrawn wireform",
+        &validate_visuals(&t, &undrawn),
+        VisualRule::UndrawnCollider,
+        "ramp_a",
+        "ramp_a",
+    );
 }
 
 /// REQ-VIS-001 (f): a flipper whose id starts `tablegen:backbox.` needs no
