@@ -92,7 +92,8 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
 /// The golden digests: relative path -> (length, FNV-1a-64).
 fn golden() -> BTreeMap<String, (usize, u64)> {
     let text = include_str!("fixtures/feature_lab_bundle.digests");
-    text.lines()
+    let out: BTreeMap<String, (usize, u64)> = text
+        .lines()
         .filter(|l| !l.trim().is_empty())
         .map(|l| {
             let f: Vec<&str> = l.split(' ').collect();
@@ -105,7 +106,8 @@ fn golden() -> BTreeMap<String, (usize, u64)> {
                 ),
             )
         })
-        .collect()
+        .collect();
+    out
 }
 
 /// `pin_tablegen build <feature_lab> --out <dir>`, then build.sh's

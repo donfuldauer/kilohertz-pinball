@@ -23,6 +23,11 @@
 //! | `[[lanes]]` | `tablegen:lanes[i].left` / `.right`: visual walls of the two rails | no | two level guide `[[splines]]` with those ids |
 //! | `[[ramps]]` | `ramps[i]`: visual rails (wireform) or wall (guide) of the referenced spline | no | a `[[layer_transitions]]` entry `tablegen:ramps[i].entry` (0 to the spline's layer) when the spline's layer is not 0: the zone starts at the spline's first point and lies along its start tangent, `entry_width` long and wide (see `entry.rs`) |
 //! | `[[inserts]]` | `inserts[i]`: the shape 0.1 mm above the floor, extras `lamp` | no | — |
+//! | walls, posts, guide splines, rollover switches, flippers | `visual:<owner>` (and `visual:<owner>#<detail>`): the parts kit's visual nodes, after every other node (see [`crate::parts`]) | no | — |
+//!
+//! Walls and posts take their height from their resolved part style
+//! (`TableManifest::all_parts`; unset means `wall_height`), for the
+//! collider and its visual alike (REQ-VIS-006).
 //!
 //! Collider nodes are their own collision geometry (a two-sided triangle
 //! mesh): extras `collider: true`, `collision_layer`, and `material` (the
@@ -68,11 +73,11 @@
 
 mod cli;
 pub(crate) mod entry;
-mod geom;
-mod glb;
+pub(crate) mod geom;
+pub(crate) mod glb;
 mod guides;
-mod materials;
-mod mesh;
+pub(crate) mod materials;
+pub(crate) mod mesh;
 
 pub use cli::{CliError, run_cli};
 
@@ -81,16 +86,20 @@ use glam::Vec3;
 use pin_assets::GltfLimits;
 use pin_assets::validate::MAX_MANIFEST_BYTES;
 use pin_core::Material;
-use pin_core::fmath::max_f64;
+use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::LayoutManifest;
 use pin_core::schema::layout::{InsertShape, LaneKind};
-use pin_core::schema::table::{LayerTransitionDef, SplineDef, SplineKind, TableManifest};
+use pin_core::schema::table::{
+    LayerTransitionDef, SplineDef, SplineKind, SwitchKind, TableManifest,
+};
 use pin_core::units::{mm_to_m, mm3_to_m};
 use pin_physics::world::{CubicSpline, GuideCurve, Wireform};
 use std::path::Path;
 
+use crate::parts::{BACKBOX_PREFIX, FlipperStyle, VISUAL_PREFIX, flipper_visual_styled, kit};
 use glb::{Extras, FlatMaterial, Node};
 use mesh::Mesh;
+use pin_core::schema::parts::{PartKind, PartLibrary, ResolvedPart};
 
 /// Id prefix of every generated `table.toml` entry.
 pub const GENERATED_PREFIX: &str = "tablegen:";
@@ -366,11 +375,55 @@ struct Builder<'a> {
     vertices: u64,
     indices: u64,
     bin_bytes: u64,
+    /// Every part of the table and layout, resolved (empty when they do
+    /// not resolve; see `parts_error`).
+    parts: Vec<ResolvedPart>,
+    /// Why the parts did not resolve, reported after the layout's own
+    /// checks.
+    parts_error: Option<GenError>,
+    /// Visual nodes of walls and posts, emitted after every collider node.
+    visuals: Vec<StagedVisual>,
 }
 
-/// The layout element a node was generated from (`posts[3]`, `lanes[0]`).
+/// A visual node waiting for its material index.
+struct StagedVisual {
+    name: String,
+    mesh: Mesh,
+    material_id: String,
+    extras: Extras,
+}
+
+/// The visual node of `owner` (or its detail `detail`): `collider: false`,
+/// the owner's `collision_layer`, `visual_of` naming the owner.
+fn visual_node(
+    owner: &str,
+    detail: Option<&str>,
+    mesh: Mesh,
+    layer: u8,
+    material_id: String,
+) -> StagedVisual {
+    let name = match detail {
+        Some(d) => format!("{VISUAL_PREFIX}{owner}#{d}"),
+        None => format!("{VISUAL_PREFIX}{owner}"),
+    };
+    StagedVisual {
+        name,
+        mesh,
+        material_id,
+        extras: Extras {
+            collider: false,
+            collision_layer: layer,
+            lamp: None,
+            strings: vec![("visual_of", owner.to_owned())],
+        },
+    }
+}
+
+/// The layout element a node was generated from (`posts[3]`, `lanes[0]`;
+/// a visual node's owner's).
 fn element_of(node: &str) -> &str {
-    let name = node.strip_prefix(GENERATED_PREFIX).unwrap_or(node);
+    let name = node.strip_prefix(VISUAL_PREFIX).unwrap_or(node);
+    let name = name.strip_prefix(GENERATED_PREFIX).unwrap_or(name);
     match name.find(']') {
         Some(end) => &name[..=end],
         None => name,
@@ -429,6 +482,29 @@ fn generate_with_limits(
     base: &TableManifest,
     limits: GltfLimits,
 ) -> Result<GeneratedTable, GenError> {
+    generate_inner(layout, base, limits, true)
+}
+
+/// [`generate`] without the parts kit's visual nodes: the generator's
+/// output before #104 (a test seam for the sim-neutrality proof).
+#[cfg(test)]
+pub(crate) fn generate_colliders_only(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+) -> Result<GeneratedTable, GenError> {
+    generate_inner(layout, base, GltfLimits::default(), false)
+}
+
+fn generate_inner(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+    limits: GltfLimits,
+    visuals: bool,
+) -> Result<GeneratedTable, GenError> {
+    let (parts, parts_error) = match base.all_parts(layout) {
+        Ok(p) => (p, None),
+        Err(e) => (Vec::new(), Some(parts_gen_error(&e.to_string()))),
+    };
     let mut b = Builder {
         layout,
         base,
@@ -440,6 +516,9 @@ fn generate_with_limits(
         vertices: 0,
         indices: 0,
         bin_bytes: 0,
+        parts,
+        parts_error,
+        visuals: Vec::new(),
     };
     b.playfield()?;
     for i in 0..layout.decks.len() {
@@ -460,12 +539,321 @@ fn generate_with_limits(
     for i in 0..layout.inserts.len() {
         b.insert(i)?;
     }
+    if let Some(e) = b.parts_error.take() {
+        return Err(e);
+    }
+    if visuals {
+        b.visuals()?;
+    }
     b.finish()
+}
+
+/// A [`GenError`] for parts that do not resolve: the layout element the
+/// message names (`part `posts[3]`` …), else `parts`.
+fn parts_gen_error(message: &str) -> GenError {
+    let named = message
+        .split_once("part `")
+        .and_then(|(_, rest)| rest.split_once('`'))
+        .map(|(name, _)| name)
+        .filter(|name| pin_core::schema::parts::parse_layout_bind(name).is_some());
+    GenError::new(named.unwrap_or("parts"), message)
 }
 
 impl Builder<'_> {
     fn wall_height_m(&self) -> f32 {
         mm_to_m(self.layout.playfield.wall_height)
+    }
+
+    /// The resolved part named `name` (a layout element such as
+    /// `posts[3]`).
+    fn part(&self, name: &str) -> Option<&ResolvedPart> {
+        self.parts.iter().find(|p| p.name == name)
+    }
+
+    /// The table part of `kind` bound to `id` of `section` (`"<id>"` or
+    /// `"<section>:<id>"`).
+    fn bound(&self, section: &str, id: &str, kind: PartKind) -> Option<&ResolvedPart> {
+        self.parts.iter().find(|p| {
+            p.kind == kind
+                && p.bind.as_deref().is_some_and(|b| {
+                    b == id
+                        || b.strip_prefix(section)
+                            .and_then(|r| r.strip_prefix(':'))
+                            .is_some_and(|r| r == id)
+                })
+        })
+    }
+
+    /// Height (m) of the wall or post `element`: its resolved part's
+    /// style height, else `playfield.wall_height` (REQ-VIS-006).
+    fn part_height_m(&self, element: &str) -> Result<f32, GenError> {
+        match self.part(element).and_then(|p| p.fields.height) {
+            Some(h) => {
+                in_range(element, "height", h, true, MAX_SIZE_MM)?;
+                Ok(mm_to_m(h))
+            }
+            None => Ok(self.wall_height_m()),
+        }
+    }
+
+    /// The look (library material id) of the layout element `element`
+    /// whose collider plays as `physical`.
+    fn look(&self, element: &str, physical: Material) -> String {
+        self.part(element)
+            .and_then(|p| p.material.as_ref())
+            .map_or_else(|| physical.name().to_owned(), |m| m.def.id.clone())
+    }
+
+    /// Queues the visual node of `owner` (its collider's own `mesh`) and
+    /// its detail nodes, emitted by [`Self::visuals`] after every collider.
+    fn stage_visual(
+        &mut self,
+        owner: &str,
+        layer: u8,
+        mesh: Mesh,
+        physical: Material,
+        details: Vec<(&'static str, Mesh, String)>,
+    ) {
+        let look = self.look(owner, physical);
+        self.visuals
+            .push(visual_node(owner, None, mesh, layer, look));
+        for (detail, mesh, material) in details {
+            self.visuals
+                .push(visual_node(owner, Some(detail), mesh, layer, material));
+        }
+    }
+
+    /// Decoration of the post `element` (centre and radius m, height m):
+    /// a rubber ring (rubber post or bound `rubber_ring`), a star plate
+    /// (bound `star_post`) and a metal cap, all within the collider radius.
+    fn post_details(
+        &self,
+        element: &str,
+        centre: [f64; 2],
+        r: f64,
+        height: f32,
+        rubber: bool,
+    ) -> Vec<(&'static str, Mesh, String)> {
+        let part = self.part(element);
+        let kind = part.map_or(PartKind::Post, |p| p.kind);
+        let material = self.look(
+            element,
+            if rubber {
+                Material::Rubber
+            } else {
+                Material::Steel
+            },
+        );
+        let trim = part
+            .and_then(|p| p.trim_material.as_ref())
+            .map_or_else(|| "chrome".to_owned(), |m| m.def.id.clone());
+        let h = f64::from(height);
+        let ring = |section_mm: f32| {
+            let s = min_f64(f64::from(section_mm) * 1.0e-3, r);
+            let z = if h > s {
+                (f64::from(kit::RING_HEIGHT_MM) * 1.0e-3).clamp(0.5 * s, h - 0.5 * s)
+            } else {
+                0.5 * h
+            };
+            kit::post_ring(centre, r, s, z)
+        };
+        let cap = || kit::post_cap(centre, r, height, height + mm_to_m(kit::CAP_HEIGHT_MM));
+        let mut out = Vec::new();
+        match kind {
+            PartKind::StarPost => {
+                let points = part.and_then(|p| p.fields.star_points).unwrap_or(8);
+                let top = height + mm_to_m(kit::STAR_PLATE_MM);
+                out.push((
+                    "star",
+                    kit::post_star(centre, r, points, height, top),
+                    material,
+                ));
+            }
+            PartKind::RubberRing => {
+                let section = part
+                    .and_then(|p| p.fields.section)
+                    .unwrap_or(kit::POST_RUBBER_SECTION_MM);
+                out.push(("ring", ring(section), material));
+                out.push(("cap", cap(), trim));
+            }
+            _ => {
+                if rubber {
+                    out.push(("ring", ring(kit::POST_RUBBER_SECTION_MM), material));
+                }
+                out.push(("cap", cap(), trim));
+            }
+        }
+        out
+    }
+
+    /// The glTF material index of library material `id` (an existing
+    /// material of that name is reused).
+    fn library_material(&mut self, lib: &PartLibrary, id: &str) -> usize {
+        if let Some(i) = self.materials.list.iter().position(|m| m.name == id) {
+            return i;
+        }
+        let flat = lib.material(id).map_or_else(
+            || FlatMaterial {
+                name: id.to_owned(),
+                base_color: [0.8, 0.8, 0.8, 1.0],
+                metallic: 0.0,
+                roughness: 0.5,
+            },
+            kit::flat_material,
+        );
+        self.materials.index(flat)
+    }
+
+    /// Pushes a staged visual node with its library material.
+    fn push_visual(&mut self, lib: &PartLibrary, node: StagedVisual) -> Result<(), GenError> {
+        let mat = self.library_material(lib, &node.material_id);
+        self.push(node.name, node.mesh, mat, node.extras)
+    }
+
+    /// Adds every visual node (see `crate::parts`): walls and posts (as
+    /// staged), guide splines, rollovers, flippers. After every collider
+    /// node, so the existing nodes and materials keep their indices.
+    fn visuals(&mut self) -> Result<(), GenError> {
+        let lib = self
+            .base
+            .part_library()
+            .or_else(|_| PartLibrary::builtin())
+            .map_err(|e| GenError::new("parts", e.to_string()))?;
+        for node in core::mem::take(&mut self.visuals) {
+            self.push_visual(&lib, node)?;
+        }
+        self.guide_visuals(&lib)?;
+        self.rollover_visuals(&lib)?;
+        self.flipper_visuals(&lib)
+    }
+
+    /// `visual:<spline id>` for every guide spline of the merged table, at
+    /// the playfield wall height (DECISIONS 4.3).
+    fn guide_visuals(&mut self, lib: &PartLibrary) -> Result<(), GenError> {
+        let base = self.base;
+        let layout = self.layout;
+        let rails = self.splines.clone();
+        let default_look = lib
+            .resolve_style(PartKind::LaneGuide.name())
+            .ok()
+            .and_then(|s| s.fields.material)
+            .unwrap_or_else(|| Material::Steel.name().to_owned());
+        let guides = base
+            .splines
+            .iter()
+            .filter(|s| !s.id.starts_with(GENERATED_PREFIX))
+            .chain(&rails)
+            .filter(|s| s.kind == SplineKind::Guide);
+        for s in guides {
+            let (points, closed) = loader_points(s);
+            if points.len() < 2 || points.iter().any(|p| !p.is_finite()) {
+                continue;
+            }
+            let built = if closed {
+                CubicSpline::interpolate_closed(&points)
+            } else {
+                CubicSpline::interpolate(&points)
+            };
+            let Ok(spline) = built else {
+                continue;
+            };
+            let samples = mesh::spline_samples(&spline);
+            let mesh = mesh::ribbon(&samples, false, self.wall_height_m());
+            // A generated rail looks like its lane; a hand-written guide
+            // like the part bound to it (or to the layout ramp using it).
+            let lane =
+                s.id.starts_with(GENERATED_PREFIX)
+                    .then(|| element_of(&s.id));
+            let ramp = layout
+                .ramps
+                .iter()
+                .position(|r| r.spline == s.id)
+                .map(|n| format!("ramps[{n}]"));
+            let look = lane
+                .and_then(|e| self.part(e))
+                .or_else(|| {
+                    [
+                        PartKind::LaneGuide,
+                        PartKind::PlasticRamp,
+                        PartKind::Wireform,
+                    ]
+                    .into_iter()
+                    .find_map(|k| self.bound("splines", &s.id, k))
+                })
+                .or_else(|| ramp.as_deref().and_then(|e| self.part(e)))
+                .and_then(|p| p.material.as_ref())
+                .map_or_else(|| default_look.clone(), |m| m.def.id.clone());
+            let node = visual_node(&s.id, None, mesh, s.layer, look);
+            self.push_visual(lib, node)?;
+        }
+        Ok(())
+    }
+
+    /// `visual:rollover:<id>` for every rollover switch with a position.
+    fn rollover_visuals(&mut self, lib: &PartLibrary) -> Result<(), GenError> {
+        let base = self.base;
+        for s in &base.switches {
+            let Some(p) = s.position else {
+                continue;
+            };
+            if s.kind != SwitchKind::Rollover
+                || s.id.starts_with(BACKBOX_PREFIX)
+                || !p.iter().all(|v| v.is_finite())
+            {
+                continue;
+            }
+            let at = mm3_to_m(p).map(f64::from);
+            let owner = format!("rollover:{}", s.id);
+            let mesh = kit::rollover_loop(at);
+            let node = visual_node(&owner, None, mesh, s.layer, kit::WIRE_MATERIAL.into());
+            self.push_visual(lib, node)?;
+        }
+        Ok(())
+    }
+
+    /// `visual:flipper:<id>` (bat at rest) with `#rubber` and `#shaft` for
+    /// every flipper of the base table except the backbox's.
+    fn flipper_visuals(&mut self, lib: &PartLibrary) -> Result<(), GenError> {
+        let base = self.base;
+        for (i, f) in base.flippers.iter().enumerate() {
+            if f.id.starts_with(BACKBOX_PREFIX) {
+                continue;
+            }
+            let mut style = FlipperStyle::builtin();
+            if let Some(m) = self
+                .bound("flippers", &f.id, PartKind::FlipperBat)
+                .and_then(|p| p.material.as_ref())
+            {
+                style.bat_material = m.def.id.clone();
+            }
+            if let Some(p) = self.bound("flippers", &f.id, PartKind::FlipperRubber) {
+                if let Some(m) = &p.material {
+                    style.rubber_material = m.def.id.clone();
+                }
+                if let Some(s) = p.fields.section {
+                    style.rubber_section_mm = s;
+                }
+            }
+            let config = kit::flipper_config(f);
+            let v = flipper_visual_styled(&config, config.rest_angle_deg, 0.0, &style)
+                .map_err(|e| GenError::new(format!("flippers[{i}]"), e.to_string()))?;
+            let owner = format!("flipper:{}", f.id);
+            let parts = [
+                (None, v.bat),
+                (Some("rubber"), v.rubber),
+                (Some("shaft"), v.shaft),
+            ];
+            for (detail, part) in parts {
+                let mesh = Mesh {
+                    positions: part.positions,
+                    normals: part.normals,
+                    indices: part.indices,
+                };
+                let node = visual_node(&owner, detail, mesh, f.collision_layer, part.material);
+                self.push_visual(lib, node)?;
+            }
+        }
+        Ok(())
     }
 
     /// Adds a node, refusing (naming its element) once the glb would exceed
@@ -604,9 +992,11 @@ impl Builder<'_> {
                 ));
             }
         }
+        let height = self.part_height_m(&e)?;
         let pts: Vec<[f32; 3]> = points.iter().map(|&p| m3(p, 0.0)).collect();
-        let mesh = mesh::ribbon(&pts, w.closed, self.wall_height_m());
+        let mesh = mesh::ribbon(&pts, w.closed, height);
         let mat = self.materials.physical(w.material);
+        self.stage_visual(&e, 0, mesh.clone(), w.material, Vec::new());
         self.push(e, mesh, mat, collider(0, w.material))?;
         Ok(())
     }
@@ -621,13 +1011,12 @@ impl Builder<'_> {
         } else {
             Material::Steel
         };
-        let mesh = mesh::post(
-            m2(p.position),
-            f64::from(mm_to_m(p.radius)),
-            0.0,
-            self.wall_height_m(),
-        );
+        let height = self.part_height_m(&e)?;
+        let (centre, r) = (m2(p.position), f64::from(mm_to_m(p.radius)));
+        let mesh = mesh::post(centre, r, 0.0, height);
         let mat = self.materials.physical(material);
+        let details = self.post_details(&e, centre, r, height, p.rubber);
+        self.stage_visual(&e, 0, mesh.clone(), material, details);
         self.push(e, mesh, mat, collider(0, material))?;
         Ok(())
     }
@@ -902,9 +1291,14 @@ impl Builder<'_> {
             .get(12..16)
             .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
         if u64::from(json) > self.limits.max_json_bytes {
-            // Name the kind with the most nodes: it carries most of the JSON.
-            let (kind, count) =
-                most_common_kind(self.nodes.iter().map(|n| n.name.as_str()), "layout.toml");
+            // Name the kind with the most nodes: it carries most of the JSON
+            // (a visual node follows its owner, so only owners are counted).
+            let owners = self
+                .nodes
+                .iter()
+                .map(|n| n.name.as_str())
+                .filter(|n| !n.starts_with(VISUAL_PREFIX));
+            let (kind, count) = most_common_kind(owners, "layout.toml");
             return Err(GenError::new(
                 kind,
                 format!(

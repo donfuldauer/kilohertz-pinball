@@ -131,7 +131,29 @@ fn b2_output_within_gltf_budgets() {
     });
     let g = generate(&l, &apex_base()).unwrap();
     let (dir, _, scene) = load(&g, "b2");
-    assert_eq!(scene.meshes.len(), 2002);
+    // The 2002 nodes of the layout (floor, wall, 2000 posts) are colliders.
+    let colliders: Vec<&str> = scene
+        .meshes
+        .iter()
+        .filter(|m| m.extras.collider)
+        .map(|m| m.name.as_str())
+        .collect();
+    assert_eq!(colliders.len(), 2002);
+    assert!(colliders.iter().all(|n| !n.starts_with("visual:")));
+    // #104 (REQ-VIS-001): the wall and every post get a `visual:` node, every
+    // steel post a `#cap` detail, and the base table's parts their visuals.
+    let visual = |prefix: &str| {
+        scene
+            .meshes
+            .iter()
+            .filter(|m| m.name.starts_with(prefix))
+            .count()
+    };
+    assert_eq!(visual("visual:walls["), 1);
+    assert_eq!(visual("visual:posts["), 2 * 2000);
+    let base_parts = visual("visual:flipper:") + visual("visual:rollover:");
+    assert_eq!(scene.meshes.len(), 2002 + 1 + 2 * 2000 + base_parts);
+    assert!(scene.meshes.len() <= pin_assets::GltfLimits::default().max_meshes);
     std::fs::remove_dir_all(dir).unwrap();
 }
 

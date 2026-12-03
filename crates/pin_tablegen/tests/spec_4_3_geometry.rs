@@ -47,6 +47,17 @@ fn geo() -> Scene {
     scene_for(geo_layout(), "geometry").unwrap_or_else(|e| panic!("{e}"))
 }
 
+/// A parts-kit visual node (#104, REQ-VIS-001) that draws no layout
+/// element: a base-table flipper or rollover, or a decoration detail
+/// (`visual:<owner>#<detail>`). The kit's own validator checks them against
+/// their colliders (`pin_tablegen::parts::validate_visuals`); the visual
+/// nodes of walls, posts and guides are still checked here.
+fn is_kit_decoration(name: &str) -> bool {
+    name.strip_prefix("visual:").is_some_and(|owner| {
+        owner.starts_with("flipper:") || owner.starts_with("rollover:") || owner.contains('#')
+    })
+}
+
 // ------------------------------------------------------------------ checks
 
 fn check_floor(s: &Scene) -> Result<(), String> {
@@ -288,8 +299,14 @@ fn check_guides_match_visual(s: &Scene) -> Result<(), String> {
         ));
     }
     for m in &s.meshes {
-        // Faces on other layers (deck edges) are not layer-0 walls.
-        if m.extras.collision_layer.is_some_and(|l| l != 0) || m.extras.lamp.is_some() {
+        // Faces on other layers (deck edges) are not layer-0 walls. Parts-kit
+        // nodes that draw no layout element (#104: flippers, rollovers and
+        // decoration details) are checked against their own colliders by
+        // `pin_tablegen::parts`.
+        if m.extras.collision_layer.is_some_and(|l| l != 0)
+            || m.extras.lamp.is_some()
+            || is_kit_decoration(&m.name)
+        {
             continue;
         }
         for t in m.tris.iter().filter(|t| is_vertical(t)) {
@@ -464,7 +481,7 @@ fn no_stray_geometry() {
             })
             || d_pt_polyline(p, &playfield_outline(&l.playfield), true) <= NEAR
     };
-    for m in &s.meshes {
+    for m in s.meshes.iter().filter(|m| !is_kit_decoration(&m.name)) {
         for t in m.tris.iter().filter(|t| is_vertical(t)) {
             for p in t {
                 assert!(

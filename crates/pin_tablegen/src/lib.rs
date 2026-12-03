@@ -9,10 +9,13 @@
 //! (`pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>`).
 //! Authoring rules: `docs/AUTHORING.md`.
 //! [`cabinet`] (KP-029) turns a resolved `cabinet.toml` geometry into `cabinet.glb`.
+//! [`parts`] (KP-024) is the parts kit: visual meshes generated from the colliders'
+//! parameters and the REQ-VIS-001 / REQ-VIS-006 bundle validator rules.
 
 pub mod backbox;
 pub mod cabinet;
 pub mod clearance;
 pub mod layout;
+pub mod parts;
 
 pub use layout::{GenError, GeneratedTable, LOCK_FILE, generate, write_bundle};
