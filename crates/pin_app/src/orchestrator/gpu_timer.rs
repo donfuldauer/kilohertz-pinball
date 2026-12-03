@@ -109,7 +109,7 @@ struct Entry {
 }
 
 /// Times frames on the GPU with timestamp queries and records them into a
-/// [`PresentProfiler`] (see the [module docs](self)). Render thread only.
+/// [`PresentProfiler`] (see the module docs). Render thread only.
 pub struct GpuFrameTimer {
     device: wgpu::Device,
     query_set: wgpu::QuerySet,
@@ -138,7 +138,7 @@ impl std::fmt::Debug for GpuFrameTimer {
 }
 
 impl GpuFrameTimer {
-    /// [`MAX_TIMED_SUBMITS`], as an associated constant.
+    /// `MAX_TIMED_SUBMITS`, as an associated constant.
     pub const MAX_TIMED_SUBMITS: usize = MAX_TIMED_SUBMITS;
 
     /// Whether `ctx`'s device can time frames: it enabled
@@ -279,7 +279,7 @@ impl GpuFrameTimer {
     /// pair of queries being this submission's own (one pair per
     /// submission, so GPU idle time between submissions is not counted).
     /// Just `frame` when no frame is being timed, or for submissions of the
-    /// frame after its first [`MAX_TIMED_SUBMITS`] (not timed).
+    /// frame after its first `MAX_TIMED_SUBMITS` (not timed).
     pub fn bracket(&mut self, frame: wgpu::CommandBuffer) -> ArrayVec<wgpu::CommandBuffer, 3> {
         let mut out = ArrayVec::new();
         let Some(i) = self.open.filter(|_| self.submits < MAX_TIMED_SUBMITS) else {
@@ -333,7 +333,7 @@ impl GpuFrameTimer {
 
     /// Polls the device without waiting and records every frame whose
     /// timestamps have been read back (in ring order): one sample per
-    /// frame, the sum of its valid pairs ([`sum_pairs_ns`]); a frame with
+    /// frame, the sum of its valid pairs (`sum_pairs_ns`); a frame with
     /// no valid pair is discarded. Returns the samples recorded by this
     /// call.
     pub fn collect(&mut self) -> usize {

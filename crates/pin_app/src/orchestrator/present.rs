@@ -205,7 +205,7 @@ pub fn is_blocking_mode(mode: wgpu::PresentMode) -> bool {
     }
 }
 
-/// How one surface is presented (see the [module docs](self)).
+/// How one surface is presented (see the module docs).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SurfacePlan {
     /// Drawn and presented by the render thread every render-loop
@@ -221,7 +221,7 @@ pub enum SurfacePlan {
 }
 
 /// The plan of a `role` surface offering `formats` and `present_modes`
-/// under `opts` (pure; see the [module docs](self)).
+/// under `opts` (pure; see the module docs).
 ///
 /// The playfield is always [`SurfacePlan::Direct`] when it has an 8-bit
 /// format (it paces the loop; forcing never applies to it). A backglass /
@@ -325,7 +325,7 @@ pub struct SlotInfo {
     /// The configured present mode.
     pub mode: wgpu::PresentMode,
     /// The surface format (a presenter-thread surface's frames are drawn
-    /// in its non-sRGB twin, see the [module docs](self)).
+    /// in its non-sRGB twin, see the module docs).
     pub format: wgpu::TextureFormat,
     /// Display commands its renderer applied so far.
     pub display_commands: u64,
@@ -396,7 +396,7 @@ impl Slot {
 /// The table's surfaces: the playfield and non-blocking secondary surfaces
 /// presented directly from the render thread, blocking (or forced)
 /// backglass / score surfaces through their own presenter threads (see the
-/// [module docs](self)).
+/// module docs).
 pub struct AppSurfaces {
     device: wgpu::Device,
     queue: wgpu::Queue,
@@ -1053,7 +1053,7 @@ impl AppSurfaces {
     }
 
     /// The format the menu overlay must be built for to paint over the
-    /// playfield slot's frames ([`menu_overlay_format`]): `None` without a
+    /// playfield slot's frames (`menu_overlay_format`): `None` without a
     /// playfield slot.
     pub fn playfield_format(&self) -> Option<wgpu::TextureFormat> {
         self.slots
@@ -1130,14 +1130,14 @@ impl AppSurfaces {
 
     /// [`render_with_playfield_hook`](Self::render_with_playfield_hook)
     /// with a late snapshot latch (#149, REQ-LAT-001): the first playfield
-    /// slot calls [`SnapshotLatch::latch`] immediately before it encodes
+    /// slot calls `SnapshotLatch::latch` immediately before it encodes
     /// (for a direct surface after `get_current_texture` returned, which
     /// can block; for a presenter-thread surface after a free frame slot
     /// was taken), first waiting out the latch's minimum lag after the
-    /// previous playfield present ([`SnapshotLatch::late_wait`]; that
+    /// previous playfield present (`SnapshotLatch::late_wait`; that
     /// present is recorded here when the slot returns
     /// [`SurfaceStatus::Presented`]), and every other slot draws
-    /// [`SnapshotLatch::drawn`]. A
+    /// `SnapshotLatch::drawn`. A
     /// playfield that is skipped, hidden, occluded or busy does not latch.
     /// After the call, `latch.drawn()` is the snapshot the presented
     /// playfield frame drew (the one a latency trace row must name).

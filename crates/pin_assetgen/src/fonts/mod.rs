@@ -1,7 +1,7 @@
 //! Bitmap DMD fonts defined in code: 5×7 and 8×16, ASCII 32–126 (4.6
 //! deliverable 3), plus a text renderer for the DMD scene layer (5.3).
 //!
-//! * [`FONT_5X7`]: the classic 5×7 dot-matrix forms ([`data`]).
+//! * [`FONT_5X7`]: the classic 5×7 dot-matrix forms (`data`).
 //! * [`FONT_8X16`]: derived from the 5×7 forms at compile time: every row is
 //!   doubled (14 rows, one blank row above and below) and every column is
 //!   drawn two pixels wide (a bold 6-pixel body centred in 8 columns). This is

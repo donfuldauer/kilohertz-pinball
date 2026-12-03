@@ -77,6 +77,7 @@ run_test() { # criterion package target [extra cargo-test args after --]
 }
 
 # A criterion with no covering test target at all prints NO TEST and fails.
+# shellcheck disable=SC2329 # kept for criteria without a test target
 no_test() { # criterion
   echo "NO TEST for $1"
   record "$1" "FAIL (NO TEST)"

@@ -3,7 +3,7 @@
 //! Owner: Subphase 4.1.
 //!
 //! Paths are `/`-separated and relative to the bundle root. Every requested
-//! path is normalised with [`normalize_path`](crate::zip::normalize_path), so
+//! path is normalised with [`normalize_path`], so
 //! absolute paths and `..` are refused before anything is looked up. A folder
 //! bundle additionally refuses any path whose canonical form (after resolving
 //! symlinks) lies outside the canonical root.

@@ -147,7 +147,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # No SDL/X11/audio packages here on purpose: the GPU-free crates must build
-      # and test without display or GPU (PLAN.md §2.3 rule 3); only pin_app uses sdl3.
+      # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
+      # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
+      # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
+      # (a dev-dependency of its window smoke test); none of them is built here.
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
@@ -202,7 +205,10 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       # No SDL/X11/audio packages here on purpose: the GPU-free crates must build
-      # and test without display or GPU (PLAN.md §2.3 rule 3); only pin_app uses sdl3.
+      # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
+      # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
+      # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
+      # (a dev-dependency of its window smoke test); none of them is built here.
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
@@ -488,6 +494,21 @@ jobs:
       - name: cargo clippy -D warnings
         run: cargo clippy --workspace --all-targets -- -D warnings
 
+      # KP-059: rustdoc with warnings denied. Lives in the Linux clippy leg because a
+      # default-feature `--workspace` doc build compiles sdl3 (SDL build headers above).
+      # pin_app is excluded until #292 (KP-135) fixes its five rustdoc warnings in files other units hold.
+      - name: cargo doc -D warnings (workspace)
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc --workspace --exclude pin_app --no-deps
+
+      - name: cargo doc -D warnings (pin_audio, no default features)
+        if: runner.os == 'Linux'
+        env:
+          RUSTDOCFLAGS: -D warnings
+        run: cargo doc -p pin_audio --no-deps --no-default-features
+
 
   clippy-cross:
     name: clippy (${{ matrix.target }})
@@ -548,6 +569,14 @@ jobs:
 
       - name: cargo fmt --check (tests/spec_ci)
         run: cargo fmt --manifest-path tests/spec_ci/Cargo.toml --all --check
+
+      # KP-059: shellcheck every tracked *.sh except vendored third_party/ (target/ is untracked).
+      - name: shellcheck
+        if: runner.os == 'Linux'
+        run: |
+          command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
+          shellcheck --version
+          git ls-files -z '*.sh' | grep -zv '^third_party/' | xargs -0 shellcheck
 
   # Subphase 2.5 / KP-069: replay-hash gate (D9, SPEC §2.4; PROCESS R3). On each leg: build
   # pin_sim in release and run scripts/ci/replay_hash_assert.sh, which records the in-repo

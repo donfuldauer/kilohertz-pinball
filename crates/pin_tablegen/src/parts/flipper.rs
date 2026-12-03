@@ -584,7 +584,7 @@ pub(crate) fn flipper_visual_styled(
 /// meshes are in metres in the playfield frame and lie on or inside the
 /// physics bat (`StraightCapsule` / `CurvedBanana` at
 /// `FlipperTuning::default().bat_height_m`), within 0.5 mm; see the
-/// [module docs](self).
+/// module docs.
 ///
 /// # Errors
 /// [`PartsError::InvalidFlipper`] naming the field when the shape is not
