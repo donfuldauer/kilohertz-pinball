@@ -786,7 +786,11 @@ impl Simulation {
         }
 
         // --- Flippers and staging. ---
-        let flippers = FlipperSet::new(&table.flippers).map_err(build_err)?;
+        let flippers = FlipperSet::with_tuning(
+            &table.flippers,
+            pin_physics::flipper::FlipperTuning::from_params(&table.physics),
+        )
+        .map_err(build_err)?;
         let mut drives = ArrayVec::new();
         let mut staging = Vec::new();
         for (i, c) in table.flippers.iter().enumerate() {
