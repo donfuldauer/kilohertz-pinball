@@ -61,6 +61,24 @@ fn is_kit_decoration(name: &str) -> bool {
         })
 }
 
+/// A kit decoration (see [`is_kit_decoration`]) that does not belong to the
+/// post `owner` (`posts[i]`): the post's own `visual:posts[i]` node and its
+/// `visual:posts[i]#<detail>` nodes stay under `check_posts` (#104: the
+/// decoration stays inside the collider radius). The owner match is exact,
+/// so `posts[1]` never matches `posts[10]`.
+fn is_foreign_kit_decoration(name: &str, owner: &str) -> bool {
+    if !is_kit_decoration(name) {
+        return false;
+    }
+    let own = name.strip_prefix("visual:").is_some_and(|rest| {
+        rest == owner
+            || rest
+                .strip_prefix(owner)
+                .is_some_and(|tail| tail.starts_with('#'))
+    });
+    !own
+}
+
 // ------------------------------------------------------------------ checks
 
 fn check_floor(s: &Scene) -> Result<(), String> {
@@ -88,6 +106,11 @@ fn check_posts(s: &Scene) -> Result<(), String> {
         for m in &s.meshes {
             // A ramp or deck passing overhead on another layer is not the post.
             if m.extras.collision_layer.is_some_and(|l| l != 0) {
+                continue;
+            }
+            // Base-table flippers, rollovers and other owners' details that
+            // happen to lie near this post are not its meshes.
+            if is_foreign_kit_decoration(&m.name, &format!("posts[{i}]")) {
                 continue;
             }
             for t in m.tris.iter().filter(|t| is_vertical(t)) {
@@ -638,4 +661,160 @@ proptest! {
         let s = scene_for(layout, "randgeo").map_err(TestCaseError::fail)?;
         check_all(&s).map_err(TestCaseError::fail)?;
     }
+}
+
+// ---------------------------------------------- #284: post check, kit nodes
+
+/// The shrunk proptest failure (#284): a post 6.1 mm from the base table's
+/// lower-left flipper visual.
+fn flipper_near_post_layout() -> LayoutManifest {
+    use pin_core::Material;
+    use pin_core::schema::layout::{Insert, InsertShape, Lane, LaneKind, Playfield, Post, Wall};
+    let wall = |points: Vec<[f32; 2]>| Wall {
+        points,
+        closed: false,
+        material: Material::Steel,
+    };
+    LayoutManifest {
+        schema_version: 1,
+        playfield: Playfield {
+            width: 554.32,
+            length: 1170.28,
+            wall_height: 20.0,
+        },
+        walls: vec![
+            wall(vec![[78.58, 877.71], [198.58, 877.71]]),
+            wall(vec![[355.74, 1072.76], [475.74, 1072.76]]),
+            wall(vec![[78.58, 1072.76], [198.58, 1072.76]]),
+            wall(vec![
+                [355.74, 302.34],
+                [395.74, 286.69],
+                [435.74, 306.79],
+                [475.74, 291.56],
+            ]),
+        ],
+        posts: vec![Post {
+            position: [167.51, 112.22],
+            radius: 3.29,
+            rubber: false,
+        }],
+        lanes: vec![
+            Lane {
+                kind: LaneKind::Inlane,
+                points: vec![[439.94, 843.85], [415.74, 877.71], [392.73, 912.39]],
+                width: 39.34,
+            },
+            Lane {
+                kind: LaneKind::Inlane,
+                points: vec![[150.11, 444.4], [138.58, 487.62], [136.52, 532.29]],
+                width: 37.72,
+            },
+            Lane {
+                kind: LaneKind::Shooter,
+                points: vec![[459.79, 688.8], [415.74, 682.66], [374.11, 667.02]],
+                width: 28.05,
+            },
+        ],
+        ramps: Vec::new(),
+        decks: Vec::new(),
+        inserts: vec![Insert {
+            lamp: "lamp_a".into(),
+            position: [115.31, 314.97],
+            shape: InsertShape::Rect,
+            size: 16.38,
+        }],
+    }
+}
+
+/// REQ-VIS-001, SPEC 4.3 criterion 2: a base-table flipper visual within
+/// 3 mm of a post is not post geometry (regression for the proptest case that
+/// failed `main` after #104).
+#[test]
+fn post_check_ignores_base_table_flipper_visuals() {
+    let s = scene_for(flipper_near_post_layout(), "regpost").unwrap_or_else(|e| panic!("{e}"));
+    check_posts(&s).unwrap_or_else(|e| panic!("{e}"));
+    check_all(&s).unwrap_or_else(|e| panic!("{e}"));
+}
+
+/// REQ-VIS-001: the owner match is exact and only foreign kit nodes are skipped.
+#[test]
+fn foreign_kit_decoration_matches_the_post_owner_exactly() {
+    let f = is_foreign_kit_decoration;
+    assert!(!f("visual:posts[1]", "posts[1]"));
+    assert!(!f("visual:posts[1]#ring", "posts[1]"));
+    assert!(!f("visual:posts[1]#star", "posts[1]"));
+    assert!(!f("visual:posts[1]#cap", "posts[1]"));
+    assert!(f("visual:posts[10]#ring", "posts[1]"));
+    assert!(f("visual:posts[1]#ring", "posts[10]"));
+    assert!(!f("visual:posts[10]", "posts[1]"));
+    assert!(f("visual:flipper:lower_left", "posts[0]"));
+    assert!(f("visual:flipper:lower_left#rubber", "posts[0]"));
+    assert!(f("visual:rollover:sw_a", "posts[0]"));
+    assert!(f("visual:walls[0]#x", "posts[0]"));
+    assert!(!f("visual:walls[0]", "posts[0]"));
+    assert!(!f("posts[0]", "posts[0]"));
+}
+
+/// Scales every vertex of the meshes named `name` about the plan centre `c`
+/// so a post of radius `r` reaches `r + extra` mm.
+fn push_out(s: &mut Scene, name: &str, c: P2, r: f64, extra: f64) {
+    let k = (r + extra) / r;
+    let mut found = false;
+    for m in s.meshes.iter_mut().filter(|m| m.name == name) {
+        found = true;
+        for t in &mut m.tris {
+            for p in t.iter_mut() {
+                p[0] = c[0] + (p[0] - c[0]) * k;
+                p[1] = c[1] + (p[1] - c[1]) * k;
+            }
+        }
+    }
+    assert!(found, "no mesh named {name:?}");
+}
+
+fn post0(s: &Scene) -> (P2, f64) {
+    let p = s.layout.posts[0];
+    (
+        [f64::from(p.position[0]), f64::from(p.position[1])],
+        f64::from(p.radius),
+    )
+}
+
+/// REQ-VIS-001: a post's own meshes (collider, visual, decoration) that stick
+/// out of the radius still fail `check_posts`.
+#[test]
+fn post_check_still_fails_when_own_meshes_stick_out() {
+    for name in ["posts[0]", "visual:posts[0]", "visual:posts[0]#ring"] {
+        let mut s = geo();
+        check_posts(&s).unwrap_or_else(|e| panic!("clean scene: {e}"));
+        let (c, r) = post0(&s);
+        push_out(&mut s, name, c, r, 0.5);
+        let e = check_posts(&s).expect_err(name);
+        assert!(e.contains("posts[0]"), "{name}: {e}");
+    }
+}
+
+/// REQ-VIS-001: a foreign `visual:flipper:*` mesh sticking out near the post
+/// does not fail the post check.
+#[test]
+fn post_check_ignores_a_foreign_flipper_mesh_near_the_post() {
+    let mut s = geo();
+    let (c, r) = post0(&s);
+    let mut tris = Vec::new();
+    // A vertical face 0.5 mm outside the post radius, within r + 3 mm.
+    let (x, z) = (c[0] + r + 0.5, 5.0);
+    tris.push([[x, c[1] - 0.2, 0.0], [x, c[1] + 0.2, 0.0], [x, c[1], z]]);
+    let template = &s.meshes[0];
+    let extras = template.extras.clone();
+    s.meshes.push(WMesh {
+        index: usize::MAX,
+        name: "visual:flipper:x".into(),
+        extras,
+        material: None,
+        tris,
+    });
+    // The same mesh under a post-owned name is caught (the face is real).
+    check_posts(&s).unwrap_or_else(|e| panic!("{e}"));
+    s.meshes.last_mut().unwrap().name = "visual:posts[0]#ring".into();
+    assert!(check_posts(&s).is_err());
 }
