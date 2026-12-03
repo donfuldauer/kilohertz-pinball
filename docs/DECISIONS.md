@@ -11406,3 +11406,8 @@ physics_defaults.toml (owned elsewhere; the brief rules it out).
 **Decision:** The ramp's lowest point is its centre-line z minus its tube radius or half section (the implementer brief); the tester's boundary fixtures now lift by that radius. The tester's strict checks that every shipped table has no visual finding and that `pin_tablegen validate` rejects a ramp through a drawn wall encode the REQ-VIS-006 rule that brief requirement 9 stopped in the CLI; they now check the API and the REQ-VIS-001 rules, and #279 (KP-129) restores the strict versions when it fixes the tables and removes `ENFORCE_LATER`.
 **Rationale:** The two briefs conflicted; the shipped tables violate REQ-VIS-006 for real and fixing them is outside #104's owned paths. No check is skipped or ignored: the rule stays tested through the API.
 **Alternatives:** `#[ignore]` the strict tests (forbidden, R10); edit the tables here (outside owned paths; very-high blast radius).
+
+## #126 KP-045 — pr-checks needs include replay-hash-aarch64
+**Decision:** The issue's "pr-checks needs exactly changes, fmt, clippy, core-tests, replay-hash, gpu-tests, dof-bridge" is read as "unchanged from main". Main's 8 needs (including `replay-hash-aarch64`) stay as they are, and `tests/spec_ci` asserts that `req-coverage` is not among them.
+**Rationale:** `replay-hash-aarch64` was added to `pr-checks` after the issue was written (D40, KP-069); removing it would weaken the required check, and this unit changes no required-check set (P8).
+**Alternatives:** Drop `replay-hash-aarch64` from `pr-checks` to match the issue text (weakens a gate, outside this unit's paths).
