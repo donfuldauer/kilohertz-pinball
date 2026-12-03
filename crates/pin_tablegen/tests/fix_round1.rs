@@ -156,8 +156,25 @@ fn b2_output_within_gltf_budgets() {
         + visual("visual:rollover:")
         + visual("mech:")
         + visual("visual:mech:")
-        + visual("visual:magnet:");
+        + visual("visual:magnet:")
+        // #107: kit III (the base table's wireform `return_wireform` with
+        // its supports on the posts under it).
+        + visual("visual:return_wireform")
+        + visual("visual:lamp:")
+        + visual("visual:part:")
+        + visual("visual:apron")
+        + visual("visual:trough_cover");
     assert!(visual("mech:") > 0 && visual("visual:magnet:") > 0);
+    // The tube node, and supports where the wire passes over posts.
+    let tubes = scene
+        .meshes
+        .iter()
+        .filter(|m| m.name == "visual:return_wireform")
+        .count();
+    assert_eq!(tubes, 1);
+    // The posts of the first row stand on the front edge (y = 0) and reach
+    // in front of it: a ball could be there, so no apron (REQ-VIS-006).
+    assert_eq!(visual("visual:apron"), 0);
     assert_eq!(scene.meshes.len(), 2002 + 1 + 2 * 2000 + base_parts);
     assert!(scene.meshes.len() <= pin_assets::GltfLimits::default().max_meshes);
     std::fs::remove_dir_all(dir).unwrap();

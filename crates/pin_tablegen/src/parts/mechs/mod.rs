@@ -37,7 +37,7 @@
 //! balls; identity for the others) (DECISIONS.md "#106 — Moving nodes are
 //! authored in world space").
 
-mod shapes;
+pub(super) mod shapes;
 
 #[cfg(test)]
 mod tests;
@@ -520,13 +520,15 @@ pub struct BoundCollider<'a> {
     pub indices: &'a [u32],
 }
 
-/// One generated mech or magnet node.
+/// One generated mech or magnet node (also a kit-III node, #107).
 #[derive(Clone, Debug, PartialEq)]
 pub struct MechNode {
     /// Node name: `mech:<id>.<part>` (moving) or
-    /// `visual:mech:<id>#<detail>` / `visual:magnet:<id>#cap` (static).
+    /// `visual:mech:<id>#<detail>` / `visual:magnet:<id>#cap` (static);
+    /// a kit-III node's `visual:<owner>` or `visual:<owner>#<detail>`.
     pub name: String,
-    /// Owner (`mech:<id>` or `magnet:<id>`), the node's `visual_of`.
+    /// Owner (`mech:<id>`, `magnet:<id>` or a kit-III owner), the node's
+    /// `visual_of`.
     pub owner: String,
     /// Collision layer of the owner.
     pub layer: u8,
@@ -537,10 +539,11 @@ pub struct MechNode {
 }
 
 /// A generation failure of [`table_mech_visuals`]: the table element
-/// (`mechs[i]`, `magnets[i]`) and why.
+/// (`mechs[i]`, `magnets[i]`, `splines[i]`, `lamps[i]`, `parts[i]`) and
+/// why.
 #[derive(Clone, Debug, PartialEq)]
 pub struct MechGenError {
-    /// `mechs[i]` or `magnets[i]`.
+    /// `mechs[i]`, `magnets[i]`, `splines[i]`, `lamps[i]` or `parts[i]`.
     pub element: String,
     /// The cause.
     pub error: PartsError,
@@ -1031,14 +1034,35 @@ pub fn magnet_visual(def: &MagnetDef) -> Result<MechNode, PartsError> {
     })
 }
 
-/// Every mech (`[[mechs]]` order, `tablegen:backbox.*` skipped) and then
+/// Every mech (`[[mechs]]` order, `tablegen:backbox.*` skipped), then
 /// every magnet (`[[magnets]]` order) of `table` as visual nodes
-/// ([`mech_visual`], [`magnet_visual`]).
+/// ([`mech_visual`], [`magnet_visual`]), then every kit-III node (#107:
+/// wireforms, lamps, plastics, apron, trough cover;
+/// [`table_kit3_visuals`](crate::parts::table_kit3_visuals) without a
+/// layout).
 ///
 /// # Errors
-/// The first [`MechGenError`], naming `mechs[i]` or `magnets[i]`.
+/// The first [`MechGenError`], naming `mechs[i]`, `magnets[i]` or a
+/// kit-III element (`splines[i]`, `lamps[i]`, `parts[i]`).
 pub fn table_mech_visuals(
     table: &TableManifest,
+    defaults: &MechDefaults,
+    parts: &[ResolvedPart],
+    bound: &[BoundCollider<'_>],
+) -> Result<Vec<MechNode>, MechGenError> {
+    table_visuals_with_layout(table, None, defaults, parts, bound)
+}
+
+/// [`table_mech_visuals`] with the table's `layout.toml`, so a kit-III
+/// part bound to a layout `ramps[i]` styles that ramp's spline (#107;
+/// DECISIONS.md "#107 — Parts bound to `ramps[i]`"). With `None` it is
+/// exactly [`table_mech_visuals`].
+///
+/// # Errors
+/// As [`table_mech_visuals`].
+pub fn table_visuals_with_layout(
+    table: &TableManifest,
+    layout: Option<&pin_core::schema::LayoutManifest>,
     defaults: &MechDefaults,
     parts: &[ResolvedPart],
     bound: &[BoundCollider<'_>],
@@ -1061,5 +1085,10 @@ pub fn table_mech_visuals(
         })?;
         out.push(node);
     }
+    // Kit III (#107): appended after every mech and magnet node; the
+    // layout generator calls only this entry point.
+    out.extend(super::kit3::table_kit3_visuals(
+        table, layout, parts, bound,
+    )?);
     Ok(out)
 }

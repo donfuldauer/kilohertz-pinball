@@ -234,6 +234,29 @@ fn golden() -> Golden {
     g
 }
 
+/// Whether node `name` is a parts kit III drawing (issue #107): the tube
+/// node `visual:<id>` (and its `visual:<id>#<detail>` nodes) of a wireform
+/// spline of the generated table (exact ids: the `visual:<id>` ribbons of
+/// guide splines are pre-existing #104 nodes), `visual:lamp:*`,
+/// `visual:part:*`, `visual:apron` or `visual:trough_cover`. They are
+/// appended after every pre-existing node, so the golden below holds the
+/// nodes before them.
+fn is_kit3_drawing(name: &str, g: &GeneratedTable) -> bool {
+    let Some(rest) = name.strip_prefix("visual:") else {
+        return false;
+    };
+    let owner = rest.split_once('#').map_or(rest, |(o, _)| o);
+    owner.starts_with("lamp:")
+        || owner.starts_with("part:")
+        || owner == "apron"
+        || owner == "trough_cover"
+        || g.table.splines.iter().any(|s| {
+            s.kind == pin_core::schema::table::SplineKind::Wireform
+                && !s.id.starts_with("tablegen:")
+                && s.id == owner
+        })
+}
+
 /// REQ-VIS-001 sim-neutrality (brief requirement 8): with mechs drawn, on
 /// the fixture and each shipped table, the nodes that are not mech or
 /// magnet drawings are exactly the main-branch generator's nodes (names,
@@ -260,7 +283,7 @@ fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
             .meshes
             .iter()
             .enumerate()
-            .filter(|(_, m)| !is_mech_drawing(&m.name))
+            .filter(|(_, m)| !is_mech_drawing(&m.name) && !is_kit3_drawing(&m.name, &g))
             .map(|(i, m)| (i, m.name.clone(), node_digest(&scene, m)))
             .collect();
         if kept.len() != want.len() {

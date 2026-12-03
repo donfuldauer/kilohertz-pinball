@@ -49,7 +49,7 @@ fonts/dmd_5x7.png 735 15fcb68e4c707b60
 fonts/dmd_8x16.png 900 2049299fc59025c4
 glass.toml 660 d078d76c35e7f9fa
 layout.toml 6509 6f75dfb06fcc8a9a
-playfield.glb 259424 35d21130b5e22970
+playfield.glb 262400 5164f93e93261583
 rules.lua 18941 300fcd4a8e13f3ff
 rules.wasm 15529 da388ab71a3ba13a
 table.toml 11574 b0e1198083b269b5
