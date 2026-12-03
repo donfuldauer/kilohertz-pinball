@@ -175,8 +175,8 @@ impl FlipperTuning {
     /// Called when a table is built, never per tick.
     pub fn from_params(params: &PhysicsParams) -> FlipperTuning {
         FlipperTuning {
-            coil_rise_s: params.flipper_coil_rise_ms * 1.0e-3,
-            coil_fall_s: params.flipper_coil_fall_ms * 1.0e-3,
+            coil_rise_s: params.flipper_coil_rise_ms / 1000.0,
+            coil_fall_s: params.flipper_coil_fall_ms / 1000.0,
             rubber_loss_speed_m_s: RUBBER_LOSS_SPEED_M_S,
             bat_height_m: BAT_HEIGHT_M,
             ticks_per_ms: TICKS_PER_MS,
@@ -756,9 +756,11 @@ impl FlipperSet {
     /// As [`FlipperSet::new`] with explicit model constants.
     ///
     /// # Errors
-    /// As [`FlipperSet::new`]; a non-finite or negative tuning value is
-    /// reported as [`FlipperError::OutOfRange`] with a `tuning.*` field name
-    /// on the first flipper (or `FlipperId(0)` when there is none).
+    /// As [`FlipperSet::new`]; a non-finite tuning value is reported as
+    /// [`FlipperError::NonFinite`], and a negative (or, for the fields that
+    /// must be positive, non-positive) one as [`FlipperError::OutOfRange`],
+    /// each with a `tuning.*` field name on the first flipper (or
+    /// `FlipperId(0)` when there is none).
     pub fn with_tuning(
         configs: &[FlipperConfig],
         tuning: FlipperTuning,
@@ -1525,6 +1527,14 @@ mod tests {
             d.tunables.flipper_coil_fall_ms.default * 1.0e-3
         );
         assert_eq!(set().tuning(), &def);
+    }
+
+    /// REQ-FEEL-001: the shipped 16 ms and 2 ms convert bit-identically to
+    /// the previous literals, so replays are unchanged.
+    #[test]
+    fn shipped_coil_ms_convert_bit_identically() {
+        assert_eq!((16.0_f32 / 1000.0).to_bits(), 0.016_f32.to_bits());
+        assert_eq!((2.0_f32 / 1000.0).to_bits(), 0.002_f32.to_bits());
     }
 
     #[test]
