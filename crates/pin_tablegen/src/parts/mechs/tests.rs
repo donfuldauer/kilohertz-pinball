@@ -619,9 +619,10 @@ material = "plastic_black"
     assert_eq!(body.mesh.material, "plastic_white");
 }
 
-/// `table_mech_visuals`: mechs in order (backbox skipped), then magnets;
-/// byte-identical on a second run; errors name `mechs[i]` /
-/// `magnets[i]`.
+/// `table_mech_visuals`: mechs in order (backbox skipped), then magnets,
+/// then (#107) the kit-III nodes (here the apex table's wireform
+/// `return_wireform`); byte-identical on a second run; errors name
+/// `mechs[i]` / `magnets[i]`.
 #[test]
 fn table_mech_visuals_order_and_errors() {
     let mut t = apex_table("");
@@ -646,7 +647,8 @@ fn table_mech_visuals_order_and_errors() {
             "mech:a",
             "mech:b",
             "mech:b",
-            "magnet:mag"
+            "magnet:mag",
+            "return_wireform"
         ]
     );
     assert_eq!(table_mech_visuals(&t, &d, &[], &[]).unwrap(), out);

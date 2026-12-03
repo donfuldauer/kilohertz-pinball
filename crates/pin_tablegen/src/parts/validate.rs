@@ -1143,6 +1143,8 @@ pub(super) fn validate_with_budget(
     ctx.rollovers();
     ctx.mechs();
     ctx.pass_through();
+    let glb = ctx.glb.clone();
+    ctx.errors.extend(super::kit3::check(table, scene, &glb));
     let mut errors = ctx.errors;
     errors.sort_by(|a, b| (&a.file, &a.path, &a.message).cmp(&(&b.file, &b.path, &b.message)));
     errors.dedup();
