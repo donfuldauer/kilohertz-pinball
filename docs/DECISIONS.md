@@ -11279,3 +11279,11 @@ physics_defaults.toml (owned elsewhere; the brief rules it out).
 **Rationale:** The rest rule legitimately changes output for tables with a Newton ball (R3: re-baseline once). Game 763 no longer reaching the trap means the seed no longer proves the StuckBall detector; re-seeding after intentional output changes is the established practice (44 -> 334 -> 763 -> 756). All other assertions are unchanged.
 
 **Alternatives:** Dropping or loosening the 763 assertion (rejected, R10); editing pin_sim/src to restore the trap (rejected, out of owned paths).
+
+## #275 KP-127 — Sky Deck soak period re-picked after the Newton rest change (amends 7.1-tester-3)
+
+**Decision:** The Sky Deck soak period is 560 (was 880) and the multiball test runs 60,000 ticks (was 150,000). The `mb >= 2` assertion is unchanged. Feature Lab (640, 45,000 ticks) and Apex Circuit (700) are unchanged.
+
+**Rationale:** Measured: PR #260 / #211 KP-102 made the idle Newton ball rest on its stop instead of creeping 2e-5 m. State hashes are identical through tick 3366, and the first Newton strike moved from tick 3367 to 3368. The struck-ball speed is unchanged, so this is a legitimate trajectory change, not a defect. With period 880 the single scripted game ends at tick 52,538 with one ball, so no tick count reaches multiball. Re-sweeping by the original method (period 400..1400 step 40, 150,000 ticks) gives 2 balls at period 560 (tick 49,630), 640 (tick 65,680) and 720 (tick 106,290). Before #260 only 880 did. 560 is chosen because it reaches multiball earliest, which keeps the test short (60,000 ticks leaves margin over 49,630). Measured on this branch: sky multiball max balls 2, and `cargo test -p pin_app --test spec_7_1_soak -- --test-threads=2` gives 8 passed, 3 ignored in about 10.8 s. Any future simulation-output change may need another re-sweep.
+
+**Alternatives:** (a) Keep 880 and run more ticks: impossible, the game is over at tick 52,538. (b) Start new games after game over: changes the input pattern of every table. (c) Weaken or remove the `mb >= 2` assertion: forbidden by R10. (d) Periods 640 or 720: also reach 2 balls but later (65,680 and 106,290 ticks), so the test would be longer.
