@@ -217,3 +217,13 @@ unchanged):
 - **Why:** REQ-BUILD-001, -003, -004, -005: parts, styles, materials and theme come from data; this is the contract the generator, asset kit and renderer read from KP-011 on.
 - **Affected crates:** none (new code and optional keys only; `TableManifest` has no struct literal outside pin_core).
 - **Workaround meanwhile:** none
+
+### CR-014: Flipper coil rise and fall time constants as physics tunables
+- **Requested by:** work item #87 / KP-007 (task executor)
+- **Status:** pending (merges with the PR for #87)
+- **Kind:** additive
+- **Items:** `crates/pin_core/src/schema/physics.rs`: `Tunables` gains `flipper_coil_rise_ms: Tunable` and `flipper_coil_fall_ms: Tunable` (each `#[serde(default = ...)]`: a file without the key gets default 16 ms, bounds 4–40 ms, and default 2 ms, bounds 0.5–8 ms); `PhysicsOverrides` gains `flipper_coil_rise_ms: Option<f32>` and `flipper_coil_fall_ms: Option<f32>` (`#[serde(default, skip_serializing_if = "Option::is_none")]`, like the siblings); `PhysicsParams` gains `flipper_coil_rise_ms: f32` and `flipper_coil_fall_ms: f32`, filled by `PhysicsDefaults::resolve`; `physics_defaults.toml` gains the two `[tunables]` rows; TOML keys `[tunables] flipper_coil_rise_ms`, `[tunables] flipper_coil_fall_ms` and the same names in a table's `[physics]` section.
+- **Change:** the flipper coil's first-order torque lag (rise toward a higher target, fall toward a lower one), until now the hard-coded `pin_physics::flipper::FlipperTuning` default (16 ms, 2 ms), becomes a pair of documented, bounded tunables in milliseconds (the `magnet_remanence_tau_ms` precedent: ms in the file, seconds in `FlipperTuning`). `pin_physics` adds `FlipperTuning::from_params(&PhysicsParams)` and the table loader builds its flippers with it. No existing type, field or key changed or was removed; an older `physics_defaults.toml` or `[physics]` section without the keys parses unchanged with the previous values.
+- **Why:** REQ-FEEL-001 (SPEC §7.4a): "The coil rise and fall time constants become Appendix C tunables with bounds"; KP-007 retunes the flipper feel defaults within the bounds.
+- **Affected crates:** none (new fields only; `Tunables`, `PhysicsParams` and `PhysicsOverrides` have no struct literal outside pin_core, and `PhysicsOverrides` literals use `..Default::default()`).
+- **Workaround meanwhile:** none

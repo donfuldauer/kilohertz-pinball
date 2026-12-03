@@ -75,8 +75,9 @@ use arrayvec::ArrayVec;
 use glam::Vec3;
 use pin_core::fmath::{max_f32, min_f32};
 use pin_core::ids::{FlipperId, SwitchId};
+use pin_core::schema::PhysicsParams;
 use pin_core::snapshot::MAX_FLIPPERS;
-use pin_core::{FlipperConfig, FlipperShape, FlipperStagingMode, Material};
+use pin_core::{FlipperConfig, FlipperShape, FlipperStagingMode, Material, PhysicsDefaults};
 
 /// Why [`FlipperSet::new`] rejected a configuration.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -158,15 +159,38 @@ pub struct FlipperTuning {
     pub ticks_per_ms: f32,
 }
 
-impl Default for FlipperTuning {
-    fn default() -> Self {
-        Self {
-            coil_rise_s: 0.016,
-            coil_fall_s: 0.002,
-            rubber_loss_speed_m_s: 4.0,
-            bat_height_m: 0.030,
-            ticks_per_ms: 1.0,
+/// [`FlipperTuning`] fields that are model constants, not tunables.
+const RUBBER_LOSS_SPEED_M_S: f32 = 4.0;
+const BAT_HEIGHT_M: f32 = 0.030;
+const TICKS_PER_MS: f32 = 1.0;
+
+impl FlipperTuning {
+    /// The tuning for resolved physics parameters (a table's
+    /// `physics_defaults.toml` plus its `[physics]` overrides): the coil
+    /// rise and fall time constants come from `flipper_coil_rise_ms` and
+    /// `flipper_coil_fall_ms` (milliseconds in the file, seconds here,
+    /// CR-014); every other field is the model constant of
+    /// [`FlipperTuning::default`].
+    ///
+    /// Called when a table is built, never per tick.
+    pub fn from_params(params: &PhysicsParams) -> FlipperTuning {
+        FlipperTuning {
+            coil_rise_s: params.flipper_coil_rise_ms / 1000.0,
+            coil_fall_s: params.flipper_coil_fall_ms / 1000.0,
+            rubber_loss_speed_m_s: RUBBER_LOSS_SPEED_M_S,
+            bat_height_m: BAT_HEIGHT_M,
+            ticks_per_ms: TICKS_PER_MS,
         }
+    }
+}
+
+impl Default for FlipperTuning {
+    /// The tuning of the shipped `physics_defaults.toml`:
+    /// `FlipperTuning::from_params(&PhysicsDefaults::builtin().resolve(None))`,
+    /// so every [`FlipperSet::new`] rig follows the file. Parses the
+    /// built-in file (no file I/O; call it at load, not per tick).
+    fn default() -> Self {
+        FlipperTuning::from_params(&PhysicsDefaults::builtin().resolve(None))
     }
 }
 
@@ -732,9 +756,11 @@ impl FlipperSet {
     /// As [`FlipperSet::new`] with explicit model constants.
     ///
     /// # Errors
-    /// As [`FlipperSet::new`]; a non-finite or negative tuning value is
-    /// reported as [`FlipperError::OutOfRange`] with a `tuning.*` field name
-    /// on the first flipper (or `FlipperId(0)` when there is none).
+    /// As [`FlipperSet::new`]; a non-finite tuning value is reported as
+    /// [`FlipperError::NonFinite`], and a negative (or, for the fields that
+    /// must be positive, non-positive) one as [`FlipperError::OutOfRange`],
+    /// each with a `tuning.*` field name on the first flipper (or
+    /// `FlipperId(0)` when there is none).
     pub fn with_tuning(
         configs: &[FlipperConfig],
         tuning: FlipperTuning,
@@ -1458,6 +1484,57 @@ mod tests {
         s.set_energised(ID, false);
         s.advance(DT);
         assert_eq!(s.coil_torque_nm(ID), 0.0);
+    }
+
+    /// CR-014 / REQ-FEEL-001: the coil time constants come from the
+    /// resolved physics parameters (ms → s); the other fields are the model
+    /// constants.
+    #[test]
+    fn tuning_from_params_converts_the_coil_time_constants() {
+        let mut p = PhysicsDefaults::builtin().resolve(None);
+        p.flipper_coil_rise_ms = 12.5;
+        p.flipper_coil_fall_ms = 0.75;
+        let t = FlipperTuning::from_params(&p);
+        assert!((t.coil_rise_s - 0.0125).abs() < 1e-7);
+        assert!((t.coil_fall_s - 0.00075).abs() < 1e-7);
+        assert_eq!(t.rubber_loss_speed_m_s, 4.0);
+        assert_eq!(t.bat_height_m, 0.030);
+        assert_eq!(t.ticks_per_ms, 1.0);
+        // A table override reaches the set through `with_tuning`.
+        let o = pin_core::schema::PhysicsOverrides {
+            flipper_coil_rise_ms: Some(30.0),
+            ..Default::default()
+        };
+        let p = PhysicsDefaults::builtin().resolve(Some(&o));
+        let s = FlipperSet::with_tuning(&[config()], FlipperTuning::from_params(&p)).unwrap();
+        assert!((s.tuning().coil_rise_s - 0.030).abs() < 1e-7);
+    }
+
+    /// The default tuning, used by every `FlipperSet::new` rig, is the
+    /// shipped `physics_defaults.toml`'s (it cannot drift from the file).
+    #[test]
+    fn default_tuning_follows_the_shipped_defaults_file() {
+        let d = PhysicsDefaults::builtin();
+        let from_file = FlipperTuning::from_params(&d.resolve(None));
+        let def = FlipperTuning::default();
+        assert_eq!(def, from_file);
+        assert_eq!(
+            def.coil_rise_s,
+            d.tunables.flipper_coil_rise_ms.default * 1.0e-3
+        );
+        assert_eq!(
+            def.coil_fall_s,
+            d.tunables.flipper_coil_fall_ms.default * 1.0e-3
+        );
+        assert_eq!(set().tuning(), &def);
+    }
+
+    /// REQ-FEEL-001: the shipped 16 ms and 2 ms convert bit-identically to
+    /// the previous literals, so replays are unchanged.
+    #[test]
+    fn shipped_coil_ms_convert_bit_identically() {
+        assert_eq!((16.0_f32 / 1000.0).to_bits(), 0.016_f32.to_bits());
+        assert_eq!((2.0_f32 / 1000.0).to_bits(), 0.002_f32.to_bits());
     }
 
     #[test]
