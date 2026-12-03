@@ -1,7 +1,8 @@
 //! `physics_defaults.toml` (PLAN.md Appendix C) and per-table `[physics]` overrides.
 //!
-//! Units: tunables are SI except `magnet_remanence_tau_ms` (milliseconds), so
-//! the values match the Appendix C table literally.
+//! Units: tunables are SI except `magnet_remanence_tau_ms`,
+//! `flipper_coil_rise_ms` and `flipper_coil_fall_ms` (milliseconds), so the
+//! values match the Appendix C table literally.
 
 use super::{Manifest, SchemaError, manifest_io};
 use crate::materials::{Material, MaterialPair, lookup_pair};
@@ -58,6 +59,37 @@ pub struct Tunables {
     pub globall_magnus_coeff: Tunable,
     /// Magnet remanence time constant τ, ms.
     pub magnet_remanence_tau_ms: Tunable,
+    /// Flipper coil rise time constant, ms: the coil torque builds up toward
+    /// a higher target as `T·(1 − e^(−t/τ))` (CR-014). Optional key; a file
+    /// without it gets default 16 ms, bounds 4–40 ms.
+    #[serde(default = "default_flipper_coil_rise_ms")]
+    pub flipper_coil_rise_ms: Tunable,
+    /// Flipper coil fall time constant, ms: the coil torque collapses toward
+    /// a lower target (release, or power → hold at EOS) with this lag
+    /// (CR-014). Optional key; a file without it gets default 2 ms, bounds
+    /// 0.5–8 ms.
+    #[serde(default = "default_flipper_coil_fall_ms")]
+    pub flipper_coil_fall_ms: Tunable,
+}
+
+/// The `flipper_coil_rise_ms` tunable of a `physics_defaults.toml` without
+/// that key (CR-014): default 16 ms, bounds 4–40 ms.
+fn default_flipper_coil_rise_ms() -> Tunable {
+    Tunable {
+        default: 16.0,
+        min: 4.0,
+        max: 40.0,
+    }
+}
+
+/// The `flipper_coil_fall_ms` tunable of a `physics_defaults.toml` without
+/// that key (CR-014): default 2 ms, bounds 0.5–8 ms.
+fn default_flipper_coil_fall_ms() -> Tunable {
+    Tunable {
+        default: 2.0,
+        min: 0.5,
+        max: 8.0,
+    }
 }
 
 /// The Appendix C feel windows.
@@ -164,6 +196,12 @@ impl PhysicsDefaults {
             magnet_remanence_tau_ms: o
                 .magnet_remanence_tau_ms
                 .unwrap_or(t.magnet_remanence_tau_ms.default),
+            flipper_coil_rise_ms: o
+                .flipper_coil_rise_ms
+                .unwrap_or(t.flipper_coil_rise_ms.default),
+            flipper_coil_fall_ms: o
+                .flipper_coil_fall_ms
+                .unwrap_or(t.flipper_coil_fall_ms.default),
         }
     }
 }
@@ -426,6 +464,12 @@ pub struct PhysicsOverrides {
     /// See [`Tunables::magnet_remanence_tau_ms`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub magnet_remanence_tau_ms: Option<f32>,
+    /// See [`Tunables::flipper_coil_rise_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flipper_coil_rise_ms: Option<f32>,
+    /// See [`Tunables::flipper_coil_fall_ms`].
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flipper_coil_fall_ms: Option<f32>,
 }
 
 /// Resolved physics parameters (defaults with overrides applied).
@@ -451,6 +495,10 @@ pub struct PhysicsParams {
     pub globall_magnus_coeff: f32,
     /// ms.
     pub magnet_remanence_tau_ms: f32,
+    /// Flipper coil rise time constant, ms (see [`Tunables::flipper_coil_rise_ms`]).
+    pub flipper_coil_rise_ms: f32,
+    /// Flipper coil fall time constant, ms (see [`Tunables::flipper_coil_fall_ms`]).
+    pub flipper_coil_fall_ms: f32,
 }
 
 #[cfg(test)]
@@ -499,6 +547,15 @@ mod tests {
         assert_eq!(t.rolling_resistance.default, 0.002);
         assert_eq!(t.globall_magnus_coeff.default, 1.0e-5);
         assert_eq!(t.magnet_remanence_tau_ms.default, 60.0);
+        // CR-014 (KP-007): coil time constants, ms.
+        assert_eq!(
+            (t.flipper_coil_rise_ms.min, t.flipper_coil_rise_ms.max),
+            (4.0, 40.0)
+        );
+        assert_eq!(
+            (t.flipper_coil_fall_ms.min, t.flipper_coil_fall_ms.max),
+            (0.5, 8.0)
+        );
         for tun in [
             t.flipper_inertia,
             t.flipper_power_torque,
@@ -509,6 +566,8 @@ mod tests {
             t.rolling_resistance,
             t.globall_magnus_coeff,
             t.magnet_remanence_tau_ms,
+            t.flipper_coil_rise_ms,
+            t.flipper_coil_fall_ms,
         ] {
             assert!(tun.min <= tun.default && tun.default <= tun.max, "{tun:?}");
         }
@@ -546,6 +605,118 @@ mod tests {
             no_pair.resolve(None).flipper_rubber_restitution,
             FALLBACK_RUBBER_RESTITUTION
         );
+    }
+
+    /// CR-014 (REQ-FEEL-001): a `physics_defaults.toml` written before the
+    /// coil time constants became tunables still parses, with the documented
+    /// defaults and bounds; the documented fallback lies inside its bounds.
+    #[test]
+    fn coil_time_constants_are_optional_keys_with_documented_defaults() {
+        let without: String = DEFAULT_PHYSICS_TOML
+            .lines()
+            .filter(|l| !l.starts_with("flipper_coil_"))
+            .map(|l| format!("{l}\n"))
+            .collect();
+        assert_ne!(without, DEFAULT_PHYSICS_TOML);
+        let d = PhysicsDefaults::from_toml_str(&without).unwrap();
+        assert_eq!(
+            d.tunables.flipper_coil_rise_ms,
+            Tunable {
+                default: 16.0,
+                min: 4.0,
+                max: 40.0
+            }
+        );
+        assert_eq!(
+            d.tunables.flipper_coil_fall_ms,
+            Tunable {
+                default: 2.0,
+                min: 0.5,
+                max: 8.0
+            }
+        );
+        let r = d.resolve(None);
+        assert_eq!(
+            (r.flipper_coil_rise_ms, r.flipper_coil_fall_ms),
+            (16.0, 2.0)
+        );
+        // Everything else parses as before.
+        let full = PhysicsDefaults::builtin();
+        assert_eq!(d.material_pairs, full.material_pairs);
+        assert_eq!(d.tunables.flipper_inertia, full.tunables.flipper_inertia);
+        // Unknown keys next to them are still errors.
+        let bad =
+            DEFAULT_PHYSICS_TOML.replacen("\nflipper_coil_fall_ms ", "\nflipper_coil_fail_ms ", 1);
+        assert_ne!(bad, DEFAULT_PHYSICS_TOML);
+        assert!(PhysicsDefaults::from_toml_str(&bad).is_err());
+    }
+
+    /// CR-014: a table's `[physics]` section overrides the coil time
+    /// constants like any other tunable.
+    #[test]
+    fn coil_time_constants_resolve_through_overrides() {
+        let d = PhysicsDefaults::builtin();
+        let base = d.resolve(None);
+        assert_eq!(
+            base.flipper_coil_rise_ms,
+            d.tunables.flipper_coil_rise_ms.default
+        );
+        assert_eq!(
+            base.flipper_coil_fall_ms,
+            d.tunables.flipper_coil_fall_ms.default
+        );
+        let o: PhysicsOverrides =
+            toml::from_str("flipper_coil_rise_ms = 9.5\nflipper_coil_fall_ms = 1.25\n").unwrap();
+        assert_eq!(o.flipper_coil_rise_ms, Some(9.5));
+        let r = d.resolve(Some(&o));
+        assert_eq!(
+            (r.flipper_coil_rise_ms, r.flipper_coil_fall_ms),
+            (9.5, 1.25)
+        );
+        assert_eq!(r.flipper_power_torque, base.flipper_power_torque);
+        // Only the rise overridden: the fall keeps its default.
+        let o = PhysicsOverrides {
+            flipper_coil_rise_ms: Some(30.0),
+            ..Default::default()
+        };
+        let r = d.resolve(Some(&o));
+        assert_eq!(r.flipper_coil_rise_ms, 30.0);
+        assert_eq!(r.flipper_coil_fall_ms, base.flipper_coil_fall_ms);
+        // Unset overrides are not written back.
+        let s = toml::to_string(&PhysicsOverrides::default()).unwrap();
+        assert!(!s.contains("flipper_coil"), "{s}");
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// R11: the `physics_defaults.toml` parser survives bounded random
+        /// bytes without panicking.
+        #[test]
+        fn physics_defaults_parser_survives_random_bytes(
+            bytes in proptest::collection::vec(any::<u8>(), 0..2048)
+        ) {
+            let text = String::from_utf8_lossy(&bytes);
+            let _ = PhysicsDefaults::from_toml_str(&text);
+            let _ = toml::from_str::<PhysicsOverrides>(&text);
+        }
+
+        /// R11: the shipped file with bounded random byte edits parses or
+        /// fails cleanly, never panics.
+        #[test]
+        fn physics_defaults_parser_survives_mutated_input(
+            edits in proptest::collection::vec((any::<usize>(), any::<u8>()), 1..16)
+        ) {
+            let mut bytes = DEFAULT_PHYSICS_TOML.as_bytes().to_vec();
+            for (at, b) in edits {
+                let i = at % bytes.len();
+                bytes[i] = b;
+            }
+            let text = String::from_utf8_lossy(&bytes);
+            if let Ok(d) = PhysicsDefaults::from_toml_str(&text) {
+                let _ = d.resolve(None);
+            }
+        }
     }
 
     #[test]

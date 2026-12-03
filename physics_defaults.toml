@@ -2,7 +2,8 @@
 #
 # Engineering starting points, not measurements. Gate A1 holds the analytic
 # checks fixed and may search within [min, max]; final acceptance may retune.
-# Units are SI except magnet_remanence_tau_ms (milliseconds).
+# Units are SI except magnet_remanence_tau_ms, flipper_coil_rise_ms and
+# flipper_coil_fall_ms (milliseconds).
 # Tables override individual defaults in their optional [physics] section,
 # using the [tunables] key names (e.g. flipper_rubber_damping = 0.35).
 # Parsed by pin_core::PhysicsDefaults; unknown keys are errors.
@@ -73,6 +74,8 @@ flipper_rubber_damping       = { default = 0.35,   min = 0.1,    max = 0.7 }
 rolling_resistance           = { default = 0.002,  min = 0.0005, max = 0.01 }
 globall_magnus_coeff         = { default = 1.0e-5, min = 0.0,    max = 5.0e-5 }  # kg (uv_globall)
 magnet_remanence_tau_ms      = { default = 60.0,   min = 20.0,   max = 200.0 }   # ms
+flipper_coil_rise_ms         = { default = 16.0,   min = 4.0,    max = 40.0 }    # ms, coil torque build-up (CR-014)
+flipper_coil_fall_ms         = { default = 2.0,    min = 0.5,    max = 8.0 }     # ms, coil torque collapse (CR-014)
 
 # Feel windows checked by Gate A1.
 [feel_windows]
