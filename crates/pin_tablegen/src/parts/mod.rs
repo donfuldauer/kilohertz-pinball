@@ -1,8 +1,9 @@
-//! Parts kit I: generated visual meshes for the most-touched playfield
-//! parts, and the bundle validator rules that keep what is drawn equal to
-//! what is hit (SPEC §7.4, REQ-VIS-001, REQ-VIS-006).
+//! Parts kits I and II: generated visual meshes for the playfield parts
+//! and every mechanism, and the bundle validator rules that keep what is
+//! drawn equal to what is hit (SPEC §7.4, REQ-VIS-001, REQ-VIS-002,
+//! REQ-VIS-006, REQ-VIS-007).
 //!
-//! Owner: #104 (KP-024).
+//! Owners: #104 (KP-024, kit I), #106 (KP-025, kit II: mechs).
 //!
 //! # Visual nodes
 //!
@@ -22,6 +23,42 @@
 //! | `[[switches]]` of kind `rollover` with a `position` | `rollover:<id>` | a small wire loop | — |
 //! | `[[flippers]]` (not `tablegen:backbox.*`) | `flipper:<id>` | the bat at rest ([`flipper_visual`]) | `#rubber`, `#shaft` |
 //!
+//! ## Mechs (#106)
+//!
+//! Every `[[mechs]]` entry (not `tablegen:backbox.*`), in `[[mechs]]`
+//! order, then every `[[magnets]]` entry, after all the nodes above
+//! ([`table_mech_visuals`], [`mech_visual`], [`magnet_visual`]). The owner
+//! is `mech:<id>` (`magnet:<id>` for a magnet). A **moving part** is a
+//! node named `mech:<id>.<part>` (no `visual:` prefix; the renderer binds
+//! it to dynamic mesh slot `i`, the mech's index in `[[mechs]]`); a
+//! **static detail** is `visual:mech:<id>#<detail>`. Both have
+//! `collider: false`, the mech's `layer` and `visual_of` = the owner, and
+//! are authored in world space at rest (no node transform; the renderer
+//! applies `slot ∘ rest⁻¹`). Sizes resolve as the solver resolves them
+//! ([`resolve_mech`]); the collider is [`mech_collider`]. A *contact*
+//! part is one whose union at rest is the collider's footprint.
+//!
+//! | kind | moving parts | static details | contact parts | drawing |
+//! |---|---|---|---|---|
+//! | `bumper` | `ring`, `skirt` | `base`, `body`, `cap` | `ring` + `skirt` | ring: upper ¾ of the collider cylinder's wall; skirt: lower ¼; body: a column of 0.8 × radius; cap: a 0.9 × radius disc 0.3 mm proud of the top; base: a flush disc 3 mm wider |
+//! | `sling` | `rubber`, `arm` | `cover`, `base` | `rubber` + `arm` | the rest box split along the kick direction: rubber the front half, arm the back half; cover: a 0.3 mm slab on the box's top; base: a flush plate over box and stroke |
+//! | `kickback` | `rubber`, `arm` | `base` | `rubber` + `arm` | as a sling, without the cover |
+//! | `drop_target` | `face` | `base`, `frame` | `face` | face: the raised box; base: the slot below the playfield, one target height deep; frame: a flush rim around the slot |
+//! | `spinner` | `flap` | `bracket`, `pivot` | `flap` | flap: the box hanging from the pivot; pivot: a 0.4 mm rod along its top edge; bracket: flush feet at the pivot's ends |
+//! | `plunger` | `rod`, `tip` | `housing`, `spring` | `tip` + `rod` | the rest box: tip the front half, rod the back half; housing and spring: flush plates behind it over the pull |
+//! | `gate` | `flap` | `bracket` | `flap`, when colliders are bound | flap: a copy of the glb colliders bound to it (`<id>`, `<id>.on`), else a flush plate `length` (default 40 mm) wide; bracket: flush feet |
+//! | `diverter` | `blade` | `hinge`, `base` | `blade`, when colliders are bound | blade: a copy of the bound colliders (`<id>`, `<id>.on`, `<id>.off`), else a flush plate; hinge and base: flush |
+//! | `newton_ball` | `cradle` | `rail`, `post` | — | all flush (no collider): a cradle ring where the ball rests, a rail along its path, a post disc at its end |
+//! | `vuk` (scoops, saucers) | — | `rim`, `cup` | — | rim: a flush ring around the hole; cup: the hole below the playfield, the capture radius wide and at least 30 mm deep (REQ-VIS-007) |
+//! | `[[magnets]]` | — | `visual:magnet:<id>#cap` | — | a flush disc, [`MAGNET_CAP_RADIUS_MM`] in radius |
+//!
+//! Flush pieces lie at most [`FLUSH_MM`] above the mech's playfield (the
+//! `z` of its `position`); every other vertex lies within
+//! [`VISUAL_TOLERANCE_MM`] of the collider's solid (REQ-VIS-006). Each
+//! mech has at most [`MAX_MECH_VERTICES`] vertices. A mech the solver
+//! would refuse (non-finite, non-positive or over 0.5 m sizes, a layer
+//! above 7) is a generator error naming `mechs[i]`.
+//!
 //! # Validator rules
 //!
 //! [`validate_visuals`] (and [`validate_bundle`], which loads a bundle
@@ -37,6 +74,19 @@
 //!   post detail reaches more than that beyond the post's radius in plan;
 //!   a wall or guide detail lies more than that off the collider; a flipper
 //!   detail lies more than that outside the physics bat.
+//! * Mechs (#106): every `[[mechs]]` entry (not `tablegen:backbox.*`) must
+//!   be drawn (a node `mech:<id>.<part>`, `visual:mech:<id>` or
+//!   `visual:mech:<id>#<detail>`), else [`VisualRule::UndrawnCollider`]
+//!   naming `mech:<id>`, file `table.toml`, path `mechs[i]`.
+//!   [`VisualRule::ColliderVisualMismatch`] when a contact part is
+//!   missing, when the bounds of the contact parts differ from the
+//!   collider's by more than [`MECH_FOOTPRINT_TOLERANCE_MM`] on any face,
+//!   or when a vertex of any of the mech's nodes is neither within
+//!   [`VISUAL_TOLERANCE_MM`] of the collider nor flush. The footprint
+//!   comes from [`mech_collider`] with the shipped defaults, as in the
+//!   generator; a gate's or diverter's from the glb colliders bound to
+//!   it. A mech the solver refuses gets no footprint check (the loader
+//!   reports it). Magnets are not checked (no collider).
 //! * [`VisualRule::DrawnPassThrough`]: a ramp or wireform (a spline on a
 //!   layer above 0, or of kind wireform) or a deck (a glb collider on a
 //!   layer above 0) passes over a drawn layer-0 wall `walls[i]` lower than
@@ -50,16 +100,17 @@
 //!
 //! Kinds no kit covers yet are skipped silently (no error, no warning):
 //! the `floor`, decks, ramp and wireform splines (the `ramps[i]` nodes),
-//! all mechs (bumpers, slingshots, drop and stand-up targets, spinners,
-//! gates, diverters, kickers, scoops, VUKs, magnets, Newton balls, plunger,
-//! trough, apron) and the backbox. Issues #106 (KP-025: mechs) and #107
-//! (KP-026: ramps, wireforms, plastics, apron, lamps) move each kind out of
-//! this list when their kit lands. The REQ-VIS-006 guide-height
+//! the trough, the apron, plastics, lamps, the backbox, and stand-up
+//! targets (a `target` switch has no collider owner yet, so nothing is
+//! drawn for it: DECISIONS.md "#106 — Stand-up targets are not drawn").
+//! Issue #107 (KP-026: ramps, wireforms, plastics, apron, lamps) moves
+//! its kinds out of this list when its kit lands. The REQ-VIS-006 guide-height
 //! recommendation (at least 1.2 ball diameters) is not enforced here
 //! (DECISIONS.md "#104 — Guide height of 1.2 ball diameters deferred").
 
 mod flipper;
 pub(crate) mod kit;
+mod mechs;
 mod surface;
 mod validate;
 
@@ -67,6 +118,13 @@ mod validate;
 mod tests;
 
 pub use flipper::{FlipperVisual, SHAFT_PROUD_M, flipper_visual};
+pub use mechs::{
+    BoundCollider, FLUSH_MM, HINGED_WIDTH_MM, MAGNET_CAP_RADIUS_MM, MAGNET_PREFIX, MAX_MECH_SIZE_M,
+    MAX_MECH_VERTICES, MECH_FOOTPRINT_TOLERANCE_MM, MECH_PREFIX, MechCollider, MechDims,
+    MechGenError, MechNode, NEWTON_PATH_MM, ResolvedMech, STANDARD_BALL_RADIUS_MM,
+    VUK_CUP_DEPTH_MM, binds_collider, contact_parts, magnet_visual, mech_collider, mech_visual,
+    moving_parts, resolve_mech, static_details, table_mech_visuals,
+};
 pub use validate::{validate_bundle, validate_visuals};
 
 pub(crate) use flipper::{FlipperStyle, flipper_visual_styled};
@@ -105,6 +163,16 @@ pub enum PartsError {
         /// What is wrong.
         message: String,
     },
+    /// A `[[mechs]]` (or `[[magnets]]`) value the solver would refuse, or
+    /// a drawing over the mech vertex budget.
+    InvalidMech {
+        /// The mech's (or magnet's) `id`.
+        id: String,
+        /// The `[[mechs]]` field at fault.
+        field: String,
+        /// What is wrong.
+        message: String,
+    },
 }
 
 impl fmt::Display for PartsError {
@@ -112,6 +180,9 @@ impl fmt::Display for PartsError {
         match self {
             PartsError::InvalidFlipper { field, message } => {
                 write!(f, "flipper `{field}` {message}")
+            }
+            PartsError::InvalidMech { id, field, message } => {
+                write!(f, "mech `{id}`: `{field}` {message}")
             }
         }
     }

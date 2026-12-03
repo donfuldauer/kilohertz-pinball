@@ -724,7 +724,33 @@ impl Builder<'_> {
         }
         self.guide_visuals(&lib)?;
         self.rollover_visuals(&lib)?;
-        self.flipper_visuals(&lib)
+        self.flipper_visuals(&lib)?;
+        // Mechs and magnets (#106): built in `crate::parts`, appended last.
+        let bound: Vec<crate::parts::BoundCollider<'_>> = (self.nodes.iter())
+            .filter(|n| n.extras.collider)
+            .map(|n| crate::parts::BoundCollider {
+                name: &n.name,
+                positions: &n.mesh.positions,
+                normals: &n.mesh.normals,
+                indices: &n.mesh.indices,
+            })
+            .collect();
+        let defaults = pin_core::schema::MechDefaults::default();
+        let mechs = crate::parts::table_mech_visuals(self.base, &defaults, &self.parts, &bound)
+            .map_err(|e| GenError::new(e.element, e.error.to_string()))?;
+        for n in mechs {
+            let mut node = visual_node(&n.owner, None, Mesh::default(), n.layer, n.mesh.material);
+            (node.name, node.mesh) = (
+                n.name,
+                Mesh {
+                    positions: n.mesh.positions,
+                    normals: n.mesh.normals,
+                    indices: n.mesh.indices,
+                },
+            );
+            self.push_visual(&lib, node)?;
+        }
+        Ok(())
     }
 
     /// `visual:<spline id>` for every guide spline of the merged table, at
