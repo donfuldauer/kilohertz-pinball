@@ -42,6 +42,21 @@ fn ctx(name: &str) -> Option<&'static GpuContext> {
     CTX.get_or_init(|| context_for_tests(name)).as_ref()
 }
 
+/// Serialises every use of the shared device in this binary (#257, #294,
+/// gfx-rs/wgpu#10547): each test holds the guard from its first statement to
+/// its end, because the fault state is shared by every call into the device
+/// and the queue, not only pipeline creation. #265 revisits this lock once a
+/// wgpu release contains the upstream fix (gfx-rs/wgpu#10805).
+static GPU_LOCK: std::sync::Mutex<()> = std::sync::Mutex::new(());
+
+/// Takes [`GPU_LOCK`] for one test. A poisoned lock (a test that failed while
+/// holding it) is taken anyway, so one failure does not mask the others.
+fn serial() -> std::sync::MutexGuard<'static, ()> {
+    GPU_LOCK
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
 /// `*Srgb` target vs non-sRGB twin, per stored channel.
 const TWIN_TOLERANCE: u8 = 1;
 /// Region mean vs the analytic display-encoded blend, per channel (LSB).
@@ -305,6 +320,7 @@ fn srgb_targets(ctx: &GpuContext, srgb: F) -> Vec<(&'static str, LayerTarget)> {
 
 #[test]
 fn srgb_target_layers_match_the_non_srgb_twin() {
+    let _serial = serial();
     let Some(ctx) = ctx("srgb_target_layers_match_the_non_srgb_twin") else {
         return;
     };
@@ -388,6 +404,7 @@ fn expected_linear(case: &Case) -> [f64; 4] {
 /// [`srgb_target_layers_match_the_non_srgb_twin`] fails on it.
 #[test]
 fn linear_blend_on_the_srgb_view_is_detected() {
+    let _serial = serial();
     let Some(ctx) = ctx("linear_blend_on_the_srgb_view_is_detected") else {
         return;
     };
@@ -443,6 +460,7 @@ fn linear_blend_on_the_srgb_view_is_detected() {
 /// otherwise) keeps matching the twin.
 #[test]
 fn compositor_is_reused_across_frames_and_sizes() {
+    let _serial = serial();
     let Some(ctx) = ctx("compositor_is_reused_across_frames_and_sizes") else {
         return;
     };
