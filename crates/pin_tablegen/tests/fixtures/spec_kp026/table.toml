@@ -1,0 +1,348 @@
+# Parts kit III (issue #107, KP-026) spec-test base table, written by the
+# Independent Tester from the brief alone: four wireforms (one with a bound
+# `wireform` style, two bound to `plastic_ramp` parts through `ramps[0]` and
+# `splines:<id>`, one unbound on layer 2 over walls[5]), GI, flasher and
+# insert lamps with and without `position` and bound parts, and plastics and
+# decorations of every shape at several heights, rotations and materials.
+# The references (rules, sounds, scenes) are the pin_assets Appendix A
+# example bundle's, which backs every fixture bundle.
+schema_version = 1
+
+[meta]
+id = "spec_kp026"
+name = "Spec KP026"
+author = "Reference"
+version = "1.0.0"
+script_entry = "rules.lua"
+playfield_mesh = "playfield.glb"
+pitch_deg = 6.5
+players_max = 4
+palette = ["#0b1d3a", "#f2a900", "#e63946"]
+
+[balls]
+profiles = ["standard_steel"]
+
+[cabinet_switches]
+left_flipper = 1
+right_flipper = 2
+left_upper = 3
+right_upper = 4
+action = 5
+start = 6
+launch = 7
+tilt = 8
+
+[[switches]]
+id = "lower_left_eos"
+number = 25
+kind = "eos"
+
+[[switches]]
+id = "lower_right_eos"
+number = 29
+kind = "eos"
+
+[[coils]]
+id = "left_flipper_coil"
+number = 1
+kind = "flipper"
+
+[[coils]]
+id = "right_flipper_coil"
+number = 3
+kind = "flipper"
+
+# lamps[0]: GI bulb inside posts[1], bound gi_bulb 12 x 18 mm.
+[[lamps]]
+id = "gi_a"
+number = 40
+kind = "gi"
+position = [400.0, 420.0, 0.0]
+
+# lamps[1]: GI bulb inside posts[1], no part (default 10 x 20 mm).
+[[lamps]]
+id = "gi_def"
+number = 41
+kind = "gi"
+position = [405.0, 425.0, 0.0]
+
+# lamps[2]: GI bulb sunk below the playfield (top at -5 mm), no part.
+[[lamps]]
+id = "gi_sunk"
+number = 42
+kind = "gi"
+position = [200.0, 800.0, -25.0]
+
+# lamps[3]: flasher inside posts[0], bound flasher_dome 40 x 25 mm.
+[[lamps]]
+id = "fl_a"
+number = 43
+kind = "flasher"
+position = [100.0, 900.0, 0.0]
+radius = 120.0
+
+# lamps[4]: flasher sunk so that its default 30 mm dome tops out at z = 0.
+[[lamps]]
+id = "fl_def"
+number = 44
+kind = "flasher"
+position = [480.0, 1000.0, -30.0]
+
+# lamps[5]: insert with a bound insert part (round, 18 mm, lift 0.5 mm).
+[[lamps]]
+id = "ins_a"
+number = 45
+kind = "insert"
+color = "#ff7a00"
+position = [257.0, 240.0, 0.0]
+
+# lamps[6]: insert with a bound insert part (rectangle 20 mm, default lift).
+[[lamps]]
+id = "ins_b"
+number = 46
+kind = "insert"
+position = [300.0, 270.0, 0.0]
+
+# lamps[7]: insert with a position but no part: no new node.
+[[lamps]]
+id = "ins_c"
+number = 47
+kind = "insert"
+position = [220.0, 270.0, 0.0]
+
+# lamps[8], lamps[9]: no position: skipped without error.
+[[lamps]]
+id = "gi_nopos"
+number = 48
+kind = "gi"
+
+[[lamps]]
+id = "backglass_logo"
+number = 49
+kind = "flasher"
+
+[[flippers]]
+id = "lower_left"
+coil = "left_flipper_coil"
+eos_switch = "lower_left_eos"
+collision_layer = 0
+base_position = [157.0, 150.0, 0.0]
+surface_normal = [0.0, 0.0, 1.0]
+rest_angle_deg = -30.0
+sweep_angle_deg = 50.0
+eos_angle_fraction = 0.92
+shape = { type = "StraightCapsule", length = 76.0, base_radius = 11.0, tip_radius = 6.5 }
+staging = { type = "DedicatedButton", input = "left_flipper" }
+
+[[flippers]]
+id = "lower_right"
+coil = "right_flipper_coil"
+eos_switch = "lower_right_eos"
+collision_layer = 0
+base_position = [357.0, 150.0, 0.0]
+surface_normal = [0.0, 0.0, 1.0]
+rest_angle_deg = 210.0
+sweep_angle_deg = -50.0
+eos_angle_fraction = 0.92
+shape = { type = "StraightCapsule", length = 76.0, base_radius = 11.0, tip_radius = 6.5 }
+staging = { type = "DedicatedButton", input = "right_flipper" }
+
+# splines[0]: a curved, rolled wireform (6 points, gauge 20) with a bound
+# `wireform` style (tube radius 2 mm, 10 sides).
+[[splines]]
+id = "wire_a"
+kind = "wireform"
+layer = 1
+gauge = 20.0
+points = [[160.0, 450.0, 30.0], [190.0, 500.0, 35.0], [210.0, 560.0, 42.0], [215.0, 620.0, 50.0], [200.0, 680.0, 55.0], [170.0, 730.0, 58.0]]
+roll_deg = [0.0, 5.0, 10.0, 15.0, 10.0, 0.0]
+
+# splines[1]: the plastic ramp `ramp_b` (bound through layout ramps[0]).
+[[splines]]
+id = "wire_b"
+kind = "wireform"
+layer = 1
+gauge = 30.0
+points = [[330.0, 380.0, 0.0], [340.0, 450.0, 10.0], [345.0, 520.0, 22.0], [340.0, 590.0, 32.0], [325.0, 650.0, 40.0]]
+
+# splines[2]: the plastic ramp `ramp_c` (bound through layout ramps[1]), floor
+# narrower than the gauge.
+[[splines]]
+id = "wire_c"
+kind = "wireform"
+layer = 1
+gauge = 30.0
+points = [[440.0, 600.0, 40.0], [450.0, 700.0, 45.0], [445.0, 800.0, 50.0]]
+roll_deg = [0.0, -8.0, 0.0]
+
+# splines[3]: a layer-2 wire over walls[5], no part (default tube).
+[[splines]]
+id = "wire_d"
+kind = "wireform"
+layer = 2
+gauge = 14.0
+points = [[60.0, 460.0, 60.0], [60.0, 600.0, 62.0], [61.0, 780.0, 64.0]]
+
+# splines[4]: a level guide (drawn by #104, unchanged by #107).
+[[splines]]
+id = "guide_a"
+kind = "guide"
+layer = 0
+points = [[300.0, 820.0, 0.0], [330.0, 850.0, 0.0], [370.0, 865.0, 0.0]]
+
+[[materials]]
+id = "kp026_tint"
+base_color = "#3366ff"
+roughness = 0.3
+alpha = 0.6
+translucent = true
+
+[[sounds]]
+id = "sfx_bumper"
+file = "audio/bumper.ogg"
+bus = "sfx"
+
+[[scenes]]
+id = "scene_powerball_mania"
+file = "display/powerball_mania.toml"
+
+[[modes]]
+id = "powerball_mania"
+start_scene = "scene_powerball_mania"
+
+# ---- wireform and ramp styles
+[[parts]]
+id = "wire_a_style"
+kind = "wireform"
+bind = "splines:wire_a"
+material = "brushed_steel"
+overrides = { tube_radius = 2.0, tube_sides = 10 }
+
+[[parts]]
+id = "ramp_b"
+kind = "plastic_ramp"
+bind = "ramps[0]"
+material = "acrylic_clear"
+overrides = { width = 50.0, height = 20.0, thickness = 2.0 }
+
+[[parts]]
+id = "ramp_c"
+kind = "plastic_ramp"
+bind = "ramps[1]"
+overrides = { width = 20.0 }
+
+# ---- lamp parts
+[[parts]]
+id = "bulb_a"
+kind = "gi_bulb"
+bind = "lamps:gi_a"
+overrides = { diameter = 12.0, height = 18.0 }
+
+[[parts]]
+id = "dome_a"
+kind = "flasher_dome"
+bind = "lamps:fl_a"
+overrides = { diameter = 40.0, height = 25.0 }
+
+[[parts]]
+id = "lens_a"
+kind = "insert"
+bind = "lamps:ins_a"
+overrides = { shape = "round", size = 18.0, lift = 0.5 }
+
+[[parts]]
+id = "lens_b"
+kind = "insert"
+bind = "lamps:ins_b"
+overrides = { shape = "rectangle", size = 20.0 }
+
+# ---- plastics: heights 0, 5, 30, 55 and materials
+[[parts]]
+id = "pl_z0"
+kind = "plastic"
+position = [100.0, 1000.0, 0.0]
+
+[[parts]]
+id = "pl_z5"
+kind = "plastic"
+position = [180.0, 1000.0, 5.0]
+material = "plastic_white"
+overrides = { width = 60.0, length = 40.0, thickness = 2.0 }
+
+[[parts]]
+id = "pl_z30"
+kind = "plastic"
+position = [260.0, 1000.0, 30.0]
+material = "acrylic_clear"
+overrides = { thickness = 4.0 }
+
+[[parts]]
+id = "pl_z55"
+kind = "plastic"
+position = [340.0, 1000.0, 55.0]
+material = "kp026_tint"
+
+# ---- polygon plastics: rotations
+[[parts]]
+id = "pl_poly"
+kind = "plastic"
+position = [100.0, 950.0, 30.0]
+overrides = { shape = "polygon", outline = [[0.0, 0.0], [40.0, 0.0], [50.0, 30.0], [10.0, 40.0]] }
+
+[[parts]]
+id = "pl_poly_rz90"
+kind = "plastic"
+position = [180.0, 950.0, 30.0]
+rotation_deg = [0.0, 0.0, 90.0]
+overrides = { shape = "polygon", outline = [[0.0, 0.0], [40.0, 0.0], [50.0, 30.0], [10.0, 40.0]] }
+
+[[parts]]
+id = "pl_poly_rx90"
+kind = "plastic"
+position = [260.0, 950.0, 30.0]
+rotation_deg = [90.0, 0.0, 0.0]
+overrides = { shape = "polygon", outline = [[0.0, 0.0], [40.0, 0.0], [50.0, 30.0], [10.0, 40.0]] }
+
+[[parts]]
+id = "pl_poly_rot"
+kind = "plastic"
+position = [340.0, 950.0, 55.0]
+rotation_deg = [30.0, 20.0, 10.0]
+overrides = { shape = "polygon", outline = [[0.0, 0.0], [40.0, 0.0], [50.0, 30.0], [10.0, 40.0]], thickness = 2.5 }
+
+# ---- shapes (plan bounds = style dimensions)
+[[parts]]
+id = "pl_rect"
+kind = "plastic"
+position = [420.0, 950.0, 30.0]
+overrides = { shape = "rectangle", width = 44.0, length = 26.0 }
+
+[[parts]]
+id = "pl_capsule"
+kind = "plastic"
+position = [100.0, 1040.0, 30.0]
+overrides = { shape = "capsule", width = 20.0, length = 60.0 }
+
+[[parts]]
+id = "pl_triangle"
+kind = "plastic"
+position = [180.0, 1040.0, 30.0]
+overrides = { shape = "triangle", width = 40.0, length = 30.0 }
+
+[[parts]]
+id = "pl_arrow"
+kind = "plastic"
+position = [260.0, 1040.0, 30.0]
+overrides = { shape = "arrow", width = 30.0, length = 50.0 }
+
+[[parts]]
+id = "dec_round"
+kind = "decoration"
+position = [340.0, 1040.0, 30.0]
+overrides = { shape = "round", diameter = 40.0, thickness = 3.0 }
+
+[[parts]]
+id = "dec_star"
+kind = "decoration"
+position = [420.0, 1040.0, 30.0]
+overrides = { shape = "star", star_points = 5, size = 40.0, thickness = 3.0 }

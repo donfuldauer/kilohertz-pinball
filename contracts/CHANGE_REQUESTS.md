@@ -227,3 +227,13 @@ unchanged):
 - **Why:** REQ-FEEL-001 (SPEC §7.4a): "The coil rise and fall time constants become Appendix C tunables with bounds"; KP-007 retunes the flipper feel defaults within the bounds.
 - **Affected crates:** none (new fields only; `Tunables`, `PhysicsParams` and `PhysicsOverrides` have no struct literal outside pin_core, and `PhysicsOverrides` literals use `..Default::default()`).
 - **Workaround meanwhile:** none
+
+### CR-015: `plastic_ramp` parts may bind a wireform spline directly
+- **Requested by:** work item #107 / KP-026 (task executor, Independent Tester)
+- **Status:** pending
+- **Kind:** additive (a table that parses today parses unchanged; one more bind is accepted)
+- **Items:** `crates/pin_core/src/schema/parts.rs` `spline_kinds` (the kinds a `splines` bind accepts): `SplineKind::Wireform => &[PartKind::Wireform, PartKind::PlasticRamp]`; a `pin_core` test that `bind = "splines:<wireform id>"` (and the plain id) with `kind = "plastic_ramp"` parses and resolves.
+- **Change:** SPEC Appendix A.5 lists "spline wireform -> wireform or plastic_ramp" as an allowed bind, and the #107 contract draws a plastic ramp for a wireform "bound to the spline or to the `ramps[i]` whose spline it is". `TableManifest::from_toml_str` / `resolve_parts` reject the spline form today: "part `ramp_c` (`parts[2]`): kind `plastic_ramp` cannot bind to splines `wire_c` (allowed: wireform)". Only `bind = "ramps[i]"` works.
+- **Why:** REQ-VIS-001 (SPEC §7.4) and SPEC A.5: a plastic ramp on a wireform that has no layout `[[ramps]]` entry (no generated entry zone) cannot be styled at all.
+- **Affected crates:** none (pin_tablegen's kit III reads resolved parts; no struct changes).
+- **Workaround meanwhile:** bind the `plastic_ramp` part through the layout `ramps[i]` that references the spline (the #107 spec-test fixture `crates/pin_tablegen/tests/fixtures/spec_kp026/` does this for both of its plastic ramps).
