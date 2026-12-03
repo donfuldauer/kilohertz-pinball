@@ -287,13 +287,14 @@ sessions on the agent VM and cannot resolve the 10 % limit (DECISIONS.md "wave6-
 named by a `work-unit` issue body (`gh api -X GET search/issues`, explicit paging) or, with
 `--plan-file`, by a local draft. `--milestone` takes a tracking issue (`79` or `#79`) or its title;
 `--allow` lists IDs deferred by a recorded decision; `--tests [roots]` also requires each ID in
-test code. Exit 0 all traced, 1 a missing or unknown ID, 2 a usage, input or GitHub error. It has
-no CI job yet (KP-045, #126; DECISIONS.md "Process — req_coverage without a CI job for now").
+test code. Exit 0 all traced, 1 a missing or unknown ID, 2 a usage, input or GitHub error. It runs
+in the advisory `req-coverage` CI job (KP-045, #126), which is not part of `pr-checks`.
 
 ## CI
 
 Workflows live in `.github/workflows/`. The single required status check on `main` is
 **`pr-checks`** (PROCESS.md P6 routine step 3); changing that set is a repository setting (P8).
+`req-coverage` is advisory: it is not in `pr-checks` and blocks nothing.
 
 **D40 split.** Pull requests run the Linux set only: `fmt`, `clippy` (Linux), `core-tests`
 (Linux), `replay-hash` (Linux), and `gpu-tests` (lavapipe), `dof-bridge` and `replay-hash-aarch64`
@@ -315,6 +316,7 @@ run is guaranteed to run.
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
 | `ci.yml` `dof-bridge` | code and dof | `dotnet build` and every `tools/dof_bridge/tests/*/*.csproj` on Windows; .NET coverage reported. |
 | `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only` over the seven core crates; non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
+| `ci.yml` `req-coverage` | every pull request (documentation-only too), push to `main`, dispatch | `python3 scripts/req_coverage.py` with `permissions: contents: read, issues: read` and `GH_TOKEN: ${{ github.token }}`: every SPEC REQ ID is named by a `work-unit` issue. Advisory, not in `pr-checks`; becoming required is a P8 setting decision (KP-045). |
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
 | `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
 | `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `human_acceptance.py --check` as a warning, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
@@ -614,7 +616,7 @@ are work-unit issues.
 | Final acceptance generator | `scripts/human_acceptance.py` | 7.2; new layout KP-044 (#125) |
 | Gate A2 runner and verdict | `scripts/gate_a2.sh`, `scripts/gate_a2_verdict.py` | Gate A2 runner (PR #61) |
 | Gate A3 runner | `scripts/gate_a3.sh` (to come) | KP-043 (#124) |
-| Plan traceability check | `scripts/req_coverage.py` | process migration; CI job KP-045 (#126) |
+| Plan traceability check | `scripts/req_coverage.py` | process migration; advisory CI job `req-coverage` (KP-045, #126) |
 
 ## Cache and fixture paths
 
