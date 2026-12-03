@@ -736,8 +736,14 @@ impl Builder<'_> {
             })
             .collect();
         let defaults = pin_core::schema::MechDefaults::default();
-        let mechs = crate::parts::table_mech_visuals(self.base, &defaults, &self.parts, &bound)
-            .map_err(|e| GenError::new(e.element, e.error.to_string()))?;
+        let mechs = crate::parts::table_visuals_with_layout(
+            self.base,
+            Some(self.layout),
+            &defaults,
+            &self.parts,
+            &bound,
+        )
+        .map_err(|e| GenError::new(e.element, e.error.to_string()))?;
         for n in mechs {
             let mut node = visual_node(&n.owner, None, Mesh::default(), n.layer, n.mesh.material);
             (node.name, node.mesh) = (
