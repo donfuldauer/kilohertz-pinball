@@ -216,8 +216,8 @@ impl<'a> Geometry<'a> {
     }
 }
 
-/// What a force hook can see besides the ball: the solver's magnets and
-/// the time of the sub-step.
+/// What a force hook can see besides the ball: the solver's magnets, the
+/// time of the sub-step and the gravity.
 #[derive(Copy, Clone, Debug)]
 pub struct ForceContext<'a> {
     /// Every magnet, indexed by [`pin_core::ids::MagnetId`], with its power
@@ -238,6 +238,11 @@ pub struct ForceContext<'a> {
     /// Number of sub-steps of the ball this tick (`h = tick_dt / substeps`
     /// is the `dt` passed to the force call).
     pub substeps: u32,
+    /// The gravity the solver applied this sub-step, m/s²: the `g` of the
+    /// `g·h` it added to the ball's velocity just before calling the hooks
+    /// (so a hook can recover the sub-step's midpoint velocity
+    /// `v − g·h/2`). Follows [`super::BallSolver::set_gravity`].
+    pub gravity: Vec3,
 }
 
 /// An extra force on the free balls (Magnus, remanence: Subphase 2.7).
