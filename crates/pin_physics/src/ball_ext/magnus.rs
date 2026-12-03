@@ -61,8 +61,10 @@ pub fn magnus_step_force(
     if f.is_finite() { f } else { NO_FORCE }
 }
 
-/// Gravity of `BallSolverConfig::from_defaults` (m/s²), the default the
-/// hook assumes when it is not told the solver's.
+/// Gravity of `BallSolverConfig::from_defaults` (m/s²). Only the
+/// context-free [`ExternalForce::force`] of [`Magnus`] assumes it; the
+/// solver's call, [`ExternalForce::force_in`], reads the solver's own
+/// gravity from [`ForceContext::gravity`].
 pub const DEFAULT_GRAVITY: Vec3 = Vec3::new(0.0, 0.0, -9.81);
 
 /// Magnus effect hook (PLAN.md §3.2): `F = S_m (ω × v)` with
@@ -75,15 +77,16 @@ pub const DEFAULT_GRAVITY: Vec3 = Vec3::new(0.0, 0.0, -9.81);
 /// of the free-fall part of the sub-step. Evaluating Magnus there biases
 /// the lateral acceleration by `(S_m/m)·ω × (g·h/2)` (≈ 2e-3 m/s² for a
 /// spinning Glo-Ball, beyond 1 % at moderate speeds). The hook therefore
-/// rotates the sub-step's midpoint velocity `v_mid = v − g·h/2`. The
+/// rotates the sub-step's midpoint velocity `v_mid = v − g·h/2`, with `g`
+/// read from [`ForceContext::gravity`] (the gravity the solver applied in
+/// that very sub-step, so it follows `BallSolver::set_gravity`). The
 /// applied change is a pure rotation of `v_mid` (perpendicular to it: no
 /// work by the midpoint rule).
 ///
-/// `Magnus` assumes the default gravity [`DEFAULT_GRAVITY`] (that of
-/// `BallSolverConfig::from_defaults`); for a solver with another gravity
-/// use [`MagnusWithGravity`] ([`Magnus::with_gravity`]), which
-/// [`register_all`](super::register_all) always registers with the
-/// solver's own gravity (bit-identical to `Magnus` at the default).
+/// The context-free [`ExternalForce::force`] has no [`ForceContext`]; it
+/// is a convenience that assumes [`DEFAULT_GRAVITY`] and is right only for
+/// a solver with the default gravity. The solver never calls it (it calls
+/// `force_in`).
 ///
 /// Stateless. A ball whose profile has `magnus_coeff = 0` (every built-in
 /// profile but `uv_globall`) or that does not spin gets exactly no force,
@@ -92,31 +95,11 @@ pub const DEFAULT_GRAVITY: Vec3 = Vec3::new(0.0, 0.0, -9.81);
 pub struct Magnus;
 
 impl Magnus {
-    /// The Magnus hook for a solver with the default gravity.
+    /// The Magnus hook (it reads the solver's gravity from
+    /// [`ForceContext::gravity`]).
     #[must_use]
     pub const fn new() -> Self {
         Self
-    }
-
-    /// The Magnus hook for a solver whose gravity is `gravity` (m/s²; use
-    /// `BallSolver::config().gravity`).
-    #[must_use]
-    pub const fn with_gravity(gravity: Vec3) -> MagnusWithGravity {
-        MagnusWithGravity { gravity }
-    }
-}
-
-/// [`Magnus`] for a solver with gravity `gravity` (m/s²), used for the
-/// midpoint velocity `v − g·h/2`.
-#[derive(Copy, Clone, Debug, PartialEq)]
-pub struct MagnusWithGravity {
-    /// The solver's gravity, m/s².
-    pub gravity: Vec3,
-}
-
-impl Default for MagnusWithGravity {
-    fn default() -> Self {
-        Magnus::with_gravity(DEFAULT_GRAVITY)
     }
 }
 
@@ -136,35 +119,23 @@ fn step_force(gravity: Vec3, ball: &Ball, profile: &BallProfile, h: f32) -> Vec3
 }
 
 impl ExternalForce for Magnus {
+    /// The Magnus force over the sub-step `dt`, rotating the midpoint
+    /// velocity `v − ctx.gravity·dt/2`.
     fn force_in(
         &mut self,
-        _ctx: &ForceContext<'_>,
+        ctx: &ForceContext<'_>,
         _handle: BallHandle,
         ball: &Ball,
         profile: &BallProfile,
         dt: f32,
     ) -> Vec3 {
-        step_force(DEFAULT_GRAVITY, ball, profile, dt)
+        step_force(ctx.gravity, ball, profile, dt)
     }
 
+    /// Convenience without a context: as [`force_in`](Self::force_in) with
+    /// gravity [`DEFAULT_GRAVITY`], so only right for a solver with the
+    /// default gravity. The solver never calls it.
     fn force(&mut self, _handle: BallHandle, ball: &Ball, profile: &BallProfile, dt: f32) -> Vec3 {
         step_force(DEFAULT_GRAVITY, ball, profile, dt)
-    }
-}
-
-impl ExternalForce for MagnusWithGravity {
-    fn force_in(
-        &mut self,
-        _ctx: &ForceContext<'_>,
-        _handle: BallHandle,
-        ball: &Ball,
-        profile: &BallProfile,
-        dt: f32,
-    ) -> Vec3 {
-        step_force(self.gravity, ball, profile, dt)
-    }
-
-    fn force(&mut self, _handle: BallHandle, ball: &Ball, profile: &BallProfile, dt: f32) -> Vec3 {
-        step_force(self.gravity, ball, profile, dt)
     }
 }
