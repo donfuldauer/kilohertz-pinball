@@ -322,6 +322,7 @@ fn req_vis_001_flipper_errors_name_the_field() {
     );
     let field = |r: Result<FlipperVisual, PartsError>| match r.unwrap_err() {
         PartsError::InvalidFlipper { field, .. } => field,
+        e @ PartsError::InvalidMech { .. } => panic!("not a flipper error: {e}"),
     };
     assert_eq!(field(flipper_visual(&ok, f32::NAN, 0.0)), "bat_angle_deg");
     assert_eq!(field(flipper_visual(&ok, 0.0, 12.5)), "slide_mm");
@@ -807,10 +808,13 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             &b.scene.meshes[..],
             "{name}: every node of before, first and unchanged"
         );
+        // #106: a mech's moving parts are named `mech:<id>.<part>` (the
+        // REQ-VIS-002 slot-binding contract), not `visual:...`.
         assert!(
-            a.scene.meshes[n..]
-                .iter()
-                .all(|m| m.name.starts_with(VISUAL_PREFIX) && !m.extras.collider),
+            a.scene.meshes[n..].iter().all(|m| {
+                (m.name.starts_with(VISUAL_PREFIX) || m.name.starts_with(MECH_PREFIX))
+                    && !m.extras.collider
+            }),
             "{name}: only visual nodes are added"
         );
         assert_eq!(
@@ -1601,6 +1605,9 @@ proptest! {
             Just("visual:flipper:lower_left"),
             Just("visual:posts[1]#ring"),
             Just("decks[0]"),
+            Just("mech:bumper_1.ring"),
+            Just("mech:bumper_1.skirt"),
+            Just("visual:mech:bumper_1#cap"),
         ],
         collider in any::<bool>(),
         layer in 0u8..3,
@@ -1610,5 +1617,431 @@ proptest! {
         scene.meshes.push(hostile_mesh(name, points.clone(), indices.clone(), collider, layer));
         scene.meshes.push(hostile_mesh("walls[0]", points, indices, true, 0));
         let _ = validate_visuals(&table, &scene);
+    }
+}
+
+// ------------------------------------------------------------ mechs (#106)
+
+/// Every mech kind on the kit fixture (bumper_1 and orbit_magnet are the
+/// apex fixture's own): a gate bound to the layout's `walls[0]` collider,
+/// a raised-layer drop target, a diverter with nothing bound.
+const MECH_TABLE: &str = r#"
+[[mechs]]
+id = "kit_sling"
+kind = "sling"
+position = [120.0, 300.0, 0.0]
+angle_deg = 35.0
+
+[[mechs]]
+id = "kit_kickback"
+kind = "kickback"
+position = [30.0, 250.0, 0.0]
+angle_deg = 90.0
+
+[[mechs]]
+id = "kit_drop"
+kind = "drop_target"
+position = [200.0, 470.0, 0.0]
+angle_deg = 290.0
+layer = 1
+
+[[mechs]]
+id = "kit_spinner"
+kind = "spinner"
+position = [60.0, 745.0, 0.0]
+length = 34.0
+
+[[mechs]]
+id = "kit_vuk"
+kind = "vuk"
+position = [110.0, 900.0, 0.0]
+radius = 14.0
+
+[[mechs]]
+id = "kit_plunger"
+kind = "plunger"
+position = [492.0, 50.0, 0.0]
+
+[[mechs]]
+id = "walls[0]"
+kind = "gate"
+position = [480.0, 300.0, 0.0]
+
+[[mechs]]
+id = "kit_diverter"
+kind = "diverter"
+position = [175.0, 950.0, 0.0]
+
+[[mechs]]
+id = "kit_newton"
+kind = "newton_ball"
+position = [330.0, 450.0, 0.0]
+length = 50.0
+"#;
+
+fn mech_bundle(tag: &str) -> (GeneratedTable, Loaded) {
+    let base = TableManifest::from_toml_str(&format!(
+        "{}\n{KIT_TABLE}\n{MECH_TABLE}",
+        std::fs::read_to_string(apex_dir().join("table.toml")).unwrap()
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    let mut base = base;
+    base.balls.profiles = vec!["standard_steel".into()];
+    base.balls.restrict.clear();
+    let g = generate(&kit_layout(), &base).unwrap_or_else(|e| panic!("{e}"));
+    let l = load_generated(&g, tag);
+    (g, l)
+}
+
+/// World bounds of a loaded node.
+fn node_bounds(m: &MeshData) -> (DVec3, DVec3) {
+    m.positions.iter().fold(
+        (DVec3::splat(f64::INFINITY), DVec3::splat(f64::NEG_INFINITY)),
+        |(lo, hi), p| {
+            let p = DVec3::new(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]));
+            (surface::vmin3(lo, p), surface::vmax3(hi, p))
+        },
+    )
+}
+
+fn mech_node_names(def: &pin_core::schema::table::MechDef) -> Vec<String> {
+    let owner = format!("{MECH_PREFIX}{}", def.id);
+    moving_parts(def.kind)
+        .iter()
+        .map(|p| format!("{owner}.{p}"))
+        .chain(
+            static_details(def.kind)
+                .iter()
+                .map(|d| format!("{VISUAL_PREFIX}{owner}#{d}")),
+        )
+        .collect()
+}
+
+/// REQ-VIS-001, REQ-VIS-002: the generator draws every mech of the table
+/// with the contract's names, `collider: false`, the mech's layer and
+/// `visual_of`, after every other node, in `[[mechs]]` then `[[magnets]]`
+/// order; the gate copies its bound collider; the bundle validates clean.
+#[test]
+fn req_vis_002_generator_draws_every_mech_with_the_contract_names() {
+    let (g, l) = mech_bundle("mechs");
+    let scene = &l.scene;
+    let manifest = &l.table.manifest;
+    assert_eq!(manifest.mechs.len(), 10);
+    let index = |name: &str| {
+        scene
+            .meshes
+            .iter()
+            .position(|m| m.name == name)
+            .unwrap_or_else(|| panic!("no node {name}"))
+    };
+    let last_flipper = index("visual:flipper:kit_banana#shaft");
+    let mut order = Vec::new();
+    let text = String::from_utf8_lossy(&g.glb);
+    for def in &manifest.mechs {
+        let names = mech_node_names(def);
+        assert!(!names.is_empty());
+        let mut vertices = 0;
+        for name in &names {
+            let m = mesh(scene, name);
+            assert!(!m.extras.collider, "{name}");
+            assert_eq!(m.extras.collision_layer, Some(def.layer.unwrap_or(0)));
+            assert!(!m.indices.is_empty(), "{name}");
+            vertices += m.positions.len();
+            order.push(index(name));
+        }
+        assert!(vertices <= MAX_MECH_VERTICES, "{}: {vertices}", def.id);
+        assert!(text.contains(&format!("\"visual_of\":\"mech:{}\"", def.id)));
+    }
+    order.push(index("visual:magnet:orbit_magnet#cap"));
+    assert!(text.contains("\"visual_of\":\"magnet:orbit_magnet\""));
+    assert!(
+        order[0] > last_flipper,
+        "mech nodes follow every other node"
+    );
+    assert!(
+        order.windows(2).all(|w| w[1] == w[0] + 1),
+        "[[mechs]] then [[magnets]] order: {order:?}"
+    );
+    assert_eq!(order.last().copied(), Some(scene.meshes.len() - 1));
+    // The gate's flap is its bound collider, exactly.
+    let flap = node_bounds(mesh(scene, "mech:walls[0].flap"));
+    assert_eq!(flap, node_bounds(mesh(scene, "walls[0]")));
+    // Materials come from the library.
+    let mat = |name: &str| {
+        let m = mesh(scene, name);
+        scene.materials[m.material.unwrap()].name.clone()
+    };
+    assert_eq!(mat("mech:bumper_1.ring"), "chrome");
+    assert_eq!(mat("mech:kit_sling.rubber"), "rubber_white");
+    assert_eq!(mat("visual:mech:kit_vuk#cup"), "plastic_black");
+    let lib = pin_core::schema::parts::PartLibrary::builtin().unwrap();
+    for m in &scene.meshes {
+        if m.name.starts_with(MECH_PREFIX) || m.name.contains(":mech:") {
+            let name = &scene.materials[m.material.unwrap()].name;
+            assert!(lib.material(name).is_some(), "{}: {name}", m.name);
+        }
+    }
+    let report = validate_visuals(&l.table, scene);
+    assert!(report.is_ok(), "{:#?}", report.errors);
+    let report = validate_bundle(&l.vfs).unwrap();
+    assert!(report.is_ok(), "{:#?}", report.errors);
+}
+
+/// REQ-VIS-001: a mech whose nodes were removed is an UndrawnCollider
+/// naming `mech:<id>`, file `table.toml`, path `mechs[<i>]` (every kind);
+/// keeping any one of its nodes counts as drawn.
+#[test]
+fn req_vis_001_undrawn_mech_names_the_mech() {
+    let (_, l) = mech_bundle("mech_undrawn");
+    for (i, def) in l.table.manifest.mechs.iter().enumerate() {
+        let owner = format!("mech:{}", def.id);
+        let mine = |m: &MeshData| {
+            m.name.starts_with(&format!("{owner}."))
+                || m.name.starts_with(&format!("visual:{owner}#"))
+        };
+        let mut scene = l.scene.clone();
+        scene.meshes.retain(|m| !mine(m));
+        let r = validate_visuals(&l.table, &scene);
+        assert_eq!(r.errors.len(), 1, "{owner}: {:#?}", r.errors);
+        let e = &r.errors[0];
+        assert_eq!(e.rule, VisualRule::UndrawnCollider);
+        assert_eq!(e.part, owner);
+        assert_eq!(e.file, "table.toml");
+        assert_eq!(e.path, format!("mechs[{i}]"));
+        assert!(e.message.contains(&owner), "{}", e.message);
+    }
+    // A single static node (not a contact node) is "drawn", but a missing
+    // contact node is a mismatch naming the mech.
+    let mut scene = l.scene.clone();
+    scene.meshes.retain(|m| m.name != "mech:bumper_1.ring");
+    let r = validate_visuals(&l.table, &scene);
+    assert_eq!(
+        names(&r),
+        vec![(VisualRule::ColliderVisualMismatch, "mech:bumper_1".into())]
+    );
+    assert!(r.errors[0].message.contains("mech:bumper_1.ring"));
+    // A node of mech `a.b` does not draw mech `a`.
+    let mut scene = l.scene.clone();
+    for m in &mut scene.meshes {
+        if m.name.starts_with("mech:kit_vuk") || m.name.starts_with("visual:mech:kit_vuk") {
+            m.name = m.name.replace("kit_vuk", "kit_vuk.x");
+        }
+    }
+    let r = validate_visuals(&l.table, &scene);
+    assert_eq!(
+        names(&r),
+        vec![(VisualRule::UndrawnCollider, "mech:kit_vuk".into())]
+    );
+}
+
+/// REQ-VIS-001: a moved or scaled contact node disagrees with the
+/// collider beyond 0.1 mm (a ColliderVisualMismatch naming the mech and
+/// the node); within 0.1 mm it is clean; a static piece lifted off the
+/// playfield where nothing collides breaks REQ-VIS-006.
+#[test]
+fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
+    let (_, l) = mech_bundle("mech_mismatch");
+    let scale = |scene: &mut GltfScene, name: &str, f: f32| {
+        let m = scene.meshes.iter_mut().find(|m| m.name == name).unwrap();
+        let (lo, hi) = node_bounds(m);
+        let c = (lo + hi) * 0.5;
+        for p in &mut m.positions {
+            for k in 0..3 {
+                p[k] = (f64::from(p[k]) + (f64::from(p[k]) - c[k]) * f64::from(f - 1.0)) as f32;
+            }
+        }
+    };
+    for (name, d, owner) in [
+        ("mech:bumper_1.ring", [0.0002, 0.0, 0.0], "mech:bumper_1"),
+        ("mech:kit_sling.arm", [0.0, -0.0002, 0.0], "mech:kit_sling"),
+        ("mech:kit_drop.face", [0.0, 0.0, 0.0002], "mech:kit_drop"),
+        (
+            "mech:kit_spinner.flap",
+            [0.0, 0.0, -0.0002],
+            "mech:kit_spinner",
+        ),
+        (
+            "mech:kit_plunger.tip",
+            [0.0, 0.0002, 0.0],
+            "mech:kit_plunger",
+        ),
+        (
+            "mech:kit_kickback.rubber",
+            [0.0, 0.0002, 0.0],
+            "mech:kit_kickback",
+        ),
+        ("mech:walls[0].flap", [0.0002, 0.0, 0.0], "mech:walls[0]"),
+        (
+            "visual:mech:kit_newton#rail",
+            [0.0, 0.0, 0.001],
+            "mech:kit_newton",
+        ),
+        (
+            "visual:mech:kit_vuk#rim",
+            [0.0, 0.0, 0.0006],
+            "mech:kit_vuk",
+        ),
+        (
+            "mech:kit_diverter.blade",
+            [0.0, 0.0, 0.001],
+            "mech:kit_diverter",
+        ),
+        (
+            "visual:mech:bumper_1#cap",
+            [0.0, 0.0, 0.0006],
+            "mech:bumper_1",
+        ),
+        ("visual:magnet:orbit_magnet#cap", [0.0, 0.0, 0.01], ""),
+    ] {
+        let mut scene = l.scene.clone();
+        shift(&mut scene, name, true, d);
+        let r = validate_visuals(&l.table, &scene);
+        if owner.is_empty() {
+            // Magnets have no collider and no mech entry: not checked.
+            assert!(r.is_ok(), "{name}: {:#?}", r.errors);
+            continue;
+        }
+        assert!(!r.errors.is_empty(), "{name}");
+        for e in &r.errors {
+            assert_eq!(e.rule, VisualRule::ColliderVisualMismatch, "{name}");
+            assert_eq!(e.part, owner, "{name}");
+            assert!(e.path.starts_with("meshes["), "{}", e.path);
+        }
+        assert!(
+            r.errors.iter().any(|e| e.message.contains(name)),
+            "{name}: {:#?}",
+            r.errors
+        );
+        // Within 0.1 mm (and not lifting a flush piece): clean.
+        if d[2] == 0.0 {
+            let mut scene = l.scene.clone();
+            shift(&mut scene, name, true, d.map(|v| v * 0.4));
+            let r = validate_visuals(&l.table, &scene);
+            assert!(r.is_ok(), "{name}: {:#?}", r.errors);
+        }
+    }
+    for (name, f) in [("mech:kit_drop.face", 1.02), ("mech:bumper_1.ring", 0.98)] {
+        let mut scene = l.scene.clone();
+        scale(&mut scene, name, f);
+        let r = validate_visuals(&l.table, &scene);
+        assert!(
+            r.errors
+                .iter()
+                .any(|e| e.rule == VisualRule::ColliderVisualMismatch && e.message.contains(name)),
+            "{name}: {:#?}",
+            r.errors
+        );
+    }
+    // A contact node with no vertex.
+    let mut scene = l.scene.clone();
+    let m = scene
+        .meshes
+        .iter_mut()
+        .find(|m| m.name == "mech:kit_drop.face")
+        .unwrap();
+    m.positions.clear();
+    let r = validate_visuals(&l.table, &scene);
+    assert!(r.errors[0].message.contains("no vertex"), "{:#?}", r.errors);
+}
+
+/// The validator skips `tablegen:backbox.*` mechs and mechs the solver
+/// refuses (the loader reports those), and gives no finding for the
+/// pending kinds: a stand-up target switch with a position.
+#[test]
+fn req_vis_001_mech_rule_skips_backbox_refused_and_pending() {
+    let (_, l) = mech_bundle("mech_skip");
+    let mut table = l.table.clone();
+    let mut extra = table.manifest.mechs[0].clone();
+    extra.id = format!("{BACKBOX_PREFIX}bumper");
+    table.manifest.mechs.push(extra);
+    // Refused by the solver: still must be drawn, but has no footprint.
+    let refused = table
+        .manifest
+        .mechs
+        .iter_mut()
+        .find(|m| m.id == "kit_sling")
+        .unwrap();
+    refused.length = Some(f32::NAN);
+    let mut target = table.manifest.switches[0].clone();
+    target.id = "kit_standup".into();
+    target.kind = pin_core::schema::table::SwitchKind::Target;
+    target.position = Some([250.0, 500.0, 0.0]);
+    table.manifest.switches.push(target);
+    let mut scene = l.scene.clone();
+    shift(&mut scene, "mech:kit_sling.rubber", true, [0.01, 0.0, 0.0]);
+    let r = validate_visuals(&table, &scene);
+    assert!(r.is_ok(), "{:#?}", r.errors);
+}
+
+/// R11: a mech the solver would refuse is a GenError naming `mechs[i]`
+/// (generation stops; nothing is half drawn), and a magnet likewise.
+#[test]
+fn hostile_mechs_are_gen_errors_naming_the_entry() {
+    let mut base = kit_base();
+    let i = base.mechs.len();
+    let mut bad = base.mechs[0].clone();
+    bad.id = "bad".into();
+    bad.radius = Some(f32::INFINITY);
+    base.mechs.push(bad);
+    let e = generate(&kit_layout(), &base).unwrap_err();
+    assert_eq!(e.element, format!("mechs[{i}]"));
+    assert!(e.message.contains("`radius`"), "{e}");
+    let mut base = kit_base();
+    base.magnets[0].position[0] = f32::NAN;
+    let e = generate(&kit_layout(), &base).unwrap_err();
+    assert_eq!(e.element, "magnets[0]");
+}
+
+/// REQ-VIS-001 (#106 acceptance): every mech of the four shipped tables
+/// is drawn with the contract's nodes, each mech under the vertex budget,
+/// inside the loader's glb budgets (generation checks them), and the
+/// mech rules are clean (with the shipped `physics_defaults.toml`).
+#[test]
+fn req_vis_001_shipped_tables_draw_every_mech() {
+    let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
+    let mut kinds = std::collections::BTreeSet::new();
+    for name in ["greybox", "apex_circuit", "sky_deck", "feature_lab"] {
+        let dir = tables.join(name);
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let layout = LayoutManifest::from_toml_str(&read("layout.toml")).unwrap();
+        let base = TableManifest::from_toml_str(&read("table.toml")).unwrap();
+        let g = generate(&layout, &base).unwrap_or_else(|e| panic!("{name}: {e}"));
+        let mut glb_names: std::collections::BTreeMap<String, usize> = Default::default();
+        let d = scratch(name);
+        std::fs::write(d.0.join("playfield.glb"), &g.glb).unwrap();
+        // The loader's default budgets.
+        let load = load_gltf(&Vfs::open(&d.0).unwrap(), "playfield.glb")
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        for m in &load.meshes {
+            *glb_names.entry(m.name.clone()).or_default() += m.positions.len();
+        }
+        for def in &base.mechs {
+            kinds.insert(format!("{:?}", def.kind));
+            let mut v = 0;
+            for n in mech_node_names(def) {
+                v += glb_names
+                    .get(&n)
+                    .unwrap_or_else(|| panic!("{name}: no node {n}"));
+            }
+            assert!(v <= MAX_MECH_VERTICES, "{name} {}: {v}", def.id);
+        }
+        for m in &base.magnets {
+            assert!(glb_names.contains_key(&format!("visual:magnet:{}#cap", m.id)));
+        }
+    }
+    // The shipped tables use these kinds between them.
+    for k in [
+        "Bumper",
+        "Sling",
+        "DropTarget",
+        "Spinner",
+        "Vuk",
+        "Plunger",
+        "Kickback",
+        "Diverter",
+        "NewtonBall",
+        "Gate",
+    ] {
+        assert!(kinds.contains(k), "{k}");
     }
 }

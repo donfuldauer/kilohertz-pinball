@@ -11406,3 +11406,77 @@ physics_defaults.toml (owned elsewhere; the brief rules it out).
 **Decision:** The ramp's lowest point is its centre-line z minus its tube radius or half section (the implementer brief); the tester's boundary fixtures now lift by that radius. The tester's strict checks that every shipped table has no visual finding and that `pin_tablegen validate` rejects a ramp through a drawn wall encode the REQ-VIS-006 rule that brief requirement 9 stopped in the CLI; they now check the API and the REQ-VIS-001 rules, and #279 (KP-129) restores the strict versions when it fixes the tables and removes `ENFORCE_LATER`.
 **Rationale:** The two briefs conflicted; the shipped tables violate REQ-VIS-006 for real and fixing them is outside #104's owned paths. No check is skipped or ignored: the rule stays tested through the API.
 **Alternatives:** `#[ignore]` the strict tests (forbidden, R10); edit the tables here (outside owned paths; very-high blast radius).
+
+## #106 — Mech node names beyond the contract
+
+**Decision:** Each mech kind gets exactly the contract's moving parts (`mech:<id>.<part>`) and static details (`visual:mech:<id>#<detail>`), with no extra nodes: bumper `ring`, `skirt` / `base`, `body`, `cap`; sling `rubber`, `arm` / `cover`, `base`; kickback `rubber`, `arm` / `base`; drop target `face` / `base`, `frame`; spinner `flap` / `bracket`, `pivot`; plunger `rod`, `tip` / `housing`, `spring`; gate `flap` / `bracket`; diverter `blade` / `hinge`, `base`; Newton ball `cradle` / `rail`, `post`; VUK `rim`, `cup`. Magnets are `visual:magnet:<id>#cap` (owner `magnet:<id>`, layer 0). Mechs whose id starts `tablegen:backbox.` are skipped by both the generator and the validator, as flippers are. A mech is "drawn" for the validator when it has a node `mech:<id>.<part>` where `<part>` contains no `.`. This stops a node of mech `a.b` from counting for mech `a`.
+**Rationale:** The Independent Tester writes against the contract. Extra nodes would add names a renderer binding code has to filter. The no-dot rule keeps the prefix match unambiguous for ids that contain dots.
+**Alternatives:** (a) A `#trim` or a `#switch` detail per kind. This adds vertices and names that no requirement asks for. (b) Drawing backbox mechs on the playfield. The backbox unit owns them.
+
+## #106 — Per-kind mech geometry
+
+**Decision:** Contact surfaces are built from the collider's own shape at rest and split so that no vertex lies off it.
+- Bumper: `ring` is the upper ¾ of the collider cylinder's wall and `skirt` the lower ¼. The cylinder is open, so the cap covers its top.
+- Sling, kickback and plunger: the rest box is split along the kick or launch direction into a front half (`rubber`, plunger `tip`) and a back half (`arm`, plunger `rod`).
+- Drop target: `face` is the raised box.
+- Spinner: `flap` is the box hanging from the pivot.
+
+Static pieces are either inside the collider grown by 0.5 mm or flush (at most 0.4 mm above the mech's playfield; the rule allows 0.5 mm):
+- Bumper: `body` is a column of 0.8 × radius, `cap` is a 0.9 × radius disc 0.3 mm proud of the top, and `base` is a flush disc 3 mm wider than the ring.
+- Sling: `cover` is a 0.3 mm slab on the box's top, inside the box's plan.
+- Spinner: `pivot` is a 0.4 mm rod on the flap's top edge, and `bracket` is a pair of flush feet. The upright wire brackets of a real spinner would stand outside the flap, where a ball rolls.
+- Plunger: `housing` and `spring` are flush plates behind the tip over the pull.
+- Drop target: `base` is the slot below the playfield, one target height deep, and `frame` is a flush rim.
+- Gate and diverter: the brackets, hinge and base are flush.
+
+Round pieces use the generator's facet tolerance, capped at 192 sides (a multiple of 4, so the bounds equal the circle's). At the 0.5 m size limit the sag is 0.067 mm, and the cap keeps a mech under 3000 vertices. Round decorations that are not contact surfaces (bumper body, cap and base, Newton cradle, magnet cap) use at most 48 sides. An inscribed polygon stays inside its circle at any side count, and this keeps the Feature Lab playfield small. Library materials: chrome, steel, rubber_white or rubber_black, plastic_white, plastic_black, plastic_translucent. A part bound to the mech (`bind = "<id>"` or `"mechs:<id>"`, of kind pop_bumper, slingshot, drop_target, spinner or gate) recolours the bumper body, sling rubber, drop face, spinner flap or gate flap.
+**Rationale:** Brief requirement 3 (union of contact bounds = collider bounds within 0.1 mm; every vertex inside the collider grown by 0.5 mm or flush) and REQ-VIS-006. The collider parameters win over appearance.
+**Alternatives:** (a) A wide plastic sling cover and upright spinner brackets, as on a real machine. These would draw surfaces where the ball rolls. (b) A full 1024-gon at large radii. This breaks the per-mech vertex budget.
+
+## #106 — Gate and diverter contact surfaces
+
+**Decision:** A gate's moving `flap` is a copy of the glb collider nodes pin_sim binds to it: `<id>` and `<id>.on`. A diverter's `blade` copies `<id>`, `<id>.on` and `<id>.off`, which is "the collider nodes bound to the mech" read literally. The validator requires the contact bounds to equal the union of those colliders' bounds. With no collider bound, the flap or blade is a flush plate (`length` wide, default 40 mm). The ball passes freely there, so anything taller would be drawn where it rolls. The Feature Lab gate `walls[16]` is drawn this way. Its flap duplicates the layout wall's own `visual:walls[16]` node.
+**Rationale:** These are the brief's contract table and REQ-VIS-006. Copying the collider makes the agreement exact.
+**Alternatives:** (a) For a diverter, only the `.off` colliders, which are active at rest. This is closer to the rest state but departs from the brief's literal "as gate". (b) An upright flap from parameters for an unbound gate. This would be drawn where the ball passes through.
+
+## #106 — Moving nodes are authored in world space
+
+**Decision:** `crate::layout::glb` writes no node transforms, so every mech node, moving or not, is written in world space at rest with the identity transform. The renderer binds `mech:<id>.<part>` to dynamic mesh slot `i` and applies `slot ∘ rest⁻¹`, where `rest` is the slot value at rest (the pivot or hinge translation for spinners, gates, diverters and Newton balls; identity for the others). The validator and the tests work in world space and apply any node transform a bundle has.
+**Rationale:** Brief requirement 11: if there is no node-translation support without editing `layout/`, author in world space and request the support. Node-transform support in the glb writer is reported as a request outside the owned paths.
+**Alternatives:** Edit `layout/glb.rs` to write a `translation`. This is outside the owned paths.
+
+## #106 — Magnet cap size
+
+**Decision:** A magnet is drawn as one flush steel disc, `visual:magnet:<id>#cap`, 12.5 mm in radius (a 25 mm pole cap), 0.2 mm above the magnet's `position` z, on layer 0. The validator does not check magnets: they have no collider, and requirement 6 covers `[[mechs]]`.
+**Rationale:** `[[magnets]]` has no size field. `d_min` and `range` are field parameters, not a cap size. A flush disc satisfies REQ-VIS-006.
+**Alternatives:** Size the cap from `d_min` or `range`. This mixes physics tuning into the look.
+
+## #106 — Saucer and scoop look
+
+**Decision:** Scoops, saucers and VUKs (all `kind = "vuk"`) share one drawing: a flush chrome `rim` ring 3 mm wide around the hole, and a black `cup` below the playfield. The cup's radius is the capture `radius` and its depth is max(30 mm, 2 × radius), which is more than one standard ball diameter (27 mm, REQ-VIS-007). Inward normals face the hole, and a floor disc closes it.
+**Rationale:** The schema does not tell a saucer from a scoop, and the capture radius is the only size. One look keeps the drawing a function of the collider parameters.
+**Alternatives:** A raised scoop hood behind the hole. It would stand where a ball rolls (no collider).
+
+## #106 — Stand-up targets are not drawn
+
+**Decision:** Nothing is drawn for stand-up targets (`[[switches]]` of kind `target`), and the validator gives them no finding. They stay in the parts module's pending kinds. A stand-up target needs a collider owner, a `[[mechs]]` kind or a layout element with a collider, before it can be drawn. None of the shipped tables has a target switch with a `position`.
+**Rationale:** REQ-VIS-001 draws a visual from the same parameters as its collider, and a stand-up target has no collider here. Drawing one would put a surface the ball passes through (REQ-VIS-006).
+**Alternatives:** Draw a face from the part style at the switch position. It has no collider, so the ball would pass through it.
+
+## #106 — Feature Lab playfield digest refreshed for the mech nodes
+
+**Decision:** The `playfield.glb` line of `crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` is now `playfield.glb 259424 35d21130b5e22970`. These are #104's bytes plus the mech and magnet nodes appended after every existing node. No other digest of a generated glb is pinned anywhere in the repository.
+**Rationale:** Brief requirement 7 allows the pin to change only for the new nodes. `parts::tests::req_vis_001_shipped_tables_keep_their_colliders` proves every earlier node and material of the four shipped tables is unchanged and first.
+**Alternatives:** None. The pin has to follow the generator's output.
+
+## #106 tester — Operational readings of the mech footprint and naming checks
+
+**Decision:** The Independent Tester's tests (`crates/pin_tablegen/tests/mech_kit_*.rs`) read the brief as follows. (1) A parenthesised contact part (`ring (+ skirt)`, `tip (+ rod)`) is in the contact union: the world bounds of ring ∪ skirt, rubber ∪ arm, face, flap, tip ∪ rod must equal the collider bounds within 0.1 mm on every face. (2) The spinner collider is pin_physics' hanging plate: `radius` is the flap length from the pivot to the free edge, `length` the width along the pivot axis, `height` the pivot height, `thickness` along `u`. The brief's table calls `length` the pivot-to-free-edge extent, but the `MechDef` doc and `MechSet` (the physics truth) both use `radius`, so the oracle follows them. (3) The footprint and containment checks cover only the six kinds with a `MechSet` collider (bumper, sling, kickback, drop target, spinner, plunger). Gates, diverters, Newton balls and VUKs are checked for naming, extras and presence only, plus the flush and cup rules. (4) The VUK hole radius is the largest plan distance of any `cup` vertex from the VUK position. (5) The magnet's playfield z is its pole `position` z. (6) Validator case (c) moves or scales all of a mech's contact nodes together, and scales by 1.01 about the table origin. Moving a single node inside a larger union may leave the union bounds unchanged, and that would not be a defect. (7) Validator case (b) is asserted for every mech kind: REQ-VIS-001 requires every mechanism to have a visual, not only those with a collider. Through `validate_bundle`, the glb is generated without the mech and sits beside the full `table.toml`. Magnets are not asserted in (b), which matches the Implementer's "#106 — Magnet cap size". (8) For pending case (e), no apron element exists in the layout schema at this commit, so the test uses the floor, a generated deck and ramp, a hand-authored wireform, trough switches and an extra deck collider node.
+**Rationale:** R8. Each reading follows the SPEC excerpts and pin_physics' public collider model, and it does not depend on how the Implementer builds the meshes.
+**Alternatives:** Treat skirt and rod as optional decoration outside the footprint. This contradicts REQ-VIS-006 as applied, which keeps every vertex inside the collider anyway. Follow the brief's spinner wording literally. `MechSet` disproves it.
+
+## #106 tester — Sim-neutrality golden from the main-branch generator
+
+**Decision:** `crates/pin_tablegen/tests/fixtures/mech_kit/main_nodes.digests` pins, for the mech_kit fixture and the four shipped tables, the `table.toml` (length, FNV-1a-64) and a per-primitive digest (name, positions, normals, uvs, indices, transform, material content, extras) of every node that `pin_tablegen::layout::generate` wrote at origin/main c569399, before mech drawing. It was produced by running that commit's unmodified generator in a scratch worktree. `mech_kit_shipped.rs` asserts that every node that is not a `mech:` / `visual:mech:` / `visual:magnet:` drawing equals the golden, in the same order and before every drawing, and that `table.toml` is byte-identical. The golden must be regenerated only for a reviewed change to pre-existing geometry, and never to absorb a mech change.
+**Rationale:** Brief requirement 8 asks for evidence against "the generation before mech drawing". The public API cannot turn mech drawing off, so the main-branch output is the only independent reference.
+**Alternatives:** Compare only with a generation of the same table without `[[mechs]]`. This is circular if the generator's pre-existing output depends on the drawing code.

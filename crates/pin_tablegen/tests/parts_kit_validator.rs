@@ -3,8 +3,8 @@
 //! rejects an undrawn collider, a visual that leaves its collider by more
 //! than 0.5 mm, and a ramp, wireform or deck that passes over a layer-0 wall
 //! lower than wall top + one ball diameter, naming the part; pending kinds
-//! (mechs, the floor, decks as drawn parts, ramp visuals, the backbox) are
-//! skipped silently; nothing panics.
+//! (the floor, decks as drawn parts, ramp visuals, the backbox; mechs since
+//! #106 are drawn and checked) are skipped silently; nothing panics.
 //!
 //! The scene is mutated in memory (MeshData is a plain struct); table changes
 //! are written back to the bundle's table.toml and reloaded with `load_table`
@@ -531,15 +531,17 @@ fn req_vis_006_deck_too_low_over_a_wall_is_rejected_naming_the_deck() {
 
 // ------------------------------------------------------------------ (e), (f)
 
-/// REQ-VIS-001 (e): kinds not yet covered are skipped silently: the bumper
-/// mech, the floor, a deck as a drawn part and a ramp's own visual give no
-/// error and no warning.
+/// REQ-VIS-001 (e): kinds not yet covered are skipped silently: the floor,
+/// a deck as a drawn part and a ramp's own visual give no error and no
+/// warning. (#106 moved mechs out of the pending kinds: the bumper mech is
+/// now drawn, as `mech:bumper_1.<part>`, and validates clean.)
 #[test]
 fn req_vis_001_pending_kinds_give_no_finding() {
     let (b, table, scene) = fixture_bundle("pending");
     assert!(table.manifest.mechs.iter().any(|m| m.id == "bumper_1"));
     assert!(has(&scene, "floor") && !has(&scene, "visual:floor"));
     assert!(!has(&scene, "visual:bumper_1"));
+    assert!(has(&scene, "mech:bumper_1.ring") && has(&scene, "mech:bumper_1.skirt"));
     let t = reload(&b, &table, |m| {
         m.splines
             .push(ramp("ramp_a", SplineKind::Wireform, 1, &OVER_WALL_0, 80.0));

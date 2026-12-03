@@ -51,11 +51,14 @@ fn geo() -> Scene {
 /// element: a base-table flipper or rollover, or a decoration detail
 /// (`visual:<owner>#<detail>`). The kit's own validator checks them against
 /// their colliders (`pin_tablegen::parts::validate_visuals`); the visual
-/// nodes of walls, posts and guides are still checked here.
+/// nodes of walls, posts and guides are still checked here. #106: a
+/// mech's moving parts (`mech:<id>.<part>`) draw a base-table mech, not a
+/// layout element (its details are `visual:mech:<id>#<detail>`).
 fn is_kit_decoration(name: &str) -> bool {
-    name.strip_prefix("visual:").is_some_and(|owner| {
-        owner.starts_with("flipper:") || owner.starts_with("rollover:") || owner.contains('#')
-    })
+    name.starts_with("mech:")
+        || name.strip_prefix("visual:").is_some_and(|owner| {
+            owner.starts_with("flipper:") || owner.starts_with("rollover:") || owner.contains('#')
+        })
 }
 
 /// A kit decoration (see [`is_kit_decoration`]) that does not belong to the
