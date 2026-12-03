@@ -178,6 +178,10 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
       reopening it; either makes the issue selectable again.
 5. **Red `main` (PROCESS.md P6 "Merge conditions", red-`main` ownership).** After the claim
    holds, and again whenever §7 finds `main`'s last push CI red, read `main`'s last push CI run.
+   If its only non-green jobs were cancelled before any step ran because no hosted runner was
+   acquired, it is a **runner hold**, not red (PROCESS.md P6). Do not file a fix issue and do not
+   wait. Re-run the failed jobs (at most once an hour, through `send_later`, never a sleep-poll)
+   and carry on, judging each held job by its last `main` push run that actually ran it.
    If it is red, check for (i) an open PR that fixes or reverts the failing run, and (ii) a fix
    issue for the failure with a governing claim (step 4's rules). If either exists, continue; your
    PR waits at §7 until `main` is green. If neither exists, take the fix first: claim the existing

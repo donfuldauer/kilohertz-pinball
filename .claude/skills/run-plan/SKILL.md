@@ -39,7 +39,9 @@ run nor a fix issue for it with a governing claim (`work-issue` §1 step 4), the
 issue this loop works: claim the existing fix issue, or create a `work-unit` fix issue for the
 failure under PROCESS.md P7 and claim it, and run `work-issue` on it ahead of every other
 candidate. Open PRs of other issues wait for it (their claims stay live) and resume once `main`
-is green. The fix is exempt from the reservations of every issue that waits on it (an open PR
+is green. A **runner hold** is not red: if every non-green job was cancelled before any step ran
+because no hosted runner was acquired, re-run the failed jobs (at most hourly) and keep working
+(PROCESS.md P6). The fix is exempt from the reservations of every issue that waits on it (an open PR
 waiting for `main` to be green, or an issue a session paused to take this fix, PR possibly not
 yet open) for the paths they share, and from the ordering wait behind them (`work-issue` §1 step
 4.3, red-`main` fix exception, and §2 below).
