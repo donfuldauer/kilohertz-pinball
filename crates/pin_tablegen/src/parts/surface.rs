@@ -15,12 +15,12 @@ pub(crate) fn vmax2(a: DVec2, b: DVec2) -> DVec2 {
 }
 
 /// Component-wise minimum.
-fn vmin3(a: DVec3, b: DVec3) -> DVec3 {
+pub(crate) fn vmin3(a: DVec3, b: DVec3) -> DVec3 {
     DVec3::new(min_f64(a.x, b.x), min_f64(a.y, b.y), min_f64(a.z, b.z))
 }
 
 /// Component-wise maximum.
-fn vmax3(a: DVec3, b: DVec3) -> DVec3 {
+pub(crate) fn vmax3(a: DVec3, b: DVec3) -> DVec3 {
     DVec3::new(max_f64(a.x, b.x), max_f64(a.y, b.y), max_f64(a.z, b.z))
 }
 

@@ -2,7 +2,11 @@
 
 use super::flipper::{Pose, pose};
 use super::kit::flipper_config;
-use super::surface::{Surface, segment_distance, vmax2, vmin2};
+use super::mechs::{
+    FLUSH_MM, MECH_FOOTPRINT_TOLERANCE_MM, MECH_PREFIX, MechCollider, binds_collider,
+    contact_parts, mech_collider, resolve_mech,
+};
+use super::surface::{Surface, segment_distance, vmax2, vmax3, vmin2, vmin3};
 use super::{
     BACKBOX_PREFIX, VISUAL_PREFIX, VISUAL_TOLERANCE_MM, VisualFinding, VisualReport, VisualRule,
 };
@@ -13,7 +17,8 @@ use pin_assets::{AssetError, GltfScene, LoadedTable, MeshData, Vfs, load_gltf, l
 use pin_core::builtin_profile;
 use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::parts::{PartKind, ResolvedPart};
-use pin_core::schema::table::{SplineKind, SwitchKind};
+use pin_core::schema::physics::MechDefaults;
+use pin_core::schema::table::{MechDef, SplineKind, SwitchKind};
 use pin_physics::world::CubicSpline;
 use std::collections::BTreeMap;
 
@@ -79,6 +84,26 @@ fn dist_mm(d: f64) -> String {
     } else {
         "infinitely far (no surface)".to_owned()
     }
+}
+
+/// `v` (m) in mm with two decimals.
+fn fmt_mm(v: f64) -> String {
+    format!("{:.2}", v * 1.0e3)
+}
+
+/// Axis-aligned bounds of `points` (`None` when empty or not finite).
+fn points_bounds(points: impl Iterator<Item = DVec3>) -> Option<(DVec3, DVec3)> {
+    let mut b: Option<(DVec3, DVec3)> = None;
+    for p in points {
+        if !p.is_finite() {
+            return None;
+        }
+        b = Some(match b {
+            Some((lo, hi)) => (vmin3(lo, p), vmax3(hi, p)),
+            None => (p, p),
+        });
+    }
+    b
 }
 
 /// `walls` or `posts` for a node named `walls[<n>]` / `posts[<n>]`.
@@ -455,6 +480,208 @@ impl<'a> Ctx<'a> {
                     TABLE_FILE,
                     format!("switches[{i}]"),
                     "rollover switch",
+                );
+            }
+        }
+    }
+
+    /// The nodes of mech `id`: its moving nodes `mech:<id>.<part>` (a part
+    /// without a `.`), `visual:mech:<id>` and its details, scene order.
+    fn mech_nodes(&self, id: &str) -> Vec<usize> {
+        let prefix = format!("{MECH_PREFIX}{id}.");
+        let owner = format!("{MECH_PREFIX}{id}");
+        let mut out: Vec<usize> = self
+            .by_name
+            .range(prefix.as_str()..)
+            .take_while(|(name, _)| name.starts_with(prefix.as_str()))
+            .filter(|(name, _)| {
+                let part = &name[prefix.len()..];
+                !part.is_empty() && !part.contains('.')
+            })
+            .map(|(_, &i)| i)
+            .collect();
+        out.extend(self.visual(&owner));
+        out.extend(self.details_of(&owner));
+        out.sort_unstable();
+        out.dedup();
+        out
+    }
+
+    /// Every `[[mechs]]` entry (not the backbox's): drawn, its contact
+    /// nodes' bounds equal to its collider's within
+    /// [`MECH_FOOTPRINT_TOLERANCE_MM`], and every vertex of its nodes
+    /// inside its collider grown by [`VISUAL_TOLERANCE_MM`] or flush
+    /// (at most [`FLUSH_MM`] above its playfield).
+    fn mechs(&mut self) {
+        let defaults = MechDefaults::default();
+        let manifest = &self.table.manifest;
+        for (i, def) in manifest.mechs.iter().enumerate() {
+            if def.id.starts_with(BACKBOX_PREFIX) {
+                continue;
+            }
+            let owner = format!("{MECH_PREFIX}{}", def.id);
+            let nodes = self.mech_nodes(&def.id);
+            if nodes.is_empty() {
+                let glb = self.glb.clone();
+                self.push(
+                    VisualRule::UndrawnCollider,
+                    &owner,
+                    TABLE_FILE,
+                    format!("mechs[{i}]"),
+                    format!(
+                        "mech `{owner}` has no visual node (`{owner}.<part>` or \
+                         `{VISUAL_PREFIX}{owner}#<detail>`) in {glb} (REQ-VIS-001: every \
+                         mechanism is drawn)"
+                    ),
+                );
+                continue;
+            }
+            // A mech the solver refuses has no collider to agree with (the
+            // loader reports it).
+            let Ok(resolved) = resolve_mech(def, &defaults) else {
+                continue;
+            };
+            let floor = resolved.position_m[2];
+            let collider = mech_collider(&resolved);
+            let bound: Vec<usize> = match collider {
+                MechCollider::Bound => self
+                    .scene
+                    .meshes
+                    .iter()
+                    .enumerate()
+                    .filter(|(_, m)| {
+                        m.extras.collider && binds_collider(def.kind, &def.id, &m.name)
+                    })
+                    .map(|(k, _)| k)
+                    .collect(),
+                _ => Vec::new(),
+            };
+            let bound_tris: Vec<[DVec3; 3]> = bound
+                .iter()
+                .flat_map(|&k| world_tris(&self.scene.meshes[k]))
+                .collect();
+            let target = match collider {
+                MechCollider::Bound if !bound_tris.is_empty() => {
+                    points_bounds(bound_tris.iter().flatten().copied())
+                }
+                c => c
+                    .bounds()
+                    .map(|(lo, hi)| (DVec3::from_array(lo), DVec3::from_array(hi))),
+            };
+            if let Some(target) = target {
+                self.mech_footprint(i, def, &owner, target);
+            }
+            let surface = (!bound_tris.is_empty()).then(|| Surface::new(bound_tris, TOL_M));
+            self.mech_vertices(&owner, &nodes, &collider, surface.as_ref(), floor);
+        }
+    }
+
+    /// The bounds of the contact nodes of mech `def` against `target`.
+    fn mech_footprint(&mut self, i: usize, def: &MechDef, owner: &str, target: (DVec3, DVec3)) {
+        let tol = f64::from(MECH_FOOTPRINT_TOLERANCE_MM) * 1.0e-3 + HEIGHT_SLACK_M;
+        let mut union: Option<(DVec3, DVec3)> = None;
+        let mut first = None;
+        for part in contact_parts(def.kind) {
+            let name = format!("{owner}.{part}");
+            let Some(&k) = self.by_name.get(name.as_str()) else {
+                self.push(
+                    VisualRule::ColliderVisualMismatch,
+                    owner,
+                    TABLE_FILE,
+                    format!("mechs[{i}]"),
+                    format!(
+                        "mech `{owner}` has no contact node `{name}`: its collider is not drawn \
+                         (REQ-VIS-001)"
+                    ),
+                );
+                return;
+            };
+            first.get_or_insert(k);
+            if let Some(b) = points_bounds(world_points(&self.scene.meshes[k]).into_iter()) {
+                union = Some(match union {
+                    Some((lo, hi)) => (vmin3(lo, b.0), vmax3(hi, b.1)),
+                    None => b,
+                });
+            }
+        }
+        let Some(k) = first else {
+            return;
+        };
+        let parts = contact_parts(def.kind)
+            .iter()
+            .map(|p| format!("`{owner}.{p}`"))
+            .collect::<Vec<_>>()
+            .join(" + ");
+        let Some((lo, hi)) = union else {
+            self.mismatch(
+                owner,
+                k,
+                format!("the contact nodes {parts} of mech `{owner}` have no vertex"),
+            );
+            return;
+        };
+        let (tlo, thi) = target;
+        let faces = [
+            ("-x", lo.x, tlo.x),
+            ("-y", lo.y, tlo.y),
+            ("-z", lo.z, tlo.z),
+            ("+x", hi.x, thi.x),
+            ("+y", hi.y, thi.y),
+            ("+z", hi.z, thi.z),
+        ];
+        if let Some((face, v, c)) = faces
+            .into_iter()
+            .find(|(_, v, c)| (v - c).abs().is_nan() || (v - c).abs() > tol)
+        {
+            self.mismatch(
+                owner,
+                k,
+                format!(
+                    "the {face} face of the contact nodes {parts} of mech `{owner}` is at {} mm, \
+                     {} from its collider's {} mm (more than {MECH_FOOTPRINT_TOLERANCE_MM} mm)",
+                    fmt_mm(v),
+                    dist_mm((v - c).abs()),
+                    fmt_mm(c)
+                ),
+            );
+        }
+    }
+
+    /// Every vertex of the mech's nodes inside its collider grown by the
+    /// tolerance, or flush with its playfield (REQ-VIS-006).
+    fn mech_vertices(
+        &mut self,
+        owner: &str,
+        nodes: &[usize],
+        collider: &MechCollider,
+        bound: Option<&Surface>,
+        floor: f64,
+    ) {
+        let flush = floor + f64::from(FLUSH_MM) * 1.0e-3 + HEIGHT_SLACK_M;
+        for &k in nodes {
+            let m = &self.scene.meshes[k];
+            let name = m.name.clone();
+            let points = world_points(m);
+            let inside = |p: DVec3| {
+                if p.z <= flush {
+                    return true;
+                }
+                match (collider.outside_distance(p.to_array()), bound) {
+                    (Some(d), _) => d <= TOL_M + HEIGHT_SLACK_M,
+                    (None, Some(s)) => s.near(p),
+                    (None, None) => false,
+                }
+            };
+            if let Some(v) = points.iter().position(|&p| !inside(p)) {
+                self.mismatch(
+                    owner,
+                    k,
+                    format!(
+                        "vertex {v} of `{name}` at {} is neither within {VISUAL_TOLERANCE_MM} mm \
+                         of the collider of `{owner}` nor flush (at most {FLUSH_MM} mm above its \
+                         playfield) (REQ-VIS-006: nothing is drawn where the ball can go)",
+                        mm(points[v])
+                    ),
                 );
             }
         }
@@ -914,6 +1141,7 @@ pub(super) fn validate_with_budget(
     ctx.guides();
     ctx.flippers();
     ctx.rollovers();
+    ctx.mechs();
     ctx.pass_through();
     let mut errors = ctx.errors;
     errors.sort_by(|a, b| (&a.file, &a.path, &a.message).cmp(&(&b.file, &b.path, &b.message)));

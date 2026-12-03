@@ -151,7 +151,13 @@ fn b2_output_within_gltf_budgets() {
     };
     assert_eq!(visual("visual:walls["), 1);
     assert_eq!(visual("visual:posts["), 2 * 2000);
-    let base_parts = visual("visual:flipper:") + visual("visual:rollover:");
+    // #106: and its mechs and magnets theirs.
+    let base_parts = visual("visual:flipper:")
+        + visual("visual:rollover:")
+        + visual("mech:")
+        + visual("visual:mech:")
+        + visual("visual:magnet:");
+    assert!(visual("mech:") > 0 && visual("visual:magnet:") > 0);
     assert_eq!(scene.meshes.len(), 2002 + 1 + 2 * 2000 + base_parts);
     assert!(scene.meshes.len() <= pin_assets::GltfLimits::default().max_meshes);
     std::fs::remove_dir_all(dir).unwrap();
