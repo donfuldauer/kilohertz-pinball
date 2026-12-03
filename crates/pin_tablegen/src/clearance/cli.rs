@@ -1,23 +1,30 @@
 //! `pin_tablegen validate <bundle>`: loads a bundle and runs the clearance
-//! validator.
+//! validator and the parts kit's visual rules (`crate::parts`).
 
 use super::{ClearanceReport, validate_bundle};
 use crate::layout::CliError;
+use crate::parts::{VisualReport, VisualRule};
 use pin_assets::{AssetError, Vfs};
 use std::path::Path;
+
+/// Visual rules `crate::parts` reports that `pin_tablegen validate` does
+/// not fail a bundle on yet (DECISIONS.md "#104 — REQ-VIS-006 pass-through
+/// rule stopped in `pin_tablegen validate`").
+const ENFORCE_LATER: &[VisualRule] = &[VisualRule::DrawnPassThrough];
 
 /// Usage text of the `validate` subcommand.
 pub const VALIDATE_USAGE: &str = "usage: pin_tablegen validate <bundle_dir_or_.pinbundle>";
 
 /// Runs `pin_tablegen validate` with `args` (the arguments after
-/// `validate`). On success (the bundle loads and every declared ball fits)
-/// returns a summary line followed by one `warning: ...` line per
-/// clearance warning.
+/// `validate`). On success (the bundle loads, every declared ball fits and
+/// every covered collider is drawn where it is, `crate::parts`) returns a
+/// summary line followed by one `warning: ...` line per clearance warning.
 ///
 /// # Errors
 /// [`CliError::Usage`] (exit code 2) for bad arguments;
-/// [`CliError::Failed`] (exit code 1) listing every load error or
-/// clearance error, one `file: path: message` per line.
+/// [`CliError::Failed`] (exit code 1) listing every load error, clearance
+/// error or visual error (merged, sorted by file and path), one
+/// `file: path: message` per line.
 pub fn run_validate_cli(args: &[String]) -> Result<String, CliError> {
     let (mut out, warnings) = validate_cli_output(args)?;
     for w in warnings {
@@ -61,18 +68,35 @@ pub fn validate_cli_output(args: &[String]) -> Result<(String, Vec<String>), Cli
     };
     let vfs = Vfs::open(path).map_err(fail)?;
     let report = validate_bundle(&vfs).map_err(fail)?;
-    summarize(path, report)
+    let mut visuals = crate::parts::validate_bundle(&vfs).map_err(fail)?;
+    // REQ-VIS-006 pass-through is not enforced here yet: three shipped
+    // tables trip it (DECISIONS.md "#104 — REQ-VIS-006 pass-through rule
+    // stopped in `pin_tablegen validate`"); `crate::parts` still reports it.
+    visuals.errors.retain(|e| !ENFORCE_LATER.contains(&e.rule));
+    summarize(path, report, visuals)
 }
 
 fn usage(m: &str) -> CliError {
     CliError::Usage(format!("{m}\n{VALIDATE_USAGE}"))
 }
 
-fn summarize(path: &Path, report: ClearanceReport) -> Result<(String, Vec<String>), CliError> {
-    if !report.is_ok() {
+fn summarize(
+    path: &Path,
+    report: ClearanceReport,
+    visuals: VisualReport,
+) -> Result<(String, Vec<String>), CliError> {
+    if !report.is_ok() || !visuals.is_ok() {
+        // Clearance errors first, then visual errors; a stable sort by
+        // (file, path) keeps each validator's own order within one path.
+        let mut errors: Vec<_> = report
+            .errors
+            .iter()
+            .map(|e| e.to_validation_error())
+            .chain(visuals.errors.iter().map(|e| e.to_validation_error()))
+            .collect();
+        errors.sort_by(|a, b| (&a.file, &a.path).cmp(&(&b.file, &b.path)));
         return Err(CliError::Failed(
-            report
-                .errors
+            errors
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
