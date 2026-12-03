@@ -392,26 +392,30 @@ fn req_feel_001_instant_coil_accepted_negative_or_nan_rejected() {
     }
 }
 
-/// REQ-FEEL-001: the documented error of a bad coil constant: "Non-finite
-/// or negative tuning values are rejected with `FlipperError::OutOfRange`"
-/// (brief; `FlipperSet::with_tuning` rustdoc: "a non-finite or negative
-/// tuning value is reported as `FlipperError::OutOfRange`").
+/// REQ-FEEL-001: a bad coil constant is rejected by kind (brief B2
+/// deliverable 1e, "negative or NaN values are rejected"; `FlipperError`
+/// docs): NaN is `FlipperError::NonFinite`, a negative value is
+/// `FlipperError::OutOfRange`, and the field names the offending constant
+/// (`tuning.coil_rise_s` or `tuning.coil_fall_s`).
 #[test]
-fn req_feel_001_bad_coil_constant_is_out_of_range() {
+fn req_feel_001_bad_coil_constant_is_rejected_by_kind() {
     let cfg = [left_cfg([0.0, 0.0, 0.0])];
-    let mut bad_variant = Vec::new();
+    let mut wrong = Vec::new();
     for bad in BAD_VALUES {
         for (which, tun) in bad_tunings(bad) {
+            let want = if which == "rise" {
+                "tuning.coil_rise_s"
+            } else {
+                "tuning.coil_fall_s"
+            };
             match FlipperSet::with_tuning(&cfg, tun) {
-                Err(FlipperError::OutOfRange { .. }) => {}
-                other => bad_variant.push(format!("{which} = {bad}: {other:?}")),
+                Err(FlipperError::NonFinite { field, .. }) if bad.is_nan() && field == want => {}
+                Err(FlipperError::OutOfRange { field, .. }) if !bad.is_nan() && field == want => {}
+                other => wrong.push(format!("{which} = {bad}: {other:?}")),
             }
         }
     }
-    assert!(
-        bad_variant.is_empty(),
-        "expected OutOfRange: {bad_variant:?}"
-    );
+    assert!(wrong.is_empty(), "wrong error kind or field: {wrong:?}");
 }
 
 // --- 1f: property test ----------------------------------------------------
