@@ -468,7 +468,17 @@ explicitly on a gate review PR.)
      a re-sync;
    - `main`'s last push CI is green; if it is red, only a PR that fixes or reverts the failing
      `main` run may merge (it must still meet every other condition here), and all other merges
-     stay blocked until `main` is green. **Red-`main` ownership:** a session that finds `main`'s
+     stay blocked until `main` is green. **Runner hold (not red):** a job of `main`'s push run
+     that ended `cancelled` with no step run because GitHub never assigned it a hosted runner
+     (annotation "The job was not acquired by Runner ...") has not run, so it has not failed. If
+     every non-green job of the run is such a job, `main` is not red: no fix issue is filed and
+     merges are not blocked. Instead, each such job is judged by its latest attempt on an earlier
+     `main` push run in which it did run, and it must have passed there. Any session that sees a
+     runner hold re-runs the run's failed jobs (`gh api -X POST
+     repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`) at most once an hour, using
+     `send_later` or the next §7 check and never a sleep-poll. The next `main` push run re-runs
+     the job anyway. A held job that then runs and fails makes `main` red as usual.
+     **Red-`main` ownership:** a session that finds `main`'s
      last push CI red checks for (i) an open PR that fixes or reverts the failing run, and (ii) a
      fix issue for the failure with a live governing claim (P1 claim rules). If neither exists,
      it takes the fix first: it claims the existing fix issue, or creates a `work-unit` fix issue
