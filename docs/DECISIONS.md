@@ -12081,3 +12081,24 @@ was wrong.
 **Alternatives.** (i) Keep the break and release only keys that began after the press end:
 rejected, it still cuts holds. (ii) Pad `PRESS_END_MARGIN`: rejected, slip is unbounded.
 (iii) Clamp the hold in the plan: rejected, the plan stays a pure function of seed and span.
+
+## #244 KP-115 — a timed-out non-gating job does not make main red
+
+**Decision.** Under PROCESS.md P6 ("`main`'s last push CI is green"), `main` counts as green when
+every job without `continue-on-error` succeeded, even if a `continue-on-error` job timed out and
+the run reports `cancelled`. This is the ruling the #130 session applied on 2026-11-26, with
+precedent PR #235 (merged after e87b2c7) and PR #237 (merged after bd6761e): the `coverage` job
+timed out at 45 minutes on both and every gating job passed. The fix is also made: `coverage` is
+now a per-crate matrix (seven legs, `fail-fast: false`, 30-minute timeout each), so the runs
+conclude `success`. The ruling stays as the fallback for any future timed-out non-gating job.
+
+**Rationale.** A `continue-on-error` job is non-gating by design (D40, DEVELOPMENT.md CI table).
+Counting its timeout as red would block every merge on a job whose result gates nothing; the
+run-level `cancelled` is cosmetic. The single job had grown to 37-41 minutes against a 45-minute
+cap, so a split gives real headroom.
+
+**Alternatives.** (i) Raise the timeout only: rejected, the 37-41 minute trend is only 4-5 minutes
+under the cap and grows with the test suite, and 45 is the repository maximum asserted in spec_ci.
+(ii) Cache the instrumented build only: rejected, the cost is the instrumented test run, not
+dependency compilation. (iii) Treat `cancelled` as red: rejected, it blocks merges for a
+non-gating job.
