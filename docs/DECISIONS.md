@@ -12264,3 +12264,127 @@ nothing beyond what wasmtime needs and what a wasmi `Caller` provides in the sam
 **Alternatives.** Two-phase functions (check, then look up) called by each glue: rejected, each
 engine would have to repeat the order. A closure parameter per operation: same content, harder to
 read.
+
+## #171 KP-077 — recorded-game traffic in spec_instr_fuel_exact
+
+**Decision.** `spec_instr_fuel_exact` drives the three production rules modules with seeded
+synthetic game traffic instead of the recorded wasm-port games: per (table, seed), `on_init`, then
+20 000 ticks, each with 0-3 `on_switch_edge` calls (half on the switch numbers read from the
+table's `table.toml`, half anywhere in 0..=255; mostly alternating edges) and an `on_tick`, for
+three seeds. Every callback must use exactly the same fuel on the instrumented module as on native
+wasmtime, and the host stub's call log (function, argument and result bits) must be equal callback
+by callback, so equal fuel is over the same path. The stub is deterministic: a seeded `Pcg32`, a
+tick counter, and `id_of` mapping a table switch name to its number and any other name to an
+FNV-1a hash of (kind, bytes) in 0..64, charging `len + 1` after the kind and bounds checks.
+
+**Rationale.** The recorded games live in pin_app (pin_sim `Simulation` plus recorded events);
+pin_script cannot depend on pin_sim or pin_app (dependency direction, R1), and the instrumented
+module is not wired into a backend until later units, so the recordings cannot replay through it
+yet. Seeded traffic over the same callbacks, with a log equality check, exercises the same rules
+code deterministically (R3).
+
+**Alternatives.** Export the recorded callback sequences from pin_app into a fixture: a cross-crate
+change outside this unit's owned paths; it can be added as a follow-up once the instrumented
+module backs the wasmi backend. Replay through `WasmScriptBackend`: not possible, the backend does
+not run instrumented modules yet.
+
+## #171 KP-077 — Instrumentation input, errors and layout
+
+**Decision.** `instrument(bin, &Config)` takes binary modules only (`\0asm`), runs the pre-compile
+scan (`check_limits`) first, validates with the engine's proposal set (`prescan::FEATURES`) and
+returns `Err(String)` (short message) for anything it does not take: non-binary input, a module
+the scan or the validator rejects, non-function imports, and `externref` anywhere (see the next
+entry). It never panics. Custom sections are dropped; every other section is kept (imports,
+tables, memories, elements, data verbatim; types, functions, globals, exports and code rebuilt
+with the additions; the start and data-count sections re-emitted). Operators are copied as their
+original bytes (no index shifts), so the rewriter needs no `wasm-encoder` `reencode` (that module
+needs `wasm-encoder`'s `wasmparser` feature, which `--no-default-features` builds do not get).
+Layout: `instrument/mod.rs` (API, parse, encode, helpers), `fuel.rs` (cost model, flush and check
+rules, static out-of-bounds rule), `consts.rs` (Cranelift SSA emulation), `rewrite.rs` (per
+function emission and block replay), `tests/` (unit and differential tests).
+
+**Rationale.** The pre-scan bounds every count the rewrite's work depends on (operators, blocks,
+locals × edges), so the rewrite does bounded work on untrusted bytes (R11) and accepts exactly
+the modules the native backend would compile. `String` errors are what the fixed API names.
+
+**Alternatives.** Accept WAT text: not needed (the loader converts first) and the `wat` crate is
+native-only. Keep custom sections: they carry no semantics and are untrusted bytes.
+
+## #171 KP-077 — Exact SSA emulation for bulk-size constants; externref rejected
+
+**Decision.** Whether a bulk operation's size is a compile-time constant is decided by a faithful
+emulation of `cranelift-frontend` 0.137's SSA builder (`ssa.rs`: block predecessors in declaration
+order, `swap_remove` on a changed jump, sealing, single-predecessor shortcuts, the explicit-stack
+lookup state machine, trivial-parameter aliasing, the zero constant for undefined variables) over
+a replay of the blocks wasmtime 50.0.1 creates: the Wasm control constructs (`code_translator.rs`,
+including the unreachable-code paths and `br_table` intermediate blocks), every fuel check
+(`out_of_gas` / continuation), the lazy funcref-table diamond (`table.get`, `call_indirect`, the
+source side of `table.copy`), the element loops of `table.fill`, `table.copy`, `table.init` and
+`table.grow`, and the success paths of deferred `memory.grow` / `table.grow`. Immutable globals
+initialised by one integer constant count as constants (wasmtime's `get_const_value_for_global`).
+Modules that use `externref` (types, tables, globals, locals, element segments, `ref.null extern`,
+typed `select`) are rejected with `Err`.
+
+**Rationale.** The spike's snapshot model (merge equal values, alias trivial loop parameters)
+disagreed with native wasmtime, found by the random-program differential test: Cranelift keeps a
+block parameter whose lookup reaches a still-pending parameter around a cycle, so a constant local
+is no longer constant after a `table.copy` (whose element loop runs through the lazy-init
+diamond), or after a loop with a back edge when the local was not read inside the loop (the
+lookup enters the cycle at the fuel check's join below the header); a local read inside the loop
+does keep its constant. Only replaying the same blocks and lookups gives the same answer in every
+case. `externref` uses are translated with garbage-collector barriers (more blocks, and a
+collector-dependent shape); rules modules never use `externref` (the host API has none).
+
+**Alternatives.** Keep the spike's model and accept rare mismatches: rejected (REQ-WEB-006 asks
+for equal fuel on every callback). Model the GC barrier blocks: large, collector-specific, and no
+rules module needs it; can be added if an ABI change ever allows `externref`.
+
+## #171 KP-077 — Fuel variable and save points
+
+**Decision.** Each instrumented function keeps the fuel left in a local `i64` (wasmtime's
+`fuel_var`): loaded from the exported fuel global on entry and after each call, flushed at the
+`fuel_before_op` points, and stored back to the global only where wasmtime stores its variable
+(before `call`, `call_indirect`, `return`, `unreachable`, a statically out-of-bounds access, on
+the out-of-fuel path, and at the function's exit; the body is wrapped in one result-typed `block`
+so branches to the function label reach the exit store). The exported `get_fuel` helper returns the
+global as is (it may be below 0 after an overdraw or a fuel trap); the host clamps at 0 when it
+wants wasmtime's `Store::get_fuel` value (`fuel.saturating_sub(get_fuel)`). Unreachable code includes
+the code after a load or store whose `offset + size` exceeds the memory's largest size
+(`bounds_checks.rs` unconditional trap). `table.grow` is a bulk operation too (wasmtime charges 1
+per element).
+
+**Rationale.** With the flush going straight to the global (the brief's wording), a callback that
+traps without a fuel trap (division by zero, out-of-bounds access) would leave more fuel used in
+the global than native wasmtime's store shows; with wasmtime's own save points the global equals
+the store at every point the host can observe, traps included. `get_fuel` and the fuel global
+report the same value (the brief names both "fuel left").
+
+**Alternatives.** Flush to the global directly: equal on every non-trapping path, different after
+dynamic traps. Saturate in `get_fuel`: makes the helper and the global disagree after an overdraw.
+
+## #171 KP-077 — Start function and Config
+
+**Decision.** The start function stays in the start section and is instrumented like any other
+function; it runs at instantiation from the fuel global's initial value `Config::start_fuel`
+(`Config::engine(f)` = `f - 1`, saturating; wasmtime's start-up code charges 1 for its call).
+Exporting and deferring the start function is the later start unit (W14).
+
+**Rationale.** Brief: instrumented like any function, runs from `start_fuel`.
+
+**Alternatives.** Export it now: out of scope for this unit.
+
+## #171 KP-077 — Random modules for the differential property test
+
+**Decision.** The differential property test (instrumented vs native fuel on random modules) uses
+a structured random-program generator driven by proptest bytes (nested blocks, loops, ifs, every
+branch form, calls, host charges, `call_indirect`, `table.get` / `table.set`, every bulk operator
+with sizes from constants, locals, globals and loads, early returns, static and dynamic traps,
+unreachable code), not wasm-smith.
+
+**Rationale.** wasm-smith's input is `arbitrary::Unstructured`, and `arbitrary` (pinned in the
+workspace) is not a dev-dependency of `pin_script`; `Cargo.toml` is outside this unit's owned
+paths. The generator targets exactly the constructs the fuel rules depend on, which wasm-smith
+reaches only rarely, and found the SSA divergence recorded above.
+
+**Alternatives.** Add `arbitrary.workspace = true` to `pin_script`'s dev-dependencies and a
+wasm-smith-based property test as well (requested from the Orchestrator).
