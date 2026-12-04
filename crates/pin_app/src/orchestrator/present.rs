@@ -2690,11 +2690,9 @@ mod tests {
     /// for the `wgpu::Surface` (R5).
     mod handback {
         use super::super::{spawn_handing_back, stop_and_take};
-        use crate::orchestrator::handoff::{
-            HANDOFF_SLOTS, Handoff, JoinClock, Outcome, RealClock, TakeFree,
-        };
+        use crate::orchestrator::handoff::{HANDOFF_SLOTS, Handoff, JoinClock, Outcome, TakeFree};
         use crate::orchestrator::presenter::HandBack;
-        use pin_render::gpu::{PRESENTER_JOIN_TIMEOUT, WindowGuard};
+        use pin_render::gpu::WindowGuard;
         use std::sync::Arc;
         use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
         use std::sync::mpsc::channel;
@@ -2767,6 +2765,22 @@ mod tests {
             }
         }
 
+        /// A clock that never expires, yielding between polls: for stops
+        /// whose body is certain to end (a normal stop, a panic), so the
+        /// join cannot time out and detach the thread however loaded the
+        /// machine is (R6: no wall clock; the body ending is the bound).
+        struct Patient;
+
+        impl JoinClock for Patient {
+            fn expired(&mut self) -> bool {
+                false
+            }
+
+            fn wait(&mut self) {
+                std::thread::yield_now();
+            }
+        }
+
         /// A clock that expires after `0` waits, yielding between polls.
         struct Ticks(u32);
 
@@ -2804,12 +2818,8 @@ mod tests {
             )
             .expect("spawn");
             post_one(presenter.handoff());
-            let back = stop_and_take(
-                &mut presenter,
-                &handback,
-                &mut RealClock::new(PRESENTER_JOIN_TIMEOUT),
-            )
-            .expect("a joined presenter hands its surface back");
+            let back = stop_and_take(&mut presenter, &handback, &mut Patient)
+                .expect("a joined presenter hands its surface back");
             assert_eq!(rig.drops.load(Ordering::SeqCst), 0, "not dropped yet");
             assert!(handback.take().is_none(), "taken once");
             drop(presenter);
@@ -2866,11 +2876,7 @@ mod tests {
             } = rig;
             // Drop the rig's guard: the thread's clone is the last one.
             drop(guard);
-            let back = stop_and_take(
-                &mut presenter,
-                &handback,
-                &mut RealClock::new(PRESENTER_JOIN_TIMEOUT),
-            );
+            let back = stop_and_take(&mut presenter, &handback, &mut Patient);
             assert!(back.is_none(), "a panicked presenter hands nothing back");
             assert!(presenter.handoff().is_closed());
             assert_eq!(drops.load(Ordering::SeqCst), 1, "dropped while unwinding");

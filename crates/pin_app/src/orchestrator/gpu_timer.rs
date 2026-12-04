@@ -616,5 +616,103 @@ mod tests {
             drop(again.into_profiler());
             assert_eq!(reader.snapshot().gpu_frame.count, 2 + timed);
         }
+
+        /// The grey-box table's visuals (the bundle is built as
+        /// `tests/support` does), on an 8 MiB stack.
+        fn greybox_visuals() -> crate::orchestrator::TableVisuals {
+            use pin_assetgen::{TableMeta, generate_kit};
+            use pin_core::schema::table::TableManifest;
+            use pin_tablegen::layout::parse_layout;
+            use pin_tablegen::{generate, write_bundle};
+            std::thread::Builder::new()
+                .stack_size(8 << 20)
+                .spawn(|| {
+                    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                        .join("../../tables/greybox");
+                    let out = std::env::temp_dir()
+                        .join(format!("pin_app_gpu_timer_unit_{}", std::process::id()));
+                    let _ = std::fs::remove_dir_all(&out);
+                    std::fs::create_dir_all(&out).unwrap();
+                    let layout_text = std::fs::read_to_string(src.join("layout.toml")).unwrap();
+                    let table_text = std::fs::read_to_string(src.join("table.toml")).unwrap();
+                    let layout = parse_layout(&layout_text).unwrap();
+                    let base = TableManifest::from_toml_str(&table_text).unwrap();
+                    write_bundle(&generate(&layout, &base).unwrap(), &out).unwrap();
+                    for f in [
+                        "rules.lua",
+                        "backglass.toml",
+                        "layout.toml",
+                        "glass.toml",
+                        "display/scene_attract.toml",
+                        "display/scene_score.toml",
+                        "display/scene_game_over.toml",
+                        "display/scene_powerball_mania.toml",
+                    ] {
+                        let to = out.join(f);
+                        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+                        std::fs::copy(src.join(f), &to).unwrap();
+                    }
+                    let hex = |c: &str| {
+                        let h = c.trim_start_matches('#');
+                        let b = |i: usize| u8::from_str_radix(&h[i..i + 2], 16).unwrap();
+                        [b(0), b(2), b(4)]
+                    };
+                    let meta = TableMeta {
+                        title: base.meta.name.clone(),
+                        palette: base.meta.palette.iter().map(|c| hex(c)).collect(),
+                        seed: 0,
+                    };
+                    generate_kit(&meta, &out).unwrap();
+                    let checked = crate::orchestrator::validate_table(&out).unwrap();
+                    crate::orchestrator::TableVisuals::of(&checked)
+                })
+                .expect("spawn")
+                .join()
+                .unwrap_or_else(|e| std::panic::resume_unwind(e))
+        }
+
+        /// SPEC §4 Subphase 5.4 item 4 / #232 deliverable 3:
+        /// `AppSurfaces::take_gpu_timer` is `None` before a timer is set,
+        /// removes the timer `set_gpu_timer` installed (so
+        /// `gpu_timer()` is `None` afterwards), and the taken timer still
+        /// gives its profiler writer back through `into_profiler`.
+        #[test]
+        fn app_surfaces_take_gpu_timer_removes_the_timer_and_keeps_its_profiler() {
+            use crate::orchestrator::AppSurfaces;
+            use crate::orchestrator::TableRenderOptions;
+            use pin_render::gpu::SurfaceOptions;
+            let Some(ctx) = ctx() else { return };
+            let visuals = greybox_visuals();
+            let mut surfaces = AppSurfaces::new(
+                ctx,
+                Vec::new(),
+                SurfaceOptions {
+                    vrr: false,
+                    force_presenter_thread: false,
+                },
+                &visuals,
+                TableRenderOptions::default(),
+            )
+            .expect("an empty AppSurfaces");
+            assert!(surfaces.take_gpu_timer().is_none(), "no timer set yet");
+            let Profiler {
+                mut present,
+                reader,
+                ..
+            } = Profiler::new();
+            present.record_frame_ns(1_000);
+            let Ok(timer) = GpuFrameTimer::try_new(ctx, present) else {
+                println!("[gpu_timer] SKIP take_gpu_timer: no TIMESTAMP_QUERY");
+                return;
+            };
+            surfaces.set_gpu_timer(timer);
+            assert!(surfaces.gpu_timer().is_some());
+            let taken = surfaces.take_gpu_timer().expect("the timer set");
+            assert!(surfaces.gpu_timer().is_none(), "taken out of the surfaces");
+            assert!(surfaces.take_gpu_timer().is_none(), "taken once");
+            let mut back = taken.into_profiler();
+            back.record_frame_ns(2_000);
+            assert_eq!(reader.snapshot().gpu_frame.count, 2);
+        }
     }
 }
