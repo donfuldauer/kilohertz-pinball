@@ -10,8 +10,15 @@
 //! plain arithmetic operator) and the number of blocks Cranelift expands it
 //! into. Operators not listed in [`op_cost`] fall into the most expensive
 //! class.
+//!
+//! The scan is engine-neutral (#164 KP-070, #170 KP-076): it reads the
+//! module with `wasmparser` only, names no engine type and builds with every
+//! feature set; only the WAT-to-binary step needs the `wasmtime` feature
+//! (the `wat` crate). It returns an error, never panics, on arbitrary bytes
+//! (R11).
 
-use super::{EXPORT_NAMES, load};
+use super::abi::EXPORT_NAMES;
+use super::load;
 use pin_core::ScriptError;
 use std::borrow::Cow;
 use std::fmt;
@@ -836,5 +843,65 @@ mod tests {
         assert_eq!(truncated("éééé", 6), "é…");
         assert_eq!(truncated("éééé", 7), "éé…");
         assert!(truncated(&"x".repeat(10_000), MAX_ERROR_BYTES).len() <= MAX_ERROR_BYTES);
+    }
+
+    /// A small valid module: one type, one function with a loop, a memory,
+    /// a data segment and an export.
+    const SEED: &[u8] = &[
+        0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00, // header
+        0x01, 0x05, 0x01, 0x60, 0x00, 0x01, 0x7f, // type: () -> i32
+        0x03, 0x02, 0x01, 0x00, // function 0: type 0
+        0x05, 0x03, 0x01, 0x00, 0x01, // memory 1 page
+        0x07, 0x07, 0x01, 0x03, b'r', b'u', b'n', 0x00, 0x00, // export "run"
+        0x0a, 0x09, 0x01, 0x07, 0x00, 0x03, 0x40, 0x0b, 0x41, 0x2a,
+        0x0b, // code: loop end, i32.const 42, end
+        0x0b, 0x07, 0x01, 0x00, 0x41, 0x00, 0x0b, 0x01, 0x78, // data "x" at 0
+    ];
+
+    /// The seed module is accepted, so the mutation test below starts from
+    /// a module that gets through every check.
+    #[test]
+    fn seed_module_is_valid() {
+        let u = check_limits(SEED).unwrap();
+        assert_eq!((u.functions, u.exports, u.max_loop_nesting), (1, 1, 1));
+        assert_eq!(u.init_fuel, 1 + 1 + 1);
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(1024))]
+
+        /// R11, D25: the pre-scan returns, never panics, on arbitrary bytes,
+        /// on arbitrary bytes after a valid header, and on a valid module
+        /// with random bytes overwritten, inserted or cut off.
+        #[test]
+        fn prescan_never_panics_r11(
+            raw in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..512),
+            edits in proptest::collection::vec(
+                (proptest::prelude::any::<usize>(), proptest::prelude::any::<u8>(), 0u8..3),
+                1..8,
+            ),
+            cut in proptest::prelude::any::<usize>(),
+        ) {
+            let _ = check_limits(&raw);
+            let mut with_header = SEED[..8].to_vec();
+            with_header.extend_from_slice(&raw);
+            let _ = check_limits(&with_header);
+            let mut m = SEED.to_vec();
+            for (i, b, how) in edits {
+                let i = i % m.len();
+                match how {
+                    0 => m[i] = b,
+                    1 => m.insert(i, b),
+                    _ => {
+                        m.remove(i);
+                    }
+                }
+                if m.is_empty() {
+                    m.push(b);
+                }
+            }
+            let _ = check_limits(&m);
+            let _ = check_limits(&m[..cut % (m.len() + 1)]);
+        }
     }
 }
