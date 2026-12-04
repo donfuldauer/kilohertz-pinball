@@ -665,7 +665,8 @@ static void rehash (lua_State *L, Table *t, const TValue *ek) {
 
 
 Table *luaH_new (lua_State *L) {
-  GCObject *o = luaC_newobj(L, LUA_VTABLE, sizeof(Table));
+  GCObject *o = luaC_newobjl(L, LUA_VTABLE, sizeof(Table),
+                             KHZL_TABLE);  /* KHZ 33 */
   Table *t = gco2t(o);
   khz_setid(G(L), t);  /* KHZ 34 */
   t->metatable = NULL;
@@ -680,7 +681,7 @@ Table *luaH_new (lua_State *L) {
 void luaH_free (lua_State *L, Table *t) {
   freehash(L, t);
   luaM_freearray(L, t->array, luaH_realasize(t));
-  luaM_free(L, t);
+  luaM_freel(L, t, KHZL_TABLE);  /* KHZ 33 */
 }
 
 

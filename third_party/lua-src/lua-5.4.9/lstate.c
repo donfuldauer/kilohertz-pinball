@@ -22,6 +22,7 @@
 #include "lgc.h"
 #include "llex.h"
 #include "lmem.h"
+#include "lparser.h"  /* KHZ 33: Labeldesc and Vardesc sizes */
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -49,6 +50,64 @@ typedef struct LG {
 
 
 #define fromstate(L)	(cast(LX *, cast(lu_byte *, (L)) - offsetof(LX, l)))
+
+
+/*
+** KHZ 33: compile-time checks of the logical sizes (lkhzmem.h).
+** (a) On every target: the element types accounted with their real size
+** have the same size everywhere, and the constants are the LP64 values.
+*/
+khz_check(tvalue, sizeof(TValue) == 16);
+khz_check(stackvalue, sizeof(StackValue) == 16);
+khz_check(node, sizeof(Node) == 24);
+khz_check(uvalue, sizeof(UValue) == 16);
+khz_check(instruction, sizeof(Instruction) == 4);
+khz_check(lsbyte, sizeof(ls_byte) == 1);
+khz_check(abslineinfo, sizeof(AbsLineInfo) == 8);
+khz_check(vardesc, sizeof(Vardesc) == 24);
+khz_check(lptr, KHZL_PTR == 8);
+khz_check(ltable, KHZL_TABLE == 56);
+khz_check(lupval, KHZL_UPVAL == 40);
+khz_check(lproto, KHZL_PROTO == 128);
+khz_check(llocvar, KHZL_LOCVAR == 16);
+khz_check(lupvaldesc, KHZL_UPVALDESC == 16);
+khz_check(llabeldesc, KHZL_LABELDESC == 24);
+khz_check(lcallinfo, KHZL_CALLINFO == 64);
+khz_check(llx, KHZL_LX == 208);
+khz_check(llg, KHZL_LG == 1648);
+khz_check(ltshdr, KHZL_TSHDR == 24);
+khz_check(lud0hdr, KHZL_UD0HDR == 32);
+khz_check(ludhdr, KHZL_UDHDR == 40);
+khz_check(lcclhdr, KHZL_CCLHDR == 32);
+khz_check(llclhdr, KHZL_LCLHDR == 32);
+khz_check(ludpayload, KHZL_UDPAYLOAD == 64);
+/*
+** (b) On a target with 64-bit pointers and 'size_t' (LP64, and Windows'
+** LLP64, whose Lua structs have the same layout: Lua's structs hold no
+** 'long'), every constant is the real 'sizeof'/'offsetof' of what it stands
+** for, less the host bookkeeping words of KHZ 33/34 (lkhzmem.h): 'Table' is
+** 64 bytes real (56 + the creation id), 'LX' 216 (208 + the id), 'LG' 1672
+** (1648 + the id, 'khzseq' and 'khzmemcap'). So logical accounting is real
+** accounting there except for those words and full-userdata payloads. A
+** layout change (a new field, another LUA_EXTRASPACE) is a compile error
+** here, not a silent drift between targets.
+*/
+#define KHZ_LP64	(sizeof(void *) == 8 && sizeof(size_t) == 8)
+khz_check(ptr, !KHZ_LP64 || KHZL_PTR == sizeof(void *));
+khz_check(table, !KHZ_LP64 || KHZL_TABLE + KHZ_IDWORD_TABLE == sizeof(Table));
+khz_check(upval, !KHZ_LP64 || KHZL_UPVAL == sizeof(UpVal));
+khz_check(proto, !KHZ_LP64 || KHZL_PROTO == sizeof(Proto));
+khz_check(locvar, !KHZ_LP64 || KHZL_LOCVAR == sizeof(LocVar));
+khz_check(upvaldesc, !KHZ_LP64 || KHZL_UPVALDESC == sizeof(Upvaldesc));
+khz_check(labeldesc, !KHZ_LP64 || KHZL_LABELDESC == sizeof(Labeldesc));
+khz_check(callinfo, !KHZ_LP64 || KHZL_CALLINFO == sizeof(CallInfo));
+khz_check(lx, !KHZ_LP64 || KHZL_LX + KHZ_IDWORD_LX == sizeof(LX));
+khz_check(lg, !KHZ_LP64 || KHZL_LG + KHZ_HOSTWORDS_LG == sizeof(LG));
+khz_check(tshdr, !KHZ_LP64 || KHZL_TSHDR == offsetof(TString, contents));
+khz_check(ud0hdr, !KHZ_LP64 || KHZL_UD0HDR == offsetof(Udata0, bindata));
+khz_check(udhdr, !KHZ_LP64 || KHZL_UDHDR == offsetof(Udata, uv));
+khz_check(cclhdr, !KHZ_LP64 || KHZL_CCLHDR == offsetof(CClosure, upvalue));
+khz_check(lclhdr, !KHZ_LP64 || KHZL_LCLHDR == offsetof(LClosure, upvals));
 
 
 /*
@@ -107,7 +166,8 @@ LUA_API int lua_setcstacklimit (lua_State *L, unsigned int limit) {
 
 CallInfo *luaE_extendCI (lua_State *L, int err) {
   CallInfo *ci;
-  ci = luaM_reallocvector(L, NULL, 0, 1, CallInfo);
+  ci = luaM_reallocvectorl(L, NULL, 0, 1, CallInfo,
+                           KHZL_CALLINFO);  /* KHZ 33 */
   if (l_unlikely(ci == NULL)) {  /* allocation failed? */
     if (err)
       luaM_error(L);  /* raise the error */
@@ -133,7 +193,7 @@ static void freeCI (lua_State *L) {
   ci->next = NULL;
   while ((ci = next) != NULL) {
     next = ci->next;
-    luaM_free(L, ci);
+    luaM_freel(L, ci, KHZL_CALLINFO);  /* KHZ 33 */
     L->nci--;
   }
 }
@@ -152,7 +212,7 @@ void luaE_shrinkCI (lua_State *L) {
     CallInfo *next2 = next->next;  /* next's next */
     ci->next = next2;  /* remove next from the list */
     L->nci--;
-    luaM_free(L, next);  /* free next */
+    luaM_freel(L, next, KHZL_CALLINFO);  /* free next (KHZ 33) */
     if (next2 == NULL)
       break;  /* no more elements */
     else {
@@ -286,13 +346,14 @@ static void close_state (lua_State *L) {
     luaC_freeallobjects(L);  /* collect all objects */
     luai_userstateclose(L);
   }
-  luaM_freearray(L, G(L)->strt.hash, G(L)->strt.size);
+  luaM_freearrayl(L, G(L)->strt.hash, G(L)->strt.size,
+                  KHZL_PTR);  /* KHZ 33 */
   if (luaS_khzowner == g) {  /* KHZ: drop the pending cost of a dying state */
     luaS_khzowner = NULL;
     luaS_khzpending = 0;
   }
   freestack(L);
-  lua_assert(gettotalbytes(g) == sizeof(LG));
+  lua_assert(gettotalbytes(g) == KHZL_LG);  /* KHZ 33 */
   (*g->frealloc)(g->ud, fromstate(L), sizeof(LG), 0);  /* free main block */
 }
 
@@ -304,7 +365,8 @@ LUA_API lua_State *lua_newthread (lua_State *L) {
   lua_lock(L);
   luaC_checkGC(L);
   /* create new thread */
-  o = luaC_newobjdt(L, LUA_TTHREAD, sizeof(LX), offsetof(LX, l));
+  o = luaC_newobjdtl(L, LUA_TTHREAD, sizeof(LX), offsetof(LX, l),
+                     KHZL_LX);  /* KHZ 33 */
   L1 = gco2th(o);
   khz_setid(g, L1);  /* KHZ 34 */
   /* anchor it on L stack */
@@ -331,7 +393,7 @@ void luaE_freethread (lua_State *L, lua_State *L1) {
   lua_assert(L1->openupval == NULL);
   luai_userstatefree(L, L1);
   freestack(L1);
-  luaM_free(L, l);
+  luaM_freel(L, l, KHZL_LX);  /* KHZ 33 */
 }
 
 
@@ -398,6 +460,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->khzpending = 0;  /* KHZ */
   L->khzid = 0;  /* KHZ 34: the main thread has id 0 ... */
   g->khzseq = 1;  /* KHZ 34: ... set before anything creates an object */
+  g->khzmemcap = 0;  /* KHZ 33: no logical cap until the host sets one */
   g->gcstp = GCSTPGC;  /* no GC while building state */
   g->strt.size = g->strt.nuse = 0;
   g->strt.hash = NULL;
@@ -414,7 +477,7 @@ LUA_API lua_State *lua_newstate (lua_Alloc f, void *ud) {
   g->gray = g->grayagain = NULL;
   g->weak = g->ephemeron = g->allweak = NULL;
   g->twups = NULL;
-  g->totalbytes = sizeof(LG);
+  g->totalbytes = KHZL_LG;  /* KHZ 33: logical size of the main block */
   g->GCdebt = 0;
   g->lastatomic = 0;
   setivalue(&g->nilvalue, 0);  /* to signal that state is not yet built */
@@ -507,4 +570,44 @@ void luaE_khzdefer (lua_State *L, lua_Integer n) {
   if (n > 0 && lua_khzspend(L, n) < 0 &&
       L->hook != NULL && (L->hookmask & LUA_MASKCOUNT))
     lua_sethook(L, L->hook, L->hookmask, 1);
+}
+
+
+/*
+** KHZ 33: the logical heap cap in bytes (0: none), see lmem.c. Returns the
+** previous cap. The heap may already be larger than a new cap: then every
+** allocation that grows it fails until enough is freed.
+*/
+LUA_API size_t lua_khzsetmemcap (lua_State *L, size_t cap) {
+  global_State *g = G(L);
+  size_t old = cast_sizet(g->khzmemcap);
+  g->khzmemcap = cast(lu_mem, cap);
+  return old;
+}
+
+
+/*
+** KHZ 33: the accounted (logical, LP64) heap in bytes: what the cap, the GC
+** debt and LUA_GCCOUNT see. Allocates nothing; valid at any time.
+*/
+LUA_API size_t lua_khzmemused (lua_State *L) {
+  return cast_sizet(gettotalbytes(G(L)));
+}
+
+
+/*
+** KHZ 33: auxiliary-library buffers (lauxlib 'resizebox') allocate through
+** the core, so their bytes are part of the accounted heap and of the logical
+** cap (they used to call the allocation function directly, which only the
+** host's allocator counted). Same contract as 'lua_Alloc' ('nsize' 0 frees
+** and returns NULL; NULL when the allocation fails, after an emergency
+** collection); never raises.
+*/
+LUA_API void *lua_khzrealloc (lua_State *L, void *block, size_t osize,
+                              size_t nsize) {
+  void *p;
+  lua_lock(L);
+  p = luaM_realloc_(L, block, osize, nsize);
+  lua_unlock(L);
+  return p;
 }

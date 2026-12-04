@@ -175,8 +175,9 @@ static void codename (LexState *ls, expdesc *e) {
 static int registerlocalvar (LexState *ls, FuncState *fs, TString *varname) {
   Proto *f = fs->f;
   int oldsize = f->sizelocvars;
-  luaM_growvector(ls->L, f->locvars, fs->ndebugvars, f->sizelocvars,
-                  LocVar, SHRT_MAX, "local variables");
+  luaM_growvectorl(ls->L, f->locvars, fs->ndebugvars, f->sizelocvars,
+                   LocVar, SHRT_MAX, "local variables",
+                   KHZL_LOCVAR);  /* KHZ 33 */
   while (oldsize < f->sizelocvars)
     f->locvars[oldsize++].varname = NULL;
   f->locvars[fs->ndebugvars].varname = varname;
@@ -353,8 +354,9 @@ static Upvaldesc *allocupvalue (FuncState *fs) {
   Proto *f = fs->f;
   int oldsize = f->sizeupvalues;
   checklimit(fs, fs->nups + 1, MAXUPVAL, "upvalues");
-  luaM_growvector(fs->ls->L, f->upvalues, fs->nups, f->sizeupvalues,
-                  Upvaldesc, MAXUPVAL, "upvalues");
+  luaM_growvectorl(fs->ls->L, f->upvalues, fs->nups, f->sizeupvalues,
+                   Upvaldesc, MAXUPVAL, "upvalues",
+                   KHZL_UPVALDESC);  /* KHZ 33 */
   while (oldsize < f->sizeupvalues)
     f->upvalues[oldsize++].name = NULL;
   return &f->upvalues[fs->nups++];
@@ -560,8 +562,9 @@ static Labeldesc *findlabel (LexState *ls, TString *name) {
 static int newlabelentry (LexState *ls, Labellist *l, TString *name,
                           int line, int pc) {
   int n = l->n;
-  luaM_growvector(ls->L, l->arr, n, l->size,
-                  Labeldesc, SHRT_MAX, "labels/gotos");
+  luaM_growvectorl(ls->L, l->arr, n, l->size,
+                   Labeldesc, SHRT_MAX, "labels/gotos",
+                   KHZL_LABELDESC);  /* KHZ 33 */
   l->arr[n].name = name;
   l->arr[n].line = line;
   l->arr[n].nactvar = ls->fs->nactvar;
@@ -702,7 +705,8 @@ static Proto *addprototype (LexState *ls) {
   Proto *f = fs->f;  /* prototype of current function */
   if (fs->np >= f->sizep) {
     int oldsize = f->sizep;
-    luaM_growvector(L, f->p, fs->np, f->sizep, Proto *, MAXARG_Bx, "functions");
+    luaM_growvectorl(L, f->p, fs->np, f->sizep, Proto *, MAXARG_Bx,
+                     "functions", KHZL_PTR);  /* KHZ 33 */
     while (oldsize < f->sizep)
       f->p[oldsize++] = NULL;
   }
@@ -766,9 +770,12 @@ static void close_func (LexState *ls) {
   luaM_shrinkvector(L, f->abslineinfo, f->sizeabslineinfo,
                        fs->nabslineinfo, AbsLineInfo);
   luaM_shrinkvector(L, f->k, f->sizek, fs->nk, TValue);
-  luaM_shrinkvector(L, f->p, f->sizep, fs->np, Proto *);
-  luaM_shrinkvector(L, f->locvars, f->sizelocvars, fs->ndebugvars, LocVar);
-  luaM_shrinkvector(L, f->upvalues, f->sizeupvalues, fs->nups, Upvaldesc);
+  luaM_shrinkvectorl(L, f->p, f->sizep, fs->np, Proto *,
+                     KHZL_PTR);  /* KHZ 33 */
+  luaM_shrinkvectorl(L, f->locvars, f->sizelocvars, fs->ndebugvars, LocVar,
+                     KHZL_LOCVAR);  /* KHZ 33 */
+  luaM_shrinkvectorl(L, f->upvalues, f->sizeupvalues, fs->nups, Upvaldesc,
+                     KHZL_UPVALDESC);  /* KHZ 33 */
   ls->fs = fs->prev;
   luaC_checkGC(L);
 }
