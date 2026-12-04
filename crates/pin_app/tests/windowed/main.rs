@@ -4019,3 +4019,487 @@ fn windowed_latency_60s() {
         "windowed latency checks failed:\n{report}"
     );
 }
+
+// KP-094 (#192): the driver never cuts a hold
+
+use driver::{
+    Action, DEFAULT_SEED, Key, PlanReport, Step, base_hold_us, planned_presses, press_plan,
+};
+use std::cell::RefCell;
+//
+// Black-box tests of `driver::run_plan` against its contract, on a fake
+// clock (no sleeping, no wall time; PROCESS.md R6).
+
+mod kp094 {
+    use super::driver::{self, schedule_step};
+    use super::{
+        Action, DEFAULT_SEED, Key, PlanReport, RefCell, Step, base_hold_us, planned_presses,
+        press_plan,
+    };
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    pub(super) fn kidx(k: Key) -> usize {
+        match k {
+            Key::Left => 0,
+            Key::Right => 1,
+        }
+    }
+
+    /// One simulated run: the result, the `held` flags and the exec log
+    /// (clock in microseconds at the call, step).
+    pub(super) struct Sim {
+        pub res: Result<PlanReport, String>,
+        pub held: [bool; 2],
+        pub log: Vec<(u64, Step)>,
+    }
+
+    /// Runs `run_plan` on a fake clock shared by `now`, `sleep` and `exec`.
+    /// `cost_us` is added by every exec; `slips` adds extra time when the
+    /// n-th exec (0-based, `n % plan.len()`-independent: exact n) runs;
+    /// `oversleep_us` is added to every sleep.
+    pub(super) fn sim(
+        plan: &[Action],
+        press_end_us: u64,
+        cost_us: u64,
+        slips: &[(usize, u64)],
+        oversleep_us: u64,
+        fail: Option<fn(Step) -> bool>,
+    ) -> Sim {
+        let clock = Cell::new(Duration::ZERO);
+        let log = RefCell::new(Vec::new());
+        let n = Cell::new(0usize);
+        let mut held = [false; 2];
+        let res = driver::run_plan(
+            plan,
+            Duration::from_micros(press_end_us),
+            &mut held,
+            &mut || clock.get(),
+            &mut |d| clock.set(clock.get() + d + Duration::from_micros(oversleep_us)),
+            &mut |s| {
+                log.borrow_mut().push((clock.get().as_micros() as u64, s));
+                if fail.is_some_and(|f| f(s)) {
+                    return Err("boom".to_string());
+                }
+                let i = n.get();
+                n.set(i + 1);
+                let extra: u64 = slips.iter().filter(|(k, _)| *k == i).map(|(_, u)| *u).sum();
+                clock.set(clock.get() + Duration::from_micros(cost_us + extra));
+                Ok(())
+            },
+        );
+        Sim {
+            res,
+            held,
+            log: log.into_inner(),
+        }
+    }
+
+    /// Pairs each exec'd Down with the next exec'd Up of the same key.
+    /// Returns (key, down_us, up_us) and the count of unmatched Downs.
+    pub(super) fn holds(log: &[(u64, Step)]) -> (Vec<(Key, u64, u64)>, usize) {
+        let mut open: [Option<u64>; 2] = [None, None];
+        let mut out = Vec::new();
+        let mut unmatched = 0;
+        for &(t, s) in log {
+            match s {
+                Step::Down(k) => {
+                    if open[kidx(k)].replace(t).is_some() {
+                        unmatched += 1;
+                    }
+                }
+                Step::Up(k) => {
+                    if let Some(d) = open[kidx(k)].take() {
+                        out.push((k, d, t));
+                    }
+                }
+                Step::Shot(_) => {}
+            }
+        }
+        unmatched += open.iter().flatten().count();
+        (out, unmatched)
+    }
+
+    pub(super) const SPAN: u64 = 55_669_000;
+    pub(super) const FRAME_MS: u64 = 125;
+
+    /// Model of the OLD loop: stop at the first Down at or after `press_end`
+    /// and release everything still down at that instant. Returns realised holds.
+    pub(super) fn old_loop(
+        plan: &[Action],
+        press_end_us: u64,
+        slip_idx: usize,
+        slip_us: u64,
+    ) -> Vec<u64> {
+        let clock = Cell::new(Duration::ZERO);
+        let mut slip = Duration::ZERO;
+        let mut down: [Option<u64>; 2] = [None, None];
+        let mut holds = Vec::new();
+        for (i, a) in plan.iter().enumerate() {
+            schedule_step(
+                Duration::from_micros(a.at_us),
+                &mut slip,
+                &mut || clock.get(),
+                &mut |d| clock.set(clock.get() + d),
+            );
+            let t = clock.get().as_micros() as u64;
+            if matches!(a.step, Step::Down(_)) && t >= press_end_us {
+                break;
+            }
+            match a.step {
+                Step::Down(k) => down[kidx(k)] = Some(t),
+                Step::Up(k) => {
+                    if let Some(d) = down[kidx(k)].take() {
+                        holds.push(t - d);
+                    }
+                }
+                Step::Shot(_) => {}
+            }
+            if i == slip_idx {
+                clock.set(clock.get() + Duration::from_micros(slip_us));
+            }
+        }
+        let t = clock.get().as_micros() as u64;
+        for d in down.iter().flatten() {
+            holds.push(t - d);
+        }
+        holds
+    }
+
+    pub(super) fn default_plan() -> Vec<Action> {
+        press_plan(DEFAULT_SEED, SPAN, FRAME_MS)
+    }
+
+    pub(super) fn sweep(plan: &[Action]) -> std::ops::Range<usize> {
+        plan.len().saturating_sub(40)..plan.len()
+    }
+
+    pub(super) fn base(frame_ms: u64) -> u64 {
+        base_hold_us(frame_ms)
+    }
+
+    pub(super) fn presses(plan: &[Action]) -> usize {
+        planned_presses(plan)
+    }
+}
+
+/// REQ-LAT-001 / KP-094: the OLD loop (stop at the first late Down, release
+/// all) cuts a hold when 600 ms of slip lands in the last steps, so the
+/// scenario in the regression test is real.
+#[test]
+fn kp094_spec_old_loop_cuts_a_hold() {
+    let plan = kp094::default_plan();
+    let min = kp094::sweep(&plan)
+        .flat_map(|i| kp094::old_loop(&plan, kp094::SPAN, i, 600_000))
+        .min()
+        .expect("holds");
+    assert!(
+        min < kp094::base(kp094::FRAME_MS),
+        "no slip index cut a hold: shortest realised hold {min} us"
+    );
+}
+
+/// REQ-LAT-001 / KP-094: with 600 ms of slip at any of the last ~40 steps,
+/// `run_plan` realises every injected hold at full base length and releases
+/// every key.
+#[test]
+fn kp094_spec_run_plan_regression() {
+    let plan = kp094::default_plan();
+    let planned = kp094::presses(&plan);
+    for i in kp094::sweep(&plan) {
+        let s = kp094::sim(&plan, kp094::SPAN, 0, &[(i, 600_000)], 0, None);
+        let rep = s.res.unwrap_or_else(|e| panic!("slip at {i}: {e}"));
+        let (holds, unmatched) = kp094::holds(&s.log);
+        assert_eq!(unmatched, 0, "slip at {i}: a Down without its Up");
+        assert_eq!(holds.len(), rep.injected, "slip at {i}");
+        for (k, d, u) in &holds {
+            assert!(
+                u - d >= kp094::base(kp094::FRAME_MS),
+                "slip at {i}: {k:?} hold {} us is short",
+                u - d
+            );
+        }
+        assert_eq!(s.held, [false, false], "slip at {i}");
+        assert_eq!(rep.planned, planned, "slip at {i}");
+        assert_eq!(rep.injected + rep.skipped, planned, "slip at {i}");
+    }
+}
+
+/// REQ-LAT-001 / KP-094: a Down is injected only when its whole planned hold
+/// fits before `press_end`; a press that does not fit is skipped whole.
+#[test]
+fn kp094_spec_fit_rule() {
+    let plan = kp094::default_plan();
+    let span = kp094::SPAN;
+    // No slip, no cost: exec time equals the planned time.
+    let s = kp094::sim(&plan, span, 0, &[], 0, None);
+    let rep = s.res.expect("run");
+    assert_eq!(rep.injected + rep.skipped, kp094::presses(&plan));
+    for &(t, step) in &s.log {
+        if let Step::Down(k) = step {
+            let (di, _) = plan
+                .iter()
+                .enumerate()
+                .find(|(_, a)| a.at_us == t && a.step == Step::Down(k))
+                .expect("Down at its planned time");
+            let up = plan[di + 1..]
+                .iter()
+                .find(|a| a.step == Step::Up(k))
+                .expect("Up in plan");
+            assert!(t + (up.at_us - t) <= span, "Down at {t} does not fit");
+        }
+    }
+    // press_end at or above the last Up: nothing skipped.
+    let last_up = plan
+        .iter()
+        .rposition(|a| matches!(a.step, Step::Up(_)))
+        .expect("an Up");
+    let up_at = plan[last_up].at_us;
+    let ok = kp094::sim(&plan, up_at, 0, &[], 0, None).res.expect("run");
+    assert_eq!(ok.skipped, 0);
+    assert_eq!(ok.injected, kp094::presses(&plan));
+    // Just below: the last press is skipped whole.
+    let s = kp094::sim(&plan, up_at - 1, 0, &[], 0, None);
+    let rep = s.res.expect("run");
+    assert!(rep.skipped >= 1, "{rep:?}");
+    let Step::Up(k) = plan[last_up].step else {
+        unreachable!()
+    };
+    let down_idx = plan[..last_up]
+        .iter()
+        .rposition(|a| a.step == Step::Down(k))
+        .expect("its Down");
+    let down_at = plan[down_idx].at_us;
+    for &(t, step) in &s.log {
+        match step {
+            Step::Down(kk) if kk == k => assert_ne!(t, down_at, "skipped Down exec'd"),
+            Step::Up(kk) if kk == k => assert_ne!(t, up_at, "skipped Up exec'd"),
+            Step::Shot(_) => assert!(!(t > down_at && t < up_at), "inner Shot exec'd"),
+            _ => {}
+        }
+    }
+}
+
+/// REQ-LAT-001 / KP-094: a hold begun in time is released even after
+/// `press_end` has passed, and even when a later Down is skipped.
+#[test]
+fn kp094_spec_up_pending_past_press_end() {
+    use Key::{Left, Right};
+    let a = |at_us, step| Action { at_us, step };
+    let plan = [
+        a(0, Step::Down(Left)),
+        a(100_000, Step::Down(Right)),
+        a(400_000, Step::Up(Left)),
+        a(500_000, Step::Up(Right)),
+        a(600_000, Step::Down(Left)),
+        a(700_000, Step::Up(Left)),
+    ];
+    let clock = Cell::new(Duration::ZERO);
+    let log = RefCell::new(Vec::new());
+    let mut held = [false; 2];
+    let rep = driver::run_plan(
+        &plan,
+        Duration::from_micros(500_000),
+        &mut held,
+        &mut || clock.get(),
+        &mut |d| clock.set(clock.get() + d),
+        &mut |s| {
+            log.borrow_mut().push((clock.get().as_micros() as u64, s));
+            if s == Step::Up(Left) && log.borrow().len() <= 4 {
+                clock.set(clock.get() + Duration::from_micros(300_000));
+            }
+            Ok(())
+        },
+    )
+    .expect("run");
+    let log = log.into_inner();
+    assert_eq!(
+        rep,
+        PlanReport {
+            injected: 2,
+            planned: 3,
+            skipped: 1
+        }
+    );
+    assert_eq!(held, [false, false]);
+    let up_r = log
+        .iter()
+        .find(|(_, s)| *s == Step::Up(Right))
+        .expect("Up(Right) exec'd");
+    assert!(
+        up_r.0 > 500_000,
+        "Up(Right) ran at {} us, not past press_end",
+        up_r.0
+    );
+    assert_eq!(
+        log.iter().filter(|(_, s)| *s == Step::Down(Left)).count(),
+        1
+    );
+    assert_eq!(log.iter().filter(|(_, s)| *s == Step::Up(Left)).count(), 1);
+
+    // Same property on the real plan, sweeping slip and press_end.
+    let plan = kp094::default_plan();
+    for end in [
+        kp094::SPAN - 3_000_000,
+        kp094::SPAN - 1_000_000,
+        kp094::SPAN,
+    ] {
+        for i in kp094::sweep(&plan) {
+            let s = kp094::sim(&plan, end, 0, &[(i, 450_000)], 0, None);
+            s.res.expect("run");
+            let (_, unmatched) = kp094::holds(&s.log);
+            assert_eq!(unmatched, 0, "end {end} slip {i}");
+            assert_eq!(s.held, [false, false]);
+        }
+    }
+}
+
+/// REQ-LAT-001 / KP-094: a skipped hold takes its inner Shot and its Up with
+/// it; Shots outside holds run; a Down with no Up is skipped.
+#[test]
+fn kp094_spec_skipped_hold_takes_its_shot() {
+    use Key::Left;
+    let a = |at_us, step| Action { at_us, step };
+    let plan = [
+        a(100_000, Step::Down(Left)),
+        a(200_000, Step::Shot("a")),
+        a(300_000, Step::Up(Left)),
+    ];
+    let s = kp094::sim(&plan, 250_000, 0, &[], 0, None);
+    assert_eq!(
+        s.res,
+        Ok(PlanReport {
+            injected: 0,
+            planned: 1,
+            skipped: 1
+        })
+    );
+    assert!(s.log.is_empty(), "{:?}", s.log);
+    assert_eq!(s.held, [false, false]);
+
+    let plan = [
+        a(0, Step::Shot("r")),
+        a(1000, Step::Down(Left)),
+        a(2000, Step::Up(Left)),
+    ];
+    let s = kp094::sim(&plan, 10_000_000, 0, &[], 0, None);
+    assert_eq!(
+        s.res,
+        Ok(PlanReport {
+            injected: 1,
+            planned: 1,
+            skipped: 0
+        })
+    );
+    let steps: Vec<Step> = s.log.iter().map(|(_, s)| *s).collect();
+    assert_eq!(
+        steps,
+        vec![Step::Shot("r"), Step::Down(Left), Step::Up(Left)]
+    );
+
+    let plan = [a(1000, Step::Down(Left))];
+    let s = kp094::sim(&plan, 10_000_000, 0, &[], 0, None);
+    assert_eq!(
+        s.res,
+        Ok(PlanReport {
+            injected: 0,
+            planned: 1,
+            skipped: 1
+        })
+    );
+    assert!(s.log.is_empty());
+}
+
+/// REQ-LAT-001 / KP-094: an exec error on a Down or an Up aborts at once with
+/// "key injection: ..." and the key stays marked held.
+#[test]
+fn kp094_spec_exec_error() {
+    use Key::Left;
+    let a = |at_us, step| Action { at_us, step };
+    let plan = [a(1000, Step::Down(Left)), a(2000, Step::Up(Left))];
+    let s = kp094::sim(
+        &plan,
+        10_000_000,
+        0,
+        &[],
+        0,
+        Some(|s| matches!(s, Step::Up(_))),
+    );
+    let e = s.res.expect_err("Up failure");
+    assert!(e.contains("key injection:"), "{e}");
+    assert!(s.held[0], "key not marked held after failed Up");
+
+    let s = kp094::sim(
+        &plan,
+        10_000_000,
+        0,
+        &[],
+        0,
+        Some(|s| matches!(s, Step::Down(_))),
+    );
+    let e = s.res.expect_err("Down failure");
+    assert!(e.contains("key injection:"), "{e}");
+    assert!(s.held[0], "key not marked held after failed Down");
+    assert_eq!(s.log.len(), 1, "run_plan did not stop at once");
+}
+
+/// REQ-LAT-001 / KP-094: the summary line is exact.
+#[test]
+fn kp094_spec_press_summary() {
+    assert_eq!(
+        driver::press_summary(&PlanReport {
+            injected: 163,
+            planned: 164,
+            skipped: 1
+        }),
+        "windowed: injected 163 of 164 planned presses (1 skipped)"
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// REQ-LAT-001 / KP-094: over seed, span, frame interval, exec cost,
+    /// slips and oversleep, no realised hold is shorter than `base_hold_us`.
+    #[test]
+    fn kp094_spec_prop_no_short_hold(
+        seed in any::<u64>(),
+        span in 5_000_000u64..=70_000_000,
+        frame_ms in 1u64..=400,
+        cost in 0u64..=50_000,
+        slips in proptest::collection::vec((any::<usize>(), 0u64..=900_000), 0..=8),
+        oversleep in 0u64..=20_000,
+    ) {
+        let plan = press_plan(seed, span, frame_ms);
+        let planned = planned_presses(&plan);
+        let slips: Vec<(usize, u64)> =
+            slips.into_iter().map(|(i, u)| (i % plan.len().max(1), u)).collect();
+        let s = kp094::sim(&plan, span, cost, &slips, oversleep, None);
+        let rep = s.res.expect("run_plan");
+        let (holds, unmatched) = kp094::holds(&s.log);
+        // (ii)
+        prop_assert_eq!(unmatched, 0);
+        prop_assert_eq!(s.held, [false, false]);
+        prop_assert_eq!(holds.len(), rep.injected);
+        // (i)
+        for (k, d, u) in &holds {
+            // Solo holds are SHOT_HOLD + 1 us by the plan contract, which is
+            // below base_hold_us for frame_ms > 266; they must still be whole.
+            let floor = base_hold_us(frame_ms)
+                .min(driver::SHOT_HOLD.as_micros() as u64 + 1);
+            prop_assert!(u - d >= floor, "{:?} hold {}", k, u - d);
+        }
+        // (iii)
+        prop_assert_eq!(rep.planned, planned);
+        prop_assert_eq!(rep.injected + rep.skipped, planned);
+        // (iv): every planned hold is at least the base hold, so an injected
+        // Down must leave at least that much room before press_end.
+        for (_, d, _) in &holds {
+            prop_assert!(d + base_hold_us(frame_ms) <= span, "Down at {} too late", d);
+        }
+        // (v)
+        let clean = kp094::sim(&plan, span, 0, &[], 0, None);
+        let crep = clean.res.expect("clean run");
+        prop_assert!(crep.injected + 2 >= planned, "{:?} of {}", crep, planned);
+    }
+}
