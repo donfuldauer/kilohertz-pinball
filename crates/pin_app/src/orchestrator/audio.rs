@@ -110,9 +110,6 @@ pub fn table_samples(
 
 /// The table's sounds as [`table_audio`] loads them: resident samples,
 /// streamed music tracks and one message per sound that failed.
-// Not yet re-exported or called by the loader (#130 follow-up: route
-// table.rs / threads.rs through `table_audio` and `with_streams`).
-#[cfg_attr(not(test), allow(dead_code))]
 pub struct TableAudio {
     /// Decoded (resident) sounds of the callout and sfx buses, in id order.
     pub samples: Vec<RegisteredSound>,
@@ -133,7 +130,6 @@ pub struct TableAudio {
 /// [`Sample::bytes`]. Sounds are processed in manifest order; errors use
 /// the same strings as [`table_samples`] (`sound <id> (<file>): ...`, the
 /// budget message naming `audio.decoded_budget_mib`).
-#[cfg_attr(not(test), allow(dead_code))]
 pub fn table_audio(
     checked: &ValidatedTable,
     sample_rate: u32,
@@ -1111,6 +1107,79 @@ mod tests {
             assert_eq!(none.errors, want);
             assert_eq!(none.errors.len(), manifest.len());
         });
+    }
+
+    /// SPEC §4 3.3, D25 (#236): the app loader (`load_app_table_with_budget`)
+    /// opens the music-bus sound as a stream; `samples` holds only the
+    /// other sounds.
+    #[test]
+    fn app_loader_streams_music_and_keeps_other_sounds_resident() {
+        let dir = greybox_bundle_with("loader_stream", MUSIC_SOUND);
+        let app = super::super::table::load_app_table_with_budget(
+            &dir,
+            MixerConfig::default(),
+            DecodeBudget::DEFAULT_BYTES,
+        )
+        .unwrap();
+        assert_eq!(app.streams.len(), 1);
+        let n = app.manifest.sounds.len();
+        assert_eq!(app.samples.len(), n - 1);
+        assert!(app.samples.iter().all(|(_, _, bus)| *bus != Bus::Music));
+        let id = app.streams[0].0;
+        assert!(app.samples.iter().all(|(i, _, _)| *i != id));
+    }
+
+    /// SPEC §4 3.3, D25 (#236): a budget below the whole-decode cost of the
+    /// music track but covering its ring plus the resident sounds still
+    /// loads the music as a stream (charged by ring bytes).
+    #[test]
+    fn app_loader_charges_music_by_ring_bytes() {
+        let dir = greybox_bundle_with("loader_ring", MUSIC_SOUND);
+        let rate = MixerConfig::default().sample_rate;
+        let d2 = dir.clone();
+        let (budget, whole) = {
+            let (tx, rx) = std::sync::mpsc::channel();
+            on_big_stack(move || {
+                let checked = super::super::table::validate_table(&d2).unwrap();
+                let a = table_audio(&checked, rate, DecodeBudget::DEFAULT_BYTES);
+                let resident: u64 = a.samples.iter().map(|(_, s, _)| s.bytes()).sum();
+                let ring = a.streams[0].1.ring_bytes();
+                let (all, _) = table_samples(&checked, rate, DecodeBudget::DEFAULT_BYTES);
+                let whole: u64 = all.iter().map(|(_, s, _)| s.bytes()).sum();
+                tx.send((resident + ring, whole)).unwrap();
+            });
+            rx.recv().unwrap()
+        };
+        assert!(
+            budget < whole,
+            "budget {budget} must be below decode {whole}"
+        );
+        let app = super::super::table::load_app_table_with_budget(
+            &dir,
+            MixerConfig {
+                sample_rate: rate,
+                ..MixerConfig::default()
+            },
+            budget,
+        )
+        .unwrap();
+        assert_eq!(app.streams.len(), 1);
+        assert_eq!(app.samples.len(), app.manifest.sounds.len() - 1);
+    }
+
+    /// SPEC §4 3.3 (#236): a table without music sounds loads with no
+    /// streams and every sound resident, as before.
+    #[test]
+    fn app_loader_without_music_has_no_streams() {
+        let dir = greybox_bundle("loader_nomusic");
+        let app = super::super::table::load_app_table_with_budget(
+            &dir,
+            MixerConfig::default(),
+            DecodeBudget::DEFAULT_BYTES,
+        )
+        .unwrap();
+        assert!(app.streams.is_empty());
+        assert_eq!(app.samples.len(), app.manifest.sounds.len());
     }
 
     /// SPEC §4 3.3, D31 (#130): `AudioEngine::with_streams` plays a
