@@ -31,13 +31,16 @@
 //!   hands frames to the secondary surfaces again (`render_presented` counts a
 //!   presenter-thread hand-off as a present; see the API note below).
 //! * **Debug presenter with GPU frame timing** (SPEC §4 Subphase 1.4
-//!   deliverable 1, SPEC §4 Subphase 5.4 item 4): the render thread with no
-//!   table (the debug view), a present profiler and the profiler HUD. After
-//!   each of two forced losses the debug view presents again within the bound
-//!   and the profiler's GPU-timed frame count rises again by more than the
-//!   frames that can have been in flight at the loss (`GPU_TIMER_RING`). An
-//!   adapter without `TIMESTAMP_QUERY` FAILS this scenario: the test cannot
-//!   observe GPU frame timing there and never passes vacuously.
+//!   deliverable 1, SPEC §4 Subphase 7.1 deliverable 1): the render thread
+//!   with no table (the debug view), a present profiler and the profiler HUD.
+//!   After each of two forced losses the debug view presents again within the
+//!   bound and the profiler's GPU-timed frame count rises again by more than
+//!   the frames that can have been in flight at the loss (`GPU_TIMER_RING`).
+//!   An adapter without `TIMESTAMP_QUERY` is checked for the no-feature
+//!   behaviour instead (no GPU-timed samples, no GPU error, losses and
+//!   rebuilds counted, frames back) and reports "not available on this
+//!   adapter"; adapters with it carry the timed evidence (lavapipe on every
+//!   PR, WARP and Metal where available on main).
 //!
 //! API note (reported by the #232 Independent Tester): `StatsSnapshot` has no
 //! per-window counters, so the presenter-thread scenario can show only that
@@ -481,7 +484,8 @@ fn gpu_samples(reader: &ProfilerReader) -> u64 {
     reader.snapshot().gpu_frame.count
 }
 
-/// #232, SPEC §4 Subphase 1.4 deliverable 1 and SPEC §4 Subphase 5.4 item 4:
+/// #232, SPEC §4 Subphase 1.4 deliverable 1 and SPEC §4 Subphase 7.1
+/// deliverable 1 (#318 corrected the citation):
 /// the render thread's debug presenter (no table) with a present profiler and
 /// the profiler HUD (the `profiler_debug_view_window` part 2 configuration)
 /// recovers from two forced device losses on the same run: each loss is
@@ -491,8 +495,9 @@ fn gpu_samples(reader: &ProfilerReader) -> u64 {
 /// the profiler's GPU-timed frame count rises past the count at the loss by
 /// more than `GPU_TIMER_RING` (the frames that can have been in flight at the
 /// loss) within `GPU_TIMING_ITERATIONS` iterations. Without `TIMESTAMP_QUERY`
-/// the timing part cannot be observed and the scenario FAILS (after the
-/// presenter checks), never passing vacuously. Shutdown releases the guard.
+/// the timer is never built: the scenario asserts no GPU-timed samples, no
+/// GPU error and the counted losses and rebuilds instead, and reports that GPU
+/// timing is not available on the adapter. Shutdown releases the guard.
 fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
     let tag = "[device_loss_window/debug_presenter]";
     let mut keeper = WindowKeeper::new();
@@ -583,6 +588,26 @@ fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
             "loss {n}: the surface lost its guard"
         );
         if !timed {
+            // SPEC §4 Subphase 7.1 deliverable 1: without TIMESTAMP_QUERY the
+            // timer is never built, nothing is recorded and the HUD keeps `--`.
+            println!("{tag} branch: no TIMESTAMP_QUERY; expecting no samples");
+            let settled = wait_for(
+                &threads,
+                pump,
+                &format!("loss {n} and rebuild counted (no TIMESTAMP_QUERY)"),
+                |s| s.gpu_error || (s.device_losses >= n && s.device_rebuilds >= n),
+            );
+            let samples = gpu_samples(&reader);
+            println!(
+                "{tag} after loss {n}: GPU-timed frames {samples}; {settled:?} (frames back at {back:?}, lost at {lost:?})"
+            );
+            assert_eq!(
+                samples, 0,
+                "loss {n}: GPU-timed samples without TIMESTAMP_QUERY"
+            );
+            assert!(!settled.gpu_error, "loss {n}: {settled:?}");
+            assert_eq!(settled.device_losses, n, "loss {n}: {settled:?}");
+            assert_eq!(settled.device_rebuilds, n, "loss {n}: {settled:?}");
             continue;
         }
         // GPU frame timing resumes: more samples than can have been in
@@ -625,10 +650,12 @@ fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
     drop(guard);
     keeper.drain();
     assert!(keeper.is_empty(), "window not destroyed after the guard");
-    assert!(
-        timed,
-        "{tag} the adapter has no TIMESTAMP_QUERY: GPU frame timing after a device loss cannot be \
-         observed here (SPEC §4 Subphase 5.4 item 4 is unverified on this adapter)"
+    println!(
+        "{tag} ok (GPU timing: {})",
+        if timed {
+            "verified"
+        } else {
+            "not available on this adapter, recorded behaviour"
+        }
     );
-    println!("{tag} ok");
 }
