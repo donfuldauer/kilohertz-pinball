@@ -30,6 +30,9 @@ pub struct Artifacts {
     lib_dir: PathBuf,
     lua_lib: String,
     libs: Vec<String>,
+    // KHZ 29: extra native library search directories (the wasi-libc sysroot's
+    // lib directory on wasm32-unknown-unknown; empty on every other target).
+    extra_search: Vec<PathBuf>,
 }
 
 impl Default for Build {
@@ -134,6 +137,12 @@ impl Build {
 
         let lua_lib = version.lib_name().to_string();
         let mut libs = vec![lua_lib.clone()];
+        // KHZ 29: Lua sources left out and extra library directories, per target
+        // (both empty on every native target).
+        let mut exclude: &[&str] = &[];
+        let mut extra_search: Vec<PathBuf> = Vec::new();
+        println!("cargo:rerun-if-env-changed=KHZ_WASI_SYSROOT");
+        println!("cargo:rerun-if-env-changed=KHZ_WASM_LEGACY_EH");
         match target {
             _ if target.contains("linux") => {
                 config.define("LUA_USE_LINUX", None);
@@ -189,6 +198,48 @@ impl Build {
                 config.flag("-mllvm").flag("-wasm-enable-sjlj");
                 libs.push("setjmp".to_string());
             }
+            _ if target == "wasm32-unknown-unknown" => {
+                // KHZ 29 (web, D10, REQ-WEB-005, REQ-WEB-011): the browser build.
+                // Compiled against a wasi-libc sysroot (`KHZ_WASI_SYSROOT`, wasi-sdk's
+                // share/wasi-sysroot) with a clang whose WebAssembly backend lowers
+                // setjmp/longjmp to Wasm exception handling (LLVM >= 19: the
+                // __wasm_setjmp ABI of wasi-libc's libsetjmp). Legacy EH (`try`) by
+                // default; `KHZ_WASM_LEGACY_EH=false` selects exnref (`try_table`).
+                // See khz-wasm/khz_wasm_shim.c and KHZ_PATCHES.md.
+                let sysroot = env::var("KHZ_WASI_SYSROOT").map_err(|_| {
+                    "KHZ_WASI_SYSROOT must name a wasi-libc sysroot to build Lua for wasm32-unknown-unknown"
+                })?;
+                let legacy_eh = legacy_eh_value(env::var("KHZ_WASM_LEGACY_EH").ok().as_deref())?;
+                config
+                    .flag(format!("--sysroot={sysroot}"))
+                    .flag("-isystem")
+                    .flag(format!("{sysroot}/include/wasm32-wasip1"))
+                    .flag("-mllvm")
+                    .flag("-wasm-enable-sjlj")
+                    .flag("-mllvm")
+                    .flag(format!("-wasm-use-legacy-eh={legacy_eh}"))
+                    // Same float semantics as native (R3, D9): no contraction into
+                    // fused multiply-adds (said explicitly, not only through
+                    // flag_if_supported below).
+                    .flag("-ffp-contract=off")
+                    // lstate.h's `l_signalT` is `sig_atomic_t` from <signal.h>;
+                    // wasi-libc declares it only in this mode (header only: no
+                    // signal function is called and wasi-emulated-signal is not
+                    // linked).
+                    .define("_WASI_EMULATED_SIGNAL", None)
+                    // No stdout/stderr in a browser: print/warn/panic output goes
+                    // nowhere (the sandbox replaces print anyway).
+                    .define("lua_writestring(s,l)", Some("((void)(s),(void)(l))"))
+                    .define("lua_writeline()", Some("((void)0)"))
+                    .define("lua_writestringerror(s,p)", Some("((void)(s),(void)(p))"))
+                    // Added before the sorted Lua sources, so the whole object
+                    // list is in a fixed order.
+                    .file(manifest_dir.join("khz-wasm/khz_wasm_shim.c"));
+                exclude = WASM_EXCLUDED_SOURCES;
+                extra_search.push(PathBuf::from(format!("{sysroot}/lib/wasm32-wasip1")));
+                libs.push("setjmp".to_string());
+                libs.push("c".to_string());
+            }
             _ => Err(format!("don't know how to build Lua for {target}"))?,
         }
 
@@ -232,7 +283,7 @@ impl Build {
             config.flag_if_supported("-ffp-contract=off");
         }
         config
-            .add_files_by_ext(&source_dir, "c")?
+            .add_files_by_ext(&source_dir, "c", exclude)?
             .out_dir(&lib_dir)
             .try_compile(&lua_lib)?;
 
@@ -248,6 +299,7 @@ impl Build {
             lib_dir,
             lua_lib,
             libs,
+            extra_search,
         })
     }
 }
@@ -296,6 +348,9 @@ impl Artifacts {
     /// about the location of the Lua libraries and how to link them.
     pub fn print_cargo_metadata(&self) {
         println!("cargo:rustc-link-search=native={}", self.lib_dir.display());
+        for dir in &self.extra_search {
+            println!("cargo:rustc-link-search=native={}", dir.display());
+        }
         println!("cargo:rustc-link-lib=static={}", self.lua_lib);
         for lib in self.libs.iter().filter(|lib| *lib != &self.lua_lib) {
             println!("cargo:rustc-link-lib=static:-bundle={lib}");
@@ -315,18 +370,60 @@ impl<T, E: Error> ErrorContext<T> for Result<T, E> {
     }
 }
 
+/// KHZ 29: the Lua sources not compiled for wasm32-unknown-unknown. The sandbox
+/// never opens io, os, package or debug; khz-wasm/khz_wasm_shim.c defines their
+/// openers as functions that raise.
+const WASM_EXCLUDED_SOURCES: &[&str] = &["liolib.c", "loslib.c", "loadlib.c", "ldblib.c"];
+
+/// KHZ 29: the `-wasm-use-legacy-eh` value for `KHZ_WASM_LEGACY_EH` (`None` when
+/// unset). Unset means `true` (legacy Wasm EH, REQ-WEB-011); only exactly `true` or
+/// `false` is accepted, so a typo never silently selects the other EH encoding.
+fn legacy_eh_value(value: Option<&str>) -> Result<&'static str, String> {
+    match value {
+        None | Some("true") => Ok("true"),
+        Some("false") => Ok("false"),
+        Some(other) => Err(format!(
+            "KHZ_WASM_LEGACY_EH must be \"true\" or \"false\", not {other:?}"
+        )),
+    }
+}
+
+/// KHZ (D9, sorted source list): the `*.<ext>` files of `dir`, without the file
+/// names in `exclude`, in sorted path order. `fs::read_dir` returns the file
+/// system's order (ext4 hash order with a per-file-system seed, tmpfs creation
+/// order, APFS); the object order decides the archive member order and so the link
+/// order and the module bytes, which must not depend on the checkout's file system.
+fn sorted_sources(dir: &Path, ext: &str, exclude: &[&str]) -> Result<Vec<PathBuf>, Box<dyn Error>> {
+    let mut paths: Vec<PathBuf> = fs::read_dir(dir)
+        .context(|| format!("Cannot read '{}'", dir.display()))?
+        .filter_map(|e| e.ok())
+        .filter(|e| e.path().extension() == Some(ext.as_ref()))
+        .filter(|e| !exclude.iter().any(|x| e.file_name() == **x))
+        .map(|e| e.path())
+        .collect();
+    paths.sort();
+    Ok(paths)
+}
+
 trait AddFilesByExt {
-    fn add_files_by_ext(&mut self, dir: &Path, ext: &str) -> Result<&mut Self, Box<dyn Error>>;
+    fn add_files_by_ext(
+        &mut self,
+        dir: &Path,
+        ext: &str,
+        exclude: &[&str],
+    ) -> Result<&mut Self, Box<dyn Error>>;
 }
 
 impl AddFilesByExt for cc::Build {
-    fn add_files_by_ext(&mut self, dir: &Path, ext: &str) -> Result<&mut Self, Box<dyn Error>> {
-        for entry in fs::read_dir(dir)
-            .context(|| format!("Cannot read '{}'", dir.display()))?
-            .filter_map(|e| e.ok())
-            .filter(|e| e.path().extension() == Some(ext.as_ref()))
-        {
-            self.file(entry.path());
+    fn add_files_by_ext(
+        &mut self,
+        dir: &Path,
+        ext: &str,
+        exclude: &[&str],
+    ) -> Result<&mut Self, Box<dyn Error>> {
+        // KHZ: compile and archive in sorted order (see `sorted_sources`).
+        for path in sorted_sources(dir, ext, exclude)? {
+            self.file(path);
         }
         Ok(self)
     }
@@ -360,4 +457,168 @@ pub const KHZ_PATCHED_SOURCES: &[&str] = &[
     include_str!("../lua-5.4.9/llimits.h"),
     include_str!("../lua-5.4.9/lobject.h"),
     include_str!("../lua-5.4.9/lfunc.c"),
+    include_str!("../lua-5.4.9/luaconf.h"),
+    include_str!("../khz-wasm/khz_wasm_shim.c"),
 ];
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// The 32 `*.c` files of the vendored lua-5.4.9.
+    const LUA_C_FILES: &[&str] = &[
+        "lapi.c",
+        "lauxlib.c",
+        "lbaselib.c",
+        "lcode.c",
+        "lcorolib.c",
+        "lctype.c",
+        "ldblib.c",
+        "ldebug.c",
+        "ldo.c",
+        "ldump.c",
+        "lfunc.c",
+        "lgc.c",
+        "linit.c",
+        "liolib.c",
+        "llex.c",
+        "lmathlib.c",
+        "lmem.c",
+        "loadlib.c",
+        "lobject.c",
+        "lopcodes.c",
+        "loslib.c",
+        "lparser.c",
+        "lstate.c",
+        "lstring.c",
+        "lstrlib.c",
+        "ltable.c",
+        "ltablib.c",
+        "ltm.c",
+        "lundump.c",
+        "lutf8lib.c",
+        "lvm.c",
+        "lzio.c",
+    ];
+
+    /// A fresh, empty std temp directory (removed on drop).
+    struct TempDir(PathBuf);
+
+    impl TempDir {
+        fn new(tag: &str) -> TempDir {
+            use std::sync::atomic::{AtomicU32, Ordering};
+            static N: AtomicU32 = AtomicU32::new(0);
+            let n = N.fetch_add(1, Ordering::Relaxed);
+            let dir = env::temp_dir().join(format!("khz-lua-src-{}-{tag}-{n}", std::process::id()));
+            let _ = fs::remove_dir_all(&dir);
+            fs::create_dir_all(&dir).unwrap();
+            TempDir(dir)
+        }
+    }
+
+    impl Drop for TempDir {
+        fn drop(&mut self) {
+            let _ = fs::remove_dir_all(&self.0);
+        }
+    }
+
+    /// Writes `names` into a new directory, in the given order, plus a header and a
+    /// file without extension that must never be listed.
+    fn dir_written_in(tag: &str, names: &[&str]) -> TempDir {
+        let d = TempDir::new(tag);
+        for name in names {
+            fs::write(d.0.join(name), b"/* c */\n").unwrap();
+        }
+        fs::write(d.0.join("lua.h"), b"/* h */\n").unwrap();
+        fs::write(d.0.join("Makefile"), b"\n").unwrap();
+        d
+    }
+
+    fn file_names(paths: &[PathBuf]) -> Vec<String> {
+        paths
+            .iter()
+            .map(|p| p.file_name().unwrap().to_str().unwrap().to_string())
+            .collect()
+    }
+
+    /// D9, REQ-WEB-005 (sorted source list): the compiled file list is sorted and
+    /// the same whatever order the directory's files were written in (the file
+    /// system's listing order must not reach the archive or the module bytes).
+    #[test]
+    fn source_list_is_sorted_whatever_the_write_order() {
+        let mut reversed: Vec<&str> = LUA_C_FILES.to_vec();
+        reversed.reverse();
+        // A fixed permutation (stride 7, coprime with the length).
+        let n = LUA_C_FILES.len();
+        let shuffled: Vec<&str> = (0..n).map(|i| LUA_C_FILES[(i * 7 + 3) % n]).collect();
+        assert_ne!(shuffled, LUA_C_FILES.to_vec());
+        assert_ne!(shuffled, reversed);
+
+        let mut expected: Vec<String> = LUA_C_FILES.iter().map(|s| s.to_string()).collect();
+        expected.sort();
+
+        let mut lists = Vec::new();
+        for (tag, order) in [
+            ("fwd", LUA_C_FILES.to_vec()),
+            ("rev", reversed),
+            ("shuf", shuffled),
+        ] {
+            let d = dir_written_in(tag, &order);
+            let paths = sorted_sources(&d.0, "c", &[]).unwrap();
+            assert!(paths.iter().all(|p| p.parent() == Some(d.0.as_path())));
+            let names = file_names(&paths);
+            assert_eq!(names, expected, "{tag}: sorted list of every .c file");
+            let mut copy = paths.clone();
+            copy.sort();
+            assert_eq!(copy, paths, "{tag}: full paths are in sorted order");
+            lists.push(names);
+        }
+        assert_eq!(lists[0], lists[1]);
+        assert_eq!(lists[0], lists[2]);
+    }
+
+    /// REQ-WEB-011, D9: the wasm32 exclude list leaves out exactly liolib.c,
+    /// loslib.c, loadlib.c and ldblib.c (the rest stays sorted); an empty list, as
+    /// on every native target, compiles them all.
+    #[test]
+    fn exclude_list_is_honoured() {
+        let d = dir_written_in("excl", LUA_C_FILES);
+        let all = file_names(&sorted_sources(&d.0, "c", &[]).unwrap());
+        assert_eq!(all.len(), LUA_C_FILES.len());
+        for lib in ["liolib.c", "loslib.c", "loadlib.c", "ldblib.c"] {
+            assert!(
+                all.iter().any(|n| n == lib),
+                "{lib} compiled with an empty exclude list"
+            );
+        }
+
+        let wasm = file_names(&sorted_sources(&d.0, "c", WASM_EXCLUDED_SOURCES).unwrap());
+        assert_eq!(wasm.len(), LUA_C_FILES.len() - 4);
+        for lib in ["liolib.c", "loslib.c", "loadlib.c", "ldblib.c"] {
+            assert!(
+                !wasm.iter().any(|n| n == lib),
+                "{lib} must not be compiled for wasm32"
+            );
+        }
+        let expected: Vec<String> = all
+            .iter()
+            .filter(|n| !WASM_EXCLUDED_SOURCES.contains(&n.as_str()))
+            .cloned()
+            .collect();
+        assert_eq!(wasm, expected);
+        assert!(sorted_sources(&d.0.join("missing"), "c", &[]).is_err());
+    }
+
+    /// REQ-WEB-011: `KHZ_WASM_LEGACY_EH` unset selects legacy Wasm EH; exactly
+    /// "true" or "false" is accepted and anything else is an error.
+    #[test]
+    fn legacy_eh_parsing() {
+        assert_eq!(legacy_eh_value(None), Ok("true"));
+        assert_eq!(legacy_eh_value(Some("true")), Ok("true"));
+        assert_eq!(legacy_eh_value(Some("false")), Ok("false"));
+        for bad in ["", "1", "0", "TRUE", "False", "yes", " true", "true\n"] {
+            let err = legacy_eh_value(Some(bad)).unwrap_err();
+            assert!(err.contains("KHZ_WASM_LEGACY_EH"), "{bad:?}: {err}");
+        }
+    }
+}
