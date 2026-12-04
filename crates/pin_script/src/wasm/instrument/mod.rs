@@ -19,10 +19,10 @@
 //! of reachability (Cranelift skips unreachable code). Whether a size
 //! operand is a compile-time constant is decided like Cranelift's SSA
 //! builder would (constants flow through locals; loop-header parameters are
-//! unknown inside the loop body). See [`fuel`] (cost model), [`consts`]
-//! (constant tracking) and [`rewrite`] (the emitted code).
+//! unknown inside the loop body). See `fuel` (cost model), `consts`
+//! (constant tracking) and `rewrite` (the emitted code).
 //!
-//! A fuel trap sets the `why` global to [`WHY_FUEL`] and executes
+//! A fuel trap sets the `why` global to `WHY_FUEL` and executes
 //! `unreachable`. The host calls `begin(budget)` before each callback and
 //! reads `get_fuel()` after it; the fuel the callback used is the
 //! difference. The fuel left can end below 0 (the last flush after the
@@ -37,7 +37,7 @@
 //! around the wrapper block, extra globals after the fuel ones).
 //!
 //! The rewriter never panics and does bounded work on any input: it runs
-//! the pre-compile scan ([`super::check_limits`]) first and returns `Err`
+//! the pre-compile scan (`prescan::check_limits`) first and returns `Err`
 //! for anything the scan, the validator or the rewrite rejects.
 
 mod consts;
@@ -94,7 +94,7 @@ impl Config {
 pub struct Names {
     /// Exported mutable `i64` global: the fuel left.
     pub fuel: String,
-    /// Exported mutable `i32` global: 0, or [`WHY_FUEL`] after a fuel trap.
+    /// Exported mutable `i32` global: 0, or `WHY_FUEL` after a fuel trap.
     pub why: String,
     /// Exported function `(f64)`: sets the fuel left to the argument
     /// (truncated, saturating) and clears `why`.
