@@ -43,6 +43,14 @@
 //! Without `TIMESTAMP_QUERY` (or without compute support) on the device,
 //! [`GpuFrameTimer::new`] returns `None` and nothing is recorded, so the
 //! HUD's GPU line keeps its "no data" state (`--`, `n 0`).
+//!
+//! After a GPU device loss (#232) the render thread takes the profiler back
+//! from the dead device's timer ([`GpuFrameTimer::into_profiler`]) and
+//! starts a new timer on the rebuilt device
+//! ([`GpuFrameTimer::try_new`], which hands the profiler back when the new
+//! device cannot time frames, so a later rebuild can try again). Samples
+//! already recorded stay in the profiler; frames in flight on the lost
+//! device are never recorded.
 
 use crate::profiler::PresentProfiler;
 use arrayvec::ArrayVec;
@@ -163,8 +171,21 @@ impl GpuFrameTimer {
     /// ([`supported`](Self::supported)): then nothing is ever recorded.
     #[must_use]
     pub fn new(ctx: &GpuContext, profiler: PresentProfiler) -> Option<GpuFrameTimer> {
+        Self::try_new(ctx, profiler).ok()
+    }
+
+    /// [`new`](Self::new) that hands `profiler` back when `ctx`'s device
+    /// cannot time frames ([`supported`](Self::supported)), so it can be
+    /// kept for a later device (a device-loss rebuild, #232).
+    ///
+    /// # Errors
+    /// `profiler`, unchanged, when the device cannot time frames.
+    pub fn try_new(
+        ctx: &GpuContext,
+        profiler: PresentProfiler,
+    ) -> Result<GpuFrameTimer, PresentProfiler> {
         if !Self::supported(ctx) {
-            return None;
+            return Err(profiler);
         }
         let device = ctx.device().clone();
         let ring = GPU_TIMER_RING as u32;
@@ -192,7 +213,7 @@ impl GpuFrameTimer {
                 pairs: 0,
             })
             .collect();
-        Some(GpuFrameTimer {
+        Ok(GpuFrameTimer {
             device,
             query_set,
             resolve,
@@ -205,6 +226,16 @@ impl GpuFrameTimer {
             recorded: 0,
             discarded: 0,
         })
+    }
+
+    /// Ends timing and returns the profiler writer the timer recorded into
+    /// (#232): every sample recorded so far stays in the profiler; frames
+    /// whose timestamps are still in flight are dropped unrecorded. The
+    /// device-loss rebuild gives it to a timer on the new device
+    /// ([`try_new`](Self::try_new)) so GPU frame timing resumes.
+    #[must_use]
+    pub fn into_profiler(self) -> PresentProfiler {
+        self.profiler
     }
 
     /// ns per timestamp tick of the queue.
@@ -491,6 +522,99 @@ mod tests {
             let expect = (!valid.is_empty())
                 .then(|| valid.iter().fold(0u64, |a, &b| a.saturating_add(b)));
             prop_assert_eq!(sum_pairs_ns(&words, period), expect);
+        }
+    }
+
+    /// Device-loss GPU-timer tests (gpu-tests, #232): one headless context
+    /// for this module (lavapipe must not have two devices alive at once).
+    #[cfg(feature = "gpu-tests")]
+    mod gpu {
+        use super::*;
+        use crate::profiler::Profiler;
+        use std::sync::OnceLock;
+
+        fn ctx() -> Option<&'static GpuContext> {
+            static CTX: OnceLock<Option<GpuContext>> = OnceLock::new();
+            CTX.get_or_init(|| pin_render::gpu::context_for_tests("gpu_timer"))
+                .as_ref()
+        }
+
+        /// SPEC §4 Subphase 5.4 item 4 / #232 deliverable 3: `into_profiler`
+        /// returns the same profiler writer the timer was built with:
+        /// samples recorded before and through the timer stay in the
+        /// profiler, and samples recorded through the returned writer reach
+        /// the same reader. `try_new` gives the profiler back on a device
+        /// without timestamps and otherwise agrees with `new`.
+        #[test]
+        fn into_profiler_returns_the_same_profiler_with_its_samples() {
+            let Some(ctx) = ctx() else { return };
+            let Profiler {
+                mut present,
+                reader,
+                ..
+            } = Profiler::new();
+            present.record_frame_ns(1_000);
+            let timer = match GpuFrameTimer::try_new(ctx, present) {
+                Ok(t) => t,
+                Err(mut back) => {
+                    // No timestamps on this device: the same writer comes
+                    // back unchanged (`new` would return `None`).
+                    assert!(!GpuFrameTimer::supported(ctx));
+                    back.record_frame_ns(2_000);
+                    assert_eq!(reader.snapshot().gpu_frame.count, 2);
+                    println!("[gpu_timer] SKIP the timed half: no TIMESTAMP_QUERY");
+                    return;
+                }
+            };
+            assert!(GpuFrameTimer::supported(ctx));
+            let mut timer = timer;
+            // Time a few empty frames and collect until every one settled
+            // (recorded, or discarded on a driver with zero timestamps);
+            // bounded by iterations, never by a clock (R6).
+            let frames = 3u64;
+            for n in 1..=frames {
+                timer.begin_frame();
+                let frame = ctx
+                    .device()
+                    .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None })
+                    .finish();
+                ctx.queue().submit(timer.bracket(frame));
+                timer.end_frame(&mut |cb| {
+                    ctx.queue().submit([cb]);
+                });
+                for _ in 0..100_000 {
+                    if timer.recorded() + timer.discarded() == n {
+                        break;
+                    }
+                    let _ = ctx.device().poll(wgpu::PollType::Poll);
+                    timer.collect();
+                    std::thread::yield_now();
+                }
+            }
+            let timed = timer.recorded();
+            assert_eq!(
+                timed + timer.discarded(),
+                frames,
+                "every timed frame settled"
+            );
+            let mut back = timer.into_profiler();
+            assert_eq!(
+                reader.snapshot().gpu_frame.count,
+                1 + timed,
+                "the samples recorded before and through the timer are kept"
+            );
+            back.record_frame_ns(3_000);
+            let snap = reader.snapshot().gpu_frame;
+            assert_eq!(
+                snap.count,
+                2 + timed,
+                "the returned writer feeds the same reader"
+            );
+            // A new timer on the (same) device takes the writer again.
+            let again = GpuFrameTimer::try_new(ctx, back).expect("timestamps are supported");
+            assert_eq!(again.recorded(), 0);
+            drop(again.into_profiler());
+            assert_eq!(reader.snapshot().gpu_frame.count, 2 + timed);
         }
     }
 }

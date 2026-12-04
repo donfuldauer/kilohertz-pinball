@@ -204,6 +204,63 @@ Only `pin_app` (and `pin_render`'s window tests) use SDL video.
   `cargo test -p pin_sim --test sim_alloc --test spec_2_5_alloc`,
   `cargo test -p pin_app --test orchestrator_alloc --test profiler_alloc`).
 
+## Render thread: device-loss recovery
+
+The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (SPEC §4 Subphase
+1.4) and rebuilds it after a GPU device loss (#133, #239, #232):
+
+- **Detection.** `GpuContext` registers the device's single device-lost callback; it sets a loss
+  flag on the context (`device_lost()`, `device_lost_reason()`, first reason wins). The render
+  loop checks it at the top of every iteration and never draws on a lost device. The forced-loss
+  test hook `RenderConfig::force_device_loss` destroys the device and then takes the same path.
+- **Dissolving the dead presenter.** The table presenter breaks into its surfaces with
+  `AppSurfaces::into_sources`: renderers, menu overlay and GPU timer are dropped (the timer is
+  taken first, `take_gpu_timer`), and every surface comes back as a `SurfaceSource` with its window
+  guard and current pixel size. A presenter-thread backglass or score window (D19) comes back too:
+  closing its hand-off ends `run_presenter`, which returns its surface; the thread is joined and
+  the surface handed back. The surface is always dropped before its window guard. Only a presenter
+  thread that panicked (the surface was dropped while unwinding) or did not stop within
+  `PRESENTER_JOIN_TIMEOUT` leaves its window in `SurfaceRecovery::unrecovered`; then every rebuild
+  attempt fails with a message naming that window. The debug view (`SurfaceSet`, no table or a
+  playfield the table renderer cannot draw) dissolves the same way through
+  `SurfaceSet::into_sources`, its own presenter threads handing their surfaces back.
+- **Instance and surface reuse.** The instance is cloned from the dead context, the dead context
+  is dropped, and a new context is built on the same instance with the same `GpuOptions` and
+  features. On DX12 and Vulkan the surfaces are first recreated once per loss from the same window
+  handles (`recreate_surface`, #239); other backends reuse them. No window is created on the
+  render thread. The table presenter is rebuilt with `AppSurfaces::try_new`, the debug view with
+  `SurfaceSet::try_new`; both hand the sources back when they fail, for the next attempt.
+- **Retry budget.** One loss is counted once (`device_losses`), one attempt is made per
+  render-loop iteration and at most `MAX_DEVICE_REBUILD_ATTEMPTS` = 3 per loss, each logged
+  (`pin_app: GPU rebuild attempt n of 3: ...`); a success counts `device_rebuilds` and resets the
+  budget. After the third failure the thread logs once, sets `gpu_error` and stops presenting.
+  The table presenter and the debug view share this policy.
+- **GPU frame timing resumes.** The profiler writer is taken back from the dead device's timer
+  (`GpuFrameTimer::into_profiler`) and given to a timer on the new device
+  (`GpuFrameTimer::try_new`). When the new device has no timestamp queries the writer is kept for a
+  later rebuild and no GPU frame time is recorded (never host time).
+- **What carries over and what resets.** Carried: the last display scene and every player's latest
+  score (`DisplayMemory`, replayed by `restore_state`), minimised windows (still hidden), the last
+  menu state, the profiler's recorded samples. Reset: the renderers' `display_commands` counters,
+  `AppSurfaces::frames`, per-renderer GPU history (post-chain temporal state, reflection probes),
+  GPU timestamps in flight on the lost device, and the HUD text until its next 250 ms refresh.
+- **Vulkan note.** A rebuild that reused the old surface would let wgpu-hal's Vulkan backend reconfigure
+  it on the new device: it would release the old swap chain's sync objects through the new
+  `VkDevice` and pass an `oldSwapchain` from the old device, which is outside Vulkan valid usage
+  (it happens to work on lavapipe). The rebuild therefore recreates every surface once per loss on
+  Vulkan and DX12 (#239), so the new swap chain never refers to the old device. Checked for #232
+  with the Khronos validation layer (`vulkan-validationlayers` 1.3.275) on lavapipe:
+  `VK_LOADER_LAYERS_ENABLE='*validation*' VK_LAYER_REPORT_FLAGS=info,warn,error WGPU_VALIDATION=0
+  WGPU_DEBUG=0` (wgpu's own validation flag registers a debug messenger whose messages go to the
+  `log` crate, which the test targets do not print, so it is turned off to let the layer print) on
+  `xvfb-run -a env WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 cargo test -p pin_app --features gpu-tests
+  --test device_loss_window`: no swap-chain, surface or cross-device message across six forced
+  losses (playfield-only, presenter-thread backglass and score, debug view). The layer does report
+  `SYNC-HAZARD-READ-AFTER-WRITE` (a vertex read after a buffer copy) and, in
+  `presenter_thread_window`, one `UNASSIGNED-Threading-MultipleThreads-Write` (`vkDeviceWaitIdle`
+  on the queue while a presenter thread uses it); both also occur without any device loss and are
+  not part of the rebuild.
+
 ## Commands
 
 Run from the repository root, with the agent environment above.

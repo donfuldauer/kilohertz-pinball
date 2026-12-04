@@ -436,8 +436,9 @@ impl FrameCopy {
 pub(crate) struct PresenterTarget {
     pub(crate) device: wgpu::Device,
     pub(crate) queue: wgpu::Queue,
-    /// Owned by the thread; dropped when [`run_presenter`] returns, before
-    /// the window guard (`spawn_guarded`).
+    /// Owned by the thread; returned by [`run_presenter`] when its hand-off
+    /// closes (#232), dropped while unwinding when it panics. Either way it
+    /// leaves the thread body before the window guard (`spawn_guarded`).
     pub(crate) surface: wgpu::Surface<'static>,
     /// Already applied once on the render thread before the hand-over.
     pub(crate) config: wgpu::SurfaceConfiguration,
@@ -457,7 +458,18 @@ pub(crate) fn frame_still_current(frame_size: (u32, u32), current: (u32, u32)) -
 /// The presenter thread body: until the hand-off closes, takes the latest
 /// frame, reconfigures on a size change (or after a failed configure),
 /// acquires, copies, submits and presents, then returns the slot.
-pub(crate) fn run_presenter(h: &Handoff<wgpu::Texture>, target: PresenterTarget) {
+///
+/// Returns the surface when the hand-off closes (#232), so a device-loss
+/// rebuild can configure it on the new device
+/// ([`AppSurfaces::into_sources`](super::AppSurfaces::into_sources)). Only
+/// the surface comes back: the device, queue and copy pipeline belong to
+/// the device being replaced (DECISIONS "#232 KP-110 — presenter hands back
+/// its surface only"). A panic drops the surface while unwinding, inside the
+/// thread body, so it still goes before the window guard.
+pub(crate) fn run_presenter(
+    h: &Handoff<wgpu::Texture>,
+    target: PresenterTarget,
+) -> wgpu::Surface<'static> {
     let PresenterTarget {
         device,
         queue,
@@ -528,7 +540,41 @@ pub(crate) fn run_presenter(h: &Handoff<wgpu::Texture>, target: PresenterTarget)
         }
         h.release(frame, Outcome::Presented);
     }
-    drop(surface);
+    surface
+}
+
+/// Where a presenter thread leaves its surface when its body returns
+/// (#232); see [`HandBack::put`] and [`HandBack::take`]. The thread body
+/// holds one clone, the render thread's slot the other; whichever drops the
+/// last clone drops a value never taken (a detached thread that ends late
+/// therefore drops its surface on its own thread, before its window guard).
+pub(crate) struct HandBack<T>(std::sync::Arc<Mutex<Option<T>>>);
+
+impl<T> Clone for HandBack<T> {
+    fn clone(&self) -> Self {
+        HandBack(std::sync::Arc::clone(&self.0))
+    }
+}
+
+impl<T> HandBack<T> {
+    /// An empty slot.
+    pub(crate) fn new() -> HandBack<T> {
+        HandBack(std::sync::Arc::new(Mutex::new(None)))
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<T>> {
+        self.0.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Leaves `value` for the owner (the thread body's last act).
+    pub(crate) fn put(&self, value: T) {
+        *self.slot() = Some(value);
+    }
+
+    /// The value handed back, if any (after the thread was joined).
+    pub(crate) fn take(&self) -> Option<T> {
+        self.slot().take()
+    }
 }
 
 #[cfg(test)]
