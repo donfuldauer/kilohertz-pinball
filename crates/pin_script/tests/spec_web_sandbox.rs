@@ -11,8 +11,10 @@
 //!
 //! * The 82-line adversarial corpus (79 modules + 3 bisected fuel
 //!   boundaries, recreated from the browser spike's S4 corpus) equals the
-//!   golden except the stack kill point lines, which follow the depth
-//!   counter (E = 80, C = 1, D = 1 as in the spike).
+//!   golden except two documented differences: the stack kill point lines, which
+//!   follow the depth counter (S4 §5), and `feat_reference_types`, a load
+//!   refusal naming `externref` (DECISIONS #171/#173); E = 79, C = 1, D = 1
+//!   stack + 1 refusal.
 //! * The counter's recursion limits 2 338 / 711 / 229 / 78 / 15 are what the
 //!   backend enforces.
 //! * Production fuel per callback, queues, RNG and memory are unchanged.
@@ -46,6 +48,16 @@ use std::fmt::Write as _;
 
 /// Hang guard for the long tests (bisections replay many runs).
 const LONG: u64 = 3_600;
+
+/// The documented externref refusal line (DECISIONS "#171 KP-077" and
+/// "#173 KP-079 — externref refusal is a documented corpus difference").
+const EXTERNREF_LINE: &str = "feat_reference_types";
+
+/// The refusal line must be a load refusal naming `externref`; only the
+/// `load=load:` prefix and the word are matched (KP-143 changes the text).
+fn is_externref_refusal(line: &str) -> bool {
+    line.contains("load=load:") && line.contains("externref")
+}
 
 /// The stack kill point lines (S4 §5): exactly the recursion lines whose
 /// outcome depends on the stack limit.
@@ -211,7 +223,9 @@ fn check_stack_line(c: &Case, run: &Run, line: &str, golden: &str) {
 /// per-call outcome, fuel per completed or budget-exhausted call verified
 /// with F and F - 1, queue, RNG, memory size, scores) equals the base
 /// commit's golden except the stack kill point lines, which meet the
-/// counter's explicit expectation; E = 80, C = 1, D = 1 (S4 §5).
+/// counter's explicit expectation (S4 §5), and the `feat_reference_types`
+/// line, a load refusal naming `externref` (DECISIONS #171 / #173: no
+/// un-instrumented path). E = 79, C = 1, D = 1 stack + 1 refusal.
 #[test]
 fn adversarial_corpus_matches_base_golden_except_stack_lines_req_web_006() {
     watchdog("corpus", LONG, corpus_vs_golden);
@@ -240,10 +254,23 @@ fn corpus_vs_golden() {
     let (mut e, mut cls, mut d) = (Vec::new(), Vec::new(), Vec::new());
     let mut report = String::new();
     let mut stack_failures = Vec::new();
+    let mut externref_failures = Vec::new();
     for c in &cases {
         let g = &golden[c.name];
         let fuels = parse_fuels(g);
         let (l, run) = case_line(c, &FuelMode::Verify(&fuels));
+        if c.name == EXTERNREF_LINE {
+            if !is_externref_refusal(&l) {
+                externref_failures.push(l.clone());
+            }
+            if &l != g {
+                let _ = writeln!(report, "golden: {g}\nnow:    {l}");
+                d.push(c.name.to_owned());
+            } else {
+                e.push(c.name.to_owned());
+            }
+            continue;
+        }
         if STACK_LINES.contains(&c.name) {
             let r = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
                 check_stack_line(c, &run, &l, g)
@@ -284,24 +311,36 @@ fn corpus_vs_golden() {
         stack_failures.is_empty(),
         "SPEC §3.4: stack lines not killed by the depth counter: {stack_failures:?}"
     );
+    assert!(
+        externref_failures.is_empty(),
+        "DECISIONS #171/#173: {EXTERNREF_LINE} must be a load refusal naming externref, got \
+         {externref_failures:?}"
+    );
+    assert!(
+        d.iter().any(|n| n == EXTERNREF_LINE),
+        "{EXTERNREF_LINE} must differ from the golden (it loaded on the base commit)"
+    );
     let beyond: Vec<&String> = cls
         .iter()
         .chain(&d)
-        .filter(|n| !STACK_LINES.contains(&n.as_str()))
+        .filter(|n| !STACK_LINES.contains(&n.as_str()) && n.as_str() != EXTERNREF_LINE)
         .collect();
     assert!(
         beyond.is_empty(),
-        "REQ-WEB-006: lines differ from today's native results beyond the stack kill points: \
+        "REQ-WEB-006: lines differ from today's native results beyond the two documented differences (stack kill points, S4 §5; externref \
+         refusal, DECISIONS #171/#173): \
          {beyond:?}\n{report}"
     );
     assert_eq!(e.len() + cls.len() + d.len(), 82);
     assert_eq!(
         (e.len(), cls.len(), d.len()),
-        (80, 1, 1),
-        "REQ-WEB-006 / S4 §5: E = 80, C = 1, D = 1\n{report}"
+        (79, 1, 2),
+        "REQ-WEB-006 / S4 §5: E = 79, C = 1, D = 1 stack + 1 externref refusal\n{report}"
     );
     assert_eq!(cls, ["deep_recursion_random_each_level"]);
-    assert_eq!(d, ["recursion_depth_n"]);
+    let mut d_sorted = d.clone();
+    d_sorted.sort();
+    assert_eq!(d_sorted, [EXTERNREF_LINE, "recursion_depth_n"]);
 }
 
 /// SPEC §3.4, REQ-WEB-006 (DECISIONS #172 KP-078): through the public

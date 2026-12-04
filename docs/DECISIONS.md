@@ -12872,3 +12872,22 @@ the same three values for both.
 are.
 
 **Alternatives.** Embed every per-callback value (1 066 numbers) instead of a digest.
+
+## #173 KP-079 — externref refusal is a documented corpus difference
+
+**Decision.** The adversarial corpus line `feat_reference_types` (a module with `(table 2
+externref)`) loaded on the base commit and is now refused at load with `ScriptError::Load`
+("instrumentation: externref is not supported by the instrumentation"). `spec_web_sandbox.rs`
+treats it as a second documented difference beside the stack kill point lines: on the final tree
+the line must have the `load=load:` prefix and name `externref` (the text is not matched, since
+#316 / KP-143 will change it). The golden stays the base-commit record and is not re-blessed.
+`spec_kp047_wasm_fuel.rs` asserts the same refusal for its externref global cases (with and
+without a start function, under any budget); the funcref cases and all numbers are unchanged.
+Corpus E / C / D is E = 79, C = 1, D = 1 stack line + 1 documented refusal.
+
+**Rationale.** There is no un-instrumented path (#173), #171 rejects `externref`, and the rules ABI
+has no `externref` value. #316 will move the refusal into `abi::check_module` with its own fixed
+text and update these expectations again.
+
+**Alternatives.** Re-bless the golden (loses the base-commit record); make the instrumentation
+accept `externref` (needs a reference-type emulation the ABI never uses).
