@@ -4,7 +4,7 @@
 
 use super::super::{Config, Instrumented, instrument};
 use std::sync::OnceLock;
-use wasmtime::{Caller, Engine, Linker, Module, Store, Trap, Val};
+use wasmtime::{Caller, Engine, Instance, Linker, Module, Store, Trap, Val};
 
 /// What one call did, as the host sees it.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -80,7 +80,7 @@ pub(super) fn plain_engine() -> &'static Engine {
 /// calls) and `charge(n: i32)` (takes `n` fuel through the store natively,
 /// through the exported fuel global when instrumented, clamped at 0 like
 /// `Store::set_fuel`).
-fn linker(engine: &Engine) -> Linker<Host> {
+pub(super) fn linker(engine: &Engine) -> Linker<Host> {
     let mut l = Linker::new(engine);
     l.func_wrap("pinball", "random", |mut c: Caller<'_, Host>| {
         random(c.data_mut())
@@ -188,6 +188,14 @@ impl Pair {
             .instantiate(&mut store, &self.instr)
             .expect("instantiate instrumented");
         store.data_mut().fuel_global = Some(names.fuel.clone());
+        if let Some(start) = &names.start {
+            // The exported start function runs right after instantiation.
+            instance
+                .get_typed_func::<(), ()>(&mut store, start)
+                .expect("start export")
+                .call(&mut store, ())
+                .expect("start");
+        }
         let begin = instance
             .get_typed_func::<f64, ()>(&mut store, &names.begin)
             .expect("begin");
@@ -275,6 +283,26 @@ impl Pair {
     }
 }
 
+/// Instantiates an instrumented module on `engine` with the test imports
+/// (nothing runs: the start function is an export).
+pub(super) fn instantiate(inst: &Instrumented, engine: &Engine) -> (Store<Host>, Instance) {
+    let module = Module::new(engine, &inst.bytes).expect("compile instrumented");
+    let mut store = Store::new(engine, Host::default());
+    let instance = linker(engine)
+        .instantiate(&mut store, &module)
+        .expect("instantiate instrumented");
+    store.data_mut().fuel_global = Some(inst.names.fuel.clone());
+    (store, instance)
+}
+
+/// The `i32` value of the exported global `name`.
+pub(super) fn global_i32(store: &mut Store<Host>, instance: &Instance, name: &str) -> i32 {
+    instance
+        .get_global(&mut *store, name)
+        .and_then(|g| g.get(&mut *store).i32())
+        .expect("i32 global")
+}
+
 /// Parses WAT (test inputs only).
 pub(super) fn wat(text: &str) -> Vec<u8> {
     wat::parse_str(text).unwrap_or_else(|e| panic!("bad test WAT: {e}\n{text}"))
@@ -334,6 +362,13 @@ impl Pair {
             .expect("instantiate wasmi");
         let names = &self.inst.names;
         store.data_mut().fuel_global = Some(names.fuel.clone());
+        if let Some(start) = &names.start {
+            instance
+                .get_typed_func::<(), ()>(&store, start)
+                .expect("start export")
+                .call(&mut store, ())
+                .expect("start");
+        }
         let begin = instance
             .get_typed_func::<f64, ()>(&store, &names.begin)
             .expect("begin");
