@@ -12563,3 +12563,86 @@ green would leave growth beyond 2 MiB to the engine on the web, which the SPEC f
 
 **Alternatives.** Skip the cap (violates SPEC §3.4 and the brief). Edit the #171 harness here
 (outside the owned paths).
+
+## #172 KP-078 (tester) — depth counting convention
+
+**Decision.** `spec_depth_counter` counts the probe as the spike did: n is the recursion argument
+(the switch id passed to `on_switch_edge`), so a completing call holds the `on_switch_edge` frame
+plus n + 1 frames of `$r`, and the call traps with `WHY_DEPTH` when the frames in use would exceed
+the limit (in use equal to the limit still completes). The recursion module carries the standard
+seven-import host stub; imports are not frames and do not change the counts. Observed with the
+default limit: 2 338 / 711 / 229 / 78 / 15 for L = 0 / 16 / 64 / 200 / 1 000 (exactly the
+issue's numbers). Two properties pin the convention for any limit: the bisected maximum equals
+`(limit - w_edge) / w_r - 1` from `frame_weights`, a limit of exactly `w_edge + (n + 1) w_r` lets
+n complete and one byte less does not; and a deeper n never completes where a shallower one
+failed. Production peaks over seeded traffic (smallest limit with no depth trap): apex_circuit
+1 872 bytes (largest frame 1 296), sky_deck 1 328 (928), feature_lab 1 360 (1 120).
+
+**Rationale.** With the S4-3 weights (`$r` = 16 (L + 3) + 64, `on_switch_edge` = 112) this is the
+only convention that yields all five binding numbers (counting only `$r` frames gives 2 339 for
+L = 0).
+
+**Alternatives.** Count n as frames (off by one against the spike); trap at in-use equal to the
+limit (indistinguishable for the binding numbers, but then the exact-limit property fails).
+
+## #172 KP-078 (tester) — differential harness
+
+**Decision.** `spec_instr_differential` runs each module twice on wasmtime 50.0.1: the original
+with fuel, Cranelift NaN canonicalisation on, `max_wasm_stack` 256 KiB, `memory_init_cow(false)`
+and `StoreLimits` (2 MiB, 65 536 elements, `trap_on_grow_failure(false)`); the instrumented module
+with engine fuel and canonicalisation off and the same limits. Per callback it compares outcome
+class, fuel used (on completion), host-call log, host RNG state and a digest of exported memories
+and mutable globals. Candidates are filtered by `pin_script::wasm::check_limits` and then by
+`instrument`; rejected ones count against the acceptance rate. Details:
+
+* Structured programs (proptest, 192 cases, plus 400 fixed-seed programs) use the production ABI
+  and run at the production budget (100 000). Accepted: 400 / 400.
+* wasm-smith 0.261.0's `available_imports` and `exports` options need its `wasmparser` feature,
+  which the workspace does not enable, so wasm-smith modules cannot be shaped to the production
+  ABI. They export everything (`export_everything`); the harness calls every exported function
+  with seeded arguments, three rounds, and links a logging stub (seeded results) for every
+  function import. A module that imports anything but functions or uses `externref` is outside
+  the brief's set; for each input the generator tries, in order, imports + reference types, no
+  imports, reference types off, both off, and uses the first module inside the set (the last one
+  counts as rejected otherwise). Fixed seeds: 600 generated, 597 accepted; proptest 128 cases.
+* wasm-smith modules run at 2 000 fuel per callback. Random modules recurse without bound in about
+  one callback in eight: at 100 000 fuel 12.7 % of callbacks end at the stack kill point (10.8 %
+  at 10 000, 4.8 % at 3 000, 4.0 % at 2 000, 0 % at 1 000), which would make the ≤ 5 % exclusion
+  bound unmeetable at the production budget; at 2 000 most of them end by fuel exhaustion, which
+  is compared exactly, and the kill point is still exercised.
+* Stack kill point: a callback where native wasmtime traps with `StackOverflow` or the instrumented
+  module traps with `why == WHY_DEPTH` is excluded; both sides then restart from fresh instances
+  (guest state may differ after it) and the run continues. Every depth trap must be legitimate:
+  structured programs only through the recursion statement with depth × `$rec` weight beyond the
+  limit; wasm-smith modules only when the module has a call cycle. Measured: structured 1 of 3 561
+  callbacks (0.03 %), wasm-smith 134 of 3 346 (4.0 %), all `WHY_DEPTH`, native overflowing in
+  none of the wasm-smith cases (the counter is the more conservative limit, as the spike found).
+* Start functions: native instantiation gets the budget plus `check_limits(..).init_fuel` (the
+  start-up charge pin_script adds, D9) and its start fuel used excludes that charge; the
+  instrumented start export starts with `budget - 1` (asserted) and its fuel used is
+  `(budget - 1) - left + 1`. The brief's literal formula (native under exactly `budget`) charges
+  data and element segment initialisation to the start function and differs by that charge (8 fuel
+  for a 6-byte data segment).
+
+**Rationale.** The brief asks for indistinguishability on the production ABI and on random valid
+modules, at most 5 % exclusions, and no vacuous pass; these choices keep every comparison exact
+and every exclusion justified while staying within the tools the workspace pins. The whole file
+runs in about 10 seconds.
+
+**Alternatives.** Enable wasm-smith's `wasmparser` feature (a manifest change outside the owned
+paths; it would allow ABI-shaped wasm-smith modules). Exclude the rest of a module's run after a
+kill point (measured 26 % exclusions for wasm-smith). Keep the production budget for wasm-smith
+modules and relax the 5 % bound (weakens the brief).
+
+## #172 KP-078 (tester) — wasm-smith needs the arbitrary crate
+
+**Decision.** `spec_instr_differential` builds wasm-smith modules from `arbitrary::Unstructured`,
+which needs `arbitrary.workspace = true` under `[dev-dependencies]` in `crates/pin_script/Cargo.toml`
+(the workspace already pins `arbitrary = "=1.5.0"` for exactly this purpose). The tester cannot
+edit that manifest; the line is requested from the Orchestrator, and the suite does not compile
+until it is added.
+
+**Rationale.** wasm-smith re-exports neither `arbitrary` nor `Unstructured`, and an integration test
+can only name its package's declared dependencies.
+
+**Alternatives.** Drop the wasm-smith half (the brief and the issue's acceptance require it).
