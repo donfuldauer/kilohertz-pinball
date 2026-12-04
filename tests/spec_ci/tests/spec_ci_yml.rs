@@ -871,6 +871,120 @@ fn changes_exposes_the_aarch64_filter_failing_closed() {
     }
 }
 
+/// REQ-WEB-022 / D43 (#252): the real-Chromium AudioWorklet parity test runs in CI and cannot skip.
+#[test]
+fn req_web_022_web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
+    let j = job("web-audio-browser");
+    let text = job_text("web-audio-browser");
+    assert_eq!(j.runner_labels(), vec!["ubuntu-latest".to_owned()]);
+    let t = j.timeout_minutes().expect("timeout-minutes");
+    assert!((1..=45).contains(&t), "timeout-minutes = {t}");
+    assert_eq!(j.needs(), vec!["changes".to_owned()]);
+    let cond = j.condition().unwrap_or_default();
+    assert!(
+        cond.contains("needs.changes.outputs.webaudio == 'true'")
+            && cond.contains("github.event_name != 'pull_request'"),
+        "{cond}"
+    );
+    assert!(!skips_pull_requests_only(&cond), "{cond}");
+    // PIN_REQUIRE_BROWSER=1 on the step that runs the crate's tests (or the job).
+    let step_env = j.step_env("cargo test -p pin_web_audio", "PIN_REQUIRE_BROWSER");
+    let job_env = text.contains("\n    env:\n") && text.contains("PIN_REQUIRE_BROWSER: \"1\"");
+    assert!(
+        step_env.as_deref() == Some("1") || job_env,
+        "PIN_REQUIRE_BROWSER must be \"1\" for the test step: {step_env:?}"
+    );
+    let script = j.script();
+    let tests = cargo_lines(&script, "test");
+    assert!(
+        tests
+            .iter()
+            .any(|l| selected_packages(l) == ["pin_web_audio"] && l.contains("--nocapture")),
+        "{tests:?}"
+    );
+    // The skip guard (defence in depth) and the PASS requirement.
+    assert!(script.contains("set -euo pipefail"), "{script}");
+    assert!(script.contains("tee "), "{script}");
+    assert!(script.contains("SKIPPED wa_browser"), "{script}");
+    assert!(script.contains("grep -q 'PASS'"), "{script}");
+    // node 22, Playwright and Chromium, wasm32 target.
+    assert!(
+        j.uses()
+            .iter()
+            .any(|u| u.starts_with("actions/setup-node@")),
+        "setup-node"
+    );
+    assert!(text.contains("node-version: \"22\""), "node 22");
+    assert!(
+        script.contains("npm install")
+            && script.contains("playwright@")
+            && script.contains("NODE_PATH=")
+            && script.contains("playwright\" install --with-deps chromium"),
+        "{script}"
+    );
+    assert!(
+        text.contains("targets: wasm32-unknown-unknown"),
+        "the wasm32 target must be installed"
+    );
+    assert!(
+        cargo_lines(&script, "build")
+            .iter()
+            .any(|l| l.contains("-p pin_web_audio")
+                && l.contains("--release")
+                && l.contains("--target wasm32-unknown-unknown")),
+        "{script}"
+    );
+    assert!(
+        cargo_lines(&script, "clippy")
+            .iter()
+            .any(|l| l.contains("-p pin_web_audio")
+                && l.contains("--lib")
+                && l.contains("--target wasm32-unknown-unknown")
+                && l.contains("-D warnings")),
+        "{script}"
+    );
+    // DECISIONS.md "#180": default flags only.
+    assert!(!script.contains("--workspace"), "{script}");
+    assert!(
+        !text.contains("RUSTFLAGS") && !text.contains("simd128"),
+        "no RUSTFLAGS or simd128 in the web-audio-browser job"
+    );
+    // Aggregated by pr-checks.
+    assert!(
+        job("pr-checks")
+            .needs()
+            .contains(&"web-audio-browser".to_owned())
+    );
+}
+
+/// REQ-WEB-022 (#252): `changes` exposes a `webaudio` output, failing closed.
+#[test]
+fn req_web_022_changes_exposes_the_webaudio_filter_failing_closed() {
+    let text = job_text("changes");
+    assert!(text.contains("webaudio: ${{ steps.filter.outputs.webaudio }}"));
+    assert!(
+        text.contains("aarch64=true\n          webaudio=true\n"),
+        "webaudio must default to true (fail closed)"
+    );
+    assert!(
+        text.contains("aarch64=false\n              webaudio=false\n"),
+        "webaudio is cleared only for a PR with a file list"
+    );
+    assert!(text.contains("echo \"webaudio=$webaudio\" >> \"$GITHUB_OUTPUT\""));
+    for path in [
+        "crates/pin_web_audio/*",
+        "crates/pin_audio/*",
+        "crates/pin_core/*",
+        "Cargo.toml",
+        "Cargo.lock",
+        "versions.toml",
+        ".github/workflows/ci.yml",
+    ] {
+        assert!(text.contains(path), "webaudio filter misses {path}");
+    }
+    assert!(text.contains(") webaudio=true ;;"));
+}
+
 #[test]
 fn rosetta_and_cross_legs_assert_the_golden() {
     // ci.yml legs: x86_64 Linux, Windows x86_64 and macOS arm64 run the assert script.
@@ -1086,7 +1200,7 @@ fn cargo_commands_in_ci_exist_in_the_brief() {
 }
 
 /// The Linux/PR-set job ids that `pr-checks` aggregates (D40).
-const PR_SET: [&str; 8] = [
+const PR_SET: [&str; 9] = [
     "changes",
     "fmt",
     "clippy",
@@ -1095,6 +1209,7 @@ const PR_SET: [&str; 8] = [
     "replay-hash-aarch64",
     "gpu-tests",
     "dof-bridge",
+    "web-audio-browser",
 ];
 
 #[test]
@@ -1236,7 +1351,7 @@ fn pr_checks_script_requires_changes_to_succeed() {
 }
 
 /// Run the extracted script with a NEEDS fixture; the exit code.
-fn run_pr_checks(results: [(&str, &str); 8]) -> Option<i32> {
+fn run_pr_checks(results: [(&str, &str); 9]) -> Option<i32> {
     let body: Vec<String> = results
         .iter()
         .map(|(k, v)| format!("\"{k}\": {{\"result\": \"{v}\", \"outputs\": {{}}}}"))
@@ -1252,8 +1367,8 @@ fn run_pr_checks(results: [(&str, &str); 8]) -> Option<i32> {
         .code()
 }
 
-fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str); 8] {
-    let mut out = [("", ""); 8];
+fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str); 9] {
+    let mut out = [("", ""); 9];
     for (i, id) in PR_SET.iter().enumerate() {
         let r = over
             .iter()
@@ -1293,6 +1408,19 @@ fn pr_checks_script_exit_codes() {
     );
     assert_ne!(
         run_pr_checks(fixture(&[("replay-hash-aarch64", "cancelled")], "success")),
+        Some(0)
+    );
+    // web-audio-browser (#252, REQ-WEB-022): skipped passes, failed or cancelled fails.
+    assert_eq!(
+        run_pr_checks(fixture(&[("web-audio-browser", "skipped")], "success")),
+        Some(0)
+    );
+    assert_ne!(
+        run_pr_checks(fixture(&[("web-audio-browser", "failure")], "success")),
+        Some(0)
+    );
+    assert_ne!(
+        run_pr_checks(fixture(&[("web-audio-browser", "cancelled")], "success")),
         Some(0)
     );
     assert_ne!(
@@ -1499,7 +1627,8 @@ fn fmt_job_shellchecks_every_shell_script_on_linux_only() {
 }
 
 /// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the rustdoc and shellcheck
-/// steps add no job, so the required-check set and `pr-checks` needs stay as they were.
+/// steps add no job. The id set and `pr-checks` needs now also name `web-audio-browser`
+/// (#252, REQ-WEB-022), the only job added since.
 #[test]
 fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
     let mut ids: Vec<String> = ci().jobs().into_iter().map(|j| j.id).collect();
@@ -1519,6 +1648,7 @@ fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
         "gate-a1",
         "coverage",
         "dof-bridge",
+        "web-audio-browser",
         "req-coverage",
         "pr-checks",
     ]
