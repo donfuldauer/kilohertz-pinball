@@ -12202,3 +12202,65 @@ under the cap and grows with the test suite, and 45 is the repository maximum as
 (ii) Cache the instrumented build only: rejected, the cost is the instrumented test run, not
 dependency compilation. (iii) Treat `cancelled` as red: rejected, it blocks merges for a
 non-gating job.
+## #170 KP-076 — HostTrap variant set and fixed texts
+
+**Decision.** `host_core::HostTrap` has one variant per distinct failure the 18 host functions
+can raise today: `IdOutOfRange`, `NotBoolean`, `NotFinite`, `OutsideUnit`,
+`PersistKeyOutOfRange`, `DurationOutOfRange`, `PlayerOutOfRange`, `NegativeGain`,
+`EmptyInterval`, `IdOfKindOutOfRange`, `IdOfNoMemory`, `IdOfOutOfBounds` and `OutsideCallback`.
+Variants carry only copied values (`&'static str` function and argument names, the offending
+number), and `HostTrap::text() -> Cow<'static, str>` builds the message byte for byte as before
+(`pinball.<function>: <argument description>`, or the outside-a-callback sentence), so every
+string `tests/wasm_backend.rs` asserts is unchanged. Fuel exhaustion is not a `HostTrap`: the
+engine's charge returns its own out-of-fuel error (wasmtime `Trap::OutOfFuel`), so `classify`
+still maps it to `BudgetExceeded`. No "oversized name" trap was added: `id_of` has no name-length
+cap today beyond the memory bounds, and adding one would change native behaviour.
+
+**Rationale.** The brief's list groups duration, player, negative gain and missing memory under
+"any other argument validation failure"; a single catch-all variant would need a free-form string
+(an allocation on the error path is fine, but the text would no longer come from a fixed mapping).
+Separate variants keep every text a pure function of the variant and its values, which is what
+REQ-WEB-006 needs for wasmi to report identical messages.
+
+**Alternatives.** A catch-all `Other(&'static str, String)` variant: rejected, the text would be
+built by each caller rather than by the shared mapping. Static texts without values: rejected,
+it drops the offending value that existing tests assert ("coil id -1", "gain -1 is negative").
+
+## #170 KP-076 — Where the ABI tables and engine-neutral modules live
+
+**Decision.** `EXPORT_NAMES`, `EXPORTS`, `IMPORTS`, `MODULE`, `V` and `PAGE` move to the new
+`wasm/abi.rs`; `prescan.rs` takes `EXPORT_NAMES` from there and `load` (a `ScriptError`
+helper with no engine type) from `wasm/mod.rs`. The declared resources (largest initial memory,
+number of tables, largest initial table) are read by `abi::check_module` with wasmparser and kept in
+`PreparedModule`, so `Live::new` re-checks them against the backend's config without asking
+wasmtime (`abi.rs` test `resources_match_wasmtime_d10` shows they equal
+`Module::resources_required`). `abi` and `host_core` are always compiled; under a feature set
+without `wasmtime` they carry `#[allow(dead_code)]` (on the `mod` line) until the wasmi backend
+uses them. `host_core::IdTables::new` takes the kind order from `NameTables::lua_tables` as before when
+a native backend is built; `lua_tables` (lib.rs, outside the owned paths) exists only with `lua`
+or `wasmtime`, so a build without both reads the same order from `NameTables`' public fields, and
+a test asserts both give the same order.
+
+**Rationale.** The ABI is the contract every engine checks against, so it belongs to the
+engine-neutral module both the pre-scan and the checks use. `prepare` keeps its order (pre-scan,
+compile, imports, exports, memory, resources), so the first error a bad module reports is the same.
+
+**Alternatives.** Keep `EXPORT_NAMES` in mod.rs: rejected, mod.rs is mostly the wasmtime backend.
+Make `abi` / `host_core` public to avoid the dead-code allowance: rejected, it would add public API.
+Edit lib.rs to build `lua_tables` under every feature set: outside the owned paths.
+
+## #170 KP-076 — Engine-neutral id_of memory access
+
+**Decision.** `host_core::id_of` is generic over a small `GuestMemory` trait (`size`, `charge`,
+`with_name`, and `trap` to turn a `HostTrap` into the engine's error). The wasmtime glue implements
+it over `Caller` (memory from the store data, or the `memory` export during the start function;
+fuel through `get_fuel` / `set_fuel`). The other 17 functions are `HostCore` methods
+`(&mut self, args) -> Result<value, HostTrap>`.
+
+**Rationale.** `id_of` is the only import that reads guest memory and charges fuel, and the
+order of checks (kind, memory, bounds, charge, lookup) must be one shared copy. The trait carries
+nothing beyond what wasmtime needs and what a wasmi `Caller` provides in the same shape.
+
+**Alternatives.** Two-phase functions (check, then look up) called by each glue: rejected, each
+engine would have to repeat the order. A closure parameter per operation: same content, harder to
+read.

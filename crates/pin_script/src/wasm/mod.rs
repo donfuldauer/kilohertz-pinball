@@ -174,19 +174,38 @@
 //!
 //! The backend itself ([`WasmScriptBackend`], [`PreparedModule`]) is built
 //! with the `wasmtime` feature (default). [`WasmConfig`], the limits above
-//! and the pre-compile scan ([`check_limits`], [`op_cost`], [`Usage`]) are
-//! engine-neutral and built with every feature set (#164 KP-070,
-//! REQ-WEB-001); without `wasmtime` the scan accepts binary modules only
-//! (WAT text needs the `wat` crate, part of that feature).
+//! and the pre-compile scan (`prescan.rs`: [`check_limits`], [`op_cost`],
+//! [`Usage`]) are engine-neutral and built with every feature set (#164
+//! KP-070, REQ-WEB-001); without `wasmtime` the scan accepts binary modules
+//! only (WAT text needs the `wat` crate, part of that feature).
+//!
+//! The rest of the engine-independent backend is shared too (#170 KP-076):
+//! `abi.rs` holds the guest ABI above and the load-time checks against it
+//! (imports, exports, `memory`, declared memory and tables; wasmparser
+//! only), and `host_core.rs` the 18 host functions (validation, queue
+//! writes, held-coil bookkeeping, rollback mark, ids, the host PCG) with one
+//! fixed message per trap kind. `host.rs` is the thin wasmtime glue over
+//! them, so a later engine reports the same load errors and trap texts.
 
+// #170 KP-076: the engine-neutral ABI checks and host functions are built
+// with every feature set; without `wasmtime` only the later engines use them.
+#[cfg_attr(not(feature = "wasmtime"), allow(dead_code))]
+mod abi;
 #[cfg(feature = "wasmtime")]
 mod host;
-mod limits;
+#[cfg_attr(not(feature = "wasmtime"), allow(dead_code))]
+mod host_core;
+mod prescan;
 
 /// The Wasm backend's limits, defined in [`crate::config`] (built with
 /// every feature set).
 pub use crate::config::WasmConfig;
-pub use limits::*;
+pub use prescan::*;
+
+#[cfg(test)]
+use abi::EXPORT_NAMES;
+#[cfg(all(test, feature = "wasmtime"))]
+use abi::EXPORTS;
 
 use pin_core::ScriptError;
 use std::fmt;
@@ -194,13 +213,15 @@ use std::fmt;
 use {
     crate::NameTables,
     crate::budget::TickBudget,
-    host::{HostState, IdTables, V},
+    abi::Resources,
+    host::HostState,
+    host_core::{IdTables, QueueMark},
     pin_core::ids::SwitchId,
-    pin_core::{HostCommandQueue, HostCtx, SwitchEdge, TableScriptBackend},
+    pin_core::{HostCtx, SwitchEdge, TableScriptBackend},
     std::sync::{Arc, OnceLock},
     wasmtime::{
-        Config, Engine, ExternType, Global, Linker, Memory, Module, Mutability, Store,
-        StoreLimitsBuilder, Trap, TypedFunc, Val, ValType,
+        Config, Engine, Global, Linker, Memory, Module, Mutability, Store, StoreLimitsBuilder,
+        Trap, TypedFunc, Val,
     },
 };
 
@@ -220,10 +241,6 @@ pub const MAX_WASM_STACK_BYTES: usize = 256 * 1024;
 /// bytes (Wasm frames up to [`MAX_WASM_STACK_BYTES`] plus the host frames of
 /// the sim loop, the backend and wasmtime's trap handling).
 pub const MIN_HOST_STACK_BYTES: usize = 2 * 1024 * 1024;
-
-/// Bytes per Wasm page.
-#[cfg(feature = "wasmtime")]
-const PAGE: u64 = 65_536;
 
 /// The process-wide engine (one `Config` for every backend, so modules
 /// compiled on any thread can be instantiated by any backend).
@@ -256,7 +273,7 @@ fn engine() -> Result<&'static Engine, ScriptError> {
                 // platform (D9; see `Usage::init_fuel`).
                 .memory_init_cow(false)
                 .max_wasm_stack(MAX_WASM_STACK_BYTES)
-                // Proposals rules code does not need (see `limits::FEATURES`).
+                // Proposals rules code does not need (see `prescan::FEATURES`).
                 .wasm_simd(false)
                 .wasm_tail_call(false)
                 .wasm_extended_const(false);
@@ -286,77 +303,6 @@ fn load(msg: impl fmt::Display) -> ScriptError {
     ScriptError::Load(msg.to_string())
 }
 
-#[cfg(feature = "wasmtime")]
-fn val(v: &ValType) -> Option<V> {
-    match v {
-        ValType::I32 => Some(V::I32),
-        ValType::I64 => Some(V::I64),
-        ValType::F32 => Some(V::F32),
-        _ => None,
-    }
-}
-
-/// True if the extern is a function with exactly `params -> results`.
-#[cfg(feature = "wasmtime")]
-fn func_is(ty: &ExternType, params: &[V], results: &[V]) -> bool {
-    let ExternType::Func(f) = ty else {
-        return false;
-    };
-    f.params()
-        .map(|p| val(&p))
-        .eq(params.iter().copied().map(Some))
-        && f.results()
-            .map(|r| val(&r))
-            .eq(results.iter().copied().map(Some))
-}
-
-/// Names of the exported functions the host calls (entry points, then the
-/// optional state hooks), in [`EXPORTS`] order. Engine-neutral: the
-/// pre-compile scan refuses re-exported host functions under these names.
-const EXPORT_NAMES: [&str; 6] = [
-    "on_init",
-    "on_tick",
-    "on_switch_edge",
-    "save_state",
-    "restore_state",
-    "alloc_state",
-];
-
-/// Exported functions: `(name, required, params, results)`.
-#[cfg(feature = "wasmtime")]
-const EXPORTS: &[(&str, bool, &[V], &[V])] = &[
-    (EXPORT_NAMES[0], true, &[], &[]),
-    (EXPORT_NAMES[1], true, &[], &[]),
-    (EXPORT_NAMES[2], true, &[V::I32, V::I32], &[]),
-    (EXPORT_NAMES[3], false, &[], &[V::I64]),
-    (EXPORT_NAMES[4], false, &[V::I32, V::I32], &[]),
-    (EXPORT_NAMES[5], false, &[V::I32], &[V::I32]),
-];
-
-/// Static checks against `cfg`: declared memory and table sizes.
-#[cfg(feature = "wasmtime")]
-fn check_resources(module: &Module, cfg: &WasmConfig) -> Result<(), ScriptError> {
-    let r = module.resources_required();
-    if let Some(pages) = r.max_initial_memory_size {
-        let bytes = pages.saturating_mul(PAGE);
-        if bytes > cfg.memory_limit_bytes as u64 {
-            return Err(ScriptError::MemoryLimit);
-        }
-    }
-    if r.num_tables as usize > MAX_TABLES {
-        return Err(load(format_args!(
-            "module defines {} tables (at most {MAX_TABLES})",
-            r.num_tables
-        )));
-    }
-    if r.max_initial_table_size.unwrap_or(0) > MAX_TABLE_ELEMENTS as u64 {
-        return Err(load(format_args!(
-            "a table starts with more than {MAX_TABLE_ELEMENTS} elements"
-        )));
-    }
-    Ok(())
-}
-
 /// A module compiled and validated by [`WasmScriptBackend::prepare`], ready
 /// to be instantiated by [`WasmScriptBackend::apply_prepared`]. `Send`, so it
 /// can travel from the I/O worker to the sim thread.
@@ -365,8 +311,11 @@ fn check_resources(module: &Module, cfg: &WasmConfig) -> Result<(), ScriptError>
 pub struct PreparedModule {
     module: Module,
     /// Fuel wasmtime's instance initialisation charges before the start
-    /// function (see [`limits::Usage::init_fuel`]).
+    /// function (see [`prescan::Usage::init_fuel`]).
     init_fuel: u64,
+    /// What the module declares (checked against the backend's config
+    /// again when it is instantiated).
+    resources: Resources,
 }
 
 #[cfg(feature = "wasmtime")]
@@ -416,7 +365,7 @@ impl Live {
         names: &Arc<IdTables>,
         cfg: &WasmConfig,
     ) -> Result<Self, ScriptError> {
-        check_resources(&m.module, cfg)?;
+        abi::check_resources(&m.resources, cfg)?;
         let limits = StoreLimitsBuilder::new()
             .memory_size(cfg.memory_limit_bytes)
             .table_elements(MAX_TABLE_ELEMENTS)
@@ -552,61 +501,6 @@ impl Live {
     }
 }
 
-/// Lengths of every command list at the start of a callback, so a faulting
-/// callback's commands can be dropped (allocation-free).
-#[cfg(feature = "wasmtime")]
-struct QueueMark {
-    lens: [usize; 11],
-    gi_tint: Option<[f32; 4]>,
-    overflow: u32,
-}
-
-#[cfg(feature = "wasmtime")]
-impl QueueMark {
-    fn new(q: &HostCommandQueue, overflow: u32) -> Self {
-        Self {
-            lens: [
-                q.coil_pulses.len(),
-                q.coil_holds.len(),
-                q.magnets.len(),
-                q.zippers.len(),
-                q.diverters.len(),
-                q.ball_spawns.len(),
-                q.lamps.len(),
-                q.scores.len(),
-                q.display_scenes.len(),
-                q.sounds.len(),
-                q.persist_writes.len(),
-            ],
-            gi_tint: q.gi_tint,
-            overflow,
-        }
-    }
-
-    /// Drops what the callback queued. Every coil named by a dropped hold
-    /// command is marked held, so the tilt release that follows emits
-    /// `(coil, false)` for it (as in the Lua backend).
-    fn rollback(&self, q: &mut HostCommandQueue, book: &mut host::Book) {
-        let l = &self.lens;
-        for &(coil, _) in &q.coil_holds[l[1].min(q.coil_holds.len())..] {
-            book.set_held(coil, true);
-        }
-        book.overflow = self.overflow;
-        q.coil_pulses.truncate(l[0]);
-        q.coil_holds.truncate(l[1]);
-        q.magnets.truncate(l[2]);
-        q.zippers.truncate(l[3]);
-        q.diverters.truncate(l[4]);
-        q.ball_spawns.truncate(l[5]);
-        q.lamps.truncate(l[6]);
-        q.scores.truncate(l[7]);
-        q.display_scenes.truncate(l[8]);
-        q.sounds.truncate(l[9]);
-        q.persist_writes.truncate(l[10]);
-        q.gi_tint = self.gi_tint;
-    }
-}
-
 /// Which guest entry point to call.
 #[cfg(feature = "wasmtime")]
 #[derive(Copy, Clone)]
@@ -676,36 +570,13 @@ impl WasmScriptBackend {
         let engine = engine()?;
         let (bin, usage) = precheck(bytes)?;
         let module = Module::from_binary(engine, &bin).map_err(|e| load(format_args!("{e:#}")))?;
-        for imp in module.imports() {
-            let ok = imp.module() == host::MODULE
-                && host::IMPORTS
-                    .iter()
-                    .any(|(n, p, r)| *n == imp.name() && func_is(&imp.ty(), p, r));
-            if !ok {
-                return Err(load(format_args!(
-                    "unsupported import {}::{} (only the pinball API is available)",
-                    imp.module(),
-                    imp.name()
-                )));
-            }
-        }
-        for (name, required, params, results) in EXPORTS {
-            match module.get_export(name) {
-                None if *required => return Err(load(format_args!("missing export {name}"))),
-                None => {}
-                Some(ty) if func_is(&ty, params, results) => {}
-                Some(_) => return Err(load(format_args!("export {name} has the wrong type"))),
-            }
-        }
-        match module.get_export("memory") {
-            Some(ExternType::Memory(_)) => {}
-            Some(_) => return Err(load("export memory is not a memory")),
-            None => return Err(load("missing export memory")),
-        }
-        check_resources(&module, &cfg)?;
+        // #170 KP-076: the ABI checks are engine-neutral (wasmparser).
+        let resources = abi::check_module(&bin)?;
+        abi::check_resources(&resources, &cfg)?;
         Ok(PreparedModule {
             module,
             init_fuel: usage.init_fuel,
+            resources,
         })
     }
 
@@ -735,7 +606,7 @@ impl WasmScriptBackend {
             }
             return Err(e);
         }
-        new.store.data_mut().book = self.live.store.data().book.clone();
+        new.store.data_mut().core.book = self.live.store.data().core.book.clone();
         self.live = new;
         self.faulted = false;
         // The new instance starts with a full allowance, also when the swap
@@ -756,7 +627,7 @@ impl WasmScriptBackend {
 
     /// Commands dropped because their queue was full, since construction.
     pub fn overflow_count(&self) -> u32 {
-        self.live.store.data().book.overflow
+        self.live.store.data().core.book.overflow
     }
 
     /// The error behind the most recent fault, if any.
@@ -779,7 +650,7 @@ impl WasmScriptBackend {
         // Tilt releases still owed from a fault keep draining even after a
         // reload has cleared `faulted`; they go ahead of the callback's own
         // commands and outside its rollback mark.
-        let book = &mut live.store.data_mut().book;
+        let book = &mut live.store.data_mut().core.book;
         if book.releases_pending() {
             book.drain_releases(ctx.cmd);
         }
@@ -795,7 +666,7 @@ impl WasmScriptBackend {
             if self.tick_budget.is_exhausted() {
                 // Nothing left this tick: a budget fault without calling the
                 // guest (it queued nothing, so there is nothing to drop).
-                live.store.data_mut().book.release_holds(ctx.cmd);
+                live.store.data_mut().core.book.release_holds(ctx.cmd);
                 self.faulted = true;
                 self.fault_count = self.fault_count.saturating_add(1);
                 self.last_error = Some(ScriptError::BudgetExceeded);
@@ -803,7 +674,7 @@ impl WasmScriptBackend {
             }
             fuel = self.tick_budget.grant(fuel);
         }
-        let mark = QueueMark::new(ctx.cmd, live.store.data().book.overflow);
+        let mark = QueueMark::new(ctx.cmd, live.store.data().core.book.overflow);
         let mut used = 0;
         let r = live.store.set_fuel(fuel).and_then(|()| {
             live.store.data_mut().enter(ctx);
@@ -823,7 +694,7 @@ impl WasmScriptBackend {
             self.tick_budget.consume(used);
         }
         if let Err(e) = r {
-            let book = &mut live.store.data_mut().book;
+            let book = &mut live.store.data_mut().core.book;
             mark.rollback(ctx.cmd, book);
             book.release_holds(ctx.cmd);
             self.faulted = true;
@@ -859,7 +730,7 @@ impl TableScriptBackend for WasmScriptBackend {
 #[cfg(all(test, feature = "wasmtime"))]
 mod tests {
     use super::*;
-    use pin_core::{HostView, Pcg32, SeedableRng};
+    use pin_core::{HostCommandQueue, HostView, Pcg32, SeedableRng};
 
     const BASE: &str = r#"(module
       (import "pinball" "hold_coil" (func $hold (param i32 i32)))
