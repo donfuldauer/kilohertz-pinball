@@ -15,11 +15,20 @@ path = "src/main.rs"
 pin_core.workspace = true
 pin_physics = { path = "../pin_physics" }
 pin_input = { path = "../pin_input" }
-pin_script = { path = "../pin_script" }
+pin_script = { path = "../pin_script", default-features = false }
 pin_assets = { path = "../pin_assets" }
 glam.workspace = true
 arrayvec.workspace = true
 libm.workspace = true
+
+# #165 KP-071 (D43, REQ-WEB-001): `native-backends` builds the built-in Lua
+# and wasmtime rules backends (pin_script's `lua` and `wasmtime` features).
+# It is on by default, so native builds are unchanged. With it off (the
+# wasm32 web build) no built-in backend exists; the host supplies its rules
+# backend through `Simulation::load_from_vfs_with_script`.
+[features]
+default = ["native-backends"]
+native-backends = ["pin_script/lua", "pin_script/wasmtime"]
 
 [dev-dependencies]
 proptest.workspace = true

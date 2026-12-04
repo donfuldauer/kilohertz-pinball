@@ -44,7 +44,7 @@
 
 pub mod game;
 
-pub use game::{GameOp, GameOpSink, GameRecording, GameReplay, replay_game};
+pub use game::{GameOp, GameOpSink, GameRecording, GameReplay, apply_game_op, replay_game};
 
 use core::fmt;
 use pin_core::input::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};

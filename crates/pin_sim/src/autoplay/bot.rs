@@ -1211,6 +1211,7 @@ mod tests {
         assert_eq!(m.predict_entry(Vec2::ZERO, start, Vec2::ZERO, g, 0.0), None);
     }
 
+    #[cfg(feature = "native-backends")]
     fn clean() -> (Simulation, TableInfo) {
         let b =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/autoplay/clean");
@@ -1223,6 +1224,7 @@ mod tests {
     /// Issue #138 deliverable 3: a flipper with normal +Z keeps today's
     /// plan-view model bit for bit (rest direction from the bat's x/y).
     #[test]
+    #[cfg(feature = "native-backends")]
     fn table_plane_flipper_model_is_unchanged() {
         let (sim, info) = clean();
         assert!(info.flippers.iter().all(|f| f.surface_normal == Vec3::Z));

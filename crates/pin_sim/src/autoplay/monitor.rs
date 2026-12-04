@@ -1115,16 +1115,20 @@ mod tests {
         assert!(!GameMonitor::window_verdict(&[]).0);
     }
 
+    #[cfg(feature = "native-backends")]
     use crate::{SimConfig, Simulation};
 
+    #[cfg(feature = "native-backends")]
     const BALL_Z: f32 = 0.0135;
 
+    #[cfg(feature = "native-backends")]
     fn clean_bundle() -> std::path::PathBuf {
         std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/autoplay/clean")
     }
 
     /// The `clean` fixture with one three-switch shot
     /// (`top_rollover`, `bumper_ring`, `action`) in a 2 s window.
+    #[cfg(feature = "native-backends")]
     fn three_switch_table() -> (Simulation, TableInfo) {
         let b = clean_bundle();
         let sim = Simulation::load(&b, SimConfig::default()).unwrap();
@@ -1139,6 +1143,7 @@ mod tests {
     }
 
     /// Closes and reopens switch `name`, observing after each tick.
+    #[cfg(feature = "native-backends")]
     fn pulse(sim: &mut Simulation, mon: &mut GameMonitor<'_>, name: &str) {
         sim.set_switch(name, true).unwrap();
         sim.advance(1);
@@ -1149,6 +1154,7 @@ mod tests {
         sim.release_switch(name).unwrap();
     }
 
+    #[cfg(feature = "native-backends")]
     fn spawn(sim: &mut Simulation, mon: &mut GameMonitor<'_>, x: f32, y: f32) -> BallHandle {
         let h = sim
             .spawn_ball("standard_steel", [x, y, BALL_Z], [0.0; 3])
@@ -1157,6 +1163,7 @@ mod tests {
         h
     }
 
+    #[cfg(feature = "native-backends")]
     fn drain(sim: &mut Simulation, mon: &mut GameMonitor<'_>, h: BallHandle) {
         assert!(sim.remove_ball(h));
         sim.advance(1);
@@ -1166,6 +1173,7 @@ mod tests {
     /// Issue #138 acceptance 1 (SPEC Subphase 2.9 shot coverage): all
     /// three switches on one ball credit the shot once.
     #[test]
+    #[cfg(feature = "native-backends")]
     fn shot_on_one_ball_counts() {
         let (mut sim, info) = three_switch_table();
         let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
@@ -1179,6 +1187,7 @@ mod tests {
     /// Issue #138 acceptance 1: switches 1 and 2 on one ball, a drain and
     /// a serve, switch 3 on the next ball: no credit (credited on main).
     #[test]
+    #[cfg(feature = "native-backends")]
     fn shot_progress_is_cleared_on_drain_and_serve() {
         let (mut sim, info) = three_switch_table();
         let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
@@ -1197,6 +1206,7 @@ mod tests {
 
     /// The drain alone clears the progress (no ball between).
     #[test]
+    #[cfg(feature = "native-backends")]
     fn shot_progress_is_cleared_on_drain() {
         let (mut sim, info) = three_switch_table();
         let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
@@ -1211,6 +1221,7 @@ mod tests {
     /// The serve alone clears the progress (multiball: a ball added while
     /// another is in play; DECISIONS.md "#138 KP-057 — shot progress").
     #[test]
+    #[cfg(feature = "native-backends")]
     fn shot_progress_is_cleared_on_serve() {
         let (mut sim, info) = three_switch_table();
         let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
@@ -1224,6 +1235,7 @@ mod tests {
 
     /// An escape clears the progress like a drain.
     #[test]
+    #[cfg(feature = "native-backends")]
     fn shot_progress_is_cleared_on_escape() {
         let (mut sim, info) = three_switch_table();
         let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
@@ -1248,6 +1260,7 @@ mod tests {
     /// The window still expires within one ball, and a completed shot is
     /// never taken back by a later drain.
     #[test]
+    #[cfg(feature = "native-backends")]
     fn shot_window_expiry_still_works() {
         let (mut sim, info) = three_switch_table();
         let mut mon = GameMonitor::new(&info, &sim, 0, u64::MAX);
@@ -1275,6 +1288,7 @@ mod tests {
 
     /// A positionless switch takes its mech's position for attribution.
     #[test]
+    #[cfg(feature = "native-backends")]
     fn positionless_mech_switch_uses_the_mech_position() {
         let b = clean_bundle();
         let sim = Simulation::load(&b, SimConfig::default()).unwrap();
