@@ -195,6 +195,8 @@ mod abi;
 mod host;
 #[cfg_attr(not(feature = "wasmtime"), allow(dead_code))]
 mod host_core;
+/// #171 KP-077: load-time fuel instrumentation of rules modules (D10).
+pub mod instrument;
 mod prescan;
 
 /// The Wasm backend's limits, defined in [`crate::config`] (built with
