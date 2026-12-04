@@ -1,16 +1,15 @@
 //! `pin_tablegen validate <bundle>`: loads a bundle and runs the clearance
-//! validator and the parts kit's visual rules (`crate::parts`).
+//! validator and the parts kit's visual rules (`crate::parts`). Every visual
+//! rule fails the bundle, the REQ-VIS-006 pass-through rule included (a
+//! ramp, wireform or deck that does not clear a drawn layer-0 wall it passes
+//! over by one ball diameter; DECISIONS.md "#279 — `pin_tablegen validate`
+//! enforces REQ-VIS-006").
 
 use super::{ClearanceReport, validate_bundle};
 use crate::layout::CliError;
-use crate::parts::{VisualReport, VisualRule};
+use crate::parts::VisualReport;
 use pin_assets::{AssetError, Vfs};
 use std::path::Path;
-
-/// Visual rules `crate::parts` reports that `pin_tablegen validate` does
-/// not fail a bundle on yet (DECISIONS.md "#104 — REQ-VIS-006 pass-through
-/// rule stopped in `pin_tablegen validate`").
-const ENFORCE_LATER: &[VisualRule] = &[VisualRule::DrawnPassThrough];
 
 /// Usage text of the `validate` subcommand.
 pub const VALIDATE_USAGE: &str = "usage: pin_tablegen validate <bundle_dir_or_.pinbundle>";
@@ -19,12 +18,17 @@ pub const VALIDATE_USAGE: &str = "usage: pin_tablegen validate <bundle_dir_or_.p
 /// `validate`). On success (the bundle loads, every declared ball fits and
 /// every covered collider is drawn where it is, `crate::parts`) returns a
 /// summary line followed by one `warning: ...` line per clearance warning.
+/// Every visual rule of `crate::parts` is enforced: an undrawn collider, a
+/// collider/visual mismatch or a drawn pass-through (REQ-VIS-006: a ramp,
+/// wireform or deck below wall top + one ball diameter over a layer-0 wall)
+/// fails the bundle.
 ///
 /// # Errors
 /// [`CliError::Usage`] (exit code 2) for bad arguments;
 /// [`CliError::Failed`] (exit code 1) listing every load error, clearance
 /// error or visual error (merged, sorted by file and path), one
-/// `file: path: message` per line.
+/// `file: path: message` per line; a pass-through error names the ramp,
+/// wireform or deck and the wall.
 pub fn run_validate_cli(args: &[String]) -> Result<String, CliError> {
     let (mut out, warnings) = validate_cli_output(args)?;
     for w in warnings {
@@ -68,11 +72,7 @@ pub fn validate_cli_output(args: &[String]) -> Result<(String, Vec<String>), Cli
     };
     let vfs = Vfs::open(path).map_err(fail)?;
     let report = validate_bundle(&vfs).map_err(fail)?;
-    let mut visuals = crate::parts::validate_bundle(&vfs).map_err(fail)?;
-    // REQ-VIS-006 pass-through is not enforced here yet: three shipped
-    // tables trip it (DECISIONS.md "#104 — REQ-VIS-006 pass-through rule
-    // stopped in `pin_tablegen validate`"); `crate::parts` still reports it.
-    visuals.errors.retain(|e| !ENFORCE_LATER.contains(&e.rule));
+    let visuals = crate::parts::validate_bundle(&vfs).map_err(fail)?;
     summarize(path, report, visuals)
 }
 

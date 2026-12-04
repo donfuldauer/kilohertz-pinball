@@ -441,19 +441,20 @@ gauge = 13.0
 points = [[425.0, 595.0, -6.0], [425.0, 650.0, 0.0], [425.0, 705.0, 5.0], [425.0, 760.0, 12.0], [425.0, 815.0, 21.0], [425.0, 850.0, 27.5], [425.0, 880.0, 31.5], [425.0, 905.0, 31.8]]
 
 # Side rails of the wire (layer 2, wall_height walls whose bottom edge runs
-# 6 mm below the rails), in line with the entry lane's walls: they keep the
-# ball over the rails from the entry zone to the top.
+# 6 mm below the rails), 0.5 mm inside the entry lane's walls (x 405.5 and
+# 444.5; #279, REQ-VIS-006: on the walls' line they passed over them in
+# plan): they keep the ball over the rails from the entry zone to the top.
 [[splines]]
 id = "ramp_side_left"
 kind = "guide"
 layer = 2
-points = [[405.0, 565.0, -12.0], [405.0, 590.0, -12.0], [405.0, 615.0, -9.7], [405.0, 640.0, -7.0], [405.0, 665.0, -4.6], [405.0, 690.0, -2.4], [405.0, 715.0, 0.1], [405.0, 740.0, 3.2], [405.0, 765.0, 6.7], [405.0, 790.0, 10.7], [405.0, 815.0, 15.0], [405.0, 840.0, 19.7], [405.0, 865.0, 23.9], [405.0, 890.0, 25.9]]
+points = [[405.5, 565.0, -12.0], [405.5, 590.0, -12.0], [405.5, 615.0, -9.7], [405.5, 640.0, -7.0], [405.5, 665.0, -4.6], [405.5, 690.0, -2.4], [405.5, 715.0, 0.1], [405.5, 740.0, 3.2], [405.5, 765.0, 6.7], [405.5, 790.0, 10.7], [405.5, 815.0, 15.0], [405.5, 840.0, 19.7], [405.5, 865.0, 23.9], [405.5, 890.0, 25.9]]
 
 [[splines]]
 id = "ramp_side_right"
 kind = "guide"
 layer = 2
-points = [[445.0, 565.0, -12.0], [445.0, 590.0, -12.0], [445.0, 615.0, -9.7], [445.0, 640.0, -7.0], [445.0, 665.0, -4.6], [445.0, 690.0, -2.4], [445.0, 715.0, 0.1], [445.0, 740.0, 3.2], [445.0, 765.0, 6.7], [445.0, 790.0, 10.7], [445.0, 815.0, 15.0], [445.0, 840.0, 19.7], [445.0, 865.0, 23.9], [445.0, 890.0, 25.9]]
+points = [[444.5, 565.0, -12.0], [444.5, 590.0, -12.0], [444.5, 615.0, -9.7], [444.5, 640.0, -7.0], [444.5, 665.0, -4.6], [444.5, 690.0, -2.4], [444.5, 715.0, 0.1], [444.5, 740.0, 3.2], [444.5, 765.0, 6.7], [444.5, 790.0, 10.7], [444.5, 815.0, 15.0], [444.5, 840.0, 19.7], [444.5, 865.0, 23.9], [444.5, 890.0, 25.9]]
 
 # Deck rails (layer 1, on the deck surface at z = 50): left, top and right
 # edges. The lower edge is open.
@@ -461,27 +462,37 @@ points = [[445.0, 565.0, -12.0], [445.0, 590.0, -12.0], [445.0, 615.0, -9.7], [4
 id = "deck_rail_left"
 kind = "guide"
 layer = 1
-points = [[300.0, 870.0, 30.0], [300.0, 950.0, 30.0], [300.0, 1040.0, 30.0]]
+points = [[404.0, 870.0, 30.0], [404.0, 955.0, 30.0], [404.0, 1040.0, 30.0]]
 
 [[splines]]
 id = "deck_rail_top"
 kind = "guide"
 layer = 1
-points = [[300.0, 1040.0, 30.0], [380.0, 1040.0, 30.0], [460.0, 1040.0, 30.0]]
+points = [[404.0, 1040.0, 30.0], [412.0, 1040.0, 30.0], [420.0, 1040.0, 30.0]]
 
 [[splines]]
 id = "deck_rail_right"
 kind = "guide"
 layer = 1
-points = [[460.0, 1040.0, 30.0], [460.0, 950.0, 30.0], [460.0, 870.0, 30.0]]
+points = [[460.0, 1000.0, 30.0], [460.0, 935.0, 30.0], [460.0, 870.0, 30.0]]
+
+# #279 (REQ-VIS-006): the deck's top-right corner is cut along x + y = 1460,
+# 10 mm inside the corner wall (layout walls[2], x + y = 1470), so neither
+# the deck nor a rail passes over that wall; this rail closes the cut.
+[[splines]]
+id = "deck_rail_corner"
+kind = "guide"
+layer = 1
+points = [[420.0, 1040.0, 30.0], [440.0, 1020.0, 30.0], [460.0, 1000.0, 30.0]]
 
 # The end of the wire: the ball (centre at the deck's rest height there)
 # rolls onto the deck.
+# #279: from x 405 (was 395), on the deck (x 404..460).
 [[layer_transitions]]
 id = "ramp_exit"
 from_layer = 2
 to_layer = 1
-zone = { min = [395.0, 875.0, 30.0], max = [455.0, 950.0, 140.0] }
+zone = { min = [405.0, 875.0, 30.0], max = [455.0, 950.0, 140.0] }
 
 # A layer-2 ball leaving the entry zone downwards (rolled back down the
 # wire) returns to layer 0 in the entry lane. The zone ends 21 mm below the
@@ -559,11 +570,12 @@ to_layer = 0
 zone = { min = [290.0, 800.0, -50.0], max = [470.0, 858.0, 200.0] }
 
 # Safety exits on the railed edges (a ball can only get there over a rail).
+# #279: the left and top ones follow the deck's new left edge (x 404).
 [[layer_transitions]]
 id = "deck_exit_left"
 from_layer = 1
 to_layer = 0
-zone = { min = [240.0, 859.0, -50.0], max = [298.0, 1100.0, 200.0] }
+zone = { min = [340.0, 859.0, -50.0], max = [402.0, 1100.0, 200.0] }
 
 [[layer_transitions]]
 id = "deck_exit_right"
@@ -575,7 +587,7 @@ zone = { min = [462.0, 859.0, -50.0], max = [520.0, 1100.0, 200.0] }
 id = "deck_exit_top"
 from_layer = 1
 to_layer = 0
-zone = { min = [299.0, 1042.0, -50.0], max = [461.0, 1100.0, 200.0] }
+zone = { min = [403.0, 1042.0, -50.0], max = [461.0, 1100.0, 200.0] }
 
 # --- Ball dispenser ------------------------------------------------------------
 

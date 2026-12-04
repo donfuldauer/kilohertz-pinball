@@ -752,18 +752,18 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     let shipped: [(&str, Digest, Option<Digest>); 4] = [
         (
             "greybox",
-            (142_852, 0x7700_1ef6_3a05_8c5f),
-            Some((12_575, 0x7956_79be_2963_a3ff)),
+            (143_648, 0x9d7a_3858_d20b_f3f4),
+            Some((12_716, 0xcfb6_2a06_6bec_d47c)),
         ),
         (
             "apex_circuit",
-            (152_632, 0x1dd8_1167_0db3_5f2c),
-            Some((15_461, 0xfa1f_edf4_3935_e22f)),
+            (152_556, 0x7d13_7017_0a67_6b13),
+            Some((15_602, 0x7929_339c_7e7e_d284)),
         ),
         (
             "sky_deck",
-            (152_492, 0xae96_06b4_d206_b3f8),
-            Some((14_340, 0x4403_fe8a_b1cd_a587)),
+            (152_532, 0x56ec_0869_9d2a_274d),
+            Some((14_340, 0x6905_cffc_8468_d12e)),
         ),
         // The bundle's table.toml also has the backbox's entries.
         ("feature_lab", (42_500, 0x6f34_4d13_bed6_f16d), None),

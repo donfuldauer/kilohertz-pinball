@@ -31,6 +31,14 @@ the upper deck's edge drops balls onto `bumper_2`, a short wall closes the
 alcove right of the ramp lane, walls are 50 mm tall and both trough zones
 have radius 36 mm.
 
+REQ-VIS-006 clearance (`docs/DECISIONS.md` "#279 — …" sections): no
+layer-0 wall passes under the ramp, its covers or the upper deck. The ramp
+lane has no roof (its top is open under the ramp) and its left wall runs on
+up beside the ramp to y 799. The side rails and the layer-2 floor sit
+0.5 mm inside the lane walls. The guide below the deck's edge is split
+around the ramp (x 402..448), and the deck's top-right corner is cut 10 mm
+inside the corner wall.
+
 Only the sources live here; the generated `playfield.glb`, the merged
 `table.toml` and the placeholder art and sounds are build output and are not
 committed.
