@@ -1551,3 +1551,91 @@ fn core_tests_sdl_comment_names_every_sdl3_user() {
         );
     }
 }
+
+/// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: `coverage` is a per-crate matrix
+/// over exactly the seven GPU-free core crates, so no leg approaches the timeout.
+#[test]
+fn coverage_is_a_per_crate_matrix_over_the_core_crates() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("\n    strategy:"),
+        "coverage needs a strategy:\n{text}"
+    );
+    let line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("crate:"))
+        .unwrap_or_else(|| panic!("coverage matrix needs a `crate:` list:\n{text}"));
+    let inner = line
+        .split_once('[')
+        .and_then(|(_, r)| r.split_once(']'))
+        .unwrap_or_else(|| panic!("crate list must be inline `[..]`: {line}"))
+        .0;
+    let mut got: Vec<&str> = inner.split(',').map(str::trim).collect();
+    got.sort_unstable();
+    let mut want: Vec<&str> = CORE.to_vec();
+    want.sort_unstable();
+    assert_eq!(got, want, "coverage matrix crates");
+}
+
+/// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: one failing leg must not cancel the
+/// others, and each leg builds exactly one crate.
+#[test]
+fn coverage_legs_do_not_fail_fast_and_run_one_crate_each() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("fail-fast: false"),
+        "coverage needs `fail-fast: false`:\n{text}"
+    );
+    let script = job("coverage").script();
+    let lines = cargo_lines(&script, "llvm-cov");
+    assert_eq!(lines.len(), 1, "one llvm-cov command per leg: {script}");
+    assert!(
+        normalize_script(&script).contains("cargo llvm-cov --summary-only -p ${{ matrix.crate }}"),
+        "leg must run `cargo llvm-cov --summary-only -p ${{{{ matrix.crate }}}}`:\n{script}"
+    );
+    assert_eq!(
+        script.matches(" -p ").count(),
+        1,
+        "no leg may build more than one crate:\n{script}"
+    );
+}
+
+/// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: `coverage` stays non-gating, skips
+/// pull requests, and finishes well inside the 37-41 minute single-job runtime that timed out.
+#[test]
+fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("continue-on-error: true"),
+        "coverage must be non-gating"
+    );
+    let j = job("coverage");
+    assert!(skips_pull_requests(&j), "coverage must skip pull requests");
+    for other in ci().jobs() {
+        assert!(
+            !other.needs().iter().any(|n| n == "coverage"),
+            "job `{}` must not depend on coverage",
+            other.id
+        );
+    }
+    let t = j.timeout_minutes().expect("integer timeout-minutes");
+    assert!(
+        (1..=30).contains(&t),
+        "coverage leg timeout {t} must be at most 30 (single job ran 37-41 min)"
+    );
+}
+
+/// KP-115 / #244; SPEC §4 Subphase 1.2; D40: every coverage leg has its own cache key, so legs do
+/// not overwrite each other's cache; saving stays on `main` only.
+#[test]
+fn coverage_cache_is_keyed_per_leg_and_saved_only_on_main() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("key: coverage-${{ matrix.crate }}"),
+        "coverage cache key must contain matrix.crate:\n{text}"
+    );
+    assert!(
+        text.contains(&format!("save-if: {SAVE_ONLY_ON_MAIN}")),
+        "coverage cache must save only on main"
+    );
+}

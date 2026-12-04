@@ -315,7 +315,7 @@ run is guaranteed to run.
 | `ci.yml` `replay-hash` / `replay-hash-cross` | code; cross on main | `scripts/ci/replay_hash_assert.sh`: record the fixture for 10 000 ticks, replay it 10 times, fail on any mismatch on that machine and unless the recorded `state_hash` equals the committed x86_64-linux golden `crates/pin_sim/tests/fixtures/replay_table.golden`; `ball_seam_bitident` with its printed `[seam digest]` lines checked (all five `same`). Gates x86_64 Linux on PRs, Windows x86_64 and macOS arm64 on main (D9 reference set). |
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
 | `ci.yml` `dof-bridge` | code and dof | `dotnet build` and every `tools/dof_bridge/tests/*/*.csproj` on Windows; .NET coverage reported. |
-| `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only` over the seven core crates; non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
+| `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only -p <crate>` per leg of a seven-leg matrix (one per core crate; each leg far inside its timeout); non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
 | `ci.yml` `req-coverage` | every pull request (documentation-only too), push to `main`, dispatch | `python3 scripts/req_coverage.py` with `permissions: contents: read, issues: read` and `GH_TOKEN: ${{ github.token }}`: every SPEC REQ ID is named by a `work-unit` issue. Advisory, not in `pr-checks`; becoming required is a P8 setting decision (KP-045). |
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
 | `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
@@ -349,7 +349,7 @@ owned modules (PROCESS.md P5 unit gate item 4):
 
 A new public function with no test fails even when the crate total passes. `pin_assetgen`,
 `pin_testmain`, `pin_guest_sdk`, `tests/spec_ci` and the DOF bridge have no floor set; their
-numbers are reported. CI's `coverage` job prints the core-crate summary on `main` and does not
+numbers are reported. CI's `coverage` job prints one summary per core crate on `main` and does not
 gate.
 
 ## Gate scripts
