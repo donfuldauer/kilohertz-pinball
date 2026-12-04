@@ -153,3 +153,122 @@ pub fn score(cmd: &HostCommandQueue, player: u8) -> Option<i64> {
         .find(|(p, _)| *p == player)
         .map(|&(_, v)| v)
 }
+
+/// FNV-1a 64 of `bytes` (the spike's `pin_sim::hash::Fnv64`: offset basis
+/// `0xcbf2_9ce4_8422_2325`, prime `0x0000_0100_0000_01b3`). Added for #168
+/// KP-074 (`spec_lua_platform`, `spec_lua_corpus`).
+pub fn fnv1a64(bytes: &[u8]) -> u64 {
+    fnv1a64_extend(0xcbf2_9ce4_8422_2325, bytes)
+}
+
+/// Continues an FNV-1a 64 hash `h` over `bytes`.
+pub fn fnv1a64_extend(mut h: u64, bytes: &[u8]) -> u64 {
+    for &b in bytes {
+        h ^= u64::from(b);
+        h = h.wrapping_mul(0x0000_0100_0000_01b3);
+    }
+    h
+}
+
+/// Appends the byte encoding of `q` used by the web spikes' command digests
+/// (`s1_harness::io::encode_queue` of the S1 tooling patch, ported verbatim
+/// in behaviour): every list as a `u16` length then its items, little-endian,
+/// `f32` as bits. Added for #168 KP-074.
+pub fn encode_queue(q: &HostCommandQueue, out: &mut Vec<u8>) {
+    fn n(out: &mut Vec<u8>, len: usize) {
+        let len = u16::try_from(len).unwrap_or(u16::MAX);
+        out.extend_from_slice(&len.to_le_bytes());
+    }
+    fn u16v(out: &mut Vec<u8>, v: u16) {
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+    fn f(out: &mut Vec<u8>, v: f32) {
+        out.extend_from_slice(&v.to_bits().to_le_bytes());
+    }
+    n(out, q.coil_pulses.len());
+    for &(c, ms) in &q.coil_pulses {
+        u16v(out, c.0);
+        u16v(out, ms);
+    }
+    n(out, q.coil_holds.len());
+    for &(c, on) in &q.coil_holds {
+        u16v(out, c.0);
+        out.push(u8::from(on));
+    }
+    n(out, q.magnets.len());
+    for &(m, p) in &q.magnets {
+        u16v(out, m.0);
+        f(out, p);
+    }
+    n(out, q.zippers.len());
+    for &(z, on) in &q.zippers {
+        u16v(out, z.0);
+        out.push(u8::from(on));
+    }
+    n(out, q.diverters.len());
+    for &(d, on) in &q.diverters {
+        u16v(out, d.0);
+        out.push(u8::from(on));
+    }
+    n(out, q.ball_spawns.len());
+    for &(d, p) in &q.ball_spawns {
+        u16v(out, d.0);
+        u16v(out, p.0);
+    }
+    n(out, q.lamps.len());
+    for &(l, i) in &q.lamps {
+        u16v(out, l.0);
+        f(out, i);
+    }
+    match q.gi_tint {
+        Some(t) => {
+            out.push(1);
+            for v in t {
+                f(out, v);
+            }
+        }
+        None => out.push(0),
+    }
+    n(out, q.scores.len());
+    for &(p, s) in &q.scores {
+        out.push(p);
+        out.extend_from_slice(&s.to_le_bytes());
+    }
+    n(out, q.display_scenes.len());
+    for s in &q.display_scenes {
+        u16v(out, s.0);
+    }
+    n(out, q.sounds.len());
+    for &(s, g) in &q.sounds {
+        u16v(out, s.0);
+        f(out, g);
+    }
+    n(out, q.persist_writes.len());
+    for &(k, v) in &q.persist_writes {
+        u16v(out, k.0);
+        out.extend_from_slice(&v.to_le_bytes());
+    }
+}
+
+/// Run-length compresses comma-free event tokens the way the web spikes'
+/// harnesses print them: `ok,ok,ok,M` becomes `ok*3,M`. Added for #168 KP-074.
+pub fn compress_events<S: AsRef<str>>(events: &[S]) -> String {
+    let mut out = String::new();
+    let mut i = 0;
+    while i < events.len() {
+        let mut j = i;
+        while j < events.len() && events[j].as_ref() == events[i].as_ref() {
+            j += 1;
+        }
+        if !out.is_empty() {
+            out.push(',');
+        }
+        out.push_str(events[i].as_ref());
+        if j - i > 1 {
+            out.push('*');
+            out.push_str(&(j - i).to_string());
+        }
+        i = j;
+    }
+    out
+}

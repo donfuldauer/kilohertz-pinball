@@ -22,6 +22,11 @@
 //! * `pcall`/`xpcall` re-raise memory errors, and once the instruction budget
 //!   is exhausted the hook fires on every instruction, so neither limit can be
 //!   swallowed by a protected call.
+//! * The heap cap counts logical (LP64) bytes inside the patched Lua (KHZ 33,
+//!   `lua_khzsetmemcap`), the same on every target, with mlua's real-byte
+//!   limit as a backstop at [`MEMORY_BACKSTOP_FACTOR`] times the cap (D25).
+//!   A state that does not run on mlua's counting allocator (mlua's
+//!   `luaL_newstate` fallback) is never used: it is a load error.
 
 use super::LuaConfig;
 use super::api;
@@ -138,10 +143,79 @@ pub(crate) fn is_memory_error(e: &mlua::Error) -> bool {
     }
 }
 
-// KHZ cost budget of the patched Lua (third_party/lua-src/KHZ_PATCHES.md).
+// KHZ cost budget and logical heap of the patched Lua
+// (third_party/lua-src/KHZ_PATCHES.md, patches 3 and 33).
 unsafe extern "C-unwind" {
     fn lua_khzsetbudget(state: *mut mlua::ffi::lua_State, n: i64);
     fn lua_khzspend(state: *mut mlua::ffi::lua_State, n: i64) -> i64;
+    fn lua_khzsetmemcap(state: *mut mlua::ffi::lua_State, cap: usize) -> usize;
+    fn lua_khzmemused(state: *mut mlua::ffi::lua_State) -> usize;
+}
+
+/// Real-byte backstop of the heap cap (KHZ 33, D25): mlua's counting
+/// allocator refuses allocations past this many times the logical cap.
+///
+/// The logical (LP64) cap inside the patched Lua trips first on every target
+/// (on LP64 real sizes equal the logical ones, on 32-bit targets they are
+/// smaller); the backstop only bounds what the logical accounting cannot
+/// see: full-userdata payloads larger than their constant logical charge
+/// (`KHZL_UDPAYLOAD`, 64 bytes) and allocator overhead.
+pub(crate) const MEMORY_BACKSTOP_FACTOR: usize = 2;
+
+/// Load-error text for a state that is not on mlua's counting allocator.
+pub(crate) const UNCAPPED_STATE_MSG: &str =
+    "the Lua state could not be created on the capped allocator";
+
+/// Fails unless `lua` runs on mlua's counting allocator.
+///
+/// mlua 0.12.2's `Lua::new_with` creates the state with `lua_newstate` and
+/// its counting allocator, and when that returns null (the first allocation,
+/// the main block, failed) it silently falls back to `luaL_newstate`: plain C
+/// `realloc`/`free`, outside the memory cap, outside the backstop and
+/// outside the D5 allocation guard (which only sees Rust's allocator). A
+/// table script must never run there. mlua's own test for "this state is on
+/// my allocator" is the one behind `set_memory_limit`: it compares
+/// `lua_getallocf` with its allocator and answers
+/// `Error::MemoryControlNotAvailable` when they differ, so that is the probe
+/// (the limit is read and written back unchanged).
+pub(crate) fn ensure_counting_allocator(lua: &Lua) -> Result<(), ScriptError> {
+    match lua.set_memory_limit(0) {
+        Ok(prev) => {
+            // Cannot fail: the probe just succeeded on the same state.
+            let _ = lua.set_memory_limit(prev);
+            Ok(())
+        }
+        Err(_) => Err(ScriptError::Load(UNCAPPED_STATE_MSG.into())),
+    }
+}
+
+/// A fresh Lua state on mlua's counting allocator, with `libs` opened.
+///
+/// The state is created with no library but `base` (mlua always opens it)
+/// and checked by [`ensure_counting_allocator`] before `libs` are opened
+/// and before any table code runs on it; a fallback state is dropped and
+/// reported as a [`ScriptError::Load`]. Opening `libs` afterwards performs
+/// the same allocations in the same order as `Lua::new_with(libs, ..)`.
+fn new_state(libs: StdLib) -> Result<Lua, ScriptError> {
+    let lua = Lua::new_with(StdLib::NONE, LuaOptions::new()).map_err(|e| load_err(&e))?;
+    ensure_counting_allocator(&lua)?;
+    lua.load_std_libs(libs).map_err(|e| load_err(&e))?;
+    Ok(lua)
+}
+
+/// Applies the heap cap `cap` (bytes) to `lua` (KHZ 33, D25): the logical
+/// (LP64) cap inside the patched Lua, which an allocation that would exceed
+/// it fails with Lua's ordinary "not enough memory" error, and mlua's
+/// real-byte limit at [`MEMORY_BACKSTOP_FACTOR`] times the cap.
+pub(crate) fn apply_memory_cap(lua: &Lua, cap: usize) -> mlua::Result<()> {
+    lua.set_memory_limit(cap.saturating_mul(MEMORY_BACKSTOP_FACTOR))?;
+    // SAFETY: a plain setter on the live state mlua hands us (the cap lives
+    // in the global state shared by all its threads); it cannot fail.
+    unsafe {
+        lua.exec_raw::<()>((), |state| {
+            lua_khzsetmemcap(state, cap);
+        })
+    }
 }
 
 /// Maps an mlua error raised while the budget/memory flags were live.
@@ -224,9 +298,8 @@ pub(crate) fn gc_step(lua: &Lua, kbytes: i32) -> mlua::Result<()> {
 /// does not fit is a [`ScriptError::MemoryLimit`].
 #[cfg(feature = "wasmtime")]
 pub(crate) fn syntax_check(source: &[u8]) -> Result<(), ScriptError> {
-    let lua = Lua::new_with(StdLib::NONE, LuaOptions::new()).map_err(|e| load_err(&e))?;
-    lua.set_memory_limit(LuaConfig::engine().memory_limit_bytes)
-        .map_err(|e| load_err(&e))?;
+    let lua = new_state(StdLib::NONE)?;
+    apply_memory_cap(&lua, LuaConfig::engine().memory_limit_bytes).map_err(|e| load_err(&e))?;
     lua.load(source)
         .set_name(CHUNK_NAME)
         .set_mode(ChunkMode::Text)
@@ -251,15 +324,13 @@ impl Vm {
         bridge: &Rc<Bridge>,
     ) -> Result<Vm, ScriptError> {
         let libs = StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8;
-        let lua = Lua::new_with(libs, LuaOptions::new()).map_err(|e| load_err(&e))?;
+        let lua = new_state(libs)?;
         let vm = Self::install(lua, names, bridge).map_err(|e| load_err(&e))?;
 
         // The cap applies from compilation on: the compiled chunk's constants
         // live in the heap too, so a source whose compiled form does not fit
         // is a `MemoryLimit`, never a reason to raise the cap.
-        vm.lua
-            .set_memory_limit(cfg.memory_limit_bytes)
-            .map_err(|e| load_err(&e))?;
+        apply_memory_cap(&vm.lua, cfg.memory_limit_bytes).map_err(|e| load_err(&e))?;
         let chunk = vm
             .lua
             .load(source)
@@ -326,6 +397,14 @@ impl Vm {
         bridge.reset_flags();
         // SAFETY: `raw` is the live main state of `self.lua`.
         unsafe { lua_khzsetbudget(self.raw, i64::from(instructions)) };
+    }
+
+    /// The accounted heap in logical (LP64) bytes (KHZ 33): what the cap, the
+    /// GC debt and its pacing count, identical on every target. Reads one
+    /// field of the state; allocation-free.
+    pub(crate) fn used_memory(&self) -> usize {
+        // SAFETY: `raw` is the live main state of `self.lua`.
+        unsafe { lua_khzmemused(self.raw) }
     }
 
     /// True once the budget of the current call is used up.
@@ -438,6 +517,7 @@ impl Vm {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use crate::lua::HOOK_INTERVAL;
@@ -478,6 +558,108 @@ mod tests {
     fn hook_count(vm: &Vm) -> i32 {
         // SAFETY: reads one field of the live main state.
         unsafe { mlua::ffi::lua_gethookcount(vm.raw) }
+    }
+
+    /// D25, S9-Q2 (#168 KP-074): a state that is not on mlua's counting
+    /// allocator (what mlua's `luaL_newstate` fallback creates when
+    /// `lua_newstate` fails) is rejected as a load error before any table
+    /// code could run on it.
+    #[test]
+    fn kp074_state_outside_the_counting_allocator_is_a_load_error() {
+        // SAFETY: a fresh state on Lua's own C allocator, as in mlua's
+        // fallback; mlua registers itself in it without owning it, and the
+        // state is closed below, after the last use of `lua`.
+        let raw = unsafe { mlua::ffi::luaL_newstate() };
+        assert!(!raw.is_null());
+        {
+            let lua = unsafe { Lua::get_or_init_from_ptr(raw) };
+            assert_eq!(
+                ensure_counting_allocator(lua),
+                Err(ScriptError::Load(UNCAPPED_STATE_MSG.into()))
+            );
+            // Nothing could cap it: mlua refuses a limit on it.
+            assert!(matches!(
+                lua.set_memory_limit(1 << 20),
+                Err(mlua::Error::MemoryControlNotAvailable)
+            ));
+        }
+        // SAFETY: `raw` is not used by anything else any more.
+        unsafe { mlua::ffi::lua_close(raw) };
+
+        // The normal path passes the same guard and builds a working state.
+        let lua = new_state(StdLib::STRING).unwrap();
+        assert_eq!(ensure_counting_allocator(&lua), Ok(()));
+        assert_eq!(
+            lua.load("return string.rep('a', 3)")
+                .eval::<String>()
+                .unwrap(),
+            "aaa"
+        );
+        let (vm, bridge) = new_vm();
+        assert_eq!(call(&vm, &bridge, "pre", 10, 1_000_000), None);
+    }
+
+    /// D25, SPEC §3.4 (#168 KP-074, KHZ 33): the cap is the logical one in
+    /// the patched Lua and mlua's real-byte limit is the backstop at twice
+    /// the cap, for the engine and the default configuration and in the
+    /// compile-only syntax check.
+    #[test]
+    fn kp074_logical_cap_and_real_backstop_at_twice_the_cap() {
+        fn limits(lua: &Lua) -> (usize, usize) {
+            // Read by writing the same value back (the setters return the
+            // previous one).
+            let backstop = lua.set_memory_limit(0).unwrap();
+            lua.set_memory_limit(backstop).unwrap();
+            let mut cap = 0;
+            // SAFETY: plain getter/setter pair on the live state.
+            unsafe {
+                lua.exec_raw::<()>((), |state| {
+                    cap = lua_khzsetmemcap(state, 0);
+                    lua_khzsetmemcap(state, cap);
+                })
+                .unwrap();
+            }
+            (cap, backstop)
+        }
+        for cfg in [LuaConfig::engine(), LuaConfig::default()] {
+            let bridge = Rc::new(Bridge::new(HOOK_INTERVAL));
+            let vm = Vm::build(b"x = 1", &NameTables::default(), &cfg, &bridge).unwrap();
+            assert_eq!(
+                limits(&vm.lua),
+                (
+                    cfg.memory_limit_bytes,
+                    MEMORY_BACKSTOP_FACTOR * cfg.memory_limit_bytes
+                )
+            );
+            assert_eq!(MEMORY_BACKSTOP_FACTOR, 2);
+        }
+        let lua = new_state(StdLib::NONE).unwrap();
+        apply_memory_cap(&lua, LuaConfig::engine().memory_limit_bytes).unwrap();
+        assert_eq!(limits(&lua), (2 << 20, 4 << 20));
+        // A cap of `usize::MAX` saturates the backstop instead of wrapping.
+        apply_memory_cap(&lua, usize::MAX).unwrap();
+        assert_eq!(limits(&lua).0, usize::MAX);
+    }
+
+    /// SPEC §3.4 (#168 KP-074, KHZ 33): `Vm::used_memory` is the heap the
+    /// collector accounts (`LUA_GCCOUNT`/`LUA_GCCOUNTB`, logical bytes), not
+    /// mlua's real byte count.
+    #[test]
+    fn kp074_used_memory_is_the_collectors_logical_count() {
+        let (vm, _bridge) = new_vm();
+        let mut gc = 0usize;
+        // SAFETY: `LUA_GCCOUNT`/`LUA_GCCOUNTB` only read the counters.
+        unsafe {
+            vm.lua
+                .exec_raw::<()>((), |state| {
+                    let k = mlua::ffi::lua_gc(state, mlua::ffi::LUA_GCCOUNT, 0);
+                    let b = mlua::ffi::lua_gc(state, mlua::ffi::LUA_GCCOUNTB, 0);
+                    gc = usize::try_from(k).unwrap() * 1024 + usize::try_from(b).unwrap();
+                })
+                .unwrap();
+        }
+        assert_eq!(vm.used_memory(), gc);
+        assert!(vm.used_memory() > 0);
     }
 
     /// D9/D25 (KP-047, SPEC 4.2): the budget a callback gets does not depend

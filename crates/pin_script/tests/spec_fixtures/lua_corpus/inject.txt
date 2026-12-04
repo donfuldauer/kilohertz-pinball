@@ -1,0 +1,4 @@
+budget_tick | events=ok*20200,B,f*101 | cmd=a25bc267516defed | faults=1 faulted=true rng=946d8d8f651b91e9 | first_msg="BudgetExceeded"
+memory_tick | events=ok*20200,B,f*101 | cmd=a25bc267516defed | faults=1 faulted=true rng=946d8d8f651b91e9 | first_msg="BudgetExceeded"
+runtime_switch | events=ok*5049,R:75217bafcf56bad6,f*15252 | cmd=a25bc267516defed | faults=1 faulted=true rng=946d8d8f651b91e9 | first_msg="runtime error: rules.lua:3: injected switch fault\nstack traceback:\n\t[C]: in ?\n\t[C]: in function 'error'\n\trules.lua:3: in function 'on_switch'"
+runtime_tick | events=ok*20200,R:3343b22c7e51a9b7,f*101 | cmd=a25bc267516defed | faults=1 faulted=true rng=946d8d8f651b91e9 | first_msg="runtime error: rules.lua:3: injected fault\nstack traceback:\n\t[C]: in ?\n\t[C]: in function 'error'\n\trules.lua:3: in function 'on_tick'"
