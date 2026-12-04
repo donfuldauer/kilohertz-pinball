@@ -25,7 +25,7 @@ use pin_physics::ball::{BallHandle as PhysHandle, Geometry};
 use pin_physics::world::layers;
 
 use crate::alloc_guard::ExemptScope;
-use crate::sim::{PendingEdge, Script, Simulation, SlotPlan, SlotSource, bit, set_bit};
+use crate::sim::{PendingEdge, Simulation, SlotPlan, SlotSource, bit, set_bit};
 
 /// Seconds per tick.
 pub const DT: f32 = 0.001;
@@ -172,9 +172,10 @@ impl Simulation {
     }
 
     fn deliver_edges(&mut self) {
-        // Rule 4: the Lua VM's arena allocations are exempt from the guard;
-        // the scope covers the script calls only, never engine code.
-        let lua = matches!(self.script, Script::Lua(_));
+        // Rule 4: the Lua VM's arena allocations are exempt from the guard
+        // (Wasm never is; an external backend only when it says so); the
+        // scope covers the script calls only, never engine code.
+        let lua = self.script.alloc_exempt();
         // The previous tick's queue (kept for `last_commands`) is dropped
         // here, before the first script call; clearing keeps the capacity.
         self.cmd.clear();
@@ -183,10 +184,7 @@ impl Simulation {
             rng: &mut self.rng,
             cmd: &mut self.cmd,
         };
-        let script: &mut dyn TableScriptBackend = match &mut self.script {
-            Script::Lua(b) => b.as_mut(),
-            Script::Wasm(b) => b.as_mut(),
-        };
+        let script: &mut dyn TableScriptBackend = self.script.backend();
         for e in &self.pending {
             self.flippers
                 .on_switch_edge(e.switch, e.edge == SwitchEdge::Closed, e.tick);
@@ -673,15 +671,19 @@ mod tests {
     }
 
     /// A copy of the 2.5 replay fixture whose rules emit different commands
-    /// on consecutive ticks; removed on drop.
+    /// on consecutive ticks; removed on drop. Its Lua rules need the
+    /// built-in backends (#165 KP-071: gated on `native-backends`).
+    #[cfg(feature = "native-backends")]
     struct Bundle(std::path::PathBuf);
 
+    #[cfg(feature = "native-backends")]
     impl Drop for Bundle {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(feature = "native-backends")]
     const RULES: &str = r#"
 local t = 0
 function on_init()
@@ -702,6 +704,7 @@ function on_tick()
 end
 "#;
 
+    #[cfg(feature = "native-backends")]
     fn bundle() -> Bundle {
         let from =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay_table");
@@ -722,6 +725,7 @@ end
         guard
     }
 
+    #[cfg(feature = "native-backends")]
     #[test]
     fn last_commands_hold_the_last_tick_queue_only() {
         let b = bundle();

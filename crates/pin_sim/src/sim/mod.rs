@@ -21,8 +21,12 @@ use pin_physics::ball_ext::Remanence;
 use pin_physics::flipper::FlipperSet;
 use pin_physics::mech::MechSet;
 use pin_physics::world::{ColliderHandle, GuideCurve, StaticWorld, TransitionSet, Wireform};
-use pin_script::lua::{LuaConfig, LuaScriptBackend};
-use pin_script::wasm::{WasmConfig, WasmScriptBackend};
+use pin_script::lua::LuaConfig;
+#[cfg(feature = "native-backends")]
+use pin_script::lua::LuaScriptBackend;
+use pin_script::wasm::WasmConfig;
+#[cfg(feature = "native-backends")]
+use pin_script::wasm::WasmScriptBackend;
 
 use crate::hash::Fnv64;
 
@@ -166,11 +170,85 @@ pub struct SimCounters {
     pub captive_balls_unpublished: u32,
 }
 
+/// A rules backend supplied by the host through
+/// [`Simulation::load_from_vfs_with_script`] (D43, REQ-WEB-001): for
+/// example the web build's Wasm engine, or a test stub. The defaulted
+/// methods describe a backend that never faults, never overflows and is not
+/// exempt from the allocation guard.
+///
+/// The host is responsible for sandboxing what it supplies (R11); the
+/// built-in loader still refuses a `script_entry` it cannot run.
+pub trait ExternalScript: pin_core::TableScriptBackend {
+    /// Commands dropped because a `HostCommandQueue` list was full, since
+    /// load (read by [`Simulation::script_queue_overflows`]). Default 0.
+    fn overflow_count(&self) -> u32 {
+        0
+    }
+
+    /// Whether the backend is in its safe "tilt" state after a fault (read
+    /// by [`Simulation::script_faulted`]). Default `false`.
+    fn is_faulted(&self) -> bool {
+        false
+    }
+
+    /// Faults since load (read by [`Simulation::script_fault_count`]).
+    /// Default 0.
+    fn fault_count(&self) -> u32 {
+        0
+    }
+
+    /// The error behind the last fault (read by
+    /// [`Simulation::script_error`]). Default `None`.
+    fn last_error(&self) -> Option<&ScriptError> {
+        None
+    }
+
+    /// Whether calls into the backend run inside the allocation guard's
+    /// exempt scope (R4: only a VM allocating from its own capped arena may
+    /// be exempt). Default `false`: the backend must not allocate during
+    /// `step_1ms()`.
+    fn alloc_exempt(&self) -> bool {
+        false
+    }
+}
+
 /// The rules backend, kept concrete so its fault state and overflow counter
 /// stay readable (DECISIONS.md "2.5 — script backend construction").
 pub(crate) enum Script {
+    /// The built-in Lua backend.
+    #[cfg(feature = "native-backends")]
     Lua(Box<LuaScriptBackend>),
+    /// The built-in (wasmtime) Wasm backend.
+    #[cfg(feature = "native-backends")]
     Wasm(Box<WasmScriptBackend>),
+    /// A host-supplied backend ([`ExternalScript`]).
+    External(Box<dyn ExternalScript>),
+}
+
+impl Script {
+    /// The backend as the contract trait.
+    pub(crate) fn backend(&mut self) -> &mut dyn pin_core::TableScriptBackend {
+        match self {
+            #[cfg(feature = "native-backends")]
+            Script::Lua(b) => b.as_mut(),
+            #[cfg(feature = "native-backends")]
+            Script::Wasm(b) => b.as_mut(),
+            Script::External(b) => b.as_mut(),
+        }
+    }
+
+    /// Whether script calls run inside the allocation guard's exempt scope
+    /// (R4: Lua's capped arena only; Wasm never; external per
+    /// [`ExternalScript::alloc_exempt`]).
+    pub(crate) fn alloc_exempt(&self) -> bool {
+        match self {
+            #[cfg(feature = "native-backends")]
+            Script::Lua(_) => true,
+            #[cfg(feature = "native-backends")]
+            Script::Wasm(_) => false,
+            Script::External(b) => b.alloc_exempt(),
+        }
+    }
 }
 
 /// The drive of one flipper coil: staging button, script hold, script pulse.
@@ -699,8 +777,11 @@ impl Simulation {
     #[must_use]
     pub fn script_queue_overflows(&self) -> u32 {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.overflow_count(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.overflow_count(),
+            Script::External(b) => b.overflow_count(),
         }
     }
 
@@ -709,8 +790,11 @@ impl Simulation {
     #[must_use]
     pub fn script_faulted(&self) -> bool {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.is_faulted(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.is_faulted(),
+            Script::External(b) => b.is_faulted(),
         }
     }
 
@@ -718,8 +802,11 @@ impl Simulation {
     #[must_use]
     pub fn script_fault_count(&self) -> u32 {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.fault_count(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.fault_count(),
+            Script::External(b) => b.fault_count(),
         }
     }
 
@@ -727,8 +814,11 @@ impl Simulation {
     #[must_use]
     pub fn script_error(&self) -> Option<&ScriptError> {
         match &self.script {
+            #[cfg(feature = "native-backends")]
             Script::Lua(b) => b.last_error(),
+            #[cfg(feature = "native-backends")]
             Script::Wasm(b) => b.last_error(),
+            Script::External(b) => b.last_error(),
         }
     }
 

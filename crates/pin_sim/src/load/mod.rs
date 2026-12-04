@@ -98,15 +98,24 @@ use pin_physics::world::{
     StaticWorldBuilder, TransitionSet, Wireform, layers,
 };
 use pin_script::NameTables;
+#[cfg(feature = "native-backends")]
 use pin_script::lua::LuaScriptBackend;
+#[cfg(feature = "native-backends")]
 use pin_script::wasm::WasmScriptBackend;
 use std::path::Path;
 
 use crate::hash::Fnv64;
 use crate::sim::{
-    DiverterBinding, FlipperDrive, GateBinding, NewtonBinding, Script, SimConfig, SimError,
-    Simulation, SlotPlan, SlotSource, TroughZone,
+    DiverterBinding, ExternalScript, FlipperDrive, GateBinding, NewtonBinding, Script, SimConfig,
+    SimError, Simulation, SlotPlan, SlotSource, TroughZone,
 };
+
+/// Builds a host-supplied rules backend for
+/// [`Simulation::load_from_vfs_with_script`] (D43, REQ-WEB-001) from the
+/// table's `meta.script_entry`, that file's bytes and the table's name
+/// tables. An `Err` aborts the load as [`SimError::Script`].
+pub type ScriptFactory<'a> =
+    &'a mut dyn FnMut(&str, &[u8], &NameTables) -> Result<Box<dyn ExternalScript>, ScriptError>;
 
 /// Guide wall height when the bundle has no `layout.toml`, mm (the
 /// Appendix A.3 example's `wall_height`).
@@ -181,6 +190,7 @@ pub fn name_tables(ids: &TableIds) -> NameTables {
 }
 
 /// Builds the rules backend for `script_entry` with the configured limits.
+#[cfg(feature = "native-backends")]
 fn build_script(
     entry: &str,
     source: &[u8],
@@ -203,6 +213,26 @@ fn build_script(
             Err(e) => Err(e),
             Ok(_) => Err(ScriptError::UnsupportedBackend(entry.to_owned())),
         },
+    }
+}
+
+/// Without the built-in backends (`native-backends` off) every
+/// `script_entry` is refused as [`ScriptError::UnsupportedBackend`] naming
+/// the entry (the error `load_backend_with` gives for a backend that is not
+/// built in); a host supplies its backend through
+/// [`Simulation::load_from_vfs_with_script`].
+#[cfg(not(feature = "native-backends"))]
+fn build_script(
+    entry: &str,
+    source: &[u8],
+    names: &NameTables,
+    cfg: &SimConfig,
+) -> Result<Script, ScriptError> {
+    match pin_script::load_backend_with(entry, source, names, cfg.lua, cfg.wasm) {
+        Err(e) => Err(e),
+        // pin_script's backend features can be switched on by another crate
+        // in the build; pin_sim still holds no built-in variant to keep it in.
+        Ok(_) => Err(ScriptError::UnsupportedBackend(entry.to_owned())),
     }
 }
 
@@ -600,6 +630,36 @@ impl Simulation {
     /// # Errors
     /// As [`load`](Self::load).
     pub fn load_from_vfs(vfs: &Vfs, cfg: SimConfig) -> Result<Simulation, SimError> {
+        Simulation::load_from_vfs_inner(vfs, cfg, None)
+    }
+
+    /// [`load_from_vfs`](Self::load_from_vfs) with a host-supplied rules
+    /// backend (D43, REQ-WEB-001): `factory` receives `meta.script_entry`,
+    /// that file's bytes and the table's name tables, instead of the
+    /// built-in Lua / Wasm backend being chosen by extension. Everything
+    /// else is identical: physics, ids, table hash, and `on_init` at tick 0
+    /// with its commands applied from tick 1. This works with or without the
+    /// `native-backends` feature.
+    ///
+    /// # Errors
+    /// As [`load`](Self::load); an error from `factory` is
+    /// [`SimError::Script`].
+    pub fn load_from_vfs_with_script(
+        vfs: &Vfs,
+        cfg: SimConfig,
+        factory: ScriptFactory<'_>,
+    ) -> Result<Simulation, SimError> {
+        Simulation::load_from_vfs_inner(vfs, cfg, Some(factory))
+    }
+
+    /// The shared body of [`load_from_vfs`](Self::load_from_vfs) (no
+    /// factory: the built-in backends) and
+    /// [`load_from_vfs_with_script`](Self::load_from_vfs_with_script).
+    fn load_from_vfs_inner(
+        vfs: &Vfs,
+        cfg: SimConfig,
+        factory: Option<ScriptFactory<'_>>,
+    ) -> Result<Simulation, SimError> {
         let table_hash = bundle_hash(vfs)?;
         let table = load_table(vfs)?;
         let scene = load_gltf(vfs, &table.manifest.meta.playfield_mesh)?;
@@ -985,7 +1045,11 @@ impl Simulation {
         // --- Script. ---
         let names = name_tables(&table.ids);
         let source = vfs.read(&table.manifest.meta.script_entry)?;
-        let script = build_script(&table.manifest.meta.script_entry, &source, &names, &cfg)?;
+        let entry = &table.manifest.meta.script_entry;
+        let script = match factory {
+            Some(f) => Script::External(f(entry, &source, &names)?),
+            None => build_script(entry, &source, &names, &cfg)?,
+        };
 
         let mut sim = Simulation {
             cfg,
@@ -1048,10 +1112,7 @@ impl Simulation {
                 rng: &mut sim.rng,
                 cmd: &mut sim.cmd,
             };
-            match &mut sim.script {
-                Script::Lua(b) => pin_core::TableScriptBackend::on_init(b.as_mut(), &mut ctx),
-                Script::Wasm(b) => pin_core::TableScriptBackend::on_init(b.as_mut(), &mut ctx),
-            }
+            pin_core::TableScriptBackend::on_init(sim.script.backend(), &mut ctx);
         }
         // No physics runs in load: on_init pulses count from tick 1.
         sim.apply_commands(sim.tick + 1);
@@ -1087,6 +1148,9 @@ fn slot_plan(kind: MechKind, spec: &MechSpec) -> SlotPlan {
         path_length: 0.0,
     }
 }
+
+#[cfg(test)]
+pub(crate) mod external_tests;
 
 #[cfg(test)]
 mod tests {

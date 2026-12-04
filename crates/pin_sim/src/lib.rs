@@ -29,7 +29,8 @@ pub mod replay;
 pub mod sim;
 pub mod tick;
 
+pub use load::ScriptFactory;
 pub use sim::{
-    BallHandle, DEFAULT_SEED, HAPTICS_CAPACITY, MAX_PENDING_EDGES, MAX_PLAYERS, SimConfig,
-    SimCounters, SimError, Simulation,
+    BallHandle, DEFAULT_SEED, ExternalScript, HAPTICS_CAPACITY, MAX_PENDING_EDGES, MAX_PLAYERS,
+    SimConfig, SimCounters, SimError, Simulation,
 };
