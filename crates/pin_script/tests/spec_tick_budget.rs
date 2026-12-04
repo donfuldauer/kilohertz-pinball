@@ -28,7 +28,10 @@
 //!   where `K(G) >= G` is measured on a lone callback with
 //!   `instruction_budget = G`. D45 then says a callback that finds `left` units
 //!   in the pool behaves exactly like a lone callback with
-//!   `instruction_budget = left`; the per-kind `base` is recovered from the
+//!   `instruction_budget = left` when `left` is at least one hook interval
+//!   (`pin_script::lua::HOOK_INTERVAL`); a smaller grant keeps the backend's
+//!   interval, so it behaves like a lone callback with `instruction_budget` =
+//!   one interval whose first hook kills (`lua_pool_allowed`); the per-kind `base` is recovered from the
 //!   step of `K` (see `lua_base`). DECISIONS "#169 KP-075 — Lua per-tick
 //!   boundary in the spec tests" records this reading of the brief.
 
@@ -39,7 +42,7 @@ use pin_core::{
     SwitchEdge, SwitchId, TableScriptBackend,
 };
 use pin_script::NameTables;
-use pin_script::lua::{LuaConfig, LuaScriptBackend};
+use pin_script::lua::{HOOK_INTERVAL, LuaConfig, LuaScriptBackend};
 use pin_script::wasm::{WasmConfig, WasmScriptBackend};
 use proptest::prelude::*;
 use std::collections::{BTreeSet, HashMap};
@@ -50,9 +53,12 @@ use std::sync::{Mutex, OnceLock};
 const POOL: u64 = 200_000;
 /// A per-callback budget high enough that only the pool binds.
 const BIG: u32 = 1_000_000;
-/// The smallest grant for which the Lua model measures `K(grant)` on a lone
-/// callback: the guest chunk itself runs under the per-callback budget when it
-/// loads, so tiny budgets cannot load it.
+/// The smallest grant for which the Lua model predicts a kill: the guest chunk
+/// itself runs under the per-callback budget when it loads, so tiny budgets
+/// cannot be measured on a lone callback, and below it a KHZ charge can kill
+/// at once. A pooled grant below one hook interval (`HOOK_INTERVAL`, 1 000
+/// instructions) but at least this behaves like a lone callback whose hook
+/// interval is the whole interval (see `lua_pool_allowed`).
 const LUA_MIN_GRANT: u64 = 64;
 /// The bound on how far past its grant a Lua callback may run before the
 /// count hook kills it (S8: at most 2 018 units over 200 000; the brief allows
@@ -494,7 +500,10 @@ impl LuaCal {
 }
 
 /// `K(left)` for a call shaped like `c`: the largest unit count a lone
-/// callback granted `left` units completes with (memoised).
+/// callback with `instruction_budget = left` completes with (memoised). For
+/// `left >= HOOK_INTERVAL` a pooled callback granted `left` behaves the same;
+/// below one interval the pooled callback keeps the interval of the backend
+/// (1 000), not `left`, so use `lua_pool_allowed` there.
 fn lua_allowed(cal: &LuaCal, c: Call, left: u64) -> u64 {
     static MEMO: OnceLock<Mutex<HashMap<(u8, u64), u64>>> = OnceLock::new();
     let kind = match c {
@@ -516,6 +525,43 @@ fn lua_allowed(cal: &LuaCal, c: Call, left: u64) -> u64 {
     };
     memo.lock().expect("memo").insert((kind, left), k);
     k
+}
+
+/// The largest unit count a pooled callback shaped like `c` completes with when
+/// the pool grants it `left` units: `K(left)` from `HOOK_INTERVAL` up. Below
+/// one interval the callback keeps the backend's hook interval (1 000), so it
+/// is killed only at its first hook, whatever the grant: it behaves like a
+/// lone callback with `instruction_budget` = one interval whose first hook
+/// kills, and its boundary is the same for every grant in
+/// `LUA_MIN_GRANT..HOOK_INTERVAL` (DECISIONS "#169 KP-075 — pool-model
+/// yardstick for a grant below one hook interval"). That boundary is measured
+/// through the pool with 500 units left (memoised per kind).
+fn lua_pool_allowed(cal: &LuaCal, c: Call, left: u64) -> u64 {
+    if left >= u64::from(HOOK_INTERVAL) {
+        return lua_allowed(cal, c, left);
+    }
+    assert!(
+        left >= LUA_MIN_GRANT,
+        "below {LUA_MIN_GRANT} a KHZ charge may kill at once"
+    );
+    static FIRST_HOOK: [OnceLock<u64>; 3] = [OnceLock::new(), OnceLock::new(), OnceLock::new()];
+    let slot = match c {
+        Call::Edge { closed: false, .. } => 0,
+        Call::Edge { closed: true, .. } => 1,
+        Call::Tick { .. } => 2,
+    };
+    *FIRST_HOOK[slot].get_or_init(|| lua_pool_bound(cal, c, 500))
+}
+
+/// The largest unit count a callback shaped like `c` completes with in a tick
+/// where a prefix `on_switch_edge` leaves exactly `left` units.
+fn lua_pool_bound(cal: &LuaCal, c: Call, left: u64) -> u64 {
+    let open = Call::open(0);
+    let prefix = open.with(POOL - left - cal.base(open));
+    assert_eq!(cal.units(prefix), POOL - left);
+    let w = max_pass(left + 5_000, |w| lua_pass(&[prefix, c.with(w)], BIG))
+        .expect("an empty callback fits a grant of at least LUA_MIN_GRANT");
+    cal.base(c) + w
 }
 
 /// The fixed cost of a first callback of `first`'s kind, recovered from the
@@ -1522,13 +1568,68 @@ fn ticks_strategy(max_work: u64) -> impl Strategy<Value = Vec<Vec<Call>>> {
     proptest::collection::vec(tick, 1..=3)
 }
 
+/// D45, REQ-WEB-005, R10: a pooled callback granted fewer units than one hook
+/// interval keeps the backend's interval, so its pass boundary is the same for
+/// every grant from `LUA_MIN_GRANT` to one interval below `HOOK_INTERVAL`, never
+/// more than one interval above the lone `K(1 000)` and never below it by more
+/// than one interval, and the first callback over it faults exactly where the
+/// model says (the shape of the pinned seed: edges, then a last `on_tick`
+/// crossing a grant of 64..1 000 units).
+#[test]
+fn d45_req_web_005_lua_grant_below_one_hook_interval_has_one_boundary() {
+    let cal = lua_cal();
+    let hook = u64::from(HOOK_INTERVAL);
+    for c in [Call::open(0), Call::closed(0), Call::Tick { work: 0 }] {
+        let k_lone = lua_allowed(&cal, c, hook);
+        let bound = lua_pool_allowed(&cal, c, hook - 1);
+        assert!(
+            (k_lone.saturating_sub(hook)..=k_lone).contains(&bound),
+            "{c:?}: pooled boundary {bound} vs lone K({hook}) = {k_lone}"
+        );
+        for l in [LUA_MIN_GRANT, 163, 500, hook - 1] {
+            assert_eq!(
+                lua_pool_bound(&cal, c, l),
+                bound,
+                "{c:?} with {l} units left"
+            );
+            // Fault position of the seed's shape: edges leave `l`, a last
+            // call of exactly the boundary passes, one unit more faults.
+            let open = Call::open(0);
+            let prefix = open.with(POOL - l - cal.base(open));
+            for (work, faults) in [
+                (bound - cal.base(c), false),
+                (bound - cal.base(c) + 1, true),
+            ] {
+                let ticks = vec![vec![prefix, c.with(work)]];
+                let fault = model(
+                    &ticks,
+                    |x| cal.units(x),
+                    |x, g| lua_pool_allowed(&cal, x, g),
+                );
+                assert_eq!(fault.is_some(), faults, "{c:?} l={l} work={work}");
+                let (b, q) = lua_run(&ticks, lua_cfg(BIG));
+                assert_eq!(
+                    b.fault_count(),
+                    u32::from(faults),
+                    "{c:?} l={l} work={work}"
+                );
+                if let Err(e) = check_queues(&ticks, fault, &q) {
+                    panic!("{c:?} l={l} work={work}: {e}");
+                }
+            }
+        }
+    }
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(24))]
 
     /// D45, REQ-WEB-005, R10: for random ticks, the Lua guest faults exactly
     /// where the D45 model says: a tick whose callbacks total at most 200 000
     /// units never faults; otherwise the first callback that overruns its
-    /// grant (the units left, judged by the lone-callback rule `K(left)`) or
+    /// grant (the units left, judged by the lone-callback rule `K(left)`, or
+    /// for a grant below one hook interval by the first-hook rule, see
+    /// `lua_pool_allowed`) or
     /// finds nothing left faults with `BudgetExceeded`, its commands are
     /// rolled back, held coils are released, and no later callback (in that
     /// tick or later ones) changes the queue.
@@ -1543,7 +1644,7 @@ proptest! {
                 tiny = true;
                 return l;
             }
-            lua_allowed(&cal, c, l)
+            lua_pool_allowed(&cal, c, l)
         });
         // A crossing with fewer than LUA_MIN_GRANT units left cannot be
         // judged by a lone callback (the guest does not load under it).
