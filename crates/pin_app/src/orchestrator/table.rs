@@ -529,7 +529,7 @@ pub fn table_lines(scene: &GltfScene, max: usize) -> Vec<DebugLine> {
 
 /// Stack of every thread that loads or steps a [`Simulation`]
 /// ([`pin_sim::cli::SIM_THREAD_STACK_BYTES`], 16 MiB): a Wasm rules script
-/// needs [`pin_script::wasm::MIN_HOST_STACK_BYTES`], and the simulation
+/// needs `pin_script::wasm::MIN_HOST_STACK_BYTES`, and the simulation
 /// (about 70 KiB by value) is moved through several frames while it is
 /// built and wrapped, which overflows a 1 MiB main-thread stack (Windows).
 pub const SIM_STACK_BYTES: usize = pin_sim::cli::SIM_THREAD_STACK_BYTES;

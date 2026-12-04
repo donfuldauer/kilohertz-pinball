@@ -1421,3 +1421,133 @@ fn gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit() {
         "gpu-tests-cross timeout-minutes = {cap}"
     );
 }
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the clippy job (whose Linux leg
+/// installs the SDL3 build prerequisites) builds the rustdoc with warnings denied, twice, on
+/// Linux only. The workspace command excludes only `pin_app` until #292 (KP-135) fixes its five
+/// rustdoc warnings in files held by other units.
+#[test]
+fn clippy_job_builds_rustdoc_with_warnings_denied_on_linux_only() {
+    let j = job("clippy");
+    for (cmd, name) in [
+        (
+            "cargo doc --workspace --exclude pin_app --no-deps",
+            "workspace",
+        ),
+        (
+            "cargo doc -p pin_audio --no-deps --no-default-features",
+            "pin_audio no default features",
+        ),
+    ] {
+        let flags = j
+            .step_env(cmd, "RUSTDOCFLAGS")
+            .unwrap_or_else(|| panic!("clippy: no `{cmd}` step with RUSTDOCFLAGS in env ({name})"));
+        assert!(flags.contains("-D warnings"), "RUSTDOCFLAGS = {flags:?}");
+        let text = job_text("clippy");
+        let at = text.find(&format!("run: {cmd}\n")).expect("step text");
+        let step_start = text[..at].rfind("      - name:").expect("step name");
+        assert!(
+            text[step_start..at].contains("if: runner.os == 'Linux'"),
+            "`{cmd}` must be Linux-only"
+        );
+    }
+    assert_eq!(
+        j.script().matches("--exclude").count(),
+        1,
+        "only pin_app may be excluded from the rustdoc build"
+    );
+    assert!(
+        !j.script().contains("--document-private-items"),
+        "rustdoc must not document private items"
+    );
+}
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the fmt job shellchecks every
+/// tracked `*.sh` except `third_party/` (`target/` is untracked), on Linux only.
+#[test]
+fn fmt_job_shellchecks_every_shell_script_on_linux_only() {
+    let j = job("fmt");
+    let script = j.script();
+    assert!(
+        script.contains("shellcheck --version"),
+        "prints the version"
+    );
+    let line = script
+        .lines()
+        .find(|l| l.contains("xargs") && l.contains("shellcheck"))
+        .expect("a `... | xargs shellcheck` line");
+    assert!(
+        line.contains("git ls-files") && line.contains("'*.sh'"),
+        "{line}"
+    );
+    assert!(
+        line.contains("third_party/"),
+        "third_party excluded: {line}"
+    );
+    assert!(
+        !script.contains("shellcheck -S") && !script.contains("--severity"),
+        "default severity"
+    );
+    let text = job_text("fmt");
+    let at = text.find("shellcheck --version").expect("step");
+    let step_start = text[..at].rfind("      - name:").expect("step name");
+    assert!(
+        text[step_start..at].contains("if: runner.os == 'Linux'"),
+        "shellcheck step must be Linux-only"
+    );
+    assert!(j.covers(Os::Linux) && !j.covers(Os::Windows) && !j.covers(Os::Macos));
+}
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the rustdoc and shellcheck
+/// steps add no job, so the required-check set and `pr-checks` needs stay as they were.
+#[test]
+fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
+    let mut ids: Vec<String> = ci().jobs().into_iter().map(|j| j.id).collect();
+    ids.sort();
+    let mut want: Vec<String> = [
+        "changes",
+        "core-tests",
+        "core-tests-cross",
+        "gpu-tests",
+        "gpu-tests-cross",
+        "clippy",
+        "clippy-cross",
+        "fmt",
+        "replay-hash",
+        "replay-hash-aarch64",
+        "replay-hash-cross",
+        "gate-a1",
+        "coverage",
+        "dof-bridge",
+        "req-coverage",
+        "pr-checks",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    want.sort();
+    assert_eq!(ids, want, "job id set");
+    let mut needs = job("pr-checks").needs();
+    needs.sort();
+    let mut want: Vec<String> = PR_SET.iter().map(|s| (*s).to_owned()).collect();
+    want.sort();
+    assert_eq!(needs, want, "pr-checks needs");
+}
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the `core-tests` comment no
+/// longer claims that only pin_app uses sdl3 (pin_audio, behind its `sdl` feature, does too).
+#[test]
+fn core_tests_sdl_comment_names_every_sdl3_user() {
+    let text = workflow_text("ci.yml");
+    assert!(
+        !text.contains("only pin_app uses sdl3"),
+        "stale sdl3 comment still present"
+    );
+    for id in ["core-tests", "core-tests-cross"] {
+        let t = job_text(id);
+        assert!(
+            t.contains("pin_audio") && t.contains("`sdl`"),
+            "{id}: sdl3 comment must name pin_audio and its `sdl` feature flag"
+        );
+    }
+}

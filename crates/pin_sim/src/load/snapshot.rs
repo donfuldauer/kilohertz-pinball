@@ -159,7 +159,7 @@ fn check_file(name: &str, size: u64, limits: &ZipLimits) -> Result<(), SimError>
 }
 
 /// An immutable in-memory copy of a table bundle (see the
-/// [module docs](self)). Validate it and build the simulation from it
+/// module docs). Validate it and build the simulation from it
 /// ([`Simulation::load_snapshot`](crate::Simulation::load_snapshot)) so
 /// both see the same bytes.
 #[derive(Debug)]

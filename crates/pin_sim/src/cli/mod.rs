@@ -17,7 +17,7 @@
 //!
 //! [`run`] does the work on the calling thread; the binary calls it on a
 //! thread with [`SIM_THREAD_STACK_BYTES`] of stack (enough for a Wasm
-//! script, see [`Simulation`](crate::Simulation)).
+//! script, see [`Simulation`]).
 //!
 //! # `soak` (Subphase 2.9)
 //!
@@ -27,7 +27,7 @@
 //! ```
 //!
 //! Plays `N` (default 100) seeded bot games with
-//! [`run_soak`](crate::autoplay::run_soak) and writes `DIR/soak_report.json`
+//! [`run_soak`] and writes `DIR/soak_report.json`
 //! and `DIR/soak_report.md`. stdout gets a summary naming every finding;
 //! exit code 0 when the soak passes, 1 when it fails
 //! ([`SoakReport::passed`]: a StuckBall, EscapedBall, NonFinite,
