@@ -1,0 +1,37 @@
+# KP-073 (#167) REQ-WEB-005, D9, KHZ 30/32/36: golden digests of the S2 format, parse and
+# libm dumps of crates/pin_script/tests/spec_kp073_dumps.rs (FNV-1a 64 over the dump bytes:
+# lines joined with '\n' and a final '\n'). Platform: x86_64-linux native (glibc 2.39,
+# rustc 1.97.0), measured on the #167 branch (base 8c26080 plus the KP-073 product changes).
+#
+# Validated BEFORE commit with independent oracles (third_party/lua-src/khz-wasm/spec/kp073/
+# validate_dumps.sh; every line of the native dumps, 0 differences):
+#   format (10 000 lines, 270 000 fields): tostring and the 19 decimal conversions
+#     (%.14g %.17g %e %.3e %.0e %f %.3f %.0f %g %.3g %.0g %#g %10.4f %-24.10e %+.5g % .2e
+#     %.20g %.40e %.60f) against Python 3.11 '%'-formatting (correctly rounded); %a %.3a
+#     %.0a %A and %q against glibc 2.39 snprintf (fmt_oracle.c; the glibc subnormal form
+#     0x0.<hex>p-1022 is the KHZ 30 contract); the two tonumber round trips against
+#     Python float() with Lua 5.4's tonumber rules.
+#   parse (10 000 lines: 8 634 floats, 571 integers, 795 nil): Python float() for decimals
+#     and float.fromhex for hexadecimal numerals, with Lua 5.4's l_str2int / l_str2d rules
+#     (validate_dumps.py).
+#   libm (13 x 100 000 lines): the Rust libm crate 0.2.16, asserted inside the test on every
+#     run and every target (x ^ 2 = x * x; math.atan(x) = atan2(x, 1); log(x, b) =
+#     log(x) / log(b) for b other than 2 and 10).
+# Unvalidated conversions: none.
+# A mismatch is a defect to report with the first differing line; do not recompute.
+format lines=10000 fnv1a64=3ffef8a8ff32237f
+parse lines=10000 fnv1a64=a5087bc6fadcae11
+libm lines=1300000 fnv1a64=5a074c539401f203
+libm_acos lines=100000 fnv1a64=efdf612c0d95fc59
+libm_asin lines=100000 fnv1a64=652f27dd801d9677
+libm_atan lines=100000 fnv1a64=664b0dbee56d16c7
+libm_atan2 lines=100000 fnv1a64=1b3a946df1b95d85
+libm_cos lines=100000 fnv1a64=ad4fad742a51eb1d
+libm_exp lines=100000 fnv1a64=fe47d95c2164fa39
+libm_log lines=100000 fnv1a64=51975d450d4e1d6a
+libm_log10 lines=100000 fnv1a64=c722458006959d58
+libm_log2 lines=100000 fnv1a64=10bef0a5272feae4
+libm_logb lines=100000 fnv1a64=8099fda4f0b8ad4d
+libm_pow lines=100000 fnv1a64=cc3f5df433226e75
+libm_sin lines=100000 fnv1a64=e86224733b081e1c
+libm_tan lines=100000 fnv1a64=511af8127d28ed3b
