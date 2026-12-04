@@ -11923,3 +11923,11 @@ unchanged.
   so a later first eligible tick would look like a skip.
 - Check the first-eligible rule only in headless tests, as before. That leaves the windowed run
   blind to a regression that defers in-ring events.
+
+## #167 KP-073 — Host strtod comparison is informational
+
+**Decision:** `req_web_005_c_library_strtod_is_the_wrong_one_on_the_vectors` prints the host C library's `strtod` result per vector and no longer asserts that it is wrong. It asserts only fixture data (the recorded glibc bits differ from Python's on each vector). All product assertions (`khz_strx2number`, `tonumber`, source literals, `%a`) are unchanged.
+
+**Rationale:** Whether the host `strtod` is wrong is a property of the glibc build, not of the engine. CI run 47265159612 (ubuntu-latest) returned correct bits on all 4 vectors; the dev container (glibc 2.39-0ubuntu8.12) is wrong on all 4. A hard assertion fails CI for reasons the PR does not control.
+
+**Alternatives:** `#[ignore]` or delete the test (loses the printed evidence and the fixture check); pin the assertion to a glibc version (brittle across runner images).
