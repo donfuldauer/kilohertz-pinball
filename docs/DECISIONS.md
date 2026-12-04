@@ -11696,3 +11696,13 @@ the `alloc_exempt` checks measure real allocations.
 R1 forbids editing non-owned files even for a cfg line.
 **Alternatives:** a bundle with a missing cabinet key (rejected by validation before load); editing
 the autoplay tests here (outside owned paths, R1).
+
+## #165 KP-071 — Lua-fixture autoplay unit tests gated on native-backends
+
+**Decision:** the eight autoplay unit tests that load the Lua `replay_table` fixture
+(`table_plane_flipper_model_is_unchanged` in `bot.rs`; the shot-progress, shot-window and
+positionless-mech tests in `monitor.rs`) carry `#[cfg(feature = "native-backends")]`.
+**Rationale:** they need the built-in Lua backend, which is absent without the feature. They run
+unchanged in default builds and CI. Gating is the mechanism the brief prescribes for tests that need
+the built-in backends.
+**Alternatives:** an `External` stub inside these tests (rejected: it changes the tests).
