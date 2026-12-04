@@ -421,11 +421,37 @@ fewer than 3 screenshots were captured or none was taken with a flipper held. Co
 `driver.rs`: Xvfb, the app, xdotool, screenshots, the press plan). DECISIONS.md "#82 — Windowed
 latency check definitions" records the checks.
 
+**Receipt stamp and first eligible tick** (#147, REQ-LAT-003, REQ-LAT-004; DECISIONS.md "#147 —
+Receipt stamp and first eligible tick in the windowed trace"). With `--latency-trace` the
+main-thread forwarder (`EventForwarder::enable_receipt_stamps`) reads the SDL clock at each push
+into the input ring (for a retained release, at the retry push that succeeded) and pushes that
+stamp into a parallel side ring of `u64` (`INPUT_RING_CAPACITY + 4` slots, so it is never full
+while the input ring has room): it checks the input ring has room, pushes the stamp, then the
+event. The sim thread's trace writer (`SimTraceWriter::set_receipt_stamps`) pops one stamp per
+delivered event (buttons and axes), after the event, so the stamp is always there; `InputEvent`
+is unchanged and the pop is allocation-, lock- and I/O-free. Three columns are appended after
+`frames_to_photon` (every earlier column keeps its name and position; a row has 19 fields):
+`received_sdl_ns` (the stamp; `sdl_ts_ns` when there is no stamp source or the side ring is
+unexpectedly empty), `first_eligible_tick` (the first executed tick whose true drain, the SDL
+clock read when it started, is not before `received_sdl_ns` and whose end is not before
+`sdl_ts_ns`; at most `apply_tick`; a `stall = 1` row's drain columns carry the stall window, the
+rule uses each tick's true drain) and `buffer_deferred` (`1` when `first_eligible_tick <
+apply_tick` and every executed tick from it to `apply_tick - 1` delivered the full per-tick input
+buffer of 256 events). The writer derives the last two from a fixed history of the 16 most recent
+executed ticks. Check a fails a press with `apply_tick > first_eligible_tick` that is not
+`buffer_deferred` (the message names the press, `first eligible tick` and the applying tick) and
+a press with `first_eligible_tick > apply_tick`; a `buffer_deferred` press passes this sub-check
+when it waited 1 to 3 ticks (the 1,024-event input ring drains at 256 per tick, so a backlog spans
+at most 4 ticks) and fails otherwise. Accepted buffer-deferred presses are counted in the
+verdict's `Summary::buffer_deferred_presses`, reported on their own `buffer-deferred` line of check
+a and in `summary.txt` (`buffer_deferred_presses`). A late arrival (received after its own tick
+drained) has `first_eligible_tick == apply_tick` and passes.
+
 **The latency trace** (`pin_app --latency-trace <file>`, REQ-LAT-003): CSV, `\n` line ends,
 integers only; an event table (one row per delivered button event: `event_seq, input, down,
 sdl_ts_ns, apply_tick, apply_tick_end_sdl_ns, prev_tick_end_sdl_ns, drain_sdl_ns,
 prev_drain_sdl_ns, dropped_ticks_at_apply, stall, move_tick, frame, frame_snap_tick, present_ns,
-frames_to_photon`), an empty line, the frame table (`frame, snap_tick, present_ns`, one row per
+frames_to_photon, received_sdl_ns, first_eligible_tick, buffer_deferred`), an empty line, the frame table (`frame, snap_tick, present_ns`, one row per
 presented playfield frame; a backglass-only present is not a frame) and a two-line trailer:
 `# overflows: input=N move=N frame=N pending=N` (each counter exactly once) and `# run_end_ns=N`
 (the SDL clock read on the main thread when the run loop ended, before the threads were joined).

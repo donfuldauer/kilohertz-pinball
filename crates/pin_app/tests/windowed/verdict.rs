@@ -28,6 +28,19 @@
 //!   whose bat never moved fails, unless its applying tick ended within
 //!   `coil_ticks + 2` ticks of the run's end (`run_end_ns`) and the press is
 //!   stamped at or before `run_end_ns` (see check d).
+//!   **First eligible tick** (#147, REQ-LAT-004; DECISIONS "#147 — Receipt
+//!   stamp and first eligible tick in the windowed trace"): a press with
+//!   `first_eligible_tick > apply_tick` fails (inconsistent); one with
+//!   `apply_tick > first_eligible_tick` fails unless `buffer_deferred = 1`
+//!   (it was applied after the first executed tick that had received it,
+//!   `drain >= received_sdl_ns`, and whose end was not before its
+//!   timestamp). A `buffer_deferred` press passes this sub-check only when
+//!   `apply_tick - first_eligible_tick` is 1 to [`MAX_BUFFER_DEFER_TICKS`]
+//!   (the per-tick input buffer of 256 events was full; the app's 1,024-slot
+//!   input ring cannot hold a longer wait) and is counted in
+//!   [`Summary::buffer_deferred_presses`], reported on its own
+//!   `buffer-deferred` line. A late arrival (received after its own tick
+//!   drained) has `first_eligible_tick == apply_tick` and passes.
 //! * **b. Key to photon in frames (REQ-LAT-001, CI form).** For every press
 //!   except those stamped within [`Params::end_exclusion_ns`] of `run_end_ns`
 //!   (excluded and counted): `frame` is the first presented frame whose
@@ -77,7 +90,15 @@ pub const FLIPPER_INPUTS: [&str; 4] =
 /// Event-table header (format version 1).
 pub const EVENT_HEADER: &str = "event_seq,input,down,sdl_ts_ns,apply_tick,apply_tick_end_sdl_ns,\
 prev_tick_end_sdl_ns,drain_sdl_ns,prev_drain_sdl_ns,dropped_ticks_at_apply,stall,move_tick,\
-frame,frame_snap_tick,present_ns,frames_to_photon";
+frame,frame_snap_tick,present_ns,frames_to_photon,received_sdl_ns,first_eligible_tick,\
+buffer_deferred";
+/// Fields of an event row (the columns of [`EVENT_HEADER`]).
+pub const EVENT_FIELDS: usize = 19;
+/// The longest wait, in executed ticks after its first eligible tick, of a
+/// press deferred only by full per-tick input buffers: the app's input ring
+/// holds 1,024 events and a tick takes 256, so a backlog spans at most 4
+/// ticks (#147).
+pub const MAX_BUFFER_DEFER_TICKS: u64 = 3;
 /// Frame-table header.
 pub const FRAME_HEADER: &str = "frame,snap_tick,present_ns";
 /// Prefix of the trailer's overflow line.
@@ -104,6 +125,13 @@ pub struct Row {
     pub frame_snap_tick: Option<u64>,
     pub present_ns: Option<u64>,
     pub frames_to_photon: Option<u64>,
+    /// When the forwarder pushed the event into the input ring (#147).
+    pub received_sdl_ns: u64,
+    /// The first executed tick that had received the event and whose end
+    /// is not before its timestamp (#147).
+    pub first_eligible_tick: u64,
+    /// Deferred only by full per-tick input buffers (#147).
+    pub buffer_deferred: bool,
 }
 
 impl Row {
@@ -237,8 +265,11 @@ pub fn parse_trace(text: &str) -> Result<Trace, String> {
                     continue;
                 }
                 let f: Vec<&str> = line.split(',').collect();
-                if f.len() != 16 {
-                    return Err(format!("trace line {n}: {} fields, want 16", f.len()));
+                if f.len() != EVENT_FIELDS {
+                    return Err(format!(
+                        "trace line {n}: {} fields, want {EVENT_FIELDS}",
+                        f.len()
+                    ));
                 }
                 t.rows.push(Row {
                     seq: at(n, int(f[0]))?,
@@ -257,6 +288,9 @@ pub fn parse_trace(text: &str) -> Result<Trace, String> {
                     frame_snap_tick: at(n, opt(f[13]))?,
                     present_ns: at(n, opt_ns("present_ns", f[14]))?,
                     frames_to_photon: at(n, opt(f[15]))?,
+                    received_sdl_ns: at(n, ns("received_sdl_ns", f[16]))?,
+                    first_eligible_tick: at(n, int(f[17]))?,
+                    buffer_deferred: at(n, flag(f[18]))?,
                 });
             }
             Part::FrameHeader => {
@@ -413,6 +447,10 @@ pub struct Summary {
     pub stalled_presses: usize,
     pub excluded_presses: usize,
     pub late_arrivals: usize,
+    /// Presses applied after their first eligible tick only because the
+    /// per-tick input buffer was full (`buffer_deferred = 1`, 1 to
+    /// [`MAX_BUFFER_DEFER_TICKS`] ticks), check a (#147).
+    pub buffer_deferred_presses: usize,
     pub max_lateness_ns: u64,
     pub min_slack_ns: i64,
     /// `n_raw` (frames from the frame presented at or before the press),
@@ -528,6 +566,47 @@ fn fail(c: &mut Check, msg: String) {
     }
 }
 
+/// Check a's first-eligible-tick rule for the press `r` (tagged `tag`; see
+/// the module documentation): fails a press applied after its first
+/// eligible tick unless only full per-tick input buffers deferred it, an
+/// inconsistent `buffer_deferred` row, and a first eligible tick after the
+/// applying tick; counts the accepted buffer-deferred presses.
+fn first_eligible(a: &mut Check, s: &mut Summary, r: &Row, tag: &str) {
+    let (first, apply) = (r.first_eligible_tick, r.apply_tick);
+    if first > apply {
+        fail(
+            a,
+            format!(
+                "{tag}: first eligible tick {first} is after the applying tick {apply} \
+                 (inconsistent trace)"
+            ),
+        );
+        return;
+    }
+    let wait = apply - first;
+    match (r.buffer_deferred, wait) {
+        (false, 0) => {}
+        (false, _) => fail(
+            a,
+            format!(
+                "{tag}: received at {} ns, applied in tick {apply}, after its first eligible tick \
+                 {first} (the first executed tick drained at or after its receipt whose end was not \
+                 before its timestamp); not deferred by a full input buffer",
+                r.received_sdl_ns
+            ),
+        ),
+        (true, 1..=MAX_BUFFER_DEFER_TICKS) => s.buffer_deferred_presses += 1,
+        (true, _) => fail(
+            a,
+            format!(
+                "{tag}: marked buffer-deferred but applied in tick {apply}, {wait} ticks after \
+                 its first eligible tick {first} (1 to {MAX_BUFFER_DEFER_TICKS} possible with a \
+                 1,024-event input ring)"
+            ),
+        ),
+    }
+}
+
 /// Evaluates a parsed trace and shutdown counters.
 pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
     let mut v = Verdict::default();
@@ -578,6 +657,7 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
         if r.prev_tick_end_sdl_ns >= r.sdl_ts_ns {
             s.late_arrivals += 1;
         }
+        first_eligible(&mut v.a, s, r, &tag);
         let bound = coil_bound_ns(r, p);
         // A press marked as stalled must lie in the stall window; one that
         // does not fails here once (with its timing against the ordinary
@@ -781,13 +861,16 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
     s.p99_photon_ms = percentile(&photon, 99) as f64 / 1e6;
     v.a.info = format!(
         "{} presses, {} stalled, {} arrived after their tick ran; max lateness {} ns, min slack {} \
-         ns, max coil delay {} ticks",
+         ns, max coil delay {} ticks\n    {} buffer-deferred presses (applied 1 to {} ticks after \
+         their first eligible tick because the per-tick input buffer was full)",
         s.presses,
         s.stalled_presses,
         s.late_arrivals,
         s.max_lateness_ns,
         s.min_slack_ns,
-        s.max_coil_ticks
+        s.max_coil_ticks,
+        s.buffer_deferred_presses,
+        MAX_BUFFER_DEFER_TICKS
     );
     v.b.info = format!(
         "{} checked, {} excluded (final {} ms before run end); frames raw max {} p99 {}; key to \
@@ -966,9 +1049,13 @@ impl Verdict {
             }
         }
         let s = &self.summary;
-        let rows: [(&str, String); 12] = [
+        let rows: [(&str, String); 13] = [
             ("presses", s.presses.to_string()),
             ("stalled presses", s.stalled_presses.to_string()),
+            (
+                "buffer_deferred_presses (check a, full per-tick input buffer)",
+                s.buffer_deferred_presses.to_string(),
+            ),
             (
                 "excluded presses (final 500 ms before run end)",
                 s.excluded_presses.to_string(),
@@ -1053,6 +1140,9 @@ mod tests {
             prev_drain_sdl_ns: apply_end - MS - MS / 4,
             dropped_ticks_at_apply: 0,
             stall: false,
+            received_sdl_ns: ts,
+            first_eligible_tick: apply_tick,
+            buffer_deferred: false,
             move_tick: Some(apply_tick + 5),
             frame: Some(frame.frame),
             frame_snap_tick: Some(frame.snap_tick),
@@ -1173,6 +1263,277 @@ mod tests {
         for word in ["in-flight", "in flight", "shifted", "adjusted", "allowance"] {
             assert!(!report.contains(word), "{word} in {report}");
         }
+    }
+
+    /// The trace text of `t` (format version 1, as the app writes it).
+    fn csv(t: &Trace) -> String {
+        let o = |v: Option<u64>| v.map_or_else(String::new, |v| v.to_string());
+        let mut s = format!("{EVENT_HEADER}\n");
+        for r in &t.rows {
+            let _ = writeln!(
+                s,
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                r.seq,
+                r.input,
+                u8::from(r.down),
+                r.sdl_ts_ns,
+                r.apply_tick,
+                r.apply_tick_end_sdl_ns,
+                r.prev_tick_end_sdl_ns,
+                r.drain_sdl_ns,
+                r.prev_drain_sdl_ns,
+                r.dropped_ticks_at_apply,
+                u8::from(r.stall),
+                o(r.move_tick),
+                o(r.frame),
+                o(r.frame_snap_tick),
+                o(r.present_ns),
+                o(r.frames_to_photon),
+                r.received_sdl_ns,
+                r.first_eligible_tick,
+                u8::from(r.buffer_deferred),
+            );
+        }
+        let _ = writeln!(s, "\n{FRAME_HEADER}");
+        for f in &t.frames {
+            let _ = writeln!(s, "{},{},{}", f.frame, f.snap_tick, f.present_ns);
+        }
+        let _ = writeln!(
+            s,
+            "{OVERFLOW_PREFIX} input={} move=0 frame=0 pending=0\n{RUN_END_PREFIX}{}",
+            t.overflows, t.run_end_ns
+        );
+        s
+    }
+
+    /// Check a's verdict of `row` through the parsed text path as well:
+    /// both must agree.
+    fn check_a_both_ways(fr: &[Frame], row: Row) -> Check {
+        let v = verdict(fr.to_vec(), row.clone());
+        let trace = Trace {
+            rows: vec![row],
+            frames: fr.to_vec(),
+            overflows: 0,
+            run_end_ns: 60_000 * MS,
+        };
+        let stderr = format!(
+            "pin_app: 60000 sim ticks (0 dropped), {} frames, input dropped 0\n",
+            fr.len()
+        );
+        let p = Params {
+            min_presses: 1,
+            ..Params::default()
+        };
+        let text = evaluate_text(&csv(&trace), &stderr, &p).unwrap();
+        assert_eq!(text, v, "the text path agrees");
+        v.a
+    }
+
+    /// `row` moved one tick later (applied, drained and moved in the next
+    /// executed tick).
+    fn one_tick_later(mut r: Row) -> Row {
+        r.apply_tick += 1;
+        r.apply_tick_end_sdl_ns += MS;
+        r.prev_tick_end_sdl_ns += MS;
+        r.drain_sdl_ns += MS;
+        r.prev_drain_sdl_ns += MS;
+        r.move_tick = r.move_tick.map(|m| m + 1);
+        r
+    }
+
+    /// REQ-LAT-004 (#147): a press already in the ring (received before the
+    /// drain of its first eligible tick, whose end is after its timestamp)
+    /// but applied one tick later fails check a, naming the press, the
+    /// first eligible tick and the applying tick; also on the CSV text.
+    #[test]
+    fn req_lat_004_check_a_skipped_in_ring_press_fails() {
+        let fr = frames(&[100, 225, 260, 380]);
+        let ts = 250 * MS - MS / 2;
+        let base = press(ts, &fr[2], 2);
+        let first = base.apply_tick;
+        let mut row = one_tick_later(base.clone());
+        row.first_eligible_tick = first;
+        row.received_sdl_ns = base.drain_sdl_ns - MS / 10;
+        assert!(row.received_sdl_ns <= base.drain_sdl_ns && base.apply_tick_end_sdl_ns >= ts);
+        // On time for the lateness bound: only the new rule fails it.
+        assert!(row.apply_tick_end_sdl_ns - ts <= coil_bound_ns(&row, &Params::default()));
+        let a = check_a_both_ways(&fr, row.clone());
+        assert!(!a.passed());
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        let f = &a.failures[0];
+        assert!(
+            f.contains("first eligible tick")
+                && f.contains("press #1")
+                && f.contains(&format!("first eligible tick {first}"))
+                && f.contains(&format!("applied in tick {}", first + 1)),
+            "{f}"
+        );
+        // The same press applied in its first eligible tick passes.
+        let mut ok = row;
+        ok.first_eligible_tick = ok.apply_tick;
+        assert!(check_a_both_ways(&fr, ok).passed());
+    }
+
+    /// REQ-LAT-004 (#147): a genuine late arrival (received after the drain
+    /// of the tick that would have taken it, so its first eligible tick is
+    /// the next one, which applied it) passes, also on the CSV text, and is
+    /// counted as a late arrival.
+    #[test]
+    fn req_lat_004_check_a_late_arrival_passes() {
+        let fr = frames(&[100, 225, 260, 380]);
+        let ts = 250 * MS - MS / 2;
+        let base = press(ts, &fr[2], 2);
+        let mut row = one_tick_later(base.clone());
+        row.received_sdl_ns = base.drain_sdl_ns + MS / 10;
+        row.first_eligible_tick = row.apply_tick;
+        let a = check_a_both_ways(&fr, row.clone());
+        assert!(a.passed(), "{a:?}");
+        let v = verdict(fr, row);
+        assert_eq!(v.summary.late_arrivals, 1);
+        assert_eq!(v.summary.buffer_deferred_presses, 0);
+    }
+
+    /// REQ-LAT-004 (#147): a buffer-deferred press 1 to 3 ticks after its
+    /// first eligible tick passes the first-eligible sub-check and is counted
+    /// (reported on a `buffer-deferred` line and in the summary table); 0 or
+    /// more than 3 ticks, or a first eligible tick after the applying tick,
+    /// fails check a naming the press.
+    #[test]
+    fn req_lat_004_check_a_buffer_deferred_bound() {
+        let fr = frames(&[100, 225, 260, 380]);
+        // Stamped near its first eligible tick's end, so a 2-tick deferral
+        // stays inside the lateness bound.
+        let ts = 250 * MS - MS / 10;
+        let base = press(ts, &fr[2], 2);
+        let first = base.apply_tick;
+        let deferred = |wait: u64| {
+            let mut r = base.clone();
+            for _ in 0..wait {
+                r = one_tick_later(r);
+            }
+            r.first_eligible_tick = first;
+            r.received_sdl_ns = base.drain_sdl_ns - 1;
+            r.buffer_deferred = true;
+            r
+        };
+        let eligible_failures = |a: &Check| {
+            a.failures
+                .iter()
+                .filter(|f| f.contains("first eligible tick"))
+                .count()
+        };
+        for wait in 1..=MAX_BUFFER_DEFER_TICKS {
+            let v = verdict(fr.clone(), deferred(wait));
+            assert_eq!(eligible_failures(&v.a), 0, "wait {wait}: {:?}", v.a);
+            assert_eq!(v.summary.buffer_deferred_presses, 1, "wait {wait}");
+            if wait <= 2 {
+                assert!(v.a.passed(), "wait {wait}: {:?}", v.a);
+                let report = v.report();
+                assert!(report.contains("1 buffer-deferred presses"), "{report}");
+                assert!(
+                    report.contains(
+                        "| buffer_deferred_presses (check a, full per-tick input buffer) | 1 |"
+                    ),
+                    "{report}"
+                );
+                assert!(
+                    v.a.info
+                        .lines()
+                        .nth(1)
+                        .is_some_and(|l| l.contains("buffer-deferred")),
+                    "{}",
+                    v.a.info
+                );
+            }
+        }
+        for wait in [0, MAX_BUFFER_DEFER_TICKS + 1, 10] {
+            let v = verdict(fr.clone(), deferred(wait));
+            assert_eq!(eligible_failures(&v.a), 1, "wait {wait}: {:?}", v.a);
+            assert!(
+                v.a.failures
+                    .iter()
+                    .any(|f| f.contains("press #1") && f.contains("buffer-deferred")),
+                "{:?}",
+                v.a
+            );
+            assert_eq!(v.summary.buffer_deferred_presses, 0);
+        }
+        // A first eligible tick after the applying tick is inconsistent,
+        // flagged or not.
+        for flagged in [false, true] {
+            let mut r = base.clone();
+            r.first_eligible_tick = r.apply_tick + 1;
+            r.buffer_deferred = flagged;
+            let a = check_a_both_ways(&fr, r);
+            assert!(
+                a.failures
+                    .iter()
+                    .any(|f| f.contains("press #1") && f.contains("after the applying tick")),
+                "{a:?}"
+            );
+        }
+    }
+
+    /// REQ-LAT-004 (#147): a stalled press keeps the existing stall
+    /// allowance and is held to the first-eligible rule: applied in its first
+    /// eligible tick it passes; applied a tick after it (not buffer-full) it
+    /// fails with the first-eligible message only.
+    #[test]
+    fn req_lat_004_check_a_stalled_press_keeps_allowance_and_rule() {
+        let fr = frames(&[100, 225, 260, 380]);
+        let ts = 250 * MS - MS / 2;
+        let mut r = press(ts, &fr[2], 2);
+        // A 20 ms stall around the press: 15 ms late, over the ordinary
+        // bound, inside the stall allowance.
+        r.stall = true;
+        r.prev_drain_sdl_ns = ts - MS;
+        r.drain_sdl_ns = ts + 19 * MS;
+        r.apply_tick_end_sdl_ns = ts + 15 * MS;
+        r.apply_tick = r.apply_tick_end_sdl_ns / MS;
+        r.move_tick = Some(r.apply_tick);
+        r.first_eligible_tick = r.apply_tick;
+        let a = check_a_both_ways(&fr, r.clone());
+        assert!(a.passed(), "{a:?}");
+        let mut skipped = r;
+        skipped.first_eligible_tick -= 1;
+        let a = check_a_both_ways(&fr, skipped);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert!(a.failures[0].contains("first eligible tick"), "{a:?}");
+    }
+
+    /// R11 (#147): `parse_trace` wants 19 fields per event row and an
+    /// in-range integer `received_sdl_ns`, a `first_eligible_tick` integer
+    /// and a 0/1 `buffer_deferred`; anything else is an error, never a
+    /// panic.
+    #[test]
+    fn req_lat_003_parse_trace_checks_the_receipt_columns() {
+        let fr = frames(&[100]);
+        let trace = Trace {
+            rows: vec![press(250 * MS, &fr[0], 1)],
+            frames: fr,
+            overflows: 0,
+            run_end_ns: 60_000 * MS,
+        };
+        let text = csv(&trace);
+        assert_eq!(parse_trace(&text).unwrap(), trace);
+        let row = text.lines().nth(1).unwrap().to_owned();
+        let stem = row.rsplitn(4, ',').last().unwrap().to_owned();
+        for bad in [
+            stem.clone(),
+            format!("{stem},1,2"),
+            format!("{stem},1,2,0,0"),
+            format!("{stem},x,2,0"),
+            format!("{stem},{},2,0", MAX_TIMING_NS + 1),
+            format!("{stem},18446744073709551616,2,0"),
+            format!("{stem},1,-2,0"),
+            format!("{stem},1,2,2"),
+        ] {
+            let e = parse_trace(&text.replacen(&row, &bad, 1));
+            assert!(e.is_err(), "{bad}");
+        }
+        let e = parse_trace(&text.replacen(&row, &format!("{stem},{},2,0", MAX_TIMING_NS + 1), 1))
+            .unwrap_err();
+        assert!(e.contains("received_sdl_ns"), "{e}");
     }
 
     proptest! {
