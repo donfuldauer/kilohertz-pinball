@@ -765,6 +765,32 @@ impl ConfigureLog {
 /// Longest wait for the device to go idle between configuration attempts.
 const CONFIGURE_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(2);
 
+/// Calls a frame's playfield-present callback once, for the first
+/// playfield surface that presented
+/// ([`SurfaceSet::render_with_present_hook`]).
+struct PlayfieldPresentOnce<'a> {
+    on_present: &'a mut dyn FnMut(),
+    fired: bool,
+}
+
+impl<'a> PlayfieldPresentOnce<'a> {
+    fn new(on_present: &'a mut dyn FnMut()) -> Self {
+        Self {
+            on_present,
+            fired: false,
+        }
+    }
+
+    /// A surface with `role` presented (or was handed to its presenter
+    /// thread): calls the callback if it is the frame's first playfield.
+    fn presented(&mut self, role: SurfaceRole) {
+        if role == SurfaceRole::Playfield && !self.fired {
+            self.fired = true;
+            (self.on_present)();
+        }
+    }
+}
+
 /// Configures `surface`, serialised with submissions by `gpu_lock`.
 ///
 /// `Surface::configure` first waits for the device to go idle and reports a
@@ -1324,10 +1350,48 @@ impl SurfaceSet {
         camera: &Camera,
         hooks: &mut dyn SurfaceFrameHooks,
     ) -> ArrayVec<SurfaceStatus, 3> {
+        self.render_with_present_hook(lines, camera, hooks, &mut || {})
+    }
+
+    /// [`render_with`](Self::render_with) that also calls
+    /// `on_playfield_present` at the playfield's present (REQ-LAT-003: the
+    /// latency trace's present time of the frame). Statuses, hook order and
+    /// submits are exactly those of `render_with`.
+    ///
+    /// `on_playfield_present` is called at most once per call: for the first
+    /// surface with role [`SurfaceRole::Playfield`] whose status is
+    /// [`SurfaceStatus::Presented`] (a second presenting playfield in the
+    /// same frame does not call it again). It is never called for another
+    /// role, nor when no playfield presents (hidden, occluded, skipped,
+    /// busy). So it fires exactly once in every frame whose playfield
+    /// status is `Presented`, otherwise not at all.
+    ///
+    /// - A directly presented playfield calls it immediately after
+    ///   `queue.present` returned: after that surface's
+    ///   [`overlay`](SurfaceFrameHooks::overlay) and
+    ///   [`wrap_submit`](SurfaceFrameHooks::wrap_submit), before a
+    ///   suboptimal surface is reconfigured, before any later surface is
+    ///   drawn and before [`end_frame`](SurfaceFrameHooks::end_frame).
+    /// - A presenter-thread playfield calls it right after its frame was
+    ///   handed to the presenter thread (the hand-off is what `Presented`
+    ///   means there), before any later surface is drawn; not when the
+    ///   hand-off failed (`Busy` or `Skipped`).
+    ///
+    /// The set's internal GPU lock is never held during the call. The set
+    /// does not box or store the callback; a non-allocating callback keeps
+    /// the frame allocation-free.
+    pub fn render_with_present_hook(
+        &mut self,
+        lines: &DebugLines,
+        camera: &Camera,
+        hooks: &mut dyn SurfaceFrameHooks,
+        on_playfield_present: &mut dyn FnMut(),
+    ) -> ArrayVec<SurfaceStatus, 3> {
         hooks.begin_frame();
+        let mut present = PlayfieldPresentOnce::new(on_playfield_present);
         let mut out = ArrayVec::new();
         for i in 0..self.slots.len() {
-            let st = self.render_slot(i, lines, camera, hooks);
+            let st = self.render_slot(i, lines, camera, hooks, &mut present);
             if !out.is_full() {
                 out.push(st);
             }
@@ -1356,6 +1420,7 @@ impl SurfaceSet {
         lines: &DebugLines,
         camera: &Camera,
         hooks: &mut dyn SurfaceFrameHooks,
+        present: &mut PlayfieldPresentOnce<'_>,
     ) -> SurfaceStatus {
         {
             let s = &mut self.slots[i];
@@ -1443,6 +1508,7 @@ impl SurfaceSet {
                 queue.submit(cbs);
             }
             queue.present(frame);
+            present.presented(s.role);
             if suboptimal && let Present::Direct { surface, config } = &s.present {
                 let ok = try_configure(&device, surface, config, &gpu_lock, &s.configure_log);
                 s.needs_configure = !ok;
@@ -1492,7 +1558,7 @@ impl SurfaceSet {
                 height: ph,
             };
             match p.tx.as_ref().map(|tx| tx.try_send(job)) {
-                Some(Ok(())) => {}
+                Some(Ok(())) => present.presented(s.role),
                 Some(Err(TrySendError::Full(_))) => return SurfaceStatus::Busy,
                 Some(Err(TrySendError::Disconnected(_))) | None => {
                     p.busy.store(false, Ordering::Release);
@@ -1653,6 +1719,43 @@ mod configure_log_tests {
             !log.may_attempt() && log.may_attempt(),
             "back-off restarts at 1"
         );
+    }
+}
+
+#[cfg(test)]
+mod present_once_tests {
+    use super::*;
+
+    /// REQ-LAT-003 (#198): the playfield-present callback of
+    /// `SurfaceSet::render_with_present_hook` fires once, for the first
+    /// presented playfield only; other roles never fire it.
+    #[test]
+    fn req_lat_003_fires_once_for_the_first_playfield_only() {
+        let mut calls = 0u32;
+        {
+            let mut cb = || calls += 1;
+            let mut once = PlayfieldPresentOnce::new(&mut cb);
+            once.presented(SurfaceRole::Backglass);
+            once.presented(SurfaceRole::Score);
+            assert!(!once.fired, "secondary roles do not fire");
+            once.presented(SurfaceRole::Playfield);
+            once.presented(SurfaceRole::Playfield);
+            once.presented(SurfaceRole::Backglass);
+            assert!(once.fired);
+        }
+        assert_eq!(calls, 1, "a second playfield does not fire again");
+    }
+
+    /// REQ-LAT-003 (#198): a frame with no presented playfield never fires.
+    #[test]
+    fn req_lat_003_no_playfield_present_no_call() {
+        let mut calls = 0u32;
+        {
+            let mut cb = || calls += 1;
+            let mut once = PlayfieldPresentOnce::new(&mut cb);
+            once.presented(SurfaceRole::Backglass);
+        }
+        assert_eq!(calls, 0);
     }
 }
 
