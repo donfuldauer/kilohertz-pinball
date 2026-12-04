@@ -12895,3 +12895,110 @@ text and update these expectations again.
 
 **Alternatives.** Re-bless the golden (loses the base-commit record); make the instrumentation
 accept `externref` (needs a reference-type emulation the ABI never uses).
+
+## #174 KP-080 — wasmi fuel backstop
+
+**Decision.** Before every guest call `WasmiBackend` sets wasmi's own fuel to
+`16 384 × budget + 4 Mi` (`BACKSTOP_FUEL_MULTIPLE = 16_384`, `BACKSTOP_FUEL_EXTRA = 4 << 20`,
+both private), not the brief's starting point of `4 × budget + 4 Mi`. Measured with the native
+backstop test's 15 shapes (`wasmi_fuel_backstop_never_fires_first_d10`, budgets 1, 1 000,
+100 000 and 1 000 000; the grant is capped at the 200 000-unit tick allowance): the worst ratio of
+wasmi fuel to the rewrite's fuel is 7 239 (1 446 empty loops in a loop: each empty loop header
+carries the rewrite's uncharged fuel check, which wasmi charges); a plain back-edge loop is 10,
+a call loop 15, `call_indirect` 11, bulk operations 0 to 4. With `4 ×` the backstop fired first
+(the rewrite's fuel global still held the whole budget). The three production modules peak at 1.67
+(apex_circuit 1.666, sky_deck 1.536, feature_lab 1.274) over a seeded 400-tick game. `16 384`
+keeps at least the 2× margin over the worst shape, and the tests assert that wasmi uses at most
+half its backstop on every shape and every production callback.
+
+**Rationale.** D10: the rewrite's fuel decides every kill point and the engine's own fuel is only
+a backstop; brief item 4 says to widen the multiple and record the measured ratio if `4 ×` can
+fire first. The same value as the native backstop (#173), which has the same worst shape.
+
+**Alternatives.** `4 ×` (fires first on the two nested / sequential empty-loop shapes, from a
+budget of 1 000 up); `8 192` (no 2× margin); turning wasmi's fuel off (no protection against a
+rewrite bug).
+
+## #174 KP-080 — no hot reload on the web
+
+**Decision.** `WasmiBackend::apply_reload` always returns
+`Err(ScriptError::Load("hot reload is not available on the web"))` and the running module keeps
+running unchanged; there is no `prepare` / `apply_prepared` / `save_state` path in the wasmi
+backend.
+
+**Rationale.** D10: hot reload is a native developer feature (Lua and wasmtime); the brief fixes
+this exact error. The web build loads a bundle once.
+
+**Alternatives.** Re-instantiate in place (state transfer through `save_state` would need the
+snapshot machinery for no user on the web).
+
+## #174 KP-080 — per-tick budget in the wasmi backend
+
+**Decision.** `WasmiBackend` keeps its own `crate::budget::TickBudget` and runs it exactly like
+`WasmScriptBackend::run`: `on_switch_edge` and `on_tick` take `grant(fuel_per_callback)` from the
+tick's 200 000 units, `on_init` is not counted, an exhausted allowance is a `BudgetExceeded` fault
+(holds released) without calling the guest, and the fuel a call used is `grant − fuel global`
+(clamped at 0, host `id_of` charges included). A unit test runs the same scripts through both
+backends and compares every queue, fault and error.
+
+**Rationale.** D45 applies on the web as natively; the units are the rewrite's fuel, which is
+wasmtime's cost model on both engines, so the per-tick kill point is the same tick and the same
+callback.
+
+**Alternatives.** Count wasmi's own fuel (different units: replays would diverge).
+
+## #174 KP-080 — wasmi recursion and stack limits, and the load-time stack warm-up
+
+**Decision.** wasmi `Config`: `set_max_recursion_depth(100_000)` and
+`set_max_stack_height(64 MiB)` (the spike's values), `set_min_stack_height(256 KiB)`. The depth
+counter allows at most `DEPTH_LIMIT_BYTES / 64 = 4 096` frames and counts 16 bytes per value slot
+where wasmi uses 8, so wasmi's limits are never reached first (unit test: the native limits 2 338 /
+711 / 229 / 78 / 15 frames for 0 / 16 / 64 / 200 / 1 000 live locals hold exactly, and one more
+frame is `Runtime(DEPTH_FAULT)`). `WasmiBackend::new` also makes one call that nests 4 200 frames
+in a tiny internal module on the backend's own engine, so wasmi's cached call-frame stack already
+has room for every frame the counter admits. Measured: a module whose recursion deepens every tick
+made 13 allocations inside callbacks without this warm-up and 0 with it; the production modules
+make 0 either way over 60 000 ticks. Each backend has its own wasmi `Engine` (and linker), so the
+engine's stack cache and its `spin` lock are never shared between backends.
+
+**Rationale.** D10 (the counter decides the stack kill point; wasmi's limits protect the host) and
+R4 / REQ-WEB-003 (no allocation in a successful callback). wasmi's default recursion limit (1 000
+frames) is below what the counter admits, so it has to be raised.
+
+**Alternatives.** Smaller limits closer to the counter (no gain; the limits are caps, not
+allocations); no warm-up (a deeper-than-ever call grows wasmi's frame vector mid-game); one
+process-wide engine as natively (the stack cache and lock would be shared across threads).
+
+## #174 KP-080 — wasmi trap texts are wasmtime's
+
+**Decision.** A wasmi trap that is not fuel becomes `Runtime("wasm trap: <message>")` with
+wasmi's `TrapCode::trap_message`, except `IndirectCallToNull`, whose wasmi 2.0.2 text has a stray
+" 2" suffix and is reported as wasmtime's `uninitialized element`. These are wasmtime 50's
+`Trap` display texts for the same traps, so faults read the same on both engines. A host-function
+trap is recorded in the store data when it happens and classified first, with
+`HostTrap::text()` verbatim; `id_of`'s fuel charge that empties the fuel global is recorded as
+out-of-fuel (`BudgetExceeded`).
+
+**Rationale.** REQ-WEB-006 (the corpus equals native) and the spike's recommendation to give trap
+kinds fixed texts. Checked: a throwaway run of the 82-line corpus compares every call's queue,
+host RNG, memory size, fault count and exact error text, at the engine budget and at the native
+fuel threshold F and F − 1 of every call position, plus the three bisected boundaries: 82 / 82
+identical.
+
+**Alternatives.** wasmi's own texts (same class after the corpus's normalisation, different text
+shown to players).
+
+## #174 KP-080 — spec-test manifest entries need the Tester's files
+
+**Decision.** The four `[[test]]` / `[[example]]` entries of brief item 9 are added to
+`crates/pin_script/Cargo.toml` exactly as specified, but cargo refuses the whole manifest while
+`tests/spec_wasmi_corpus.rs`, `tests/spec_wasmi_alloc.rs`, `tests/spec_wasmi_node.rs` and
+`examples/spec_wasmi_node.rs` do not exist ("can't find `spec_wasmi_node` example at
+`examples/spec_wasmi_node.rs`"). The implementer ran its gates without the entries and adds them
+last; the unit must be committed together with the Tester's four files.
+
+**Rationale.** The brief fixes the entries and forbids the implementer from creating the Tester's
+files; cargo has no optional target.
+
+**Alternatives.** Explicit `path =` entries to placeholder files (would create the Tester's paths);
+leaving the entries to the Tester (outside the Tester's owned paths).
