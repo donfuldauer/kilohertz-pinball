@@ -128,13 +128,40 @@ fn strcache_order(pad: u32, reverse: bool) -> String {
 /// lookups succeed after rehash and after 100 000 further table creations,
 /// the current key may be deleted during traversal, keys collected while a
 /// traversal is suspended do not break `next`. Persist key 0 is the number
-/// of failed checks, 1 the number of checks run.
+/// of failed checks, 1 the number of checks run, both written when a round
+/// completes.
+///
+/// One round is [`CORRECTNESS_TICKS`] ticks (#169 KP-075): D45 (SPEC §3.4)
+/// caps one tick's callbacks at 200 000 units, and the round's 150 000 table
+/// creations alone cost about 600 000, so `on_tick` runs one step of the
+/// round per tick: the checks up to the rehash, the 100 000 creations in 5
+/// chunks of 20 000, the checks after them and the start of the suspended
+/// traversal, the 50 000 creations in 3 chunks while the traversal is
+/// suspended (now across ticks, with the host's GC step after each), and
+/// the end of the traversal. The operations, their order and the checks are
+/// those of the single-callback round.
 const CORRECTNESS_SCRIPT: &str = "
 local fails, checks = 0, 0
 local function check(c) checks = checks + 1 if not c then fails = fails + 1 end end
 local keys, set = {}, {}
 local function add(k, v) keys[#keys + 1] = k set[k] = v end
-function on_tick()
+local cf
+-- every key visited exactly once, with its own value
+local function full_check()
+  local seen, n = {}, 0
+  for k, v in pairs(set) do
+    n = n + 1
+    check(seen[v] == nil)
+    seen[v] = true
+    check(set[k] == v)
+  end
+  check(n == #keys)
+  for i, k in ipairs(keys) do check(set[k] ~= nil) check(rawget(set, k) == set[k]) end
+end
+local function garbage(from, to) for i = from, to do local g = {i} end end
+local tmp, k, v
+local steps = {}
+steps[#steps + 1] = function()
   fails, checks, keys, set = 0, 0, {}, {}
   for i = 1, 48 do add({}, i) end
   for i = 1, 24 do add(function() return i end, 100 + i) end
@@ -145,7 +172,7 @@ function on_tick()
     add(e, 200 + i)
   end
   check(errs == 12)
-  local cf = {string.format, string.rep, string.sub, string.byte, string.char,
+  cf = {string.format, string.rep, string.sub, string.byte, string.char,
     table.insert, table.concat, table.remove, table.unpack, math.floor,
     math.abs, math.max, next, rawget, rawequal, select, utf8.char, type, pairs,
     ipairs, tostring, tonumber, rawset, rawlen}
@@ -153,18 +180,6 @@ function on_tick()
   check(#cf == 24)
   for i = 1, 16 do add('s' .. i, 400 + i) add(i * 1.5, 500 + i) add(i * 7919, 600 + i) end
   add(true, 700)
-  -- every key visited exactly once, with its own value
-  local function full_check()
-    local seen, n = {}, 0
-    for k, v in pairs(set) do
-      n = n + 1
-      check(seen[v] == nil)
-      seen[v] = true
-      check(set[k] == v)
-    end
-    check(n == #keys)
-    for i, k in ipairs(keys) do check(set[k] ~= nil) check(rawget(set, k) == set[k]) end
-  end
   full_check()
   -- light C functions share one main position: all findable, in a table of
   -- their own as well
@@ -187,29 +202,46 @@ function on_tick()
   -- rehash: grow to several hundred keys
   for i = 1, 300 do add({}, 1000 + i) end
   full_check()
-  -- 100 000 more table creations (garbage collections run, addresses reused)
-  for i = 1, 100000 do local g = {i} end
+end
+-- 100 000 more table creations (garbage collections run, addresses reused)
+for c = 0, 4 do
+  steps[#steps + 1] = function() garbage(c * 20000 + 1, c * 20000 + 20000) end
+end
+steps[#steps + 1] = function()
   full_check()
   for i, k in ipairs(keys) do check(set[k] ~= nil) end
   -- keys collected while a traversal is suspended: delete and drop keys,
   -- make garbage until collections run, then continue with next
-  local tmp = {}
+  tmp = {}
   for i = 1, 64 do tmp[{}] = i end
-  local k, v = next(tmp)
-  local steps = 0
+  k, v = next(tmp)
   for kk in pairs(tmp) do if kk ~= k then tmp[kk] = nil end end
-  for i = 1, 50000 do local g = {i} end
+end
+steps[#steps + 1] = function() garbage(1, 20000) end
+steps[#steps + 1] = function() garbage(20001, 40000) end
+steps[#steps + 1] = function() garbage(40001, 50000) end
+steps[#steps + 1] = function()
+  local n = 0
   while k ~= nil do
-    steps = steps + 1
+    n = n + 1
     k, v = next(tmp, k)
   end
-  check(steps >= 1 and steps <= 64)
+  check(n >= 1 and n <= 64)
   local rest = 0
   for _ in pairs(tmp) do rest = rest + 1 end
   check(rest == 1)
+  tmp = nil
   pinball.persist_set(0, fails)
   pinball.persist_set(1, checks)
+end
+local step = 0
+function on_tick()
+  step = step % #steps + 1
+  steps[step]()
 end";
+
+/// Ticks of one [`CORRECTNESS_SCRIPT`] round: 1 + 5 + 1 + 3 + 1.
+const CORRECTNESS_TICKS: u32 = 11;
 
 /// A few named coils, enough for the scripts (`pulse_coil('bad')` must fail).
 fn names() -> NameTables {
@@ -441,7 +473,8 @@ fn d9_pairs_order_is_identical_across_heap_layouts_in_one_process() {
 
 /// T3 (D9, KHZ 34): hashing by creation id keeps tables correct for every key
 /// type, through deletion during traversal, rehash, 100 000 further table
-/// creations and keys collected during a suspended traversal.
+/// creations and keys collected during a suspended traversal. Three rounds,
+/// each spread over [`CORRECTNESS_TICKS`] ticks under D45 (#169 KP-075).
 #[test]
 fn d9_object_keys_stay_findable_through_rehash_deletion_and_collection() {
     let cfg = LuaConfig {
@@ -450,12 +483,21 @@ fn d9_object_keys_stay_findable_through_rehash_deletion_and_collection() {
     };
     let mut b = backend(CORRECTNESS_SCRIPT, cfg);
     let mut h = Host::new();
-    for tick in 1..=3 {
-        h.tick(&mut b);
-        assert!(!b.is_faulted(), "tick {tick}: {:?}", b.last_error());
+    for round in 1..=3 {
+        for step in 1..=CORRECTNESS_TICKS {
+            h.tick(&mut b);
+            assert!(
+                !b.is_faulted(),
+                "round {round} step {step}: {:?}",
+                b.last_error()
+            );
+            if step < CORRECTNESS_TICKS {
+                assert_eq!(h.persist(1), None, "round {round} ended early");
+            }
+        }
         let checks = h.persist(1).expect("checks reported");
-        assert!(checks > 1000, "tick {tick}: only {checks} checks ran");
-        assert_eq!(h.persist(0), Some(0), "tick {tick}: failed checks");
+        assert!(checks > 1000, "round {round}: only {checks} checks ran");
+        assert_eq!(h.persist(0), Some(0), "round {round}: failed checks");
     }
 }
 

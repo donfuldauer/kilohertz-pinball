@@ -22,7 +22,16 @@ use pin_script::NameTables;
 use pin_script::lua::{LuaConfig, LuaScriptBackend};
 
 fn tick(b: &mut LuaScriptBackend) -> HostCommandQueue {
-    let view = HostView::default();
+    tick_at(b, 0)
+}
+
+/// One `on_tick` at sim tick `t` (`HostView::tick`): each tick has its own
+/// D45 allowance only when its `t` differs from the previous callback's.
+fn tick_at(b: &mut LuaScriptBackend, t: u64) -> HostCommandQueue {
+    let view = HostView {
+        tick: t,
+        ..HostView::default()
+    };
     let mut rng = Pcg32::seed_from_u64(7);
     let mut cmd = HostCommandQueue::default();
     b.on_tick(&mut HostCtx {
@@ -91,7 +100,11 @@ fn khz33_req_web_005_used_memory_counts_lp64_object_sizes() {
 /// 2 MiB cap as `MemoryLimit`, the logical heap never exceeds the cap (the
 /// allocation that would cross it is refused), and the fault comes at the
 /// same tick and heap every run. A `pcall` around the allocation does not
-/// change that (the sandbox re-raises memory errors).
+/// change that (the sandbox re-raises memory errors). Each tick is its own
+/// `view.tick` (#169 KP-075): D45 (SPEC §3.4) shares one 200 000-unit
+/// allowance among callbacks with the same tick, and about 500 ticks of
+/// about 330 units each at one tick value faulted `BudgetExceeded` at tick
+/// 482, before the cap.
 #[test]
 fn khz33_cap_trips_at_the_logical_size_as_memory_limit() {
     let cap = LuaConfig::engine().memory_limit_bytes;
@@ -107,8 +120,8 @@ fn khz33_cap_trips_at_the_logical_size_as_memory_limit() {
             let mut heap = vec![b.used_memory()];
             let mut ticks = 0;
             while !b.is_faulted() {
-                tick(&mut b);
                 ticks += 1;
+                tick_at(&mut b, ticks);
                 heap.push(b.used_memory());
                 assert!(ticks < 10_000, "{body}: never reached the cap");
             }
