@@ -2,8 +2,10 @@
 //!
 //! * Libraries: `base`, `string`, `table`, `math`, `utf8` only (no `io`, `os`,
 //!   `debug`, `package`, `coroutine`).
-//! * Removed from `base`: `dofile`, `loadfile`, `load`, `require`, `warn`;
-//!   `print` is a no-op; `collectgarbage` only answers `"count"`.
+//! * Removed from `base`: `dofile`, `loadfile`, `load`, `require`, `warn`
+//!   and `collectgarbage` (SPEC §3.4: scripts get neither a heap gauge nor
+//!   control of the collector, which only the host drives); `print` is a
+//!   no-op.
 //!   `string.dump` is removed and source is loaded in text mode only, so no
 //!   bytecode can ever be loaded. `math.randomseed` is a no-op and
 //!   `math.random` draws from the host PCG.
@@ -362,6 +364,7 @@ impl Vm {
             "require",
             "warn",
             "module",
+            "collectgarbage",
         ] {
             g.raw_set(k, Value::Nil)?;
         }
@@ -371,19 +374,6 @@ impl Vm {
         g.raw_set(
             "print",
             lua.create_function(|_, _: mlua::MultiValue| Ok(()))?,
-        )?;
-        g.raw_set(
-            "collectgarbage",
-            lua.create_function(
-                |lua, (opt, _): (Option<mlua::LuaString>, Value)| match opt {
-                    Some(s) if s.as_bytes().as_ref() == b"count" => {
-                        Ok(lua.used_memory() as f64 / 1024.0)
-                    }
-                    _ => Err(mlua::Error::runtime(
-                        "collectgarbage: only collectgarbage(\"count\") is available",
-                    )),
-                },
-            )?,
         )?;
         let string: Table = g.raw_get("string")?;
         // No bytecode; no binary packing (its per-option loops are not

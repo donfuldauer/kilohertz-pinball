@@ -342,7 +342,7 @@ LUAI_FUNC void luaS_khzlock (lua_State *L);
 /* exponentiation */
 #if !defined(luai_numpow)
 #define luai_numpow(L,a,b)  \
-  ((void)L, (b == 2) ? (a)*(a) : l_mathop(pow)(a,b))
+  ((void)L, (b == 2) ? (a)*(a) : KHZ_MATHOP(pow)(a,b))
 #endif
 
 /* the others are quite standard operations */
