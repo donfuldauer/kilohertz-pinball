@@ -12,10 +12,11 @@
 **   The end pointer is the one strtod gives for every numeral Lua accepts.
 **
 ** khz_number2strx: '%a'/'%A' formatting with glibc's output on every
-**   target. Normal numbers, zero, infinities and NaN go to the C library
-**   (glibc and musl agree on them, including precision, rounding carries and
-**   flags); subnormals are printed as glibc does, "0x0.<hex>p-1022" (musl
-**   and Apple's libc normalise them to "0x1.<hex>p-10xx").
+**   target, for every value class (normal, zero, subnormal, infinity, NaN),
+**   written here without any printf call (#305 KP-140). The C libraries
+**   disagree: Apple's libc rounds the tie "%.0a" of 1.5 to "0x1p+0" (glibc
+**   "0x2p+0"), musl and Apple's libc normalise subnormals to
+**   "0x1.<hex>p-10xx" (glibc "0x0.<hex>p-1022").
 **
 ** Plain C99, double ('lua_Number') only. Both functions read only up to
 ** the terminating '\0' of their text argument and write at most 'sz' bytes.
@@ -29,7 +30,6 @@
 #include <float.h>
 #include <locale.h>
 #include <math.h>
-#include <stdio.h>
 #include <string.h>
 
 #include "lua.h"
@@ -138,24 +138,65 @@ lua_Number khz_strx2number (const char *s, char **endptr) {
 
 /*
 ** Largest width or precision handled here: Lua's 'checkformat' allows at
-** most two digits each. Larger ones (never produced by Lua) go to the C
-** library, so 'tail' below cannot overflow.
+** most two digits each. A longer field (never produced by Lua) is clamped
+** to this value, so 'out' below cannot overflow and nothing ever reaches
+** the C library's printf.
 */
 #define KHZ_MAXFIELD	99
 
+/* longest text: width KHZ_MAXFIELD, or sign + "0x" + "1." + KHZ_MAXFIELD
+** digits + "p-1022" (110 characters), whichever is larger */
+#define KHZ_STRXBUF	(KHZ_MAXFIELD + 32)
 
+
+/*
+** Writes 'e' as 'p' or 'P', a sign (always) and its decimal digits, with no
+** padding (|e| <= 1023 here); returns the number of characters written.
+*/
+static int khz_putexp (char *out, int upper, long e) {
+  char rev[8];
+  int n = 0, k = 0;
+  unsigned long u = e < 0 ? (unsigned long)(-e) : (unsigned long)e;
+  out[k++] = upper ? 'P' : 'p';
+  out[k++] = e < 0 ? '-' : '+';
+  do {  /* at most 4 digits */
+    rev[n++] = (char)('0' + (int)(u % 10));
+    u /= 10;
+  } while (u != 0 && n < (int)sizeof(rev));
+  while (n > 0) out[k++] = rev[--n];
+  return k;
+}
+
+
+/*
+** '%a'/'%A' with glibc's text for every value class, written here (no
+** printf at all, so the text is the same on every target):
+**   normal     [-]0x1.<hex>p<+|-><decimal exponent>
+**   subnormal  [-]0x0.<hex>p-1022
+**   zero       [-]0x0p+0
+**   inf, NaN   [-]inf, [-]nan (INF, NAN for '%A'); the '0' flag pads with
+**              spaces; the sign of a NaN is printed (callers pass
+**              'khz_nansign(n)', KHZ 36).
+** Without a precision the fraction drops its trailing zeros. A precision
+** below 13 rounds to nearest, ties to even on the last kept digit (the
+** leading digit for precision 0); a carry out of the fraction increments the
+** leading digit (0x1.f -> 0x2, never renormalised). A larger precision pads
+** with zeros. Flags '-', '+', ' ', '#', '0', a width and a precision of up
+** to KHZ_MAXFIELD (larger ones are clamped). At most 'sz' bytes are written,
+** always NUL-terminated when 'sz' > 0; the result is the number of
+** characters stored (without the NUL), so it is always below 'sz'.
+*/
 int khz_number2strx (char *buff, int sz, const char *fmt, lua_Number x) {
   int left = 0, plus = 0, space = 0, alt = 0, zero = 0, width = 0, prec = -1;
-  int upper, i, n, nd;
+  int upper, i, nd, np = 0, nb = 0, len, pad, k = 0;
   const char *f = fmt;
-  char digits[16];
-  char body[64];
-  int leading = 0;
-  unsigned long long frac;
+  char pre[4];  /* sign and "0x" */
+  char body[KHZ_STRXBUF];  /* digits, point and exponent (or inf/nan) */
+  char out[KHZ_STRXBUF];
   union { double d; unsigned long long u; } v;
-  if (!(x != 0 && x == x && l_mathop(fabs)(x) < DBL_MIN))  /* not subnormal */
-    return l_sprintf(buff, sz, fmt, (LUAI_UACNUMBER)x);
-  /* parse "%[flags][width][.prec]a" (Lua checked it: at most 2 digits each) */
+  unsigned long long frac;
+  unsigned int bexp;
+  /* parse "%[flags][width][.prec]a" */
   if (*f == '%') f++;
   for (;; f++) {
     if (*f == '-') left = 1;
@@ -165,71 +206,80 @@ int khz_number2strx (char *buff, int sz, const char *fmt, lua_Number x) {
     else if (*f == '0') zero = 1;
     else break;
   }
-  while (*f >= '0' && *f <= '9') {  /* saturates: no int overflow */
-    if (width < KHZ_MAXFIELD) width = width * 10 + (*f - '0');
+  while (*f >= '0' && *f <= '9') {  /* clamped: no int overflow */
+    width = width * 10 + (*f - '0');
+    if (width > KHZ_MAXFIELD) width = KHZ_MAXFIELD;
     f++;
   }
   if (*f == '.') {
     f++;
     prec = 0;
     while (*f >= '0' && *f <= '9') {
-      if (prec < KHZ_MAXFIELD) prec = prec * 10 + (*f - '0');
+      prec = prec * 10 + (*f - '0');
+      if (prec > KHZ_MAXFIELD) prec = KHZ_MAXFIELD;
       f++;
     }
   }
-  if (width > KHZ_MAXFIELD || prec > KHZ_MAXFIELD)  /* not a Lua format */
-    return l_sprintf(buff, sz, fmt, (LUAI_UACNUMBER)x);
   upper = (*f == 'A');
   v.d = (double)x;
+  bexp = (unsigned int)((v.u >> 52) & 0x7ff);
   frac = v.u & 0x000fffffffffffffULL;
-  for (i = 0; i < 13; i++)
-    digits[i] = (char)((frac >> (48 - 4 * i)) & 0xf);
-  nd = 13;
-  if (prec < 0) {  /* shortest exact: drop trailing zeros */
-    while (nd > 0 && digits[nd - 1] == 0) nd--;
+  if (v.u >> 63) pre[np++] = '-';
+  else if (plus) pre[np++] = '+';
+  else if (space) pre[np++] = ' ';
+  if (bexp == 0x7ff) {  /* inf or NaN: no prefix, no zero padding */
+    const char *s = frac != 0 ? (upper ? "NAN" : "nan")
+                              : (upper ? "INF" : "inf");
+    memcpy(body, s, 3);
+    nb = 3;
+    zero = 0;
   }
-  else if (prec < 13) {  /* round to 'prec' digits, ties to even (glibc) */
-    int last = prec > 0 ? digits[prec - 1] : leading;
-    int next = digits[prec];
-    int more = (next & 7) != 0;
-    for (i = prec + 1; i < 13; i++) more |= (digits[i] != 0);
-    if (next >= 8 && ((last & 1) || more)) {  /* round up, with carry */
-      for (i = prec - 1; i >= 0; i--) {
-        if (++digits[i] < 16) break;
-        digits[i] = 0;
-      }
-      if (i < 0) leading++;
+  else {
+    char digits[13];
+    int leading = (bexp != 0);  /* 1 for normal, 0 for subnormal and zero */
+    long e = bexp != 0 ? (long)bexp - 1023 : (frac != 0 ? -1022 : 0);
+    for (i = 0; i < 13; i++)
+      digits[i] = (char)((frac >> (48 - 4 * i)) & 0xf);
+    nd = 13;
+    if (prec < 0) {  /* shortest exact: drop trailing zeros */
+      while (nd > 0 && digits[nd - 1] == 0) nd--;
     }
-    nd = prec;
-  }
-  else
-    nd = prec;  /* zeros beyond the 13th digit are added below */
-  n = 0;
-  if (v.u >> 63) body[n++] = '-';
-  else if (plus) body[n++] = '+';
-  else if (space) body[n++] = ' ';
-  {
-    char tail[128];  /* "0." + KHZ_MAXFIELD digits + "p-1022" */
-    int t = 0;
-    tail[t++] = (char)('0' + leading);
-    if (nd > 0 || alt) tail[t++] = lua_getlocaledecpoint();
+    else {
+      if (prec < 13) {  /* round to 'prec' digits, ties to even (glibc) */
+        int last = prec > 0 ? digits[prec - 1] : leading;
+        int next = digits[prec];
+        int more = (next & 7) != 0;
+        for (i = prec + 1; i < 13; i++) more |= (digits[i] != 0);
+        if (next >= 8 && ((last & 1) || more)) {  /* round up, with carry */
+          for (i = prec - 1; i >= 0; i--) {
+            if (++digits[i] < 16) break;
+            digits[i] = 0;
+          }
+          if (i < 0) leading++;  /* 0x1.f... -> 0x2 (glibc keeps it) */
+        }
+      }
+      nd = prec;  /* digits beyond the 13th are zeros */
+    }
+    pre[np++] = '0';
+    pre[np++] = upper ? 'X' : 'x';
+    body[nb++] = (char)('0' + leading);  /* 0, 1 or 2 */
+    if (nd > 0 || alt) body[nb++] = lua_getlocaledecpoint();
     for (i = 0; i < nd; i++) {
       int d = i < 13 ? digits[i] : 0;
-      tail[t++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
+      body[nb++] = (char)(d < 10 ? '0' + d : (upper ? 'A' : 'a') + d - 10);
     }
-    t += snprintf(tail + t, sizeof(tail) - (size_t)t, "%c-1022", upper ? 'P' : 'p');
-    body[n++] = '0';
-    body[n++] = upper ? 'X' : 'x';
-    {
-      int len = n + t, pad = width > len ? width - len : 0, k = 0;
-      if (len + pad >= sz) return l_sprintf(buff, sz, fmt, (LUAI_UACNUMBER)x);
-      if (!left && !zero) { memset(buff, ' ', (size_t)pad); k = pad; }
-      memcpy(buff + k, body, (size_t)n); k += n;
-      if (!left && zero) { memset(buff + k, '0', (size_t)pad); k += pad; }
-      memcpy(buff + k, tail, (size_t)t); k += t;
-      if (left) { memset(buff + k, ' ', (size_t)pad); k += pad; }
-      buff[k] = '\0';
-      return k;
-    }
+    nb += khz_putexp(body + nb, upper, e);
   }
+  len = np + nb;
+  pad = width > len ? width - len : 0;
+  if (!left && !zero) { memset(out, ' ', (size_t)pad); k = pad; }
+  memcpy(out + k, pre, (size_t)np); k += np;
+  if (!left && zero) { memset(out + k, '0', (size_t)pad); k += pad; }
+  memcpy(out + k, body, (size_t)nb); k += nb;
+  if (left) { memset(out + k, ' ', (size_t)pad); k += pad; }
+  if (sz <= 0) return 0;
+  if (k > sz - 1) k = sz - 1;  /* truncate, never past 'sz' */
+  memcpy(buff, out, (size_t)k);
+  buff[k] = '\0';
+  return k;
 }
