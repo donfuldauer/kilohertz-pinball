@@ -18,6 +18,12 @@
 **   "0x2p+0"), musl and Apple's libc normalise subnormals to
 **   "0x1.<hex>p-10xx" (glibc "0x0.<hex>p-1022").
 **
+** khz_nonfinite2str: the text of an infinity or a NaN under any float
+**   conversion ('%e' '%f' '%g' '%a' and upper-case forms, and
+**   LUA_NUMBER_FMT), with glibc's output on every target and no printf call
+**   (#305 KP-140, KHZ 36): Apple's libc drops the '+' and ' ' flags for a
+**   NaN, and the MSVC UCRT writes a signalling NaN as "nan(snan)".
+**
 ** Plain C99, double ('lua_Number') only. Both functions read only up to
 ** the terminating '\0' of their text argument and write at most 'sz' bytes.
 */
@@ -150,6 +156,61 @@ lua_Number khz_strx2number (const char *s, char **endptr) {
 
 
 /*
+** Text of a non-finite 'x' as glibc writes it for the conversion 'fmt' (a
+** Lua-checked spec such as "%+08.3f", or LUA_NUMBER_FMT): "inf" or "nan"
+** ("INF", "NAN" for an upper-case conversion letter), preceded by '-' when
+** the sign bit is set (callers clear it for a NaN first, 'khz_nansign',
+** KHZ 36), else '+' for the '+' flag, else ' ' for the ' ' flag. The '0'
+** and '#' flags and the precision are ignored; the width (clamped to
+** KHZ_MAXFIELD) pads with spaces, on the right with the '-' flag. Returns
+** -1, writing nothing, when 'x' is finite. Otherwise writes at most 'sz'
+** bytes, always NUL-terminated when 'sz' > 0, and returns the number of
+** characters stored (without the NUL), as 'khz_number2strx' does.
+*/
+int khz_nonfinite2str (char *buff, int sz, const char *fmt, lua_Number x) {
+  union { double d; unsigned long long u; } v;
+  int left = 0, plus = 0, space = 0, width = 0, upper, len, pad, k = 0;
+  char sign;
+  const char *f = fmt, *s;
+  char out[KHZ_MAXFIELD + 8];
+  v.d = (double)x;
+  if (((v.u >> 52) & 0x7ff) != 0x7ff) return -1;  /* finite */
+  if (*f == '%') f++;
+  for (;; f++) {  /* flags */
+    if (*f == '-') left = 1;
+    else if (*f == '+') plus = 1;
+    else if (*f == ' ') space = 1;
+    else if (*f != '#' && *f != '0') break;  /* '#' and '0': no effect */
+  }
+  while (*f >= '0' && *f <= '9') {  /* width, clamped: no int overflow */
+    width = width * 10 + (*f - '0');
+    if (width > KHZ_MAXFIELD) width = KHZ_MAXFIELD;
+    f++;
+  }
+  if (*f == '.') {  /* precision: no effect */
+    f++;
+    while (*f >= '0' && *f <= '9') f++;
+  }
+  while (*f == 'l' || *f == 'L') f++;  /* length modifier */
+  upper = (*f >= 'A' && *f <= 'Z');
+  s = (v.u & 0x000fffffffffffffULL) != 0 ? (upper ? "NAN" : "nan")
+                                         : (upper ? "INF" : "inf");
+  sign = (v.u >> 63) ? '-' : plus ? '+' : space ? ' ' : '\0';
+  len = 3 + (sign != '\0');
+  pad = width > len ? width - len : 0;
+  if (!left) { memset(out, ' ', (size_t)pad); k = pad; }
+  if (sign != '\0') out[k++] = sign;
+  memcpy(out + k, s, 3); k += 3;
+  if (left) { memset(out + k, ' ', (size_t)pad); k += pad; }
+  if (sz <= 0) return 0;
+  if (k > sz - 1) k = sz - 1;  /* truncate, never past 'sz' */
+  memcpy(buff, out, (size_t)k);
+  buff[k] = '\0';
+  return k;
+}
+
+
+/*
 ** Writes 'e' as 'p' or 'P', a sign (always) and its decimal digits, with no
 ** padding (|e| <= 1023 here); returns the number of characters written.
 */
@@ -174,9 +235,10 @@ static int khz_putexp (char *out, int upper, long e) {
 **   normal     [-]0x1.<hex>p<+|-><decimal exponent>
 **   subnormal  [-]0x0.<hex>p-1022
 **   zero       [-]0x0p+0
-**   inf, NaN   [-]inf, [-]nan (INF, NAN for '%A'); the '0' flag pads with
-**              spaces; the sign of a NaN is printed (callers pass
-**              'khz_nansign(n)', KHZ 36).
+**   inf, NaN   written by 'khz_nonfinite2str' (one implementation of
+**              non-finite text): [-]inf, [-]nan (INF, NAN for '%A'); the
+**              '0' flag pads with spaces; the sign of a NaN is printed
+**              (callers pass 'khz_nansign(n)', KHZ 36).
 ** Without a precision the fraction drops its trailing zeros. A precision
 ** below 13 rounds to nearest, ties to even on the last kept digit (the
 ** leading digit for precision 0); a carry out of the fraction increments the
@@ -196,6 +258,8 @@ int khz_number2strx (char *buff, int sz, const char *fmt, lua_Number x) {
   union { double d; unsigned long long u; } v;
   unsigned long long frac;
   unsigned int bexp;
+  len = khz_nonfinite2str(buff, sz, fmt, x);
+  if (len >= 0) return len;  /* inf or NaN */
   /* parse "%[flags][width][.prec]a" */
   if (*f == '%') f++;
   for (;; f++) {
@@ -227,14 +291,7 @@ int khz_number2strx (char *buff, int sz, const char *fmt, lua_Number x) {
   if (v.u >> 63) pre[np++] = '-';
   else if (plus) pre[np++] = '+';
   else if (space) pre[np++] = ' ';
-  if (bexp == 0x7ff) {  /* inf or NaN: no prefix, no zero padding */
-    const char *s = frac != 0 ? (upper ? "NAN" : "nan")
-                              : (upper ? "INF" : "inf");
-    memcpy(body, s, 3);
-    nb = 3;
-    zero = 0;
-  }
-  else {
+  {  /* finite: inf and NaN were handled above */
     char digits[13];
     int leading = (bexp != 0);  /* 1 for normal, 0 for subnormal and zero */
     long e = bexp != 0 ? (long)bexp - 1023 : (frac != 0 ? -1022 : 0);

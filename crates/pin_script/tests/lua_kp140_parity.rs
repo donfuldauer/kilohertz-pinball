@@ -2021,4 +2021,332 @@ mod glibc {
             }
         }
     }
+
+    /// REQ-WEB-005 (KHZ 36, #305 round 2): the hard-coded non-finite vectors
+    /// (`fixtures/kp140_glibc_nonfinite.tsv`) still equal this glibc, for
+    /// every row including `%F` and `%.14g` (generated from it; a mismatch
+    /// here means the C library changed, not Lua). Added beside
+    /// `req_web_005_vectors_equal_this_glibc`, which is left unchanged.
+    #[test]
+    fn req_web_005_nonfinite_vectors_equal_this_glibc() {
+        let rows = nonfinite_vectors();
+        assert!(rows.len() >= 3750, "{} rows", rows.len());
+        for (f, bits, want) in rows {
+            assert_eq!(
+                glibc_text(f, f64::from_bits(bits)),
+                want,
+                "{f} {bits:#018x}"
+            );
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(256))]
+
+        /// REQ-WEB-005 (KHZ 36, #305 round 2): differential test of
+        /// `string.format` `%e %E %f %g %G %a %A` and `tostring` of
+        /// infinities and NaNs (random payloads and signs) against glibc's
+        /// `snprintf` (a NaN without its sign, KHZ 36), for random
+        /// checkformat-valid flags, widths and precisions; and the Rust model
+        /// of glibc's rule agrees with glibc on the same cases.
+        #[test]
+        fn req_web_005_nonfinite_text_equals_glibc_snprintf(
+            cases in prop::collection::vec((float_format(), nonfinite_bits()), 64),
+        ) {
+            let lua = lua();
+            let fmt = format_fn(&lua);
+            let tostring: Function = lua.globals().get("tostring").unwrap();
+            for (f, bits) in &cases {
+                let x = f64::from_bits(*bits);
+                let want = glibc_text(f, x);
+                let got: String = fmt.call((f.as_str(), x)).unwrap();
+                prop_assert_eq!(&got, &want, "{} {:#018x}", f, bits);
+                prop_assert_eq!(&nonfinite_model(f, *bits), &want, "model {} {:#018x}", f, bits);
+                let t: String = tostring.call(x).unwrap();
+                prop_assert_eq!(&t, &glibc_text("%.14g", x), "tostring {:#018x}", bits);
+            }
+        }
+    }
+}
+
+/// The non-finite vectors: `(format, bits, glibc 2.39 text)`, every flag mix
+/// of `- + space # 0` used below, widths and precisions, under `e E f F g G a
+/// A` and `%.14g` (`LUA_NUMBER_FMT`), for quiet NaN, NaN with the sign bit,
+/// both infinities and both signalling NaNs `0x7ff0000000000001` and
+/// `0xfff0000000000001`. Generated once with glibc 2.39's `snprintf` (Ubuntu
+/// 2.39-0ubuntu8.12, x86_64), a NaN formatted without its sign (KHZ 36); a
+/// superset of the investigator's 2 184 vectors.
+fn nonfinite_vectors() -> Vec<(&'static str, u64, &'static str)> {
+    include_str!("fixtures/kp140_glibc_nonfinite.tsv")
+        .lines()
+        .filter(|l| !l.starts_with('#') && !l.is_empty())
+        .map(|l| {
+            let mut it = l.split('\t');
+            let f = it.next().expect("format");
+            let bits = u64::from_str_radix(it.next().expect("bits"), 16).expect("hex bits");
+            let text = it.next().expect("text");
+            let text = text
+                .strip_prefix('[')
+                .and_then(|t| t.strip_suffix(']'))
+                .expect("[text]");
+            (f, bits, text)
+        })
+        .collect()
+}
+
+/// A small model of glibc's text for a non-finite value (the rule KHZ 36
+/// reproduces): `inf` or `nan` (upper case for an upper-case conversion
+/// letter); `-` from the sign bit, cleared for a NaN first (`khz_nansign`),
+/// else `+` for the `+` flag, else a space for the ` ` flag; `0`, `#` and
+/// the precision ignored; padded with spaces to the width, on the right with
+/// `-`. Panics on a finite value.
+fn nonfinite_model(fmt: &str, bits: u64) -> String {
+    let x = f64::from_bits(bits);
+    assert!(!x.is_finite());
+    let spec = fmt.strip_prefix('%').expect("%");
+    let flags: String = spec.chars().take_while(|c| "-+ #0".contains(*c)).collect();
+    let rest = &spec[flags.len()..];
+    let digits: String = rest.chars().take_while(char::is_ascii_digit).collect();
+    let width: usize = digits.parse().unwrap_or(0);
+    let conv = rest.chars().last().expect("conversion");
+    let body = if x.is_nan() { "nan" } else { "inf" };
+    let body = if conv.is_ascii_uppercase() {
+        body.to_ascii_uppercase()
+    } else {
+        body.to_owned()
+    };
+    let sign = if x.is_sign_negative() && !x.is_nan() {
+        "-"
+    } else if flags.contains('+') {
+        "+"
+    } else if flags.contains(' ') {
+        " "
+    } else {
+        ""
+    };
+    let text = format!("{sign}{body}");
+    if flags.contains('-') {
+        format!("{text:<width$}")
+    } else {
+        format!("{text:>width$}")
+    }
+}
+
+/// A float conversion Lua's `checkformat` accepts: flags `-+ #0` (each at
+/// most once), a width and a precision of at most two digits each, and one
+/// of `e E f g G a A`.
+fn float_format() -> impl Strategy<Value = String> {
+    (
+        prop::array::uniform5(any::<bool>()),
+        prop::option::of(0u8..100),
+        prop::option::of(prop::option::of(0u8..100)),
+        prop::sample::select(vec!['e', 'E', 'f', 'g', 'G', 'a', 'A']),
+    )
+        .prop_map(|(flags, width, prec, conv)| {
+            let mut s = String::from("%");
+            for (on, c) in flags.iter().zip(['-', '+', ' ', '#', '0']) {
+                if *on {
+                    s.push(c);
+                }
+            }
+            if let Some(w) = width {
+                s.push_str(&w.to_string());
+            }
+            match prec {
+                None => {}
+                Some(None) => s.push('.'),
+                Some(Some(p)) => {
+                    s.push('.');
+                    s.push_str(&p.to_string());
+                }
+            }
+            s.push(conv);
+            s
+        })
+}
+
+/// Infinities and NaNs of either sign, NaNs with random payloads (quiet and
+/// signalling).
+fn nonfinite_bits() -> impl Strategy<Value = u64> {
+    (any::<u64>(), any::<bool>()).prop_map(|(b, inf)| {
+        let m = if inf {
+            0
+        } else {
+            (b & 0x000f_ffff_ffff_ffff).max(1)
+        };
+        (b & 0x8000_0000_0000_0000) | 0x7ff0_0000_0000_0000 | m
+    })
+}
+
+/// REQ-WEB-005 (KHZ 36, #305 round 2): `string.format` gives glibc 2.39's
+/// text for infinities and NaNs (quiet, signed, signalling) under every
+/// float conversion Lua accepts (`e E f g G a A`; `%F` is rejected by
+/// `checkformat`, so its rows are checked against glibc and the model only)
+/// and every flag mix, on every target. Apple's libc printed
+/// `string.format('%+f', 0/0)` as `nan` (glibc `+nan`), and the MSVC UCRT
+/// writes a signalling NaN as `nan(snan)`. `tostring` and `..` are checked
+/// against the `%.14g` rows.
+#[test]
+fn req_web_005_nonfinite_format_matches_glibc_vectors() {
+    let lua = lua();
+    let fmt = format_fn(&lua);
+    let tostring: Function = lua.globals().get("tostring").unwrap();
+    let concat: Function = lua
+        .load("return function(x) return '' .. x end")
+        .eval()
+        .unwrap();
+    let rows = nonfinite_vectors();
+    assert!(rows.len() >= 3750, "{} rows", rows.len());
+    let mut bad = Vec::new();
+    for (f, bits, want) in rows {
+        let x = f64::from_bits(bits);
+        if nonfinite_model(f, bits) != want {
+            bad.push(format!("model {f:?} {bits:#018x}: glibc {want:?}"));
+        }
+        let got: Vec<String> = if f.ends_with('F') {
+            continue;
+        } else if f == "%.14g" {
+            vec![
+                fmt.call((f, x)).unwrap(),
+                tostring.call(x).unwrap(),
+                concat.call(x).unwrap(),
+            ]
+        } else {
+            vec![fmt.call((f, x)).unwrap()]
+        };
+        for g in got {
+            if g != want {
+                bad.push(format!("{f:?} {bits:#018x}: got {g:?}, glibc {want:?}"));
+            }
+        }
+    }
+    assert!(
+        bad.is_empty(),
+        "{} mismatches:\n{}",
+        bad.len(),
+        bad.join("\n")
+    );
+}
+
+/// REQ-WEB-005 (KHZ 36, #305 round 2): `tostring`, `..` and `%s` of the
+/// signalling NaNs `0x7ff0000000000001` and `0xfff0000000000001`, built in
+/// Lua from their bits, are `nan` (the MSVC UCRT writes `nan(snan)`), and
+/// infinities keep their sign and get no `.0`.
+#[test]
+fn req_web_005_tostring_of_signalling_nan_is_nan() {
+    let lua = lua();
+    let f: Function = lua
+        .load(
+            "return function(i) \
+               local x = string.unpack('<d', string.pack('<i8', i)) \
+               return tostring(x), '' .. x, string.format('%s', x), \
+                      string.format('%+.3e|%-6G|% 05f', x, x, x) \
+             end",
+        )
+        .eval()
+        .unwrap();
+    let cases: &[(u64, [&str; 4])] = &[
+        (
+            0x7ff0_0000_0000_0001,
+            ["nan", "nan", "nan", "+nan|NAN   |  nan"],
+        ),
+        (
+            0xfff0_0000_0000_0001,
+            ["nan", "nan", "nan", "+nan|NAN   |  nan"],
+        ),
+        (
+            0x7ff4_0000_0000_0000,
+            ["nan", "nan", "nan", "+nan|NAN   |  nan"],
+        ),
+        (
+            0xfff8_0000_0000_0000,
+            ["nan", "nan", "nan", "+nan|NAN   |  nan"],
+        ),
+        (
+            0x7ff0_0000_0000_0000,
+            ["inf", "inf", "inf", "+inf|INF   |  inf"],
+        ),
+        (
+            0xfff0_0000_0000_0000,
+            ["-inf", "-inf", "-inf", "-inf|-INF  | -inf"],
+        ),
+    ];
+    for (bits, want) in cases {
+        let (a, b, c, d): (String, String, String, String) = f.call(*bits as i64).unwrap();
+        assert_eq!([a, b, c, d], want.map(str::to_owned), "{bits:#018x}");
+    }
+}
+
+/// REQ-WEB-005 (KHZ 36, #305 round 2): a source-level guard that no
+/// non-finite value reaches the platform printf on the float-to-text paths.
+/// In `string.format`'s `e E f g G` case (`lstrlib.c`), `khz_nonfinite2str(`
+/// comes before the `l_sprintf(` fallback; in `tostringbuff` (`lobject.c`:
+/// `tostring`, `..`, `%s`), it comes before `lua_number2str(`; and
+/// `khz_number2strx` (`%a`) writes inf and NaN through the same helper.
+#[test]
+fn req_web_005_nonfinite_text_precedes_platform_printf() {
+    let str_lib = strip_c_comments(&lua_src("lstrlib.c"));
+    let efg = {
+        let start = str_lib
+            .find("case 'e': case 'E': case 'g': case 'G': {")
+            .expect("%e %f %g case");
+        let end = str_lib[start..].find("break;").expect("end of %e case");
+        &str_lib[start..start + end]
+    };
+    let helper = efg.find("khz_nonfinite2str(").expect("helper in %e case");
+    let platform = efg.find("l_sprintf(").expect("l_sprintf in %e case");
+    assert!(helper < platform, "{efg}");
+    assert_eq!(efg.matches("l_sprintf(").count(), 1, "{efg}");
+
+    let obj = strip_c_comments(&lua_src("lobject.c"));
+    let tsb = c_function(&obj, "static int tostringbuff (");
+    let helper = tsb
+        .find("khz_nonfinite2str(")
+        .expect("helper in tostringbuff");
+    let platform = tsb.find("lua_number2str(").expect("lua_number2str");
+    assert!(helper < platform, "{tsb}");
+    assert_eq!(tsb.matches("lua_number2str(").count(), 1, "{tsb}");
+
+    let num = strip_c_comments(&lua_src("lkhznum.c"));
+    assert!(
+        num.contains("int khz_nonfinite2str (char *buff, int sz, const char *fmt, lua_Number x)")
+    );
+    let strx = c_function(&num, "int khz_number2strx (");
+    assert!(strx.contains("khz_nonfinite2str("), "{strx}");
+    assert!(
+        !strx.contains("\"nan\"") && !strx.contains("\"inf\""),
+        "{strx}"
+    );
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(512))]
+
+    /// REQ-WEB-005 (KHZ 36, #305 round 2): on every target, `string.format`
+    /// of infinities and NaNs (random payloads, quiet and signalling, either
+    /// sign) under random checkformat-valid `e E f g G a A` specs, and
+    /// `tostring` and `..` of the same values, equal the Rust model of
+    /// glibc's rule (`nonfinite_model`), whatever the platform printf does.
+    #[test]
+    fn req_web_005_nonfinite_text_equals_glibc_model(
+        cases in prop::collection::vec((float_format(), nonfinite_bits()), 64),
+    ) {
+        let lua = lua();
+        let fmt = format_fn(&lua);
+        let tostring: Function = lua.globals().get("tostring").unwrap();
+        let concat: Function = lua
+            .load("return function(x) return x .. '' end")
+            .eval()
+            .unwrap();
+        for (f, bits) in &cases {
+            let x = f64::from_bits(*bits);
+            let got: String = fmt.call((f.as_str(), x)).unwrap();
+            prop_assert_eq!(&got, &nonfinite_model(f, *bits), "{} {:#018x}", f, bits);
+            let want = nonfinite_model("%.14g", *bits);
+            let t: String = tostring.call(x).unwrap();
+            prop_assert_eq!(&t, &want, "tostring {:#018x}", bits);
+            let c: String = concat.call(x).unwrap();
+            prop_assert_eq!(&c, &want, ".. {:#018x}", bits);
+        }
+    }
 }

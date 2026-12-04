@@ -1398,7 +1398,9 @@ static int str_format (lua_State *L) {
           lua_khzcharge(L, KHZ_FLOAT_COST);  /* KHZ: float conversion */
           checkformat(L, form, L_FMTFLAGSF, 1);
           addlenmod(form, LUA_NUMBER_FRMLEN);
-          nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)khz_nansign(n));  /* KHZ 36 */
+          n = khz_nansign(n);  /* KHZ 36: inf and NaN text by KHZ code */
+          nb = khz_nonfinite2str(buff, maxitem, form, n);
+          if (nb < 0) nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)n);  /* KHZ 36 */
           break;
         }
         case 'p': {  /* KHZ: addresses are not deterministic */

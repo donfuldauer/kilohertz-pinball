@@ -629,6 +629,9 @@ LUAI_FUNC LUA_NUMBER khz_strx2number (const char *s, char **endptr);
 LUAI_FUNC int khz_number2strx (char *buff, int sz, const char *fmt,
                                LUA_NUMBER x);
 #define lua_number2strx(L,b,sz,f,n)  ((void)L, khz_number2strx(b,sz,f,(n)))
+/* KHZ 36 (web): glibc's text for inf and NaN under any float conversion. */
+LUAI_FUNC int khz_nonfinite2str (char *buff, int sz, const char *fmt,
+                                 LUA_NUMBER x);
 
 
 /*
@@ -666,6 +669,9 @@ extern double khz_sin (double), khz_cos (double), khz_tan (double),
 ** (x86 makes 0/0 negative, ARM positive), so a NaN is formatted without it
 ** ("nan", never "-nan") wherever a number becomes text: tostring, '..',
 ** string.format '%a' '%e' '%f' '%g' (and their upper-case forms).
+** Only the sign of a NaN is normalised here; the text of every non-finite
+** value (inf, NaN) is then written by KHZ code ('khz_nonfinite2str',
+** lkhznum.c) with glibc's output, never by the platform printf (#305).
 ** 'n' is evaluated more than once: pass a variable, not a call.
 */
 #define khz_nansign(n)	((n) != (n) ? l_mathop(fabs)(n) : (n))
