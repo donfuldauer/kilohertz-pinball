@@ -2096,6 +2096,7 @@ dependencies = [
 name = "pin_script"
 version = "0.1.0"
 dependencies = [
+ "arbitrary",
  "libm",
  "mlua",
  "notify",

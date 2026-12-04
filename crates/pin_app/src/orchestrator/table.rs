@@ -10,18 +10,21 @@
 //! thread's rumble driver, and each tick's cabinet state to the UDP
 //! telemetry encoder (KP-006).
 
-use super::audio::{RegisteredSound, TelemetryFeed, TelemetryMap, TelemetrySources, table_samples};
+use super::audio::{
+    RegisteredSound, TableAudio, TelemetryFeed, TelemetryMap, TelemetrySources, table_audio,
+};
 use super::trace::FlipperBindings;
 use super::view::TableVisuals;
 use crate::ui::{TableEntry, scan_tables};
 use pin_assets::{GltfScene, LoadedTable, load_gltf, load_table};
 use pin_audio::mixer::{
-    DecodeBudget, MixerConfig, SoundReceiver, SoundSender, SoundTrigger, trigger_ring,
+    DecodeBudget, MixerConfig, SoundReceiver, SoundSender, SoundTrigger, StreamedTrack,
+    trigger_ring,
 };
 use pin_core::haptics::HapticEvent;
 use pin_core::input::HapticsTelemetryEvent;
 use pin_core::schema::table::TableManifest;
-use pin_core::{CoilId, FlipperId, FrameStateSnapshot, InputEvent, SceneId, SimStep};
+use pin_core::{CoilId, FlipperId, FrameStateSnapshot, InputEvent, SceneId, SimStep, SoundId};
 use pin_input::haptics::{
     DEFAULT_HAPTICS_RING_CAPACITY, HapticsConsumer, HapticsProducer, haptics_ring,
 };
@@ -579,8 +582,12 @@ pub struct LoadedApp {
     pub sim: Box<TableSim>,
     /// The PBR renderer's view of the table (meshes, backglass, displays).
     pub visuals: TableVisuals,
-    /// The table's decoded sounds, registered with the mixer.
+    /// The table's resident (fully decoded) callout and sfx sounds,
+    /// registered with the mixer; music is in [`streams`](Self::streams).
     pub samples: Vec<RegisteredSound>,
+    /// The table's streamed music tracks, registered with the mixer by the
+    /// audio thread.
+    pub streams: Vec<(SoundId, StreamedTrack)>,
     /// Plan-view collider lines for the debug view ([`table_lines`]).
     pub table_lines: Vec<DebugLine>,
     /// Flipper outlines for the debug view ([`FlipperOutline::of`]).
@@ -623,8 +630,9 @@ pub fn load_app_table(path: &Path, mixer: MixerConfig) -> Result<LoadedApp, Stri
 
 /// [`load_app_table`] with the bundle's decoded-audio budget in bytes
 /// (`audio.decoded_budget_mib` × 1 MiB, SPEC §4 4.4; D25): the sounds are
-/// decoded by [`table_samples`] against one budget of
-/// `decoded_budget_bytes`; a sound that does not fit stays silent and its
+/// loaded by [`table_audio`] against one budget of
+/// `decoded_budget_bytes` (music-bus sounds are streamed and charged their
+/// ring, other sounds decoded whole); a sound that does not fit stays silent and its
 /// error is printed with the other sound warnings.
 ///
 /// # Errors
@@ -663,7 +671,11 @@ pub fn load_app_table_with_budget(
         for w in &visuals.warnings {
             eprintln!("pin_app: table display warning: {w}");
         }
-        let (samples, errors) = table_samples(&checked, mixer.sample_rate, decoded_budget_bytes);
+        let TableAudio {
+            samples,
+            streams,
+            errors,
+        } = table_audio(&checked, mixer.sample_rate, decoded_budget_bytes);
         for e in &errors {
             eprintln!("pin_app: table sound warning: {e}");
         }
@@ -672,7 +684,7 @@ pub fn load_app_table_with_budget(
             checked.table.manifest.meta.name,
             checked.table.switches.len(),
             checked.table.mechs.len(),
-            samples.len()
+            samples.len() + streams.len()
         );
         Ok(LoadedApp {
             sim,
@@ -682,6 +694,7 @@ pub fn load_app_table_with_budget(
             source_positions: table_source_positions(&checked.table),
             visuals,
             samples,
+            streams,
             haptics: hrx,
             sounds: srx,
             displays: drx,

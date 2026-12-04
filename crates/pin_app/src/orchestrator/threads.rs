@@ -14,18 +14,22 @@
 //! builds a new one on the same `wgpu::Instance` with the same options and
 //! wanted features, then a new [`AppSurfaces`] on the same surfaces (on
 //! DX12 and Vulkan recreated once per loss from the same windows, #239),
-//! with the display state restored. One attempt per render-loop iteration, at
-//! most [`MAX_DEVICE_REBUILD_ATTEMPTS`] per loss, each logged; after the
-//! last failure the thread stops presenting and sets
-//! [`StatsSnapshot::gpu_error`]. The debug-view presenter is not rebuilt
-//! (its `SurfaceSet` cannot hand its surfaces back): a loss there stops
-//! presenting the same way.
+//! with the display state restored. Presenter-thread windows come back with
+//! the rest: their threads hand their surfaces back when stopped (#232).
+//! The debug-view presenter is rebuilt the same way from the surfaces its
+//! `SurfaceSet` hands back (`SurfaceSet::into_sources`, #232). GPU frame
+//! timing resumes on the new device: the profiler writer is taken back from
+//! the dead device's timer ([`GpuFrameTimer::into_profiler`]) and given to a
+//! new one. One attempt per render-loop iteration, at most
+//! [`MAX_DEVICE_REBUILD_ATTEMPTS`] per loss, each logged; after the last
+//! failure the thread stops presenting and sets
+//! [`StatsSnapshot::gpu_error`].
 
 use super::audio::{AUDIO_BLOCK_FRAMES, AudioEngine, AudioSink, NullSink, RegisteredSound};
 use super::gpu_timer::GpuFrameTimer;
 use super::hud::{DebugViewHooks, HudFeed, HudOverlay, hud_format_supported};
 use super::present::{
-    AppSurfaces, SurfacePlan, SurfaceRecovery, UnrecoveredSurface, table_set_accepted,
+    AppSurfaces, CarriedState, SurfacePlan, SurfaceRecovery, UnrecoveredSurface, table_set_accepted,
 };
 use super::table::{DisplayCommand, FlipperOutline};
 use super::trace::{FrameTraceWriter, SimTraceWriter};
@@ -44,8 +48,8 @@ use pin_core::{FrameStateSnapshot, InputEvent, ProfileId, SimStep, TripleBuffer,
 use pin_input::haptics::HapticsConsumer;
 use pin_render::debug::{Camera, DebugLine, DebugLines, snapshot_lines};
 use pin_render::gpu::{
-    GpuContext, GpuOptions, SurfaceOptions, SurfaceSet, SurfaceSource, recreate_surface,
-    wait_for_device, wgpu,
+    GpuContext, GpuOptions, SurfaceFrameHooks, SurfaceOptions, SurfaceSet, SurfaceSource,
+    WindowGuard, recreate_surface, wait_for_device, wgpu,
 };
 use pin_render::topology::{SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::Arc;
@@ -199,8 +203,12 @@ pub struct AudioConfig {
     pub sounds: Option<SoundReceiver>,
     /// 3.3 mixer settings.
     pub mixer: MixerConfig,
-    /// The table's decoded sounds ([`table_samples`](super::table_samples)).
+    /// The table's resident (fully decoded) callout and sfx sounds
+    /// ([`table_audio`](super::table_audio)).
     pub samples: Vec<RegisteredSound>,
+    /// The table's streamed music tracks ([`table_audio`](super::table_audio)),
+    /// registered with the mixer once, before the first block (SPEC §4 3.3).
+    pub streams: Vec<(pin_core::SoundId, pin_audio::mixer::StreamedTrack)>,
     /// Where the 7.1 blocks go; `None` = [`NullSink`].
     pub sink: Option<Box<dyn AudioSink>>,
     /// Playfield position `[x, y]` (mm, the SSF playfield frame,
@@ -221,6 +229,7 @@ impl Default for AudioConfig {
             sounds: None,
             mixer: MixerConfig::default(),
             samples: Vec::new(),
+            streams: Vec::new(),
             sink: None,
             source_positions: Vec::new(),
         }
@@ -836,11 +845,13 @@ fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorSta
         sounds,
         mixer,
         samples,
+        streams,
         sink,
         source_positions,
     } = cfg;
-    let mut engine =
-        AudioEngine::new(ssf, mixer, sounds, &samples).with_source_positions(&source_positions);
+    let mut engine = AudioEngine::new(ssf, mixer, sounds, &samples)
+        .with_streams(streams)
+        .with_source_positions(&source_positions);
     drop(samples);
     drop(source_positions);
     let mut sink: Box<dyn AudioSink> = sink.unwrap_or_else(|| Box::new(NullSink::default()));
@@ -1077,6 +1088,39 @@ struct PendingRebuild {
     recovery: SurfaceRecovery,
     /// Whether the surfaces are still to be recreated for this loss (#239).
     recreation: SurfaceRecreation,
+    /// The presenter the lost one was, and the one to rebuild (#232).
+    kind: PresenterKind,
+}
+
+/// The windows a dissolved debug-view [`SurfaceSet`] could not hand back
+/// (`(window, role, guard)`, [`SurfaceSet::into_sources`]) as
+/// [`UnrecoveredSurface`]s (#232).
+fn unrecovered_from_set(
+    lost: Vec<(usize, SurfaceRole, Option<WindowGuard>)>,
+) -> Vec<UnrecoveredSurface> {
+    lost.into_iter()
+        .map(|(window, role, keep_alive)| UnrecoveredSurface {
+            window,
+            role,
+            keep_alive,
+        })
+        .collect()
+}
+
+/// Dissolves a debug-view presenter for a rebuild (#232): its surfaces
+/// ([`SurfaceSet::into_sources`]), the windows it could not hand back and
+/// the windows it had minimised. It has no display state.
+fn debug_set_recovery(set: SurfaceSet) -> SurfaceRecovery {
+    let minimized = set.minimized_windows().collect();
+    let (sources, lost) = set.into_sources();
+    SurfaceRecovery {
+        sources,
+        unrecovered: unrecovered_from_set(lost),
+        state: CarriedState {
+            displays: Default::default(),
+            minimized,
+        },
+    }
 }
 
 /// Whether a rebuild after one device loss must recreate the surfaces
@@ -1218,16 +1262,18 @@ fn force_device_loss(ctx: &GpuContext) {
 }
 
 /// One rebuild attempt: a new context on `pending.instance` (same options
-/// and features as the first build) and a new table presenter on the
-/// recovered surfaces, with the carried display and window state
-/// restored. After a loss on DX12 or Vulkan the first attempt recreates
-/// every surface first ([`recreate_sources`], #239); a window whose surface
-/// cannot be recreated fails this and every later attempt. On failure the
+/// and features as the first build) and a new presenter of the lost one's
+/// kind on the recovered surfaces: the table presenter with the carried
+/// display and window state restored, or the debug view (#232) with its
+/// minimised windows hidden again. After a loss on DX12 or Vulkan the first
+/// attempt recreates every surface first ([`recreate_sources`], #239); a
+/// window whose surface cannot be recreated, or whose presenter thread lost
+/// it (a panic), fails this and every later attempt. On failure the
 /// surfaces stay in `pending` for the next attempt.
-fn rebuild_table_presenter(
+fn rebuild_presenter(
     pending: &mut PendingRebuild,
     inputs: &GpuInputs,
-    visuals: &TableVisuals,
+    table: Option<&TableVisuals>,
     table_render: TableRenderOptions,
 ) -> Result<Presenter, String> {
     if let Some(note) = pending.recovery.unrecovered_note() {
@@ -1250,6 +1296,11 @@ fn rebuild_table_presenter(
         inputs.wanted,
     )
     .map_err(|e| e.to_string())?;
+    let visuals = match (pending.kind, table) {
+        (PresenterKind::Debug, _) => return rebuild_debug_view(pending, inputs, ctx),
+        (PresenterKind::Table, Some(v)) => v,
+        (PresenterKind::Table, None) => return Err("no table to draw".to_owned()),
+    };
     let sources = &pending.recovery.sources;
     let plans: Vec<(SurfaceRole, SurfacePlan)> = sources
         .iter()
@@ -1274,6 +1325,38 @@ fn rebuild_table_presenter(
             pending.recovery.sources = sources;
             pending.recovery.unrecovered.extend(unrecovered);
             Err(e.message)
+        }
+    }
+}
+
+/// The debug-view half of [`rebuild_presenter`] (#232): a new
+/// [`SurfaceSet`] on `ctx` from the recovered surfaces (handed back to
+/// `pending` if it fails), with the carried minimised windows hidden.
+fn rebuild_debug_view(
+    pending: &mut PendingRebuild,
+    inputs: &GpuInputs,
+    ctx: GpuContext,
+) -> Result<Presenter, String> {
+    let sources = std::mem::take(&mut pending.recovery.sources);
+    match SurfaceSet::try_new(&ctx, sources, inputs.surface_options) {
+        Ok(mut set) => {
+            for &window in &pending.recovery.state.minimized {
+                set.handle_window_event(&WindowEvent {
+                    timestamp_ns: 0,
+                    window,
+                    kind: WindowEventKind::Minimized,
+                });
+            }
+            Ok(Presenter::Debug(ctx, set))
+        }
+        Err(e) => {
+            let (err, sources, lost) = *e;
+            pending.recovery.sources = sources;
+            pending
+                .recovery
+                .unrecovered
+                .extend(unrecovered_from_set(lost));
+            Err(err.to_string())
         }
     }
 }
@@ -1370,14 +1453,19 @@ fn build_presenter(
 
 /// The GPU frame timer for the render thread's presenter on `ctx`, writing
 /// to `profiler`, with one stderr line saying whether frames are timed.
-fn start_gpu_timer(ctx: &GpuContext, profiler: PresentProfiler) -> Option<GpuFrameTimer> {
-    let timer = GpuFrameTimer::new(ctx, profiler);
+/// Without timestamp queries on the device `profiler` comes back, kept for
+/// a later device (a device-loss rebuild, #232).
+fn start_gpu_timer(
+    ctx: &GpuContext,
+    profiler: PresentProfiler,
+) -> Result<GpuFrameTimer, PresentProfiler> {
+    let timer = GpuFrameTimer::try_new(ctx, profiler);
     match &timer {
-        Some(t) => eprintln!(
+        Ok(t) => eprintln!(
             "pin_app: gpu frame timing: timestamp queries (period {} ns)",
             t.period_ns()
         ),
-        None => eprintln!(
+        Err(_) => eprintln!(
             "pin_app: gpu frame timing: unavailable (no TIMESTAMP_QUERY on this device); the \
              profiler records no GPU frame time"
         ),
@@ -1400,13 +1488,38 @@ pub fn debug_view_hooks(
     profiler: Option<PresentProfiler>,
     hud: bool,
 ) -> Option<DebugViewHooks> {
-    let timer = profiler.and_then(|p| start_gpu_timer(ctx, p));
+    let (timer, overlay, _) = debug_view_parts(ctx, set, profiler, hud);
+    let hooks = DebugViewHooks::new(timer, overlay);
+    (!hooks.is_empty()).then_some(hooks)
+}
+
+/// The draw format of the debug view's playfield surface, if it has one.
+fn debug_playfield_format(set: &SurfaceSet) -> Option<wgpu::TextureFormat> {
+    set.choices()
+        .position(|(_, role, _)| role == SurfaceRole::Playfield)
+        .and_then(|i| set.formats().nth(i))
+}
+
+/// The parts [`debug_view_hooks`] builds: the timer (when `profiler` is
+/// given and the device has timestamps), the HUD overlay (with `hud`, on a
+/// supported playfield format) and the profiler when no timer took it.
+fn debug_view_parts(
+    ctx: &GpuContext,
+    set: &SurfaceSet,
+    profiler: Option<PresentProfiler>,
+    hud: bool,
+) -> (
+    Option<GpuFrameTimer>,
+    Option<HudOverlay>,
+    Option<PresentProfiler>,
+) {
+    let (timer, spare) = match profiler.map(|p| start_gpu_timer(ctx, p)) {
+        Some(Ok(t)) => (Some(t), None),
+        Some(Err(p)) => (None, Some(p)),
+        None => (None, None),
+    };
     let overlay = if hud {
-        let playfield = set
-            .choices()
-            .position(|(_, role, _)| role == SurfaceRole::Playfield)
-            .and_then(|i| set.formats().nth(i));
-        match playfield {
+        match debug_playfield_format(set) {
             Some(f) if hud_format_supported(f, ctx.adapter().get_texture_format_features(f)) => {
                 Some(HudOverlay::new(ctx.device(), f))
             }
@@ -1425,8 +1538,102 @@ pub fn debug_view_hooks(
     } else {
         None
     };
-    let hooks = DebugViewHooks::new(timer, overlay);
-    (!hooks.is_empty()).then_some(hooks)
+    (timer, overlay, spare)
+}
+
+/// The render thread's debug-view hooks (#232): [`debug_view_hooks`]' HUD
+/// in a [`DebugViewHooks`] and its GPU frame timer held next to it, so a
+/// device loss can take the timer's profiler back
+/// ([`into_profiler`](Self::into_profiler)). Frames are hooked exactly as
+/// by a [`DebugViewHooks`] holding both: the timer collects and begins
+/// first, brackets every submit, and ends the frame last.
+struct RenderDebugHooks {
+    timer: Option<GpuFrameTimer>,
+    view: DebugViewHooks,
+}
+
+impl RenderDebugHooks {
+    /// The hooks for the debug view `set` on `ctx`: a timer taking
+    /// `profiler` (left in place when the device has no timestamps) and,
+    /// with `hud`, the HUD overlay. `None` when they would do nothing.
+    fn build(
+        ctx: &GpuContext,
+        set: &SurfaceSet,
+        profiler: &mut Option<PresentProfiler>,
+        hud: bool,
+    ) -> Option<RenderDebugHooks> {
+        let (timer, overlay, spare) = debug_view_parts(ctx, set, profiler.take(), hud);
+        *profiler = spare;
+        let hooks = RenderDebugHooks {
+            timer,
+            view: DebugViewHooks::new(None, overlay),
+        };
+        (hooks.timer.is_some() || !hooks.view.is_empty()).then_some(hooks)
+    }
+
+    /// Shows `lines` in the HUD from the next frame (ignored without one).
+    fn set_hud_lines(&mut self, lines: &[String]) {
+        self.view.set_hud_lines(lines);
+    }
+
+    /// The profiler writer of the timer, if there is one (#232).
+    fn into_profiler(self) -> Option<PresentProfiler> {
+        self.timer.map(GpuFrameTimer::into_profiler)
+    }
+}
+
+impl SurfaceFrameHooks for RenderDebugHooks {
+    fn begin_frame(&mut self) {
+        if let Some(t) = &mut self.timer {
+            t.collect();
+            t.begin_frame();
+        }
+        self.view.begin_frame();
+    }
+
+    fn wrap_submit(
+        &mut self,
+        frame: wgpu::CommandBuffer,
+    ) -> arrayvec::ArrayVec<wgpu::CommandBuffer, 3> {
+        match &mut self.timer {
+            Some(t) => t.bracket(frame),
+            None => self.view.wrap_submit(frame),
+        }
+    }
+
+    fn overlay(
+        &mut self,
+        role: SurfaceRole,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        size_px: (u32, u32),
+    ) {
+        self.view.overlay(role, queue, encoder, view, size_px);
+    }
+
+    fn end_frame(&mut self, submit: &mut dyn FnMut(wgpu::CommandBuffer)) {
+        self.view.end_frame(submit);
+        if let Some(t) = &mut self.timer {
+            t.end_frame(submit);
+        }
+    }
+}
+
+/// Times the table presenter `s` on `ctx` with a timer taking `profiler`
+/// (at start-up and after a device-loss rebuild, #232); without timestamp
+/// queries on the device the profiler stays in `profiler`.
+fn resume_table_timing(
+    ctx: &GpuContext,
+    s: &mut AppSurfaces,
+    profiler: &mut Option<PresentProfiler>,
+) {
+    if let Some(pp) = profiler.take() {
+        match start_gpu_timer(ctx, pp) {
+            Ok(timer) => s.set_gpu_timer(timer),
+            Err(pp) => *profiler = Some(pp),
+        }
+    }
 }
 
 /// The HUD's rate lines from the orchestrator's counters (REQ-LAT-003):
@@ -1489,12 +1696,11 @@ fn render_thread(
     // Presented fps between HUD refreshes (REQ-LAT-003).
     let mut fps = FrameRateMeter::new();
     // The debug view's profiler hooks (`None`: plain `SurfaceSet::render`).
-    let mut debug_hooks: Option<DebugViewHooks> = None;
+    let mut debug_hooks: Option<RenderDebugHooks> = None;
     // GPU setup on this thread (the device lives here). Without surfaces
     // there is nothing to present, so no adapter is requested.
     // The rebuild after a device loss reuses these (#133).
     let mut inputs = None;
-    let profiling = present_profiler.is_some();
     let mut presenter = match gpu {
         Some(g) if !g.surfaces.is_empty() => {
             let gi = GpuInputs {
@@ -1526,16 +1732,15 @@ fn render_thread(
                     // renderers; the debug view gets both through hooks.
                     match &mut p {
                         Presenter::Table(ctx, s) => {
-                            if let Some(timer) = present_profiler
-                                .take()
-                                .and_then(|pp| start_gpu_timer(ctx, pp))
-                            {
-                                s.set_gpu_timer(timer);
-                            }
+                            resume_table_timing(ctx, s, &mut present_profiler);
                         }
                         Presenter::Debug(ctx, set) => {
-                            debug_hooks =
-                                debug_view_hooks(ctx, set, present_profiler.take(), hud.is_some());
+                            debug_hooks = RenderDebugHooks::build(
+                                ctx,
+                                set,
+                                &mut present_profiler,
+                                hud.is_some(),
+                            );
                         }
                     }
                     let info = p.ctx().adapter_info();
@@ -1583,11 +1788,7 @@ fn render_thread(
                 }
             }
             Some(Presenter::Debug(ctx, set)) => {
-                let playfield = set
-                    .choices()
-                    .position(|(_, role, _)| role == SurfaceRole::Playfield)
-                    .and_then(|i| set.formats().nth(i));
-                debug_menu = crate::ui::menu_overlay_for(ctx, playfield);
+                debug_menu = crate::ui::menu_overlay_for(ctx, debug_playfield_format(set));
             }
             None => {}
         }
@@ -1606,9 +1807,6 @@ fn render_thread(
     let mut pending: Option<PendingRebuild> = None;
     // The menu state last shown, for a rebuilt menu overlay.
     let mut last_menu: Option<crate::ui::MenuState> = None;
-    // GPU frame timing was on (its profiler writer cannot be moved to a
-    // rebuilt presenter; see DECISIONS "#133 KP-052 — device-loss rebuild").
-    let timed = profiling && matches!(presenter, Some(Presenter::Table(..)));
     // A forced loss whose device-lost callback is not yet delivered (#239).
     let mut forced_loss_pending = false;
     while !shutdown.load(Ordering::Acquire) {
@@ -1635,63 +1833,74 @@ fn render_thread(
             if rebuild.lost() {
                 stats.device_losses.fetch_add(1, Ordering::Relaxed);
             }
-            debug_hooks = None;
-            debug_menu = None;
-            match p {
-                Presenter::Table(ctx, s) => {
-                    eprintln!("{}", device_lost_line(&reason));
-                    // Dead presenter first (renderers, timer, presenter
-                    // threads), then the dead context; the instance and
-                    // the surfaces it made stay.
-                    let recovery = s.into_sources();
-                    let instance = ctx.instance().clone();
-                    let recreation = SurfaceRecreation::new(ctx.adapter_info().backend);
-                    drop(ctx);
-                    pending = Some(PendingRebuild {
-                        instance,
-                        recovery,
-                        recreation,
-                    });
-                }
-                Presenter::Debug(ctx, set) => {
-                    eprintln!(
-                        "pin_app: GPU device lost ({reason}); the debug view cannot be \
-                         rebuilt, rendering disabled"
-                    );
-                    drop(set);
-                    drop(ctx);
-                    rebuild.state = RebuildState::Exhausted;
-                    stats.gpu_error.store(true, Ordering::Relaxed);
-                }
+            eprintln!("{}", device_lost_line(&reason));
+            // GPU frame timing: the profiler writer comes back from the
+            // dead device's timer, for a timer on the new one (#232).
+            if let Some(pp) = debug_hooks.take().and_then(RenderDebugHooks::into_profiler) {
+                present_profiler = Some(pp);
             }
+            debug_menu = None;
+            // Dead presenter first (renderers, timer, presenter threads,
+            // which hand their surfaces back), then the dead context; the
+            // instance and the surfaces it made stay.
+            let (ctx, recovery, kind) = match p {
+                Presenter::Table(ctx, mut s) => {
+                    if let Some(t) = s.take_gpu_timer() {
+                        present_profiler = Some(t.into_profiler());
+                    }
+                    (ctx, s.into_sources(), PresenterKind::Table)
+                }
+                Presenter::Debug(ctx, set) => (ctx, debug_set_recovery(set), PresenterKind::Debug),
+            };
+            let instance = ctx.instance().clone();
+            let recreation = SurfaceRecreation::new(ctx.adapter_info().backend);
+            drop(ctx);
+            pending = Some(PendingRebuild {
+                instance,
+                recovery,
+                recreation,
+                kind,
+            });
         }
         // One rebuild attempt per iteration.
-        if let (Some(n), Some(p), Some(gi), Some(visuals)) = (
-            rebuild.next_attempt(),
-            pending.as_mut(),
-            inputs.as_ref(),
-            table.as_deref(),
-        ) {
-            let made = rebuild_table_presenter(p, gi, visuals, table_render);
+        if let (Some(n), Some(p), Some(gi)) =
+            (rebuild.next_attempt(), pending.as_mut(), inputs.as_ref())
+        {
+            let made = rebuild_presenter(p, gi, table.as_deref(), table_render);
             let result = made.as_ref().map(|_| ()).map_err(Clone::clone);
             eprintln!("{}", rebuild_attempt_line(n, &result));
             match (rebuild.record(made.is_ok()), made) {
                 (AttemptOutcome::Rebuilt, Ok(mut np)) => {
                     pending = None;
-                    if let Presenter::Table(ctx, s) = &mut np {
-                        if menu.is_some()
-                            && let Some(o) = crate::ui::menu_overlay_for(ctx, s.playfield_format())
-                        {
-                            s.set_menu_overlay(o);
+                    match &mut np {
+                        Presenter::Table(ctx, s) => {
+                            if menu.is_some()
+                                && let Some(o) =
+                                    crate::ui::menu_overlay_for(ctx, s.playfield_format())
+                            {
+                                s.set_menu_overlay(o);
+                            }
+                            if let Some(state) = last_menu.clone() {
+                                s.set_menu_state(state);
+                            }
+                            resume_table_timing(ctx, s, &mut present_profiler);
                         }
-                        if let Some(state) = last_menu.clone() {
-                            s.set_menu_state(state);
-                        }
-                        if timed {
-                            eprintln!(
-                                "pin_app: gpu frame timing: not resumed after the rebuild (the \
-                                 profiler's GPU writer stayed with the lost device)"
+                        Presenter::Debug(ctx, set) => {
+                            debug_hooks = RenderDebugHooks::build(
+                                ctx,
+                                set,
+                                &mut present_profiler,
+                                hud.is_some(),
                             );
+                            if menu.is_some() {
+                                debug_menu =
+                                    crate::ui::menu_overlay_for(ctx, debug_playfield_format(set));
+                                if let (Some(m), Some(state)) =
+                                    (debug_menu.as_mut(), last_menu.clone())
+                                {
+                                    m.set_state(state);
+                                }
+                            }
                         }
                     }
                     stats.device_rebuilds.fetch_add(1, Ordering::Relaxed);
@@ -2318,6 +2527,37 @@ mod tests {
         assert_eq!(guard.strong_count(), 1);
         let (kept, lost, note) = recreate_each(vec![1u8, 2], Ok::<_, ((), String)>);
         assert_eq!((kept, lost.len(), note), (vec![1, 2], 0, None));
+    }
+
+    /// SPEC §4 Subphase 1.4 d.1 (#232): the windows a dissolved debug view
+    /// could not hand back become unrecovered windows with their guards, in
+    /// order, so the rebuild of the debug presenter fails naming them; an
+    /// empty list leaves nothing unrecovered.
+    #[test]
+    fn debug_view_lost_windows_become_unrecovered_with_their_guards() {
+        let guard = pin_render::gpu::WindowGuard::new(());
+        let lost = unrecovered_from_set(vec![
+            (1, SurfaceRole::Backglass, Some(guard.clone())),
+            (2, SurfaceRole::Score, None),
+        ]);
+        assert_eq!(
+            lost.iter().map(|u| (u.window, u.role)).collect::<Vec<_>>(),
+            [(1, SurfaceRole::Backglass), (2, SurfaceRole::Score)]
+        );
+        assert_eq!(guard.strong_count(), 2, "the lost window stays guarded");
+        let recovery = SurfaceRecovery {
+            sources: Vec::new(),
+            unrecovered: lost,
+            state: Default::default(),
+        };
+        let n = recovery.unrecovered_note().expect("windows were lost");
+        assert!(
+            n.contains("window 1 (Backglass)") && n.contains("window 2 (Score)"),
+            "{n}"
+        );
+        drop(recovery);
+        assert_eq!(guard.strong_count(), 1);
+        assert!(unrecovered_from_set(Vec::new()).is_empty());
     }
 
     proptest::proptest! {

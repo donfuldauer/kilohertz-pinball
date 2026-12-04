@@ -1169,6 +1169,7 @@ fn engine_config(
                 sounds: Some(t.sounds),
                 mixer: o.mixer,
                 samples: t.samples,
+                streams: t.streams,
                 sink: Some(sink),
                 source_positions: t.source_positions,
                 ..AudioConfig::default()

@@ -44,6 +44,8 @@ proptest.workspace = true
 # #164 KP-070: random valid modules for the later wasmtime/wasmi differential
 # test (the wasm-tools release of wasmparser 0.261.0).
 wasm-smith.workspace = true
+# #172 KP-078: wasm-smith takes arbitrary::Unstructured, which it does not re-export.
+arbitrary.workspace = true
 
 # #164 KP-070: the suites below predate the backend features and drive both
 # native backends; they build and run with the default features.
@@ -151,3 +153,24 @@ required-features = ["lua", "wasmtime"]
 [[test]]
 name = "wasm_parity"
 required-features = ["lua", "wasmtime"]
+
+# #171 KP-077: instrumented-module fuel spec tests (REQ-WEB-006).
+[[test]]
+name = "spec_instr_fuel_exact"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_instr_boundaries"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_depth_counter"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_nan_canonical"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_instr_differential"
+required-features = ["wasmtime"]
