@@ -46,7 +46,10 @@ typedef unsigned long utfint;
 /* translate a relative string position: negative means back from end */
 static lua_Integer u_posrelat (lua_Integer pos, size_t len) {
   if (pos >= 0) return pos;
-  else if (0u - (size_t)pos > len) return 0;
+  /* KHZ 35: compared in 'lua_Integer', not '0u - (size_t)pos': a 32-bit
+     'size_t' wrapped -2^32-k to -k (same result as the 64-bit build for
+     every 'pos' there, where the two tests agree) */
+  else if (pos < -(lua_Integer)len) return 0;
   else return (lua_Integer)len + pos + 1;
 }
 
