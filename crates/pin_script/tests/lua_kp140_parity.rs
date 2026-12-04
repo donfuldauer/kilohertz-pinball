@@ -2350,3 +2350,330 @@ proptest! {
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// Per-conversion golden of the S2 format dump (diagnostic for the macOS
+// `spec_kp073_dumps` mismatch, #305).
+// ---------------------------------------------------------------------------
+
+mod format_columns {
+    use super::lua;
+    use mlua::Table;
+    use pin_core::{Pcg32, Rng, SeedableRng};
+
+    /// The column names, in order: `tostring`, the 23 formats of
+    /// `FORMAT_SCRIPT` in `spec_kp073_dumps.rs`, and `%q`.
+    const COLUMNS: [&str; 25] = [
+        "tostring", "%.14g", "%.17g", "%a", "%.3a", "%.0a", "%A", "%e", "%.3e", "%.0e", "%f",
+        "%.3f", "%.0f", "%g", "%.3g", "%.0g", "%#g", "%10.4f", "%-24.10e", "%+.5g", "% .2e",
+        "%.20g", "%.40e", "%.60f", "%q",
+    ];
+
+    /// FNV-1a 64 of each column's texts, joined with `\n` plus a final `\n`,
+    /// generated on x86_64 Linux (glibc 2.39). Same order as `COLUMNS`.
+    const GOLDEN_HASHES: [u64; 25] = [
+        0x3ad6_74f0_6aa0_4c8a,
+        0x30fa_bb16_0b25_e6ec,
+        0xeaf7_f2e3_7c92_02a5,
+        0x5250_6186_1e1c_da8b,
+        0x1bd4_f5cb_b1bf_f761,
+        0x5b47_6a4a_1420_83ea,
+        0x8faf_b066_252b_926b,
+        0x7f09_4581_a0f5_a4a1,
+        0x5c20_8b9e_0e5d_5c41,
+        0xb6b7_fb79_a61c_af69,
+        0xf9ad_2e4d_4074_009c,
+        0xc664_9087_9240_6348,
+        0x62ac_723f_62b2_32c4,
+        0x7ad2_5861_8a9c_b2b1,
+        0xaa42_7d01_a765_0603,
+        0xe8f7_1c63_8a98_d02f,
+        0x9b30_8eaa_aebc_3ebd,
+        0x911a_2746_6e54_dec3,
+        0x6ff4_797b_dc83_2c9d,
+        0xdf3f_8e8f_2cab_66d2,
+        0x56fd_3236_2963_f624,
+        0x80d0_fda4_b4ef_d58f,
+        0x95f2_bede_2287_dee7,
+        0x2757_823c_7362_2821,
+        0x46a8_854d_d274_70fb,
+    ];
+
+    /// The glibc texts of the columns that are not modelled: one line per
+    /// float, 25 tab-separated fields in `COLUMNS` order (no field contains a
+    /// tab); a modelled column's field is empty (kept small: under 3 MB).
+    const FIXTURE: &str = include_str!("fixtures/kp140_format_columns.tsv");
+
+    /// The columns whose glibc text is computed by `model` (Rust's exact
+    /// decimal formatting, which rounds the exact binary value half to even
+    /// as glibc does) instead of read from the fixture: `%f`, `%.3f`, `%.0f`,
+    /// `%10.4f`, `%.40e` and `%.60f`.
+    const MODELLED: [usize; 6] = [10, 11, 12, 17, 22, 23];
+
+    /// C's `%.<p>e` text of finite or infinite `x` from Rust's `{:e}` form.
+    fn c_exp(x: f64, prec: usize) -> String {
+        if x.is_infinite() {
+            return if x < 0.0 { "-inf" } else { "inf" }.to_owned();
+        }
+        let r = format!("{x:.prec$e}");
+        let (m, e) = r.split_once('e').expect("exponent");
+        let e: i32 = e.parse().expect("exponent digits");
+        format!("{m}e{}{:02}", if e < 0 { '-' } else { '+' }, e.abs())
+    }
+
+    /// glibc's text of `x` under the format at column `ci` (a `MODELLED` one).
+    fn model(ci: usize, x: f64) -> String {
+        match ci {
+            10 => format!("{x:.6}"),
+            11 => format!("{x:.3}"),
+            12 => format!("{x:.0}"),
+            17 => format!("{x:>10.4}"),
+            22 => c_exp(x, 40),
+            23 => format!("{x:.60}"),
+            _ => unreachable!("column {ci} is not modelled"),
+        }
+    }
+
+    /// The expected glibc text of every column: fixture or model.
+    fn glibc_columns(xs: &[f64]) -> Vec<Vec<String>> {
+        let rows: Vec<Vec<&str>> = FIXTURE.lines().map(|l| l.split('\t').collect()).collect();
+        assert_eq!(rows.len(), xs.len(), "fixture rows");
+        assert!(
+            rows.iter().all(|r| r.len() == COLUMNS.len()),
+            "fixture fields"
+        );
+        (0..COLUMNS.len())
+            .map(|ci| {
+                xs.iter()
+                    .zip(&rows)
+                    .map(|(x, r)| {
+                        if MODELLED.contains(&ci) {
+                            model(ci, *x)
+                        } else {
+                            r[ci].to_owned()
+                        }
+                    })
+                    .collect()
+            })
+            .collect()
+    }
+
+    /// FNV-1a 64 of `bytes`.
+    fn fnv1a64(bytes: &[u8]) -> u64 {
+        let mut h: u64 = 0xcbf2_9ce4_8422_2325;
+        for &b in bytes {
+            h ^= u64::from(b);
+            h = h.wrapping_mul(0x0000_0100_0000_01b3);
+        }
+        h
+    }
+
+    /// `10^e` for `0 <= e < 12`, exact. Copied verbatim from
+    /// `spec_kp073_dumps.rs` (a test binary cannot import another).
+    const POW10: [f64; 12] = [
+        1.0, 10.0, 100.0, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9, 1e10, 1e11,
+    ];
+
+    /// `2^k` for `-1022 <= k <= 1023`, exact. Copied verbatim from
+    /// `spec_kp073_dumps.rs`.
+    fn pow2(k: i32) -> f64 {
+        f64::from_bits(((k + 1023) as u64) << 52)
+    }
+
+    /// The spike's `sample_floats(n, seed)`, copied verbatim from
+    /// `spec_kp073_dumps.rs`: an edge list, then random values of seven kinds
+    /// (NaNs dropped).
+    fn sample_floats(n: usize, seed: u64) -> Vec<f64> {
+        let mut v = vec![
+            0.0,
+            -0.0,
+            0.1,
+            0.5,
+            1.5,
+            2.5,
+            1e23,
+            5e-324,
+            2.225_073_858_507_201e-308,
+            2.225_073_858_507_201_4e-308,
+            f64::MAX,
+            f64::MIN_POSITIVE,
+            f64::EPSILON,
+            1e15,
+            1e16,
+            123_456_789_012_345.67,
+            9_007_199_254_740_993.0,
+            0.300_000_000_000_000_04,
+            f64::INFINITY,
+            f64::NEG_INFINITY,
+            1.0 / 3.0,
+            9_223_372_036_854_775_808.0,
+            -9_223_372_036_854_775_808.0,
+            4.35,
+            0.125,
+            1e-5,
+            1e-4,
+            123_456.5,
+            0.000_123_45,
+        ];
+        let mut r = Pcg32::seed_from_u64(seed);
+        while v.len() < n {
+            let x = match r.next_u32() % 7 {
+                6 => {
+                    let b = (r.next_u64() & 0x000f_ffff_ffff_ffff)
+                        | (u64::from(r.next_u32() & 1) << 63);
+                    f64::from_bits(b)
+                }
+                0 | 1 => f64::from_bits(r.next_u64()),
+                2 => {
+                    let m = f64::from(r.next_u32() % 2_000_000) - 1_000_000.0;
+                    let e = r.next_u32() % 12;
+                    m / POW10[e as usize]
+                }
+                3 => {
+                    let raw = r.next_u64();
+                    let m = (raw >> (r.next_u32() % 64)) as f64;
+                    if r.next_u32() & 1 == 0 { m } else { -m }
+                }
+                4 => f64::from(r.next_u32() % 100_000) + 0.5,
+                _ => {
+                    let m = f64::from_bits(
+                        (r.next_u64() & 0x000f_ffff_ffff_ffff) | 0x3ff0_0000_0000_0000,
+                    );
+                    m * pow2((r.next_u32() % 200) as i32 - 100)
+                }
+            };
+            if !x.is_nan() {
+                v.push(x);
+            }
+        }
+        v
+    }
+
+    /// The same conversions as `FORMAT_SCRIPT` of `spec_kp073_dumps.rs`, one
+    /// result table per column. No NaN is in the input, so `%q` (applied there
+    /// to every float that is not NaN) applies to every float.
+    const COLUMN_SCRIPT: &str = r#"
+local xs = ...
+local fmts = {'%.14g','%.17g','%a','%.3a','%.0a','%A','%e','%.3e','%.0e','%f','%.3f','%.0f','%g','%.3g','%.0g','%#g','%10.4f','%-24.10e','%+.5g','% .2e','%.20g','%.40e','%.60f'}
+local cols = {}
+for c = 1, #fmts + 2 do cols[c] = {} end
+for i = 1, #xs do
+  local x = xs[i]
+  cols[1][i] = tostring(x)
+  for c, f in ipairs(fmts) do cols[c + 1][i] = string.format(f, x) end
+  assert(math.type(x) == 'float' and x == x)
+  cols[#fmts + 2][i] = string.format('%q', x)
+end
+return cols
+"#;
+
+    /// Lua's texts: 25 columns of 10 000 strings (as bytes).
+    fn lua_columns(xs: &[f64]) -> Vec<Vec<Vec<u8>>> {
+        let lua = lua();
+        let t: Table = lua.create_sequence_from(xs.iter().copied()).expect("table");
+        let cols: Vec<Vec<mlua::LuaString>> = lua
+            .load(COLUMN_SCRIPT)
+            .call(t)
+            .expect("the column script runs");
+        cols.iter()
+            .map(|c| c.iter().map(|s| s.as_bytes().to_vec()).collect())
+            .collect()
+    }
+
+    fn column_hash(col: &[Vec<u8>]) -> u64 {
+        let mut b = Vec::new();
+        for t in col {
+            b.extend_from_slice(t);
+            b.push(b'\n');
+        }
+        fnv1a64(&b)
+    }
+
+    /// REQ-WEB-005, KHZ 30 / 36: a per-conversion golden for the S2 format
+    /// dump of `spec_kp073_dumps.rs` (the same 10 000 floats). Every column
+    /// (`tostring`, the 23 formats, `%q`) equals glibc's text; a mismatch names
+    /// the column and prints the first 8 differing floats of it with the
+    /// expected glibc text from the fixture (at most 40 lines in all).
+    #[test]
+    fn req_web_005_format_columns_equal_glibc_golden() {
+        let xs = sample_floats(10_000, 0x5eed_f10a);
+        let cols = lua_columns(&xs);
+        assert_eq!(cols.len(), COLUMNS.len());
+        if let Some(path) = std::env::var_os("KHZ_KP140_WRITE_FIXTURE") {
+            // Regeneration on glibc: write the fixture and print the hashes.
+            let mut s = String::new();
+            for i in 0..xs.len() {
+                let row: Vec<String> = cols
+                    .iter()
+                    .enumerate()
+                    .map(|(ci, c)| {
+                        if MODELLED.contains(&ci) {
+                            String::new()
+                        } else {
+                            String::from_utf8(c[i].clone()).expect("ascii text")
+                        }
+                    })
+                    .collect();
+                s.push_str(&row.join("\t"));
+                s.push('\n');
+            }
+            std::fs::write(&path, s).expect("write the fixture");
+            for (name, c) in COLUMNS.iter().zip(&cols) {
+                println!("{name}: {:#018x}", column_hash(c));
+            }
+        }
+        let expected = glibc_columns(&xs);
+        let mut report: Vec<String> = Vec::new();
+        let mut shown = 0usize;
+        for (ci, (name, col)) in COLUMNS.iter().zip(&cols).enumerate() {
+            let got = column_hash(col);
+            if got == GOLDEN_HASHES[ci] {
+                continue;
+            }
+            let mut n_diff = 0usize;
+            let mut lines = Vec::new();
+            for (i, t) in col.iter().enumerate() {
+                let want = expected[ci][i].as_str();
+                if want.as_bytes() != t.as_slice() {
+                    n_diff += 1;
+                    if lines.len() < 8 && shown + lines.len() < 40 {
+                        lines.push(format!(
+                            "  {:016x} {name} lua `{}` glibc `{}`",
+                            xs[i].to_bits(),
+                            String::from_utf8_lossy(t),
+                            want
+                        ));
+                    }
+                }
+            }
+            shown += lines.len();
+            report.push(format!(
+                "column {name}: hash {got:#018x}, golden {:#018x}, {n_diff} of {} floats differ",
+                GOLDEN_HASHES[ci],
+                col.len()
+            ));
+            report.extend(lines);
+        }
+        assert!(
+            report.is_empty(),
+            "format columns differ from glibc:\n{}",
+            report.join("\n")
+        );
+    }
+
+    /// The expected texts (fixture plus model) hash to the golden hashes, so
+    /// the expected text in a mismatch report is the golden's.
+    #[test]
+    fn req_web_005_format_columns_expected_text_matches_golden_hashes() {
+        let xs = sample_floats(10_000, 0x5eed_f10a);
+        let expected = glibc_columns(&xs);
+        for (ci, name) in COLUMNS.iter().enumerate() {
+            let col: Vec<Vec<u8>> = expected[ci].iter().map(|t| t.as_bytes().to_vec()).collect();
+            assert_eq!(
+                column_hash(&col),
+                GOLDEN_HASHES[ci],
+                "expected column {name}"
+            );
+        }
+    }
+}
