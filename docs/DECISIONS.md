@@ -12226,3 +12226,46 @@ non-gating job.
 **Decision:** Greybox and apex: the upper deck's top-right corner is cut along x + y = 1460, 10 mm inside the corner wall (walls[2], x + y = 1470). The top rail ends at (420, 1040), the right rail starts at (460, 1000), and a new layer-1 guide `deck_rail_corner` closes the cut, appended after `deck_rail_right`. Apex: the deck, its layer-1 cover and its rails also start at x 404 (was 300 and 395), right of the top-lane dividers (walls[11..13] at x 320/360/400, y 905..955), which a 30 mm deck could not clear. `ramp_exit` starts at x 405, and the safety exits `deck_exit_left` (x 340..402) and `deck_exit_top` (from x 403) follow the new edge. Sky_deck: the corner wall becomes (466, 1070) to (466, 1004) to (514, 956). It runs up beside the deck's right edge (1 mm clear) instead of under the deck, its rails and the drop bank's back stop. The deck's upper-left corner is cut from (250, 1002) to (268, 1040), clear of the orbit-top ramp wall (walls[16], to (262, 1034)), and `deck_rail_left_hi` / `deck_rail_top` follow the cut.
 **Rationale:** Under a 30, 50 or 65 mm deck a wall may be at most 3, 23 or 38 mm tall. The corner wall turns the plunged ball and seals against the glass (glass.toml seal rule), so it keeps its height and the deck yields where it can. On greybox and apex the cut corner is outside the ball's usual deck play. On sky_deck the drop bank fills the deck's corner, so the wall yields instead. The plunged ball meets it at y ~985 on the unchanged slanted part. The apex top lanes stay where the rules and inserts expect them, now open to view, and the narrowed deck (56 mm between rails) still takes the ramp's ball at x 425. The orbit-top ramp wall cures a dead spot (DECISIONS "a1-endless-table — orbit top dead spot"); shortening or lowering it would bring that back or break the glass seal, so the deck corner moves.
 **Alternatives:** (a) Per-wall style heights (`[[parts]]` bound to the wall, 38 mm on sky_deck): it breaks the seal rule, and a ball that jumps the corner wall lands in the closed corner for good. (b) Raise the decks: the 117 / 127 mm needed is above the 112 / 122 mm glass. (c) Move the apex top lanes: it moves switches, inserts and the skill shot.
+
+## #279 Fixer — re-baseline of four tests outside the Implementer's paths
+
+**Decision:** Four tests that encoded the pre-#279 behaviour or the pre-#279 trajectories are
+re-baselined; no assertion is removed or loosened, and no table or production code changes.
+
+1. `pin_tablegen` `parts::tests::req_vis_006_cli_does_not_enforce_pass_through_yet` asserted
+   that `pin_tablegen validate` accepts a ramp through a drawn wall, the opposite of the issue
+   deliverable "`pin_tablegen validate` fails on DrawnPassThrough findings". It is renamed
+   `req_vis_006_cli_rejects_a_ramp_through_a_drawn_wall` and now asserts
+   `Err(CliError::Failed(_))` (exit 1) with a `table.toml: splines[<i>]: ` line naming
+   `` `kit_ramp` ``, `` `walls[0]` `` and REQ-VIS-006, plus a positive control: the same ramp at
+   28 + 27 + 1.5 = 56.5 mm passes `validate_bundle` and the CLI prints `clearance ok`.
+2. `spec_2_8_validator`: the accepting bundles (`c2_accept_bundle`, used by
+   `cli_validate_exits_0_with_a_summary_for_a_passing_bundle` and
+   `cli_validate_reads_a_pinbundle_archive`, and the generator fixture of
+   `cli_generator_command_line_still_works_next_to_validate`) use a new `deck_inside(z)` whose
+   outline stops 1 mm inside the cabinet wall's centre line (x ≤ 513, y ≤ 1069). The 1 mm inset
+   was enough; every reject and library-level test keeps `deck(65.0)`.
+3. `wasm_ports_sky_deck::a_recorded_game_matches_tick_for_tick_under_lua_and_wasm`: the replay
+   length rises from 300 000 to 500 000 ticks. Sweep in 50 000-tick steps: 300 000, 350 000 and
+   400 000 give 1 game; 450 000 is the first giving 2; 500 000 (one step up) is chosen. At
+   500 000: scores 69 100 = 69 100, hashes 45183804534950622 equal, 2 games, max ball 3,
+   `bridge_open` started once, 457 ticks with output, 724 busy ticks, 1 386 commands.
+4. `spec_6_1_soak::bounded_soak_is_clean_and_covers_the_table`: `SEED` moves from `0x6_1A9E` to
+   `0x6_1A9F` (rule: `0x6_1A9E + k`, the first k ≥ 1 that passes); `GAMES` stays 6, one seed for
+   all three skills. Completed `left_orbit` sequences per skill (novice/standard/expert) over the
+   6 games: k = 0 (old seed) 0/0/0 (fails); k = 1 0/1/5 (chosen); k = 2..10 were also tried and all
+   pass (2/5/4, 1/3/3, 1/3/1, 1/0/1, 1/3/0, 1/2/2, 0/1/3, 0/1/1, 0/1/1). The chosen seed passed
+   twice with byte-identical output.
+
+**Rationale:** R10 — item 1 contradicted the issue, so it is corrected to assert exactly what the
+issue requires; items 2–4 are fixture or constant changes that keep every assertion at full
+strength. The old `deck(65.0)` outline reaches the cabinet wall's centre line, so REQ-VIS-006
+rightly rejects it under a 79.4 mm ball; a deck inside the wall tests the same "passing bundle"
+path. Items 3 and 4 are trajectory constants that the issue says are re-baselined once when
+collider geometry changes; a 200-game soak showed `left_orbit` frequency unchanged, so the old
+seed's miss is seed-specific, not a regression.
+
+**Alternatives:** Raising `GAMES` (rejected: the brief bound is 6 and a nearby seed works);
+per-skill seeds or a `left_orbit` special case (rejected, R7); a larger deck inset (not needed);
+taking 450 000 ticks (rejected: no margin over the first passing value); keeping the old CLI test
+with an allow-list (rejected: it would assert the behaviour the issue removes).
