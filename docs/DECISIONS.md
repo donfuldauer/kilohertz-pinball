@@ -12016,6 +12016,52 @@ unchanged.
 **Rationale:** (1) and (2) follow the brief's rule to assert what the reference gives, and only an `Err` where the reference cannot tell. (3) The logical cap refuses every allocation that would cross it, and the reference's values after the fault stay below 2 MiB (2 092 825 to 2 097 084).
 **Alternatives:** (1) Assert 99 for every kind (contradicted by the reference). (2) Require `MemoryLimit` exactly (would reject the brief's own `Load` mapping). (3) A margin of a few KiB (weaker; no evidence that it is needed).
 
+## #198 — Debug presenter present stamp via render_with_present_hook
+
+**Decision:**
+- `pin_render::gpu::SurfaceSet` gains a separate method,
+  `render_with_present_hook(lines, camera, hooks, on_playfield_present: &mut dyn FnMut())`.
+  `render_with` calls it with an empty closure, and `render` still calls `render_with`. The
+  callback fires at most once per call, for the first playfield-role slot whose status is
+  `Presented`. The internal `PlayfieldPresentOnce` helper does that bookkeeping. The GPU lock is
+  never held during the call.
+- **Direct playfield.** The callback runs right after `queue.present` returns, before a
+  suboptimal reconfigure and before any later slot is drawn.
+- **Presenter-thread playfield.** The callback runs right after `try_send` of the frame
+  succeeds. The hand-off counts as the present, as `SurfaceStatus::Presented` already means for
+  that slot. A failed send (`Busy` or `Skipped`) does not fire it.
+- **Render loop.** The `Presenter::Debug` arm in `threads.rs` now uses this method for all four
+  render variants. Its callback calls `FrameTraceWriter::stamp_playfield` only when a trace is on,
+  and the arm records with `presented_at`, the same shape as the table arm.
+- **`FrameTraceWriter::presented()`.** It is kept, with a doc saying the render loop no longer
+  uses it. Its tests stay as they are.
+- This supersedes the "one remaining limit" of "#82 — Review round 1: present time and trace write
+  placement kept". The debug-presenter `present_ns` is no longer late by the frame's remaining
+  work.
+
+**Rationale:**
+- **Separate method.** `SurfaceFrameHooks` is a public extension point. pin_app wraps it
+  (`MenuDebugHooks`, the profiler's hooks), and each wrapper would have to forward a new method,
+  or a wrapper that forgot would silently drop the stamp. A separate `&mut dyn FnMut()` argument
+  touches no implementor. It cannot be lost by a wrapper and needs no boxing (R4 spirit).
+- **Presenter-thread semantics.** Counting the hand-off keeps the hook consistent with
+  `paced_by` and with the status the set already reports. The real present happens on another
+  thread with no return path to the render loop inside the frame.
+- **Keeping `presented()`.** It is a small, correct public helper with existing tests. Removing it
+  would mean deleting or rewriting those tests for no behavioural gain.
+
+**Alternatives:**
+- Add an `on_playfield_present` method to `SurfaceFrameHooks`. Rejected: every wrapper would need
+  forwarding, and a wrapper that missed it would silently lose the stamp.
+- Return the present time from `render_with`. That puts a clock policy inside pin_render and
+  changes the return type of a public method.
+- Remove `FrameTraceWriter::presented()` and its tests. That was allowed but gains nothing.
+
+## #198 tester — Cargo.toml test stanza and secondary-only sub-case
+**Decision:** Added one `[[test]]` stanza (`spec_kp095_present_hook_gpu`, `harness = false`, `required-features = ["gpu-tests"]`) to `crates/pin_render/Cargo.toml`, the only edit to that file. The playfield is always a direct surface in the test; the presenter-thread path is exercised on the secondary (`force_presenter_thread`). The brief's 2c (secondary drawn while the playfield does not present) is checked opportunistically: with the playfield minimised, five frames with a requested backglass redraw assert that no `Present` occurs.
+**Rationale:** The brief authorises the stanza. A secondary-only frame cannot be arranged deterministically (a hidden playfield also stops the secondary in the existing hook test), so the check is "no Present whenever the playfield does not present".
+**Alternatives:** Forcing a `Busy` playfield (needs a stalled presenter, timing dependent); rejected under R6.
+
 ## #192 — Windowed press schedule: no press cut at the press end (amends #82)
 
 **Decision.** A press whose full hold no longer fits before the press end is not injected; a hold

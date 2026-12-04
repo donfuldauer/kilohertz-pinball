@@ -480,15 +480,15 @@ with `stall = 1`, `prev_drain_sdl_ns` and `drain_sdl_ns` are the stall's start a
 difference is the stall); a tick of the same catch-up batch that is itself late again (the sim
 thread preempted between two catch-up ticks) extends the stall to its own drain and keeps the
 stall's start, so a delay inside the batch never erases the original window, while a stall that
-starts outside a batch replaces the record. On the table presenter path `present_ns` is the SDL clock read
+starts outside a batch replaces the record. On both presenters `present_ns` is the SDL clock read
 immediately after the playfield `queue.present` returned, before a suboptimal surface is
 reconfigured and before the backglass and score surfaces are drawn. The windowed harness runs a
-table, so it uses that path; `--debug-overlay` only draws the debug lines over the PBR image
+table, so it uses the table presenter; `--debug-overlay` only draws the debug lines over the PBR image
 (`TableRenderOptions::debug_overlay`) and does not change the presenter. The debug presenter
 (`pin_render::SurfaceSet`) is used only when no table is loaded or the table presenter cannot be
-used (the playfield offers no 8-bit format); it lives in `pin_render`, so there `present_ns` is read
-after the whole render call, late by that frame's remaining work and, on a suboptimal surface, one
-reconfigure. The trace is written to a sibling temp
+used (the playfield offers no 8-bit format); there the clock is read in the callback of
+`SurfaceSet::render_with_present_hook` (for a presenter-thread playfield, right after the frame is
+handed to the presenter thread). The trace is written to a sibling temp
 file (`.kp-trace.<pid>.<n>.part`, created exclusively; the name never contains the destination's and never ends in `.tmp`, the config save scratch suffix,
 so a destination name at the file-name limit works) and renamed over the destination at shutdown; the destination is never truncated, so a
 hard-linked bundle is safe (the `--table` bundle file itself is refused before anything is created;
