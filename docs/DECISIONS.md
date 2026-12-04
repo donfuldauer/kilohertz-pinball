@@ -11624,3 +11624,45 @@ Round pieces use the generator's facet tolerance, capped at 192 sides (a multipl
 **Rationale:** Same upstream root cause: gfx-rs/wgpu#10547 (the DX12 FXC shader cache shares `ID3DBlob` across threads, whose refcount is not thread-safe), fixed on wgpu trunk by gfx-rs/wgpu#10805, in no released wgpu (wgpu-hal 30.0.2 does not contain it). #257's serial mode measured 0 / 2700 faults against 2 / 2700 as-is. A flake is not a root cause (R10). The lock removes only the upstream race, not behaviour under test: the three tests never needed concurrency. Red `main` (P6) makes waiting for #265 untenable.
 **Alternatives:** Wait for the wgpu update #265 (blocked on a release; leaves `main` red). `--test-threads=1` in CI (`ci.yml` is not owned, and it does not protect a local run of the binary). Vendor or patch wgpu-hal (touches the root manifest). `#[ignore]`, skip or a `serial_test` dependency (R10; no manifest change).
 **Verification:** local lavapipe, `cargo test -p pin_render --features gpu-tests --test srgb_blend_gpu`: see the unit report for the count (WARP runs only in CI). `.github/workflows/diag-srgb-blend-warp.yml` (target `srgb_blend_gpu`, mode `serial`) can measure the rate; this unit dispatched no run.
+
+## KP-072 — wasi-sdk pin and build environment for the wasm32 Lua build
+
+**Decision:** The browser build of the vendored Lua (KHZ 29) uses wasi-sdk 32 (clang 22.1.0-wasi-sdk), the spike's pin: `https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-32/wasi-sdk-32.0-x86_64-linux.tar.gz`, sha256 `55fc523ebfbc98f69d1034fcfcb83d1ff5610cd9ab7eceef6cd097a30ba4ef93`. It is installed outside the repository and never committed. Environment for `cargo build --target wasm32-unknown-unknown -p pin_script --no-default-features --features lua`: `CC_wasm32_unknown_unknown=$WASI_SDK/bin/clang`, `AR_wasm32_unknown_unknown=$WASI_SDK/bin/llvm-ar`, `KHZ_WASI_SYSROOT=$WASI_SDK/share/wasi-sysroot`, optionally `KHZ_WASM_LEGACY_EH=true|false` (default `true`). For the module: `RUSTFLAGS="-C target-feature=+simd128 -C link-arg=-zstack-size=4194304"`. For wasm32-wasip1 test builds, additionally `CC_wasm32_wasip1`, `AR_wasm32_wasip1` (the same tools) and `RUSTFLAGS="-L native=$KHZ_WASI_SYSROOT/lib/wasm32-wasip1"`. wasi-sdk 25 (LLVM 19) is the oldest usable fallback.
+**Rationale:** LLVM >= 19 is needed for the `__wasm_setjmp` ABI of wasi-libc's `libsetjmp`; the system clang (18.1.3) is too old. wasi-sdk 32 is the version the spike measured, and with it the module imports nothing and every evidence run of KP-072 passed.
+**Alternatives:** A system LLVM 19+ with a separately built wasi-libc (two pins instead of one). Emscripten (a different libc and its own JS runtime, against REQ-WEB-011's "imports only from its wasm-bindgen glue").
+
+## KP-072 — wasip1 test builds keep exnref exception handling
+
+**Decision:** The existing `wasi` arm of `third_party/lua-src/src/lib.rs` is unchanged: it keeps exnref EH (`-wasm-use-legacy-eh=false`), and the wasm32-wasip1 Lua suites are built with it. Node v22.23.5 (V8 12.4.254.21) instantiates and runs these modules without `--experimental-wasm-exnref` (checked: `spec_faults` contains `try_table` and its 48 tests, which throw through `longjmp`, pass).
+**Rationale:** The brief's fallback (make the wasi arm honour `KHZ_WASM_LEGACY_EH`) was only needed if Node could not run exnref. It can, so the native-adjacent wasip1 arm keeps its behaviour and no new knob reaches it.
+**Alternatives:** Make the wasi arm honour `KHZ_WASM_LEGACY_EH` anyway (an unneeded change to an arm no product build uses). Run Node with `--experimental-wasm-exnref` (not needed).
+
+## KP-072 — KHZ_WASM_LEGACY_EH accepts only "true" or "false"
+
+**Decision:** `KHZ_WASM_LEGACY_EH` unset means `true` (legacy EH, `try`); exactly `true` or `false` is accepted; any other value (`1`, `TRUE`, an empty string, a trailing newline) fails the build with "KHZ_WASM_LEGACY_EH must be "true" or "false", not …". The parsing is the pure function `legacy_eh_value`, unit-tested without touching the process environment.
+**Rationale:** The value is passed to LLVM as `-wasm-use-legacy-eh=<value>`. A typo must not silently select the other EH encoding: REQ-WEB-011 requires legacy EH only, and a module with `try_table` fails to instantiate in browsers without exnref. Failing at build time is the cheapest place to catch it.
+**Alternatives:** Pass the value through unchecked, as the spike did (LLVM's own parser accepts `1`/`0` and errors late with an unclear message). Treat anything but `false` as `true` (hides typos).
+
+## KP-072 — The shim also keeps wasi-libc's __stdio_exit destructor out
+
+**Decision:** `khz-wasm/khz_wasm_shim.c` defines a no-op `__stdio_exit_needed` in addition to the spike's stubs. Measured with wasi-sdk 32: with only the spike's stubs the module still linked `__stdio_exit` (`snprintf` → `vfprintf` → `__towrite` → `__stdio_exit_needed`, and `strtod` → `__uflow` → `__toread`, shown by `wasm-ld --trace-symbol`), and wasm-ld wrapped every export (`khz_run.command_export`) in a call to `__wasm_call_dtors`, which ran `__stdio_exit` after every call. With the no-op, `__stdio_exit` is absent and `__wasm_call_dtors` calls only libc's empty `dummy`. The wrappers themselves remain: wasm-ld resolves `__wasm_call_dtors` from wasi-libc's `exit.c` whenever libc is linked and no user code calls `__wasm_call_ctors`. All 16 WASI stubs are kept: without them the module imports `clock_time_get`, `fd_close`, `fd_seek` and `fd_write` from `wasi_snapshot_preview1`; the other 12 are unreferenced today and cost nothing (wasm-ld drops unreferenced functions), but keep a later libc reference from turning into a host import.
+**Rationale:** The brief asks the shim to keep the FILE machinery and the `__stdio_exit` destructor out, and to check each import in the final module rather than copy the spike. Formatting into and parsing from memory needs no flush, and no FILE is ever opened.
+**Alternatives:** Reference `__wasm_call_ctors` from the shim so wasm-ld makes no wrappers (then constructors are never run automatically; fragile once wasm-bindgen is added). Accept the flush after every export (wasted work on every engine call).
+
+## KP-072 — Budget-edge reference numbers
+
+**Decision:** The KHZ 31 comment and table row quote the numbers measured on this tree: with the old pointer-size `LUAL_BUFFERSIZE`, wasm32 fit `table.concat` of 700 bytes 810 times (the spike measured 815 on its older tree), against 2091 natively; with 1024 the eight probes are equal (2091 / 1092 / 1436 / 47 / 1483 / 4997 / 33664 / 16832) natively, on wasm32-wasip1 under node:wasi and in the wasm32-unknown-unknown module itself.
+**Rationale:** The brief makes native the reference and asks to report measured values; the documentation should state what this tree does.
+**Alternatives:** Keep the spike's 815 (not reproducible on this tree).
+
+## KP-072 — Running lua-src's unit tests outside the workspace
+
+**Decision:** `cargo test --manifest-path third_party/lua-src/Cargo.toml` fails ("current package believes it's in a workspace when it's not"), and lua-src's `Cargo.toml` and the root `Cargo.toml` are not this unit's to edit. The tests run through a scratch manifest outside the repository whose `[lib] path` is the real `third_party/lua-src/src/lib.rs`, with `cc` pinned to the lockfile's version, a `ucid = []` feature and an empty `[workspace]`: `cargo test` and `cargo clippy --all-targets -- -D warnings` in that directory. `include_str!` paths are relative to `lib.rs`, so the real sources are compiled.
+**Rationale:** Runs the committed code unchanged without touching non-owned manifests.
+**Alternatives:** Add `third_party/lua-src` to `workspace.exclude` in the root `Cargo.toml` (would make the brief's command work; reported as a request to the Orchestrator). Copy lua-src to a scratch directory (tests a copy, not the committed file).
+
+## KP-072 — Two KP-068 string-cache tests fail on wasm32 (not caused by this unit)
+
+**Decision:** Not fixed in this unit; reported as a request for a new work unit. On wasm32-wasip1 under node:wasi, `lua_addr_free::d9_string_cache_units_do_not_depend_on_name_creation_order` (49-byte names: units 87924 forward vs 87923 reverse) and `spec_lua_addr_free::d9_string_cache_independent_of_creation_order` (Suffix probe: heap 46604 vs 46697 bytes) fail. The same two fail identically with the old `LUAL_BUFFERSIZE` (scratch build), so they do not come from KHZ 31 or the sorted source list. Every other test of those two suites passes except the five cross-process tests, which need a child process. The S2 suite list of the brief passes in full.
+**Rationale:** On wasm32 something in the string cache or heap accounting still depends on the creation order of the metatable names (KHZ 37 / KP-068 territory). The fix belongs in the Lua core files this unit may not touch (`lstring.c` and friends), and REQ-WEB-005 parity needs it before the browser version ships.
+**Alternatives:** Patch `lstring.c` here (outside the owned paths, R1). Leave it unreported (it is a platform dependency of the kind S2/S8 found invisible to native tests).

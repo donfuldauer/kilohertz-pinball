@@ -772,7 +772,15 @@
 @@ LUAL_BUFFERSIZE is the initial buffer size used by the lauxlib
 ** buffer system.
 */
-#define LUAL_BUFFERSIZE   ((int)(16 * sizeof(void*) * sizeof(lua_Number)))
+/*
+** KHZ 31 (web): a fixed size on every target (1024, the LP64 value, so
+** x86_64 and aarch64 are unchanged) instead of
+** '16 * sizeof(void*) * sizeof(lua_Number)'. KHZ patch 20 charges every
+** luaL_Buffer growth (new size / 64), so a 32-bit target (wasm32) grew its
+** buffers, and was charged, at different sizes: table.concat of 700 bytes
+** fit 2091 times in a tick natively and 810 times on wasm32.
+*/
+#define LUAL_BUFFERSIZE   1024
 
 
 /*
