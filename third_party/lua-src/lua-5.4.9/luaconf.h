@@ -632,6 +632,10 @@ LUAI_FUNC int khz_number2strx (char *buff, int sz, const char *fmt,
 /* KHZ 36 (web): glibc's text for inf and NaN under any float conversion. */
 LUAI_FUNC int khz_nonfinite2str (char *buff, int sz, const char *fmt,
                                  LUA_NUMBER x);
+/* KHZ 36 (web, #305): glibc's '%g'/'%G' text from the C library's text of
+** the bare spec (no width, no '-' or '0' flag): trailing fraction zeros and
+** a bare point removed unless '#', then the width applied (lkhznum.c). */
+LUAI_FUNC int khz_gstrip (char *buff, int sz, int len, const char *fmt);
 
 
 /*

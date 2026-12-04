@@ -340,3 +340,84 @@ int khz_number2strx (char *buff, int sz, const char *fmt, lua_Number x) {
   buff[k] = '\0';
   return k;
 }
+
+
+/*
+** KHZ 36 (#305 round 4): the C rule for '%g' and '%G' without the '#' flag,
+** applied to text the C library already wrote. Apple's libc leaves trailing
+** fraction zeros in exponent style for some exact integers ("%g" of
+** -2271800.0 gives "-2.27180e+06", glibc "-2.2718e+06"); C requires them,
+** and a point with no fraction digit after it, to be removed.
+**   'buff[0..len)' is the C library's text for the BARE spec of 'fmt': the
+**   caller removed the width and the '-' and '0' flags (and kept '+', ' ',
+**   the precision and any length modifier), so 'buff' holds an optional sign
+**   followed by the digits, never padding. 'fmt' is the original Lua-checked
+**   spec ("%+012.5g", "%-12G", LUA_NUMBER_FMT ...).
+**   Returns 'len' unchanged (no-op) for a conversion other than 'g'/'G', for
+**   the '#' flag and for non-finite text (written by 'khz_nonfinite2str').
+**   Otherwise strips trailing zeros of the mantissa's fraction (before an
+**   'e'/'E' exponent, which is kept as it is, or at the end) and then a bare
+**   point; text without a point ("100", "1e+06") is never touched. Then
+**   applies the width (clamped to KHZ_MAXFIELD) as glibc does: spaces on the
+**   left; spaces on the right with '-' ('-' wins over '0'); with '0', zeros
+**   after the sign (or the space of the ' ' flag), before the first digit.
+** On glibc's text with no width this changes nothing. Works in place, writes
+** at most 'sz' bytes, always NUL-terminated when 'sz' > 0, and returns the
+** number of characters stored (truncated at 'sz' - 1 like the helpers
+** above). Every loop is bounded by 'len' < 'sz' or by KHZ_MAXFIELD.
+*/
+int khz_gstrip (char *buff, int sz, int len, const char *fmt) {
+  int left = 0, zero = 0, width = 0, i, m, t, dp, pad, ins, keep;
+  const char *f = fmt;
+  if (sz <= 0) return 0;
+  if (len < 0) return len;  /* C library error: leave it to the caller */
+  if (len > sz - 1) len = sz - 1;  /* only the stored characters */
+  if (*f == '%') f++;
+  for (;; f++) {  /* flags */
+    if (*f == '-') left = 1;
+    else if (*f == '0') zero = 1;
+    else if (*f == '#') return len;  /* '#' keeps the zeros and the point */
+    else if (*f != '+' && *f != ' ') break;
+  }
+  while (*f >= '0' && *f <= '9') {  /* width, clamped: no int overflow */
+    width = width * 10 + (*f - '0');
+    if (width > KHZ_MAXFIELD) width = KHZ_MAXFIELD;
+    f++;
+  }
+  if (*f == '.') {  /* precision: already applied by the C library */
+    f++;
+    while (*f >= '0' && *f <= '9') f++;
+  }
+  while (*f == 'l' || *f == 'L') f++;  /* length modifier */
+  if (*f != 'g' && *f != 'G') return len;  /* not a '%g' conversion */
+  i = (len > 0 && (buff[0] == '-' || buff[0] == '+' || buff[0] == ' '));
+  if (i >= len || !lisdigit(cast_uchar(buff[i])))
+    return len;  /* inf or nan (or no digit): not touched */
+  for (m = i; m < len && buff[m] != 'e' && buff[m] != 'E'; m++) {}
+  for (dp = i; dp < m && lisdigit(cast_uchar(buff[dp])); dp++) {}
+  if (dp < m) {  /* a decimal point at 'dp' (any locale character) */
+    for (t = m; t > dp + 1 && buff[t - 1] == '0'; t--) {}
+    if (t == dp + 1) t = dp;  /* no fraction digit left: drop the point */
+    if (t < m) {
+      memmove(buff + t, buff + m, (size_t)(len - m));
+      len -= m - t;
+    }
+  }
+  pad = width > len ? width - len : 0;
+  if (left) {  /* truncated: keep the first 'sz' - 1 characters */
+    if (pad > sz - 1 - len) pad = sz - 1 - len;
+    memset(buff + len, ' ', (size_t)pad);
+    len += pad;
+  }
+  else if (pad > 0) {
+    ins = zero ? i : 0;  /* zeros go after the sign, spaces before it */
+    if (pad > sz - 1 - ins) pad = sz - 1 - ins;  /* all of the room */
+    keep = len - ins;  /* characters after the insertion point */
+    if (keep > sz - 1 - ins - pad) keep = sz - 1 - ins - pad;
+    memmove(buff + ins + pad, buff + ins, (size_t)keep);
+    memset(buff + ins, zero ? '0' : ' ', (size_t)pad);
+    len = ins + pad + keep;
+  }
+  buff[len] = '\0';
+  return len;
+}

@@ -2677,3 +2677,570 @@ return cols
         }
     }
 }
+
+// ---------------------------------------------------------------------------
+// #305 round 4: `%g` / `%G` / `tostring` trailing zeros (Apple's libc).
+// ---------------------------------------------------------------------------
+
+/// REQ-WEB-005 (KHZ 36, #305 round 4): finite `%g` and `%G` without `#`, and
+/// `tostring` / `..` of floats (`LUA_NUMBER_FMT` `"%.14g"`), are the C
+/// library's text for the bare spec (no width, no `-` or `0` flag) passed
+/// through `khz_gstrip` (`lkhznum.c`), which removes trailing fraction zeros
+/// and a bare point and then pads as glibc does. Apple's libc kept the zeros
+/// in exponent style (`%g` of `-2271805.0` gave `-2.27180e+06`).
+mod g_strip {
+    use super::{c_function, format_fn, lua, lua_src, strip_c_comments};
+    use mlua::{Function, Lua};
+    use pin_core::{Pcg32, Rng, SeedableRng};
+
+    /// A checkformat-valid `%g` / `%G` spec, parsed.
+    struct Spec {
+        left: bool,
+        plus: bool,
+        space: bool,
+        alt: bool,
+        zero: bool,
+        width: usize,
+        prec: Option<usize>,
+        upper: bool,
+    }
+
+    fn parse(fmt: &str) -> Spec {
+        let b = fmt.as_bytes();
+        assert_eq!(b[0], b'%', "{fmt}");
+        let mut i = 1;
+        let mut s = Spec {
+            left: false,
+            plus: false,
+            space: false,
+            alt: false,
+            zero: false,
+            width: 0,
+            prec: None,
+            upper: false,
+        };
+        loop {
+            match b[i] {
+                b'-' => s.left = true,
+                b'+' => s.plus = true,
+                b' ' => s.space = true,
+                b'#' => s.alt = true,
+                b'0' => s.zero = true,
+                _ => break,
+            }
+            i += 1;
+        }
+        while b[i].is_ascii_digit() {
+            s.width = s.width * 10 + usize::from(b[i] - b'0');
+            i += 1;
+        }
+        if b[i] == b'.' {
+            i += 1;
+            let mut p = 0;
+            while b[i].is_ascii_digit() {
+                p = p * 10 + usize::from(b[i] - b'0');
+                i += 1;
+            }
+            s.prec = Some(p);
+        }
+        assert!(
+            (b[i] == b'g' || b[i] == b'G') && i + 1 == b.len(),
+            "not a %g spec: {fmt}"
+        );
+        s.upper = b[i] == b'G';
+        s
+    }
+
+    /// Removes trailing fraction zeros, then a bare point (C's `%g` rule).
+    fn strip_zeros(t: &mut String) {
+        if t.contains('.') {
+            while t.ends_with('0') {
+                t.pop();
+            }
+            if t.ends_with('.') {
+                t.pop();
+            }
+        }
+    }
+
+    /// A pure-Rust model of glibc's `%g` / `%G` for finite `x` (C99
+    /// 7.21.6.1): precision P (6 by default, 0 means 1); X is the exponent of
+    /// the `%e` text at precision P-1 (Rust's exact formatting rounds the
+    /// binary value's decimal expansion half to even, as glibc does); `%f`
+    /// style at precision P-1-X when P > X >= -4, else `%e` style at P-1
+    /// (two-digit minimum exponent, `E` for `%G`); trailing fraction zeros and
+    /// a bare point removed unless `#` (with `#` a point is always written);
+    /// sign `-` from the sign bit, else `+` or space from the flags; width
+    /// padded with spaces on the left, on the right with `-`, with zeros after
+    /// the sign with `0` (and no `-`).
+    pub(super) fn g_model(fmt: &str, x: f64) -> String {
+        assert!(x.is_finite(), "g_model is for finite values");
+        let s = parse(fmt);
+        let p = match s.prec {
+            None => 6,
+            Some(0) => 1,
+            Some(p) => p,
+        };
+        let a = x.abs();
+        let e = format!("{a:.*e}", p - 1);
+        let (mant, exp) = e.split_once('e').expect("exponent");
+        let xe: i64 = exp.parse().expect("exponent digits");
+        let body = if (p as i64) > xe && xe >= -4 {
+            let fp = (p as i64 - 1 - xe) as usize;
+            let mut t = format!("{a:.fp$}");
+            if s.alt && !t.contains('.') {
+                t.push('.');
+            }
+            if !s.alt {
+                strip_zeros(&mut t);
+            }
+            t
+        } else {
+            let mut m = mant.to_owned();
+            if s.alt && !m.contains('.') {
+                m.push('.');
+            }
+            if !s.alt {
+                strip_zeros(&mut m);
+            }
+            format!(
+                "{m}{}{}{:02}",
+                if s.upper { 'E' } else { 'e' },
+                if xe < 0 { '-' } else { '+' },
+                xe.unsigned_abs()
+            )
+        };
+        let sign = if x.is_sign_negative() {
+            "-"
+        } else if s.plus {
+            "+"
+        } else if s.space {
+            " "
+        } else {
+            ""
+        };
+        let len = sign.len() + body.len();
+        let pad = s.width.saturating_sub(len);
+        if s.left {
+            format!("{sign}{body}{}", " ".repeat(pad))
+        } else if s.zero {
+            format!("{sign}{}{body}", "0".repeat(pad))
+        } else {
+            format!("{}{sign}{body}", " ".repeat(pad))
+        }
+    }
+
+    /// `tostring` of a finite float: `%.14g`, plus `.0` when the text looks
+    /// like an integer (only `-` and digits), as `tostringbuff` does.
+    pub(super) fn tostring_model(x: f64) -> String {
+        let mut t = g_model("%.14g", x);
+        if t.bytes().all(|c| c == b'-' || c.is_ascii_digit()) {
+            t.push_str(".0");
+        }
+        t
+    }
+
+    /// The three floats whose `%g` text differed on macOS arm64 (run
+    /// 47290890665): exact integers whose rounding is an exact tie.
+    const MAC_FAILURES: [u64; 3] = [
+        0xc141_551e_8000_0000,
+        0xc126_85aa_0000_0000,
+        0xc11b_8ec4_0000_0000,
+    ];
+
+    /// `(format, value, glibc 2.39 text)`, generated with glibc's `snprintf`
+    /// on x86_64 Linux and hard-coded so every target is checked against it.
+    fn g_vectors() -> Vec<(&'static str, f64, &'static str)> {
+        let [a, b, c] = MAC_FAILURES.map(f64::from_bits);
+        vec![
+            ("%g", a, "-2.2718e+06"),
+            ("%+.5g", b, "-7.38e+05"),
+            ("%+.5g", c, "-4.515e+05"),
+            ("%G", a, "-2.2718E+06"),
+            ("%.14g", a, "-2271805"),
+            ("%10g", 1.5, "       1.5"),
+            ("%10g", -2_271_800.0, "-2.2718e+06"),
+            ("%10g", 1e20, "     1e+20"),
+            ("%-12g", 1.5, "1.5         "),
+            ("%-12g", -738_000.0, "-738000     "),
+            ("%-12g", 1e-5, "1e-05       "),
+            ("%012g", 1.5, "0000000001.5"),
+            ("%012g", -2_271_800.0, "-02.2718e+06"),
+            ("%012g", 1e20, "00000001e+20"),
+            ("%012g", 1e-4, "0000000.0001"),
+            ("%012g", 0.0, "000000000000"),
+            ("%012g", -0.0, "-00000000000"),
+            ("%+012g", 1.5, "+000000001.5"),
+            ("% 012g", 1.5, " 000000001.5"),
+            ("%-012g", 1.5, "1.5         "),
+            ("%-012g", -2_271_800.0, "-2.2718e+06 "),
+            ("%G", 1e20, "1E+20"),
+            ("%G", 1.5e-7, "1.5E-07"),
+            ("%.3g", 100.0, "100"),
+            ("%.3g", -738_000.0, "-7.38e+05"),
+            ("%g", 100_000.0, "100000"),
+            ("%g", 1e6, "1e+06"),
+            ("%g", 1e-4, "0.0001"),
+            ("%g", 1e-5, "1e-05"),
+            ("%g", 0.0, "0"),
+            ("%g", -0.0, "-0"),
+            ("%g", 2.5, "2.5"),
+            ("%#g", 100.0, "100.000"),
+            ("%#g", 100_000.0, "100000."),
+            ("%#g", -2_271_800.0, "-2.27180e+06"),
+            ("%#g", 0.0, "0.00000"),
+            ("%#.3g", 1e6, "1.00e+06"),
+            ("%#.3g", 100.0, "100."),
+            ("%.0g", 1.5, "2"),
+            ("%.0g", 2.5, "2"),
+            ("%.0g", 100.0, "1e+02"),
+            ("%.0g", 1e-4, "0.0001"),
+            ("%.0g", -738_000.0, "-7e+05"),
+            ("%.0g", -0.0, "-0"),
+            (
+                "%99.99g",
+                -2_271_800.0,
+                "                                                                                           -2271800",
+            ),
+            (
+                "%099g",
+                -2_271_800.0,
+                "-00000000000000000000000000000000000000000000000000000000000000000000000000000000000000002.2718e+06",
+            ),
+        ]
+    }
+
+    /// REQ-WEB-005 (KHZ 36, #305 round 4): the three floats that differed on
+    /// macOS arm64 and the width / flag / `#` interplay with the stripping,
+    /// through `string.format`, equal glibc's text on every target; the
+    /// Rust model gives the same text.
+    #[test]
+    fn req_web_005_format_g_strips_trailing_zeros_vectors() {
+        let lua = lua();
+        let fmt = format_fn(&lua);
+        for (f, x, want) in g_vectors() {
+            let got: String = fmt.call((f, x)).unwrap();
+            assert_eq!(got, want, "string.format({f:?}, {:#018x})", x.to_bits());
+            assert_eq!(g_model(f, x), want, "model {f:?} {:#018x}", x.to_bits());
+        }
+    }
+
+    /// REQ-WEB-005 (KHZ 36, #305 round 4): `tostring`, `..` and `%s` of the
+    /// three macOS floats (exact integers -2271805, -738005, -451505) are
+    /// glibc's `%.14g` text plus `.0`, and `string.format('%.14g')` of each
+    /// is glibc's text, on every target.
+    #[test]
+    fn req_web_005_tostring_of_mac_failures_is_glibc_text() {
+        let lua = lua();
+        let fmt = format_fn(&lua);
+        let tostring: Function = lua.globals().get("tostring").unwrap();
+        let concat: Function = lua
+            .load("return function(x) return x .. '' end")
+            .eval()
+            .unwrap();
+        let want = [
+            ("-2271805", "-2271805.0"),
+            ("-738005", "-738005.0"),
+            ("-451505", "-451505.0"),
+        ];
+        for (bits, (g, t)) in MAC_FAILURES.iter().zip(want) {
+            let x = f64::from_bits(*bits);
+            let got: String = fmt.call(("%.14g", x)).unwrap();
+            assert_eq!(got, g, "%.14g {bits:#018x}");
+            let got: String = tostring.call(x).unwrap();
+            assert_eq!(got, t, "tostring {bits:#018x}");
+            let got: String = concat.call(x).unwrap();
+            assert_eq!(got, t, ".. {bits:#018x}");
+            let got: String = fmt.call(("%s", x)).unwrap();
+            assert_eq!(got, t, "%s {bits:#018x}");
+            assert_eq!(tostring_model(x), t, "model {bits:#018x}");
+        }
+    }
+
+    /// The specs of the sweep: `%g`, `%G`, `%.Ng` for N in 0..=20, and the
+    /// flag / width mix.
+    pub(super) fn sweep_formats() -> Vec<String> {
+        let mut v: Vec<String> = ["%g", "%G"].iter().map(|s| (*s).to_owned()).collect();
+        v.extend((0..=20).map(|n| format!("%.{n}g")));
+        v.extend(
+            [
+                "%+.5g", "%10g", "%-12g", "%012g", "%#g", "%+012g", "% 012g", "%-012g", "%#.3g",
+                "%#.0g", "%#012.4G",
+            ]
+            .iter()
+            .map(|s| (*s).to_owned()),
+        );
+        v
+    }
+
+    /// The values of the sweep (fixed, seeded: R3, R6): exact integers
+    /// (a few digits, or digits ending in 5 so the rounding is an exact tie,
+    /// times a power of ten), short decimals (a few digits divided by a power
+    /// of ten), powers of ten, and random finite bits; both signs.
+    pub(super) fn sweep_values() -> Vec<f64> {
+        let mut r = Pcg32::seed_from_u64(0x0030_5957);
+        let mut v = vec![0.0, -0.0, f64::MAX, f64::MIN_POSITIVE, 5e-324, 1.5e-7];
+        v.extend(MAC_FAILURES.map(f64::from_bits));
+        for j in 0..=22 {
+            let p = 10f64.powi(j);
+            v.push(p);
+            v.push(1.0 / p);
+            for _ in 0..12 {
+                let digits = 1 + r.next_u32() % 7;
+                let k = f64::from(r.next_u32() % 10u32.pow(digits));
+                v.push(k * p);
+                v.push((k * 10.0 + 5.0) * p);
+                v.push(k / p);
+            }
+        }
+        for _ in 0..1500 {
+            let x = f64::from_bits(r.next_u64());
+            if x.is_finite() {
+                v.push(x);
+            }
+        }
+        let neg: Vec<f64> = v.iter().map(|x| -x).collect();
+        v.extend(neg);
+        v
+    }
+
+    fn run_sweep(check: &mut dyn FnMut(&str, f64, &str)) {
+        let lua = lua();
+        let fmt = format_fn(&lua);
+        let xs = sweep_values();
+        for f in sweep_formats() {
+            for &x in &xs {
+                let got: String = fmt.call((f.as_str(), x)).unwrap();
+                check(&f, x, &got);
+            }
+        }
+    }
+
+    /// REQ-WEB-005 (KHZ 36, #305 round 4): over the fixed sweep (exact
+    /// integers, ties, short decimals, random finite bits) and every sweep
+    /// spec (`%g`, `%G`, `%.0g`..`%.20g`, `%+.5g`, `%10g`, `%-12g`, `%012g`,
+    /// `%#g` and more), `string.format` equals the Rust model of glibc's
+    /// `%g` on every target, and `tostring` / `..` equal `%.14g` plus the
+    /// `.0` rule.
+    #[test]
+    fn req_web_005_format_g_equals_glibc_model_sweep() {
+        let mut bad = Vec::new();
+        run_sweep(&mut |f, x, got| {
+            let want = g_model(f, x);
+            if got != want && bad.len() < 20 {
+                bad.push(format!(
+                    "{f} {:#018x}: lua {got:?} model {want:?}",
+                    x.to_bits()
+                ));
+            }
+        });
+        assert!(bad.is_empty(), "{}", bad.join("\n"));
+        let lua = lua();
+        let tostring: Function = lua.globals().get("tostring").unwrap();
+        let concat: Function = lua
+            .load("return function(x) return x .. '' end")
+            .eval()
+            .unwrap();
+        for x in sweep_values() {
+            let want = tostring_model(x);
+            let t: String = tostring.call(x).unwrap();
+            assert_eq!(t, want, "tostring {:#018x}", x.to_bits());
+            let c: String = concat.call(x).unwrap();
+            assert_eq!(c, want, ".. {:#018x}", x.to_bits());
+        }
+    }
+
+    /// A random checkformat-valid `%g` / `%G` spec: each flag of `- + space #
+    /// 0` at most once in random order, an optional width (1..=99) and an
+    /// optional precision (0..=99).
+    pub(super) fn random_spec(r: &mut Pcg32) -> String {
+        let mut flags: Vec<char> = "-+ #0"
+            .chars()
+            .filter(|_| r.next_u32().is_multiple_of(3))
+            .collect();
+        for i in (1..flags.len()).rev() {
+            flags.swap(i, (r.next_u32() as usize) % (i + 1));
+        }
+        let mut s: String = std::iter::once('%').chain(flags).collect();
+        if r.next_u32().is_multiple_of(2) {
+            s.push_str(&(1 + r.next_u32() % 99).to_string());
+        }
+        if r.next_u32().is_multiple_of(2) {
+            s.push_str(&format!(".{}", r.next_u32() % 100));
+        }
+        s.push(if r.next_u32().is_multiple_of(2) {
+            'g'
+        } else {
+            'G'
+        });
+        s
+    }
+
+    /// REQ-WEB-005 (KHZ 36, #305 round 4; R11): seeded random specs with
+    /// every flag combination, widths up to 99 and precisions up to 99 on
+    /// random finite values: `string.format` stays bounded and equals the
+    /// glibc model on every target.
+    #[test]
+    fn req_web_005_format_g_random_specs_equal_glibc_model() {
+        let lua: Lua = lua();
+        let fmt = format_fn(&lua);
+        let mut r = Pcg32::seed_from_u64(0x3054);
+        let xs = sweep_values();
+        for _ in 0..4000 {
+            let f = random_spec(&mut r);
+            let x = xs[(r.next_u32() as usize) % xs.len()];
+            let got: String = fmt.call((f.as_str(), x)).unwrap();
+            assert_eq!(got, g_model(&f, x), "{f} {:#018x}", x.to_bits());
+        }
+    }
+
+    /// REQ-WEB-005 (KHZ 36, #305 round 4): a source-level guard. In
+    /// `string.format`'s `e E f g G` case (`lstrlib.c`), `khz_nonfinite2str(`
+    /// comes first, the one `l_sprintf(` is given the bare spec when
+    /// `khz_gbarespec` built one, and `khz_gstrip(` comes after it with
+    /// nothing touching `buff` afterwards; `tostringbuff` (`lobject.c`)
+    /// calls `khz_gstrip(` after `lua_number2str(` and before the `strspn`
+    /// integer check; `lkhznum.c` (code, and the comment and body of
+    /// `khz_gstrip`) has no `printf`; `luaconf.h` declares the helper.
+    #[test]
+    fn req_web_005_g_text_is_stripped_by_khz_code_after_platform_printf() {
+        let str_lib = strip_c_comments(&lua_src("lstrlib.c"));
+        let efg = {
+            let start = str_lib
+                .find("case 'e': case 'E': case 'g': case 'G': {")
+                .expect("%e %f %g case");
+            let end = str_lib[start..].find("break;").expect("end of %e case");
+            &str_lib[start..start + end]
+        };
+        let nonfinite = efg.find("khz_nonfinite2str(").expect("nonfinite helper");
+        let bare = efg.find("khz_gbarespec(").expect("bare spec in %g case");
+        let platform = efg.find("l_sprintf(").expect("l_sprintf in %e case");
+        let strip = efg.find("khz_gstrip(").expect("khz_gstrip in %e case");
+        assert!(
+            nonfinite < bare && bare < platform && platform < strip,
+            "{efg}"
+        );
+        assert_eq!(efg.matches("l_sprintf(").count(), 1, "{efg}");
+        assert_eq!(efg.matches("khz_gstrip(").count(), 1, "{efg}");
+        let call = &efg[platform..platform + efg[platform..].find(';').unwrap()];
+        assert!(
+            call.contains("bare"),
+            "the l_sprintf call takes the bare spec: {efg}"
+        );
+        let after = &efg[strip + efg[strip..].find(';').unwrap() + 1..];
+        assert!(
+            !after.contains("buff"),
+            "nothing touches buff after khz_gstrip: {efg}"
+        );
+
+        let barespec = c_function(&str_lib, "static int khz_gbarespec (");
+        assert!(barespec.contains("'#'"), "{barespec}");
+        assert!(!barespec.contains("printf"), "{barespec}");
+
+        let obj = strip_c_comments(&lua_src("lobject.c"));
+        let tsb = c_function(&obj, "static int tostringbuff (");
+        let platform = tsb.find("lua_number2str(").expect("lua_number2str");
+        let strip = tsb.find("khz_gstrip(").expect("khz_gstrip in tostringbuff");
+        let int_check = tsb.find("strspn(").expect("integer check");
+        assert!(platform < strip && strip < int_check, "{tsb}");
+        assert!(
+            tsb[strip..].contains("khz_gstrip(buff, MAXNUMBER2STR, len, LUA_NUMBER_FMT)"),
+            "{tsb}"
+        );
+
+        let raw = lua_src("lkhznum.c");
+        let num = strip_c_comments(&raw);
+        assert!(
+            !num.contains("printf"),
+            "lkhznum.c must not call any printf"
+        );
+        assert!(
+            num.contains("int khz_gstrip (char *buff, int sz, int len, const char *fmt)"),
+            "khz_gstrip definition"
+        );
+        let doc = raw
+            .find("KHZ 36 (#305 round 4)")
+            .expect("khz_gstrip comment");
+        let def = c_function(&raw[doc..], "int khz_gstrip (");
+        let whole = &raw[doc..doc + raw[doc..].find(def).unwrap() + def.len()];
+        assert!(!whole.contains("printf"), "{whole}");
+
+        let conf = strip_c_comments(&lua_src("luaconf.h"));
+        assert!(
+            conf.contains(
+                "LUAI_FUNC int khz_gstrip (char *buff, int sz, int len, const char *fmt);"
+            ),
+            "luaconf.h declares khz_gstrip"
+        );
+    }
+
+    /// The C library's `snprintf` (glibc on linux-gnu: the reference).
+    #[cfg(all(target_os = "linux", target_env = "gnu"))]
+    mod glibc_g {
+        use super::super::{format_fn, lua};
+        use super::{g_model, random_spec, sweep_formats, sweep_values, tostring_model};
+        use core::ffi::{c_char, c_int};
+        use mlua::Function;
+        use pin_core::{Pcg32, Rng, SeedableRng};
+        use std::ffi::{CStr, CString};
+
+        unsafe extern "C" {
+            fn snprintf(buf: *mut c_char, n: usize, fmt: *const c_char, ...) -> c_int;
+        }
+
+        fn glibc_text(fmt: &str, x: f64) -> String {
+            let f = CString::new(fmt).unwrap();
+            let mut buf = [0 as c_char; 256];
+            // SAFETY: `buf` is 256 bytes and `n` says so; `f` is
+            // NUL-terminated and has exactly one `%g` conversion, which
+            // takes one double.
+            let n = unsafe { snprintf(buf.as_mut_ptr(), buf.len(), f.as_ptr(), x) };
+            assert!(n >= 0 && (n as usize) < buf.len());
+            // SAFETY: snprintf NUL-terminated `buf`.
+            unsafe { CStr::from_ptr(buf.as_ptr()) }
+                .to_str()
+                .unwrap()
+                .to_owned()
+        }
+
+        /// REQ-WEB-005 (KHZ 36, #305 round 4): on linux-gnu, over the same
+        /// fixed sweep and seeded random specs, `string.format` equals the C
+        /// library's `snprintf` (so Linux output is byte-identical to the
+        /// unpatched path), the Rust model equals `snprintf` (so the model
+        /// the other targets are checked against is glibc's rule), and
+        /// `tostring` equals `snprintf("%.14g")` plus the `.0` rule.
+        #[test]
+        fn req_web_005_format_g_equals_glibc_snprintf() {
+            let lua = lua();
+            let fmt = format_fn(&lua);
+            let tostring: Function = lua.globals().get("tostring").unwrap();
+            let xs = sweep_values();
+            for f in sweep_formats() {
+                for &x in &xs {
+                    let want = glibc_text(&f, x);
+                    let got: String = fmt.call((f.as_str(), x)).unwrap();
+                    assert_eq!(got, want, "{f} {:#018x}", x.to_bits());
+                    assert_eq!(g_model(&f, x), want, "model {f} {:#018x}", x.to_bits());
+                }
+            }
+            let mut r = Pcg32::seed_from_u64(0x3054);
+            for _ in 0..4000 {
+                let f = random_spec(&mut r);
+                let x = xs[(r.next_u32() as usize) % xs.len()];
+                let want = glibc_text(&f, x);
+                let got: String = fmt.call((f.as_str(), x)).unwrap();
+                assert_eq!(got, want, "{f} {:#018x}", x.to_bits());
+                assert_eq!(g_model(&f, x), want, "model {f} {:#018x}", x.to_bits());
+            }
+            for &x in &xs {
+                let mut want = glibc_text("%.14g", x);
+                if want.bytes().all(|c| c == b'-' || c.is_ascii_digit()) {
+                    want.push_str(".0");
+                }
+                let t: String = tostring.call(x).unwrap();
+                assert_eq!(t, want, "tostring {:#018x}", x.to_bits());
+                assert_eq!(tostring_model(x), want, "model {:#018x}", x.to_bits());
+            }
+        }
+    }
+}
