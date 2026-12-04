@@ -11653,6 +11653,59 @@ sdl3" in `core-tests` and `core-tests-cross` was corrected.
 **Rationale:** every other crate stays gated now; the exclusion is one named crate, asserted by a spec_ci test.
 **Alternatives:** editing the reserved files under #91/#147's live claims (R1/overlap rule forbids); blocking #140 until both merge (loses the other checks for days); a non-gating step (would hide new regressions in every other crate).
 
+## #165 KP-071 — Ownership extensions: `src/lib.rs` and `src/tick/mod.rs`
+
+**Decision:** this unit edits `crates/pin_sim/src/lib.rs` (re-exports `ExternalScript` and
+`ScriptFactory`) and `crates/pin_sim/src/tick/mod.rs` (`deliver_edges` uses
+`Script::alloc_exempt()` / `Script::backend()`; the one Lua-fixture unit test there is gated on
+`native-backends`), which the issue's owned-path list omits. The brief made both owned.
+**Rationale:** the deliverables cannot land without them: the `Script` enum gains a cfg-gated
+variant set, so every exhaustive match on it (one is in tick) must change, and the public trait
+must be reachable from the crate root like the other `sim` items.
+**Alternatives:** matching on `Script` only inside `sim/` with a tick-side shim (still edits tick);
+not re-exporting (callers would spell `pin_sim::sim::ExternalScript` and `pin_sim::load::ScriptFactory`,
+unlike every other public `sim` item).
+
+## #165 KP-071 — Built-in loader without `native-backends`
+
+**Decision:** with `native-backends` off, `build_script` delegates to
+`pin_script::load_backend_with` and returns its error (`UnsupportedBackend` naming the entry and
+the missing pin_script feature for `.lua` / `.wasm`, the unknown-extension text otherwise). If
+another crate in the build switches pin_script's backend features on, so that call succeeds,
+pin_sim still refuses with `UnsupportedBackend(entry)`. The `pin_sim` `[[bin]]` needed no
+`required-features`: it builds and lints clean for wasm32 with the feature off.
+**Rationale:** the built-in loader must refuse what it was not built to sandbox (R11), and the error
+text stays the one pin_script defines. Wrapping a feature-unified pin_script backend as an
+external one would make pin_sim behaviour depend on unrelated crates' features.
+**Alternatives:** always `UnsupportedBackend(entry)` without calling pin_script (loses the
+feature hint in the message); wrapping the unified backend (feature-dependent behaviour).
+
+## #165 KP-071 — `apply_game_op` unknown-switch test and lib tests without the backends
+
+**Decision:** the schema requires all eight `[cabinet_switches]`, so no validated bundle can lack
+one; the `SimError::UnknownSwitch` path of `apply_game_op` is tested in-crate by clearing the
+loaded simulation's id tables. The bot-game equivalence test runs twice: with a deterministic
+external stub (no built-in backend, so it also runs without `native-backends`) and with the
+fixture's Lua rules (native only). The lib tests that load Lua bundles are gated on
+`native-backends` where they sit in owned modules (`tick`); the eight in `autoplay/bot.rs` and
+`autoplay/monitor.rs` are outside this unit's owned paths and are reported to the Orchestrator as a
+request (they fail `cargo test -p pin_sim --no-default-features --lib` with `UnsupportedBackend`).
+The load tests install `alloc_guard::CountingAlloc` as the lib test binary's global allocator so
+the `alloc_exempt` checks measure real allocations.
+**Rationale:** the test asserts exactly the documented error without a schema-invalid fixture;
+R1 forbids editing non-owned files even for a cfg line.
+**Alternatives:** a bundle with a missing cabinet key (rejected by validation before load); editing
+the autoplay tests here (outside owned paths, R1).
+
+## #165 KP-071 — Lua-fixture autoplay unit tests gated on native-backends
+
+**Decision:** the eight autoplay unit tests that load the Lua `replay_table` fixture
+(`table_plane_flipper_model_is_unchanged` in `bot.rs`; the shot-progress, shot-window and
+positionless-mech tests in `monitor.rs`) carry `#[cfg(feature = "native-backends")]`.
+**Rationale:** they need the built-in Lua backend, which is absent without the feature. They run
+unchanged in default builds and CI. Gating is the mechanism the brief prescribes for tests that need
+the built-in backends.
+**Alternatives:** an `External` stub inside these tests (rejected: it changes the tests).
 
 ## KP-072 — wasi-sdk pin and build environment for the wasm32 Lua build
 

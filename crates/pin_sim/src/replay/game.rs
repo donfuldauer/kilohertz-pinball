@@ -360,7 +360,16 @@ impl GameRecording {
     }
 }
 
-/// Applies one operation exactly as the bot does.
+/// Applies one recorded bot operation to `sim` exactly as
+/// [`GameRecording::play`] does (for drivers that step the simulation
+/// themselves, e.g. a per-tick hash dump or a web frame loop).
+///
+/// # Errors
+/// [`SimError::UnknownSwitch`] when the table lacks the cabinet switch.
+pub fn apply_game_op(sim: &mut Simulation, op: GameOp) -> Result<(), SimError> {
+    apply(sim, op)
+}
+
 fn apply(sim: &mut Simulation, op: GameOp) -> Result<(), SimError> {
     match op {
         GameOp::SetSwitch { input, closed } => sim.set_switch(input.name(), closed),
@@ -614,3 +623,7 @@ mod tests {
         }
     }
 }
+
+#[cfg(test)]
+#[path = "game_tests.rs"]
+mod external_tests;
