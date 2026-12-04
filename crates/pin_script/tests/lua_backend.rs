@@ -290,12 +290,20 @@ fn finite_work_within_budget_passes() {
     assert!(!b.is_faulted());
 }
 
+// D45 (#169 KP-075): a callback gets at most the tick's 200 000 units, so
+// each bomb must reach the 2 MiB cap within them to show `MemoryLimit`
+// rather than `BudgetExceeded`. Measured units to the cap: 64-byte strings
+// built per iteration 1 121 637 and 60 000-byte strings built per iteration
+// 308 097 (both over the allowance); one small table per iteration 120 909;
+// a 60 000-byte string built once and concatenated per iteration 67 858
+// (69 033 under the retrying `pcall`). The cap, the loops (unbounded) and
+// the assertions are unchanged.
 #[test]
 fn memory_bombs_are_aborted() {
     for src in [
-        "function on_tick() local t = {} for i = 1, 1e8 do t[i] = string.rep('x', 64) .. i end end",
-        "function on_tick() local t = {} for i = 1, 1e8 do t[i] = string.rep('x', 60000) .. i end end",
-        "function on_tick() local t = {} while true do pcall(function() for i = 1, 1e9 do t[#t + 1] = string.rep('x', 60000) .. i end end) end end",
+        "function on_tick() local t = {} for i = 1, 1e8 do t[i] = {} end end",
+        "function on_tick() local s = string.rep('x', 60000) local t = {} for i = 1, 1e8 do t[i] = s .. i end end",
+        "function on_tick() local s = string.rep('x', 60000) local t = {} while true do pcall(function() for i = 1, 1e9 do t[#t + 1] = s .. i end end) end end",
     ] {
         let mut b = small(src, 100_000_000, 2 << 20);
         let mut h = Host::new(0);
@@ -307,13 +315,17 @@ fn memory_bombs_are_aborted() {
 
 // Review (PR #5): the outer `pcall` of `pcall(pcall, f)` catches the error
 // `memabort` raises for the inner one, so the callback returns normally. The
-// recorded memory hit must still fault it and drop what it queued.
+// recorded memory hit must still fault it and drop what it queued. D45
+// (#169 KP-075): the 60 000-byte string is built once, so the bomb reaches
+// the 2 MiB cap in 69 071 units, inside the tick's 200 000 (built per
+// iteration it needs 309 358).
 #[test]
 fn memory_error_swallowed_by_nested_pcall_still_faults() {
     let src = "function on_tick()
       pinball.pulse_coil(1, 10)
       pcall(pcall, function()
-        local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 60000) .. i end
+        local s = string.rep('x', 60000)
+        local t = {} for i = 1, 1e9 do t[i] = s .. i end
       end)
     end";
     let mut b = small(src, 100_000_000, 2 << 20);
@@ -407,11 +419,14 @@ fn library_loops_are_charged() {
         "64 KiB",
     );
     // Backtracking patterns: the budget stops them first; with a huge budget
-    // the per-call step limit does.
+    // the per-call step limit does. The step limit (1 000 000 steps, 2 units
+    // each) lies beyond the 200 000 units D45 grants a tick's callbacks, so
+    // the huge-budget run is the uncounted `on_init` (D45; #169 KP-075).
     let pat = "function on_tick() string.find(string.rep('a', 30000), '.-.-.-.-b') end";
     assert_budget_fault(pat);
-    let mut b = small(pat, u32::MAX, 16 << 20);
-    Host::new(0).tick(&mut b);
+    let mut b = small(&format!("{pat} on_init = on_tick"), u32::MAX, 16 << 20);
+    let mut h = Host::new(0);
+    b.on_init(&mut h.ctx());
     assert!(
         matches!(b.last_error(), Some(ScriptError::Runtime(m)) if m.contains("pattern too complex")),
         "{:?}",
