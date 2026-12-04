@@ -34,8 +34,8 @@
 //! **Call depth.** A mutable `i32` global holds the estimated frame bytes
 //! of the active calls. Every defined function adds its weight
 //! `16 * (params + locals + max operand stack) + 64` on entry and traps
-//! (`why` = [`WHY_DEPTH`]) when the total exceeds the depth limit
-//! ([`DEPTH_LIMIT_BYTES`], 256 KiB), and subtracts it on every exit: the
+//! (`why` = `WHY_DEPTH`) when the total exceeds the depth limit
+//! (`DEPTH_LIMIT_BYTES`, 256 KiB), and subtracts it on every exit: the
 //! body sits in a wrapper block, `return` becomes a branch to it, so
 //! fallthrough, `return` and branches to the function label all pass the
 //! epilogue. A trap leaves the counter as it was; `begin` resets it. The
@@ -60,8 +60,8 @@
 //! stores, constants, select) keep their bits, as natively. Uncharged.
 //!
 //! **Start function.** The start section is removed and the start function
-//! exported ([`Names::start`]). The host instantiates (nothing runs), then
-//! calls the export; the fuel global starts at [`Config::start_fuel`]
+//! exported (`Names::start`). The host instantiates (nothing runs), then
+//! calls the export; the fuel global starts at `Config::start_fuel`
 //! (budget - 1, wasmtime's start-up `call` charge), and a fuel or depth trap
 //! in the start function leaves `why` readable.
 //!
