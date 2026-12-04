@@ -457,6 +457,7 @@ pub const KHZ_PATCHED_SOURCES: &[&str] = &[
     include_str!("../lua-5.4.9/llimits.h"),
     include_str!("../lua-5.4.9/lobject.h"),
     include_str!("../lua-5.4.9/lfunc.c"),
+    include_str!("../lua-5.4.9/lkhznum.c"),
     include_str!("../lua-5.4.9/luaconf.h"),
     include_str!("../khz-wasm/khz_wasm_shim.c"),
 ];
