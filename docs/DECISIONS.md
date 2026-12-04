@@ -12269,3 +12269,68 @@ seed's miss is seed-specific, not a regression.
 per-skill seeds or a `left_orbit` special case (rejected, R7); a larger deck inset (not needed);
 taking 450 000 ticks (rejected: no margin over the first passing value); keeping the old CLI test
 with an allow-list (rejected: it would assert the behaviour the issue removes).
+
+## #279 Fixer 2 — sky_deck Gate A2 regression
+
+**Decision:** The StuckBall of the sky_deck standard soak (seed 1, game 313, tick 132127, ball at
+rest at (168.5, 931.6, 78.5) mm on the layer-2 landing) is cured by one guide change in
+`tables/sky_deck/table.toml`: `landing_left` goes from `(155, 905) → (155, 940) → (155, 975)` to
+`(155, 905) → (157, 925) → (157, 975)` (z 65 unchanged). Nothing else in the table changes; no
+rule, solver or test assertion changes.
+
+* **Cause.** The trap is in geometry that #279 did not touch and that is identical on main
+  71e4fed: the wire `ramp_wire` ends at y 925 with its rails at z 66.7, 1.7 mm above the landing
+  (z 65), and a slow ball rolling back down the landing whose centre is exactly over the left rail
+  (x 168.5) rests on the deck against the rail's end. The upright `landing_left` on x 155 holds a
+  ball against it at exactly x 155 + 13.5 = 168.5, so a ball drifting left along the wire's end
+  stops there for good. None of the four #279 edits caused it: main plus edit (a), (b), (c) or (d)
+  alone gives 0 findings in the first 314 standard games, and game 313 diverges only through
+  chaos (edits (a) and (c) each change its trajectory, (b) and (d) leave it as on main). A probe
+  (976 balls released on the landing at x 160..190, y 929..938, small speeds, 4 s each) leaves 60
+  at rest on main and on the pre-fix branch (55 at x 168.5..168.6, 5 at x 181.5..181.6) and 5 with
+  this fix (the x 181.5 ones only).
+* **Why this shape.** Against the new guide a ball is centred about 2 mm right of the left rail,
+  so the rail's end pushes it in between both rails and it rolls down the wire. Above y 925 the
+  guide stays at x 157, clear of a ball going up the landing (x 161.5..188.5).
+  `sky_deck_rules::sky_bridge_routes_ramp_balls_by_diverter_position` (closed diverter: never on
+  layer 1) still passes. REQ-VIS-006: all four tables build and `pin_tablegen validate`, and
+  `parts::validate_visuals` reports nothing.
+* **A2.3b (median score novice < standard < expert) fails on main too.** Main 71e4fed, sky_deck,
+  1000 games, seed 1, 2 threads (`pin_sim soak` per skill, same binary sources):
+  92 700 / 87 000 / 95 500 (novice > standard). Branch before this fix: 89 700 / 83 300 / 90 600.
+  Final branch (full `scripts/gate_a2.sh`): 89 200 / 83 100 / 91 100. Same failure (novice above
+  standard) on main, so it is pre-existing and not from #279; scoring and the bot are out of
+  scope.
+* **Final sky_deck Gate A2** (`OUT=target/gate_a2_279 TABLES=sky_deck scripts/gate_a2.sh`,
+  GAMES 1000, SEED 1): every A2.0, A2.1a/b/c, A2.2a/b/c, A2.3a, A2.4/a/b/c criterion and every
+  readiness check passes; only A2.3b fails, as on main. StuckBall 0 at all three skills.
+* **Re-baselined constants** (regenerated with the unchanged generator on the final sources):
+  `crates/pin_tablegen/src/parts/tests.rs` sky_deck colliders-only `table.toml` digest
+  `(14_340, 0x6905_cffc_8468_d12e)` → `(14_340, 0xf093_8cb3_9366_6981)` (the `playfield.glb`
+  digest `(152_532, 0x56ec_0869_9d2a_274d)` does not move); `main_nodes.digests`
+  `sky_deck table.toml 14340 6905cffc8468d12e` → `… f0938cb393666981` and
+  `sky_deck node 43 visual:landing_left 040d4d66fc51addc` → `… 929f90663e8379d8`. Not moved:
+  `wasm_ports_sky_deck.rs` stays 500 000 ticks (scores 69 100 = 69 100, 2 games, `bridge_open`
+  once, unchanged); `spec_6_1_soak.rs` `SEED` stays `0x6_1A9F` (it soaks apex_circuit and passes).
+
+**Rationale:** The smallest change that removes the pocket itself, rather than one that only
+moves game 313's trajectory elsewhere. The guide keeps its role (closes the landing's left side)
+and does not overlap any layer-0 wall in plan. Three equivalent guide shapes were checked; each
+cures the probe's x 168.5 rests and keeps the closed-diverter routing: a straight lean
+(155, 905) → (158.5, 975), the kink at x 157.5 and the kink at x 157. The readiness check R6c
+(200 games, standard median ball time ≥ 25 s) sits at its threshold for this table: main 26.5 s,
+the pre-fix branch 25.1 s, the x 157.5 kink and the straight lean 24.87 s (fails), x 157 25.4 s.
+The 1000-game standard medians are main 26.6 s and final 25.7 s, and main plus any single #279
+edit gives 26.5..27.2 s. A 0.5 mm change to this guide moves the 200-game median by about 0.5 s,
+so this is sampling noise around a threshold, not a playability change. x 157 was chosen among
+the equivalent shapes because it passes the whole gate. The risk is noted for the next geometry
+change.
+
+**Alternatives:** Moving the right landing rail and the corner with `bridge_rail_lower` in to
+(192, 930), to also clear the x 181.5 rests. Rejected: a closed-diverter ramp shot at 2.2 m/s then
+reaches the upper deck (`sky_deck_rules` fails), and the x 181.5 rest is a knife-edge (a ball 1 mm
+either side rolls off), present on main and not a pocket. Lowering the wire's end below the landing
+(rejected: a step up for every ball entering the landing, and it changes the ramp's switch
+heights). Leaning the guide further, to x 162 at y 975 (rejected: it reaches into the path of a
+ball going up the landing and sends the closed-diverter shot onto the bridge). Tuning scores or
+the bot for A2.3b (out of scope; it fails identically on main).

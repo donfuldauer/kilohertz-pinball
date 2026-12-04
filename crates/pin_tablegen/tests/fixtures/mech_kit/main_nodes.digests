@@ -215,7 +215,7 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 14340 6905cffc8468d12e
+sky_deck table.toml 14340 f0938cb393666981
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] 0e529ee9012cc3d6
 sky_deck node 2 decks[1] 1361ce29301c789f
@@ -259,7 +259,7 @@ sky_deck node 39 visual:walls[15] f013d1cf9a2890b2
 sky_deck node 40 visual:walls[16] 31fef672dd25afa7
 sky_deck node 41 visual:ramp_side_left 35c535a18487e234
 sky_deck node 42 visual:ramp_side_right 458a8b78dcea92f7
-sky_deck node 43 visual:landing_left 040d4d66fc51addc
+sky_deck node 43 visual:landing_left 929f90663e8379d8
 sky_deck node 44 visual:landing_top ae77f95338dbbea0
 sky_deck node 45 visual:landing_right 63b81598c77c0e59
 sky_deck node 46 visual:bridge_rail_lower 41b79cdf1228b13f

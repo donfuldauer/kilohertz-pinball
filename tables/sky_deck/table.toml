@@ -326,12 +326,21 @@ layer = 2
 points = [[194.5, 530.0, -12.0], [194.5, 555.0, -12.0], [194.5, 580.0, -9.8], [194.5, 605.0, -7.1], [194.5, 630.0, -3.8], [194.5, 655.0, -0.2], [194.5, 680.0, 4.2], [194.5, 705.0, 9.6], [194.5, 730.0, 15.5], [194.5, 755.0, 22.7], [194.5, 780.0, 30.0], [194.5, 805.0, 36.8], [194.5, 830.0, 43.6], [194.5, 855.0, 50.7], [194.5, 880.0, 56.8], [194.5, 905.0, 60.4]]
 
 # Landing rails (layer 2, on the landing surface at z 65). Left side and
-# top closed; the right side opens onto the Sky Bridge above y 930.
+# top closed; the right side opens onto the Sky Bridge above y 930. #279
+# (Gate A2): the wire's rail ends (y 925, z 66.7, 1.7 mm above the
+# landing) can stop a slow ball coming back down the landing with its
+# centre right over a rail (x 168.5 or 181.5). Upright on x 155 the left
+# one held a ball against it exactly there (155 + 13.5 = 168.5; StuckBall
+# at (168, 932) mm in a standard soak). It now leans in from x 155 at the
+# wire's end (y 905) to x 157 at y 925 and runs up at x 157: a ball
+# against it meets the wire's end about 2 mm right of the left rail and
+# rolls in between both rails, down the wire, while a ball going up the
+# landing (x 161.5..188.5) still passes clear of it.
 [[splines]]
 id = "landing_left"
 kind = "guide"
 layer = 2
-points = [[155.0, 905.0, 65.0], [155.0, 940.0, 65.0], [155.0, 975.0, 65.0]]
+points = [[155.0, 905.0, 65.0], [157.0, 925.0, 65.0], [157.0, 975.0, 65.0]]
 
 [[splines]]
 id = "landing_top"
