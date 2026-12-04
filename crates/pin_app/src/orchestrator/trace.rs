@@ -145,21 +145,21 @@
 //! 2. One empty line, then the **frame table**: the header line
 //!    [`FRAME_HEADER`] (`frame,snap_tick,present_ns`) and one row per
 //!    presented playfield frame (0-based index in present order, the
-//!    snapshot tick it drew, its present time). On the table presenter
-//!    path (every run with a table whose playfield can be drawn directly,
-//!    the windowed harness included; `--debug-overlay` only adds debug
-//!    lines over the PBR image and does not change the presenter)
+//!    snapshot tick it drew, its present time). On both presenters
 //!    `present_ns` is the SDL clock read immediately after the playfield
 //!    `queue.present` returned, before a suboptimal surface is reconfigured
-//!    and before any other surface (backglass, score display) is drawn
-//!    ([`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)).
-//!    One limit remains: the debug presenter (`pin_render::SurfaceSet`),
-//!    used only when no table is loaded or the table presenter cannot be
-//!    used (the playfield offers no 8-bit format), lives in `pin_render`,
-//!    outside this unit, so there `present_ns` is sampled after the whole
-//!    render call: late by that frame's remaining work and, on a suboptimal
-//!    surface, one reconfigure. Frame counts on that path can shift only by
-//!    what lands in that interval. A frame counts only when the playfield
+//!    and before any other surface (backglass, score display) is drawn. The
+//!    table presenter (every run with a table whose playfield can be drawn
+//!    directly, the windowed harness included; `--debug-overlay` only adds
+//!    debug lines over the PBR image and does not change the presenter)
+//!    reads it in
+//!    [`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)'s
+//!    hook; the debug presenter (`pin_render::gpu::SurfaceSet`, used only
+//!    when no table is loaded or the table presenter cannot be used, the
+//!    playfield offering no 8-bit format) in the callback of
+//!    `SurfaceSet::render_with_present_hook`, which for a presenter-thread
+//!    playfield fires right after the frame was handed to that thread. A
+//!    frame counts only when the playfield
 //!    surface presented (a backglass-only present is not a frame here). The
 //!    bat angles each frame drew are kept in memory for the join and are
 //!    not written.
@@ -809,17 +809,21 @@ pub struct FrameTraceWriter {
 }
 
 impl FrameTraceWriter {
-    /// The trace clock (the SDL event clock), read now. The table presenter
-    /// path reads it inside the playfield hook
-    /// ([`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)),
+    /// The trace clock (the SDL event clock), read now. Both presenter paths
+    /// read it inside their playfield present hook (through
+    /// [`stamp_playfield`](Self::stamp_playfield)): the table presenter in
+    /// [`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)'s,
+    /// the debug presenter in `pin_render::gpu::SurfaceSet::render_with_present_hook`'s
+    /// (for a presenter-thread playfield, right after the hand-off), each
     /// immediately after the playfield `queue.present` returned and before
-    /// any reconfigure, and passes it to
-    /// [`presented_at`](Self::presented_at).
+    /// any reconfigure, and pass it to [`presented_at`](Self::presented_at).
+    /// The render loop reads it directly only as the unused fallback of a
+    /// frame whose playfield did not present.
     pub fn now_ns(&self) -> u64 {
         (self.clock)()
     }
 
-    /// The playfield hook's body on the table presenter path: when
+    /// The playfield present hook's body on both presenter paths: when
     /// `status` is [`SurfaceStatus::Presented`](pin_render::gpu::SurfaceStatus::Presented)
     /// (the playfield slot presented, the predicate of
     /// `pin_render::gpu::paced_by`) and `stamp` is still empty, stores
@@ -831,14 +835,13 @@ impl FrameTraceWriter {
         }
     }
 
-    /// Records one render-loop iteration that drew `snap`. Reads the trace
-    /// clock first (call it right after the render call returned) and
-    /// calls [`presented_at`](Self::presented_at) with it. Used where the
-    /// playfield's own present time cannot be read: the debug presenter
-    /// (`pin_render::SurfaceSet`), used only when no table is loaded or the
-    /// table presenter cannot be used; `present_ns` is then late by the
-    /// frame's remaining work and, on a suboptimal surface, one
-    /// reconfigure. `--debug-overlay` does not select it.
+    /// Records one render-loop iteration that drew `snap`, presented now:
+    /// reads the trace clock and calls [`presented_at`](Self::presented_at)
+    /// with it. The render loop does not use it: both presenters (table
+    /// and debug) stamp the playfield's present in their present hook
+    /// ([`stamp_playfield`](Self::stamp_playfield)) and call
+    /// `presented_at`. It serves callers that have no present hook and
+    /// call it at the present itself.
     pub fn presented(&mut self, playfield_presented: bool, snap: &FrameStateSnapshot) -> bool {
         let present_ns = (self.clock)();
         self.presented_at(playfield_presented, snap, present_ns)
@@ -1076,6 +1079,13 @@ fn release_bounds(inputs: &[InputRecord]) -> Vec<Option<ReleaseBound>> {
 /// press's SDL timestamp; `frame + 1` for a press before the first
 /// presented frame: the raw count starts from the press, `move_tick` only
 /// selects the frame). `frames` must be in present order.
+///
+/// Complexity: moves are looked up through an index by `seq` (the first
+/// record of a duplicated `seq` wins), and each press searches only the
+/// frames from the first with `snap_tick >= move_tick` up to the first the
+/// release bound no longer admits. Both cuts need `frames` non-decreasing
+/// in `snap_tick`, which is checked once per call; otherwise the join falls
+/// back to a full linear scan per press. The output is identical either way.
 pub fn join_trace(
     inputs: &[InputRecord],
     moves: &[MoveRecord],
@@ -1083,18 +1093,33 @@ pub fn join_trace(
     bindings: &FlipperBindings,
 ) -> Vec<TraceRow> {
     let releases = release_bounds(inputs);
+    let mut index: std::collections::BTreeMap<u64, &MoveRecord> = std::collections::BTreeMap::new();
+    for m in moves {
+        // Lookup-only; the first record of a `seq` wins, as `find` did.
+        index.entry(m.seq).or_insert(m);
+    }
+    let sorted = frames.windows(2).all(|w| w[0].snap_tick <= w[1].snap_tick);
     inputs
         .iter()
         .zip(releases)
         .map(|(r, release)| {
-            let mv = moves.iter().find(|m| m.seq == r.seq);
+            let mv = index.get(&r.seq).copied();
             let move_tick = mv.map(|m| m.move_tick);
             let drawn = mv.and_then(|m| {
-                frames.iter().find(|f| {
+                let eligible = |f: &&FrameRecord| {
                     f.snap_tick >= m.move_tick
                         && ReleaseBound::admits(release, f.snap_tick)
                         && raised(&f.angles, m.mask, bindings, &m.base)
-                })
+                };
+                if sorted {
+                    let start = frames.partition_point(|f| f.snap_tick < m.move_tick);
+                    frames[start..]
+                        .iter()
+                        .take_while(|f| ReleaseBound::admits(release, f.snap_tick))
+                        .find(eligible)
+                } else {
+                    frames.iter().find(eligible)
+                }
             });
             TraceRow {
                 input: *r,
@@ -1481,6 +1506,219 @@ mod tests {
         let mut b = FlipperBindings::new();
         b.bind(CabinetInput::LeftFlipper, 0);
         b
+    }
+
+    /// The pre-#199 join, verbatim, as the reference for the indexed one.
+    fn join_trace_linear(
+        inputs: &[InputRecord],
+        moves: &[MoveRecord],
+        frames: &[FrameRecord],
+        bindings: &FlipperBindings,
+    ) -> Vec<TraceRow> {
+        let releases = release_bounds(inputs);
+        inputs
+            .iter()
+            .zip(releases)
+            .map(|(r, release)| {
+                let mv = moves.iter().find(|m| m.seq == r.seq);
+                let move_tick = mv.map(|m| m.move_tick);
+                let drawn = mv.and_then(|m| {
+                    frames.iter().find(|f| {
+                        f.snap_tick >= m.move_tick
+                            && ReleaseBound::admits(release, f.snap_tick)
+                            && raised(&f.angles, m.mask, bindings, &m.base)
+                    })
+                });
+                TraceRow {
+                    input: *r,
+                    move_tick,
+                    frame: drawn.map(|f| f.frame),
+                    frame_snap_tick: drawn.map(|f| f.snap_tick),
+                    present_ns: drawn.map(|f| f.present_ns),
+                    frames_to_photon: drawn.map(|f| frames_to_photon(frames, r.sdl_ts_ns, f.frame)),
+                }
+            })
+            .collect()
+    }
+
+    /// A small deterministic generator (splitmix64).
+    struct Gen(u64);
+
+    impl Gen {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_C7C4);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+
+        /// An angle in [-0.5, 0.5) rad.
+        fn angle(&mut self) -> f32 {
+            (self.below(1000) as f32) / 1000.0 - 0.5
+        }
+    }
+
+    /// Bindings of the large traces: three inputs, one negative sweep.
+    fn mixed_bindings() -> FlipperBindings {
+        let mut b = FlipperBindings::new();
+        b.bind(CabinetInput::LeftFlipper, 0);
+        b.bind(CabinetInput::RightFlipper, 1);
+        b.bind(CabinetInput::LeftUpper, 2);
+        b.set_negative_sweep(2, true);
+        b
+    }
+
+    /// A deterministic synthetic trace: `presses` inputs of three kinds over
+    /// ticks that advance by 0..3 (same-tick re-presses included), moves for
+    /// most presses (some missing, some with a duplicate seq), and `n_frames`
+    /// frames with random angles so bats rise and fall back. With
+    /// `monotone == false` the frame snapshot ticks are shuffled locally.
+    fn synthetic(
+        seed: u64,
+        presses: usize,
+        n_frames: usize,
+        monotone: bool,
+    ) -> (Vec<InputRecord>, Vec<MoveRecord>, Vec<FrameRecord>) {
+        let mut g = Gen(seed);
+        let kinds = [
+            CabinetInput::LeftFlipper,
+            CabinetInput::RightFlipper,
+            CabinetInput::LeftUpper,
+        ];
+        let mut inputs = Vec::new();
+        let mut moves = Vec::new();
+        let mut tick = 1u64;
+        let mut held = [false; 3];
+        for seq in 0..(presses * 2) as u64 {
+            tick += g.below(3);
+            let k = g.below(3) as usize;
+            // Mostly alternate press/release per input; sometimes repeat.
+            let down = if g.below(8) == 0 { held[k] } else { !held[k] };
+            held[k] = down;
+            let mut r = rec(seq, seq * 1000 + g.below(900), tick);
+            r.input = kinds[k];
+            r.down = down;
+            inputs.push(r);
+            if down && g.below(10) != 0 {
+                let mut base = [0.0; MAX_FLIPPERS];
+                for b in base.iter_mut().take(3) {
+                    *b = g.angle() * 0.1;
+                }
+                let m = MoveRecord {
+                    seq,
+                    move_tick: tick + g.below(3),
+                    mask: (1 + g.below(7)) as u16,
+                    base,
+                };
+                moves.push(m);
+                if g.below(20) == 0 {
+                    // A duplicate seq with different contents, later.
+                    let mut d = m;
+                    d.move_tick += 5;
+                    d.mask = 7;
+                    moves.push(d);
+                }
+            }
+        }
+        let mut frames = Vec::new();
+        let mut snap = 1u64;
+        for f in 0..n_frames as u64 {
+            snap += g.below(2);
+            let mut angles = [0.0; MAX_FLIPPERS];
+            for a in angles.iter_mut().take(3) {
+                *a = g.angle();
+            }
+            frames.push(FrameRecord {
+                frame: f,
+                snap_tick: snap,
+                present_ns: f * 16_000_000 + 5,
+                angles,
+            });
+        }
+        if !monotone {
+            for i in 1..frames.len() {
+                if g.below(7) == 0 {
+                    let t = frames[i - 1].snap_tick;
+                    frames[i].snap_tick = t.saturating_sub(g.below(4));
+                }
+            }
+        }
+        (inputs, moves, frames)
+    }
+
+    /// REQ-LAT-003: the indexed join equals the linear reference, row for
+    /// row, on a large synthetic trace.
+    #[test]
+    fn join_trace_matches_linear_reference_on_large_trace() {
+        let b = mixed_bindings();
+        for seed in 1..=3 {
+            let (inputs, moves, frames) = synthetic(seed, 2500, 30_000, true);
+            assert!(frames.windows(2).all(|w| w[0].snap_tick <= w[1].snap_tick));
+            let rows = join_trace(&inputs, &moves, &frames, &b);
+            assert_eq!(rows, join_trace_linear(&inputs, &moves, &frames, &b));
+            assert_eq!(rows.len(), inputs.len());
+            // The trace exercises both matched and unmatched presses.
+            assert!(rows.iter().any(|r| r.frame.is_some()));
+            assert!(rows.iter().any(|r| r.move_tick.is_none()));
+            assert!(
+                rows.iter()
+                    .any(|r| r.move_tick.is_some() && r.frame.is_none())
+            );
+        }
+    }
+
+    /// REQ-LAT-003: with the first record of a duplicated move `seq` winning,
+    /// the indexed join equals the linear reference.
+    #[test]
+    fn join_trace_duplicate_move_seq_first_wins() {
+        let inputs = vec![rec(5, 100, 10)];
+        let moves = vec![mv0(5, 10), mv0(5, 99)];
+        let frames = vec![shown(0, 10, 1), shown(1, 99, 2)];
+        let b = left0();
+        let rows = join_trace(&inputs, &moves, &frames, &b);
+        assert_eq!(rows[0].move_tick, Some(10));
+        assert_eq!(rows[0].frame, Some(0));
+        assert_eq!(rows, join_trace_linear(&inputs, &moves, &frames, &b));
+    }
+
+    /// REQ-LAT-003: frames whose `snap_tick` is not non-decreasing take the
+    /// linear fallback and still equal the reference.
+    #[test]
+    fn join_trace_non_monotone_frames_use_fallback() {
+        let b = mixed_bindings();
+        for seed in 11..=13 {
+            let (inputs, moves, frames) = synthetic(seed, 400, 4000, false);
+            assert!(frames.windows(2).any(|w| w[0].snap_tick > w[1].snap_tick));
+            let rows = join_trace(&inputs, &moves, &frames, &b);
+            assert_eq!(rows, join_trace_linear(&inputs, &moves, &frames, &b));
+            assert!(rows.iter().any(|r| r.frame.is_some()));
+        }
+    }
+
+    /// REQ-LAT-003: empty inputs, moves or frames give the reference result.
+    #[test]
+    fn join_trace_empty_inputs_moves_frames() {
+        let b = left0();
+        let inputs = vec![rec(1, 100, 10)];
+        let moves = vec![mv0(1, 10)];
+        let frames = vec![shown(0, 10, 1)];
+        assert!(join_trace(&[], &[], &[], &b).is_empty());
+        assert!(join_trace(&[], &moves, &frames, &b).is_empty());
+        for (m, f) in [
+            (&moves[..], &[][..]),
+            (&[][..], &frames[..]),
+            (&[][..], &[][..]),
+        ] {
+            let rows = join_trace(&inputs, m, f, &b);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows, join_trace_linear(&inputs, m, f, &b));
+            assert_eq!(rows[0].frame, None);
+        }
     }
 
     /// A snapshot at `tick` without bats.
@@ -2830,6 +3068,35 @@ mod tests {
         assert_eq!(reads(), r0 + 3);
         let t = c.collect(0);
         assert_eq!(t.frames, vec![frame(0, 7, 1234), frame(1, 9, 999)]);
+    }
+
+    /// REQ-LAT-003 (#198): the render loop's stamp-then-`presented_at`
+    /// sequence (both presenters: the present hook stamps, the loop
+    /// records after the whole render call) writes the hook's time into the
+    /// frame row, not the later clock read at the end of the render call;
+    /// a frame whose playfield did not present writes no row.
+    #[test]
+    fn req_lat_003_frame_row_has_the_present_hook_time() {
+        use pin_render::gpu::SurfaceStatus as S;
+        // The render loop's tail after the render call (threads.rs).
+        fn record(fw: &mut FrameTraceWriter, stamp: Option<u64>, paced: bool, tick: u64) -> bool {
+            let present_ns = stamp.unwrap_or_else(|| fw.now_ns());
+            fw.presented_at(paced, &at(tick), present_ns)
+        }
+        set_now(0);
+        let (c, _sim, mut fw) = latency_trace(FlipperBindings::new(), now);
+        // Frame 0: the playfield presents at 100; the secondary surfaces'
+        // work runs on to 500 before the render call returns.
+        let mut stamp = None;
+        set_now(100);
+        fw.stamp_playfield(&mut stamp, S::Presented);
+        set_now(500);
+        assert!(record(&mut fw, stamp, true, 3));
+        // Frame 1: the playfield did not present (no hook call).
+        set_now(900);
+        assert!(!record(&mut fw, None, false, 4));
+        let t = c.collect(1_000);
+        assert_eq!(t.frames, vec![frame(0, 3, 100)]);
     }
 
     /// One engine's collected trace: `presses` presses (seq 0..), press

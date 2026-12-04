@@ -12116,3 +12116,48 @@ unchanged.
 
 (closed edge at 1500: 2063 = K(1500); l < 64: closed edge and `on_tick` can fault with no work, K(l) not measurable.) The brief's expectation "pooled boundary = K(1 000)" holds for the closed edge and `on_tick`, not for the open edge: a lone callback at `instruction_budget = 1 000` survives its first hook (charge 1 000 is not over 1 000) and dies at the second (K = 1 999), whereas a pooled callback granted fewer than 1 000 dies at the first hook (boundary 999). So the model uses the pooled boundary itself, which never lets through a callback the implementation kills and never kills one it passes, and lies within one interval below `K(1 000)` (asserted). The overshoot beyond the grant stays under one hook interval, as the existing entry states. Open edges in the property test cost at most 800 + base units, so the difference was not reachable by the generator, but the model is exact anyway. `PROPTEST_CASES` does not override the in-source `with_cases(24)`; 500-case runs used a temporary edit (reverted).
 **Alternatives:** Lower the pooled hook interval to the grant in the implementation (rejected in the existing entry: it changes KP-047's hook contract and production ticks never get near it). `prop_assume!`-ing the 64..1 000 window away (discards the cases that found the defect). Widening the model to "anywhere within one interval" (rejected: the pooled behaviour is exactly predictable). Using `K(1 000)` as the brief proposed (wrong by 1 000 units for open edges).
+## #198 — Debug presenter present stamp via render_with_present_hook
+
+**Decision:**
+- `pin_render::gpu::SurfaceSet` gains a separate method,
+  `render_with_present_hook(lines, camera, hooks, on_playfield_present: &mut dyn FnMut())`.
+  `render_with` calls it with an empty closure, and `render` still calls `render_with`. The
+  callback fires at most once per call, for the first playfield-role slot whose status is
+  `Presented`. The internal `PlayfieldPresentOnce` helper does that bookkeeping. The GPU lock is
+  never held during the call.
+- **Direct playfield.** The callback runs right after `queue.present` returns, before a
+  suboptimal reconfigure and before any later slot is drawn.
+- **Presenter-thread playfield.** The callback runs right after `try_send` of the frame
+  succeeds. The hand-off counts as the present, as `SurfaceStatus::Presented` already means for
+  that slot. A failed send (`Busy` or `Skipped`) does not fire it.
+- **Render loop.** The `Presenter::Debug` arm in `threads.rs` now uses this method for all four
+  render variants. Its callback calls `FrameTraceWriter::stamp_playfield` only when a trace is on,
+  and the arm records with `presented_at`, the same shape as the table arm.
+- **`FrameTraceWriter::presented()`.** It is kept, with a doc saying the render loop no longer
+  uses it. Its tests stay as they are.
+- This supersedes the "one remaining limit" of "#82 — Review round 1: present time and trace write
+  placement kept". The debug-presenter `present_ns` is no longer late by the frame's remaining
+  work.
+
+**Rationale:**
+- **Separate method.** `SurfaceFrameHooks` is a public extension point. pin_app wraps it
+  (`MenuDebugHooks`, the profiler's hooks), and each wrapper would have to forward a new method,
+  or a wrapper that forgot would silently drop the stamp. A separate `&mut dyn FnMut()` argument
+  touches no implementor. It cannot be lost by a wrapper and needs no boxing (R4 spirit).
+- **Presenter-thread semantics.** Counting the hand-off keeps the hook consistent with
+  `paced_by` and with the status the set already reports. The real present happens on another
+  thread with no return path to the render loop inside the frame.
+- **Keeping `presented()`.** It is a small, correct public helper with existing tests. Removing it
+  would mean deleting or rewriting those tests for no behavioural gain.
+
+**Alternatives:**
+- Add an `on_playfield_present` method to `SurfaceFrameHooks`. Rejected: every wrapper would need
+  forwarding, and a wrapper that missed it would silently lose the stamp.
+- Return the present time from `render_with`. That puts a clock policy inside pin_render and
+  changes the return type of a public method.
+- Remove `FrameTraceWriter::presented()` and its tests. That was allowed but gains nothing.
+
+## #198 tester — Cargo.toml test stanza and secondary-only sub-case
+**Decision:** Added one `[[test]]` stanza (`spec_kp095_present_hook_gpu`, `harness = false`, `required-features = ["gpu-tests"]`) to `crates/pin_render/Cargo.toml`, the only edit to that file. The playfield is always a direct surface in the test; the presenter-thread path is exercised on the secondary (`force_presenter_thread`). The brief's 2c (secondary drawn while the playfield does not present) is checked opportunistically: with the playfield minimised, five frames with a requested backglass redraw assert that no `Present` occurs.
+**Rationale:** The brief authorises the stanza. A secondary-only frame cannot be arranged deterministically (a hidden playfield also stops the secondary in the existing hook test), so the check is "no Present whenever the playfield does not present".
+**Alternatives:** Forcing a `Busy` playfield (needs a stalled presenter, timing dependent); rejected under R6.

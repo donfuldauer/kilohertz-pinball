@@ -61,5 +61,10 @@ harness = false
 required-features = ["gpu-tests"]
 
 [[test]]
+name = "spec_kp095_present_hook_gpu"
+harness = false
+required-features = ["gpu-tests"]
+
+[[test]]
 name = "gpu_context_concurrency"
 required-features = ["gpu-tests"]
