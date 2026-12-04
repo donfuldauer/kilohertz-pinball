@@ -11706,3 +11706,140 @@ positionless-mech tests in `monitor.rs`) carry `#[cfg(feature = "native-backends
 unchanged in default builds and CI. Gating is the mechanism the brief prescribes for tests that need
 the built-in backends.
 **Alternatives:** an `External` stub inside these tests (rejected: it changes the tests).
+
+## KP-072 — wasi-sdk pin and build environment for the wasm32 Lua build
+
+**Decision:** The browser build of the vendored Lua (KHZ 29) uses wasi-sdk 32 (clang 22.1.0-wasi-sdk), the spike's pin: `https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-32/wasi-sdk-32.0-x86_64-linux.tar.gz`, sha256 `55fc523ebfbc98f69d1034fcfcb83d1ff5610cd9ab7eceef6cd097a30ba4ef93`. It is installed outside the repository and never committed. Environment for `cargo build --target wasm32-unknown-unknown -p pin_script --no-default-features --features lua`: `CC_wasm32_unknown_unknown=$WASI_SDK/bin/clang`, `AR_wasm32_unknown_unknown=$WASI_SDK/bin/llvm-ar`, `KHZ_WASI_SYSROOT=$WASI_SDK/share/wasi-sysroot`, optionally `KHZ_WASM_LEGACY_EH=true|false` (default `true`). For the module: `RUSTFLAGS="-C target-feature=+simd128 -C link-arg=-zstack-size=4194304"`. For wasm32-wasip1 test builds, additionally `CC_wasm32_wasip1`, `AR_wasm32_wasip1` (the same tools) and `RUSTFLAGS="-L native=$KHZ_WASI_SYSROOT/lib/wasm32-wasip1"`. wasi-sdk 25 (LLVM 19) is the oldest usable fallback.
+**Rationale:** LLVM >= 19 is needed for the `__wasm_setjmp` ABI of wasi-libc's `libsetjmp`; the system clang (18.1.3) is too old. wasi-sdk 32 is the version the spike measured, and with it the module imports nothing and every evidence run of KP-072 passed.
+**Alternatives:** A system LLVM 19+ with a separately built wasi-libc (two pins instead of one). Emscripten (a different libc and its own JS runtime, against REQ-WEB-011's "imports only from its wasm-bindgen glue").
+
+## KP-072 — wasip1 test builds keep exnref exception handling
+
+**Decision:** The existing `wasi` arm of `third_party/lua-src/src/lib.rs` is unchanged: it keeps exnref EH (`-wasm-use-legacy-eh=false`), and the wasm32-wasip1 Lua suites are built with it. Node v22.23.5 (V8 12.4.254.21) instantiates and runs these modules without `--experimental-wasm-exnref` (checked: `spec_faults` contains `try_table` and its 48 tests, which throw through `longjmp`, pass).
+**Rationale:** The brief's fallback (make the wasi arm honour `KHZ_WASM_LEGACY_EH`) was only needed if Node could not run exnref. It can, so the native-adjacent wasip1 arm keeps its behaviour and no new knob reaches it.
+**Alternatives:** Make the wasi arm honour `KHZ_WASM_LEGACY_EH` anyway (an unneeded change to an arm no product build uses). Run Node with `--experimental-wasm-exnref` (not needed).
+
+## KP-072 — KHZ_WASM_LEGACY_EH accepts only "true" or "false"
+
+**Decision:** `KHZ_WASM_LEGACY_EH` unset means `true` (legacy EH, `try`); exactly `true` or `false` is accepted; any other value (`1`, `TRUE`, an empty string, a trailing newline) fails the build with "KHZ_WASM_LEGACY_EH must be "true" or "false", not …". The parsing is the pure function `legacy_eh_value`, unit-tested without touching the process environment.
+**Rationale:** The value is passed to LLVM as `-wasm-use-legacy-eh=<value>`. A typo must not silently select the other EH encoding: REQ-WEB-011 requires legacy EH only, and a module with `try_table` fails to instantiate in browsers without exnref. Failing at build time is the cheapest place to catch it.
+**Alternatives:** Pass the value through unchecked, as the spike did (LLVM's own parser accepts `1`/`0` and errors late with an unclear message). Treat anything but `false` as `true` (hides typos).
+
+## KP-072 — The shim also keeps wasi-libc's __stdio_exit destructor out
+
+**Decision:** `khz-wasm/khz_wasm_shim.c` defines a no-op `__stdio_exit_needed` in addition to the spike's stubs. Measured with wasi-sdk 32: with only the spike's stubs the module still linked `__stdio_exit` (`snprintf` → `vfprintf` → `__towrite` → `__stdio_exit_needed`, and `strtod` → `__uflow` → `__toread`, shown by `wasm-ld --trace-symbol`), and wasm-ld wrapped every export (`khz_run.command_export`) in a call to `__wasm_call_dtors`, which ran `__stdio_exit` after every call. With the no-op, `__stdio_exit` is absent and `__wasm_call_dtors` calls only libc's empty `dummy`. The wrappers themselves remain: wasm-ld resolves `__wasm_call_dtors` from wasi-libc's `exit.c` whenever libc is linked and no user code calls `__wasm_call_ctors`. All 16 WASI stubs are kept: without them the module imports `clock_time_get`, `fd_close`, `fd_seek` and `fd_write` from `wasi_snapshot_preview1`; the other 12 are unreferenced today and cost nothing (wasm-ld drops unreferenced functions), but keep a later libc reference from turning into a host import.
+**Rationale:** The brief asks the shim to keep the FILE machinery and the `__stdio_exit` destructor out, and to check each import in the final module rather than copy the spike. Formatting into and parsing from memory needs no flush, and no FILE is ever opened.
+**Alternatives:** Reference `__wasm_call_ctors` from the shim so wasm-ld makes no wrappers (then constructors are never run automatically; fragile once wasm-bindgen is added). Accept the flush after every export (wasted work on every engine call).
+
+## KP-072 — Budget-edge reference numbers
+
+**Decision:** The KHZ 31 comment and table row quote the numbers measured on this tree: with the old pointer-size `LUAL_BUFFERSIZE`, wasm32 fit `table.concat` of 700 bytes 810 times (the spike measured 815 on its older tree), against 2091 natively; with 1024 the eight probes are equal (2091 / 1092 / 1436 / 47 / 1483 / 4997 / 33664 / 16832) natively, on wasm32-wasip1 under node:wasi and in the wasm32-unknown-unknown module itself.
+**Rationale:** The brief makes native the reference and asks to report measured values; the documentation should state what this tree does.
+**Alternatives:** Keep the spike's 815 (not reproducible on this tree).
+
+## KP-072 — Running lua-src's unit tests outside the workspace
+
+**Decision:** `cargo test --manifest-path third_party/lua-src/Cargo.toml` fails ("current package believes it's in a workspace when it's not"), and lua-src's `Cargo.toml` and the root `Cargo.toml` are not this unit's to edit. The tests run through a scratch manifest outside the repository whose `[lib] path` is the real `third_party/lua-src/src/lib.rs`, with `cc` pinned to the lockfile's version, a `ucid = []` feature and an empty `[workspace]`: `cargo test` and `cargo clippy --all-targets -- -D warnings` in that directory. `include_str!` paths are relative to `lib.rs`, so the real sources are compiled.
+**Rationale:** Runs the committed code unchanged without touching non-owned manifests.
+**Alternatives:** Add `third_party/lua-src` to `workspace.exclude` in the root `Cargo.toml` (would make the brief's command work; reported as a request to the Orchestrator). Copy lua-src to a scratch directory (tests a copy, not the committed file).
+
+## KP-072 — Two KP-068 string-cache tests fail on wasm32 (not caused by this unit)
+
+**Decision:** Not fixed in this unit; reported as a request for a new work unit. On wasm32-wasip1 under node:wasi, `lua_addr_free::d9_string_cache_units_do_not_depend_on_name_creation_order` (49-byte names: units 87924 forward vs 87923 reverse) and `spec_lua_addr_free::d9_string_cache_independent_of_creation_order` (Suffix probe: heap 46604 vs 46697 bytes) fail. The same two fail identically with the old `LUAL_BUFFERSIZE` (scratch build), so they do not come from KHZ 31 or the sorted source list. Every other test of those two suites passes except the five cross-process tests, which need a child process. The S2 suite list of the brief passes in full.
+**Rationale:** On wasm32 something in the string cache or heap accounting still depends on the creation order of the metatable names (KHZ 37 / KP-068 territory). The fix belongs in the Lua core files this unit may not touch (`lstring.c` and friends), and REQ-WEB-005 parity needs it before the browser version ships.
+**Alternatives:** Patch `lstring.c` here (outside the owned paths, R1). Leave it unreported (it is a platform dependency of the kind S2/S8 found invisible to native tests).
+
+## KP-072 — Independent Tester: the pinned Wasm feature list of the module audit
+
+**Decision:** `third_party/lua-src/khz-wasm/spec/audit_wasm.rs` validates the audit module with wasmparser 0.261.0 and exactly these features: mutable globals, saturating float-to-int, sign extension, reference types (with overlong `call_indirect`), multi-value, bulk memory, SIMD (`+simd128`), floats, the GC type gate (funcref/externref only), exceptions and legacy exceptions. Relaxed SIMD, threads, tail calls, memory64, multi-memory, GC, extended-const, function references and every other proposal are off. The exnref-only operators `try_table` and `throw_ref` are rejected by an operator scan, and at least one legacy `try` is required.
+**Rationale:** REQ-WEB-011 requires validation "with the pinned feature list" but no list is written down; SPEC §2.4 pins `-C target-feature=+simd128` and forbids relaxed SIMD. The list is rustc 1.97's default wasm32 feature set plus `+simd128` plus Wasm EH. wasmparser gates the tag section and `throw` (shared by legacy EH and exnref) on the `exceptions` feature, so that flag must be on; the exnref ban is therefore enforced by the operator scan, which the mutation checks show (a module with one `try_table` fails, a module built with `KHZ_WASM_LEGACY_EH=false` fails).
+**Alternatives:** wasmparser's default feature set (rejected: accepts relaxed SIMD, threads, GC and exnref). Validating without `exceptions` (rejected: rejects every module that uses legacy EH's `throw`).
+
+## KP-072 — Independent Tester: newer Lua suites are part of the wasip1 run
+
+**Decision:** `run_wasip1_suites.sh` builds and runs `lua_addr_free` and `spec_lua_addr_free` on wasm32-wasip1 when they build, in addition to the S2 §12 suites and this unit's spec tests, and any failure in them fails the script. The script reports the S2 §12 set and the newer suites separately so the 204-test criterion can be read on its own.
+**Rationale:** The brief lists them ("any newer Lua-only suite that builds"), and R10 forbids weakening a check to get green: a platform dependency these suites expose must stay visible.
+**Alternatives:** Run only the S2 §12 list (hides a found wasm32 difference). Skip the failing cases (R10).
+
+## KP-072 — Independent Tester: layout of the directory-order check
+
+**Decision:** `order_independence.sh` copies the whole repository (without `target/` and `.git`) into each root, makes the scratch crate the root itself (`<root>/Cargo.toml`, with `<root>/repo` excluded from its workspace), and passes `--remap-path-prefix` through a `RUSTC_WRAPPER` (`rustc_remap.sh`) rather than `RUSTFLAGS`. Archive members are compared by file name without cc's `<16 hex>-` directory-hash prefix.
+**Rationale:** Measured: with `pin_script` outside the scratch crate's root, cargo hashed the path dependency by its absolute path, so every `-C metadata` hash, symbol name and the code and data sections differed between the ext4 and tmpfs builds (587357 vs 587278 bytes) even though the Lua archives were identical; that is a property of the test harness, not of the Lua build. With the layout above both modules are byte-identical. cc's object prefix hashes the absolute source directory, so it differs between roots by construction.
+**Alternatives:** Copy only `lua-src` (the brief's wording; rejected because the module bytes then differ for reasons unrelated to directory order). Comparing only the Lua archives (rejected: the acceptance criterion is module bytes).
+
+## #147 — Receipt stamp and first eligible tick in the windowed trace
+
+**Decision:** This entry supersedes two statements in check a of "#82 — Windowed latency check
+definitions": that "the applying tick is the first executed tick that received it" is verified
+only by the deterministic SimLoop tests and not by the windowed run, and that "the trace has no
+receipt time to tell a late arrival from a skipped one; the rest is tracked in a follow-up
+work-unit issue: the platform forwarder's receipt stamp in the trace". The coil-energisation
+follow-up in that entry still stands. The rest of #82 (tolerance, stall, coil bound) is
+unchanged.
+- **Stamp.** With `--latency-trace`, the main-thread forwarder
+  (`EventForwarder::enable_receipt_stamps(sdl_now_ns)`) reads the SDL clock each time it pushes an
+  event into the input ring. For a retained release this is the retry push that succeeds, not the
+  original SDL event. The stamp goes into a parallel side ring of `u64` with capacity
+  `INPUT_RING_CAPACITY + 4` (1,028). `InputEvent` and every other `pin_core` contract are
+  unchanged.
+- **Order.** The producer checks that the input ring is not full, pushes the stamp, then pushes the
+  event. The sim thread's trace writer (`SimTraceWriter::set_receipt_stamps`) pops the event, then
+  pops its stamp in `delivered`, for every delivered event (buttons and axes) before the button
+  filter. A popped event therefore always has its stamp in the side ring. Between the event pop and
+  the stamp pop, the side ring holds at most one stamp more than the input ring holds events, so
+  `+4` means the side ring is never full while the input ring has room. A full input ring takes
+  neither the event nor its stamp, and the existing retain and drop rules apply. With stamping
+  disabled (the default), nothing changes.
+- **Columns.** `received_sdl_ns`, `first_eligible_tick` and `buffer_deferred` are appended after
+  `frames_to_photon`, so an event row has 19 fields. Every earlier column keeps its name and
+  position.
+  - `received_sdl_ns` is the stamp. With no stamp source, or if the side ring is unexpectedly
+    empty, it falls back to `sdl_ts_ns` and nothing is counted.
+  - `first_eligible_tick` is the first executed tick E with `drain_E >= received_sdl_ns` and
+    `end_E >= sdl_ts_ns`. It uses each tick's true drain, including on `stall = 1` rows, whose
+    drain columns carry the stall window. It is capped at `apply_tick`.
+  - `buffer_deferred` is 1 when `first_eligible_tick < apply_tick` and every executed tick from it
+    to `apply_tick - 1` delivered exactly `INPUT_BUFFER_CAPACITY` (256) events.
+- **Writer-side derivation.** The writer derives both values from a fixed history of the 16 most
+  recent executed ticks (tick, end, true drain, events delivered, counted in `delivered`) and
+  never edits `orchestrator/mod.rs`. If the first eligible tick is older than the history, the
+  oldest tick in the history is used. That case cannot occur with a 1,024-slot ring.
+- **Verdict (check a).** A press fails in three cases:
+  - `apply_tick > first_eligible_tick` and not `buffer_deferred`. The message contains
+    `first eligible tick` and names the press and both ticks.
+  - `first_eligible_tick > apply_tick` (inconsistent).
+  - `buffer_deferred` is set but `apply_tick - first_eligible_tick` is outside 1 to 3.
+
+  A buffer-deferred press within that bound passes the sub-check and is counted in
+  `Summary::buffer_deferred_presses`. That count appears on its own `buffer-deferred` line of
+  check a's info text and in the `summary.txt` table. A late arrival has
+  `first_eligible_tick == apply_tick` and passes. The lateness, stall and coil sub-checks are
+  unchanged.
+- **Wiring (main.rs).** `main.rs` enables stamping on the forwarder when tracing. It hands
+  `take_receipt_stamps()` to the engine's sim trace writer after `engine_config` and before the
+  threads spawn, and does the same after every `replace_channels` on a table swap, which creates a
+  fresh side ring. This brief extends the issue's path list for this wiring.
+
+**Rationale:**
+- **Side ring.** The issue allows a parallel fixed-size side ring or an additive `InputEvent`
+  change through `contracts/CHANGE_REQUESTS.md`. The side ring needs no contract change (R2),
+  leaves replay files and digests untouched, and adds nothing to the sim thread except one
+  wait-free pop and a fixed-array scan (R4).
+- **Stamp before event.** This order is what makes the lockstep safe without a lock: the consumer
+  cannot see an event whose stamp is not yet published.
+- **Writer-side derivation.** Deriving the overflow in the writer keeps the sim loop as it is.
+  Delivered events are counted in the only call the loop already makes per popped event.
+- **3-tick bound.** The bound follows from the ring sizes. A 1,024-event backlog drained at 256 per
+  tick spans at most 4 ticks, so an event waits at most 3 ticks beyond its first eligible tick.
+- **Fallback.** `received = sdl_ts` keeps headless and test loops, which have no forwarder,
+  meaningful: an event counts as received when stamped.
+
+**Alternatives:**
+- Add a receipt field to `InputEvent` through a contract change request. This changes a
+  cross-crate contract and the replay inputs for a trace-only need.
+- Count the overflow in `SimLoop::run_ticks_inner` (`orchestrator/mod.rs`). That file is outside
+  this unit's paths, and the writer already sees every pop.
+- Stamp at the original SDL event for retained releases. The event did not enter the ring then,
+  so a later first eligible tick would look like a skip.
+- Check the first-eligible rule only in headless tests, as before. That leaves the windowed run
+  blind to a regression that defers in-ring events.

@@ -1451,7 +1451,7 @@ fn swap_table(
     let gpu = render_gpu(cx.platform, cx.guards, cx.options.vrr)?;
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
-    let (cfg, engine) = engine_config(
+    let (mut cfg, engine) = engine_config(
         Some(app),
         input_rx,
         window_rx,
@@ -1461,7 +1461,20 @@ fn swap_table(
         wireframe,
         cx.options,
     );
+    attach_receipt_stamps(&mut cfg, forwarder);
     Ok(Swap::Started(spawn_threads(cfg)?, engine))
+}
+
+/// Hands the forwarder's receipt-stamp consumer (#147; created by
+/// `enable_receipt_stamps` when tracing, and again by every
+/// `replace_channels`) to the engine's sim trace writer, before its threads
+/// start: the trace's `received_sdl_ns` and `first_eligible_tick`.
+fn attach_receipt_stamps(cfg: &mut ThreadsConfig, forwarder: &mut EventForwarder) {
+    if let (Some(writer), Some(stamps)) =
+        (cfg.latency_trace.as_mut(), forwarder.take_receipt_stamps())
+    {
+        writer.set_receipt_stamps(stamps);
+    }
 }
 
 /// Banks the trace of an engine stopped by a table swap (gate 163 round 9,
@@ -1631,6 +1644,10 @@ fn run_app(args: &[String]) -> Result<(), String> {
     let (input_tx, input_rx) = pin_core::spsc::channel(INPUT_RING_CAPACITY);
     let (window_tx, window_rx) = pin_core::spsc::channel(WINDOW_RING_CAPACITY);
     let mut forwarder = EventForwarder::new(input_tx, window_tx);
+    if options.tracing {
+        // The latency trace's receipt stamps (#147): one per input-ring push.
+        forwarder.enable_receipt_stamps(sdl_now_ns);
+    }
     forwarder.set_router(keyboard_router(&applied.input_profile).unwrap_or_else(|e| {
         eprintln!("pin_app: config: {e}");
         InputRouter::new()
@@ -1660,7 +1677,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // Declared before `threads`: dropped after the audio thread was joined.
     let (mut audio_device, sink) = audio_output(&platform, headless, options.mixer);
     let (
-        cfg,
+        mut cfg,
         Engine {
             mut profiler,
             mut trace,
@@ -1676,6 +1693,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
         applied.wireframe,
         &options,
     );
+    attach_receipt_stamps(&mut cfg, &mut forwarder);
     let mut threads = Some(spawn_threads(cfg)?);
 
     let started = Instant::now();
