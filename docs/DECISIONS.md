@@ -12428,3 +12428,225 @@ wasm-smith-based property test as well (requested from the Orchestrator).
 **Decision:** New `ci.yml` job `web-audio-browser` (REQ-WEB-022, D43), aggregated by `pr-checks`. (1) Playwright is installed with `npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2` (the current stable release on the npm registry when written; the test was also run locally against 1.63.0), outside the repository, with `NODE_PATH=$RUNNER_TEMP/pw/node_modules` exported through `$GITHUB_ENV`, followed by `playwright install --with-deps chromium`; node 22 from `actions/setup-node@v4`. (2) The PR path filter is a new `changes` output `webaudio`, default true (fail closed), true for `crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml` and `.github/workflows/ci.yml`; the job runs when `code == 'true' && (webaudio == 'true' || event != pull_request)`. (3) The test step sets `PIN_REQUIRE_BROWSER: "1"` and also tees its log and fails when it contains `SKIPPED wa_browser` or lacks `PASS`. The job builds the crate for wasm32 in release and runs clippy on its lib for that target, all with default flags (no RUSTFLAGS, no `+simd128`, DECISIONS.md "#180 — Web audio wasm built with default flags").
 **Rationale:** An exact Playwright pin keeps the Chromium revision and the `wa_run.cjs` API reproducible; installing under `RUNNER_TEMP` needs no `package.json` and leaves the tree untouched. The filter lists what the crate compiles from (`pin_audio`, `pin_core`) so a mixer or contract change re-runs the bit-for-bit parity test, and fails closed like `aarch64`. `PIN_REQUIRE_BROWSER=1` alone makes the Rust test panic; the log guard is defence in depth, and the `PASS` check catches a run in which the browser part never printed. The whole `pin_web_audio` test set runs under `PIN_REQUIRE_BROWSER=1` because `spec_kp086_browser.rs` honours it too (verified locally: all 4 of its tests need the wasm32 target when it is set).
 **Alternatives:** A separate web workflow (rejected: #185 has not landed). A repository `package.json` (outside the owned paths). `playwright@latest` or a caret range (non-reproducible). Running only `--test wa_browser` (rejected: the other browser tests would stay skippable). A required path filter on every PR (rejected: pure documentation PRs would pay a Chromium install).
+## #172 KP-078 — Call-depth weight: what it counts
+
+**Decision.** Each defined function weighs `16 * (params + locals + max operand stack) + 64`
+estimated bytes (`Instrumented::frame_weights`, imports and the rewrite's helpers excluded).
+`params` and `locals` count the declared values only; the rewrite's own scratch locals (the fuel
+variable, the bulk-size and result temporaries, the NaN scratch locals) are not counted. `max
+operand stack` is the wasmparser validator's operand-stack height after each operator of the
+original body, maximised over the body (a dry validation pass, as the spike does). The prologue
+(`depth += w`, trap with `why = WHY_DEPTH` when `depth > limit`, unsigned) runs before the fuel entry
+code, as Cranelift's stack check precedes its fuel check; the epilogue sits after the wrapper
+block's exit store, and `return` is rewritten to a `br` to the wrapper block so every exit passes it
+(code Cranelift considers unreachable keeps its original `return`: it never runs). A trap leaves
+the counter as it was; `begin` resets the counter and `why`. Limits above `i32::MAX` act as
+`i32::MAX`, so the `i32` counter cannot wrap.
+
+**Rationale.** These are the spike's definitions (S4-3), and the acceptance numbers (2 338 / 711 /
+229 / 78 / 15 frames for 0 / 16 / 64 / 200 / 1 000 live locals) are reproduced with them exactly.
+Counting the scratch locals would make the weight depend on the rewrite's layout (and on whether a
+function has float operators) instead of on the module, and would move those numbers.
+
+**Alternatives.** Count the scratch locals (layout-dependent). Measure the stack height before
+each operator as well (equal maximum for valid code: a push is visible after the operator).
+Unweighted call counting (the spike's `Calls` mode: does not track frame size, which decides the
+real stack limit).
+
+## #172 KP-078 — Caps keep the declared maximum for the fuel analysis
+
+**Decision.** Memory maxima become `min(declared, 32 pages)` and table maxima `min(declared,
+65 536)` (`MEMORY_CAP_PAGES`, `TABLE_CAP_ELEMENTS`; no declared maximum counts as unbounded); a
+declared initial size above the cap is refused with `Err`. The fuel analysis's
+statically-out-of-bounds rule (`fuel::memory_max_bytes`) keeps using the declared (uncapped)
+maximum. The tables and memories are re-encoded (no longer copied verbatim).
+
+**Rationale.** Native wasmtime compiles the module against its own declared memory type; the
+2 MiB cap is a run-time `StoreLimits` limit there, so an access at, say, 3 MiB in a module declaring
+`(memory 1 64)` is a run-time trap, not an unconditional one, and wasmtime does not store its fuel
+variable before it. Using the capped maximum would add a save before such accesses and leave a
+different fuel value after the trap. The unit test `caps::fuel_analysis_uses_declared_maximum`
+checks this differentially against native wasmtime (equal outcome and fuel at every budget around
+the kill point) for declared maxima above, below and without the cap.
+
+**Alternatives.** Analyse against the capped maximum (differs from native after such traps).
+Import a host memory with the cap (the spike rejected it, S4-2).
+
+## #172 KP-078 — Public API additions
+
+**Decision.** `WHY_DEPTH = 2`, `DEPTH_LIMIT_BYTES = 262_144`, `MEMORY_CAP_PAGES = 32`,
+`TABLE_CAP_ELEMENTS = 65_536` (from `MAX_TABLE_ELEMENTS`); `Config { start_fuel, depth_limit }`
+(`Config::engine` sets `depth_limit = DEPTH_LIMIT_BYTES`; `Config::with_depth_limit(self, u32)`);
+`Names::depth: String` and `Names::start: Option<String>`; `Instrumented::frame_weights: Vec<u32>`.
+The depth counter, caps, NaN canonicalisation and start export are always on (no switches).
+Export names are picked in the order fuel, why, depth, begin, get_fuel, set_fuel, get_why, start.
+
+**Rationale.** The brief's API. The caps are constants because the engine's caps are (2 MiB is
+`WasmConfig::engine`'s memory limit, 65 536 is `MAX_TABLE_ELEMENTS`); `depth_limit` is a public
+field like `start_fuel` (`Config` is `#[non_exhaustive]`), so the bisection tests can read it back.
+
+**Alternatives.** Feature switches per instrumentation (the spike's): the SPEC requires every module
+to carry all of them, so a switch could only produce a non-conforming module.
+
+## #172 KP-078 — Start function exported; budget - 1
+
+**Decision.** The start section is removed and the start function exported as `__khz_start`
+(collision-renamed; `Names::start`, `None` without a start section). The fuel global's initial value
+stays `Config::start_fuel` (= budget - 1 with `Config::engine`), so the host instantiates (nothing
+runs) and calls the export without calling `begin`; a fuel or depth trap in it leaves `why` and the
+fuel global readable. This supersedes "#171 KP-077 — Start function and Config" (start kept in the
+start section). The #171 unit tests that asserted the start section (`neutral::sections_preserved`,
+`control::start_function`) now assert the export, and the test harness calls the export after
+instantiating, as the host will.
+
+**Rationale.** Spike S4-4; with the start section, a trap aborts instantiation and the instance
+(with `why`) is lost. budget - 1 reproduces wasmtime's start-up `call` charge: the unit test
+`start::start_export_kill_point_matches_native` finds the smallest budget native wasmtime
+instantiates with (store fuel), subtracts the loader's add-back `Usage::init_fuel` (1 here: the
+start-up code's exit charge; the loader gives the store `budget + init_fuel`), and checks the export
+completes at that budget and runs out of fuel one below. Against raw wasmtime without the add-back
+the offset is 2 (start-up entry check plus its `call`), which is why the loader adds 1 back.
+
+**Alternatives.** Keep the start section (a failed start leaves nothing to read). Call `begin`
+before the start export (works too, but the initial value already carries the budget).
+
+## #172 KP-078 — NaN canonicalisation scheme
+
+**Decision.** After each reachable `add`, `sub`, `mul`, `div`, `min`, `max`, `sqrt`, `ceil`, `floor`,
+`trunc`, `nearest` (f32 and f64), `f32.demote_f64` and `f64.promote_f32`, the rewrite emits
+`local.tee $s; <canonical const>; local.get $s; local.get $s; fN.eq; select` (x == x ? x :
+canonical; canonical f32 `0x7fc00000`, f64 `0x7ff8000000000000`). One scratch `f32` and/or `f64`
+local is declared per function only when the function contains such an operator; it does not
+count toward the frame weight (spike). Other operators are untouched. The code is not charged and
+moves no flush or check (the fuel model sees only the original operators).
+
+**Rationale.** Cranelift's `nan_canonicalization` pass canonicalises exactly these operators
+(`is_fp_arith`), to positive canonical NaNs; `select` and `fN.eq` do not themselves canonicalise,
+so the sequence is exact on any engine. Declaring the scratch locals only where needed keeps the
+integer-only production modules from growing by two locals per function.
+
+**Alternatives.** Always declare both scratch locals (simpler, about 4 bytes per function more).
+Canonicalise in the host when hashing (does not make in-module behaviour equal native).
+
+## #172 KP-078 — Instrumented size of the production modules
+
+**Decision.** The size test bounds the output by the #171 (fuel-only) size plus 40 bytes per
+defined function plus 128, not by 24 000 bytes. Measured, original / #171 fuel only / with this
+unit: apex_circuit 20 603 / 26 602 / 27 131; sky_deck 11 811 / 16 133 / 16 694; feature_lab
+15 529 / 21 067 / 21 628 bytes. This unit adds about 530 bytes to apex_circuit (16 functions: a
+depth prologue of about 22 bytes and an epilogue of about 8 per function, the depth global and its
+export, the re-encoded memory and table sections).
+
+**Rationale.** The brief's "grows from 20 603 bytes (current, fuel only) to about 23 072" takes the
+uninstrumented size for the fuel-only one: the #171 rewrite already produces 26 602 bytes (its
+wasmtime-exact fuel variable, save points and checks), measured at main 4d652d9. A 24 000-byte bound
+is unreachable without changing the #171 fuel code, which this unit must leave bit-exact. The
+spike's 23 072 came from its earlier, smaller fuel scheme.
+
+**Alternatives.** Shrink the depth code by calling a helper for the prologue and epilogue (saves
+about 20 bytes per function, 320 bytes here, at the cost of two calls per call; not worth it at
+this size). Keep the 24 000 bound (fails on the merged #171 output alone).
+
+## #172 KP-078 — Memory cap versus the #171 spec harness
+
+**Decision.** The memory cap is implemented as the brief requires (maximum `min(declared, 32
+pages)`, so `memory.grow` past 2 MiB returns -1). One #171 spec test,
+`spec_instr_boundaries::bulk_constant_sizes_equal_req_web_006` (`memory.grow` by 127, 128 and 129
+pages), then fails: its native side (`tests/spec_instr_support`, `Harness::native`) runs wasmtime
+without the engine's `StoreLimits`, so the original module grows past 2 MiB natively (fuel used
+132) while the instrumented one gets -1 (fuel used 5). The test files are outside this unit's
+paths, so the fix is requested from the Orchestrator: give the native harness store the engine's
+limits (`StoreLimitsBuilder::new().memory_size(2 << 20).table_elements(65_536)
+.trap_on_grow_failure(false)` with `store.limiter`), as `pin_script::wasm`'s `Live::new` does.
+
+**Rationale.** The SPEC's native reference is the engine as configured (memory cap on, D25), and
+the cap's equivalence is with wasmtime under `StoreLimits` (S4-2); the unit test
+`caps::grow_past_cap_returns_minus_one` shows the instrumented results equal native wasmtime with
+those limits for unbounded and over-cap declared maxima. Dropping the cap to keep the old harness
+green would leave growth beyond 2 MiB to the engine on the web, which the SPEC forbids.
+
+**Alternatives.** Skip the cap (violates SPEC §3.4 and the brief). Edit the #171 harness here
+(outside the owned paths).
+
+## #172 KP-078 (tester) — depth counting convention
+
+**Decision.** `spec_depth_counter` counts the probe as the spike did: n is the recursion argument
+(the switch id passed to `on_switch_edge`), so a completing call holds the `on_switch_edge` frame
+plus n + 1 frames of `$r`, and the call traps with `WHY_DEPTH` when the frames in use would exceed
+the limit (in use equal to the limit still completes). The recursion module carries the standard
+seven-import host stub; imports are not frames and do not change the counts. Observed with the
+default limit: 2 338 / 711 / 229 / 78 / 15 for L = 0 / 16 / 64 / 200 / 1 000 (exactly the
+issue's numbers). Two properties pin the convention for any limit: the bisected maximum equals
+`(limit - w_edge) / w_r - 1` from `frame_weights`, a limit of exactly `w_edge + (n + 1) w_r` lets
+n complete and one byte less does not; and a deeper n never completes where a shallower one
+failed. Production peaks over seeded traffic (smallest limit with no depth trap): apex_circuit
+1 872 bytes (largest frame 1 296), sky_deck 1 328 (928), feature_lab 1 360 (1 120).
+
+**Rationale.** With the S4-3 weights (`$r` = 16 (L + 3) + 64, `on_switch_edge` = 112) this is the
+only convention that yields all five binding numbers (counting only `$r` frames gives 2 339 for
+L = 0).
+
+**Alternatives.** Count n as frames (off by one against the spike); trap at in-use equal to the
+limit (indistinguishable for the binding numbers, but then the exact-limit property fails).
+
+## #172 KP-078 (tester) — differential harness
+
+**Decision.** `spec_instr_differential` runs each module twice on wasmtime 50.0.1: the original
+with fuel, Cranelift NaN canonicalisation on, `max_wasm_stack` 256 KiB, `memory_init_cow(false)`
+and `StoreLimits` (2 MiB, 65 536 elements, `trap_on_grow_failure(false)`); the instrumented module
+with engine fuel and canonicalisation off and the same limits. Per callback it compares outcome
+class, fuel used (on completion), host-call log, host RNG state and a digest of exported memories
+and mutable globals. Candidates are filtered by `pin_script::wasm::check_limits` and then by
+`instrument`; rejected ones count against the acceptance rate. Details:
+
+* Structured programs (proptest, 192 cases, plus 400 fixed-seed programs) use the production ABI
+  and run at the production budget (100 000). Accepted: 400 / 400.
+* wasm-smith 0.261.0's `available_imports` and `exports` options need its `wasmparser` feature,
+  which the workspace does not enable, so wasm-smith modules cannot be shaped to the production
+  ABI. They export everything (`export_everything`); the harness calls every exported function
+  with seeded arguments, three rounds, and links a logging stub (seeded results) for every
+  function import. A module that imports anything but functions or uses `externref` is outside
+  the brief's set; for each input the generator tries, in order, imports + reference types, no
+  imports, reference types off, both off, and uses the first module inside the set (the last one
+  counts as rejected otherwise). Fixed seeds: 600 generated, 597 accepted; proptest 128 cases.
+* wasm-smith modules run at 2 000 fuel per callback. Random modules recurse without bound in about
+  one callback in eight: at 100 000 fuel 12.7 % of callbacks end at the stack kill point (10.8 %
+  at 10 000, 4.8 % at 3 000, 4.0 % at 2 000, 0 % at 1 000), which would make the ≤ 5 % exclusion
+  bound unmeetable at the production budget; at 2 000 most of them end by fuel exhaustion, which
+  is compared exactly, and the kill point is still exercised.
+* Stack kill point: a callback where native wasmtime traps with `StackOverflow` or the instrumented
+  module traps with `why == WHY_DEPTH` is excluded; both sides then restart from fresh instances
+  (guest state may differ after it) and the run continues. Every depth trap must be legitimate:
+  structured programs only through the recursion statement with depth × `$rec` weight beyond the
+  limit; wasm-smith modules only when the module has a call cycle. Measured: structured 1 of 3 561
+  callbacks (0.03 %), wasm-smith 134 of 3 346 (4.0 %), all `WHY_DEPTH`, native overflowing in
+  none of the wasm-smith cases (the counter is the more conservative limit, as the spike found).
+* Start functions: native instantiation gets the budget plus `check_limits(..).init_fuel` (the
+  start-up charge pin_script adds, D9) and its start fuel used excludes that charge; the
+  instrumented start export starts with `budget - 1` (asserted) and its fuel used is
+  `(budget - 1) - left + 1`. The brief's literal formula (native under exactly `budget`) charges
+  data and element segment initialisation to the start function and differs by that charge (8 fuel
+  for a 6-byte data segment).
+
+**Rationale.** The brief asks for indistinguishability on the production ABI and on random valid
+modules, at most 5 % exclusions, and no vacuous pass; these choices keep every comparison exact
+and every exclusion justified while staying within the tools the workspace pins. The whole file
+runs in about 10 seconds.
+
+**Alternatives.** Enable wasm-smith's `wasmparser` feature (a manifest change outside the owned
+paths; it would allow ABI-shaped wasm-smith modules). Exclude the rest of a module's run after a
+kill point (measured 26 % exclusions for wasm-smith). Keep the production budget for wasm-smith
+modules and relax the 5 % bound (weakens the brief).
+
+## #172 KP-078 (tester) — wasm-smith needs the arbitrary crate
+
+**Decision.** `spec_instr_differential` builds wasm-smith modules from `arbitrary::Unstructured`,
+which needs `arbitrary.workspace = true` under `[dev-dependencies]` in `crates/pin_script/Cargo.toml`
+(the workspace already pins `arbitrary = "=1.5.0"` for exactly this purpose). The tester cannot
+edit that manifest; the line is requested from the Orchestrator, and the suite does not compile
+until it is added.
+
+**Rationale.** wasm-smith re-exports neither `arbitrary` nor `Unstructured`, and an integration test
+can only name its package's declared dependencies.
+
+**Alternatives.** Drop the wasm-smith half (the brief and the issue's acceptance require it).

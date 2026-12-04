@@ -1,7 +1,8 @@
 //! Engine-free tests: the public API, section preservation, validation,
 //! determinism, name picking, and that arbitrary bytes never panic (R11).
 
-use super::super::{Config, WHY_FUEL, global_const, instrument, pick};
+use super::super::rewrite::{Width, frame_weight, nan_width};
+use super::super::{Config, WHY_DEPTH, WHY_FUEL, global_const, instrument, pick};
 use proptest::prelude::*;
 use std::collections::BTreeSet;
 use wasm_encoder::{
@@ -163,6 +164,7 @@ fn config_engine_req_web_006() {
     assert_eq!(Config::engine(0).start_fuel, -1);
     assert_eq!(Config::engine(u64::MAX).start_fuel, i64::MAX - 1);
     assert_eq!(WHY_FUEL, 1);
+    assert_eq!(WHY_DEPTH, 2);
 }
 
 /// REQ-WEB-006: every section survives, the helpers and globals are added
@@ -179,6 +181,8 @@ fn sections_preserved_req_web_006() {
     assert_eq!(out.names.get_fuel, "__khz_get_fuel");
     assert_eq!(out.names.set_fuel, "__khz_set_fuel");
     assert_eq!(out.names.get_why, "__khz_get_why");
+    assert_eq!(out.names.depth, "__khz_depth");
+    assert_eq!(out.names.start.as_deref(), Some("__khz_start"));
     // Entries of 3 functions, one loop header, one deferred fill (200)
     // and one deferred memory.init (run-time size); the grow by an
     // immutable constant global (100) is charged up front.
@@ -229,8 +233,9 @@ fn sections_preserved_req_web_006() {
     assert_eq!(seen.len(), 3);
     assert_eq!(imports, vec![("pinball".to_owned(), "random".to_owned())]);
     assert_eq!(funcs, 3 + 4);
-    assert_eq!(globals, 2 + 2);
-    assert_eq!(start, Some(1));
+    assert_eq!(globals, 2 + 3);
+    // S4-4: the start section is gone; the start function is exported.
+    assert_eq!(start, None);
     assert_eq!(elements, 1);
     assert_eq!(data_count, Some(2));
     assert_eq!(data, 2);
@@ -244,6 +249,8 @@ fn sections_preserved_req_web_006() {
         ("__khz_get_fuel", 5),
         ("__khz_set_fuel", 6),
         ("__khz_get_why", 7),
+        ("__khz_depth", 4),
+        ("__khz_start", 1),
     ] {
         assert!(exports.contains(&(name.to_owned(), idx)), "{name}");
     }
@@ -278,6 +285,122 @@ fn names_avoid_collisions() {
     assert_eq!(pick(&mut taken, "x"), "x_2");
     assert_eq!(pick(&mut taken, "x"), "x_3");
     assert_eq!(pick(&mut taken, "y"), "y");
+}
+
+/// Issue deliverable (renaming): every instrumentation export, the new
+/// depth and start ones included, moves to `__khz_<what>_<n>` when the
+/// module already uses the name; the module's own exports are all kept with
+/// their kinds and indices, and every export name is unique.
+#[test]
+fn renaming_keeps_module_exports_req_web_006() {
+    let own = [
+        "__khz_depth",
+        "__khz_depth_1",
+        "__khz_start",
+        "__khz_why",
+        "__khz_set_fuel",
+        "__khz_get_fuel_1",
+        "__khz_get_fuel",
+    ];
+    let bin = sample(&simple_body(), &own);
+    let before = exports_of(&bin);
+    let out = instrument(&bin, &Config::engine(100)).expect("instrument");
+    validate(&out.bytes);
+    let n = &out.names;
+    assert_eq!(n.depth, "__khz_depth_2");
+    assert_eq!(n.start.as_deref(), Some("__khz_start_1"));
+    assert_eq!(n.why, "__khz_why_1");
+    assert_eq!(n.set_fuel, "__khz_set_fuel_1");
+    assert_eq!(n.get_fuel, "__khz_get_fuel_2");
+    assert_eq!(n.fuel, "__khz_fuel");
+    let after = exports_of(&out.bytes);
+    for e in &before {
+        assert!(after.contains(e), "{e:?} kept");
+    }
+    let names: BTreeSet<&String> = after.iter().map(|(name, ..)| name).collect();
+    assert_eq!(names.len(), after.len(), "unique export names");
+    assert_eq!(after.len(), before.len() + 8);
+}
+
+/// (name, kind, index) of every export.
+fn exports_of(bin: &[u8]) -> Vec<(String, u8, u32)> {
+    let mut v = Vec::new();
+    for p in Parser::new(0).parse_all(bin) {
+        if let Payload::ExportSection(r) = p.expect("parse") {
+            for e in r {
+                let e = e.expect("export");
+                v.push((e.name.to_owned(), e.kind as u8, e.index));
+            }
+        }
+    }
+    v
+}
+
+/// S4-3: the weight formula, saturating.
+#[test]
+fn frame_weight_formula() {
+    assert_eq!(frame_weight(0, 0), 64);
+    assert_eq!(frame_weight(1, 2), 112);
+    assert_eq!(frame_weight(17, 2), 368);
+    assert_eq!(frame_weight(u32::MAX, 1), u32::MAX);
+}
+
+/// The canonicalised operator set (Cranelift `is_fp_arith`) and nothing
+/// else.
+#[test]
+fn nan_operator_set() {
+    use wasmparser::Operator as O;
+    let f32s = [
+        O::F32Add,
+        O::F32Sub,
+        O::F32Mul,
+        O::F32Div,
+        O::F32Min,
+        O::F32Max,
+        O::F32Sqrt,
+        O::F32Ceil,
+        O::F32Floor,
+        O::F32Trunc,
+        O::F32Nearest,
+        O::F32DemoteF64,
+    ];
+    let f64s = [
+        O::F64Add,
+        O::F64Sub,
+        O::F64Mul,
+        O::F64Div,
+        O::F64Min,
+        O::F64Max,
+        O::F64Sqrt,
+        O::F64Ceil,
+        O::F64Floor,
+        O::F64Trunc,
+        O::F64Nearest,
+        O::F64PromoteF32,
+    ];
+    for op in &f32s {
+        assert_eq!(nan_width(op), Some(Width::F32), "{op:?}");
+    }
+    for op in &f64s {
+        assert_eq!(nan_width(op), Some(Width::F64), "{op:?}");
+    }
+    for op in [
+        O::F32Neg,
+        O::F32Abs,
+        O::F32Copysign,
+        O::F64Neg,
+        O::F64Abs,
+        O::F64Copysign,
+        O::F32ReinterpretI32,
+        O::F64ReinterpretI64,
+        O::F32ConvertI32S,
+        O::F64ConvertI64U,
+        O::Select,
+        O::I32Add,
+        O::F32Eq,
+    ] {
+        assert_eq!(nan_width(&op), None, "{op:?}");
+    }
 }
 
 /// Errors, never panics, for inputs the rewriter does not take.

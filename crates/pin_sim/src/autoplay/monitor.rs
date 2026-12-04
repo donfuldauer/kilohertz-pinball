@@ -1076,6 +1076,7 @@ mod tests {
             angle_rad: 0.0,
             angular_velocity_rad_s: 0.0,
             zipper_offset_m: 0.0,
+            coil_energised: false,
         };
         assert!(flipper_is_finite(&f));
         f.zipper_offset_m = f32::NAN;

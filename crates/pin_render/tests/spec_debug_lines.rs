@@ -368,6 +368,7 @@ fn only_live_balls_are_drawn_and_flippers_add_nothing() {
             angle_rad: 0.3 * f32::from(i),
             angular_velocity_rad_s: 1.0,
             zipper_offset_m: 0.0,
+            coil_energised: false,
         });
     }
     let mut out = DebugLines::new(256);
