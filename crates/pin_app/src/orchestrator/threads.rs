@@ -203,8 +203,12 @@ pub struct AudioConfig {
     pub sounds: Option<SoundReceiver>,
     /// 3.3 mixer settings.
     pub mixer: MixerConfig,
-    /// The table's decoded sounds ([`table_samples`](super::table_samples)).
+    /// The table's resident (fully decoded) callout and sfx sounds
+    /// ([`table_audio`](super::table_audio)).
     pub samples: Vec<RegisteredSound>,
+    /// The table's streamed music tracks ([`table_audio`](super::table_audio)),
+    /// registered with the mixer once, before the first block (SPEC §4 3.3).
+    pub streams: Vec<(pin_core::SoundId, pin_audio::mixer::StreamedTrack)>,
     /// Where the 7.1 blocks go; `None` = [`NullSink`].
     pub sink: Option<Box<dyn AudioSink>>,
     /// Playfield position `[x, y]` (mm, the SSF playfield frame,
@@ -225,6 +229,7 @@ impl Default for AudioConfig {
             sounds: None,
             mixer: MixerConfig::default(),
             samples: Vec::new(),
+            streams: Vec::new(),
             sink: None,
             source_positions: Vec::new(),
         }
@@ -840,11 +845,13 @@ fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorSta
         sounds,
         mixer,
         samples,
+        streams,
         sink,
         source_positions,
     } = cfg;
-    let mut engine =
-        AudioEngine::new(ssf, mixer, sounds, &samples).with_source_positions(&source_positions);
+    let mut engine = AudioEngine::new(ssf, mixer, sounds, &samples)
+        .with_streams(streams)
+        .with_source_positions(&source_positions);
     drop(samples);
     drop(source_positions);
     let mut sink: Box<dyn AudioSink> = sink.unwrap_or_else(|| Box::new(NullSink::default()));
