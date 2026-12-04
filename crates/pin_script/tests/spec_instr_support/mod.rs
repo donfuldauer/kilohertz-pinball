@@ -77,6 +77,8 @@ pub struct Host {
     switch_names: Vec<(Vec<u8>, i32)>,
     /// Ids `id_of(0, ..)` returned (sorted, deduplicated).
     pub switch_ids: Vec<i32>,
+    /// Production native limits (2 MiB memory, 65 536 table elements); native mode only.
+    limits: wasmtime::StoreLimits,
 }
 
 impl Host {
@@ -337,9 +339,19 @@ impl Harness {
                 mode: mode.clone(),
                 switch_names: names,
                 switch_ids: Vec::new(),
+                limits: if native {
+                    wasmtime::StoreLimitsBuilder::new()
+                        .memory_size(2 << 20)
+                        .table_elements(65_536)
+                        .trap_on_grow_failure(false)
+                        .build()
+                } else {
+                    wasmtime::StoreLimits::default()
+                },
             },
         );
         if native {
+            store.limiter(|h| &mut h.limits);
             store.set_fuel(BUDGET).expect("fuel");
         }
         let inst = linker(&engine)
