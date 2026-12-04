@@ -145,21 +145,21 @@
 //! 2. One empty line, then the **frame table**: the header line
 //!    [`FRAME_HEADER`] (`frame,snap_tick,present_ns`) and one row per
 //!    presented playfield frame (0-based index in present order, the
-//!    snapshot tick it drew, its present time). On the table presenter
-//!    path (every run with a table whose playfield can be drawn directly,
-//!    the windowed harness included; `--debug-overlay` only adds debug
-//!    lines over the PBR image and does not change the presenter)
+//!    snapshot tick it drew, its present time). On both presenters
 //!    `present_ns` is the SDL clock read immediately after the playfield
 //!    `queue.present` returned, before a suboptimal surface is reconfigured
-//!    and before any other surface (backglass, score display) is drawn
-//!    ([`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)).
-//!    One limit remains: the debug presenter (`pin_render::SurfaceSet`),
-//!    used only when no table is loaded or the table presenter cannot be
-//!    used (the playfield offers no 8-bit format), lives in `pin_render`,
-//!    outside this unit, so there `present_ns` is sampled after the whole
-//!    render call: late by that frame's remaining work and, on a suboptimal
-//!    surface, one reconfigure. Frame counts on that path can shift only by
-//!    what lands in that interval. A frame counts only when the playfield
+//!    and before any other surface (backglass, score display) is drawn. The
+//!    table presenter (every run with a table whose playfield can be drawn
+//!    directly, the windowed harness included; `--debug-overlay` only adds
+//!    debug lines over the PBR image and does not change the presenter)
+//!    reads it in
+//!    [`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)'s
+//!    hook; the debug presenter (`pin_render::gpu::SurfaceSet`, used only
+//!    when no table is loaded or the table presenter cannot be used, the
+//!    playfield offering no 8-bit format) in the callback of
+//!    `SurfaceSet::render_with_present_hook`, which for a presenter-thread
+//!    playfield fires right after the frame was handed to that thread. A
+//!    frame counts only when the playfield
 //!    surface presented (a backglass-only present is not a frame here). The
 //!    bat angles each frame drew are kept in memory for the join and are
 //!    not written.
@@ -809,17 +809,21 @@ pub struct FrameTraceWriter {
 }
 
 impl FrameTraceWriter {
-    /// The trace clock (the SDL event clock), read now. The table presenter
-    /// path reads it inside the playfield hook
-    /// ([`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)),
+    /// The trace clock (the SDL event clock), read now. Both presenter paths
+    /// read it inside their playfield present hook (through
+    /// [`stamp_playfield`](Self::stamp_playfield)): the table presenter in
+    /// [`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)'s,
+    /// the debug presenter in `pin_render::gpu::SurfaceSet::render_with_present_hook`'s
+    /// (for a presenter-thread playfield, right after the hand-off), each
     /// immediately after the playfield `queue.present` returned and before
-    /// any reconfigure, and passes it to
-    /// [`presented_at`](Self::presented_at).
+    /// any reconfigure, and pass it to [`presented_at`](Self::presented_at).
+    /// The render loop reads it directly only as the unused fallback of a
+    /// frame whose playfield did not present.
     pub fn now_ns(&self) -> u64 {
         (self.clock)()
     }
 
-    /// The playfield hook's body on the table presenter path: when
+    /// The playfield present hook's body on both presenter paths: when
     /// `status` is [`SurfaceStatus::Presented`](pin_render::gpu::SurfaceStatus::Presented)
     /// (the playfield slot presented, the predicate of
     /// `pin_render::gpu::paced_by`) and `stamp` is still empty, stores
@@ -831,14 +835,13 @@ impl FrameTraceWriter {
         }
     }
 
-    /// Records one render-loop iteration that drew `snap`. Reads the trace
-    /// clock first (call it right after the render call returned) and
-    /// calls [`presented_at`](Self::presented_at) with it. Used where the
-    /// playfield's own present time cannot be read: the debug presenter
-    /// (`pin_render::SurfaceSet`), used only when no table is loaded or the
-    /// table presenter cannot be used; `present_ns` is then late by the
-    /// frame's remaining work and, on a suboptimal surface, one
-    /// reconfigure. `--debug-overlay` does not select it.
+    /// Records one render-loop iteration that drew `snap`, presented now:
+    /// reads the trace clock and calls [`presented_at`](Self::presented_at)
+    /// with it. The render loop does not use it: both presenters (table
+    /// and debug) stamp the playfield's present in their present hook
+    /// ([`stamp_playfield`](Self::stamp_playfield)) and call
+    /// `presented_at`. It serves callers that have no present hook and
+    /// call it at the present itself.
     pub fn presented(&mut self, playfield_presented: bool, snap: &FrameStateSnapshot) -> bool {
         let present_ns = (self.clock)();
         self.presented_at(playfield_presented, snap, present_ns)
@@ -2830,6 +2833,35 @@ mod tests {
         assert_eq!(reads(), r0 + 3);
         let t = c.collect(0);
         assert_eq!(t.frames, vec![frame(0, 7, 1234), frame(1, 9, 999)]);
+    }
+
+    /// REQ-LAT-003 (#198): the render loop's stamp-then-`presented_at`
+    /// sequence (both presenters: the present hook stamps, the loop
+    /// records after the whole render call) writes the hook's time into the
+    /// frame row, not the later clock read at the end of the render call;
+    /// a frame whose playfield did not present writes no row.
+    #[test]
+    fn req_lat_003_frame_row_has_the_present_hook_time() {
+        use pin_render::gpu::SurfaceStatus as S;
+        // The render loop's tail after the render call (threads.rs).
+        fn record(fw: &mut FrameTraceWriter, stamp: Option<u64>, paced: bool, tick: u64) -> bool {
+            let present_ns = stamp.unwrap_or_else(|| fw.now_ns());
+            fw.presented_at(paced, &at(tick), present_ns)
+        }
+        set_now(0);
+        let (c, _sim, mut fw) = latency_trace(FlipperBindings::new(), now);
+        // Frame 0: the playfield presents at 100; the secondary surfaces'
+        // work runs on to 500 before the render call returns.
+        let mut stamp = None;
+        set_now(100);
+        fw.stamp_playfield(&mut stamp, S::Presented);
+        set_now(500);
+        assert!(record(&mut fw, stamp, true, 3));
+        // Frame 1: the playfield did not present (no hook call).
+        set_now(900);
+        assert!(!record(&mut fw, None, false, 4));
+        let t = c.collect(1_000);
+        assert_eq!(t.frames, vec![frame(0, 3, 100)]);
     }
 
     /// One engine's collected trace: `presses` presses (seq 0..), press
