@@ -175,12 +175,12 @@ static int math_log (lua_State *L) {
     res = KHZ_MATHOP(log)(x);
   else {
     lua_Number base = luaL_checknumber(L, 2);
-#if !defined(LUA_USE_C89)
+    /* KHZ 32: base 2 always calls khz_log2 (Rust libm). Upstream compiles
+    ** this branch out under LUA_USE_C89, which luaconf.h defines on Windows,
+    ** so MSVC computed log(x)/log(2), 1 ulp off libm's log2 (#305). */
     if (base == l_mathop(2.0))
       res = KHZ_MATHOP(log2)(x);
-    else
-#endif
-    if (base == l_mathop(10.0))
+    else if (base == l_mathop(10.0))
       res = KHZ_MATHOP(log10)(x);
     else
       res = KHZ_MATHOP(log)(x)/KHZ_MATHOP(log)(base);
