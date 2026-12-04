@@ -443,6 +443,8 @@ LUA_API void (lua_closeslot) (lua_State *L, int idx);
 LUA_API void (lua_khzsetbudget) (lua_State *L, lua_Integer n);
 LUA_API lua_Integer (lua_khzspend) (lua_State *L, lua_Integer n);
 LUA_API void (lua_khzcharge) (lua_State *L, lua_Integer n);
+/* KHZ 39: count-hook countdown left (see lstate.c) */
+LUA_API int (lua_khzhookleft) (lua_State *L);
 /* KHZ 33: logical (LP64) heap accounting (see lstate.c, lmem.c) */
 LUA_API size_t (lua_khzsetmemcap) (lua_State *L, size_t cap);
 LUA_API size_t (lua_khzmemused) (lua_State *L);

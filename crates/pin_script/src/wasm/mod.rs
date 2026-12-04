@@ -65,9 +65,17 @@
 //!   (`memory.grow`). A bulk operation's size-proportional fuel is charged
 //!   when it completes, so one operation can overshoot the budget by at most
 //!   its own size (bounded by the memory cap and the table limits) before
-//!   the callback traps. Every callback, the start function and every state
-//!   hook start with a fresh budget; exhausting it traps
-//!   ([`ScriptError::BudgetExceeded`]). Instantiation is platform-independent
+//!   the callback traps. The start function, `on_init` and every state
+//!   hook start with a fresh budget. The `on_switch_edge` calls and the
+//!   `on_tick` of one sim tick (the same [`pin_core::HostView::tick`]) also
+//!   share the per-tick allowance of [`crate::budget::TICK_BUDGET_UNITS`]
+//!   fuel (D45, SPEC §3.4): each runs with the smaller of its own budget and
+//!   what is left this tick, and the fuel it used (host-side charges such as
+//!   `id_of` included; a callback that runs out uses all it was given) is
+//!   subtracted. The allowance refills when `HostView::tick` changes and
+//!   after a successful swap. Exhausting the budget traps, and a callback
+//!   that finds nothing left this tick is not called; both are
+//!   [`ScriptError::BudgetExceeded`]. Instantiation is platform-independent
 //!   (D9): data and element segments are always copied by wasmtime's
 //!   metered start-up code (copy-on-write memory images, which only some
 //!   hosts support, are off), and exactly that cost
@@ -185,6 +193,7 @@ use std::fmt;
 #[cfg(feature = "wasmtime")]
 use {
     crate::NameTables,
+    crate::budget::TickBudget,
     host::{HostState, IdTables, V},
     pin_core::ids::SwitchId,
     pin_core::{HostCommandQueue, HostCtx, SwitchEdge, TableScriptBackend},
@@ -613,6 +622,8 @@ pub struct WasmScriptBackend {
     live: Live,
     names: Arc<IdTables>,
     cfg: WasmConfig,
+    /// The per-tick fuel allowance shared by a tick's callbacks (D45).
+    tick_budget: TickBudget,
     faulted: bool,
     fault_count: u32,
     last_error: Option<ScriptError>,
@@ -626,6 +637,7 @@ impl fmt::Debug for WasmScriptBackend {
             .field("faulted", &self.faulted)
             .field("fault_count", &self.fault_count)
             .field("overflow_count", &self.overflow_count())
+            .field("tick_budget_left", &self.tick_budget.left())
             .field("last_error", &self.last_error)
             .finish_non_exhaustive()
     }
@@ -650,6 +662,7 @@ impl WasmScriptBackend {
             live,
             names,
             cfg,
+            tick_budget: TickBudget::new(),
             faulted: false,
             fault_count: 0,
             last_error: None,
@@ -725,6 +738,9 @@ impl WasmScriptBackend {
         new.store.data_mut().book = self.live.store.data().book.clone();
         self.live = new;
         self.faulted = false;
+        // The new instance starts with a full allowance, also when the swap
+        // happens inside a tick whose allowance the old one used up (D45).
+        self.tick_budget = TickBudget::new();
         Ok(())
     }
 
@@ -770,20 +786,42 @@ impl WasmScriptBackend {
         if self.faulted {
             return;
         }
+        // D45: `on_switch_edge` and `on_tick` share the tick's allowance;
+        // `on_init` is not counted.
+        let counted = !matches!(entry, Entry::Init);
+        let mut fuel = self.cfg.fuel_per_callback;
+        if counted {
+            self.tick_budget.begin_tick(ctx.view.tick);
+            if self.tick_budget.is_exhausted() {
+                // Nothing left this tick: a budget fault without calling the
+                // guest (it queued nothing, so there is nothing to drop).
+                live.store.data_mut().book.release_holds(ctx.cmd);
+                self.faulted = true;
+                self.fault_count = self.fault_count.saturating_add(1);
+                self.last_error = Some(ScriptError::BudgetExceeded);
+                return;
+            }
+            fuel = self.tick_budget.grant(fuel);
+        }
         let mark = QueueMark::new(ctx.cmd, live.store.data().book.overflow);
-        let r = live
-            .store
-            .set_fuel(self.cfg.fuel_per_callback)
-            .and_then(|()| {
-                live.store.data_mut().enter(ctx);
-                let r = match entry {
-                    Entry::Init => live.on_init.call(&mut live.store, ()),
-                    Entry::Tick => live.on_tick.call(&mut live.store, ()),
-                    Entry::Switch(id, closed) => live.on_switch.call(&mut live.store, (id, closed)),
-                };
-                live.store.data_mut().leave();
-                r
-            });
+        let mut used = 0;
+        let r = live.store.set_fuel(fuel).and_then(|()| {
+            live.store.data_mut().enter(ctx);
+            let r = match entry {
+                Entry::Init => live.on_init.call(&mut live.store, ()),
+                Entry::Tick => live.on_tick.call(&mut live.store, ()),
+                Entry::Switch(id, closed) => live.on_switch.call(&mut live.store, (id, closed)),
+            };
+            // The exact fuel the call used, read before the store is touched
+            // again (host-side charges are already deducted from it; a call
+            // that ran out used its whole grant).
+            used = fuel.saturating_sub(live.store.get_fuel().unwrap_or(0));
+            live.store.data_mut().leave();
+            r
+        });
+        if counted {
+            self.tick_budget.consume(used);
+        }
         if let Err(e) = r {
             let book = &mut live.store.data_mut().book;
             mark.rollback(ctx.cmd, book);
@@ -984,6 +1022,317 @@ mod tests {
             module(r#"(func $s (drop (i32.const 1))) (start $s) (data (i32.const 9) "zz")"#);
         assert_eq!(start_budget(&start, 1000), Ok(997));
         assert_eq!(start_budget(&start, 2), Err(ScriptError::BudgetExceeded));
+    }
+
+    // ---- D45 per-tick budget (#169 KP-075, REQ-WEB-006) ----
+
+    use crate::budget::TICK_BUDGET_UNITS;
+    use pin_core::CoilId;
+    use proptest::prelude::*;
+
+    /// `on_switch_edge(id, closed)` counts its calls in the exported global
+    /// `n`, holds coil 3 when `closed`, then spins `id` loop iterations;
+    /// `on_tick` counts into `t` and pulses coil 1; `on_init` spins `INIT`.
+    fn cost_wat(init: u32) -> String {
+        format!(
+            r#"(module
+              (import "pinball" "hold_coil" (func $hold (param i32 i32)))
+              (import "pinball" "pulse_coil" (func $pulse (param i32 i32)))
+              (memory (export "memory") 1)
+              (global $n (export "n") (mut i32) (i32.const 0))
+              (global $t (export "t") (mut i32) (i32.const 0))
+              (func $spin (param $k i32)
+                (block $done (loop $l
+                  (br_if $done (i32.eqz (local.get $k)))
+                  (local.set $k (i32.sub (local.get $k) (i32.const 1)))
+                  (br $l))))
+              (func (export "on_init") (call $spin (i32.const {init})))
+              (func (export "on_tick")
+                (global.set $t (i32.add (global.get $t) (i32.const 1)))
+                (call $pulse (i32.const 1) (i32.const 2)))
+              (func (export "on_switch_edge") (param i32 i32)
+                (global.set $n (i32.add (global.get $n) (i32.const 1)))
+                (if (local.get 1) (then (call $hold (i32.const 3) (i32.const 1))))
+                (call $spin (local.get 0))))"#
+        )
+    }
+
+    fn cost_backend(cfg: WasmConfig) -> WasmScriptBackend {
+        WasmScriptBackend::new(cost_wat(0).as_bytes(), &NameTables::default(), cfg).unwrap()
+    }
+
+    /// Exported global `i` (0: `n`, 1: `t`).
+    fn global(b: &mut WasmScriptBackend, i: usize) -> i32 {
+        let g = b.live.globals[i];
+        g.get(&mut b.live.store).i32().unwrap()
+    }
+
+    fn at(
+        b: &mut WasmScriptBackend,
+        tick: u64,
+        f: impl FnOnce(&mut WasmScriptBackend, &mut HostCtx),
+    ) -> HostCommandQueue {
+        let view = HostView {
+            tick,
+            ..HostView::default()
+        };
+        let mut rng = Pcg32::seed_from_u64(1);
+        let mut cmd = HostCommandQueue::default();
+        f(
+            b,
+            &mut HostCtx {
+                view: &view,
+                rng: &mut rng,
+                cmd: &mut cmd,
+            },
+        );
+        cmd
+    }
+
+    fn edge(b: &mut WasmScriptBackend, tick: u64, id: u16, closed: bool) -> HostCommandQueue {
+        let e = if closed {
+            SwitchEdge::Closed
+        } else {
+            SwitchEdge::Opened
+        };
+        at(b, tick, |b, ctx| b.on_switch_edge(SwitchId(id), e, ctx))
+    }
+
+    fn tick_at(b: &mut WasmScriptBackend, tick: u64) -> HostCommandQueue {
+        at(b, tick, |b, ctx| b.on_tick(ctx))
+    }
+
+    /// Fuel `on_switch_edge(id, 0)` uses, measured alone in a fresh tick.
+    fn units_of(b: &mut WasmScriptBackend, tick: u64, id: u16) -> u64 {
+        edge(b, tick, id, false);
+        assert!(!b.is_faulted(), "{:?}", b.last_error());
+        TICK_BUDGET_UNITS - b.tick_budget.left()
+    }
+
+    /// D45, REQ-WEB-006: a callback is charged exactly the fuel it used,
+    /// whatever earlier callbacks of the tick did.
+    #[test]
+    fn d45_units_are_exact_fuel_req_web_006() {
+        let mut b = cost_backend(WasmConfig::engine());
+        let a = units_of(&mut b, 1, 0);
+        let per = units_of(&mut b, 2, 1) - a;
+        assert!(a > 0 && per > 0);
+        for (t, id) in [(3u64, 2u16), (4, 999), (5, 12_345)] {
+            assert_eq!(units_of(&mut b, t, id), a + per * u64::from(id));
+        }
+        edge(&mut b, 9, 77, false);
+        let before = b.tick_budget.left();
+        edge(&mut b, 9, 100, false);
+        assert_eq!(before - b.tick_budget.left(), a + per * 100);
+    }
+
+    /// D45 (a), REQ-WEB-006: 512 cheap edges plus `on_tick` in one tick are
+    /// not refused, and the allowance resets on the next tick.
+    #[test]
+    fn d45_cheap_tick_is_not_refused_and_resets_req_web_006() {
+        let mut b = cost_backend(WasmConfig::engine());
+        for tick in [10u64, 11, 12] {
+            for i in 0..512u16 {
+                edge(&mut b, tick, i % 8, false);
+            }
+            let q = tick_at(&mut b, tick);
+            assert!(!b.is_faulted(), "{:?}", b.last_error());
+            assert_eq!(q.coil_pulses.len(), 1, "on_tick ran");
+            let used = TICK_BUDGET_UNITS - b.tick_budget.left();
+            assert!(used > 512 && used < 100_000, "{used}");
+        }
+        assert_eq!(global(&mut b, 0), 3 * 512);
+        assert_eq!(global(&mut b, 1), 3);
+        let one = units_of(&mut b, 13, 0);
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS - one);
+        assert_eq!(b.fault_count(), 0);
+    }
+
+    /// D45 (b), REQ-WEB-006: callbacks whose total passes 200 000 fault on
+    /// the first one that crosses it, which uses exactly what was left; its
+    /// commands are rolled back, held coils released, and the tick's later
+    /// callbacks are ignored without touching the allowance.
+    #[test]
+    fn d45_crossing_callback_faults_with_rollback_req_web_006() {
+        let mut b = cost_backend(WasmConfig::engine());
+        let a = units_of(&mut b, 1, 0);
+        let per = units_of(&mut b, 2, 1) - a;
+        // About 60 000 fuel per callback: three fit, the fourth crosses.
+        let id = u16::try_from((60_000 - a) / per).unwrap();
+        let u = units_of(&mut b, 3, id);
+        // The same edge closing also holds coil 3.
+        edge(&mut b, 9, id, true);
+        let u_closed = TICK_BUDGET_UNITS - b.tick_budget.left();
+        assert!(u_closed > u);
+        let q = edge(&mut b, 4, id, true);
+        assert_eq!(q.coil_holds.as_slice(), &[(CoilId(3), true)]);
+        edge(&mut b, 4, id, false);
+        edge(&mut b, 4, id, false);
+        assert!(!b.is_faulted());
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS - 2 * u - u_closed);
+        let q = edge(&mut b, 4, id, true);
+        assert!(b.is_faulted());
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        assert_eq!(b.fault_count(), 1);
+        assert_eq!(q.coil_holds.as_slice(), &[(CoilId(3), false)]);
+        assert_eq!(
+            b.tick_budget.left(),
+            0,
+            "the fourth used exactly what was left"
+        );
+        let n = global(&mut b, 0);
+        for _ in 0..5 {
+            assert!(edge(&mut b, 4, 1, true).is_empty());
+        }
+        assert!(tick_at(&mut b, 4).is_empty());
+        assert!(tick_at(&mut b, 5).is_empty());
+        assert_eq!(global(&mut b, 0), n);
+        assert_eq!(global(&mut b, 1), 0);
+        assert_eq!(b.tick_budget.left(), 0);
+        assert_eq!(b.fault_count(), 1);
+    }
+
+    /// D45 (c), REQ-WEB-006: `on_init` is not counted. An `on_init` above
+    /// 200 000 fuel that fits `fuel_per_callback` runs, and the same tick's
+    /// callbacks still get the full allowance.
+    #[test]
+    fn d45_on_init_is_not_counted_req_web_006() {
+        let mut b = WasmScriptBackend::new(
+            cost_wat(60_000).as_bytes(),
+            &NameTables::default(),
+            WasmConfig::default(),
+        )
+        .unwrap();
+        let fuel = std::cell::Cell::new(0);
+        at(&mut b, 0, |b, ctx| {
+            b.on_init(ctx);
+            fuel.set(b.live.store.get_fuel().unwrap());
+        });
+        assert!(!b.is_faulted(), "{:?}", b.last_error());
+        let init_cost = WasmConfig::default().fuel_per_callback - fuel.get();
+        assert!(init_cost > TICK_BUDGET_UNITS, "{init_cost}");
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS);
+        let u = units_of(&mut b, 0, 1000);
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS - u);
+        tick_at(&mut b, 0);
+        assert!(!b.is_faulted());
+        assert_eq!(global(&mut b, 1), 1);
+    }
+
+    /// D45 (d), REQ-WEB-006: a callback that finds the allowance at exactly
+    /// 0 faults without running.
+    #[test]
+    fn d45_zero_allowance_faults_without_running_req_web_006() {
+        let mut b = cost_backend(WasmConfig::engine());
+        let u = units_of(&mut b, 1, 5000);
+        edge(&mut b, 2, 0, true);
+        // Tick 3: everything but the next callback's exact cost is used.
+        b.tick_budget.begin_tick(3);
+        b.tick_budget.consume(TICK_BUDGET_UNITS - u);
+        edge(&mut b, 3, 5000, false);
+        assert!(!b.is_faulted(), "{:?}", b.last_error());
+        assert_eq!(b.tick_budget.left(), 0);
+        let q = tick_at(&mut b, 3);
+        assert!(b.is_faulted());
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        assert_eq!(global(&mut b, 1), 0, "on_tick did not run");
+        assert!(q.coil_pulses.is_empty());
+        assert_eq!(q.coil_holds.as_slice(), &[(CoilId(3), false)]);
+        assert_eq!(b.fault_count(), 1);
+    }
+
+    /// D45 (e), REQ-WEB-006: a budget fault in tick N followed by a
+    /// successful reload restores service; the reload refills the allowance
+    /// and the next tick has a full one.
+    #[test]
+    fn d45_reload_after_budget_fault_restores_service_req_web_006() {
+        let mut b = cost_backend(WasmConfig::engine());
+        let a = units_of(&mut b, 1, 0);
+        let per = units_of(&mut b, 2, 1) - a;
+        let id = u16::try_from((60_000 - a) / per).unwrap();
+        for _ in 0..4 {
+            edge(&mut b, 7, id, false);
+        }
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        assert!(b.apply_reload(b"(module").is_err());
+        assert!(tick_at(&mut b, 7).is_empty());
+        b.apply_reload(cost_wat(0).as_bytes()).unwrap();
+        assert!(!b.is_faulted());
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS);
+        assert_eq!(tick_at(&mut b, 7).coil_pulses.len(), 1);
+        let u = units_of(&mut b, 8, 1000);
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS - u);
+        assert_eq!(b.fault_count(), 1);
+    }
+
+    /// D45, REQ-WEB-006: the adversarial tick (callbacks of 99 % of the
+    /// engine's per-callback fuel): two run, the third is killed when the
+    /// allowance runs out, and exactly 200 000 fuel was used.
+    #[test]
+    fn d45_adversarial_tick_uses_exactly_the_allowance_req_web_006() {
+        let mut b = cost_backend(WasmConfig::engine());
+        let a = units_of(&mut b, 1, 0);
+        let per = units_of(&mut b, 2, 1) - a;
+        let id = u16::try_from((99_000 - a) / per).unwrap();
+        let u = units_of(&mut b, 3, id);
+        assert!((98_000..=99_000).contains(&u), "{u}");
+        let mut ran = 0;
+        for _ in 0..512 {
+            edge(&mut b, 4, id, false);
+            if !b.is_faulted() {
+                ran += 1;
+            }
+        }
+        tick_at(&mut b, 4);
+        assert_eq!(ran, 2);
+        assert_eq!(b.tick_budget.left(), 0);
+        assert_eq!(b.fault_count(), 1);
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        assert_eq!(global(&mut b, 1), 0);
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        /// D45, REQ-WEB-006: over random sequences of (callback cost, tick
+        /// advance), a callback that fits what is left uses exactly its
+        /// fuel, one that does not is killed after using exactly what was
+        /// left, a tick's callbacks never use more than 200 000 fuel, and a
+        /// new tick restores the full allowance.
+        #[test]
+        fn d45_tick_allowance_model_req_web_006(
+            ops in proptest::collection::vec((0u16..=12_000, proptest::bool::weighted(0.2)), 1..40)
+        ) {
+            let mut b = cost_backend(WasmConfig::engine());
+            let a = units_of(&mut b, 0, 0);
+            let per = units_of(&mut b, 0, 1) - a - a;
+            let mut tick = 1u64;
+            let mut left = TICK_BUDGET_UNITS;
+            for (id, advance) in ops {
+                if advance {
+                    tick += 1;
+                    left = TICK_BUDGET_UNITS;
+                }
+                let cost = a + per * u64::from(id);
+                let grant = left.min(WasmConfig::engine().fuel_per_callback);
+                edge(&mut b, tick, id, false);
+                if left == 0 {
+                    prop_assert!(b.is_faulted());
+                } else if cost <= grant {
+                    prop_assert!(!b.is_faulted(), "{:?}", b.last_error());
+                    left -= cost;
+                } else {
+                    prop_assert!(b.is_faulted());
+                    left = 0;
+                }
+                prop_assert_eq!(b.tick_budget.left(), left);
+                if b.is_faulted() {
+                    prop_assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+                    b.apply_reload(cost_wat(0).as_bytes()).unwrap();
+                    left = TICK_BUDGET_UNITS;
+                }
+            }
+        }
     }
 
     #[test]
