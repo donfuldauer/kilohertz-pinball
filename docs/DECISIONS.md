@@ -11713,3 +11713,83 @@ sdl3" in `core-tests` and `core-tests-cross` was corrected.
 **Decision:** `order_independence.sh` copies the whole repository (without `target/` and `.git`) into each root, makes the scratch crate the root itself (`<root>/Cargo.toml`, with `<root>/repo` excluded from its workspace), and passes `--remap-path-prefix` through a `RUSTC_WRAPPER` (`rustc_remap.sh`) rather than `RUSTFLAGS`. Archive members are compared by file name without cc's `<16 hex>-` directory-hash prefix.
 **Rationale:** Measured: with `pin_script` outside the scratch crate's root, cargo hashed the path dependency by its absolute path, so every `-C metadata` hash, symbol name and the code and data sections differed between the ext4 and tmpfs builds (587357 vs 587278 bytes) even though the Lua archives were identical; that is a property of the test harness, not of the Lua build. With the layout above both modules are byte-identical. cc's object prefix hashes the absolute source directory, so it differs between roots by construction.
 **Alternatives:** Copy only `lua-src` (the brief's wording; rejected because the module bytes then differ for reasons unrelated to directory order). Comparing only the Lua archives (rejected: the acceptance criterion is module bytes).
+
+## #167 KP-073 — khz_* link without a forcing reference
+
+**Decision:** No extra reference to the `khz_*` functions is added to the sandbox. The 14 `#[unsafe(no_mangle)] pub extern "C"` functions in `crates/pin_script/src/lua/libm_abi.rs` resolve in every link that contains `pin_script`: rustc's generated `symbols.o` keeps the exported symbols of every linked rlib, so archive order does not matter. Checked with the default rust-lld (`cargo test -p pin_script`, `pin_sim`, `pin_app`) and with GNU ld (`-C linker-features=-lld -C link-arg=-fuse-ld=bfd`, the aarch64-linux default linker): the test binary links and `nm` lists all 14 `khz_*` as defined. A binary that uses `mlua` but never references `pin_script` does not link `pin_script` at all and fails with undefined `khz_*`; the plain-`mlua` tests of this unit reference `pin_script::lua::libm_abi::KHZ_MATH_ABI` for that reason. Only `pin_script` depends on `mlua` in the workspace (`spikes/` is a separate workspace on crates.io lua-src).
+**Rationale:** The brief asks for a forcing reference only if archive ordering drops the object; measured, it does not. A reference in `Vm::build` would not help the plain-`mlua` case either (that binary does not link `pin_script`).
+**Alternatives:** `black_box(&KHZ_MATH_ABI)` in `Vm::build` (no effect measured). Defining the functions in C (rejected: SPEC §3.4 requires the Rust libm).
+
+## #167 KP-073 — KHZ 36 evaluates the %a argument once
+
+**Decision:** `khz_nansign(n)` stays the macro the brief gives (`((n) != (n) ? l_mathop(fabs)(n) : (n))`), and the `%a`/`%A` case of `str_format` reads `luaL_checknumber(L, arg)` into a local `lua_Number n` before passing `khz_nansign(n)`, instead of the spike's `khz_nansign(luaL_checknumber(L, arg))`.
+**Rationale:** The macro evaluates its argument up to three times; with a call that means up to three argument conversions (a string argument is converted each time) and a different cost path from `%e %f %g`, which already used a local. Measured: `string.format('%a', '1.5')` and `('%e', '1.5')` keep their pre-change budget edge (322), as do all other probes in `lua_kp073_charges.rs`.
+**Alternatives:** The spike's form (triple evaluation). An inline function (not a macro as the brief specifies).
+
+## #167 KP-073 — khz_number2strx bounds for widths and precisions Lua never produces
+
+**Decision:** `khz_number2strx` saturates its width and precision parse and hands formats with a width or precision above 99 (`KHZ_MAXFIELD`) to the C library, as it already did for normal numbers; the spike's 128-byte digit buffer can therefore not overflow. Lua's `checkformat` allows at most two digits for each, so no Lua script reaches the fallback (`string.format('%100a', x)` is an error, test `req_web_005_format_a_rejects_three_digit_fields`).
+**Rationale:** R11: the formatter takes text derived from untrusted formats; the bound makes it memory-safe for any `%a` format, not just the ones Lua produces. ASAN/UBSAN scratch fuzzing (2 000 000 random numerals and formats, including three-digit fields) reports nothing.
+**Alternatives:** Keep the spike's unbounded parse (relies on `checkformat` alone). Clamp to 99 instead of falling back (would print something other than the C library for those formats).
+
+## #167 KP-073 — emergency_gc_is_charged switches on the entry count
+
+**Decision:** With `collectgarbage` removed (SPEC §3.4), `lua_backend::emergency_gc_is_charged` switches from filling to attacking when `#keep >= 14000` (tick 7, live heap 1 418 648 B measured) instead of `collectgarbage('count') > 1450` (which switched at 16 000 entries, 1 578 648 B). A guard asserts the live heap at the switch is in 1.0 .. 1.7 MB (`LuaScriptBackend::used_memory`). The attack, the engine config and the `BudgetExceeded` assertion are unchanged.
+**Rationale:** Measured switch points: 2 000 .. 8 000 entries (0.23 .. 0.81 MB) run clean for 200 ticks, 10 000 .. 16 000 (1.10 .. 1.58 MB) fault with `BudgetExceeded`, 18 000 (2.0 MB, `keep`'s array part doubles past 16 384) hits `MemoryLimit`. 14 000 is the middle of the faulting band and the old comment's tick-7 heap; the guard turns a later heap-size change (KHZ 33, #168) into a visible failure instead of a silently weaker test. 10 consecutive runs pass.
+**Alternatives:** 16 000 (the old switch point, 384 entries from the array doubling that trips the cap). A gauge exposed through `pinball` (an API change outside this unit).
+
+## #167 KP-073 — `%F` is not a Lua 5.4 conversion
+
+**Decision:** The Independent Tester's NaN tests assert the uppercase "NAN" text through `%E`,
+`%G` and `%A`, and assert that `string.format('%F', ...)` stays an "invalid conversion" error. The
+brief also listed `%F`.
+**Rationale:** Stock Lua 5.4.9 (`lstrlib.c` on main before this unit) accepts only `a A c d e E f
+g G i o p q s u x X` and rejects `%F`. The brief requires stock behaviour to stay unchanged outside
+KHZ 30/32/36, so `%F` must stay an error. The three other uppercase conversions cover the KHZ 36
+"NAN" requirement.
+**Alternatives:** Assert `%F` -> "NAN". That would require a new conversion that the SPEC does not
+ask for.
+
+## #167 KP-073 — Shape of the S2 dumps and their golden
+
+**Decision:** `spec_kp073_dumps.rs` rebuilds the spike's three dumps with the spike's generators,
+seeds and Lua scripts, with four changes:
+- results are read back through mlua as exact numbers (`f64::to_bits`), not through `string.pack`;
+- a NaN in the libm dump is written `nan`;
+- the spike's `powi` calls are replaced by exact constants that give the same values (the test
+  asserts the spike's 1 396 subnormals);
+- the libm dump is also hashed per function.
+Each dump is hashed with FNV-1a 64 over its lines joined with `\n` plus a final `\n`. The golden
+(`spec_fixtures/kp073/dump_digests.txt`, 16 lines) was committed only after every line of the
+native dumps matched independent oracles (Python `%`-formatting, glibc `snprintf`, Python
+`float()`/`float.fromhex` with Lua's `tonumber` rules, the `libm` crate). The format dump has
+10 000 lines and 270 000 fields (tostring, 23 conversions, `%q`, 2 round trips per float). The
+spike's figure of 367 195 fields counted differently and is not asserted.
+**Rationale:** `string.pack` is not part of the engine sandbox surface. Reading back through mlua
+loses nothing and keeps the dumps independent of it. A NaN's sign and payload are
+target-dependent (SPEC §2.4 hashes NaNs canonically). Per-function digests make it possible to
+tell which function a parity failure comes from.
+**Alternatives:** One digest per dump only. Copying the spike's `string.pack`-based scripts
+verbatim.
+
+## #167 KP-073 — Plain mlua states in the spec tests link pin_script explicitly
+
+**Decision:** The spec tests that open a plain `mlua::Lua` first call
+`pin_script::lua::LuaConfig::engine()`. Without a reference to pin_script, the test binary does not
+link the Rust libm ABI (`khz_sin` ...), and the link fails with "undefined symbol: khz_sin".
+**Rationale:** Since KHZ 32, the patched `lmathlib.c` needs symbols that pin_script provides, so
+pin_script must be linked. The tests stay black-box and need no product change.
+**Alternatives:** Ask for a product change that makes mlua usable without pin_script. That is out of
+scope here; it is reported to the Orchestrator as a note.
+
+## #167 KP-073 — Re-pinned pairs-order digests after removing collectgarbage
+
+**Decision:** The two KHZ 34 regression pins `lua_addr_free.rs` `ORDER_DIGEST_PIN` (2 327 233 128 247 603 749 → 3 535 472 628 234 479 391) and `spec_lua_addr_free.rs` `PAIRS_ORDER_PIN` (17 527 598 892 468 026 563 → 10 791 117 521 971 644 283) are updated, constants and a comment only. Every other assertion of both suites (same order across processes, across heap layouts, table correctness) is unchanged and passes.
+**Rationale:** KHZ 34 hashes object keys by per-state creation id. The sandbox no longer creates the `collectgarbage` function (SPEC §3.4), so every object the script creates later gets a smaller id and the (deterministic, unspecified) object-key order moves. Evidence: with this unit's C patches (KHZ 30, 32, 36) and the old `sandbox.rs` (collectgarbage still created), both suites pass with the old pins (8/8 and 17/17); with the new `sandbox.rs` only the three pin assertions fail. Brief item 6 directs that existing tests whose outcome changes only because `collectgarbage` is gone be changed minimally; the OWNED PATHS entry of `lua_backend.rs` extends to "any other existing test that breaks solely because collectgarbage is gone", read here as covering these two files. Production replays are unchanged (replay-hash golden 25097c21c2c3adc1 equal, 10/10 replays).
+**Alternatives:** Keep creating a dummy object in the sandbox to preserve the ids (a test-shaped special case, R7). Leave the tests failing and report them (the unit gate needs a green suite).
+
+## #167 KP-073 — Attack-corpus scripts that call collectgarbage are left as data
+
+**Decision:** The 21 scripts in `crates/pin_script/tests/attack_corpus/` that call `collectgarbage` (`e_gcfull*`, `e_gcfullw*`, `e_gctab`, `g`, `m_cg`, `m_cgerr`, `r_errmsg2`, `r_gcfull*`) are not edited by this unit. None of them is run by `cargo test` (the corpus README: "They are not run by `cargo test`"; `lua_backend.rs` loads only `savebomb`, `e_sortbig`, `e_sortlt`, `m_fmtlit2` and the `r_rehash*` files, none of which calls `collectgarbage`), and the directory is outside this unit's owned paths. With `collectgarbage` nil (SPEC §3.4) each now stops at its first `collectgarbage` call with a runtime error, so their `RESULTS_engine_config.txt` lines describe the pre-KP-073 sandbox. The Orchestrator is asked (report, "requests outside owned paths") to open a work unit that rewrites their heap gauges (for example as entry counts, like `lua_backend::emergency_gc_is_charged`) and re-measures them.
+**Rationale:** Brief item 6 covers tests whose outcome changes; these files have no outcome in any suite. The behaviour they attack (emergency full collections charged, patch 19) stays covered by `emergency_gc_is_charged`, which this unit recalibrated.
+**Alternatives:** Edit the corpus here (outside owned paths, R1). Delete the scripts (loses review data).

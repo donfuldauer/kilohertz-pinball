@@ -46,6 +46,7 @@
 
 pub(crate) mod api;
 mod bridge;
+pub mod libm_abi;
 // #164 KP-070: hot reload watches files with notify, which the `wasmtime`
 // feature brings in; the web build has no file system to watch.
 #[cfg(feature = "wasmtime")]

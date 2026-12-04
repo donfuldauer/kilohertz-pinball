@@ -1380,13 +1380,15 @@ static int str_format (lua_State *L) {
           nb = l_sprintf(buff, maxitem, form, (LUAI_UACINT)n);
           break;
         }
-        case 'a': case 'A':
+        case 'a': case 'A': {
+          lua_Number n;
           lua_khzcharge(L, KHZ_FLOAT_COST);  /* KHZ */
           checkformat(L, form, L_FMTFLAGSF, 1);
           addlenmod(form, LUA_NUMBER_FRMLEN);
-          nb = lua_number2strx(L, buff, maxitem, form,
-                                  luaL_checknumber(L, arg));
+          n = luaL_checknumber(L, arg);  /* KHZ 36: read once, then unsign */
+          nb = lua_number2strx(L, buff, maxitem, form, khz_nansign(n));
           break;
+        }
         case 'f':
           maxitem = MAX_ITEMF;  /* extra space for '%f' */
           buff = luaL_prepbuffsize(&b, maxitem);
@@ -1396,7 +1398,7 @@ static int str_format (lua_State *L) {
           lua_khzcharge(L, KHZ_FLOAT_COST);  /* KHZ: float conversion */
           checkformat(L, form, L_FMTFLAGSF, 1);
           addlenmod(form, LUA_NUMBER_FRMLEN);
-          nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)n);
+          nb = l_sprintf(buff, maxitem, form, (LUAI_UACNUMBER)khz_nansign(n));  /* KHZ 36 */
           break;
         }
         case 'p': {  /* KHZ: addresses are not deterministic */

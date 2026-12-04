@@ -29,7 +29,10 @@ const END: &str = "PIN_LUA_ADDR_FREE_END";
 /// The `pairs`-order digest of [`ORDER_SCRIPT`] after 4 ticks, recorded from
 /// the patched build. Address-dependent hashing makes this differ from run to
 /// run, so a mismatch here means an address leaked back into key hashing.
-const ORDER_DIGEST_PIN: i64 = 2_327_233_128_247_603_749;
+/// Re-pinned by #167 KP-073: without `collectgarbage` (SPEC §3.4) the sandbox
+/// creates fewer objects per state, so every later object's creation id (KHZ
+/// 34) shifts (was 2_327_233_128_247_603_749).
+const ORDER_DIGEST_PIN: i64 = 3_535_472_628_234_479_391;
 
 /// S8 probe `order.lua`, folded into integer digests: 48 table keys, 24
 /// closures, 12 host-error userdata keys, light C functions mixed with
