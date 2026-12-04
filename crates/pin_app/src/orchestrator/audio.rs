@@ -225,7 +225,7 @@ impl AudioEngine {
         }
     }
 
-    /// Registers each streamed track ([`table_audio`]) on [`Bus::Music`]
+    /// Registers each streamed track (`table_audio`) on [`Bus::Music`]
     /// (load time only: allocates). Call before the first
     /// [`render_block`](Self::render_block).
     #[must_use]

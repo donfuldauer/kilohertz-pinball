@@ -24,7 +24,7 @@ if [[ "$(git config --get core.hooksPath || true)" != ".githooks" ]]; then
   echo "git hooks: core.hooksPath set to .githooks"
 fi
 
-# shellcheck source=../.githooks/lib-agent-identity.sh
+# shellcheck disable=SC1091 # path is relative to the repo root (cd above), not the script dir
 source .githooks/lib-agent-identity.sh
 
 coauthor="${KILOHERTZ_COAUTHOR:-}"

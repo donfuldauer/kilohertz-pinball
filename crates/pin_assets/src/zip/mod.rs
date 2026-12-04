@@ -2,7 +2,7 @@
 //!
 //! Owner: Subphase 4.1.
 //!
-//! A bundle archive is untrusted (D25, §3.5). [`ZipIndex::new`] scans the whole
+//! A bundle archive is untrusted (D25, §3.5). `ZipIndex::new` scans the whole
 //! central directory at open time and rejects the archive if any entry is
 //! hostile; nothing is ever extracted to disk. Entries are decompressed into
 //! memory on demand, and a decompressed entry may not exceed the size its

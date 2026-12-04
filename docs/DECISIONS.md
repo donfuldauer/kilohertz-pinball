@@ -11617,6 +11617,42 @@ Round pieces use the generator's facet tolerance, capped at 192 sides (a multipl
 **Rationale:** pin_core refuses a `plastic_ramp` bound directly to a wireform spline (CR-015 asks to allow it, as SPEC A.5 lists), so the only working binding is through the layout's `ramps[i]`. The parts kit cannot resolve `ramps[i]` without the layout manifest, which the old entry point never received, and the Independent Tester's three `spec_kp026_ramp` tests fail without it. No live issue reserves `layout/mod.rs` (in progress: #91 render, #134 physics), as in the #137 KP-056 precedent. With `None` the new entry point is exactly the old one, and shipped tables bind no plastic ramp, so their bundles are unchanged by this line.
 **Alternatives:** A new work-unit issue for the one line (rejected: it would leave #107 merging with three failing acceptance tests, or with them removed, R10). Guessing the `ramps[i]` spline from ids or order inside the kit (rejected: R7).
 
+## #294 KP-136 — srgb_blend_gpu WARP fault recurrence and mitigation
+
+**Decision:** `crates/pin_render/tests/srgb_blend_gpu.rs` gets the same lock as `profiler_gpu.rs`: a static `GPU_LOCK`, a poison-tolerant `serial()`, and `let _serial = serial();` as the first statement of each of its three tests, held to the end of the test. Added lines only: no assertion, message, constant or test name changed, nothing skipped or ignored. #265 (KP-123) revisits and removes this lock, the `profiler_gpu` one and any other test lock once a released wgpu contains gfx-rs/wgpu#10805.
+**Recurrence:** CI run 47205895713 (push of 759d3f3, PR #289), job 144630736003 `gpu-tests (x86_64-pc-windows-msvc, WARP)`, test `compositor_is_reused_across_frames_and_sizes`: "null pointer dereference occurred" at `windows-core-0.62.2 src/interface.rs:41:18`, exit 0xc0000409, stack `IUnknown::clone` → `ID3DBlob` → `wgpu_hal::dx12::Device::load_shader` → `create_render_pipeline`, here via `QuadRenderer::new` ← `BackglassRenderer::new`. "#257 KP-119 — profiler_gpu WARP fault: reproduction, upstream and mitigation" recorded 0 faults in 790 clean `srgb_blend_gpu` diagnostic runs (#209) and did not lock this binary then; this is a recorded fault of this binary in CI, which reverses that.
+**Rationale:** Same upstream root cause: gfx-rs/wgpu#10547 (the DX12 FXC shader cache shares `ID3DBlob` across threads, whose refcount is not thread-safe), fixed on wgpu trunk by gfx-rs/wgpu#10805, in no released wgpu (wgpu-hal 30.0.2 does not contain it). #257's serial mode measured 0 / 2700 faults against 2 / 2700 as-is. A flake is not a root cause (R10). The lock removes only the upstream race, not behaviour under test: the three tests never needed concurrency. Red `main` (P6) makes waiting for #265 untenable.
+**Alternatives:** Wait for the wgpu update #265 (blocked on a release; leaves `main` red). `--test-threads=1` in CI (`ci.yml` is not owned, and it does not protect a local run of the binary). Vendor or patch wgpu-hal (touches the root manifest). `#[ignore]`, skip or a `serial_test` dependency (R10; no manifest change).
+**Verification:** local lavapipe, `cargo test -p pin_render --features gpu-tests --test srgb_blend_gpu`: see the unit report for the count (WARP runs only in CI). `.github/workflows/diag-srgb-blend-warp.yml` (target `srgb_blend_gpu`, mode `serial`) can measure the rate; this unit dispatched no run.
+## #140 — shellcheck scope widened beyond the issue's owned paths
+
+**Decision:** shellcheck runs on every tracked `*.sh` outside `third_party/` (15 files), so the
+shellcheck-only fixes (quoting `CDPATH=''`, a `shell=bash` directive, justified `disable=` for
+SC2329 in `scripts/gate_a1.sh` and SC1091 in `scripts/install-git-hooks.sh`) also cover
+`.githooks/lib-agent-identity.sh` and `scripts/install-git-hooks.sh`, which the issue's list
+predates. `.githooks/commit-msg` has no `.sh` suffix, is not in the CI glob, and only reports an
+info-level SC1091 when run from outside `.githooks/`. The rustdoc steps (workspace and
+`pin_audio --no-default-features`, `RUSTDOCFLAGS=-D warnings`) are in the `clippy` job, Linux
+only, because that leg already installs the SDL3 source-build prerequisites a default-feature
+workspace doc build needs. The shellcheck step is in the `fmt` job (ubuntu-latest, installs
+shellcheck only if missing). No job was added, so `pr-checks` needs are unchanged. Rustdoc
+warnings in other crates' doc comments (links to private items, redundant targets) were fixed by
+doc-comment edits only.
+**Rationale:** The check set must stay unchanged (steps inside existing jobs); each step lives
+where its prerequisites already are.
+**Alternatives:** A new job (changes the required-check set); rustdoc in `core-tests` (would need
+SDL packages, forbidden there); `-S warning` for shellcheck (hides real notes).
+
+sdl3 finding: `pin_app` depends on sdl3; `pin_audio` optionally, behind default-on feature `sdl`;
+`pin_render` only as a dev-dependency (window smoke test). The old comment "only pin_app uses
+sdl3" in `core-tests` and `core-tests-cross` was corrected.
+
+## #140 — Workspace rustdoc step excludes pin_app until reserved files are free
+
+**Decision:** the `clippy` job's workspace rustdoc step runs `cargo doc --workspace --exclude pin_app --no-deps` (`RUSTDOCFLAGS=-D warnings`). Five `pin_app` rustdoc warnings sit in files other units hold and stay unfixed here: `orchestrator/trace.rs:809` (private `ReleaseBound`), `orchestrator/view.rs:524` (`[docs](self)`), `view.rs:824` (private `compositor_matches`), `view.rs:956` (private `offscreen_layer_target`) and `platform/events.rs:293` (`[module docs](self)`). Follow-up #292 (KP-135, depends on #140, #91, #147) fixes them and removes the exclusion.
+**Rationale:** every other crate stays gated now; the exclusion is one named crate, asserted by a spec_ci test.
+**Alternatives:** editing the reserved files under #91/#147's live claims (R1/overlap rule forbids); blocking #140 until both merge (loses the other checks for days); a non-gating step (would hide new regressions in every other crate).
+
 ## #147 — Receipt stamp and first eligible tick in the windowed trace
 
 **Decision:** This entry supersedes two statements in check a of "#82 — Windowed latency check

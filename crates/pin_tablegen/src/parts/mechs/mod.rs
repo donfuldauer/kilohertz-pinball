@@ -372,7 +372,7 @@ impl Check<'_> {
 }
 
 /// Resolves `def` against `defaults` exactly as the solver does (see the
-/// [module docs](self)).
+/// module docs).
 ///
 /// # Errors
 /// [`PartsError::InvalidMech`] naming the field the solver would refuse.
@@ -458,7 +458,7 @@ pub fn resolve_mech(def: &MechDef, defaults: &MechDefaults) -> Result<ResolvedMe
 }
 
 /// The collider of `m` at rest (the solver's shapes; see the
-/// [module docs](self)).
+/// module docs).
 #[must_use]
 pub fn mech_collider(m: &ResolvedMech) -> MechCollider {
     let p = m.position_m;
