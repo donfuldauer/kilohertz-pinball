@@ -1774,6 +1774,21 @@ fn render_thread(
                 }
                 snapshot_lines(snap, &default_ball_radius, &mut lines);
                 let open_menu = debug_menu.as_mut().filter(|m| m.is_open());
+                // With a trace, the clock is read inside the playfield
+                // present hook of `SurfaceSet::render_with_present_hook`:
+                // immediately after the playfield `queue.present` returned
+                // (for a presenter-thread playfield, right after the
+                // hand-off), before a suboptimal surface is reconfigured and
+                // before the other surfaces are drawn (REQ-LAT-003 present
+                // time), as on the table path. Without a trace the hook
+                // reads no clock.
+                let mut stamp = None;
+                let trace = latency_trace.as_ref();
+                let mut on_present = || {
+                    if let Some(t) = trace {
+                        t.stamp_playfield(&mut stamp, pin_render::gpu::SurfaceStatus::Presented);
+                    }
+                };
                 let st = match (debug_hooks.as_mut(), open_menu) {
                     (h, Some(m)) => {
                         if let Some(h) = h {
@@ -1781,16 +1796,18 @@ fn render_thread(
                                 h.set_hud_lines(&text);
                             }
                             let inner: &mut dyn pin_render::gpu::SurfaceFrameHooks = h;
-                            set.render_with(
+                            set.render_with_present_hook(
                                 &lines,
                                 &camera,
                                 &mut crate::ui::MenuDebugHooks::new(Some(inner), m),
+                                &mut on_present,
                             )
                         } else {
-                            set.render_with(
+                            set.render_with_present_hook(
                                 &lines,
                                 &camera,
                                 &mut crate::ui::MenuDebugHooks::new(None, m),
+                                &mut on_present,
                             )
                         }
                     }
@@ -1798,22 +1815,26 @@ fn render_thread(
                         if let Some(text) = refresh_hud(hud.as_mut(), &mut fps, stats) {
                             h.set_hud_lines(&text);
                         }
-                        set.render_with(&lines, &camera, h)
+                        set.render_with_present_hook(&lines, &camera, h, &mut on_present)
                     }
                     // No profiler, no HUD, no open menu: the default
-                    // frames, unchanged.
-                    (None, None) => set.render(&lines, &camera),
+                    // frames (`SurfaceSet::render`'s), unchanged.
+                    (None, None) => set.render_with_present_hook(
+                        &lines,
+                        &camera,
+                        &mut pin_render::gpu::NoFrameHooks,
+                        &mut on_present,
+                    ),
                 };
                 paced = set.frame_paced(&st);
                 if let Some(t) = latency_trace.as_mut() {
-                    // A trace frame only when the playfield presented. The
-                    // debug presenter (no table, or a playfield the table
-                    // presenter cannot use; not selected by
-                    // --debug-overlay) lives in pin_render, outside this
-                    // unit, so present_ns is sampled after the whole render
-                    // call; the table presenter path stamps right after the
-                    // playfield queue.present, before any reconfigure.
-                    t.presented(paced, latch.drawn());
+                    // A trace frame only when the playfield presented (then
+                    // the hook stamped it; the fallback read is unused). The
+                    // debug presenter is used when no table is loaded or the
+                    // table presenter cannot use the playfield;
+                    // --debug-overlay does not select it.
+                    let present_ns = stamp.unwrap_or_else(|| t.now_ns());
+                    t.presented_at(paced, latch.drawn(), present_ns);
                 }
                 stats.record_statuses(&st, spawned);
             }
