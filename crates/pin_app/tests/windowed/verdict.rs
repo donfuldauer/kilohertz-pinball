@@ -15,6 +15,10 @@
 //! is raised at least 1 degree (0.01745 rad) from its angle at the applying
 //! tick's start, in its energised direction.
 //!
+//! `coil_tick` (#148) is the first tick from the applying tick on whose
+//! published snapshot shows one of the press's flippers with its coil
+//! energised (`FlipperState::coil_energised`).
+//!
 //! * **a. Key to coil (REQ-LAT-004, REQ-LAT-005).** For every press:
 //!   `apply_tick_end_sdl_ns >= sdl_ts_ns` (never applied before its
 //!   timestamp); the lateness `apply_tick_end_sdl_ns - sdl_ts_ns` is at most
@@ -23,11 +27,21 @@
 //!   `stall = 1`, the observed stall `drain_sdl_ns - prev_drain_sdl_ns` and
 //!   no more (a press marked `stall = 1` whose `sdl_ts_ns` is not in the
 //!   stall window `[prev_drain_sdl_ns, drain_sdl_ns)` fails and gets no
-//!   allowance: the press predates or follows the stall); and the press took effect in the applying tick: its bat was
-//!   raised at most [`Params::coil_ticks`] ticks after `apply_tick`. A press
-//!   whose bat never moved fails, unless its applying tick ended within
-//!   `coil_ticks + 2` ticks of the run's end (`run_end_ns`) and the press is
-//!   stamped at or before `run_end_ns` (see check d).
+//!   allowance: the press predates or follows the stall); and the press took
+//!   effect in the applying tick, in two legs (#148; DECISIONS "#148 — Check
+//!   a splits into apply-to-coil and coil-to-move"): (i) apply to coil:
+//!   `coil_tick` is present, `coil_tick >= apply_tick` and `coil_tick -
+//!   apply_tick <= `[`Params::coil_energise_ticks`] (0: the coil is
+//!   energised in the applying tick); (ii) coil to move: `move_tick` is
+//!   present, `move_tick >= coil_tick` (a bat raised before its coil was
+//!   energised is an inconsistent trace) and `move_tick - coil_tick <=
+//!   `[`Params::coil_to_move_ticks`] (8). Both are tick counts of the sim,
+//!   so a stall adds no allowance to them. A press with no `coil_tick`
+//!   fails ("the coil was never energised"), and one with a `coil_tick` but
+//!   no `move_tick` fails ("the bat never moved", as before #148), unless its applying tick
+//!   ended within `coil_energise_ticks + coil_to_move_ticks + 2` ticks of
+//!   the run's end (`run_end_ns`) and the press is stamped at or before
+//!   `run_end_ns` (see check d).
 //!   **First eligible tick** (#147, REQ-LAT-004; DECISIONS "#147 — Receipt
 //!   stamp and first eligible tick in the windowed trace"): a press with
 //!   `first_eligible_tick > apply_tick` fails (inconsistent); one with
@@ -91,9 +105,9 @@ pub const FLIPPER_INPUTS: [&str; 4] =
 pub const EVENT_HEADER: &str = "event_seq,input,down,sdl_ts_ns,apply_tick,apply_tick_end_sdl_ns,\
 prev_tick_end_sdl_ns,drain_sdl_ns,prev_drain_sdl_ns,dropped_ticks_at_apply,stall,move_tick,\
 frame,frame_snap_tick,present_ns,frames_to_photon,received_sdl_ns,first_eligible_tick,\
-buffer_deferred";
+buffer_deferred,coil_tick";
 /// Fields of an event row (the columns of [`EVENT_HEADER`]).
-pub const EVENT_FIELDS: usize = 19;
+pub const EVENT_FIELDS: usize = 20;
 /// The longest wait, in executed ticks after its first eligible tick, of a
 /// press deferred only by full per-tick input buffers: the app's input ring
 /// holds 1,024 events and a tick takes 256, so a backlog spans at most 4
@@ -132,6 +146,9 @@ pub struct Row {
     pub first_eligible_tick: u64,
     /// Deferred only by full per-tick input buffers (#147).
     pub buffer_deferred: bool,
+    /// The first tick, from the applying tick on, whose snapshot shows one
+    /// of the press's flippers with its coil energised (#148).
+    pub coil_tick: Option<u64>,
 }
 
 impl Row {
@@ -291,6 +308,7 @@ pub fn parse_trace(text: &str) -> Result<Trace, String> {
                     received_sdl_ns: at(n, ns("received_sdl_ns", f[16]))?,
                     first_eligible_tick: at(n, int(f[17]))?,
                     buffer_deferred: at(n, flag(f[18]))?,
+                    coil_tick: at(n, opt(f[19]))?,
                 });
             }
             Part::FrameHeader => {
@@ -395,9 +413,12 @@ pub fn parse_shutdown(stderr: &str) -> Result<Shutdown, String> {
 pub struct Params {
     /// Forwarding plus wake-up tolerance on top of one tick (check a).
     pub tolerance_ns: u64,
-    /// Ticks after the applying tick within which the bat must be raised
-    /// 1 degree (`move_tick - apply_tick`).
-    pub coil_ticks: u64,
+    /// Ticks after the applying tick within which the press's coil must be
+    /// energised (`coil_tick - apply_tick`, #148).
+    pub coil_energise_ticks: u64,
+    /// Ticks after the coil was energised within which the bat must be
+    /// raised 1 degree (`move_tick - coil_tick`, #148).
+    pub coil_to_move_ticks: u64,
     /// Most presented frames from the press to the frame showing it.
     pub max_frames: u64,
     /// Presses stamped this close to `run_end_ns` are excluded from check b.
@@ -414,10 +435,16 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             tolerance_ns: 2_000_000,
+            // REQ-LAT-005: the coil is energised in the applying tick
+            // (DECISIONS "#148 — Check a splits into apply-to-coil and
+            // coil-to-move").
+            coil_energise_ticks: 0,
             // Measured max 6 ticks (1 degree raise) over 500 presses of
             // three 60 s head runs, plus 2 ticks of margin (DECISIONS "#82 —
-            // Windowed latency check definitions").
-            coil_ticks: 8,
+            // Windowed latency check definitions"). The sum of the two legs
+            // stays at most 8: the render thread's 11 ms late-latch lag is
+            // justified by that total press-to-raise bound (#149).
+            coil_to_move_ticks: 8,
             max_frames: 2,
             end_exclusion_ns: 500_000_000,
             expected_ticks: 60_000,
@@ -459,7 +486,12 @@ pub struct Summary {
     pub p99_frames_raw: u64,
     pub p50_photon_ms: f64,
     pub p99_photon_ms: f64,
+    /// Largest `move_tick - apply_tick` (press to 1 degree of raise).
     pub max_coil_ticks: u64,
+    /// Largest `coil_tick - apply_tick` (#148).
+    pub max_apply_to_coil_ticks: u64,
+    /// Largest `move_tick - coil_tick` (#148).
+    pub max_coil_to_move_ticks: u64,
     pub max_drain_gap_ns: u64,
     pub p99_drain_gap_ns: u64,
     pub sim_ticks: u64,
@@ -607,6 +639,110 @@ fn first_eligible(a: &mut Check, s: &mut Summary, r: &Row, tag: &str) {
     }
 }
 
+/// The end-of-run tail of check a: a press applied this close to
+/// `run_end_ns` may have had no time to energise its coil or move its bat
+/// (`coil_energise_ticks + coil_to_move_ticks + 2` ticks).
+pub fn tail_ns(p: &Params) -> u64 {
+    p.coil_energise_ticks
+        .saturating_add(p.coil_to_move_ticks)
+        .saturating_add(2)
+        .saturating_mul(TICK_NS)
+}
+
+/// Check a's two coil legs for the press `r` (#148; module documentation):
+/// apply to coil (`coil_tick - apply_tick <= coil_energise_ticks`) and coil
+/// to move (`move_tick - coil_tick <= coil_to_move_ticks`), with the
+/// end-of-run tail ([`tail_ns`]) for a missing `coil_tick` or `move_tick`.
+/// Records the summary maxima.
+fn coil_legs(
+    a: &mut Check,
+    s: &mut Summary,
+    r: &Row,
+    p: &Params,
+    tag: &str,
+    after_end: bool,
+    run_end: u64,
+) {
+    let apply = r.apply_tick;
+    if let Some(m) = r.move_tick {
+        s.max_coil_ticks = s.max_coil_ticks.max(m.saturating_sub(apply));
+    }
+    // Only a press applied right before the run ended may have had no time
+    // to energise its coil or move its bat.
+    let excused = !after_end && run_end.saturating_sub(r.apply_tick_end_sdl_ns) <= tail_ns(p);
+    let Some(c) = r.coil_tick else {
+        if !excused {
+            fail(
+                a,
+                format!(
+                    "{tag}: the coil was never energised after the press was applied (applying \
+                     tick {apply}, coil_tick none, move_tick {:?})",
+                    r.move_tick
+                ),
+            );
+        }
+        return;
+    };
+    // (i) Apply to coil.
+    if c < apply {
+        fail(
+            a,
+            format!(
+                "{tag}: coil_tick {c} is before the applying tick {apply} (inconsistent trace)"
+            ),
+        );
+        return;
+    }
+    let to_coil = c - apply;
+    s.max_apply_to_coil_ticks = s.max_apply_to_coil_ticks.max(to_coil);
+    if to_coil > p.coil_energise_ticks {
+        fail(
+            a,
+            format!(
+                "{tag}: apply to coil: applied in tick {apply} but the coil was first energised \
+                 in coil_tick {c} ({to_coil} ticks later; at most {} allowed)",
+                p.coil_energise_ticks
+            ),
+        );
+    }
+    // (ii) Coil to move.
+    let Some(m) = r.move_tick else {
+        if !excused {
+            fail(
+                a,
+                format!(
+                    "{tag}: the bat never moved after the press was applied (its coil was \
+                     energised in coil_tick {c}, applying tick {apply})"
+                ),
+            );
+        }
+        return;
+    };
+    if m < c {
+        fail(
+            a,
+            format!(
+                "{tag}: the bat was raised 1 degree in tick {m}, before its coil was energised \
+                 in coil_tick {c} (applying tick {apply}; inconsistent trace)"
+            ),
+        );
+        return;
+    }
+    let to_move = m - c;
+    s.max_coil_to_move_ticks = s.max_coil_to_move_ticks.max(to_move);
+    if to_move > p.coil_to_move_ticks {
+        fail(
+            a,
+            format!(
+                "{tag}: coil to move: coil energised in coil_tick {c} (applying tick {apply}) but \
+                 the bat was first raised 1 degree in tick {m} ({to_move} ticks later; at most {} \
+                 allowed)",
+                p.coil_to_move_ticks
+            ),
+        );
+    }
+}
+
 /// Evaluates a parsed trace and shutdown counters.
 pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
     let mut v = Verdict::default();
@@ -703,36 +839,7 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
                 );
             }
         }
-        match r.move_tick {
-            Some(m) => {
-                let coil = m.saturating_sub(r.apply_tick);
-                s.max_coil_ticks = s.max_coil_ticks.max(coil);
-                if m < r.apply_tick || coil > p.coil_ticks {
-                    fail(
-                        &mut v.a,
-                        format!(
-                            "{tag}: delivered in tick {} but the bat was first raised 1 degree in \
-                             tick {m} ({coil} ticks later; at most {} allowed)",
-                            r.apply_tick, p.coil_ticks
-                        ),
-                    );
-                }
-            }
-            None => {
-                // Only a press applied right before the run ended may have
-                // had no time to move its bat.
-                let tail = p.coil_ticks.saturating_add(2).saturating_mul(TICK_NS);
-                if after_end || run_end.saturating_sub(r.apply_tick_end_sdl_ns) > tail {
-                    fail(
-                        &mut v.a,
-                        format!(
-                            "{tag}: the bat never moved after the press was applied (tick {})",
-                            r.apply_tick
-                        ),
-                    );
-                }
-            }
-        }
+        coil_legs(&mut v.a, s, r, p, &tag, after_end, run_end);
         // b. Key to photon in frames.
         if !after_end && run_end - r.sdl_ts_ns < p.end_exclusion_ns {
             s.excluded_presses += 1;
@@ -861,14 +968,19 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
     s.p99_photon_ms = percentile(&photon, 99) as f64 / 1e6;
     v.a.info = format!(
         "{} presses, {} stalled, {} arrived after their tick ran; max lateness {} ns, min slack {} \
-         ns, max coil delay {} ticks\n    {} buffer-deferred presses (applied 1 to {} ticks after \
-         their first eligible tick because the per-tick input buffer was full)",
+         ns, max coil delay {} ticks (apply to coil max {} of {}, coil to move max {} of {})\n    \
+         {} buffer-deferred presses (applied 1 to {} ticks after their first eligible tick \
+         because the per-tick input buffer was full)",
         s.presses,
         s.stalled_presses,
         s.late_arrivals,
         s.max_lateness_ns,
         s.min_slack_ns,
         s.max_coil_ticks,
+        s.max_apply_to_coil_ticks,
+        p.coil_energise_ticks,
+        s.max_coil_to_move_ticks,
+        p.coil_to_move_ticks,
         s.buffer_deferred_presses,
         MAX_BUFFER_DEFER_TICKS
     );
@@ -1049,7 +1161,7 @@ impl Verdict {
             }
         }
         let s = &self.summary;
-        let rows: [(&str, String); 13] = [
+        let rows: [(&str, String); 15] = [
             ("presses", s.presses.to_string()),
             ("stalled presses", s.stalled_presses.to_string()),
             (
@@ -1067,6 +1179,14 @@ impl Verdict {
             ("max apply lateness (ns)", s.max_lateness_ns.to_string()),
             ("min apply slack (ns)", s.min_slack_ns.to_string()),
             ("max coil delay (ticks)", s.max_coil_ticks.to_string()),
+            (
+                "max apply to coil (ticks, coil_tick - apply_tick)",
+                s.max_apply_to_coil_ticks.to_string(),
+            ),
+            (
+                "max coil to move (ticks, move_tick - coil_tick)",
+                s.max_coil_to_move_ticks.to_string(),
+            ),
             (
                 "drain gap max / p99 (ns, not stalled)",
                 format!("{} / {}", s.max_drain_gap_ns, s.p99_drain_gap_ns),
@@ -1123,8 +1243,9 @@ mod tests {
     }
 
     /// One left-flipper press at `ts`, applied in the tick ending 0.5 ms
-    /// later (tick index = that end in ms), raised 5 ticks after it, shown
-    /// by `frame` (with the trace's `frames_to_photon` `ftp`).
+    /// later (tick index = that end in ms), its coil energised in that tick
+    /// (#148), raised 5 ticks after it, shown by `frame` (with the trace's
+    /// `frames_to_photon` `ftp`).
     fn press(ts: u64, frame: &Frame, ftp: u64) -> Row {
         let apply_end = ts + MS / 2;
         let apply_tick = apply_end / MS;
@@ -1148,6 +1269,7 @@ mod tests {
             frame_snap_tick: Some(frame.snap_tick),
             present_ns: Some(frame.present_ns),
             frames_to_photon: Some(ftp),
+            coil_tick: Some(apply_tick),
         }
     }
 
@@ -1200,7 +1322,12 @@ mod tests {
         let row = press(ts, &fr[3], 3);
         let in_flight = fr.iter().find(|f| f.present_ns > ts).unwrap();
         let p = Params::default();
-        assert!(in_flight.present_ns <= ts + coil_bound_ns(&row, &p) + p.coil_ticks * TICK_NS);
+        assert!(
+            in_flight.present_ns
+                <= ts
+                    + coil_bound_ns(&row, &p)
+                    + (p.coil_energise_ticks + p.coil_to_move_ticks) * TICK_NS
+        );
         let v = verdict(fr, row);
         assert!(v.a.passed(), "{:?}", v.a);
         assert!(!v.b.passed());
@@ -1272,7 +1399,7 @@ mod tests {
         for r in &t.rows {
             let _ = writeln!(
                 s,
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 r.seq,
                 r.input,
                 u8::from(r.down),
@@ -1292,6 +1419,7 @@ mod tests {
                 r.received_sdl_ns,
                 r.first_eligible_tick,
                 u8::from(r.buffer_deferred),
+                o(r.coil_tick),
             );
         }
         let _ = writeln!(s, "\n{FRAME_HEADER}");
@@ -1338,6 +1466,7 @@ mod tests {
         r.drain_sdl_ns += MS;
         r.prev_drain_sdl_ns += MS;
         r.move_tick = r.move_tick.map(|m| m + 1);
+        r.coil_tick = r.coil_tick.map(|c| c + 1);
         r
     }
 
@@ -1491,6 +1620,7 @@ mod tests {
         r.apply_tick_end_sdl_ns = ts + 15 * MS;
         r.apply_tick = r.apply_tick_end_sdl_ns / MS;
         r.move_tick = Some(r.apply_tick);
+        r.coil_tick = Some(r.apply_tick);
         r.first_eligible_tick = r.apply_tick;
         let a = check_a_both_ways(&fr, r.clone());
         assert!(a.passed(), "{a:?}");
@@ -1501,7 +1631,7 @@ mod tests {
         assert!(a.failures[0].contains("first eligible tick"), "{a:?}");
     }
 
-    /// R11 (#147): `parse_trace` wants 19 fields per event row and an
+    /// R11 (#147, #148): `parse_trace` wants 20 fields per event row and an
     /// in-range integer `received_sdl_ns`, a `first_eligible_tick` integer
     /// and a 0/1 `buffer_deferred`; anything else is an error, never a
     /// panic.
@@ -1517,23 +1647,324 @@ mod tests {
         let text = csv(&trace);
         assert_eq!(parse_trace(&text).unwrap(), trace);
         let row = text.lines().nth(1).unwrap().to_owned();
-        let stem = row.rsplitn(4, ',').last().unwrap().to_owned();
+        // The receipt columns, then `coil_tick` (#148) last.
+        let (rest, coil) = row.rsplit_once(',').unwrap();
+        let stem = rest.rsplitn(4, ',').last().unwrap().to_owned();
         for bad in [
             stem.clone(),
-            format!("{stem},1,2"),
-            format!("{stem},1,2,0,0"),
-            format!("{stem},x,2,0"),
-            format!("{stem},{},2,0", MAX_TIMING_NS + 1),
-            format!("{stem},18446744073709551616,2,0"),
-            format!("{stem},1,-2,0"),
-            format!("{stem},1,2,2"),
+            format!("{stem},1,2,{coil}"),
+            format!("{stem},1,2,0,0,{coil}"),
+            format!("{stem},x,2,0,{coil}"),
+            format!("{stem},{},2,0,{coil}", MAX_TIMING_NS + 1),
+            format!("{stem},18446744073709551616,2,0,{coil}"),
+            format!("{stem},1,-2,0,{coil}"),
+            format!("{stem},1,2,2,{coil}"),
         ] {
             let e = parse_trace(&text.replacen(&row, &bad, 1));
             assert!(e.is_err(), "{bad}");
         }
-        let e = parse_trace(&text.replacen(&row, &format!("{stem},{},2,0", MAX_TIMING_NS + 1), 1))
-            .unwrap_err();
+        let e = parse_trace(&text.replacen(
+            &row,
+            &format!("{stem},{},2,0,{coil}", MAX_TIMING_NS + 1),
+            1,
+        ))
+        .unwrap_err();
         assert!(e.contains("received_sdl_ns"), "{e}");
+    }
+
+    // ------------------------------------------------------- #148 coil legs
+
+    /// A head-shaped press (#148): applied in tick 250, its coil energised in
+    /// `apply + to_coil`, the bat raised 1 degree in `apply + to_move`,
+    /// shown by frame 2 (tick 260; two frames after the press).
+    fn coil_press(to_coil: Option<u64>, to_move: Option<u64>) -> (Vec<Frame>, Row) {
+        let fr = frames(&[100, 225, 260, 380]);
+        let ts = 250 * MS - MS / 2;
+        let mut r = press(ts, &fr[2], 2);
+        r.coil_tick = to_coil.map(|k| r.apply_tick + k);
+        r.move_tick = to_move.map(|k| r.apply_tick + k);
+        (fr, r)
+    }
+
+    /// Check a's rule before #148: the bat raised at most 8 ticks after the
+    /// applying tick (`move_tick - apply_tick <= 8`).
+    fn old_rule_passes(r: &Row) -> bool {
+        r.move_tick
+            .is_some_and(|m| m >= r.apply_tick && m - r.apply_tick <= 8)
+    }
+
+    /// REQ-LAT-005: the default legs are 0 (apply to coil) and 8 (coil to
+    /// move), summing to today's 8-tick press-to-raise bound that justifies
+    /// the render thread's late-latch lag (#149).
+    #[test]
+    fn req_lat_005_default_coil_bounds() {
+        let p = Params::default();
+        assert_eq!(p.coil_energise_ticks, 0);
+        assert_eq!(p.coil_to_move_ticks, 8);
+        assert!(p.coil_energise_ticks + p.coil_to_move_ticks <= 8);
+        assert_eq!(tail_ns(&p), 10 * TICK_NS);
+    }
+
+    /// REQ-LAT-005, REQ-LAT-004: the head-shaped row (coil in the applying
+    /// tick, the bat raised 6 ticks later) passes check a and b, through the
+    /// text path too, and the summary records both legs.
+    #[test]
+    fn req_lat_005_head_shaped_press_passes() {
+        let (fr, r) = coil_press(Some(0), Some(6));
+        let a = check_a_both_ways(&fr, r.clone());
+        assert!(a.passed(), "{a:?}");
+        let v = verdict(fr, r);
+        assert!(v.passed(), "{}", v.report());
+        assert_eq!(v.summary.max_apply_to_coil_ticks, 0);
+        assert_eq!(v.summary.max_coil_to_move_ticks, 6);
+        assert_eq!(v.summary.max_coil_ticks, 6);
+        let report = v.report();
+        assert!(
+            report.contains("| max apply to coil (ticks, coil_tick - apply_tick) | 0 |"),
+            "{report}"
+        );
+        assert!(
+            report.contains("| max coil to move (ticks, move_tick - coil_tick) | 6 |"),
+            "{report}"
+        );
+        assert!(
+            report.contains("| max coil delay (ticks) | 6 |"),
+            "{report}"
+        );
+        assert!(
+            v.a.info
+                .contains("apply to coil max 0 of 0, coil to move max 6 of 8"),
+            "{}",
+            v.a.info
+        );
+    }
+
+    /// REQ-LAT-005 (the issue's acceptance criterion): a coil energised 3
+    /// ticks after the applying tick, with the bat still raised within
+    /// today's total bound (8 ticks after the applying tick), fails check a
+    /// on the apply-to-coil leg, naming the press, `coil_tick` and the
+    /// applying tick; the same row passes the old rule. Check b still passes.
+    #[test]
+    fn req_lat_005_late_coil_within_old_total_bound_fails_check_a() {
+        let (fr, r) = coil_press(Some(3), Some(8));
+        assert!(old_rule_passes(&r), "the old rule would pass it");
+        let a = check_a_both_ways(&fr, r.clone());
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        let f = &a.failures[0];
+        let (apply, coil) = (r.apply_tick, r.apply_tick + 3);
+        assert!(
+            f.contains("press #1")
+                && f.contains("apply to coil")
+                && f.contains(&format!("coil_tick {coil}"))
+                && f.contains(&format!("applied in tick {apply}"))
+                && f.contains("3 ticks later; at most 0 allowed"),
+            "{f}"
+        );
+        let v = verdict(fr, r);
+        assert_eq!(v.failed_checks(), vec!["a"]);
+        assert!(v.b.passed(), "{:?}", v.b);
+        assert_eq!(v.summary.max_apply_to_coil_ticks, 3);
+        assert_eq!(v.summary.max_coil_to_move_ticks, 5);
+        assert_eq!(v.summary.max_coil_ticks, 8);
+    }
+
+    /// REQ-LAT-005: coil to move above `coil_to_move_ticks` fails on the
+    /// coil-to-move leg (the coil in time); at the bound it passes.
+    #[test]
+    fn req_lat_005_coil_to_move_above_bound_fails() {
+        let (fr, r) = coil_press(Some(0), Some(9));
+        let a = check_a_both_ways(&fr, r.clone());
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        let f = &a.failures[0];
+        assert!(
+            f.contains("press #1")
+                && f.contains("coil to move")
+                && f.contains(&format!("coil_tick {}", r.apply_tick))
+                && f.contains(&format!("applying tick {}", r.apply_tick))
+                && f.contains("9 ticks later; at most 8 allowed"),
+            "{f}"
+        );
+        let (fr, r) = coil_press(Some(0), Some(8));
+        assert!(check_a_both_ways(&fr, r).passed());
+        // Wider legs are honoured as configured: coil 2 late, move 6 after.
+        let (fr, r) = coil_press(Some(2), Some(8));
+        let p = Params {
+            min_presses: 1,
+            coil_energise_ticks: 2,
+            coil_to_move_ticks: 6,
+            ..Params::default()
+        };
+        let trace = Trace {
+            rows: vec![r],
+            frames: fr.clone(),
+            overflows: 0,
+            run_end_ns: 60_000 * MS,
+        };
+        let sd = Shutdown {
+            ticks: 60_000,
+            dropped: 0,
+            frames: fr.len() as u64,
+            input_dropped: 0,
+        };
+        assert!(evaluate(&trace, &sd, &p).a.passed());
+    }
+
+    /// REQ-LAT-005: a press with no `coil_tick` fails ("the coil was never
+    /// energised"), unless its applying tick ended within
+    /// `coil_energise_ticks + coil_to_move_ticks + 2` ticks of the run's end
+    /// and it is stamped at or before it; a coil without a move keeps the
+    /// never-moved rule with the same tail.
+    #[test]
+    fn req_lat_005_missing_coil_tick_fails_outside_the_end_tail() {
+        let (fr, r) = coil_press(None, Some(6));
+        let a = check_a_both_ways(&fr, r.clone());
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert!(
+            a.failures[0].contains("press #1")
+                && a.failures[0].contains("the coil was never energised")
+                && a.failures[0].contains(&format!("applying tick {}", r.apply_tick)),
+            "{a:?}"
+        );
+        let in_tail = |row: &Row, end: u64| {
+            let trace = Trace {
+                rows: vec![row.clone()],
+                frames: fr.clone(),
+                overflows: 0,
+                run_end_ns: end,
+            };
+            let sd = Shutdown {
+                ticks: 60_000,
+                dropped: 0,
+                frames: fr.len() as u64,
+                input_dropped: 0,
+            };
+            let p = Params {
+                min_presses: 1,
+                ..Params::default()
+            };
+            evaluate(&trace, &sd, &p).a
+        };
+        let tail = tail_ns(&Params::default());
+        for (coil, mv) in [(None, None), (None, Some(6)), (Some(0), None)] {
+            let (_, row) = coil_press(coil, mv);
+            let end = row.apply_tick_end_sdl_ns;
+            assert!(in_tail(&row, end + tail).passed(), "{coil:?} {mv:?}");
+            let a = in_tail(&row, end + tail + 1);
+            assert_eq!(a.failures.len(), 1, "{coil:?} {mv:?}: {a:?}");
+            let want = if coil.is_none() {
+                "the coil was never energised"
+            } else {
+                "the bat never moved after the press was applied (its coil was energised"
+            };
+            assert!(a.failures[0].contains(want), "{a:?}");
+            // A press stamped after the run's end gets no tail.
+            let a = in_tail(&row, row.sdl_ts_ns - 1);
+            assert!(a.failures.iter().any(|f| f.contains(want)), "{a:?}");
+        }
+    }
+
+    /// REQ-LAT-005: `coil_tick < apply_tick` and `move_tick < coil_tick`
+    /// fail as inconsistent; check b still passes for such rows (it keeps
+    /// `move_tick`) when their frame data are fine.
+    #[test]
+    fn req_lat_005_inconsistent_coil_ticks_fail_check_a_only() {
+        let (fr, mut r) = coil_press(Some(0), Some(6));
+        r.coil_tick = Some(r.apply_tick - 1);
+        let a = check_a_both_ways(&fr, r.clone());
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert!(
+            a.failures[0].contains(&format!(
+                "coil_tick {} is before the applying tick {}",
+                r.apply_tick - 1,
+                r.apply_tick
+            )),
+            "{a:?}"
+        );
+        let v = verdict(fr.clone(), r);
+        assert_eq!(v.failed_checks(), vec!["a"]);
+        assert!(v.b.passed(), "{:?}", v.b);
+
+        let (fr, r) = coil_press(Some(4), Some(2));
+        let a = check_a_both_ways(&fr, r.clone());
+        assert!(
+            a.failures.iter().any(|f| f.contains("press #1")
+                && f.contains(&format!(
+                    "before its coil was energised in coil_tick {}",
+                    r.apply_tick + 4
+                ))),
+            "{a:?}"
+        );
+        let v = verdict(fr, r);
+        assert_eq!(v.failed_checks(), vec!["a"]);
+        assert!(v.b.passed(), "{:?}", v.b);
+    }
+
+    /// REQ-LAT-005, REQ-LAT-004: a stalled press keeps its lateness
+    /// allowance but gets none on the coil legs (tick counts of the sim).
+    #[test]
+    fn req_lat_005_stalled_press_gets_no_coil_allowance() {
+        let fr = frames(&[100, 225, 260, 380]);
+        let ts = 250 * MS - MS / 2;
+        let mut r = press(ts, &fr[2], 2);
+        r.stall = true;
+        r.prev_drain_sdl_ns = ts - MS;
+        r.drain_sdl_ns = ts + 19 * MS;
+        r.apply_tick_end_sdl_ns = ts + 15 * MS;
+        r.apply_tick = r.apply_tick_end_sdl_ns / MS;
+        r.first_eligible_tick = r.apply_tick;
+        r.coil_tick = Some(r.apply_tick);
+        r.move_tick = Some(r.apply_tick + 6);
+        assert!(check_a_both_ways(&fr, r.clone()).passed());
+        let mut late_coil = r.clone();
+        late_coil.coil_tick = Some(r.apply_tick + 1);
+        let a = check_a_both_ways(&fr, late_coil);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert!(a.failures[0].contains("apply to coil"), "{a:?}");
+        let mut late_move = r.clone();
+        late_move.move_tick = Some(r.apply_tick + 9);
+        let a = check_a_both_ways(&fr, late_move);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert!(a.failures[0].contains("coil to move"), "{a:?}");
+    }
+
+    /// REQ-LAT-005, R11: the 19-column header (the #147 format) and a
+    /// 19-field row are parse errors; `coil_tick` must be empty or an
+    /// unsigned integer.
+    #[test]
+    fn req_lat_005_parse_wants_the_coil_tick_column() {
+        let (fr, r) = coil_press(Some(0), Some(6));
+        let trace = Trace {
+            rows: vec![r],
+            frames: fr,
+            overflows: 0,
+            run_end_ns: 60_000 * MS,
+        };
+        let text = csv(&trace);
+        assert_eq!(parse_trace(&text).unwrap(), trace);
+        assert!(EVENT_HEADER.ends_with(",buffer_deferred,coil_tick"));
+        assert_eq!(EVENT_HEADER.split(',').count(), EVENT_FIELDS);
+        assert_eq!(EVENT_FIELDS, 20);
+        let old_header = EVENT_HEADER.strip_suffix(",coil_tick").unwrap();
+        assert!(parse_trace(&text.replacen(EVENT_HEADER, old_header, 1)).is_err());
+        let row = text.lines().nth(1).unwrap().to_owned();
+        let (stem, _) = row.rsplit_once(',').unwrap();
+        let mut empty = trace.clone();
+        empty.rows[0].coil_tick = None;
+        assert_eq!(
+            parse_trace(&text.replacen(&row, &format!("{stem},"), 1)).unwrap(),
+            empty
+        );
+        for bad in [
+            stem.to_owned(),
+            format!("{row},"),
+            format!("{stem},x"),
+            format!("{stem},-1"),
+            format!("{stem},1.5"),
+            format!("{stem}, 3"),
+            format!("{stem},18446744073709551616"),
+        ] {
+            assert!(parse_trace(&text.replacen(&row, &bad, 1)).is_err(), "{bad}");
+        }
     }
 
     proptest! {
@@ -1559,6 +1990,25 @@ mod tests {
             let before = fr.iter().filter(|f| f.present_ns <= ts).count() as u64;
             prop_assume!(before <= frame + 1);
             prop_assert_eq!(raw_frames(&fr, ts, frame), frame + 1 - before);
+        }
+
+        /// R11, REQ-LAT-005: the 20-column parser never panics on random
+        /// rows, random field replacements or truncations of a valid trace.
+        #[test]
+        fn req_lat_005_parse_trace_survives_random_rows(
+            junk in "[0-9a-z,\\-]{0,200}",
+            idx in 0usize..20,
+            field in "[0-9a-z\\-]{0,24}",
+            cut in 0usize..2000,
+        ) {
+            let (fr, r) = coil_press(Some(0), Some(6));
+            let text = csv(&Trace { rows: vec![r], frames: fr, overflows: 0, run_end_ns: 60_000 * MS });
+            let _ = parse_trace(&format!("{EVENT_HEADER}\n{junk}"));
+            let row = text.lines().nth(1).unwrap().to_owned();
+            let mut f: Vec<String> = row.split(',').map(str::to_owned).collect();
+            f[idx] = field;
+            let _ = parse_trace(&text.replacen(&row, &f.join(","), 1));
+            let _ = parse_trace(&text[..cut.min(text.len())]);
         }
     }
 }

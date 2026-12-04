@@ -458,7 +458,9 @@ drained) has `first_eligible_tick == apply_tick` and passes.
 integers only; an event table (one row per delivered button event: `event_seq, input, down,
 sdl_ts_ns, apply_tick, apply_tick_end_sdl_ns, prev_tick_end_sdl_ns, drain_sdl_ns,
 prev_drain_sdl_ns, dropped_ticks_at_apply, stall, move_tick, frame, frame_snap_tick, present_ns,
-frames_to_photon, received_sdl_ns, first_eligible_tick, buffer_deferred`), an empty line, the frame table (`frame, snap_tick, present_ns`, one row per
+frames_to_photon, received_sdl_ns, first_eligible_tick, buffer_deferred, coil_tick`; 20 fields
+since #148 appended `coil_tick`, every earlier column keeping its name and position), an empty
+line, the frame table (`frame, snap_tick, present_ns`, one row per
 presented playfield frame; a backglass-only present is not a frame) and a two-line trailer:
 `# overflows: input=N move=N frame=N pending=N` (each counter exactly once) and `# run_end_ns=N`
 (the SDL clock read on the main thread when the run loop ended, before the threads were joined).
@@ -469,6 +471,18 @@ are stable (Gate A3 and KP-043 read them). All times are on SDL's clock (`SDL_Ge
 (the sign of the flipper's sweep); a bat still returning from an earlier release never sets it,
 and a press's watch ends at its release (a raise at the release tick still counts; a later press's
 raise never does).
+`coil_tick` (#148, REQ-LAT-005) is, for a press of an input bound to flippers, the first executed
+tick from the applying tick on (inclusive) whose published snapshot shows at least one of the
+press's flippers with its coil energised; its source is `FlipperState::coil_energised` (CR-016),
+which the sim writes every tick from `FlipperSet::is_energised` after the tick's physics step
+(a press applied in tick N reads energised in tick N's snapshot; the flag is not part of the
+replay state hash). Its watch ends like `move_tick`'s (at the release, the release tick included,
+or 5 000 ticks after the applying tick), and it is recorded whether or not the bat later moves.
+It is empty for a release, an unbound input and a press whose flippers were never energised in
+the watch. The sim thread's writer watches it in a second fixed table beside the move watches and
+pushes it into its own preallocated ring; a lost coil record counts under the trailer's `move`
+counter and a press that finds a watch table full counts once under `pending` (DECISIONS.md "#148
+— Coil tick storage in the latency trace").
 `frame` is the first presented frame, in present order, whose snapshot tick lies between
 `move_tick` and the `apply_tick` of the next release of the same input and whose snapshot shows the
 bat displaced at least 1 degree in the energised direction from the press's applying-tick base (a
@@ -518,9 +532,19 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
 - **a. Key to coil (REQ-LAT-004, REQ-LAT-005).** (1) `apply_tick_end_sdl_ns >= sdl_ts_ns`; (2)
   lateness `apply_tick_end_sdl_ns - sdl_ts_ns <= TICK + 2 ms` (the 2 ms tolerance covers the main
   thread's forwarding delay and the sim thread's wake-up), plus, for a press with `stall = 1`, the
-  stall `drain_sdl_ns - prev_drain_sdl_ns` and no more; (3) `move_tick - apply_tick <= 8`
-  ticks (the press takes effect in the applying tick). A press whose bat never moved fails, unless
-  its applying tick ended within `8 + 2` ticks of `run_end_ns`. `stall = 1` when the press was
+  stall `drain_sdl_ns - prev_drain_sdl_ns` and no more; (3) the press takes effect in the applying
+  tick, in two legs (#148; DECISIONS.md "#148 — Check a splits into apply-to-coil and
+  coil-to-move"): (i) apply to coil, `coil_tick >= apply_tick` and `coil_tick - apply_tick <= 0`
+  ticks (`Params::coil_energise_ticks`; REQ-LAT-005: the coil is energised in the applying tick);
+  (ii) coil to move, `coil_tick <= move_tick` and `move_tick - coil_tick <= 8` ticks
+  (`Params::coil_to_move_ticks`). The two defaults sum to 8 ticks, the press-to-raise bound that
+  the render thread's 11 ms late-latch lag rests on. Both are tick counts of the sim, so a stall
+  adds nothing to them; a failure names the press, `coil_tick` and the applying tick, so the
+  failing leg is visible. A press with no `coil_tick` fails (the coil was never energised), and
+  one with a `coil_tick` but no `move_tick` fails (the bat never moved), unless its applying tick
+  ended within `0 + 8 + 2` ticks of `run_end_ns`. The summary prints `max coil delay`
+  (`move_tick - apply_tick`), `max apply to coil` and `max coil to move`. Check b keeps
+  `move_tick`. `stall = 1` when the press was
   stamped at or after the start and before the end of a stall the sim thread observed (a tick that started more than 2 ms
   after the previous executed tick, or after dropped ticks) and was applied in that tick or a later
   tick of the same catch-up batch: the sim thread's own scheduling and the timestamp, never the
