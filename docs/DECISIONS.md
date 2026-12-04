@@ -11793,3 +11793,80 @@ scope here; it is reported to the Orchestrator as a note.
 **Decision:** The 21 scripts in `crates/pin_script/tests/attack_corpus/` that call `collectgarbage` (`e_gcfull*`, `e_gcfullw*`, `e_gctab`, `g`, `m_cg`, `m_cgerr`, `r_errmsg2`, `r_gcfull*`) are not edited by this unit. None of them is run by `cargo test` (the corpus README: "They are not run by `cargo test`"; `lua_backend.rs` loads only `savebomb`, `e_sortbig`, `e_sortlt`, `m_fmtlit2` and the `r_rehash*` files, none of which calls `collectgarbage`), and the directory is outside this unit's owned paths. With `collectgarbage` nil (SPEC §3.4) each now stops at its first `collectgarbage` call with a runtime error, so their `RESULTS_engine_config.txt` lines describe the pre-KP-073 sandbox. The Orchestrator is asked (report, "requests outside owned paths") to open a work unit that rewrites their heap gauges (for example as entry counts, like `lua_backend::emergency_gc_is_charged`) and re-measures them.
 **Rationale:** Brief item 6 covers tests whose outcome changes; these files have no outcome in any suite. The behaviour they attack (emergency full collections charged, patch 19) stays covered by `emergency_gc_is_charged`, which this unit recalibrated.
 **Alternatives:** Edit the corpus here (outside owned paths, R1). Delete the scripts (loses review data).
+
+## #147 — Receipt stamp and first eligible tick in the windowed trace
+
+**Decision:** This entry supersedes two statements in check a of "#82 — Windowed latency check
+definitions": that "the applying tick is the first executed tick that received it" is verified
+only by the deterministic SimLoop tests and not by the windowed run, and that "the trace has no
+receipt time to tell a late arrival from a skipped one; the rest is tracked in a follow-up
+work-unit issue: the platform forwarder's receipt stamp in the trace". The coil-energisation
+follow-up in that entry still stands. The rest of #82 (tolerance, stall, coil bound) is
+unchanged.
+- **Stamp.** With `--latency-trace`, the main-thread forwarder
+  (`EventForwarder::enable_receipt_stamps(sdl_now_ns)`) reads the SDL clock each time it pushes an
+  event into the input ring. For a retained release this is the retry push that succeeds, not the
+  original SDL event. The stamp goes into a parallel side ring of `u64` with capacity
+  `INPUT_RING_CAPACITY + 4` (1,028). `InputEvent` and every other `pin_core` contract are
+  unchanged.
+- **Order.** The producer checks that the input ring is not full, pushes the stamp, then pushes the
+  event. The sim thread's trace writer (`SimTraceWriter::set_receipt_stamps`) pops the event, then
+  pops its stamp in `delivered`, for every delivered event (buttons and axes) before the button
+  filter. A popped event therefore always has its stamp in the side ring. Between the event pop and
+  the stamp pop, the side ring holds at most one stamp more than the input ring holds events, so
+  `+4` means the side ring is never full while the input ring has room. A full input ring takes
+  neither the event nor its stamp, and the existing retain and drop rules apply. With stamping
+  disabled (the default), nothing changes.
+- **Columns.** `received_sdl_ns`, `first_eligible_tick` and `buffer_deferred` are appended after
+  `frames_to_photon`, so an event row has 19 fields. Every earlier column keeps its name and
+  position.
+  - `received_sdl_ns` is the stamp. With no stamp source, or if the side ring is unexpectedly
+    empty, it falls back to `sdl_ts_ns` and nothing is counted.
+  - `first_eligible_tick` is the first executed tick E with `drain_E >= received_sdl_ns` and
+    `end_E >= sdl_ts_ns`. It uses each tick's true drain, including on `stall = 1` rows, whose
+    drain columns carry the stall window. It is capped at `apply_tick`.
+  - `buffer_deferred` is 1 when `first_eligible_tick < apply_tick` and every executed tick from it
+    to `apply_tick - 1` delivered exactly `INPUT_BUFFER_CAPACITY` (256) events.
+- **Writer-side derivation.** The writer derives both values from a fixed history of the 16 most
+  recent executed ticks (tick, end, true drain, events delivered, counted in `delivered`) and
+  never edits `orchestrator/mod.rs`. If the first eligible tick is older than the history, the
+  oldest tick in the history is used. That case cannot occur with a 1,024-slot ring.
+- **Verdict (check a).** A press fails in three cases:
+  - `apply_tick > first_eligible_tick` and not `buffer_deferred`. The message contains
+    `first eligible tick` and names the press and both ticks.
+  - `first_eligible_tick > apply_tick` (inconsistent).
+  - `buffer_deferred` is set but `apply_tick - first_eligible_tick` is outside 1 to 3.
+
+  A buffer-deferred press within that bound passes the sub-check and is counted in
+  `Summary::buffer_deferred_presses`. That count appears on its own `buffer-deferred` line of
+  check a's info text and in the `summary.txt` table. A late arrival has
+  `first_eligible_tick == apply_tick` and passes. The lateness, stall and coil sub-checks are
+  unchanged.
+- **Wiring (main.rs).** `main.rs` enables stamping on the forwarder when tracing. It hands
+  `take_receipt_stamps()` to the engine's sim trace writer after `engine_config` and before the
+  threads spawn, and does the same after every `replace_channels` on a table swap, which creates a
+  fresh side ring. This brief extends the issue's path list for this wiring.
+
+**Rationale:**
+- **Side ring.** The issue allows a parallel fixed-size side ring or an additive `InputEvent`
+  change through `contracts/CHANGE_REQUESTS.md`. The side ring needs no contract change (R2),
+  leaves replay files and digests untouched, and adds nothing to the sim thread except one
+  wait-free pop and a fixed-array scan (R4).
+- **Stamp before event.** This order is what makes the lockstep safe without a lock: the consumer
+  cannot see an event whose stamp is not yet published.
+- **Writer-side derivation.** Deriving the overflow in the writer keeps the sim loop as it is.
+  Delivered events are counted in the only call the loop already makes per popped event.
+- **3-tick bound.** The bound follows from the ring sizes. A 1,024-event backlog drained at 256 per
+  tick spans at most 4 ticks, so an event waits at most 3 ticks beyond its first eligible tick.
+- **Fallback.** `received = sdl_ts` keeps headless and test loops, which have no forwarder,
+  meaningful: an event counts as received when stamped.
+
+**Alternatives:**
+- Add a receipt field to `InputEvent` through a contract change request. This changes a
+  cross-crate contract and the replay inputs for a trace-only need.
+- Count the overflow in `SimLoop::run_ticks_inner` (`orchestrator/mod.rs`). That file is outside
+  this unit's paths, and the writer already sees every pop.
+- Stamp at the original SDL event for retained releases. The event did not enter the ring then,
+  so a later first eligible tick would look like a skip.
+- Check the first-eligible rule only in headless tests, as before. That leaves the windowed run
+  blind to a regression that defers in-ring events.

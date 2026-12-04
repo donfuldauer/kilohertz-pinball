@@ -24,12 +24,25 @@
 //! on every [`EventForwarder::poll`]. While anything is retained no later
 //! event overtakes it: later releases and resets join the store, other events
 //! are dropped and counted as before.
+//!
+//! Receipt stamps (#147, REQ-LAT-003, REQ-LAT-004): with
+//! [`EventForwarder::enable_receipt_stamps`] (the app does it only with
+//! `--latency-trace`) every event that enters the input ring is preceded by
+//! a stamp in a parallel side ring of `u64`
+//! ([`RECEIPT_STAMP_RING_CAPACITY`]): the clock read at the moment of the
+//! push (for a retained release, at the retry push that succeeded). The
+//! producer checks the input ring has room, pushes the stamp, then the
+//! event; the sim thread's trace writer pops the event, then its stamp, so
+//! a popped event's stamp is always there. A full input ring takes neither
+//! (the existing retain / drop rules apply). Without stamping nothing
+//! changes: no side ring, no clock read.
 
+use super::INPUT_RING_CAPACITY;
 use super::input_router::{InputRouter, gamepad_button};
 use super::keymap;
 use crate::ui::{MenuController, is_menu_toggle_button, is_menu_toggle_key};
 use arrayvec::ArrayVec;
-use pin_core::spsc::SpscProducer;
+use pin_core::spsc::{SpscConsumer, SpscProducer};
 use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use pin_render::topology::{WindowEvent, WindowEventKind};
 use sdl3::event::{Event, WindowEvent as SdlWindowEvent};
@@ -184,6 +197,18 @@ fn release_key(ev: &InputEvent) -> Option<ReleaseKey> {
     }
 }
 
+/// Capacity of the receipt-stamp side ring: the app's input ring
+/// ([`INPUT_RING_CAPACITY`]) plus 4, so the stamp ring is never full while
+/// the input ring has room (between the consumer's event pop and its stamp
+/// pop the stamp ring holds at most one stamp more than the input ring).
+pub const RECEIPT_STAMP_RING_CAPACITY: usize = INPUT_RING_CAPACITY + 4;
+
+/// The producer end of the receipt-stamp ring and the clock it reads.
+struct Stamper {
+    ring: SpscProducer<u64>,
+    clock: fn() -> u64,
+}
+
 /// The producer end of the input ring plus the releases it rejected (module
 /// docs). Fixed capacity: pushing never allocates.
 struct InputPath {
@@ -191,6 +216,8 @@ struct InputPath {
     /// Releases and axis resets the ring rejected, oldest first, at most one
     /// per [`ReleaseKey`].
     retained: ArrayVec<InputEvent, MAX_RETAINED_RELEASES>,
+    /// The receipt stamps (`None`: stamping disabled, the default).
+    stamper: Option<Stamper>,
 }
 
 impl InputPath {
@@ -198,15 +225,35 @@ impl InputPath {
         Self {
             ring,
             retained: ArrayVec::new(),
+            stamper: None,
         }
+    }
+
+    /// Pushes `ev` into the ring; with stamping, the stamp (the clock read
+    /// now) goes into the side ring first, and only when the input ring has
+    /// room (module docs). `false` when the ring took nothing.
+    fn send(&mut self, ev: InputEvent) -> bool {
+        let Some(st) = self.stamper.as_mut() else {
+            return self.ring.push(ev).is_ok();
+        };
+        // `is_full` can only err towards "full" (the consumer may be
+        // popping), never towards room: this producer is the ring's only
+        // writer, so with room here the event push below cannot fail.
+        if self.ring.is_full() || st.ring.push((st.clock)()).is_err() {
+            return false;
+        }
+        let pushed = self.ring.push(ev).is_ok();
+        debug_assert!(pushed, "input ring had room for the stamped event");
+        pushed
     }
 
     /// Pushes retained events, oldest first, until the ring rejects one.
     /// `true` when none is left.
     fn retry(&mut self, stats: &mut ForwardStats) -> bool {
         let mut sent = 0;
-        for ev in &self.retained {
-            if self.ring.push(*ev).is_err() {
+        for i in 0..self.retained.len() {
+            let ev = self.retained[i];
+            if !self.send(ev) {
                 break;
             }
             stats.input_forwarded += 1;
@@ -233,7 +280,7 @@ impl InputPath {
     /// or dropped).
     fn push(&mut self, stats: &mut ForwardStats, ev: InputEvent) -> bool {
         let clear = self.retry(stats);
-        if clear && self.ring.push(ev).is_ok() {
+        if clear && self.send(ev) {
             stats.input_forwarded += 1;
             return true;
         }
@@ -258,6 +305,10 @@ pub struct EventForwarder {
     /// The in-game menu (`None`: no menu, cabinet events go straight to
     /// the input ring).
     menu: Option<MenuController>,
+    /// The receipt-stamp clock (`None`: stamping disabled).
+    stamp_clock: Option<fn() -> u64>,
+    /// The consumer end of the current stamp ring, until taken.
+    stamp_rx: Option<SpscConsumer<u64>>,
 }
 
 impl EventForwarder {
@@ -270,7 +321,39 @@ impl EventForwarder {
             stats: ForwardStats::default(),
             router: None,
             menu: None,
+            stamp_clock: None,
+            stamp_rx: None,
         }
+    }
+
+    /// Starts stamping (#147, REQ-LAT-003): creates a receipt-stamp ring of
+    /// [`RECEIPT_STAMP_RING_CAPACITY`] and, from now on, reads `clock` (the
+    /// app passes `SDL_GetTicksNS`) at each push into the input ring and
+    /// pushes that stamp into the side ring first (module docs). Its
+    /// consumer is handed out once by
+    /// [`take_receipt_stamps`](Self::take_receipt_stamps), and must be
+    /// drained one stamp per event the sim pops
+    /// ([`SimTraceWriter::set_receipt_stamps`](crate::orchestrator::trace::SimTraceWriter::set_receipt_stamps)).
+    /// Calling it again replaces the ring. Allocates the ring now; pushing
+    /// never allocates.
+    pub fn enable_receipt_stamps(&mut self, clock: fn() -> u64) {
+        self.stamp_clock = Some(clock);
+        self.install_stamp_ring(clock);
+    }
+
+    /// A fresh stamp ring for the current input ring.
+    fn install_stamp_ring(&mut self, clock: fn() -> u64) {
+        let (tx, rx) = pin_core::spsc::channel(RECEIPT_STAMP_RING_CAPACITY);
+        self.input.stamper = Some(Stamper { ring: tx, clock });
+        self.stamp_rx = Some(rx);
+    }
+
+    /// The consumer end of the receipt-stamp ring, once (`None` when
+    /// stamping is disabled or the consumer was already taken). After a
+    /// [`replace_channels`](Self::replace_channels) the new ring's consumer
+    /// can be taken.
+    pub fn take_receipt_stamps(&mut self) -> Option<SpscConsumer<u64>> {
+        self.stamp_rx.take()
     }
 
     /// Re-points the forwarder at new rings (the table browser restarts the
@@ -279,7 +362,10 @@ impl EventForwarder {
     /// its held inputs and gamepads), the registered windows and the
     /// counters are kept; the old producers are dropped, and so are any
     /// releases retained for the old ring (the simulation that saw their
-    /// presses is gone).
+    /// presses is gone). With receipt stamping enabled a fresh stamp ring
+    /// is created for the new input ring (the old one, and an untaken old
+    /// consumer, are dropped); take its consumer with
+    /// [`take_receipt_stamps`](Self::take_receipt_stamps).
     pub fn replace_channels(
         &mut self,
         input: SpscProducer<InputEvent>,
@@ -287,6 +373,9 @@ impl EventForwarder {
     ) {
         self.input = InputPath::new(input);
         self.window = window;
+        if let Some(clock) = self.stamp_clock {
+            self.install_stamp_ring(clock);
+        }
     }
 
     /// Puts the in-game menu between the router and the input ring (see
@@ -1307,6 +1396,162 @@ mod tests {
                 irx.pop(),
                 Some(InputEvent::button(7, CabinetInput::LeftFlipper, false))
             );
+        }
+    }
+
+    thread_local! { static STAMP_NOW: std::cell::Cell<u64> = const { std::cell::Cell::new(0) }; }
+
+    /// The controlled stamp clock (per test thread).
+    fn stamp_now() -> u64 {
+        STAMP_NOW.with(std::cell::Cell::get)
+    }
+
+    fn set_stamp_now(t: u64) {
+        STAMP_NOW.with(|c| c.set(t));
+    }
+
+    fn drain_stamps(rx: &mut SpscConsumer<u64>) -> Vec<u64> {
+        std::iter::from_fn(|| rx.pop()).collect()
+    }
+
+    /// REQ-LAT-003, REQ-LAT-004 (#147): with stamping enabled every event
+    /// pushed into the input ring is preceded by one stamp, the clock read
+    /// at the push, in the same order; the stamp ring has
+    /// `RECEIPT_STAMP_RING_CAPACITY` (`INPUT_RING_CAPACITY + 4`) slots.
+    #[test]
+    fn req_lat_003_stamps_are_pushed_in_lockstep_with_events() {
+        let (itx, mut irx) = channel(8);
+        let (wtx, _wrx) = channel(1);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.enable_receipt_stamps(stamp_now);
+        let mut srx = f.take_receipt_stamps().expect("a stamp consumer");
+        assert!(f.take_receipt_stamps().is_none(), "handed out once");
+        assert_eq!(srx.capacity(), RECEIPT_STAMP_RING_CAPACITY);
+        assert_eq!(RECEIPT_STAMP_RING_CAPACITY, INPUT_RING_CAPACITY + 4);
+        for (i, sc) in [Scancode::LShift, Scancode::RShift, Scancode::Space]
+            .into_iter()
+            .enumerate()
+        {
+            let i = i as u64;
+            set_stamp_now(5_000 + i * 7);
+            f.forward(&key(true, sc, 100 + i, false));
+        }
+        // An ignored key and a key repeat push nothing.
+        set_stamp_now(9_999);
+        f.forward(&key(true, Scancode::Q, 200, false));
+        f.forward(&key(true, Scancode::LShift, 201, true));
+        assert_eq!(
+            drain(&mut irx)
+                .iter()
+                .map(|e| e.timestamp_ns)
+                .collect::<Vec<_>>(),
+            vec![100, 101, 102]
+        );
+        assert_eq!(drain_stamps(&mut srx), vec![5_000, 5_007, 5_014]);
+    }
+
+    /// REQ-LAT-003 (#147): a full input ring takes neither the event nor a
+    /// stamp; a release the ring rejected and the forwarder retained gets
+    /// its stamp at the retry push that succeeded (the retry time, not the
+    /// original SDL event's), still in lockstep.
+    #[test]
+    fn req_lat_003_full_ring_pushes_no_stamp_and_retry_is_stamped_at_retry() {
+        let (itx, mut irx) = channel(1);
+        let (wtx, _wrx) = channel(1);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.enable_receipt_stamps(stamp_now);
+        let mut srx = f.take_receipt_stamps().unwrap();
+        set_stamp_now(1_000);
+        f.forward(&key(true, Scancode::LShift, 10, false));
+        // Ring full: a press is dropped, a release retained; no stamp.
+        set_stamp_now(2_000);
+        f.forward(&key(true, Scancode::RShift, 20, false));
+        f.forward(&key(false, Scancode::LShift, 30, false));
+        assert_eq!(f.stats().input_dropped, 1);
+        assert_eq!(f.retained_releases().len(), 1);
+        assert_eq!(srx.len(), 1, "only the event in the ring is stamped");
+        assert_eq!(srx.pop(), Some(1_000));
+        assert_eq!(irx.pop().map(|e| e.timestamp_ns), Some(10));
+        // The retry (from `poll`) pushes the retained release at 3_000.
+        set_stamp_now(3_000);
+        f.poll(3_000);
+        assert!(f.retained_releases().is_empty());
+        assert_eq!(
+            irx.pop(),
+            Some(InputEvent::button(30, CabinetInput::LeftFlipper, false))
+        );
+        assert_eq!(srx.pop(), Some(3_000), "stamped at the retry push");
+        assert_eq!(srx.pop(), None);
+        assert_eq!(irx.pop(), None);
+    }
+
+    /// REQ-LAT-003 (#147): `replace_channels` with stamping enabled creates
+    /// a fresh stamp ring for the new input ring (the new engine's trace
+    /// writer takes its consumer); the old ring gets nothing more.
+    #[test]
+    fn req_lat_003_replace_channels_creates_a_fresh_stamp_ring() {
+        let (itx, mut irx) = channel(8);
+        let (wtx, _wrx) = channel(1);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.enable_receipt_stamps(stamp_now);
+        let mut old = f.take_receipt_stamps().unwrap();
+        set_stamp_now(11);
+        f.forward(&key(true, Scancode::LShift, 1, false));
+        let (itx2, mut irx2) = channel(8);
+        let (wtx2, _wrx2) = channel(1);
+        f.replace_channels(itx2, wtx2);
+        let mut new = f.take_receipt_stamps().expect("a fresh stamp ring");
+        set_stamp_now(22);
+        f.forward(&key(false, Scancode::LShift, 2, false));
+        assert_eq!(drain(&mut irx).len(), 1);
+        assert_eq!(drain_stamps(&mut old), vec![11]);
+        assert_eq!(drain(&mut irx2).len(), 1);
+        assert_eq!(drain_stamps(&mut new), vec![22]);
+        assert!(f.take_receipt_stamps().is_none());
+    }
+
+    /// REQ-LAT-003 (#147): stamping is off by default: no stamp ring,
+    /// events flow as before (also after `replace_channels`).
+    #[test]
+    fn req_lat_003_stamping_disabled_has_no_stamp_ring() {
+        let (itx, mut irx) = channel(8);
+        let (wtx, _wrx) = channel(1);
+        let mut f = EventForwarder::new(itx, wtx);
+        assert!(f.take_receipt_stamps().is_none());
+        f.forward(&key(true, Scancode::LShift, 1, false));
+        assert_eq!(drain(&mut irx).len(), 1);
+        let (itx2, mut irx2) = channel(8);
+        let (wtx2, _wrx2) = channel(1);
+        f.replace_channels(itx2, wtx2);
+        assert!(f.take_receipt_stamps().is_none());
+        f.forward(&key(true, Scancode::RShift, 2, false));
+        assert_eq!(drain(&mut irx2).len(), 1);
+        assert_eq!(f.stats().input_forwarded, 2);
+    }
+
+    /// REQ-LAT-003 (#147): with stamping, the stamp ring never fills while
+    /// the input ring has room: 1,024 pushes fill the input ring with 1,024
+    /// stamps, a consumer that pops an event and then its stamp keeps them in
+    /// lockstep, and pushing never fails for the stamp alone.
+    #[test]
+    fn req_lat_003_stamp_ring_never_full_while_the_input_ring_has_room() {
+        let (itx, mut irx) = channel(INPUT_RING_CAPACITY);
+        let (wtx, _wrx) = channel(1);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.enable_receipt_stamps(stamp_now);
+        let mut srx = f.take_receipt_stamps().unwrap();
+        let mut down = true;
+        for i in 0..(INPUT_RING_CAPACITY as u64 + 10) {
+            set_stamp_now(i);
+            f.forward(&key(down, Scancode::LShift, i, false));
+            down = !down;
+            if i % 3 == 0 {
+                // The sim thread: event first, then its stamp.
+                if irx.pop().is_some() {
+                    assert!(srx.pop().is_some(), "stamp before the event");
+                }
+            }
+            assert_eq!(irx.len(), srx.len(), "lockstep after push {i}");
         }
     }
 }

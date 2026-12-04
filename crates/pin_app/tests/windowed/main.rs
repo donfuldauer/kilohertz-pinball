@@ -13,9 +13,12 @@
 mod driver;
 mod verdict;
 
+use pin_app::orchestrator::INPUT_BUFFER_CAPACITY;
 use pin_app::orchestrator::SimClock;
 use pin_app::orchestrator::SimLoop;
-use pin_app::orchestrator::trace::{FlipperBindings, RAISE_THRESHOLD_RAD, latency_trace};
+use pin_app::orchestrator::trace::{
+    CollectedTrace, FlipperBindings, RAISE_THRESHOLD_RAD, latency_trace,
+};
 use pin_core::snapshot::FlipperState;
 use pin_core::spsc::channel;
 use pin_core::{
@@ -25,7 +28,6 @@ use pin_core::{
 use proptest::prelude::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
 use verdict::{
     Frame, Params, Row, Shutdown, Trace, evaluate, evaluate_text, parse_shutdown, parse_trace,
 };
@@ -34,23 +36,31 @@ use verdict::{
 // Allocation guard (armed per thread).
 
 struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
-thread_local! { static ARMED: Cell<bool> = const { Cell::new(false) }; }
+thread_local! {
+    static ARMED: Cell<bool> = const { Cell::new(false) };
+    /// Allocations made by this thread while armed. Per thread (#147): two
+    /// guard tests running in parallel must not see each other's armed
+    /// allocations (each starts with a deliberate one to prove the guard).
+    static ALLOCS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts an allocation of the calling thread when its guard is armed.
+fn count_alloc() {
+    if ARMED.try_with(Cell::get).unwrap_or(false) {
+        let _ = ALLOCS.try_with(|n| n.set(n.get() + 1));
+    }
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        if ARMED.try_with(Cell::get).unwrap_or(false) {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-        }
+        count_alloc();
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        if ARMED.try_with(Cell::get).unwrap_or(false) {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-        }
+        count_alloc();
         unsafe { System.realloc(p, l, n) }
     }
 }
@@ -58,12 +68,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
+/// Runs `f` with this thread's allocation guard armed; returns its result
+/// and the allocations this thread made meanwhile.
 fn guarded<R>(f: impl FnOnce() -> R) -> (R, u64) {
-    let before = ALLOCS.load(Ordering::Relaxed);
+    let before = ALLOCS.with(Cell::get);
     ARMED.with(|a| a.set(true));
     let r = f();
     ARMED.with(|a| a.set(false));
-    (r, ALLOCS.load(Ordering::Relaxed) - before)
+    (r, ALLOCS.with(Cell::get) - before)
 }
 
 // ---------------------------------------------------------------------------
@@ -143,7 +155,8 @@ fn bindings() -> FlipperBindings {
 const T0: u64 = 10_000_000_000; // 10 s on the SDL clock
 
 /// A press at `ts` applied (delivered) in a tick ending `late` ns later,
-/// on time (1 ms drain gap), moving in the same tick.
+/// on time (1 ms drain gap), moving in the same tick; received when it was
+/// stamped and applied in its first eligible tick (#147).
 fn press(seq: u64, ts: u64, late: u64) -> Row {
     let end = ts + late;
     let tick = (end - T0) / TICK_NS;
@@ -160,6 +173,8 @@ fn press(seq: u64, ts: u64, late: u64) -> Row {
         dropped_ticks_at_apply: 0,
         stall: false,
         move_tick: Some(tick),
+        received_sdl_ns: ts,
+        first_eligible_tick: tick,
         ..Row::default()
     }
 }
@@ -492,6 +507,7 @@ fn req_lat_001_check_b_frame_counts() {
         let mut r = press(0, ts, 300_000);
         r.move_tick = Some(move_ms);
         r.apply_tick = move_ms;
+        r.first_eligible_tick = move_ms;
         let v = evaluate(&joined(vec![r], frames(600)), &OK_SHUTDOWN, &params());
         assert_eq!(v.summary.max_frames_raw, want, "move {move_ms}");
         assert_eq!(v.b.passed(), want <= 2, "move {move_ms}: {:?}", v.b);
@@ -1663,7 +1679,7 @@ fn parsers_survive_random_bytes() {
         "\n\n",
         &format!(
             "\n{}\n\n",
-            "0,left_flipper,1,1,1,1000000,0,1000050,50,0,0,1,0,0,1,0"
+            "0,left_flipper,1,1,1,1000000,0,1000050,50,0,0,1,0,0,1,0,1,1,0"
         ),
         1,
     );
@@ -2051,6 +2067,335 @@ fn req_lat_003_tracing_leaves_the_simulation_unchanged() {
     assert_eq!(n_plain, n_traced);
     assert_eq!(rows as u64, n_traced, "every delivered button event traced");
     assert!(plain == traced, "tracing changed a snapshot");
+}
+
+// ---------------------------------------------------------------------------
+// Receipt stamps, first eligible tick and the per-tick input buffer (#147).
+
+/// A traced sim loop (epoch [`T0`]) whose trace writer reads receipt stamps
+/// from a side ring, as the app wires it with `--latency-trace`: the input
+/// ring (1,024 events, the app's), the stamp ring and the collector.
+fn stamped_loop() -> (
+    SimLoop<Bats>,
+    pin_core::spsc::SpscProducer<InputEvent>,
+    pin_core::spsc::SpscProducer<u64>,
+    pin_app::orchestrator::trace::TraceCollector,
+) {
+    let (tx, rx) = channel::<InputEvent>(1024);
+    let (stx, srx) = channel::<u64>(1028);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(0), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(T0);
+    (l, tx, stx, c)
+}
+
+/// `n` flipper button events (left and right, presses and releases
+/// alternating), stamped `T0 + 0.5 ms + i` (all due by tick 1's end) and
+/// received at `T0 + 0.9 ms` (before tick 1's drain), pushed as the
+/// forwarder does: the stamp first.
+fn push_burst(
+    tx: &mut pin_core::spsc::SpscProducer<InputEvent>,
+    stx: &mut pin_core::spsc::SpscProducer<u64>,
+    n: u64,
+) {
+    for i in 0..n {
+        let input = if i % 2 == 0 {
+            CabinetInput::LeftFlipper
+        } else {
+            CabinetInput::RightFlipper
+        };
+        stx.push(T0 + 900_000).unwrap();
+        tx.push(InputEvent::button(T0 + 500_000 + i, input, i % 4 < 2))
+            .unwrap();
+    }
+}
+
+/// Runs ticks 1..=`ticks` on time (drain 50 us after each tick's end).
+fn run_on_time(l: &mut SimLoop<Bats>, ticks: u64) {
+    for k in 1..=ticks {
+        set_now(T0 + k * TICK_NS + 50_000);
+        l.run_ticks(1);
+    }
+}
+
+/// REQ-LAT-004, REQ-LAT-003 (#147): one tick of overflow through `SimLoop`:
+/// 256 + 10 eligible events received before tick 1's drain: tick 1 delivers
+/// 256 (first eligible = apply = 1, not deferred), tick 2 the other 10
+/// (first eligible 1, `buffer_deferred = 1`); the verdict counts the
+/// deferred presses and check a passes.
+#[test]
+fn req_lat_004_one_tick_of_input_overflow_is_buffer_deferred() {
+    let (mut l, mut tx, mut stx, c) = stamped_loop();
+    push_burst(&mut tx, &mut stx, 266);
+    run_on_time(&mut l, 3);
+    assert_eq!(l.input_overflow_ticks(), 1);
+    let t = c.collect(T0 + 5 * TICK_NS);
+    assert_eq!(t.rows.len(), 266);
+    for (n, r) in t.rows.iter().enumerate() {
+        let i = &r.input;
+        let want = if n < INPUT_BUFFER_CAPACITY {
+            (1, 1, false)
+        } else {
+            (2, 1, true)
+        };
+        assert_eq!(
+            (i.apply_tick, i.first_eligible_tick, i.buffer_deferred),
+            want,
+            "row {n}"
+        );
+        assert_eq!(i.received_sdl_ns, T0 + 900_000);
+    }
+    let deferred_presses = t
+        .rows
+        .iter()
+        .filter(|r| r.input.buffer_deferred && r.input.down)
+        .count();
+    assert_eq!(deferred_presses, 6);
+    let v = evaluate_text(&t.to_csv(), &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+    assert_eq!(v.summary.buffer_deferred_presses, deferred_presses);
+}
+
+/// The shutdown line of a fixture run (check c and d are not the point).
+fn shutdown_line() -> String {
+    "pin_app: 60000 sim ticks (0 dropped), 0 frames, input dropped 0\n".to_owned()
+}
+
+/// REQ-LAT-004, REQ-LAT-003 (#147): a multi-tick backlog through
+/// `SimLoop`: 600 eligible events (input ring 1,024) span three executed
+/// ticks (256, 256, 88); the rows applied in ticks 2 and 3 have first
+/// eligible tick 1 and `buffer_deferred = 1`; the full CSV passes check a
+/// with `buffer_deferred_presses` equal to the deferred press count.
+#[test]
+fn req_lat_004_multi_tick_backlog_is_buffer_deferred() {
+    let (mut l, mut tx, mut stx, c) = stamped_loop();
+    push_burst(&mut tx, &mut stx, 600);
+    run_on_time(&mut l, 4);
+    assert_eq!(l.input_overflow_ticks(), 2);
+    let t = c.collect(T0 + 5 * TICK_NS);
+    assert_eq!(t.rows.len(), 600);
+    let per_tick: Vec<usize> = (1..=4)
+        .map(|k| t.rows.iter().filter(|r| r.input.apply_tick == k).count())
+        .collect();
+    assert_eq!(per_tick, vec![256, 256, 88, 0]);
+    for r in &t.rows {
+        let i = &r.input;
+        assert_eq!(i.first_eligible_tick, 1);
+        assert_eq!(i.buffer_deferred, i.apply_tick > 1, "{i:?}");
+    }
+    let deferred_presses = t
+        .rows
+        .iter()
+        .filter(|r| r.input.buffer_deferred && r.input.down)
+        .count();
+    assert_eq!(deferred_presses, 172);
+    let v = evaluate_text(&t.to_csv(), &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+    assert_eq!(v.summary.buffer_deferred_presses, deferred_presses);
+    assert!(v.report().contains("172 buffer-deferred presses"));
+}
+
+/// One executed tick of [`run_bursts`]: its number, end, drain and the
+/// events it delivered.
+#[derive(Debug)]
+struct Drained {
+    tick: u64,
+    end: u64,
+    drain: u64,
+    delivered: u64,
+}
+
+/// A wake of [`run_bursts`]: (gap since the previous wake in us, a stall
+/// when large; events pushed before it; how far back their stamps reach in
+/// us; where in the gap they were received, per mille).
+type Wake = (u64, u64, u64, u64);
+
+/// Runs `wakes` like the sim thread does (accumulator clock, catch-up cap,
+/// dropped ticks skipped), pushing each wake's burst (stamp first) before
+/// it, then wakes on time until the ring is empty. Returns the trace, the
+/// executed ticks and each event's (timestamp, received).
+fn run_bursts(epoch: u64, wakes: &[Wake]) -> (CollectedTrace, Vec<Drained>, Vec<(u64, u64)>) {
+    let (mut tx, rx) = channel::<InputEvent>(1024);
+    let (mut stx, srx) = channel::<u64>(1028);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(0), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(epoch);
+    let mut clock = SimClock::new(epoch);
+    let mut executed = Vec::new();
+    let mut evs = Vec::new();
+    let mut t = epoch;
+    let mut last_ts = epoch;
+    let mut i = 0u64;
+    let mut wake = |l: &mut SimLoop<Bats>, t: u64, executed: &mut Vec<Drained>| {
+        set_now(t);
+        let dropped = clock.dropped_ticks();
+        let due = clock.advance(t);
+        let newly = clock.dropped_ticks() - dropped;
+        if newly > 0 {
+            l.skip_ticks(newly);
+        }
+        for _ in 0..due {
+            let before = l.inputs_delivered();
+            l.run_ticks(1);
+            executed.push(Drained {
+                tick: l.tick(),
+                end: pin_core::sim::tick_end_ns(l.epoch_ns(), l.tick()),
+                drain: t,
+                delivered: l.inputs_delivered() - before,
+            });
+        }
+    };
+    for &(gap_us, n, back_us, at_permille) in wakes {
+        let next = t + gap_us * 1000 + 1;
+        // Received inside the gap, after the previous wake's drain.
+        let received = t + 1 + (next - t - 1) * at_permille / 1000;
+        let n = n.min((1024 - tx.len()) as u64);
+        let ts0 = received.saturating_sub(back_us * 1000).max(last_ts);
+        for k in 0..n {
+            let ts = (ts0 + k).min(received);
+            last_ts = ts;
+            let input = if i.is_multiple_of(2) {
+                CabinetInput::LeftFlipper
+            } else {
+                CabinetInput::RightFlipper
+            };
+            stx.push(received).unwrap();
+            tx.push(InputEvent::button(ts, input, i % 4 < 2)).unwrap();
+            evs.push((ts, received));
+            i += 1;
+        }
+        t = next;
+        wake(&mut l, t, &mut executed);
+    }
+    while !tx.is_empty() {
+        t += TICK_NS;
+        wake(&mut l, t, &mut executed);
+    }
+    t += 2 * TICK_NS;
+    wake(&mut l, t, &mut executed);
+    (c.collect(t), executed, evs)
+}
+
+fn wakes() -> impl Strategy<Value = Vec<Wake>> {
+    prop::collection::vec(
+        (
+            prop_oneof![4 => 200u64..1_800, 1 => 2_000u64..40_000],
+            prop_oneof![3 => 0u64..4, 1 => 0u64..=600],
+            0u64..5_000,
+            0u64..=1000,
+        ),
+        1..30,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// REQ-LAT-004, REQ-LAT-003 (#147): for random bursts (up to 600
+    /// events), timestamps, receipt times and drain times with stalls:
+    /// `first_eligible_tick <= apply_tick` and equals the first executed
+    /// tick drained at or after the receipt whose end is not before the
+    /// timestamp; `buffer_deferred = 1` exactly when it is earlier than the
+    /// applying tick and every executed tick in between delivered 256
+    /// events; otherwise the event was applied in its first eligible tick
+    /// (the loop never skips); the CSV round-trips through both parsers.
+    #[test]
+    fn req_lat_004_first_eligible_and_buffer_deferred_property(
+        epoch in 0u64..20_000_000_000,
+        ws in wakes(),
+    ) {
+        let (trace, executed, evs) = run_bursts(epoch, &ws);
+        prop_assert_eq!(trace.rows.len(), evs.len());
+        prop_assert_eq!(trace.overflows.total() - trace.overflows.pending, 0);
+        for (r, &(ts, received)) in trace.rows.iter().zip(&evs) {
+            let i = &r.input;
+            prop_assert_eq!(i.sdl_ts_ns, ts);
+            prop_assert_eq!(i.received_sdl_ns, received);
+            prop_assert!(i.first_eligible_tick <= i.apply_tick, "{:?}", i);
+            let oracle = executed
+                .iter()
+                .find(|e| e.drain >= received && e.end >= ts)
+                .expect("an executed tick is eligible");
+            prop_assert_eq!(i.first_eligible_tick, oracle.tick, "{:?}", i);
+            let between: Vec<&Drained> = executed
+                .iter()
+                .filter(|e| e.tick >= i.first_eligible_tick && e.tick < i.apply_tick)
+                .collect();
+            let full = between
+                .iter()
+                .all(|e| e.delivered == INPUT_BUFFER_CAPACITY as u64);
+            prop_assert_eq!(
+                i.buffer_deferred,
+                i.first_eligible_tick < i.apply_tick && full,
+                "{:?} {:?}", i, between
+            );
+            if !i.buffer_deferred {
+                prop_assert_eq!(i.apply_tick, i.first_eligible_tick, "{:?}", i);
+            } else {
+                prop_assert!(i.apply_tick - i.first_eligible_tick <= verdict::MAX_BUFFER_DEFER_TICKS);
+            }
+        }
+        let text = trace.to_csv();
+        prop_assert_eq!(&CollectedTrace::parse(&text).unwrap(), &trace);
+        let parsed = parse_trace(&text).unwrap();
+        for (p, r) in parsed.rows.iter().zip(&trace.rows) {
+            prop_assert_eq!(p.received_sdl_ns, r.input.received_sdl_ns);
+            prop_assert_eq!(p.first_eligible_tick, r.input.first_eligible_tick);
+            prop_assert_eq!(p.buffer_deferred, r.input.buffer_deferred);
+        }
+    }
+}
+
+/// REQ-LAT-003, REQ-LAT-004 (#147, D5): the receipt-stamp pop and the
+/// first-eligible / buffer-full bookkeeping in `delivered` (with bursts
+/// that overflow the per-tick input buffer) do not allocate.
+#[test]
+fn req_lat_003_receipt_stamp_paths_do_not_allocate() {
+    let (_, n) = guarded(|| std::hint::black_box(Box::new(1u8)));
+    assert!(n >= 1, "allocator guard not armed");
+    let (mut tx, rx) = channel::<InputEvent>(4096);
+    let (mut stx, srx) = channel::<u64>(4100);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(1), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(T0);
+    // Bursts of 300 events every 100 ticks (each overflows one tick), and
+    // a few axis events (they pop a stamp too).
+    for b in 0..10u64 {
+        for i in 0..300u64 {
+            let ts = T0 + b * 100 * TICK_NS + i;
+            stx.push(ts).unwrap();
+            let ev = if i % 50 == 49 {
+                InputEvent::axis(ts, pin_core::CabinetAxis::NudgeX, 0.25)
+            } else {
+                InputEvent::button(ts, CabinetInput::LeftFlipper, i % 2 == 0)
+            };
+            tx.push(ev).unwrap();
+        }
+    }
+    let ((), allocs) = guarded(|| {
+        for k in 1..=1100u64 {
+            set_now(T0 + k * TICK_NS + 20_000);
+            l.run_ticks(1);
+        }
+    });
+    assert_eq!(allocs, 0, "the stamp pop and receipt bookkeeping allocated");
+    let t = c.collect(0);
+    assert_eq!(t.rows.len(), 10 * 294);
+    assert!(t.rows.iter().any(|r| r.input.buffer_deferred));
+    assert!(
+        t.rows
+            .iter()
+            .all(|r| r.input.received_sdl_ns == r.input.sdl_ts_ns)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2537,7 +2882,7 @@ fn req_lat_004_harness_out_of_range_timing_is_unreadable() {
     use verdict::{MAX_TIMING_NS, coil_bound_ns, evaluate_text, parse_trace};
     let csv = |ts: u64, drain: u64, prev: u64, stall: u8, present: u64, run_end: u64| {
         format!(
-            "{}\n0,left_flipper,1,{ts},1,{ts},0,{drain},{prev},0,{stall},,,,,\n\n{}\n0,1,{present}\n\
+            "{}\n0,left_flipper,1,{ts},1,{ts},0,{drain},{prev},0,{stall},,,,,,{ts},1,0\n\n{}\n0,1,{present}\n\
              # overflows: input=0 move=0 frame=0 pending=0\n# run_end_ns={run_end}\n",
             verdict::EVENT_HEADER,
             verdict::FRAME_HEADER
