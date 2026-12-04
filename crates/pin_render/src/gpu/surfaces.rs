@@ -585,6 +585,68 @@ struct Presenter {
     handle: Option<JoinHandle<()>>,
     /// Offscreen source texture (`Rgba8Unorm`), recreated on resize.
     source: Option<wgpu::Texture>,
+    /// Where the thread leaves its surface when its job channel closes
+    /// (#232), for [`SurfaceSet::into_sources`]. Empty while it runs and
+    /// after a panic (the surface was dropped while unwinding).
+    handback: HandBack<wgpu::Surface<'static>>,
+}
+
+/// A value a thread hands back when it ends normally (#232): the thread
+/// stores it as its last act ([`HandBack::put`]); the owner takes it after
+/// the join ([`HandBack::take`]). Whichever side drops the last clone drops
+/// a value never taken, so a detached thread that hands back late still
+/// drops it on its own thread, before the window guard `spawn_guarded`
+/// drops after the body.
+struct HandBack<T>(Arc<Mutex<Option<T>>>);
+
+impl<T> Clone for HandBack<T> {
+    fn clone(&self) -> Self {
+        HandBack(Arc::clone(&self.0))
+    }
+}
+
+impl<T> HandBack<T> {
+    /// An empty slot.
+    fn new() -> HandBack<T> {
+        HandBack(Arc::new(Mutex::new(None)))
+    }
+
+    fn slot(&self) -> MutexGuard<'_, Option<T>> {
+        self.0
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+    }
+
+    /// Leaves `value` for the owner.
+    fn put(&self, value: T) {
+        *self.slot() = Some(value);
+    }
+
+    /// The value handed back, if any.
+    fn take(&self) -> Option<T> {
+        self.slot().take()
+    }
+}
+
+impl Presenter {
+    /// Ends the presenter loop and waits (bounded by
+    /// [`PRESENTER_JOIN_TIMEOUT`]) for the thread; returns the surface it
+    /// handed back. `None` when the thread panicked (its surface was dropped
+    /// while unwinding) or did not stop in time (it is detached and drops
+    /// the surface itself, before its window guard).
+    fn stop_and_take_surface(&mut self) -> Option<wgpu::Surface<'static>> {
+        self.tx = None;
+        let h = self.handle.take()?;
+        if join_with_timeout(&h, PRESENTER_JOIN_TIMEOUT) {
+            let _ = h.join();
+            self.handback.take()
+        } else {
+            eprintln!(
+                "pin_render: presenter thread did not stop within {PRESENTER_JOIN_TIMEOUT:?}; detaching it"
+            );
+            None
+        }
+    }
 }
 
 struct PresentJob {
@@ -1132,19 +1194,67 @@ impl SurfaceSet {
         sources: Vec<SurfaceSource>,
         opts: SurfaceOptions,
     ) -> Result<SurfaceSet, GpuError> {
-        let device = ctx.device().clone();
-        let queue = ctx.queue().clone();
-        let gpu_lock = Arc::new(Mutex::new(()));
-        let mut slots = Vec::with_capacity(sources.len());
-        for src in sources {
+        Self::try_new(ctx, sources, opts).map_err(|e| e.0)
+    }
+
+    /// [`new`](Self::new) that hands the sources back on failure, for
+    /// another attempt after a device loss (#232): every source not yet
+    /// consumed and every surface already configured
+    /// ([`into_sources`](Self::into_sources)), with the windows whose
+    /// surface was lost (a presenter thread that could not be spawned or
+    /// did not hand its surface back) and their guards.
+    ///
+    /// # Errors
+    /// As [`new`](Self::new), with the recovered sources and lost windows.
+    pub fn try_new(
+        ctx: &GpuContext,
+        sources: Vec<SurfaceSource>,
+        opts: SurfaceOptions,
+    ) -> Result<SurfaceSet, SetBuildError> {
+        let mut set = SurfaceSet {
+            device: ctx.device().clone(),
+            queue: ctx.queue().clone(),
+            slots: Vec::with_capacity(sources.len()),
+            overlay_lines: DebugLines::new(64),
+            gpu_lock: Arc::new(Mutex::new(())),
+        };
+        let mut rest = sources.into_iter();
+        while let Some(src) = rest.next() {
+            if let Err(err) = set.add_slot(ctx, src, opts) {
+                let (e, src, lost) = *err;
+                let (mut back, mut gone) = set.into_sources();
+                back.extend(src);
+                back.extend(rest);
+                gone.extend(lost);
+                return Err(Box::new((e, back, gone)));
+            }
+        }
+        Ok(set)
+    }
+
+    /// Configures `src` on the set's device and adds its slot. On failure
+    /// the error and the source when it was not consumed, or its lost
+    /// window when it was (a presenter thread that could not be spawned).
+    fn add_slot(
+        &mut self,
+        ctx: &GpuContext,
+        src: SurfaceSource,
+        opts: SurfaceOptions,
+    ) -> Result<(), SlotError> {
+        let (device, queue, gpu_lock) = (&self.device, &self.queue, &self.gpu_lock);
+        {
             let role = src.role();
             let caps = src.surface.get_capabilities(ctx.adapter());
-            let format = pick_format(&caps).ok_or_else(|| {
-                GpuError::Surface(format!(
-                    "window {} ({role:?}): surface not supported by the adapter",
-                    src.window
-                ))
-            })?;
+            let Some(format) = pick_format(&caps) else {
+                return Err(Box::new((
+                    GpuError::Surface(format!(
+                        "window {} ({role:?}): surface not supported by the adapter",
+                        src.window
+                    )),
+                    Some(src),
+                    None,
+                )));
+            };
             let mut choice = choose_present_mode(role, &caps.present_modes, opts.vrr);
             if opts.force_presenter_thread && role != SurfaceRole::Playfield {
                 choice = PresentChoice::PresenterThread(wgpu::PresentMode::Fifo);
@@ -1165,10 +1275,14 @@ impl SurfaceSet {
             };
             let config = surface_config(role, format, &caps, src.pixel_size, choice.mode(), layer);
             let configure_log = ConfigureLog::new(src.window, role);
-            if !try_configure_now(&device, &src.surface, &config, &gpu_lock, &configure_log) {
-                return Err(GpuError::Surface(format!(
-                    "window {} ({role:?}): surface configuration failed",
-                    src.window
+            if !try_configure_now(device, &src.surface, &config, gpu_lock, &configure_log) {
+                return Err(Box::new((
+                    GpuError::Surface(format!(
+                        "window {} ({role:?}): surface configuration failed",
+                        src.window
+                    )),
+                    Some(src),
+                    None,
                 )));
             }
             let (present, draw_format) = match choice {
@@ -1179,23 +1293,32 @@ impl SurfaceSet {
                     },
                     format,
                 ),
-                PresentChoice::PresenterThread(_) => (
-                    Present::Thread(spawn_presenter(
-                        &device,
-                        &queue,
+                PresentChoice::PresenterThread(_) => {
+                    let presenter = spawn_presenter(
+                        device,
+                        queue,
                         GuardedSurface {
                             surface: src.surface,
                             keep_alive: src.keep_alive.clone(),
                         },
                         config,
                         src.window,
-                        Arc::clone(&gpu_lock),
+                        Arc::clone(gpu_lock),
                         Arc::clone(&configure_log),
-                    )?),
-                    wgpu::TextureFormat::Rgba8Unorm,
-                ),
+                    );
+                    match presenter {
+                        Ok(p) => (Present::Thread(p), wgpu::TextureFormat::Rgba8Unorm),
+                        Err(e) => {
+                            return Err(Box::new((
+                                e,
+                                None,
+                                Some((src.window, role, src.keep_alive)),
+                            )));
+                        }
+                    }
+                }
             };
-            slots.push(Slot {
+            self.slots.push(Slot {
                 window: src.window,
                 role,
                 planned: (src.viewports.clone(), src.logical_size),
@@ -1210,18 +1333,67 @@ impl SurfaceSet {
                 needs_configure: false,
                 configure_log,
                 present,
-                lines: DebugRenderer::new(&device, draw_format),
-                overlay: DebugRenderer::new(&device, draw_format),
+                lines: DebugRenderer::new(device, draw_format),
+                overlay: DebugRenderer::new(device, draw_format),
                 _keep_alive: src.keep_alive,
             });
         }
-        Ok(SurfaceSet {
-            device,
-            queue,
-            slots,
-            overlay_lines: DebugLines::new(64),
-            gpu_lock,
-        })
+        Ok(())
+    }
+
+    /// Dissolves the set for a rebuild on a new device of the same instance
+    /// (#232, after a GPU device loss): every presenter thread is stopped
+    /// (its job channel closed, joined within [`PRESENTER_JOIN_TIMEOUT`])
+    /// and hands its surface back; every renderer is dropped. Returns, in
+    /// source order, each surface as a [`SurfaceSource`] with its window
+    /// guard, its current viewports, logical size and pixel size, and
+    /// separately `(window, role, guard)` for every window whose surface
+    /// could not be handed back (its presenter thread panicked, which drops
+    /// the surface, or did not stop in time and was detached; it then drops
+    /// the surface itself before its own guard clone). A surface stays
+    /// configured on the old device until a new set configures it.
+    pub fn into_sources(self) -> (Vec<SurfaceSource>, Vec<LostSurface>) {
+        let mut back = Vec::with_capacity(self.slots.len());
+        let mut lost = Vec::new();
+        for slot in self.slots {
+            let Slot {
+                window,
+                role,
+                viewports,
+                logical_size,
+                pixel_size,
+                present,
+                lines,
+                overlay,
+                _keep_alive: keep_alive,
+                ..
+            } = slot;
+            drop((lines, overlay));
+            let surface = match present {
+                Present::Direct { surface, .. } => Some(surface),
+                // `p` drops (with any surface a late thread leaves in its
+                // hand-back slot) while `keep_alive` is still held.
+                Present::Thread(mut p) => p.stop_and_take_surface(),
+            };
+            match surface {
+                Some(surface) => back.push(SurfaceSource {
+                    window,
+                    viewports,
+                    surface,
+                    logical_size,
+                    pixel_size,
+                    keep_alive,
+                }),
+                None => lost.push((window, role, keep_alive)),
+            }
+        }
+        (back, lost)
+    }
+
+    /// Windows currently minimised or hidden (their surfaces are not
+    /// drawn), in source order; carried across a rebuild (#232).
+    pub fn minimized_windows(&self) -> impl Iterator<Item = usize> + '_ {
+        self.slots.iter().filter(|s| s.minimized).map(|s| s.window)
     }
 
     /// Number of surfaces.
@@ -1586,6 +1758,18 @@ impl SurfaceSet {
     }
 }
 
+/// A window whose surface was lost: `(window, role, guard)`
+/// ([`SurfaceSet::try_new`], [`SurfaceSet::into_sources`]).
+type LostSurface = (usize, SurfaceRole, Option<WindowGuard>);
+
+/// Why [`SurfaceSet::try_new`] failed: the error, every source handed
+/// back and every window whose surface was lost.
+type SetBuildError = Box<(GpuError, Vec<SurfaceSource>, Vec<LostSurface>)>;
+
+/// Why [`SurfaceSet::add_slot`] failed: the error, the source when it was
+/// not consumed, its lost window when it was.
+type SlotError = Box<(GpuError, Option<SurfaceSource>, Option<LostSurface>)>;
+
 /// A surface handed to a presenter thread with the guard of its window.
 struct GuardedSurface {
     surface: wgpu::Surface<'static>,
@@ -1614,8 +1798,12 @@ fn spawn_presenter(
     let retry2 = Arc::clone(&retry);
     let busy2 = Arc::clone(&busy);
     let presented2 = Arc::clone(&presented);
+    let handback = HandBack::new();
+    let handback2 = handback.clone();
     // The thread holds the window guard (if any) and drops it only after the
-    // closure below, which owns the surface, has returned (issue #9a).
+    // closure below, which owns the surface, has returned (issue #9a). When
+    // the job channel closes the surface is handed back (#232); a panic
+    // drops it while unwinding, still before the guard.
     let guard = keep_alive.unwrap_or_else(|| WindowGuard::new(()));
     let handle = spawn_guarded(&format!("presenter-{window}"), guard, move || {
         let blit = Blit::new(&device, config.format);
@@ -1665,6 +1853,7 @@ fn spawn_presenter(
             }
             busy2.store(false, Ordering::Release);
         }
+        handback2.put(surface);
     })
     .map_err(|e| GpuError::Surface(format!("presenter thread: {e}")))?;
     Ok(Presenter {
@@ -1674,6 +1863,7 @@ fn spawn_presenter(
         presented,
         handle: Some(handle),
         source: None,
+        handback,
     })
 }
 
@@ -2015,5 +2205,209 @@ mod recreate_tests {
         assert!(matches!(e, GpuError::Surface(ref m) if m == "refused"));
         assert_eq!(*log.borrow(), ["drop 1", "drop 2"]);
         assert_eq!(registry_take(&reg, 2), None);
+    }
+}
+
+/// The presenter-thread hand-back slot (#232), GPU-free.
+#[cfg(test)]
+mod handback_tests {
+    use super::HandBack;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicU32, Ordering};
+
+    struct Probe(Arc<AtomicU32>);
+
+    impl Drop for Probe {
+        fn drop(&mut self) {
+            self.0.fetch_add(1, Ordering::SeqCst);
+        }
+    }
+
+    /// SPEC §4 Subphase 1.4 d.1 (#232): the slot is empty until the thread
+    /// puts its surface, is taken once, and a surface never taken is
+    /// dropped with the last clone, on whichever thread holds it.
+    #[test]
+    fn handback_takes_once_and_the_last_clone_drops_an_untaken_value() {
+        let drops = Arc::new(AtomicU32::new(0));
+        let owner = HandBack::new();
+        let thread_side = owner.clone();
+        let d = Arc::clone(&drops);
+        std::thread::spawn(move || thread_side.put(Probe(d)))
+            .join()
+            .unwrap();
+        assert!(owner.take().is_some());
+        assert!(owner.take().is_none());
+        assert_eq!(drops.load(Ordering::SeqCst), 1);
+        // The owner is gone before the thread hands back: the thread's
+        // clone is the last and drops the value on that thread.
+        let thread_side = owner.clone();
+        drop(owner);
+        let d = Arc::clone(&drops);
+        std::thread::spawn(move || {
+            thread_side.put(Probe(d));
+            drop(thread_side);
+        })
+        .join()
+        .unwrap();
+        assert_eq!(drops.load(Ordering::SeqCst), 2);
+    }
+}
+
+/// `SurfaceSet::into_sources` / `try_new` on real windows (#232;
+/// gpu-tests, SDL windows under Xvfb on Linux). SDL is initialised on this
+/// test's thread (the only SDL user of the lib tests); it is skipped
+/// without a native video driver unless PIN_REQUIRE_GPU=1.
+#[cfg(all(test, feature = "gpu-tests"))]
+mod into_sources_window_tests {
+    use super::*;
+    use crate::gpu::require_gpu;
+
+    const NATIVE: [&str; 4] = ["windows", "cocoa", "x11", "wayland"];
+
+    fn skip(msg: &str) {
+        assert!(
+            !require_gpu(),
+            "[surfaces into_sources] PIN_REQUIRE_GPU=1 but {msg}"
+        );
+        println!("[surfaces into_sources] SKIP: {msg}");
+    }
+
+    /// Renders until the playfield presented and (with a presenter thread)
+    /// the presenter thread presented one more frame; bounded by count.
+    fn present_once(set: &mut SurfaceSet, pump: &mut sdl3::EventPump) {
+        let mut lines = DebugLines::new(16);
+        lines.push(DebugLine::new(
+            [0.1, 0.1, 0.0],
+            [0.9, 0.9, 0.0],
+            [0.0, 1.0, 0.0, 1.0],
+        ));
+        let camera = Camera::ortho_top_down([0.0, 0.0], [1.0, 1.0]);
+        let before = set.presenter_thread_frames();
+        let threaded = set.choices().any(|c| c.2.needs_presenter_thread());
+        let mut playfield = false;
+        for _ in 0..20_000 {
+            while pump.poll_event().is_some() {}
+            set.request_redraw(SurfaceRole::Backglass);
+            let st = set.render(&lines, &camera);
+            playfield |= st[0] == SurfaceStatus::Presented;
+            if playfield && (!threaded || set.presenter_thread_frames() > before) {
+                return;
+            }
+            std::thread::yield_now();
+        }
+        panic!("the set did not present (playfield {playfield})");
+    }
+
+    /// SPEC §4 Subphase 1.4 d.1 (#232 deliverables 2 and 6): a debug-view
+    /// set with a presenter-thread backglass hands every surface back,
+    /// each with its window guard and current pixel size, in source
+    /// order; a new set built from them (`try_new`) presents again on both
+    /// windows; minimised windows are listed; the guards return to one
+    /// holder when the set is gone.
+    #[test]
+    fn into_sources_returns_every_surface_and_guard_for_a_rebuild() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("surfaces into_sources") else {
+            return;
+        };
+        let sdl = match sdl3::init() {
+            Ok(s) => s,
+            Err(e) => return skip(&format!("SDL_Init: {e}")),
+        };
+        let video = match sdl.video() {
+            Ok(v) => v,
+            Err(e) => return skip(&format!("SDL video: {e}")),
+        };
+        let driver = video.current_video_driver();
+        if !NATIVE.contains(&driver) {
+            return skip(&format!(
+                "SDL video driver {driver:?} has no native windows"
+            ));
+        }
+        let mk = |title: &str, x: i32, w: u32, h: u32| {
+            video
+                .window(title, w, h)
+                .position(x, 64)
+                .build()
+                .expect("window")
+        };
+        let playfield = mk("into_sources playfield", 64, 160, 240);
+        let backglass = mk("into_sources backglass", 288, 128, 96);
+        let mut pump = sdl.event_pump().expect("pump");
+        let guards = [WindowGuard::new(()), WindowGuard::new(())];
+        let source = |w: &sdl3::video::Window, index: usize, role: SurfaceRole| {
+            let (lw, lh) = w.size();
+            let mut viewports = ArrayVec::new();
+            viewports.push((role, Rect::new(0, 0, lw, lh)));
+            SurfaceSource {
+                window: index,
+                viewports,
+                // SAFETY: the windows outlive every surface made here (they
+                // are dropped at the end of the test, after the sets).
+                surface: unsafe { create_surface(ctx.instance(), w) }.expect("create_surface"),
+                logical_size: (lw, lh),
+                pixel_size: w.size_in_pixels(),
+                keep_alive: Some(guards[index].clone()),
+            }
+        };
+        let sources = vec![
+            source(&playfield, 0, SurfaceRole::Playfield),
+            source(&backglass, 1, SurfaceRole::Backglass),
+        ];
+        let sizes: Vec<_> = sources.iter().map(|s| s.pixel_size).collect();
+        let opts = SurfaceOptions {
+            vrr: false,
+            force_presenter_thread: true,
+        };
+        let mut set = SurfaceSet::new(ctx, sources, opts).expect("SurfaceSet");
+        assert!(set.choices().nth(1).unwrap().2.needs_presenter_thread());
+        present_once(&mut set, &mut pump);
+        // A presenter thread holds a third clone of the backglass guard.
+        assert_eq!(guards[1].strong_count(), 3);
+        set.handle_window_event(&WindowEvent {
+            timestamp_ns: 0,
+            window: 1,
+            kind: WindowEventKind::Minimized,
+        });
+        assert_eq!(set.minimized_windows().collect::<Vec<_>>(), [1]);
+        set.handle_window_event(&WindowEvent {
+            timestamp_ns: 0,
+            window: 1,
+            kind: WindowEventKind::Restored,
+        });
+        assert_eq!(set.minimized_windows().count(), 0);
+
+        let (back, lost) = set.into_sources();
+        assert!(lost.is_empty(), "every surface comes back");
+        assert_eq!(
+            back.iter()
+                .map(|s| (s.window, s.role()))
+                .collect::<Vec<_>>(),
+            [(0, SurfaceRole::Playfield), (1, SurfaceRole::Backglass)]
+        );
+        assert_eq!(back.iter().map(|s| s.pixel_size).collect::<Vec<_>>(), sizes);
+        for (s, g) in back.iter().zip(&guards) {
+            assert_eq!(g.strong_count(), 2, "the test's guard and the source's");
+            assert!(s.keep_alive.is_some());
+        }
+
+        // The rebuild: a new set on the handed-back surfaces presents
+        // again, the backglass through a new presenter thread.
+        let mut again = match SurfaceSet::try_new(ctx, back, opts) {
+            Ok(s) => s,
+            Err(e) => panic!("rebuild failed: {}", e.0),
+        };
+        assert_eq!(again.len(), 2);
+        present_once(&mut again, &mut pump);
+        let (back, lost) = again.into_sources();
+        assert_eq!((back.len(), lost.len()), (2, 0));
+        drop(back);
+        for g in &guards {
+            assert_eq!(
+                g.strong_count(),
+                1,
+                "every guard clone went with its surface"
+            );
+        }
+        drop((playfield, backglass));
     }
 }

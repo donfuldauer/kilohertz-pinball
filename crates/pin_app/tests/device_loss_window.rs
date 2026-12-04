@@ -17,16 +17,47 @@
 //! GPU job only (`--features gpu-tests`): without a native SDL video driver
 //! or a GPU adapter it FAILS, it never skips. SDL needs the main thread, so
 //! this is a plain `main` (harness = false) through `pin_testmain`.
+//!
+//! #232 (KP-110) adds two scenarios to the same run (one SDL video subsystem,
+//! scenarios in sequence, each with its own windows, threads and guards):
+//!
+//! * **Presenter-thread windows** (D19, SPEC §4 Subphase 6.0 deliverable 1):
+//!   a playfield, a backglass and a score window with
+//!   `SurfaceOptions::force_presenter_thread` (the `presenter_thread_window`
+//!   configuration), so both secondary windows are drawn through presenter
+//!   threads. After each of two forced losses the run counts the loss and the
+//!   rebuild and checks, within the same iteration bound as the playfield-only
+//!   scenario, that frames are presented again and that the render thread
+//!   hands frames to the secondary surfaces again (`render_presented` counts a
+//!   presenter-thread hand-off as a present; see the API note below).
+//! * **Debug presenter with GPU frame timing** (SPEC §4 Subphase 1.4
+//!   deliverable 1, SPEC §4 Subphase 5.4 item 4): the render thread with no
+//!   table (the debug view), a present profiler and the profiler HUD. After
+//!   each of two forced losses the debug view presents again within the bound
+//!   and the profiler's GPU-timed frame count rises again by more than the
+//!   frames that can have been in flight at the loss (`GPU_TIMER_RING`). An
+//!   adapter without `TIMESTAMP_QUERY` FAILS this scenario: the test cannot
+//!   observe GPU frame timing there and never passes vacuously.
+//!
+//! API note (reported by the #232 Independent Tester): `StatsSnapshot` has no
+//! per-window counters, so the presenter-thread scenario can show only that
+//! secondary hand-offs resume (in aggregate) and that every window is still
+//! held by a surface after each rebuild (its guard count), not which
+//! presenter thread presented which frame.
 
 mod support;
 
 use arrayvec::ArrayVec;
 use pin_app::orchestrator::{
-    MAX_DEVICE_REBUILD_ATTEMPTS, RenderConfig, RenderGpu, StatsSnapshot, TableVisuals, Threads,
-    ThreadsConfig, load_checked, spawn_threads, validate_table,
+    GPU_TIMER_RING, GpuFrameTimer, MAX_DEVICE_REBUILD_ATTEMPTS, RenderConfig, RenderGpu,
+    StatsSnapshot, TableVisuals, Threads, ThreadsConfig, load_checked, spawn_threads,
+    validate_table,
 };
 use pin_app::platform::{WindowGuard, WindowKeeper};
-use pin_render::gpu::{GpuOptions, SurfaceOptions, SurfaceSource, create_instance, create_surface};
+use pin_app::profiler::{Profiler, ProfilerReader};
+use pin_render::gpu::{
+    GpuContext, GpuOptions, SurfaceOptions, SurfaceSource, create_instance, create_surface,
+};
 use pin_render::topology::{Rect, SurfaceRole};
 use pin_sim::SimConfig;
 use std::sync::Arc;
@@ -50,17 +81,39 @@ const FRAMES_AFTER_LOSS: u64 = 5;
 
 const NATIVE: [&str; 4] = ["windows", "cocoa", "x11", "wayland"];
 
+/// Secondary-surface hand-offs (presents beyond one per frame) required
+/// after each loss in the presenter-thread scenario, within the bound.
+const SECONDARY_HANDOFFS: u64 = FRAMES_AFTER_LOSS;
+
+/// Render-loop iterations after a counted loss within which the GPU-timed
+/// frame count must have risen past the in-flight frames: the rebuild bound
+/// plus the frames after it, plus the timestamp ring's read-back lag twice
+/// over (a frame is untimed while its ring entry is in flight).
+const GPU_TIMING_ITERATIONS: u64 =
+    REBUILD_ITERATIONS + FRAMES_AFTER_LOSS + 2 * GPU_TIMER_RING as u64;
+
 fn source(
     instance: &pin_render::gpu::wgpu::Instance,
     w: &sdl3::video::Window,
     keep_alive: WindowGuard,
 ) -> SurfaceSource {
+    source_as(instance, w, 0, SurfaceRole::Playfield, keep_alive)
+}
+
+/// A surface for window `index` in `role`, holding `keep_alive`.
+fn source_as(
+    instance: &pin_render::gpu::wgpu::Instance,
+    w: &sdl3::video::Window,
+    index: usize,
+    role: SurfaceRole,
+    keep_alive: WindowGuard,
+) -> SurfaceSource {
     let (lw, lh) = w.size();
     let (pw, ph) = w.size_in_pixels();
     let mut viewports = ArrayVec::new();
-    viewports.push((SurfaceRole::Playfield, Rect::new(0, 0, lw, lh)));
+    viewports.push((role, Rect::new(0, 0, lw, lh)));
     SurfaceSource {
-        window: 0,
+        window: index,
         viewports,
         // SAFETY: the keeper destroys the window only after the last guard
         // (one goes with the surface) is dropped.
@@ -112,6 +165,23 @@ fn force_loss_and_recover(
     flag: &AtomicBool,
     n: u64,
 ) -> StatsSnapshot {
+    force_loss_and_recover_with(threads, pump, flag, n, "frames", |_| {}, |_, _| true).1
+}
+
+/// [`force_loss_and_recover`] with a further recovery condition `also(now,
+/// lost)` (`lost`: the stats when the loss was counted) that must hold, with
+/// the frames, within the same render-iteration bound; `on_lost` runs at the
+/// first poll that sees the loss counted. Returns the stats when the loss was
+/// counted and once the recovery held.
+fn force_loss_and_recover_with(
+    threads: &Threads,
+    pump: &mut sdl3::EventPump,
+    flag: &AtomicBool,
+    n: u64,
+    also_what: &str,
+    on_lost: impl FnOnce(&StatsSnapshot),
+    also: impl Fn(&StatsSnapshot, &StatsSnapshot) -> bool,
+) -> (StatsSnapshot, StatsSnapshot) {
     let before = threads.stats();
     assert_eq!(before.device_losses, n - 1, "{before:?}");
     assert_eq!(before.device_rebuilds, n - 1, "{before:?}");
@@ -119,12 +189,13 @@ fn force_loss_and_recover(
     let lost = wait_for(threads, pump, &format!("loss {n} counted"), |s| {
         s.device_losses >= n
     });
+    on_lost(&lost);
     let (i0, f0) = (lost.render_iterations, lost.render_frames);
     println!(
         "[device_loss_window] loss {n} counted at render iteration {i0}, frame {f0}: {lost:?}"
     );
-    let back = wait_for(threads, pump, &format!("frames after loss {n}"), |s| {
-        s.render_frames >= f0 + FRAMES_AFTER_LOSS || s.gpu_error
+    let back = wait_for(threads, pump, &format!("{also_what} after loss {n}"), |s| {
+        (s.render_frames >= f0 + FRAMES_AFTER_LOSS && also(s, &lost)) || s.gpu_error
     });
     println!("[device_loss_window] after loss {n}: {back:?}");
     assert!(
@@ -145,7 +216,8 @@ fn force_loss_and_recover(
         !flag.load(Ordering::Acquire),
         "the render thread did not clear the force flag"
     );
-    back
+    assert!(also(&back, &lost), "loss {n}: {also_what}: {back:?}");
+    (lost, back)
 }
 
 /// Optional visual evidence (R12, never the only evidence): when
@@ -258,6 +330,305 @@ fn run() -> pin_testmain::Outcome {
     drop(guard);
     keeper.drain();
     assert!(keeper.is_empty(), "window not destroyed after the guards");
+    println!("[device_loss_window] playfield-only scenario ok");
+
+    // e. #232: presenter-thread windows (D19).
+    presenter_thread_windows(&video, &mut pump);
+    // f. #232: the debug presenter and GPU frame timing.
+    debug_presenter_gpu_timing(&video, &mut pump);
     println!("[device_loss_window] ok");
     pin_testmain::Outcome::Passed
+}
+
+/// Presents beyond one per frame since `base`: hand-offs to (and presents on)
+/// surfaces other than the first presented one of each frame.
+fn extra_presents(s: &StatsSnapshot, base: &StatsSnapshot) -> u64 {
+    let presented = s.render_presented - base.render_presented;
+    let frames = s.render_frames - base.render_frames;
+    presented.saturating_sub(frames)
+}
+
+/// Each window's guard is still held by the test and at least one surface
+/// (the render thread's playfield surface, or a presenter thread's).
+fn assert_guards_held(guards: &[WindowGuard], what: &str) {
+    for (i, g) in guards.iter().enumerate() {
+        assert!(
+            g.strong_count() >= 2,
+            "{what}: window {i} is no longer held by any surface (guard count {})",
+            g.strong_count()
+        );
+    }
+}
+
+/// #232, D19 and SPEC §4 Subphase 6.0 deliverable 1 (with SPEC §4 Subphase
+/// 1.4 deliverable 1): a table presenter with a playfield window and two
+/// secondary windows forced onto presenter threads (the
+/// `presenter_thread_window` configuration) recovers from two forced device
+/// losses on the same run: each loss is counted once and rebuilt once with no
+/// `gpu_error`; within `REBUILD_ITERATIONS + FRAMES_AFTER_LOSS` render-loop
+/// iterations frames are presented again (`FRAMES_AFTER_LOSS` of them) and
+/// the render thread hands `SECONDARY_HANDOFFS` frames to the
+/// presenter-thread surfaces again; every window is still held by a surface;
+/// shutdown releases every guard and destroys every window.
+fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
+    let tag = "[device_loss_window/presenter_thread]";
+    let mk = |title: &str, x: i32, w: u32, h: u32| {
+        let mut win = video
+            .window(title, w, h)
+            .position(x, 432)
+            .build()
+            .expect("window");
+        win.raise();
+        win
+    };
+    let mut keeper = WindowKeeper::new();
+    let guards = [
+        keeper.adopt(mk("pin_app device loss presenter playfield", 32, 160, 240)),
+        keeper.adopt(mk("pin_app device loss presenter backglass", 224, 160, 120)),
+        keeper.adopt(mk("pin_app device loss presenter score", 416, 192, 48)),
+    ];
+    let baseline: Vec<usize> = guards.iter().map(WindowGuard::strong_count).collect();
+    assert_eq!(baseline, [1, 1, 1]);
+    let visuals = visuals();
+    let options = GpuOptions::from_env();
+    let instance = create_instance(options.backends);
+    let roles = [
+        SurfaceRole::Playfield,
+        SurfaceRole::Backglass,
+        SurfaceRole::Score,
+    ];
+    let surfaces: Vec<SurfaceSource> = keeper
+        .windows()
+        .zip(roles)
+        .enumerate()
+        .map(|(i, (w, role))| source_as(&instance, w, i, role, guards[i].clone()))
+        .collect();
+    assert_eq!(surfaces.len(), 3);
+    let flag = Arc::new(AtomicBool::new(false));
+    let (_tx, rx) = pin_core::spsc::channel(16);
+    let mut cfg = ThreadsConfig::idle(rx);
+    cfg.render = RenderConfig {
+        gpu: Some(RenderGpu {
+            instance,
+            options,
+            surfaces,
+            surface_options: SurfaceOptions {
+                vrr: false,
+                force_presenter_thread: true,
+            },
+        }),
+        table: Some(Arc::new(visuals)),
+        force_device_loss: Some(flag.clone()),
+        ..RenderConfig::default()
+    };
+    let threads = spawn_threads(cfg).expect("spawn");
+
+    // Warm-up: frames presented and the secondary surfaces handed frames.
+    let start = threads.stats();
+    let warm = wait_for(&threads, pump, "presenter warm-up", |s| {
+        (s.render_frames >= WARM_UP_FRAMES && extra_presents(s, &start) >= SECONDARY_HANDOFFS)
+            || s.gpu_error
+    });
+    println!("{tag} warm: {warm:?}");
+    assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
+    assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
+    assert!(
+        extra_presents(&warm, &start) >= SECONDARY_HANDOFFS,
+        "the presenter-thread surfaces were never handed a frame: {warm:?}"
+    );
+    assert_eq!(warm.device_losses, 0, "{warm:?}");
+    assert_eq!(warm.device_rebuilds, 0, "{warm:?}");
+    assert_guards_held(&guards, "warm-up");
+
+    // Two forced losses on the same run (the budget resets after a success).
+    for n in 1..=2u64 {
+        let (lost, back) = force_loss_and_recover_with(
+            &threads,
+            pump,
+            &flag,
+            n,
+            "frames and presenter-thread hand-offs",
+            |_| {},
+            |s, lost| extra_presents(s, lost) >= SECONDARY_HANDOFFS,
+        );
+        println!(
+            "{tag} after loss {n}: {} hand-offs to presenter-thread surfaces in {} iterations: {back:?}",
+            extra_presents(&back, &lost),
+            back.render_iterations - lost.render_iterations
+        );
+        assert_guards_held(&guards, &format!("after loss {n}"));
+    }
+    let last = threads.stats();
+    println!("{tag} final stats {last:?}");
+
+    // Shutdown: the join returns, every guard is released (the render
+    // thread's surface and the presenter threads' surfaces), every window is
+    // destroyed after the last guard.
+    threads.shutdown().expect("shutdown");
+    let after: Vec<usize> = guards.iter().map(WindowGuard::strong_count).collect();
+    assert_eq!(
+        after, baseline,
+        "a rebuilt surface or presenter thread still holds a window guard"
+    );
+    drop(guards);
+    keeper.drain();
+    assert!(keeper.is_empty(), "windows not destroyed after the guards");
+    println!("{tag} ok");
+}
+
+/// GPU-timed frames recorded into the profiler so far.
+fn gpu_samples(reader: &ProfilerReader) -> u64 {
+    reader.snapshot().gpu_frame.count
+}
+
+/// #232, SPEC §4 Subphase 1.4 deliverable 1 and SPEC §4 Subphase 5.4 item 4:
+/// the render thread's debug presenter (no table) with a present profiler and
+/// the profiler HUD (the `profiler_debug_view_window` part 2 configuration)
+/// recovers from two forced device losses on the same run: each loss is
+/// counted once and rebuilt once with no `gpu_error`; the debug view presents
+/// `FRAMES_AFTER_LOSS` frames again within `REBUILD_ITERATIONS +
+/// FRAMES_AFTER_LOSS` render-loop iterations; and GPU frame timing resumes:
+/// the profiler's GPU-timed frame count rises past the count at the loss by
+/// more than `GPU_TIMER_RING` (the frames that can have been in flight at the
+/// loss) within `GPU_TIMING_ITERATIONS` iterations. Without `TIMESTAMP_QUERY`
+/// the timing part cannot be observed and the scenario FAILS (after the
+/// presenter checks), never passing vacuously. Shutdown releases the guard.
+fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
+    let tag = "[device_loss_window/debug_presenter]";
+    let mut keeper = WindowKeeper::new();
+    let guard = {
+        let mut win = video
+            .window("pin_app device loss debug view", 320, 200)
+            .position(640, 32)
+            .build()
+            .expect("window");
+        win.raise();
+        keeper.adopt(win)
+    };
+    assert_eq!(guard.strong_count(), 1);
+    let window = keeper.windows().next().expect("debug view window");
+    let options = GpuOptions::from_env();
+
+    // Whether this adapter can time frames at all: a context on a throwaway
+    // instance and surface for the same window (dropped before the run).
+    let timed = {
+        let instance = create_instance(options.backends);
+        let probe = source(&instance, window, guard.clone());
+        let ctx = GpuContext::with_instance(instance, &options, Some(&probe.surface))
+            .expect("GPU adapter (a missing adapter is a failure here)");
+        let timed = GpuFrameTimer::supported(&ctx);
+        println!(
+            "{tag} adapter {:?}; TIMESTAMP_QUERY {timed}",
+            ctx.adapter_info().name
+        );
+        drop(probe);
+        drop(ctx);
+        timed
+    };
+    assert_eq!(guard.strong_count(), 1, "the probe surface kept the guard");
+
+    let instance = create_instance(options.backends);
+    let surfaces = vec![source(&instance, window, guard.clone())];
+    let profiler = Profiler::new();
+    let reader = profiler.reader.clone();
+    let flag = Arc::new(AtomicBool::new(false));
+    let (_tx, rx) = pin_core::spsc::channel(16);
+    let mut cfg = ThreadsConfig::idle(rx);
+    cfg.render = RenderConfig {
+        gpu: Some(RenderGpu {
+            instance,
+            options,
+            surfaces,
+            surface_options: SurfaceOptions::default(),
+        }),
+        present_profiler: Some(profiler.present),
+        hud: Some(profiler.reader.clone()),
+        force_device_loss: Some(flag.clone()),
+        ..RenderConfig::default()
+    };
+    assert!(cfg.render.table.is_none(), "no table: the debug view");
+    let threads = spawn_threads(cfg).expect("spawn");
+
+    // Warm-up: frames, and GPU-timed frames when the adapter can time them.
+    let warm = wait_for(&threads, pump, "debug view warm-up", |s| {
+        (s.render_frames >= WARM_UP_FRAMES && (!timed || gpu_samples(&reader) > 0)) || s.gpu_error
+    });
+    let warm_samples = gpu_samples(&reader);
+    println!("{tag} warm: {warm:?}; GPU-timed frames {warm_samples}");
+    assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
+    assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
+    assert_eq!(warm.device_losses, 0, "{warm:?}");
+    assert_eq!(warm.device_rebuilds, 0, "{warm:?}");
+    if timed {
+        assert!(warm_samples > 0, "no GPU frame time before the loss");
+    } else {
+        assert_eq!(warm_samples, 0, "samples without TIMESTAMP_QUERY");
+    }
+
+    for n in 1..=2u64 {
+        // The debug presenter presents again (frames, within the bound).
+        let at_loss = std::cell::Cell::new(0u64);
+        let (lost, back) = force_loss_and_recover_with(
+            &threads,
+            pump,
+            &flag,
+            n,
+            "debug view frames",
+            |_| at_loss.set(gpu_samples(&reader)),
+            |_, _| true,
+        );
+        assert_eq!(
+            guard.strong_count(),
+            2,
+            "loss {n}: the surface lost its guard"
+        );
+        if !timed {
+            continue;
+        }
+        // GPU frame timing resumes: more samples than can have been in
+        // flight at the loss, counted from the first poll that saw the loss
+        // counted (an upper bound on the samples recorded before it).
+        let at_loss = at_loss.get();
+        let need = at_loss + GPU_TIMER_RING as u64 + 1;
+        let resumed = wait_for(
+            &threads,
+            pump,
+            &format!("GPU-timed frames after loss {n}"),
+            |s| s.gpu_error || s.device_losses > n || gpu_samples(&reader) >= need,
+        );
+        let samples = gpu_samples(&reader);
+        let iters = resumed.render_iterations - lost.render_iterations;
+        println!(
+            "{tag} after loss {n}: GPU-timed frames {at_loss} -> {samples} in {iters} iterations \
+             since the loss; {resumed:?} (frames back at {back:?})"
+        );
+        assert!(!resumed.gpu_error, "loss {n}: {resumed:?}");
+        assert_eq!(resumed.device_losses, n, "loss {n}: {resumed:?}");
+        assert_eq!(resumed.device_rebuilds, n, "loss {n}: {resumed:?}");
+        assert!(
+            samples >= need,
+            "loss {n}: GPU frame timing did not resume ({at_loss} -> {samples}, need {need})"
+        );
+        assert!(
+            iters <= GPU_TIMING_ITERATIONS,
+            "loss {n}: GPU timing resumed only after {iters} render iterations (bound \
+             {GPU_TIMING_ITERATIONS}): {resumed:?}"
+        );
+    }
+
+    threads.shutdown().expect("shutdown");
+    assert_eq!(
+        guard.strong_count(),
+        1,
+        "the render thread or a rebuilt debug-view surface still holds the window guard"
+    );
+    drop(guard);
+    keeper.drain();
+    assert!(keeper.is_empty(), "window not destroyed after the guard");
+    assert!(
+        timed,
+        "{tag} the adapter has no TIMESTAMP_QUERY: GPU frame timing after a device loss cannot be \
+         observed here (SPEC §4 Subphase 5.4 item 4 is unverified on this adapter)"
+    );
+    println!("{tag} ok");
 }
