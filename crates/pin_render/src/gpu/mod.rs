@@ -257,7 +257,7 @@ impl std::error::Error for GpuError {}
 /// The engine's single wgpu instance, adapter, device and queue.
 ///
 /// Creating and destroying contexts is serialised process-wide (see
-/// [`lifecycle_lock`]); using them is not.
+/// `lifecycle_lock`); using them is not.
 ///
 /// # Device loss
 ///
@@ -569,7 +569,7 @@ impl GpuContext {
     /// The one adapter / device request path of every constructor: the
     /// adapter for `compatible_surface`, then a device with
     /// [`device_request`], then the device-lost callback that records a
-    /// loss in the context's flag. Runs under the [`lifecycle_lock`].
+    /// loss in the context's flag. Runs under the `lifecycle_lock`.
     fn build(
         instance: wgpu::Instance,
         opts: &GpuOptions,
