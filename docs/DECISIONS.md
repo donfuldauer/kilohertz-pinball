@@ -12646,3 +12646,8 @@ until it is added.
 can only name its package's declared dependencies.
 
 **Alternatives.** Drop the wasm-smith half (the brief and the issue's acceptance require it).
+
+## #236 KP-111 — main.rs added to owned paths
+**Decision:** `crates/pin_app/src/main.rs` is added to #236's owned paths for one line: the app's `AudioConfig` literal passes `LoadedApp::streams` (`streams: t.streams`).
+**Rationale:** The issue's goal (music streams in the running app) needs the loaded streams to reach the audio thread, and main.rs builds `AudioConfig` from the loaded table; without that line the streams would be dropped at load. No other open issue owns main.rs.
+**Alternatives:** Report the line as a request outside owned paths and file a follow-up issue (leaves this issue's goal unmet in the real app).
