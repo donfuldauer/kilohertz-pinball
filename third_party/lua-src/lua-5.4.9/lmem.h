@@ -12,6 +12,7 @@
 
 #include "llimits.h"
 #include "lua.h"
+#include "lkhzmem.h"  /* KHZ 33 */
 
 
 #define luaM_error(L)	luaD_throw(L, LUA_ERRMEM)
@@ -74,20 +75,60 @@
 #define luaM_shrinkvector(L,v,size,fs,t) \
    ((v)=cast(t *, luaM_shrinkvector_(L, v, &(size), fs, sizeof(t))))
 
+/*
+** KHZ 33: the same operations with an explicit logical (LP64) size next to
+** the real one (lkhzmem.h). The macros above account the real size as the
+** logical one, which is only right for element types whose size is the
+** same on every target (char, Instruction, ls_byte, TValue, StackValue,
+** Node, AbsLineInfo, Vardesc: checked at compile time in lstate.c). Every
+** allocation and free of a pointer-size dependent type goes through these.
+*/
+#define luaM_freel(L,b,ls)		luaM_freel_(L, (b), sizeof(*(b)), (ls))
+#define luaM_freearrayl(L,b,n,ls)	\
+	luaM_freel_(L, (b), (n)*sizeof(*(b)), (n)*(ls))
+#define luaM_freememl(L,b,s,ls)		luaM_freel_(L, (b), (s), (ls))
+#define luaM_newvectorl(L,n,t,ls)	\
+	cast(t*, luaM_mallocl_(L, (n)*sizeof(t), (n)*(ls), 0))
+#define luaM_newvectorcheckedl(L,n,t,ls) \
+  (luaM_checksize(L,n,sizeof(t)), luaM_newvectorl(L,n,t,ls))
+#define luaM_newobjectl(L,tag,s,ls)	luaM_mallocl_(L, (s), (ls), tag)
+#define luaM_growvectorl(L,v,nelems,size,t,limit,e,ls) \
+	((v)=cast(t *, luaM_growauxl_(L,v,nelems,&(size),sizeof(t),(ls), \
+                         luaM_limitN(limit,t),e)))
+#define luaM_reallocvectorl(L,v,oldn,n,t,ls) \
+   (cast(t *, luaM_reallocl_(L, v, cast_sizet(oldn) * sizeof(t), \
+                                  cast_sizet(n) * sizeof(t), \
+                                  cast_sizet(oldn) * (ls), cast_sizet(n) * (ls))))
+#define luaM_shrinkvectorl(L,v,size,fs,t,ls) \
+   ((v)=cast(t *, luaM_shrinkvectorl_(L, v, &(size), fs, sizeof(t), (ls))))
+
 LUAI_FUNC l_noret luaM_toobig (lua_State *L);
 
 /* not to be called directly */
-LUAI_FUNC void *luaM_realloc_ (lua_State *L, void *block, size_t oldsize,
-                                                          size_t size);
-LUAI_FUNC void *luaM_saferealloc_ (lua_State *L, void *block, size_t oldsize,
-                                                              size_t size);
-LUAI_FUNC void luaM_free_ (lua_State *L, void *block, size_t osize);
-LUAI_FUNC void *luaM_growaux_ (lua_State *L, void *block, int nelems,
-                               int *size, int size_elem, int limit,
-                               const char *what);
-LUAI_FUNC void *luaM_shrinkvector_ (lua_State *L, void *block, int *nelem,
-                                    int final_n, int size_elem);
-LUAI_FUNC void *luaM_malloc_ (lua_State *L, size_t size, int tag);
+LUAI_FUNC void *luaM_reallocl_ (lua_State *L, void *block, size_t oldsize,
+                                size_t size, size_t loldsize, size_t lsize);
+LUAI_FUNC void *luaM_safereallocl_ (lua_State *L, void *block, size_t oldsize,
+                                    size_t size, size_t loldsize, size_t lsize);
+LUAI_FUNC void luaM_freel_ (lua_State *L, void *block, size_t osize,
+                            size_t losize);
+LUAI_FUNC void *luaM_growauxl_ (lua_State *L, void *block, int nelems,
+                                int *size, int size_elem, int lsize_elem,
+                                int limit, const char *what);
+LUAI_FUNC void *luaM_shrinkvectorl_ (lua_State *L, void *block, int *nelem,
+                                     int final_n, int size_elem,
+                                     int lsize_elem);
+LUAI_FUNC void *luaM_mallocl_ (lua_State *L, size_t size, size_t lsize,
+                               int tag);
+
+/* KHZ 33: the stock entry points, logical size = real size */
+#define luaM_realloc_(L,b,os,s)		luaM_reallocl_(L,b,os,s,os,s)
+#define luaM_saferealloc_(L,b,os,s)	luaM_safereallocl_(L,b,os,s,os,s)
+#define luaM_free_(L,b,os)		luaM_freel_(L,b,os,os)
+#define luaM_growaux_(L,b,ne,ps,se,lim,w) \
+	luaM_growauxl_(L,b,ne,ps,se,se,lim,w)
+#define luaM_shrinkvector_(L,b,ps,fn,se) \
+	luaM_shrinkvectorl_(L,b,ps,fn,se,se)
+#define luaM_malloc_(L,s,tag)		luaM_mallocl_(L,s,s,tag)
 
 #endif
 

@@ -70,7 +70,13 @@ static int str_len (lua_State *L) {
 */
 static size_t posrelatI (lua_Integer pos, size_t len) {
   if (pos > 0)
-    return (size_t)pos;
+    /* KHZ 35: where 'size_t' is narrower than 'lua_Integer' (wasm32) the
+       cast wrapped 2^32+k to k (and 2^32 to 0: 'str_sub'/'str_byte' then
+       read the byte before the string). Saturating keeps the 64-bit result:
+       every caller only compares the position with a string length, and no
+       string is anywhere near MAX_SIZET bytes long. */
+    return (sizeof(size_t) < sizeof(lua_Integer) &&
+            pos > (lua_Integer)MAX_SIZET) ? MAX_SIZET : (size_t)pos;
   else if (pos == 0)
     return 1;
   else if (pos < -(lua_Integer)len)  /* inverted comparison */

@@ -126,7 +126,8 @@ void luaS_resize (lua_State *L, int nsize) {
   TString **newvect;
   if (nsize < osize)  /* shrinking table? */
     tablerehash(tb->hash, osize, nsize);  /* depopulate shrinking part */
-  newvect = luaM_reallocvector(L, tb->hash, osize, nsize, TString*);
+  newvect = luaM_reallocvectorl(L, tb->hash, osize, nsize, TString*,
+                                KHZL_PTR);  /* KHZ 33 */
   if (l_unlikely(newvect == NULL)) {  /* reallocation failed? */
     if (nsize < osize)  /* was it shrinking table? */
       tablerehash(tb->hash, nsize, osize);  /* restore to original size */
@@ -162,7 +163,8 @@ void luaS_init (lua_State *L) {
   global_State *g = G(L);
   int i, j;
   stringtable *tb = &G(L)->strt;
-  tb->hash = luaM_newvector(L, MINSTRTABSIZE, TString*);
+  tb->hash = luaM_newvectorl(L, MINSTRTABSIZE, TString*,
+                             KHZL_PTR);  /* KHZ 33 */
   tablerehash(tb->hash, 0, MINSTRTABSIZE);  /* clear array */
   tb->size = MINSTRTABSIZE;
   /* pre-create memory-error message */
@@ -183,7 +185,7 @@ static TString *createstrobj (lua_State *L, size_t l, int tag, unsigned int h) {
   GCObject *o;
   size_t totalsize;  /* total size of TString object */
   totalsize = sizelstring(l);
-  o = luaC_newobj(L, tag, totalsize);
+  o = luaC_newobjl(L, tag, totalsize, khzl_sizelstring(l));  /* KHZ 33 */
   ts = gco2ts(o);
   ts->hash = h;
   ts->extra = 0;
@@ -322,7 +324,8 @@ Udata *luaS_newudata (lua_State *L, size_t s, int nuvalue) {
   GCObject *o;
   if (l_unlikely(s > MAX_SIZE - udatamemoffset(nuvalue)))
     luaM_toobig(L);
-  o = luaC_newobj(L, LUA_VUSERDATA, sizeudata(nuvalue, s));
+  o = luaC_newobjl(L, LUA_VUSERDATA, sizeudata(nuvalue, s),
+                   khzl_sizeudata(nuvalue, s));  /* KHZ 33 */
   u = gco2u(o);
   khz_setid(G(L), u);  /* KHZ 34 */
   u->len = s;

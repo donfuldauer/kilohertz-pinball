@@ -255,9 +255,10 @@ void luaC_fix (lua_State *L, GCObject *o) {
 ** create a new collectable object (with given type, size, and offset)
 ** and link it to 'allgc' list.
 */
-GCObject *luaC_newobjdt (lua_State *L, int tt, size_t sz, size_t offset) {
+GCObject *luaC_newobjdtl (lua_State *L, int tt, size_t sz, size_t offset,
+                          size_t lsz) {
   global_State *g = G(L);
-  char *p = cast_charp(luaM_newobject(L, novariant(tt), sz));
+  char *p = cast_charp(luaM_newobjectl(L, novariant(tt), sz, lsz));  /* KHZ 33 */
   GCObject *o = cast(GCObject *, p + offset);
   o->marked = luaC_white(g);
   o->tt = tt;
@@ -267,8 +268,19 @@ GCObject *luaC_newobjdt (lua_State *L, int tt, size_t sz, size_t offset) {
 }
 
 
+GCObject *luaC_newobjdt (lua_State *L, int tt, size_t sz, size_t offset) {
+  return luaC_newobjdtl(L, tt, sz, offset, sz);
+}
+
+
 GCObject *luaC_newobj (lua_State *L, int tt, size_t sz) {
-  return luaC_newobjdt(L, tt, sz, 0);
+  return luaC_newobjdtl(L, tt, sz, 0, sz);
+}
+
+
+/* KHZ 33: an object accounted with the logical size 'lsz' (lkhzmem.h) */
+GCObject *luaC_newobjl (lua_State *L, int tt, size_t sz, size_t lsz) {
+  return luaC_newobjdtl(L, tt, sz, 0, lsz);
 }
 
 /* }====================================================== */
@@ -773,7 +785,7 @@ static void clearbyvalues (global_State *g, GCObject *l, GCObject *f) {
 static void freeupval (lua_State *L, UpVal *uv) {
   if (upisopen(uv))
     luaF_unlinkupval(uv);
-  luaM_free(L, uv);
+  luaM_freel(L, uv, KHZL_UPVAL);  /* KHZ 33 */
 }
 
 
@@ -787,12 +799,14 @@ static void freeobj (lua_State *L, GCObject *o) {
       break;
     case LUA_VLCL: {
       LClosure *cl = gco2lcl(o);
-      luaM_freemem(L, cl, sizeLclosure(cl->nupvalues));
+      luaM_freememl(L, cl, sizeLclosure(cl->nupvalues),
+                       khzl_sizeLclosure(cl->nupvalues));  /* KHZ 33 */
       break;
     }
     case LUA_VCCL: {
       CClosure *cl = gco2ccl(o);
-      luaM_freemem(L, cl, sizeCclosure(cl->nupvalues));
+      luaM_freememl(L, cl, sizeCclosure(cl->nupvalues),
+                       khzl_sizeCclosure(cl->nupvalues));  /* KHZ 33 */
       break;
     }
     case LUA_VTABLE:
@@ -803,18 +817,21 @@ static void freeobj (lua_State *L, GCObject *o) {
       break;
     case LUA_VUSERDATA: {
       Udata *u = gco2u(o);
-      luaM_freemem(L, o, sizeudata(u->nuvalue, u->len));
+      luaM_freememl(L, o, sizeudata(u->nuvalue, u->len),
+                       khzl_sizeudata(u->nuvalue, u->len));  /* KHZ 33 */
       break;
     }
     case LUA_VSHRSTR: {
       TString *ts = gco2ts(o);
       luaS_remove(L, ts);  /* remove it from hash table */
-      luaM_freemem(L, ts, sizelstring(ts->shrlen));
+      luaM_freememl(L, ts, sizelstring(ts->shrlen),
+                       khzl_sizelstring(ts->shrlen));  /* KHZ 33 */
       break;
     }
     case LUA_VLNGSTR: {
       TString *ts = gco2ts(o);
-      luaM_freemem(L, ts, sizelstring(ts->u.lnglen));
+      luaM_freememl(L, ts, sizelstring(ts->u.lnglen),
+                       khzl_sizelstring(ts->u.lnglen));  /* KHZ 33 */
       break;
     }
     default: lua_assert(0);

@@ -191,6 +191,10 @@ LUAI_FUNC void luaC_step (lua_State *L);
 LUAI_FUNC void luaC_runtilstate (lua_State *L, int statesmask);
 LUAI_FUNC void luaC_fullgc (lua_State *L, int isemergency);
 LUAI_FUNC GCObject *luaC_newobj (lua_State *L, int tt, size_t sz);
+LUAI_FUNC GCObject *luaC_newobjl (lua_State *L, int tt, size_t sz,
+                                  size_t lsz);  /* KHZ 33 */
+LUAI_FUNC GCObject *luaC_newobjdtl (lua_State *L, int tt, size_t sz,
+                                    size_t offset, size_t lsz);  /* KHZ 33 */
 LUAI_FUNC GCObject *luaC_newobjdt (lua_State *L, int tt, size_t sz,
                                                  size_t offset);
 LUAI_FUNC void luaC_barrier_ (lua_State *L, GCObject *o, GCObject *v);

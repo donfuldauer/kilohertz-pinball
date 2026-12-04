@@ -44,7 +44,14 @@
 //! queues, as long as rules do not depend on `pairs` order over string keys or
 //! on `tostring` of tables (Lua seeds its string hash per state).
 
+// #168 KP-074: no `unwrap`, `expect` or `panic!` in the Lua backend (it runs
+// untrusted tables on the sim thread; every failure is a `ScriptError`). The
+// unit-test modules opt out below, only when built for tests.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+#[cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 pub(crate) mod api;
+#[cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 mod bridge;
 pub mod libm_abi;
 // #164 KP-070: hot reload watches files with notify, which the `wasmtime`
@@ -52,6 +59,7 @@ pub mod libm_abi;
 #[cfg(feature = "wasmtime")]
 pub mod reload;
 mod sandbox;
+#[cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 mod saved;
 
 use bridge::Bridge;
@@ -229,9 +237,21 @@ impl LuaScriptBackend {
         self.cfg
     }
 
-    /// Bytes currently used by the Lua heap.
+    /// Bytes currently used by the Lua heap, in logical (LP64) sizes.
+    ///
+    /// This is the heap the memory cap ([`LuaConfig::memory_limit_bytes`])
+    /// and the garbage collector's pacing count (KHZ 33, D25): every Lua
+    /// object is accounted at the size it has in an x86_64 build of Lua
+    /// 5.4.9, so the number is identical on every target (x86_64, aarch64,
+    /// wasm32) for the same script and inputs. On 64-bit targets it equals
+    /// the real bytes Lua allocated, except that each full userdata's payload
+    /// counts a constant 64 bytes and the engine's bookkeeping words are not
+    /// counted (the 8-byte creation id of each table and thread, 24 bytes of
+    /// the main state). It is not the real byte count of mlua's allocator
+    /// (whose limit is a backstop at twice the cap). Always > 0 for a live
+    /// state. Allocation-free.
     pub fn used_memory(&self) -> usize {
-        self.vm.lua.used_memory()
+        self.vm.used_memory()
     }
 
     fn fault(&mut self, err: ScriptError, ctx: &mut HostCtx) {
@@ -358,6 +378,7 @@ impl TableScriptBackend for LuaScriptBackend {
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use pin_core::ids::CoilId;
