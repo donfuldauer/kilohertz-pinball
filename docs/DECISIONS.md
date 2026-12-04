@@ -12655,3 +12655,247 @@ can only name its package's declared dependencies.
 **Decision:** `crates/pin_app/src/main.rs` is added to #236's owned paths for one line: the app's `AudioConfig` literal passes `LoadedApp::streams` (`streams: t.streams`).
 **Rationale:** The issue's goal (music streams in the running app) needs the loaded streams to reach the audio thread, and main.rs builds `AudioConfig` from the loaded table; without that line the streams would be dropped at load. No other open issue owns main.rs.
 **Alternatives:** Report the line as a request outside owned paths and file a follow-up issue (leaves this issue's goal unmet in the real app).
+## #173 KP-079 (tester) — corpus recreation and line format
+
+**Decision.** `tests/spec_web_sandbox_support/corpus.rs` recreates the S4 corpus case for case
+(79 modules; the three bisected fuel boundaries are `fuel_boundary_random_loop`,
+`memory_fill_small_const_loop`, `memory_fill_const_via_local`, as in the spike = 82 lines). One
+change: the instrumentation-name collision case also exports a mutable `__khz_depth` global and
+reports it, as the brief lists it. The byte mutations and the `production_module` line use
+`tables/apex_circuit/rules.wasm` (the spike's `prod`); `tables/sky_deck/rules.wasm` is covered by
+the production-fuel test and the random-bytes run, so the corpus keeps exactly 82 lines. Per call a
+line records the outcome (`ok` / `budget` / `runtime:<kind>` / `skipped`, the spike's `norm`), the
+fuel field `F`, an FNV-1a of a fixed binary encoding of the command queue (floats as bits), the
+host RNG's next `u64`, `memory_size()` and the scores. The public API cannot read guest memory, so
+the memory digest is `memory_size()` plus whatever the guest reports through `set_score`. Switch
+edges also set the view's switch bit; each call runs in its own tick (as the spike).
+
+**Rationale.** The brief asks for the spike's 82 lines through the public API only; this is the
+closest public-API equivalent of the spike's `last_fuel()` / `memory()` hooks.
+
+**Alternatives.** Add a sky_deck `production_module` line (83 lines, no longer the spike's shape).
+Reach guest memory through `save_state` (the corpus modules do not export it).
+
+## #173 KP-079 (tester) — fuel per call through the public API
+
+**Decision.** `WasmConfig` is fixed per backend, so the fuel `F` recorded for a position (0 = load,
+then each call) is the smallest `fuel_per_callback` in `1..=1 000 000` with which the script up to
+and including that position completes on a fresh backend (gallop from the previous position's
+value, then bisect). It equals the call's own fuel whenever that call needs more than every
+earlier one, and the earlier maximum otherwise. A golden value is checked with two runs: with `F`
+the position completes, with `F - 1` the first fault is `BudgetExceeded` at that position or an
+earlier one. Calls that do not complete within 1 000 000 are recorded as `F=>1000000` and checked
+to still run out at 1 000 000 (an edge or tick callback can never get more than the 200 000 tick
+allowance). Faults other than the budget have `F=-`. All of this reproduces wasmtime's
+check-point semantics: fuel spent after a function's last fuel check (loop header, call) does not
+move the threshold.
+
+**Rationale.** The only budget knob the API has is `fuel_per_callback`, which applies to the whole
+script; this definition is exact, monotone and identical on both trees.
+
+**Alternatives.** Read fuel from the engine (no public API). Change the budget between calls
+through `prepare`/`apply_prepared` (the backend keeps its own `WasmConfig`, and a swap replaces the
+instance state).
+
+## #173 KP-079 (tester) — production per-callback fuel
+
+**Decision.** For apex_circuit and sky_deck (200 seeded ticks, 533 callbacks each, `WasmConfig::
+engine()`, names from a line scan of `table.toml`: switches by `number`, other kinds in file
+order, persist keys in `keys` order) the test compares every callback's outcome, queue, RNG and
+memory size, and the fuel *records* of the run with and without `on_init` (the step function of
+the threshold above, which includes the maximum), each verified with `F` and `F - 1`. The first
+callback on a fresh instance dominates (4 214 / 1 780 for `on_init`; 3 593 / 1 780 for the first
+callback without `on_init`; every one of the first 20 callbacks alone on a fresh backend measured
+the same), so the fuel of the other callbacks is not observable through the public API; it is
+covered at the instrumentation level by `spec_instr_fuel_exact` (#172, instrumented versus native
+fuel per callback).
+
+**Rationale.** The brief allows "the smaller set of ticks that is feasible"; with these modules the
+feasible set is the records plus the maximum.
+
+**Alternatives.** Pack many callbacks into one tick and count how many fit in the 200 000
+allowance (changes what `tick()` returns and only resolves to one callback's cost).
+
+## #173 KP-079 (tester) — per-tick budget test shape
+
+**Decision.** The D45 test uses callbacks of about 70 000 fuel (`K = 5 832` draws, `F(K) = 69 989`),
+not 60 000: with 60 000 three callbacks fit in 200 000. The largest loop count `n*` the third
+callback completes is found by bisection in each scenario (same tick; `on_init` burning 89 993 in
+the same tick; the same after a full first tick), because the fuel subtracted from the allowance
+includes the code after a callback's last fuel check. The test asserts the same `n*` in every
+scenario, `2 F(K) + F(n*) <= 200 000`, a `BudgetExceeded` kill at `n* + 1` whose RNG draws equal
+those of a single callback with any per-callback budget in `[F(n*), F(n* + 1))`, that `on_tick`
+shares the allowance, and the base commit's numbers (`tick_budget.txt`).
+
+**Rationale.** It is the brief's intent (two run, the third is killed where the allowance is gone)
+with numbers that make it happen.
+
+**Alternatives.** Four 60 000 callbacks (the fourth killed), which tests the same rule with one
+more call.
+
+## #173 KP-079 (tester) — golden from the base commit
+
+**Decision.** `KP173_BLESS=1 cargo test -p pin_script --test spec_web_sandbox` in a worktree at
+0c254b6 (target dir `target/173_base`) wrote `tests/spec_fixtures/web_sandbox/{golden.txt,
+production_apex_circuit.txt, production_sky_deck.txt, tick_budget.txt, start_fuel.txt,
+id_of_fuel.txt}`; a second bless gave byte-identical files and the non-bless run on the base tree
+gives E = 82 against them. Without the env var every test compares. In bless mode the two
+final-tree expectations (the depth-counter limits and the stack lines) are not asserted; on the
+base tree they fail as expected (largest completing depth 5 453, not 2 338).
+
+**Rationale.** Brief item 2: "today's native results" come from the pre-change backend only.
+
+**Alternatives.** One combined golden file (concurrent tests would race on it).
+
+## #173 KP-079 (tester) — start and id_of fuel assertions
+
+**Decision.** The start-function property adds the extra fuel unit before the start function's
+loop: an operator after the last fuel check does not move the threshold on either tree. For
+`id_of` the test asserts the brief's form, the fuel difference between name lengths 0, 10,
+1 000 and 60 000 equals the length difference, plus the base commit's absolute thresholds; the
+absolute `L + 1` cannot be separated from the call's operand fuel through thresholds (a variant
+calling `tick` instead measured 3 units less, because `tick` does not check fuel).
+
+**Rationale.** Both forms assert exactly the rule without depending on where wasmtime checks fuel.
+
+**Alternatives.** Assert the absolute `L + 1` against a variant module (fails on both trees for a
+reason unrelated to `id_of`).
+
+## #173 KP-079 — engine fuel backstop
+
+**Decision.** Before every guest call (callbacks, start function, `save_state`, `alloc_state`,
+`restore_state`) the store's engine fuel is `BACKSTOP_FUEL_MULTIPLE × budget +
+BACKSTOP_FUEL_EXTRA` with `BACKSTOP_FUEL_MULTIPLE = 16 384` and `BACKSTOP_FUEL_EXTRA = 4 Mi`
+(instantiation gets the backstop of `fuel_per_callback` plus `init_fuel`). Measured ratio of
+engine fuel consumed by the instrumented code to the rewrite's own fuel (wasmtime 50.0.1, budgets
+1 000 / 100 000, every case killed by the rewrite): production modules (apex_circuit, sky_deck,
+feature_lab, 300 ticks of edges and ticks) at most 1.013; bulk operations 1.1 to 1.3; spin and
+counter loops 2.3 to 9; empty `if`s 4.2; host calls 3.5 to 9; calls of an empty function 14.3,
+`call_indirect` 11, `return` 11; three nested empty loops 17; 32 nested empty loops 133; and the
+worst shape, 1 446 sequential empty loops inside one loop (the most the pre-scan's
+`MAX_BRANCH_WORK` admits in one function), 5 793. The ratio is structural: a loop header costs
+0 rewrite fuel but carries the rewrite's fuel check (about 4 engine units), so the worst case is
+about 4 × the loop headers one function can execute per charged operator. 16 384 is 2.8 × the
+measured worst; the extra 4 Mi covers one bulk operation's overshoot (at most 2 MiB, the
+rewrite's memory cap) and the overdraw of the last straight-line run.
+`engine_fuel_backstop_never_fires_first_d10` asserts, for 15 shapes (including the 1 446-loop
+one) at budgets 1, 1 000 and 100 000, that the rewrite kills the call (fuel global 0, whole grant
+used) with at most half the backstop used; the production run asserts the same 2× margin on
+every callback. A backstop trap still classifies as `BudgetExceeded`.
+
+**Rationale.** D10: the engine's fuel is a backstop and must never decide a kill point. A
+multiple sized only from typical code (the spike's 4 × budget + 4 Mi) is beaten by adversarial
+loop shapes (measured: the backstop fired first for 400 sequential empty loops at 8 × budget), and
+untrusted tables may contain such shapes (R11). A buggy rewrite would still be stopped, after at
+most about 3.3 × 10⁹ engine units for a counted callback (grant ≤ 200 000).
+
+**Alternatives.** The spike's 4 × + 4 Mi (fires first on adversarial modules). A per-module
+multiple from the rewrite's loop-check counts (needs per-function numbers `instrument` does not
+report; a later refinement). No engine fuel at all (loses the protection against a rewrite bug).
+
+## #173 KP-079 — host-side fuel charging through the instrumented fuel global
+
+**Decision.** `host.rs` (owned-path extension for this issue: the fuel-charging path and one
+`HostState` field) gains `HostState::fuel: Option<Global>`, the instrumented module's fuel
+global. `Live::new` sets it right after instantiation, before the exported start function runs
+(instantiation runs no guest code, so the global is always known before any host import can be
+called; no lookup through the caller's exports is needed). `charge(c, cost)` reads the global
+clamped at 0, subtracts `cost`, and when `cost` is larger sets it to 0 and returns
+`Trap::OutOfFuel` (classified `BudgetExceeded`), exactly as the store-fuel version did. `id_of`
+still charges `len + 1`; `id_of_charges_the_fuel_global_spec_3_4` checks the per-byte cost, the
+global after the call and the kill one unit below the smallest completing budget.
+
+**Rationale.** The rewrite keeps its fuel in the exported global and reloads it after every call,
+so a host charge must go there to count; caching the `Global` keeps the charge allocation-free
+(R4).
+
+**Alternatives.** Look the global up by name in each `charge` (allocates nothing but costs a
+string compare per call). Call the rewrite's `get_fuel` / `set_fuel` exports (re-entrant guest
+calls from a host function, and they cost engine fuel).
+
+## #173 KP-079 — snapshot excludes the instrumentation's globals
+
+**Decision.** `Live::globals` (what `snapshot` / `roll_back` capture) holds the module's own
+exported mutable globals: every exported mutable global except the three whose export names are
+`Names::fuel`, `Names::why` and `Names::depth`. A module global exported as `__khz_fuel` stays
+(the rewrite then names its own `__khz_fuel_1`). `save_state` / `alloc_state` / `restore_state`
+start through the same `begin` path (fuel global, `why`, depth, engine backstop) as callbacks.
+
+**Rationale.** The instrumentation's globals are per-call bookkeeping that `begin` resets; rolling
+them back would restore a stale fuel value. Exclusion by exact export name keeps every module
+global, whatever it is called.
+
+**Alternatives.** Exclude every `__khz_*` name (would drop module globals with that prefix).
+
+## #173 KP-079 — memory cap follows WasmConfig around the rewrite
+
+**Decision.** The rewrite caps every memory at its own `MEMORY_CAP_PAGES` (2 MiB) and refuses a
+larger initial size, while the native backend's cap is `WasmConfig::memory_limit_bytes`
+(16 MiB by default) enforced by `StoreLimits`. `prepare` gives `instrument` the binary with each
+memory's initial size clamped to `MEMORY_CAP_PAGES` and puts the original memory section back
+into the instrumented output (`wasm::memory` in mod.rs). The rewrite's fuel analysis reads only
+the declared maximum (`fuel::memory_max_bytes`), so no fuel changes; memory behaviour (load-time
+`MemoryLimit`, `memory.grow` returning −1 at the cap) is exactly as before for every config.
+
+**Rationale.** Without this, every module with more than 32 pages failed to load under
+`WasmConfig::default()` and `memory.grow` stopped at 2 MiB (wasm_backend
+`initial_memory_above_the_cap_is_rejected_at_load`, spec_wasm_sandbox's three memory-cap tests and
+spec_wasm_reload `load_backend_with_passes_the_configs_through` failed), an observable change the
+issue does not allow. With `WasmConfig::engine()` (2 MiB) the result is identical either way.
+`instrument/**` is not this unit's path, so this is a local workaround; the request is a memory
+cap parameter on `instrument::Config`.
+
+**Alternatives.** Accept the 2 MiB cap for every config (changes load results and tests outside
+the stack kill point). Edit the rewrite (not an owned path).
+
+## #173 KP-079 — externref modules are refused at load
+
+**Decision.** Modules using `externref` are now `Load("instrumentation: externref is not
+supported by the instrumentation")`: the rewrite refuses them (DECISIONS "#171 KP-077 — Exact SSA
+emulation for bulk-size constants; externref rejected") and no un-instrumented path remains. The
+three `externref` cases of `segment_initialisation_does_not_spend_the_start_budget` (mod.rs) now
+assert that refusal. `tests/spec_kp047_wasm_fuel.rs` (three tests with `externref` globals) is
+outside this unit's paths and is reported to the Orchestrator; issue #316 (KP-143) makes
+`abi::check_module` refuse `externref` with a fixed text.
+
+**Rationale.** D10 requires every module to run instrumented; rules modules never use
+`externref` (the host ABI has none).
+
+**Alternatives.** Fall back to running such modules un-instrumented (forbidden by the brief and
+D10). Support `externref` in the rewrite (instrument/**, #171's decision).
+
+## #173 KP-079 — start-budget test numbers and production fuel baseline
+
+**Decision.** `start_budget` (mod.rs tests) reports what native wasmtime reported before: the fuel
+global after the start function, or the whole budget when there is none (the global then holds
+`budget − 1`, and the helper also asserts that instantiation took exactly `init_fuel` from the
+engine backstop). The asserted numbers (budget, 997 of 1 000, `BudgetExceeded` at 2) are
+unchanged. Production fuel: a scripted run (on_init, 200 ticks of 0 to 3 seeded switch edges then
+`on_tick`, `WasmConfig::engine()`, name tables from a line scan of `table.toml`) recorded on base
+0c254b6 before any code change: apex_circuit 533 callbacks, 2 030 056 fuel, digest
+0x23a8e4938bdbd445; sky_deck 533, 1 029 185, 0xeea7325ad9dc14da. The instrumented backend gives
+the same three values for both.
+
+**Rationale.** Brief items 10 and 4: production fuel per callback and the D45 numbers stay as they
+are.
+
+**Alternatives.** Embed every per-callback value (1 066 numbers) instead of a digest.
+
+## #173 KP-079 — externref refusal is a documented corpus difference
+
+**Decision.** The adversarial corpus line `feat_reference_types` (a module with `(table 2
+externref)`) loaded on the base commit and is now refused at load with `ScriptError::Load`
+("instrumentation: externref is not supported by the instrumentation"). `spec_web_sandbox.rs`
+treats it as a second documented difference beside the stack kill point lines: on the final tree
+the line must have the `load=load:` prefix and name `externref` (the text is not matched, since
+#316 / KP-143 will change it). The golden stays the base-commit record and is not re-blessed.
+`spec_kp047_wasm_fuel.rs` asserts the same refusal for its externref global cases (with and
+without a start function, under any budget); the funcref cases and all numbers are unchanged.
+Corpus E / C / D is E = 79, C = 1, D = 1 stack line + 1 documented refusal.
+
+**Rationale.** There is no un-instrumented path (#173), #171 rejects `externref`, and the rules ABI
+has no `externref` value. #316 will move the refusal into `abi::check_module` with its own fixed
+text and update these expectations again.
+
+**Alternatives.** Re-bless the golden (loses the base-commit record); make the instrumentation
+accept `externref` (needs a reference-type emulation the ABI never uses).

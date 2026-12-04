@@ -174,3 +174,9 @@ required-features = ["wasmtime"]
 [[test]]
 name = "spec_instr_differential"
 required-features = ["wasmtime"]
+
+# #173 KP-079: the native backend runs the instrumented module; adversarial
+# corpus against the base commit's golden (REQ-WEB-006).
+[[test]]
+name = "spec_web_sandbox"
+required-features = ["lua", "wasmtime"]

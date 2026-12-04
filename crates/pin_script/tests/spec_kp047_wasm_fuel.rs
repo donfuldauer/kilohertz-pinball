@@ -43,6 +43,24 @@ fn loads(src: &str, fuel: u64) -> Result<bool, ScriptError> {
     }
 }
 
+/// Whether a fragment uses `externref` (refused at load: DECISIONS "#171
+/// KP-077" and "#173 KP-079 — externref modules are refused at load").
+fn is_externref(case: &str) -> bool {
+    case.contains("externref")
+}
+
+/// A module using `externref` fails to load with `ScriptError::Load`
+/// naming `externref`, under any budget (the instrumentation refuses it; the
+/// text is matched loosely because KP-143 moves the refusal into the ABI check).
+fn assert_externref_refused(src: &str, what: &str) {
+    for fuel in [1u64, 301, 1 << 20] {
+        match loads(src, fuel) {
+            Err(ScriptError::Load(m)) if m.contains("externref") => {}
+            other => panic!("{what:.80} fuel {fuel}: want Load(..externref..), got {other:?}"),
+        }
+    }
+}
+
 /// The smallest budget under which `src` loads (copied from
 /// tests/wasm_backend.rs, as the brief asks).
 fn min_load_fuel(src: &str) -> u64 {
@@ -150,6 +168,11 @@ fn kp047_spec_4_5_start_function_gets_exactly_fuel_per_callback() {
     let base = base();
     let mut failures = Vec::new();
     for case in all_cases() {
+        if is_externref(&case) {
+            assert_externref_refused(&module("(start $s)", &case), &case);
+            assert_externref_refused(&module("", &case), &case);
+            continue;
+        }
         let with = min_load_fuel(&module("(start $s)", &case));
         let without = min_load_fuel(&module("", &case));
         if with != base || without != 1 {
@@ -170,6 +193,10 @@ fn kp047_spec_4_5_start_function_is_never_over_granted() {
     let mut failures = Vec::new();
     for case in std::iter::once(String::new()).chain(all_cases()) {
         let src = module("(start $s)", &case);
+        if is_externref(&case) {
+            assert_externref_refused(&src, &case);
+            continue;
+        }
         match (loads(&src, base - 1), loads(&src, base)) {
             (Ok(false), Ok(true)) => {}
             other => failures.push(format!(
@@ -186,6 +213,10 @@ fn kp047_spec_4_5_start_function_is_never_over_granted() {
 fn kp047_spec_4_5_modules_without_start_load_under_any_budget() {
     for case in all_cases() {
         let src = module("", &case);
+        if is_externref(&case) {
+            assert_externref_refused(&src, &case);
+            continue;
+        }
         for fuel in [1u64, 2, 3, 7, 100, 301, 10_000] {
             assert_eq!(loads(&src, fuel), Ok(true), "{case:.80} fuel {fuel}");
         }
@@ -281,6 +312,11 @@ proptest! {
         let rest = frags.join(" ");
         let with = module("(start $s)", &rest);
         let without = module("", &rest);
+        if is_externref(&rest) {
+            assert_externref_refused(&with, &rest);
+            assert_externref_refused(&without, &rest);
+            return Ok(());
+        }
         // Valid and instantiable under a generous budget, or discarded.
         prop_assume!(loads(&with, 1 << 20).is_ok() && loads(&without, 1 << 20).is_ok());
         prop_assume!(loads(&without, 1 << 20) == Ok(true));

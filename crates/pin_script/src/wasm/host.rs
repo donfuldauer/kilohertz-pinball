@@ -7,9 +7,10 @@
 //! [`super::host_core`]; each closure here only passes the guest's
 //! arguments to the matching [`HostCore`] method and turns a [`HostTrap`]
 //! into a wasmtime error carrying [`HostTrap::text`]. `id_of` reads guest
-//! memory through the `Caller` and charges its fuel to the store
-//! ([`charge`]); a charge that exhausts the fuel is wasmtime's own
-//! out-of-fuel trap, so it classifies as `BudgetExceeded`.
+//! memory through the `Caller` and charges its fuel to the instrumented
+//! module's fuel global ([`charge`], #173 KP-079); a charge that exhausts
+//! the fuel is wasmtime's out-of-fuel trap, so it classifies as
+//! `BudgetExceeded`.
 //!
 //! The success paths never allocate: errors (which fault the script) do.
 
@@ -17,7 +18,7 @@ use super::abi::MODULE;
 use super::host_core::{self, GuestMemory, HostCore, HostTrap, IdTables};
 use pin_core::HostCtx;
 use std::sync::Arc;
-use wasmtime::{Caller, Extern, Linker, Memory, StoreLimits, Trap};
+use wasmtime::{Caller, Extern, Global, Linker, Memory, StoreLimits, Trap, Val};
 
 /// The data of one wasmtime `Store`.
 pub(crate) struct HostState {
@@ -27,6 +28,9 @@ pub(crate) struct HostState {
     pub(crate) limits: StoreLimits,
     /// The instance's exported memory, once instantiation finished.
     pub(crate) memory: Option<Memory>,
+    /// The instrumented module's fuel global (`i64`, the fuel left), set
+    /// right after instantiation, before the start function runs.
+    pub(crate) fuel: Option<Global>,
 }
 
 impl HostState {
@@ -36,6 +40,7 @@ impl HostState {
             core: HostCore::new(names),
             limits,
             memory: None,
+            fuel: None,
         }
     }
 
@@ -56,13 +61,22 @@ fn trap(t: HostTrap) -> wasmtime::Error {
     wasmtime::Error::msg(t.text())
 }
 
-/// Charges `cost` fuel units for host work done on the guest's behalf.
+/// Charges `cost` fuel units for host work done on the guest's behalf,
+/// to the instrumented module's fuel global (read clamped at 0, like
+/// wasmtime's `get_fuel`). When `cost` exceeds what is left the fuel
+/// becomes 0 and the call traps with `Trap::OutOfFuel`. Allocation-free.
 fn charge(c: &mut Caller<'_, HostState>, cost: u64) -> wasmtime::Result<()> {
-    let left = c.get_fuel()?;
+    // Set by `Live::new` before any guest code runs; without it nothing
+    // is left to charge.
+    let Some(g) = c.data().fuel else {
+        return Err(Trap::OutOfFuel.into());
+    };
+    let left = u64::try_from(g.get(&mut *c).i64().unwrap_or(0)).unwrap_or(0);
     match left.checked_sub(cost) {
-        Some(rest) => c.set_fuel(rest),
+        // `rest <= left <= i64::MAX`.
+        Some(rest) => g.set(&mut *c, Val::I64(rest.cast_signed())),
         None => {
-            c.set_fuel(0)?;
+            g.set(&mut *c, Val::I64(0))?;
             Err(Trap::OutOfFuel.into())
         }
     }
