@@ -711,6 +711,13 @@ pub fn context_for_tests(test: &str) -> Option<GpuContext> {
 /// dropped. Two lavapipe devices alive at once (one being created or destroyed while the other renders) crash the
 /// driver, so the lib tests must not each build their own; see DECISIONS "Wave 5 gate fix", round 3. `None` when no
 /// adapter is available (the PIN_REQUIRE_GPU panic and SKIP note come from [`context_for_tests`]).
+///
+/// No lib test may configure a surface (`SurfaceSet::try_new`, `Surface::configure`, `into_sources`, presenter
+/// threads) on this shared context (#318): wgpu-core's `Device::configure_surface` runs `maintain(wait_indefinitely)`,
+/// which collects finished buffer-mapping callbacks of every thread on the device and drops them uncalled if the
+/// configure then fails (`GpuWaitTimeout`, `PreviousOutputExists`, `Outdated`, ...), so a concurrent readback on
+/// another test thread reports `Readback("map_async callback dropped without a result")`. Tests that configure
+/// surfaces live in the `harness = false` window targets (`tests/gpu_window.rs`), which own their process and device.
 #[cfg(all(test, feature = "gpu-tests"))]
 pub(crate) fn shared_context_for_tests(test: &str) -> Option<&'static GpuContext> {
     use std::sync::OnceLock;
