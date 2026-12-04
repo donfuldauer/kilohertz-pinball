@@ -12202,6 +12202,703 @@ under the cap and grows with the test suite, and 45 is the repository maximum as
 (ii) Cache the instrumented build only: rejected, the cost is the instrumented test run, not
 dependency compilation. (iii) Treat `cancelled` as red: rejected, it blocks merges for a
 non-gating job.
+## #170 KP-076 — HostTrap variant set and fixed texts
+
+**Decision.** `host_core::HostTrap` has one variant per distinct failure the 18 host functions
+can raise today: `IdOutOfRange`, `NotBoolean`, `NotFinite`, `OutsideUnit`,
+`PersistKeyOutOfRange`, `DurationOutOfRange`, `PlayerOutOfRange`, `NegativeGain`,
+`EmptyInterval`, `IdOfKindOutOfRange`, `IdOfNoMemory`, `IdOfOutOfBounds` and `OutsideCallback`.
+Variants carry only copied values (`&'static str` function and argument names, the offending
+number), and `HostTrap::text() -> Cow<'static, str>` builds the message byte for byte as before
+(`pinball.<function>: <argument description>`, or the outside-a-callback sentence), so every
+string `tests/wasm_backend.rs` asserts is unchanged. Fuel exhaustion is not a `HostTrap`: the
+engine's charge returns its own out-of-fuel error (wasmtime `Trap::OutOfFuel`), so `classify`
+still maps it to `BudgetExceeded`. No "oversized name" trap was added: `id_of` has no name-length
+cap today beyond the memory bounds, and adding one would change native behaviour.
+
+**Rationale.** The brief's list groups duration, player, negative gain and missing memory under
+"any other argument validation failure"; a single catch-all variant would need a free-form string
+(an allocation on the error path is fine, but the text would no longer come from a fixed mapping).
+Separate variants keep every text a pure function of the variant and its values, which is what
+REQ-WEB-006 needs for wasmi to report identical messages.
+
+**Alternatives.** A catch-all `Other(&'static str, String)` variant: rejected, the text would be
+built by each caller rather than by the shared mapping. Static texts without values: rejected,
+it drops the offending value that existing tests assert ("coil id -1", "gain -1 is negative").
+
+## #170 KP-076 — Where the ABI tables and engine-neutral modules live
+
+**Decision.** `EXPORT_NAMES`, `EXPORTS`, `IMPORTS`, `MODULE`, `V` and `PAGE` move to the new
+`wasm/abi.rs`; `prescan.rs` takes `EXPORT_NAMES` from there and `load` (a `ScriptError`
+helper with no engine type) from `wasm/mod.rs`. The declared resources (largest initial memory,
+number of tables, largest initial table) are read by `abi::check_module` with wasmparser and kept in
+`PreparedModule`, so `Live::new` re-checks them against the backend's config without asking
+wasmtime (`abi.rs` test `resources_match_wasmtime_d10` shows they equal
+`Module::resources_required`). `abi` and `host_core` are always compiled; under a feature set
+without `wasmtime` they carry `#[allow(dead_code)]` (on the `mod` line) until the wasmi backend
+uses them. `host_core::IdTables::new` takes the kind order from `NameTables::lua_tables` as before when
+a native backend is built; `lua_tables` (lib.rs, outside the owned paths) exists only with `lua`
+or `wasmtime`, so a build without both reads the same order from `NameTables`' public fields, and
+a test asserts both give the same order.
+
+**Rationale.** The ABI is the contract every engine checks against, so it belongs to the
+engine-neutral module both the pre-scan and the checks use. `prepare` keeps its order (pre-scan,
+compile, imports, exports, memory, resources), so the first error a bad module reports is the same.
+
+**Alternatives.** Keep `EXPORT_NAMES` in mod.rs: rejected, mod.rs is mostly the wasmtime backend.
+Make `abi` / `host_core` public to avoid the dead-code allowance: rejected, it would add public API.
+Edit lib.rs to build `lua_tables` under every feature set: outside the owned paths.
+
+## #170 KP-076 — Engine-neutral id_of memory access
+
+**Decision.** `host_core::id_of` is generic over a small `GuestMemory` trait (`size`, `charge`,
+`with_name`, and `trap` to turn a `HostTrap` into the engine's error). The wasmtime glue implements
+it over `Caller` (memory from the store data, or the `memory` export during the start function;
+fuel through `get_fuel` / `set_fuel`). The other 17 functions are `HostCore` methods
+`(&mut self, args) -> Result<value, HostTrap>`.
+
+**Rationale.** `id_of` is the only import that reads guest memory and charges fuel, and the
+order of checks (kind, memory, bounds, charge, lookup) must be one shared copy. The trait carries
+nothing beyond what wasmtime needs and what a wasmi `Caller` provides in the same shape.
+
+**Alternatives.** Two-phase functions (check, then look up) called by each glue: rejected, each
+engine would have to repeat the order. A closure parameter per operation: same content, harder to
+read.
+
+## #171 KP-077 — recorded-game traffic in spec_instr_fuel_exact
+
+**Decision.** `spec_instr_fuel_exact` drives the three production rules modules with seeded
+synthetic game traffic instead of the recorded wasm-port games: per (table, seed), `on_init`, then
+20 000 ticks, each with 0-3 `on_switch_edge` calls (half on the switch numbers read from the
+table's `table.toml`, half anywhere in 0..=255; mostly alternating edges) and an `on_tick`, for
+three seeds. Every callback must use exactly the same fuel on the instrumented module as on native
+wasmtime, and the host stub's call log (function, argument and result bits) must be equal callback
+by callback, so equal fuel is over the same path. The stub is deterministic: a seeded `Pcg32`, a
+tick counter, and `id_of` mapping a table switch name to its number and any other name to an
+FNV-1a hash of (kind, bytes) in 0..64, charging `len + 1` after the kind and bounds checks.
+
+**Rationale.** The recorded games live in pin_app (pin_sim `Simulation` plus recorded events);
+pin_script cannot depend on pin_sim or pin_app (dependency direction, R1), and the instrumented
+module is not wired into a backend until later units, so the recordings cannot replay through it
+yet. Seeded traffic over the same callbacks, with a log equality check, exercises the same rules
+code deterministically (R3).
+
+**Alternatives.** Export the recorded callback sequences from pin_app into a fixture: a cross-crate
+change outside this unit's owned paths; it can be added as a follow-up once the instrumented
+module backs the wasmi backend. Replay through `WasmScriptBackend`: not possible, the backend does
+not run instrumented modules yet.
+
+## #171 KP-077 — Instrumentation input, errors and layout
+
+**Decision.** `instrument(bin, &Config)` takes binary modules only (`\0asm`), runs the pre-compile
+scan (`check_limits`) first, validates with the engine's proposal set (`prescan::FEATURES`) and
+returns `Err(String)` (short message) for anything it does not take: non-binary input, a module
+the scan or the validator rejects, non-function imports, and `externref` anywhere (see the next
+entry). It never panics. Custom sections are dropped; every other section is kept (imports,
+tables, memories, elements, data verbatim; types, functions, globals, exports and code rebuilt
+with the additions; the start and data-count sections re-emitted). Operators are copied as their
+original bytes (no index shifts), so the rewriter needs no `wasm-encoder` `reencode` (that module
+needs `wasm-encoder`'s `wasmparser` feature, which `--no-default-features` builds do not get).
+Layout: `instrument/mod.rs` (API, parse, encode, helpers), `fuel.rs` (cost model, flush and check
+rules, static out-of-bounds rule), `consts.rs` (Cranelift SSA emulation), `rewrite.rs` (per
+function emission and block replay), `tests/` (unit and differential tests).
+
+**Rationale.** The pre-scan bounds every count the rewrite's work depends on (operators, blocks,
+locals × edges), so the rewrite does bounded work on untrusted bytes (R11) and accepts exactly
+the modules the native backend would compile. `String` errors are what the fixed API names.
+
+**Alternatives.** Accept WAT text: not needed (the loader converts first) and the `wat` crate is
+native-only. Keep custom sections: they carry no semantics and are untrusted bytes.
+
+## #171 KP-077 — Exact SSA emulation for bulk-size constants; externref rejected
+
+**Decision.** Whether a bulk operation's size is a compile-time constant is decided by a faithful
+emulation of `cranelift-frontend` 0.137's SSA builder (`ssa.rs`: block predecessors in declaration
+order, `swap_remove` on a changed jump, sealing, single-predecessor shortcuts, the explicit-stack
+lookup state machine, trivial-parameter aliasing, the zero constant for undefined variables) over
+a replay of the blocks wasmtime 50.0.1 creates: the Wasm control constructs (`code_translator.rs`,
+including the unreachable-code paths and `br_table` intermediate blocks), every fuel check
+(`out_of_gas` / continuation), the lazy funcref-table diamond (`table.get`, `call_indirect`, the
+source side of `table.copy`), the element loops of `table.fill`, `table.copy`, `table.init` and
+`table.grow`, and the success paths of deferred `memory.grow` / `table.grow`. Immutable globals
+initialised by one integer constant count as constants (wasmtime's `get_const_value_for_global`).
+Modules that use `externref` (types, tables, globals, locals, element segments, `ref.null extern`,
+typed `select`) are rejected with `Err`.
+
+**Rationale.** The spike's snapshot model (merge equal values, alias trivial loop parameters)
+disagreed with native wasmtime, found by the random-program differential test: Cranelift keeps a
+block parameter whose lookup reaches a still-pending parameter around a cycle, so a constant local
+is no longer constant after a `table.copy` (whose element loop runs through the lazy-init
+diamond), or after a loop with a back edge when the local was not read inside the loop (the
+lookup enters the cycle at the fuel check's join below the header); a local read inside the loop
+does keep its constant. Only replaying the same blocks and lookups gives the same answer in every
+case. `externref` uses are translated with garbage-collector barriers (more blocks, and a
+collector-dependent shape); rules modules never use `externref` (the host API has none).
+
+**Alternatives.** Keep the spike's model and accept rare mismatches: rejected (REQ-WEB-006 asks
+for equal fuel on every callback). Model the GC barrier blocks: large, collector-specific, and no
+rules module needs it; can be added if an ABI change ever allows `externref`.
+
+## #171 KP-077 — Fuel variable and save points
+
+**Decision.** Each instrumented function keeps the fuel left in a local `i64` (wasmtime's
+`fuel_var`): loaded from the exported fuel global on entry and after each call, flushed at the
+`fuel_before_op` points, and stored back to the global only where wasmtime stores its variable
+(before `call`, `call_indirect`, `return`, `unreachable`, a statically out-of-bounds access, on
+the out-of-fuel path, and at the function's exit; the body is wrapped in one result-typed `block`
+so branches to the function label reach the exit store). The exported `get_fuel` helper returns the
+global as is (it may be below 0 after an overdraw or a fuel trap); the host clamps at 0 when it
+wants wasmtime's `Store::get_fuel` value (`fuel.saturating_sub(get_fuel)`). Unreachable code includes
+the code after a load or store whose `offset + size` exceeds the memory's largest size
+(`bounds_checks.rs` unconditional trap). `table.grow` is a bulk operation too (wasmtime charges 1
+per element).
+
+**Rationale.** With the flush going straight to the global (the brief's wording), a callback that
+traps without a fuel trap (division by zero, out-of-bounds access) would leave more fuel used in
+the global than native wasmtime's store shows; with wasmtime's own save points the global equals
+the store at every point the host can observe, traps included. `get_fuel` and the fuel global
+report the same value (the brief names both "fuel left").
+
+**Alternatives.** Flush to the global directly: equal on every non-trapping path, different after
+dynamic traps. Saturate in `get_fuel`: makes the helper and the global disagree after an overdraw.
+
+## #171 KP-077 — Start function and Config
+
+**Decision.** The start function stays in the start section and is instrumented like any other
+function; it runs at instantiation from the fuel global's initial value `Config::start_fuel`
+(`Config::engine(f)` = `f - 1`, saturating; wasmtime's start-up code charges 1 for its call).
+Exporting and deferring the start function is the later start unit (W14).
+
+**Rationale.** Brief: instrumented like any function, runs from `start_fuel`.
+
+**Alternatives.** Export it now: out of scope for this unit.
+
+## #171 KP-077 — Random modules for the differential property test
+
+**Decision.** The differential property test (instrumented vs native fuel on random modules) uses
+a structured random-program generator driven by proptest bytes (nested blocks, loops, ifs, every
+branch form, calls, host charges, `call_indirect`, `table.get` / `table.set`, every bulk operator
+with sizes from constants, locals, globals and loads, early returns, static and dynamic traps,
+unreachable code), not wasm-smith.
+
+**Rationale.** wasm-smith's input is `arbitrary::Unstructured`, and `arbitrary` (pinned in the
+workspace) is not a dev-dependency of `pin_script`; `Cargo.toml` is outside this unit's owned
+paths. The generator targets exactly the constructs the fuel rules depend on, which wasm-smith
+reaches only rarely, and found the SSA divergence recorded above.
+
+**Alternatives.** Add `arbitrary.workspace = true` to `pin_script`'s dev-dependencies and a
+wasm-smith-based property test as well (requested from the Orchestrator).
+## #232 KP-110 (tester) — Black-box evidence for presenter-thread windows and GPU timing after a device loss
+**Decision:** The three #232 scenarios run in the existing `device_loss_window` target, one after another: the existing playfield-only scenario (unchanged), then a three-window presenter-thread scenario, then a debug-presenter scenario with a present profiler and HUD. There is no new test target and no Cargo.toml change. `StatsSnapshot` has no per-window counters. For the presenter-thread windows the test therefore asserts three things: (a) after each loss, presents beyond one per frame (`render_presented - render_frames`, the hand-offs to the presenter-thread surfaces) reach `FRAMES_AFTER_LOSS` within the existing bound of `REBUILD_ITERATIONS + FRAMES_AFTER_LOSS` render iterations; (b) every window's guard is still held by a surface after each rebuild; (c) every guard returns to 1 after shutdown. It reports the missing per-window counter as an API mismatch. For GPU frame timing, the count to beat is the profiler's `gpu_frame.count` at the first poll that sees the loss counted. Timing has resumed when the count exceeds that value by more than `GPU_TIMER_RING` (the most frames that can be in flight at a loss). This must happen within `REBUILD_ITERATIONS + FRAMES_AFTER_LOSS + 2 * GPU_TIMER_RING` render iterations of the loss. An adapter without `TIMESTAMP_QUERY` fails the scenario after the presenter checks and never passes vacuously.
+**Rationale:** The brief prefers extending `device_loss_window.rs`. The public stats are the only black-box source. The tester may not read the implementation, so a per-window present proof would need a new public counter (an API request). The `GPU_TIMER_RING` margin means an in-flight sample from before the loss cannot satisfy the check. The extra 2x ring iterations allow for the read-back lag, because a frame is untimed while its ring entry is busy.
+**Alternatives:** A second target `device_loss_secondary.rs` was not chosen because it needs a Cargo.toml change and the brief prefers extending. A two-window run would make the hand-off excess attributable to one window, but it departs from the `presenter_thread_window` three-window configuration. An xwd pixel check of each window area was rejected: X keeps the last frame, so it cannot tell a stale frame from a fresh one. Skipping timing on adapters without `TIMESTAMP_QUERY` was rejected because the brief forbids passing vacuously.
+
+## #232 KP-110 — presenter hands back its surface only
+**Decision:** `run_presenter` returns its `wgpu::Surface<'static>` (not the whole `PresenterTarget`) when its hand-off closes. `AppSurfaces` spawns the presenter thread through `spawn_handing_back`, which stores the body's return value in a `HandBack` slot (an `Arc<Mutex<Option<_>>>`, presenter.rs) shared by the thread body and the slot's `Threaded` record; `into_sources` stops the thread (`stop_and_take`: hand-off closed, bounded join) and takes the surface back as a `SurfaceSource` with the slot's window guard clone, its planned viewports and current pixel size. A thread that panicked (its surface was dropped while unwinding, inside the thread body, before `spawn_guarded` drops the guard) or did not stop within `PRESENTER_JOIN_TIMEOUT` (detached; it drops a late surface through its own `HandBack` clone, still before its guard) leaves an `UnrecoveredSurface`, and only then does every rebuild attempt fail naming the window (#133 point 6 is kept for that case only). In the `Threaded` record the hand-back slot sits between `presenter` and `keep_alive`, so a surface never taken drops before the slot's guard clone. `pin_render::SurfaceSet`'s own presenter threads use the same pattern (a private `HandBack` in surfaces.rs).
+**Rationale:** The device, queue, copy pipeline and configuration belong to the device being replaced; the rebuild needs only the surface (the new `AppSurfaces` configures it on the new device). Returning only the surface keeps no handle to the dead device alive past the join. A slot written by the body's last act (instead of a change to `PresenterThread::spawn`, handoff.rs, outside this unit) needs no edit outside the owned paths and keeps the guard order on every path.
+**Alternatives:** Return the whole `PresenterTarget` (keeps dead-device handles alive in the recovery; nothing in it is reusable). Change `PresenterThread::spawn` to return a `JoinHandle<S>` (cleaner, but handoff.rs is outside the owned paths). Recreate the surface from the window on the main thread (needs main.rs and a new channel; rejected in #133).
+
+## #232 KP-110 — debug presenter shares the rebuild policy
+**Decision:** The debug presenter is rebuilt through the same `RebuildPolicy` as the table presenter (one loss counted once, one attempt per render-loop iteration, at most `MAX_DEVICE_REBUILD_ATTEMPTS` = 3 per loss, logged, reset after a success). `PendingRebuild` records the lost presenter's kind; `rebuild_presenter` builds a context on the same instance (recreating DX12 / Vulkan surfaces once per loss, #239) and then either `AppSurfaces::try_new` or the new `SurfaceSet::try_new`. `SurfaceSet::into_sources` returns `(Vec<SurfaceSource>, Vec<(window, role, guard)>)` (current viewports, logical and pixel sizes; its presenter threads hand their surfaces back), and `SurfaceSet::minimized_windows` lets the render thread carry hidden windows across the rebuild (re-applied as `Minimized` events). After a rebuild the debug view gets its HUD, timer and menu overlay (with the last menu state) again.
+**Rationale:** One policy, one counter pair (`device_losses` / `device_rebuilds`) and one log format for both presenters; the issue asks for "the same bounded RebuildPolicy". The tuple return avoids a new public type, which would need a re-export through `gpu/mod.rs` (outside the owned paths). The current (rescaled) viewports are handed back rather than the planned ones so the rebuilt debug view shows the windows as they are now (a later resize rescales from them).
+**Alternatives:** A separate retry counter for the debug view (two policies that could drift). A named `LostSurface` struct (needs a `gpu/mod.rs` re-export; requested as a follow-up instead).
+
+## #232 KP-110 — GPU timer resume and the debug-view hooks
+**Decision:** `GpuFrameTimer::into_profiler(self) -> PresentProfiler` and `GpuFrameTimer::try_new(ctx, profiler) -> Result<GpuFrameTimer, PresentProfiler>` (`new` is `try_new(..).ok()`). On a loss the render thread takes the table presenter's timer (`AppSurfaces::take_gpu_timer`) or the debug view's, keeps the profiler writer, and gives it to a timer on the rebuilt device; without timestamp queries there the writer is kept for a later rebuild. The render thread's debug-view hooks are a private `RenderDebugHooks` (threads.rs): the timer held next to a `DebugViewHooks` that carries only the HUD, hooking frames in the same order as a `DebugViewHooks` holding both. The public `debug_view_hooks` is unchanged (both are built by one private `debug_view_parts`).
+**Rationale:** `DebugViewHooks` (hud.rs, outside the owned paths) has no way to give its timer back; holding the timer beside it keeps the frames and timing identical without editing hud.rs. Keeping the writer when the new device has no timestamps means a later rebuild on a capable device still resumes timing, and nothing ever records host time.
+**Alternatives:** Add `DebugViewHooks::take_gpu_timer` in hud.rs (requested as a follow-up; `RenderDebugHooks` can then shrink to a `DebugViewHooks`). Leave debug-view timing unresumed (the issue asks for timing to resume after a rebuild).
+
+## #232 KP-110 — Vulkan validation of the rebuild
+**Decision:** No main-thread surface recreation is added. The Khronos validation layer (installed in the agent VM as `vulkan-validationlayers` 1.3.275) was run on lavapipe over `device_loss_window` (six forced losses: playfield-only, presenter-thread backglass and score, debug view) with `VK_LOADER_LAYERS_ENABLE='*validation*' VK_LAYER_REPORT_FLAGS=info,warn,error WGPU_VALIDATION=0 WGPU_DEBUG=0`. It reports no swap-chain, surface or cross-device message: since #239 the rebuild recreates every surface on Vulkan and DX12 once per loss, so the new swap chain never takes an `oldSwapchain` from the dead device and the old swap chain's sync objects are released with the old surface. The layer does report `SYNC-HAZARD-READ-AFTER-WRITE` (vertex attribute read after `vkCmdCopyBuffer`) and, in `presenter_thread_window`, one `UNASSIGNED-Threading-MultipleThreads-Write` (`vkDeviceWaitIdle` while a presenter thread uses the queue); both occur in runs without a loss and are follow-ups outside this unit. The finding is in DEVELOPMENT.md "Render thread: device-loss recovery".
+**Rationale:** The issue's risk (old-device `oldSwapchain`, sync objects released through the new device) applies only to a reused surface; #239's recreation removes it, and the validation run confirms no message on that path. A main-thread channel is out of scope.
+**Alternatives:** Recreate surfaces from the window on the main thread (needs main.rs and a channel; not needed given the clean run). Run with `WGPU_VALIDATION=1` only (wgpu routes the messages to the `log` crate, which the test targets do not print, so a clean-looking run would prove nothing).
+
+## #318 KP-144 — device_loss_window GPU-timing step on adapters without TIMESTAMP_QUERY
+**Decision:** In `crates/pin_app/tests/device_loss_window.rs` (`debug_presenter` case) GPU frame timing after a device loss is verified where the adapter has `TIMESTAMP_QUERY` (every timed-path check unchanged) and the no-feature behaviour is asserted where it does not: no GPU-timed samples, no `gpu_error`, `device_losses == n` and `device_rebuilds == n` after each loss, frames back. The scenario prints `branch: no TIMESTAMP_QUERY; expecting no samples` and ends with `ok (GPU timing: verified | not available on this adapter, recorded behaviour)` instead of panicking. This supersedes the sentence in `## #232 KP-110 (tester) — Black-box evidence ...` that rejected the no-feature branch; it is a real branch with assertions, not a skip. The SPEC citation is corrected from "§4 Subphase 5.4 item 4" (the ray-query fallback) to SPEC §4 Subphase 7.1 deliverable 1.
+**Rationale:** `GpuFrameTimer::new` returns `None` without the feature and the HUD keeps `--` (GPU frame timer entry), so an adapter without it (macOS Metal paravirtual device in CI) cannot be required to time frames; the old closing `assert!(timed)` made `main` red on a correct engine. This is the repo pattern for optional GPU features. Timed evidence stays on lavapipe (every PR), WARP and Metal where available.
+**Alternatives:** Skip the timing step (rejected: weaker and silent). Leave the panic (rejected: red main on an adapter that cannot have the feature). Require the feature in CI (rejected here: needs a `.github` change; recorded as a follow-up: `PIN_EXPECT_TIMESTAMP_QUERY=1` on the lavapipe leg so the no-feature branch fails there).
+
+## #318 KP-144 — Surface-configuring test moved out of the shared lib-test context
+**Decision:** Fix A. The only lib test that configured a surface, `gpu::surfaces::into_sources_window_tests::into_sources_returns_every_surface_and_guard_for_a_rebuild` (added by #232 via PR #315, SPEC §4 Subphase 5.4 presenter-thread surface handover), is removed from the `pin_render --lib` binary and runs as a further case in the `harness = false` target `crates/pin_render/tests/gpu_window.rs`, after the existing rounds, on SDL's main thread, with its own `GpuContext` created after the earlier rounds dropped theirs and dropped before the case returns (never two devices at once). Every assertion is kept; the only adaptations are the location forces: the context comes from `GpuContext::with_instance` (as the target's other rounds do) instead of `shared_context_for_tests`, SDL is initialised once by the target, and the no-adapter / no-native-driver skip uses `pin_testmain::Outcome::Skipped` (still a failure under `PIN_REQUIRE_GPU=1`). The rustdoc of `shared_context_for_tests` now states the rule: no lib test configures a surface on the shared context.
+**Rationale:** wgpu-core 30.0.1 `Device::configure_surface` runs `maintain(wait_indefinitely)`, which collects finished buffer-mapping callbacks of every thread on the device into a local list and fires them only when the configure succeeds; any later failure (`GpuWaitTimeout` while another thread submits, `PreviousOutputExists`, `Outdated`, invalid surface) drops them uncalled. On the process-wide lib-test device the moved test's presenter thread configured surfaces while other tests submitted and read back, so another test's `map_async` callback was dropped and `recv_map` reported `Readback("map_async callback dropped without a result")` (CI run 47368020912, `debug::tests::small_circles_have_no_joint_gaps`, concurrent with the moved test). The loss hits OTHER threads' callbacks, so a retry or skip in the victim test would only hide it; removing the configuring test from the shared device removes the cause.
+**Alternatives:** (A') An `RwLock` guard on the shared context, write-locked by surface-configuring tests (rejected: 12 call sites and a process-wide lock on every GPU lib test). (B) On `Disconnected` in `recv_map` / `finish_map`, check the buffer's real mapped state via `get_mapped_range` (a readback-robustness follow-up outside this unit's paths that touches every readback caller; accepted by the Orchestrator as a separate issue). A retry or skip in `small_circles_have_no_joint_gaps` (rejected by the issue: no retry-until-green, no skip, R10).
+**Follow-up hazard (inferred, not reproduced):** `pin_app`'s `GpuFrameTimer` map callback (`crates/pin_app/src/orchestrator/gpu_timer.rs` ~359) can be dropped by the same path when a presenter-thread surface configure fails after `maintain` (for example `Outdated` on a resize), leaving its ring entry pending. Candidate follow-up together with (B).
+
+## #252 — CI job for the pin_web_audio browser test
+**Decision:** New `ci.yml` job `web-audio-browser` (REQ-WEB-022, D43), aggregated by `pr-checks`. (1) Playwright is installed with `npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2` (the current stable release on the npm registry when written; the test was also run locally against 1.63.0), outside the repository, with `NODE_PATH=$RUNNER_TEMP/pw/node_modules` exported through `$GITHUB_ENV`, followed by `playwright install --with-deps chromium`; node 22 from `actions/setup-node@v4`. (2) The PR path filter is a new `changes` output `webaudio`, default true (fail closed), true for `crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml` and `.github/workflows/ci.yml`; the job runs when `code == 'true' && (webaudio == 'true' || event != pull_request)`. (3) The test step sets `PIN_REQUIRE_BROWSER: "1"` and also tees its log and fails when it contains `SKIPPED wa_browser` or lacks `PASS`. The job builds the crate for wasm32 in release and runs clippy on its lib for that target, all with default flags (no RUSTFLAGS, no `+simd128`, DECISIONS.md "#180 — Web audio wasm built with default flags").
+**Rationale:** An exact Playwright pin keeps the Chromium revision and the `wa_run.cjs` API reproducible; installing under `RUNNER_TEMP` needs no `package.json` and leaves the tree untouched. The filter lists what the crate compiles from (`pin_audio`, `pin_core`) so a mixer or contract change re-runs the bit-for-bit parity test, and fails closed like `aarch64`. `PIN_REQUIRE_BROWSER=1` alone makes the Rust test panic; the log guard is defence in depth, and the `PASS` check catches a run in which the browser part never printed. The whole `pin_web_audio` test set runs under `PIN_REQUIRE_BROWSER=1` because `spec_kp086_browser.rs` honours it too (verified locally: all 4 of its tests need the wasm32 target when it is set).
+**Alternatives:** A separate web workflow (rejected: #185 has not landed). A repository `package.json` (outside the owned paths). `playwright@latest` or a caret range (non-reproducible). Running only `--test wa_browser` (rejected: the other browser tests would stay skippable). A required path filter on every PR (rejected: pure documentation PRs would pay a Chromium install).
+## #172 KP-078 — Call-depth weight: what it counts
+
+**Decision.** Each defined function weighs `16 * (params + locals + max operand stack) + 64`
+estimated bytes (`Instrumented::frame_weights`, imports and the rewrite's helpers excluded).
+`params` and `locals` count the declared values only; the rewrite's own scratch locals (the fuel
+variable, the bulk-size and result temporaries, the NaN scratch locals) are not counted. `max
+operand stack` is the wasmparser validator's operand-stack height after each operator of the
+original body, maximised over the body (a dry validation pass, as the spike does). The prologue
+(`depth += w`, trap with `why = WHY_DEPTH` when `depth > limit`, unsigned) runs before the fuel entry
+code, as Cranelift's stack check precedes its fuel check; the epilogue sits after the wrapper
+block's exit store, and `return` is rewritten to a `br` to the wrapper block so every exit passes it
+(code Cranelift considers unreachable keeps its original `return`: it never runs). A trap leaves
+the counter as it was; `begin` resets the counter and `why`. Limits above `i32::MAX` act as
+`i32::MAX`, so the `i32` counter cannot wrap.
+
+**Rationale.** These are the spike's definitions (S4-3), and the acceptance numbers (2 338 / 711 /
+229 / 78 / 15 frames for 0 / 16 / 64 / 200 / 1 000 live locals) are reproduced with them exactly.
+Counting the scratch locals would make the weight depend on the rewrite's layout (and on whether a
+function has float operators) instead of on the module, and would move those numbers.
+
+**Alternatives.** Count the scratch locals (layout-dependent). Measure the stack height before
+each operator as well (equal maximum for valid code: a push is visible after the operator).
+Unweighted call counting (the spike's `Calls` mode: does not track frame size, which decides the
+real stack limit).
+
+## #172 KP-078 — Caps keep the declared maximum for the fuel analysis
+
+**Decision.** Memory maxima become `min(declared, 32 pages)` and table maxima `min(declared,
+65 536)` (`MEMORY_CAP_PAGES`, `TABLE_CAP_ELEMENTS`; no declared maximum counts as unbounded); a
+declared initial size above the cap is refused with `Err`. The fuel analysis's
+statically-out-of-bounds rule (`fuel::memory_max_bytes`) keeps using the declared (uncapped)
+maximum. The tables and memories are re-encoded (no longer copied verbatim).
+
+**Rationale.** Native wasmtime compiles the module against its own declared memory type; the
+2 MiB cap is a run-time `StoreLimits` limit there, so an access at, say, 3 MiB in a module declaring
+`(memory 1 64)` is a run-time trap, not an unconditional one, and wasmtime does not store its fuel
+variable before it. Using the capped maximum would add a save before such accesses and leave a
+different fuel value after the trap. The unit test `caps::fuel_analysis_uses_declared_maximum`
+checks this differentially against native wasmtime (equal outcome and fuel at every budget around
+the kill point) for declared maxima above, below and without the cap.
+
+**Alternatives.** Analyse against the capped maximum (differs from native after such traps).
+Import a host memory with the cap (the spike rejected it, S4-2).
+
+## #172 KP-078 — Public API additions
+
+**Decision.** `WHY_DEPTH = 2`, `DEPTH_LIMIT_BYTES = 262_144`, `MEMORY_CAP_PAGES = 32`,
+`TABLE_CAP_ELEMENTS = 65_536` (from `MAX_TABLE_ELEMENTS`); `Config { start_fuel, depth_limit }`
+(`Config::engine` sets `depth_limit = DEPTH_LIMIT_BYTES`; `Config::with_depth_limit(self, u32)`);
+`Names::depth: String` and `Names::start: Option<String>`; `Instrumented::frame_weights: Vec<u32>`.
+The depth counter, caps, NaN canonicalisation and start export are always on (no switches).
+Export names are picked in the order fuel, why, depth, begin, get_fuel, set_fuel, get_why, start.
+
+**Rationale.** The brief's API. The caps are constants because the engine's caps are (2 MiB is
+`WasmConfig::engine`'s memory limit, 65 536 is `MAX_TABLE_ELEMENTS`); `depth_limit` is a public
+field like `start_fuel` (`Config` is `#[non_exhaustive]`), so the bisection tests can read it back.
+
+**Alternatives.** Feature switches per instrumentation (the spike's): the SPEC requires every module
+to carry all of them, so a switch could only produce a non-conforming module.
+
+## #172 KP-078 — Start function exported; budget - 1
+
+**Decision.** The start section is removed and the start function exported as `__khz_start`
+(collision-renamed; `Names::start`, `None` without a start section). The fuel global's initial value
+stays `Config::start_fuel` (= budget - 1 with `Config::engine`), so the host instantiates (nothing
+runs) and calls the export without calling `begin`; a fuel or depth trap in it leaves `why` and the
+fuel global readable. This supersedes "#171 KP-077 — Start function and Config" (start kept in the
+start section). The #171 unit tests that asserted the start section (`neutral::sections_preserved`,
+`control::start_function`) now assert the export, and the test harness calls the export after
+instantiating, as the host will.
+
+**Rationale.** Spike S4-4; with the start section, a trap aborts instantiation and the instance
+(with `why`) is lost. budget - 1 reproduces wasmtime's start-up `call` charge: the unit test
+`start::start_export_kill_point_matches_native` finds the smallest budget native wasmtime
+instantiates with (store fuel), subtracts the loader's add-back `Usage::init_fuel` (1 here: the
+start-up code's exit charge; the loader gives the store `budget + init_fuel`), and checks the export
+completes at that budget and runs out of fuel one below. Against raw wasmtime without the add-back
+the offset is 2 (start-up entry check plus its `call`), which is why the loader adds 1 back.
+
+**Alternatives.** Keep the start section (a failed start leaves nothing to read). Call `begin`
+before the start export (works too, but the initial value already carries the budget).
+
+## #172 KP-078 — NaN canonicalisation scheme
+
+**Decision.** After each reachable `add`, `sub`, `mul`, `div`, `min`, `max`, `sqrt`, `ceil`, `floor`,
+`trunc`, `nearest` (f32 and f64), `f32.demote_f64` and `f64.promote_f32`, the rewrite emits
+`local.tee $s; <canonical const>; local.get $s; local.get $s; fN.eq; select` (x == x ? x :
+canonical; canonical f32 `0x7fc00000`, f64 `0x7ff8000000000000`). One scratch `f32` and/or `f64`
+local is declared per function only when the function contains such an operator; it does not
+count toward the frame weight (spike). Other operators are untouched. The code is not charged and
+moves no flush or check (the fuel model sees only the original operators).
+
+**Rationale.** Cranelift's `nan_canonicalization` pass canonicalises exactly these operators
+(`is_fp_arith`), to positive canonical NaNs; `select` and `fN.eq` do not themselves canonicalise,
+so the sequence is exact on any engine. Declaring the scratch locals only where needed keeps the
+integer-only production modules from growing by two locals per function.
+
+**Alternatives.** Always declare both scratch locals (simpler, about 4 bytes per function more).
+Canonicalise in the host when hashing (does not make in-module behaviour equal native).
+
+## #172 KP-078 — Instrumented size of the production modules
+
+**Decision.** The size test bounds the output by the #171 (fuel-only) size plus 40 bytes per
+defined function plus 128, not by 24 000 bytes. Measured, original / #171 fuel only / with this
+unit: apex_circuit 20 603 / 26 602 / 27 131; sky_deck 11 811 / 16 133 / 16 694; feature_lab
+15 529 / 21 067 / 21 628 bytes. This unit adds about 530 bytes to apex_circuit (16 functions: a
+depth prologue of about 22 bytes and an epilogue of about 8 per function, the depth global and its
+export, the re-encoded memory and table sections).
+
+**Rationale.** The brief's "grows from 20 603 bytes (current, fuel only) to about 23 072" takes the
+uninstrumented size for the fuel-only one: the #171 rewrite already produces 26 602 bytes (its
+wasmtime-exact fuel variable, save points and checks), measured at main 4d652d9. A 24 000-byte bound
+is unreachable without changing the #171 fuel code, which this unit must leave bit-exact. The
+spike's 23 072 came from its earlier, smaller fuel scheme.
+
+**Alternatives.** Shrink the depth code by calling a helper for the prologue and epilogue (saves
+about 20 bytes per function, 320 bytes here, at the cost of two calls per call; not worth it at
+this size). Keep the 24 000 bound (fails on the merged #171 output alone).
+
+## #172 KP-078 — Memory cap versus the #171 spec harness
+
+**Decision.** The memory cap is implemented as the brief requires (maximum `min(declared, 32
+pages)`, so `memory.grow` past 2 MiB returns -1). One #171 spec test,
+`spec_instr_boundaries::bulk_constant_sizes_equal_req_web_006` (`memory.grow` by 127, 128 and 129
+pages), then fails: its native side (`tests/spec_instr_support`, `Harness::native`) runs wasmtime
+without the engine's `StoreLimits`, so the original module grows past 2 MiB natively (fuel used
+132) while the instrumented one gets -1 (fuel used 5). The test files are outside this unit's
+paths, so the fix is requested from the Orchestrator: give the native harness store the engine's
+limits (`StoreLimitsBuilder::new().memory_size(2 << 20).table_elements(65_536)
+.trap_on_grow_failure(false)` with `store.limiter`), as `pin_script::wasm`'s `Live::new` does.
+
+**Rationale.** The SPEC's native reference is the engine as configured (memory cap on, D25), and
+the cap's equivalence is with wasmtime under `StoreLimits` (S4-2); the unit test
+`caps::grow_past_cap_returns_minus_one` shows the instrumented results equal native wasmtime with
+those limits for unbounded and over-cap declared maxima. Dropping the cap to keep the old harness
+green would leave growth beyond 2 MiB to the engine on the web, which the SPEC forbids.
+
+**Alternatives.** Skip the cap (violates SPEC §3.4 and the brief). Edit the #171 harness here
+(outside the owned paths).
+
+## #172 KP-078 (tester) — depth counting convention
+
+**Decision.** `spec_depth_counter` counts the probe as the spike did: n is the recursion argument
+(the switch id passed to `on_switch_edge`), so a completing call holds the `on_switch_edge` frame
+plus n + 1 frames of `$r`, and the call traps with `WHY_DEPTH` when the frames in use would exceed
+the limit (in use equal to the limit still completes). The recursion module carries the standard
+seven-import host stub; imports are not frames and do not change the counts. Observed with the
+default limit: 2 338 / 711 / 229 / 78 / 15 for L = 0 / 16 / 64 / 200 / 1 000 (exactly the
+issue's numbers). Two properties pin the convention for any limit: the bisected maximum equals
+`(limit - w_edge) / w_r - 1` from `frame_weights`, a limit of exactly `w_edge + (n + 1) w_r` lets
+n complete and one byte less does not; and a deeper n never completes where a shallower one
+failed. Production peaks over seeded traffic (smallest limit with no depth trap): apex_circuit
+1 872 bytes (largest frame 1 296), sky_deck 1 328 (928), feature_lab 1 360 (1 120).
+
+**Rationale.** With the S4-3 weights (`$r` = 16 (L + 3) + 64, `on_switch_edge` = 112) this is the
+only convention that yields all five binding numbers (counting only `$r` frames gives 2 339 for
+L = 0).
+
+**Alternatives.** Count n as frames (off by one against the spike); trap at in-use equal to the
+limit (indistinguishable for the binding numbers, but then the exact-limit property fails).
+
+## #172 KP-078 (tester) — differential harness
+
+**Decision.** `spec_instr_differential` runs each module twice on wasmtime 50.0.1: the original
+with fuel, Cranelift NaN canonicalisation on, `max_wasm_stack` 256 KiB, `memory_init_cow(false)`
+and `StoreLimits` (2 MiB, 65 536 elements, `trap_on_grow_failure(false)`); the instrumented module
+with engine fuel and canonicalisation off and the same limits. Per callback it compares outcome
+class, fuel used (on completion), host-call log, host RNG state and a digest of exported memories
+and mutable globals. Candidates are filtered by `pin_script::wasm::check_limits` and then by
+`instrument`; rejected ones count against the acceptance rate. Details:
+
+* Structured programs (proptest, 192 cases, plus 400 fixed-seed programs) use the production ABI
+  and run at the production budget (100 000). Accepted: 400 / 400.
+* wasm-smith 0.261.0's `available_imports` and `exports` options need its `wasmparser` feature,
+  which the workspace does not enable, so wasm-smith modules cannot be shaped to the production
+  ABI. They export everything (`export_everything`); the harness calls every exported function
+  with seeded arguments, three rounds, and links a logging stub (seeded results) for every
+  function import. A module that imports anything but functions or uses `externref` is outside
+  the brief's set; for each input the generator tries, in order, imports + reference types, no
+  imports, reference types off, both off, and uses the first module inside the set (the last one
+  counts as rejected otherwise). Fixed seeds: 600 generated, 597 accepted; proptest 128 cases.
+* wasm-smith modules run at 2 000 fuel per callback. Random modules recurse without bound in about
+  one callback in eight: at 100 000 fuel 12.7 % of callbacks end at the stack kill point (10.8 %
+  at 10 000, 4.8 % at 3 000, 4.0 % at 2 000, 0 % at 1 000), which would make the ≤ 5 % exclusion
+  bound unmeetable at the production budget; at 2 000 most of them end by fuel exhaustion, which
+  is compared exactly, and the kill point is still exercised.
+* Stack kill point: a callback where native wasmtime traps with `StackOverflow` or the instrumented
+  module traps with `why == WHY_DEPTH` is excluded; both sides then restart from fresh instances
+  (guest state may differ after it) and the run continues. Every depth trap must be legitimate:
+  structured programs only through the recursion statement with depth × `$rec` weight beyond the
+  limit; wasm-smith modules only when the module has a call cycle. Measured: structured 1 of 3 561
+  callbacks (0.03 %), wasm-smith 134 of 3 346 (4.0 %), all `WHY_DEPTH`, native overflowing in
+  none of the wasm-smith cases (the counter is the more conservative limit, as the spike found).
+* Start functions: native instantiation gets the budget plus `check_limits(..).init_fuel` (the
+  start-up charge pin_script adds, D9) and its start fuel used excludes that charge; the
+  instrumented start export starts with `budget - 1` (asserted) and its fuel used is
+  `(budget - 1) - left + 1`. The brief's literal formula (native under exactly `budget`) charges
+  data and element segment initialisation to the start function and differs by that charge (8 fuel
+  for a 6-byte data segment).
+
+**Rationale.** The brief asks for indistinguishability on the production ABI and on random valid
+modules, at most 5 % exclusions, and no vacuous pass; these choices keep every comparison exact
+and every exclusion justified while staying within the tools the workspace pins. The whole file
+runs in about 10 seconds.
+
+**Alternatives.** Enable wasm-smith's `wasmparser` feature (a manifest change outside the owned
+paths; it would allow ABI-shaped wasm-smith modules). Exclude the rest of a module's run after a
+kill point (measured 26 % exclusions for wasm-smith). Keep the production budget for wasm-smith
+modules and relax the 5 % bound (weakens the brief).
+
+## #172 KP-078 (tester) — wasm-smith needs the arbitrary crate
+
+**Decision.** `spec_instr_differential` builds wasm-smith modules from `arbitrary::Unstructured`,
+which needs `arbitrary.workspace = true` under `[dev-dependencies]` in `crates/pin_script/Cargo.toml`
+(the workspace already pins `arbitrary = "=1.5.0"` for exactly this purpose). The tester cannot
+edit that manifest; the line is requested from the Orchestrator, and the suite does not compile
+until it is added.
+
+**Rationale.** wasm-smith re-exports neither `arbitrary` nor `Unstructured`, and an integration test
+can only name its package's declared dependencies.
+
+**Alternatives.** Drop the wasm-smith half (the brief and the issue's acceptance require it).
+
+## #236 KP-111 — main.rs added to owned paths
+**Decision:** `crates/pin_app/src/main.rs` is added to #236's owned paths for one line: the app's `AudioConfig` literal passes `LoadedApp::streams` (`streams: t.streams`).
+**Rationale:** The issue's goal (music streams in the running app) needs the loaded streams to reach the audio thread, and main.rs builds `AudioConfig` from the loaded table; without that line the streams would be dropped at load. No other open issue owns main.rs.
+**Alternatives:** Report the line as a request outside owned paths and file a follow-up issue (leaves this issue's goal unmet in the real app).
+## #173 KP-079 (tester) — corpus recreation and line format
+
+**Decision.** `tests/spec_web_sandbox_support/corpus.rs` recreates the S4 corpus case for case
+(79 modules; the three bisected fuel boundaries are `fuel_boundary_random_loop`,
+`memory_fill_small_const_loop`, `memory_fill_const_via_local`, as in the spike = 82 lines). One
+change: the instrumentation-name collision case also exports a mutable `__khz_depth` global and
+reports it, as the brief lists it. The byte mutations and the `production_module` line use
+`tables/apex_circuit/rules.wasm` (the spike's `prod`); `tables/sky_deck/rules.wasm` is covered by
+the production-fuel test and the random-bytes run, so the corpus keeps exactly 82 lines. Per call a
+line records the outcome (`ok` / `budget` / `runtime:<kind>` / `skipped`, the spike's `norm`), the
+fuel field `F`, an FNV-1a of a fixed binary encoding of the command queue (floats as bits), the
+host RNG's next `u64`, `memory_size()` and the scores. The public API cannot read guest memory, so
+the memory digest is `memory_size()` plus whatever the guest reports through `set_score`. Switch
+edges also set the view's switch bit; each call runs in its own tick (as the spike).
+
+**Rationale.** The brief asks for the spike's 82 lines through the public API only; this is the
+closest public-API equivalent of the spike's `last_fuel()` / `memory()` hooks.
+
+**Alternatives.** Add a sky_deck `production_module` line (83 lines, no longer the spike's shape).
+Reach guest memory through `save_state` (the corpus modules do not export it).
+
+## #173 KP-079 (tester) — fuel per call through the public API
+
+**Decision.** `WasmConfig` is fixed per backend, so the fuel `F` recorded for a position (0 = load,
+then each call) is the smallest `fuel_per_callback` in `1..=1 000 000` with which the script up to
+and including that position completes on a fresh backend (gallop from the previous position's
+value, then bisect). It equals the call's own fuel whenever that call needs more than every
+earlier one, and the earlier maximum otherwise. A golden value is checked with two runs: with `F`
+the position completes, with `F - 1` the first fault is `BudgetExceeded` at that position or an
+earlier one. Calls that do not complete within 1 000 000 are recorded as `F=>1000000` and checked
+to still run out at 1 000 000 (an edge or tick callback can never get more than the 200 000 tick
+allowance). Faults other than the budget have `F=-`. All of this reproduces wasmtime's
+check-point semantics: fuel spent after a function's last fuel check (loop header, call) does not
+move the threshold.
+
+**Rationale.** The only budget knob the API has is `fuel_per_callback`, which applies to the whole
+script; this definition is exact, monotone and identical on both trees.
+
+**Alternatives.** Read fuel from the engine (no public API). Change the budget between calls
+through `prepare`/`apply_prepared` (the backend keeps its own `WasmConfig`, and a swap replaces the
+instance state).
+
+## #173 KP-079 (tester) — production per-callback fuel
+
+**Decision.** For apex_circuit and sky_deck (200 seeded ticks, 533 callbacks each, `WasmConfig::
+engine()`, names from a line scan of `table.toml`: switches by `number`, other kinds in file
+order, persist keys in `keys` order) the test compares every callback's outcome, queue, RNG and
+memory size, and the fuel *records* of the run with and without `on_init` (the step function of
+the threshold above, which includes the maximum), each verified with `F` and `F - 1`. The first
+callback on a fresh instance dominates (4 214 / 1 780 for `on_init`; 3 593 / 1 780 for the first
+callback without `on_init`; every one of the first 20 callbacks alone on a fresh backend measured
+the same), so the fuel of the other callbacks is not observable through the public API; it is
+covered at the instrumentation level by `spec_instr_fuel_exact` (#172, instrumented versus native
+fuel per callback).
+
+**Rationale.** The brief allows "the smaller set of ticks that is feasible"; with these modules the
+feasible set is the records plus the maximum.
+
+**Alternatives.** Pack many callbacks into one tick and count how many fit in the 200 000
+allowance (changes what `tick()` returns and only resolves to one callback's cost).
+
+## #173 KP-079 (tester) — per-tick budget test shape
+
+**Decision.** The D45 test uses callbacks of about 70 000 fuel (`K = 5 832` draws, `F(K) = 69 989`),
+not 60 000: with 60 000 three callbacks fit in 200 000. The largest loop count `n*` the third
+callback completes is found by bisection in each scenario (same tick; `on_init` burning 89 993 in
+the same tick; the same after a full first tick), because the fuel subtracted from the allowance
+includes the code after a callback's last fuel check. The test asserts the same `n*` in every
+scenario, `2 F(K) + F(n*) <= 200 000`, a `BudgetExceeded` kill at `n* + 1` whose RNG draws equal
+those of a single callback with any per-callback budget in `[F(n*), F(n* + 1))`, that `on_tick`
+shares the allowance, and the base commit's numbers (`tick_budget.txt`).
+
+**Rationale.** It is the brief's intent (two run, the third is killed where the allowance is gone)
+with numbers that make it happen.
+
+**Alternatives.** Four 60 000 callbacks (the fourth killed), which tests the same rule with one
+more call.
+
+## #173 KP-079 (tester) — golden from the base commit
+
+**Decision.** `KP173_BLESS=1 cargo test -p pin_script --test spec_web_sandbox` in a worktree at
+0c254b6 (target dir `target/173_base`) wrote `tests/spec_fixtures/web_sandbox/{golden.txt,
+production_apex_circuit.txt, production_sky_deck.txt, tick_budget.txt, start_fuel.txt,
+id_of_fuel.txt}`; a second bless gave byte-identical files and the non-bless run on the base tree
+gives E = 82 against them. Without the env var every test compares. In bless mode the two
+final-tree expectations (the depth-counter limits and the stack lines) are not asserted; on the
+base tree they fail as expected (largest completing depth 5 453, not 2 338).
+
+**Rationale.** Brief item 2: "today's native results" come from the pre-change backend only.
+
+**Alternatives.** One combined golden file (concurrent tests would race on it).
+
+## #173 KP-079 (tester) — start and id_of fuel assertions
+
+**Decision.** The start-function property adds the extra fuel unit before the start function's
+loop: an operator after the last fuel check does not move the threshold on either tree. For
+`id_of` the test asserts the brief's form, the fuel difference between name lengths 0, 10,
+1 000 and 60 000 equals the length difference, plus the base commit's absolute thresholds; the
+absolute `L + 1` cannot be separated from the call's operand fuel through thresholds (a variant
+calling `tick` instead measured 3 units less, because `tick` does not check fuel).
+
+**Rationale.** Both forms assert exactly the rule without depending on where wasmtime checks fuel.
+
+**Alternatives.** Assert the absolute `L + 1` against a variant module (fails on both trees for a
+reason unrelated to `id_of`).
+
+## #173 KP-079 — engine fuel backstop
+
+**Decision.** Before every guest call (callbacks, start function, `save_state`, `alloc_state`,
+`restore_state`) the store's engine fuel is `BACKSTOP_FUEL_MULTIPLE × budget +
+BACKSTOP_FUEL_EXTRA` with `BACKSTOP_FUEL_MULTIPLE = 16 384` and `BACKSTOP_FUEL_EXTRA = 4 Mi`
+(instantiation gets the backstop of `fuel_per_callback` plus `init_fuel`). Measured ratio of
+engine fuel consumed by the instrumented code to the rewrite's own fuel (wasmtime 50.0.1, budgets
+1 000 / 100 000, every case killed by the rewrite): production modules (apex_circuit, sky_deck,
+feature_lab, 300 ticks of edges and ticks) at most 1.013; bulk operations 1.1 to 1.3; spin and
+counter loops 2.3 to 9; empty `if`s 4.2; host calls 3.5 to 9; calls of an empty function 14.3,
+`call_indirect` 11, `return` 11; three nested empty loops 17; 32 nested empty loops 133; and the
+worst shape, 1 446 sequential empty loops inside one loop (the most the pre-scan's
+`MAX_BRANCH_WORK` admits in one function), 5 793. The ratio is structural: a loop header costs
+0 rewrite fuel but carries the rewrite's fuel check (about 4 engine units), so the worst case is
+about 4 × the loop headers one function can execute per charged operator. 16 384 is 2.8 × the
+measured worst; the extra 4 Mi covers one bulk operation's overshoot (at most 2 MiB, the
+rewrite's memory cap) and the overdraw of the last straight-line run.
+`engine_fuel_backstop_never_fires_first_d10` asserts, for 15 shapes (including the 1 446-loop
+one) at budgets 1, 1 000 and 100 000, that the rewrite kills the call (fuel global 0, whole grant
+used) with at most half the backstop used; the production run asserts the same 2× margin on
+every callback. A backstop trap still classifies as `BudgetExceeded`.
+
+**Rationale.** D10: the engine's fuel is a backstop and must never decide a kill point. A
+multiple sized only from typical code (the spike's 4 × budget + 4 Mi) is beaten by adversarial
+loop shapes (measured: the backstop fired first for 400 sequential empty loops at 8 × budget), and
+untrusted tables may contain such shapes (R11). A buggy rewrite would still be stopped, after at
+most about 3.3 × 10⁹ engine units for a counted callback (grant ≤ 200 000).
+
+**Alternatives.** The spike's 4 × + 4 Mi (fires first on adversarial modules). A per-module
+multiple from the rewrite's loop-check counts (needs per-function numbers `instrument` does not
+report; a later refinement). No engine fuel at all (loses the protection against a rewrite bug).
+
+## #173 KP-079 — host-side fuel charging through the instrumented fuel global
+
+**Decision.** `host.rs` (owned-path extension for this issue: the fuel-charging path and one
+`HostState` field) gains `HostState::fuel: Option<Global>`, the instrumented module's fuel
+global. `Live::new` sets it right after instantiation, before the exported start function runs
+(instantiation runs no guest code, so the global is always known before any host import can be
+called; no lookup through the caller's exports is needed). `charge(c, cost)` reads the global
+clamped at 0, subtracts `cost`, and when `cost` is larger sets it to 0 and returns
+`Trap::OutOfFuel` (classified `BudgetExceeded`), exactly as the store-fuel version did. `id_of`
+still charges `len + 1`; `id_of_charges_the_fuel_global_spec_3_4` checks the per-byte cost, the
+global after the call and the kill one unit below the smallest completing budget.
+
+**Rationale.** The rewrite keeps its fuel in the exported global and reloads it after every call,
+so a host charge must go there to count; caching the `Global` keeps the charge allocation-free
+(R4).
+
+**Alternatives.** Look the global up by name in each `charge` (allocates nothing but costs a
+string compare per call). Call the rewrite's `get_fuel` / `set_fuel` exports (re-entrant guest
+calls from a host function, and they cost engine fuel).
+
+## #173 KP-079 — snapshot excludes the instrumentation's globals
+
+**Decision.** `Live::globals` (what `snapshot` / `roll_back` capture) holds the module's own
+exported mutable globals: every exported mutable global except the three whose export names are
+`Names::fuel`, `Names::why` and `Names::depth`. A module global exported as `__khz_fuel` stays
+(the rewrite then names its own `__khz_fuel_1`). `save_state` / `alloc_state` / `restore_state`
+start through the same `begin` path (fuel global, `why`, depth, engine backstop) as callbacks.
+
+**Rationale.** The instrumentation's globals are per-call bookkeeping that `begin` resets; rolling
+them back would restore a stale fuel value. Exclusion by exact export name keeps every module
+global, whatever it is called.
+
+**Alternatives.** Exclude every `__khz_*` name (would drop module globals with that prefix).
+
+## #173 KP-079 — memory cap follows WasmConfig around the rewrite
+
+**Decision.** The rewrite caps every memory at its own `MEMORY_CAP_PAGES` (2 MiB) and refuses a
+larger initial size, while the native backend's cap is `WasmConfig::memory_limit_bytes`
+(16 MiB by default) enforced by `StoreLimits`. `prepare` gives `instrument` the binary with each
+memory's initial size clamped to `MEMORY_CAP_PAGES` and puts the original memory section back
+into the instrumented output (`wasm::memory` in mod.rs). The rewrite's fuel analysis reads only
+the declared maximum (`fuel::memory_max_bytes`), so no fuel changes; memory behaviour (load-time
+`MemoryLimit`, `memory.grow` returning −1 at the cap) is exactly as before for every config.
+
+**Rationale.** Without this, every module with more than 32 pages failed to load under
+`WasmConfig::default()` and `memory.grow` stopped at 2 MiB (wasm_backend
+`initial_memory_above_the_cap_is_rejected_at_load`, spec_wasm_sandbox's three memory-cap tests and
+spec_wasm_reload `load_backend_with_passes_the_configs_through` failed), an observable change the
+issue does not allow. With `WasmConfig::engine()` (2 MiB) the result is identical either way.
+`instrument/**` is not this unit's path, so this is a local workaround; the request is a memory
+cap parameter on `instrument::Config`.
+
+**Alternatives.** Accept the 2 MiB cap for every config (changes load results and tests outside
+the stack kill point). Edit the rewrite (not an owned path).
+
+## #173 KP-079 — externref modules are refused at load
+
+**Decision.** Modules using `externref` are now `Load("instrumentation: externref is not
+supported by the instrumentation")`: the rewrite refuses them (DECISIONS "#171 KP-077 — Exact SSA
+emulation for bulk-size constants; externref rejected") and no un-instrumented path remains. The
+three `externref` cases of `segment_initialisation_does_not_spend_the_start_budget` (mod.rs) now
+assert that refusal. `tests/spec_kp047_wasm_fuel.rs` (three tests with `externref` globals) is
+outside this unit's paths and is reported to the Orchestrator; issue #316 (KP-143) makes
+`abi::check_module` refuse `externref` with a fixed text.
+
+**Rationale.** D10 requires every module to run instrumented; rules modules never use
+`externref` (the host ABI has none).
+
+**Alternatives.** Fall back to running such modules un-instrumented (forbidden by the brief and
+D10). Support `externref` in the rewrite (instrument/**, #171's decision).
+
+## #173 KP-079 — start-budget test numbers and production fuel baseline
+
+**Decision.** `start_budget` (mod.rs tests) reports what native wasmtime reported before: the fuel
+global after the start function, or the whole budget when there is none (the global then holds
+`budget − 1`, and the helper also asserts that instantiation took exactly `init_fuel` from the
+engine backstop). The asserted numbers (budget, 997 of 1 000, `BudgetExceeded` at 2) are
+unchanged. Production fuel: a scripted run (on_init, 200 ticks of 0 to 3 seeded switch edges then
+`on_tick`, `WasmConfig::engine()`, name tables from a line scan of `table.toml`) recorded on base
+0c254b6 before any code change: apex_circuit 533 callbacks, 2 030 056 fuel, digest
+0x23a8e4938bdbd445; sky_deck 533, 1 029 185, 0xeea7325ad9dc14da. The instrumented backend gives
+the same three values for both.
+
+**Rationale.** Brief items 10 and 4: production fuel per callback and the D45 numbers stay as they
+are.
+
+**Alternatives.** Embed every per-callback value (1 066 numbers) instead of a digest.
+
+## #173 KP-079 — externref refusal is a documented corpus difference
+
+**Decision.** The adversarial corpus line `feat_reference_types` (a module with `(table 2
+externref)`) loaded on the base commit and is now refused at load with `ScriptError::Load`
+("instrumentation: externref is not supported by the instrumentation"). `spec_web_sandbox.rs`
+treats it as a second documented difference beside the stack kill point lines: on the final tree
+the line must have the `load=load:` prefix and name `externref` (the text is not matched, since
+#316 / KP-143 will change it). The golden stays the base-commit record and is not re-blessed.
+`spec_kp047_wasm_fuel.rs` asserts the same refusal for its externref global cases (with and
+without a start function, under any budget); the funcref cases and all numbers are unchanged.
+Corpus E / C / D is E = 79, C = 1, D = 1 stack line + 1 documented refusal.
+
+**Rationale.** There is no un-instrumented path (#173), #171 rejects `externref`, and the rules ABI
+has no `externref` value. #316 will move the refusal into `abi::check_module` with its own fixed
+text and update these expectations again.
+
+**Alternatives.** Re-bless the golden (loses the base-commit record); make the instrumentation
+accept `externref` (needs a reference-type emulation the ABI never uses).
 
 ## #279 — `pin_tablegen validate` enforces REQ-VIS-006
 

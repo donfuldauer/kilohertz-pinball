@@ -50,6 +50,20 @@
 //!
 //! # Sandbox
 //!
+//! * Instrumented module (D10, SPEC §3.4, #173 KP-079). Every module is
+//!   rewritten at load time by [`instrument::instrument`] after the ABI
+//!   checks, and wasmtime compiles and runs the rewritten module: its own
+//!   fuel counter (wasmtime's cost model, a global) and its weighted
+//!   call-depth counter decide every kill point, exactly as they do in the
+//!   browser. Before every guest call the host sets the fuel global to the
+//!   call's budget and clears `why` and the depth counter; afterwards the
+//!   fuel used is the budget minus the fuel global (clamped at 0) and a
+//!   failed call is classified by `why` first. wasmtime's own fuel stays on
+//!   only as a backstop ([`BACKSTOP_FUEL_MULTIPLE`] × the budget +
+//!   [`BACKSTOP_FUEL_EXTRA`]), sized so that it never runs out first; if it
+//!   ever did, the fault would still be [`ScriptError::BudgetExceeded`]. A
+//!   module the rewrite refuses (for example one using `externref`) is
+//!   `Load("instrumentation: ...")`.
 //! * No WASI and no other host access than the imports above.
 //! * Memory cap ([`WasmConfig::memory_limit_bytes`]): a module whose declared
 //!   initial memory exceeds the cap is rejected at load
@@ -57,7 +71,9 @@
 //!   **returns −1 to the guest** (it does not trap); the memory never exceeds
 //!   the cap. Tables are limited to [`MAX_TABLES`] tables of at most
 //!   [`MAX_TABLE_ELEMENTS`] elements; one memory, one instance per store.
-//! * Fuel metering is the per-callback budget
+//! * Fuel metering (the instrumented module's fuel, which equals what
+//!   wasmtime's own metering charged the original module) is the
+//!   per-callback budget
 //!   ([`WasmConfig::fuel_per_callback`]): about one unit per Wasm operator,
 //!   and bulk operations are charged by size on top of that, one unit per
 //!   byte (`memory.fill`, `memory.copy`, `memory.init`), per element
@@ -65,8 +81,10 @@
 //!   (`memory.grow`). A bulk operation's size-proportional fuel is charged
 //!   when it completes, so one operation can overshoot the budget by at most
 //!   its own size (bounded by the memory cap and the table limits) before
-//!   the callback traps. The start function, `on_init` and every state
-//!   hook start with a fresh budget. The `on_switch_edge` calls and the
+//!   the callback traps. `on_init` and every state hook start with a fresh
+//!   budget; the start function (exported by the rewrite and called by the
+//!   host right after instantiation) starts with the budget minus 1, the
+//!   unit wasmtime's start-up code charges for calling it. The `on_switch_edge` calls and the
 //!   `on_tick` of one sim tick (the same [`pin_core::HostView::tick`]) also
 //!   share the per-tick allowance of [`crate::budget::TICK_BUDGET_UNITS`]
 //!   fuel (D45, SPEC §3.4): each runs with the smaller of its own budget and
@@ -75,12 +93,13 @@
 //!   subtracted. The allowance refills when `HostView::tick` changes and
 //!   after a successful swap. Exhausting the budget traps, and a callback
 //!   that finds nothing left this tick is not called; both are
-//!   [`ScriptError::BudgetExceeded`]. Instantiation is platform-independent
-//!   (D9): data and element segments are always copied by wasmtime's
-//!   metered start-up code (copy-on-write memory images, which only some
-//!   hosts support, are off), and exactly that cost
-//!   ([`Usage::init_fuel`]) is added on top of the start function's budget,
-//!   so segments never decide whether a module loads.
+//!   [`ScriptError::BudgetExceeded`]. Instantiation runs no guest code
+//!   and is platform-independent (D9): data and element segments are
+//!   always copied by wasmtime's metered start-up code (copy-on-write memory
+//!   images, which only some hosts support, are off), charged only to the
+//!   engine's backstop fuel, which gets exactly that cost
+//!   ([`Usage::init_fuel`]) on top, so segments never decide whether a
+//!   module loads.
 //! * Compile cost (D25). Before anything is compiled, the module is
 //!   validated by wasmparser under exactly the enabled proposals and checked
 //!   against limits chosen so that **any module that passes compiles in
@@ -108,10 +127,15 @@
 //!   (weights inside loops² per function), where live values are params,
 //!   locals and the deepest operand stack. Anything above a limit is
 //!   [`ScriptError::Load`] naming the limit.
-//! * Stack: Wasm code may use at most [`MAX_WASM_STACK_BYTES`] of the
-//!   calling thread's stack; deeper recursion traps (a fault, like any other
-//!   trap). The thread that calls the backend (the sim thread) must have at
-//!   least [`MIN_HOST_STACK_BYTES`] of stack.
+//! * Stack: the instrumented module's weighted call-depth counter limits
+//!   recursion: each defined function weighs `16 × (params + locals + max
+//!   operand stack) + 64` estimated bytes, and a call that takes the total
+//!   above [`instrument::DEPTH_LIMIT_BYTES`] (256 KiB) traps with
+//!   [`DEPTH_FAULT`] (a `Runtime` fault, like any other trap). wasmtime's
+//!   own limit of [`MAX_WASM_STACK_BYTES`] of the calling thread's stack is
+//!   a backstop that the counter always beats. The thread that calls the
+//!   backend (the sim thread) must have at least [`MIN_HOST_STACK_BYTES`] of
+//!   stack.
 //! * Proposals: Wasm 1.0 plus mutable globals, sign extension, saturating
 //!   float-to-int, multi-value, bulk memory and reference types (what rustc's
 //!   `wasm32` target emits). SIMD, relaxed SIMD, tail calls, extended
@@ -140,8 +164,9 @@
 //! thread (the I/O worker); [`WasmScriptBackend::apply_prepared`]
 //! instantiates it at a tick boundary on the sim thread:
 //!
-//! 1. The new module is instantiated (its start function runs under a fresh
-//!    budget; it cannot use the context imports).
+//! 1. The new module is prepared (instrumented) and instantiated (its start
+//!    function runs under a fresh budget; it cannot use the context
+//!    imports).
 //! 2. If the old instance is not faulted and exports `save_state`, it is
 //!    called; its `i64` result packs `(ptr << 32) | len` of a byte blob in the
 //!    old guest memory. A blob longer than [`MAX_STATE_BYTES`], out of
@@ -156,7 +181,8 @@
 //! 4. On any error the old instance keeps running and the error is
 //!    returned. Because `save_state` runs on the old instance and may change
 //!    it, the host first copies what it can put back (linear memory and
-//!    exported mutable globals) and restores that copy when step 3 fails;
+//!    the module's own exported mutable globals, not the instrumentation's
+//!    fuel, `why` and depth globals) and restores that copy when step 3 fails;
 //!    memory grown by `save_state` stays allocated (zeroed), and
 //!    non-exported globals and tables are not covered; on success the faulted state is cleared (fault count, last
 //!    error, overflow count and held-coil tracking carry over). `on_init` is
@@ -174,19 +200,40 @@
 //!
 //! The backend itself ([`WasmScriptBackend`], [`PreparedModule`]) is built
 //! with the `wasmtime` feature (default). [`WasmConfig`], the limits above
-//! and the pre-compile scan ([`check_limits`], [`op_cost`], [`Usage`]) are
-//! engine-neutral and built with every feature set (#164 KP-070,
-//! REQ-WEB-001); without `wasmtime` the scan accepts binary modules only
-//! (WAT text needs the `wat` crate, part of that feature).
+//! and the pre-compile scan (`prescan.rs`: [`check_limits`], [`op_cost`],
+//! [`Usage`]) are engine-neutral and built with every feature set (#164
+//! KP-070, REQ-WEB-001); without `wasmtime` the scan accepts binary modules
+//! only (WAT text needs the `wat` crate, part of that feature).
+//!
+//! The rest of the engine-independent backend is shared too (#170 KP-076):
+//! `abi.rs` holds the guest ABI above and the load-time checks against it
+//! (imports, exports, `memory`, declared memory and tables; wasmparser
+//! only), and `host_core.rs` the 18 host functions (validation, queue
+//! writes, held-coil bookkeeping, rollback mark, ids, the host PCG) with one
+//! fixed message per trap kind. `host.rs` is the thin wasmtime glue over
+//! them, so a later engine reports the same load errors and trap texts.
 
+// #170 KP-076: the engine-neutral ABI checks and host functions are built
+// with every feature set; without `wasmtime` only the later engines use them.
+#[cfg_attr(not(feature = "wasmtime"), allow(dead_code))]
+mod abi;
 #[cfg(feature = "wasmtime")]
 mod host;
-mod limits;
+#[cfg_attr(not(feature = "wasmtime"), allow(dead_code))]
+mod host_core;
+/// #171 KP-077: load-time fuel instrumentation of rules modules (D10).
+pub mod instrument;
+mod prescan;
 
 /// The Wasm backend's limits, defined in [`crate::config`] (built with
 /// every feature set).
 pub use crate::config::WasmConfig;
-pub use limits::*;
+pub use prescan::*;
+
+#[cfg(test)]
+use abi::EXPORT_NAMES;
+#[cfg(all(test, feature = "wasmtime"))]
+use abi::EXPORTS;
 
 use pin_core::ScriptError;
 use std::fmt;
@@ -194,13 +241,16 @@ use std::fmt;
 use {
     crate::NameTables,
     crate::budget::TickBudget,
-    host::{HostState, IdTables, V},
+    abi::Resources,
+    host::HostState,
+    host_core::{IdTables, QueueMark},
+    instrument::{Names, WHY_DEPTH, WHY_FUEL},
     pin_core::ids::SwitchId,
-    pin_core::{HostCommandQueue, HostCtx, SwitchEdge, TableScriptBackend},
+    pin_core::{HostCtx, SwitchEdge, TableScriptBackend},
     std::sync::{Arc, OnceLock},
     wasmtime::{
-        Config, Engine, ExternType, Global, Linker, Memory, Module, Mutability, Store,
-        StoreLimitsBuilder, Trap, TypedFunc, Val, ValType,
+        Config, Engine, Global, Linker, Memory, Module, Mutability, Store, StoreLimitsBuilder,
+        Trap, TypedFunc, Val,
     },
 };
 
@@ -213,17 +263,41 @@ pub const MAX_TABLES: usize = 4;
 /// Most elements of one table (initial size and growth).
 pub const MAX_TABLE_ELEMENTS: usize = 65_536;
 
-/// Stack Wasm code may use before it traps, bytes.
+/// Host stack wasmtime lets Wasm code use before it traps, bytes. A
+/// backstop only (#173 KP-079): the instrumented module's weighted
+/// call-depth counter ([`instrument::DEPTH_LIMIT_BYTES`] of estimated frame
+/// bytes) always traps first, so this limit protects the host thread and
+/// never decides a kill point.
 pub const MAX_WASM_STACK_BYTES: usize = 256 * 1024;
+
+/// wasmtime's own fuel before a guest call is `BACKSTOP_FUEL_MULTIPLE ×`
+/// the call's budget `+` [`BACKSTOP_FUEL_EXTRA`] (#173 KP-079, D10). The
+/// instrumented module's own fuel counter decides every kill point; the
+/// engine's fuel is a backstop sized so that it can never run out first
+/// (the worst measured ratio of engine fuel to the rewrite's fuel, with at
+/// least a 2× margin; DECISIONS "#173 KP-079 — engine fuel backstop").
+pub const BACKSTOP_FUEL_MULTIPLE: u64 = 16_384;
+
+/// Constant part of the engine fuel backstop (see
+/// [`BACKSTOP_FUEL_MULTIPLE`]); covers the fixed engine cost of a call
+/// whose budget is tiny.
+pub const BACKSTOP_FUEL_EXTRA: u64 = 4 << 20;
+
+/// The engine fuel set before a guest call whose own budget is `budget`.
+#[cfg(feature = "wasmtime")]
+fn backstop(budget: u64) -> u64 {
+    budget
+        .saturating_mul(BACKSTOP_FUEL_MULTIPLE)
+        .saturating_add(BACKSTOP_FUEL_EXTRA)
+}
+
+/// The fault message of a call-depth trap of the instrumented module.
+pub const DEPTH_FAULT: &str = "call stack exhausted (depth counter)";
 
 /// Smallest stack the thread calling a [`WasmScriptBackend`] must have,
 /// bytes (Wasm frames up to [`MAX_WASM_STACK_BYTES`] plus the host frames of
 /// the sim loop, the backend and wasmtime's trap handling).
 pub const MIN_HOST_STACK_BYTES: usize = 2 * 1024 * 1024;
-
-/// Bytes per Wasm page.
-#[cfg(feature = "wasmtime")]
-const PAGE: u64 = 65_536;
 
 /// The process-wide engine (one `Config` for every backend, so modules
 /// compiled on any thread can be instantiated by any backend).
@@ -256,7 +330,7 @@ fn engine() -> Result<&'static Engine, ScriptError> {
                 // platform (D9; see `Usage::init_fuel`).
                 .memory_init_cow(false)
                 .max_wasm_stack(MAX_WASM_STACK_BYTES)
-                // Proposals rules code does not need (see `limits::FEATURES`).
+                // Proposals rules code does not need (see `prescan::FEATURES`).
                 .wasm_simd(false)
                 .wasm_tail_call(false)
                 .wasm_extended_const(false);
@@ -286,75 +360,140 @@ fn load(msg: impl fmt::Display) -> ScriptError {
     ScriptError::Load(msg.to_string())
 }
 
+/// The memory section around the rewrite (#173 KP-079 workaround): the
+/// rewrite caps every memory at [`instrument::MEMORY_CAP_PAGES`] and refuses
+/// a larger initial size, while the native backend's cap is
+/// [`WasmConfig::memory_limit_bytes`] (enforced by wasmtime's
+/// `StoreLimits`). The rewrite's fuel analysis reads only the declared
+/// maximum, so clamping the initial size it sees and putting the original
+/// memory section back afterwards changes no fuel and keeps the native
+/// memory behaviour exactly as it was.
 #[cfg(feature = "wasmtime")]
-fn val(v: &ValType) -> Option<V> {
-    match v {
-        ValType::I32 => Some(V::I32),
-        ValType::I64 => Some(V::I64),
-        ValType::F32 => Some(V::F32),
-        _ => None,
+mod memory {
+    use super::instrument::MEMORY_CAP_PAGES;
+    use std::ops::Range;
+    use wasm_encoder::{MemorySection, MemoryType, RawSection, Section};
+    use wasmparser::{Parser, Payload};
+
+    /// `(id, content range)` of every section of `bin`, in order.
+    fn sections(bin: &[u8]) -> Result<Vec<(u8, Range<usize>)>, String> {
+        let mut out = Vec::new();
+        for p in Parser::new(0).parse_all(bin) {
+            let p = p.map_err(|e| e.to_string())?;
+            if let Some((id, range)) = p.as_section() {
+                let start = usize::try_from(range.start).map_err(|e| e.to_string())?;
+                let end = usize::try_from(range.end).map_err(|e| e.to_string())?;
+                out.push((id, start..end));
+            }
+        }
+        Ok(out)
     }
-}
 
-/// True if the extern is a function with exactly `params -> results`.
-#[cfg(feature = "wasmtime")]
-fn func_is(ty: &ExternType, params: &[V], results: &[V]) -> bool {
-    let ExternType::Func(f) = ty else {
-        return false;
-    };
-    f.params()
-        .map(|p| val(&p))
-        .eq(params.iter().copied().map(Some))
-        && f.results()
-            .map(|r| val(&r))
-            .eq(results.iter().copied().map(Some))
-}
+    /// `bin` with its memory section (id 5) replaced by `memory`.
+    fn replace(bin: &[u8], memory: &impl Section) -> Result<Vec<u8>, String> {
+        let mut m = wasm_encoder::Module::new();
+        for (id, range) in sections(bin)? {
+            if id == 5 {
+                m.section(memory);
+            } else {
+                let data = bin.get(range).ok_or("section out of range")?;
+                m.section(&RawSection { id, data });
+            }
+        }
+        Ok(m.finish())
+    }
 
-/// Names of the exported functions the host calls (entry points, then the
-/// optional state hooks), in [`EXPORTS`] order. Engine-neutral: the
-/// pre-compile scan refuses re-exported host functions under these names.
-const EXPORT_NAMES: [&str; 6] = [
-    "on_init",
-    "on_tick",
-    "on_switch_edge",
-    "save_state",
-    "restore_state",
-    "alloc_state",
-];
+    /// The content of `bin`'s memory section, if it has one.
+    fn memory_section(bin: &[u8]) -> Result<Option<Vec<u8>>, String> {
+        Ok(sections(bin)?
+            .into_iter()
+            .find(|(id, _)| *id == 5)
+            .and_then(|(_, r)| bin.get(r))
+            .map(<[u8]>::to_vec))
+    }
 
-/// Exported functions: `(name, required, params, results)`.
-#[cfg(feature = "wasmtime")]
-const EXPORTS: &[(&str, bool, &[V], &[V])] = &[
-    (EXPORT_NAMES[0], true, &[], &[]),
-    (EXPORT_NAMES[1], true, &[], &[]),
-    (EXPORT_NAMES[2], true, &[V::I32, V::I32], &[]),
-    (EXPORT_NAMES[3], false, &[], &[V::I64]),
-    (EXPORT_NAMES[4], false, &[V::I32, V::I32], &[]),
-    (EXPORT_NAMES[5], false, &[V::I32], &[V::I32]),
-];
+    /// `bin` with every memory's initial size clamped to
+    /// `MEMORY_CAP_PAGES` (unchanged when none is larger).
+    pub(super) fn clamp_initial(bin: &[u8]) -> Result<std::borrow::Cow<'_, [u8]>, String> {
+        let mut types = Vec::new();
+        for p in Parser::new(0).parse_all(bin) {
+            if let Payload::MemorySection(r) = p.map_err(|e| e.to_string())? {
+                for m in r {
+                    types.push(m.map_err(|e| e.to_string())?);
+                }
+            }
+        }
+        if types.iter().all(|m| m.initial <= MEMORY_CAP_PAGES) {
+            return Ok(std::borrow::Cow::Borrowed(bin));
+        }
+        let mut sec = MemorySection::new();
+        for m in types {
+            sec.memory(MemoryType {
+                minimum: m.initial.min(MEMORY_CAP_PAGES),
+                maximum: m.maximum,
+                memory64: m.memory64,
+                shared: m.shared,
+                page_size_log2: m.page_size_log2,
+            });
+        }
+        replace(bin, &sec).map(std::borrow::Cow::Owned)
+    }
 
-/// Static checks against `cfg`: declared memory and table sizes.
-#[cfg(feature = "wasmtime")]
-fn check_resources(module: &Module, cfg: &WasmConfig) -> Result<(), ScriptError> {
-    let r = module.resources_required();
-    if let Some(pages) = r.max_initial_memory_size {
-        let bytes = pages.saturating_mul(PAGE);
-        if bytes > cfg.memory_limit_bytes as u64 {
-            return Err(ScriptError::MemoryLimit);
+    /// The instrumented module `out` with `original`'s memory section.
+    pub(super) fn restore_section(out: &[u8], original: &[u8]) -> Result<Vec<u8>, String> {
+        let mem = memory_section(original)?;
+        match mem {
+            Some(data) => replace(out, &RawSection { id: 5, data: &data }),
+            None => Ok(out.to_vec()),
         }
     }
-    if r.num_tables as usize > MAX_TABLES {
-        return Err(load(format_args!(
-            "module defines {} tables (at most {MAX_TABLES})",
-            r.num_tables
-        )));
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        /// The helpers keep every other section byte for byte and never
+        /// panic on random bytes (R11).
+        #[test]
+        fn memory_section_round_trip() {
+            let bin = wat::parse_str(
+                r#"(module (memory 40 50) (func (export "f")) (data (i32.const 0) "x"))"#,
+            )
+            .unwrap();
+            let clamped = clamp_initial(&bin).unwrap();
+            let p = Parser::new(0)
+                .parse_all(&clamped)
+                .find_map(|p| match p.unwrap() {
+                    Payload::MemorySection(r) => r.into_iter().next().map(Result::unwrap),
+                    _ => None,
+                });
+            let m = p.unwrap();
+            assert_eq!((m.initial, m.maximum), (MEMORY_CAP_PAGES, Some(50)));
+            assert_eq!(restore_section(&clamped, &bin).unwrap(), bin);
+            let small = wat::parse_str("(module (memory 1))").unwrap();
+            assert!(matches!(
+                clamp_initial(&small).unwrap(),
+                std::borrow::Cow::Borrowed(_)
+            ));
+            let none = wat::parse_str("(module)").unwrap();
+            assert_eq!(restore_section(&none, &none).unwrap(), none);
+        }
+
+        proptest::proptest! {
+            /// R11: the section helpers return `Ok` or `Err` on bounded
+            /// random bytes after a valid header, never panic.
+            #[test]
+            fn memory_helpers_survive_random_bytes_r11(
+                junk in proptest::collection::vec(proptest::prelude::any::<u8>(), 0..256)
+            ) {
+                let mut b = b"\0asm\x01\0\0\0".to_vec();
+                b.extend_from_slice(&junk);
+                let _ = clamp_initial(&b);
+                let _ = restore_section(&b, &b);
+                let _ = restore_section(&b, &junk);
+            }
+        }
     }
-    if r.max_initial_table_size.unwrap_or(0) > MAX_TABLE_ELEMENTS as u64 {
-        return Err(load(format_args!(
-            "a table starts with more than {MAX_TABLE_ELEMENTS} elements"
-        )));
-    }
-    Ok(())
 }
 
 /// A module compiled and validated by [`WasmScriptBackend::prepare`], ready
@@ -365,8 +504,13 @@ fn check_resources(module: &Module, cfg: &WasmConfig) -> Result<(), ScriptError>
 pub struct PreparedModule {
     module: Module,
     /// Fuel wasmtime's instance initialisation charges before the start
-    /// function (see [`limits::Usage::init_fuel`]).
+    /// function (see [`prescan::Usage::init_fuel`]).
     init_fuel: u64,
+    /// What the module declares (checked against the backend's config
+    /// again when it is instantiated).
+    resources: Resources,
+    /// Export names of the instrumentation's globals and start function.
+    names: Names,
 }
 
 #[cfg(feature = "wasmtime")]
@@ -387,8 +531,16 @@ struct Live {
     save_state: Option<TypedFunc<(), i64>>,
     restore_state: Option<TypedFunc<(i32, i32), ()>>,
     alloc_state: Option<TypedFunc<i32, i32>>,
-    /// Exported mutable globals, captured with memory by [`Live::snapshot`].
+    /// The module's own exported mutable globals, captured with memory by
+    /// [`Live::snapshot`] (the instrumentation's globals are not).
     globals: Vec<Global>,
+    /// The instrumentation's fuel global (`i64`, the fuel left).
+    fuel: Global,
+    /// The instrumentation's `why` global (`i32`: 0, [`WHY_FUEL`] or
+    /// [`WHY_DEPTH`]).
+    why: Global,
+    /// The instrumentation's call-depth global (`i32`, estimated bytes).
+    depth: Global,
 }
 
 /// The parts of an instance the host can put back after a failed swap.
@@ -398,9 +550,19 @@ struct Snapshot {
     globals: Vec<Val>,
 }
 
-/// Maps a guest-call error to the fault it causes.
+/// Maps a guest-call error to the fault it causes. `why` is the
+/// instrumentation's `why` global read right after the failed call: it
+/// decides first ([`WHY_FUEL`]: the rewrite's fuel ran out; [`WHY_DEPTH`]:
+/// its call-depth counter tripped); otherwise the wasmtime trap does
+/// (engine fuel, the backstop, or a host-charged fuel exhaustion:
+/// `BudgetExceeded`; any other trap: `Runtime` with its text).
 #[cfg(feature = "wasmtime")]
-fn classify(e: &wasmtime::Error) -> ScriptError {
+fn classify(e: &wasmtime::Error, why: i32) -> ScriptError {
+    match why {
+        WHY_FUEL => return ScriptError::BudgetExceeded,
+        WHY_DEPTH => return ScriptError::Runtime(DEPTH_FAULT.to_owned()),
+        _ => {}
+    }
     match e.downcast_ref::<Trap>() {
         Some(Trap::OutOfFuel) => ScriptError::BudgetExceeded,
         Some(t) => ScriptError::Runtime(t.to_string()),
@@ -408,15 +570,29 @@ fn classify(e: &wasmtime::Error) -> ScriptError {
     }
 }
 
+/// A trap while loading (instantiation or the start function): a `Runtime`
+/// fault is a load error, anything else (a budget fault) stays as it is.
+#[cfg(feature = "wasmtime")]
+fn load_fault(e: ScriptError) -> ScriptError {
+    match e {
+        ScriptError::Runtime(msg) => ScriptError::Load(msg),
+        other => other,
+    }
+}
+
 #[cfg(feature = "wasmtime")]
 impl Live {
-    /// Instantiates `m` (running its start function under a fresh budget).
+    /// Instantiates `m` (nothing runs: data and element segments are
+    /// copied under the engine fuel backstop only), then calls the module's
+    /// exported start function, if any, with the fuel global at
+    /// `fuel_per_callback - 1` (wasmtime's start-up call charge), as the
+    /// native start function would run.
     fn new(
         m: &PreparedModule,
         names: &Arc<IdTables>,
         cfg: &WasmConfig,
     ) -> Result<Self, ScriptError> {
-        check_resources(&m.module, cfg)?;
+        abi::check_resources(&m.resources, cfg)?;
         let limits = StoreLimitsBuilder::new()
             .memory_size(cfg.memory_limit_bytes)
             .table_elements(MAX_TABLE_ELEMENTS)
@@ -427,23 +603,31 @@ impl Live {
             .build();
         let mut store = Store::new(engine()?, HostState::new(Arc::clone(names), limits));
         store.limiter(|s| &mut s.limits);
-        // Data and element segment initialisation runs as metered code
-        // before the start function; it is paid for on top of the start
-        // function's budget so loading never depends on it.
+        // Segment initialisation runs as metered engine code; it is paid
+        // for on top of the backstop, so loading never depends on it.
         store
-            .set_fuel(cfg.fuel_per_callback.saturating_add(m.init_fuel))
+            .set_fuel(backstop(cfg.fuel_per_callback).saturating_add(m.init_fuel))
             .map_err(load)?;
-        let instance =
-            linker()?
-                .instantiate(&mut store, &m.module)
-                .map_err(|e| match classify(&e) {
-                    ScriptError::Runtime(msg) => ScriptError::Load(msg),
-                    other => other,
-                })?;
+        let instance = linker()?
+            .instantiate(&mut store, &m.module)
+            .map_err(|e| load_fault(classify(&e, 0)))?;
         let memory = instance
             .get_memory(&mut store, "memory")
             .ok_or_else(|| load("module exports no memory named \"memory\""))?;
         store.data_mut().memory = Some(memory);
+        let mut control = |name: &str| {
+            instance
+                .get_global(&mut store, name)
+                .ok_or_else(|| load(format_args!("instrumentation: missing global {name}")))
+        };
+        let (fuel, why, depth) = (
+            control(&m.names.fuel)?,
+            control(&m.names.why)?,
+            control(&m.names.depth)?,
+        );
+        // Host-side charges (`id_of`) go through the fuel global, also in
+        // the start function.
+        store.data_mut().fuel = Some(fuel);
         let mut req = |name: &str| {
             instance
                 .get_func(&mut store, name)
@@ -454,18 +638,33 @@ impl Live {
         let on_init = init.typed(&store).map_err(typed)?;
         let on_tick = tick.typed(&store).map_err(typed)?;
         let on_switch = switch.typed(&store).map_err(typed)?;
+        let start = match &m.names.start {
+            Some(name) => Some(
+                instance
+                    .get_typed_func::<(), ()>(&mut store, name)
+                    .map_err(typed)?,
+            ),
+            None => None,
+        };
         let save_state = instance.get_typed_func(&mut store, "save_state").ok();
         let restore_state = instance.get_typed_func(&mut store, "restore_state").ok();
         let alloc_state = instance.get_typed_func(&mut store, "alloc_state").ok();
-        let exported: Vec<Global> = instance
+        // The instrumentation's own globals are not module state; a module
+        // global whose name the rewrite had to avoid is.
+        let own = |name: &str| name != m.names.fuel && name != m.names.why && name != m.names.depth;
+        let exported: Vec<(bool, Global)> = instance
             .exports(&mut store)
-            .filter_map(wasmtime::Export::into_global)
+            .filter_map(|e| {
+                let mine = own(e.name());
+                e.into_global().map(|g| (mine, g))
+            })
             .collect();
         let globals = exported
             .into_iter()
-            .filter(|g| g.ty(&store).mutability() == Mutability::Var)
+            .filter(|(mine, g)| *mine && g.ty(&store).mutability() == Mutability::Var)
+            .map(|(_, g)| g)
             .collect();
-        Ok(Self {
+        let mut live = Self {
             store,
             memory,
             on_init,
@@ -475,10 +674,54 @@ impl Live {
             restore_state,
             alloc_state,
             globals,
-        })
+            fuel,
+            why,
+            depth,
+        };
+        if let Some(start) = start {
+            // `Config::engine` already initialises the fuel global to
+            // `fuel_per_callback - 1`; set it explicitly anyway.
+            let budget = cfg.fuel_per_callback.saturating_sub(1);
+            let r = live
+                .begin(budget)
+                .and_then(|()| start.call(&mut live.store, ()));
+            if let Err(e) = r {
+                return Err(load_fault(live.classify(&e)));
+            }
+        }
+        Ok(live)
     }
 
-    /// Copies linear memory and the exported mutable globals.
+    /// Prepares one guest call with `budget` fuel (the instrumentation's
+    /// `begin`, as direct global writes): the fuel global is set to
+    /// `budget`, `why` and the depth counter to 0, and wasmtime's own fuel
+    /// to the backstop. Allocation-free.
+    fn begin(&mut self, budget: u64) -> wasmtime::Result<()> {
+        let fuel = i64::try_from(budget).unwrap_or(i64::MAX);
+        self.fuel.set(&mut self.store, Val::I64(fuel))?;
+        self.why.set(&mut self.store, Val::I32(0))?;
+        self.depth.set(&mut self.store, Val::I32(0))?;
+        self.store.set_fuel(backstop(budget))
+    }
+
+    /// The fuel global, clamped at 0 (wasmtime's `get_fuel` saturates).
+    fn fuel_left(&mut self) -> u64 {
+        let v = self.fuel.get(&mut self.store).i64().unwrap_or(0);
+        u64::try_from(v).unwrap_or(0)
+    }
+
+    /// The `why` global.
+    fn why(&mut self) -> i32 {
+        self.why.get(&mut self.store).i32().unwrap_or(0)
+    }
+
+    /// [`classify`] with the `why` global read now.
+    fn classify(&mut self, e: &wasmtime::Error) -> ScriptError {
+        let why = self.why();
+        classify(e, why)
+    }
+
+    /// Copies linear memory and the module's exported mutable globals.
     fn snapshot(&mut self) -> Snapshot {
         Snapshot {
             memory: self.memory.data(&self.store).to_vec(),
@@ -507,7 +750,7 @@ impl Live {
     fn save(&mut self, fuel: u64) -> Option<Vec<u8>> {
         let f = self.save_state.clone()?;
         self.store.data_mut().leave();
-        self.store.set_fuel(fuel).ok()?;
+        self.begin(fuel).ok()?;
         let packed = f.call(&mut self.store, ()).ok()? as u64;
         let (ptr, len) = ((packed >> 32) as usize, (packed & 0xFFFF_FFFF) as usize);
         if len > MAX_STATE_BYTES {
@@ -522,7 +765,6 @@ impl Live {
         let Some(restore) = self.restore_state.clone() else {
             return Ok(());
         };
-        let fail = |e: wasmtime::Error| classify(&e);
         self.store.data_mut().leave();
         // `blob.len()` ≤ MAX_STATE_BYTES, so it fits an i32.
         let len = blob.len() as i32;
@@ -532,8 +774,11 @@ impl Live {
             let Some(alloc) = self.alloc_state.clone() else {
                 return Ok(());
             };
-            self.store.set_fuel(fuel).map_err(load)?;
-            let p = alloc.call(&mut self.store, len).map_err(fail)?;
+            self.begin(fuel).map_err(load)?;
+            let p = match alloc.call(&mut self.store, len) {
+                Ok(p) => p,
+                Err(e) => return Err(self.classify(&e)),
+            };
             let start = p as u32 as usize;
             let data = self.memory.data_mut(&mut self.store);
             let dst = start
@@ -547,63 +792,11 @@ impl Live {
             dst.copy_from_slice(blob);
             p
         };
-        self.store.set_fuel(fuel).map_err(load)?;
-        restore.call(&mut self.store, (ptr, len)).map_err(fail)
-    }
-}
-
-/// Lengths of every command list at the start of a callback, so a faulting
-/// callback's commands can be dropped (allocation-free).
-#[cfg(feature = "wasmtime")]
-struct QueueMark {
-    lens: [usize; 11],
-    gi_tint: Option<[f32; 4]>,
-    overflow: u32,
-}
-
-#[cfg(feature = "wasmtime")]
-impl QueueMark {
-    fn new(q: &HostCommandQueue, overflow: u32) -> Self {
-        Self {
-            lens: [
-                q.coil_pulses.len(),
-                q.coil_holds.len(),
-                q.magnets.len(),
-                q.zippers.len(),
-                q.diverters.len(),
-                q.ball_spawns.len(),
-                q.lamps.len(),
-                q.scores.len(),
-                q.display_scenes.len(),
-                q.sounds.len(),
-                q.persist_writes.len(),
-            ],
-            gi_tint: q.gi_tint,
-            overflow,
+        self.begin(fuel).map_err(load)?;
+        match restore.call(&mut self.store, (ptr, len)) {
+            Ok(()) => Ok(()),
+            Err(e) => Err(self.classify(&e)),
         }
-    }
-
-    /// Drops what the callback queued. Every coil named by a dropped hold
-    /// command is marked held, so the tilt release that follows emits
-    /// `(coil, false)` for it (as in the Lua backend).
-    fn rollback(&self, q: &mut HostCommandQueue, book: &mut host::Book) {
-        let l = &self.lens;
-        for &(coil, _) in &q.coil_holds[l[1].min(q.coil_holds.len())..] {
-            book.set_held(coil, true);
-        }
-        book.overflow = self.overflow;
-        q.coil_pulses.truncate(l[0]);
-        q.coil_holds.truncate(l[1]);
-        q.magnets.truncate(l[2]);
-        q.zippers.truncate(l[3]);
-        q.diverters.truncate(l[4]);
-        q.ball_spawns.truncate(l[5]);
-        q.lamps.truncate(l[6]);
-        q.scores.truncate(l[7]);
-        q.display_scenes.truncate(l[8]);
-        q.sounds.truncate(l[9]);
-        q.persist_writes.truncate(l[10]);
-        q.gi_tint = self.gi_tint;
     }
 }
 
@@ -672,40 +865,36 @@ impl WasmScriptBackend {
     /// Checks the size limits, then compiles and validates `bytes`
     /// (imports, exports, declared sizes against `cfg`) without
     /// instantiating it. May run on any thread.
+    ///
+    /// Every module is instrumented (#173 KP-079, D10): after the ABI
+    /// checks on the original binary, [`instrument::instrument`] rewrites it
+    /// with its own fuel counter and weighted call-depth counter, and the
+    /// rewritten module is what wasmtime compiles and runs. A module the
+    /// rewrite refuses is `Load("instrumentation: ...")`.
     pub fn prepare(bytes: &[u8], cfg: WasmConfig) -> Result<PreparedModule, ScriptError> {
         let engine = engine()?;
         let (bin, usage) = precheck(bytes)?;
-        let module = Module::from_binary(engine, &bin).map_err(|e| load(format_args!("{e:#}")))?;
-        for imp in module.imports() {
-            let ok = imp.module() == host::MODULE
-                && host::IMPORTS
-                    .iter()
-                    .any(|(n, p, r)| *n == imp.name() && func_is(&imp.ty(), p, r));
-            if !ok {
-                return Err(load(format_args!(
-                    "unsupported import {}::{} (only the pinball API is available)",
-                    imp.module(),
-                    imp.name()
-                )));
-            }
-        }
-        for (name, required, params, results) in EXPORTS {
-            match module.get_export(name) {
-                None if *required => return Err(load(format_args!("missing export {name}"))),
-                None => {}
-                Some(ty) if func_is(&ty, params, results) => {}
-                Some(_) => return Err(load(format_args!("export {name} has the wrong type"))),
-            }
-        }
-        match module.get_export("memory") {
-            Some(ExternType::Memory(_)) => {}
-            Some(_) => return Err(load("export memory is not a memory")),
-            None => return Err(load("missing export memory")),
-        }
-        check_resources(&module, &cfg)?;
+        // #170 KP-076: the ABI checks are engine-neutral (wasmparser).
+        let resources = abi::check_module(&bin)?;
+        abi::check_resources(&resources, &cfg)?;
+        // The rewrite caps memories at its own 2 MiB; the cap here is
+        // `cfg.memory_limit_bytes` (StoreLimits), as before (#173 KP-079):
+        // the rewrite sees initial sizes clamped to its cap and the output
+        // gets the original memory section back.
+        let rewrite_input = memory::clamp_initial(&bin).map_err(load)?;
+        let out = instrument::instrument(
+            &rewrite_input,
+            &instrument::Config::engine(cfg.fuel_per_callback),
+        )
+        .map_err(|e| load(format_args!("instrumentation: {e}")))?;
+        let bytes = memory::restore_section(&out.bytes, &bin).map_err(load)?;
+        let module =
+            Module::from_binary(engine, &bytes).map_err(|e| load(format_args!("{e:#}")))?;
         Ok(PreparedModule {
             module,
             init_fuel: usage.init_fuel,
+            resources,
+            names: out.names,
         })
     }
 
@@ -735,7 +924,7 @@ impl WasmScriptBackend {
             }
             return Err(e);
         }
-        new.store.data_mut().book = self.live.store.data().book.clone();
+        new.store.data_mut().core.book = self.live.store.data().core.book.clone();
         self.live = new;
         self.faulted = false;
         // The new instance starts with a full allowance, also when the swap
@@ -756,7 +945,7 @@ impl WasmScriptBackend {
 
     /// Commands dropped because their queue was full, since construction.
     pub fn overflow_count(&self) -> u32 {
-        self.live.store.data().book.overflow
+        self.live.store.data().core.book.overflow
     }
 
     /// The error behind the most recent fault, if any.
@@ -779,7 +968,7 @@ impl WasmScriptBackend {
         // Tilt releases still owed from a fault keep draining even after a
         // reload has cleared `faulted`; they go ahead of the callback's own
         // commands and outside its rollback mark.
-        let book = &mut live.store.data_mut().book;
+        let book = &mut live.store.data_mut().core.book;
         if book.releases_pending() {
             book.drain_releases(ctx.cmd);
         }
@@ -795,7 +984,7 @@ impl WasmScriptBackend {
             if self.tick_budget.is_exhausted() {
                 // Nothing left this tick: a budget fault without calling the
                 // guest (it queued nothing, so there is nothing to drop).
-                live.store.data_mut().book.release_holds(ctx.cmd);
+                live.store.data_mut().core.book.release_holds(ctx.cmd);
                 self.faulted = true;
                 self.fault_count = self.fault_count.saturating_add(1);
                 self.last_error = Some(ScriptError::BudgetExceeded);
@@ -803,19 +992,22 @@ impl WasmScriptBackend {
             }
             fuel = self.tick_budget.grant(fuel);
         }
-        let mark = QueueMark::new(ctx.cmd, live.store.data().book.overflow);
+        let mark = QueueMark::new(ctx.cmd, live.store.data().core.book.overflow);
         let mut used = 0;
-        let r = live.store.set_fuel(fuel).and_then(|()| {
+        let mut why = 0;
+        let r = live.begin(fuel).and_then(|()| {
             live.store.data_mut().enter(ctx);
             let r = match entry {
                 Entry::Init => live.on_init.call(&mut live.store, ()),
                 Entry::Tick => live.on_tick.call(&mut live.store, ()),
                 Entry::Switch(id, closed) => live.on_switch.call(&mut live.store, (id, closed)),
             };
-            // The exact fuel the call used, read before the store is touched
-            // again (host-side charges are already deducted from it; a call
-            // that ran out used its whole grant).
-            used = fuel.saturating_sub(live.store.get_fuel().unwrap_or(0));
+            // The exact fuel the call used, from the instrumentation's fuel
+            // global read before the store is touched again (host-side
+            // charges are already deducted from it; it is clamped at 0, so
+            // a call that ran out used its whole grant).
+            used = fuel.saturating_sub(live.fuel_left());
+            why = live.why();
             live.store.data_mut().leave();
             r
         });
@@ -823,12 +1015,12 @@ impl WasmScriptBackend {
             self.tick_budget.consume(used);
         }
         if let Err(e) = r {
-            let book = &mut live.store.data_mut().book;
+            let book = &mut live.store.data_mut().core.book;
             mark.rollback(ctx.cmd, book);
             book.release_holds(ctx.cmd);
             self.faulted = true;
             self.fault_count = self.fault_count.saturating_add(1);
-            self.last_error = Some(classify(&e));
+            self.last_error = Some(classify(&e, why));
         }
     }
 }
@@ -859,7 +1051,7 @@ impl TableScriptBackend for WasmScriptBackend {
 #[cfg(all(test, feature = "wasmtime"))]
 mod tests {
     use super::*;
-    use pin_core::{HostView, Pcg32, SeedableRng};
+    use pin_core::{HostCommandQueue, HostView, Pcg32, SeedableRng};
 
     const BASE: &str = r#"(module
       (import "pinball" "hold_coil" (func $hold (param i32 i32)))
@@ -930,8 +1122,13 @@ mod tests {
         );
     }
 
-    /// Fuel left after instantiating `wat` with `fuel`: what wasmtime's
-    /// start-up code left for the start function.
+    /// Fuel left after instantiating `wat` with `fuel`, as native wasmtime
+    /// counts it: the instrumentation's fuel global after the start
+    /// function (which starts at `fuel - 1`, wasmtime's charge for calling
+    /// it), or the whole `fuel` when there is no start function (#173
+    /// KP-079: the same numbers the store's fuel gave before). Without a
+    /// start function it also checks that instantiation took exactly
+    /// `init_fuel` from the engine's fuel (the backstop).
     fn start_budget(wat: &str, fuel: u64) -> Result<u64, ScriptError> {
         let cfg = WasmConfig {
             memory_limit_bytes: 16 << 20,
@@ -939,8 +1136,14 @@ mod tests {
         };
         let m = WasmScriptBackend::prepare(wat.as_bytes(), cfg)?;
         let names = Arc::new(IdTables::new(&NameTables::default()));
-        let live = Live::new(&m, &names, &cfg)?;
-        live.store.get_fuel().map_err(load)
+        let mut live = Live::new(&m, &names, &cfg)?;
+        let left = live.fuel_left();
+        if m.names.start.is_some() {
+            return Ok(left);
+        }
+        assert_eq!(left, fuel - 1, "the fuel global starts at budget - 1");
+        assert_eq!(live.store.get_fuel().unwrap(), backstop(fuel), "{wat:.80}");
+        Ok(left + 1)
     }
 
     /// D9 (macOS CI regression): segment initialisation is metered code on
@@ -984,9 +1187,6 @@ mod tests {
             "(elem (i32.const 0) func $f) (elem (i32.const 1) funcref (ref.func $f)) \
              (elem (i32.const 2) func $f $f)"
                 .to_owned(),
-            "(table $e 8 externref) (elem (i32.const 0) func $f) \
-             (elem (table $e) (i32.const 0) externref (ref.null extern)) (elem (i32.const 4) func $f)"
-                .to_owned(),
             // KP-047 (SPEC 4.5): an expression-form segment is never
             // precomputed, even with no items: it costs its offset
             // expression and ends the precomputed run.
@@ -1002,8 +1202,6 @@ mod tests {
             "(global funcref (ref.func $f))".to_owned(),
             "(global funcref (ref.null func))".to_owned(),
             "(global (mut funcref) (ref.null func))".to_owned(),
-            "(global externref (ref.null extern))".to_owned(),
-            "(global (mut externref) (ref.null extern)) (global funcref (ref.func $f))".to_owned(),
             "(global i32 (i32.const 7))".to_owned(),
             "(global (mut i64) (i64.const 7)) (global f32 (f32.const 1)) \
              (global f64 (f64.const 1))"
@@ -1015,6 +1213,22 @@ mod tests {
         for segs in &exact {
             for fuel in [1, 5000, 100_000] {
                 assert_eq!(start_budget(&module(segs), fuel), Ok(fuel), "{:.80}", segs);
+            }
+        }
+        // #173 KP-079: `externref` modules are refused by the
+        // instrumentation (DECISIONS "#171 KP-077 — Exact SSA emulation for
+        // bulk-size constants; externref rejected"); they were measured here
+        // before every module was instrumented.
+        let externref = [
+            "(table $e 8 externref) (elem (i32.const 0) func $f) \
+             (elem (table $e) (i32.const 0) externref (ref.null extern)) (elem (i32.const 4) func $f)",
+            "(global externref (ref.null extern))",
+            "(global (mut externref) (ref.null extern)) (global funcref (ref.func $f))",
+        ];
+        for segs in externref {
+            match start_budget(&module(segs), 5000) {
+                Err(ScriptError::Load(m)) => assert!(m.starts_with("instrumentation: "), "{m}"),
+                other => panic!("{segs}: {other:?}"),
             }
         }
         // The start function itself is charged to the budget as before.
@@ -1206,7 +1420,7 @@ mod tests {
         let fuel = std::cell::Cell::new(0);
         at(&mut b, 0, |b, ctx| {
             b.on_init(ctx);
-            fuel.set(b.live.store.get_fuel().unwrap());
+            fuel.set(b.live.fuel_left());
         });
         assert!(!b.is_faulted(), "{:?}", b.last_error());
         let init_cost = WasmConfig::default().fuel_per_callback - fuel.get();
@@ -1335,14 +1549,708 @@ mod tests {
         }
     }
 
+    // ---- production fuel per callback (#173 KP-079, acceptance 2) ----
+
+    /// The name tables of `tables/<table>/table.toml`, by a line scan:
+    /// every `[[kind]]` entry's `id` with its `number` (its 1-based position
+    /// when it has none), the `[balls] profiles` and `[persist] keys` lists
+    /// in order.
+    fn production_names(table: &str) -> NameTables {
+        let path = format!(
+            "{}/../../tables/{table}/table.toml",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let text = std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let mut entries: Vec<(String, String, Option<u16>)> = Vec::new();
+        let mut lists: Vec<(String, Vec<String>)> = Vec::new();
+        let mut section = String::new();
+        for line in text.lines() {
+            let line = line.trim();
+            if let Some(s) = line.strip_prefix("[[") {
+                section = s.trim_end_matches("]]").to_owned();
+                entries.push((section.clone(), String::new(), None));
+                continue;
+            }
+            if let Some(s) = line.strip_prefix('[') {
+                section = s.trim_end_matches(']').to_owned();
+                continue;
+            }
+            let Some((k, v)) = line.split_once('=') else {
+                continue;
+            };
+            let (k, v) = (k.trim(), v.trim());
+            match (section.as_str(), k) {
+                ("balls", "profiles") | ("persist", "keys") => {
+                    let items = v.split('"').skip(1).step_by(2).map(str::to_owned);
+                    lists.push((section.clone(), items.collect()));
+                }
+                (_, "id") => {
+                    if let Some(e) = entries.last_mut() {
+                        e.1 = v.trim_matches('"').to_owned();
+                    }
+                }
+                (_, "number") => {
+                    if let Some(e) = entries.last_mut() {
+                        e.2 = v.parse().ok();
+                    }
+                }
+                _ => {}
+            }
+        }
+        let kind = |k: &str| -> Vec<(String, u16)> {
+            let mut pos = 0u16;
+            entries
+                .iter()
+                .filter(|e| e.0 == k)
+                .map(|e| {
+                    pos += 1;
+                    (e.1.clone(), e.2.unwrap_or(pos))
+                })
+                .collect()
+        };
+        let list = |k: &str| -> Vec<(String, u16)> {
+            lists
+                .iter()
+                .filter(|l| l.0 == k)
+                .flat_map(|l| l.1.iter().cloned().zip(0u16..))
+                .collect()
+        };
+        use pin_core::ids as id;
+        fn conv<T>(v: Vec<(String, u16)>, f: impl Fn(u16) -> T) -> Vec<(String, T)> {
+            v.into_iter().map(|(n, i)| (n, f(i))).collect()
+        }
+        NameTables {
+            switches: conv(kind("switches"), id::SwitchId),
+            coils: conv(kind("coils"), id::CoilId),
+            lamps: conv(kind("lamps"), id::LampId),
+            magnets: conv(kind("magnets"), id::MagnetId),
+            diverters: conv(kind("diverters"), id::DiverterId),
+            flippers: conv(kind("flippers"), id::FlipperId),
+            dispensers: conv(kind("dispensers"), id::DispenserId),
+            profiles: conv(list("balls"), id::ProfileId),
+            sounds: conv(kind("sounds"), id::SoundId),
+            scenes: conv(kind("scenes"), id::SceneId),
+            persist: conv(list("persist"), id::PersistKey),
+        }
+    }
+
+    /// Fuel left in the live instance after its last guest call.
+    fn fuel_left(b: &mut WasmScriptBackend) -> u64 {
+        b.live.fuel_left()
+    }
+
+    /// The scripted run of acceptance 2: `on_init`, then 200 ticks, each
+    /// with 0..=3 switch edges (seeded: table switches and cabinet inputs
+    /// 1..=8) then `on_tick`, at [`WasmConfig::engine`]. Returns the fuel
+    /// every callback used, in call order (`u64::MAX` marks a fault).
+    fn production_run(table: &str) -> Vec<u64> {
+        let path = format!(
+            "{}/../../tables/{table}/rules.wasm",
+            env!("CARGO_MANIFEST_DIR")
+        );
+        let bin = std::fs::read(&path).unwrap_or_else(|e| panic!("{path}: {e}"));
+        let names = production_names(table);
+        let cfg = WasmConfig::engine();
+        let mut b = WasmScriptBackend::new(&bin, &names, cfg).unwrap();
+        let mut numbers: Vec<u16> = names.switches.iter().map(|s| s.1.0).collect();
+        numbers.extend(1..=8);
+        let mut pick = Pcg32::seed_from_u64(0x0173_0173);
+        let mut view = HostView::default();
+        let mut rng = Pcg32::seed_from_u64(7);
+        let mut out = Vec::new();
+        let mut cmd = HostCommandQueue::default();
+        b.on_init(&mut HostCtx {
+            view: &view,
+            rng: &mut rng,
+            cmd: &mut cmd,
+        });
+        out.push(cfg.fuel_per_callback - fuel_left(&mut b));
+        for tick in 1..=200u64 {
+            view.tick = tick;
+            view.balls_in_play = u8::from(tick > 20);
+            let edges = pick.next_u32() % 4;
+            let mut cbs: Vec<Option<(u16, bool)>> = Vec::new();
+            for _ in 0..edges {
+                let x = pick.next_u32();
+                let sw = numbers[(x as usize >> 1) % numbers.len()];
+                let (w, bit) = (usize::from(sw / 64), sw % 64);
+                view.switches[w] ^= 1 << bit;
+                cbs.push(Some((sw, view.switches[w] & (1 << bit) != 0)));
+            }
+            cbs.push(None);
+            for cb in cbs {
+                let mut cmd = HostCommandQueue::default();
+                let mut ctx = HostCtx {
+                    view: &view,
+                    rng: &mut rng,
+                    cmd: &mut cmd,
+                };
+                b.tick_budget.begin_tick(tick);
+                let before = b.tick_budget.left();
+                let grant = b.tick_budget.grant(cfg.fuel_per_callback);
+                match cb {
+                    Some((sw, closed)) => {
+                        let e = if closed {
+                            SwitchEdge::Closed
+                        } else {
+                            SwitchEdge::Opened
+                        };
+                        b.on_switch_edge(SwitchId(sw), e, &mut ctx);
+                    }
+                    None => b.on_tick(&mut ctx),
+                }
+                // D10 item 2: the engine's fuel stays far from its
+                // backstop (at most half of it used).
+                let engine = backstop(grant) - b.live.store.get_fuel().unwrap();
+                assert!(
+                    engine.saturating_mul(2) <= backstop(grant),
+                    "{table}: {engine}"
+                );
+                out.push(if b.is_faulted() {
+                    u64::MAX
+                } else {
+                    before - b.tick_budget.left()
+                });
+            }
+        }
+        out
+    }
+
+    /// FNV-1a-style digest of a fuel list.
+    fn fuel_digest(v: &[u64]) -> u64 {
+        v.iter().fold(0xcbf2_9ce4_8422_2325u64, |h, x| {
+            (h ^ x).wrapping_mul(0x0000_0100_0000_01b3)
+        })
+    }
+
+    /// #173 KP-079 acceptance 2, REQ-WEB-006: production fuel per callback
+    /// is unchanged by running the instrumented module. The constants were
+    /// recorded with this same scripted run on the backend before it
+    /// instrumented modules (base 0c254b6, store fuel): callbacks, total
+    /// fuel and a digest of every callback's fuel in call order.
+    #[test]
+    fn production_fuel_per_callback_is_unchanged_req_web_006() {
+        for (table, n, sum, digest) in [
+            ("apex_circuit", 533, 2_030_056, 0x23a8_e493_8bdb_d445),
+            ("sky_deck", 533, 1_029_185, 0xeea7_325a_d9dc_14da),
+        ] {
+            let v = production_run(table);
+            assert!(!v.contains(&u64::MAX), "{table}: a callback faulted");
+            assert_eq!(
+                (v.len(), v.iter().sum::<u64>(), fuel_digest(&v)),
+                (n, sum, digest),
+                "{table}: {v:?}"
+            );
+        }
+    }
+
+    /// Engine fuel and rewrite fuel one `on_tick` used: (`engine`,
+    /// `rewrite`, faulted).
+    fn engine_vs_rewrite(b: &mut WasmScriptBackend, tick: u64) -> (u64, u64, bool) {
+        let fuel = b.cfg.fuel_per_callback.min(TICK_BUDGET_UNITS);
+        tick_at(b, tick);
+        let engine = backstop(fuel) - b.live.store.get_fuel().unwrap();
+        (engine, fuel - b.live.fuel_left(), b.is_faulted())
+    }
+
+    /// Modules for the backstop measurement: `on_tick` runs `body` with
+    /// helpers `$e` (empty), `$p` (8 params) and an `id_of` import.
+    fn ratio_wat(body: &str) -> String {
+        format!(
+            r#"(module
+              (import "pinball" "id_of" (func $id_of (param i32 i32 i32) (result i32)))
+              (import "pinball" "tick" (func $tick (result i64)))
+              (memory (export "memory") 1)
+              (table $t 65536 funcref)
+              (type $v (func))
+              (func $e)
+              (func $p (param i32 i32 i32 i32 i32 i32 i32 i32))
+              (elem (i32.const 0) func $e)
+              (func (export "on_init"))
+              (func (export "on_tick") (local $i i32) {body})
+              (func (export "on_switch_edge") (param i32 i32)))"#
+        )
+    }
+
+    /// On-tick bodies for the backstop test: spins, calls, host calls,
+    /// bulk operations and the shapes with the most uncharged
+    /// instrumentation per fuel unit (empty loop headers, each carrying a
+    /// fuel check; 1 446 sequential loops is the most the pre-scan's
+    /// branch-work limit admits in one function).
+    fn backstop_bodies() -> Vec<String> {
+        let mut v: Vec<String> = [
+            "(loop $l (br $l))",
+            "(loop $l (local.set $i (i32.add (local.get $i) (i32.const 1))) (br_if $l (i32.const 1)))",
+            "(loop $l (call $e) (br $l))",
+            "(loop $l (call $p (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0) \
+             (i32.const 0) (i32.const 0) (i32.const 0) (i32.const 0)) (br $l))",
+            "(loop $l (call_indirect (type $v) (i32.const 0)) (br $l))",
+            "(loop $l (drop (call $tick)) (br $l))",
+            "(loop $l (drop (call $id_of (i32.const 0) (i32.const 0) (i32.const 0))) (br $l))",
+            "(loop $l (if (local.get $i) (then)) (br $l))",
+            "(loop $l (block (block (block (br 2)))) (br $l))",
+            "(loop $l (memory.fill (i32.const 0) (i32.const 1) (i32.const 65536)) (br $l))",
+            "(loop $l (memory.copy (i32.const 0) (i32.const 300) (local.get $i)) \
+             (local.set $i (i32.const 200)) (br $l))",
+            "(loop $l (table.fill $t (i32.const 0) (ref.null func) (i32.const 65536)) (br $l))",
+            "(loop $l (drop (memory.grow (i32.const 0))) (br $l))",
+        ]
+        .map(str::to_owned)
+        .to_vec();
+        v.push(format!("(loop $l {} (br $l))", "(loop)".repeat(1446)));
+        v.push(format!(
+            "(loop $l {}{} (br $l))",
+            "(loop ".repeat(31),
+            ")".repeat(31)
+        ));
+        v
+    }
+
+    /// D10, #173 KP-079 item 2: wasmtime's own fuel is only a backstop.
+    /// For every shape above and budgets from 1 to the engine's, the
+    /// rewrite's fuel kills the callback (`why == WHY_FUEL`, the whole
+    /// grant used) while the engine used at most half its backstop (the
+    /// 2x margin), so the backstop never fires first.
+    #[test]
+    fn engine_fuel_backstop_never_fires_first_d10() {
+        let mut worst = 0u64;
+        for budget in [1u64, 1000, 100_000] {
+            for body in backstop_bodies() {
+                let cfg = WasmConfig {
+                    memory_limit_bytes: 2 << 20,
+                    fuel_per_callback: budget,
+                };
+                let mut b = WasmScriptBackend::new(
+                    ratio_wat(&body).as_bytes(),
+                    &NameTables::default(),
+                    cfg,
+                )
+                .unwrap_or_else(|e| panic!("{body:.60}: {e:?}"));
+                let (engine, rewrite, faulted) = engine_vs_rewrite(&mut b, 1);
+                assert!(faulted, "{body:.60}");
+                assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+                // The rewrite's fuel ran out (its own check, or a host
+                // charge that emptied it), not the engine's.
+                assert_eq!(b.live.fuel_left(), 0, "the rewrite killed {body:.60}");
+                assert_eq!(rewrite, budget, "{body:.60}");
+                assert!(
+                    engine.saturating_mul(2) <= backstop(budget),
+                    "{body:.60} at {budget}: engine fuel {engine}"
+                );
+                worst = worst.max(engine / budget);
+            }
+        }
+        assert!(worst * 2 <= BACKSTOP_FUEL_MULTIPLE, "worst ratio {worst}");
+    }
+
+    /// D10: a backstop trap (wasmtime's own fuel running out first, with
+    /// `why` still 0) still classifies as `BudgetExceeded`.
+    #[test]
+    fn backstop_trap_is_a_budget_fault_d10() {
+        let mut b = WasmScriptBackend::new(
+            ratio_wat("(loop $l (br $l))").as_bytes(),
+            &NameTables::default(),
+            WasmConfig::engine(),
+        )
+        .unwrap();
+        let live = &mut b.live;
+        live.begin(100_000).unwrap();
+        live.store.set_fuel(50).unwrap();
+        let e = live.on_tick.call(&mut live.store, ()).unwrap_err();
+        assert_eq!(live.why(), 0);
+        assert!(live.fuel_left() > 0, "the rewrite's fuel was not used up");
+        assert_eq!(live.classify(&e), ScriptError::BudgetExceeded);
+    }
+
+    // ---- the instrumented module (#173 KP-079, D10, REQ-WEB-006) ----
+
+    /// Entry points every test module below needs.
+    const ENTRY: &str = r#"(memory (export "memory") 1)
+        (func (export "on_init")) (func (export "on_tick"))
+        (func (export "on_switch_edge") (param i32 i32))"#;
+
+    fn edge_ok(b: &mut WasmScriptBackend, tick: u64, id: u16) -> bool {
+        edge(b, tick, id, true);
+        !b.is_faulted()
+    }
+
+    /// D10, REQ-WEB-006: every module is instrumented before it is
+    /// compiled (the compiled module exports the instrumentation's
+    /// globals and helpers); a module the rewrite refuses is
+    /// `Load("instrumentation: ...")`; invalid bytes stay a load error.
+    #[test]
+    fn every_module_is_instrumented_d10() {
+        let m = WasmScriptBackend::prepare(BASE.as_bytes(), WasmConfig::engine()).unwrap();
+        assert_eq!(m.names.fuel, "__khz_fuel");
+        assert_eq!(m.names.start, None);
+        let exports: Vec<&str> = m.module.exports().map(|e| e.name()).collect();
+        for name in [&m.names.fuel, &m.names.why, &m.names.depth, &m.names.begin] {
+            assert!(exports.contains(&name.as_str()), "{name}: {exports:?}");
+        }
+        assert!(matches!(
+            WasmScriptBackend::prepare(b"\0asm\x01\0\0\0garbage", WasmConfig::engine()),
+            Err(ScriptError::Load(_))
+        ));
+        assert!(matches!(
+            WasmScriptBackend::prepare(b"(module", WasmConfig::engine()),
+            Err(ScriptError::Load(_))
+        ));
+        let externref = format!("(module (global externref (ref.null extern)) {ENTRY})");
+        match WasmScriptBackend::prepare(externref.as_bytes(), WasmConfig::engine()) {
+            Err(ScriptError::Load(msg)) => assert!(msg.starts_with("instrumentation: "), "{msg}"),
+            other => panic!("{other:?}"),
+        }
+        // Hot reload goes through the same path.
+        let mut b = cost_backend(WasmConfig::engine());
+        assert!(matches!(
+            b.apply_reload(externref.as_bytes()),
+            Err(ScriptError::Load(msg)) if msg.starts_with("instrumentation: ")
+        ));
+        b.apply_reload(BASE.as_bytes()).unwrap();
+        assert!(b.live.fuel.get(&mut b.live.store).i64().is_some());
+        tick_at(&mut b, 1);
+        assert!(b.live.fuel_left() < WasmConfig::engine().fuel_per_callback);
+    }
+
+    /// The recursion module of the depth-counter spec (#172):
+    /// `on_switch_edge(n, _)` calls `$r(n)`, which keeps `locals` loaded
+    /// i32 locals live across its self-call `$r(n - 1)`.
+    fn recursion_wat(locals: u32) -> String {
+        use std::fmt::Write as _;
+        let mut body = String::new();
+        for i in 1..=locals {
+            let _ = write!(
+                body,
+                "(local.set {i} (i32.load offset={} (i32.const 0)))",
+                (i % 8000) * 4
+            );
+        }
+        body.push_str("(if (local.get 0) (then (call $r (i32.sub (local.get 0) (i32.const 1)))))");
+        let mut sum = "(local.get 0)".to_owned();
+        for i in 1..=locals {
+            sum = format!("(i32.add {sum} (local.get {i}))");
+        }
+        let _ = write!(body, "(global.set $g {sum})");
+        let decl = if locals > 0 {
+            format!("(local {})", "i32 ".repeat(locals as usize))
+        } else {
+            String::new()
+        };
+        format!(
+            r#"(module
+              (memory (export "memory") 1)
+              (global $g (mut i32) (i32.const 0))
+              (func $r (param i32) {decl} {body})
+              (func (export "on_init"))
+              (func (export "on_tick"))
+              (func (export "on_switch_edge") (param i32 i32) (call $r (local.get 0))))"#
+        )
+    }
+
+    /// SPEC §3.4, REQ-WEB-006 (acceptance 4): through the backend, the
+    /// recursion completes for exactly n ≤ 2 338 / 711 / 229 / 78 / 15
+    /// frames with 0 / 16 / 64 / 200 / 1 000 live locals; one more frame,
+    /// and unbounded recursion, fault with the depth counter's error
+    /// (never wasmtime's own stack-overflow trap), on a thread with only
+    /// `MIN_HOST_STACK_BYTES` of stack.
+    #[test]
+    fn depth_counter_decides_the_stack_kill_point_spec_3_4() {
+        std::thread::Builder::new()
+            .stack_size(MIN_HOST_STACK_BYTES)
+            .spawn(|| {
+                for (locals, max) in [
+                    (0u32, 2_338u16),
+                    (16, 711),
+                    (64, 229),
+                    (200, 78),
+                    (1_000, 15),
+                ] {
+                    let wat = recursion_wat(locals);
+                    let new = || {
+                        WasmScriptBackend::new(
+                            wat.as_bytes(),
+                            &NameTables::default(),
+                            WasmConfig::default(),
+                        )
+                        .unwrap()
+                    };
+                    let mut b = new();
+                    assert!(edge_ok(&mut b, 1, max), "L = {locals}: n = {max}");
+                    assert!(edge_ok(&mut b, 2, max), "L = {locals}: n = {max} again");
+                    for n in [max + 1, u16::MAX] {
+                        let mut b = new();
+                        assert!(!edge_ok(&mut b, 1, n), "L = {locals}: n = {n}");
+                        assert_eq!(
+                            b.last_error(),
+                            Some(&ScriptError::Runtime(DEPTH_FAULT.into())),
+                            "L = {locals}: n = {n}"
+                        );
+                        assert_eq!(b.live.why(), WHY_DEPTH);
+                    }
+                }
+            })
+            .unwrap()
+            .join()
+            .expect("no host stack overflow");
+    }
+
+    /// #173 KP-079 item 3: the `why` global classifies faults through the
+    /// backend: the rewrite's fuel (`BudgetExceeded`), its depth counter
+    /// (the depth message) and plain traps (the trap text, `why` 0).
+    #[test]
+    fn faults_are_classified_by_why_req_web_006() {
+        let run = |tick_body: &str| {
+            let wat = format!(
+                r#"(module (memory (export "memory") 1)
+                  (func $f (call $f))
+                  (func (export "on_init")) (func (export "on_switch_edge") (param i32 i32))
+                  (func (export "on_tick") {tick_body}))"#
+            );
+            let mut b = WasmScriptBackend::new(
+                wat.as_bytes(),
+                &NameTables::default(),
+                WasmConfig::engine(),
+            )
+            .unwrap();
+            tick_at(&mut b, 1);
+            let why = b.live.why();
+            (b.last_error().cloned(), why)
+        };
+        assert_eq!(
+            run("(loop $l (br $l))"),
+            (Some(ScriptError::BudgetExceeded), WHY_FUEL)
+        );
+        assert_eq!(
+            run("(call $f)"),
+            (Some(ScriptError::Runtime(DEPTH_FAULT.into())), WHY_DEPTH)
+        );
+        match run("unreachable") {
+            (Some(ScriptError::Runtime(m)), 0) => assert!(m.contains("unreachable"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        match run("(drop (i32.div_s (i32.const 1) (i32.const 0)))") {
+            (Some(ScriptError::Runtime(m)), 0) => assert!(m.contains("divide by zero"), "{m}"),
+            other => panic!("{other:?}"),
+        }
+        assert_eq!(run(""), (None, 0));
+    }
+
+    /// S4-4, #173 KP-079 item 5: the exported start function runs right
+    /// after instantiation with the fuel global at `fuel_per_callback - 1`
+    /// and no callback charged; a fuel trap there is `BudgetExceeded`, a
+    /// depth trap or any other trap a load error.
+    #[test]
+    fn start_function_runs_with_budget_minus_one_s4_4() {
+        let module = |start: &str| {
+            format!(
+                r#"(module {ENTRY}
+                  (global $s (export "s") (mut i32) (i32.const 0))
+                  (func $f (call $f))
+                  (func $start {start} (global.set $s (i32.const 7)))
+                  (start $start))"#
+            )
+        };
+        let cfg = WasmConfig::engine();
+        let mut b =
+            WasmScriptBackend::new(module("").as_bytes(), &NameTables::default(), cfg).unwrap();
+        assert_eq!(global(&mut b, 0), 7, "the start function ran");
+        // After the start-up call's 1: `i32.const`, `global.set` and the
+        // function's own unit (as natively: see
+        // `segment_initialisation_does_not_spend_the_start_budget`).
+        assert_eq!(b.live.fuel_left(), cfg.fuel_per_callback - 1 - 3);
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS);
+        assert_eq!(b.live.depth.get(&mut b.live.store).i32(), Some(0));
+        let load = |s: &str| {
+            WasmScriptBackend::new(module(s).as_bytes(), &NameTables::default(), cfg).map(drop)
+        };
+        assert_eq!(load("(loop $l (br $l))"), Err(ScriptError::BudgetExceeded));
+        assert_eq!(
+            load("(call $f)"),
+            Err(ScriptError::Load(DEPTH_FAULT.into()))
+        );
+        assert!(
+            matches!(load("unreachable"), Err(ScriptError::Load(m)) if m.contains("unreachable"))
+        );
+    }
+
+    /// SPEC §3.4, #173 KP-079 item 6: `id_of` charges exactly `len + 1`
+    /// through the instrumentation's fuel global inside a callback, and a
+    /// charge above what is left empties it and is a budget fault.
+    #[test]
+    fn id_of_charges_the_fuel_global_spec_3_4() {
+        let module = |len: u32| {
+            format!(
+                r#"(module
+                  (import "pinball" "id_of" (func $id_of (param i32 i32 i32) (result i32)))
+                  (memory (export "memory") 1)
+                  (data (i32.const 16) "kick_left")
+                  (func (export "on_init")) (func (export "on_switch_edge") (param i32 i32))
+                  (func (export "on_tick")
+                    (drop (call $id_of (i32.const 1) (i32.const 16) (i32.const {len})))))"#
+            )
+        };
+        let names = NameTables {
+            coils: vec![("kick".into(), CoilId(12))],
+            ..NameTables::default()
+        };
+        let cost = |len: u32, fuel: u64| {
+            let cfg = WasmConfig {
+                memory_limit_bytes: 2 << 20,
+                fuel_per_callback: fuel,
+            };
+            let mut b = WasmScriptBackend::new(module(len).as_bytes(), &names, cfg).unwrap();
+            tick_at(&mut b, 1);
+            let left = b.live.fuel_left();
+            (
+                b.last_error().cloned(),
+                TICK_BUDGET_UNITS - b.tick_budget.left(),
+                left,
+            )
+        };
+        let (e4, used4, left4) = cost(4, 100_000);
+        let (e9, used9, _) = cost(9, 100_000);
+        assert_eq!((e4, e9), (None, None));
+        assert_eq!(used9 - used4, 5, "one unit per name byte");
+        assert_eq!(left4, 100_000 - used4, "charged to the fuel global");
+        // Smallest budget that completes; one less is a budget fault with
+        // the fuel global emptied by the host.
+        let min = (1..200u64).find(|f| cost(4, *f).0.is_none()).unwrap();
+        assert_eq!(min, used4);
+        assert_eq!(
+            cost(4, min - 1),
+            (Some(ScriptError::BudgetExceeded), min - 1, 0)
+        );
+    }
+
+    /// #173 KP-079 item 7: `snapshot` / `roll_back` cover the module's own
+    /// exported mutable globals (also one named like the
+    /// instrumentation's, which the rewrite then renames) and never the
+    /// instrumentation's fuel, why and depth globals.
+    #[test]
+    fn snapshot_skips_instrumentation_globals() {
+        let wat = format!(
+            r#"(module {ENTRY}
+              (global (export "__khz_fuel") (mut i64) (i64.const 5))
+              (global (export "g") (mut i32) (i32.const 6))
+              (global (export "k") i32 (i32.const 1)))"#
+        );
+        let m = WasmScriptBackend::prepare(wat.as_bytes(), WasmConfig::engine()).unwrap();
+        assert_eq!(m.names.fuel, "__khz_fuel_1");
+        let ids = Arc::new(IdTables::new(&NameTables::default()));
+        let mut live = Live::new(&m, &ids, &WasmConfig::engine()).unwrap();
+        assert_eq!(live.globals.len(), 2, "the module's two mutable globals");
+        let snap = live.snapshot();
+        assert_eq!(snap.globals.len(), 2);
+        for g in live.globals.clone() {
+            let v = match g.get(&mut live.store) {
+                Val::I64(_) => Val::I64(-1),
+                _ => Val::I32(-1),
+            };
+            g.set(&mut live.store, v).unwrap();
+        }
+        live.begin(1234).unwrap();
+        live.why.set(&mut live.store, Val::I32(WHY_DEPTH)).unwrap();
+        live.roll_back(snap);
+        let own: Vec<Option<i64>> = live
+            .globals
+            .clone()
+            .into_iter()
+            .map(|g| match g.get(&mut live.store) {
+                Val::I64(v) => Some(v),
+                Val::I32(v) => Some(i64::from(v)),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(own, [Some(5), Some(6)]);
+        assert_eq!(live.fuel_left(), 1234, "fuel global untouched");
+        assert_eq!(live.why(), WHY_DEPTH, "why global untouched");
+    }
+
+    /// D10, SPEC §3.4: hot reload of instrumented modules carries state
+    /// through `save_state` / `alloc_state` / `restore_state`, each run
+    /// through the fuel global; a `restore_state` that runs out of fuel
+    /// fails the swap with `BudgetExceeded` and the old instance's module
+    /// globals are rolled back.
+    #[test]
+    fn hot_reload_carries_state_through_instrumented_hooks() {
+        let module = |restore: &str| {
+            format!(
+                r#"(module
+                  (memory (export "memory") 1)
+                  (global $n (export "n") (mut i32) (i32.const 0))
+                  (func (export "on_init"))
+                  (func (export "on_tick") (global.set $n (i32.add (global.get $n) (i32.const 1))))
+                  (func (export "on_switch_edge") (param i32 i32))
+                  (func (export "save_state") (result i64)
+                    (i32.store (i32.const 100) (global.get $n))
+                    (global.set $n (i32.const 99))
+                    (i64.or (i64.shl (i64.const 100) (i64.const 32)) (i64.const 4)))
+                  (func (export "alloc_state") (param i32) (result i32) (i32.const 200))
+                  (func (export "restore_state") (param i32 i32)
+                    {restore}
+                    (global.set $n (i32.load (local.get 0)))))"#
+            )
+        };
+        let cfg = WasmConfig::engine();
+        let mut b =
+            WasmScriptBackend::new(module("").as_bytes(), &NameTables::default(), cfg).unwrap();
+        for t in 1..=3 {
+            tick_at(&mut b, t);
+        }
+        assert_eq!(global(&mut b, 0), 3);
+        assert_eq!(
+            b.apply_reload(module("(loop $l (br $l))").as_bytes()),
+            Err(ScriptError::BudgetExceeded)
+        );
+        assert_eq!(global(&mut b, 0), 3, "save_state's change rolled back");
+        b.apply_reload(module("").as_bytes()).unwrap();
+        assert_eq!(global(&mut b, 0), 3, "state carried");
+        tick_at(&mut b, 4);
+        assert_eq!(global(&mut b, 0), 4);
+        assert!(!b.is_faulted());
+    }
+
+    proptest! {
+        /// D10 item 2: the backstop is at least `BACKSTOP_FUEL_MULTIPLE`
+        /// times the budget plus the extra, monotonic, and saturates.
+        #[test]
+        fn backstop_is_a_saturating_multiple_d10(a in any::<u64>(), b in any::<u64>()) {
+            let (lo, hi) = (a.min(b), a.max(b));
+            prop_assert!(backstop(lo) <= backstop(hi));
+            prop_assert_eq!(
+                backstop(a),
+                a.saturating_mul(BACKSTOP_FUEL_MULTIPLE).saturating_add(BACKSTOP_FUEL_EXTRA)
+            );
+            prop_assert!(backstop(a) >= BACKSTOP_FUEL_EXTRA);
+        }
+    }
+
+    /// #173 KP-079: the `why` global decides first; otherwise the trap.
     #[test]
     fn classify_errors() {
+        let unreachable = || wasmtime::Error::from(Trap::UnreachableCodeReached);
         assert_eq!(
-            classify(&Trap::OutOfFuel.into()),
+            classify(&Trap::OutOfFuel.into(), 0),
             ScriptError::BudgetExceeded
         );
         assert!(
-            matches!(classify(&wasmtime::Error::msg("x")), ScriptError::Runtime(m) if m == "x")
+            matches!(classify(&wasmtime::Error::msg("x"), 0), ScriptError::Runtime(m) if m == "x")
+        );
+        assert_eq!(
+            classify(&unreachable(), WHY_FUEL),
+            ScriptError::BudgetExceeded
+        );
+        assert_eq!(
+            classify(&unreachable(), WHY_DEPTH),
+            ScriptError::Runtime(DEPTH_FAULT.into())
+        );
+        assert!(DEPTH_FAULT.contains("stack"));
+        assert!(
+            matches!(classify(&unreachable(), 0), ScriptError::Runtime(m) if m.contains("unreachable"))
+        );
+        assert_eq!(
+            classify(&wasmtime::Error::msg("x"), 7),
+            ScriptError::Runtime("x".into())
         );
     }
 }
