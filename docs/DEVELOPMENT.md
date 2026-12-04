@@ -437,7 +437,8 @@ while the input ring has room): it checks the input ring has room, pushes the st
 event. The sim thread's trace writer (`SimTraceWriter::set_receipt_stamps`) pops one stamp per
 delivered event (buttons and axes), after the event, so the stamp is always there; `InputEvent`
 is unchanged and the pop is allocation-, lock- and I/O-free. Three columns are appended after
-`frames_to_photon` (every earlier column keeps its name and position; a row has 19 fields):
+`frames_to_photon` (every earlier column keeps its name and position; a row had 19 fields until
+#148 appended `coil_tick` as the 20th):
 `received_sdl_ns` (the stamp; `sdl_ts_ns` when there is no stamp source or the side ring is
 unexpectedly empty), `first_eligible_tick` (the first executed tick whose true drain, the SDL
 clock read when it started, is not before `received_sdl_ns` and whose end is not before
