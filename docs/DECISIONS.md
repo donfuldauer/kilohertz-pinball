@@ -12297,3 +12297,24 @@ presses) and check b failed too. No measured value called for a non-zero `coil_e
 and passes a late coil. (ii) A 1- or 2-tick apply-to-coil allowance: nothing measured needs it,
 and it would hide a one-tick staging delay that REQ-LAT-005 rules out. (iii) Gate check b on
 `coil_tick`: check b is about the bat shown on screen, so it keeps `move_tick`.
+
+## #148 tester — State-hash invariance and window-boundary cases in the KP-062 spec tests
+
+**Decision.** (1) "The `state_hash` of the replay fixture is the same whether or not flippers are
+pressed" is tested as: the fixture's 10 000-tick `record_pattern` run (flippers pressed, so the
+coil flag is set and cleared many times) ends at the committed `replay_table.golden` hash, which
+predates the flag, and an idle run (flag never set) hashes identically twice; the test reads the
+golden file at run time. (2) The `MOVE_TIMEOUT_TICKS` end of the `coil_tick` watch is tested only
+well inside (timeout - 1000) and well beyond (timeout + 1000), not at the boundary tick. (3) The
+end-tail rule (iii) is tested at `tail - 1` (passes) and `tail + 1` ticks (fails), not exactly at
+`tail`; the stamped-after-run-end case uses `run_end_ns = sdl_ts_ns - 1`. (4) A press with no
+`coil_tick` but with a `move_tick` is asserted to fail only outside the tail. (5) The new
+proptests use a fixed `RngSeed` (R3 asks for seeded proptests).
+
+**Rationale.** Pressing a flipper changes the physics, so the hash cannot literally be the same
+with and without presses (`replay_determinism.rs` asserts that inputs matter); the golden that
+predates the flag is the only black-box evidence that the flag is not hashed. The brief does not
+say whether the timeout and tail boundaries are inclusive, so the tests pin only what it states.
+
+**Alternatives.** (i) Compare against a hash computed with a flag-free build: needs the
+implementation. (ii) Pin the boundaries as inclusive: would assert more than the brief specifies.
