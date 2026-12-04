@@ -358,7 +358,11 @@ static int tostringbuff (TValue *obj, char *buff) {
   if (ttisinteger(obj))
     len = lua_integer2str(buff, MAXNUMBER2STR, ivalue(obj));
   else {
-    len = lua_number2str(buff, MAXNUMBER2STR, khz_nansign(fltvalue(obj)));  /* KHZ 36 */
+    lua_Number n = fltvalue(obj);
+    n = khz_nansign(n);  /* KHZ 36: inf and NaN text by KHZ code */
+    len = khz_nonfinite2str(buff, MAXNUMBER2STR, LUA_NUMBER_FMT, n);
+    if (len < 0) len = lua_number2str(buff, MAXNUMBER2STR, n);  /* KHZ 36 */
+    len = khz_gstrip(buff, MAXNUMBER2STR, len, LUA_NUMBER_FMT);  /* KHZ 36 */
     if (buff[strspn(buff, "-0123456789")] == '\0') {  /* looks like an int? */
       buff[len++] = lua_getlocaledecpoint();
       buff[len++] = '0';  /* adds '.0' to result */
