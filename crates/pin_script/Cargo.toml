@@ -151,3 +151,12 @@ required-features = ["lua", "wasmtime"]
 [[test]]
 name = "wasm_parity"
 required-features = ["lua", "wasmtime"]
+
+# #171 KP-077: instrumented-module fuel spec tests (REQ-WEB-006).
+[[test]]
+name = "spec_instr_fuel_exact"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_instr_boundaries"
+required-features = ["wasmtime"]
