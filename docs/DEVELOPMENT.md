@@ -394,6 +394,13 @@ about 150 presses (at least 100 are needed). After 10 presses the plan waits for
 up and holds the left key alone for 800 ms with a screenshot, after 20 the right key, after 30 a
 rest screenshot; one more rest screenshot comes first. A step that runs late (a slow capture)
 shifts every later step by its delay, so holds keep their planned length.
+A press whose full hold no longer fits before the press end is not injected; a hold in progress
+is never cut. The step logic is `run_plan` (pure, with an injected clock and unit-tested without a
+display): it skips such a press together with its key-up and any solo screenshot inside it, and
+never ends the plan early, so every injected key-down gets its planned key-up. `release_held` is
+only the fallback for failed key-ups. The driver log line reports the injected, planned and
+skipped presses (`windowed: injected N of M planned presses (K skipped)`); check d compares the
+injected count with the traced one.
 
 **Driver hygiene.** Every helper process (`xdotool`, `xwd`, `convert`) runs through one bounded
 runner (polled `try_wait`, killed and reaped at a 5 s deadline). At the end of the presses the

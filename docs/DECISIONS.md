@@ -12061,3 +12061,23 @@ unchanged.
 **Decision:** Added one `[[test]]` stanza (`spec_kp095_present_hook_gpu`, `harness = false`, `required-features = ["gpu-tests"]`) to `crates/pin_render/Cargo.toml`, the only edit to that file. The playfield is always a direct surface in the test; the presenter-thread path is exercised on the secondary (`force_presenter_thread`). The brief's 2c (secondary drawn while the playfield does not present) is checked opportunistically: with the playfield minimised, five frames with a requested backglass redraw assert that no `Present` occurs.
 **Rationale:** The brief authorises the stanza. A secondary-only frame cannot be arranged deterministically (a hidden playfield also stops the secondary in the existing hook test), so the check is "no Present whenever the playfield does not present".
 **Alternatives:** Forcing a `Busy` playfield (needs a stalled presenter, timing dependent); rejected under R6.
+
+## #192 — Windowed press schedule: no press cut at the press end (amends #82)
+
+**Decision.** A press whose full hold no longer fits before the press end is not injected; a hold
+in progress is never cut. `run_plan` (pure, injected clock) walks the whole plan: a key-down is
+sent only when its time plus its planned hold (down to its matching key-up) is at or before the
+press end; otherwise it is skipped together with its key-up and any screenshot between them (a
+solo-hold screenshot with no key down would mislead). A hold that was started always gets its
+planned key-up, and the loop never breaks at the press end. `release_held` stays only as the
+fallback for key-ups that failed. The log line reports injected, planned and skipped presses.
+
+**Rationale.** Run 45547490365: 164 planned, 163 injected, left press #324 was cut to about
+145 ms (move tick 57505, release tick 57647), so no presented frame showed the bat raised and
+check b failed; checks a, c, d passed and every other press had raw max 3 / adjusted max 2. The
+cut needs about 590 ms of driver slip, which slow runners produce. The app was fine; the harness
+was wrong.
+
+**Alternatives.** (i) Keep the break and release only keys that began after the press end:
+rejected, it still cuts holds. (ii) Pad `PRESS_END_MARGIN`: rejected, slip is unbounded.
+(iii) Clamp the hold in the plan: rejected, the plan stays a pure function of seed and span.
