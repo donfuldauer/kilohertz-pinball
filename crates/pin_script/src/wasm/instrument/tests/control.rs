@@ -301,7 +301,8 @@ fn dynamic_traps_req_web_006() {
     );
 }
 
-/// The start function runs instrumented from `start_fuel`.
+/// The start function runs instrumented from `start_fuel` (S4-4: exported,
+/// called by the host after instantiation).
 #[test]
 fn start_function_req_web_006() {
     let bin = wat(r#"(module
@@ -313,11 +314,23 @@ fn start_function_req_web_006() {
              (func (export "run") (result i32) global.get $g))"#);
     let pair = Pair::new(&bin);
     pair.assert_parity("run", &[], BIG, "start");
-    // Out of fuel during start: instantiation traps with why = 1.
+    // Out of fuel during start: instantiation runs nothing; the start
+    // export traps and leaves why = 1 readable.
     let tiny =
         super::super::instrument(&bin, &super::super::Config::engine(5)).expect("instrument");
     let engine = super::harness::plain_engine();
     let module = wasmtime::Module::new(engine, &tiny.bytes).expect("compile");
     let mut store = wasmtime::Store::new(engine, ());
-    assert!(wasmtime::Instance::new(&mut store, &module, &[]).is_err());
+    let instance = wasmtime::Instance::new(&mut store, &module, &[]).expect("instantiate");
+    let start = tiny.names.start.as_deref().expect("start export");
+    let f = instance
+        .get_typed_func::<(), ()>(&mut store, start)
+        .expect("start");
+    assert!(f.call(&mut store, ()).is_err());
+    let why = instance
+        .get_global(&mut store, &tiny.names.why)
+        .expect("why")
+        .get(&mut store)
+        .i32();
+    assert_eq!(why, Some(super::super::WHY_FUEL));
 }

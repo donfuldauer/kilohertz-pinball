@@ -15,7 +15,16 @@
 //!   the function entry, at every reachable loop header and after every
 //!   deferred bulk charge;
 //! * the body is wrapped in one `block` with the function's results, so
-//!   every branch to the function's label reaches the exit store.
+//!   every branch to the function's label reaches the exit store; `return`
+//!   becomes a branch to that block;
+//! * the call-depth prologue (before the fuel entry code) adds the
+//!   function's frame weight to the depth global and traps above the limit;
+//!   the epilogue after the wrapper block subtracts it;
+//! * the float operators Cranelift canonicalises are followed by a NaN
+//!   canonicalisation on a scratch local (declared only when used).
+//!
+//! None of the depth, return and NaN code is charged or moves a flush or a
+//! check: the fuel accounting is driven by the original operators only.
 //!
 //! Unreachable code (as Cranelift sees it) is copied unchanged and never
 //! charged.
@@ -28,7 +37,7 @@
 
 use super::consts::{Block, Inst, Ssa, Tag};
 use super::fuel::{self, Before, Bulk, Charge};
-use super::{Stats, WHY_FUEL};
+use super::{Stats, WHY_DEPTH, WHY_FUEL};
 use wasm_encoder::{BlockType as EBlockType, Function, Instruction as I, ValType as EVal};
 use wasmparser::{
     AbstractHeapType, BlockType, FuncToValidate, FunctionBody, HeapType, Operator, RefType,
@@ -53,6 +62,10 @@ pub(super) struct ModuleInfo {
     pub(super) g_fuel: u32,
     /// Index of the why global.
     pub(super) g_why: u32,
+    /// Index of the call-depth global.
+    pub(super) g_depth: u32,
+    /// Call-depth limit, estimated frame bytes.
+    pub(super) depth_limit: i32,
 }
 
 impl ModuleInfo {
@@ -194,6 +207,12 @@ struct Body<'m> {
     l_fuel: u32,
     l_len: u32,
     l_res: u32,
+    /// Scratch `f32` / `f64` locals of the NaN canonicalisation (`None`
+    /// when the function has no such operator).
+    l_f32: Option<u32>,
+    l_f64: Option<u32>,
+    /// The function's call-depth weight.
+    weight: i32,
     stats: Stats,
 }
 
@@ -219,6 +238,62 @@ impl Body<'_> {
             self.emit(&I::I64Sub);
             self.emit(&I::LocalSet(self.l_fuel));
             self.stats.flushes = self.stats.flushes.saturating_add(1);
+        }
+    }
+
+    /// The call-depth prologue: `depth += weight`, then trap with `why` =
+    /// `WHY_DEPTH` when `depth > limit` (unsigned).
+    fn depth_enter(&mut self) {
+        let (g_depth, g_why, limit) = (self.m.g_depth, self.m.g_why, self.m.depth_limit);
+        self.emit(&I::GlobalGet(g_depth));
+        self.emit(&I::I32Const(self.weight));
+        self.emit(&I::I32Add);
+        self.emit(&I::GlobalSet(g_depth));
+        self.emit(&I::GlobalGet(g_depth));
+        self.emit(&I::I32Const(limit));
+        self.emit(&I::I32GtU);
+        self.emit(&I::If(EBlockType::Empty));
+        self.emit(&I::I32Const(WHY_DEPTH));
+        self.emit(&I::GlobalSet(g_why));
+        self.emit(&I::Unreachable);
+        self.emit(&I::End);
+    }
+
+    /// The call-depth epilogue: `depth -= weight`.
+    fn depth_exit(&mut self) {
+        self.emit(&I::GlobalGet(self.m.g_depth));
+        self.emit(&I::I32Const(self.weight));
+        self.emit(&I::I32Sub);
+        self.emit(&I::GlobalSet(self.m.g_depth));
+    }
+
+    /// After an operator whose NaN result Cranelift canonicalises
+    /// (`nan_canonicalization::is_fp_arith`), replaces a NaN result by the
+    /// canonical NaN: `x == x ? x : canonical`. No change for other
+    /// operators.
+    fn canonicalise(&mut self, op: &Operator<'_>) {
+        match nan_width(op) {
+            Some(Width::F32) => {
+                if let Some(t) = self.l_f32 {
+                    self.emit(&I::LocalTee(t));
+                    self.emit(&I::F32Const(wasm_encoder::Ieee32::new(CANONICAL_F32)));
+                    self.emit(&I::LocalGet(t));
+                    self.emit(&I::LocalGet(t));
+                    self.emit(&I::F32Eq);
+                    self.emit(&I::Select);
+                }
+            }
+            Some(Width::F64) => {
+                if let Some(t) = self.l_f64 {
+                    self.emit(&I::LocalTee(t));
+                    self.emit(&I::F64Const(wasm_encoder::Ieee64::new(CANONICAL_F64)));
+                    self.emit(&I::LocalGet(t));
+                    self.emit(&I::LocalGet(t));
+                    self.emit(&I::F64Eq);
+                    self.emit(&I::Select);
+                }
+            }
+            None => {}
         }
     }
 
@@ -358,7 +433,101 @@ impl Body<'_> {
     }
 }
 
-/// Rewrites one function body. `fty` is its type.
+/// The canonical quiet NaN of `f32` (Cranelift's `CANON_32BIT_NAN`).
+pub(super) const CANONICAL_F32: u32 = 0x7fc0_0000;
+/// The canonical quiet NaN of `f64` (Cranelift's `CANON_64BIT_NAN`).
+pub(super) const CANONICAL_F64: u64 = 0x7ff8_0000_0000_0000;
+
+/// Result width of a canonicalised float operator.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum Width {
+    F32,
+    F64,
+}
+
+/// `Some(width)` for the operators whose NaN results Cranelift
+/// canonicalises (`cranelift-codegen` `nan_canonicalization::is_fp_arith`:
+/// add, sub, mul, div, min, max, sqrt, ceil, floor, trunc, nearest, demote,
+/// promote); `None` for every other operator (neg, abs, copysign,
+/// reinterpret, loads, stores, constants, select keep their bits).
+pub(super) fn nan_width(op: &Operator<'_>) -> Option<Width> {
+    use Operator as O;
+    match op {
+        O::F32Add
+        | O::F32Sub
+        | O::F32Mul
+        | O::F32Div
+        | O::F32Min
+        | O::F32Max
+        | O::F32Sqrt
+        | O::F32Ceil
+        | O::F32Floor
+        | O::F32Trunc
+        | O::F32Nearest
+        | O::F32DemoteF64 => Some(Width::F32),
+        O::F64Add
+        | O::F64Sub
+        | O::F64Mul
+        | O::F64Div
+        | O::F64Min
+        | O::F64Max
+        | O::F64Sqrt
+        | O::F64Ceil
+        | O::F64Floor
+        | O::F64Trunc
+        | O::F64Nearest
+        | O::F64PromoteF32 => Some(Width::F64),
+        _ => None,
+    }
+}
+
+/// What a dry validation pass over a body finds: the largest operand-stack
+/// height (after each operator) and which NaN scratch locals it needs.
+struct Scan {
+    max_height: u32,
+    f32: bool,
+    f64: bool,
+}
+
+fn scan(
+    fv: &wasmparser::FuncValidator<ValidatorResources>,
+    body: &FunctionBody<'_>,
+) -> Result<Scan, String> {
+    let mut fv = fv.clone();
+    let mut s = Scan {
+        max_height: 0,
+        f32: false,
+        f64: false,
+    };
+    let mut reader = body.get_operators_reader().map_err(|e| e.to_string())?;
+    while !reader.eof() {
+        let offset = reader.original_position();
+        let op = reader.read().map_err(|e| e.to_string())?;
+        fv.op(offset, &op).map_err(|e| e.to_string())?;
+        s.max_height = s.max_height.max(fv.operand_stack_height());
+        match nan_width(&op) {
+            Some(Width::F32) => s.f32 = true,
+            Some(Width::F64) => s.f64 = true,
+            None => {}
+        }
+    }
+    Ok(s)
+}
+
+/// The call-depth weight of a function (SPEC §3.4, spike S4-3): estimated
+/// frame bytes `16 * (params + locals + max operand stack) + 64`, where
+/// `locals` counts the declared locals (not the rewrite's scratch locals)
+/// and the operand-stack maximum is the validator's height after each
+/// operator. Saturates (the pre-scan bounds both counts far below).
+pub(super) fn frame_weight(params_and_locals: u32, max_height: u32) -> u32 {
+    params_and_locals
+        .saturating_add(max_height)
+        .saturating_mul(16)
+        .saturating_add(64)
+}
+
+/// Rewrites one function body. `fty` is its type. Returns the body and
+/// its call-depth weight.
 pub(super) fn rewrite_body<'m>(
     m: &'m ModuleInfo,
     bin: &'m [u8],
@@ -366,7 +535,7 @@ pub(super) fn rewrite_body<'m>(
     body: &FunctionBody<'_>,
     fty: &wasmparser::FuncType,
     stats: &mut Stats,
-) -> Result<Function, String> {
+) -> Result<(Function, u32), String> {
     let mut fv = func.into_validator(Default::default());
     let n_params = u32::try_from(fty.params().len()).map_err(|_| "too many parameters")?;
     let mut decl: Vec<(u32, EVal)> = Vec::new();
@@ -386,6 +555,19 @@ pub(super) fn rewrite_body<'m>(
     decl.push((2, EVal::I32));
     fv.read_locals(&mut body.get_binary_reader())
         .map_err(|e| e.to_string())?;
+    let found = scan(&fv, body)?;
+    let weight = frame_weight(n_locals, found.max_height);
+    let mut next_scratch = n_locals.checked_add(3).ok_or("too many locals")?;
+    let mut scratch = |used: bool, ty: EVal, decl: &mut Vec<(u32, EVal)>| {
+        used.then(|| {
+            decl.push((1, ty));
+            let l = next_scratch;
+            next_scratch = next_scratch.saturating_add(1);
+            l
+        })
+    };
+    let l_f32 = scratch(found.f32, EVal::F32, &mut decl);
+    let l_f64 = scratch(found.f64, EVal::F64, &mut decl);
 
     let results: Vec<EVal> = fty
         .results()
@@ -404,6 +586,9 @@ pub(super) fn rewrite_body<'m>(
         l_fuel,
         l_len,
         l_res,
+        l_f32,
+        l_f64,
+        weight: i32::try_from(weight).unwrap_or(i32::MAX),
         stats: Stats::default(),
     };
     // `translate_body`: the sealed entry block defines the parameters
@@ -432,7 +617,9 @@ pub(super) fn rewrite_body<'m>(
     func_frame.following = Some(exit);
     b.frames.push(func_frame);
 
-    // Entry (`fuel_function_entry`): load, charge 1, check.
+    // Call depth first (Cranelift's stack check precedes the fuel entry
+    // code), then the entry (`fuel_function_entry`): load, charge 1, check.
+    b.depth_enter();
     b.load();
     b.add_pending(1);
     b.check();
@@ -470,7 +657,7 @@ pub(super) fn rewrite_body<'m>(
     }
     stats.checks = stats.checks.saturating_add(b.stats.checks);
     stats.flushes = stats.flushes.saturating_add(b.stats.flushes);
-    Ok(b.out)
+    Ok((b.out, weight))
 }
 
 /// Rewrites one (validated) operator.
@@ -638,6 +825,7 @@ fn end(b: &mut Body<'_>, reachable: bool) {
         // fuel variable (`fuel_function_exit`).
         b.emit(&I::End);
         b.save();
+        b.depth_exit();
         b.emit(&I::End);
         return;
     }
@@ -701,8 +889,15 @@ fn reachable_operator(
         Before::Buffer => {}
     }
     match op {
-        Operator::Unreachable | Operator::Return => {
+        Operator::Unreachable => {
             b.copy(op)?;
+            b.reachable = false;
+        }
+        Operator::Return => {
+            // A branch to the wrapper block, so the epilogue runs.
+            let depth =
+                u32::try_from(b.frames.len().saturating_sub(1)).map_err(|_| "too deeply nested")?;
+            b.emit(&I::Br(depth));
             b.reachable = false;
         }
         Operator::Call { .. } => {
@@ -807,6 +1002,7 @@ fn reachable_operator(
                 return Ok(());
             } else {
                 b.copy(op)?;
+                b.canonicalise(op);
             }
             apply_arity(b, arity, height);
         }
