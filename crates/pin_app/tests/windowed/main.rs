@@ -4456,6 +4456,66 @@ fn kp094_spec_press_summary() {
     );
 }
 
+/// Shared checks (i)-(v) of the KP-094 no-short-hold property.
+fn kp094_check_no_short_hold(
+    seed: u64,
+    span: u64,
+    frame_ms: u64,
+    cost: u64,
+    slips: Vec<(usize, u64)>,
+    oversleep: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let plan = press_plan(seed, span, frame_ms);
+    let planned = planned_presses(&plan);
+    let slips: Vec<(usize, u64)> = slips
+        .into_iter()
+        .map(|(i, u)| (i % plan.len().max(1), u))
+        .collect();
+    let s = kp094::sim(&plan, span, cost, &slips, oversleep, None);
+    let rep = s.res.expect("run_plan");
+    let (holds, unmatched) = kp094::holds(&s.log);
+    // Solo holds are SHOT_HOLD + 1 us by the plan contract, which is below
+    // base_hold_us for frame_ms > 266: this is the minimum planned hold.
+    let floor = base_hold_us(frame_ms).min(driver::SHOT_HOLD.as_micros() as u64 + 1);
+    // (ii)
+    prop_assert_eq!(unmatched, 0);
+    prop_assert_eq!(s.held, [false, false]);
+    prop_assert_eq!(holds.len(), rep.injected);
+    // (i)
+    for (k, d, u) in &holds {
+        prop_assert!(u - d >= floor, "{:?} hold {}", k, u - d);
+    }
+    // (iii)
+    prop_assert_eq!(rep.planned, planned);
+    prop_assert_eq!(rep.injected + rep.skipped, planned);
+    // (iv): run_plan injects a Down only when now() + its planned hold fits
+    // before press_end, and every planned hold is at least `floor` (the
+    // minimum planned hold), so an injected Down leaves at least that much room.
+    for (_, d, _) in &holds {
+        prop_assert!(d + floor <= span, "Down at {} too late", d);
+    }
+    // (v)
+    let clean = kp094::sim(&plan, span, 0, &[], 0, None);
+    let crep = clean.res.expect("clean run");
+    prop_assert!(crep.injected + 2 >= planned, "{:?} of {}", crep, planned);
+    Ok(())
+}
+
+/// REQ-LAT-001 / KP-094: a solo screenshot Down (hold SHOT_HOLD + 1 us, shorter
+/// than base_hold_us at 324 ms) injected near press_end is legal.
+#[test]
+fn kp094_spec_prop_regression_solo_hold_near_press_end() {
+    kp094_check_no_short_hold(
+        11233802135379952750,
+        9523238,
+        324,
+        18150,
+        vec![(4575914177309281642, 888766), (5894631100573169152, 762731)],
+        18783,
+    )
+    .unwrap();
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(64))]
 
@@ -4470,36 +4530,6 @@ proptest! {
         slips in proptest::collection::vec((any::<usize>(), 0u64..=900_000), 0..=8),
         oversleep in 0u64..=20_000,
     ) {
-        let plan = press_plan(seed, span, frame_ms);
-        let planned = planned_presses(&plan);
-        let slips: Vec<(usize, u64)> =
-            slips.into_iter().map(|(i, u)| (i % plan.len().max(1), u)).collect();
-        let s = kp094::sim(&plan, span, cost, &slips, oversleep, None);
-        let rep = s.res.expect("run_plan");
-        let (holds, unmatched) = kp094::holds(&s.log);
-        // (ii)
-        prop_assert_eq!(unmatched, 0);
-        prop_assert_eq!(s.held, [false, false]);
-        prop_assert_eq!(holds.len(), rep.injected);
-        // (i)
-        for (k, d, u) in &holds {
-            // Solo holds are SHOT_HOLD + 1 us by the plan contract, which is
-            // below base_hold_us for frame_ms > 266; they must still be whole.
-            let floor = base_hold_us(frame_ms)
-                .min(driver::SHOT_HOLD.as_micros() as u64 + 1);
-            prop_assert!(u - d >= floor, "{:?} hold {}", k, u - d);
-        }
-        // (iii)
-        prop_assert_eq!(rep.planned, planned);
-        prop_assert_eq!(rep.injected + rep.skipped, planned);
-        // (iv): every planned hold is at least the base hold, so an injected
-        // Down must leave at least that much room before press_end.
-        for (_, d, _) in &holds {
-            prop_assert!(d + base_hold_us(frame_ms) <= span, "Down at {} too late", d);
-        }
-        // (v)
-        let clean = kp094::sim(&plan, span, 0, &[], 0, None);
-        let crep = clean.res.expect("clean run");
-        prop_assert!(crep.injected + 2 >= planned, "{:?} of {}", crep, planned);
+        kp094_check_no_short_hold(seed, span, frame_ms, cost, slips, oversleep)?;
     }
 }
