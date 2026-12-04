@@ -67,15 +67,19 @@
 //! with its window guard, and the display state the sim sent
 //! ([`CarriedState`]) is kept, so a new `AppSurfaces` on a new device shows
 //! the same scene and scores ([`AppSurfaces::restore_state`]). A surface
-//! owned by a presenter thread cannot be taken back from that thread (its
-//! body consumes it): the thread is stopped and joined, the surface is
-//! dropped with it and the window's guard is kept in
-//! [`SurfaceRecovery::unrecovered`].
+//! owned by a presenter thread comes back too (#232): the thread is stopped
+//! and joined and its body hands the surface back as it returns. Only a
+//! thread that panicked (its surface dropped while unwinding) or did not
+//! stop in time leaves its window in [`SurfaceRecovery::unrecovered`], with
+//! the window's guard.
 
 use super::gpu_timer::GpuFrameTimer;
-use super::handoff::{HANDOFF_SLOTS, Handoff, HandoffStats, PresenterThread, TakeFree};
+use super::handoff::{
+    HANDOFF_SLOTS, Handoff, HandoffStats, JoinClock, PresenterThread, RealClock, TakeFree,
+};
 use super::presenter::{
-    CopyPath, PresenterTarget, configure_surface, lock_gpu, offscreen_frame_texture, run_presenter,
+    CopyPath, HandBack, PresenterTarget, configure_surface, lock_gpu, offscreen_frame_texture,
+    run_presenter,
 };
 use super::table::DisplayCommand;
 use super::view::{TableRenderOptions, TableRenderer, TableVisuals, routes_for_window};
@@ -92,6 +96,41 @@ use pin_render::gpu::{
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
+
+/// Spawns a presenter thread (`PresenterThread::spawn`) whose body's
+/// result (the surface [`run_presenter`] returns) is handed back through
+/// the returned [`HandBack`] when the body returns (#232). A panicking body
+/// hands nothing back; what it owns is dropped while unwinding, before the
+/// thread drops `guard`. The result is dropped by whichever side holds the
+/// last [`HandBack`] clone, so a detached thread that ends late drops it on
+/// its own thread, still before `guard`.
+fn spawn_handing_back<T: Send + 'static, S: Send + 'static>(
+    name: &str,
+    guard: WindowGuard,
+    handoff: Arc<Handoff<T>>,
+    body: impl FnOnce(&Handoff<T>) -> S + Send + 'static,
+) -> std::io::Result<(PresenterThread<T>, HandBack<S>)> {
+    let handback = HandBack::new();
+    let thread_handback = handback.clone();
+    let presenter =
+        PresenterThread::spawn(name, guard, handoff, move |h| thread_handback.put(body(h)))?;
+    Ok((presenter, handback))
+}
+
+/// Stops `presenter` (closes its hand-off, joins it within `clock`) and
+/// takes what its body handed back (#232). `None` when the body panicked
+/// or the thread did not stop in time (detached).
+fn stop_and_take<T, S>(
+    presenter: &mut PresenterThread<T>,
+    handback: &HandBack<S>,
+    clock: &mut impl JoinClock,
+) -> Option<S> {
+    presenter
+        .stop_with(clock)
+        .is_ok()
+        .then(|| handback.take())
+        .flatten()
+}
 
 /// The 8-bit colour format of a surface the table renderer can draw.
 fn pick_format(formats: &[wgpu::TextureFormat]) -> Option<wgpu::TextureFormat> {
@@ -363,9 +402,12 @@ struct Threaded {
     /// The presenter thread ended: stop drawing (one stderr note).
     dead: bool,
     presenter: PresenterThread<wgpu::Texture>,
+    /// The surface the thread hands back when its hand-off closes (#232).
+    /// Dropped after `presenter` and before `keep_alive` (field order).
+    handback: HandBack<wgpu::Surface<'static>>,
     /// A clone of the window guard the thread holds, so the window stays
     /// guarded after the thread is stopped ([`AppSurfaces::into_sources`]).
-    /// Dropped after `presenter` (field order).
+    /// Dropped after `presenter` and `handback` (field order).
     keep_alive: Option<WindowGuard>,
 }
 
@@ -484,9 +526,10 @@ pub struct CarriedState {
     pub minimized: Vec<usize>,
 }
 
-/// A window whose surface could not be handed back (it was owned by a
-/// presenter thread, which consumes it). The thread was stopped; the
-/// window's guard is kept here so the window stays guarded.
+/// A window whose surface could not be handed back: its presenter thread
+/// panicked (dropping the surface) or did not stop in time (#232). The
+/// thread was stopped or detached; the window's guard is kept here so the
+/// window stays guarded.
 pub struct UnrecoveredSurface {
     /// Window index.
     pub window: usize,
@@ -748,25 +791,25 @@ impl AppSurfaces {
                     path,
                     gpu_lock: Arc::clone(gpu_lock),
                 };
-                // The thread drops the surface before the guard; a thread
-                // without a guard gets a placeholder (the caller keeps the
-                // window alive, `SurfaceSource::keep_alive`). The slot keeps
-                // a clone, so the window stays guarded after the thread is
-                // stopped (#133).
+                // The thread hands its surface back when the hand-off
+                // closes (#232) or drops it while unwinding, either way
+                // before the guard; a thread without a guard gets a
+                // placeholder (the caller keeps the window alive,
+                // `SurfaceSource::keep_alive`). The slot keeps a clone, so
+                // the window stays guarded after the thread is stopped and
+                // while the handed-back surface waits (#133).
                 let keep_alive = src.keep_alive.clone();
                 let guard = src.keep_alive.unwrap_or_else(|| WindowGuard::new(()));
-                let presenter = PresenterThread::spawn(
-                    &format!("presenter-{window}"),
-                    guard,
-                    handoff,
-                    move |h| run_presenter(h, target),
-                )
-                .map_err(|e| {
-                    fail(
-                        format!("window {window} ({role:?}): presenter thread: {e}"),
-                        None,
-                    )
-                })?;
+                let (presenter, handback) =
+                    spawn_handing_back(&format!("presenter-{window}"), guard, handoff, move |h| {
+                        run_presenter(h, target)
+                    })
+                    .map_err(|e| {
+                        fail(
+                            format!("window {window} ({role:?}): presenter thread: {e}"),
+                            None,
+                        )
+                    })?;
                 SlotKind::Threaded(Threaded {
                     mode,
                     format,
@@ -775,6 +818,7 @@ impl AppSurfaces {
                     path,
                     dead: false,
                     presenter,
+                    handback,
                     keep_alive,
                 })
             } else {
@@ -805,14 +849,16 @@ impl AppSurfaces {
     /// presenter hand-off is closed and each presenter thread stopped
     /// (joined, bounded by `PRESENTER_JOIN_TIMEOUT`); every renderer, the
     /// GPU frame timer and the menu overlay are dropped (nothing is drawn
-    /// or submitted). Returns each direct surface (slot order, then the
-    /// skipped ones) as a [`SurfaceSource`] with its window guard, its
-    /// planned viewports and its current pixel size, the windows whose
-    /// surface a presenter thread consumed (with their guards), and the
-    /// display and window state to restore
-    /// ([`restore_state`](Self::restore_state)). The surfaces stay
-    /// configured on the old device until a new `AppSurfaces` configures
-    /// them on the new one.
+    /// or submitted; take the timer first with
+    /// [`take_gpu_timer`](Self::take_gpu_timer) to keep its profiler).
+    /// Returns each surface, direct or handed back by its presenter thread
+    /// (#232), in slot order and then the skipped ones, as a
+    /// [`SurfaceSource`] with its window guard, its planned viewports and
+    /// its current pixel size; the windows whose presenter thread panicked
+    /// or did not stop in time (with their guards); and the display and
+    /// window state to restore ([`restore_state`](Self::restore_state)).
+    /// The surfaces stay configured on the old device until a new
+    /// `AppSurfaces` configures them on the new one.
     pub fn into_sources(mut self) -> SurfaceRecovery {
         for s in &self.slots {
             if let SlotKind::Threaded(t) = &s.kind {
@@ -845,35 +891,45 @@ impl AppSurfaces {
             if minimized {
                 out.state.minimized.push(window);
             }
-            match kind {
+            let (surface, keep_alive) = match kind {
                 SlotKind::Direct(d) => {
                     let Direct {
                         surface,
                         _keep_alive: keep_alive,
                         ..
                     } = d;
-                    out.sources.push(SurfaceSource {
-                        window,
-                        viewports: planned.iter().copied().take(3).collect::<ArrayVec<_, 3>>(),
-                        surface,
-                        logical_size: planned_size,
-                        pixel_size,
-                        keep_alive,
-                    });
+                    (Some(surface), keep_alive)
                 }
                 SlotKind::Threaded(mut t) => {
-                    // The thread owns (and on exit drops) the surface; a
-                    // thread that does not stop in time is detached and
-                    // keeps its own guard clone.
-                    let _ = t.presenter.stop(PRESENTER_JOIN_TIMEOUT);
+                    // A joined thread handed its surface back (#232); one
+                    // that panicked dropped it, and one that does not stop
+                    // in time is detached and drops it itself, before its
+                    // own guard clone. `t` (with an untaken hand-back) drops
+                    // here while `keep_alive` is still held.
+                    let surface = stop_and_take(
+                        &mut t.presenter,
+                        &t.handback,
+                        &mut RealClock::new(PRESENTER_JOIN_TIMEOUT),
+                    );
                     let keep_alive = t.keep_alive.take();
                     drop(t);
-                    out.unrecovered.push(UnrecoveredSurface {
-                        window,
-                        role,
-                        keep_alive,
-                    });
+                    (surface, keep_alive)
                 }
+            };
+            match surface {
+                Some(surface) => out.sources.push(SurfaceSource {
+                    window,
+                    viewports: planned.iter().copied().take(3).collect::<ArrayVec<_, 3>>(),
+                    surface,
+                    logical_size: planned_size,
+                    pixel_size,
+                    keep_alive,
+                }),
+                None => out.unrecovered.push(UnrecoveredSurface {
+                    window,
+                    role,
+                    keep_alive,
+                }),
             }
         }
         out.sources.append(&mut self.parked);
@@ -1050,6 +1106,13 @@ impl AppSurfaces {
     /// The GPU frame timer, if one was set.
     pub fn gpu_timer(&self) -> Option<&GpuFrameTimer> {
         self.timer.as_ref()
+    }
+
+    /// Removes the GPU frame timer (frames are no longer timed), so a
+    /// device-loss rebuild can take its profiler back
+    /// ([`GpuFrameTimer::into_profiler`]) and time the new device (#232).
+    pub fn take_gpu_timer(&mut self) -> Option<GpuFrameTimer> {
+        self.timer.take()
     }
 
     /// The format the menu overlay must be built for to paint over the
@@ -2620,5 +2683,282 @@ mod tests {
             Duration::from_millis(1 + 2) + Duration::from_millis(8)
         );
         assert!(LATE_LATCH_MIN_LAG < Duration::from_micros(33_333));
+    }
+
+    /// Hand-back of presenter-thread surfaces (#232), GPU-free: the same
+    /// spawn / stop helpers `AppSurfaces` uses, with a probe standing in
+    /// for the `wgpu::Surface` (R5).
+    mod handback {
+        use super::super::{spawn_handing_back, stop_and_take};
+        use crate::orchestrator::handoff::{HANDOFF_SLOTS, Handoff, JoinClock, Outcome, TakeFree};
+        use crate::orchestrator::presenter::HandBack;
+        use pin_render::gpu::WindowGuard;
+        use std::sync::Arc;
+        use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
+        use std::sync::mpsc::channel;
+
+        /// The window: its `Drop` (the last guard going) "destroys" it.
+        struct Window(Arc<AtomicBool>);
+
+        impl Drop for Window {
+            fn drop(&mut self) {
+                self.0.store(true, Ordering::SeqCst);
+            }
+        }
+
+        /// The surface stand-in: counts its drops, and drops with the
+        /// window already destroyed.
+        struct Probe {
+            destroyed: Arc<AtomicBool>,
+            drops: Arc<AtomicU32>,
+            late: Arc<AtomicU32>,
+        }
+
+        impl Drop for Probe {
+            fn drop(&mut self) {
+                self.drops.fetch_add(1, Ordering::SeqCst);
+                if self.destroyed.load(Ordering::SeqCst) {
+                    self.late.fetch_add(1, Ordering::SeqCst);
+                }
+            }
+        }
+
+        struct Rig {
+            destroyed: Arc<AtomicBool>,
+            drops: Arc<AtomicU32>,
+            late: Arc<AtomicU32>,
+            guard: WindowGuard,
+        }
+
+        impl Rig {
+            fn new() -> Rig {
+                let destroyed = Arc::new(AtomicBool::new(false));
+                Rig {
+                    guard: WindowGuard::new(Window(Arc::clone(&destroyed))),
+                    destroyed,
+                    drops: Arc::new(AtomicU32::new(0)),
+                    late: Arc::new(AtomicU32::new(0)),
+                }
+            }
+
+            fn probe(&self) -> Probe {
+                Probe {
+                    destroyed: Arc::clone(&self.destroyed),
+                    drops: Arc::clone(&self.drops),
+                    late: Arc::clone(&self.late),
+                }
+            }
+
+            fn handoff() -> Arc<Handoff<u32>> {
+                Arc::new(Handoff::new(HANDOFF_SLOTS, (8, 8)))
+            }
+        }
+
+        /// Posts one frame for the presenter to take.
+        fn post_one(h: &Handoff<u32>) {
+            match h.try_take_free() {
+                TakeFree::Frame(mut f) => {
+                    f.set_payload(1, (8, 8));
+                    assert!(h.post(f));
+                }
+                _ => panic!("a free slot"),
+            }
+        }
+
+        /// A clock that never expires, yielding between polls: for stops
+        /// whose body is certain to end (a normal stop, a panic), so the
+        /// join cannot time out and detach the thread however loaded the
+        /// machine is (R6: no wall clock; the body ending is the bound).
+        struct Patient;
+
+        impl JoinClock for Patient {
+            fn expired(&mut self) -> bool {
+                false
+            }
+
+            fn wait(&mut self) {
+                std::thread::yield_now();
+            }
+        }
+
+        /// A clock that expires after `0` waits, yielding between polls.
+        struct Ticks(u32);
+
+        impl JoinClock for Ticks {
+            fn expired(&mut self) -> bool {
+                self.0 == 0
+            }
+
+            fn wait(&mut self) {
+                self.0 -= 1;
+                std::thread::yield_now();
+            }
+        }
+
+        /// SPEC §4 Subphase 1.4 d.1 / D19 (#232 deliverable 1): a presenter
+        /// thread stopped normally (hand-off closed) hands its surface
+        /// back; it is dropped exactly once, before the window guard
+        /// (paired with the slot's guard clone, as in a `SurfaceSource`),
+        /// and the guard count returns to 1.
+        #[test]
+        fn a_stopped_presenter_hands_its_surface_back_before_the_guard() {
+            let rig = Rig::new();
+            let probe = rig.probe();
+            let keep_alive = rig.guard.clone();
+            let (mut presenter, handback) = spawn_handing_back(
+                "test-handback",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |h| {
+                    while let Some(f) = h.wait_take() {
+                        h.release(f, Outcome::Presented);
+                    }
+                    probe
+                },
+            )
+            .expect("spawn");
+            post_one(presenter.handoff());
+            let back = stop_and_take(&mut presenter, &handback, &mut Patient)
+                .expect("a joined presenter hands its surface back");
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 0, "not dropped yet");
+            assert!(handback.take().is_none(), "taken once");
+            drop(presenter);
+            drop(handback);
+            // The thread's guard clone is gone; the slot's and the rig's
+            // remain.
+            assert_eq!(rig.guard.strong_count(), 2);
+            // A recovered source: the surface first, then its guard.
+            drop((back, keep_alive));
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 1);
+            assert_eq!(rig.guard.strong_count(), 1);
+            let Rig {
+                guard,
+                destroyed,
+                late,
+                ..
+            } = rig;
+            drop(guard);
+            assert!(destroyed.load(Ordering::SeqCst));
+            assert_eq!(
+                late.load(Ordering::SeqCst),
+                0,
+                "surface outlived the window"
+            );
+        }
+
+        /// #232 deliverable 1: a presenter thread that panics hands nothing
+        /// back (the window is reported unrecovered); its surface is
+        /// dropped while unwinding, with the window still guarded, and
+        /// only the slot's guard clone is left.
+        #[test]
+        fn a_panicking_presenter_hands_nothing_back_and_drops_its_surface_first() {
+            let rig = Rig::new();
+            let probe = rig.probe();
+            // Only the thread holds a guard besides the rig: the window is
+            // "destroyed" as soon as the thread drops it.
+            let (mut presenter, handback) = spawn_handing_back(
+                "test-handback-panic",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |h| {
+                    let _surface = probe;
+                    let _f = h.wait_take();
+                    panic!("presenter body panicked (expected by the test)");
+                },
+            )
+            .expect("spawn");
+            post_one(presenter.handoff());
+            let Rig {
+                guard,
+                destroyed,
+                drops,
+                late,
+            } = rig;
+            // Drop the rig's guard: the thread's clone is the last one.
+            drop(guard);
+            let back = stop_and_take(&mut presenter, &handback, &mut Patient);
+            assert!(back.is_none(), "a panicked presenter hands nothing back");
+            assert!(presenter.handoff().is_closed());
+            assert_eq!(drops.load(Ordering::SeqCst), 1, "dropped while unwinding");
+            assert_eq!(late.load(Ordering::SeqCst), 0, "dropped before the guard");
+            assert!(
+                destroyed.load(Ordering::SeqCst),
+                "the thread's guard went last"
+            );
+        }
+
+        /// #232 deliverable 1: a presenter that does not stop in time is
+        /// detached and hands nothing back; when it ends later, after the
+        /// render side dropped its slot and guard clone, it drops its
+        /// surface on its own thread before its guard.
+        #[test]
+        fn a_detached_presenter_drops_its_late_surface_before_its_guard() {
+            let rig = Rig::new();
+            let probe = rig.probe();
+            let (release_tx, release_rx) = channel::<()>();
+            let (blocked_tx, blocked_rx) = channel::<()>();
+            let (mut presenter, handback) = spawn_handing_back(
+                "test-handback-stuck",
+                rig.guard.clone(),
+                Rig::handoff(),
+                move |_| {
+                    // Stands in for a Fifo acquire that never returns.
+                    blocked_tx.send(()).unwrap();
+                    let _ = release_rx.recv();
+                    probe
+                },
+            )
+            .expect("spawn");
+            blocked_rx.recv().unwrap();
+            assert!(stop_and_take(&mut presenter, &handback, &mut Ticks(5)).is_none());
+            drop(presenter);
+            drop(handback);
+            let Rig {
+                guard,
+                destroyed,
+                drops,
+                late,
+            } = rig;
+            assert_eq!(
+                guard.strong_count(),
+                2,
+                "the detached thread keeps its guard"
+            );
+            drop(guard);
+            assert!(!destroyed.load(Ordering::SeqCst));
+            release_tx.send(()).unwrap();
+            for _ in 0..1_000_000 {
+                if destroyed.load(Ordering::SeqCst) {
+                    break;
+                }
+                std::thread::yield_now();
+            }
+            assert!(destroyed.load(Ordering::SeqCst), "the thread ended");
+            assert_eq!(drops.load(Ordering::SeqCst), 1);
+            assert_eq!(late.load(Ordering::SeqCst), 0, "dropped before the guard");
+        }
+
+        /// The hand-back slot: empty until put, taken once; a value never
+        /// taken is dropped with the last clone.
+        #[test]
+        fn handback_slot_takes_once_and_drops_untaken_values() {
+            let rig = Rig::new();
+            let a = HandBack::new();
+            let b = a.clone();
+            assert!(a.take().is_none());
+            b.put(rig.probe());
+            assert!(a.take().is_some());
+            assert!(a.take().is_none());
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 1);
+            b.put(rig.probe());
+            drop(b);
+            assert_eq!(
+                rig.drops.load(Ordering::SeqCst),
+                1,
+                "a clone still holds it"
+            );
+            drop(a);
+            assert_eq!(rig.drops.load(Ordering::SeqCst), 2);
+        }
     }
 }
