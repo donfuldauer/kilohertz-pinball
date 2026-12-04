@@ -102,17 +102,11 @@ fn req_vis_001_validate_cli_accepts_the_clean_fixture() {
     );
 }
 
-/// REQ-VIS-006 acceptance 2: `parts::validate_bundle` on a bundle whose
-/// layer-1 ramp `ramp_a` passes 5 mm below the top of walls[0] returns a
-/// DrawnPassThrough naming the ramp and the wall. `pin_tablegen validate` does
-/// not enforce this rule yet (`ENFORCE_LATER` in `src/clearance/cli.rs`):
-/// three shipped tables violate it. CLI enforcement is #279 (KP-129), which
-/// restores the CLI form of this test.
-#[test]
-fn req_vis_006_ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_bundle() {
+/// A bundle with a layer-1 wireform `ramp_a` (gauge 19.0) whose three points
+/// sit at centre-line height `z`, crossing walls[0].
+fn ramp_bundle(z: f32, tag: &str) -> Bundle {
     let lay = layout();
     let mut base = base_table();
-    let z = lay.playfield.wall_height - 5.0;
     base.splines.push(SplineDef {
         id: "ramp_a".into(),
         kind: SplineKind::Wireform,
@@ -122,7 +116,19 @@ fn req_vis_006_ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_bundle()
         roll_deg: None,
     });
     let g = generate(&lay, &base).unwrap_or_else(|e| panic!("generate: {e}"));
-    let b = Bundle::with(&g, "cli_ramp");
+    Bundle::with(&g, tag)
+}
+
+/// REQ-VIS-006 acceptance 2: a layer-1 ramp `ramp_a` passing 5 mm below the
+/// top of walls[0] fails `pin_tablegen validate` naming the ramp and the wall,
+/// and `parts::validate_bundle` still reports a DrawnPassThrough for it.
+#[test]
+fn req_vis_006_ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_cli() {
+    let z = layout().playfield.wall_height - 5.0;
+    let b = ramp_bundle(z, "cli_ramp");
+    let text = failed_text(validate_cli_output(&b.arg()));
+    assert!(text.contains("ramp_a"), "{text}");
+    assert!(text.contains("walls[0]"), "{text}");
     let report = validate_bundle(&Vfs::open(&b.0).unwrap()).unwrap();
     assert!(
         report.errors.iter().any(|e| {
@@ -133,6 +139,18 @@ fn req_vis_006_ramp_through_a_drawn_wall_bundle_is_rejected_by_validate_bundle()
         "expected a DrawnPassThrough naming ramp_a and walls[0]: {:?}",
         report.errors
     );
+}
+
+/// REQ-VIS-006 positive twin: the same ramp lifted to wall top + one ball
+/// diameter (27 mm) + tube radius (1.5 mm) + 1 mm margin passes
+/// `pin_tablegen validate`.
+#[test]
+fn req_vis_006_ramp_clearing_the_drawn_wall_passes_validate_cli() {
+    let z = layout().playfield.wall_height + 27.0 + 1.5 + 1.0;
+    let b = ramp_bundle(z, "cli_ramp_clear");
+    if let Err(e) = validate_cli_output(&b.arg()) {
+        panic!("a ramp clearing the walls must validate: {e:?}");
+    }
 }
 
 // ------------------------------------------------------------------ shipped
@@ -198,17 +216,15 @@ fn shipped_findings(
         .collect()
 }
 
-/// REQ-VIS-001: the four shipped tables' sources generate bundles in which
-/// every wall and post is still a layer-0 collider node next to its visual,
-/// with no UndrawnCollider and no ColliderVisualMismatch finding.
+/// REQ-VIS-001 and REQ-VIS-006: the four shipped tables' sources generate
+/// bundles in which every wall and post is a layer-0 collider node next to its
+/// visual, with no visual finding of any rule (errors or warnings).
 #[test]
 fn req_vis_001_shipped_tables_draw_every_collider() {
     let mut failures = Vec::new();
     for name in SHIPPED {
         let (_b, table, scene) = shipped(name);
-        failures.extend(shipped_findings(name, &table, &scene, |r| {
-            !matches!(r, VisualRule::DrawnPassThrough)
-        }));
+        failures.extend(shipped_findings(name, &table, &scene, |_| true));
         let lay =
             parse_layout(&std::fs::read_to_string(shipped_src(name).join("layout.toml")).unwrap())
                 .unwrap();
@@ -231,31 +247,39 @@ fn req_vis_001_shipped_tables_draw_every_collider() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
-/// REQ-VIS-001: the four shipped tables have no visual finding other than
-/// DrawnPassThrough, feature_lab has no finding at all, and every collider
-/// node still exists. Three shipped tables violate REQ-VIS-006 for real, so
-/// the all-rules check on every shipped table is restored by #279 (KP-129).
+/// REQ-VIS-001 and REQ-VIS-006: every shipped table has no visual finding at
+/// all (no error, no warning, of any rule), and every collider node exists.
 #[test]
 fn req_vis_001_shipped_tables_have_no_undrawn_or_mismatched_visual() {
     let mut failures = Vec::new();
     for name in SHIPPED {
         let (_b, table, scene) = shipped(name);
-        failures.extend(shipped_findings(name, &table, &scene, |r| {
-            !matches!(r, VisualRule::DrawnPassThrough)
-        }));
-        if name == "feature_lab" {
-            let r = validate_visuals(&table, &scene);
-            assert!(
-                r.errors.is_empty() && r.warnings.is_empty(),
-                "feature_lab: {:?} {:?}",
-                r.errors,
-                r.warnings
-            );
-        }
+        failures.extend(shipped_findings(name, &table, &scene, |_| true));
+        let r = validate_visuals(&table, &scene);
+        assert!(
+            r.errors.is_empty() && r.warnings.is_empty(),
+            "{name}: errors {:?} warnings {:?}",
+            r.errors,
+            r.warnings
+        );
         assert!(
             scene.meshes.iter().any(|m| m.extras.collider),
             "{name}: no collider nodes"
         );
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
+/// REQ-VIS-006: every shipped table's built bundle passes
+/// `pin_tablegen validate` with the pass-through rule enforced.
+#[test]
+fn req_vis_006_shipped_tables_validate_through_the_cli() {
+    let mut failures = Vec::new();
+    for name in SHIPPED {
+        let (b, _table, _scene) = shipped(name);
+        if let Err(e) = validate_cli_output(&b.arg()) {
+            failures.push(format!("{name}: {e:?}"));
+        }
     }
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
