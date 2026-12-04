@@ -160,3 +160,15 @@ required-features = ["wasmtime"]
 [[test]]
 name = "spec_instr_boundaries"
 required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_depth_counter"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_nan_canonical"
+required-features = ["wasmtime"]
+
+[[test]]
+name = "spec_instr_differential"
+required-features = ["wasmtime"]
