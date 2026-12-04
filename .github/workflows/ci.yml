@@ -818,15 +818,21 @@ jobs:
           path: target/gate_a1/soak_*/
           if-no-files-found: warn
 
-  # Line coverage for the GPU-free crates (gate step 4). Non-gating for now: prints the table.
+  # Line coverage for the GPU-free crates (gate step 4). Non-gating for now: prints one table per
+  # crate. A per-crate matrix: one instrumented run over all seven crates took 37-41 minutes
+  # against a 45-minute cap (issue #244), so each leg builds and tests a single crate.
   # Like core-tests, no SDL/X11 packages are installed.
   coverage:
-    name: coverage (core crates, non-gating)
+    name: coverage (${{ matrix.crate }}, non-gating)
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 30
     continue-on-error: true
+    strategy:
+      fail-fast: false
+      matrix:
+        crate: [pin_core, pin_physics, pin_input, pin_script, pin_assets, pin_tablegen, pin_sim]
     env:
       SDL_VIDEO_DRIVER: dummy
     steps:
@@ -838,15 +844,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
+          key: coverage-${{ matrix.crate }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: taiki-e/install-action@cargo-llvm-cov
 
       - name: cargo llvm-cov (summary)
-        run: |
-          cargo llvm-cov --summary-only \
-            -p pin_core -p pin_physics -p pin_input -p pin_script \
-            -p pin_assets -p pin_tablegen -p pin_sim
+        run: cargo llvm-cov --summary-only -p ${{ matrix.crate }}
 
   # Subphase 3.5: the DOF bridge (tools/dof_bridge, .NET 8), a Windows-only companion
   # process. Builds it and runs every test project under tools/dof_bridge/tests/ (Implementer

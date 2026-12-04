@@ -562,6 +562,17 @@ LUA_API void lua_khzcharge (lua_State *L, lua_Integer n) {
 
 
 /*
+** KHZ 39: instructions the count hook still has to count down before it
+** fires next ('L->hookcount'); with 'lua_gethookcount' (the base interval)
+** the host derives the instructions run since the last hook call, the final
+** partial interval of a callback (D45). Read-only; allocates nothing.
+*/
+LUA_API int lua_khzhookleft (lua_State *L) {
+  return L->hookcount;
+}
+
+
+/*
 ** KHZ: charge 'n' without raising (for code that must not throw, such as
 ** allocation retries, table resizes and 'lua_next'); once the budget is
 ** negative the count hook fires on the next instruction and aborts there.

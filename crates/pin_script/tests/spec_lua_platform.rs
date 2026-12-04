@@ -94,6 +94,20 @@
 //! the 64-bit Lua 5.4 position rules (`posrelatI`, `getendpos`), which the
 //! reference build passes.
 //!
+//! # Per-tick budget (D45, #169 KP-075)
+//!
+//! The goldens were recorded without a per-tick cap. Under D45 (SPEC §3.4)
+//! one tick's callbacks share 200 000 units. No probe defines `on_switch`,
+//! so the edge costs nothing and every `on_tick` already has a tick of its
+//! own; what changes is that five probes' single `on_tick` needs more than
+//! 200 000 units ([`CAPPED`]): for them the tests check the reference's
+//! entries up to the cap and the D45 fault instead of the whole golden.
+//! The observer's hex encoding was made cheaper (`string.byte` and one
+//! `string.format` per 256 bytes instead of a `gsub` callback per byte,
+//! with the same closures created at load), and the reader retries with
+//! fewer bytes per run when a run does not fire, because the observer's own
+//! units count against the same allowance.
+//!
 //! Set `KHZ168_DUMP_DIR` to also write the observed transcripts there.
 
 mod spec_support;
@@ -292,7 +306,12 @@ do
   local F, OFF, K, MAXB = @F, @OFF, @K, @MAXB
   local base_out, msg = out, nil
   local function hex(s)
-    return (string.gsub(s, '.', function(c) return string.format('%02x', string.byte(c)) end))
+    local parts = {}
+    for i = 1, #s, 256 do
+      local j = math.min(i + 255, #s)
+      parts[#parts + 1] = string.format(string.rep('%02x', j - i + 1), string.byte(s, i, j))
+    end
+    return table.concat(parts)
   end
   local function cut()
     local n, acc, budget = #S8_OUT, {}, MAXB
@@ -327,6 +346,13 @@ end
 /// Raw bytes per observer run.
 const MAXB: usize = 12_000;
 
+/// The smallest number of raw bytes per observer run. Reading costs budget
+/// units inside the probe's `on_tick` (about 2 per byte), and under D45 a
+/// tick's callbacks share 200 000 units, so when a run with `MAXB` bytes
+/// does not fire, the reader retries with a quarter of the bytes down to
+/// this size before concluding that there is no further line (#169 KP-075).
+const MIN_MAXB: usize = 32;
+
 /// What one observer run saw.
 enum Cut {
     /// The observer fired: `#S8_OUT` and the payload.
@@ -337,12 +363,24 @@ enum Cut {
 }
 
 fn observe(src: &[u8], cfg_name: &str, ticks: u64, f: usize, off: usize, k: usize) -> Cut {
+    observe_bytes(src, cfg_name, ticks, (f, off, k), MAXB)
+}
+
+/// [`observe`] reading at most `maxb` raw bytes; `at` is `(F, OFF, K)`.
+fn observe_bytes(
+    src: &[u8],
+    cfg_name: &str,
+    ticks: u64,
+    at: (usize, usize, usize),
+    maxb: usize,
+) -> Cut {
+    let (f, off, k) = at;
     let obs = OBSERVER
         .replace("@F", &f.to_string())
         .replace("@OFF", &off.to_string())
         .replace("@K", &k.to_string())
         .replace("@T", &ticks.to_string())
-        .replace("@MAXB", &MAXB.to_string());
+        .replace("@MAXB", &maxb.to_string());
     let mut full = src.to_vec();
     full.extend_from_slice(obs.as_bytes());
     let mut last = String::new();
@@ -390,10 +428,11 @@ fn observe_lines(src: &[u8], cfg_name: &str, ticks: u64, tick_end: bool) -> (Vec
     let mut lines: Vec<Vec<u8>> = Vec::new();
     let mut partial: Vec<u8> = Vec::new();
     let mut c = 1;
+    let mut maxb = MAXB;
     loop {
         let (f, off) = (lines.len(), partial.len());
         let k = if tick_end { 0 } else { f + c };
-        match observe(src, cfg_name, ticks, f, off, k) {
+        match observe_bytes(src, cfg_name, ticks, (f, off, k), maxb) {
             Cut::Fired(n, payload) => {
                 if tick_end && n == f && off == 0 {
                     return (lines, String::new());
@@ -415,16 +454,23 @@ fn observe_lines(src: &[u8], cfg_name: &str, ticks: u64, tick_end: bool) -> (Vec
                         break;
                     }
                 }
-                if got < MAXB / 2 && c < 1024 {
+                if got < maxb / 2 && c < 1024 {
                     c *= 2;
                 }
             }
             Cut::Not(o) => {
-                assert!(partial.is_empty(), "a started line must exist");
-                if c == 1 || tick_end {
+                if tick_end {
+                    assert!(partial.is_empty(), "a started line must exist");
                     return (lines, o);
                 }
-                c = 1;
+                if c > 1 {
+                    c = 1;
+                } else if maxb > MIN_MAXB {
+                    maxb = (maxb / 4).max(MIN_MAXB);
+                } else {
+                    assert!(partial.is_empty(), "a started line must exist");
+                    return (lines, o);
+                }
             }
         }
     }
@@ -478,9 +524,133 @@ fn source(probe: &[u8]) -> Vec<u8> {
     s
 }
 
+/// Probes whose single `on_tick` needs more than the 200 000 units D45
+/// (SPEC §3.4) grants one tick's callbacks, with the number of `S8_OUT`
+/// entries of this build's `on_tick` the observer reads before the
+/// allowance runs out (measured for #169 KP-075 with a cut that only raises, so no observer
+/// cost: units to the end of the probe without the cap are a_unpack_engine
+/// 1 445 655 to its memory fault, d_format 341 635, h_sort 364 765,
+/// i_misc 277 015 to its runtime error, j_api 255 254). `j_api` completes
+/// 67 entries, but its 67th ends 372 units before the allowance (199 628
+/// units), less than the observer needs to report it, so 66 are read.
+/// Each probe's
+/// sections are top-level statements of that one `on_tick`, so they cannot
+/// be run as separate callbacks; the goldens were recorded without a
+/// per-tick cap and stay the reference. For these probes the tests assert
+/// what D45 leaves checkable against them: the entries before the cap are
+/// the reference's first entries byte for byte, the run ends in a
+/// `BudgetExceeded` fault in the callback where the reference ran the
+/// probe's `on_tick` (callback 3, after `on_init` and the edge), and the
+/// transcript values the reference also had at that point equal it (see
+/// [`capped_transcript_differences`]). Every other probe fits in the
+/// allowance and is compared in full.
+const CAPPED: [(&str, usize); 5] = [
+    ("a_unpack_engine", 0),
+    ("d_format", 32),
+    ("h_sort", 36),
+    ("i_misc", 150),
+    ("j_api", 66),
+];
+
+/// The entry count of a [`CAPPED`] probe.
+fn capped(name: &str) -> Option<usize> {
+    CAPPED.iter().find(|c| c.0 == name).map(|c| c.1)
+}
+
+/// `(digest, faults, rng)` of a transcript's `CMD` line.
+fn cmd_line(run: &str) -> (String, String, String) {
+    let line = run
+        .lines()
+        .find_map(|l| l.strip_prefix("CMD "))
+        .unwrap_or_default();
+    let mut it = line.split(' ');
+    let digest = it.next().unwrap_or_default().to_owned();
+    let faults = it
+        .next()
+        .and_then(|f| f.strip_prefix("faults="))
+        .unwrap_or_default()
+        .to_owned();
+    let rng = it
+        .next()
+        .and_then(|r| r.strip_prefix("rng="))
+        .unwrap_or_default()
+        .to_owned();
+    (digest, faults, rng)
+}
+
+/// D45 checks of a [`CAPPED`] probe's run transcript against the reference
+/// transcript `golden` (recorded without a per-tick cap):
+///
+/// * `EVENTS`: the reference's first two outcomes (`on_init`, the edge),
+///   then `B` for the probe's `on_tick`, which the reference ran to its end
+///   (or to its own memory or runtime fault);
+/// * `CMD`: one fault; the digest is that of three empty command queues
+///   (the reference's `on_init` and edge queued nothing, and the faulted
+///   `on_tick`'s commands are rolled back), which is the reference's own
+///   digest for every capped probe except `j_api` (whose reference digest
+///   includes the commands of its completed `on_tick`); the host generator
+///   equals the reference's where the reference never drew from it
+///   (`j_api` draws before the cap, so its generator state at the fault has
+///   no reference value);
+/// * `HEAP` after the run has no reference value at the fault point and is
+///   not compared.
+fn capped_transcript_differences(name: &str, got: &str, golden: &str) -> Vec<String> {
+    let mut d = Vec::new();
+    let first_token = golden
+        .lines()
+        .next()
+        .and_then(|l| l.strip_prefix("EVENTS "))
+        .and_then(|e| e.split(',').next())
+        .unwrap_or_default();
+    // "ok*2" or "ok*3": the reference's first two outcomes are "ok".
+    let (ev, n) = first_token.split_once('*').unwrap_or((first_token, "1"));
+    if ev != "ok" || n.parse::<u32>().unwrap_or(0) < 2 {
+        d.push(format!("{name}: reference starts with {first_token:?}"));
+    }
+    let want_events = format!("EVENTS {}", compress_events(&["ok", "ok", "B"]));
+    if got.lines().next() != Some(want_events.as_str()) {
+        d.push(format!(
+            "{name}: {:?}, D45 wants {want_events:?}",
+            got.lines().next()
+        ));
+    }
+    let mut empty = 0xcbf2_9ce4_8422_2325_u64;
+    let mut scratch = Vec::new();
+    for _ in 0..3 {
+        scratch.clear();
+        encode_queue(&HostCommandQueue::default(), &mut scratch);
+        empty = fnv1a64_extend(empty, &scratch);
+    }
+    let fresh_rng = format!("{:016x}", Pcg32::seed_from_u64(0x5eed_0008).next_u64());
+    let (digest, faults, rng) = cmd_line(got);
+    let (ref_digest, _, ref_rng) = cmd_line(golden);
+    if digest != format!("{empty:016x}") {
+        d.push(format!(
+            "{name}: command digest {digest}, three empty queues {empty:016x}"
+        ));
+    }
+    if name != "j_api" && digest != ref_digest {
+        d.push(format!(
+            "{name}: command digest {digest}, reference {ref_digest}"
+        ));
+    }
+    if faults != "1" {
+        d.push(format!("{name}: faults={faults}, D45 wants 1"));
+    }
+    if ref_rng == fresh_rng && rng != ref_rng {
+        d.push(format!("{name}: generator {rng}, reference {ref_rng}"));
+    }
+    if name != "j_api" && ref_rng != fresh_rng {
+        d.push(format!("{name}: the reference drew from the generator"));
+    }
+    d
+}
+
 /// REQ-WEB-005, KHZ 33/34/35/37 (brief item 1): every S8 audit probe's
 /// output lines equal the reference build's byte for byte, and no probe
-/// produces a line more.
+/// produces a line more; for the [`CAPPED`] probes (D45, #169 KP-075) the
+/// lines before the per-tick cap are the reference's first lines and the
+/// run then ends in `BudgetExceeded`.
 #[test]
 fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
     let mut all = Vec::new();
@@ -490,6 +660,30 @@ fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
         let text = as_spike_text(&lines);
         dump(&format!("{name}.out"), &text);
         let _ = writeln!(counts, "{name} entries={} end={end:?}", lines.len());
+        if let Some(n) = capped(name) {
+            // D45: the entries before the cap are the reference's first
+            // entries byte for byte, and the run then ends in the budget
+            // fault (see `CAPPED`).
+            if lines.len() != n {
+                all.push(format!(
+                    "{name}: {} entries before the D45 cap, measured {n}",
+                    lines.len()
+                ));
+            }
+            if !golden.starts_with(&text) {
+                all.extend(diff_text(
+                    name,
+                    &text,
+                    &golden[..text.len().min(golden.len())],
+                ));
+            }
+            if end != "B" {
+                all.push(format!(
+                    "{name}: the run ended with {end:?}, D45 wants \"B\""
+                ));
+            }
+            continue;
+        }
         all.extend(diff_text(name, &text, golden));
         // The run past the last line ends as the unobserved probe does:
         // completed, or with the probe's own final fault.
@@ -522,7 +716,9 @@ fn req_web_005_s8_audit_probes_output_lines_equal_reference() {
 
 /// REQ-WEB-005, KHZ 33 (brief item 1): every probe's run transcript
 /// (per-callback outcomes, command digest, fault count, host generator,
-/// accounted heap after the run) equals the reference build's.
+/// accounted heap after the run) equals the reference build's; for the
+/// [`CAPPED`] probes (D45, #169 KP-075) see
+/// [`capped_transcript_differences`].
 #[test]
 fn req_web_005_s8_audit_probes_run_transcripts_equal_reference() {
     let mut all = Vec::new();
@@ -532,6 +728,10 @@ fn req_web_005_s8_audit_probes_run_transcripts_equal_reference() {
         }
         let got = run_transcript(&source(probe), cfg, ticks);
         dump(&format!("{name}.run"), got.as_bytes());
+        if capped(name).is_some() {
+            all.extend(capped_transcript_differences(name, &got, golden));
+            continue;
+        }
         if got != golden {
             all.push(format!("{name}:\n--- got\n{got}--- golden\n{golden}"));
         }

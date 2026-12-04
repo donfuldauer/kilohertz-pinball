@@ -150,6 +150,8 @@ unsafe extern "C-unwind" {
     fn lua_khzspend(state: *mut mlua::ffi::lua_State, n: i64) -> i64;
     fn lua_khzsetmemcap(state: *mut mlua::ffi::lua_State, cap: usize) -> usize;
     fn lua_khzmemused(state: *mut mlua::ffi::lua_State) -> usize;
+    // KHZ 39: the count hook's remaining countdown (`L->hookcount`).
+    fn lua_khzhookleft(state: *mut mlua::ffi::lua_State) -> std::os::raw::c_int;
 }
 
 /// Real-byte backstop of the heap cap (KHZ 33, D25): mlua's counting
@@ -405,6 +407,26 @@ impl Vm {
     pub(crate) fn used_memory(&self) -> usize {
         // SAFETY: `raw` is the live main state of `self.lua`.
         unsafe { lua_khzmemused(self.raw) }
+    }
+
+    /// What is left of the budget set by the last [`Vm::reset_budget`]
+    /// (negative once it ran out). Takes the pending KHZ cost (patch 4)
+    /// first, like the count hook does; allocation-free.
+    pub(crate) fn budget_left(&self) -> i64 {
+        // SAFETY: `raw` is the live main state of `self.lua`; spending 0
+        // only drains the pending cost into the counter and reads it.
+        unsafe { lua_khzspend(self.raw, 0) }
+    }
+
+    /// Instructions the count hook still counts down before it fires next
+    /// (KHZ 39, `L->hookcount` of the main state). Right after
+    /// [`Vm::reset_budget`] it is `bridge.hook_interval`; the instructions run
+    /// since the last hook call are the interval minus this. Reads one field;
+    /// allocation-free (D45).
+    pub(crate) fn hook_left(&self) -> i32 {
+        // SAFETY: `raw` is the live main state of `self.lua`; the accessor
+        // reads one field and takes no lock.
+        unsafe { lua_khzhookleft(self.raw) }
     }
 
     /// True once the budget of the current call is used up.
@@ -679,6 +701,31 @@ mod tests {
             assert_eq!(spins(&vm, &bridge, 20_000), want, "after pre({k})");
             assert_eq!(call(&vm, &bridge, "pre", k, 1_000_000), None);
             assert_eq!(spins(&vm, &bridge, 20_000), want, "again after pre({k})");
+        }
+    }
+
+    /// D45 (#169 KP-075, KHZ 39): `hook_left` is the count hook's remaining
+    /// countdown and `budget_left` the counter; together they give the
+    /// instructions a call ran, including the final partial interval.
+    #[test]
+    fn d45_hook_left_and_budget_left_count_every_instruction() {
+        let (vm, bridge) = new_vm();
+        vm.reset_budget(&bridge, 50_000);
+        assert_eq!(vm.hook_left(), HOOK_INTERVAL as i32);
+        assert_eq!(vm.budget_left(), 50_000);
+        let ran = |k: i64| {
+            assert_eq!(call(&vm, &bridge, "pre", k, 50_000), None);
+            let charged = 50_000 - vm.budget_left();
+            assert_eq!(
+                charged % i64::from(HOOK_INTERVAL),
+                0,
+                "only hook calls charged"
+            );
+            charged + i64::from(HOOK_INTERVAL) - i64::from(vm.hook_left())
+        };
+        let one = ran(1);
+        for k in [2, 998, 999, 1000, 1001, 2500, 40_000] {
+            assert_eq!(ran(k), one + k - 1, "pre({k})");
         }
     }
 

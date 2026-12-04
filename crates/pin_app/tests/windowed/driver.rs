@@ -871,6 +871,97 @@ pub fn finish_injection(
     }
 }
 
+/// What [`run_plan`] did (REQ-LAT-001 / KP-094).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Default)]
+pub struct PlanReport {
+    /// Key-downs sent.
+    pub injected: usize,
+    /// Key-downs in the plan (`planned_presses(plan)`).
+    pub planned: usize,
+    /// Key-downs not sent; always `injected + skipped == planned`.
+    pub skipped: usize,
+}
+
+/// The driver's log line for a finished plan, `windowed: ` prefix included.
+pub fn press_summary(report: &PlanReport) -> String {
+    format!(
+        "windowed: injected {} of {} planned presses ({} skipped)",
+        report.injected, report.planned, report.skipped
+    )
+}
+
+/// Runs the press plan against an injected clock (REQ-LAT-001 / KP-094).
+///
+/// A key-down is injected only when its whole planned hold (down to its
+/// matching key-up) ends by `press_end`, measured from the moment the
+/// step is due and has been waited for. A skipped press skips its key-up and
+/// every screenshot between them without waiting. A press that was started
+/// always gets its planned key-up: the loop never ends early. `now` is the
+/// time since the plan start (the origin of `press_end`); `exec` performs one
+/// step for real. Screenshot results are ignored.
+///
+/// # Errors
+/// `key injection: ...` when a key-down or key-up fails; the key stays
+/// marked held for [`release_held`].
+pub fn run_plan(
+    plan: &[Action],
+    press_end: Duration,
+    held: &mut [bool; 2],
+    now: &mut dyn FnMut() -> Duration,
+    sleep: &mut dyn FnMut(Duration),
+    exec: &mut dyn FnMut(Step) -> Result<(), String>,
+) -> Result<PlanReport, String> {
+    let mut report = PlanReport {
+        planned: planned_presses(plan),
+        ..PlanReport::default()
+    };
+    let mut slip = Duration::ZERO;
+    // Per key: the plan index of the key-up of a skipped press.
+    let mut skip_until: [Option<usize>; 2] = [None, None];
+    for (i, a) in plan.iter().enumerate() {
+        let at = Duration::from_micros(a.at_us);
+        match a.step {
+            Step::Down(k) => {
+                schedule_step(at, &mut slip, now, sleep);
+                let up = plan[i + 1..]
+                    .iter()
+                    .position(|x| x.step == Step::Up(k))
+                    .map(|p| i + 1 + p);
+                let fits = up.is_some_and(|u| {
+                    let hold = Duration::from_micros(plan[u].at_us.saturating_sub(a.at_us));
+                    now() + hold <= press_end
+                });
+                if fits {
+                    key_down(held, k, |k| exec(Step::Down(k)))
+                        .map_err(|e| format!("key injection: {e}"))?;
+                    report.injected += 1;
+                } else {
+                    skip_until[usize::from(k == Key::Right)] = Some(up.unwrap_or(i));
+                }
+            }
+            Step::Up(k) => {
+                let ki = usize::from(k == Key::Right);
+                if skip_until[ki] == Some(i) {
+                    skip_until[ki] = None;
+                    continue;
+                }
+                schedule_step(at, &mut slip, now, sleep);
+                key_up(held, k, |k| exec(Step::Up(k)))
+                    .map_err(|e| format!("key injection: {e}"))?;
+            }
+            Step::Shot(name) => {
+                if skip_until.iter().any(|s| s.is_some_and(|u| i < u)) {
+                    continue;
+                }
+                schedule_step(at, &mut slip, now, sleep);
+                let _ = exec(Step::Shot(name));
+            }
+        }
+    }
+    report.skipped = report.planned - report.injected;
+    Ok(report)
+}
+
 /// Steps 1 to 4 of a run, after the app started: first frame, window,
 /// presses, exit. Errors leave the app to the caller (killed there).
 fn drive(
@@ -936,47 +1027,34 @@ fn drive(
         base_hold_us(cfg.frame_interval_ms) / 1000
     );
     let mut shots = Vec::new();
-    let mut injected = 0usize;
     let mut held = [false; 2];
     let plan_start = Instant::now();
-    // A late step (a slow capture) shifts every later step by its delay,
-    // so holds and gaps keep their planned lengths.
-    let mut slip = Duration::ZERO;
     let send = |verb: &str, k: Key| xdotool(display, &[verb, k.keycode()]).map(drop);
-    // Whatever happens in the loop (done, press_end, an error), every key
-    // that may be down is released before `drive` returns.
-    let injection = (|| -> Result<(), String> {
-        for a in &plan {
-            schedule_step(
-                Duration::from_micros(a.at_us),
-                &mut slip,
-                &mut || plan_start.elapsed(),
-                &mut std::thread::sleep,
-            );
-            match a.step {
-                Step::Down(k) => {
-                    if Instant::now() >= press_end {
-                        break;
-                    }
-                    key_down(&mut held, k, |k| send("keydown", k))
-                        .map_err(|e| format!("key injection: {e}"))?;
-                    injected += 1;
+    // Whatever happens in the plan (done, an error), every key that may be
+    // down is released before `drive` returns (the fallback for failed
+    // key-ups; `run_plan` never cuts a hold itself, REQ-LAT-001 / KP-094).
+    let press_end_rel = Duration::from_micros(span.as_micros() as u64);
+    let report = run_plan(
+        &plan,
+        press_end_rel,
+        &mut held,
+        &mut || plan_start.elapsed(),
+        &mut std::thread::sleep,
+        &mut |step| match step {
+            Step::Down(k) => send("keydown", k),
+            Step::Up(k) => send("keyup", k),
+            Step::Shot(name) => {
+                let p = cfg.out_dir.join(name);
+                match screenshot(display, &p) {
+                    Ok(()) => shots.push(p),
+                    Err(e) => eprintln!("windowed: {e}"),
                 }
-                Step::Up(k) => {
-                    key_up(&mut held, k, |k| send("keyup", k))
-                        .map_err(|e| format!("key injection: {e}"))?;
-                }
-                Step::Shot(name) => {
-                    let p = cfg.out_dir.join(name);
-                    match screenshot(display, &p) {
-                        Ok(()) => shots.push(p),
-                        Err(e) => eprintln!("windowed: {e}"),
-                    }
-                }
+                Ok(())
             }
-        }
-        Ok(())
-    })();
+        },
+    );
+    let injected = report.as_ref().map_or(0, |r| r.injected);
+    let injection = report.as_ref().map(drop).map_err(Clone::clone);
     let release_start = Instant::now();
     let failed = release_held(
         &mut held,
@@ -989,7 +1067,9 @@ fn drive(
         eprintln!("windowed: key release: every key up");
     }
     finish_injection(injection, &failed)?;
-    eprintln!("windowed: injected {injected} presses");
+    if let Ok(r) = &report {
+        eprintln!("{}", press_summary(r));
+    }
 
     // 4. The app ends by itself (`--run-ms`); bounded.
     let deadline = started + Duration::from_millis(cfg.run_ms) + EXIT_MARGIN;
@@ -1363,4 +1443,160 @@ pub fn run(cfg: &DriverConfig) -> Result<RunOutput, String> {
         exit: d.exit,
         screenshots: d.shots,
     })
+}
+
+#[cfg(test)]
+mod run_plan_tests {
+    //! REQ-LAT-001 / KP-094: `run_plan` never cuts a hold.
+    use super::*;
+    use std::cell::{Cell, RefCell};
+
+    type Log = Vec<(Step, Duration)>;
+
+    /// Runs `run_plan` on a fake clock; `slip_at` adds `.1` of extra time
+    /// after the exec count reaches `.0`.
+    fn run(
+        plan: &[Action],
+        end: Duration,
+        slip_at: Option<(usize, Duration)>,
+        fail_up: bool,
+    ) -> (Result<PlanReport, String>, Log, [bool; 2]) {
+        let clock = Cell::new(Duration::ZERO);
+        let log = RefCell::new(Log::new());
+        let mut held = [false; 2];
+        let mut slipped = false;
+        let r = run_plan(
+            plan,
+            end,
+            &mut held,
+            &mut || clock.get(),
+            &mut |d| clock.set(clock.get() + d),
+            &mut |s| {
+                // Stamp first, then the step runs slow (a slow xdotool call).
+                let stamp = clock.get();
+                log.borrow_mut().push((s, stamp));
+                if let Some((n, d)) = slip_at
+                    && !slipped
+                    && log.borrow().len() >= n
+                {
+                    slipped = true;
+                    clock.set(clock.get() + d);
+                }
+                if fail_up && matches!(s, Step::Up(_)) {
+                    return Err("boom".into());
+                }
+                Ok(())
+            },
+        );
+        (r, log.into_inner(), held)
+    }
+
+    fn holds(log: &Log) -> Vec<Duration> {
+        let mut out = Vec::new();
+        for (i, (s, t)) in log.iter().enumerate() {
+            if let Step::Down(k) = s {
+                let up = log[i + 1..]
+                    .iter()
+                    .find(|(x, _)| *x == Step::Up(*k))
+                    .expect("every injected down has its up");
+                out.push(up.1 - *t);
+            }
+        }
+        out
+    }
+
+    #[test]
+    fn kp094_impl_regression_slip_never_cuts_a_hold() {
+        // REQ-LAT-001 / KP-094: run 45547490365.
+        let span = 55_669_000u64;
+        let plan = press_plan(DEFAULT_SEED, span, 125);
+        let min = Duration::from_micros(base_hold_us(125));
+        for before in [
+            plan.len() - 12,
+            plan.len() - 8,
+            plan.len() - 5,
+            plan.len() - 3,
+        ] {
+            let (r, log, held) = run(
+                &plan,
+                Duration::from_micros(span),
+                Some((before, Duration::from_millis(600))),
+                false,
+            );
+            let r = r.unwrap();
+            assert_eq!(r.injected + r.skipped, r.planned);
+            assert_eq!(held, [false, false]);
+            assert!(holds(&log).iter().all(|h| *h >= min), "{:?}", holds(&log));
+        }
+    }
+
+    #[test]
+    fn kp094_impl_no_slip_skips_only_what_cannot_fit() {
+        // REQ-LAT-001 / KP-094.
+        let span = 55_669_000u64;
+        let plan = press_plan(DEFAULT_SEED, span, 125);
+        let (r, log, held) = run(&plan, Duration::from_micros(span), None, false);
+        let r = r.unwrap();
+        assert_eq!(r.planned, planned_presses(&plan));
+        assert_eq!(r.skipped, 0, "every planned hold ends inside the span");
+        assert_eq!(held, [false, false]);
+        assert_eq!(holds(&log).len(), r.injected);
+        // A shorter press end skips the tail but still balances.
+        let (r, _, held) = run(&plan, Duration::from_micros(span / 2), None, false);
+        let r = r.unwrap();
+        assert!(r.skipped > 0);
+        assert_eq!(r.injected + r.skipped, r.planned);
+        assert_eq!(held, [false, false]);
+    }
+
+    #[test]
+    fn kp094_impl_unfit_down_skips_its_up_and_inner_shot() {
+        // REQ-LAT-001 / KP-094.
+        let a = |at_us, step| Action { at_us, step };
+        let plan = [
+            a(0, Step::Down(Key::Left)),
+            a(100_000, Step::Up(Key::Left)),
+            a(200_000, Step::Down(Key::Right)),
+            a(500_000, Step::Shot("solo.png")),
+            a(500_001, Step::Up(Key::Right)),
+            a(600_000, Step::Shot("rest.png")),
+        ];
+        let (r, log, held) = run(&plan, Duration::from_micros(300_000), None, false);
+        let r = r.unwrap();
+        assert_eq!((r.injected, r.planned, r.skipped), (1, 2, 1));
+        let steps: Vec<Step> = log.iter().map(|(s, _)| *s).collect();
+        assert_eq!(
+            steps,
+            [
+                Step::Down(Key::Left),
+                Step::Up(Key::Left),
+                Step::Shot("rest.png")
+            ]
+        );
+        assert_eq!(held, [false, false]);
+    }
+
+    #[test]
+    fn kp094_impl_up_error_is_reported_and_key_stays_held() {
+        // REQ-LAT-001 / KP-094.
+        let plan = press_plan(DEFAULT_SEED, 55_669_000, 125);
+        let (r, _, held) = run(&plan, Duration::from_secs(60), None, true);
+        let e = r.unwrap_err();
+        assert!(e.starts_with("key injection: "), "{e}");
+        assert!(held[0] || held[1]);
+    }
+
+    #[test]
+    fn kp094_impl_press_summary_text() {
+        // REQ-LAT-001 / KP-094.
+        let r = PlanReport {
+            injected: 163,
+            planned: 164,
+            skipped: 1,
+        };
+        assert_eq!(
+            press_summary(&r),
+            "windowed: injected 163 of 164 planned presses (1 skipped)"
+        );
+    }
 }
