@@ -62,8 +62,9 @@
 //!   only as a backstop ([`BACKSTOP_FUEL_MULTIPLE`] × the budget +
 //!   [`BACKSTOP_FUEL_EXTRA`]), sized so that it never runs out first; if it
 //!   ever did, the fault would still be [`ScriptError::BudgetExceeded`]. A
-//!   module the rewrite refuses (for example one using `externref`) is
-//!   `Load("instrumentation: ...")`.
+//!   module using `externref` is refused first by `abi::check_module` with
+//!   `module uses externref (not supported)`; any other module the rewrite
+//!   refuses is `Load("instrumentation: ...")`.
 //! * No WASI and no other host access than the imports above.
 //! * Memory cap ([`WasmConfig::memory_limit_bytes`]): a module whose declared
 //!   initial memory exceeds the cap is rejected at load
@@ -875,8 +876,10 @@ impl WasmScriptBackend {
     /// Every module is instrumented (#173 KP-079, D10): after the ABI
     /// checks on the original binary, [`instrument::instrument`] rewrites it
     /// with its own fuel counter and weighted call-depth counter, and the
-    /// rewritten module is what wasmtime compiles and runs. A module the
-    /// rewrite refuses is `Load("instrumentation: ...")`.
+    /// rewritten module is what wasmtime compiles and runs. A module using
+    /// `externref` is refused first by `abi::check_module` with
+    /// `module uses externref (not supported)`; any other module the rewrite
+    /// refuses is `Load("instrumentation: ...")`.
     pub fn prepare(bytes: &[u8], cfg: WasmConfig) -> Result<PreparedModule, ScriptError> {
         let engine = engine()?;
         let (bin, usage) = precheck(bytes)?;
@@ -1233,7 +1236,7 @@ mod tests {
         ];
         for segs in externref {
             match start_budget(&module(segs), 5000) {
-                Err(ScriptError::Load(m)) => assert!(m.starts_with("instrumentation: "), "{m}"),
+                Err(ScriptError::Load(m)) => assert_eq!(m, abi::EXTERNREF_UNSUPPORTED, "{segs}"),
                 other => panic!("{segs}: {other:?}"),
             }
         }
@@ -1882,7 +1885,9 @@ mod tests {
 
     /// D10, REQ-WEB-006: every module is instrumented before it is
     /// compiled (the compiled module exports the instrumentation's
-    /// globals and helpers); a module the rewrite refuses is
+    /// globals and helpers); a module using `externref` is refused
+    /// first by `abi::check_module` with `module uses externref (not
+    /// supported)`; any other module the rewrite refuses is
     /// `Load("instrumentation: ...")`; invalid bytes stay a load error.
     #[test]
     fn every_module_is_instrumented_d10() {
@@ -1903,14 +1908,14 @@ mod tests {
         ));
         let externref = format!("(module (global externref (ref.null extern)) {ENTRY})");
         match WasmScriptBackend::prepare(externref.as_bytes(), WasmConfig::engine()) {
-            Err(ScriptError::Load(msg)) => assert!(msg.starts_with("instrumentation: "), "{msg}"),
+            Err(ScriptError::Load(msg)) => assert_eq!(msg, "module uses externref (not supported)"),
             other => panic!("{other:?}"),
         }
         // Hot reload goes through the same path.
         let mut b = cost_backend(WasmConfig::engine());
         assert!(matches!(
             b.apply_reload(externref.as_bytes()),
-            Err(ScriptError::Load(msg)) if msg.starts_with("instrumentation: ")
+            Err(ScriptError::Load(msg)) if msg == "module uses externref (not supported)"
         ));
         b.apply_reload(BASE.as_bytes()).unwrap();
         assert!(b.live.fuel.get(&mut b.live.store).i64().is_some());
