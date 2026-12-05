@@ -1051,4 +1051,80 @@ mod tests {
         assert!(c.take_load_request().is_none());
         let _ = std::fs::remove_dir_all(&d);
     }
+
+    /// SPEC §4 4.4, REQ-LAT-003, #246 / PR #197 thread r4713880943: with a
+    /// table running under the open menu, `MenuInput::Rescan` (what the
+    /// rescan key and button map to) reaches the browser as one rescan
+    /// request; repeated requests before the app takes it stay one scan,
+    /// and a new one after it was taken is a new request. Closed, the menu
+    /// asks for nothing.
+    #[test]
+    fn spec_4_4_rescan_while_a_table_runs_coalesces() {
+        let d = dir("rescan_coalesce");
+        let (mut c, _) = MenuController::load(d.join("config.toml"));
+        c.set_browser_enabled(true);
+        // Closed (the table plays): ignored.
+        collect(&mut c, |c, mut o| c.apply(MenuInput::Rescan, 1, &mut o));
+        assert!(!c.take_rescan_request());
+        // A flipper held by the running table; the menu opens over it.
+        let fwd = collect(&mut c, |c, mut o| {
+            c.route(
+                InputEvent::button(2, CabinetInput::LeftFlipper, true),
+                &mut o,
+            )
+        });
+        assert_eq!(fwd.len(), 1);
+        let rel = collect(&mut c, |c, mut o| c.toggle(3, &mut o));
+        assert_eq!(
+            rel,
+            [InputEvent::button(3, CabinetInput::LeftFlipper, false)]
+        );
+        for ts in 4..9 {
+            let out = collect(&mut c, |c, mut o| c.apply(MenuInput::Rescan, ts, &mut o));
+            assert!(out.is_empty(), "a rescan sends nothing to the sim");
+        }
+        assert!(c.take_rescan_request());
+        assert!(!c.take_rescan_request(), "five presses, one scan");
+        collect(&mut c, |c, mut o| c.apply(MenuInput::Rescan, 9, &mut o));
+        assert!(c.take_rescan_request(), "a later press scans again");
+        assert!(c.is_open());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// SPEC §4 4.4, #246 / PR #197 thread r4713880948: a gamepad-only
+    /// `input_profile` in an existing `config.toml` is loaded as is (no
+    /// warning rewrites it), the keyboard falls back to the auto profile
+    /// (`keyboard_router` rejects the id) and nothing is saved until the
+    /// player changes a setting; then the file keeps the other settings.
+    #[test]
+    fn spec_4_4_gamepad_only_profile_in_config_is_kept() {
+        let d = dir("profile_kept");
+        let path = d.join("config.toml");
+        let text = "input_profile = \"xarcade_gamepad\"\n";
+        std::fs::write(&path, text).unwrap();
+        let (mut c, _) = MenuController::load(&path);
+        assert_eq!(c.config().input_profile, "xarcade_gamepad");
+        assert!(keyboard_router(&c.config().input_profile).is_err());
+        assert!(
+            !c.menu()
+                .profile_choices()
+                .iter()
+                .any(|p| p == "xarcade_gamepad")
+        );
+        collect(&mut c, |c, mut o| c.toggle(1, &mut o));
+        collect(&mut c, |c, mut o| {
+            c.apply(MenuInput::ShowPanel(Panel::Input), 2, &mut o)
+        });
+        collect(&mut c, |c, mut o| c.apply(MenuInput::Down, 3, &mut o));
+        assert_eq!(c.saves(), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        collect(&mut c, |c, mut o| {
+            c.apply(MenuInput::Set(SettingChange::Wireframe(true)), 4, &mut o)
+        });
+        assert_eq!(c.saves(), 1);
+        let (again, _) = MenuController::load(&path);
+        assert_eq!(again.config().input_profile, "xarcade_gamepad");
+        assert!(again.config().wireframe);
+        let _ = std::fs::remove_dir_all(&d);
+    }
 }
