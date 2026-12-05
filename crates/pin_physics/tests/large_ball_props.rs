@@ -219,11 +219,77 @@ fn sized_flipper_rig(d: f32, torque: f32) -> flip::Rig {
     rig
 }
 
+/// One flipper strike on a resting ball of diameter `d` (SPEC §4 2.8 "a
+/// flipper strike on any size", 2.3 "no tunnelling through the bat"): a
+/// flip of `torque` into a ball resting `gap` off the bat at `fraction` of
+/// its length. Checks, every tick, that the ball is never inside the bat
+/// and never on the far side of it while along its length; and at the end
+/// that it was struck and leaves on the struck side. Returns the ball
+/// centre's final distance along the bat from the pivot.
+fn flipper_strike_case(d: f32, torque: f32, fraction: f32, gap: f32) -> Result<f32, TestCaseError> {
+    let r = 0.5 * d;
+    let mut rig = sized_flipper_rig(d, torque);
+    let dir = flip::bat_dir(-30.0);
+    let n = Vec3::Z.cross(dir);
+    let bat_r = 0.011 + (0.0065 - 0.011) * fraction;
+    let start = dir * (flip::BAT_LEN * fraction) + n * (bat_r + r + gap) + v(0.0, 0.0, r);
+    let h = rig.solver.add_ball(ball(0, start, Vec3::ZERO)).unwrap();
+    rig.flippers.set_energised(flip::LEFT, true);
+    for _ in 0..80 {
+        rig.step();
+        let cp = rig
+            .flippers
+            .closest_point(0, 0.0, rig.ball(h).position)
+            .unwrap();
+        // Tick-end overlap within 5 % of the radius (the spec bound;
+        // fix round 1 removed the radius-dependent causes, see
+        // DECISIONS "2.8 — large balls: …"); the side check below is
+        // the tunnelling test.
+        prop_assert!(
+            cp.distance > 0.95 * r,
+            "d {d}: {} mm inside",
+            (r - cp.distance) * 1e3
+        );
+        let p = rig.ball(h).position - rig.flippers.pivot_m(flip::LEFT).unwrap();
+        let bat = rig.flippers.bat_direction(flip::LEFT).unwrap();
+        let along = p.dot(bat);
+        // Anywhere along the straight span (pivot to tip) the centre must
+        // stay on the struck side of the bat (SPEC §4 2.3).
+        if along > 0.0 && along <= flip::BAT_LEN {
+            prop_assert!(p.dot(Vec3::Z.cross(bat)) > 0.0, "d {d}: through the bat");
+        }
+    }
+    let b = rig.ball(h);
+    prop_assert!(b.velocity.length() > 0.1, "d {d}: not struck");
+    // Still on the bat's struck side while the centre is along the bat (a
+    // weak coil may not get a 2 kg ball past the end-stop line, so compare
+    // with the bat itself). Past the tip, the side of the bat's line through
+    // the pivot means nothing (the bat can stop ahead of a ball pushed off
+    // the tip cap, DECISIONS "2.8 — flipper strike end-side check …"), so
+    // there the ball must be heading to the struck side.
+    let bat = rig.flippers.bat_direction(flip::LEFT).unwrap();
+    let normal = Vec3::Z.cross(bat);
+    let p = b.position - rig.flippers.pivot_m(flip::LEFT).unwrap();
+    let along = p.dot(bat);
+    let side = p.dot(normal);
+    prop_assert!(
+        along > flip::BAT_LEN || side > 0.0,
+        "d {d}: ended behind the bat (along {along}, side {side})"
+    );
+    if along > flip::BAT_LEN {
+        prop_assert!(
+            b.velocity.dot(normal) > 0.0,
+            "d {d}: past the tip but moving behind the bat"
+        );
+    }
+    Ok(along)
+}
+
 proptest! {
     #![proptest_config(ProptestConfig::with_cases(48))]
 
     /// A strong flip into a resting ball of any size: never inside the bat,
-    /// struck, and leaving on its own side.
+    /// struck, and leaving on its own side (SPEC §4 2.8, 2.3).
     #[test]
     fn flipper_strike_never_tunnels_any_size(
         d in D_MIN..=D_MAX,
@@ -231,41 +297,22 @@ proptest! {
         fraction in 0.3f32..0.95,
         gap in 0.0005f32..0.01,
     ) {
-        let r = 0.5 * d;
-        let mut rig = sized_flipper_rig(d, torque);
-        let dir = flip::bat_dir(-30.0);
-        let n = Vec3::Z.cross(dir);
-        let bat_r = 0.011 + (0.0065 - 0.011) * fraction;
-        let start = dir * (flip::BAT_LEN * fraction) + n * (bat_r + r + gap) + v(0.0, 0.0, r);
-        let h = rig.solver.add_ball(ball(0, start, Vec3::ZERO)).unwrap();
-        rig.flippers.set_energised(flip::LEFT, true);
-        for _ in 0..80 {
-            rig.step();
-            let cp = rig.flippers.closest_point(0, 0.0, rig.ball(h).position).unwrap();
-            // Tick-end overlap within 5 % of the radius (the spec bound;
-            // fix round 1 removed the radius-dependent causes, see
-            // DECISIONS "2.8 — large balls: …"); the side check below is
-            // the tunnelling test.
-            prop_assert!(
-                cp.distance > 0.95 * r,
-                "d {d}: {} mm inside",
-                (r - cp.distance) * 1e3
-            );
-            let p = rig.ball(h).position - rig.flippers.pivot_m(flip::LEFT).unwrap();
-            let bat = rig.flippers.bat_direction(flip::LEFT).unwrap();
-            let along = p.dot(bat);
-            if along > 0.25 * flip::BAT_LEN && along < 0.75 * flip::BAT_LEN {
-                prop_assert!(p.dot(Vec3::Z.cross(bat)) > 0.0, "d {d}: through the bat");
-            }
-        }
-        let b = rig.ball(h);
-        prop_assert!(b.velocity.length() > 0.1, "d {d}: not struck");
-        // Still on the bat's struck side (a weak coil may not get a 2 kg
-        // ball past the end-stop line, so compare with the bat itself).
-        let bat = rig.flippers.bat_direction(flip::LEFT).unwrap();
-        let p = b.position - rig.flippers.pivot_m(flip::LEFT).unwrap();
-        prop_assert!(p.dot(Vec3::Z.cross(bat)) > 0.0, "d {d}: ended behind the bat");
+        flipper_strike_case(d, torque, fraction, gap)?;
     }
+}
+
+/// KP-150 regression (SPEC §4 2.8): the minimal failing input from CI. A
+/// weak flip pushes the 78 mm ball off the tip cap; it must pass the strike
+/// checks and end past the tip, so this keeps covering that path.
+#[test]
+fn kp150_xl_weak_flip_leaves_past_the_tip() {
+    let along = flipper_strike_case(0.07829757, 2.5073879, 0.9343466, 0.0005)
+        .unwrap_or_else(|e| panic!("strike case failed: {e}"));
+    assert!(
+        along > flip::BAT_LEN,
+        "ball should leave past the tip: along {along} m, bat {} m",
+        flip::BAT_LEN
+    );
 }
 
 #[test]
