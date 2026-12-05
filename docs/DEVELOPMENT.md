@@ -153,7 +153,7 @@ kilohertz-pinball/
 │   ├── spec_ci/        # Standalone crate: workflow conformance (ci.yml, spikes.yml, …) and the proptest tripwire
 │   └── spec_7_2/       # Python spec tests: packaging, release workflow, acceptance generator
 ├── third_party/
-│   ├── lua-src/        # Vendored Lua 5.4.9 build crate with hardening patches (KHZ_PATCHES.md)
+│   ├── lua-src/        # Vendored Lua 5.4.9 build crate with hardening patches (KHZ_PATCHES.md); workspace-excluded standalone package
 │   ├── lewton/         # Vendored Ogg Vorbis decoder with hardening patches (KHZ_PATCHES.md)
 │   └── sdl3-sys/       # Vendored SDL3 bindings; builds SDL3 from checkout paths with spaces (KHZ_PATCHES.md)
 ├── tools/
@@ -276,12 +276,14 @@ cargo clippy --workspace --all-targets -- -D warnings
 cargo clippy -p <crate> --all-targets -- -D warnings                      # one touched crate
 cargo clippy -p pin_render -p pin_app --features gpu-tests --all-targets -- -D warnings
 cargo clippy --manifest-path tests/spec_ci/Cargo.toml --all-targets -- -D warnings
+cargo clippy --manifest-path third_party/lua-src/Cargo.toml --all-targets -- -D warnings
 
 # Tests
 cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app   # GPU-free crates
 xvfb-run -a env WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 \
   cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app            # GPU crates, Linux
 cargo test --manifest-path tests/spec_ci/Cargo.toml                                 # workflow conformance
+cargo test --manifest-path third_party/lua-src/Cargo.toml                         # vendored lua-src unit tests (excluded from the workspace)
 # Browser audio (REQ-WEB-022). Prerequisites: node 22, `playwright` resolvable by node (for example
 # NODE_PATH=<dir>/node_modules), `playwright install chromium`, `rustup target add wasm32-unknown-unknown`.
 cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
@@ -376,7 +378,7 @@ run is guaranteed to run.
 | `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`, except `docs/SPEC.md`, which a compiled test reads), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
 | `ci.yml` `fmt` | code | `cargo fmt --all --check`, and for `tests/spec_ci`. |
 | `ci.yml` `clippy` / `clippy-cross` | code; cross on main | `cargo clippy --workspace --all-targets -- -D warnings` on Linux; Windows MSVC and macOS arm64 on main. |
-| `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates `cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app`; on Linux also `tests/spec_ci` clippy and tests. |
+| `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates `cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app`; on Linux also `tests/spec_ci` clippy and tests, and clippy and unit tests of `third_party/lua-src`. |
 | `ci.yml` `gpu-tests` / `gpu-tests-cross` | code and gpu; cross on main | `cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app` with `PIN_REQUIRE_GPU=1`: lavapipe under Xvfb on Linux; WARP (Windows) and Metal (macOS) on main. |
 | `ci.yml` `replay-hash` / `replay-hash-cross` | code; cross on main | `scripts/ci/replay_hash_assert.sh`: record the fixture for 10 000 ticks, replay it 10 times, fail on any mismatch on that machine and unless the recorded `state_hash` equals the committed x86_64-linux golden `crates/pin_sim/tests/fixtures/replay_table.golden`; `ball_seam_bitident` with its printed `[seam digest]` lines checked (all five `same`). Gates x86_64 Linux on PRs, Windows x86_64 and macOS arm64 on main (D9 reference set). |
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
