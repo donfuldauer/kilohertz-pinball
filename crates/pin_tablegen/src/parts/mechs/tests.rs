@@ -523,15 +523,19 @@ fn req_vis_001_gate_copies_its_bound_colliders() {
     let normals = [[1.0f32, 0.0, 0.0]; 4];
     let idx = [0u32, 1, 2, 0, 2, 3, 0, 1, 99];
     let other = [[0.0f32, 0.0, 0.0], [0.1, 0.0, 0.0], [0.1, 0.1, 0.0]];
-    for (kind, name, part, bound) in [
-        (MechKind::Gate, "walls[16]", "flap", true),
-        (MechKind::Gate, "walls[16].on", "flap", true),
-        (MechKind::Gate, "walls[16].off", "flap", false),
-        (MechKind::Diverter, "walls[16].off", "blade", true),
-        (MechKind::Diverter, "walls[16]", "blade", true),
-        (MechKind::Diverter, "walls[16]x", "blade", false),
+    // `bound`: pin_sim binds it; `drawn`: enabled at rest, so copied
+    // (#281: a diverter draws only its `.off` colliders at rest).
+    for (kind, name, part, bound, drawn) in [
+        (MechKind::Gate, "walls[16]", "flap", true, true),
+        (MechKind::Gate, "walls[16].on", "flap", true, true),
+        (MechKind::Gate, "walls[16].off", "flap", false, false),
+        (MechKind::Diverter, "walls[16].off", "blade", true, true),
+        (MechKind::Diverter, "walls[16]", "blade", true, false),
+        (MechKind::Diverter, "walls[16].on", "blade", true, false),
+        (MechKind::Diverter, "walls[16]x", "blade", false, false),
     ] {
         assert_eq!(binds_collider(kind, "walls[16]", name), bound, "{name}");
+        assert_eq!(rest_collider(kind, "walls[16]", name), drawn, "{name}");
         let colliders = [
             BoundCollider {
                 name,
@@ -556,7 +560,7 @@ fn req_vis_001_gate_copies_its_bound_colliders() {
             .find(|n| n.name == format!("mech:walls[16].{part}"))
             .unwrap();
         let (lo, hi) = bounds_of(m.mesh.positions.iter()).unwrap();
-        if bound {
+        if drawn {
             // The two valid triangles; the bad one is skipped.
             assert_eq!(m.mesh.indices.len(), 6);
             assert_eq!(lo, [0.47f32, 0.93, 0.0].map(f64::from));
@@ -767,6 +771,253 @@ proptest! {
             Ok(ns) => check_mesh(&ns),
             Err(PartsError::InvalidMech { id, .. }) => prop_assert_eq!(id, "m"),
             Err(e) => prop_assert!(false, "{}", e),
+        }
+    }
+}
+
+// ------------------------------------------------------------ #281 rest set
+
+/// A vertical quad collider from `a` to `b` (plan, m), `h` tall.
+fn quad(a: [f32; 2], b: [f32; 2], h: f32) -> Vec<[f32; 3]> {
+    vec![
+        [a[0], a[1], 0.0],
+        [b[0], b[1], 0.0],
+        [b[0], b[1], h],
+        [a[0], a[1], h],
+    ]
+}
+
+const QUAD: [u32; 6] = [0, 1, 2, 0, 2, 3];
+
+/// The diverter `m` at (200, 400, 0) mm drawn with the named quads.
+fn diverter_with(colliders: &[(&str, &[[f32; 3]])]) -> Vec<MechNode> {
+    let bound: Vec<BoundCollider<'_>> = colliders
+        .iter()
+        .map(|(name, positions)| BoundCollider {
+            name,
+            positions,
+            normals: &[],
+            indices: &QUAD,
+        })
+        .collect();
+    mech_visual(
+        &def(MechKind::Diverter),
+        &MechDefaults::default(),
+        &[],
+        &bound,
+    )
+    .unwrap_or_else(|e| panic!("{e}"))
+}
+
+/// A diverter case: its name, its bound colliders and its expected rest set.
+type RestCase<'a> = (&'a str, Vec<(&'a str, &'a [[f32; 3]])>, Vec<&'a [[f32; 3]]>);
+
+/// Plan bounds (m) of `points`.
+fn plan_box(points: &[[f32; 3]]) -> ([f64; 2], [f64; 2]) {
+    let (lo, hi) = bounds_of(points.iter()).unwrap();
+    ([lo[0], lo[1]], [hi[0], hi[1]])
+}
+
+/// REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-006 (#281): a diverter's `blade`
+/// is the colliders pin_sim enables at rest, its `.off` set only. With
+/// `.off` colliders (alone or with `.on` / bare `<id>`) the blade's bounds
+/// are the union of the `.off` colliders' within 0.1 mm; with only `.on`
+/// or bare `<id>` colliders (the active state) nothing of the mech rises
+/// more than `FLUSH_MM` above its floor inside their plan footprint (the
+/// ball passes there at rest), and the moving `blade` node still exists for
+/// slot binding.
+#[test]
+fn req_vis_001_req_vis_006_diverter_blade_is_its_rest_set() {
+    let off_a = quad([0.19, 0.42], [0.21, 0.43], 0.03);
+    let off_b = quad([0.205, 0.40], [0.215, 0.41], 0.025);
+    let on = quad([0.2, 0.38], [0.2, 0.42], 0.035);
+    let bare = quad([0.18, 0.39], [0.22, 0.39], 0.035);
+    let flush_m = f64::from(FLUSH_MM) * 1.0e-3 + SLACK_M;
+    let cases: [RestCase<'_>; 6] = [
+        ("off only", vec![("m.off", &off_a[..])], vec![&off_a[..]]),
+        (
+            "two off",
+            vec![("m.off", &off_a[..]), ("m.off", &off_b[..])],
+            vec![&off_a[..], &off_b[..]],
+        ),
+        (
+            "on and off",
+            vec![("m.on", &on[..]), ("m.off", &off_a[..])],
+            vec![&off_a[..]],
+        ),
+        (
+            "bare, on and off",
+            vec![("m", &bare[..]), ("m.on", &on[..]), ("m.off", &off_b[..])],
+            vec![&off_b[..]],
+        ),
+        ("on only", vec![("m.on", &on[..])], vec![]),
+        ("bare only", vec![("m", &bare[..])], vec![]),
+    ];
+    for (what, colliders, rest) in cases {
+        let ns = diverter_with(&colliders);
+        check_mesh(&ns);
+        let blade = ns
+            .iter()
+            .find(|n| n.name == "mech:m.blade")
+            .unwrap_or_else(|| panic!("{what}: no moving blade node"));
+        assert!(blade.moving, "{what}");
+        if rest.is_empty() {
+            // Nothing above flush over the active-state colliders' plan
+            // footprint (and, the drawing being flush, anywhere).
+            for (_, c) in &colliders {
+                let (lo, hi) = plan_box(c);
+                for n in &ns {
+                    for p in &n.mesh.positions {
+                        let q = p.map(f64::from);
+                        let inside = q[0] >= lo[0] - FOOT_M
+                            && q[0] <= hi[0] + FOOT_M
+                            && q[1] >= lo[1] - FOOT_M
+                            && q[1] <= hi[1] + FOOT_M;
+                        assert!(
+                            !(inside && q[2] > flush_m),
+                            "{what}: {} vertex {q:?} above flush in the ball's path",
+                            n.name
+                        );
+                    }
+                }
+            }
+            for n in &ns {
+                for p in &n.mesh.positions {
+                    assert!(f64::from(p[2]) <= flush_m, "{what}: {} {p:?}", n.name);
+                }
+            }
+        } else {
+            let (lo, hi) = bounds_of(blade.mesh.positions.iter()).unwrap();
+            let (wlo, whi) = bounds_of(rest.iter().flat_map(|c| c.iter())).unwrap();
+            for k in 0..3 {
+                assert!(
+                    (lo[k] - wlo[k]).abs() <= FOOT_M && (hi[k] - whi[k]).abs() <= FOOT_M,
+                    "{what}: blade {lo:?}..{hi:?}, .off union {wlo:?}..{whi:?}"
+                );
+            }
+            // Exactly the rest-set triangles are copied.
+            assert_eq!(blade.mesh.indices.len(), 6 * rest.len(), "{what}");
+        }
+    }
+}
+
+/// #281: a gate's rest set is its whole bound set (`<id>`, `<id>.on`),
+/// so its flap is unchanged; `rest_collider` is a subset of
+/// `binds_collider` and false for every other kind.
+#[test]
+fn rest_collider_is_the_bound_subset_enabled_at_rest() {
+    for kind in ALL {
+        for name in ["m", "m.on", "m.off", "m.x", "mx", "m.on.off", "", "n.off"] {
+            let rest = rest_collider(kind, "m", name);
+            if rest {
+                assert!(binds_collider(kind, "m", name), "{kind:?} {name}");
+            }
+            let want = match kind {
+                MechKind::Gate => name == "m" || name == "m.on",
+                MechKind::Diverter => name == "m.off",
+                _ => false,
+            };
+            assert_eq!(rest, want, "{kind:?} {name}");
+        }
+    }
+}
+
+/// #281: `binding_mechs` / `is_mech_bound` find the gates and diverters
+/// binding a collider, in manifest order, with no prefix confusion
+/// (`walls[1]` does not bind `walls[10]`) and never a backbox mech.
+#[test]
+fn binding_mechs_find_gates_and_diverters_exactly() {
+    let mk = |id: &str, kind| {
+        let mut d = def(kind);
+        d.id = id.into();
+        d
+    };
+    let mechs = vec![
+        mk("walls[1]", MechKind::Gate),
+        mk("walls[3]", MechKind::Bumper),
+        mk("walls[4]", MechKind::Diverter),
+        mk("walls[4]", MechKind::Gate),
+        mk("tablegen:backbox.walls[5]", MechKind::Gate),
+        mk("walls[6].on", MechKind::Gate),
+    ];
+    let found =
+        |name: &str| -> Vec<usize> { binding_mechs(&mechs, name).map(|(i, _)| i).collect() };
+    assert_eq!(found("walls[1]"), vec![0]);
+    assert!(found("walls[10]").is_empty());
+    assert!(found("walls[3]").is_empty(), "a bumper binds nothing");
+    assert_eq!(found("walls[4]"), vec![2, 3], "two mechs, manifest order");
+    assert_eq!(found("walls[4].off"), vec![2], "a gate has no .off");
+    assert!(found("tablegen:backbox.walls[5]").is_empty());
+    assert!(found("walls[6]").is_empty());
+    assert!(is_mech_bound(&mechs, "walls[1]"));
+    assert!(is_mech_bound(&mechs, "walls[1].on"));
+    assert!(!is_mech_bound(&mechs, "walls[10]"));
+    assert!(!is_mech_bound(&[], "walls[1]"));
+}
+
+fn collider_name() -> impl Strategy<Value = &'static str> {
+    prop_oneof![
+        Just("m"),
+        Just("m.on"),
+        Just("m.off"),
+        Just("m.offx"),
+        Just("mm"),
+        Just("other"),
+    ]
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(128))]
+
+    /// #281 over random collider-name sets: a gate's flap or a diverter's
+    /// blade copies exactly its rest-set colliders (triangle count and
+    /// bounds), else it is a flush plate; deterministic; never panics.
+    #[test]
+    fn hinged_moving_node_is_exactly_the_rest_set(
+        gate in any::<bool>(),
+        set in proptest::collection::vec(
+            (collider_name(), 0.1f32..0.3, 0.3f32..0.5, 0.0f32..0.04, 0.001f32..0.06),
+            0..6,
+        ),
+    ) {
+        let kind = if gate { MechKind::Gate } else { MechKind::Diverter };
+        let meshes: Vec<(&str, Vec<[f32; 3]>)> = set
+            .iter()
+            .map(|&(n, x, y, dx, h)| (n, quad([x, y], [x + dx, y + 0.01], h)))
+            .collect();
+        let bound: Vec<BoundCollider<'_>> = meshes
+            .iter()
+            .map(|(name, positions)| BoundCollider {
+                name,
+                positions,
+                normals: &[],
+                indices: &QUAD,
+            })
+            .collect();
+        let mut d = def(kind);
+        d.id = "m".into();
+        let a = mech_visual(&d, &MechDefaults::default(), &[], &bound).unwrap();
+        let b = mech_visual(&d, &MechDefaults::default(), &[], &bound).unwrap();
+        prop_assert_eq!(&a, &b);
+        check_mesh(&a);
+        let part = if gate { "flap" } else { "blade" };
+        let node = a.iter().find(|n| n.name == format!("mech:m.{part}"));
+        prop_assert!(node.is_some(), "no moving node");
+        let node = node.unwrap();
+        let rest: Vec<&Vec<[f32; 3]>> = meshes
+            .iter()
+            .filter(|(n, _)| rest_collider(kind, "m", n))
+            .map(|(_, p)| p)
+            .collect();
+        if rest.is_empty() {
+            for p in &node.mesh.positions {
+                prop_assert!(f64::from(p[2]) <= f64::from(FLUSH_MM) * 1.0e-3 + SLACK_M);
+            }
+        } else {
+            prop_assert_eq!(node.mesh.indices.len(), 6 * rest.len());
+            let got = bounds_of(node.mesh.positions.iter()).unwrap();
+            let want = bounds_of(rest.iter().flat_map(|p| p.iter())).unwrap();
+            prop_assert_eq!(got, want);
         }
     }
 }

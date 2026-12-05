@@ -431,7 +431,8 @@ wait; step 0's gate test still applies.
    phase's automated gates must hold on that head before the approval is recorded. Then close
    it out as P6 "Gate reviews" step 6 ("Missed gate") says, in place of step 4's gate-issue
    close-out: close every review PR unmerged with a comment naming the reviewed head and linking
-   the review fix PRs, delete the review branches, and commit the gate's RUN_LOG row (with
+   the review fix PRs, leave the review branches in place (never delete a branch, PROCESS.md P6
+   "Gate reviews" step 7), and commit the gate's RUN_LOG row (with
    `reviewed <reviewed head sha>`) on a fresh branch off `main` through an ordinary
    documentation-only PR. Then **unblock dependents.** List the open issues labelled `work-unit` and `blocked` (label search,
    explicit paging) and re-check each one's "Depends on" list, whether or not it names `#<N>`
@@ -457,8 +458,8 @@ wait; step 0's gate test still applies.
 4. Remove `in-progress` from the issue if it is still present (it closes through `Closes #<N>`),
    and release this session's claim (`Released: merged in PR #<P>`).
    For a gate issue, also close every gate review PR without merging (comment with the merge
-   commit), delete `review-base/<gate>` and any `review/<gate>-*` branches (leave them if the
-   proxy refuses), and record `reviewed <reviewed head sha>` for the gate in the next PR's
+   commit), leave `review-base/<gate>` and any `review/<gate>-*` branches in place (they are
+   inert; never delete a branch), and record `reviewed <reviewed head sha>` for the gate in the next PR's
    RUN_LOG row, linking the merge commit separately (P6 "Gate reviews" steps 6 and 7). The
    reviewed head is the commit CodeRabbit last reviewed and approved, never the merge commit:
    capture it **before** the step 1 merge call with
@@ -488,7 +489,9 @@ no scheduled task exists yet, nothing starts automatically: see the P8 line in
 
 ## Never
 
-Start a session to chain to the next issue; start an issue whose dependencies are not
+Start a session to chain to the next issue; archive, delete or interrupt a session, or create,
+fire, update or delete a scheduled task (PROCESS.md P1 "Unattended sessions"); delete a branch,
+local or remote, or rewrite git history (reset, rebase, force-push); start an issue whose dependencies are not
 satisfied; push to `main`; merge with a failing required check or an unresolved thread; skip,
 ignore or weaken a test; leave a judgement call in `docs/HUMAN_QUEUE.md` instead of
 `docs/DECISIONS.md`; ask a person to resolve a review thread; wait for, or ask, a person to test
