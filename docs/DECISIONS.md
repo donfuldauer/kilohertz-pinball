@@ -13443,3 +13443,79 @@ A cap of 33 ms or none (rejected: a main thread that drops presses for two frame
 `LP_NUM_THREADS` to 1 (rejected in #82: half the frames, and it hides rather than attributes). An app
 change (forward before other main-thread work): not indicated, the forwarder already pushes in the
 same `Platform::pump` that reads the event, and REQ-LAT-004 already allows the forwarding delay.
+## #296 KP-137 — Creation-order dependence of the string cache on wasm32: root cause
+
+**Decision:** Root cause: hypothesis (a). Before KHZ 33 the GC debt, `totalbytes`, `GCestimate`
+and the pause threshold counted real allocation sizes, which are smaller on wasm32 (4-byte
+pointers) than on x86_64. With the smaller wasm32 heap, an incremental GC cycle reached its atomic
+phase (`luaS_clearcache` runs there) at a different allocation, and that point moved with the
+creation order. Natively the same cycle did not reach atomic inside the order-dependent part of
+the run. KHZ 33 (#168 KP-074, commit b6599fc, logical LP64 accounting) fixed it: every GC step
+now happens at the same logical byte count on every target. No Lua change is needed, so there is
+no new `KHZ_PATCHES.md` row and row 33 stays accurate. On the current `main` (1ace1e7) both
+acceptance tests pass on wasm32-wasip1 under `node:wasi`, as natively. The two tests that failed
+read different quantities:
+- `lua_addr_free::d9_string_cache_units_do_not_depend_on_name_creation_order` (units). The
+  forward and reverse scripts differ by one constant in the main chunk. `REVERSE = false` makes
+  `false` a constant that the later `objs[i] = false` reuses. `REVERSE = true` adds `true` as
+  well. So the main proto has 12 constants in forward order and 13 in reverse, and its `k` array
+  shrinks to 192 bytes against 208. That chunk becomes garbage after loading, and the 16 bytes
+  move the debt. On wasm32 with real sizes, the tick's first luaC_step (state pause) then fired
+  after a different `tostring` miss (forward at tb=50860 debt=60, reverse at tb=50810 debt=10).
+  The cache was cleared at a different point, forward had one more 49-byte miss (bucket 51), and
+  one more KHZ 4 charge of 1 unit: 87924 against 87923. Both variants carry the same 16 bytes
+  natively, but under LP64 sizes they do not move a cache clear across a hit.
+- `spec_lua_addr_free::d9_string_cache_independent_of_creation_order` (heap). The Suffix names
+  are 42..101 bytes (`string.rep('N', 41 + i) .. i`), so the creation order changes the order of
+  allocation sizes. With real sizes on wasm32, the load-time cycle reached atomic inside the
+  creation loop (before KP-073: tb=51830 forward, 51825 reverse, 51879 strided). The garbage made
+  before that point was swept and the garbage made after it was not, so `used_memory()` after
+  loading differed: 46190 / 46026 / 46078 at 1948ecf, and 46604 against 46697 at KP-072.
+  Natively, and on wasm32 since KHZ 33, the last load-time atomic is before the loop (logical
+  tb=39007) and the next one is in tick 1 (tb=71625).
+
+**Rationale:** Measurements, all on wasm32-wasip1 under Node 22 `node:wasi` with wasi-sdk 32
+(sha256 verified), built from scratch copies with the two suites' `required-features` relaxed to
+`["lua"]`, as KP-072's runner does. Instrumentation (`fprintf(stderr)` of every `luaC_step` with
+`gcstate`/`gettotalbytes`/`GCdebt`, every atomic, every `luaS_new` miss with its length and
+bucket, every `lua_khzspend`, every allocator call, and `close_func`'s `nk` and constant tags)
+lived in the scratch copies only and was deleted.
+- Bisect with both acceptance tests, `--test-threads=1 --exact`:
+  - 7adb1a9 (KP-072 tip): both fail with exactly the issue's numbers (units 87924 vs 87923; mem
+    `[46604, …]` vs `[46697, …]`).
+  - 1948ecf (parent of b6599fc, after KP-073): the spec test fails (mem `[46026, 42694×4]` vs
+    `[46190, 42694×4]`) and the units test passes.
+  - b6599fc (KHZ 33): both pass.
+  - Current `main` through `run_wasip1_suites.sh`: `RUN_WASIP1_SUITES: PASS`. Results: S2 §12
+    suites passed=294, `lua_addr_free` 6 passed, `spec_lua_addr_free` 14 passed (only the five
+    child-process tests skipped by name), budget-edge lines identical to native (2091 / 1092 /
+    1436 / 47 / 1483 / 4997 / 33664 / 16832).
+- Units mechanism at 7adb1a9: a scratch test inside `lua_addr_free.rs` repeated
+  `tick_units`/`tick_fits` and logged the run at budget 87924 in both orders. The two logs are
+  identical up to `realloc 256 -> 192` (forward) against `realloc 256 -> 208` (reverse).
+  `close_func` showed main-chunk `nk=12` (tags 4 3 4 1 4 …) against `nk=13` (tags 4 3 4 17 1 4 …).
+  The next difference is the step and atomic point, then one extra `miss len=49 b=51` in forward.
+  Spend sequences are otherwise identical.
+- Current `main`: the same instrumented trace of the six probe runs (2 name styles × 3 orders,
+  load plus 4 ticks) and the two 49-byte order-script runs is 7450 lines on wasm32 and 7450 lines
+  natively, and the two traces are byte-identical. That covers every GC step's logical tb and
+  debt, every atomic, every miss and bucket, and every `used_memory()`.
+
+**Alternatives:** Ruled out:
+- (b) A width-dependent KHZ 37 bucket: the miss lines, bucket numbers included, are identical
+  between wasm32 and native on `main`. At KP-072 the forward and reverse miss sequences under
+  the default config were identical (582 lines each) apart from the GC point.
+- (c) The patch 4/26/28 pending cost or `KHZ_TLS` on wasm32: every `lua_khzspend` logged
+  `pend=0`. The 1-unit difference is one extra `luaS_createlngstrobj` charge (49/64 + 1), not a
+  pending-cost transfer.
+- (d) A host-side or test-side cause: the 16-byte constant difference comes from the test
+  script's text, but it is the same natively (TValue is 16 bytes on both targets), so it is not a
+  wasm32 defect. No emergency or full collection occurs (every atomic follows a `step state=8`),
+  so mlua's real-byte backstop is not involved. Nothing in `crates/pin_script/src/` needs to
+  change.
+- (e) Address-dependent or uninitialised reads in wasi-libc's allocator: the traces are
+  byte-identical across two different allocators (glibc natively, dlmalloc on wasm32), and the
+  same binary reproduced the same numbers on every run.
+- A further Lua patch to make GC timing insensitive to a 16-byte heap difference: rejected. No
+  target fails, and any change to the GC schedule would change native numbers, which D9 and the
+  brief forbid.
