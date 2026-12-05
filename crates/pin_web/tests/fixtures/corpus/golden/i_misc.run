@@ -1,0 +1,7 @@
+EVENTS ok*2,R:runtime error: rules.lua:61: string length exceeds the 64 KiB limit
+stack traceback:
+	[C]: in ?
+	[C]: in function 'string.rep'
+	rules.lua:61: in function 'on_tick'
+CMD dea42f0fcda4784f faults=1 rng=9bb3a5fa05e1de11
+HEAP accounted=108743
