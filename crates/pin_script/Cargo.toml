@@ -25,7 +25,7 @@ wasmi = ["dep:wasmi"]
 
 [dependencies]
 pin_core.workspace = true
-# #164 KP-070: the pre-compile scan (`wasm/limits.rs`) uses wasmparser
+# #164 KP-070: the pre-compile scan (`wasm/prescan.rs`) uses wasmparser
 # directly, the exact version wasmtime 50.0.1 resolves, so it builds without
 # any backend; wasm-encoder is the same wasm-tools release.
 wasmparser.workspace = true
