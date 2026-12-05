@@ -58,6 +58,46 @@ pub fn stream_check(bundle: &[u8], recording: &[u8], kind: u8) -> String {
     }
 }
 
+/// The S2 79-case sandbox corpus lines (feature `lua`).
+#[wasm_bindgen]
+#[must_use]
+pub fn lua_corpus() -> String {
+    #[cfg(feature = "lua")]
+    return headless::corpus::lua_corpus();
+    #[cfg(not(feature = "lua"))]
+    return "ERR the Lua backend is not built in".into();
+}
+
+/// The S8 audit probe lines (feature `lua`).
+#[wasm_bindgen]
+#[must_use]
+pub fn audit_probes() -> String {
+    #[cfg(feature = "lua")]
+    return headless::corpus::audit_probes();
+    #[cfg(not(feature = "lua"))]
+    return "ERR the Lua backend is not built in".into();
+}
+
+/// The KP-072 budget-edge line (feature `lua`).
+#[wasm_bindgen]
+#[must_use]
+pub fn budget_edge() -> String {
+    #[cfg(feature = "lua")]
+    return headless::corpus::budget_edge();
+    #[cfg(not(feature = "lua"))]
+    return "ERR the Lua backend is not built in".into();
+}
+
+/// The 82-line adversarial Wasm corpus on wasmi (feature `wasmi`).
+#[wasm_bindgen]
+#[must_use]
+pub fn wasm_corpus() -> String {
+    #[cfg(feature = "wasmi")]
+    return headless::wasm_corpus::wasm_corpus();
+    #[cfg(not(feature = "wasmi"))]
+    return "ERR the wasmi backend is not built in".into();
+}
+
 /// [`crate::loader::zip_check`]: `ok <files>` or `ERR <native text>`.
 #[wasm_bindgen]
 #[must_use]

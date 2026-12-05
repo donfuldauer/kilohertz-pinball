@@ -13336,3 +13336,236 @@ pin_app `gpu-tests` jobs through the CI path filter, which is how this reached m
 - (c) Weaken or remove the `mb >= 2` assertion: rejected (R10).
 - (d) Periods 440 or 520: also reach 2 balls but later (ticks 61,435 and 78,845), so the test
   would be longer.
+
+## #177 KP-083 — pin_web feature and dependency layout
+
+**Decision:** `pin_web` has two features, `lua` (→ `pin_script/lua`) and `wasmi` (→
+`pin_script/wasmi` plus the `wat` crate), both default. `pin_sim` and `pin_script` are
+dependencies with `default-features = false`. wasm-bindgen, js-sys and web-sys (`console`) are
+`cfg(target_arch = "wasm32")` dependencies. `pin_tablegen`, `pin_assetgen` and `crc32fast` are
+`cfg(not(target_arch = "wasm32"))` dependencies of the native-only `fixtures` module and the
+`pin_web_fixtures` binary. All dev-dependencies (`pin_sim` with defaults, `pin_script` with `lua`,
+`wasmi` and `wasmtime`, `proptest`, `serde_json`) are native-only, as in `pin_script`. A build with
+neither feature compiles (wasm32 included) and a table's rules fail to load with
+`UnsupportedBackend("<entry>: the <backend> rules backend is not built into this web engine
+(pin_web feature `<feature>` is off)")`.
+
+**Rationale:** The brief asks for these features and for a feature-less wasm32 build. `wat` comes
+with `wasmi` because WAT entries and the Wasm corpus are converted to binary in this crate (see
+"WAT conversion" below). The fixture builder needs the table generators, which exist only
+natively. proptest and wasmtime do not build for wasm32.
+
+**Alternatives:** Put the fixture builder in test code only. Rejected: the Node check needs a
+native binary that writes the bundles and recordings. An extra `fixtures` feature. Rejected: the
+target cfg is enough and keeps `cargo test -p pin_web` simple.
+
+## #177 KP-083 — pin versions and the root Cargo.toml
+
+**Decision:** The root `Cargo.toml` is unchanged. Every crate `pin_web` uses is already an exact
+workspace pin: wasm-bindgen =0.2.130, js-sys =0.3.107, web-sys =0.3.107 (from the #164 KP-070
+additions), wat =1.263.0 and crc32fast =1.5.5. `cargo metadata` and the `Cargo.lock` update (only
+the new `pin_web` package entry) resolve these exact versions. wasm-bindgen-cli 0.2.130 (the
+crate's exact version) is needed to run `wasm-bindgen`.
+
+**Rationale:** The brief allows new pins under `# #177 KP-083 additions`, but none were needed.
+
+**Alternatives:** Add duplicate pins. Rejected: they would conflict with the existing ones.
+
+## #177 KP-083 — module allocator only on wasm32
+
+**Decision:** `engine::alloc::HeapStatsAlloc` is the `#[global_allocator]` only under
+`cfg(target_arch = "wasm32")`. It forwards every call to `pin_sim::alloc_guard::CountingAlloc` and
+keeps live bytes, peak bytes and the allocation count (export `heap_stats`). Because it forwards to
+`CountingAlloc`, `count_allocs_split` and `ExemptScope` work in the module exactly as in a native
+test binary, and `alloc_check` counts only non-exempt allocations inside `step_1ms`. Native test
+binaries install `CountingAlloc` themselves (`tests/impl_alloc.rs`). The crate denies unsafe code.
+The only exemptions are this file (`GlobalAlloc` is unsafe by definition) and the wasm-bindgen
+glue (`engine::exports`).
+
+**Rationale:** This follows the brief's cfg rule. Wrapping `CountingAlloc` instead of
+reimplementing it keeps a single definition of the guard (R4).
+
+**Alternatives:** S4's separate peak tracker. Rejected: it would duplicate the counting and lose
+the exempt scopes.
+
+## #177 KP-083 — ext_hash accessors and queue_hash GI tint
+
+**Decision:** `ext_hash` is S1's definition with no deviation. Every accessor it names exists on
+today's `Simulation` and `FrameStateSnapshot` (`state_hash`, `snapshot().{tick, ball_count,
+balls(), flippers(), dynamic_meshes(), lamps, gi}`, `ball_handles`, `magnetisation`, `counters`,
+`persist`, `last_commands`, `haptic_events`). Byte order is unchanged, and NaN is canonicalised by
+`Fnv64::write_f32` (KP-067). `queue_hash`'s `encode_queue` writes the GI tint as `1` followed by
+**four** `f32` bit patterns. `HostCommandQueue::gi_tint` is `[r, g, b, intensity]`. The brief says
+"3 f32 bits", but S1's encoder, and `pin_script`'s copy of it in its spec support, write all four.
+The other lists use the brief's order and the real field names. An empty queue contributes no
+bytes (hash `0xcbf29ce484222325`).
+
+**Rationale:** If only three values were written, an intensity-only change would hash equal. The
+four-value encoding is the spike's and `pin_script`'s.
+
+**Alternatives:** Three values as written in the brief. Rejected for the reason above.
+
+## #177 KP-083 — mb8 spawn prelude
+
+**Decision:** Neither production recording format can put 8 balls in play. `GameRecording` holds
+only cabinet switch operations and nudges, and `Recording` holds only input events. So
+`headless::SpawnPrelude` is an optional block in front of either recording. It has the magic
+`KHZSPWN\0`, version 1, a spawn count of at most 16, 36-byte records (tick ≥ 1 non-decreasing,
+built-in profile index, layer ≤ 7, a zero byte, finite position and velocity) and an FNV-1a 64
+trailer. The parser is bounded and never panics (proptests). Each spawn is applied before its tick
+through `Simulation::spawn_ball_on_layer`; a failed spawn is part of the recorded run. `mb8` is 8
+spawns on a 4 x 2 grid before tick 1, followed by a 20 000-tick pattern input recording. Every
+table reaches 8 balls in play with both backends (`fixtures_play_balls_and_mb8_reaches_eight`).
+
+**Rationale:** This is the minimum addition the brief allows. `RecordingKind` still names the
+production format that follows.
+
+**Alternatives:** Change the production formats. Rejected: that is outside the owned paths.
+Rules-driven multiball. Rejected: no fixed input reliably reaches 8 balls.
+
+## #177 KP-083 — headless replay ignores the table hash
+
+**Decision:** `headless::replay` loads the bundle with the recording's seed and does not compare
+the recording's table hash with the bundle's.
+
+**Rationale:** Each fixture is replayed against a table's Lua bundle and its `rules.wasm` bundle,
+and the two hash differently (`table.toml` differs). Per-tick parity compares native against the
+module on the same bytes, so a mismatch cannot hide. The fixtures' Lua and Wasm digests are
+bit-identical in any case (integer-only rules, R3).
+
+**Alternatives:** Separate recordings per backend. Rejected: that doubles the fixtures, and the
+Lua/Wasm equality would then not be visible.
+
+## #177 KP-083 — fixtures, goldens and the 20 Node cases
+
+**Decision:** Bundles are built at test time from `tables/<name>/` the way each `build.sh` does,
+then zipped stored with sorted paths. They are not committed. The nine recordings in
+`tests/fixtures/recordings/` are committed (1.7-17 KB), and `committed_recordings_equal_generators`
+checks them against `pin_web_fixtures --regenerate`. `bot60` is 60 000 ticks of Standard-skill bot
+games on the Lua bundle (new bot per game, soak rules). `pat60` is 60 000 ticks of `pin_sim`'s
+input pattern plus a launch press every 5 s. The bot recordings are below the brief's "about 3 KB"
+(1.7-2.9 KB) because the bot applies few operations. The CI fixture's recording is exactly
+`pin_sim --ticks 10000 --record-inputs`'s, and its final `state_hash` equals the committed
+`25097c21c2c3adc1`. The 600 000-tick soak (Apex Circuit, Lua, pattern with launch) is generated.
+Compact goldens (`ticks=`, `last=`, `fnv=`) live in `tests/fixtures/goldens/`, and
+`PIN_WEB_BLESS=1` rewrites them. The 20 Node cases are the nine table fixtures with both backends
+(18), the CI fixture with Lua (it has no `rules.wasm`) and the soak with Lua.
+
+**Rationale:** This matches the brief's 20/20 count and its rule not to commit bundles the repo
+already builds.
+
+**Alternatives:** Commit the bundle zips (about 2.5 MB each). Rejected.
+
+## #177 KP-083 — corpus line formats and the native reference
+
+**Decision:**
+- `lua_corpus` is exactly `pin_script`'s 79 S2 outcome lines (`spec_lua_corpus` format). It is
+  compared with `outcomes.txt`.
+- `audit_probes` has **14** lines, one per probe in the spike's probe directory: `_lib.lua` plus 14
+  probes, which `pin_script`'s own suite also runs (the spike's documents say 13). Each line is the
+  probe's run transcript (`EVENTS`, `CMD`, `HEAP`) with newlines escaped, plus `memtrace lines=801
+  fnv=…` for `b_memstep_engine`'s heap trace. Nine probes equal the committed `.run` reference
+  transcripts. The five probes that D45 caps (`a_unpack_engine`, `d_format`, `h_sort`, `i_misc`,
+  `j_api`) are checked against the outcome `pin_script` requires: `ok`, `ok`, the budget fault,
+  one fault, and three empty queues' digest. The `S8_OUT` observer channel stays in
+  `pin_script`'s suite.
+- `budget_edge` is one line holding the eight KP-072 `n_max` values.
+- The Wasm corpus reference is native wasmtime, run live on the same instrumented module through
+  `wasm_corpus_on` with a test-side loader (82/82 equal to wasmi). It is not `pin_script`'s
+  `golden.txt`, which was blessed before the instrumented module and differs in a few lines (for
+  example `feat_reference_types`, now a load refusal naming externref). That
+  golden is used only as fuel hints, and each hint is verified with two runs.
+- WAT text (the `.wat` entry and the corpus's `wat_text_module`) is converted to binary by
+  `engine::wasm_binary`. It mirrors the native pre-scan: the same `wat` version, `MAX_WAT_BYTES`,
+  the 256-byte error truncation and `MAX_MODULE_BYTES`. The web build of `pin_script` has no
+  `wat`, so without this the module and native would differ.
+
+**Rationale:** Every line is reproducible from `pin_script`'s public API in code that runs
+natively and in the module. The copies under `tests/fixtures/corpus/` are byte-for-byte
+`pin_script`'s (`corpus_copies_equal_pin_script_sources`). They are compiled through
+`#[path]` + `#[rustfmt::skip]`, so they stay byte-identical.
+
+**Alternatives:** 13 audit lines (dropping one probe). Rejected: there is no basis for choosing
+which probe to drop.
+
+## #177 KP-083 — zip_check, File.size and zip64 counts on wasm32
+
+**Decision:** `loader::zip_check` returns `ok <files>`, `ERR <AssetError text>` or `ERR <path>:
+<text>` (the first refused read). The page-side `File.size` check is export `file_size_check(size)`
+and `check_file_size` natively. The Node check calls only `file_size_check` for a file over
+32 MiB, so `13_bomb_70MiB_ratio_ok_web_cap` is refused before any copy, as the listing says. A
+zip64 archive that claims more than 2^32 - 1 entries reports `TooManyEntries(usize::MAX)` on
+wasm32 ("archive has too many entries (4294967295)") and the exact count natively. This is the
+library's saturation. Such a file is not in the corpus, and this unit does not change it.
+
+**Rationale:** These are the brief's line shape and SPEC §3.5's check-before-copy rule. The
+saturated count is the same behaviour that the `zip64_mutations` fix accounts for.
+
+**Alternatives:** Report the count as `u64` in `AssetError`. Rejected: that is outside the owned
+paths (pin_assets/src).
+
+## #177 KP-083 — 32-bit zip64_mutations check
+
+**Decision:** `hardening_round2::props::zip64_mutations` compares with
+`usize::try_from(count64).unwrap_or(usize::MAX)`, the library's own saturation. This is unchanged
+on 64-bit. The i686 target was not installed (the brief allows only the wasm32 target, wasi-sdk
+and wasm-bindgen-cli). 32-bit behaviour was checked in the real wasm32 module instead. The
+module's `zip_check` of a zip64 claiming 2^32 + 5 entries gives "archive has too many entries
+(4294967295)". That is `usize::MAX` = the new expected value; the old `count64 as usize` would be
+5.
+
+**Rationale:** The fix uses the same expression as the library, and its result was observed on a
+real 32-bit `usize`.
+
+**Alternatives:** Add the i686 target. Rejected: it is not an allowed toolchain addition.
+
+## #177 KP-083 — stream check design
+
+**Decision:** `headless::stream::StreamScript` wraps any `RulesBackend` (the brief targets Lua)
+and records per script step: tick `u64`, `next_u32` draws `u32` (at most 2^22, else `u32::MAX`),
+a digest `u64` of the edges and the `HostView`, the queue length `u32` and the `encode_queue` bytes
+of a non-empty queue. Counters are atomics. The recorded bytes leave through an `mpsc` channel
+when the script is dropped. There is no mutex anywhere (R4). `stream_check` records one replay and
+checks a second against it. The report is `steps=N mismatches=M first_mismatch=<tick|none>
+exhausted=E`. Missing records count as exhausted, and extra expected records count as one
+mismatch.
+
+**Rationale:** This is S1's format, and it avoids locks in callbacks.
+
+**Alternatives:** `Arc<Mutex<…>>` as in the spike. Rejected (R4).
+
+## #177 KP-083 — extra binaries and exports, code size and commit split
+
+**Decision:**
+- Besides `pin_web_headless`, two native binaries provide the Node checks' native side:
+  `pin_web_probes` (corpus lines and `zip_check`) and `pin_web_fixtures` (bundles, recordings,
+  `cases.txt`; `--regenerate`). On wasm32 their `main` is empty.
+- Besides the fixed export names, the module exports `file_size_check` and `heap_stats`.
+- Non-fixture source is about 4 600 lines in `src/` (including the two copied case tables, which
+  are fixtures compiled into the module) and about 1 200 lines of tests and Node drivers. This is
+  above the brief's 1 500-line mark. The four commits keep the brief's order with one shift: the
+  loader is in commit 1, because the headless replay loads bundles through it. Commit 2 carries
+  the web-limit tests, the zip corpus and the `pin_assets` fix.
+
+**Rationale:** The brief fixes the CLI's arguments, so the probe and fixture outputs need their
+own binaries.
+
+**Alternatives:** Subcommands on `pin_web_headless`. Rejected: they would change the fixed CLI.
+
+## #177 KP-083 — DEVELOPMENT.md edits and the stop-gap build helper
+
+**Decision:** `docs/DEVELOPMENT.md` gets `pin_web` in the 60 % coverage-floor row, and the Tests
+block gets the `pin_web` commands (tests, native and wasm32 clippy, the build helper, the two Node
+checks). The crate table row is not edited (outside the brief's allowance). That row and the CI
+job are left to the docs and CI units (W26, W29).
+`crates/pin_web/node/build_for_node.sh` is a documented stop-gap until W20's `scripts/web/`. It
+builds with `cargo build -p pin_web --release --target wasm32-unknown-unknown --features lua,wasmi`
+with `CARGO_ENCODED_RUSTFLAGS` `-Ctarget-feature=+simd128` and `-Clink-arg=-zstack-size=4194304`,
+using wasi-sdk 32.0's clang and sysroot for Lua (KHZ 29). It refuses a wasm-bindgen other than
+0.2.130 and runs `wasm-bindgen --target web`. The panic hook writes to `console.error` on wasm32
+and is a no-op natively (Rust's default hook prints to stderr).
+
+**Rationale:** The issue lists the coverage floor as an acceptance item, and the brief allows
+exactly these two edits.
+
+**Alternatives:** Edit the crate table too. Rejected: not allowed by the brief.

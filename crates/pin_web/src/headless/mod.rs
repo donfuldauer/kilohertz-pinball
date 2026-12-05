@@ -27,7 +27,11 @@
 //! [`corpus`] / [`wasm_corpus`].
 #![forbid(unsafe_code)]
 
+#[cfg(feature = "lua")]
+pub mod corpus;
 pub mod stream;
+#[cfg(feature = "wasmi")]
+pub mod wasm_corpus;
 
 pub use stream::{StreamReport, stream_check};
 
