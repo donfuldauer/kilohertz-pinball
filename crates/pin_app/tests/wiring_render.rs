@@ -680,16 +680,14 @@ fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_s
         "all Apex Circuit generated meshes carry doubleSided: true"
     );
 
-    // Also confirm TableVisuals::of defaults double_sided to false when omitted
-    // on the greybox or synthetic scenes via an explicit check on a modified
-    // TableVisuals copy below; here verify the actual player-view render.
-    let (w, h) = (320u32, 320u32);
+    // Player view (400 x 800 portrait): from in front of and above the
+    // apron, looking up the table, so walls, rails and guides are seen at a
+    // grazing angle from both sides.
+    let (w, h) = (400u32, 800u32);
     let min = visuals.bounds.0;
     let max = visuals.bounds.1;
     let cx = 0.5 * (min[0] + max[0]);
     let cy = 0.5 * (min[1] + max[1]);
-    // Angled player-view perspective from the front/low end looking down the
-    // table so inner and outer walls are viewed from both front and back faces.
     let cam = PbrCamera::look_at(
         [cx - 0.12, min[1] - 0.35, max[2] + 0.45],
         [cx, cy + 0.10, 0.02],
@@ -769,95 +767,94 @@ fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_s
         RgbaImage::from_rgba(w, h, raw).unwrap()
     };
 
-    let base_img = render_meshes(&visuals.meshes);
-
-    // Compare pixels: for opaque meshes (walls, guides, decks, ramps), adding
-    // reversed-winding copies with negated normals must change 0 px (fewer
-    // than 0.1 %). And for the full scene (including transparent acrylic decks),
-    // replacing every mesh's winding+normals with its reversed copy must also
-    // match within < 0.1 % (double-blending the same transparent triangle twice
-    // would double its coverage, whereas reversing every triangle exercises
-    // double-sided shading on both faces without double-blending).
+    // Pixel delta: a pixel differs when any channel differs by more than 1.
     let total_px = (w * h) as usize;
-    let count_diff = |a: &RgbaImage, b: &RgbaImage| -> usize {
+    let pct = |a: &RgbaImage, b: &RgbaImage| -> (usize, f64) {
         let mut n = 0usize;
         for y in 0..h {
             for x in 0..w {
-                let pa = a.pixel(x, y);
-                let pb = b.pixel(x, y);
+                let (pa, pb) = (a.pixel(x, y), b.pixel(x, y));
                 if (0..3).any(|k| pa[k].abs_diff(pb[k]) > 1) {
                     n += 1;
                 }
             }
         }
-        n
+        (n, 100.0 * n as f64 / total_px as f64)
     };
-
-    let opaque_only: Vec<_> = visuals
-        .meshes
-        .iter()
-        .filter(|m| !m.transparent)
-        .cloned()
-        .collect();
-    let base_opaque = render_meshes(&opaque_only);
-    let mut doubled_opaque = opaque_only.clone();
-    for m in &opaque_only {
+    let reversed = |m: &pin_app::orchestrator::VisualMesh| {
         let mut rev = m.clone();
         rev.normals = m.normals.iter().map(|n| [-n[0], -n[1], -n[2]]).collect();
         for tri in rev.indices.chunks_exact_mut(3) {
             tri.swap(1, 2);
         }
-        doubled_opaque.push(rev);
-    }
-    let doubled_opaque_img = render_meshes(&doubled_opaque);
-    let op_diff_px = count_diff(&base_opaque, &doubled_opaque_img);
-    let op_frac = op_diff_px as f64 / total_px as f64;
-    println!(
-        "Apex opaque-only double-sided diff: {op_diff_px}/{total_px} ({:.4} %)",
-        op_frac * 100.0
-    );
-    assert!(
-        op_frac < 0.001,
-        "Apex opaque player-view differed at {op_diff_px}/{total_px} px ({:.3} % >= 0.1 %)",
-        op_frac * 100.0
-    );
+        rev
+    };
+    // Variant 1: every opaque mesh gets a reversed-winding copy (transparent
+    // meshes are already drawn two-sided by the blended back/front passes;
+    // a copy would blend twice, DECISIONS.md "KP-011 (#91)").
+    let with_copies = |meshes: &[pin_app::orchestrator::VisualMesh]| {
+        let mut out = meshes.to_vec();
+        out.extend(meshes.iter().filter(|m| !m.transparent).map(reversed));
+        out
+    };
+    // Variant 2: every mesh (opaque and transparent) replaced by its
+    // reversed-winding twin.
+    let replaced = |meshes: &[pin_app::orchestrator::VisualMesh]| -> Vec<_> {
+        meshes.iter().map(reversed).collect()
+    };
+    let forced_single: Vec<_> = visuals
+        .meshes
+        .iter()
+        .cloned()
+        .map(|mut m| {
+            m.double_sided = false;
+            m
+        })
+        .collect();
 
-    let mut reversed_all = visuals.meshes.clone();
-    for m in &mut reversed_all {
-        m.normals = m.normals.iter().map(|n| [-n[0], -n[1], -n[2]]).collect();
-        for tri in m.indices.chunks_exact_mut(3) {
-            tri.swap(1, 2);
+    let base = render_meshes(&visuals.meshes);
+    let (copies_px, copies_pct) = pct(&base, &render_meshes(&with_copies(&visuals.meshes)));
+    let (repl_px, repl_pct) = pct(&base, &render_meshes(&replaced(&visuals.meshes)));
+    let before = render_meshes(&forced_single);
+    let (b_copies_px, b_copies_pct) = pct(&before, &render_meshes(&with_copies(&forced_single)));
+    let (b_repl_px, b_repl_pct) = pct(&before, &render_meshes(&replaced(&forced_single)));
+    println!(
+        "[REQ-VIS-001] Apex player view {w}x{h}: double_sided from glTF: \
+         opaque copies {copies_px}/{total_px} ({copies_pct:.4} %), \
+         replace all {repl_px}/{total_px} ({repl_pct:.4} %); \
+         double_sided forced false: opaque copies {b_copies_px}/{total_px} ({b_copies_pct:.4} %), \
+         replace all {b_repl_px}/{total_px} ({b_repl_pct:.4} %)"
+    );
+    // Visual-checklist evidence: PNGs of the fixed and the before view.
+    if let Some(dir) = std::env::var_os("PIN_KP011_DUMP_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, img) in [
+            ("apex_player_view_double_sided.png", &base),
+            ("apex_player_view_forced_single_sided.png", &before),
+        ] {
+            image::save_buffer(
+                dir.join(name),
+                &img.pixels,
+                w,
+                h,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
         }
     }
-    let reversed_img = render_meshes(&reversed_all);
-    let rev_diff_px = count_diff(&base_img, &reversed_img);
-    let rev_frac = rev_diff_px as f64 / total_px as f64;
-    println!(
-        "Apex full-scene reversed-winding diff: {rev_diff_px}/{total_px} ({:.4} %)",
-        rev_frac * 100.0
+    assert!(
+        copies_pct < 0.1,
+        "opaque reversed copies changed {copies_pct:.4} % >= 0.1 % of the Apex player view"
     );
     assert!(
-        rev_frac < 0.001,
-        "Apex full player-view differed when winding reversed at {rev_diff_px}/{total_px} px ({:.3} % >= 0.1 %)",
-        rev_frac * 100.0
+        repl_pct < 0.1,
+        "reversed winding changed {repl_pct:.4} % >= 0.1 % of the Apex player view"
     );
-
-    // Sanity: if double_sided were false on the opaque meshes, many pixels
-    // would differ (> 1 %) when compared with the double-sided / doubled view.
-    let mut single_opaque = opaque_only;
-    for m in &mut single_opaque {
-        m.double_sided = false;
-    }
-    let single_img = render_meshes(&single_opaque);
-    let single_diff_px = count_diff(&single_img, &doubled_opaque_img);
-    let single_frac = single_diff_px as f64 / total_px as f64;
-    println!(
-        "Apex opaque single-sided vs doubled diff: {single_diff_px}/{total_px} ({:.4} %)",
-        single_frac * 100.0
-    );
+    // The measurement can see the defect: with culling forced back on, the
+    // reversed-winding views differ by far more than the threshold.
     assert!(
-        single_frac > 0.01,
-        "expected single-sided view to miss back faces (> 1 % diff, got {:.3} %)",
-        single_frac * 100.0
+        b_copies_pct > 1.0 && b_repl_pct > 1.0,
+        "forced single-sided view should miss back faces: {b_copies_pct:.4} % / {b_repl_pct:.4} %"
     );
 }
