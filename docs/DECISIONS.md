@@ -13337,6 +13337,53 @@ pin_app `gpu-tests` jobs through the CI path filter, which is how this reached m
 - (d) Periods 440 or 520: also reach 2 balls but later (ticks 61,435 and 78,845), so the test
   would be longer.
 
+## #242 KP-113 — device removal at present is contained
+
+**Decision.** The render thread runs each frame's presenter work (both arms: the debug view's
+`SurfaceSet::render_with_present_hook` and the table presenter's `AppSurfaces::render_latched`,
+which reach `Queue::submit` and `Surface::present`) inside `std::panic::catch_unwind`
+(`guarded_frame` in `orchestrator/threads.rs`). A caught panic is a device removal when its text
+(`&str` or `String` payload) contains `Lost` (wgpu-core 30.0.1 panics with
+``called `Result::unwrap()` on an `Err` value: Lost`` from `PendingWrites::activate`,
+`src/device/queue.rs:495-505`, reached from `Queue::prepare_surface_texture_for_present` ←
+`Surface::present`, and possible from `Queue::submit`), or when the presenter's device reports lost
+after the unwind (`is_device_removal_panic`, pure). Any other panic is re-raised with
+`std::panic::resume_unwind`, so it still ends the render thread and shows in `Threads::shutdown()`
+as before; only the render thread's frame is guarded, never table, script or sandbox code. A
+contained panic never sets the lost flag by hand: the render thread destroys the device (unless the
+callback already reported it lost) and runs the same bounded wait and polls as a forced loss
+(`force_device_loss`: `wait_for_device(.., FORCED_LOSS_WAIT)`, 64 polls, then
+`forced_loss_pending` per-iteration polling), so the existing detection step counts the loss once
+through the device-lost callback, prints the device-lost line (with `from a caught render-frame
+panic: <text>`) and takes the #133 rebuild path. Repeat guard: `RebuildPolicy` resets after a
+successful rebuild, so a `FramePanicGuard` counts contained panics since the last frame that
+presented a surface; after `MAX_DEVICE_REBUILD_ATTEMPTS` (3) contained panics in a row the next one
+gives up: `gpu_error` is set, the policy is marked exhausted (`RebuildPolicy::give_up`) and the
+presenter is broken into the pending surfaces (kept until the thread ends, as after a failed
+rebuild). Seam: `RenderConfig::inject_present_panic: Option<Arc<AtomicU8>>` (default `None`),
+swapped to `INJECT_PANIC_NONE` (0) inside the guarded frame just before the playfield present
+path; `INJECT_PANIC_DEVICE_REMOVED` (1) panics with wgpu-core's text, `INJECT_PANIC_OTHER` (2) with
+`kilohertz test: unrelated panic`; both go through the same classifier and containment. Note on
+"#133 KP-052 — device-loss rebuild": a device removal surfacing as a wgpu panic at present or
+submit now joins that rebuild path; the breaking of a dead presenter is shared (`break_presenter`).
+
+**Rationale.** Containment is sound for what the unwind leaves behind: the gpu lock is a std
+`Mutex` taken through `lock_gpu`, which already ignores poisoning, so `into_sources` and the
+presenter threads can still lock it; a `SurfaceTexture` that reached `Queue::present` is already
+marked presented, and one that was not only releases its swap-chain reference while panicking
+(wgpu 30 `SurfaceTexture::drop`); the GPU timer ring and renderers are dropped with the dead
+presenter and never drawn on again; wgpu-core's internal locks do not poison. Limit: a real DX12
+removal is not reproducible on the Linux sandbox; the evidence is the seam (unit tests, the
+Independent Tester's `device_removal_present` windowed test under Xvfb and lavapipe) and the
+Windows WARP leg of the gpu-tests job on main CI. A panic on a presenter thread (not the render
+thread) is unchanged: that window becomes an `UnrecoveredSurface` (#133).
+
+**Alternatives.** Document the panic as a limit and wait for a wgpu upgrade (leaves the app dying
+on a real removal although containment is sound). Swallow every render-frame panic (hides real
+defects). Set the lost flag by hand on a caught panic (forbidden by #133 / #239: one callback path).
+Reuse `RebuildPolicy` alone (its budget resets after each success, so a panic on every rebuilt
+presenter would loop forever).
+
 ## #296 KP-137 — Creation-order dependence of the string cache on wasm32: root cause
 
 **Decision:** Root cause: hypothesis (a). Before KHZ 33 the GC debt, `totalbytes`, `GCestimate`

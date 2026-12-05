@@ -1769,3 +1769,47 @@ fn coverage_cache_is_keyed_per_leg_and_saved_only_on_main() {
         "coverage cache must save only on main"
     );
 }
+
+#[test]
+fn kp_138_core_tests_linux_runs_lua_src_clippy_and_unit_tests_and_workspace_excludes_it() {
+    // KP-138: the vendored lua-src crate is a standalone package, so its unit tests need their own steps.
+    let text = job_text("core-tests");
+    let lines: Vec<&str> = text.lines().collect();
+    for (needle, sub) in [
+        (
+            "cargo clippy --manifest-path third_party/lua-src/Cargo.toml --all-targets -- -D warnings",
+            "clippy",
+        ),
+        (
+            "cargo test --manifest-path third_party/lua-src/Cargo.toml",
+            "test",
+        ),
+    ] {
+        let idx = lines
+            .iter()
+            .position(|l| l.trim_start().strip_prefix("run:").map(str::trim) == Some(needle))
+            .unwrap_or_else(|| panic!("core-tests has no `{needle}` step"));
+        assert!(!cargo_lines(needle, sub).is_empty());
+        let step_start = lines[..idx]
+            .iter()
+            .rposition(|l| l.trim_start().starts_with("- "))
+            .expect("step start");
+        assert!(
+            lines[step_start..idx]
+                .iter()
+                .any(|l| l.trim() == "if: runner.os == 'Linux'"),
+            "`{needle}` must be guarded by `if: runner.os == 'Linux'`"
+        );
+    }
+    let root = std::fs::read_to_string(repo_root().join("Cargo.toml")).expect("root Cargo.toml");
+    let doc: toml::Table = root.parse().expect("root Cargo.toml parses");
+    let exclude = doc["workspace"]["exclude"]
+        .as_array()
+        .expect("workspace.exclude");
+    assert!(
+        exclude
+            .iter()
+            .any(|v| v.as_str() == Some("third_party/lua-src")),
+        "workspace.exclude must contain third_party/lua-src: {exclude:?}"
+    );
+}

@@ -100,3 +100,8 @@ required-features = ["gpu-tests"]
 name = "device_loss_window"
 harness = false
 required-features = ["gpu-tests"]
+
+[[test]]
+name = "device_removal_present"
+harness = false
+required-features = ["gpu-tests"]
