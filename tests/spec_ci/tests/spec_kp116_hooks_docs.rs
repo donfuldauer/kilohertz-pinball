@@ -32,8 +32,12 @@ fn build_budget_script() -> String {
     step["run"].as_str().expect("script").to_string()
 }
 
-/// Runs the build_budget script with the job started "now" (about 1 elapsed minute with the
-/// runner set-up minute), the 5 min miss reserve and the given job timeout.
+/// Runs the build_budget script with the 5 min miss reserve and the given job timeout.
+///
+/// JOB_START is 30 s in the future, so the script sees `date +%s - JOB_START` between -30 and -1
+/// for any clock skew under 30 s, and `elapsed = (diff + 59) / 60 + 1 = (29..58) / 60 + 1 = 0 + 1
+/// = 1` always (the rounded-up difference never crosses a minute boundary). Then
+/// `minutes = JOB_TIMEOUT_MIN - 5 - 1`.
 fn run_budget(timeout_min: &str, tag: &str) -> (Option<i32>, String, String) {
     let dir = scratch(tag);
     let out = dir.join("out");
@@ -41,7 +45,8 @@ fn run_budget(timeout_min: &str, tag: &str) -> (Option<i32>, String, String) {
     let now = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .unwrap()
-        .as_secs();
+        .as_secs()
+        + 30;
     let r = Command::new("bash")
         .arg("-c")
         .arg(build_budget_script())
@@ -69,8 +74,7 @@ fn build_budget_with_plenty_of_time_is_capped_at_max_build_min() {
     assert_eq!(out.trim(), "minutes=32");
 }
 
-/// #246 item 1: exactly 1 minute left (timeout 45 minus reserve 5 minus elapsed 1 = 39 here, so
-/// timeout 7 gives 7 - 5 - 1 = 1) still builds with a 1-minute budget.
+/// #246 item 1: exactly 1 minute left (timeout 7 gives 7 - 5 - 1 = 1) still builds with a 1-minute budget.
 #[test]
 fn build_budget_with_exactly_one_minute_left_runs_with_one_minute() {
     let (code, out, _) = run_budget("7", "one");
