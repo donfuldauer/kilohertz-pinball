@@ -18,8 +18,15 @@
 //!   Node parity check compares with native.
 //! * `fixtures` (native only): builds the included tables' bundle zips and
 //!   the replay fixtures (tests and the `pin_web_fixtures` binary).
-//! * [`frame`], [`selftest`], [`web`], [`input`], [`ui`]: stubs for later
-//!   web units.
+//! * [`frame`]: the single-threaded web loop (D44; REQ-WEB-017,
+//!   REQ-WEB-018, REQ-WEB-019): due 1 ms ticks per animation frame (at
+//!   most 50, the rest dropped and counted), the hidden-tab pause, the 8 ms
+//!   frame guard and the "rules too slow" signal, inputs placed by
+//!   `event.timeStamp`, and the validated `f64` tick API.
+//! * [`selftest`]: the startup self-test (REQ-WEB-009): the embedded CI
+//!   fixture replay, the glam operation digests, Lua's deepest legal C
+//!   recursion and the no-JIT detection.
+//! * [`web`], [`input`], [`ui`]: stubs for later web units.
 //!
 //! # Features
 //!
@@ -47,5 +54,7 @@ pub mod ui;
 pub mod web;
 
 pub use engine::{Engine, RulesBackend, RulesKind};
+pub use frame::{FrameError, FrameLoop, FrameReport};
 pub use headless::{HeadlessError, RecordingKind, TickDigest, format_digests, replay};
 pub use loader::{LoadError, MAX_FILE_SIZE, WEB_ZIP_LIMITS, check_file_size, load_bundle};
+pub use selftest::{Check, JitVerdict, SelfTestReport};

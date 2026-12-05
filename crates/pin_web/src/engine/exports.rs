@@ -139,3 +139,48 @@ pub fn heap_stats() -> String {
         s.live_bytes, s.peak_bytes, s.allocs
     )
 }
+
+// ---------------------------------------------------------------------------
+// #179 KP-085: the startup self-test (REQ-WEB-009) and the page-visible
+// half of the f64 tick-count rule (REQ-WEB-017). Text results, never throw;
+// the texts are built by the host-tested `selftest::*_text` and
+// `frame::tick_count_text`.
+
+/// The embedded CI fixture replay: `ticks=<N> state_hash=<hex16>
+/// ext_hash=<hex16> ok=<true|false>`, or `ERR <text>`. The page times this
+/// call for the JIT verdict ([`selftest_speed`]).
+#[wasm_bindgen]
+#[must_use]
+pub fn selftest_sim() -> String {
+    crate::selftest::sim_text()
+}
+
+/// The 15 operation digests, one `<name>=<hex16>` line each, then
+/// `ok=<true|false>`.
+#[wasm_bindgen]
+#[must_use]
+pub fn selftest_ops() -> String {
+    crate::selftest::ops_text()
+}
+
+/// The Lua C-stack check: `ok`, `skipped <why>` or `fail <why>`.
+#[wasm_bindgen]
+#[must_use]
+pub fn selftest_cstack() -> String {
+    crate::selftest::cstack_text()
+}
+
+/// The JIT verdict for `ticks` simulated in `elapsed_ms`: `jit` or
+/// `nojit <NO_JIT_MESSAGE>`.
+#[wasm_bindgen]
+#[must_use]
+pub fn selftest_speed(ticks: f64, elapsed_ms: f64) -> String {
+    crate::selftest::speed_text(ticks, elapsed_ms)
+}
+
+/// `ok <N>` for a valid tick count, `ERR bad tick count` otherwise.
+#[wasm_bindgen]
+#[must_use]
+pub fn frame_tick_count(n: f64) -> String {
+    crate::frame::tick_count_text(n)
+}
