@@ -39,6 +39,21 @@ material = "acrylic"
     )
 }
 
+/// [`deck`] with its outline drawn 1 mm inside the cabinet wall's centre
+/// line (x ≤ 513, y ≤ 1069), so it passes over no drawn layer-0 wall
+/// (REQ-VIS-006): the fixture for bundles that must pass `validate`.
+fn deck_inside(z: f32) -> String {
+    format!(
+        r#"
+[[decks]]
+layer = 1
+z = {z:?}
+outline = [[260.0, 700.0], [513.0, 700.0], [513.0, 1069.0], [260.0, 1069.0]]
+material = "acrylic"
+"#
+    )
+}
+
 /// The main deck's open area for an XL ball centre: everything at least
 /// 45 mm (> its 39.7 mm radius) away from the walls and from the deck
 /// footprint (x ≥ 260, y ≥ 700). An L-shaped polygon.
@@ -1030,7 +1045,7 @@ fn c2_reject_bundle(tag: &str) -> std::path::PathBuf {
 fn c2_accept_bundle(tag: &str) -> std::path::PathBuf {
     bundle(
         tag,
-        &layout_toml(&deck(65.0)),
+        &layout_toml(&deck_inside(65.0)),
         &table_toml(
             &balls_restricted(&[STD, XL], XL, &[0], Some(&OPEN_AREA)),
             "",
@@ -1302,7 +1317,7 @@ fn cli_generator_command_line_still_works_next_to_validate() {
     let work = temp_dir("cli-gen");
     let layout = work.join("layout.toml");
     let table = work.join("table_in.toml");
-    std::fs::write(&layout, layout_toml(&deck(65.0))).unwrap();
+    std::fs::write(&layout, layout_toml(&deck_inside(65.0))).unwrap();
     std::fs::write(
         &table,
         table_toml(

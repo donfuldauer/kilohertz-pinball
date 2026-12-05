@@ -76,17 +76,17 @@ spline = "ramp_wire"
 entry_width = 40.0
 
 [[walls]]
-points = [[370.0, 485.0], [405.0, 545.0], [405.0, 640.0], [470.0, 660.0]]
+points = [[370.0, 485.0], [405.0, 545.0], [405.0, 640.0]]
 material = "wood"
 
 [[walls]]
-points = [[445.0, 430.0], [445.0, 652.3]]
+points = [[445.0, 430.0], [445.0, 652.3], [470.0, 660.0]]
 material = "wood"
 
 [[decks]]
 layer = 2
 z = 0.1
-outline = [[403.0, 560.0], [447.0, 560.0], [447.0, 692.5], [403.0, 692.5]]
+outline = [[405.5, 560.0], [444.5, 560.0], [444.5, 692.5], [405.5, 692.5]]
 material = "wood"
 
 [[decks]]
@@ -98,28 +98,42 @@ material = "acrylic"
 [[decks]]
 layer = 1
 z = 60.0
-outline = [[395.0, 870.0], [455.0, 870.0], [455.0, 960.0], [395.0, 960.0]]
+outline = [[404.0, 870.0], [455.0, 870.0], [455.0, 960.0], [404.0, 960.0]]
 material = "acrylic"
 
 # Upper deck (layer 1, top right) at the end of the ramp; drains back to
-# the playfield over its lower edge (table.toml `deck_exit`).
+# the playfield over its lower edge (table.toml `deck_exit`). #279
+# (REQ-VIS-006): x 404..460 (was 300..460), right of the top lanes'
+# dividers (x 280..400), which it covered at z 30 mm, and its top-right
+# corner cut along x + y = 1460, 10 mm inside the corner wall (walls[2]);
+# rails `deck_rail_left` (x 404), `deck_rail_top`, `deck_rail_corner` and
+# `deck_rail_right` in table.toml. The layer-1 cover above the ramp's end
+# starts at x 404 as well (was 395, over the divider at x 400).
 [[decks]]
 layer = 1
 z = 30.0
-outline = [[300.0, 860.0], [460.0, 860.0], [460.0, 1040.0], [300.0, 1040.0]]
+outline = [[404.0, 860.0], [460.0, 860.0], [460.0, 1000.0], [420.0, 1040.0], [404.0, 1040.0]]
 material = "acrylic"
 
-# Right orbit: a corridor from its mouth above the ramp lane's roof
-# (between this wall's lower end and the roof's left end (405, 640)) up
-# into the shooter-lane top. The right side is the ramp roof and the
-# shooter-lane wall (x 470) up to y 800, then the cabinet wall. The last
-# segment ends on the line of the shooter-lane wall, so a ball leaving the
-# corridor runs up the lane's top through the magnet / Powerball detector
-# (table.toml `magnet_eddy`, `magnet_opto`) like a plunged ball. It also
-# takes the place of the grey box's deck-exit guide: a ball dropping off
-# the deck left of it rolls down towards the bumpers.
+# Right orbit: a corridor from its mouth above the ramp lane's top
+# (between this wall's lower end and the lane's left wall end (405, 640)) up
+# into the shooter-lane top. The right side is the ramp lane's open top
+# (#279: no roof under the ramp), the alcove roof on its right wall and the
+# shooter-lane wall (x 470) up to y 800, then the cabinet wall. #279
+# (REQ-VIS-006): this wall stops at x 405, left of the wireform ramp's plan
+# footprint (left rail x 405.5); it used to run on under the ramp to
+# (440, 815) and (470, 880). The corridor passes under the ramp and on up
+# into the shooter-lane top with nothing on its left past x 405: no upper
+# piece can stand right of the ramp's cover (x 403..447) and below the deck
+# (x 404..460 from y 860) without lying across the ball's path. A ball
+# leaving the corridor runs on up the lane's top through the magnet /
+# Powerball detector (table.toml `magnet_eddy`, `magnet_opto`) like a
+# plunged ball. The wall also takes the place of the grey box's deck-exit
+# guide: a ball dropping off the deck left of it rolls down towards the
+# bumpers, and one dropping off the deck (x 404..460) runs down the
+# corridor.
 [[walls]]
-points = [[318.0, 642.0], [345.0, 690.0], [400.0, 760.0], [440.0, 815.0], [470.0, 880.0]]
+points = [[318.0, 642.0], [345.0, 690.0], [400.0, 760.0], [405.0, 766.875]]
 material = "wood"
 
 # Skill-shot top lanes (rollovers `lane_1..3` at x 300, 340, 380): four
