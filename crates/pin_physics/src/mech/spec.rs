@@ -182,6 +182,15 @@ pub(crate) struct DropP {
     pub rise_speed: f32,
 }
 
+/// Resolved stand-up target parameters (SI): the face box's size (the
+/// `[mechs.drop_target]` defaults, CR-017).
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub(crate) struct StandupP {
+    pub length: f32,
+    pub height: f32,
+    pub thickness: f32,
+}
+
 /// Resolved spinner parameters (SI).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct SpinnerP {
@@ -212,6 +221,7 @@ pub(crate) enum KindP {
     Kickback(SliderP),
     Plunger(SliderP),
     Drop(DropP),
+    Standup(StandupP),
     Spinner(SpinnerP),
     Vuk(VukP),
     /// Diverters, gates and Newton balls: not simulated by 2.4.
@@ -222,7 +232,7 @@ pub(crate) enum KindP {
 pub(crate) fn material(kind: MechKind) -> Material {
     match kind {
         MechKind::Bumper | MechKind::Spinner => Material::Steel,
-        MechKind::DropTarget => Material::Plastic,
+        MechKind::DropTarget | MechKind::StandupTarget => Material::Plastic,
         _ => Material::Rubber,
     }
 }
@@ -389,6 +399,16 @@ pub(crate) fn resolve(
                 exit_offset: off,
             })
         }
+        MechKind::StandupTarget => {
+            // Same size defaults as a drop target (CR-017); the speeds and
+            // the coil of a `[[mechs]]` entry are ignored.
+            let t = &m.drop_target;
+            KindP::Standup(StandupP {
+                length: c.positive("length", or(o.length, MM, t.length))?,
+                height: c.positive("height", or(o.height, MM, t.height))?,
+                thickness: c.positive("thickness", or(o.thickness, MM, t.thickness))?,
+            })
+        }
         MechKind::Diverter | MechKind::NewtonBall | MechKind::Gate => KindP::Inert,
     };
     plausible(mech, &kind)?;
@@ -430,6 +450,11 @@ fn plausible(mech: usize, kind: &KindP) -> Result<(), MechError> {
             size("thickness", d.thickness)?;
             speed("threshold_speed_m_s", d.threshold)?;
             speed("kick_speed_m_s", d.rise_speed)
+        }
+        KindP::Standup(t) => {
+            size("length", t.length)?;
+            size("height", t.height)?;
+            size("thickness", t.thickness)
         }
         KindP::Spinner(p) => {
             size("length", p.width)?;

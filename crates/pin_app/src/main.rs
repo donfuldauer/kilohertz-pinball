@@ -75,7 +75,10 @@
 //!   published at shutdown (`pin_app: --latency-trace: <path> ...: the
 //!   trace was not published`; the run fails). While tracing, the main thread prints `pin_app: latency
 //!   trace: first frame presented` once any engine of the run presented
-//!   its first playfield frame (the windowed harness waits for it). Without the flag nothing changes.
+//!   its first playfield frame (the windowed harness waits for it). While tracing, `spawn_threads`
+//!   prints `pin_app: latency trace: run started` (`orchestrator::RUN_START_MARKER`) on the main thread
+//!   right after the threads are spawned; the windowed latency driver anchors its press cutoff and
+//!   exit grace on it. Without the flag nothing changes.
 //! * Cabinet feedback (KP-006, SPEC §4 3.4 / 3.5): while a table runs, the
 //!   main thread drives gamepad rumble from the sim's haptic impulses (one
 //!   `RumbleDriver` per engine, reset on every table load and new session),
