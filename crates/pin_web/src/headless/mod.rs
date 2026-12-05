@@ -294,7 +294,10 @@ pub fn encode_queue(q: &HostCommandQueue, out: &mut Vec<u8>) {
         out.extend_from_slice(&v.to_le_bytes());
     }
     fn f(out: &mut Vec<u8>, v: f32) {
-        out.extend_from_slice(&v.to_bits().to_le_bytes());
+        // D9: every NaN is the canonical pattern, as `Fnv64::write_f32`
+        // (its constant is private to `pin_sim`).
+        let bits = if v.is_nan() { 0x7fc0_0000 } else { v.to_bits() };
+        out.extend_from_slice(&bits.to_le_bytes());
     }
     n(out, q.coil_pulses.len());
     for &(c, ms) in &q.coil_pulses {
