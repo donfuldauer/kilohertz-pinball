@@ -72,29 +72,37 @@ width = 40.0
 # the right inlane as well as the left flipper's shots (about 25..35 degrees
 # right of straight up), which glance off the right wall. The generated
 # 0 -> 2 entry zone (entry_width 40: from the rails' start along the wire,
-# x 405..445, y 595..635) spans the lane exactly. The lane walls end on a roof (y 640..660) sloping down to the
-# left from the shooter-lane wall: below it no layer-0 ball can enter the
-# entry zone except up the lane, and the roof stays clear of where balls
-# land after dropping off the upper deck.
+# x 405..445, y 595..635) spans the lane exactly. #279 (REQ-VIS-006,
+# docs/DECISIONS.md "#279 — Ramp entry lanes: no roof under the ramp"): no
+# layer-0 wall crosses under the ramp, so the old roof across the lane top
+# is gone. Only its right part (y 652..660, sloping down to the left from
+# the shooter-lane wall) is kept, on the right wall, and closes the alcove
+# beside the lane. The left wall runs on up beside the ramp to (405, 799),
+# just short of the ramp's cover and 20 mm (less than a ball) from the deck
+# guide's left piece (walls[9]): a ball from the playfield on the left
+# cannot get under the ramp and come down the lane into the entry zone. The
+# ramp's side rails run 0.5 mm inside the lane walls (x 405.5, 444.5) and do
+# not overlap them in plan.
 [[ramps]]
 spline = "ramp_wire"
 entry_width = 40.0
 
 [[walls]]
-points = [[370.0, 485.0], [405.0, 545.0], [405.0, 640.0], [470.0, 660.0]]
+points = [[370.0, 485.0], [405.0, 545.0], [405.0, 799.0]]
 material = "wood"
 
 [[walls]]
-points = [[445.0, 430.0], [445.0, 652.3]]
+points = [[445.0, 430.0], [445.0, 652.3], [470.0, 660.0]]
 material = "wood"
 
 # Layer-2 floor of the entry lane (z 0.1 mm, the playfield height): a ball
 # promoted in the entry zone rolls on it until the rails rise to its
-# contact height (y ~662).
+# contact height (y ~662). It lies between the side rails (x 405.5..444.5),
+# inside the lane walls (#279: it reached x 403..447, over them).
 [[decks]]
 layer = 2
 z = 0.1
-outline = [[403.0, 560.0], [447.0, 560.0], [447.0, 692.5], [403.0, 692.5]]
+outline = [[405.5, 560.0], [444.5, 560.0], [444.5, 692.5], [405.5, 692.5]]
 material = "wood"
 
 # Covers over the top of the ramp (z 80 mm, 3 mm above a ball riding the
@@ -117,19 +125,26 @@ material = "acrylic"
 # Upper deck (layer 1, top right): fed by the VUK and the ramp, rails
 # (layer-1 guides in table.toml) on three sides, drains back to the
 # playfield over its lower edge (transition `deck_exit`). At z 50 mm (Gate A1
-# fix, was 60): the ramp climbs 10 mm less.
+# fix, was 60): the ramp climbs 10 mm less. #279 (REQ-VIS-006): its
+# top-right corner is cut along x + y = 1460, 10 mm inside the corner wall
+# (walls[2], x + y = 1470), which it used to cover (rail `deck_rail_corner`
+# in table.toml).
 [[decks]]
 layer = 1
 z = 50.0
-outline = [[300.0, 860.0], [460.0, 860.0], [460.0, 1040.0], [300.0, 1040.0]]
+outline = [[300.0, 860.0], [460.0, 860.0], [460.0, 1000.0], [420.0, 1040.0], [300.0, 1040.0]]
 material = "acrylic"
 
 # Gate A1 play-length fix: guide below the upper deck's lower edge. A ball
 # dropping off the deck (or coming down the right side above the ramp
 # entry) rolls down it to the left and drops onto bumper_2 (324, 720)
-# instead of straight down the right side onto the right inlane.
+# instead of straight down the right side onto the right inlane. #279
+# (REQ-VIS-006): it stops at x 402, left of the wireform ramp's plan
+# footprint (cover x 403..447); its right-hand piece is the last wall below.
+# A ball dropping off the deck over the ramp (x 402..448) runs under the
+# ramp and down its entry lane.
 [[walls]]
-points = [[468.0, 860.0], [372.0, 800.0]]
+points = [[402.0, 818.75], [372.0, 800.0]]
 material = "wood"
 
 # Gate A1 play-length fix: closes the alcove between the ramp lane's right
@@ -176,4 +191,12 @@ material = "wood"
 # and up).
 [[walls]]
 points = [[221.73027, 1024.4989], [262.0, 1034.0]]
+material = "wood"
+
+# #279 (REQ-VIS-006): the right-hand piece of the guide below the upper
+# deck's lower edge (walls[9]), right of the wireform ramp. walls[9] stops
+# at x 402 and this piece starts at x 448, clear of the ramp's plan
+# footprint (cover x 403..447): no layer-0 wall passes under the ramp.
+[[walls]]
+points = [[468.0, 860.0], [448.0, 847.5]]
 material = "wood"
