@@ -23,16 +23,13 @@ use pin_input::{
     DEFAULT_LOWER_THRESHOLD, DEFAULT_UPPER_THRESHOLD, FlipperStage, FlipperStagingRouter,
     IngestConfig, InputIngest, StagingEntry,
 };
-use pin_sim::alloc_guard::{CountingAlloc, count_allocs, is_installed};
+use pin_sim::alloc_guard::{count_allocs, is_installed};
 use pin_web::frame::{
     FrameError, FrameLoop, FrameReport, INPUT_QUEUE_CAPACITY, MAX_INPUTS_PER_TICK,
     MAX_TICKS_PER_CALL, MAX_TICKS_PER_FRAME, ms_to_ns, validate_tick_count,
 };
 use proptest::prelude::*;
 use std::collections::VecDeque;
-
-#[global_allocator]
-static GLOBAL: CountingAlloc = CountingAlloc;
 
 const MS: u64 = 1_000_000;
 

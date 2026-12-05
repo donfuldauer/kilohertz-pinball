@@ -14105,3 +14105,11 @@ Issue #179 says spike hashes are re-generated on current main before use.
 **Alternatives:** Keep the spike value, which fails on both native and wasm32 because the spike
 measured a different min/max. Or loosen the comparison for this one case. Rejected: it would
 hide a real change in what is measured.
+
+## #179 KP-085 — pin_web loop tests share two test binaries
+
+**Decision:** The six large pin_web test files of #179 become two test binaries: `crates/pin_web/tests/impl_web_loop/` (Implementer: `frame`, `frame_guard`, `selftest` modules) and `crates/pin_web/tests/spec_web_loop/` (Independent Tester, same modules). The single `#[global_allocator]` (`pin_sim::alloc_guard::CountingAlloc`) is declared once per binary in `main.rs`; the allocation counters are thread-local, so the tests keep their counting semantics. The two roles stay in separate binaries (R9/P5). The `*_node` targets are unchanged.
+
+**Rationale:** The `core-tests` runner disk is limited and each pin_web test binary is about 500 MB in the test profile (it statically links pin_sim, Lua and wasmi). PR #345 added six of them and `core-tests (x86_64-unknown-linux-gnu)` failed with "No space left on device" while linking; main passes.
+
+**Alternatives:** CI disk cleanup or lower test-profile debuginfo in `ci.yml`: outside this issue's owned paths, filed separately.

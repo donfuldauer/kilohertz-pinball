@@ -21,9 +21,6 @@ use pin_input::{
 };
 use pin_web::frame::{FrameLoop, MAX_TICKS_PER_FRAME};
 
-#[global_allocator]
-static GLOBAL: pin_sim::alloc_guard::CountingAlloc = pin_sim::alloc_guard::CountingAlloc;
-
 /// Flipper 0: dedicated button; 1: parallel-linked (same button, upper
 /// stage); 2 and 3: dual-stage on the right flipper axis.
 fn entries() -> [StagingEntry; 4] {
