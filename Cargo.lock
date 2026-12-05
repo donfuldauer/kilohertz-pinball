@@ -2149,6 +2149,26 @@ name = "pin_testmain"
 version = "0.1.0"
 
 [[package]]
+name = "pin_web"
+version = "0.1.0"
+dependencies = [
+ "arrayvec",
+ "crc32fast",
+ "js-sys",
+ "pin_assetgen",
+ "pin_assets",
+ "pin_core",
+ "pin_script",
+ "pin_sim",
+ "pin_tablegen",
+ "proptest",
+ "serde_json",
+ "wasm-bindgen",
+ "wat",
+ "web-sys",
+]
+
+[[package]]
 name = "pin_web_audio"
 version = "0.1.0"
 dependencies = [

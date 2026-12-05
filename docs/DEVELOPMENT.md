@@ -290,6 +290,16 @@ cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
 cargo clippy -p pin_web_audio --lib --target wasm32-unknown-unknown -- -D warnings
 cargo clippy -p pin_web_audio --all-targets -- -D warnings
 PIN_REQUIRE_BROWSER=1 cargo test -p pin_web_audio                                   # without it a missing prerequisite skips
+# Web engine (D43, REQ-WEB-001..007). Native tests need python3 (zip corpus). The wasm32 Lua
+# build needs wasi-sdk 32.0 (WASI_SDK, or KHZ_WASI_SYSROOT + CC_/AR_wasm32_unknown_unknown) and
+# wasm-bindgen-cli 0.2.130; crates/pin_web/node/build_for_node.sh is the stop-gap build.
+cargo test -p pin_web
+cargo clippy -p pin_web --all-targets -- -D warnings
+cargo clippy --target wasm32-unknown-unknown -p pin_web --no-default-features -- -D warnings
+cargo clippy --target wasm32-unknown-unknown -p pin_web --features lua,wasmi -- -D warnings   # needs KHZ_WASI_SYSROOT
+crates/pin_web/node/build_for_node.sh <pkg_dir>                                      # needs WASI_SDK
+PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/parity_node.mjs     # 20/20 per-tick parity
+PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/probes_node.mjs     # corpora, probes, zip corpus
 python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
@@ -414,7 +424,7 @@ owned modules (PROCESS.md P5 unit gate item 4):
 | Crates | Floor |
 |---|---|
 | `pin_core`, `pin_physics`, `pin_input`, `pin_script`, `pin_assets`, `pin_tablegen`, `pin_sim` | 85 % |
-| `pin_render`, `pin_audio`, `pin_app`, `pin_web_audio` | 60 % |
+| `pin_render`, `pin_audio`, `pin_app`, `pin_web_audio`, `pin_web` | 60 % |
 
 A new public function with no test fails even when the crate total passes. `pin_assetgen`,
 `pin_testmain`, `pin_guest_sdk`, `tests/spec_ci` and the DOF bridge have no floor set; their
