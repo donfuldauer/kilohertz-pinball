@@ -17,7 +17,9 @@ A single-player table built on the grey box's Gate A1 geometry
 * a 3-bank of drop targets (`drop_1..3`, one reset coil);
 * a centre lock scoop (VUK `lock_scoop`, approach opto `lock_lane`) that
   ejects back into play;
-* three skill-shot top lanes (`lane_1..3`) and two inlane rollovers;
+* three skill-shot top lanes (`lane_1..3`) and two inlane rollovers, left
+  of the upper deck (x 404..460; REQ-VIS-006, `docs/DECISIONS.md` "#279 — …"
+  sections: no layer-0 wall passes under the deck or the ramp);
 * a dispenser `feed` (four steel balls, then the ceramic Powerball), the
   plunger, a two-switch trough and the tilt switch.
 
