@@ -55,6 +55,22 @@ Any issue whose change makes a section here stale updates it in its own PR.
 - Targets: `x86_64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, `aarch64-apple-darwin` (CI);
   release adds `x86_64-apple-darwin` for the universal macOS package; `wasm32-unknown-unknown`
   for the table rule ports (`tables/*/rules-wasm`). The DOF bridge needs the .NET 8 SDK (Windows).
+- Browser build (D43, REQ-WEB-026; #178 KP-084): POSIX `sh` scripts in `scripts/web/` build the
+  engine module on **Linux x86_64 (incl. WSL2), macOS arm64 and macOS x86_64** from the same pins;
+  `scripts/web/lib.sh` picks the platform key from `uname -s`/`-m` (an x86_64 shell under Rosetta
+  2, `sysctl.proc_translated = 1`, uses the `darwin-arm64` tools) and any other host stops with a
+  message and **exit code 3**. The tool pins (wasi-sdk 32.0, binaryen version_132, wasm-bindgen-cli
+  0.2.130 = Cargo.lock's wasm-bindgen, wasm-tools 1.263.0, Node 22.23.5) live in
+  `scripts/web/tools.lock`, keyed by build platform, each with its sha256 and byte size;
+  `fetch_tools.sh` accepts an archive only when both match and otherwise deletes it and extracts
+  nothing. A pin changes only together with a re-verification against its publisher
+  (`KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh`, which compares wasi-sdk with the
+  GitHub release asset digests, binaryen with its `.sha256` files, Node with `SHASUMS256.txt` and
+  the cargo tools with the crates.io index) and a `docs/DECISIONS.md` entry. The scripts use no
+  GNU-only tool or flag (no `sha256sum`-only hashing, `nproc`, `realpath`, `readlink -f`,
+  `stat -c`, `sed -i`/`-r`, `grep -P`, `date -d`, `xargs -r`); hashing goes through Node, then
+  `shasum -a 256`, then `sha256sum`. The build flags live in `scripts/web/wasm_env.sh`, not in a
+  `.cargo/config.toml`, so native builds and the `tables/*/rules-wasm` rebuilds are unaffected.
 
 ## Agent environment
 
@@ -132,6 +148,8 @@ kilohertz-pinball/
 │   └── briefs/                    # Kept delegation briefs (wave5/, wave6/ are history)
 ├── scripts/                       # gate_a1.sh · gate_a2.sh · gate_a2_verdict.py · human_acceptance.py
 │                                  # package.py · req_coverage.py · tests/ (unittest suites)
+│   └── web/                       # Browser build (POSIX sh): lib.sh · tools.lock · fetch_tools.sh · wasm_env.sh
+│                                  # build_web.sh · check_module.sh · size_report.sh · serve.cjs · tests/ (run_all.sh)
 ├── spikes/                        # Subphase 0.1 dependency probes (separate workspace) and spec_0_1 log tests
 ├── crates/
 │   ├── pin_core/       # ALL shared contracts: ids, units, profiles, flipper, script, sim, input, haptics,
@@ -203,6 +221,10 @@ Only `pin_app` (and `pin_render`'s window tests) use SDL video.
   thread (required on macOS). `PIN_REQUIRE_GPU=1` turns a missing GPU adapter into a failure
   instead of a skip. `PIN_REQUIRE_BROWSER=1` does the same for the `pin_web_audio` Chromium test
   (missing node, Playwright, Chromium or wasm32 target); the `web-audio-browser` CI job sets it.
+  `KHZ_WEB_REQUIRE_NETWORK=1` does the same for the `scripts/web/tests/` suite: a missing
+  prerequisite (a download site or a tool such as busybox, shellcheck-py or openssl that cannot be
+  obtained) prints `SKIPPED <test>: <reason>` without it and is a failure with it; the
+  Orchestrator, the work-verifier and CI run with it set.
 - Allocation guard (R4): the `*_alloc` test targets of the touched crate (for example
   `cargo test -p pin_sim --test sim_alloc --test spec_2_5_alloc`,
   `cargo test -p pin_app --test orchestrator_alloc --test profiler_alloc`).
@@ -292,7 +314,9 @@ cargo clippy -p pin_web_audio --all-targets -- -D warnings
 PIN_REQUIRE_BROWSER=1 cargo test -p pin_web_audio                                   # without it a missing prerequisite skips
 # Web engine (D43, REQ-WEB-001..007). Native tests need python3 (zip corpus). The wasm32 Lua
 # build needs wasi-sdk 32.0 (WASI_SDK, or KHZ_WASI_SYSROOT + CC_/AR_wasm32_unknown_unknown) and
-# wasm-bindgen-cli 0.2.130; crates/pin_web/node/build_for_node.sh is the stop-gap build.
+# wasm-bindgen-cli 0.2.130. The full browser build is scripts/web/build_web.sh (below), which
+# supersedes the #177 stop-gap crates/pin_web/node/build_for_node.sh; both write a pkg directory
+# (pin_web.js, pin_web_bg.wasm) the Node checks load (PIN_WEB_PKG=target/web/dist/webgpu).
 cargo test -p pin_web
 cargo clippy -p pin_web --all-targets -- -D warnings
 cargo clippy --target wasm32-unknown-unknown -p pin_web --no-default-features -- -D warnings
@@ -300,6 +324,18 @@ cargo clippy --target wasm32-unknown-unknown -p pin_web --features lua,wasmi -- 
 crates/pin_web/node/build_for_node.sh <pkg_dir>                                      # needs WASI_SDK
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/parity_node.mjs     # 20/20 per-tick parity
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/probes_node.mjs     # corpora, probes, zip corpus
+# Web build (D43, REQ-WEB-010..012, REQ-WEB-026; scripts/web/). Linux x86_64 or macOS arm64/x86_64
+# (other hosts: exit 3). Prerequisites: rustup toolchain 1.97.0 with the wasm32-unknown-unknown
+# target, Node 22, python3, curl, tar; on macOS the Xcode Command Line Tools (xcode-select -p).
+sh scripts/web/fetch_tools.sh                      # pinned tools -> target/web-tools/ (sha256 + size checked; --node: Node too)
+sh scripts/web/build_web.sh                        # webgpu + webgl artifacts, table bundles -> target/web/dist/ + SHA256SUMS
+sh scripts/web/build_web.sh --no-remap             # without host-path remapping (bytes then depend on paths and CARGO_HOME)
+sh scripts/web/check_module.sh target/web/dist/webgpu/pin_web_bg.wasm --webgpu   # validate, imports, EH, relaxed SIMD, brotli <= 2.5 MiB
+sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl     # ... brotli <= 3.0 MiB
+sh scripts/web/size_report.sh                      # raw / gzip / brotli of both artifacts
+node scripts/web/serve.cjs target/web/dist 8790    # 127.0.0.1, strict CSP, no COOP/COEP; prints "serve.cjs listening <url> root <dir>"
+KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh   # every scripts/web test, PASS/FAIL table (`quick`: no cold builds)
+node --test scripts/web/tests/                     # the serve.cjs suite alone
 python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
@@ -367,6 +403,39 @@ named by a `work-unit` issue body (`gh api -X GET search/issues`, explicit pagin
 `--allow` lists IDs deferred by a recorded decision; `--tests [roots]` also requires each ID in
 test code. Exit 0 all traced, 1 a missing or unknown ID, 2 a usage, input or GitHub error. It runs
 in the advisory `req-coverage` CI job (KP-045, #126), which is not part of `pr-checks`.
+
+## Web build (`scripts/web/`)
+
+The browser version (D43, design W20; #178 KP-084). Commands are in "Commands"; the rules:
+
+- `build_web.sh` runs the recipe: `wasm_env.sh` (removes host `CFLAGS`, `TARGET_CFLAGS`, `CPATH`,
+  `C_INCLUDE_PATH`, `CCC_OVERRIDE_OPTIONS`, `RUSTFLAGS` and the rest of its list; wasi-sdk clang
+  for the vendored Lua; `CARGO_ENCODED_RUSTFLAGS` with `+simd128`, the 4 MiB stack and the
+  host-path remaps), `cargo build --locked` per artifact, `wasm-bindgen --target web --out-name
+  pin_web`, `wasm-opt -Oz`, `check_module.sh`, the table bundles (`tables/*/build.sh`, then
+  `scripts/package.py`'s deterministic bundle writer) and `SHA256SUMS`. Output:
+  `target/web/dist/{webgpu,webgl}/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}`,
+  `target/web/dist/tables/<name>.pinbundle`, `target/web/dist/SHA256SUMS`; log
+  `target/web/dist.log`. Until the web render units add `pin_web`'s `webgpu` / `webgl` features,
+  both artifacts build `--no-default-features --features lua,wasmi` and the script prints a NOTE
+  (DECISIONS "#178 KP-084 — Artifacts before the render features").
+- With the default remap the module sha256 does not depend on the checkout path, `CARGO_HOME`,
+  `HOME` or the target directory (`scripts/web/tests/repro_paths.sh`); `--no-remap` embeds them.
+  Across host architectures the sha256 is reported, not required; Node per-tick parity is the gate.
+- `check_module.sh` (REQ-WEB-011, REQ-WEB-012) fails, naming the check, on a module that does not
+  validate with the pinned feature list, imports anything but its wasm-bindgen glue
+  (`./pin_web_bg.js`; no `env.*`, no `wasi_*`), uses `try_table` or mixes it with legacy `try`,
+  uses a relaxed-SIMD opcode, or is above its brotli budget (quality 11, lgwin 24: WebGPU 2.5 MiB,
+  WebGL2 3.0 MiB).
+- `serve.cjs` (REQ-WEB-010; Node 22 built-ins only) binds 127.0.0.1 by default; every response
+  carries the strict CSP, `.wasm` is `application/wasm` with an ETag, paths stay inside the root,
+  and there is no COOP/COEP (`--coop` adds them for profiling only). `--host 0.0.0.0` on macOS may
+  make the application firewall ask whether `node` may accept incoming connections. `--tls CERT
+  KEY` serves HTTPS; `--results FILE` (test mode) accepts `POST /__results` bodies up to
+  `--max-body` bytes.
+- Tests: `scripts/web/tests/run_all.sh` (shell tests and `node --test`; no third-party Node
+  packages; shellcheck-py and Debian's busybox are fetched hash-pinned into `target/`). No CI job
+  runs it yet.
 
 ## CI
 
