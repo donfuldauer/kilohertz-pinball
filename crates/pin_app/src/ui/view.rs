@@ -149,8 +149,8 @@ impl MenuView {
             ui.style_mut().interaction.selectable_labels = false;
             self.header(ui, state, &mut out);
             ui.separator();
-            // Notice line + key hints (which may wrap to two lines).
-            let footer_h = ui.text_style_height(&egui::TextStyle::Body) * 3.0 + 8.0;
+            // Notice line + key hints at their wrapped height for this width.
+            let footer_h = footer_height(ui);
             let body_h = (ui.available_height() - footer_h).max(0.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), body_h), |ui| {
                 match state.panel() {
@@ -716,15 +716,42 @@ fn live(ui: &mut egui::Ui, state: &MenuState) {
     ));
 }
 
+/// Font of the footer hint (a fraction of the body text size).
+fn hint_font(ui: &egui::Ui) -> egui::FontId {
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    egui::FontId::new(
+        ui.text_style_height(&egui::TextStyle::Body) * HINT_SIZE_FRACTION,
+        body.family,
+    )
+}
+
+/// Height to reserve for the footer (SPEC §4 Subphase 4.4, #350): the notice
+/// line plus the hint laid out at the available width (it wraps to several
+/// rows in a narrow window), never less than the old three-line budget.
+fn footer_height(ui: &egui::Ui) -> f32 {
+    let body = ui.text_style_height(&egui::TextStyle::Body);
+    let hint = ui
+        .painter()
+        .layout(
+            menu_hint_text(),
+            hint_font(ui),
+            HINT_TEXT,
+            ui.available_width(),
+        )
+        .size()
+        .y;
+    let spacing = ui.spacing().item_spacing.y;
+    (body * 3.0 + 8.0).max(body + hint + spacing * 3.0 + 8.0)
+}
+
 fn footer(ui: &mut egui::Ui, state: &MenuState) {
     match state.notice() {
         Some(n) => ui.label(egui::RichText::new(n).color(ERROR_TEXT)),
         None => ui.label(egui::RichText::new(" ").small()),
     };
-    let size = ui.text_style_height(&egui::TextStyle::Body) * HINT_SIZE_FRACTION;
     ui.label(
         egui::RichText::new(menu_hint_text())
-            .size(size)
+            .font(hint_font(ui))
             .color(HINT_TEXT),
     );
 }
@@ -901,6 +928,51 @@ mod tests {
         }
         assert!(all.contains(&menu_hint_text()), "{all}");
         assert!(all.contains("rescan"));
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): at 480 px wide the hint wraps to several
+    /// rows and its whole galley (so "rescan") lies inside the clip rect of
+    /// the footer and the screen; at 1280x720 it stays one row.
+    #[test]
+    fn spec_4_4_footer_hint_not_clipped_at_480_wide() {
+        for (size, single_row) in [([480u32, 800u32], false), ([1280, 720], true)] {
+            let mut m = open(tables(3, 0));
+            let ctx = egui::Context::default();
+            overlay_style(&ctx);
+            let mut view = MenuView::new();
+            let hint = menu_hint_text();
+            let screen = egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(size[0] as f32, size[1] as f32),
+            );
+            let mut found = false;
+            for k in 0..3 {
+                let raw = raw_input(size, 1.0, Vec::new(), Some(k as f64 / 60.0));
+                let (out, _) = view.run_frame(&ctx, raw, &mut m);
+                if k == 2 {
+                    for c in &out.shapes {
+                        let egui::Shape::Text(t) = &c.shape else {
+                            continue;
+                        };
+                        if t.galley.text() != hint {
+                            continue;
+                        }
+                        found = true;
+                        let r = t.galley.rect.translate(t.pos.to_vec2());
+                        let rows = t.galley.rows.len();
+                        assert_eq!(rows == 1, single_row, "{size:?}: {rows} rows");
+                        assert!(
+                            c.clip_rect.contains_rect(r),
+                            "{size:?}: hint {r:?} clipped by {:?}",
+                            c.clip_rect
+                        );
+                        assert!(screen.contains_rect(r), "{size:?}: {r:?} off screen");
+                    }
+                }
+                out.drop_without_applying_deltas();
+            }
+            assert!(found, "{size:?}: hint galley not drawn");
+        }
     }
 
     /// SPEC §4 Subphase 4.4 (#131): with 4,096 tables one frame lays out
