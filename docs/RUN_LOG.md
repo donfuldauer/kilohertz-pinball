@@ -956,3 +956,5 @@ Subphase (PLAN.md, now `docs/SPEC.md`).
 | 20-backlog | #148 KP-062 | Orchestrator | — | 2 | done | merged `main` 41f47ea into the branch (RUN_LOG.md append-only conflict keeps both sides); CR-016 status merged (c824f86) | — |
 | 20-backlog | #148 KP-062 | Orchestrator | — | 3 | done | merged `main` 89dfbfe into the branch (PR #326; #173 pin_script work; RUN_LOG.md/DECISIONS.md append-only conflicts keep both sides) | No #148-path change from main |
 | 20-backlog | #148 KP-062 | Orchestrator | — | 4 | done | merged `main` 1e79793 into the branch (PR #326; #252 CI/docs; RUN_LOG.md append-only conflict keeps both sides); work-verifier pass @ 30543ea (merge-only re-verify) | No #148-path code change from main |
+| 20-backlog | #287 KP-133 | work-classifier | Opus 5.5 | 1 | routed | T1, task-executor (Sonnet 5.5), one Implementer brief (type:docs) | Picked as next ready issue: lower KP numbers overlap live claims (#91, #242, #271, #279) |
+| 20-backlog | #287 KP-133 | Implementer | Sonnet 5.5 | 1 | done | two module doc comments updated (pin_sim load, pin_physics ball); comments-only diff; fmt/clippy clean; cargo doc -D warnings clean | — |
