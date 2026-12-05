@@ -701,7 +701,8 @@ pub struct Threads {
     handles: Vec<(&'static str, JoinHandle<()>)>,
 }
 
-/// Spawns the sim, render, audio and I/O threads.
+/// Spawns the sim, render, audio and I/O threads. With a latency trace
+/// installed it then prints [`RUN_START_MARKER`] to stderr.
 pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
     let spawned = Instant::now();
     let shutdown = Arc::new(AtomicBool::new(false));
@@ -741,6 +742,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
     };
 
     let mut sim_loop = SimLoop::new(sim, input, writer);
+    let traced = latency_trace.is_some();
     if let Some(t) = latency_trace {
         sim_loop.set_latency_trace(t);
     }
@@ -771,13 +773,28 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
     let sd = Arc::clone(&shutdown);
     let r = r.and_then(|()| spawn(&mut threads, "io", Box::new(move || park_until(&sd))));
     match r {
-        Ok(()) => Ok(threads),
+        Ok(()) => {
+            if traced {
+                // The run-start marker the windowed latency harness anchors
+                // its press cutoff and exit grace on (gate review round 14):
+                // printed on the calling (main) thread just before the
+                // caller starts its run clock, never on the sim thread.
+                eprintln!("{RUN_START_MARKER}");
+            }
+            Ok(threads)
+        }
         Err(e) => {
             let _ = threads.shutdown();
             Err(e)
         }
     }
 }
+
+/// The stderr line [`spawn_threads`] prints once all threads run when a
+/// latency trace is installed (`--latency-trace`): the app's run starts
+/// (its `--run-ms` clock) right after it. The windowed latency harness
+/// measures its press cutoff and exit grace from this line.
+pub const RUN_START_MARKER: &str = "pin_app: latency trace: run started";
 
 impl Threads {
     /// Live counters.
@@ -938,7 +955,10 @@ pub(super) fn publish_input_overflow<S: SimStep>(
 /// allocation, lock or I/O per tick (D5). With a `loop_profiler`, the ticks
 /// run with [`SimLoop::run_ticks_profiled`] on `now_ns` (input latency from
 /// the raw SDL stamps, REQ-LAT-005) and the input-overflow tick total is
-/// published after every batch of ticks ([`publish_input_overflow`]).
+/// published after every batch of ticks ([`publish_input_overflow`]). Each
+/// wake runs its due ticks in one `run_ticks` call: that call is the
+/// scheduler batch the latency trace's stall window is bounded by
+/// ([`SimTraceWriter::begin_tick`], REQ-LAT-004).
 fn sim_thread<S: SimStep>(
     mut sim_loop: SimLoop<S>,
     now_ns: fn() -> u64,

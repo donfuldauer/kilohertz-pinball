@@ -320,18 +320,27 @@ impl DmdFrame {
         }
     }
 
-    /// Drive of dot `(x, y)` (`[0; 3]` outside).
+    /// Drive of dot `(x, y)`; `[0; 3]` (an off dot) outside the frame or when
+    /// `dots` is shorter than `width * height`. Never panics.
     pub fn get(&self, x: u32, y: u32) -> [u8; 3] {
         if x >= self.width || y >= self.height {
             return [0; 3];
         }
-        self.dots[y as usize * self.width as usize + x as usize]
+        let idx = u64::from(y) * u64::from(self.width) + u64::from(x);
+        usize::try_from(idx)
+            .ok()
+            .and_then(|i| self.dots.get(i))
+            .copied()
+            .unwrap_or([0; 3])
     }
 
     /// Sets dot `(x, y)` (ignored outside).
     pub fn set(&mut self, x: u32, y: u32, drive: [u8; 3]) {
         if x < self.width && y < self.height {
-            self.dots[y as usize * self.width as usize + x as usize] = drive;
+            let idx = u64::from(y) * u64::from(self.width) + u64::from(x);
+            if let Some(d) = usize::try_from(idx).ok().and_then(|i| self.dots.get_mut(i)) {
+                *d = drive;
+            }
         }
     }
 
@@ -748,4 +757,53 @@ pub fn render_dmd_to_image(
             Rect::new(0, 0, width, height),
         );
     })
+}
+
+#[cfg(test)]
+mod frame_get_tests {
+    use super::DmdFrame;
+    use proptest::prelude::*;
+
+    /// SPEC section 4 displays: `get` returns the off dot for a missing
+    /// entry (short or empty `dots`) and for out-of-range coordinates, equal
+    /// to an unlit in-range dot, and never panics.
+    #[test]
+    fn spec_4_dmd_frame_get_short_dots_is_off() {
+        let off = DmdFrame::new(4, 3).get(1, 1);
+        assert_eq!(off, [0; 3]);
+        let mut f = DmdFrame::new(4, 3);
+        f.dots.truncate(5);
+        f.dots[4] = [9, 8, 7];
+        assert_eq!(f.get(0, 1), [9, 8, 7]);
+        assert_eq!(f.get(1, 1), off);
+        assert_eq!(f.get(3, 2), off);
+        f.dots.clear();
+        assert_eq!(f.get(0, 0), off);
+        assert_eq!(f.get(4, 0), off);
+        assert_eq!(f.get(0, 3), off);
+        f.set(1, 1, [1, 1, 1]);
+        assert_eq!(f.get(1, 1), off);
+        let big = DmdFrame {
+            width: u32::MAX,
+            height: u32::MAX,
+            dots: Vec::new(),
+        };
+        assert_eq!(big.get(u32::MAX - 1, u32::MAX - 1), off);
+    }
+
+    proptest! {
+        /// `get` and `set` never panic for any geometry, length and index.
+        #[test]
+        fn spec_4_dmd_frame_get_never_panics(
+            w in any::<u32>(), h in any::<u32>(), len in 0usize..64,
+            x in any::<u32>(), y in any::<u32>(),
+        ) {
+            let mut f = DmdFrame { width: w, height: h, dots: vec![[1, 2, 3]; len] };
+            let _ = f.get(x, y);
+            f.set(x, y, [4, 5, 6]);
+            if x >= w || y >= h || (y as u64 * w as u64 + x as u64) >= len as u64 {
+                prop_assert_eq!(f.get(x, y), if x < w && y < h && ((y as u64 * w as u64 + x as u64) < len as u64) { [4,5,6] } else { [0; 3] });
+            }
+        }
+    }
 }

@@ -16,6 +16,11 @@
 //! toggle the menu before the router sees them, and every cabinet event goes
 //! through [`MenuController::route`] (consumed while the menu is open)
 //! instead of straight into the input ring. Without one nothing changes.
+//! While the menu is open, the rescan key (`R`) and controller button
+//! (D-pad down) become [`MenuInput::Rescan`] (a non-repeat press asks for one
+//! scan; their releases and repeats are swallowed), so the Tables panel's
+//! Rescan is reachable without a pointer (#246). While the menu is closed
+//! they go to the router untouched.
 //!
 //! Releases are never lost to a full input ring (gate #163 round 11): a
 //! button release or an axis return to 0.0 that the ring rejects is retained
@@ -40,7 +45,8 @@
 use super::INPUT_RING_CAPACITY;
 use super::input_router::{InputRouter, gamepad_button};
 use super::keymap;
-use crate::ui::{MenuController, is_menu_toggle_button, is_menu_toggle_key};
+use crate::ui::menu::{is_menu_rescan_button, is_menu_rescan_key};
+use crate::ui::{MenuController, MenuInput, is_menu_toggle_button, is_menu_toggle_key};
 use arrayvec::ArrayVec;
 use pin_core::spsc::{SpscConsumer, SpscProducer};
 use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
@@ -455,6 +461,44 @@ impl EventForwarder {
         true
     }
 
+    /// With an open menu: handles the rescan key / button (a non-repeat
+    /// press applies [`MenuInput::Rescan`]; releases and repeats are
+    /// swallowed). `true` when `event` was such an event and the menu is
+    /// open; with the menu closed (or no menu) nothing is consumed.
+    fn menu_rescan(&mut self, event: &Event) -> bool {
+        let Some(menu) = self.menu.as_mut().filter(|m| m.is_open()) else {
+            return false;
+        };
+        let press = match *event {
+            Event::KeyDown {
+                scancode: Some(sc),
+                repeat,
+                ..
+            } if is_menu_rescan_key(sc as u32) => !repeat,
+            Event::KeyUp {
+                scancode: Some(sc), ..
+            } if is_menu_rescan_key(sc as u32) => false,
+            Event::GamepadButtonDown { button, .. }
+                if gamepad_button(button).is_some_and(is_menu_rescan_button) =>
+            {
+                true
+            }
+            Event::GamepadButtonUp { button, .. }
+                if gamepad_button(button).is_some_and(is_menu_rescan_button) =>
+            {
+                false
+            }
+            _ => return false,
+        };
+        if press {
+            let (input, stats) = (&mut self.input, &mut self.stats);
+            menu.apply(MenuInput::Rescan, event.get_timestamp(), &mut |e| {
+                Self::push_input(input, stats, e);
+            });
+        }
+        true
+    }
+
     /// Routes cabinet input through `router` (device profiles and
     /// [`HeldInputs`](super::HeldInputs)) instead of the 1.3 keymap.
     pub fn set_router(&mut self, router: InputRouter) {
@@ -554,14 +598,16 @@ impl EventForwarder {
     /// With a menu ([`set_menu`](Self::set_menu)), a non-repeat `Esc` key
     /// press or controller menu button press toggles it (any releases go
     /// into the input ring with that event's timestamp) and returns
-    /// [`Translated::Ignored`], as do their releases and repeats; every
+    /// [`Translated::Ignored`], as do their releases and repeats; while it
+    /// is open the rescan key / button applies [`MenuInput::Rescan`] the
+    /// same way (returning [`Translated::Ignored`]); every
     /// cabinet event goes through [`MenuController::route`], and the
     /// returned [`Translated::Input`] is the last event that reached the
     /// ring ([`Translated::Ignored`] when the menu consumed them all, or the
     /// ring rejected them: dropped, or a release retained for a retry).
     pub fn forward(&mut self, event: &Event) -> Translated {
         self.input.retry(&mut self.stats);
-        if self.menu_toggle(event) {
+        if self.menu_toggle(event) || self.menu_rescan(event) {
             return Translated::Ignored;
         }
         let t = translate(event);
@@ -1553,5 +1599,172 @@ mod tests {
             }
             assert_eq!(irx.len(), srx.len(), "lockstep after push {i}");
         }
+    }
+
+    fn pad(down: bool, button: Button, ts: u64) -> Event {
+        let which = JoystickId::new(3);
+        if down {
+            Event::GamepadButtonDown {
+                timestamp: ts,
+                which,
+                button,
+            }
+        } else {
+            Event::GamepadButtonUp {
+                timestamp: ts,
+                which,
+                button,
+            }
+        }
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!(
+            "pin_app_events_{tag}_{}_{:?}",
+            std::process::id(),
+            std::thread::current().id()
+        ));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// SPEC §4 4.4 (table browser), REQ-LAT-003, #246 / PR #197 thread
+    /// r4713880943: with a table running (a flipper held in the sim) and
+    /// the menu opened over it, the rescan key `R` and the controller's
+    /// D-pad down reach `MenuController` as `MenuInput::Rescan` (the
+    /// browser's one-shot rescan request); repeats and releases are
+    /// swallowed, nothing reaches the input ring, and presses before the
+    /// request is taken coalesce into one scan.
+    #[test]
+    fn spec_4_4_rescan_key_and_button_reach_the_menu_while_a_table_runs() {
+        use crate::ui::menu::{MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE};
+        assert_eq!(MENU_RESCAN_SCANCODE, Scancode::R as u32);
+        assert_eq!(gamepad_button(Button::DPadDown), Some(MENU_RESCAN_BUTTON));
+        let dir = scratch("rescan");
+        let (itx, mut irx) = channel(16);
+        let (wtx, _wrx) = channel(4);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.set_router(InputRouter::new());
+        let mut menu = MenuController::load(dir.join("config.toml")).0;
+        menu.set_browser_enabled(true);
+        f.set_menu(menu);
+        // The table runs: a flipper press reaches the sim.
+        assert_eq!(
+            f.forward(&key(true, Scancode::LShift, 1, false)),
+            Translated::Input(InputEvent::button(1, CabinetInput::LeftFlipper, true))
+        );
+        f.forward(&key(true, Scancode::Escape, 2, false));
+        f.forward(&key(false, Scancode::Escape, 3, false));
+        assert!(f.menu().unwrap().is_open());
+        assert!(!f.menu_mut().unwrap().take_rescan_request());
+
+        // Keyboard: press asks for a scan; repeat and release are swallowed.
+        assert_eq!(
+            f.forward(&key(true, Scancode::R, 4, false)),
+            Translated::Ignored
+        );
+        assert_eq!(
+            f.forward(&key(true, Scancode::R, 5, true)),
+            Translated::Ignored
+        );
+        assert_eq!(
+            f.forward(&key(false, Scancode::R, 6, false)),
+            Translated::Ignored
+        );
+        assert!(f.menu_mut().unwrap().take_rescan_request());
+        assert!(!f.menu_mut().unwrap().take_rescan_request(), "one shot");
+
+        // Controller: D-pad down, pressed twice before the app takes the
+        // request: one scan (coalesced).
+        for ts in [7, 9] {
+            assert_eq!(
+                f.forward(&pad(true, Button::DPadDown, ts)),
+                Translated::Ignored
+            );
+            assert_eq!(
+                f.forward(&pad(false, Button::DPadDown, ts + 1)),
+                Translated::Ignored
+            );
+        }
+        assert!(f.menu_mut().unwrap().take_rescan_request());
+        assert!(!f.menu_mut().unwrap().take_rescan_request(), "coalesced");
+
+        // Only the flipper press and the release opening the menu sent.
+        assert_eq!(
+            irx.pop(),
+            Some(InputEvent::button(1, CabinetInput::LeftFlipper, true))
+        );
+        assert_eq!(
+            irx.pop(),
+            Some(InputEvent::button(2, CabinetInput::LeftFlipper, false))
+        );
+        assert_eq!(irx.pop(), None);
+        // The menu stays open on its panel; the focus did not move.
+        let m = f.menu().unwrap();
+        assert!(m.is_open());
+        assert_eq!(m.menu().focus(), 0);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC §4 4.4, #246: with the menu closed the rescan key and button are
+    /// not consumed: they go to the router as before (no shipped profile
+    /// binds them, so nothing reaches the sim) and ask for no scan (every
+    /// menu input except the toggle is ignored while closed).
+    #[test]
+    fn spec_4_4_rescan_key_and_button_pass_through_while_closed() {
+        let dir = scratch("rescan_closed");
+        let (itx, mut irx) = channel(16);
+        let (wtx, _wrx) = channel(4);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.set_router(InputRouter::new());
+        let mut menu = MenuController::load(dir.join("config.toml")).0;
+        menu.set_browser_enabled(true);
+        f.set_menu(menu);
+        assert!(!f.menu().unwrap().is_open());
+        f.forward(&key(true, Scancode::R, 1, false));
+        f.forward(&key(false, Scancode::R, 2, false));
+        f.forward(&pad(true, Button::DPadDown, 3));
+        f.forward(&pad(false, Button::DPadDown, 4));
+        assert!(!f.menu_mut().unwrap().take_rescan_request());
+        assert_eq!(irx.pop(), None);
+        // Without a menu the key is just an unmapped key.
+        let (itx, mut irx) = channel(4);
+        let (wtx, _wrx) = channel(1);
+        let mut g = EventForwarder::new(itx, wtx);
+        assert_eq!(
+            g.forward(&key(true, Scancode::R, 5, false)),
+            Translated::Ignored
+        );
+        assert_eq!(irx.pop(), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    /// SPEC §4 4.4, #246: in a `--table` run (browser disabled) the rescan
+    /// key scans `tables_dir` and the open menu shows the new table list.
+    #[test]
+    fn spec_4_4_rescan_key_rescans_tables_dir_in_a_table_run() {
+        let dir = scratch("rescan_table_run");
+        let tables = dir.join("tables");
+        std::fs::create_dir_all(&tables).unwrap();
+        let path = dir.join("config.toml");
+        std::fs::write(
+            &path,
+            format!("tables_dir = {:?}\n", tables.to_str().unwrap()),
+        )
+        .unwrap();
+        let (itx, _irx) = channel(16);
+        let (wtx, _wrx) = channel(4);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.set_router(InputRouter::new());
+        f.set_menu(MenuController::load(&path).0);
+        f.forward(&key(true, Scancode::Escape, 1, false));
+        assert!(f.menu().unwrap().menu().tables().is_empty());
+        std::fs::create_dir_all(tables.join("new_table")).unwrap();
+        f.forward(&key(true, Scancode::R, 2, false));
+        let m = f.menu().unwrap().menu();
+        assert_eq!(m.tables().len(), 1, "{:?}", m.tables());
+        assert_eq!(m.tables()[0].file_name, "new_table");
+        let _ = std::fs::remove_dir_all(&dir);
     }
 }
