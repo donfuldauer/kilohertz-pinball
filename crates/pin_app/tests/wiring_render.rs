@@ -624,3 +624,237 @@ fn generated_inserts_brighten_with_their_lamp_bare_and_under_acrylic() {
         "deck lamp lit the other insert"
     );
 }
+
+fn apex_bundle_dir() -> std::path::PathBuf {
+    let dir = support::scratch("apex_circuit_double_sided");
+    let src = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/apex_circuit");
+    let layout_text = std::fs::read_to_string(src.join("layout.toml")).expect("apex layout.toml");
+    let table_text = std::fs::read_to_string(src.join("table.toml")).expect("apex table.toml");
+    let layout = pin_tablegen::layout::parse_layout(&layout_text).expect("apex layout parses");
+    let base = pin_core::schema::table::TableManifest::from_toml_str(&table_text)
+        .expect("apex table parses");
+    let generated = pin_tablegen::generate(&layout, &base).expect("apex pin_tablegen");
+    pin_tablegen::write_bundle(&generated, &dir).expect("apex write bundle");
+    for f in ["rules.lua", "backglass.toml", "layout.toml", "glass.toml"] {
+        let to = dir.join(f);
+        std::fs::create_dir_all(to.parent().unwrap()).unwrap();
+        std::fs::copy(src.join(f), &to).unwrap_or_else(|e| panic!("copy {f}: {e}"));
+    }
+    let display_dir = dir.join("display");
+    std::fs::create_dir_all(&display_dir).unwrap();
+    for entry in std::fs::read_dir(src.join("display")).unwrap() {
+        let entry = entry.unwrap();
+        if entry.path().extension().is_some_and(|e| e == "toml") {
+            std::fs::copy(entry.path(), display_dir.join(entry.file_name())).unwrap();
+        }
+    }
+    let meta = pin_assetgen::TableMeta {
+        title: base.meta.name.clone(),
+        palette: vec![[0x0b, 0x13, 0x2b], [0x1c, 0x25, 0x41], [0xff, 0x6b, 0x35]],
+        seed: 0,
+    };
+    pin_assetgen::generate_kit(&meta, &dir).expect("apex placeholder kit");
+    dir
+}
+
+/// REQ-VIS-001: `TableVisuals::of` populates `VisualMesh::double_sided` from
+/// glTF `doubleSided`, and an angled player-view render of Apex Circuit
+/// changes by fewer than 0.1 % of pixels when reversed-winding copies of every
+/// mesh are added.
+#[test]
+fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_sides() {
+    use pin_render::pbr::{DrawItem, Environment, FrameDesc, PbrCamera, PbrRenderer, PointLight};
+    use pin_render::post::{PostChain, PostConfig, PostFrame};
+
+    let ctx = gpu();
+    let dir = apex_bundle_dir();
+    let (visuals, _snap) = on_big_stack(move || {
+        let checked = validate_table(&dir).unwrap();
+        let sim = load_checked(&checked, SimConfig::default()).unwrap();
+        (TableVisuals::of(&checked), *sim.snapshot())
+    });
+    assert!(visuals.warnings.is_empty(), "{:?}", visuals.warnings);
+    assert!(!visuals.meshes.is_empty());
+    assert!(
+        visuals.meshes.iter().all(|m| m.double_sided),
+        "all Apex Circuit generated meshes carry doubleSided: true"
+    );
+
+    // Player view (400 x 800 portrait): from in front of and above the
+    // apron, looking up the table, so walls, rails and guides are seen at a
+    // grazing angle from both sides.
+    let (w, h) = (400u32, 800u32);
+    let min = visuals.bounds.0;
+    let max = visuals.bounds.1;
+    let cx = 0.5 * (min[0] + max[0]);
+    let cy = 0.5 * (min[1] + max[1]);
+    let cam = PbrCamera::look_at(
+        [cx - 0.12, min[1] - 0.35, max[2] + 0.45],
+        [cx, cy + 0.10, 0.02],
+        [0.0, 0.0, 1.0],
+        42f32.to_radians(),
+        w as f32 / h as f32,
+        0.05,
+        5.0,
+    );
+    let lights = [
+        PointLight::new(
+            [cx, min[1] + 0.25, max[2] + 0.5],
+            [1.0, 0.95, 0.88],
+            0.35,
+            4.0,
+        ),
+        PointLight::new(
+            [cx, min[1] + 0.55, max[2] + 0.5],
+            [1.0, 0.95, 0.88],
+            0.35,
+            4.0,
+        ),
+        PointLight::new(
+            [cx, min[1] + 0.85, max[2] + 0.5],
+            [1.0, 0.95, 0.88],
+            0.35,
+            4.0,
+        ),
+    ];
+
+    let render_meshes = |meshes: &[pin_app::orchestrator::VisualMesh]| -> RgbaImage {
+        let mut pbr = PbrRenderer::new(ctx, w, h).unwrap();
+        let mut post = PostChain::new(ctx, w, h, wgpu::TextureFormat::Rgba8Unorm).unwrap();
+        post.set_config(PostConfig::default());
+        let mut draws = Vec::with_capacity(meshes.len());
+        for m in meshes {
+            let id = pbr
+                .upload_mesh_data(&m.positions, &m.normals, &m.indices)
+                .unwrap();
+            draws.push(DrawItem {
+                mesh: id,
+                model: m.model,
+                material: m.material,
+                transparent: m.transparent,
+                emission: 0.0,
+                double_sided: m.double_sided,
+            });
+        }
+        let mut frame = FrameDesc::new(&cam, &lights, &draws);
+        frame.environment = Environment::STUDIO;
+        let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            label: Some("apex player view"),
+            size: wgpu::Extent3d {
+                width: w,
+                height: h,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: wgpu::TextureFormat::Rgba8Unorm,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+        let mut enc = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
+        pbr.encode(&mut enc, &frame);
+        let pf = PostFrame {
+            camera: &cam,
+            balls: &[],
+        };
+        post.encode(&mut enc, pbr.hdr_view(), &pf, &view);
+        ctx.queue().submit([enc.finish()]);
+        let raw = read_raw(ctx, &tex);
+        RgbaImage::from_rgba(w, h, raw).unwrap()
+    };
+
+    // Pixel delta: a pixel differs when any channel differs by more than 1.
+    let total_px = (w * h) as usize;
+    let pct = |a: &RgbaImage, b: &RgbaImage| -> (usize, f64) {
+        let mut n = 0usize;
+        for y in 0..h {
+            for x in 0..w {
+                let (pa, pb) = (a.pixel(x, y), b.pixel(x, y));
+                if (0..3).any(|k| pa[k].abs_diff(pb[k]) > 1) {
+                    n += 1;
+                }
+            }
+        }
+        (n, 100.0 * n as f64 / total_px as f64)
+    };
+    let reversed = |m: &pin_app::orchestrator::VisualMesh| {
+        let mut rev = m.clone();
+        rev.normals = m.normals.iter().map(|n| [-n[0], -n[1], -n[2]]).collect();
+        for tri in rev.indices.chunks_exact_mut(3) {
+            tri.swap(1, 2);
+        }
+        rev
+    };
+    // Variant 1: every opaque mesh gets a reversed-winding copy (transparent
+    // meshes are already drawn two-sided by the blended back/front passes;
+    // a copy would blend twice, DECISIONS.md "KP-011 (#91)").
+    let with_copies = |meshes: &[pin_app::orchestrator::VisualMesh]| {
+        let mut out = meshes.to_vec();
+        out.extend(meshes.iter().filter(|m| !m.transparent).map(reversed));
+        out
+    };
+    // Variant 2: every mesh (opaque and transparent) replaced by its
+    // reversed-winding twin.
+    let replaced = |meshes: &[pin_app::orchestrator::VisualMesh]| -> Vec<_> {
+        meshes.iter().map(reversed).collect()
+    };
+    let forced_single: Vec<_> = visuals
+        .meshes
+        .iter()
+        .cloned()
+        .map(|mut m| {
+            m.double_sided = false;
+            m
+        })
+        .collect();
+
+    let base = render_meshes(&visuals.meshes);
+    let (copies_px, copies_pct) = pct(&base, &render_meshes(&with_copies(&visuals.meshes)));
+    let (repl_px, repl_pct) = pct(&base, &render_meshes(&replaced(&visuals.meshes)));
+    let before = render_meshes(&forced_single);
+    let (b_copies_px, b_copies_pct) = pct(&before, &render_meshes(&with_copies(&forced_single)));
+    let (b_repl_px, b_repl_pct) = pct(&before, &render_meshes(&replaced(&forced_single)));
+    println!(
+        "[REQ-VIS-001] Apex player view {w}x{h}: double_sided from glTF: \
+         opaque copies {copies_px}/{total_px} ({copies_pct:.4} %), \
+         replace all {repl_px}/{total_px} ({repl_pct:.4} %); \
+         double_sided forced false: opaque copies {b_copies_px}/{total_px} ({b_copies_pct:.4} %), \
+         replace all {b_repl_px}/{total_px} ({b_repl_pct:.4} %)"
+    );
+    // Visual-checklist evidence: PNGs of the fixed and the before view.
+    if let Some(dir) = std::env::var_os("PIN_KP011_DUMP_DIR") {
+        let dir = std::path::PathBuf::from(dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        for (name, img) in [
+            ("apex_player_view_double_sided.png", &base),
+            ("apex_player_view_forced_single_sided.png", &before),
+        ] {
+            image::save_buffer(
+                dir.join(name),
+                &img.pixels,
+                w,
+                h,
+                image::ExtendedColorType::Rgba8,
+            )
+            .unwrap();
+        }
+    }
+    assert!(
+        copies_pct < 0.1,
+        "opaque reversed copies changed {copies_pct:.4} % >= 0.1 % of the Apex player view"
+    );
+    assert!(
+        repl_pct < 0.1,
+        "reversed winding changed {repl_pct:.4} % >= 0.1 % of the Apex player view"
+    );
+    // The measurement can see the defect: with culling forced back on, the
+    // reversed-winding views differ by far more than the threshold.
+    assert!(
+        b_copies_pct > 1.0 && b_repl_pct > 1.0,
+        "forced single-sided view should miss back faces: {b_copies_pct:.4} % / {b_repl_pct:.4} %"
+    );
+}

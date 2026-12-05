@@ -1,0 +1,297 @@
+#!/bin/sh
+# shellcheck source-path=SCRIPTDIR
+# Build the browser version: both engine module artifacts (WebGPU primary, WebGL2 fallback) and
+# the table bundles, into target/web/dist/ with SHA256SUMS (#178 KP-084; D43, REQ-WEB-010..012,
+# REQ-WEB-026, design W20). Linux x86_64 (incl. WSL2), macOS arm64 and macOS x86_64; any other
+# host stops with a message and exit code 3.
+#
+# usage: sh scripts/web/build_web.sh [--out DIR] [--artifact webgpu|webgl|both] [--skip-tables]
+#                                    [--no-remap] [--features LIST] [--repo DIR] [--tools DIR]
+#                                    [--dry-run]
+#   --out DIR       output directory (default <repo>/target/web/dist); it is emptied first, so it
+#                   must be new, empty or an earlier build_web.sh output
+#   --artifact A    build only one artifact (default both)
+#   --skip-tables   no table bundles (tests)
+#   --no-remap      no --remap-path-prefix / -ffile-prefix-map flags (the spike S9 flags): the
+#                   module bytes then depend on the checkout path and CARGO_HOME
+#   --features LIST pin_web features for every selected artifact instead of the per-artifact
+#                   default (`default` = cargo's default features, no --no-default-features)
+#   --repo DIR      workspace root (default: two directories above this script)
+#   --tools DIR     fetch_tools.sh install root (default $KHZ_WEB_TOOLS, else <repo>/target/web-tools)
+#   --dry-run       run every prerequisite check, print the environment and the commands, build
+#                   nothing
+# Prerequisites (checked): rustc/cargo 1.97.0 with the wasm32-unknown-unknown target, Node 22,
+# python3 (table bundles), `sh scripts/web/fetch_tools.sh` run for this platform, and on macOS
+# the Xcode Command Line Tools (`xcode-select -p`; host linker of build scripts and proc macros).
+#
+# Steps (the W20 build recipe): source wasm_env.sh; per artifact `cargo build --locked --release
+# --target wasm32-unknown-unknown -p pin_web --no-default-features --features <list>`;
+# `wasm-bindgen --target web --out-name pin_web`; `wasm-opt -Oz ...`; check_module.sh with the
+# artifact's brotli budget; the table bundles (tables/<name>/build.sh, then scripts/package.py's
+# deterministic bundle writer); everything into <out>/ and <out>/SHA256SUMS (sha256 through
+# lib.sh: Node, shasum -a 256 or sha256sum). Layout:
+#   <out>/webgpu/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}
+#   <out>/webgl/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}
+#   <out>/tables/<name>.pinbundle
+#   <out>/SHA256SUMS            "<sha256>  <path relative to out>", sorted by path
+# Log: <out>.log; intermediate files: <out>.work/.
+set -eu
+here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+. "$here/lib.sh"
+
+repo=""
+out=""
+tools=${KHZ_WEB_TOOLS:-}
+artifacts="webgpu webgl"
+tables=1
+dry=0
+feature_override=""
+KHZ_WEB_REMAP=1
+while [ $# -gt 0 ]; do
+  case $1 in
+    --out)
+      [ $# -ge 2 ] || khz_die "--out needs a directory" 2
+      out=$2
+      shift 2
+      ;;
+    --artifact)
+      [ $# -ge 2 ] || khz_die "--artifact needs webgpu, webgl or both" 2
+      case $2 in
+        webgpu | webgl) artifacts=$2 ;;
+        both) artifacts="webgpu webgl" ;;
+        *) khz_die "--artifact needs webgpu, webgl or both, got: $2" 2 ;;
+      esac
+      shift 2
+      ;;
+    --skip-tables) tables=0; shift ;;
+    --no-remap) KHZ_WEB_REMAP=0; shift ;;
+    --repo)
+      [ $# -ge 2 ] || khz_die "--repo needs a directory" 2
+      repo=$2
+      shift 2
+      ;;
+    --tools)
+      [ $# -ge 2 ] || khz_die "--tools needs a directory" 2
+      tools=$2
+      shift 2
+      ;;
+    --dry-run) dry=1; shift ;;
+    --features)
+      [ $# -ge 2 ] || khz_die "--features needs a list" 2
+      case $2 in
+        '' | *[!A-Za-z0-9_,-]*) khz_die "--features needs a comma-separated list, got: $2" 2 ;;
+      esac
+      feature_override=$2
+      shift 2
+      ;;
+    -h | --help) awk 'NR > 2 && /^#/ { print; next } NR > 2 { exit }' "$0"; exit 0 ;;
+    *) khz_die "unknown argument: $1" 2 ;;
+  esac
+done
+
+# --- host -----------------------------------------------------------------------------------
+platform=$(khz_platform) || exit 3
+if [ "$(uname -s)" = Darwin ]; then
+  xcode-select -p >/dev/null 2>&1 ||
+    khz_die "Xcode Command Line Tools missing (host build scripts and proc macros link with cc): run xcode-select --install"
+fi
+
+# --- prerequisites ----------------------------------------------------------------------------
+[ -n "$repo" ] || repo=$here/../..
+KHZ_WEB_REPO=$(khz_abs_dir "$repo") || khz_die "no such directory: $repo"
+[ -f "$KHZ_WEB_REPO/Cargo.toml" ] && [ -f "$KHZ_WEB_REPO/crates/pin_web/Cargo.toml" ] ||
+  khz_die "$KHZ_WEB_REPO is not the Kilohertz Pinball workspace"
+[ -n "$tools" ] || tools=$KHZ_WEB_REPO/target/web-tools
+[ -n "$out" ] || out=$KHZ_WEB_REPO/target/web/dist
+[ -f "$tools/tools.env" ] || khz_die "no $tools/tools.env: run sh scripts/web/fetch_tools.sh first"
+# shellcheck source=/dev/null
+. "$tools/tools.env"
+[ "${KHZ_WEB_PLATFORM:-}" = "$platform" ] ||
+  khz_die "the tools in $tools are for ${KHZ_WEB_PLATFORM:-?}, this host is $platform: run fetch_tools.sh"
+[ -n "${KHZ_CARGO_TOOLS:-}" ] || khz_die "$tools/tools.env has no cargo tools: run fetch_tools.sh without --no-cargo"
+PATH=$KHZ_CARGO_TOOLS/bin:$PATH
+[ -n "${KHZ_NODE:-}" ] && PATH=$KHZ_NODE/bin:$PATH
+export PATH
+command -v cargo >/dev/null 2>&1 || khz_die "cargo not found (install rustup and the 1.97.0 toolchain)"
+rv=$(rustc --version 2>/dev/null | awk '{print $2}')
+[ "$rv" = 1.97.0 ] || khz_die "rustc ${rv:-?} found, 1.97.0 required (rustup toolchain install 1.97.0 --profile minimal --target wasm32-unknown-unknown)"
+[ -d "$(rustc --print sysroot)/lib/rustlib/wasm32-unknown-unknown" ] ||
+  khz_die "target missing: rustup target add wasm32-unknown-unknown"
+nv=$(node --version 2>/dev/null) || khz_die "Node 22 not found"
+case $nv in v22.*) ;; *) khz_die "Node $nv found, Node 22 required" ;; esac
+[ "$tables" = 0 ] || command -v python3 >/dev/null 2>&1 || khz_die "python3 not found (table bundles)"
+wb_want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/^version = "|"$/, ""); print; exit }' "$KHZ_WEB_REPO/Cargo.lock")
+wb_have=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}') || wb_have=""
+[ -n "$wb_want" ] && [ "$wb_have" = "$wb_want" ] ||
+  khz_die "wasm-bindgen ${wb_have:-not found}, Cargo.lock pins ${wb_want:-?}: run fetch_tools.sh"
+command -v wasm-tools >/dev/null 2>&1 || khz_die "wasm-tools not found: run fetch_tools.sh"
+WO=${KHZ_BINARYEN:-}/bin/wasm-opt
+[ -x "$WO" ] || khz_die "missing $WO: run fetch_tools.sh"
+
+# --- features ---------------------------------------------------------------------------------
+# One variable per artifact: the pin_web feature list it builds with (`--no-default-features
+# --features <list>`). The render features `webgpu` / `webgl` come with the web render units;
+# until pin_web declares them, both artifacts build the engine without a renderer
+# (DECISIONS.md "#178 KP-084 — Artifacts before the render features").
+has_feature() {
+  awk -v f="$1" '
+    /^\[features\]/ { s = 1; next }
+    /^\[/ { s = 0 }
+    s && $0 ~ "^[[:space:]]*" f "[[:space:]]*=" { found = 1 }
+    END { exit found ? 0 : 1 }' "$KHZ_WEB_REPO/crates/pin_web/Cargo.toml"
+}
+features_webgpu=webgpu
+features_webgl=webgl
+for a in $artifacts; do
+  if [ -n "$feature_override" ]; then
+    eval "features_$a=\$feature_override"
+  elif ! has_feature "$a"; then
+    khz_note "NOTE: crates/pin_web declares no '$a' feature yet: the $a artifact builds with --no-default-features --features lua,wasmi (no renderer)"
+    case $a in
+      webgpu) features_webgpu=lua,wasmi ;;
+      webgl) features_webgl=lua,wasmi ;;
+    esac
+  fi
+done
+
+# cargo_features LIST: the cargo feature arguments of a feature list ("default" = none).
+cargo_features() {
+  if [ "$1" = default ]; then echo ""; else echo "--no-default-features --features $1"; fi
+}
+
+# --- output directory -------------------------------------------------------------------------
+mkdir -p "$out"
+out=$(khz_abs_dir "$out")
+case $out in
+  / | "$KHZ_WEB_REPO" | "$HOME") khz_die "refusing to use $out as the output directory" ;;
+esac
+if [ -n "$(ls -A "$out")" ] && [ ! -f "$out/.khz-web-dist" ]; then
+  khz_die "$out is not empty and not a build_web.sh output: choose another --out"
+fi
+log=$out.log
+work=$out.work
+
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-$(khz_ncpu)}"
+tdir=${CARGO_TARGET_DIR:-$KHZ_WEB_REPO/target}
+
+# --- table bundles (native cargo builds; run in a subshell without the wasm32 variables) ------
+build_tables() {
+  rm -rf "$work/tables"
+  mkdir -p "$work/tables" "$out/tables"
+  for script in "$KHZ_WEB_REPO"/tables/*/build.sh; do
+    [ -f "$script" ] || continue
+    name=$(basename -- "$(dirname -- "$script")")
+    echo "== table $name" >> "$log"
+    (cd "$KHZ_WEB_REPO" && sh "$script" "$work/tables/$name") >> "$log" 2>&1 ||
+      { tail -n 20 "$log" >&2; khz_die "table build failed: $script (log $log)"; }
+    # shellcheck disable=SC2016  # Python, not shell
+    python3 -I -c '
+import importlib.util, sys
+from pathlib import Path
+spec = importlib.util.spec_from_file_location("khz_package", sys.argv[1])
+m = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(m)
+try:
+    m.write_bundle(sys.argv[2], Path(sys.argv[3]), Path(sys.argv[4]))
+except m.PackagingError as e:
+    sys.exit(f"error: {e}")
+' "$KHZ_WEB_REPO/scripts/package.py" "$name" "$work/tables/$name" "$out/tables/$name.pinbundle" >> "$log" 2>&1 ||
+      { tail -n 5 "$log" >&2; khz_die "bundle packaging failed: $name (log $log)"; }
+    # SPEC 3.5: the web accepts a bundle file of at most 32 MiB.
+    size=$(khz_size "$out/tables/$name.pinbundle")
+    [ "$size" -le 33554432 ] || khz_die "$name.pinbundle is $size bytes, above the web limit of 32 MiB"
+    echo "table bundle $name.pinbundle: $size bytes" | tee -a "$log"
+  done
+}
+
+. "$here/wasm_env.sh"
+unset_args=""
+for v in $KHZ_ENV_UNSET; do unset_args="$unset_args -u $v"; done
+
+{
+  echo "== build_web.sh: host $platform ($(uname -s) $(uname -m)), remap=$KHZ_WEB_REMAP, artifacts: $artifacts"
+  echo "== versions"
+  rustc -vV | sed -n '1p;/^host/p;/^commit-hash/p;/^LLVM/p'
+  cargo -V
+  wasm-bindgen --version
+  wasm-tools --version
+  "$WO" --version
+  "$CC_wasm32_unknown_unknown" --version | head -n 1
+  node --version
+  echo "== env"
+  env | grep -E '^(CC_wasm32|AR_wasm32|KHZ_|CARGO_PROFILE_RELEASE|CARGO_BUILD_JOBS|CARGO_TARGET_DIR|CARGO_INCREMENTAL|CFLAGS_wasm32|CC_SHELL)' | LC_ALL=C sort
+  echo "CARGO_ENCODED_RUSTFLAGS=$(printf '%s' "$CARGO_ENCODED_RUSTFLAGS" | tr '\037' ' ')"
+  echo "features: webgpu=$features_webgpu webgl=$features_webgl"
+} > "$log.head" 2>&1
+
+if [ "$dry" = 1 ]; then
+  cat "$log.head"
+  rm -f "$log.head"
+  for a in $artifacts; do
+    eval "f=\$features_$a"
+    echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
+  done
+  echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz, check_module.sh -> $out"
+  [ "$tables" = 1 ] && echo "== then tables/*/build.sh + scripts/package.py -> $out/tables"
+  exit 0
+fi
+
+# Fresh output: everything in <out> comes from this run.
+rm -rf "$out" "$work"
+mkdir -p "$out" "$work"
+: > "$out/.khz-web-dist"
+mv "$log.head" "$log"
+
+for a in $artifacts; do
+  eval "f=\$features_$a"
+  echo "== artifact $a: features $f" | tee -a "$log"
+  t0=$(date +%s)
+  fargs=$(cargo_features "$f")
+  # shellcheck disable=SC2086  # unset_args and fargs are lists of words without spaces
+  (cd "$KHZ_WEB_REPO" && env $unset_args cargo build --locked --release --target wasm32-unknown-unknown \
+    -p pin_web $fargs) >> "$log" 2>&1 ||
+    { grep -E '^error' -A 15 "$log" | head -n 60 >&2; khz_die "cargo build failed for $a (log $log)"; }
+  t1=$(date +%s)
+  raw=$work/$a
+  rm -rf "$raw"
+  mkdir -p "$raw" "$out/$a"
+  cp "$tdir/wasm32-unknown-unknown/release/pin_web.wasm" "$raw/pin_web.cargo.wasm"
+  wasm-bindgen --target web --out-name pin_web --out-dir "$raw" "$raw/pin_web.cargo.wasm" >> "$log" 2>&1 ||
+    khz_die "wasm-bindgen failed for $a (log $log)"
+  t2=$(date +%s)
+  cp "$raw/pin_web.js" "$raw/pin_web.d.ts" "$out/$a/"
+  "$WO" -Oz --enable-simd --enable-exception-handling --enable-bulk-memory \
+    --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
+    --enable-reference-types --enable-multivalue --strip-debug --strip-producers \
+    "$raw/pin_web_bg.wasm" -o "$out/$a/pin_web_bg.wasm" >> "$log" 2>&1 ||
+    khz_die "wasm-opt failed for $a (log $log)"
+  t3=$(date +%s)
+  echo "== $a timings (s): cargo $((t1 - t0)) wasm-bindgen $((t2 - t1)) wasm-opt $((t3 - t2)); sizes (B): cargo $(khz_size "$raw/pin_web.cargo.wasm") bindgen $(khz_size "$raw/pin_web_bg.wasm") final $(khz_size "$out/$a/pin_web_bg.wasm")" >> "$log"
+  sh "$here/check_module.sh" "$out/$a/pin_web_bg.wasm" "--$a" --tools "$tools" > "$work/check_$a.txt" 2>&1 || {
+    cat "$work/check_$a.txt" >&2
+    khz_die "check_module.sh failed for $a"
+  }
+  tee -a "$log" < "$work/check_$a.txt"
+done
+
+if [ "$tables" = 1 ]; then
+  # The table builds are native: run them without the wasm32 rustflags and C flags.
+  (
+    unset CARGO_ENCODED_RUSTFLAGS CC_SHELL_ESCAPED_FLAGS CFLAGS_wasm32_unknown_unknown
+    build_tables
+  )
+fi
+
+# SHA256SUMS: every file of <out> (the .khz-web-dist marker excepted), sorted by path.
+(cd "$out" && find . -type f ! -name SHA256SUMS ! -name .khz-web-dist) | sed 's|^\./||' | LC_ALL=C sort > "$work/files.txt"
+: > "$work/SHA256SUMS"
+while IFS= read -r f; do
+  printf '%s  %s\n' "$(khz_sha256 "$out/$f")" "$f" >> "$work/SHA256SUMS"
+done < "$work/files.txt"
+mv "$work/SHA256SUMS" "$out/SHA256SUMS"
+{
+  echo "== SHA256SUMS"
+  cat "$out/SHA256SUMS"
+} >> "$log"
+cat "$out/SHA256SUMS"
+echo "built $out (log $log)"
