@@ -1,0 +1,6 @@
+# Test-only tool pins of scripts/web/tests (#178 KP-084, AC2): never used by the build.
+# columns: name sha256 bytes url
+# busybox (Debian's dynamic build: it looks commands up on PATH, so the PATH shims of
+# test_portability.sh stand in for uname/sysctl/...; the static busybox-static prefers its own
+# applets). Extracted with dpkg-deb -x (or ar + tar) into a fresh directory, run as `busybox sh`.
+busybox-deb  4b355fad07d4fe1f5aa282e949281f8dcb7bcdebb023d7e40f4f8fe475e21e29  452120  https://deb.debian.org/debian/pool/main/b/busybox/busybox_1.35.0-4+deb12u1+b1_amd64.deb
