@@ -1813,3 +1813,47 @@ fn kp_138_core_tests_linux_runs_lua_src_clippy_and_unit_tests_and_workspace_excl
         "workspace.exclude must contain third_party/lua-src: {exclude:?}"
     );
 }
+
+/// KP-152 / #348; SPEC §2 CI requirements; D40: the Windows and macOS `core-tests-cross` job
+/// keeps its 45-minute headroom with line-table-only debug info, and builds the test binaries in
+/// a step of its own (timeout below the job's, cache saved on failure) before running them.
+#[test]
+fn core_tests_cross_has_headroom_line_tables_and_a_separate_build_step() {
+    let text = job_text("core-tests-cross");
+    for key in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
+        assert!(
+            text.contains(&format!("      {key}: line-tables-only\n")),
+            "core-tests-cross must set {key}: line-tables-only in its env:\n{text}"
+        );
+    }
+    assert!(
+        text.contains("cache-on-failure: true"),
+        "rust-cache must save on failure so a failed build step keeps its cache:\n{text}"
+    );
+    let build = text
+        .find("run: cargo test --no-run --workspace --exclude pin_render --exclude pin_audio --exclude pin_app")
+        .expect("a `cargo test --no-run` build step with the GPU-free exclusions");
+    let test = text
+        .find("run: cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app")
+        .expect("the `cargo test (GPU-free crates)` step");
+    assert!(
+        build < test,
+        "the no-run build step must precede the test step"
+    );
+    let step_timeout: i64 = text[..build]
+        .rsplit_once("timeout-minutes: ")
+        .and_then(|(_, r)| r.lines().next())
+        .and_then(|v| v.trim().parse().ok())
+        .expect("the build step has its own timeout-minutes");
+    let job_timeout = job("core-tests-cross")
+        .timeout_minutes()
+        .expect("job timeout");
+    assert!(
+        (1..job_timeout).contains(&step_timeout),
+        "build step timeout {step_timeout} must be below the job timeout {job_timeout}"
+    );
+    assert!(
+        !text.contains("continue-on-error") && !text.contains("--skip"),
+        "no test may be skipped or allowed to fail (R10)"
+    );
+}
