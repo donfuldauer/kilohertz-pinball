@@ -469,7 +469,7 @@ impl Simulation {
                 angle_rad: self.flippers.relative_angle_rad(d.id),
                 angular_velocity_rad_s: self.flippers.angular_velocity(d.id),
                 zipper_offset_m: self.flippers.base_offset_mm(d.id) * 1.0e-3,
-                coil_energised: false,
+                coil_energised: self.flippers.is_energised(d.id),
             });
         }
         s.lamps = self.lamps;

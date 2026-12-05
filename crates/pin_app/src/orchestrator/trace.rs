@@ -141,7 +141,20 @@
 //!      delivered exactly `INPUT_BUFFER_CAPACITY` (256) events (buttons and
 //!      axes): the per-tick input buffer was full, so the event waited its
 //!      turn in the ring (the trace's record of an input overflow); else
-//!      `0`.
+//!      `0`;
+//!    * `coil_tick` (#148, REQ-LAT-005, appended after `buffer_deferred`):
+//!      for a press of an input bound to flippers ([`FlipperBindings`]), the
+//!      first executed tick from the applying tick on (inclusive) whose
+//!      published snapshot (the `after` snapshot of
+//!      [`SimTraceWriter::end_tick`]) shows at least one of those flippers
+//!      with [`FlipperState::coil_energised`](pin_core::snapshot::FlipperState::coil_energised)
+//!      set: the tick the press energised the coil. Its watch ends like
+//!      `move_tick`'s: at the release of that input (a coil seen at the
+//!      release tick still counts; a same-tick re-press takes that tick
+//!      over) or [`MOVE_TIMEOUT_TICKS`] after the applying tick. It is
+//!      recorded whether or not the bat later moves (a blocked bat still
+//!      gets its coil tick). Empty for a release, an unbound input, and a
+//!      press whose flippers were never energised within the watch.
 //! 2. One empty line, then the **frame table**: the header line
 //!    [`FRAME_HEADER`] (`frame,snap_tick,present_ns`) and one row per
 //!    presented playfield frame (0-based index in present order, the
@@ -165,7 +178,8 @@
 //!    not written.
 //! 3. The **trailer**: two lines,
 //!    `# overflows: input=<n> move=<n> frame=<n> pending=<n>` (the rows lost
-//!    to full rings, [`TraceOverflows`]; each counter exactly once), then
+//!    to full rings, [`TraceOverflows`]; each counter exactly once; a lost
+//!    coil record counts under `move`), then
 //!    `# run_end_ns=<n>`: the SDL clock read on the main thread when the
 //!    run loop ended, before the threads were joined (the run's end in the
 //!    trace's own clock domain).
@@ -177,8 +191,22 @@
 //!
 //! Column names are stable (later units read this file: Gate A3, KP-043).
 //! The three receipt columns (`received_sdl_ns`, `first_eligible_tick`,
-//! `buffer_deferred`, #147) were appended after `frames_to_photon`; every
+//! `buffer_deferred`, #147) were appended after `frames_to_photon`, and
+//! `coil_tick` (#148) after `buffer_deferred` ([`EVENT_FIELDS`] = 20); every
 //! earlier column keeps its name and position.
+//!
+//! # Coil tick (#148, REQ-LAT-005)
+//!
+//! The sim publishes, per flipper and per tick, whether its coil is
+//! energised (`FlipperState::coil_energised`, CR-016). The sim thread's
+//! writer watches each press of a bound input in a second fixed-capacity
+//! table ([`MAX_PENDING_MOVES`] entries, beside the bat-move table, so the
+//! `move_tick` watch is exactly as before) and pushes a [`CoilRecord`] into
+//! its own preallocated ring when the coil is first seen energised. A coil
+//! record lost to a full ring counts under the trailer's `move` counter; a
+//! press that finds either watch table full counts once under `pending`.
+//! The collector fills [`TraceRow::coil_tick`] by `event_seq`
+//! ([`fill_coil_ticks`]) after the frame join.
 //!
 //! # Receipt stamp (#147, REQ-LAT-003, REQ-LAT-004)
 //!
@@ -202,15 +230,18 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Default capacity of the input-row ring (and of the bat-move ring).
+/// Default capacity of the input-row ring (and of the bat-move and coil
+/// rings).
 pub const INPUT_TRACE_CAPACITY: usize = 65_536;
 /// Default capacity of the frame-row ring.
 pub const FRAME_TRACE_CAPACITY: usize = 262_144;
-/// Presses waiting for their bat to move at once; more are counted as
-/// `pending` overflows (their `move_tick` stays empty).
+/// Presses waiting for their bat to move at once (and, in a table of the
+/// same size, for their coil to be energised); more are counted as
+/// `pending` overflows (their `move_tick` and `coil_tick` stay empty).
 pub const MAX_PENDING_MOVES: usize = 32;
-/// A press whose bat has not moved this many ticks after it was applied
-/// stops being watched (`move_tick` empty).
+/// A press whose bat has not moved (or whose coil was not energised) this
+/// many ticks after it was applied stops being watched for it (`move_tick`
+/// or `coil_tick` empty).
 pub const MOVE_TIMEOUT_TICKS: u64 = 5_000;
 /// A gap between the starts of two executed ticks longer than this (2 ms:
 /// two tick periods) marks the later tick as applied after a stall.
@@ -231,9 +262,9 @@ pub const FIRST_ELIGIBLE_HISTORY_TICKS: usize = 16;
 pub const EVENT_HEADER: &str = "event_seq,input,down,sdl_ts_ns,apply_tick,apply_tick_end_sdl_ns,\
 prev_tick_end_sdl_ns,drain_sdl_ns,prev_drain_sdl_ns,dropped_ticks_at_apply,stall,move_tick,\
 frame,frame_snap_tick,present_ns,frames_to_photon,received_sdl_ns,first_eligible_tick,\
-buffer_deferred";
+buffer_deferred,coil_tick";
 /// Fields of an event-table row (the columns of [`EVENT_HEADER`]).
-pub const EVENT_FIELDS: usize = 19;
+pub const EVENT_FIELDS: usize = 20;
 /// Header line of the frame table.
 pub const FRAME_HEADER: &str = "frame,snap_tick,present_ns";
 /// Prefix of the trailer's overflow line.
@@ -372,6 +403,17 @@ pub struct MoveRecord {
     pub base: [f32; MAX_FLIPPERS],
 }
 
+/// The first tick a press's coil was seen energised (#148, REQ-LAT-005): the
+/// first executed tick from the applying tick on whose published snapshot
+/// shows one of the press's flippers with `coil_energised` set.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct CoilRecord {
+    /// `event_seq` of the press.
+    pub seq: u64,
+    /// `coil_tick`.
+    pub coil_tick: u64,
+}
+
 /// One presented frame.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 pub struct FrameRecord {
@@ -404,6 +446,8 @@ pub struct TraceRow {
     pub present_ns: Option<u64>,
     /// `frames_to_photon`.
     pub frames_to_photon: Option<u64>,
+    /// `coil_tick` (#148): the first tick the press's coil was energised.
+    pub coil_tick: Option<u64>,
 }
 
 /// Rows lost to full rings or a full pending-move table.
@@ -411,11 +455,12 @@ pub struct TraceRow {
 pub struct TraceOverflows {
     /// Input rows lost (input ring full).
     pub input: u64,
-    /// Bat-move rows lost (move ring full).
+    /// Bat-move rows and coil rows lost (move or coil ring full).
     pub moves: u64,
     /// Frame rows lost (frame ring full).
     pub frames: u64,
-    /// Presses not watched for a move ([`MAX_PENDING_MOVES`] were pending).
+    /// Presses not watched for a move or their coil ([`MAX_PENDING_MOVES`]
+    /// were pending in either table); one per press.
     pub pending: u64,
 }
 
@@ -546,6 +591,32 @@ struct PendingMove {
     released_at: Option<u64>,
 }
 
+/// A press waiting for its coil to be energised (#148). Its watch ends at
+/// the first tick that shows the coil energised, at the end of the tick that
+/// delivered its release (`released_at`), or at `deadline`, whichever comes
+/// first: the same window as [`PendingMove`].
+#[derive(Copy, Clone, Debug)]
+struct PendingCoil {
+    seq: u64,
+    input: CabinetInput,
+    mask: u16,
+    deadline: u64,
+    released_at: Option<u64>,
+}
+
+/// The flippers whose coil `snap` shows energised, as a bit mask (bit `i` =
+/// `FlipperId(i)`; ids `>= MAX_FLIPPERS` are ignored).
+fn energised_mask(snap: &FrameStateSnapshot) -> u16 {
+    let mut m = 0u16;
+    for st in snap.flippers() {
+        let id = u16::from(st.id);
+        if st.coil_energised && usize::from(id) < MAX_FLIPPERS {
+            m |= 1 << id;
+        }
+    }
+    m
+}
+
 /// Bat angles of `snap` by flipper id (0 for a flipper not in it).
 fn angles(snap: &FrameStateSnapshot) -> [f32; MAX_FLIPPERS] {
     let mut a = [0.0; MAX_FLIPPERS];
@@ -581,6 +652,7 @@ fn raised(
 pub struct SimTraceWriter {
     inputs: SpscProducer<InputRecord>,
     moves: SpscProducer<MoveRecord>,
+    coils: SpscProducer<CoilRecord>,
     counters: Arc<Counters>,
     clock: fn() -> u64,
     bindings: FlipperBindings,
@@ -591,6 +663,8 @@ pub struct SimTraceWriter {
     stall: Option<Stall>,
     base: [f32; MAX_FLIPPERS],
     pending: arrayvec::ArrayVec<PendingMove, MAX_PENDING_MOVES>,
+    /// Presses waiting for their coil to be energised (#148).
+    pending_coils: arrayvec::ArrayVec<PendingCoil, MAX_PENDING_MOVES>,
     /// The forwarder's receipt stamps, one per ring event (#147).
     stamps: Option<SpscConsumer<u64>>,
     /// Events (buttons and axes) delivered in the current tick.
@@ -687,7 +761,10 @@ impl SimTraceWriter {
     /// step runs once per tick, so this tick's raise belongs to the new
     /// press, never to the superseded one. A watch released in `tick` with
     /// no later press of its input in `tick` keeps its inclusive release
-    /// tick. Allocation-free (`retain` on the fixed-capacity list).
+    /// tick. Allocation-free (`retain` on the fixed-capacity list). The
+    /// coil watches (#148, `coil_tick`) are retired and released the same
+    /// way; a press that finds either watch table full counts once under
+    /// `pending`.
     ///
     /// Every delivered event (buttons and axes, before the button filter)
     /// pops its receipt stamp when a stamp source is installed
@@ -715,8 +792,15 @@ impl SimTraceWriter {
             // the released press, which must not claim the re-press's raise.
             self.pending
                 .retain(|p| !(p.input == input && p.released_at == Some(tick)));
+            self.pending_coils
+                .retain(|p| !(p.input == input && p.released_at == Some(tick)));
         } else {
             for p in self.pending.iter_mut() {
+                if p.input == input && p.released_at.is_none() {
+                    p.released_at = Some(tick);
+                }
+            }
+            for p in self.pending_coils.iter_mut() {
                 if p.input == input && p.released_at.is_none() {
                     p.released_at = Some(tick);
                 }
@@ -749,15 +833,25 @@ impl SimTraceWriter {
         }
         let mask = self.bindings.mask(input);
         if pressed && mask != 0 {
+            let deadline = tick.saturating_add(MOVE_TIMEOUT_TICKS);
             let p = PendingMove {
                 seq,
                 input,
                 mask,
                 base: self.base,
-                deadline: tick.saturating_add(MOVE_TIMEOUT_TICKS),
+                deadline,
                 released_at: None,
             };
-            if self.pending.try_push(p).is_err() {
+            let c = PendingCoil {
+                seq,
+                input,
+                mask,
+                deadline,
+                released_at: None,
+            };
+            let move_full = self.pending.try_push(p).is_err();
+            let coil_full = self.pending_coils.try_push(c).is_err();
+            if move_full || coil_full {
                 self.counters.pending.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -770,7 +864,29 @@ impl SimTraceWriter {
     /// release_tick`), then stops watching the presses that were not raised
     /// and were released at or before `tick`, or reached their deadline, so
     /// a later press's raise is never recorded for an earlier press.
+    ///
+    /// Likewise (#148) records the presses one of whose flippers `after`
+    /// shows with `coil_energised` set (`coil_tick` = `tick`, also at the
+    /// release tick), then stops watching the coil of the presses that were
+    /// released at or before `tick` or reached their deadline. Independent of
+    /// the bat: a coil energised with the bat blocked is still recorded.
     pub fn end_tick(&mut self, tick: u64, after: &FrameStateSnapshot) {
+        let (coils, counters) = (&mut self.coils, &self.counters);
+        let on = energised_mask(after);
+        self.pending_coils.retain(|p| {
+            if p.mask & on != 0 {
+                let c = CoilRecord {
+                    seq: p.seq,
+                    coil_tick: tick,
+                };
+                if coils.push(c).is_err() {
+                    counters.moves.fetch_add(1, Ordering::Relaxed);
+                }
+                false
+            } else {
+                tick < p.deadline && !p.released_at.is_some_and(|r| tick >= r)
+            }
+        });
         let (moves, counters, bindings) = (&mut self.moves, &self.counters, &self.bindings);
         let now = angles(after);
         self.pending.retain(|p| {
@@ -882,6 +998,7 @@ impl FrameTraceWriter {
 pub struct TraceCollector {
     inputs: SpscConsumer<InputRecord>,
     moves: SpscConsumer<MoveRecord>,
+    coils: SpscConsumer<CoilRecord>,
     frames: SpscConsumer<FrameRecord>,
     counters: Arc<Counters>,
     bindings: FlipperBindings,
@@ -907,11 +1024,13 @@ pub fn latency_trace_with_capacity(
 ) -> (TraceCollector, SimTraceWriter, FrameTraceWriter) {
     let (itx, irx) = channel(input_capacity.max(1));
     let (mtx, mrx) = channel(input_capacity.max(1));
+    let (ctx, crx) = channel(input_capacity.max(1));
     let (ftx, frx) = channel(frame_capacity.max(1));
     let counters = Arc::new(Counters::default());
     let sim = SimTraceWriter {
         inputs: itx,
         moves: mtx,
+        coils: ctx,
         counters: Arc::clone(&counters),
         clock,
         bindings,
@@ -922,6 +1041,7 @@ pub fn latency_trace_with_capacity(
         stall: None,
         base: [0.0; MAX_FLIPPERS],
         pending: arrayvec::ArrayVec::new(),
+        pending_coils: arrayvec::ArrayVec::new(),
         stamps: None,
         delivered_now: 0,
         history: TickHistory::new(),
@@ -935,6 +1055,7 @@ pub fn latency_trace_with_capacity(
     let collector = TraceCollector {
         inputs: irx,
         moves: mrx,
+        coils: crx,
         frames: frx,
         counters,
         bindings,
@@ -951,7 +1072,8 @@ impl TraceCollector {
         self.counters.presented.load(Ordering::Relaxed)
     }
 
-    /// Drains every ring and joins the rows ([`join_trace`]). Call it after
+    /// Drains every ring and joins the rows ([`join_trace`], then
+    /// [`fill_coil_ticks`]). Call it after
     /// the writers' threads were joined; `run_end_ns` is the trace clock
     /// read when the run loop ended (the trailer's `run_end_ns`).
     pub fn collect(mut self, run_end_ns: u64) -> CollectedTrace {
@@ -963,12 +1085,18 @@ impl TraceCollector {
         while let Some(m) = self.moves.pop() {
             moves.push(m);
         }
+        let mut coils = Vec::with_capacity(self.coils.len());
+        while let Some(c) = self.coils.pop() {
+            coils.push(c);
+        }
         let mut frames = Vec::with_capacity(self.frames.len());
         while let Some(f) = self.frames.pop() {
             frames.push(f);
         }
+        let mut rows = join_trace(&inputs, &moves, &frames, &self.bindings);
+        fill_coil_ticks(&mut rows, &coils);
         CollectedTrace {
-            rows: join_trace(&inputs, &moves, &frames, &self.bindings),
+            rows,
             frames,
             overflows: self.counters.read(),
             run_end_ns,
@@ -1086,6 +1214,9 @@ fn release_bounds(inputs: &[InputRecord]) -> Vec<Option<ReleaseBound>> {
 /// release bound no longer admits. Both cuts need `frames` non-decreasing
 /// in `snap_tick`, which is checked once per call; otherwise the join falls
 /// back to a full linear scan per press. The output is identical either way.
+///
+/// `coil_tick` is left empty here; [`fill_coil_ticks`] sets it from the coil
+/// records (the collector calls both).
 pub fn join_trace(
     inputs: &[InputRecord],
     moves: &[MoveRecord],
@@ -1128,9 +1259,24 @@ pub fn join_trace(
                 frame_snap_tick: drawn.map(|f| f.snap_tick),
                 present_ns: drawn.map(|f| f.present_ns),
                 frames_to_photon: drawn.map(|f| frames_to_photon(frames, r.sdl_ts_ns, f.frame)),
+                coil_tick: None,
             }
         })
         .collect()
+}
+
+/// Sets each row's `coil_tick` (#148) from `coils`, matched by `event_seq`:
+/// the first record of a `seq` wins (as for moves in [`join_trace`]); a row
+/// with no record gets `None`. Lookup through an ordered index, so the cost
+/// is `O((rows + coils) log coils)`.
+pub fn fill_coil_ticks(rows: &mut [TraceRow], coils: &[CoilRecord]) {
+    let mut index: std::collections::BTreeMap<u64, u64> = std::collections::BTreeMap::new();
+    for c in coils {
+        index.entry(c.seq).or_insert(c.coil_tick);
+    }
+    for r in rows {
+        r.coil_tick = index.get(&r.input.seq).copied();
+    }
 }
 
 /// A complete trace: the event rows, the frame table and the overflows.
@@ -1191,6 +1337,7 @@ impl CollectedTrace {
     /// * `received_sdl_ns` (SDL clock) and `buffer_deferred` are kept;
     ///   `first_eligible_tick` is a tick number and stays engine-local like
     ///   `apply_tick` (each engine has its own forwarder stamp ring);
+    /// * `coil_tick` (#148) is a tick number and stays engine-local too;
     /// * the overflow counters are summed and `run_end_ns` is `later`'s.
     ///
     /// The file format (version 1) is unchanged.
@@ -1244,7 +1391,7 @@ impl CollectedTrace {
             let i = &r.input;
             let _ = writeln!(
                 s,
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 i.seq,
                 i.input.name(),
                 u8::from(i.down),
@@ -1264,6 +1411,7 @@ impl CollectedTrace {
                 i.received_sdl_ns,
                 i.first_eligible_tick,
                 u8::from(i.buffer_deferred),
+                opt(r.coil_tick),
             );
         }
         s.push('\n');
@@ -1285,7 +1433,9 @@ impl CollectedTrace {
     /// Parses a file written by [`to_csv`](Self::to_csv).
     ///
     /// # Errors
-    /// A missing header or trailer, a row with the wrong number of fields,
+    /// A missing header (the 20-column [`EVENT_HEADER`]; an older 19-column
+    /// header is rejected) or trailer, a row with the wrong number of fields
+    /// (exactly [`EVENT_FIELDS`]),
     /// a field that is not an unsigned integer (or empty where allowed), an
     /// unknown input name or a flag that is not `0` / `1`. Never panics.
     pub fn parse(text: &str) -> Result<CollectedTrace, String> {
@@ -1391,6 +1541,7 @@ fn parse_row(line: &str) -> Result<TraceRow, String> {
         frame_snap_tick: opt_int(f[13])?,
         present_ns: opt_int(f[14])?,
         frames_to_photon: opt_int(f[15])?,
+        coil_tick: opt_int(f[19])?,
     })
 }
 
@@ -1536,6 +1687,7 @@ mod tests {
                     frame_snap_tick: drawn.map(|f| f.snap_tick),
                     present_ns: drawn.map(|f| f.present_ns),
                     frames_to_photon: drawn.map(|f| frames_to_photon(frames, r.sdl_ts_ns, f.frame)),
+                    coil_tick: None,
                 }
             })
             .collect()
@@ -1750,6 +1902,7 @@ mod tests {
         rows[1].input.received_sdl_ns = 7_200_000;
         rows[1].input.first_eligible_tick = 5;
         rows[1].input.buffer_deferred = true;
+        rows[0].coil_tick = Some(2);
         let t = CollectedTrace {
             rows,
             frames: vec![
@@ -1772,13 +1925,13 @@ mod tests {
             lines.next(),
             Some(
                 "0,left_flipper,1,1500000,2,2000000,1000000,2000010,1000010,0,0,3,2,4,3000000,2,\
-                 1500000,2,0"
+                 1500000,2,0,2"
             )
         );
         assert_eq!(
             lines.next(),
             Some(
-                "1,right_flipper,0,7000000,7,7000000,6000000,7000010,6000010,12,1,,,,,,7200000,5,1"
+                "1,right_flipper,0,7000000,7,7000000,6000000,7000010,6000010,12,1,,,,,,7200000,5,1,"
             )
         );
         assert_eq!(lines.next(), Some(""));
@@ -1794,12 +1947,12 @@ mod tests {
         assert_eq!(CollectedTrace::parse(&text).unwrap(), t);
         assert_eq!(t.overflows.total(), 10);
         assert_eq!(EVENT_HEADER.split(',').count(), EVENT_FIELDS);
-        assert_eq!(EVENT_FIELDS, 19);
-        // The receipt columns are appended after the KP-002 columns (#147).
-        assert!(
-            EVENT_HEADER
-                .ends_with(",frames_to_photon,received_sdl_ns,first_eligible_tick,buffer_deferred")
-        );
+        assert_eq!(EVENT_FIELDS, 20);
+        // The receipt columns are appended after the KP-002 columns (#147),
+        // and `coil_tick` after them (#148).
+        assert!(EVENT_HEADER.ends_with(
+            ",frames_to_photon,received_sdl_ns,first_eligible_tick,buffer_deferred,coil_tick"
+        ));
     }
 
     /// REQ-LAT-003: an empty trace is a header, an empty frame table and
@@ -2157,9 +2310,12 @@ mod tests {
         }
         sim.end_tick(1, &rest);
         let mut up = FrameStateSnapshot::default();
+        // The bat raised with its coil on, as the sim publishes it (#148):
+        // tick 2 resolves both watches of the first 32 presses.
         assert!(up.push_flipper(FlipperState {
             id: FlipperId(0),
             angle_rad: 0.5,
+            coil_energised: true,
             ..FlipperState::default()
         }));
         sim.begin_tick(2 * TICK_NS, &rest);
@@ -3114,6 +3270,7 @@ mod tests {
                 frame_snap_tick: (i < frames).then_some(10 + i),
                 present_ns: (i < frames).then_some(base_ns + 1_000 * i),
                 frames_to_photon: (i < frames).then_some(1),
+                coil_tick: Some(10 + i),
             })
             .collect();
         CollectedTrace {
@@ -3661,20 +3818,528 @@ mod tests {
         };
         let text = t.to_csv();
         let row = text.lines().nth(1).unwrap().to_owned();
-        assert!(row.ends_with(",1500000,2,0"), "{row}");
-        let stem = row.strip_suffix(",1500000,2,0").unwrap();
+        // The receipt columns, then the empty `coil_tick` (#148).
+        assert!(row.ends_with(",1500000,2,0,"), "{row}");
+        let stem = row.strip_suffix(",1500000,2,0,").unwrap();
         for bad in [
             stem.to_owned(),
-            format!("{stem},1500000,2"),
-            format!("{stem},1500000,2,0,0"),
-            format!("{stem},x,2,0"),
-            format!("{stem},-1,2,0"),
-            format!("{stem},18446744073709551616,2,0"),
-            format!("{stem},1500000,,0"),
-            format!("{stem},1500000,2,2"),
+            format!("{stem},1500000,2,"),
+            format!("{stem},1500000,2,0,0,"),
+            format!("{stem},x,2,0,"),
+            format!("{stem},-1,2,0,"),
+            format!("{stem},18446744073709551616,2,0,"),
+            format!("{stem},1500000,,0,"),
+            format!("{stem},1500000,2,2,"),
         ] {
             let bad_text = text.replacen(&row, &bad, 1);
             assert!(CollectedTrace::parse(&bad_text).is_err(), "{bad}");
+        }
+    }
+
+    // ------------------------------------------------------------ #148 coil_tick
+
+    /// A snapshot of tick `tick` with flippers `(id, angle_rad, coil_energised)`.
+    fn coils(tick: u64, a: &[(u16, f32, bool)]) -> FrameStateSnapshot {
+        let mut s = FrameStateSnapshot {
+            tick,
+            ..FrameStateSnapshot::default()
+        };
+        for &(id, angle_rad, coil_energised) in a {
+            assert!(s.push_flipper(FlipperState {
+                id: FlipperId(id),
+                angle_rad,
+                coil_energised,
+                ..FlipperState::default()
+            }));
+        }
+        s
+    }
+
+    /// One scripted tick for [`coil_run`]: the events the tick delivers and
+    /// the snapshot it publishes.
+    struct Scripted {
+        events: Vec<InputEvent>,
+        after: FrameStateSnapshot,
+    }
+
+    /// Drives a writer (left flipper bound to flipper 0, right to flipper 1)
+    /// through `ticks` (tick `k` is `ticks[k - 1]`) and returns the rows.
+    fn coil_run(ticks: &[Scripted], input_capacity: usize) -> CollectedTrace {
+        set_now(0);
+        let mut b = FlipperBindings::new();
+        b.bind(CabinetInput::LeftFlipper, 0);
+        b.bind(CabinetInput::RightFlipper, 1);
+        let (c, mut sim, _fw) = latency_trace_with_capacity(b, now, input_capacity, 4);
+        let mut before = FrameStateSnapshot::default();
+        for (k, t) in ticks.iter().enumerate() {
+            let k = k as u64 + 1;
+            set_now(k * TICK_NS);
+            sim.begin_tick(k * TICK_NS, &before);
+            for ev in &t.events {
+                sim.delivered(k, ev);
+            }
+            sim.end_tick(k, &t.after);
+            before = t.after;
+        }
+        c.collect(0)
+    }
+
+    fn press(input: CabinetInput, tick: u64) -> InputEvent {
+        InputEvent::button(tick * TICK_NS - 500_000, input, true)
+    }
+
+    fn release(input: CabinetInput, tick: u64) -> InputEvent {
+        InputEvent::button(tick * TICK_NS - 400_000, input, false)
+    }
+
+    fn idle(after: FrameStateSnapshot) -> Scripted {
+        Scripted {
+            events: Vec::new(),
+            after,
+        }
+    }
+
+    /// REQ-LAT-005: a press whose coil is energised in its applying tick
+    /// gets `coil_tick == apply_tick`; the bat's later raise still sets
+    /// `move_tick` as before.
+    #[test]
+    fn req_lat_005_coil_tick_in_the_applying_tick() {
+        let l = CabinetInput::LeftFlipper;
+        let t = coil_run(
+            &[
+                idle(coils(1, &[(0, 0.0, false), (1, 0.0, false)])),
+                Scripted {
+                    events: vec![press(l, 2)],
+                    after: coils(2, &[(0, 0.0, true), (1, 0.0, false)]),
+                },
+                idle(coils(3, &[(0, 0.01, true), (1, 0.0, false)])),
+                idle(coils(4, &[(0, 0.5, true), (1, 0.0, false)])),
+            ],
+            16,
+        );
+        assert_eq!(t.rows.len(), 1);
+        assert_eq!(t.rows[0].input.apply_tick, 2);
+        assert_eq!(t.rows[0].coil_tick, Some(2));
+        assert_eq!(t.rows[0].move_tick, Some(4));
+        assert_eq!(t.overflows, TraceOverflows::default());
+    }
+
+    /// REQ-LAT-005: a coil energised some ticks after the applying tick (a
+    /// stub step with a coil lag, run through the real sim loop) is
+    /// recorded at the first tick whose snapshot shows it.
+    #[test]
+    fn req_lat_005_coil_tick_later_than_the_applying_tick_on_the_loop() {
+        /// Energises flipper 1's coil `lag` ticks after the right-flipper
+        /// press it received, and raises the bat 0.5 rad two ticks later.
+        struct LateCoil {
+            lag: u64,
+            pressed_at: Option<u64>,
+        }
+        impl SimStep for LateCoil {
+            fn step_1ms(&mut self, tick: u64, inputs: &[InputEvent], out: &mut FrameStateSnapshot) {
+                if inputs.iter().any(|e| {
+                    matches!(
+                        e.kind,
+                        InputEventKind::Button {
+                            input: CabinetInput::RightFlipper,
+                            pressed: true
+                        }
+                    )
+                }) {
+                    self.pressed_at = Some(tick);
+                }
+                *out = FrameStateSnapshot {
+                    tick,
+                    ..FrameStateSnapshot::default()
+                };
+                let on = self.pressed_at.is_some_and(|p| tick >= p + self.lag);
+                let up = self.pressed_at.is_some_and(|p| tick >= p + self.lag + 2);
+                out.push_flipper(FlipperState {
+                    id: FlipperId(1),
+                    angle_rad: if up { 0.5 } else { 0.0 },
+                    coil_energised: on,
+                    ..FlipperState::default()
+                });
+            }
+        }
+        for lag in [0u64, 3] {
+            let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
+            let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+            let mut l = SimLoop::new(
+                LateCoil {
+                    lag,
+                    pressed_at: None,
+                },
+                rx,
+                w,
+            );
+            let mut b = FlipperBindings::new();
+            b.bind(CabinetInput::RightFlipper, 1);
+            let (c, sim, _fw) = latency_trace(b, now);
+            l.set_latency_trace(sim);
+            set_now(0);
+            for k in 1..=12u64 {
+                if k == 4 {
+                    tx.push(InputEvent::button(
+                        3 * TICK_NS + 5,
+                        CabinetInput::RightFlipper,
+                        true,
+                    ))
+                    .unwrap();
+                }
+                set_now(k * TICK_NS);
+                l.run_ticks(1);
+            }
+            let t = c.collect(0);
+            assert_eq!(t.rows.len(), 1);
+            let r = t.rows[0];
+            assert_eq!(r.input.apply_tick, 4);
+            assert_eq!(r.coil_tick, Some(4 + lag), "lag {lag}");
+            assert_eq!(r.move_tick, Some(4 + lag + 2), "lag {lag}");
+        }
+    }
+
+    /// REQ-LAT-005: a coil energised while the bat never moves (blocked)
+    /// still gets its `coil_tick`; `move_tick` stays empty.
+    #[test]
+    fn req_lat_005_coil_tick_without_a_bat_move() {
+        let l = CabinetInput::LeftFlipper;
+        let mut ticks = vec![Scripted {
+            events: vec![press(l, 1)],
+            after: coils(1, &[(0, 0.0, false)]),
+        }];
+        ticks.push(idle(coils(2, &[(0, 0.0, true)])));
+        for k in 3..=20 {
+            ticks.push(idle(coils(k, &[(0, 0.001, true)])));
+        }
+        let t = coil_run(&ticks, 16);
+        assert_eq!(t.rows[0].coil_tick, Some(2));
+        assert_eq!(t.rows[0].move_tick, None);
+    }
+
+    /// REQ-LAT-005: `coil_tick` is empty for a release, for an unbound
+    /// input, and for a press whose flippers were never energised; a coil
+    /// of a flipper the press does not drive never counts.
+    #[test]
+    fn req_lat_005_coil_tick_empty_cases() {
+        let (l, r) = (CabinetInput::LeftFlipper, CabinetInput::RightFlipper);
+        let t = coil_run(
+            &[
+                Scripted {
+                    // Left: never energised. Start: unbound.
+                    events: vec![press(l, 1), press(CabinetInput::Start, 1)],
+                    // Flipper 1 (the right flipper's) is on: not the press's.
+                    after: coils(1, &[(0, 0.0, false), (1, 0.0, true)]),
+                },
+                idle(coils(2, &[(0, 0.0, false), (1, 0.0, true)])),
+                Scripted {
+                    events: vec![release(l, 3), press(r, 3)],
+                    after: coils(3, &[(0, 0.0, false), (1, 0.0, true)]),
+                },
+                Scripted {
+                    events: vec![release(r, 4)],
+                    after: coils(4, &[(0, 0.0, true), (1, 0.0, false)]),
+                },
+            ],
+            16,
+        );
+        let got: Vec<(CabinetInput, bool, Option<u64>)> = t
+            .rows
+            .iter()
+            .map(|x| (x.input.input, x.input.down, x.coil_tick))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (l, true, None),
+                (CabinetInput::Start, true, None),
+                (l, false, None),
+                (r, true, Some(3)),
+                (r, false, None),
+            ]
+        );
+    }
+
+    /// REQ-LAT-005: the coil watch ends at the press's release. A coil seen
+    /// at the release tick still counts; a coil seen only after it (a later
+    /// press's) never does, and a same-tick re-press takes the release
+    /// tick's coil over.
+    #[test]
+    fn req_lat_005_coil_watch_ends_at_release() {
+        let l = CabinetInput::LeftFlipper;
+        let off = |k| coils(k, &[(0, 0.0, false)]);
+        let on = |k| coils(k, &[(0, 0.0, true)]);
+        // Seen at the release tick: counts.
+        let t = coil_run(
+            &[
+                Scripted {
+                    events: vec![press(l, 1)],
+                    after: off(1),
+                },
+                Scripted {
+                    events: vec![release(l, 2)],
+                    after: on(2),
+                },
+            ],
+            16,
+        );
+        assert_eq!(t.rows[0].coil_tick, Some(2));
+        // Seen only after the release tick: empty.
+        let t = coil_run(
+            &[
+                Scripted {
+                    events: vec![press(l, 1)],
+                    after: off(1),
+                },
+                Scripted {
+                    events: vec![release(l, 2)],
+                    after: off(2),
+                },
+                idle(on(3)),
+            ],
+            16,
+        );
+        assert_eq!(t.rows[0].coil_tick, None);
+        // A same-tick re-press: the release tick's coil is the re-press's.
+        let t = coil_run(
+            &[
+                Scripted {
+                    events: vec![press(l, 1)],
+                    after: off(1),
+                },
+                Scripted {
+                    events: vec![release(l, 2), press(l, 2)],
+                    after: on(2),
+                },
+            ],
+            16,
+        );
+        let got: Vec<Option<u64>> = t.rows.iter().map(|x| x.coil_tick).collect();
+        assert_eq!(got, vec![None, None, Some(2)]);
+    }
+
+    /// REQ-LAT-005: the coil watch also ends [`MOVE_TIMEOUT_TICKS`] after the
+    /// applying tick.
+    #[test]
+    fn req_lat_005_coil_watch_times_out() {
+        let l = CabinetInput::LeftFlipper;
+        let mut ticks = vec![Scripted {
+            events: vec![press(l, 1)],
+            after: coils(1, &[(0, 0.0, false)]),
+        }];
+        for k in 2..=(1 + MOVE_TIMEOUT_TICKS) {
+            ticks.push(idle(coils(k, &[(0, 0.0, false)])));
+        }
+        ticks.push(idle(coils(MOVE_TIMEOUT_TICKS + 2, &[(0, 0.0, true)])));
+        let t = coil_run(&ticks, 16);
+        assert_eq!(t.rows[0].coil_tick, None);
+        // At the deadline itself it still counts.
+        let last = ticks.len() - 2;
+        ticks[last].after = coils(MOVE_TIMEOUT_TICKS + 1, &[(0, 0.0, true)]);
+        let t = coil_run(&ticks, 16);
+        assert_eq!(t.rows[0].coil_tick, Some(MOVE_TIMEOUT_TICKS + 1));
+    }
+
+    /// REQ-LAT-005: a coil record lost to a full ring counts under the
+    /// trailer's `move` counter (the trailer keeps its four counters), and a
+    /// press that finds the coil watch table full counts once under
+    /// `pending`.
+    #[test]
+    fn req_lat_005_coil_overflow_counts_under_move_and_pending() {
+        let l = CabinetInput::LeftFlipper;
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
+        // The coil ring shares the input capacity, so a recorded press always
+        // finds room; swap in a one-slot ring to force the overflow path.
+        let (small, _small_rx) = channel::<CoilRecord>(1);
+        sim.coils = small;
+        let rest = FrameStateSnapshot::default();
+        sim.begin_tick(TICK_NS, &rest);
+        for i in 0..3 {
+            sim.delivered(1, &InputEvent::button(i, l, true));
+        }
+        sim.end_tick(1, &coils(1, &[(0, 0.0, true)]));
+        let t = c.collect(0);
+        assert_eq!(t.rows.len(), 3);
+        // One record fits the swapped ring (not drained by the collector);
+        // the other two are counted.
+        assert_eq!(
+            t.overflows,
+            TraceOverflows {
+                input: 0,
+                moves: 2,
+                frames: 0,
+                pending: 0
+            }
+        );
+        assert!(
+            t.to_csv()
+                .contains("# overflows: input=0 move=2 frame=0 pending=0\n")
+        );
+
+        // A full coil watch table: MAX_PENDING_MOVES presses never energised
+        // and not released fill it; the bat moves (the move watches end), so
+        // the next press finds only the coil table full and counts once.
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 128, 1);
+        sim.begin_tick(TICK_NS, &rest);
+        for i in 0..MAX_PENDING_MOVES as u64 {
+            sim.delivered(1, &InputEvent::button(i, l, true));
+        }
+        sim.end_tick(1, &rest);
+        let up = coils(2, &[(0, 0.5, false)]);
+        sim.begin_tick(2 * TICK_NS, &rest);
+        sim.end_tick(2, &up);
+        sim.begin_tick(3 * TICK_NS, &up);
+        sim.delivered(3, &InputEvent::button(3, l, true));
+        sim.end_tick(3, &coils(3, &[(0, 1.0, true)]));
+        let t = c.collect(0);
+        assert_eq!(t.overflows.pending, 1);
+        assert_eq!(t.overflows.moves, 0);
+        let last = t.rows.last().unwrap();
+        // Its move was watched, its coil was not.
+        assert_eq!(last.move_tick, Some(3));
+        assert_eq!(last.coil_tick, None);
+        // The 32 earlier presses got their coil at tick 3 and moved at 2.
+        assert!(
+            t.rows[..MAX_PENDING_MOVES]
+                .iter()
+                .all(|r| r.coil_tick == Some(3) && r.move_tick == Some(2))
+        );
+    }
+
+    /// REQ-LAT-005, REQ-LAT-003: `coil_tick` round-trips through the CSV (20
+    /// columns), survives `append` (engine-local, like `apply_tick`), and
+    /// the parser rejects a 19-column row or header and a malformed
+    /// `coil_tick`.
+    #[test]
+    fn req_lat_005_coil_tick_csv_round_trip_and_append() {
+        let mut rows = join_trace(
+            &[rec(0, 1_500_000, 2), rec(1, 7_000_000, 7)],
+            &[mv0(0, 3)],
+            &[],
+            &left0(),
+        );
+        fill_coil_ticks(
+            &mut rows,
+            &[CoilRecord {
+                seq: 0,
+                coil_tick: 2,
+            }],
+        );
+        assert_eq!(rows[0].coil_tick, Some(2));
+        assert_eq!(rows[1].coil_tick, None);
+        let mut a = CollectedTrace {
+            rows,
+            ..CollectedTrace::default()
+        };
+        let text = a.to_csv();
+        let row0 = text.lines().nth(1).unwrap();
+        assert_eq!(row0.split(',').count(), EVENT_FIELDS);
+        assert!(row0.ends_with(",0,2"), "{row0}");
+        assert!(text.lines().nth(2).unwrap().ends_with(",0,"));
+        assert_eq!(CollectedTrace::parse(&text).unwrap(), a);
+
+        let mut later = join_trace(&[rec(0, 9_000_000, 4)], &[], &[], &left0());
+        fill_coil_ticks(
+            &mut later,
+            &[CoilRecord {
+                seq: 0,
+                coil_tick: 5,
+            }],
+        );
+        a.append(CollectedTrace {
+            rows: later,
+            ..CollectedTrace::default()
+        });
+        assert_eq!(a.rows[2].input.seq, 2);
+        assert_eq!(a.rows[2].coil_tick, Some(5), "engine-local tick kept");
+        assert_eq!(CollectedTrace::parse(&a.to_csv()).unwrap(), a);
+
+        // A 19-column header (the #147 format) and 19/21-column rows fail.
+        let old_header = EVENT_HEADER.strip_suffix(",coil_tick").unwrap();
+        assert!(CollectedTrace::parse(&text.replacen(EVENT_HEADER, old_header, 1)).is_err());
+        let stem = row0.strip_suffix(",2").unwrap();
+        for bad in [
+            stem.to_owned(),
+            format!("{row0},"),
+            format!("{stem},x"),
+            format!("{stem},-1"),
+            format!("{stem},2.5"),
+            format!("{stem},18446744073709551616"),
+        ] {
+            assert!(
+                CollectedTrace::parse(&text.replacen(row0, &bad, 1)).is_err(),
+                "{bad}"
+            );
+        }
+        // First record of a duplicated seq wins.
+        let mut dup = join_trace(&[rec(0, 1, 2)], &[], &[], &left0());
+        fill_coil_ticks(
+            &mut dup,
+            &[
+                CoilRecord {
+                    seq: 0,
+                    coil_tick: 4,
+                },
+                CoilRecord {
+                    seq: 0,
+                    coil_tick: 3,
+                },
+            ],
+        );
+        assert_eq!(dup[0].coil_tick, Some(4));
+    }
+
+    /// R11, REQ-LAT-003: the 20-column parser survives bounded random bytes,
+    /// truncations and random field mutations of a trace with `coil_tick`
+    /// values, without panicking.
+    #[test]
+    fn req_lat_005_parse_survives_random_mutation_with_coil_column() {
+        let mut rows = join_trace(
+            &[rec(0, 1_500_000, 2), rec(1, 2_500_000, 3)],
+            &[mv0(0, 3)],
+            &[shown(0, 3, 4_000_000)],
+            &left0(),
+        );
+        fill_coil_ticks(
+            &mut rows,
+            &[CoilRecord {
+                seq: 0,
+                coil_tick: 2,
+            }],
+        );
+        let t = CollectedTrace {
+            rows,
+            frames: vec![frame(0, 3, 4_000_000)],
+            overflows: TraceOverflows::default(),
+            run_end_ns: 9,
+        };
+        let text = t.to_csv();
+        for cut in 0..text.len() - 1 {
+            assert!(CollectedTrace::parse(&text[..cut]).is_err(), "cut {cut}");
+        }
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let bytes = text.as_bytes();
+        for _ in 0..3000 {
+            let mut m = bytes.to_vec();
+            for _ in 0..(next() % 4 + 1) {
+                let at = (next() % m.len() as u64) as usize;
+                m[at] = next() as u8;
+            }
+            let _ = CollectedTrace::parse(&String::from_utf8_lossy(&m));
+            let len = (next() % 400) as usize;
+            let junk: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            let _ = CollectedTrace::parse(&format!(
+                "{EVENT_HEADER}\n{}",
+                String::from_utf8_lossy(&junk)
+            ));
         }
     }
 }
