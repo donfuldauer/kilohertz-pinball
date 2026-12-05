@@ -252,34 +252,44 @@ fn macos_legs(text: &str, event: &str) -> Result<Vec<(String, String)>, String> 
             excluded.push(v.to_owned());
         }
     }
-    let include = m["include"].as_vec().ok_or("matrix has no include")?;
-    let os_of = |leg: &str| {
-        include
-            .iter()
-            .find(|i| i["leg"].as_str() == Some(leg))
-            .and_then(|i| i["os"].as_str())
-            .map(str::to_owned)
-    };
-    legs.iter()
+    // GitHub applies `include` after `exclude`: an include entry whose leg was excluded no longer
+    // matches a combination and is added back as a new one. So no `include` may sit next to the
+    // `exclude`; the runner is derived from the leg in `runs-on` (checked in `check_macos_legs`).
+    if !m["include"].is_badvalue() {
+        return Err(
+            "web-build-macos: matrix has `include` next to `exclude` (it re-adds excluded legs)"
+                .into(),
+        );
+    }
+    Ok(legs
+        .into_iter()
         .filter(|l| !excluded.contains(l))
         .map(|l| {
-            os_of(l)
-                .map(|os| (l.clone(), os))
-                .ok_or(format!("leg {l} has no os"))
+            let os = if l == "intel" { MACOS_INTEL } else { MACOS_ARM };
+            (l, os.to_owned())
         })
-        .collect()
+        .collect())
 }
+
+/// Runner labels of the macOS legs.
+const MACOS_ARM: &str = "macos-15";
+const MACOS_INTEL: &str = "macos-26-intel";
+/// The exact `runs-on` expression tying each label to its leg.
+const MACOS_RUNS_ON: &str = "${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }}";
 
 /// (b, g) arm64 on macos-15 for pull requests, pushes and dispatch; Intel on macos-26-intel for
 /// pushes, the weekly schedule and dispatch, never on pull requests.
 fn check_macos_legs(text: &str) -> Check {
     let wf = wf_of(text);
     let j = wf.job("web-build-macos").ok_or("no web-build-macos")?;
-    let labels = j.runner_labels();
-    if labels != ["macos-15", "macos-26-intel"] {
-        return Err(format!("runner labels {labels:?}"));
-    }
+    let _ = j;
     let root = root_of(text);
+    let runs_on = root["jobs"]["web-build-macos"]["runs-on"].as_str();
+    if runs_on.map(str::trim) != Some(MACOS_RUNS_ON) {
+        return Err(format!(
+            "web-build-macos runs-on {runs_on:?}, expected `{MACOS_RUNS_ON}`"
+        ));
+    }
     if root["jobs"]["web-build-macos"]["strategy"]["fail-fast"].as_bool() != Some(false) {
         return Err("web-build-macos: fail-fast is not false".into());
     }
@@ -1221,10 +1231,35 @@ fn mutation_intel_on_pull_requests_is_detected() {
         "",
     );
     assert!(check_macos_legs(&m).is_err());
-    let m = mutate(&t, "os: macos-26-intel", "os: macos-15-intel");
+    let m = mutate(
+        &t,
+        "runs-on: ${{ matrix.leg == 'intel' && 'macos-26-intel'",
+        "runs-on: ${{ matrix.leg == 'intel' && 'macos-15-intel'",
+    );
     assert!(check_macos_legs(&m).is_err());
+    let m = mutate(
+        &t,
+        "runs-on: ${{ matrix.leg == 'intel'",
+        "runs-on: ${{ matrix.leg == 'arm64'",
+    );
+    assert!(check_macos_legs(&m).is_err(), "labels swapped between legs");
     let m = mutate(&t, "fail-fast: false", "fail-fast: true");
     assert!(check_macos_legs(&m).is_err());
+}
+
+/// The defect behind PR #366 run 47576470779: an `include` that adds `os` per leg is applied after
+/// `exclude`, so the excluded Intel leg came back on pull requests.
+#[test]
+fn mutation_matrix_include_next_to_exclude_is_detected() {
+    let t = text();
+    assert!(check_macos_legs(&t).is_ok());
+    let m = mutate(
+        &t,
+        "        # No `include` here",
+        "        include:\n          - leg: arm64\n            os: macos-15\n          - leg: intel\n            os: macos-26-intel\n        # No `include` here",
+    );
+    assert!(check_macos_legs(&m).is_err());
+    assert!(macos_legs(&m, "pull_request").is_err());
 }
 
 #[test]

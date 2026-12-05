@@ -180,22 +180,18 @@ jobs:
           retention-days: 14
 
   web-build-macos:
-    name: web-build-macos (${{ matrix.leg }}, ${{ matrix.os }})
+    name: web-build-macos (${{ matrix.leg }}, ${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }})
     # web-build only for the "Module sha256 vs Linux (report)" step: the macOS legs build and
     # check on their own, so they also run when web-build failed (the report then says so).
     needs: [changes, web-build]
     if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }}
     timeout-minutes: 45
     strategy:
       fail-fast: false
       matrix:
         leg: [arm64, intel]
-        include:
-          - leg: arm64
-            os: macos-15
-          - leg: intel
-            os: macos-26-intel
+        # No `include` here: GitHub applies it after `exclude`, so it would re-add an excluded leg.
         # Intel never on pull requests; arm64 not on the weekly schedule. 'none' matches no leg.
         exclude:
           - leg: ${{ github.event_name == 'pull_request' && 'intel' || 'none' }}

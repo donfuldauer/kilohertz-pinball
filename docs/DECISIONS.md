@@ -14778,3 +14778,11 @@ the loader); add the flag to the raytrace instance records (no effect, since the
 **Rationale:** GitHub only dispatches a workflow whose file exists on the default branch: `POST actions/workflows/web.yml/dispatches` with `ref=issue/184-web-ci-build` returned 404 before merge. The leg never runs on pull requests by design (S11 §9, W26), so no pre-merge run can exercise it. `web.yml` is outside `pr-checks`, so a red Intel leg does not turn `main`'s required CI red.
 
 **Alternatives:** Temporarily allowing the Intel leg on pull requests (rejected: changes the design under test and the spec_web_yml checks). Holding the issue open until a second PR (rejected: no way to exercise the leg without merging the workflow first).
+
+## #184 KP-090 — macOS legs: no matrix include with exclude
+
+**Decision:** The `web-build-macos` matrix in `.github/workflows/web.yml` has only the `leg: [arm64, intel]` axis and the two `exclude` expressions. It has no `include`. The runner is derived from the leg in `runs-on` (and in the job `name`): `${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }}`. `tests/spec_ci/tests/spec_web_yml.rs` rejects an `include` next to the `exclude` and requires that exact `runs-on` expression.
+
+**Rationale:** GitHub expands the matrix, removes the `exclude` combinations, and only then applies `include`. An `include` entry that no longer matches any remaining combination is added back as a new combination. With `include: {leg: intel, os: macos-26-intel}` the excluded Intel leg therefore returned on pull requests: PR #366 `web` run 47576470779 (event pull_request) ran job 145854091157 `web-build-macos (intel, macos-26-intel)`, against the design (Intel only on push to main, the weekly schedule and dispatch). The same applied to arm64 on the schedule. The old tests passed because they evaluated `exclude` by hand and read `include` only for the `os` value.
+
+**Alternatives:** Keeping `include` and excluding on `os` as well (rejected: `include` still re-adds entries that match nothing, so it stays fragile). A job-level `if:` on the leg (rejected: leaves a skipped job in the PR checks list and moves the rule away from the matrix). Computing the matrix in the `changes` job with `fromJSON` (rejected: more moving parts for two legs).
