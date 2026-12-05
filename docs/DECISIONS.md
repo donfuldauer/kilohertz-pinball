@@ -13460,6 +13460,18 @@ lived in the scratch copies only and was deleted.
 - A further Lua patch to make GC timing insensitive to a 16-byte heap difference: rejected. No
   target fails, and any change to the GC schedule would change native numbers, which D9 and the
   brief forbid.
+## #301 KP-139 — Attack-corpus scripts gauge the heap by entry counts
+
+**Decision:** The 21 corpus scripts that called `collectgarbage` are rewritten (none retired) to switch from filling to attacking at `n >= <count>`, with the count calibrated by `LuaScriptBackend::used_memory()` under `LuaConfig::engine()`: 6 000 / 12 000 / 18 000 / 21 000 for the 600 / 1200 / 1700 / 1900 KB e_gcfull(w) ladder, 15 000 for e_gctab, 27 000 for `g`, 18 000 for r_gcfull, 2, 2b, 3, 5, 6 and 12 000 for r_gcfull4, 4b. `m_cg` now loops `select("#")`, `m_cgerr` loops `pcall(error, "collect")`, and `r_errmsg2` uses `pcall(error, s, 2)` in place of `pcall(collectgarbage, s)`. Lines are re-measured and the README documents the gauge, the table and the scratch runner.
+
+**Rationale:** SPEC §3.4 removes `collectgarbage`, and the README and R11 require a rewritten script to still attack. The count is the nearest multiple of the per-tick fill to the old KiB ladder in logical LP64 bytes (the r_gcfull thresholds were above the 2 MiB cap, so 18 000 and 12 000 are chosen to reach the attack with free heap left; 21 000 would exhaust the cap during the filling tick 3). Probe copies show every attack phase is reached. `error(s, 2)` is used because `error(s)` at level 1 from `pcall` adds no position and allocates no new message; level 2 concatenates a position prefix to the 60 000-byte string.
+
+**Alternatives:**
+- (a) Retire the scripts: rejected, every attack is still reachable.
+- (b) Reuse the old KB figures as entry counts: rejected, the logical accounting differs and the r_gcfull ones exceed the cap.
+- (c) Commit a corpus runner test: rejected, the brief keeps the corpus as data and documents the runner in the README.
+- (d) `pcall(string.rep, s, -1)` for `r_errmsg2`: rejected, it returns an empty string and allocates no error message.
+
 ## #279 — `pin_tablegen validate` enforces REQ-VIS-006
 
 **Decision:** `ENFORCE_LATER` and its `retain` are removed from `crates/pin_tablegen/src/clearance/cli.rs`: every visual rule of `crate::parts` fails a bundle, DrawnPassThrough included (`file: path: message`, naming the ramp, wireform or deck and the wall). The rule itself (`crates/pin_tablegen/src/parts/`) is unchanged. The three shipped tables that tripped it are fixed by geometry (the sections below); all four shipped tables build and validate with the rule on, and `parts::validate_visuals` reports no finding on any of them. Tests that pinned the old geometry change only their constants: the colliders-only digests in `parts/tests.rs` `req_vis_001_shipped_tables_keep_their_colliders` and the apex_circuit, greybox and sky_deck lines of `tests/fixtures/mech_kit/main_nodes.digests`, both regenerated from the unchanged generator on the new table sources. Four tests outside this unit's owned paths assert the opposite of the brief and are left for the Orchestrator: `parts::tests::req_vis_006_cli_does_not_enforce_pass_through_yet`, which asserts the CLI accepts a pass-through, and three CLI tests in `tests/spec_2_8_validator.rs` whose "passing" fixture puts a 65 mm deck on the cabinet wall's centre line under a declared 79.4 mm ball (107.4 mm required).
