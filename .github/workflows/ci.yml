@@ -419,7 +419,10 @@ jobs:
           elapsed=$(( ($(date +%s) - JOB_START + 59) / 60 + 1 ))
           minutes=$(( JOB_TIMEOUT_MIN - reserve - elapsed ))
           if [ "$minutes" -gt "$MAX_BUILD_MIN" ]; then minutes=$MAX_BUILD_MIN; fi
-          if [ "$minutes" -lt 1 ]; then minutes=1; fi
+          if [ "$minutes" -lt 1 ]; then
+            echo "::error::build-step budget exhausted: ${minutes} min left after the ${reserve} min cache save reserve and ${elapsed} min elapsed; failing before the build"
+            exit 1
+          fi
           echo "elapsed ${elapsed} min, cache save reserve ${reserve} min: build step gets ${minutes} min"
           echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
 
