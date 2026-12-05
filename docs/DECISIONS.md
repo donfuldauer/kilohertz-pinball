@@ -13278,3 +13278,28 @@ the bot for A2.3b (out of scope; it fails identically on main).
 **Decision:** Issue #279's criterion "Gate A2 passes on all tables after any re-baseline" counts as met when every remaining Gate A2 failure on the branch head also fails, the same way and at the same settings (GAMES=1000, SEED=1), on `origin/main`, and an open work-unit issue tracks it. At head 96b1ec9 (main 1e79793 merged), two such failures remain: feature_lab A2.0/A2.1a (EndlessBall=3, game 614, plunger_tip/shooter_lane; identical on main; #271 KP-125) and sky_deck A2.3b (median scores novice 89 200 / standard 83 100 / expert 91 100; main 92 700 / 87 000 / 95 500, the same novice > standard ordering; new issue #328 KP-146). The sky_deck StuckBall that this unit's geometry exposed is fixed (Fixer 2), and apex_circuit passes every criterion. Gate A1 (greybox, 1000 games) passes.
 **Rationale:** The criterion guards against this unit's geometry change breaking the soak. Both remaining failures predate this unit's changes, have open issues, and this unit neither causes nor worsens them. Holding the REQ-VIS-006 fix until unrelated soak failures are fixed would block the M1 tables work for no safety gain (P7: never wait; R8).
 **Alternatives:** Mark #279 blocked until #271 and #328 merge (rejected: they are independent, and #328 depends on this unit's geometry). Tune sky_deck scoring here (rejected: outside this unit's scope and owned paths; #328 owns it).
+
+## #279 Fixer 3 — Sky Deck soak period/ticks re-picked on the #279 geometry (amends #335 KP-148)
+
+**Decision:** The Sky Deck soak scripted-input period is 1040 (was 640) and
+`sky_deck_multiball_replay_is_deterministic` runs 35,000 ticks (was 50,000). The `mb >= 2`
+assertion is unchanged; Feature Lab and Apex Circuit constants are unchanged; no table or solver
+code was touched.
+
+**Rationale:** #279 changed the Sky Deck geometry, so the trajectory under the scripted input
+changed again (same situation as #275 KP-127 and #335 KP-148): at period 640 the run reached 1
+ball in play and never a second within 100,000 ticks. Method as in #335: sweep the period
+400..1400 in steps of 40 with a 100,000-tick cap, record the first tick with 2 balls in play, and
+pick the earliest so the test is shortest. Results (first tick with 2 balls): 400 -> 63,450;
+520 -> 90,805; 680 -> 31,025; 720 -> 66,690; 1040 -> 25,610; every other period in the sweep (incl.
+440, 480, 560, 600, 640) never within 100,000. Period 1040 is earliest; 35,000 ticks leaves 9,390
+ticks of margin (about the same margin #335 left). Measured on this branch: sky_deck 35,000 ticks,
+max balls in play 2, switches hit 16/19, hash 31c1209946095947 (identical on repeat runs). Any
+future simulation-output change may need another re-sweep.
+
+**Alternatives:**
+- (a) Keep period 640 and raise the tick count: rejected, no second ball within the 100,000-tick
+  ceiling.
+- (b) Period 680 (first at 31,025): reaches multiball but later than 1040, so a longer test.
+- (c) Weaken or remove the `mb >= 2` assertion, or inject balls: rejected (R10, not a recorded
+  input).
