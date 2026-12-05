@@ -9,7 +9,7 @@ use pin_core::schema::physics::PhysicsDefaults;
 use proptest::prelude::*;
 use std::path::Path;
 
-const ALL: [MechKind; 10] = [
+const ALL: [MechKind; 11] = [
     MechKind::Bumper,
     MechKind::Sling,
     MechKind::DropTarget,
@@ -20,6 +20,7 @@ const ALL: [MechKind; 10] = [
     MechKind::Diverter,
     MechKind::NewtonBall,
     MechKind::Gate,
+    MechKind::StandupTarget,
 ];
 
 /// Footprint tolerance, m.
@@ -169,7 +170,7 @@ fn check_mesh(ns: &[MechNode]) {
 #[test]
 fn req_vis_002_node_names_follow_the_contract() {
     type Want = (MechKind, &'static [&'static str], &'static [&'static str]);
-    let want: [Want; 10] = [
+    let want: [Want; 11] = [
         (
             MechKind::Bumper,
             &["ring", "skirt"],
@@ -184,6 +185,7 @@ fn req_vis_002_node_names_follow_the_contract() {
         (MechKind::Diverter, &["blade"], &["hinge", "base"]),
         (MechKind::NewtonBall, &["cradle"], &["rail", "post"]),
         (MechKind::Vuk, &[], &["rim", "cup"]),
+        (MechKind::StandupTarget, &["face"], &["base"]),
     ];
     for (kind, moving, details) in want {
         assert_eq!(moving_parts(kind), moving, "{kind:?}");
@@ -260,6 +262,8 @@ fn mech_defaults_mirror_the_solver() {
             thickness: f(d.drop_target.thickness)
         }
     );
+    // #282: a stand-up target takes the drop target's size defaults.
+    assert_eq!(r(MechKind::StandupTarget), r(MechKind::DropTarget));
     assert_eq!(
         r(MechKind::Spinner),
         MechDims::Spinner {
@@ -346,7 +350,22 @@ fn invalid_mech_values_name_the_field() {
         m
     };
     type Case<'a> = (MechKind, &'a dyn Fn(&mut MechDef), &'a str);
-    let cases: [Case<'_>; 13] = [
+    let cases: [Case<'_>; 16] = [
+        (
+            MechKind::StandupTarget,
+            &|m| m.length = Some(f32::NAN),
+            "length",
+        ),
+        (
+            MechKind::StandupTarget,
+            &|m| m.height = Some(1.0e4),
+            "height",
+        ),
+        (
+            MechKind::StandupTarget,
+            &|m| m.thickness = Some(0.0),
+            "thickness",
+        ),
         (MechKind::Bumper, &|m| m.radius = Some(f32::NAN), "radius"),
         (MechKind::Bumper, &|m| m.height = Some(-1.0), "height"),
         (MechKind::Sling, &|m| m.length = Some(600.0), "length"),
@@ -422,7 +441,7 @@ fn req_vis_001_mech_footprints_match_their_colliders_over_a_sweep() {
             }
         }
     }
-    assert_eq!(count, 10 * 4 * 24);
+    assert_eq!(count, 11 * 4 * 24);
 }
 
 /// REQ-VIS-006 for kinds without a collider: a VUK, a Newton ball, a
@@ -694,7 +713,7 @@ fn collider_bounds_and_distance() {
 }
 
 fn kind_strategy() -> impl Strategy<Value = MechKind> {
-    (0usize..10).prop_map(|i| ALL[i])
+    (0usize..ALL.len()).prop_map(|i| ALL[i])
 }
 
 fn opt_size() -> impl Strategy<Value = Option<f32>> {
@@ -1018,6 +1037,161 @@ proptest! {
             let got = bounds_of(node.mesh.positions.iter()).unwrap();
             let want = bounds_of(rest.iter().flat_map(|p| p.iter())).unwrap();
             prop_assert_eq!(got, want);
+        }
+    }
+}
+
+// ------------------------------------------------------------ stand-up targets (#282)
+
+/// The apex table with a stand-up mech `su` and a `standup_target` part
+/// bound to it with `part_extra` (TOML lines) as its overrides.
+fn standup_parts(part_extra: &str) -> Vec<ResolvedPart> {
+    let t = apex_table(&format!(
+        r#"
+[[mechs]]
+id = "su"
+kind = "standup_target"
+position = [200.0, 400.0, 0.0]
+
+[[parts]]
+id = "su_face"
+kind = "standup_target"
+bind = "mechs:su"
+{part_extra}
+"#
+    ));
+    t.part_library()
+        .and_then(|lib| t.resolve_parts(&lib))
+        .unwrap_or_else(|e| panic!("{e}"))
+}
+
+fn standup(id: &str) -> MechDef {
+    let mut d = def(MechKind::StandupTarget);
+    d.id = id.into();
+    d
+}
+
+/// REQ-VIS-001 / REQ-VIS-002 (#282): a stand-up target's nodes are
+/// `mech:<id>.face` (moving, its contact part) and
+/// `visual:mech:<id>#base`; its collider is the drop target's raised box
+/// (same parameters, same defaults), and the face is exactly that box.
+#[test]
+fn req_vis_001_standup_face_is_the_collider_box() {
+    assert_eq!(moving_parts(MechKind::StandupTarget), ["face"]);
+    assert_eq!(contact_parts(MechKind::StandupTarget), ["face"]);
+    assert_eq!(static_details(MechKind::StandupTarget), ["base"]);
+    let d = MechDefaults::default();
+    for angle in [None, Some(0.0), Some(33.0), Some(180.0), Some(301.5)] {
+        for size in [(None, None, None), (Some(40.0), Some(20.0), Some(9.0))] {
+            let mut s = standup("su");
+            s.angle_deg = angle;
+            (s.length, s.height, s.thickness) = size;
+            let mut drop = s.clone();
+            drop.kind = MechKind::DropTarget;
+            let rs = resolve_mech(&s, &d).unwrap();
+            let rd = resolve_mech(&drop, &d).unwrap();
+            assert_eq!(rs.dims, rd.dims);
+            assert_eq!(mech_collider(&rs), mech_collider(&rd));
+            let ns = nodes(&s);
+            let names: Vec<&str> = ns.iter().map(|n| n.name.as_str()).collect();
+            assert_eq!(names, ["mech:su.face", "visual:mech:su#base"]);
+            assert!(ns[0].moving && !ns[1].moving);
+            assert_eq!(ns[0].mesh.material, "plastic_white");
+            let face = bounds_of(ns[0].mesh.positions.iter()).unwrap();
+            let (clo, chi) = mech_collider(&rs).bounds().unwrap();
+            for k in 0..3 {
+                assert!((face.0[k] - clo[k]).abs() <= SLACK_M, "{angle:?} {k}");
+                assert!((face.1[k] - chi[k]).abs() <= SLACK_M, "{angle:?} {k}");
+            }
+            // The face's drawing is the drop target's raised face.
+            let dn = nodes(&{
+                let mut x = drop.clone();
+                x.id = "su".into();
+                x
+            });
+            assert_eq!(dn[0].mesh.positions, ns[0].mesh.positions);
+            check_mesh(&ns);
+            check_footprint(&s, &ns);
+        }
+    }
+}
+
+/// #282: a bound `standup_target` part restyles the face's material; a
+/// `shape` other than `rectangle` is an error naming the field (never
+/// drawn off the collider or clipped).
+#[test]
+fn standup_style_material_and_shape() {
+    let d = MechDefaults::default();
+    let parts = standup_parts(r#"material = "plastic_black""#);
+    let ns = mech_visual(&standup("su"), &d, &parts, &[]).unwrap();
+    assert_eq!(ns[0].mesh.material, "plastic_black");
+    // A part bound to another mech does not restyle this one.
+    let other = mech_visual(&standup("other"), &d, &parts, &[]).unwrap();
+    assert_eq!(other[0].mesh.material, "plastic_white");
+    let parts = standup_parts(r#"overrides = { shape = "rectangle" }"#);
+    assert!(mech_visual(&standup("su"), &d, &parts, &[]).is_ok());
+    for shape in ["round", "capsule", "dome"] {
+        let parts = standup_parts(&format!(r#"overrides = {{ shape = "{shape}" }}"#));
+        let e = mech_visual(&standup("su"), &d, &parts, &[]).unwrap_err();
+        match &e {
+            PartsError::InvalidMech { id, field, message } => {
+                assert_eq!((id.as_str(), field.as_str()), ("su", "shape"));
+                assert!(message.contains("su_face"), "{message}");
+            }
+            e => panic!("{e}"),
+        }
+        let mut t = apex_table("");
+        t.mechs = vec![standup("su")];
+        let e = table_mech_visuals(&t, &d, &parts, &[]).unwrap_err();
+        assert_eq!(e.element, "mechs[0]");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// REQ-VIS-001 / REQ-VIS-006 (#282): over random sizes, angles,
+    /// positions and layers the face bounds equal the collider's within
+    /// 0.1 mm and no vertex is outside the collider (0.5 mm) unless flush.
+    #[test]
+    fn req_vis_001_standup_footprint_props(
+        length in 0.5f32..500.0,
+        height in 0.5f32..500.0,
+        thickness in 0.5f32..500.0,
+        angle in -720.0f32..720.0,
+        x in -2000.0f32..2000.0,
+        y in -2000.0f32..2000.0,
+        z in -200.0f32..200.0,
+        layer in 0u8..8,
+    ) {
+        let mut s = standup("p");
+        (s.length, s.height, s.thickness) = (Some(length), Some(height), Some(thickness));
+        s.angle_deg = Some(angle);
+        s.position = Some([x, y, z]);
+        s.layer = Some(layer);
+        let ns = nodes(&s);
+        prop_assert_eq!(ns.len(), 2);
+        prop_assert!(ns.iter().all(|n| n.layer == layer));
+        check_mesh(&ns);
+        check_footprint(&s, &ns);
+    }
+
+    /// R11 (#282): hostile stand-up sizes never panic; a refused one is an
+    /// `InvalidMech` naming the field.
+    #[test]
+    fn standup_hostile_sizes_never_panic(
+        length in hostile_f32(),
+        height in hostile_f32(),
+        thickness in hostile_f32(),
+    ) {
+        let mut s = standup("h");
+        (s.length, s.height, s.thickness) = (length, height, thickness);
+        match mech_visual(&s, &MechDefaults::default(), &[], &[]) {
+            Ok(ns) => check_footprint(&s, &ns),
+            Err(PartsError::InvalidMech { field, .. }) => {
+                prop_assert!(["length", "height", "thickness"].contains(&field.as_str()));
+            }
+            Err(e) => prop_assert!(false, "{}", e),
         }
     }
 }
