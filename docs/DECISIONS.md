@@ -13167,7 +13167,7 @@ lived in the scratch copies only and was deleted.
   natively, and the two traces are byte-identical. That covers every GC step's logical tb and
   debt, every atomic, every miss and bucket, and every `used_memory()`.
 
-**Alternatives (ruled out):**
+**Alternatives:** Ruled out:
 - (b) A width-dependent KHZ 37 bucket: the miss lines, bucket numbers included, are identical
   between wasm32 and native on `main`. At KP-072 the forward and reverse miss sequences under
   the default config were identical (582 lines each) apart from the GC point.
