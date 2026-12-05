@@ -32,7 +32,7 @@ Any issue whose change makes a section here stale updates it in its own PR.
   wat, notify; hot reload needs `lua` and `wasmtime`) and `wasmi` (the web Wasm engine, default
   features off with `std`, `validate`, `auto-dispatch`, `deterministic`); the default is `lua` +
   `wasmtime`, so native builds are unchanged. With `--no-default-features` only the engine-neutral
-  modules build (`config`, `rng`, `budget`, the Wasm pre-scan in `wasm/limits.rs`, the name
+  modules build (`config`, `rng`, `budget`, the Wasm pre-scan in `wasm/prescan.rs`, the name
   tables), and the crate must stay clean for the web target (the `wasm32-unknown-unknown` std is
   added with `rustup target add wasm32-unknown-unknown`):
   `cargo clippy --target wasm32-unknown-unknown -p pin_script --no-default-features -- -D warnings`.

@@ -13460,3 +13460,9 @@ lived in the scratch copies only and was deleted.
 - A further Lua patch to make GC timing insensitive to a 16-byte heap difference: rejected. No
   target fails, and any change to the GC schedule would change native numbers, which D9 and the
   brief forbid.
+
+## #316 KP-143 — externref refusal in the native ABI check
+
+**Decision:** `abi::check_module` refuses `externref` with the fixed text `module uses externref (not supported)`, after the import, export and `memory` checks. Only `externref` (and `noextern` in `ref.null`) counts; it is searched in function types, defined tables (type and initialiser), globals (type and initialiser), element segments, locals, block types, `ref.null`, and typed `select`. Bodies, globals and element segments that do not parse are not an error in this check (validation reports them later), so a module without `externref` behaves exactly as before.
+**Rationale:** The instrumentation refuses `externref` (garbage-collector barrier blocks, #171 KP-077); the native backend must accept the same module set (REQ-WEB-006). Placing the check last keeps every existing error text and order.
+**Alternatives:** Refusing every non-funcref reference type (rejected: the brief names `externref`, and other reference types are already refused by engine validation); checking before the import checks (rejected: changes existing error order).
