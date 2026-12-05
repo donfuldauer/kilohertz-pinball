@@ -248,6 +248,10 @@ jobs:
             target: aarch64-apple-darwin
     env:
       SDL_VIDEO_DRIVER: dummy
+      # Issue #348: line-table-only debug info cuts the Windows build and link time and the
+      # cached target dir; same as #347 (Linux core-tests) and #205. Backtraces keep file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
 
@@ -258,6 +262,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
+          cache-on-failure: true
 
       # No SDL/X11/audio packages here on purpose: the GPU-free crates must build
       # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
@@ -277,6 +282,12 @@ jobs:
           if [ "$host" != "${{ matrix.target }}" ]; then
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
           fi
+
+      # Issue #348: build in its own step with a timeout below the job's, so a slow cold build
+      # fails as a step and the cache is still saved (a job-level timeout skips the post-save).
+      - name: cargo test --no-run (GPU-free crates)
+        timeout-minutes: 35
+        run: cargo test --no-run --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
 
       - name: cargo test (GPU-free crates)
         run: cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app

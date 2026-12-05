@@ -14323,6 +14323,14 @@ editing the digest line to main's value (rejected, it would fail the byte-identi
 
 **Alternatives:** Keep `ask` (stalls unattended runs) or allow the actions (removes the guard against history rewrites and lost work). Rejected.
 
+## #348 KP-152 — Windows core-tests headroom
+
+**Decision:** In `core-tests-cross` (Windows and macOS legs) set `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to `line-tables-only`, set `cache-on-failure: true` on rust-cache, and build in a separate step `cargo test --no-run --workspace --exclude pin_render --exclude pin_audio --exclude pin_app` with `timeout-minutes: 35`, before the unchanged `cargo test (GPU-free crates)` step. The job timeout stays at 45. #347 made the matching debug-info change on Linux.
+
+**Rationale:** The Windows job span trended 23, 26, 28, 31, 34, 39 and then 45+ minutes (run 47543052009 was cancelled). The logs show a warm run (cache hit) spends 21 min 44 s building (22 crates recompiled at opt-level 1 with full debug info) and about 16 min testing. The cancelled run found no cache and built cold for 30 min 29 s, then ran out of time at 14 min of tests. A cancelled or timed-out job skips the cache post-save, so the next run starts cold again (a loop). Line-tables-only cuts PDB and link time. The separate build step fails on its own timeout so `cache-on-failure` saves the cache and breaks the loop. The 45-minute cap test and the job timeout stay as they are, so the fix is a real speed-up and not a larger timeout. The new env changes the rust-cache key, so the first `main` run after the merge builds cold; the second is the warm steady state.
+
+**Alternatives:** Raising the timeout is blocked by the 45-minute cap test (R10) and would hide the trend. `cache-on-failure` alone does not run on a timeout, hence the step split. Excluding crates or skipping tests is forbidden (R10). `CARGO_PROFILE_TEST_DEBUG=0` and `-j` changes were held back until the measured post-merge result shows they are needed. No RUSTFLAGS (cache keys, R3).
+
 ## #246 — Latency trace stall window bounded by the scheduler batch
 
 **Decision:** The scheduler batch is one `SimLoop::run_ticks` call, which is what `sim_thread` runs per wake. `SimTraceWriter::begin_tick(end_ns, batch_start, before)` gets `batch_start = (first tick of the call)`. A late tick (drain gap > `STALL_GAP_NS` or newly dropped ticks) later in a batch extends the batch's window. A late first tick always starts a new window from the previous drain and never extends the old one. An on-time first tick keeps the old window only while the catch-up goes on (its tick was already due at the previous drain, `end_ns <= prev drain`); otherwise it clears it.
