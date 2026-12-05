@@ -54,7 +54,7 @@ use pin_render::gpu::{
 use pin_render::topology::{SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::Arc;
 use std::sync::OnceLock;
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -175,11 +175,31 @@ pub struct RenderConfig {
     /// (`wgpu::Device::destroy`) and handles the loss exactly like a real
     /// one (counted, logged, rebuilt). Read only on the render thread.
     pub force_device_loss: Option<Arc<AtomicBool>>,
+    /// Test hook (default `None`, #242): a fault-injection cell for a
+    /// panic inside the render thread's unwind-guarded frame. Just before
+    /// the playfield present path runs, the render thread swaps the cell
+    /// to [`RenderConfig::INJECT_PANIC_NONE`] (one panic per store):
+    /// [`RenderConfig::INJECT_PANIC_DEVICE_REMOVED`] panics with the shape
+    /// of wgpu-core's device-removal panic (contained and handled as a
+    /// device loss), [`RenderConfig::INJECT_PANIC_OTHER`] panics with an
+    /// unrelated message (still kills the render thread). Read only on the
+    /// render thread; `None` costs nothing and changes no frame.
+    pub inject_present_panic: Option<Arc<AtomicU8>>,
 }
 
 impl RenderConfig {
     /// [`MAX_DEVICE_REBUILD_ATTEMPTS`], as an associated constant.
     pub const MAX_DEVICE_REBUILD_ATTEMPTS: u32 = MAX_DEVICE_REBUILD_ATTEMPTS;
+    /// [`RenderConfig::inject_present_panic`] value: no panic (the value the
+    /// render thread leaves in the cell after consuming a request).
+    pub const INJECT_PANIC_NONE: u8 = 0;
+    /// [`RenderConfig::inject_present_panic`] value: panic once with
+    /// ``called `Result::unwrap()` on an `Err` value: Lost``, the shape of
+    /// wgpu-core 30.0.1's panic on a removed device at present or submit.
+    pub const INJECT_PANIC_DEVICE_REMOVED: u8 = 1;
+    /// [`RenderConfig::inject_present_panic`] value: panic once with
+    /// `kilohertz test: unrelated panic` (not a device removal: fatal).
+    pub const INJECT_PANIC_OTHER: u8 = 2;
 }
 
 /// How often the render thread refreshes the profiler HUD text (250 ms:
@@ -271,6 +291,7 @@ impl Default for RenderConfig {
             latency_trace: None,
             menu: None,
             force_device_loss: None,
+            inject_present_panic: None,
         }
     }
 }
@@ -1033,6 +1054,12 @@ impl RebuildPolicy {
         }
     }
 
+    /// Stops recovery for good (the frame-panic repeat guard gave up,
+    /// #242): no further attempt, and no later loss is counted.
+    fn give_up(&mut self) {
+        self.state = RebuildState::Exhausted;
+    }
+
     /// Records the result of the attempt [`next_attempt`](Self::next_attempt)
     /// returned.
     fn record(&mut self, ok: bool) -> AttemptOutcome {
@@ -1258,6 +1285,152 @@ fn force_device_loss(ctx: &GpuContext) {
             break;
         }
         let _ = ctx.device().poll(wgpu::PollType::Poll);
+    }
+}
+
+/// The panic text wgpu-core 30.0.1 produces when a removed device is used
+/// at present or submit (`PendingWrites::activate` unwraps an `Err(Lost)`,
+/// `src/device/queue.rs:495-505`), and the payload of
+/// [`RenderConfig::INJECT_PANIC_DEVICE_REMOVED`] (#242).
+const DEVICE_REMOVED_PANIC: &str = "called `Result::unwrap()` on an `Err` value: Lost";
+
+/// The payload of [`RenderConfig::INJECT_PANIC_OTHER`] (#242).
+const UNRELATED_PANIC: &str = "kilohertz test: unrelated panic";
+
+/// The text of a panic payload: `panic!` with a literal gives a
+/// `&'static str`, a formatted `panic!` or `unwrap` a `String`; any other
+/// payload has no text.
+fn panic_text(payload: &(dyn std::any::Any + Send)) -> Option<&str> {
+    payload
+        .downcast_ref::<&'static str>()
+        .copied()
+        .or_else(|| payload.downcast_ref::<String>().map(String::as_str))
+}
+
+/// Whether a panic caught in the render thread's frame is a GPU device
+/// removal (#242, pure): its text contains `Lost` (wgpu-core's
+/// `Result::unwrap()` on `Err(Lost)`, [`DEVICE_REMOVED_PANIC`]), or the
+/// presenter's device reported lost (`device_lost`, read after the unwind).
+/// Anything else is not: the render thread re-raises it.
+fn is_device_removal_panic(payload: &(dyn std::any::Any + Send), device_lost: bool) -> bool {
+    device_lost || panic_text(payload).is_some_and(|t| t.contains("Lost"))
+}
+
+/// Runs one render-loop frame (the work that can reach `Queue::submit` and
+/// `Surface::present`) under `catch_unwind` (#242). The caller classifies a
+/// caught panic with [`is_device_removal_panic`] and re-raises anything
+/// else with `std::panic::resume_unwind`.
+///
+/// `AssertUnwindSafe` is sound here because, after a device-removal
+/// unwind, nothing the frame touched is drawn on again: the presenter is
+/// broken up by the device-loss step ([`break_presenter`]) and rebuilt;
+/// the gpu lock (`lock_gpu`) ignores poisoning; an acquired but unpresented
+/// `wgpu::SurfaceTexture` only releases its swap-chain reference while
+/// unwinding (wgpu 30 `SurfaceTexture::drop`), and one that reached
+/// `Queue::present` is already marked presented; the GPU timer's ring is
+/// dropped with the dead presenter. The snapshot latch and the counters
+/// are plain data, valid at any point.
+fn guarded_frame<R>(frame: impl FnOnce() -> R) -> std::thread::Result<R> {
+    std::panic::catch_unwind(std::panic::AssertUnwindSafe(frame))
+}
+
+/// The fault-injection seam ([`RenderConfig::inject_present_panic`], #242):
+/// consumes the cell and panics as requested. A normal panic, so it takes
+/// the same classification and containment as a real wgpu panic.
+fn inject_frame_panic(cell: Option<&AtomicU8>) {
+    let Some(cell) = cell else {
+        return;
+    };
+    match cell.swap(RenderConfig::INJECT_PANIC_NONE, Ordering::AcqRel) {
+        RenderConfig::INJECT_PANIC_DEVICE_REMOVED => panic!("{}", DEVICE_REMOVED_PANIC),
+        RenderConfig::INJECT_PANIC_OTHER => panic!("{}", UNRELATED_PANIC),
+        _ => {}
+    }
+}
+
+/// What the render thread does with a contained device-removal panic.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum PanicOutcome {
+    /// Handle it as a device loss (destroy, callback, rebuild).
+    Contain,
+    /// Too many in a row without a presented frame: stop presenting and set
+    /// `gpu_error`.
+    GiveUp,
+}
+
+/// The repeat guard for contained frame panics (#242, pure). The rebuild
+/// budget ([`RebuildPolicy`]) resets after every successful rebuild, so a
+/// rebuilt presenter that panics again on its first frame would loop
+/// forever; this counts contained panics since the last frame that
+/// presented and gives up after [`MAX_DEVICE_REBUILD_ATTEMPTS`] of them.
+#[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
+struct FramePanicGuard {
+    /// Contained panics since the last presented frame.
+    since_present: u32,
+}
+
+impl FramePanicGuard {
+    /// A device-removal panic was caught.
+    fn caught(&mut self) -> PanicOutcome {
+        self.since_present = self.since_present.saturating_add(1);
+        if self.since_present > MAX_DEVICE_REBUILD_ATTEMPTS {
+            PanicOutcome::GiveUp
+        } else {
+            PanicOutcome::Contain
+        }
+    }
+
+    /// A frame presented at least one surface.
+    fn presented(&mut self) {
+        self.since_present = 0;
+    }
+}
+
+/// The stderr line of a contained device-removal panic.
+fn caught_panic_line(text: &str, outcome: PanicOutcome) -> String {
+    match outcome {
+        PanicOutcome::Contain => format!(
+            "pin_app: GPU device removal panic caught in the render frame ({text}); \
+             handled as a device loss"
+        ),
+        PanicOutcome::GiveUp => format!(
+            "pin_app: GPU device removal panic caught in the render frame ({text}) \
+             {} times without a presented frame, rendering disabled",
+            MAX_DEVICE_REBUILD_ATTEMPTS + 1
+        ),
+    }
+}
+
+/// Breaks a presenter whose device is lost (or given up) into a
+/// [`PendingRebuild`] (#133): the dead presenter first (renderers, timer,
+/// presenter threads, which hand their surfaces back), then the dead
+/// context; the instance and the surfaces it made stay. The profiler
+/// writer comes back from the dead device's timer (#232).
+fn break_presenter(
+    p: Presenter,
+    debug_hooks: &mut Option<RenderDebugHooks>,
+    present_profiler: &mut Option<PresentProfiler>,
+) -> PendingRebuild {
+    if let Some(pp) = debug_hooks.take().and_then(RenderDebugHooks::into_profiler) {
+        *present_profiler = Some(pp);
+    }
+    let (ctx, recovery, kind) = match p {
+        Presenter::Table(ctx, mut s) => {
+            if let Some(t) = s.take_gpu_timer() {
+                *present_profiler = Some(t.into_profiler());
+            }
+            (ctx, s.into_sources(), PresenterKind::Table)
+        }
+        Presenter::Debug(ctx, set) => (ctx, debug_set_recovery(set), PresenterKind::Debug),
+    };
+    let instance = ctx.instance().clone();
+    let recreation = SurfaceRecreation::new(ctx.adapter_info().backend);
+    drop(ctx);
+    PendingRebuild {
+        instance,
+        recovery,
+        recreation,
+        kind,
     }
 }
 
@@ -1684,6 +1857,7 @@ fn render_thread(
         mut latency_trace,
         menu,
         force_device_loss: force_loss,
+        inject_present_panic,
     } = cfg;
     // The HUD is drawn by the playfield's table renderer (or, in the debug
     // view, by `DebugViewHooks`), only when a reader is configured
@@ -1809,6 +1983,11 @@ fn render_thread(
     let mut last_menu: Option<crate::ui::MenuState> = None;
     // A forced loss whose device-lost callback is not yet delivered (#239).
     let mut forced_loss_pending = false;
+    // Contained device-removal panics (#242): the repeat guard, and the
+    // panic text for the next detected loss's line.
+    let mut panic_guard = FramePanicGuard::default();
+    let mut panic_loss: Option<String> = None;
+    let inject = inject_present_panic.as_deref();
     while !shutdown.load(Ordering::Acquire) {
         // Test hook: destroy the current device (then handled as a loss).
         if let (Some(flag), Some(p)) = (force_loss.as_ref(), presenter.as_ref())
@@ -1833,34 +2012,18 @@ fn render_thread(
             if rebuild.lost() {
                 stats.device_losses.fetch_add(1, Ordering::Relaxed);
             }
-            eprintln!("{}", device_lost_line(&reason));
-            // GPU frame timing: the profiler writer comes back from the
-            // dead device's timer, for a timer on the new one (#232).
-            if let Some(pp) = debug_hooks.take().and_then(RenderDebugHooks::into_profiler) {
-                present_profiler = Some(pp);
+            match panic_loss.take() {
+                // A loss reached through a contained frame panic (#242).
+                Some(text) => eprintln!(
+                    "{}",
+                    device_lost_line(&format!(
+                        "{reason}; from a caught render-frame panic: {text}"
+                    ))
+                ),
+                None => eprintln!("{}", device_lost_line(&reason)),
             }
             debug_menu = None;
-            // Dead presenter first (renderers, timer, presenter threads,
-            // which hand their surfaces back), then the dead context; the
-            // instance and the surfaces it made stay.
-            let (ctx, recovery, kind) = match p {
-                Presenter::Table(ctx, mut s) => {
-                    if let Some(t) = s.take_gpu_timer() {
-                        present_profiler = Some(t.into_profiler());
-                    }
-                    (ctx, s.into_sources(), PresenterKind::Table)
-                }
-                Presenter::Debug(ctx, set) => (ctx, debug_set_recovery(set), PresenterKind::Debug),
-            };
-            let instance = ctx.instance().clone();
-            let recreation = SurfaceRecreation::new(ctx.adapter_info().backend);
-            drop(ctx);
-            pending = Some(PendingRebuild {
-                instance,
-                recovery,
-                recreation,
-                kind,
-            });
+            pending = Some(break_presenter(p, &mut debug_hooks, &mut present_profiler));
         }
         // One rebuild attempt per iteration.
         if let (Some(n), Some(p), Some(gi)) =
@@ -1968,116 +2131,180 @@ fn render_thread(
                 }
             }
         }
-        let mut paced = false;
-        match presenter.as_mut() {
-            Some(Presenter::Debug(_, set)) => {
-                lines.clear();
-                for l in &table_lines {
-                    lines.push(*l);
-                }
-                let snap = latch.drawn();
-                for st in snap.flippers() {
-                    if let Some(f) = flippers.get(usize::from(st.id.0)) {
-                        lines.push(f.line(st.angle_rad, FLIPPER_LINE_COLOR));
+        // The frame, under the unwind guard (#242): wgpu-core 30.0.1 panics
+        // (`Result::unwrap()` on `Err(Lost)`) when a removed device is used
+        // at `Surface::present` or `Queue::submit`. Such a panic is handled
+        // as a device loss; any other panic is re-raised and still ends the
+        // render thread.
+        let frame = guarded_frame(|| {
+            let mut paced = false;
+            let mut presented = false;
+            match presenter.as_mut() {
+                Some(Presenter::Debug(_, set)) => {
+                    lines.clear();
+                    for l in &table_lines {
+                        lines.push(*l);
                     }
-                }
-                snapshot_lines(snap, &default_ball_radius, &mut lines);
-                let open_menu = debug_menu.as_mut().filter(|m| m.is_open());
-                // With a trace, the clock is read inside the playfield
-                // present hook of `SurfaceSet::render_with_present_hook`:
-                // immediately after the playfield `queue.present` returned
-                // (for a presenter-thread playfield, right after the
-                // hand-off), before a suboptimal surface is reconfigured and
-                // before the other surfaces are drawn (REQ-LAT-003 present
-                // time), as on the table path. Without a trace the hook
-                // reads no clock.
-                let mut stamp = None;
-                let trace = latency_trace.as_ref();
-                let mut on_present = || {
-                    if let Some(t) = trace {
-                        t.stamp_playfield(&mut stamp, pin_render::gpu::SurfaceStatus::Presented);
+                    let snap = latch.drawn();
+                    for st in snap.flippers() {
+                        if let Some(f) = flippers.get(usize::from(st.id.0)) {
+                            lines.push(f.line(st.angle_rad, FLIPPER_LINE_COLOR));
+                        }
                     }
-                };
-                let st = match (debug_hooks.as_mut(), open_menu) {
-                    (h, Some(m)) => {
-                        if let Some(h) = h {
+                    snapshot_lines(snap, &default_ball_radius, &mut lines);
+                    let open_menu = debug_menu.as_mut().filter(|m| m.is_open());
+                    // With a trace, the clock is read inside the playfield
+                    // present hook of `SurfaceSet::render_with_present_hook`:
+                    // immediately after the playfield `queue.present` returned
+                    // (for a presenter-thread playfield, right after the
+                    // hand-off), before a suboptimal surface is reconfigured and
+                    // before the other surfaces are drawn (REQ-LAT-003 present
+                    // time), as on the table path. Without a trace the hook
+                    // reads no clock.
+                    let mut stamp = None;
+                    let trace = latency_trace.as_ref();
+                    let mut on_present = || {
+                        if let Some(t) = trace {
+                            t.stamp_playfield(
+                                &mut stamp,
+                                pin_render::gpu::SurfaceStatus::Presented,
+                            );
+                        }
+                    };
+                    // Fault injection (#242): just before the playfield present
+                    // path, inside the unwind guard.
+                    inject_frame_panic(inject);
+                    let st = match (debug_hooks.as_mut(), open_menu) {
+                        (h, Some(m)) => {
+                            if let Some(h) = h {
+                                if let Some(text) = refresh_hud(hud.as_mut(), &mut fps, stats) {
+                                    h.set_hud_lines(&text);
+                                }
+                                let inner: &mut dyn pin_render::gpu::SurfaceFrameHooks = h;
+                                set.render_with_present_hook(
+                                    &lines,
+                                    &camera,
+                                    &mut crate::ui::MenuDebugHooks::new(Some(inner), m),
+                                    &mut on_present,
+                                )
+                            } else {
+                                set.render_with_present_hook(
+                                    &lines,
+                                    &camera,
+                                    &mut crate::ui::MenuDebugHooks::new(None, m),
+                                    &mut on_present,
+                                )
+                            }
+                        }
+                        (Some(h), None) => {
                             if let Some(text) = refresh_hud(hud.as_mut(), &mut fps, stats) {
                                 h.set_hud_lines(&text);
                             }
-                            let inner: &mut dyn pin_render::gpu::SurfaceFrameHooks = h;
-                            set.render_with_present_hook(
-                                &lines,
-                                &camera,
-                                &mut crate::ui::MenuDebugHooks::new(Some(inner), m),
-                                &mut on_present,
-                            )
-                        } else {
-                            set.render_with_present_hook(
-                                &lines,
-                                &camera,
-                                &mut crate::ui::MenuDebugHooks::new(None, m),
-                                &mut on_present,
-                            )
+                            set.render_with_present_hook(&lines, &camera, h, &mut on_present)
+                        }
+                        // No profiler, no HUD, no open menu: the default
+                        // frames (`SurfaceSet::render`'s), unchanged.
+                        (None, None) => set.render_with_present_hook(
+                            &lines,
+                            &camera,
+                            &mut pin_render::gpu::NoFrameHooks,
+                            &mut on_present,
+                        ),
+                    };
+                    paced = set.frame_paced(&st);
+                    if let Some(t) = latency_trace.as_mut() {
+                        // A trace frame only when the playfield presented (then
+                        // the hook stamped it; the fallback read is unused). The
+                        // debug presenter is used when no table is loaded or the
+                        // table presenter cannot use the playfield;
+                        // --debug-overlay does not select it.
+                        let present_ns = stamp.unwrap_or_else(|| t.now_ns());
+                        t.presented_at(paced, latch.drawn(), present_ns);
+                    }
+                    stats.record_statuses(&st, spawned);
+                    presented = st.contains(&pin_render::gpu::SurfaceStatus::Presented);
+                }
+                Some(Presenter::Table(_, s)) => {
+                    if let Some(lines) = refresh_hud(hud.as_mut(), &mut fps, stats) {
+                        s.set_hud_lines(&lines);
+                    }
+                    // With a trace, the clock is read immediately after the
+                    // playfield slot's queue.present returned, before a
+                    // suboptimal surface is reconfigured and before the
+                    // backglass and score slots are drawn (REQ-LAT-003 present
+                    // time).
+                    let mut stamp = None;
+                    // The late latch: the playfield re-reads the snapshot just
+                    // before it encodes (#149); `latch.drawn()` is then the
+                    // snapshot the presented playfield drew.
+                    // Fault injection (#242): just before the playfield present
+                    // path, inside the unwind guard.
+                    inject_frame_panic(inject);
+                    let st = match latency_trace.as_ref() {
+                        Some(t) => s.render_latched(&mut latch, &mut |status| {
+                            t.stamp_playfield(&mut stamp, status);
+                        }),
+                        None => s.render_latched(&mut latch, &mut |_| {}),
+                    };
+                    record_latch(stats, &mut latch);
+                    paced = s.frame_paced(&st);
+                    if let Some(t) = latency_trace.as_mut() {
+                        // A trace frame only when the playfield presented (then
+                        // the hook stamped it; the fallback read is unused).
+                        let present_ns = stamp.unwrap_or_else(|| t.now_ns());
+                        t.presented_at(paced, latch.drawn(), present_ns);
+                    }
+                    stats.record_statuses(&st, spawned);
+                    presented = st.contains(&pin_render::gpu::SurfaceStatus::Presented);
+                }
+                None => {}
+            }
+            (paced, presented)
+        });
+        let paced = match frame {
+            Ok((paced, presented)) => {
+                if presented {
+                    panic_guard.presented();
+                }
+                paced
+            }
+            Err(payload) => {
+                let lost = presenter.as_ref().is_some_and(|p| p.ctx().device_lost());
+                if !is_device_removal_panic(&*payload, lost) {
+                    std::panic::resume_unwind(payload);
+                }
+                let text = panic_text(&*payload).unwrap_or("non-string panic payload");
+                let outcome = panic_guard.caught();
+                eprintln!("{}", caught_panic_line(text, outcome));
+                match outcome {
+                    PanicOutcome::Contain => {
+                        // The loss reaches the detection step above only
+                        // through the device-lost callback (#133, #239):
+                        // destroy, bounded wait, then per-iteration polls.
+                        if let Some(p) = presenter.as_ref() {
+                            if !p.ctx().device_lost() {
+                                force_device_loss(p.ctx());
+                            }
+                            forced_loss_pending = true;
+                            panic_loss = Some(text.to_owned());
                         }
                     }
-                    (Some(h), None) => {
-                        if let Some(text) = refresh_hud(hud.as_mut(), &mut fps, stats) {
-                            h.set_hud_lines(&text);
+                    PanicOutcome::GiveUp => {
+                        stats.gpu_error.store(true, Ordering::Relaxed);
+                        rebuild.give_up();
+                        if let Some(p) = presenter.take() {
+                            debug_menu = None;
+                            // Surfaces and window guards stay until the
+                            // thread ends, as after a failed rebuild.
+                            pending =
+                                Some(break_presenter(p, &mut debug_hooks, &mut present_profiler));
                         }
-                        set.render_with_present_hook(&lines, &camera, h, &mut on_present)
+                        forced_loss_pending = false;
                     }
-                    // No profiler, no HUD, no open menu: the default
-                    // frames (`SurfaceSet::render`'s), unchanged.
-                    (None, None) => set.render_with_present_hook(
-                        &lines,
-                        &camera,
-                        &mut pin_render::gpu::NoFrameHooks,
-                        &mut on_present,
-                    ),
-                };
-                paced = set.frame_paced(&st);
-                if let Some(t) = latency_trace.as_mut() {
-                    // A trace frame only when the playfield presented (then
-                    // the hook stamped it; the fallback read is unused). The
-                    // debug presenter is used when no table is loaded or the
-                    // table presenter cannot use the playfield;
-                    // --debug-overlay does not select it.
-                    let present_ns = stamp.unwrap_or_else(|| t.now_ns());
-                    t.presented_at(paced, latch.drawn(), present_ns);
                 }
-                stats.record_statuses(&st, spawned);
+                false
             }
-            Some(Presenter::Table(_, s)) => {
-                if let Some(lines) = refresh_hud(hud.as_mut(), &mut fps, stats) {
-                    s.set_hud_lines(&lines);
-                }
-                // With a trace, the clock is read immediately after the
-                // playfield slot's queue.present returned, before a
-                // suboptimal surface is reconfigured and before the
-                // backglass and score slots are drawn (REQ-LAT-003 present
-                // time).
-                let mut stamp = None;
-                // The late latch: the playfield re-reads the snapshot just
-                // before it encodes (#149); `latch.drawn()` is then the
-                // snapshot the presented playfield drew.
-                let st = match latency_trace.as_ref() {
-                    Some(t) => s.render_latched(&mut latch, &mut |status| {
-                        t.stamp_playfield(&mut stamp, status);
-                    }),
-                    None => s.render_latched(&mut latch, &mut |_| {}),
-                };
-                record_latch(stats, &mut latch);
-                paced = s.frame_paced(&st);
-                if let Some(t) = latency_trace.as_mut() {
-                    // A trace frame only when the playfield presented (then
-                    // the hook stamped it; the fallback read is unused).
-                    let present_ns = stamp.unwrap_or_else(|| t.now_ns());
-                    t.presented_at(paced, latch.drawn(), present_ns);
-                }
-                stats.record_statuses(&st, spawned);
-            }
-            None => {}
-        }
+        };
         stats.render_iterations.fetch_add(1, Ordering::Relaxed);
         if !paced {
             std::thread::park_timeout(idle_period);
@@ -2655,5 +2882,145 @@ mod tests {
                 (DisplayCommand::Scene(pin_core::SceneId(4)), 90)
             ]
         );
+    }
+
+    /// #242 (SPEC §4 6.0 deliverable 1, D19): wgpu-core's device-removal
+    /// panic text, as `&str` and as `String`, is a device removal; an
+    /// unrelated text or a non-string payload is not, unless the device
+    /// reports lost after the unwind.
+    #[test]
+    fn device_removal_panic_classifier() {
+        let s: Box<dyn std::any::Any + Send> = Box::new(DEVICE_REMOVED_PANIC);
+        assert!(is_device_removal_panic(&*s, false));
+        assert_eq!(panic_text(&*s), Some(DEVICE_REMOVED_PANIC));
+        let owned: Box<dyn std::any::Any + Send> = Box::new(String::from(
+            "called `Result::unwrap()` on an `Err` value: Lost",
+        ));
+        assert!(is_device_removal_panic(&*owned, false));
+        let other: Box<dyn std::any::Any + Send> = Box::new(UNRELATED_PANIC);
+        assert!(!is_device_removal_panic(&*other, false));
+        let other_owned: Box<dyn std::any::Any + Send> =
+            Box::new(String::from("index out of bounds"));
+        assert!(!is_device_removal_panic(&*other_owned, false));
+        let non_string: Box<dyn std::any::Any + Send> = Box::new(42_u32);
+        assert_eq!(panic_text(&*non_string), None);
+        assert!(!is_device_removal_panic(&*non_string, false));
+        // A lost device makes any payload a device removal.
+        assert!(is_device_removal_panic(&*other, true));
+        assert!(is_device_removal_panic(&*non_string, true));
+    }
+
+    /// #242: the guarded frame returns the frame's value, and turns a
+    /// panic (injected through the seam) into an `Err` whose payload the
+    /// classifier sees: the removal one is contained, the unrelated one is
+    /// not. Each store makes one panic (the cell is consumed).
+    #[test]
+    fn guarded_frame_catches_injected_panics() {
+        assert_eq!(guarded_frame(|| 7).ok(), Some(7));
+        inject_frame_panic(None);
+        let cell = AtomicU8::new(RenderConfig::INJECT_PANIC_DEVICE_REMOVED);
+        let err = guarded_frame(|| inject_frame_panic(Some(&cell))).unwrap_err();
+        assert_eq!(panic_text(&*err), Some(DEVICE_REMOVED_PANIC));
+        assert!(is_device_removal_panic(&*err, false));
+        assert_eq!(
+            cell.load(Ordering::Acquire),
+            RenderConfig::INJECT_PANIC_NONE
+        );
+        // Consumed: the next frame runs normally.
+        assert!(guarded_frame(|| inject_frame_panic(Some(&cell))).is_ok());
+        cell.store(RenderConfig::INJECT_PANIC_OTHER, Ordering::Release);
+        let err = guarded_frame(|| inject_frame_panic(Some(&cell))).unwrap_err();
+        assert_eq!(panic_text(&*err), Some(UNRELATED_PANIC));
+        assert!(!is_device_removal_panic(&*err, false));
+        assert_eq!(
+            cell.load(Ordering::Acquire),
+            RenderConfig::INJECT_PANIC_NONE
+        );
+        // An unknown value is consumed without a panic.
+        cell.store(9, Ordering::Release);
+        assert!(guarded_frame(|| inject_frame_panic(Some(&cell))).is_ok());
+        assert_eq!(
+            cell.load(Ordering::Acquire),
+            RenderConfig::INJECT_PANIC_NONE
+        );
+    }
+
+    /// #242: a re-raised unrelated panic keeps its payload
+    /// (`resume_unwind`), so the thread's join reports it.
+    #[test]
+    fn unrelated_panic_is_reraised() {
+        let joined = std::thread::spawn(|| {
+            let cell = AtomicU8::new(RenderConfig::INJECT_PANIC_OTHER);
+            if let Err(p) = guarded_frame(|| inject_frame_panic(Some(&cell)))
+                && !is_device_removal_panic(&*p, false)
+            {
+                std::panic::resume_unwind(p);
+            }
+        })
+        .join()
+        .unwrap_err();
+        assert_eq!(panic_text(&*joined), Some(UNRELATED_PANIC));
+    }
+
+    /// #242 seam: distinct constants, `None` by default.
+    #[test]
+    fn inject_present_panic_seam_defaults() {
+        let v = [
+            RenderConfig::INJECT_PANIC_NONE,
+            RenderConfig::INJECT_PANIC_DEVICE_REMOVED,
+            RenderConfig::INJECT_PANIC_OTHER,
+        ];
+        assert_eq!(v, [0, 1, 2]);
+        assert!(v[0] != v[1] && v[1] != v[2] && v[0] != v[2]);
+        assert!(RenderConfig::default().inject_present_panic.is_none());
+    }
+
+    /// #242: the repeat guard contains `MAX_DEVICE_REBUILD_ATTEMPTS`
+    /// panics in a row and gives up on the next; a presented frame resets
+    /// it. The give-up and the device-lost lines name what happened.
+    #[test]
+    fn frame_panic_guard_budget() {
+        let mut g = FramePanicGuard::default();
+        for _ in 0..MAX_DEVICE_REBUILD_ATTEMPTS {
+            assert_eq!(g.caught(), PanicOutcome::Contain);
+        }
+        assert_eq!(g.caught(), PanicOutcome::GiveUp);
+        g.presented();
+        assert_eq!(g.caught(), PanicOutcome::Contain);
+        assert!(caught_panic_line("x: Lost", PanicOutcome::Contain).contains("device loss"));
+        assert!(caught_panic_line("x: Lost", PanicOutcome::GiveUp).contains("rendering disabled"));
+        let mut p = RebuildPolicy::default();
+        assert!(p.lost());
+        p.give_up();
+        assert_eq!(p.next_attempt(), None);
+        assert!(!p.lost());
+    }
+
+    proptest::proptest! {
+        /// #242 requirement 3: over any sequence of frame outcomes (`true`:
+        /// a contained panic, `false`: a presented frame), the render
+        /// thread never contains more than `MAX_DEVICE_REBUILD_ATTEMPTS`
+        /// consecutive panics without a presented frame: the next one gives
+        /// up, after which presenting stops (no further outcome).
+        #[test]
+        fn frame_panic_guard_bounds_repeats(outcomes in proptest::collection::vec(proptest::bool::ANY, 0..60)) {
+            let mut g = FramePanicGuard::default();
+            let mut run = 0u32;
+            for panicked in outcomes {
+                if panicked {
+                    run += 1;
+                    match g.caught() {
+                        PanicOutcome::Contain => proptest::prop_assert!(run <= MAX_DEVICE_REBUILD_ATTEMPTS),
+                        PanicOutcome::GiveUp => {
+                            proptest::prop_assert_eq!(run, MAX_DEVICE_REBUILD_ATTEMPTS + 1);
+                            break;
+                        }
+                    }
+                } else {
+                    run = 0;
+                    g.presented();
+                }
+            }
+        }
     }
 }
