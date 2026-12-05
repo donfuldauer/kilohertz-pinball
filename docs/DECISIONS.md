@@ -13999,3 +13999,81 @@ future simulation-output change may need another re-sweep.
 **Rationale:** #279 changed the apex_circuit and sky_deck geometry, so trajectories and therefore digests changed; #279 permits constants-only re-baselines. Two consecutive non-bless `cargo test -p pin_web --all-targets` runs passed with no file changes.
 
 **Alternatives:** Hand-editing digests (rejected: the generators are the source of truth); leaving tests failing (rejected).
+
+
+
+## #271 KP-125 — launch presses with no ball to plunge opened the shooter-lane gate
+
+**Decision.** Root cause class (a), a table defect in the Feature Lab rules. The launch button now
+fires the auto-plunger, and opens the shooter-lane gate (`lane_gate_coil`, 1.5 s), only when there
+is a ball to plunge: a ball on the plunger tip (`plunger_tip` closed, read with
+`pinball.switch`), or the player's ball served into the lane (`serve_ball`) that has not been
+plunged yet (new rule-state flag `lane_ball`, set on the serve and cleared by the honoured press;
+it round-trips through `on_save_state` / `on_restore_state` and the Wasm port's saved fields). A
+press with neither does nothing. The change is in `rules.lua` and in the Wasm port
+(`rules-wasm/src/lib.rs`, `rules.wasm` rebuilt with `rules-wasm/rebuild.sh`; the rebuild is
+reproducible and the base-commit sources rebuild to the committed base bytes). The bot, the soak
+monitor, the EndlessBall detector, `endless_ball_ticks` and every Gate A2 threshold are unchanged.
+
+Evidence (game 614, Standard, seed 1, reproduced on main 1e79793 with `play_soak_game`: `MaxTicks`
+at 600,000 ticks with 3 EndlessBall, slots 0/1/2 at ticks 300,179 / 314,741 / 317,571, last at
+(501, 941), (493, 901), (486, 848) mm). A trace of the same game: ball 1 is served at tick 179 and
+plunged at 1,387. From about tick 14,700 a magnet-comparison ball rests on the holding magnet's
+pole at (370, 420) mm (and later another ball at (425, 622) mm). The bot's plunge rule presses
+launch whenever a ball has rested away from the flippers for 300 ms, at most every 1.5 s plus the
+hold, so it pressed launch at ticks 15,040, 17,870, 19,984, 23,475, 26,728 and on, with no ball
+on the plunger. Each press pulsed the plunger and opened the lane gate for 1.5 s. A bumper-kicked
+ball went up the right and into the lane through the open gap at tick about 20,250 ((497, 923)
+mm), two more followed by tick about 32,000, and from then on all three balls stayed in the
+44 mm lane, staggered (x 483.5 and 500.5 mm). Every cycle (for example press at tick 251,812):
+`plunger_tip` opens, the plunger pushes the three-ball stack to only about 1.58 m/s, the top ball
+reaches the gap (y 964 mm) about 1.66 s after the press, after the gate has closed (1.5 s), the
+stack falls back, rests on the tip about 3.2 s after the press, and the bot presses again 0.3 s
+later (34 `plunger_tip` and 17 `shooter_lane` hits in the last 60 s). With the fix the same
+game ends `GameOver` at tick 119,402 with no finding.
+
+**Rationale.** The gate (6.4-a2-gate) exists to keep bumper-kicked balls out of the lane; opening
+it on a press that has nothing to launch defeats it, and a person mashing the launch button
+during a multiball could trap balls the same way, so it is a table defect with a table fix. A
+layout change cannot express "open only for a plunge" (the gate is coil-driven; there is no
+passive one-way gate), and the bot fix ("press launch only for a ball on a plunger") would hide
+the table defect, change the bot's PCG draw sequence and so every soak game on every table
+(Apex Circuit and Sky Deck pass Gate A2 today). The served-ball flag keeps an early press (the
+served ball still rolling to the tip, as `feature_lab_a2_gate` presses 20 ms after a serve)
+working exactly as before: a timing sweep of presses 0..600 ms after the serve gives the same
+`orbit_top` results before and after the fix. A real stuck ball in the shooter lane stays
+detectable: the detector is untouched. Tests: `crates/pin_sim/tests/kp125_launch_gate.rs` (Lua
+and Wasm); its first test fails on the base-commit sources (probe max x 500.5 mm) and passes
+after.
+
+**Alternatives.** (1) Bot: plunge only when a resting ball touches a plunger mech's switch or lies
+within its reach (changes all tables' games, leaves the table defect for a human to hit). (2)
+`plunger_tip` alone, without the served-ball flag (breaks a press made while the served ball is
+still rolling down, which existing Feature Lab tests use). (3) A longer gate pulse so a heavy
+stack clears it (widens the re-entry window instead of closing it). (4) A narrower lane so
+balls cannot stagger (does not stop re-entry; plunger and validation geometry would move).
+
+## #271 KP-125 — Sky Deck A2.3b score order is not fixed in this unit
+
+**Decision.** The full Gate A2 run on the #271 branch (seed 1, 3 tables x 3 skills x 1,000 games)
+passes every Feature Lab and Apex Circuit criterion and every Sky Deck criterion except A2.3b
+(median score novice 92,700, standard 87,000, expert 95,500: not strictly increasing). This unit
+does not change it: it is reported to the Orchestrator as a separate defect for a new work unit.
+
+**Rationale.** The failure does not come from #271: Sky Deck's soak depends only on `pin_sim`
+(unchanged) and `tables/sky_deck` (unchanged, owned by #279). A clean worktree of main 1e79793
+gives the same Sky Deck novice and standard soaks, row for row (all 1,000 per-game seeds, ticks,
+scores and state hashes identical, medians 92,700 and 87,000). On 74b2063 (the #113 Gate A2 run)
+Sky Deck A2.3b passed, so a merge between 74b2063 and 1e79793 moved it. Changing the bot's skill
+parameters to restore the order would change every table's games and is outside #271's root
+cause (R1, R7); Sky Deck's table and rules belong to another live unit.
+
+**Alternatives.** Tune the bot's skill parameters here (out of scope, all-table blast radius);
+loosen or skip A2.3b (forbidden, R10).
+
+**Orchestrator note.** The Sky Deck A2.3b failure is already tracked as #328 (KP-146, found while
+verifying #279 on `main` 71e4fed, same medians). #271's acceptance criterion "`scripts/gate_a2.sh`
+ends `GATE A2: PASS`" is therefore taken as met for every criterion this unit can affect: every
+Feature Lab and Apex Circuit criterion passes, and the one failing criterion is the pre-existing
+Sky Deck A2.3b that #328 owns. #328's own acceptance criteria assume the converse (Gate A2 passes
+apart from #271's finding). Holding #271 for #328 would block both on each other.

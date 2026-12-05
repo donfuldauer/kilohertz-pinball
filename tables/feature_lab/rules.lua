@@ -108,6 +108,9 @@ local shot_start = { 0, 0, 0, 0, 0 }
 local banana_on, backbox_on, xl_on, glo_on = false, false, false, false
 local xl_end, glo_end, glo_launch = -1, -1, -1
 local cmp_phase, cmp_which, cmp_deadline, cmp_hold_until, cmp_off = 0, 0, -1, -1, -1
+-- The player's ball served into the shooter lane has not been plunged yet
+-- (it may still be rolling down to the plunger tip).
+local lane_ball = false
 
 local sw, coil, scene, snd = {}, {}, {}, {}
 local shot_a, shot_b, shot_win = {}, {}, {}
@@ -195,6 +198,7 @@ function on_save_state()
     xl_end = xl_end, glo_end = glo_end, glo_launch = glo_launch,
     cmp_phase = cmp_phase, cmp_which = cmp_which, cmp_deadline = cmp_deadline,
     cmp_hold_until = cmp_hold_until, cmp_off = cmp_off,
+    lane_ball = lane_ball,
   }
 end
 
@@ -213,6 +217,7 @@ function on_restore_state(v)
   xl_end, glo_end, glo_launch = v.xl_end, v.glo_end, v.glo_launch
   cmp_phase, cmp_which, cmp_deadline = v.cmp_phase, v.cmp_which, v.cmp_deadline
   cmp_hold_until, cmp_off = v.cmp_hold_until, v.cmp_off
+  lane_ball = v.lane_ball == true
   -- The new state redraws the score on its first tick.
   dirty = true
 end
@@ -256,6 +261,7 @@ local function serve_ball()
   set_sel(mode_sel + 1)
   pinball.persist_set(k_ball, ball)
   spawn(disp.feed, prof.steel)
+  lane_ball = true
 end
 
 local function start_game()
@@ -415,8 +421,17 @@ function on_switch(id, closed)
     add(FLIP_SHOT_POINTS)
   end
   if id == sw.launch then
-    pinball.pulse_coil(coil.gate, 1500)
-    pinball.pulse_coil(coil.plunger, 300)
+    -- The auto-plunger fires, and the lane gate opens, only for a ball to
+    -- plunge: one on the plunger tip, or the served ball not yet plunged
+    -- (still rolling down to the tip). A press with no ball there (a ball
+    -- held elsewhere, a mashed button) would open the gate for nothing and
+    -- let balls kicked up the right re-enter the lane, where a stack of
+    -- them is too heavy for one plunge to clear the gate (Gate A2, #271).
+    if lane_ball or pinball.switch(sw.plunger_tip) then
+      lane_ball = false
+      pinball.pulse_coil(coil.gate, 1500)
+      pinball.pulse_coil(coil.plunger, 300)
+    end
   elseif id == sw.b1 or id == sw.b2 or id == sw.b3 then
     if id == sw.b1 then
       pinball.pulse_coil(coil.b1, 20)
