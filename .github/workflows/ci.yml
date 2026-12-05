@@ -186,6 +186,14 @@ jobs:
         if: runner.os == 'Linux'
         run: cargo test --manifest-path tests/spec_ci/Cargo.toml
 
+      - name: cargo clippy (third_party/lua-src)
+        if: runner.os == 'Linux'
+        run: cargo clippy --manifest-path third_party/lua-src/Cargo.toml --all-targets -- -D warnings
+
+      - name: cargo test (third_party/lua-src unit tests)
+        if: runner.os == 'Linux'
+        run: cargo test --manifest-path third_party/lua-src/Cargo.toml
+
 
   core-tests-cross:
     name: core-tests (${{ matrix.target }})
