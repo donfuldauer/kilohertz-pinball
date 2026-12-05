@@ -31,9 +31,15 @@ material = "wood"
 points = [[470.0, 0.0], [470.0, 940.0]]
 material = "wood"
 
-# Top-right corner: turns the launched ball into the loop's top.
+# Top-right corner: turns the launched ball into the loop's top. #279
+# (REQ-VIS-006): it runs from the cabinet's right wall up-left to x 466,
+# 1 mm right of the upper deck's right edge and rail (x 465), then straight
+# up to the cabinet's top wall, so no part of it passes under the deck
+# (z 65 mm), its rails or the drop bank's back stop (was one straight wall
+# on to (400, 1070), under the deck's top-right corner). The plunged ball
+# meets it at y ~985, on the slanted part, as before.
 [[walls]]
-points = [[400.0, 1070.0], [514.0, 956.0]]
+points = [[466.0, 1070.0], [466.0, 1004.0], [514.0, 956.0]]
 material = "wood"
 
 # --- Lower playfield: inlanes, outlanes, drain ---------------------------------
@@ -104,17 +110,20 @@ material = "wood"
 
 # --- Left ramp (wireform `ramp_wire`, layer 2) -------------------------------
 
-# Entry lane x 155..195 (the wire on its axis, x 175). The left wall ends on
-# a roof (y 605..620) sloping down to the left: below it no layer-0 ball can
-# enter the generated entry zone (x 155..195, y 560..600) except up the
-# lane. The right wall carries a funnel that turns balls coming up-left from
-# the right flipper into the mouth.
+# Entry lane x 155..195 (the wire on its axis, x 175). The right wall
+# carries a funnel that turns balls coming up-left from the right flipper
+# into the mouth. #279 (REQ-VIS-006, docs/DECISIONS.md "#279 — Ramp entry
+# lanes: no roof under the ramp"): the left wall no longer ends on a roof
+# across the lane (y 605..620): that roof passed under the ramp's wire and
+# rails. The lane is open at its top: a layer-0 ball that rolls under the
+# ramp comes down the lane. The ramp's side rails run 0.5 mm inside the
+# lane walls (x 155.5, 194.5) and do not overlap them in plan.
 [[ramps]]
 spline = "ramp_wire"
 entry_width = 40.0
 
 [[walls]]
-points = [[155.0, 515.0], [155.0, 605.0], [195.0, 620.0]]
+points = [[155.0, 515.0], [155.0, 605.0]]
 material = "wood"
 
 [[walls]]
@@ -123,11 +132,12 @@ material = "wood"
 
 # Layer-2 floor of the entry lane (z 0.1 mm, the playfield height): a ball
 # promoted in the entry zone rolls on it until the rails rise to its
-# contact height (y ~627).
+# contact height (y ~627). It lies between the side rails (x 155.5..194.5),
+# inside the lane walls (#279: it reached x 153..197, over them).
 [[decks]]
 layer = 2
 z = 0.1
-outline = [[153.0, 525.0], [197.0, 525.0], [197.0, 657.5], [153.0, 657.5]]
+outline = [[155.5, 525.0], [194.5, 525.0], [194.5, 657.5], [155.5, 657.5]]
 material = "wood"
 
 # The ramp's landing and the Sky Bridge (layer 2, z 65 mm, the deck
@@ -152,11 +162,13 @@ material = "acrylic"
 # Upper right. Fed by the centre VUK (and the Sky Bridge); rails, the
 # upper_right flipper and the drop-target bank are in table.toml. Its lower
 # edge (y 770) is the acrylic return funnel's mouth (transition
-# `deck_return`).
+# `deck_return`). #279 (REQ-VIS-006): its upper-left corner is cut from
+# (250, 1002) to (268, 1040), clear of the orbit-top ramp wall (walls[16],
+# to (262, 1034)), which it used to cover.
 [[decks]]
 layer = 1
 z = 65.0
-outline = [[250.0, 770.0], [465.0, 770.0], [465.0, 1040.0], [250.0, 1040.0]]
+outline = [[250.0, 770.0], [465.0, 770.0], [465.0, 1040.0], [268.0, 1040.0], [250.0, 1002.0]]
 material = "acrylic"
 
 # --- Upper-left loop (wrap-around orbit) -----------------------------------------
