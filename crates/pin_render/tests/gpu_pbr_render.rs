@@ -1115,12 +1115,9 @@ fn mirrored_models_keep_their_front_faces() {
 fn req_vis_001_double_sided_opaque_quad_renders_flipped_normal_from_behind() {
     let Some(ctx) = ctx() else { return };
     let mut sc = scene(ctx);
-    // MeshGeometry::quad(1.0) lies in z = 0 with normal +z and CCW front face
-    // seen from +z. Place the camera on +z looking down (-z) when the quad is
-    // flipped, or simpler: camera on -z looking at origin (+z), up +y!
-    // Wait: let's look from -z at [0,0,0]: front face of quad faces +z (away
-    // from camera at -z), so camera sees the BACK side of the quad, whose
-    // flipped normal points toward -z (towards the camera and light).
+    // MeshGeometry::quad lies in z = 0 with normal +z (front face seen from
+    // +z). The camera on -z sees its back face, whose flipped normal (-z)
+    // points at the camera and the light.
     let cam = PbrCamera::look_at(
         [0.0, 0.0, -2.0],
         [0.0, 0.0, 0.0],
@@ -1189,6 +1186,12 @@ fn req_vis_001_double_sided_opaque_quad_renders_flipped_normal_from_behind() {
             let d = 1.5f32;
             let irr = light.intensity * window(d, light.range) / (core::f32::consts::PI * d * d);
             let c_dbl = img_dbl.at(N / 2, N / 2);
+            eprintln!(
+                "[REQ-VIS-001] samples {samples}, mirror {mirrored_x}: back face {:?}, analytic {:?}, single-sided {:?}",
+                &c_dbl[..3],
+                &mat.base_color.map(|c| c * irr)[..3],
+                &c_single[..3]
+            );
             for k in 0..3 {
                 let want = mat.base_color[k] * irr;
                 assert!(
@@ -1197,6 +1200,38 @@ fn req_vis_001_double_sided_opaque_quad_renders_flipped_normal_from_behind() {
                     c_dbl[k]
                 );
             }
+
+            // Seen from the front (+z), the double-sided draw is pixel for
+            // pixel the single-sided one: the flag only adds back faces.
+            let front_cam = PbrCamera::look_at(
+                [0.0, 0.0, 2.0],
+                [0.0, 0.0, 0.0],
+                [0.0, 1.0, 0.0],
+                35f32.to_radians(),
+                1.0,
+                0.1,
+                10.0,
+            );
+            let front_lights = [PointLight::new([0.0, 0.0, 1.5], [1.0, 1.0, 1.0], 8.0, 20.0)];
+            let render_front = |sc: &mut Scene, d: DrawItem| {
+                let draws = [d];
+                let mut f = FrameDesc::new(&front_cam, &front_lights, &draws);
+                f.environment = Environment::BLACK;
+                f.gi = [0.0; 4];
+                f.clear = GREY;
+                sc.renderer.render_to_image(ctx, &f).unwrap()
+            };
+            let front_single = render_front(&mut sc, single);
+            let front_dbl = render_front(&mut sc, dbl);
+            assert_eq!(
+                front_single.pixels, front_dbl.pixels,
+                "samples {samples}, mirror {mirrored_x}: front view changed by double_sided"
+            );
+            let c_front = front_dbl.at(N / 2, N / 2);
+            assert!(
+                (c_front[0] - GREY[0]).abs() > 1e-2,
+                "samples {samples}, mirror {mirrored_x}: front face not drawn: {c_front:?}"
+            );
         }
     }
     sc.renderer.set_msaa_samples(1).unwrap();
