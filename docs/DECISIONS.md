@@ -14096,3 +14096,26 @@ apart from #271's finding). Holding #271 for #328 would block both on each other
 - (d) Also cover posts and guides bound to a mech. This is out of scope for #281 and left as an open risk.
 
 **Open risk:** a diverter with no script `DiverterId` (no `diverter` coil binding in the loaded table) keeps all of its bound colliders enabled in pin_sim, including `<id>` and `<id>.on`. The generator cannot see that from `table.toml` alone, so it still draws only the `.off` set (or a flush plate) for such a diverter, and a solid `.on` collider would be undrawn at rest.
+
+## #281 Fixer 1 — Feature Lab bundle digest and pin_web recordings re-baselined after merging #333
+
+**Decision:** After merging origin/main (which brought #333 / KP-125) into the #281 branch, the
+`playfield.glb 261616 1ab2c39f6d756f7f` line in
+`crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` is correct and stays unchanged:
+#333 did not alter the glb, so main's `262400 5164f93e93261583` is the pre-#281 glb with the
+static `visual:walls[16]` node, and the branch's built value is the post-#281 one. `cargo test -p
+pin_tablegen` passes (650 tests, 0 failed) with no digest edit. Only the three
+`crates/pin_web/tests/fixtures/recordings/feature_lab_{bot60,mb8,pat60}.khzrec` files were stale:
+regenerated with `cargo run -p pin_web --bin pin_web_fixtures -- --regenerate
+crates/pin_web/tests/fixtures/recordings`. A byte comparison of old vs new shows only the 8 header
+bytes at offsets 21-26 and 28 (the table hash) and the final 8 bytes (the trailing hash) differ; file
+sizes and every input and tick payload byte are identical. The feature_lab goldens were not
+touched and still pass, so simulation output is unchanged (R3). Other recordings and goldens were not
+changed. `cargo test -p pin_web --all-targets` ran twice (91 passed, 0 failed each) with no further
+file changes; `cargo fmt --all --check` is clean.
+
+**Rationale:** The recordings embed the bundle hash, which changed because #281 removed the static
+walls node from the generated glb; the unchanged goldens prove the physics trace is the same.
+
+**Alternatives:** Blessing goldens (rejected, not needed and would hide a real sim change);
+editing the digest line to main's value (rejected, it would fail the byte-identity test).
