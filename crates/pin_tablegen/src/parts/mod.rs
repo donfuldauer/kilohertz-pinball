@@ -19,7 +19,7 @@
 //!
 //! | part | owner | visual node | details |
 //! |---|---|---|---|
-//! | layout `[[walls]]` | `walls[i]` | the collider's own ribbon at the style height | — |
+//! | layout `[[walls]]` | `walls[i]` | the collider's own ribbon at the style height; **none** when a gate or diverter binds `walls[i]` ([`is_mech_bound`]): the mech's moving node draws it (#281) | — |
 //! | layout `[[posts]]` | `posts[i]` | the collider's cylinder at the style height | `#ring` (rubber), `#star` (star post), `#cap` (metal cap) |
 //! | `[[splines]]` of kind `guide` | the spline id | a ribbon over the loader's spline, `wall_height` tall | — |
 //! | `[[switches]]` of kind `rollover` with a `position` | `rollover:<id>` | a small wire loop | — |
@@ -48,8 +48,8 @@
 //! | `drop_target` | `face` | `base`, `frame` | `face` | face: the raised box; base: the slot below the playfield, one target height deep; frame: a flush rim around the slot |
 //! | `spinner` | `flap` | `bracket`, `pivot` | `flap` | flap: the box hanging from the pivot; pivot: a 0.4 mm rod along its top edge; bracket: flush feet at the pivot's ends |
 //! | `plunger` | `rod`, `tip` | `housing`, `spring` | `tip` + `rod` | the rest box: tip the front half, rod the back half; housing and spring: flush plates behind it over the pull |
-//! | `gate` | `flap` | `bracket` | `flap`, when colliders are bound | flap: a copy of the glb colliders bound to it (`<id>`, `<id>.on`), else a flush plate `length` (default 40 mm) wide; bracket: flush feet |
-//! | `diverter` | `blade` | `hinge`, `base` | `blade`, when colliders are bound | blade: a copy of the bound colliders (`<id>`, `<id>.on`, `<id>.off`), else a flush plate; hinge and base: flush |
+//! | `gate` | `flap` | `bracket` | `flap`, when rest-set colliders are bound | flap: a copy of the glb colliders bound to it (`<id>`, `<id>.on`; all enabled at rest), else a flush plate `length` (default 40 mm) wide; bracket: flush feet |
+//! | `diverter` | `blade` | `hinge`, `base` | `blade`, when rest-set colliders are bound | blade: a copy of the colliders pin_sim enables at rest ([`rest_collider`]: `<id>.off` only; `<id>` and `<id>.on` are the active state and are not drawn), else a flush plate (the node is kept for slot binding); hinge and base: flush |
 //! | `newton_ball` | `cradle` | `rail`, `post` | — | all flush (no collider): a cradle ring where the ball rests, a rail along its path, a post disc at its end |
 //! | `vuk` (scoops, saucers) | — | `rim`, `cup` | — | rim: a flush ring around the hole; cup: the hole below the playfield, the capture radius wide and at least 30 mm deep (REQ-VIS-007) |
 //! | `[[magnets]]` | — | `visual:magnet:<id>#cap` | — | a flush disc, [`MAGNET_CAP_RADIUS_MM`] in radius |
@@ -88,7 +88,8 @@
 //! reports:
 //!
 //! * [`VisualRule::UndrawnCollider`]: a collider of a covered kind without
-//!   its visual node: glb colliders named `walls[i]` or `posts[i]`, every
+//!   its visual node: glb colliders named `walls[i]` (unless mech-bound,
+//!   below) or `posts[i]`, every
 //!   guide spline, every flipper (except `tablegen:backbox.*`), every
 //!   rollover switch with a `position` (except `tablegen:backbox.*`).
 //! * [`VisualRule::ColliderVisualMismatch`]: a visual node and its collider
@@ -106,9 +107,21 @@
 //!   or when a vertex of any of the mech's nodes is neither within
 //!   [`VISUAL_TOLERANCE_MM`] of the collider nor flush. The footprint
 //!   comes from [`mech_collider`] with the shipped defaults, as in the
-//!   generator; a gate's or diverter's from the glb colliders bound to
-//!   it. A mech the solver refuses gets no footprint check (the loader
-//!   reports it). Magnets are not checked (no collider).
+//!   generator; a gate's or diverter's from its rest-set glb colliders
+//!   ([`rest_collider`]; none for a diverter without `.off` colliders, so
+//!   only the flush-or-inside check applies). A mech the solver refuses
+//!   gets no footprint check (the loader reports it). Magnets are not
+//!   checked (no collider).
+//! * Mech-bound walls (#281): a glb collider `walls[i]` bound to a gate or
+//!   diverter ([`is_mech_bound`]) is drawn by that mech's nodes, so it
+//!   needs no `visual:walls[i]` (when no binding mech has a node, the
+//!   mech's own [`VisualRule::UndrawnCollider`] reports it). A static
+//!   `visual:walls[i]` (or
+//!   `visual:walls[i]#<detail>`) drawn for it is a
+//!   [`VisualRule::ColliderVisualMismatch`] naming `walls[i]`, path
+//!   `meshes[k]` of the offending node (it would show the closed wall
+//!   while the mech moves). The pass-through check still counts the wall
+//!   as drawn.
 //! * Kit III (#107): every wireform spline (not `tablegen:`) must have
 //!   its node `visual:<id>`, else [`VisualRule::UndrawnCollider`] naming
 //!   the spline, file `table.toml`, path `splines[i]`.
@@ -167,8 +180,9 @@ pub use mechs::{
     BoundCollider, FLUSH_MM, HINGED_WIDTH_MM, MAGNET_CAP_RADIUS_MM, MAGNET_PREFIX, MAX_MECH_SIZE_M,
     MAX_MECH_VERTICES, MECH_FOOTPRINT_TOLERANCE_MM, MECH_PREFIX, MechCollider, MechDims,
     MechGenError, MechNode, NEWTON_PATH_MM, ResolvedMech, STANDARD_BALL_RADIUS_MM,
-    VUK_CUP_DEPTH_MM, binds_collider, contact_parts, magnet_visual, mech_collider, mech_visual,
-    moving_parts, resolve_mech, static_details, table_mech_visuals, table_visuals_with_layout,
+    VUK_CUP_DEPTH_MM, binding_mechs, binds_collider, contact_parts, is_mech_bound, magnet_visual,
+    mech_collider, mech_visual, moving_parts, resolve_mech, rest_collider, static_details,
+    table_mech_visuals, table_visuals_with_layout,
 };
 pub use validate::{validate_bundle, validate_visuals};
 
