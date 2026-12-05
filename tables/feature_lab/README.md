@@ -181,7 +181,13 @@ time, ms; 0 until measured).
 ## Rules
 
 * START begins a 3-ball game; each ball is served into the shooter lane and
-  launched with the launch button (the plunger's auto-plunger coil).
+  launched with the launch button (the plunger's auto-plunger coil). The
+  button fires the plunger only while a ball rests on the plunger tip
+  (`plunger_tip` closed); a press with no ball there does nothing, so it
+  cannot open the lane gate for balls kicked up the right side (Gate A2,
+  #271: a ball held on the magnet kept the bot pressing launch, the open
+  gate let three balls into the lane, and the stack was too heavy for one
+  plunge to clear the gate).
 * Every plunger pulse (the launch button, and the Glo-Ball's automatic
   plunge in `glo_ball`) also pulses `lane_gate_coil` (11) for 1.5 s: the
   shooter-lane gate opens for the plunged ball and is closed the rest of
