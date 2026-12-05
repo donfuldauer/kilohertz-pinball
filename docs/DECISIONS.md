@@ -14249,6 +14249,14 @@ hide a real change in what is measured.
 **Rationale:** The `core-tests` runner disk is limited and each pin_web test binary is about 500 MB in the test profile (it statically links pin_sim, Lua and wasmi). PR #345 added six of them and `core-tests (x86_64-unknown-linux-gnu)` failed with "No space left on device" while linking; main passes.
 
 **Alternatives:** CI disk cleanup or lower test-profile debuginfo in `ci.yml`: outside this issue's owned paths, filed separately.
+
+## #347 KP-151 — core-tests disk headroom
+
+**Decision:** In the Linux `core-tests` job, add a `Free disk space (Linux)` step as the first step after checkout (same rm list as the `gpu-tests-cross` step from #200: Android, .NET, GHC, ghcup, Swift, Boost, CodeQL), and set `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to `line-tables-only` in the job `env:` (the #205 precedent). Add labelled `df -h /` and `du -sh target` reports before the workspace test step, right after it (`if: always()`) and after the last step (`if: always()`). No test, flag or step is removed or moved. The CI-measured free-space margin is not yet known: the Orchestrator adds it from the PR's `core-tests (x86_64-unknown-linux-gnu)` log.
+
+**Rationale:** Main run 47526280652 ran out of disk (87 MB free) and a doctest link died with `ld terminated with signal 7 [Bus error]`; PR #329 hit the same twice and PR #345 failed with `No space left on device`. Each `pin_web` integration test binary is about 500 MB in the test profile (pin_sim, Lua, wasmi), more are coming, and the rust-cache save on `main` needs room too. Removing unused preinstalled toolchains frees several GB with no effect on the build. Line tables keep file and line in backtraces (`RUST_BACKTRACE=1` stays useful) and drop variable-level debug info; a search of `crates/` and `tests/` found no test that asserts on DWARF. Opt-level and Cargo.toml are untouched, so numerics are unchanged. Known side effect: Swatinem/rust-cache folds `CARGO_*` env vars into its cache key, so the first run is a cold build, and PR runs restore only the `main`-saved cache, so PR runs stay cold until the first `main` run saves the new cache. The job has `timeout-minutes: 45`; the cold-build time seen in CI should be checked against it.
+
+**Alternatives:** `debug = 0` (loses file and line in backtraces); splitting the `pin_web` tests into another job (moves tests out of the job, more CI cost); a bigger runner (cost, and a configuration the owner must provide); `cargo clean` between steps (loses reuse and slows the job); sharing test binaries as #179 did (already applied to two binaries and does not scale to later web units). `CARGO_PROFILE_TEST_DEBUG=0` and an intermediate `cargo clean` remain options if the CI margin is under about 3 GB free after the tests.
 ## #281 — Gate- and diverter-bound walls are drawn once; a diverter's blade is its rest set
 
 **Decision:**
