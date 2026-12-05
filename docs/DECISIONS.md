@@ -13212,3 +13212,94 @@ say whether the timeout and tail boundaries are inclusive, so the tests pin only
 
 **Alternatives.** (i) Compare against a hash computed with a flag-free build: needs the
 implementation. (ii) Pin the boundaries as inclusive: would assert more than the brief specifies.
+
+## KP-147 — guide cast in-skin step bound uses the across-curve rate
+
+**Decision:** In `GuideCurve::cast_sphere_counted` (`crates/pin_physics/src/world/wireform.rs`),
+inside the skin (gap <= 10 µm) the step bounds use
+`min_f32(rate, closing_direction(..).dot(velocity))` instead of the raw `rate = normal·v`.
+Outside the skin they keep the across-curve rate as before. The contact decision (Variant B of
+"fix-wireform-flake"), `floor` and `hit.normal` are unchanged. Sloped guides are bit-identical:
+`closing_direction` returns `normal` on them, so the minimum is the raw rate. The cast's doc and
+the step-bound comment now say this.
+
+**Root cause (#330):** `prop_guide_cast_straight_wall` failed on main CI with "contact after the
+wall: -0.000013898051" (gap 0, angle -1.3115104e-4, speed 0.05, along 0.6875021, travel
+0.16284361; also on x86_64). The start ties in f32 with the closest-point quarter sample
+t = 13.75, so `normal_toward` tilts by about 1.55e-4 rad, more than the true approach angle
+(1.31e-4). The raw rate reads +1.2e-6 m/s (separating) while the true closing speed is
+6.56e-6 m/s. The contact branch correctly declines (Variant B), but the in-skin step bound used
+the raw positive rate, took a 2.12 s step and left the sphere 13.9 µm into the wall, past the
+-10 µm sliding limit N1 ("2.1 — Hardening round"). That step was not a lower bound of the time
+to contact, as the cast's doc requires.
+
+**Test bound.** `prop_guide_cast_straight_wall`'s `Some(hit)` branch checked `gap_at >= -2e-6`
+and `hit.time <= gap / closing + 1e-6 / closing`. That part was wrong. Inside the skin the cast
+cannot resolve a closing speed below the closest-point tie tilt: about 2.4e-4 rad on a straight
+wall, and up to 1.1e-3 on an arc (`NORMAL_TANGENT_SLACK` doc, "fix-wireform-flake"). It treats
+such an approach as sliding, which N1 allows down to -SKIN. With the fix the CI input contacts at
+t = 1.0541946 s with gap -6.912936e-6: inside N1, but below the old -2e-6 bound. The bound is now
+`floor = if closing > TIE_TILT_CLOSING * speed { 0 } else { -SKIN }`, with
+`gap_at >= floor - 2e-6` and `hit.time <= (gap - floor) / closing + 1e-6 / closing`, where
+`TIE_TILT_CLOSING = 1.2e-3`. Coverage is not reduced:
+- the proptest keeps 400 cases;
+- every other assertion is kept (casts/steps, `gap_at <= SKIN + 2e-6`, `closing > 0`, the
+  normal, and the whole `None` branch);
+- the three investigator inputs are pinned as exact regression tests
+  (`guide_cast_straight_graze_inside_skin_*`). Each fails with the solver line reverted (contact
+  at -13.898 µm; None while 12.64 µm deep; contact at -13.378 µm) and passes with it (-6.913,
+  -5.966, -5.592 µm).
+
+**Sim output (R3).** The replay fixture's `state_hash` is unchanged (25097c21c2c3adc1, identical
+over 10 replays). All `pin_sim` pins are unchanged except
+`autoplay_endless::the_pre_fix_greybox_traps_are_caught_and_named` on the frozen
+`greybox_452eedf` fixture. That test is re-pinned with constants only, following the
+"fix-wireform-flake-p2" and "#211" precedents:
+- game 6 end tick 84_586 -> 53_534 (still game_over, no EndlessBall, nothing naming `vuk_sw`);
+- bumper-loop game 82 -> 21 (old game 82 now ends game_over at tick 75_086). Game 21 gives
+  EndlessBall `bumper_1_ring` at tick 307_650, "longer than the 300000 ms limit", and ends
+  max_ticks at the 330_000 cap;
+- sling-pocket game 756 -> 29 (old game 756 now ends game_over with no findings). Game 29 gives
+  StuckBall "within one ball diameter" at tick 79_568 and ends stuck under the 120_000 cap. Its
+  subject changes from `walls[3] @ (107, 241, 14) mm` to `walls[3] @ (110, 246, 14) mm`: same
+  wall, still an exact match.
+
+Search: a scratch test (removed, not committed) played games 0..1000 of the standard soak (seed
+1, legacy bot settings, cap 330_000, release, three worker threads). It listed every game with a
+finding or a non-game_over end:
+- bumper-loop class: 21, 115, 152, 172, 191, 257, 262, 340, 394, 430, 488, 519, 520, 538, 543,
+  739, 772, 849, 922, 934, 939, 987. Games 394, 488, 538, 934, 939 and 987 reach the cap before
+  the 300 s limit, so their finding is not "longer than the limit";
+- sling-pocket `walls[3]` class: 29, 33, 418, 616, 672, 878;
+- other: game 42, `walls[0] @ (240, 1039, 14) mm`, a different wall, rejected.
+
+The lowest game of each class that meets every unchanged assertion is pinned. Intent, assertion
+kinds, trap kinds and caps are unchanged, no assertion is loosened or removed, and the fixture
+stays frozen. Gate A1 re-run (GAMES=1000 SEED=1, release):
+- every soak row passes for novice, standard and expert: 1000 games each, 0
+  stuck/endless/escaped/non-finite, 22/22 switch coverage, 0 shot/mode findings, 0 of 3000
+  censored;
+- median ball time 14,902 / 20,350 / 23,237 ms (novice / standard / expert);
+- p99.9 tick 34.7 / 38.6 / 33.0 us;
+- rows 1a, 1b, 1c, 2a and 2c pass; dead-spot depth REPORT 14/28 and 16/28 variants (unchanged);
+- the four `pin_app` rows (1d a1_bundle_passive, 2b a1_bundle_feel, 2d a1_inlane, 2e a1_ramp)
+  first failed to build because the session lacked the SDL3 build headers listed in
+  DEVELOPMENT.md. After those packages were installed they were re-run with the script's own
+  command (`cargo test -p pin_app --test <t>`): 7, 4, 4 and 3 passed, 0 failed.
+
+Gate A2 was not re-run because the replay golden did not change.
+
+**Rationale:** The fix restores the cast's documented guarantee that every step is a lower bound
+of the time to contact, so a sliding sphere stops at N1's -10 µm limit. It changes only the
+extrapolated rate inside the skin, and only toward faster closing, which shortens a step and
+never lengthens one. The contact decision ruled in "fix-wireform-flake" stays as ruled.
+
+**Alternatives:**
+- Variant A (take `hit.normal` / the contact normal from `closing_direction`): rejected. It
+  changes the normal reported to the solver, which "fix-wireform-flake" ruled against.
+- Change the contact decision so an in-skin graze is a contact: rejected. It reopens the false
+  contact on a sample tie (`guide_cast_arc_tangent_touching_sample_tie_is_free`) and contradicts
+  Variant B.
+- Lower the proptest's cases or `#[ignore]` it: rejected (R10).
+- Relax the bound to -SKIN in all cases: rejected. It would stop checking that a clearly closing
+  ball (closing above the tie tilt) contacts before the wall.
