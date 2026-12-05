@@ -14323,6 +14323,14 @@ editing the digest line to main's value (rejected, it would fail the byte-identi
 
 **Alternatives:** Keep `ask` (stalls unattended runs) or allow the actions (removes the guard against history rewrites and lost work). Rejected.
 
+## #348 KP-152 — Windows core-tests headroom
+
+**Decision:** In `core-tests-cross` (Windows and macOS legs) set `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to `line-tables-only`, set `cache-on-failure: true` on rust-cache, and build in a separate step `cargo test --no-run --workspace --exclude pin_render --exclude pin_audio --exclude pin_app` with `timeout-minutes: 35`, before the unchanged `cargo test (GPU-free crates)` step. The job timeout stays at 45. #347 made the matching debug-info change on Linux.
+
+**Rationale:** The Windows job span trended 23, 26, 28, 31, 34, 39 and then 45+ minutes (run 47543052009 was cancelled). The logs show a warm run (cache hit) spends 21 min 44 s building (22 crates recompiled at opt-level 1 with full debug info) and about 16 min testing. The cancelled run found no cache and built cold for 30 min 29 s, then ran out of time at 14 min of tests. A cancelled or timed-out job skips the cache post-save, so the next run starts cold again (a loop). Line-tables-only cuts PDB and link time. The separate build step fails on its own timeout so `cache-on-failure` saves the cache and breaks the loop. The 45-minute cap test and the job timeout stay as they are, so the fix is a real speed-up and not a larger timeout. The new env changes the rust-cache key, so the first `main` run after the merge builds cold; the second is the warm steady state.
+
+**Alternatives:** Raising the timeout is blocked by the 45-minute cap test (R10) and would hide the trend. `cache-on-failure` alone does not run on a timeout, hence the step split. Excluding crates or skipping tests is forbidden (R10). `CARGO_PROFILE_TEST_DEBUG=0` and `-j` changes were held back until the measured post-merge result shows they are needed. No RUSTFLAGS (cache keys, R3).
+
 ## 2.8 — flipper strike end-side check applies within the bat only (KP-150)
 **Decision:** In `flipper_strike_never_tunnels_any_size` (now `flipper_strike_case` in `crates/pin_physics/tests/large_ball_props.rs`), the end-of-run side check applies only while the ball centre is within the bat's length (`along <= BAT_LEN`). Past the tip the check is that the ball is moving toward the struck side (`velocity · (Z × bat) > 0`). The per-tick tunnelling check now covers the full straight span (`0 < along <= BAT_LEN`, previously 25 %–75 % of the length), so the property is strictly stronger. The tick-end overlap bound (`cp.distance > 0.95 r`) and the "struck" check are unchanged. The CI input is pinned as `kp150_xl_weak_flip_leaves_past_the_tip`, which also asserts the ball ends past the tip so the pinned case keeps covering that path.
 
