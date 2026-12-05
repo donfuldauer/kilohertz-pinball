@@ -1,0 +1,59 @@
+[package]
+name = "pin_web"
+description = "The browser engine module (D43): bundle loader with the web limits, simulation with the Lua or wasmi rules backend, headless replay and the wasm32 exports."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+license.workspace = true
+
+[lib]
+# cdylib: the wasm32 engine module (wasm-bindgen, `--target web`); rlib: the
+# native headless runner, the tests and later web units link it as Rust.
+crate-type = ["cdylib", "rlib"]
+
+# #177 KP-083 (D43, REQ-WEB-001, DECISIONS "#177 KP-083 — feature layout"):
+# one feature per rules backend, both on by default for host builds. With
+# neither, the crate still builds (wasm32 included) and a table's rules load
+# fails with an error naming the missing backend.
+[features]
+default = ["lua", "wasmi"]
+# The vendored Lua 5.4 (KHZ 1-38). On wasm32 it needs KHZ_WASI_SYSROOT (wasi-sdk 32).
+lua = ["pin_script/lua"]
+# The wasmi rules backend running the load-time instrumented module (D10),
+# plus `wat` for `.wat` entries and the adversarial corpus.
+wasmi = ["pin_script/wasmi", "dep:wat"]
+
+[dependencies]
+pin_core.workspace = true
+# No default features: no wasmtime, notify or native Lua backend in the web
+# engine; the rules backend is supplied through `load_from_vfs_with_script`.
+pin_sim = { path = "../pin_sim", default-features = false }
+pin_script = { path = "../pin_script", default-features = false }
+pin_assets = { path = "../pin_assets" }
+arrayvec.workspace = true
+wat = { workspace = true, optional = true }
+
+# wasm32 only: the wasm-bindgen exports, the panic hook through
+# `console.error` (exact workspace pins, #164 KP-070 additions).
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+wasm-bindgen.workspace = true
+js-sys.workspace = true
+web-sys = { workspace = true, features = ["console"] }
+
+# Native only: the fixture builder (`pin_web::fixtures`, `pin_web_fixtures`):
+# table bundles from `tables/<name>/` the way their `build.sh` does, and the
+# recordings (autoplay bot games). Internal crates, no new external pin.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pin_tablegen = { path = "../pin_tablegen" }
+pin_assetgen = { path = "../pin_assetgen" }
+crc32fast.workspace = true
+
+# Native only: proptest and wasmtime do not build for wasm32-unknown-unknown.
+# pin_script with every backend lets the tests compare against pin_script's
+# own native corpus runs; pin_sim with its defaults gives the built-in loader.
+[target.'cfg(not(target_arch = "wasm32"))'.dev-dependencies]
+pin_sim = { path = "../pin_sim" }
+pin_script = { path = "../pin_script", features = ["lua", "wasmi", "wasmtime"] }
+proptest.workspace = true
+serde_json.workspace = true
