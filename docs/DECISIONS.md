@@ -14693,3 +14693,11 @@ style (rejected: the drawn face would not equal the collider footprint).
 **Rationale:** Those parts need spike-only module builds (exports and glue the production `pin_web` module does not have), spike reference files (S1/S4/S8 native outputs) or interpreter/emulated runs that are 30-60 times slower; the brief allows leaving them out if they are listed. What is ported runs in about 3.5 minutes at `PAR=2` (270 units, all PASS locally) and checks the parity promise on the module that ships.
 
 **Alternatives:** Porting the spike harness with its own module builds (rejected: it would test modules the product never ships). Adding the interpreter tiers (rejected for now: they push the job toward its 45-minute limit; a follow-up can add a `jsc:ipint` subset).
+
+## #184 KP-090 — Intel macOS leg evidence comes from the first push to `main`
+
+**Decision:** The Intel `web-build-macos` leg (`macos-26-intel`) is proven by the `web.yml` run on the push to `main` that merges PR #366, not by a `workflow_dispatch` on the issue branch. The pull request merges on its own green checks (including the arm64 leg); if the Intel leg then fails, the Orchestrator files a `work-unit` fix issue under PROCESS.md P7 (a macOS parity failure is a defect; a sha256 difference alone is only recorded).
+
+**Rationale:** GitHub only dispatches a workflow whose file exists on the default branch: `POST actions/workflows/web.yml/dispatches` with `ref=issue/184-web-ci-build` returned 404 before merge. The leg never runs on pull requests by design (S11 §9, W26), so no pre-merge run can exercise it. `web.yml` is outside `pr-checks`, so a red Intel leg does not turn `main`'s required CI red.
+
+**Alternatives:** Temporarily allowing the Intel leg on pull requests (rejected: changes the design under test and the spec_web_yml checks). Holding the issue open until a second PR (rejected: no way to exercise the leg without merging the workflow first).
