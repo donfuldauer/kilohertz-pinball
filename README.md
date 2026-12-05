@@ -14,7 +14,7 @@ The engine is specified in [`docs/SPEC.md`](docs/SPEC.md) (formerly `docs/PLAN.m
 - **Rendering:** `wgpu` (Vulkan, DX12, Metal) from one WGSL codebase; PBR, per-ball reflection probes, HDR post-processing, optional hardware ray-query reflections, backglass and DMD/LCD score displays, backbox mini-playfield.
 - **Tables:** bundles (`.pinbundle` zip or folder) of glTF 2.0, TOML manifests and sandboxed rules in Lua 5.4 (hot reload) or WebAssembly (`wasmtime`). Bundles are treated as untrusted input.
 - **Cabinet:** single window or up to three monitors, X-Arcade profiles, analog plunger and nudge calibration, rumble, 7.1 SSF audio, UDP telemetry and a Windows DirectOutput Framework (DOF) bridge.
-- **Determinism:** the same binary on the same machine replays any recording to identical ball state, switch counts and scores. Randomness comes from a sim-owned seeded PCG; no fast-math or FMA contraction; `libm` for transcendentals. Cross-OS replay hashes are reported by CI but do not fail the build.
+- **Determinism:** the same binary on the same machine replays any recording to identical ball state, switch counts and scores. Randomness comes from a sim-owned seeded PCG; no fast-math or FMA contraction; `libm` for transcendentals. The replay-hash CI checks fail when a supported platform (aarch64, Windows x86_64, wasm32) differs from the committed x86_64-linux golden; the cross-OS soak hashes (`soak.yml` `SOAK_HASH` lines) are report-only and never fail the build.
 
 ## Repository layout
 

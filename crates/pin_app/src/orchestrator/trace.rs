@@ -68,15 +68,21 @@
 //!      after the stall's start and before its end: a tick
 //!      started more than [`STALL_GAP_NS`] after the previous executed tick,
 //!      or ticks were dropped since it, and the applying tick is that tick
-//!      or a later tick of the same catch-up batch (each was already due
-//!      when the tick before it started), and `sdl_ts_ns` is at or after the
+//!      or a later tick while the catch-up goes on (a later tick of the same
+//!      scheduler batch, the ticks one wake of the sim thread runs in one
+//!      [`SimLoop::run_ticks`](super::SimLoop::run_ticks) call, or an
+//!      on-time tick of a later batch that was already due when the tick
+//!      before it started; see below), and `sdl_ts_ns` is at or after the
 //!      stall's start and before its end (an event stamped before the start
 //!      reached the ring late and keeps the ordinary bound). A tick of the
 //!      same batch that is itself late again (more than [`STALL_GAP_NS`]
 //!      after the tick before it, or after newly dropped ticks) extends the
 //!      stall to its own drain and keeps the stall's start, so a delay
-//!      inside the batch never erases the original window; a stall that
-//!      starts outside a batch replaces it. It is derived only from the sim
+//!      inside the batch never erases the original window. The first tick
+//!      of a new batch never extends the old window: when it is late itself
+//!      it starts a new one; on time, it keeps the old one only while the
+//!      catch-up goes on (it was already due when the tick before it
+//!      started) and otherwise ends it. It is derived only from the sim
 //!      thread's own scheduling and the timestamp, never from the event's
 //!      lateness;
 //!    * `move_tick`: for a press of an input bound to flippers
@@ -702,24 +708,29 @@ impl SimTraceWriter {
         self.dropped = self.dropped.saturating_add(ticks);
     }
 
-    /// A tick ending at `end_ns` (SDL clock) starts; `before` is the
-    /// snapshot of the previous tick (the bats at this tick's start). Reads
-    /// the trace clock once.
+    /// A tick ending at `end_ns` (SDL clock) starts; `batch_start` is true
+    /// for the first tick of a scheduler batch (the ticks one wake of the
+    /// sim thread runs, one [`SimLoop::run_ticks`](super::SimLoop::run_ticks)
+    /// call) and false for its later ticks; `before` is the snapshot of the
+    /// previous tick (the bats at this tick's start). Reads the trace clock
+    /// once.
     ///
     /// Stall tracking: a tick that starts more than [`STALL_GAP_NS`] after
-    /// the previous executed tick, or after dropped ticks, records the stall
-    /// (the previous tick's drain to this tick's drain). The record is kept
-    /// for the later ticks of the same catch-up batch (a tick that was
-    /// already due when the previous tick started, `end_ns <=` the previous
-    /// drain) and cleared by the first tick that was not. A tick of that
-    /// batch that again starts more than [`STALL_GAP_NS`] late, or after
-    /// newly dropped ticks, extends the record (the original start, its own
-    /// drain as the new end) instead of replacing it, so a press stamped in
-    /// the original stall keeps it however the batch is delayed; a stall
-    /// that starts outside a batch replaces the record. An event is in the
-    /// stall when it is stamped at or after the stall's start and before its
-    /// end (`delivered`).
-    pub fn begin_tick(&mut self, end_ns: u64, before: &FrameStateSnapshot) {
+    /// the previous executed tick, or after dropped ticks, is late. A late
+    /// later tick of a batch (`batch_start = false`) extends the batch's
+    /// record (the original start, its own drain as the new end), so a
+    /// press stamped in the original stall keeps it however the batch is
+    /// delayed; with no record yet it starts one. A late first tick of a
+    /// batch always starts a new record (the previous tick's drain to its
+    /// own drain) and never extends the previous batch's, whatever its
+    /// tick's end (REQ-LAT-004, gate review round 14). A tick that is not
+    /// late keeps the record while the catch-up goes on: a later tick of
+    /// the batch, or a first tick that was already due when the previous
+    /// tick started (`end_ns <=` the previous drain); the first tick of a
+    /// batch that was not yet due then ends the catch-up and clears the
+    /// record. An event is in the stall when it is stamped at or after the
+    /// stall's start and before its end (`delivered`).
+    pub fn begin_tick(&mut self, end_ns: u64, batch_start: bool, before: &FrameStateSnapshot) {
         let drain_ns = (self.clock)();
         self.delivered_now = 0;
         self.cur = TickMark {
@@ -727,15 +738,13 @@ impl SimTraceWriter {
             end_ns,
             dropped: self.dropped,
         };
-        // Already due when the previous tick started: same catch-up batch.
-        let in_batch = end_ns <= self.prev.drain_ns;
         if drain_ns.saturating_sub(self.prev.drain_ns) > STALL_GAP_NS
             || self.dropped > self.prev.dropped
         {
             self.stall = match self.stall {
                 // A further delay inside the batch extends its stall: a
                 // press stamped in the original window keeps its allowance.
-                Some(s) if in_batch => Some(Stall {
+                Some(s) if !batch_start => Some(Stall {
                     start_drain: s.start_drain,
                     end_drain: drain_ns,
                 }),
@@ -744,8 +753,9 @@ impl SimTraceWriter {
                     end_drain: drain_ns,
                 }),
             };
-        } else if !in_batch {
-            // Not due when the previous tick started: the batch is over.
+        } else if batch_start && end_ns > self.prev.drain_ns {
+            // A new batch on time whose first tick was not yet due when the
+            // previous tick started: the catch-up is over.
             self.stall = None;
         }
         self.base = angles(before);
@@ -2070,7 +2080,7 @@ mod tests {
         let l = CabinetInput::LeftFlipper;
         let mut prev = bat0(0, 0.0);
         let mut step = |sim: &mut SimTraceWriter, tick: u64, evs: &[InputEvent], a: f32| {
-            sim.begin_tick(tick * TICK_NS, &prev);
+            sim.begin_tick(tick * TICK_NS, true, &prev);
             for e in evs {
                 sim.delivered(tick, e);
             }
@@ -2098,24 +2108,24 @@ mod tests {
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
         let rest = bat0(0, 0.0);
-        sim.begin_tick(TICK_NS, &rest);
+        sim.begin_tick(TICK_NS, true, &rest);
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.end_tick(1, &bat0(1, 0.0));
-        sim.begin_tick(2 * TICK_NS, &bat0(1, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bat0(1, 0.0));
         sim.delivered(2, &InputEvent::button(2, l, false));
         sim.end_tick(2, &bat0(2, 0.5));
         // Press and release in one tick, raised at that tick's end.
-        sim.begin_tick(3 * TICK_NS, &rest);
+        sim.begin_tick(3 * TICK_NS, true, &rest);
         sim.delivered(3, &InputEvent::button(3, l, true));
         sim.delivered(3, &InputEvent::button(3, l, false));
         sim.end_tick(3, &bat0(3, 0.5));
         // Press and release in one tick, not raised: retired at once, so
         // the next press's raise is its own.
-        sim.begin_tick(4 * TICK_NS, &rest);
+        sim.begin_tick(4 * TICK_NS, true, &rest);
         sim.delivered(4, &InputEvent::button(4, l, true));
         sim.delivered(4, &InputEvent::button(4, l, false));
         sim.end_tick(4, &rest);
-        sim.begin_tick(5 * TICK_NS, &rest);
+        sim.begin_tick(5 * TICK_NS, true, &rest);
         sim.delivered(5, &InputEvent::button(5, l, true));
         sim.end_tick(5, &bat0(5, 0.5));
         let t = c.collect(0);
@@ -2135,7 +2145,7 @@ mod tests {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
-        sim.begin_tick(TICK_NS, &bat0(0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bat0(0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true)); // A
         sim.delivered(1, &InputEvent::button(1, l, false));
         sim.delivered(1, &InputEvent::button(1, l, true)); // B
@@ -2156,7 +2166,7 @@ mod tests {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
-        sim.begin_tick(TICK_NS, &bat0(0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bat0(0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.delivered(1, &InputEvent::button(1, l, false));
         sim.end_tick(1, &bat0(1, RAISE_THRESHOLD_RAD));
@@ -2173,15 +2183,15 @@ mod tests {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
-        sim.begin_tick(TICK_NS, &bat0(0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bat0(0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true)); // A
         sim.end_tick(1, &bat0(1, 0.0));
-        sim.begin_tick(2 * TICK_NS, &bat0(1, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bat0(1, 0.0));
         sim.delivered(2, &InputEvent::button(2, l, false));
         sim.end_tick(2, &bat0(2, 0.5));
-        sim.begin_tick(3 * TICK_NS, &bat0(2, 0.5));
+        sim.begin_tick(3 * TICK_NS, true, &bat0(2, 0.5));
         sim.end_tick(3, &bat0(3, 0.0));
-        sim.begin_tick(4 * TICK_NS, &bat0(3, 0.0));
+        sim.begin_tick(4 * TICK_NS, true, &bat0(3, 0.0));
         sim.delivered(4, &InputEvent::button(4, l, true)); // B
         sim.end_tick(4, &bat0(4, 0.5));
         let t = c.collect(0);
@@ -2210,14 +2220,14 @@ mod tests {
             }));
             s
         };
-        sim.begin_tick(TICK_NS, &bats(0, 0.0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bats(0, 0.0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.delivered(1, &InputEvent::button(1, l, false));
         sim.delivered(1, &InputEvent::button(1, r, true));
         sim.end_tick(1, &bats(1, 0.5, 0.0));
         // Right down, right up, left down: the right release is not
         // superseded by the left press; the right bat rises at tick 2.
-        sim.begin_tick(2 * TICK_NS, &bats(1, 0.0, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bats(1, 0.0, 0.0));
         sim.delivered(2, &InputEvent::button(2, r, false));
         sim.delivered(2, &InputEvent::button(2, l, true));
         sim.end_tick(2, &bats(2, 0.0, 0.5));
@@ -2244,15 +2254,15 @@ mod tests {
             }));
             s
         };
-        sim.begin_tick(TICK_NS, &bats(0, 0.0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bats(0, 0.0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.delivered(1, &InputEvent::button(1, r, true));
         sim.end_tick(1, &bats(1, 0.0, 0.0));
         // Right released unraised; left still watched and rises at 3.
-        sim.begin_tick(2 * TICK_NS, &bats(1, 0.0, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bats(1, 0.0, 0.0));
         sim.delivered(2, &InputEvent::button(2, r, false));
         sim.end_tick(2, &bats(2, 0.0, 0.0));
-        sim.begin_tick(3 * TICK_NS, &bats(2, 0.0, 0.0));
+        sim.begin_tick(3 * TICK_NS, true, &bats(2, 0.0, 0.0));
         sim.end_tick(3, &bats(3, 0.5, 0.5));
         let t = c.collect(0);
         let moves: Vec<Option<u64>> = t.rows.iter().map(|r| r.move_tick).collect();
@@ -2268,7 +2278,7 @@ mod tests {
         b.bind(CabinetInput::LeftFlipper, 0);
         let (c, mut sim, mut fw) = latency_trace_with_capacity(b, now, 2, 1);
         let snap = FrameStateSnapshot::default();
-        sim.begin_tick(TICK_NS, &snap);
+        sim.begin_tick(TICK_NS, true, &snap);
         for i in 0..5 {
             sim.delivered(1, &InputEvent::button(i, CabinetInput::LeftFlipper, true));
         }
@@ -2304,7 +2314,7 @@ mod tests {
         b.bind(CabinetInput::LeftFlipper, 0);
         let (c, mut sim, _fw) = latency_trace_with_capacity(b, now, 64, 1);
         let rest = FrameStateSnapshot::default();
-        sim.begin_tick(TICK_NS, &rest);
+        sim.begin_tick(TICK_NS, true, &rest);
         for i in 0..(MAX_PENDING_MOVES as u64 + 3) {
             sim.delivered(1, &InputEvent::button(i, CabinetInput::LeftFlipper, true));
         }
@@ -2318,14 +2328,14 @@ mod tests {
             coil_energised: true,
             ..FlipperState::default()
         }));
-        sim.begin_tick(2 * TICK_NS, &rest);
+        sim.begin_tick(2 * TICK_NS, true, &rest);
         sim.end_tick(2, &up);
         // A press that never moves: watched until the timeout.
-        sim.begin_tick(3 * TICK_NS, &up);
+        sim.begin_tick(3 * TICK_NS, true, &up);
         sim.delivered(3, &InputEvent::button(5, CabinetInput::LeftFlipper, true));
         for k in 3..(3 + MOVE_TIMEOUT_TICKS + 2) {
             sim.end_tick(k, &up);
-            sim.begin_tick((k + 1) * TICK_NS, &up);
+            sim.begin_tick((k + 1) * TICK_NS, true, &up);
         }
         // A raise past the press's 0.5 rad base in the energised direction:
         // it would be recorded if the watch had outlived its deadline.
@@ -2726,7 +2736,7 @@ mod tests {
         let mut before = bats(0, &[(0, angles[0])]);
         for (k, &a) in angles.iter().enumerate().skip(1) {
             let k = k as u64;
-            sim.begin_tick(k * TICK_NS, &before);
+            sim.begin_tick(k * TICK_NS, true, &before);
             if k == 1 {
                 sim.delivered(
                     1,
@@ -2871,65 +2881,120 @@ mod tests {
         }
     }
 
+    /// A step that scripts the scheduler inside one
+    /// [`SimLoop::run_ticks`] call (one scheduler batch): at the end of
+    /// tick `k` it sets the trace clock to the drain of tick `k + 1`
+    /// (`drains`) and pushes the events that reach the ring before tick
+    /// `k + 1` starts (`pushes`). Simulated time only (R6).
+    struct Feeder {
+        tx: SpscProducer<InputEvent>,
+        drains: Vec<(u64, u64)>,
+        pushes: Vec<(u64, InputEvent)>,
+    }
+
+    impl SimStep for Feeder {
+        fn step_1ms(&mut self, tick: u64, _inputs: &[InputEvent], out: &mut FrameStateSnapshot) {
+            out.tick = tick;
+            let next = tick + 1;
+            for &(k, t) in &self.drains {
+                if k == next {
+                    set_now(t);
+                }
+            }
+            for &(k, e) in &self.pushes {
+                if k == next {
+                    self.tx.push(e).unwrap();
+                }
+            }
+        }
+    }
+
+    /// A sim loop on a [`Feeder`] with a latency trace (no bindings).
+    fn fed_loop() -> (SimLoop<Feeder>, TraceCollector) {
+        let (tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
+        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+        let feeder = Feeder {
+            tx,
+            drains: Vec::new(),
+            pushes: Vec::new(),
+        };
+        let mut l = SimLoop::new(feeder, rx, w);
+        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        l.set_latency_trace(sim);
+        (l, c)
+    }
+
+    /// `(apply_tick, stall, prev_drain_sdl_ns, drain_sdl_ns)` per row.
+    fn stall_rows(t: &CollectedTrace) -> Vec<(u64, bool, u64, u64)> {
+        t.rows
+            .iter()
+            .map(|r| {
+                let i = &r.input;
+                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
+            })
+            .collect()
+    }
+
     /// REQ-LAT-004 (F7): a press stamped inside a stall but applied in a
     /// later tick of the catch-up batch is still marked `stall = 1`, with
     /// the stall's start and end as its drain columns, so its allowance is
     /// the stall; a press stamped after the stall ended is not marked, and
-    /// the first on-time tick after the batch ends the stall. A press
+    /// the first on-time tick of the next batch ends the stall. A press
     /// stamped before the stall's start, delivered by a batch tick, is not
-    /// stalled either (it keeps the ordinary tick gap).
+    /// stalled either (it keeps the ordinary tick gap). The batch is one
+    /// `run_ticks` call, as the scheduler runs it (gate round 14).
     #[test]
     fn req_lat_004_stall_kept_across_the_catch_up_batch() {
         let ms = TICK_NS;
-        let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
-        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
-        let mut l = SimLoop::new(Seen::default(), rx, w);
-        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
-        l.set_latency_trace(sim);
+        let (mut l, c) = fed_loop();
         // Ticks 1..=10 on time: tick k drains at k ms.
         for k in 1..=10u64 {
             set_now(k * ms);
             l.run_ticks(1);
         }
-        // The sim thread wakes at 30 ms: 8 ticks run, 12 are dropped (the
-        // epoch moves to 12 ms; tick 11 ends at 23 ms, tick 18 at 30 ms).
+        // The sim thread wakes at 30 ms: 8 ticks run in one batch, 12 are
+        // dropped (the epoch moves to 12 ms; tick 11 ends at 23 ms, tick 18
+        // at 30 ms). Tick k drains at 30 ms + (k - 11) * 10 us.
         l.skip_ticks(12);
-        for k in 11..=18u64 {
-            set_now(30 * ms + (k - 11) * 10_000);
-            if k == 13 {
-                // Stamped at 12 ms (inside the stall), it reaches the ring
-                // only now: applied in tick 13 (ends 25 ms).
-                tx.push(InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true))
-                    .unwrap();
-            }
-            if k == 14 {
-                // Stamped at 25.5 ms, applied in tick 14 (ends 26 ms).
-                tx.push(InputEvent::button(
-                    25 * ms + 500_000,
-                    CabinetInput::RightFlipper,
-                    true,
-                ))
-                .unwrap();
-            }
-            if k == 15 {
-                // Stamped at 9 ms, before the stall started (10 ms): it
-                // reached the ring late and is not inside the stall, so it
-                // gets the ordinary tick gap, not the stall length.
-                tx.push(InputEvent::button(9 * ms, CabinetInput::LeftFlipper, false))
-                    .unwrap();
-            }
-            l.run_ticks(1);
-        }
-        // Tick 19 on time (31 ms): the batch is over. A press stamped after
-        // the stall ended is not stalled, nor is one stamped inside the
-        // stall that reaches the ring only after the batch.
-        tx.push(InputEvent::button(
+        let f = l.sim_mut();
+        f.drains = (12..=18u64)
+            .map(|k| (k, 30 * ms + (k - 11) * 10_000))
+            .collect();
+        f.pushes = vec![
+            // Stamped at 12 ms (inside the stall), it reaches the ring only
+            // before tick 13: applied in tick 13 (ends 25 ms).
+            (
+                13,
+                InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true),
+            ),
+            // Stamped at 25.5 ms, applied in tick 14 (ends 26 ms).
+            (
+                14,
+                InputEvent::button(25 * ms + 500_000, CabinetInput::RightFlipper, true),
+            ),
+            // Stamped at 9 ms, before the stall started (10 ms): it reached
+            // the ring late and is not inside the stall, so it gets the
+            // ordinary tick gap, not the stall length.
+            (
+                15,
+                InputEvent::button(9 * ms, CabinetInput::LeftFlipper, false),
+            ),
+        ];
+        set_now(30 * ms);
+        l.run_ticks(8);
+        // Tick 19 on time (31 ms), a new batch: the stall is over. A press
+        // stamped after the stall ended is not stalled, nor is one stamped
+        // inside the stall that reaches the ring only after the batch.
+        let f = l.sim_mut();
+        f.pushes.clear();
+        f.drains.clear();
+        f.tx.push(InputEvent::button(
             30 * ms + 20_000,
             CabinetInput::RightFlipper,
             false,
         ))
         .unwrap();
-        tx.push(InputEvent::button(
+        f.tx.push(InputEvent::button(
             15 * ms,
             CabinetInput::LeftFlipper,
             false,
@@ -2938,16 +3003,8 @@ mod tests {
         set_now(31 * ms + 50_000);
         l.run_ticks(1);
         let t = c.collect(0);
-        let r: Vec<(u64, bool, u64, u64)> = t
-            .rows
-            .iter()
-            .map(|r| {
-                let i = &r.input;
-                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
-            })
-            .collect();
         assert_eq!(
-            r,
+            stall_rows(&t),
             vec![
                 (13, true, 10 * ms, 30 * ms),
                 (14, true, 10 * ms, 30 * ms),
@@ -2965,58 +3022,55 @@ mod tests {
     /// itself delayed again (the sim thread preempted between two ticks of
     /// the batch) extends the batch's stall instead of replacing it, so a
     /// press stamped in the original window and delivered after the delay
-    /// keeps `stall = 1` with the original start; a stall that starts
-    /// outside a batch replaces the record.
+    /// keeps `stall = 1` with the original start; a late first tick of the
+    /// next batch starts a new record. The batch is one `run_ticks` call
+    /// (gate round 14).
     #[test]
     fn req_lat_003_stall_window_survives_the_catch_up_batch() {
         let ms = TICK_NS;
-        let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
-        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
-        let mut l = SimLoop::new(Seen::default(), rx, w);
-        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
-        l.set_latency_trace(sim);
+        let (mut l, c) = fed_loop();
         // Ticks 1..=10 on time: tick k drains at k ms.
         for k in 1..=10u64 {
             set_now(k * ms);
             l.run_ticks(1);
         }
         // Wake at 30 ms: 12 ticks dropped (tick k now ends at k + 12 ms).
-        // Tick 11 drains at 30 ms (stall 10..30 ms).
+        // One batch of ticks 11..=21: tick 11 drains at 30 ms (stall
+        // 10..30 ms). Preempted 3 ms: tick 12 (ends 24 ms) drains at 33 ms;
+        // a press stamped at 12 ms reaches the ring only before it. Ticks
+        // 13..=21 (end 25..33 ms) drain 10 us apart; a press stamped at
+        // 31 ms (inside the extended window), in the ring from tick 13, is
+        // applied in tick 19 (the first ending at or after its stamp).
         l.skip_ticks(12);
+        let f = l.sim_mut();
+        f.drains = core::iter::once((12, 33 * ms))
+            .chain((13..=21u64).map(|k| (k, 33 * ms + (k - 12) * 10_000)))
+            .collect();
+        f.pushes = vec![
+            (
+                12,
+                InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true),
+            ),
+            (
+                13,
+                InputEvent::button(31 * ms, CabinetInput::RightFlipper, true),
+            ),
+        ];
         set_now(30 * ms);
-        l.run_ticks(1);
-        // Preempted 3 ms: tick 12 (ends 24 ms, due) drains at 33 ms. A press
-        // stamped at 12 ms reaches the ring only now.
-        tx.push(InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true))
-            .unwrap();
-        set_now(33 * ms);
-        l.run_ticks(1);
-        // Ticks 13..=21 (end 25..33 ms) drain 10 us apart; a press stamped
-        // at 31 ms (inside the extended window), in the ring from tick 13,
-        // is applied in tick 19 (the first ending at or after its stamp).
-        for k in 13..=21u64 {
-            if k == 13 {
-                tx.push(InputEvent::button(
-                    31 * ms,
-                    CabinetInput::RightFlipper,
-                    true,
-                ))
-                .unwrap();
-            }
-            set_now(33 * ms + (k - 12) * 10_000);
-            l.run_ticks(1);
-        }
-        // Tick 22 (ends 34 ms) was not due when tick 21 started (33.09 ms):
-        // the batch is over, but it starts at 37 ms, a new stall outside a
-        // batch, which replaces the record (33.09..37 ms). A press stamped
+        l.run_ticks(11);
+        // Tick 22 (ends 34 ms), the next batch, starts at 37 ms: a new
+        // stall, which replaces the record (33.09..37 ms). A press stamped
         // at 12 ms is not in it; one stamped at 33.5 ms is.
-        tx.push(InputEvent::button(
+        let f = l.sim_mut();
+        f.pushes.clear();
+        f.drains.clear();
+        f.tx.push(InputEvent::button(
             12 * ms,
             CabinetInput::LeftFlipper,
             false,
         ))
         .unwrap();
-        tx.push(InputEvent::button(
+        f.tx.push(InputEvent::button(
             33 * ms + 500_000,
             CabinetInput::RightFlipper,
             false,
@@ -3025,16 +3079,8 @@ mod tests {
         set_now(37 * ms);
         l.run_ticks(1);
         let t = c.collect(0);
-        let r: Vec<(u64, bool, u64, u64)> = t
-            .rows
-            .iter()
-            .map(|r| {
-                let i = &r.input;
-                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
-            })
-            .collect();
         assert_eq!(
-            r,
+            stall_rows(&t),
             vec![
                 (12, true, 10 * ms, 33 * ms),
                 (19, true, 10 * ms, 33 * ms),
@@ -3042,6 +3088,180 @@ mod tests {
                 (22, true, 33 * ms + 90_000, 37 * ms),
             ]
         );
+    }
+
+    /// REQ-LAT-004, REQ-LAT-003 (gate review round 14, thread
+    /// r4713880938): the scheduler's batch boundary, not the previous
+    /// tick's drain, ends a stall window. Wake at 30 ms after a stall from
+    /// 10 ms; that batch's last tick drains at 39.9 ms. The next wake at
+    /// 40 ms drops two more ticks and starts a new batch with a tick ending
+    /// at 33 ms (already before 39.9 ms). A press stamped at 15 ms but
+    /// forwarded after the 39.9 ms drain gets the new batch's own window
+    /// (39.9..40 ms, so `stall = 0` and the ordinary bound), not the old
+    /// batch's 30 ms (10..40 ms). A press stamped inside the new window
+    /// and applied by a later tick of the new batch keeps that window.
+    #[test]
+    fn req_lat_004_new_batch_after_a_late_drain_starts_its_own_stall() {
+        let ms = TICK_NS;
+        let us = 1_000;
+        let (mut l, c) = fed_loop();
+        for k in 1..=10u64 {
+            set_now(k * ms);
+            l.run_ticks(1);
+        }
+        // Wake at 30 ms: 12 dropped, ticks 11..=18 (ends 23..30 ms) in one
+        // batch, each drain under STALL_GAP_NS after the one before; the
+        // last drains at 39.9 ms.
+        l.skip_ticks(12);
+        let f = l.sim_mut();
+        f.drains = (12..=17u64)
+            .map(|k| (k, 30 * ms + (k - 11) * 1_400 * us))
+            .chain(core::iter::once((18, 39 * ms + 900 * us)))
+            .collect();
+        set_now(30 * ms);
+        l.run_ticks(8);
+        // Wake at 40 ms: two more ticks dropped (epoch 14 ms), so tick 19
+        // ends at 33 ms <= 39.9 ms. Ticks 19..=26 (ends 33..40 ms) run in
+        // one batch, 10 us apart.
+        l.skip_ticks(2);
+        let f = l.sim_mut();
+        f.drains = (20..=26u64)
+            .map(|k| (k, 40 * ms + (k - 19) * 10 * us))
+            .collect();
+        f.tx.push(InputEvent::button(15 * ms, CabinetInput::LeftFlipper, true))
+            .unwrap();
+        f.tx.push(InputEvent::button(
+            39 * ms + 950 * us,
+            CabinetInput::RightFlipper,
+            true,
+        ))
+        .unwrap();
+        set_now(40 * ms);
+        l.run_ticks(8);
+        let t = c.collect(0);
+        let window = 39 * ms + 900 * us;
+        assert_eq!(
+            stall_rows(&t),
+            vec![(19, false, window, 40 * ms), (26, true, window, 40 * ms)]
+        );
+        // The allowance the verdict derives is the 0.1 ms gap, not 30 ms.
+        let i = &t.rows[0].input;
+        assert_eq!(i.drain_sdl_ns - i.prev_drain_sdl_ns, 100 * us);
+        assert_eq!(i.apply_tick_end_sdl_ns, 33 * ms);
+    }
+
+    /// REQ-LAT-004 (gate review round 14, thread r4713880938), on the
+    /// writer: a delay between two ticks of the same batch
+    /// (`batch_start = false`) keeps and extends the window; the same delay
+    /// on the first tick of a new batch starts a new window instead. An
+    /// on-time first tick of a new batch keeps the window while it was
+    /// already due when the previous tick started (the catch-up goes on)
+    /// and clears it otherwise.
+    #[test]
+    fn req_lat_004_batch_start_flag_bounds_the_stall_window() {
+        let ms = TICK_NS;
+        let l = CabinetInput::LeftFlipper;
+        let run = |third_starts_batch: bool, fourth_end: u64| {
+            let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
+            sim.start(0);
+            let snap = FrameStateSnapshot::default();
+            // Tick 1 on time; tick 2 starts 20 ms late (stall 1..21 ms);
+            // tick 3 starts 5 ms after it (late again) and applies a press
+            // stamped at 5 ms; tick 4, a new batch, starts on time and
+            // applies a press stamped at 6 ms.
+            for (tick, end, drain, batch_start, press) in [
+                (1u64, ms, ms, true, None),
+                (2, 2 * ms, 21 * ms, true, None),
+                (3, 3 * ms, 26 * ms, third_starts_batch, Some(5 * ms)),
+                (4, fourth_end, 26 * ms + 100_000, true, Some(6 * ms)),
+            ] {
+                set_now(drain);
+                sim.begin_tick(end, batch_start, &snap);
+                if let Some(ts) = press {
+                    sim.delivered(tick, &InputEvent::button(ts, l, true));
+                }
+                sim.end_tick(tick, &snap);
+            }
+            stall_rows(&c.collect(0))
+        };
+        let after = 26 * ms + 100_000;
+        // Same batch: the window keeps its start (1 ms) and ends at 26 ms;
+        // tick 4 (ends 27 ms, not yet due at 26 ms) ends the catch-up.
+        assert_eq!(
+            run(false, 27 * ms),
+            vec![(3, true, ms, 26 * ms), (4, false, 26 * ms, after)]
+        );
+        // Tick 4 ends at 4 ms, already due: the catch-up goes on.
+        assert_eq!(
+            run(false, 4 * ms),
+            vec![(3, true, ms, 26 * ms), (4, true, ms, 26 * ms)]
+        );
+        // New batch: a new window (21..26 ms) the 5 ms press is not in.
+        assert_eq!(
+            run(true, 27 * ms),
+            vec![(3, false, 21 * ms, 26 * ms), (4, false, 26 * ms, after)]
+        );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// REQ-LAT-004 invariant (gate review round 14): whatever the drain
+        /// gaps, drops, tick ends and batch boundaries, a row's stall
+        /// window never starts before the drain preceding the last batch
+        /// that was late or not yet due when it started (a later batch only
+        /// carries a window on while the catch-up goes on), and a row is
+        /// stalled only when its stamp lies in the window.
+        #[test]
+        fn req_lat_004_stall_window_never_spans_batches(
+            steps in proptest::collection::vec(
+                (
+                    0u64..5_000_000,
+                    proptest::bool::ANY,
+                    0u64..3,
+                    0u64..40_000_000,
+                    0u64..40_000_000,
+                ),
+                1..40,
+            )
+        ) {
+            let (c, mut sim, _fw) =
+                latency_trace_with_capacity(FlipperBindings::new(), now, 64, 1);
+            sim.start(0);
+            let snap = FrameStateSnapshot::default();
+            let mut drain = 0u64;
+            let mut prev_drain = 0u64;
+            let mut floor = 0u64;
+            let mut floors = Vec::new();
+            for (k, &(gap, batch_start, drops, ts, end)) in steps.iter().enumerate() {
+                let tick = k as u64 + 1;
+                // The first tick is always a batch's first tick.
+                let batch_start = batch_start || tick == 1;
+                let late = gap > STALL_GAP_NS || drops > 0;
+                if batch_start && (late || end > prev_drain) {
+                    floor = prev_drain;
+                }
+                sim.ticks_dropped(drops);
+                drain += gap;
+                set_now(drain);
+                sim.begin_tick(end, batch_start, &snap);
+                sim.delivered(tick, &InputEvent::button(ts, CabinetInput::LeftFlipper, true));
+                sim.end_tick(tick, &snap);
+                floors.push(floor);
+                prev_drain = drain;
+            }
+            let t = c.collect(0);
+            proptest::prop_assert_eq!(t.rows.len(), steps.len());
+            for (r, floor) in t.rows.iter().zip(floors) {
+                let i = &r.input;
+                if i.stall {
+                    proptest::prop_assert!(i.prev_drain_sdl_ns >= floor);
+                    proptest::prop_assert!(
+                        i.sdl_ts_ns >= i.prev_drain_sdl_ns && i.sdl_ts_ns < i.drain_sdl_ns
+                    );
+                }
+            }
+        }
     }
 
     /// Drives a writer and a frame writer: a press of the left flipper
@@ -3060,7 +3280,7 @@ mod tests {
         for (k, &a) in angles.iter().enumerate().skip(1) {
             let k = k as u64;
             set_now(k * TICK_NS);
-            sim.begin_tick(k * TICK_NS, &before);
+            sim.begin_tick(k * TICK_NS, true, &before);
             if k == 1 {
                 sim.delivered(
                     1,
@@ -3170,7 +3390,7 @@ mod tests {
         b.bind(CabinetInput::LeftFlipper, 0);
         let (c, mut sim, mut fw) = latency_trace_with_capacity(b, now, 16, 16);
         let before = bats(0, &[(0, 0.25)]);
-        sim.begin_tick(TICK_NS, &before);
+        sim.begin_tick(TICK_NS, true, &before);
         sim.delivered(1, &InputEvent::button(1, CabinetInput::LeftFlipper, true));
         let after = bats(1, &[(0, 0.5)]);
         sim.end_tick(1, &after);
@@ -3639,7 +3859,7 @@ mod tests {
         let (_stx, srx) = pin_core::spsc::channel::<u64>(4);
         sim.set_receipt_stamps(srx);
         sim.start(0);
-        sim.begin_tick(MS, &at(0));
+        sim.begin_tick(MS, true, &at(0));
         sim.delivered(1, &InputEvent::button(700, CabinetInput::LeftFlipper, true));
         sim.end_tick(1, &at(1));
         let t = c.collect(0);
@@ -3699,11 +3919,11 @@ mod tests {
             (4, 20 * MS + 200_000),
         ] {
             set_now(drain);
-            sim.begin_tick(k * MS, &snap);
+            sim.begin_tick(k * MS, true, &snap);
             sim.end_tick(k, &snap);
         }
         set_now(20 * MS + 300_000);
-        sim.begin_tick(5 * MS, &snap);
+        sim.begin_tick(5 * MS, true, &snap);
         stx.push(20 * MS + 150_000).unwrap();
         sim.delivered(
             5,
@@ -3734,7 +3954,7 @@ mod tests {
             sim.start(0);
             let snap = at(0);
             set_now(MS + 50_000);
-            sim.begin_tick(MS, &snap);
+            sim.begin_tick(MS, true, &snap);
             for n in 0..in_tick_1 {
                 stx.push(10).unwrap();
                 let ev = if n == 0 {
@@ -3746,7 +3966,7 @@ mod tests {
             }
             sim.end_tick(1, &snap);
             set_now(2 * MS + 50_000);
-            sim.begin_tick(2 * MS, &snap);
+            sim.begin_tick(2 * MS, true, &snap);
             stx.push(20).unwrap();
             sim.delivered(2, &InputEvent::button(6, CabinetInput::RightFlipper, true));
             sim.end_tick(2, &snap);
@@ -3770,7 +3990,7 @@ mod tests {
         let snap = at(0);
         for k in 1..=20u64 {
             set_now(k * MS + 50_000);
-            sim.begin_tick(k * MS, &snap);
+            sim.begin_tick(k * MS, true, &snap);
             if k == 20 {
                 sim.delivered(20, &InputEvent::button(0, CabinetInput::LeftFlipper, true));
             }
@@ -3874,7 +4094,7 @@ mod tests {
         for (k, t) in ticks.iter().enumerate() {
             let k = k as u64 + 1;
             set_now(k * TICK_NS);
-            sim.begin_tick(k * TICK_NS, &before);
+            sim.begin_tick(k * TICK_NS, true, &before);
             for ev in &t.events {
                 sim.delivered(k, ev);
             }
@@ -4154,7 +4374,7 @@ mod tests {
         let (small, _small_rx) = channel::<CoilRecord>(1);
         sim.coils = small;
         let rest = FrameStateSnapshot::default();
-        sim.begin_tick(TICK_NS, &rest);
+        sim.begin_tick(TICK_NS, true, &rest);
         for i in 0..3 {
             sim.delivered(1, &InputEvent::button(i, l, true));
         }
@@ -4182,15 +4402,15 @@ mod tests {
         // the next press finds only the coil table full and counts once.
         set_now(0);
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 128, 1);
-        sim.begin_tick(TICK_NS, &rest);
+        sim.begin_tick(TICK_NS, true, &rest);
         for i in 0..MAX_PENDING_MOVES as u64 {
             sim.delivered(1, &InputEvent::button(i, l, true));
         }
         sim.end_tick(1, &rest);
         let up = coils(2, &[(0, 0.5, false)]);
-        sim.begin_tick(2 * TICK_NS, &rest);
+        sim.begin_tick(2 * TICK_NS, true, &rest);
         sim.end_tick(2, &up);
-        sim.begin_tick(3 * TICK_NS, &up);
+        sim.begin_tick(3 * TICK_NS, true, &up);
         sim.delivered(3, &InputEvent::button(3, l, true));
         sim.end_tick(3, &coils(3, &[(0, 1.0, true)]));
         let t = c.collect(0);
