@@ -574,3 +574,66 @@ fn req_vis_001_material_double_sided_parsing_and_defaults() {
     assert!(!glb_scene.materials[0].double_sided);
     assert!(glb_scene.materials[1].double_sided);
 }
+
+/// REQ-VIS-001 / R11: a non-bool `doubleSided` is a malformed material
+/// field. It follows the loader's policy for malformed material fields (the
+/// whole document is rejected with `AssetError::Gltf`, as for an overflowing
+/// `roughnessFactor`) and never panics.
+#[test]
+fn req_vis_001_non_bool_double_sided_is_a_gltf_error() {
+    let bin = tri_bin();
+    for value in [
+        json!(1),
+        json!(0),
+        json!("true"),
+        json!("false"),
+        json!(null),
+        json!([true]),
+        json!({"value": true}),
+        json!(1.5),
+    ] {
+        let extra = json!({"materials": [{"name": "m", "doubleSided": value}]});
+        let gltf = serde_json::to_vec(&tri_gltf("b.bin", extra)).unwrap();
+        let vfs = vfs_of(&[("t.gltf", &gltf), ("b.bin", &bin)]);
+        let r = load_gltf(&vfs, "t.gltf");
+        assert!(matches!(r, Err(AssetError::Gltf(_))), "{value} -> {r:?}");
+    }
+}
+
+mod double_sided_fuzz {
+    use super::*;
+    use proptest::prelude::*;
+
+    /// Arbitrary JSON scalars and small containers for `doubleSided`.
+    fn json_value() -> impl Strategy<Value = serde_json::Value> {
+        prop_oneof![
+            Just(serde_json::Value::Null),
+            any::<bool>().prop_map(serde_json::Value::from),
+            any::<i64>().prop_map(serde_json::Value::from),
+            any::<f64>()
+                .prop_filter("finite", |f| f.is_finite())
+                .prop_map(serde_json::Value::from),
+            "\\PC{0,12}".prop_map(serde_json::Value::from),
+            prop::collection::vec(any::<bool>(), 0..3).prop_map(serde_json::Value::from),
+        ]
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 128, ..ProptestConfig::default() })]
+
+        /// REQ-VIS-001 / R11: any `doubleSided` value loads without panicking;
+        /// a bool is read as given and anything else is a `Gltf` error.
+        #[test]
+        fn req_vis_001_double_sided_random_values_never_panic(value in json_value()) {
+            let bin = tri_bin();
+            let extra = json!({"materials": [{"name": "m", "doubleSided": value.clone()}]});
+            let gltf = serde_json::to_vec(&tri_gltf("b.bin", extra)).unwrap();
+            let vfs = vfs_of(&[("t.gltf", &gltf), ("b.bin", &bin)]);
+            let r = load_gltf(&vfs, "t.gltf");
+            match value.as_bool() {
+                Some(b) => prop_assert_eq!(r.unwrap().materials[0].double_sided, b),
+                None => prop_assert!(matches!(r, Err(AssetError::Gltf(_))), "{} -> {:?}", value, r),
+            }
+        }
+    }
+}
