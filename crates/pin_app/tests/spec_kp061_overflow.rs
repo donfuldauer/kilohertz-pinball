@@ -306,7 +306,7 @@ fn req_lat_004_stall_uses_the_true_per_tick_drain() {
 }
 
 /// REQ-LAT-003: without a stamp source `received_sdl_ns == sdl_ts_ns`, and
-/// the CSV has 19 fields per row.
+/// the CSV has 20 fields per row (19 before `coil_tick`, #148).
 #[test]
 fn req_lat_003_no_stamp_source_defaults_received_to_timestamp() {
     let mut r = Rig::new(false);
@@ -317,7 +317,7 @@ fn req_lat_003_no_stamp_source_defaults_received_to_timestamp() {
     r.tick(end(2) - 100_000);
     let (_, csv) = r.finish(end(2) + 100_000);
     for line in event_lines(&csv) {
-        assert_eq!(line.split(',').count(), 19, "{line}");
+        assert_eq!(line.split(',').count(), 20, "{line}");
     }
     let rows = rows(&csv);
     assert_eq!(rows.len(), 20);
@@ -340,14 +340,16 @@ fn req_lat_003_csv_header_rows_round_trip_and_trailer() {
     let (collected, csv) = r.finish(end(2) + 7);
     let header = csv.lines().next().unwrap();
     assert!(
-        header.ends_with(",frames_to_photon,received_sdl_ns,first_eligible_tick,buffer_deferred"),
+        header.ends_with(
+            ",frames_to_photon,received_sdl_ns,first_eligible_tick,buffer_deferred,coil_tick"
+        ),
         "{header}"
     );
-    assert_eq!(header.split(',').count(), 19);
+    assert_eq!(header.split(',').count(), 20);
     let lines = event_lines(&csv);
     assert_eq!(lines.len(), 300);
     for line in &lines {
-        assert_eq!(line.split(',').count(), 19, "{line}");
+        assert_eq!(line.split(',').count(), 20, "{line}");
     }
     let parsed = CollectedTrace::parse(&csv).unwrap();
     assert_eq!(parsed.rows, collected.rows);
@@ -360,7 +362,7 @@ fn req_lat_003_csv_header_rows_round_trip_and_trailer() {
         csv.lines()
             .any(|l| l == format!("# run_end_ns={}", end(2) + 7))
     );
-    // A row with 18 fields is rejected by the app's parser.
+    // A row with 19 fields (one short) is rejected by the app's parser.
     let bad = csv.replacen(
         &lines[0].to_owned(),
         &lines[0][..lines[0].rfind(',').unwrap()],
