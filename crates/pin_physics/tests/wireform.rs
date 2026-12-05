@@ -368,6 +368,16 @@ fn guide_closest_point_on_a_rising_curve_matches_brute_force() {
 const SKIN: f32 = 1.0e-5;
 const BALL: f32 = 0.0135;
 
+/// Ratio of closing speed to speed below which a cast inside the skin cannot
+/// tell a grazing approach from sliding. The closest point ties in f32 with a
+/// curve sample up to a relative ~1.1e-3 along the wall (the tie tolerance in
+/// the doc of `NORMAL_TANGENT_SLACK` in `world/wireform.rs`; measured at about
+/// 1.1e-3 on an arc in DECISIONS.md "fix-wireform-flake"), and the normal
+/// toward that point tilts by as much. Below this ratio the cast treats the
+/// approach as sliding and may report the contact anywhere down to -SKIN, the
+/// sliding limit N1 (DECISIONS.md "2.1 — Hardening round"); KP-147 / #330.
+const TIE_TILT_CLOSING: f32 = 1.2e-3;
+
 /// Outcome of following a guide cast to its end, re-casting after every
 /// `Advance` exactly as a solver would.
 struct Resolved {
@@ -875,8 +885,11 @@ proptest! {
                 prop_assert!(closing > 0.0, "contact while moving away: {:?}", hit);
                 let gap_at = gap - closing * hit.time;
                 prop_assert!(gap_at <= SKIN + 2e-6, "gap at contact {}", gap_at);
-                prop_assert!(gap_at >= -2e-6, "contact after the wall: {}", gap_at);
-                prop_assert!(hit.time <= gap / closing + 1e-6 / closing);
+                // A closing too shallow for the cast to resolve inside the
+                // skin is sliding and may contact down to -SKIN (N1).
+                let floor = if closing > TIE_TILT_CLOSING * speed { 0.0 } else { -SKIN };
+                prop_assert!(gap_at >= floor - 2e-6, "contact after the wall: {}", gap_at);
+                prop_assert!(hit.time <= (gap - floor) / closing + 1e-6 / closing);
                 prop_assert!((hit.normal - Vec3::Y).length() < 1e-3);
             }
             None => {
@@ -1007,4 +1020,75 @@ fn guide_cast_straight_wall_sample_tie_is_not_late() {
         gap / closing
     );
     assert!((hit.normal - Vec3::Y).length() < 1e-3);
+}
+
+/// Follows a straight-wall graze from `prop_guide_cast_straight_wall`'s
+/// inputs and checks the sliding limit N1 (DECISIONS.md "2.1 — Hardening
+/// round"): wherever the cast stops, at a contact or at the end of the
+/// window, the ball is no deeper than the skin; a contact is never reported
+/// while separating (`resolve` asserts it) and has the wall's normal.
+/// Returns the analytic gap where the cast stopped and whether it was a
+/// contact.
+fn straight_graze_inside_skin(
+    gap: f32,
+    angle: f32,
+    speed: f32,
+    along: f32,
+    travel: f32,
+) -> (f32, bool) {
+    let g = straight_wall_x();
+    let start = v(along, BALL + gap, 0.0135);
+    let vel = v(libm::cosf(angle), libm::sinf(angle), 0.0) * speed;
+    let max_time = travel / speed;
+    let res = resolve(&g, start, BALL, vel, max_time);
+    let closing = -vel.y;
+    match res.hit {
+        Some(hit) => {
+            assert!(closing > 0.0, "contact while moving away: {hit:?}");
+            let gap_at = gap - closing * hit.time;
+            assert!(
+                gap_at >= -SKIN - 2e-6,
+                "contact past the sliding limit (N1): gap {gap_at} at {} s",
+                hit.time
+            );
+            assert!(gap_at <= SKIN + 2e-6, "gap at contact {gap_at}");
+            assert!((hit.normal - Vec3::Y).length() < 1e-3);
+            (gap_at, true)
+        }
+        None => {
+            let gap_end = gap - closing * max_time;
+            assert!(
+                gap_end >= -SKIN - 2e-6,
+                "free past the sliding limit (N1): end gap {gap_end}"
+            );
+            (gap_end, false)
+        }
+    }
+}
+
+/// KP-147 / #330, CI regression (aarch64-apple-darwin, also on x86_64):
+/// touching the wall and closing in at 1.3e-4 rad. The start ties in f32
+/// with a quarter sample, the normal toward it tilts by 1.55e-4 rad and the
+/// raw rate reads as separating; the in-skin step took 2.1 s and the contact
+/// came 13.9 µm into the wall, past the -10 µm sliding limit (N1).
+#[test]
+fn guide_cast_straight_graze_inside_skin_ci_input_stops_at_the_limit() {
+    let (gap_at, contact) =
+        straight_graze_inside_skin(0.0, -0.000_131_151_04, 0.05, 0.687_502_1, 0.162_843_61);
+    assert!(contact, "closing in for 1.1 s within the window: {gap_at}");
+}
+
+/// KP-147 / #330: the same sample tie at 11.5 m/s; the cast returned no
+/// contact while the ball ended 12.6 µm into the wall, past the sliding
+/// limit (N1).
+#[test]
+fn guide_cast_straight_graze_inside_skin_fast_is_not_missed() {
+    straight_graze_inside_skin(0.0, -9.900_774e-5, 11.541_877, 0.337_502_66, 0.127_675_25);
+}
+
+/// KP-147 / #330: the same sample tie at 30.7 m/s; the contact came 13.4 µm
+/// into the wall, past the sliding limit (N1).
+#[test]
+fn guide_cast_straight_graze_inside_skin_very_fast_stops_at_the_limit() {
+    straight_graze_inside_skin(0.0, -8.877_867_4e-5, 30.658_44, 0.662_502_65, 0.176_846_64);
 }
