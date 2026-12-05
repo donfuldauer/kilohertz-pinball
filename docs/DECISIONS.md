@@ -13770,3 +13770,111 @@ is cheap to make. The full soak length was practical, so it needed no shorter fa
 - Use `pin_web::fixtures` to build bundles and recordings. Rejected: that is code under test.
 - Use only the committed recordings. Rejected: the brief asks for the tests' own recordings. The
   committed recordings are still replayed as extra opaque inputs.
+
+## #179 KP-085 — frame guard, owed ticks and the latched too-slow signal
+
+**Decision:** `FrameLoop::frame` reads the injected clock once before the first due tick (`t0`)
+and once after every tick. When `clock − t0 ≥ 8 ms` and ticks of the frame remain, the frame
+stops. A frame with due ticks always runs at least one tick, so at most one tick runs past 8 ms.
+The unrun ticks are *owed*: they are not dropped and not counted in `dropped_total`. They stay
+due, because the next frame recomputes `due` from the epoch, and the 50-tick cap applies again
+there. A NaN clock reading also stops the frame. A frame is *throttled* if the guard stopped it
+or the cap dropped ticks. The first throttled frame of a run records its rAF time `T0`. When
+`raf − T0 ≥ 2000 ms`, `too_slow` is set and stays set until a non-throttled frame (including a
+frame with 0 due ticks), a hidden frame or a hide/resume. Then the page shows "rules too slow".
+
+**Rationale:** This is REQ-WEB-018 as the brief states it. Owed ticks keep simulated time tied to
+the wall clock without making a dropped-tick decision before the cap does. The latch keeps the
+page message from flickering when an occasional frame finishes under 8 ms. Neither the guard nor
+the cap changes what a tick computes. `impl_frame_guard.rs` drives the real CI fixture through
+guard-stopped and capped frames and gets the headless replay's digests on every executed tick.
+
+**Alternatives:**
+- Drop the guard's unrun ticks at once. Rejected: that counts as dropped time that the next
+  frame could still run.
+- Clear `too_slow` on the first frame under 2 s. Rejected: the message would flicker.
+
+## #179 KP-085 — dropped time and the epoch on the web
+
+**Decision:** When a frame has more than 50 due ticks, `dropped = due − 50`.
+`epoch_ns += dropped · TICK_NS`, exactly as the native `SimLoop::skip_ticks`, and the tick counter
+does not advance. Resuming a hidden tab takes `epoch_ns = now_ns − tick · TICK_NS` (saturating),
+so hidden time is neither run nor counted as dropped. Inputs are gated on their raw
+`event.timeStamp` against `epoch + k · TICK_NS` and reach the step re-stamped as `raw − epoch`
+(REQ-LAT-004). So an event stamped in dropped or hidden time is applied by the next executed tick.
+
+**Rationale:** The native REQ-LAT-004 entry already decides this for `SimLoop`. The web loop uses
+the same rule on the `performance.now()` clock, so the step sees the same tick clock on every
+platform.
+
+**Alternatives:** Keep the epoch and let the tick counter jump over dropped ticks. Rejected: the
+recorded tick numbers would no longer be consecutive, and replay digests are per tick.
+
+## #179 KP-085 — the no-JIT line: 100 us per tick
+
+**Decision:** `judge_speed(ticks, elapsed_ms)` returns `NoJit` when
+`elapsed_ms · 1000 / ticks > 100` (exactly 100 is `Jit`). `ticks == 0`, a NaN or a negative
+elapsed time give `Jit`, because there is no measurement. The fixture replay inside the
+self-test is the timed run, and `us_per_tick = elapsed_ms · 1000 / 10 000`.
+
+**Rationale:** Engines with a JIT run the sim at about 6-8 us per tick. An engine without a JIT
+runs it at 265-330 us per tick (41-52 times slower). A line at 100 us has more than a 10× margin
+from the JIT case and more than 2.5× from the no-JIT case. Without a measurement, the engine is
+not called unsupported.
+
+**Alternatives:** Detect the engine from the user agent. Rejected: the engine's speed is what
+matters, and a user-agent string does not show it.
+
+## #179 KP-085 — glam_ops port and constants
+
+**Decision:** `selftest::glam_ops` ports the S1 `glam_ops(200_000)` probe with the same input
+stream and the same 15 operations, but runs them through the simulation's portable code. Quats
+use `pin_physics::quat_ops` and `integrate_orientation`, `min`/`max` use `pin_core::fmath`, and
+the `Vec4`/`Mat4` operations are plain `f32` code with glam's SSE2 grouping. Floats are hashed
+with `Fnv64::write_f32`, which makes NaNs canonical. Measured natively on x86_64 on main, 14 of
+the 15 digests equal the spike's `+simd128` constants. `vec4_min_max` is
+`2865c280c17f7e51` natively; the spike measured `b968422b2e284151`. Cause: the spike called
+glam's wasm `Vec4::min`/`max`, which lower to `f32x4.pmin`/`pmax`. On a ±0 tie those return the
+first operand, while SSE2 `minps`/`maxps` and `pin_core::fmath` return the second. A native
+check with `pmin`/`pmax` semantics reproduces `b968422b2e284151` exactly. `EXPECTED_GLAM_OPS`
+embeds the native value.
+
+**Rationale:** The self-test checks that the browser computes the simulation's bits, and the
+simulation uses `fmath`, not glam's SIMD `min`/`max`. The portable code gives the same bits on
+x86_64, aarch64 (the macOS CI runs the native tests) and wasm32 with or without `simd128`. Using
+glam's SIMD types directly would fail the native test on aarch64 (NEON).
+
+**Alternatives:**
+- Use glam `Vec4`/`Mat4`/`Quat` operators as the spike did. Rejected: the bits differ per target
+  (NEON), and the simulation bans those types.
+- Embed the spike's `vec4_min_max`. Rejected: no native build gives it.
+
+## #179 KP-085 — glam_ops dependencies
+
+**Decision:** `pin_web` gains the normal dependencies `pin_physics` (path), `glam` and `libm`
+(workspace pins). These are in addition to the `pin_input` dev-dependency that the brief allows.
+
+**Rationale:** The operation digests have to run the simulation's own math, and `pin_web` cannot
+reach `pin_physics::quat_ops`, glam `Vec3` or `libm` any other way. `pin_sim` does not re-export
+them. All three crates were already in `pin_web`'s dependency graph through `pin_sim`, at the same
+pins, so no new crate enters the build and only `Cargo.lock`'s dependency list for `pin_web`
+changes.
+
+**Alternatives:** Re-implement every operation without glam or libm. Rejected: the check would
+then not exercise the code the simulation runs.
+
+## #179 KP-085 — self-test fixture and Lua stack check
+
+**Decision:** `src/selftest/fixture/` embeds the CI fixture bundle (`fixtures::replay_table_zip`)
+and its 10 000-tick input recording (`fixtures::ci_recording`). A native test regenerates both
+and asserts byte equality; `PIN_WEB_BLESS=1` rewrites them. `lua_cstack_check` re-runs case
+`cstack_pcall_nest` the way `headless::corpus` runs it (same plan, digest and fields) in
+`selftest::cstack`. The corpus runner and case table are private to `headless`, and running the
+whole 79-case corpus at page start would be too slow. Each of the two runs gets a fresh Lua
+state. A panic counts as `Fail`. A wasm trap is reported by the page script as `INSUFFICIENT`.
+
+**Rationale:** The self-test has to run without network or file access, and the byte-equality
+test keeps the embedded copy from drifting from the generator.
+
+**Alternatives:** Fetch the fixture at runtime. Rejected: that makes the self-test depend on the
+network.
