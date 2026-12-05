@@ -5,6 +5,8 @@
 # primitive). Produced from the unmodified main-branch generator, never from this branch.
 # #279 (REQ-VIS-006 table geometry, constants only): the apex_circuit, greybox and sky_deck
 # lines re-baselined from the same (unchanged) generator on the fixed tables/<name> sources.
+# #328 (Gate A2 A2.3b, constants only): the sky_deck table.toml line and its lower-flipper
+# and inlane-wall nodes re-baselined the same way after the lower-flipper geometry change.
 mech_kit table.toml 4763 feb12471452fc3db
 mech_kit node 0 floor 0187673fd508dc00
 mech_kit node 1 walls[0] 7b4a4eb3314b51dd
@@ -215,7 +217,7 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 14340 f0938cb393666981
+sky_deck table.toml 14340 52fec977887d0158
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] 0e529ee9012cc3d6
 sky_deck node 2 decks[1] 1361ce29301c789f
@@ -223,8 +225,8 @@ sky_deck node 3 decks[2] bb94ce61b24be657
 sky_deck node 4 walls[0] 06e7a9b5ff7934d3
 sky_deck node 5 walls[1] 3aafa7e8d1138e28
 sky_deck node 6 walls[2] c8011f320bbec3b9
-sky_deck node 7 walls[3] e651ceb2574ef0d6
-sky_deck node 8 walls[4] eb9c37fe5c944899
+sky_deck node 7 walls[3] 91c51eb4692b10ae
+sky_deck node 8 walls[4] 88bfaced7bc0f50d
 sky_deck node 9 walls[5] bbfd4823334a33a0
 sky_deck node 10 walls[6] 3a05e8748f7ea233
 sky_deck node 11 walls[7] 65ba7db2a160f0a2
@@ -243,8 +245,8 @@ sky_deck node 23 ramps[0] 0eaabd8fff54fa83
 sky_deck node 24 visual:walls[0] 5fa2cfafa0323fa4
 sky_deck node 25 visual:walls[1] ac8e3941d5e2df35
 sky_deck node 26 visual:walls[2] a58f0091a3beccba
-sky_deck node 27 visual:walls[3] b2b3d883b4913bcb
-sky_deck node 28 visual:walls[4] 8cd6a68e15d6e352
+sky_deck node 27 visual:walls[3] e650278696b1ef83
+sky_deck node 28 visual:walls[4] 1adda1bf9e10d9fe
 sky_deck node 29 visual:walls[5] 253ac98b63f95355
 sky_deck node 30 visual:walls[6] 8110700b8610821c
 sky_deck node 31 visual:walls[7] 4803bac06dcd7887
@@ -274,12 +276,12 @@ sky_deck node 54 visual:deck_bank_back 8ed7a7d1c5d81686
 sky_deck node 55 visual:deck_bank_cap e92904b55075ffe9
 sky_deck node 56 visual:tablegen:lanes[0].left 776f1b57939ca6df
 sky_deck node 57 visual:tablegen:lanes[0].right f14b3c9d39fd4eb0
-sky_deck node 58 visual:flipper:lower_left 30c6e99fc9f7b30e
-sky_deck node 59 visual:flipper:lower_left#rubber 3488692fc7cd0895
-sky_deck node 60 visual:flipper:lower_left#shaft 0f091e584c36c89b
-sky_deck node 61 visual:flipper:lower_right 582f22431bb9d107
-sky_deck node 62 visual:flipper:lower_right#rubber 89d6df21f0e81f74
-sky_deck node 63 visual:flipper:lower_right#shaft 50aecc2de7cc89bf
+sky_deck node 58 visual:flipper:lower_left 93d74b6a06a56bbe
+sky_deck node 59 visual:flipper:lower_left#rubber d22e0d56dbe93a7d
+sky_deck node 60 visual:flipper:lower_left#shaft ba82d73c758f442d
+sky_deck node 61 visual:flipper:lower_right 2bb6157976242187
+sky_deck node 62 visual:flipper:lower_right#rubber 3fb621ff4e94a7b4
+sky_deck node 63 visual:flipper:lower_right#shaft 9be427bed5c17bf2
 sky_deck node 64 visual:flipper:upper_right d4be2ce316891825
 sky_deck node 65 visual:flipper:upper_right#rubber fc2c3f85acfda616
 sky_deck node 66 visual:flipper:upper_right#shaft cb49c5e2951e3703
