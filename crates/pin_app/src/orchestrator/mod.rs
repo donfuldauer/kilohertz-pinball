@@ -71,9 +71,9 @@ pub use table::{
 };
 pub use threads::{
     AudioConfig, AudioStats, ClosePolicy, DropMonitor, FLIPPER_LINE_COLOR, HUD_REFRESH_NS,
-    MAX_DEVICE_REBUILD_ATTEMPTS, OrchestratorStats, RenderConfig, RenderGpu, RunExit, RunLimits,
-    StatsSnapshot, Threads, ThreadsConfig, debug_view_hooks, default_ball_radius, monotonic_now_ns,
-    spawn_threads,
+    MAX_DEVICE_REBUILD_ATTEMPTS, OrchestratorStats, RUN_START_MARKER, RenderConfig, RenderGpu,
+    RunExit, RunLimits, StatsSnapshot, Threads, ThreadsConfig, debug_view_hooks,
+    default_ball_radius, monotonic_now_ns, spawn_threads,
 };
 pub use view::{
     DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals,
@@ -307,6 +307,13 @@ impl<S: SimStep> SimLoop<S> {
     /// applied, in the next executed tick; after [`skip_ticks`](Self::skip_ticks)
     /// the same holds for an event stamped inside the dropped time. With
     /// epoch 0 the re-stamp is the identity.
+    ///
+    /// **Scheduler batch.** One call is one batch: the real-time sim thread
+    /// calls it once per wake with every tick then due. An installed
+    /// latency trace ([`set_latency_trace`](Self::set_latency_trace)) keeps
+    /// a stall window across the ticks of one call; a late first tick of
+    /// the next call starts a new window and never extends the old one
+    /// (REQ-LAT-004, [`trace::SimTraceWriter::begin_tick`]).
     pub fn run_ticks(&mut self, n: u32) {
         self.run_ticks_inner(n, None::<(&mut LoopProfiler, &mut fn() -> u64)>);
     }
@@ -339,13 +346,15 @@ impl<S: SimStep> SimLoop<S> {
         n: u32,
         mut probe: Option<(&mut LoopProfiler, &mut C)>,
     ) {
-        for _ in 0..n {
+        for i in 0..n {
             self.tick += 1;
             let end = tick_end_ns(self.epoch_ns, self.tick);
             // The SDL clock at the start of this (the applying) tick.
             let start = probe.as_mut().map_or(0, |(_, clock)| clock());
             if let Some(t) = self.trace.as_mut() {
-                t.begin_tick(end, &self.snapshot);
+                // One call is one scheduler batch: its first tick is the
+                // batch boundary the trace's stall window resets on.
+                t.begin_tick(end, i == 0, &self.snapshot);
             }
             self.inputs.clear();
             while !self.inputs.is_full() {
@@ -1135,5 +1144,54 @@ mod late_trace_tests {
         );
         assert_eq!(r.drain_sdl_ns, drain1, "the stall ends at tick 1's drain");
         assert_eq!(r.prev_tick_end_sdl_ns, tick_end_ns(EPOCH, 1));
+    }
+
+    /// REQ-LAT-003, REQ-LAT-004, gate review round 14 (thread
+    /// r4713880938): an epoch change between two executed ticks keeps the
+    /// writer's marks, and the next `run_ticks` call is a new scheduler
+    /// batch. Tick 1 drains 20 ms after the sim start (a stall); after the
+    /// epoch change the next batch (ticks 2..=21) starts 3 ms after tick
+    /// 1's drain, late itself: a new stall whose
+    /// window starts at tick 1's drain (not the new epoch: the marks were
+    /// kept). A press stamped in tick 1's stall and applied by tick 2 is not
+    /// in the new batch's window (no 20 ms allowance carried over); one
+    /// stamped in the new window and applied by a later tick of the batch
+    /// is.
+    #[test]
+    fn req_lat_004_late_batch_after_an_epoch_change_starts_its_own_window() {
+        let (mut tx, mut l) = new_loop();
+        l.set_epoch_ns(EPOCH);
+        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        l.set_latency_trace(sim);
+        // Tick 1 drains 20 ms after the sim start: a stall.
+        let drain1 = EPOCH + 20_000_000;
+        NOW.with(|c| c.set(drain1));
+        l.run_ticks(1);
+        // A new epoch 0.5 ms later, mid-run: tick 2 ends at e2 + 2 ms.
+        let e2 = EPOCH + 500_000;
+        l.set_epoch_ns(e2);
+        assert_eq!(tick_end_ns(e2, 2), EPOCH + 2_500_000);
+        for stamp in [EPOCH + 2_000_000, EPOCH + 21_000_000] {
+            tx.push(InputEvent::button(stamp, CabinetInput::LeftFlipper, true))
+                .unwrap();
+        }
+        let drain2 = drain1 + 3_000_000;
+        NOW.with(|c| c.set(drain2));
+        l.run_ticks(20);
+        let t = c.collect(0);
+        let rows: Vec<(u64, bool, u64, u64)> = t
+            .rows
+            .iter()
+            .map(|r| {
+                let i = &r.input;
+                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![(2, false, drain1, drain2), (21, true, drain1, drain2)]
+        );
+        assert_eq!(t.rows[0].input.prev_tick_end_sdl_ns, tick_end_ns(EPOCH, 1));
+        assert_eq!(t.rows[1].input.apply_tick_end_sdl_ns, tick_end_ns(e2, 21));
     }
 }

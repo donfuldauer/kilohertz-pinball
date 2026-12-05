@@ -198,7 +198,8 @@ fn frames(n: u64) -> Vec<Frame> {
 
 /// Fills `frame` / `frames_to_photon` of the rows from the frame table the
 /// way the app joins them (the first frame with a snapshot tick in
-/// `[move_tick, release_tick]`); the run ends at the last frame's present.
+/// `[move_tick, release_tick]`, `[move_tick, release_tick)` after a
+/// same-tick re-press); the run ends at the last frame's present.
 fn joined(rows: Vec<Row>, frames: Vec<Frame>) -> Trace {
     let run_end_ns = frames.last().map_or(T0, |f| f.present_ns);
     joined_until(rows, frames, run_end_ns)
@@ -206,7 +207,7 @@ fn joined(rows: Vec<Row>, frames: Vec<Frame>) -> Trace {
 
 /// [`joined`] with an explicit `run_end_ns`.
 fn joined_until(mut rows: Vec<Row>, frames: Vec<Frame>, run_end_ns: u64) -> Trace {
-    let releases = verdict::release_ticks(&rows);
+    let releases = verdict::release_bounds(&rows);
     for (r, release) in rows.iter_mut().zip(releases) {
         if let Some(m) = r.move_tick
             && let Some(f) = verdict::frame_showing(&frames, m, release)
@@ -1242,7 +1243,7 @@ fn req_lat_003_parser_is_strict_about_headers_and_trailer() {
     set_now(T0);
     sim.start(T0);
     let snap = FrameStateSnapshot::default();
-    sim.begin_tick(T0 + TICK_NS, &snap);
+    sim.begin_tick(T0 + TICK_NS, true, &snap);
     sim.delivered(
         1,
         &InputEvent::button(T0 + 300_000, CabinetInput::LeftFlipper, true),
@@ -1610,7 +1611,7 @@ fn req_lat_003_text_round_trip_and_report() {
     set_now(T0);
     sim.start(T0);
     let snap = FrameStateSnapshot::default();
-    sim.begin_tick(T0 + TICK_NS, &snap);
+    sim.begin_tick(T0 + TICK_NS, true, &snap);
     sim.delivered(
         1,
         &InputEvent::button(T0 + 300_000, CabinetInput::LeftFlipper, true),
@@ -3497,7 +3498,7 @@ fn req_lat_002_harness_preflight_replaces_stale_artifacts() {
         seed: 1,
         frame_interval_ms: 125,
     };
-    let e = driver::preflight(&cfg, &|_| true).unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     assert!(e.starts_with("no grey-box bundle at "), "{e}");
     let summary = std::fs::read_to_string(out.join("summary.txt")).unwrap();
     assert!(
@@ -3517,7 +3518,8 @@ fn req_lat_002_harness_preflight_replaces_stale_artifacts() {
         out_dir: fresh.clone(),
         ..cfg
     };
-    let e = driver::preflight(&cfg, &|t| t != "xdotool").unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|t| t != "xdotool")
+        .unwrap_err();
     assert!(e.starts_with("xdotool not found"), "{e}");
     let summary = std::fs::read_to_string(fresh.join("summary.txt")).unwrap();
     assert!(
@@ -3617,7 +3619,7 @@ fn req_lat_001_harness_app_path_is_resolved_once_for_check_and_launch() {
         e.starts_with(&format!("starting {}: ", cwd.join(&name).display())),
         "{e}"
     );
-    let e = driver::preflight(&raw, &|_| true).unwrap_err();
+    let e = driver::preflight(&raw, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     assert_eq!(e, format!("no app binary at {}", cwd.join(&name).display()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3715,7 +3717,7 @@ fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
     std::fs::create_dir_all(out.join("frame_x.png")).unwrap();
     std::fs::write(out.join("latency_trace.csv"), "old").unwrap();
     let cfg = passing_cfg(&dir, out.clone());
-    let e = driver::preflight(&cfg, &|_| true).unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     let stuck = out.join("frame_x.png");
     assert!(
         e.contains(&format!("removing {}: ", stuck.display())),
@@ -3737,7 +3739,7 @@ fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
     let out = dir.join("out_summary");
     std::fs::create_dir_all(out.join("summary.txt")).unwrap();
     let cfg = passing_cfg(&dir, out.clone());
-    let e = driver::preflight(&cfg, &|_| true).unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     let path = out.join("summary.txt");
     assert!(
         e.starts_with(&format!("removing {}: ", path.display())),
@@ -3754,11 +3756,11 @@ fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
     // Nothing old (absent artifacts are fine) and removable old artifacts.
     let out = dir.join("out_clean");
     let cfg = passing_cfg(&dir, out.clone());
-    driver::preflight(&cfg, &|_| true).unwrap();
+    driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap();
     for f in ["summary.txt", "pin_app_stderr.log", "frame_0_rest.png"] {
         std::fs::write(out.join(f), "verdict: PASS\n").unwrap();
     }
-    driver::preflight(&cfg, &|_| true).unwrap();
+    driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap();
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3815,7 +3817,10 @@ fn req_lat_002_harness_self_check_failure_replaces_a_stale_pass() {
     std::fs::write(out.join("frame_1_left_held.png"), "old").unwrap();
     let cfg = passing_cfg(&dir, out.clone());
     let why = "bounded runner: spawning \"sleep\": No such file or directory";
-    let e = driver::prepare(&cfg, &|_| true, &|| Err(why.to_owned())).unwrap_err();
+    let e = driver::prepare(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true, &|| {
+        Err(why.to_owned())
+    })
+    .unwrap_err();
     assert!(e.contains(why), "{e}");
     let summary = std::fs::read_to_string(out.join("summary.txt")).unwrap();
     assert!(
@@ -3826,7 +3831,10 @@ fn req_lat_002_harness_self_check_failure_replaces_a_stale_pass() {
     assert!(!out.join("frame_1_left_held.png").exists());
     // A passing self-check: the cleaned directory stays empty.
     std::fs::write(out.join("summary.txt"), "verdict: PASS\n").unwrap();
-    driver::prepare(&cfg, &|_| true, &|| Ok(())).unwrap();
+    driver::prepare(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true, &|| {
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -4541,4 +4549,305 @@ proptest! {
     ) {
         kp094_check_no_short_hold(seed, span, frame_ms, cost, slips, oversleep)?;
     }
+}
+
+// ---------------------------------------------------------------------------
+// Gate review round 14 (#246): check b's same-tick re-press, check d's
+// event_seq continuity, the driver's run-start deadlines and display choice.
+
+/// A left-flipper row at tick `tick` (stamped 0.5 ms before its end, on
+/// time), `down` a press or a release; a release has no move or coil tick.
+fn left_row(seq: u64, tick: u64, down: bool) -> Row {
+    let mut r = press(seq, T0 + tick * TICK_NS - 500_000, 500_000);
+    assert_eq!(r.apply_tick, tick);
+    r.down = down;
+    if !down {
+        r.move_tick = None;
+        r.coil_tick = None;
+    }
+    r
+}
+
+/// Press A (tick 100, bat moved in tick 102), its release in tick 105 and,
+/// when `re_press_tick` is given, a press B of the same input in that tick;
+/// A claims frame 1, whose snapshot is tick 105. Check b's verdict on it.
+fn re_press_case(re_press_tick: Option<u64>) -> verdict::Verdict {
+    let mut a = left_row(0, 100, true);
+    a.move_tick = Some(102);
+    let mut rows = vec![a, left_row(1, 105, false)];
+    if let Some(t) = re_press_tick {
+        let mut b = left_row(2, t, true);
+        b.move_tick = Some(t);
+        rows.push(b);
+    }
+    let frames = vec![
+        Frame {
+            frame: 0,
+            snap_tick: 90,
+            present_ns: T0 + 50 * TICK_NS,
+        },
+        Frame {
+            frame: 1,
+            snap_tick: 105,
+            present_ns: T0 + 110 * TICK_NS,
+        },
+        Frame {
+            frame: 2,
+            snap_tick: 120,
+            present_ns: T0 + 125 * TICK_NS,
+        },
+    ];
+    // A's claim: frame 1 (snapshot tick 105), one frame after the press.
+    rows[0].frame = Some(1);
+    rows[0].frame_snap_tick = Some(105);
+    rows[0].present_ns = Some(T0 + 110 * TICK_NS);
+    rows[0].frames_to_photon = Some(1);
+    if let Some(b) = rows.get_mut(2) {
+        b.frame = Some(if b.apply_tick == 105 { 1 } else { 2 });
+        let f = &frames[b.frame.unwrap() as usize];
+        b.frame_snap_tick = Some(f.snap_tick);
+        b.present_ns = Some(f.present_ns);
+        b.frames_to_photon = Some(verdict::raw_frames(&frames, b.sdl_ts_ns, f.frame));
+    }
+    let t = Trace {
+        rows,
+        frames,
+        overflows: 0,
+        run_end_ns: T0 + 60_000 * TICK_NS,
+    };
+    evaluate(&t, &ok_shutdown_for(&t), &params())
+}
+
+/// REQ-LAT-001 (gate review round 14, thread r4713880969): press A moves in
+/// tick 102 and is released and re-pressed in tick 105; the tick-105
+/// snapshot belongs to the re-press, so check b rejects A's claim of the
+/// frame that drew it. Without a re-press in that tick (none, or one in
+/// tick 106) the release tick stays eligible and A's claim passes.
+#[test]
+fn req_lat_001_check_b_rejects_a_frame_owned_by_a_same_tick_re_press() {
+    let v = re_press_case(Some(105));
+    assert!(!v.b.passed(), "{:?}", v.b);
+    assert_eq!(v.b.failures.len(), 1, "{:?}", v.b);
+    let f = &v.b.failures[0];
+    assert!(f.starts_with("press #0 "), "{f}");
+    assert!(
+        f.contains("not a frame drawn while held")
+            && f.contains("release tick Some(105) (re-pressed in that tick)")
+            && f.contains("first candidate None"),
+        "{f}"
+    );
+    for later in [None, Some(106)] {
+        let v = re_press_case(later);
+        assert!(v.b.passed(), "re-press {later:?}: {:?}", v.b);
+    }
+}
+
+/// REQ-LAT-001 (thread r4713880969): the release bounds carry the same-tick
+/// re-press flag, and both candidate checks use it: `frame_showing` skips
+/// the release tick's frame after a same-tick re-press and keeps it
+/// otherwise.
+#[test]
+fn req_lat_001_release_bounds_carry_the_same_tick_re_press() {
+    use verdict::ReleaseBound;
+    let mut rows = vec![
+        left_row(0, 100, true),
+        left_row(1, 105, false),
+        left_row(2, 105, true),
+    ];
+    let b = verdict::release_bounds(&rows);
+    let re = Some(ReleaseBound {
+        tick: 105,
+        re_pressed: true,
+    });
+    assert_eq!(b, vec![re, None, None]);
+    assert_eq!(verdict::release_ticks(&rows), vec![Some(105), None, None]);
+    let fr = vec![
+        Frame {
+            frame: 0,
+            snap_tick: 105,
+            present_ns: T0 + 110 * TICK_NS,
+        },
+        Frame {
+            frame: 1,
+            snap_tick: 120,
+            present_ns: T0 + 125 * TICK_NS,
+        },
+    ];
+    assert_eq!(verdict::frame_showing(&fr, 102, re), None);
+    assert!(!ReleaseBound::admits(re, 105));
+    assert!(ReleaseBound::admits(re, 104));
+    // The re-press one tick later, or a press of another input in the
+    // release tick: the release tick stays eligible.
+    rows[2] = left_row(2, 106, true);
+    let held = Some(ReleaseBound {
+        tick: 105,
+        re_pressed: false,
+    });
+    assert_eq!(verdict::release_bounds(&rows)[0], held);
+    rows[2] = left_row(2, 105, true);
+    rows[2].input = "right_flipper".into();
+    assert_eq!(verdict::release_bounds(&rows)[0], held);
+    assert_eq!(
+        verdict::frame_showing(&fr, 102, held).map(|f| f.frame),
+        Some(0)
+    );
+    assert!(ReleaseBound::admits(None, u64::MAX));
+}
+
+/// REQ-LAT-003 (gate review round 14, thread r4713880973): without
+/// reported overflows a trace whose `event_seq` skips an interior id (a
+/// lost release) fails check d naming the first missing id; with an
+/// overflow reported the numbering is not checked (the overflow already
+/// fails); a duplicate id is reported as unexpected; an empty event table
+/// is not a numbering error.
+#[test]
+fn req_lat_003_check_d_requires_contiguous_event_seq() {
+    let rows = vec![
+        left_row(0, 100, true),
+        left_row(2, 300, true),
+        left_row(3, 400, false),
+    ];
+    let mut t = joined(rows, frames(600));
+    t.run_end_ns = T0 + 60_000 * TICK_NS;
+    let v = evaluate(&t, &OK_SHUTDOWN, &params());
+    let seq_failures: Vec<&String> =
+        v.d.failures
+            .iter()
+            .filter(|f| f.contains("event_seq"))
+            .collect();
+    assert_eq!(seq_failures.len(), 1, "{:?}", v.d);
+    assert!(
+        seq_failures[0].starts_with("event_seq 1 missing (row 1 has event_seq 2)"),
+        "{:?}",
+        v.d
+    );
+    // Contiguous: no numbering failure (and check d passes).
+    let mut ok = t.clone();
+    ok.rows[1].seq = 1;
+    ok.rows[2].seq = 2;
+    let v = evaluate(&ok, &OK_SHUTDOWN, &params());
+    assert!(v.d.passed(), "{:?}", v.d);
+    // With an overflow reported the numbering is not checked.
+    let mut lossy = t.clone();
+    lossy.overflows = 1;
+    let v = evaluate(&lossy, &OK_SHUTDOWN, &params());
+    assert!(!v.d.passed());
+    assert!(
+        v.d.failures.iter().all(|f| !f.contains("event_seq")),
+        "{:?}",
+        v.d
+    );
+    // A duplicate id, a numbering that does not start at 0, an empty table.
+    ok.rows[2].seq = 1;
+    assert_eq!(
+        verdict::event_seq_gap(&ok.rows).as_deref(),
+        Some("unexpected event_seq 1 at row 2 (expected 2): a duplicate or out-of-order event row")
+    );
+    ok.rows[0].seq = 5;
+    assert!(
+        verdict::event_seq_gap(&ok.rows)
+            .unwrap()
+            .starts_with("event_seq 0 missing (row 0 has event_seq 5)")
+    );
+    assert_eq!(verdict::event_seq_gap(&[]), None);
+}
+
+proptest! {
+    /// REQ-LAT-003: `event_seq_gap` accepts exactly the numberings `0..n`
+    /// and otherwise names the first row whose id is not its position.
+    #[test]
+    fn req_lat_003_event_seq_gap_names_the_first_bad_row(
+        seqs in proptest::collection::vec(0u64..12, 0..12)
+    ) {
+        let rows: Vec<Row> = seqs.iter().map(|&s| Row { seq: s, ..Row::default() }).collect();
+        let first_bad = seqs.iter().enumerate().position(|(i, &s)| s != i as u64);
+        match (verdict::event_seq_gap(&rows), first_bad) {
+            (None, None) => {}
+            (Some(msg), Some(i)) => prop_assert!(msg.contains(&format!("row {i}")), "{msg}"),
+            (got, want) => prop_assert!(false, "{got:?} vs first bad row {want:?}"),
+        }
+    }
+}
+
+/// REQ-LAT-001 (gate review round 14, thread r4713880956): the press cutoff
+/// and the exit grace are measured from the app's run start, not the spawn.
+/// The finding's numbers: setup takes 65 s, the run 60 s; the press cutoff
+/// is 123.5 s after the spawn (not 58.5 s) and the app is not killed at
+/// 120 s, before its run ends at 125 s, but only after 185 s. Injected
+/// times only (R6).
+#[test]
+fn req_lat_001_harness_deadlines_from_the_run_start() {
+    use driver::{EXIT_MARGIN, PRESS_END_MARGIN, RunDeadlines};
+    use std::time::Duration;
+    let s = Duration::from_secs;
+    let d = RunDeadlines::new(s(65), 60_000);
+    assert_eq!(d.press_end, s(125) - PRESS_END_MARGIN);
+    assert_eq!(d.press_end, Duration::from_millis(123_500));
+    assert_eq!(d.exit_deadline, s(125) + EXIT_MARGIN);
+    // The first frame at 66 s: 57.5 s of presses remain.
+    assert_eq!(d.press_span(s(66)), Duration::from_millis(57_500));
+    assert!(
+        !d.exit_overdue(s(120)),
+        "killed before the app's own run ended"
+    );
+    assert!(!d.exit_overdue(s(185)));
+    assert!(d.exit_overdue(s(185) + Duration::from_nanos(1)));
+    // A run start at the spawn keeps the old arithmetic.
+    let z = RunDeadlines::new(Duration::ZERO, 60_000);
+    assert_eq!(z.press_end, Duration::from_millis(58_500));
+    assert_eq!(z.press_span(s(66)), Duration::ZERO);
+    // Saturating: a run shorter than the margin has no press time; huge
+    // values never overflow.
+    let short = RunDeadlines::new(s(1), 1_000);
+    assert_eq!(short.press_end, Duration::from_millis(500));
+    let huge = RunDeadlines::new(Duration::MAX, u64::MAX);
+    assert_eq!(huge.exit_deadline, Duration::MAX);
+    assert_eq!(
+        driver::RUN_START_MARKER,
+        "pin_app: latency trace: run started"
+    );
+    assert_eq!(
+        driver::RUN_START_MARKER,
+        pin_app::orchestrator::RUN_START_MARKER,
+        "the driver waits for the line the app prints"
+    );
+}
+
+/// REQ-LAT-001 (gate review round 14, thread r4713880953): the display is
+/// chosen once from `DISPLAY` (set: used as is; unset or empty: the driver
+/// starts Xvfb) and Xvfb is a required tool only when the driver starts
+/// it; the other tools are always required.
+#[test]
+fn req_lat_001_harness_requires_xvfb_only_when_it_starts_it() {
+    use driver::{DisplayChoice, missing_tool};
+    let existing = DisplayChoice::from_env(Some(":7"));
+    assert_eq!(existing, DisplayChoice::Existing(":7".into()));
+    assert_eq!(DisplayChoice::from_env(None), DisplayChoice::StartXvfb);
+    assert_eq!(DisplayChoice::from_env(Some("")), DisplayChoice::StartXvfb);
+    let no_xvfb = |t: &str| t != "Xvfb";
+    let all = |_: &str| true;
+    // DISPLAY set: Xvfb absent or present, nothing is missing.
+    assert_eq!(missing_tool(&existing, &no_xvfb), None);
+    assert_eq!(missing_tool(&existing, &all), None);
+    // DISPLAY unset: Xvfb is required.
+    assert_eq!(
+        missing_tool(&DisplayChoice::StartXvfb, &no_xvfb),
+        Some("Xvfb")
+    );
+    assert_eq!(missing_tool(&DisplayChoice::StartXvfb, &all), None);
+    // xdotool stays required either way.
+    let no_xdotool = |t: &str| t != "xdotool";
+    assert_eq!(missing_tool(&existing, &no_xdotool), Some("xdotool"));
+    assert_eq!(
+        missing_tool(&DisplayChoice::StartXvfb, &no_xdotool),
+        Some("xdotool")
+    );
+    // The preflight with an existing display passes without Xvfb, and
+    // fails without it when the driver must start Xvfb.
+    let dir = driver_dir("display_choice");
+    let cfg = passing_cfg(&dir, dir.join("out"));
+    driver::preflight(&cfg, &existing, &no_xvfb).unwrap();
+    let e = driver::preflight(&cfg, &DisplayChoice::StartXvfb, &no_xvfb).unwrap_err();
+    assert!(e.starts_with("Xvfb not found"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }
