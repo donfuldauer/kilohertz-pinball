@@ -31,6 +31,14 @@ pin_core.workspace = true
 pin_sim = { path = "../pin_sim", default-features = false }
 pin_script = { path = "../pin_script", default-features = false }
 pin_assets = { path = "../pin_assets" }
+# #179 KP-085: the self-test's glam operation digests (REQ-WEB-009) run the
+# simulation's own portable math (`pin_physics::quat_ops`,
+# `integrate_orientation`, glam `Vec3`, `libm`). All three are already in
+# pin_web's dependency graph through pin_sim (same pins, no new crate;
+# DECISIONS "#179 KP-085 — glam_ops dependencies").
+pin_physics = { path = "../pin_physics" }
+glam.workspace = true
+libm.workspace = true
 arrayvec.workspace = true
 wat = { workspace = true, optional = true }
 
@@ -57,3 +65,4 @@ pin_sim = { path = "../pin_sim" }
 pin_script = { path = "../pin_script", features = ["lua", "wasmi", "wasmtime"] }
 proptest.workspace = true
 serde_json.workspace = true
+pin_input = { path = "../pin_input" }
