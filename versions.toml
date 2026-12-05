@@ -93,3 +93,7 @@ Windows CI: WARP via wgpu DX12 with force_fallback_adapter. macOS CI: Metal.
 SPIKE_REQUIRE_GPU=1 makes a missing adapter fail the offscreen spike.
 Linux present-mode probing needs an X server: tests run under xvfb-run.
 """
+web_tools = """
+Browser build tool pins (wasi-sdk, binaryen, wasm-bindgen-cli, wasm-tools, node) live in
+scripts/web/tools.lock, keyed by build platform (#178 KP-084, D43, REQ-WEB-026).
+"""
