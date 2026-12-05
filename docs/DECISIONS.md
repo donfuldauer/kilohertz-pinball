@@ -13878,3 +13878,43 @@ test keeps the embedded copy from drifting from the generator.
 
 **Alternatives:** Fetch the fixture at runtime. Rejected: that makes the self-test depend on the
 network.
+
+## #179 KP-085 tests — readings of the frame-loop contract the brief leaves open
+
+**Decision:** The independent spec tests (`crates/pin_web/tests/spec_web_frame*.rs`) and their
+model of the loop read the brief as follows. (1) `set_visible(_, now_ms)` with an invalid
+`now_ms` (NaN, infinite, negative) is a no-op for both `true` and `false`. (2) Hiding ends the
+throttle run and clears `too_slow()` as resuming does ("hide/resume also ends the run").
+(3) `ms_to_ns(-0.0)` is `Ok(0)`: only values below zero are negative, as for
+`validate_tick_count(-0.0) == Ok(0)`. (4) `inputs_refused()` counts full-queue refusals only;
+a bad stamp is an error, not a refusal. (5) On a paused frame the tests assert `paused`,
+`ticks_run == 0`, `dropped == 0`, `guard_stopped == false` and `too_slow == false`, not `owed`;
+`owed_total()` is not asserted. (6) The dual-stage threshold mode is pressed by an axis event of
+value 1.0 and released by 0.0 (both stages change in the same tick).
+
+**Rationale:** Each choice is the literal or nearest reading of the brief's text: "an invalid
+`now_ms` is ignored" names no direction; step 7 says hide and resume end the run; -0.0 is not
+below zero; the brief ties the refused counter to the full queue only; the brief defines `owed`
+for the guard and gives `owed_total` no formula.
+
+**Alternatives:** A pausing `set_visible(false, NaN)`, a hide that keeps the latch, or asserting
+`owed_total` as a running sum. Rejected: each adds a rule the brief does not state.
+
+## #179 KP-085 tests — self-test report and timing readings
+
+**Decision:** (1) `player_bundles_allowed()` is asserted for every combination in which `sim` and
+`glam_ops` are each `Pass` or `Fail` (allowed iff both pass and `lua_cstack` is not `Fail`). For
+`Skipped` `sim` or `glam_ops` (which `run` never produces), the tests assert only that a
+`lua_cstack` `Fail` refuses. (2) `summary()` contains ` -> refuse user bundles` exactly when
+`player_bundles_allowed()` is false, and contains `NO_JIT_MESSAGE` exactly when `supported()` is
+false. (3) The fake clock for `run` returns 0 on its first read and the jump on every later read,
+so the fixture's elapsed time is the jump.
+
+**Rationale:** The brief says "false when lua_cstack is Fail, or sim or glam_ops fail" without
+covering `Skipped` for those two. A summary that claimed refusal or no JIT in the opposite case
+would mislead the page. The brief computes `us_per_tick` from "the fixture timing through
+`clock`", and the fixture is the first timed check.
+
+**Alternatives:** Treat `Skipped` as a failure for `sim` and `glam_ops`, or use a clock that
+advances on every read. Rejected: the first is not in the brief, and the second would tie the
+test to the number of reads `run` makes.
