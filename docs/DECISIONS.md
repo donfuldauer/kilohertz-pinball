@@ -13384,6 +13384,65 @@ defects). Set the lost flag by hand on a caught panic (forbidden by #133 / #239:
 Reuse `RebuildPolicy` alone (its budget resets after each success, so a panic on every rebuilt
 presenter would loop forever).
 
+## #243 — Windowed check a attributes forwarding delay separately (KP-114)
+
+**Decision.** Check a (key to coil, REQ-LAT-004) splits each press's lateness at its receipt
+stamp `received_sdl_ns` (#147). The **engine part** `apply_tick_end_sdl_ns - max(sdl_ts_ns,
+received_sdl_ns)` (saturating) keeps the unchanged bound `TICK + 2 ms` (3 ms), plus the observed
+stall for a `stall = 1` press stamped in its stall window, exactly as before; a failure says
+`after receipt`. The **forwarding part** `received_sdl_ns - sdl_ts_ns` (saturating; the main
+thread's delay from SDL's stamp to the push into the input ring, which REQ-LAT-004 adds on top of
+the 1 ms engine bound) gets its own cap `Params::forwarding_bound_ns` = 10 ms (the default the
+issue proposed, kept); a failure says `forwarding delay`. The "applied before its timestamp"
+sub-check, the first-eligible rule (#147), the coil legs (#148), `tolerance_ns`, `max_frames` and
+checks b to d are unchanged; check b no longer uses check a's bound (#149 removed the in-flight
+allowance), so nothing else changes. A row without a stamp (`received_sdl_ns == sdl_ts_ns`) has
+forwarding 0 and its engine part is the old total lateness. Check a's third info line and the
+summary table report max, p99 and p99.9 (nearest rank, `percentile_permille`) of both parts over
+all presses; `max apply lateness` stays the total (information) and `min apply slack` is now the
+engine part's slack. This supersedes the "#82 — Windowed latency check definitions" sentence
+"check a total lateness <= TICK + 2 ms" only for the forwarding share: the 3 ms bound now applies
+to the time after receipt; it does not change (that needs a SPEC edit).
+
+**Rationale.** Evidence (windowed-latency artifacts, `latency_trace.csv`, analysed with the 20- and
+16-column formats; ms):
+
+| run / artifact | format | press | total late | stall | drain gap | prev drain - ts | prev end - ts | drain - ts | cause |
+|---|---|---|---|---|---|---|---|---|---|
+| 45841339447 attempt 1 (main 1ba95cf), 15128392311 | 16 col | #0 left_flipper | 3.370 | 0 | 1.000 | 2.370 | 2.370 | 3.370 | forwarding >= 2.37 |
+| 45897252408 attempt 1 (e5eaadc), 15154731339 | 16 col | #57 left_flipper | 3.451 | 0 | 1.000 | 2.451 | 2.451 | 3.451 | forwarding >= 2.45 |
+| 45897252408 attempt 2 (e5eaadc), 15153804026 | 16 col | #0 left_flipper | 20.593 | 0 | 1.000 | 19.594 | 19.593 | 20.594 | forwarding >= 19.59 |
+| 45841339447 attempt 2, 15132345490 | 16 col | none above 2 ms | max 1.284 | | | | | | passes |
+
+The failing runs predate #147, so their traces have no `received_sdl_ns`; the forwarding share is
+bounded from the other columns. In each failing press the previous executed tick started (drained)
+2.4 to 19.6 ms after the timestamp, ran on time (drain gap 1.000 ms, `stall 0`, the applying
+tick's end equals its drain) and its end was after the timestamp, so it was eligible; the sim pops
+every ring event stamped at or before the tick end, so the press was not yet in the ring at that
+drain: the forwarding delay was at least `prev drain - ts`, and the time from the ring to the
+applying tick's end at most one tick. That is late arrival at the ring (main thread), not a late
+drain (tick overrun). With receipt stamps (101 `windowed latency (linux, lavapipe)` runs on main
+and PR branches from 2026-12-03 to 2026-12-05, 33,070 rows, 16,535 presses): engine part max
+1.000 ms, p99 0.973, p99.9 0.997; forwarding part max 2.397 ms, p99 0.061, p99.9 0.545; total max
+2.938 ms (0.06 ms under the old 3 ms gate: the flake margin was gone); no row applied after its
+first eligible tick. The total lateness above 2 ms in those runs was forwarding each time (1.63 to
+2.40 ms forwarding, engine 0.003 to 1.0 ms). The cap: 10 ms is over four times the largest stamped
+forwarding delay (2.40 ms) and under a third of REQ-LAT-001's 33 ms, so a starved main thread
+(one that holds a press for more than half a display frame) still fails, and the engine bound
+still catches a late sim. The one pre-#147 press with at least 19.6 ms of forwarding (the first
+press of the run) is above it and still fails: no cap below 33 ms is twice that delay, and
+forwarding a press 20 ms late is the kind of main-thread starvation check a must report; seen once
+in about 130 runs, it does not threaten 10 consecutive passes. No local windowed run was possible
+on the agent VM (`xdotool` missing), so the cap rests on the CI traces. `LP_NUM_THREADS` stays 2
+("#82 — LP_NUM_THREADS cap"): no new measurement justifies a change.
+
+**Alternatives.** A larger `tolerance_ns` (rejected in #82; it would weaken the engine bound, whose
+observed max is one tick). A cap of 5 ms (twice the stamped max; rejected: too close to the
+unstamped 2.4 ms delays of the failing runs, which came from the same oversubscribed runners).
+A cap of 33 ms or none (rejected: a main thread that drops presses for two frames would pass). Lowering
+`LP_NUM_THREADS` to 1 (rejected in #82: half the frames, and it hides rather than attributes). An app
+change (forward before other main-thread work): not indicated, the forwarder already pushes in the
+same `Platform::pump` that reads the event, and REQ-LAT-004 already allows the forwarding delay.
 ## #296 KP-137 — Creation-order dependence of the string cache on wasm32: root cause
 
 **Decision:** Root cause: hypothesis (a). Before KHZ 33 the GC debt, `totalbytes`, `GCestimate`
