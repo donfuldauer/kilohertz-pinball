@@ -13932,3 +13932,11 @@ future simulation-output change may need another re-sweep.
 - (b) Period 680 (first at 31,025): reaches multiball but later than 1040, so a longer test.
 - (c) Weaken or remove the `mb >= 2` assertion, or inject balls: rejected (R10, not a recorded
   input).
+
+## #279 Fixer 4 — pin_web replay fixtures re-baselined on the #279 geometry
+
+**Decision:** Re-baselined the pin_web recordings and digest goldens for `apex_circuit` and `sky_deck` only (constants-only; no source or test edits, R3/R10). Files: `crates/pin_web/tests/fixtures/recordings/{apex_circuit,sky_deck}_{bot60,mb8,pat60}.khzrec` (6) and `crates/pin_web/tests/fixtures/goldens/{apex_circuit,sky_deck}_*.golden` (13, incl. `apex_circuit_soak_lua`). Soak golden: `last=600000 83c5be434f9c16d3 2ebd1f954c3c881f cbf29ce484222325` / `fnv=d6b9b499b0fe31dc` became `last=600000 c25454c2da127f76 c92f27525c13af22 cbf29ce484222325` / `fnv=e93a81105c3c8d04`. Commands: `cargo run -p pin_web --bin pin_web_fixtures -- --regenerate crates/pin_web/tests/fixtures/recordings`, then `PIN_WEB_BLESS=1 cargo test -p pin_web --test impl_replay`. feature_lab and replay_table files were unchanged. Lua and Wasm goldens are byte-identical for every apex_circuit and sky_deck scenario (bot60, mb8, pat60).
+
+**Rationale:** #279 changed the apex_circuit and sky_deck geometry, so trajectories and therefore digests changed; #279 permits constants-only re-baselines. Two consecutive non-bless `cargo test -p pin_web --all-targets` runs passed with no file changes.
+
+**Alternatives:** Hand-editing digests (rejected: the generators are the source of truth); leaving tests failing (rejected).
