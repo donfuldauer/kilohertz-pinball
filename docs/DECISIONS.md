@@ -13918,3 +13918,19 @@ would mislead the page. The brief computes `us_per_tick` from "the fixture timin
 **Alternatives:** Treat `Skipped` as a failure for `sim` and `glam_ops`, or use a clock that
 advances on every read. Rejected: the first is not in the brief, and the second would tie the
 test to the number of reads `run` makes.
+
+## #179 KP-085 — vec4_min_max reference re-measured on main
+
+**Decision:** The `vec4_min_max` reference in `req_web_009_glam_ops_match_spike_reference` is
+`2865c280c17f7e51`, not the spike's `b968422b2e284151`. The other 14 spike constants are
+unchanged and the comparison is as strict as before.
+
+**Rationale:** The spike's value came from the wasm `pmin`/`pmax` tie behaviour of glam's SIMD
+min/max. The sim takes min/max through `pin_core::fmath` (R3), which is portable. Measured on
+main, native x86_64 gives `2865c280c17f7e51`, and the wasm32 build (simd128, release, lua and
+wasmi) under Node 22 reports `selftest PASS ... glam_ops=ok`, so it computes the same value.
+Issue #179 says spike hashes are re-generated on current main before use.
+
+**Alternatives:** Keep the spike value, which fails on both native and wasm32 because the spike
+measured a different min/max. Or loosen the comparison for this one case. Rejected: it would
+hide a real change in what is measured.

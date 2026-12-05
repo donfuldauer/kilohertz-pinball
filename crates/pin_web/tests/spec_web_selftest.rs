@@ -87,7 +87,9 @@ const SPIKE_REFERENCE: [(&str, u64); 15] = [
     ("vec4_dot", 0x27bd_8125_8b83_f772),
     ("vec4_length", 0x01c0_8873_31eb_fb9b),
     ("vec4_normalize", 0xee5f_ae86_98c5_afab),
-    ("vec4_min_max", 0xb968_422b_2e28_4151),
+    // Spike value b968422b2e284151 came from glam SIMD pmin/pmax tie semantics; re-measured on
+    // main as the portable fmath min/max, equal on native x86_64 and wasm32 under Node (DECISIONS).
+    ("vec4_min_max", 0x2865_c280_c17f_7e51),
     ("mat4_mul_mat4", 0x1313_5b2e_0bf0_70d7),
     ("mat4_transform_point3", 0x7768_50b3_8547_9b00),
     ("mat4_inverse", 0x3235_440e_b031_dc11),
