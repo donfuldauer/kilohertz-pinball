@@ -14385,3 +14385,26 @@ compile without altering any test logic or 5.1/5.2 golden output.
   across `pin_render`.
 - Keep the files out of #91 and open a follow-up issue: impossible because the workspace would fail
   to compile until the literals are updated.
+
+## #91 — Port onto the new base: `gpu_device_loss.rs` literal and non-bool `doubleSided` policy
+
+**Decision:** (1) On the current `main`, `crates/pin_render/tests/gpu_device_loss.rs` (added after
+the original #91 work) builds a `DrawItem` literal; it gets the same one-field `double_sided: false`
+edit as the files listed in "#91 — Mechanical struct-literal owned-path extension for
+`double_sided`", and no other change. No other crate (`pin_sim`, `pin_tablegen`, `pin_assetgen`,
+`pin_web`, `pin_testmain`) builds a `DrawItem` or `PbrMaterial`. (2) A glTF material whose
+`doubleSided` is not a JSON bool (`1`, `"true"`, `null`, an array, an object) rejects the whole
+document with `AssetError::Gltf`, never a panic. This is the loader's existing policy for a
+malformed material field (the strict `gltf-json` deserializer, as for an overflowing
+`roughnessFactor`), and it is pinned by `gltf_load.rs`
+`req_vis_001_non_bool_double_sided_is_a_gltf_error` and the proptest
+`req_vis_001_double_sided_random_values_never_panic`. (3) The raytraced reflection path needs no
+flag: its ray queries use `RAY_FLAG_FORCE_OPAQUE` with no back-face cull flag, so BLAS triangles
+are hit from both sides for every draw already.
+
+**Rationale:** The compile fix is the smallest edit the new base needs. A lenient reading (treat a
+non-bool as `false`) would need a custom pre-pass over the JSON and would diverge from how every
+other malformed material field is handled; untrusted bundles stay strict (R11).
+
+**Alternatives:** Coerce non-bool values to `false` with a warning (inconsistent with the rest of
+the loader); add the flag to the raytrace instance records (no effect, since the trace never culls).
