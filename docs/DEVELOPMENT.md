@@ -323,6 +323,9 @@ cargo clippy --target wasm32-unknown-unknown -p pin_web --no-default-features --
 cargo clippy --target wasm32-unknown-unknown -p pin_web --features lua,wasmi -- -D warnings   # needs KHZ_WASI_SYSROOT
 crates/pin_web/node/build_for_node.sh <pkg_dir>                                      # needs WASI_SDK
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/parity_node.mjs     # 20/20 per-tick parity
+# Golden mode (#184): each case's module text vs crates/pin_web/tests/fixtures/goldens/<case>.golden
+# (ticks, last line, FNV-1a 64 of the text); no native pin_web_headless run, only the fixture writer.
+PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 PIN_WEB_GOLDENS=crates/pin_web/tests/fixtures/goldens node crates/pin_web/node/parity_node.mjs
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/probes_node.mjs     # corpora, probes, zip corpus
 # Web build (D43, REQ-WEB-010..012, REQ-WEB-026; scripts/web/). Linux x86_64 or macOS arm64/x86_64
 # (other hosts: exit 3). Prerequisites: rustup toolchain 1.97.0 with the wasm32-unknown-unknown
@@ -336,6 +339,9 @@ sh scripts/web/size_report.sh                      # raw / gzip / brotli of both
 node scripts/web/serve.cjs target/web/dist 8790    # 127.0.0.1, strict CSP, no COOP/COEP; prints "serve.cjs listening <url> root <dir>"
 KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh   # every scripts/web test, PASS/FAIL table (`quick`: no cold builds)
 node --test scripts/web/tests/                     # the serve.cjs suite alone
+# JavaScriptCore / SpiderMonkey shells (#184; Linux x86_64, python3, cc, unzip; wasm-tools from fetch_tools.sh)
+sh scripts/web/run_engines.sh fetch                # pinned shells -> target/web-tools/engines/ (sha256 + size + publisher checksum, smoke run)
+PAR=2 sh scripts/web/run_engines.sh run            # web artifact in every shell/tier -> target/web-engines/summary.md; exit 1 on any FAIL
 python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
@@ -437,6 +443,39 @@ The browser version (D43, design W20; #178 KP-084). Commands are in "Commands"; 
   packages; shellcheck-py and Debian's busybox are fetched hash-pinned into `target/`). No CI job
   runs it yet.
 
+**Build hosts (REQ-WEB-026; #184 KP-090).** The recipe is supported on **Linux x86_64 (and
+WSL2)**, **macOS arm64** and **macOS x86_64**, all from the same pins of `scripts/web/tools.lock`.
+CI proves each one in `web.yml` (`web-build` on `ubuntu-latest`, `web-build-macos` on `macos-15`
+for arm64 and on `macos-26-intel` for Intel). Intel coverage lasts while GitHub offers an Intel
+macOS image (`macos-26-intel`); once it is retired, macOS x86_64 is "best effort: same
+`darwin-x86_64` pins, untested", and the change is recorded in this file. Rosetta 2 on an arm64
+runner cannot stand in for an Intel CPU (`lib.sh` picks the `darwin-arm64` tools under Rosetta 2,
+and the CPU is still Apple silicon). The macOS jobs run every script with `/bin/sh` (bash 3.2 in
+POSIX mode) on purpose and never install GNU coreutils or a newer bash.
+
+**Goldens and parity on other hosts.** The committed goldens
+(`crates/pin_web/tests/fixtures/goldens/*.golden`) come from the Linux native headless run. macOS
+native replays differ from x86_64 until W02, so web parity on macOS compares the wasm module with
+the goldens (`PIN_WEB_GOLDENS`, golden mode of `parity_node.mjs`), never with a macOS native
+build; only the fixture writer `pin_web_fixtures` (bundles and recordings, no replay) is built
+natively there. The module sha256 on macOS against Linux is reported in the job summary, never
+gated. Safari through `safaridriver` belongs to the `web-safari-firefox` job (W27, a later unit),
+which uses the Linux artifact.
+
+**Engine shells (`web-engines`; REQ-WEB-024).** `scripts/web/run_engines.sh` runs the web
+artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned x86_64 shells
+(`scripts/web/engines/engines.lock`): JavaScriptCore of the WebKitGTK JSC CLI bundle, WebKit trunk
+**327409@main** (tiers default, `bbq`, `omg`), SpiderMonkey jsshell **160.0.1** and **153.7.0esr**
+(tiers default, `baseline`, `ion`), with Node as the control. Per shell and tier: the 20 parity
+cases against the committed goldens, the Lua corpus (79), audit probes (14), budget edge, the Wasm
+corpus (82) and the 33-file zip corpus against the native `pin_web_probes` lines, the startup
+self-test, and the 115-op float micro-test against a native C reference (`scripts/web/engines/micro/`).
+About 3.5 minutes at `PAR=2` once built. The JSC server keeps about a month of builds, so CI keeps
+the verified zips in the actions cache (key: `engines.lock`); when the pinned build is gone and the
+cache is cold, `fetch` fails and the pin moves to a newer build (re-verified against its
+`.sha256sum`, with a DECISIONS.md entry). What of spike S10 is not ported is listed in DECISIONS
+"#184 KP-090 — web-engines subset".
+
 ## CI
 
 Workflows live in `.github/workflows/`. The single required status check on `main` is
@@ -471,6 +510,11 @@ run is guaranteed to run.
 | `rules-wasm.yml` | PRs and main pushes touching rule ports, `pin_script` or the parity tests | Rebuilds each `tables/*/rules.wasm` twice and compares it with the committed binary; fmt, clippy and tests of each `rules-wasm` crate; the Lua/Wasm parity tests. |
 | `soak.yml` | weekly, dispatch, main pushes touching sim, physics, script, app or tables | `cargo test --release -p pin_app --test profiler_soak -- --ignored` on each OS: 10-minute multiball replays per table, `SOAK_HASH` lines compared across OSes (report only). |
 | `windowed.yml` | PRs touching `crates/`, `Cargo.toml`, `Cargo.lock`, `tables/`, `scripts/windowed/` or the workflow; every push to `main`; dispatch | The windowed latency harness (KP-002): the release `pin_app` with the grey-box table for 60 s under Xvfb on lavapipe (`LP_NUM_THREADS=2`), flipper presses through XTest, checks a to d on its latency trace (see "Windowed latency harness"). Artifact `windowed-latency`. Not in `pr-checks`: it becomes required only when the owner makes it a required check (P8 setting). |
+| `web.yml` `changes` | every PR, push to `main`, weekly schedule, dispatch | The web path filter (#184): `web=true` when a PR (merge base, three dots) or a push to `main` (`before..after`) changes `crates/pin_web/**`, `crates/pin_core/**`, `crates/pin_physics/**`, `crates/pin_input/**`, `crates/pin_sim/**`, `crates/pin_script/**`, `crates/pin_assets/**`, `third_party/lua-src/**`, `tables/**`, `scripts/web/**`, `Cargo.toml`, `Cargo.lock`, `versions.toml` or `.github/workflows/web.yml`; fail closed (any doubt is `true`); always `true` on schedule (Monday 03:41 UTC) and dispatch. `web.yml` is outside `pr-checks`. |
+| `web.yml` `web-build` | web paths | Linux x86_64 (REQ-WEB-026, -011, -012): rustc 1.97.0 with `wasm32-unknown-unknown`, Node 22.23.5, `target/web-tools` cached by `hashFiles('scripts/web/tools.lock')`, `fetch_tools.sh`, `build_web.sh --artifact both`, `check_module.sh` (`--webgpu`, `--webgl`), `size_report.sh` budgets. Artifact `web-dist-linux` (`target/web/dist` with `SHA256SUMS`, and `dist.log`). |
+| `web.yml` `web-build-macos` | arm64 (`macos-15`): web-path PRs, web-path pushes to `main`, dispatch. Intel (`macos-26-intel`): web-path pushes to `main`, the weekly schedule, dispatch; never on PRs | REQ-WEB-026, -002, -003: every script through `/bin/sh`; Xcode CLT present, `fetch_tools.sh` (sha256 and smoke lines), `build_web.sh`, `check_module.sh`, Node parity in golden mode (20/20 per artifact, no SKIPPED), `size_report.sh`, then "Module sha256 vs Linux (report)" (`equal`/`different` with both sums in the job summary, a notice or warning, never a failure). Uploads `SHA256SUMS` and the build log. `fail-fast: false`; a leg excluded for the event does not exist (not failed). |
+| `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
+| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore and SpiderMonkey (REQ-WEB-024): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary`). |
 | `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow, `docs/DECISIONS.md` or `docs/HUMAN_QUEUE.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision and queue files. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.
