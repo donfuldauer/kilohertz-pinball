@@ -14271,3 +14271,45 @@ hide a real change in what is measured.
 **Rationale:** Main run 47526280652 ran out of disk (87 MB free) and a doctest link died with `ld terminated with signal 7 [Bus error]`; PR #329 hit the same twice and PR #345 failed with `No space left on device`. Each `pin_web` integration test binary is about 500 MB in the test profile (pin_sim, Lua, wasmi), more are coming, and the rust-cache save on `main` needs room too. Removing unused preinstalled toolchains frees several GB with no effect on the build. Line tables keep file and line in backtraces (`RUST_BACKTRACE=1` stays useful) and drop variable-level debug info; a search of `crates/` and `tests/` found no test that asserts on DWARF. Opt-level and Cargo.toml are untouched, so numerics are unchanged. Known side effect: Swatinem/rust-cache folds `CARGO_*` env vars into its cache key, so the first run is a cold build, and PR runs restore only the `main`-saved cache, so PR runs stay cold until the first `main` run saves the new cache. The job has `timeout-minutes: 45`; the cold-build time seen in CI should be checked against it.
 
 **Alternatives:** `debug = 0` (loses file and line in backtraces); splitting the `pin_web` tests into another job (moves tests out of the job, more CI cost); a bigger runner (cost, and a configuration the owner must provide); `cargo clean` between steps (loses reuse and slows the job); sharing test binaries as #179 did (already applied to two binaries and does not scale to later web units). `CARGO_PROFILE_TEST_DEBUG=0` and an intermediate `cargo clean` remain options if the CI margin is under about 3 GB free after the tests.
+## #281 — Gate- and diverter-bound walls are drawn once; a diverter's blade is its rest set
+
+**Decision:**
+- **Mech-bound walls.** A layout wall `walls[i]` that a gate or diverter of the base table binds (`parts::binds_collider`, through the one helper `parts::is_mech_bound` / `parts::binding_mechs`, which skips `tablegen:backbox.*` mechs) gets no static `visual:walls[i]` node (nor any `visual:walls[i]#...` detail). Its collider node is emitted unchanged. The mech's moving `mech:<id>.flap` / `.blade` node is its only drawing, so an open gate no longer shows the closed wall. Only walls are covered: a post or guide bound to a mech the same way still gets its static visual (not in the brief's scope; an open risk).
+- **Rest set.** New `parts::rest_collider(kind, id, name)`: the bound colliders pin_sim enables at rest. For a gate this is `<id>` and `<id>.on`, the same set as before. For a diverter it is `<id>.off` only. pin_sim (`load::bound_colliders`) puts `<id>` and `<id>.on` in a diverter's on set, disables them at load and enables them only while the diverter is on, so they are the active state. This adopts alternative (a) of "#106 — Gate and diverter contact surfaces". The diverter's `blade` copies the rest-set colliders only. `binds_collider` keeps its meaning and still drives the validator's "bound" test.
+- **Flush fallback.** With no rest-set collider (a diverter with only `.on` or bare `<id>` colliders, or none), the blade is the existing flush plate. The ball passes freely there at rest, so nothing taller may be drawn (REQ-VIS-006). The moving `blade` node is kept so the renderer can still bind slot `i`. Known limitation: the active-state blade (the `.on` colliders, solid while the diverter is on) is not drawn at all, because a moving node can only be transformed, not swapped for another mesh.
+- **Bracket.** The gate's static `visual:mech:<id>#bracket` is flush hardware: two 0.2 mm plates at the flap's ends, off the wall line. It is not a drawing of the wall, so it stays. "Exactly one drawn node covering the wall" counts nodes above flush over the wall, and only the moving flap is there.
+- **Validator, no new rule.** No `VisualRule` variant is added (existing tests match the enum exhaustively). A mech-bound `walls[i]` is drawn by its mech's nodes: it is not `UndrawnCollider` for lacking `visual:walls[i]`. When no binding mech has any node, the wall is undrawn, and it is reported once: as the mech's own `UndrawnCollider` (`mech:<id>`, `table.toml`, `mechs[i]`), with no second finding for `walls[i]`. A static `visual:walls[i]` or `visual:walls[i]#...` drawn for it is one `ColliderVisualMismatch` per offending node: part `walls[i]`, the glb, `meshes[k]` of that node, and a message naming the node, the mech id and kind and "drawn by the mech". A diverter's footprint target is the union of its rest-set colliders. With none, no contact-bounds match is demanded and only the flush-or-inside check runs (against the rest set, so everything must be flush). A gate's footprint is unchanged. The pass-through rule (REQ-VIS-006) still counts a mech-bound wall as drawn when its mech has a node.
+- **Goldens.** The #106 sim-neutrality golden `tests/fixtures/mech_kit/main_nodes.digests` and the Feature Lab bundle digest `tests/fixtures/feature_lab_bundle.digests` recorded the generator's output with the duplicate `visual:walls[16]` node. In `main_nodes.digests` the one `feature_lab ... visual:walls[16]` line is removed and the later feature_lab indices shift down by one; every other name and digest is unchanged. In `feature_lab_bundle.digests` the `playfield.glb` line is updated (262400 bytes to 261616); every other file, including `table.toml`, is unchanged. `parts_kit_cli.rs` `req_vis_001_shipped_tables_draw_every_collider`, which demanded `visual:walls[i]` for every wall, now demands, for a mech-bound wall, no static visual and a `mech:<id>.<part>` node. No collider, `table.toml` or other node changes.
+
+**Rationale:** Issue #281 and REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-006: what is drawn must be where the simulation has it on every frame. A static copy of a gate wall contradicts an open gate. A blade drawn from the `.on` colliders stands where the ball passes at rest. Keeping `binds_collider` unchanged leaves the validator's "bound" test and the duplicate-visual finding covering every collider pin_sim attaches to the mech.
+
+**Alternatives:**
+- (a) Keep the static wall visual and hide it at run time. That needs a renderer change, and the static node would still be drawn by every other consumer of the glb.
+- (b) Draw the diverter's `.on` colliders as a second moving node. The slot convention gives every mech one slot and one rest transform, and the `.on` set is not where the blade is at rest.
+- (c) A new `VisualRule::MechBoundStaticVisual`. Rejected: the brief forbids a new variant, and the finding is a collider/visual disagreement.
+- (d) Also cover posts and guides bound to a mech. This is out of scope for #281 and left as an open risk.
+
+**Open risk:** a diverter with no script `DiverterId` (no `diverter` coil binding in the loaded table) keeps all of its bound colliders enabled in pin_sim, including `<id>` and `<id>.on`. The generator cannot see that from `table.toml` alone, so it still draws only the `.off` set (or a flush plate) for such a diverter, and a solid `.on` collider would be undrawn at rest.
+
+## #281 Fixer 1 — Feature Lab bundle digest and pin_web recordings re-baselined after merging #333
+
+**Decision:** After merging origin/main (which brought #333 / KP-125) into the #281 branch, the
+`playfield.glb 261616 1ab2c39f6d756f7f` line in
+`crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` is correct and stays unchanged:
+#333 did not alter the glb, so main's `262400 5164f93e93261583` is the pre-#281 glb with the
+static `visual:walls[16]` node, and the branch's built value is the post-#281 one. `cargo test -p
+pin_tablegen` passes (650 tests, 0 failed) with no digest edit. Only the three
+`crates/pin_web/tests/fixtures/recordings/feature_lab_{bot60,mb8,pat60}.khzrec` files were stale:
+regenerated with `cargo run -p pin_web --bin pin_web_fixtures -- --regenerate
+crates/pin_web/tests/fixtures/recordings`. A byte comparison of old vs new shows only the 8 header
+bytes at offsets 21-26 and 28 (the table hash) and the final 8 bytes (the trailing hash) differ; file
+sizes and every input and tick payload byte are identical. The feature_lab goldens were not
+touched and still pass, so simulation output is unchanged (R3). Other recordings and goldens were not
+changed. `cargo test -p pin_web --all-targets` ran twice (91 passed, 0 failed each) with no further
+file changes; `cargo fmt --all --check` is clean.
+
+**Rationale:** The recordings embed the bundle hash, which changed because #281 removed the static
+walls node from the generated glb; the unchanged goldens prove the physics trace is the same.
+
+**Alternatives:** Blessing goldens (rejected, not needed and would hide a real sim change);
+editing the digest line to main's value (rejected, it would fail the byte-identity test).
