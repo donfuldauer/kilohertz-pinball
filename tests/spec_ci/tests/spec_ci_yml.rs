@@ -1814,6 +1814,57 @@ fn kp_138_core_tests_linux_runs_lua_src_clippy_and_unit_tests_and_workspace_excl
     );
 }
 
+/// Gate #163 round 13 (deferred, #246 / KP-116), deliverable 1: when less than 1 minute remains
+/// for the gpu-tests-cross build, the `build_budget` step fails before the build with an
+/// `::error::` line instead of clamping the timeout up to 1 minute; the upper clamp stays.
+#[test]
+fn gpu_tests_cross_build_budget_fails_early_instead_of_clamping_to_one_minute() {
+    use yaml_rust2::YamlLoader;
+    let docs = YamlLoader::load_from_str(&workflow_text("ci.yml")).expect("ci.yml parses");
+    let steps = docs[0]["jobs"]["gpu-tests-cross"]["steps"]
+        .as_vec()
+        .expect("gpu-tests-cross has steps")
+        .clone();
+    let step = steps
+        .iter()
+        .find(|s| s["id"].as_str() == Some("build_budget"))
+        .expect("gpu-tests-cross has the build_budget step");
+    let script = step["run"].as_str().expect("build_budget has a script");
+    let lines: Vec<&str> = script.lines().map(str::trim).collect();
+    assert!(
+        !lines.contains(&r#"if [ "$minutes" -lt 1 ]; then minutes=1; fi"#)
+            && !script.contains("minutes=1;")
+            && !script.contains("minutes=1\n"),
+        "the clamp of the build budget up to 1 minute must be gone"
+    );
+    let lt = lines
+        .iter()
+        .position(|l| l.starts_with(r#"if [ "$minutes" -lt 1 ]"#))
+        .expect("a `minutes -lt 1` branch exists");
+    assert!(
+        lines[lt + 1..]
+            .iter()
+            .take(3)
+            .any(|l| l.starts_with("echo \"::error::")),
+        "the failing branch prints an ::error:: line"
+    );
+    assert!(
+        lines[lt + 1..].iter().take(3).any(|l| *l == "exit 1"),
+        "the failing branch exits 1"
+    );
+    let output = lines
+        .iter()
+        .position(|l| l.contains(r#">> "$GITHUB_OUTPUT""#))
+        .expect("the step writes its output");
+    assert!(lt < output, "the failure precedes the output");
+    assert!(
+        lines.contains(
+            &r#"if [ "$minutes" -gt "$MAX_BUILD_MIN" ]; then minutes=$MAX_BUILD_MIN; fi"#
+        ),
+        "the MAX_BUILD_MIN upper clamp stays"
+    );
+}
+
 /// KP-152 / #348; SPEC §2 CI requirements; D40: the Windows and macOS `core-tests-cross` job
 /// keeps its 45-minute headroom with line-table-only debug info, and builds the test binaries in
 /// a step of its own (timeout below the job's, cache saved on failure) before running them.
