@@ -14332,3 +14332,109 @@ the contract change reviewable on its own, as for CR-016.
 **Alternatives.** Adding the variant in the same commit as the behaviour (rejected: mixes the
 contract change with the implementation); a `#[non_exhaustive]` enum (rejected: itself a breaking
 change to every dependant, and it hides future kinds from exhaustive matches).
+
+## #282 tester — Operational readings of the stand-up target contract
+
+**Decision.** (1) "A tick of the impact" is any tick up to and including the first tick in which
+the ball's velocity along u is positive; the switch must be closed on or before it. The gap is the
+distance from the ball centre to the solid box minus the ball radius. (2) The "switch is open
+after the ball has left" invariant is checked for ticks whose gap and the two previous ticks' gaps
+are all above 0.1 mm and which come after the closing edge, because the impact tick itself can
+end with a gap above 0.1 mm (the ball rebounded inside the tick) and is still a touch by
+impulse. (3) The brief names the pinned Feature Lab digest as `playfield.glb 259424
+35d21130b5e22970`; that line is stale (DECISIONS.md records it moving to `262400 5164f93e93261583`
+and the committed file now reads `261616 1ab2c39f6d756f7f`). The test reads the committed
+`feature_lab_bundle.digests` line at compile time and compares the length and FNV-1a-64 of the
+`generate` output with it, so it follows the repository, not the brief's number. (4) A non-finite
+`position` is accepted as `MechError::BadParameter` or `MechError::BadPosition` (the existing
+documented error for a non-finite mech position); every size and angle error must be
+`BadParameter`. (5) Edge probes use 0.5 m/s balls so a 0.5 mm glancing contact is not skipped by
+a 1 mm tick step; the "inside" aim for a side edge is the sphere-to-edge contact range
+(half length + radius - margin), the "outside" aim is half length + radius + margin. (6) When
+the generator draws no `visual:mech:<id>#base`, the stray-vertex test puts the stray on the face
+and the "face removed, base kept" case reduces to the undrawn case; the brief says the base "may
+exist". (7) Properties use `TestRunner` with a fixed ChaCha seed and 64 cases, no persistence file.
+
+**Rationale.** Each reading is the narrowest one consistent with the brief's contract text and
+the existing mech API, and none weakens an assertion the brief states.
+
+**Alternatives.** Hard-coding the brief's stale digest (would fail on main itself); requiring
+`BadParameter` for positions (contradicts the documented `BadPosition`); `proptest` default
+random seeding (breaks R3).
+
+## #282 — standup_target is a mech kind reusing the drop_target size defaults
+
+**Decision.** A stand-up target with a collider is a `[[mechs]]` entry of the new kind
+`standup_target` (CR-017): a static plastic box at `position` (centre of the footprint on the
+playfield), face normal `u` from `angle_deg` (default 90°), thickness along `u`, length along
+`z × u`, height up, exactly the drop target's raised box. Its `length`, `height` and `thickness`
+default from `[mechs.drop_target]` (25 × 32 × 5 mm); `threshold_speed_m_s`, `kick_speed_m_s` and
+`coil` are ignored. Bad sizes are refused exactly as for the drop target (finite, positive, at most
+0.5 m), by the solver (`MechError::BadParameter`) and by the generator (a `GenError` naming
+`mechs[i]` and the field). Its switch is closed on every tick a ball touches the box (an impulse
+on it, or a gap of at most 0.1 mm after the step), the bumper and slider rule. No
+`physics_defaults.toml` table is added.
+
+**Rationale.** A `[[switches]]` entry of kind `target` is a sensor, not a contact surface, so it
+cannot own a collider without changing what every switch means. A mech kind already has a
+position, an angle, a layer, sizes, a switch and a dynamic mesh slot, and the generator and
+validator handle mechs generically. Reusing the drop target's defaults keeps
+`physics_defaults.toml` (and every table's physics) unchanged; the 32 mm default height differs
+from the `standup_target` part style's 30 mm only in data, and the collider's parameters size the
+drawn face (REQ-VIS-001).
+
+**Alternatives.** A `[mechs.standup_target]` defaults table (rejected: a contract change to
+`physics_defaults.toml` and `pin_core::schema::physics` for values identical to the drop target's);
+giving `target` switches a collider (rejected: a sensor would become a solid for every existing
+table, a simulation change for all tables); a layout element (rejected: no switch, and layout
+elements carry no switch binding).
+
+## #282 — Stand-up face is a fixed mech slot
+
+**Decision.** A stand-up target's face is a moving node `mech:<id>.face` bound to its dynamic mesh
+slot (one slot per `[[mechs]]` entry, in order, as for every mech), and that slot always publishes
+the identity transform: pin_sim's `slot_plan` gives every kind it does not name `SlotSource::Fixed`,
+which is what a face that never moves needs, so pin_sim is not changed. Checked by loading a table
+with a `standup_target` mech in pin_sim (slot count equals mech count; after 2000 ticks the
+stand-up's slot is `position [0, 0, 0]`, orientation `[0, 0, 0, 1]`).
+
+**Rationale.** REQ-VIS-002 binds every mech's moving node to its slot; a static node instead would
+break the "every mech has exactly one slot" convention the renderer relies on, and identity is the
+published value for kinds without motion (SPEC Appendix A.1, like the VUK and the bumper at rest).
+
+**Alternatives.** Drawing the face as a static detail `visual:mech:<id>#face` (rejected: the
+validator's contact part and REQ-VIS-002's "moving node" naming would differ from every other
+target); a new `SlotSource` in pin_sim (rejected: nothing moves, and `load/mod.rs` is reserved).
+
+## #282 supersedes #106 — Stand-up targets are not drawn
+
+**Decision.** For stand-up targets that are `[[mechs]]` entries of kind `standup_target`, this
+replaces "#106 — Stand-up targets are not drawn": they are drawn (`mech:<id>.face`, the collider's
+box, and `visual:mech:<id>#base`, a flush mounting plate) and checked by the validator like every
+mech (UndrawnCollider when undrawn; ColliderVisualMismatch for a missing face, a footprint
+disagreement over 0.1 mm or a vertex neither within 0.5 mm of the collider nor flush). They are
+no longer a pending kind. A plain `[[switches]]` entry of kind `target` (a sensor, no collider)
+stays undrawn and unflagged, as #106 decided.
+
+**Rationale.** #106 refused to draw stand-up targets only because no collider owner existed
+(REQ-VIS-006: a drawn surface the ball passes through). The mech kind supplies the owner, so
+REQ-VIS-001 now requires the drawing.
+
+**Alternatives.** Drawing sensor `target` switches too (rejected: still no collider, the #106
+reason stands).
+
+## #282 — Stand-up face style: material only, rectangle shape
+
+**Decision.** A `[[parts]]` `standup_target` bound to a stand-up mech (`bind = "mechs:<id>"` or
+`"<id>"`) gives the face its library material; its `width`, `height` and `thickness` do not size
+the face (the mech's collider parameters do). A bound part whose resolved `shape` is anything but
+`rectangle` is a generation error naming `mechs[i]` and the field `shape`.
+
+**Rationale.** REQ-VIS-001: the visual is generated from the same parameters as the collider and
+agrees with it within 0.5 mm. The collider is a box, so a round, capsule or other outline would
+either leave collider corners undrawn (the ball hits surfaces it cannot see) or put vertices
+outside the collider; the brief requires such a style to be an error, never silently clipped.
+
+**Alternatives.** Drawing other outlines inscribed in the face (rejected: the visual would
+disagree with the collider's surface by more than 0.5 mm at the corners); sizing the face from the
+style (rejected: the drawn face would not equal the collider footprint).

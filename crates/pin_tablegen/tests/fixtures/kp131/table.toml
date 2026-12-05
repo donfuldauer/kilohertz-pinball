@@ -1,0 +1,54 @@
+# #282 (KP-131) implementer fixture base table: one stand-up target
+# (`[[mechs]]` kind `standup_target`) with its switch (a `[[switches]]`
+# entry of kind `target` without position or radius: the mech owns the
+# collider) and a `standup_target` part bound to it. The rules, display
+# and audio files come from the pin_assets Appendix A example bundle.
+schema_version = 1
+
+[meta]
+id = "kp131_standup"
+name = "Stand-up Target Fixture"
+author = "Reference"
+version = "1.0.0"
+script_entry = "rules.lua"
+playfield_mesh = "playfield.glb"
+pitch_deg = 6.5
+players_max = 4
+palette = ["#0b1d3a", "#f2a900", "#e63946"]
+
+[balls]
+profiles = ["standard_steel"]
+
+[cabinet_switches]
+left_flipper = 1
+right_flipper = 2
+left_upper = 3
+right_upper = 4
+action = 5
+start = 6
+launch = 7
+tilt = 8
+
+# The backglass of the example bundle masks this lamp.
+[[lamps]]
+id = "backglass_logo"
+number = 41
+kind = "flasher"
+
+[[switches]]
+id = "kp131_standup_sw"
+number = 40
+kind = "target"
+
+[[mechs]]
+id = "kp131_standup"
+kind = "standup_target"
+switch = "kp131_standup_sw"
+position = [260.0, 700.0, 0.0]
+angle_deg = 250.0
+
+[[parts]]
+id = "kp131_standup_face"
+kind = "standup_target"
+bind = "mechs:kp131_standup"
+material = "plastic_black"

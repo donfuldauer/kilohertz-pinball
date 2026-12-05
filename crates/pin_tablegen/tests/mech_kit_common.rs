@@ -26,7 +26,9 @@ pub const FOOT_MM: f64 = 0.1;
 pub const TOL_MM: f64 = 0.5;
 /// The shipped tables (read-only, `tables/<name>/`).
 pub const SHIPPED: [&str; 4] = ["apex_circuit", "feature_lab", "greybox", "sky_deck"];
-/// Every `MechKind`, in declaration order.
+/// Every `MechKind` of #106 (the kinds the shipped tables use), in
+/// declaration order; #282's `StandupTarget` is covered by `kind_parts`,
+/// `default_sizes` and `analytic` and tested in `kp131_*.rs`.
 pub const ALL_KINDS: [MechKind; 10] = [
     MechKind::Bumper,
     MechKind::Sling,
@@ -272,7 +274,7 @@ pub fn kind_parts(kind: MechKind) -> KindParts {
         MechKind::Diverter => k(&["blade"], &["hinge", "base"], &["blade"], false),
         MechKind::NewtonBall => k(&["cradle"], &["rail", "post"], &[], false),
         MechKind::Vuk => k(&[], &["rim", "cup"], &[], false),
-        MechKind::StandupTarget => k(&[], &[], &[], false),
+        MechKind::StandupTarget => k(&["face"], &["base"], &["face"], true),
     }
 }
 
@@ -316,7 +318,7 @@ pub fn default_sizes(kind: MechKind) -> [f64; 4] {
         MechKind::Bumper => [30.0, n, 32.0, n],
         MechKind::Sling => [n, 100.0, 25.0, 10.0],
         MechKind::Kickback => [n, 25.0, 25.0, 12.0],
-        MechKind::DropTarget => [n, 25.0, 32.0, 5.0],
+        MechKind::DropTarget | MechKind::StandupTarget => [n, 25.0, 32.0, 5.0],
         MechKind::Spinner => [28.0, 40.0, 42.0, 2.0],
         MechKind::Vuk => [12.0, n, n, n],
         MechKind::Plunger => [n, 24.0, 24.0, 12.0],
@@ -422,13 +424,15 @@ pub fn analytic(def: &MechDef) -> MechGeom {
             r,
             h,
         }),
-        MechKind::Sling | MechKind::Kickback | MechKind::DropTarget | MechKind::Plunger => {
-            Some(Solid::Box {
-                c: add(pos, [0.0, 0.0, 0.5 * h]),
-                axes: [u, side, z],
-                half: [0.5 * t, 0.5 * l, 0.5 * h],
-            })
-        }
+        MechKind::Sling
+        | MechKind::Kickback
+        | MechKind::DropTarget
+        | MechKind::StandupTarget
+        | MechKind::Plunger => Some(Solid::Box {
+            c: add(pos, [0.0, 0.0, 0.5 * h]),
+            axes: [u, side, z],
+            half: [0.5 * t, 0.5 * l, 0.5 * h],
+        }),
         // A thin plate hanging from the pivot (at `height`) down by the flap
         // length (`radius`), `length` wide along the pivot axis, `thickness`
         // thick along u (MechDef docs; pin_physics' spinner module).

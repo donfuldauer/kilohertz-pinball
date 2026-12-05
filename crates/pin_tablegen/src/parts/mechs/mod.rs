@@ -1,8 +1,8 @@
 //! Parts kit II: a visual mesh for every mechanism of a table (`[[mechs]]`
-//! of all ten kinds and `[[magnets]]`), built from the same parameters as
-//! its collider (SPEC §7.4, REQ-VIS-001, REQ-VIS-002, REQ-VIS-007).
+//! of all eleven kinds and `[[magnets]]`), built from the same parameters
+//! as its collider (SPEC §7.4, REQ-VIS-001, REQ-VIS-002, REQ-VIS-007).
 //!
-//! Owner: #106 (KP-025). The node names, the moving parts and the static
+//! Owner: #106 (KP-025); the stand-up target kind: #282 (KP-131). The node names, the moving parts and the static
 //! details per kind are listed in the [parts module docs](super).
 //!
 //! # Parameters
@@ -12,7 +12,9 @@
 //! field takes its `[mechs.<kind>]` default of [`MechDefaults`], a written
 //! field (mm) overrides it, and the same values the solver refuses
 //! (non-finite, not positive, above 0.5 m, a layer above 7) are refused
-//! here with a [`PartsError::InvalidMech`] naming the field. Gates,
+//! here with a [`PartsError::InvalidMech`] naming the field. A stand-up
+//! target resolves `length`, `height` and `thickness` from the
+//! `[mechs.drop_target]` defaults, as the solver does (CR-017). Gates,
 //! diverters and Newton balls have no solver parameters; the drawing reads
 //! `length` (gate / diverter flap width, default [`HINGED_WIDTH_MM`];
 //! Newton ball path, default [`NEWTON_PATH_MM`], pin_sim's
@@ -23,7 +25,7 @@
 //! [`mech_collider`] is the one function both the generator and the
 //! validator use for a mech's collider at rest, so the two cannot drift:
 //! a bumper's upright cylinder; the rest box of a sling, kickback, plunger
-//! tip or raised drop target; a spinner flap hanging from its pivot; the
+//! tip, raised drop target or stand-up target; a spinner flap hanging from its pivot; the
 //! glb colliders bound to a gate or diverter by name
 //! ([`binds_collider`]); nothing for a VUK or a Newton ball. The drawn
 //! flap or blade, and its validated footprint, are the subset pin_sim
@@ -36,7 +38,8 @@
 //! The renderer binds `mech:<id>.<part>` to dynamic mesh slot `i` and
 //! applies `slot ∘ rest⁻¹`, where `rest` is the slot's value at rest (the
 //! pivot or hinge position for spinners, gates, diverters and Newton
-//! balls; identity for the others) (DECISIONS.md "#106 — Moving nodes are
+//! balls; identity for the others, and always for a stand-up target's
+//! `face`, which never moves) (DECISIONS.md "#106 — Moving nodes are
 //! authored in world space").
 
 pub(super) mod shapes;
@@ -47,7 +50,7 @@ mod tests;
 use super::{BACKBOX_PREFIX, PartMesh, PartsError, VISUAL_PREFIX};
 use crate::layout::mesh::Mesh;
 use pin_core::fmath::max_f64;
-use pin_core::schema::parts::{PartKind, ResolvedPart};
+use pin_core::schema::parts::{PartKind, ResolvedPart, Shape};
 use pin_core::schema::physics::{KickerDefaults, MechDefaults};
 use pin_core::schema::table::{MagnetDef, MechDef, MechKind, TableManifest};
 use shapes::{Frame, annulus, append, band, cuboid, detail_sides, disc, plate, rod, sides};
@@ -139,7 +142,8 @@ pub enum MechDims {
         /// Travel.
         stroke: f64,
     },
-    /// Drop target box.
+    /// Drop target box; also a stand-up target's (same parameters and
+    /// defaults, CR-017).
     DropTarget {
         /// Face width.
         length: f64,
@@ -274,12 +278,12 @@ pub fn moving_parts(kind: MechKind) -> &'static [&'static str] {
     match kind {
         MechKind::Bumper => &["ring", "skirt"],
         MechKind::Sling | MechKind::Kickback => &["rubber", "arm"],
-        MechKind::DropTarget => &["face"],
+        MechKind::DropTarget | MechKind::StandupTarget => &["face"],
         MechKind::Spinner | MechKind::Gate => &["flap"],
         MechKind::Plunger => &["rod", "tip"],
         MechKind::Diverter => &["blade"],
         MechKind::NewtonBall => &["cradle"],
-        MechKind::Vuk | MechKind::StandupTarget => &[],
+        MechKind::Vuk => &[],
     }
 }
 
@@ -298,7 +302,7 @@ pub fn static_details(kind: MechKind) -> &'static [&'static str] {
         MechKind::Diverter => &["hinge", "base"],
         MechKind::NewtonBall => &["rail", "post"],
         MechKind::Vuk => &["rim", "cup"],
-        MechKind::StandupTarget => &[],
+        MechKind::StandupTarget => &["base"],
     }
 }
 
@@ -310,11 +314,11 @@ pub fn contact_parts(kind: MechKind) -> &'static [&'static str] {
     match kind {
         MechKind::Bumper => &["ring", "skirt"],
         MechKind::Sling | MechKind::Kickback => &["rubber", "arm"],
-        MechKind::DropTarget => &["face"],
+        MechKind::DropTarget | MechKind::StandupTarget => &["face"],
         MechKind::Spinner | MechKind::Gate => &["flap"],
         MechKind::Plunger => &["tip", "rod"],
         MechKind::Diverter => &["blade"],
-        MechKind::NewtonBall | MechKind::Vuk | MechKind::StandupTarget => &[],
+        MechKind::NewtonBall | MechKind::Vuk => &[],
     }
 }
 
@@ -506,9 +510,6 @@ pub fn resolve_mech(def: &MechDef, defaults: &MechDefaults) -> Result<ResolvedMe
 /// module docs).
 #[must_use]
 pub fn mech_collider(m: &ResolvedMech) -> MechCollider {
-    if m.kind == MechKind::StandupTarget {
-        return MechCollider::None;
-    }
     let p = m.position_m;
     let f = Frame { o: p, u: m.dir };
     let axes = [f.axis(0), f.axis(1), f.axis(2)];
@@ -645,9 +646,6 @@ pub fn mech_visual(
     bound: &[BoundCollider<'_>],
 ) -> Result<Vec<MechNode>, PartsError> {
     let m = resolve_mech(def, defaults)?;
-    if m.kind == MechKind::StandupTarget {
-        return Ok(Vec::new());
-    }
     let id = def.id.as_str();
     let pieces = match m.dims {
         MechDims::Bumper { radius, height } => bumper(&m, radius, height, parts, id),
@@ -657,6 +655,14 @@ pub fn mech_visual(
             thickness,
             stroke,
         } => slider(&m, [length, height, thickness, stroke], parts, id),
+        MechDims::DropTarget {
+            length,
+            height,
+            thickness,
+        } if m.kind == MechKind::StandupTarget => {
+            standup_style(parts, id)?;
+            standup_target(&m, [length, height, thickness], parts, id)
+        }
         MechDims::DropTarget {
             length,
             height,
@@ -879,6 +885,67 @@ fn drop_target(m: &ResolvedMech, d: [f64; 3], parts: &[ResolvedPart], id: &str) 
         ),
         piece("base", false, slot, "plastic_black"),
         piece("frame", false, frame, "steel"),
+    ]
+}
+
+/// The `[[parts]]` `standup_target` bound to stand-up mech `id`
+/// (`bind = "<id>"` or `"mechs:<id>"`) may restyle its face's material
+/// and colour, but not its outline: the face is the collider's box
+/// (REQ-VIS-001), so a `shape` other than `rectangle` is refused rather
+/// than drawn off the collider or clipped (DECISIONS.md "#282 — Stand-up
+/// face style: material only, rectangle shape").
+fn standup_style(parts: &[ResolvedPart], id: &str) -> Result<(), PartsError> {
+    let bound = parts.iter().filter(|p| {
+        p.kind == PartKind::StandupTarget
+            && p.bind
+                .as_deref()
+                .is_some_and(|b| b == id || b.strip_prefix("mechs:") == Some(id))
+    });
+    for p in bound {
+        match p.fields.shape {
+            None | Some(Shape::Rectangle) => {}
+            Some(other) => {
+                return Err(PartsError::InvalidMech {
+                    id: id.to_owned(),
+                    field: "shape".into(),
+                    message: format!(
+                        "of the bound `standup_target` part `{}` is {other:?}; a stand-up \
+                         target's face is its collider's box, so only `rectangle` can be drawn \
+                         (REQ-VIS-001)",
+                        p.name
+                    ),
+                });
+            }
+        }
+    }
+    Ok(())
+}
+
+/// Stand-up target: the collider's box (`face`, a moving node that never
+/// moves: its slot publishes the identity) and `base`, a flush mounting
+/// plate [`MARGIN`] wider than the footprint.
+fn standup_target(m: &ResolvedMech, d: [f64; 3], parts: &[ResolvedPart], id: &str) -> Vec<Piece> {
+    let [length, height, thickness] = d;
+    let f = Frame {
+        o: m.position_m,
+        u: m.dir,
+    };
+    let (t, l) = (0.5 * thickness, 0.5 * length);
+    let face = cuboid(&f, [[-t, t], [-l, l], [0.0, height]]);
+    let base = plate(
+        &f,
+        [-t - MARGIN, t + MARGIN],
+        [-l - MARGIN, l + MARGIN],
+        Z_BASE,
+    );
+    vec![
+        piece(
+            "face",
+            true,
+            face,
+            &look(parts, id, Some(PartKind::StandupTarget), "plastic_white"),
+        ),
+        piece("base", false, base, "plastic_black"),
     ]
 }
 
