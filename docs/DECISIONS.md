@@ -14535,3 +14535,9 @@ style (rejected: the drawn face would not equal the collider footprint).
 **Rationale:** The finding asks to keep the existing fallback (auto profile), not a crash and not a silent rewrite of the stored id. The fallback lives in the router choice, not in the stored value.
 
 **Alternatives:** Resetting the stored id to "auto" with a warning. Rejected: it rewrites the user's file.
+
+## #350 — Menu hint names the Rescan input
+
+**Decision:** `pin_app::ui::view::menu_hint_text()` returns the whole footer hint: the five existing clauses unchanged, then ` · R / D-pad down: rescan`. The key name comes from `MENU_RESCAN_SCANCODE` (SDL scancodes 4..=29 map to letters A..Z, others to `key N`) and the button name from `MENU_RESCAN_BUTTON` (D-pad directions named, others `button`); no second copy of the values is kept.
+**Rationale:** The hint then follows the bindings from #246, and the footer keeps its colour, size fraction and two-line budget.
+**Alternatives:** A literal string (drifts from the bindings); a separate footer line (exceeds the footer area).

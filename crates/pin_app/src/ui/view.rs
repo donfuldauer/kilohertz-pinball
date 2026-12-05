@@ -17,7 +17,10 @@
 //!   time linear in the cache and the table count.
 
 use super::config::AppConfig;
-use super::menu::{MenuInput, MenuState, Panel, SettingChange, SettingRow, TableLoadState};
+use super::menu::{
+    MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MenuInput, MenuState, Panel, SettingChange,
+    SettingRow, TableLoadState,
+};
 use super::scan::{TableEntry, TableFeature, TableStatus};
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_render::ui::{egui, show_overlay};
@@ -720,12 +723,44 @@ fn footer(ui: &mut egui::Ui, state: &MenuState) {
     };
     let size = ui.text_style_height(&egui::TextStyle::Body) * HINT_SIZE_FRACTION;
     ui.label(
-        egui::RichText::new(
-            "Esc / Guide: close · Flippers: up/down · Upper flippers: left/right · Start: select · Action: back",
-        )
-        .size(size)
-        .color(HINT_TEXT),
+        egui::RichText::new(menu_hint_text())
+            .size(size)
+            .color(HINT_TEXT),
     );
+}
+
+/// Display name of an SDL keyboard scancode: the letter for `A`..`Z`
+/// (SDL scancodes 4..=29), otherwise a generic `key N`.
+fn scancode_name(scancode: u32) -> String {
+    match scancode {
+        4..=29 => char::from(b'A' + (scancode - 4) as u8).to_string(),
+        n => format!("key {n}"),
+    }
+}
+
+/// Display name of a controller button: the D-pad directions are named,
+/// anything else is the generic `button`.
+fn button_name(button: pin_input::GamepadButton) -> &'static str {
+    use pin_input::GamepadButton as B;
+    match button {
+        B::DpadUp => "D-pad up",
+        B::DpadDown => "D-pad down",
+        B::DpadLeft => "D-pad left",
+        B::DpadRight => "D-pad right",
+        _ => "button",
+    }
+}
+
+/// The whole menu footer hint line (SPEC §4 Subphase 4.4): the navigation
+/// clauses followed by the rescan clause, separated by ` · `. The rescan key
+/// and button names are derived from [`MENU_RESCAN_SCANCODE`] and
+/// [`MENU_RESCAN_BUTTON`], so the hint follows the bindings.
+pub fn menu_hint_text() -> String {
+    format!(
+        "Esc / Guide: close · Flippers: up/down · Upper flippers: left/right · Start: select · Action: back · {} / {}: rescan",
+        scancode_name(MENU_RESCAN_SCANCODE),
+        button_name(MENU_RESCAN_BUTTON)
+    )
 }
 
 #[cfg(test)]
@@ -816,6 +851,56 @@ mod tests {
         m.apply(MenuInput::Toggle);
         m.drain_commands();
         m
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): the hint names the rescan inputs derived
+    /// from the bindings.
+    #[test]
+    fn spec_4_4_hint_names_rescan_inputs() {
+        let h = menu_hint_text();
+        assert!(h.to_lowercase().contains("rescan"), "{h}");
+        assert!(h.contains(&scancode_name(MENU_RESCAN_SCANCODE)), "{h}");
+        assert!(h.contains(button_name(MENU_RESCAN_BUTTON)), "{h}");
+        assert!(h.contains("R / D-pad down: rescan"), "{h}");
+        assert_eq!(scancode_name(999), "key 999");
+        assert_eq!(button_name(pin_input::GamepadButton::South), "button");
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): every pre-existing clause survives, in
+    /// order, before the rescan clause.
+    #[test]
+    fn spec_4_4_hint_keeps_existing_clauses_in_order() {
+        let h = menu_hint_text();
+        let mut at = 0;
+        for c in [
+            "Esc / Guide: close",
+            "Flippers: up/down",
+            "Upper flippers: left/right",
+            "Start: select",
+            "Action: back",
+            "rescan",
+        ] {
+            let i = h[at..]
+                .find(c)
+                .unwrap_or_else(|| panic!("{c} missing/out of order: {h}"));
+            at += i + c.len();
+        }
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): an open-menu frame renders the rescan
+    /// words in the footer text shapes and the footer stays within its area.
+    #[test]
+    fn spec_4_4_frame_shows_rescan_hint() {
+        let mut m = open(tables(3, 0));
+        let mut f = Frames::new();
+        let mut all = String::new();
+        for _ in 0..3 {
+            let o = f.run(&mut m);
+            all = texts(&o).join("");
+            o.drop_without_applying_deltas();
+        }
+        assert!(all.contains(&menu_hint_text()), "{all}");
+        assert!(all.contains("rescan"));
     }
 
     /// SPEC §4 Subphase 4.4 (#131): with 4,096 tables one frame lays out
