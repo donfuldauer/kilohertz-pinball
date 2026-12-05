@@ -14055,3 +14055,19 @@ future simulation-output change may need another re-sweep.
 **Rationale:** Round-14 findings r4713880983, r4713880990, r4713880996. The upload code (backglass.rs, quad.rs) is outside this unit's owned paths; pre-validating in texture.rs gives the "nothing queued on failure" behaviour without editing it. Using `LcdSpec::new` keeps one definition of a valid canvas (an LCD canvas side below 16 that used to be accepted by `ScoreTexture::new` is now refused).
 
 **Alternatives:** Making the renderer upload transactional (rollback), which needs edits to quad.rs and backglass.rs. Changing `LcdSpec::new` to return `GpuError`, which would give display types a GPU error dependency.
+
+## #246 — KP-116 tests: what "the stall allowance" is and which first ticks must not inherit
+
+**Decision:** The tests measure a row's stall allowance as the windowed verdict does: `drain_sdl_ns - prev_drain_sdl_ns` when the row is flagged `stall` and its timestamp lies in [prev_drain, drain); otherwise the 3 ms bound (1 tick + 2 ms tolerance, `coil_bound_ns`). "Never inherits" is asserted for two kinds of first tick of a new batch. (1) A late first tick (drain gap above STALL_GAP_NS, or newly dropped ticks) must have exactly [previous drain, own drain). (2) An on-time first tick whose end is after the previous drain must be unflagged. An on-time first tick still in catch-up (end at or before the previous drain) is left unconstrained. Finding case 1 is built so that the 40 ms wake falls after the catch-up has ended, plus a late variant.
+
+**Rationale:** REQ-LAT-004 says the first bound holds again from the first tick after the catch-up ends, and the verdict is what turns the flag into an allowance.
+
+**Alternatives:** Requiring every first tick of a batch to clear the window. Rejected: it contradicts REQ-LAT-004's catch-up clause.
+
+## #246 — KP-116 (b): an unsupported stored input_profile is kept, not rewritten
+
+**Decision:** The Independent Tester's test requires that a config.toml naming a gamepad-only or unknown profile loads without rewriting: the id stays in `AppConfig` and in `MenuController`, the file is unchanged, no .bak is made, and the id survives a save of an unrelated change. `keyboard_router` refuses the id, so the keyboard uses the auto-detected profile.
+
+**Rationale:** The finding asks to keep the existing fallback (auto profile), not a crash and not a silent rewrite of the stored id. The fallback lives in the router choice, not in the stored value.
+
+**Alternatives:** Resetting the stored id to "auto" with a warning. Rejected: it rewrites the user's file.
