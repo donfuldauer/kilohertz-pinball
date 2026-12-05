@@ -14271,6 +14271,140 @@ hide a real change in what is measured.
 **Rationale:** Main run 47526280652 ran out of disk (87 MB free) and a doctest link died with `ld terminated with signal 7 [Bus error]`; PR #329 hit the same twice and PR #345 failed with `No space left on device`. Each `pin_web` integration test binary is about 500 MB in the test profile (pin_sim, Lua, wasmi), more are coming, and the rust-cache save on `main` needs room too. Removing unused preinstalled toolchains frees several GB with no effect on the build. Line tables keep file and line in backtraces (`RUST_BACKTRACE=1` stays useful) and drop variable-level debug info; a search of `crates/` and `tests/` found no test that asserts on DWARF. Opt-level and Cargo.toml are untouched, so numerics are unchanged. Known side effect: Swatinem/rust-cache folds `CARGO_*` env vars into its cache key, so the first run is a cold build, and PR runs restore only the `main`-saved cache, so PR runs stay cold until the first `main` run saves the new cache. The job has `timeout-minutes: 45`; the cold-build time seen in CI should be checked against it.
 
 **Alternatives:** `debug = 0` (loses file and line in backtraces); splitting the `pin_web` tests into another job (moves tests out of the job, more CI cost); a bigger runner (cost, and a configuration the owner must provide); `cargo clean` between steps (loses reuse and slows the job); sharing test binaries as #179 did (already applied to two binaries and does not scale to later web units). `CARGO_PROFILE_TEST_DEBUG=0` and an intermediate `cargo clean` remain options if the CI margin is under about 3 GB free after the tests.
+
+## #178 KP-084 — Artifacts before the render features
+
+**Decision:** `scripts/web/build_web.sh` keeps one feature-list variable per artifact
+(`features_webgpu`, `features_webgl`). It reads `[features]` of `crates/pin_web/Cargo.toml`: when
+`webgpu` / `webgl` are declared, the artifact builds `--no-default-features --features webgpu`
+(resp. `webgl`) as the W20 recipe says; while they are not (true on main at #178), both artifacts
+build `--no-default-features --features lua,wasmi`, keep their names and directories
+(`target/web/dist/webgpu/`, `target/web/dist/webgl/`), get their own brotli budgets (2.5 / 3.0
+MiB), and the script prints a `NOTE:` line naming the fallback. A `--features LIST` option
+overrides both (`default` = cargo's default features) for tests and later units.
+
+**Rationale:** #177 shipped `pin_web` with only `lua` and `wasmi`; the render features come with
+the web render units. Detecting the declared features lets those units switch the artifacts by
+adding the features, without editing the script's structure, and the two artifacts and their
+checks exist from now on.
+
+**Alternatives:** Fail until the features exist (no build at all); build a single artifact
+(breaks the dist layout later units rely on); add the features to `pin_web` here (outside the
+owned paths).
+
+## #178 KP-084 — wasi-sdk digest check: source and assets
+
+**Decision:** `scripts/web/tests/test_tools_lock.sh` asks the GitHub API
+(`api.github.com/repos/WebAssembly/wasi-sdk/releases/tags/wasi-sdk-32`, with `$GITHUB_TOKEN`
+when set) for the release assets' `digest` fields first. In this container the API answers 403,
+so it used its second source, "digest via download": it downloaded every asset the URL pattern
+and spike S11 (RESULTS.md 2.1 and 9) name from github.com and hashed the bytes. Checked on
+2026-12-05: the three pinned assets `wasi-sdk-32.0-x86_64-linux.tar.gz` (55fc523e…, 143157058 B),
+`wasi-sdk-32.0-arm64-macos.tar.gz` (383be7fe…, 131307682 B) and
+`wasi-sdk-32.0-x86_64-macos.tar.gz` (a36c9ab1…, 133615598 B) equal their tools.lock pins (sha256
+and size); `wasi-sdk-32.0-arm64-linux.tar.gz` (b2070865…, 142940986 B) equals S11's recorded value.
+The same URL pattern also serves `wasi-sdk-32.0-x86_64-windows.tar.gz` (3188807b…, 594752096 B)
+and `wasi-sdk-32.0-arm64-windows.tar.gz` (7ee98591…, 596079839 B); they have no pin and no
+reference value, so they were hashed and recorded only. Without the API the release's complete
+asset list could not be enumerated: whether "the four wasi-sdk 32 assets" of the acceptance
+criterion are exactly the four non-Windows archives above, or the release has further assets
+(for example sysroot-only archives), was not verified. The test reports which source it used.
+
+**Rationale:** Brief item 11 orders the attempts (API, then download) and forbids claiming four
+assets were checked when they were not. Hashing the downloaded bytes is the same quantity the
+API's `digest` field reports.
+
+**Alternatives:** Trust the S11 values without a fresh download (no re-verification); another
+route to the GitHub API (not permitted).
+
+## #178 KP-084 — Network prerequisites, test tools and macOS by shims
+
+**Decision:** Tests that need a download site or an obtainable tool (real archive fetch, publisher
+checksums, busybox, shellcheck-py, `cargo install`, openssl for `--tls`) print `SKIPPED <test>:
+<reason>` when the prerequisite is missing and fail instead when `KHZ_WEB_REQUIRE_NETWORK=1`, the
+convention of `PIN_REQUIRE_GPU` / `PIN_REQUIRE_BROWSER`. The test tools are pinned in
+`scripts/web/tests/`: Debian's dynamic busybox
+`busybox_1.35.0-4+deb12u1+b1_amd64.deb` (sha256 4b355fad…, 452120 B, from deb.debian.org; a
+bookworm pool file, so it stays until that release is archived) in `test_tools.lock`, and
+`shellcheck-py==0.11.0.1` with its wheel hashes in `shellcheck-requirements.txt` (pip
+`--require-hashes`, venv under `target/`). macOS behaviour (platform keys incl. Rosetta 2,
+quarantine removal, the Command Line Tools check) is tested with shimmed `uname`, `sysctl`,
+`xattr` and `xcode-select`; a real macOS run stays with the W26/W27 CI work. No CI job is added
+here (`.github/workflows/` is outside the owned paths; reported as a request).
+
+**Rationale:** Classifier judgement calls (3)-(5) of the #178 brief; the dynamic busybox is
+needed because the static build prefers its own applets over the PATH shims (S11).
+
+**Alternatives:** Vendoring the test tools (binary blobs in the repository); always-on network
+tests (a host without network could not run the suite).
+
+## #178 KP-084 — S9's module and AC5(i)
+
+**Decision:** S9's tree is unrecoverable from the repository: S9's base commit `995935f` is not in
+the object store (S9 RESULTS.md: its base was `main` at 995935f, not 1223e32), S3's `web_probe`
+crate (a dependency of S9's `pin_web`) is in no commit, S9's `Cargo.lock` is in no commit, and
+S9's scratch edits to `s1_harness`, `s2_harness`, `s4_rules` and `web_probe` are described, not
+committed (checked on 2026-12-05). The issue's notes say quoted reference hashes, `88e06b16…`
+included, were measured at spike commits and must be re-generated on current main before use.
+AC5(i) is therefore met on current main by: (a) two `build_web.sh --no-remap` builds of the same
+tree from empty target directories give the same sha256 (S9's own reproducibility claim, "same
+sha256 from three builds", restated for the current tree; the explicit AC5(i) row of
+`scripts/web/tests/repro_paths.sh`, PASS required), and (b) the `--no-remap` flags are exactly
+S9's flags (`-C target-feature=+simd128 -C link-arg=-zstack-size=4194304`, no prefix maps;
+asserted in `test_wasm_env.sh`). Current-main reference hashes (2026-12-05, Linux x86_64): no-remap
+`9f1143fbb0f43bcbc2c3c2d9311089a1f16ef5d90a0abf6a659b372b28407bd9`, remap
+`ddff0f7240d4c78616daa5a0e8fea8d489dbbfb3490e4b93f77daeccfa8c9ff3`. The literal S9-byte
+comparison stays available as an opt-in check: `test_s9_repro.sh` builds and compares only when
+`KHZ_WEB_S9_TREE=<dir>` names a reconstructed S9 tree; without it, it prints one INFO line and adds
+no FAIL or SKIP row, and `run_all.sh` does not count it. (Orchestrator decision, R8.)
+
+**Rationale:** The gap is in the spike archive, not in this unit; the reproducibility property
+S9 demonstrated is checked on the tree this unit builds, and re-generating reference hashes on
+current main is what the issue asks for.
+
+**Alternatives:** Report AC5(i) as unmet and block (the missing inputs cannot be produced by any
+unit); build an approximation of S9's tree (different bytes by construction, and a false claim if
+presented as S9's tree).
+
+## #178 KP-084 — Script layout and formats
+
+**Decision:** (1) Tools live in `<checkout>/target/web-tools/` (`KHZ_WEB_TOOLS` or `--tools`
+override), independent of `CARGO_TARGET_DIR`; `cargo install` uses `--root
+target/web-tools/cargo`. (2) `tools.env` is sh-sourceable `KHZ_*='value'` lines (single quotes
+escaped), written only after every binary ran: `KHZ_WEB_PLATFORM`, `KHZ_WASI_SDK`,
+`KHZ_BINARYEN`, `KHZ_CARGO_TOOLS`, `KHZ_NODE` with `--node`. (3) The `--version` run of a fetched
+archive binary requires exit status 0 and some output; the archive's identity is the sha256 and
+size pin, so no version string is matched for them (the cargo tools must report their pinned
+version). (4) `tools.lock` is validated as a whole (9 columns, platform keys, 64-digit lower-case
+hex, https URLs, positive sizes, safe topdir, no duplicates) before anything is fetched; a bad
+line stops the script with its line number. (5) `check_module.sh` takes the allowed glue module
+as `--glue-module` (default `./pin_web_bg.js`) and scans `wasm-tools print` output for imports,
+`try` / `try_table` / `throw_ref` and `*.relaxed_*` opcodes; every failing check is reported and
+named. (6) `size_report.sh` prints a Markdown table (raw, gzip -9, brotli 11/24, budget). (7)
+`build_web.sh` writes `<out>/{webgpu,webgl}/`, `<out>/tables/<name>.pinbundle` (each checked
+against the web 32 MiB `File.size` limit) and `<out>/SHA256SUMS` (`<sha256>  <relative path>`,
+sorted), the log to `<out>.log` and intermediates to `<out>.work/`; it empties `<out>` only when
+it is new, empty or marked as its own output (`.khz-web-dist`). The table bundles are built by
+`tables/*/build.sh` in a subshell without the wasm32 variables and zipped with
+`scripts/package.py`'s `write_bundle` (loaded with importlib; `package.py` is unchanged). (8)
+`wasm_env.sh` declares `CARGO_PROFILE_RELEASE_LTO=false` in both modes (also `--no-remap`, which
+differs from S9 only by the remap flags) and keeps `CARGO_PROFILE_RELEASE_STRIP=false` as the
+spikes did; the C prefix maps include the physical spelling of each path like the rustflags. (9)
+`serve.cjs` loads `https` only for `--tls`; it refuses backslashes, `:` (Windows drive letters and
+streams), `.`/`..` segments, NUL bytes and malformed escapes before resolving, then checks the
+resolved and the real path against the root with `path.sep`; `--results` appends each body as
+one line; it prints `serve.cjs listening <url> root <dir>`. (10) `node --test scripts/web/tests/`
+works through `scripts/web/tests/index.js`, which loads the `*.test.cjs` suites (Node 22 resolves
+a directory argument to that file).
+
+**Rationale:** Each is the simplest form that meets the brief and keeps the scripts POSIX and
+the outputs reproducible; (9) `https` is a Node built-in and TLS cannot be served with `http`.
+
+**Alternatives:** A JSON `tools.env` (not sourceable); matching version strings of archive
+binaries (duplicates the sha256 pin and breaks fixture tests); editing `package.py` (outside the
+owned paths); a custom Wasm binary parser in check_module.sh (more code than the `wasm-tools`
+text scan, which the pinned tool provides).
+
 ## #281 — Gate- and diverter-bound walls are drawn once; a diverter's blade is its rest set
 
 **Decision:**
@@ -14313,6 +14447,131 @@ walls node from the generated glb; the unchanged goldens prove the physics trace
 
 **Alternatives:** Blessing goldens (rejected, not needed and would hide a real sim change);
 editing the digest line to main's value (rejected, it would fail the byte-identity test).
+
+## #282 — standup_target lands as CR-017 (breaking), contract commit first
+
+**Decision.** The new `MechKind::StandupTarget` (TOML `"standup_target"`, the last variant) and its
+`mech_kinds` bind (`[[parts]]` `standup_target` may bind `mechs:<id>`) are requested as CR-017 and
+classified **breaking**, because dependants `match` exhaustively on `MechKind`. Following the CR-016
+precedent (DECISIONS "#148 — Coil-energised flag: a FlipperState field landed as CR-016"), the
+variant lands in the PR's first, contract-only commit, which fixes every exhaustive match with no
+behaviour change (pin_physics `mech::spec::resolve` maps the kind to its inert parameters;
+pin_tablegen lists no parts, draws no node and reports no collider for it). #282's own commit then
+adds the collider, the switch rule and the mesh.
+
+**Rationale.** R2 and the CR protocol: a variant added to an enum that dependants `match` is
+breaking and every crate using it is fixed in the same change; putting it in its own commit keeps
+the contract change reviewable on its own, as for CR-016.
+
+**Alternatives.** Adding the variant in the same commit as the behaviour (rejected: mixes the
+contract change with the implementation); a `#[non_exhaustive]` enum (rejected: itself a breaking
+change to every dependant, and it hides future kinds from exhaustive matches).
+
+## #282 tester — Operational readings of the stand-up target contract
+
+**Decision.** (1) "A tick of the impact" is any tick up to and including the first tick in which
+the ball's velocity along u is positive; the switch must be closed on or before it. The gap is the
+distance from the ball centre to the solid box minus the ball radius. (2) The "switch is open
+after the ball has left" invariant is checked for ticks whose gap and the two previous ticks' gaps
+are all above 0.1 mm and which come after the closing edge, because the impact tick itself can
+end with a gap above 0.1 mm (the ball rebounded inside the tick) and is still a touch by
+impulse. (3) The brief names the pinned Feature Lab digest as `playfield.glb 259424
+35d21130b5e22970`; that line is stale (DECISIONS.md records it moving to `262400 5164f93e93261583`
+and the committed file now reads `261616 1ab2c39f6d756f7f`). The test reads the committed
+`feature_lab_bundle.digests` line at compile time and compares the length and FNV-1a-64 of the
+`generate` output with it, so it follows the repository, not the brief's number. (4) A non-finite
+`position` is accepted as `MechError::BadParameter` or `MechError::BadPosition` (the existing
+documented error for a non-finite mech position); every size and angle error must be
+`BadParameter`. (5) Edge probes use 0.5 m/s balls so a 0.5 mm glancing contact is not skipped by
+a 1 mm tick step; the "inside" aim for a side edge is the sphere-to-edge contact range
+(half length + radius - margin), the "outside" aim is half length + radius + margin. (6) When
+the generator draws no `visual:mech:<id>#base`, the stray-vertex test puts the stray on the face
+and the "face removed, base kept" case reduces to the undrawn case; the brief says the base "may
+exist". (7) Properties use `TestRunner` with a fixed ChaCha seed and 64 cases, no persistence file.
+
+**Rationale.** Each reading is the narrowest one consistent with the brief's contract text and
+the existing mech API, and none weakens an assertion the brief states.
+
+**Alternatives.** Hard-coding the brief's stale digest (would fail on main itself); requiring
+`BadParameter` for positions (contradicts the documented `BadPosition`); `proptest` default
+random seeding (breaks R3).
+
+## #282 — standup_target is a mech kind reusing the drop_target size defaults
+
+**Decision.** A stand-up target with a collider is a `[[mechs]]` entry of the new kind
+`standup_target` (CR-017): a static plastic box at `position` (centre of the footprint on the
+playfield), face normal `u` from `angle_deg` (default 90°), thickness along `u`, length along
+`z × u`, height up, exactly the drop target's raised box. Its `length`, `height` and `thickness`
+default from `[mechs.drop_target]` (25 × 32 × 5 mm); `threshold_speed_m_s`, `kick_speed_m_s` and
+`coil` are ignored. Bad sizes are refused exactly as for the drop target (finite, positive, at most
+0.5 m), by the solver (`MechError::BadParameter`) and by the generator (a `GenError` naming
+`mechs[i]` and the field). Its switch is closed on every tick a ball touches the box (an impulse
+on it, or a gap of at most 0.1 mm after the step), the bumper and slider rule. No
+`physics_defaults.toml` table is added.
+
+**Rationale.** A `[[switches]]` entry of kind `target` is a sensor, not a contact surface, so it
+cannot own a collider without changing what every switch means. A mech kind already has a
+position, an angle, a layer, sizes, a switch and a dynamic mesh slot, and the generator and
+validator handle mechs generically. Reusing the drop target's defaults keeps
+`physics_defaults.toml` (and every table's physics) unchanged; the 32 mm default height differs
+from the `standup_target` part style's 30 mm only in data, and the collider's parameters size the
+drawn face (REQ-VIS-001).
+
+**Alternatives.** A `[mechs.standup_target]` defaults table (rejected: a contract change to
+`physics_defaults.toml` and `pin_core::schema::physics` for values identical to the drop target's);
+giving `target` switches a collider (rejected: a sensor would become a solid for every existing
+table, a simulation change for all tables); a layout element (rejected: no switch, and layout
+elements carry no switch binding).
+
+## #282 — Stand-up face is a fixed mech slot
+
+**Decision.** A stand-up target's face is a moving node `mech:<id>.face` bound to its dynamic mesh
+slot (one slot per `[[mechs]]` entry, in order, as for every mech), and that slot always publishes
+the identity transform: pin_sim's `slot_plan` gives every kind it does not name `SlotSource::Fixed`,
+which is what a face that never moves needs, so pin_sim is not changed. Checked by loading a table
+with a `standup_target` mech in pin_sim (slot count equals mech count; after 2000 ticks the
+stand-up's slot is `position [0, 0, 0]`, orientation `[0, 0, 0, 1]`).
+
+**Rationale.** REQ-VIS-002 binds every mech's moving node to its slot; a static node instead would
+break the "every mech has exactly one slot" convention the renderer relies on, and identity is the
+published value for kinds without motion (SPEC Appendix A.1, like the VUK and the bumper at rest).
+
+**Alternatives.** Drawing the face as a static detail `visual:mech:<id>#face` (rejected: the
+validator's contact part and REQ-VIS-002's "moving node" naming would differ from every other
+target); a new `SlotSource` in pin_sim (rejected: nothing moves, and `load/mod.rs` is reserved).
+
+## #282 supersedes #106 — Stand-up targets are not drawn
+
+**Decision.** For stand-up targets that are `[[mechs]]` entries of kind `standup_target`, this
+replaces "#106 — Stand-up targets are not drawn": they are drawn (`mech:<id>.face`, the collider's
+box, and `visual:mech:<id>#base`, a flush mounting plate) and checked by the validator like every
+mech (UndrawnCollider when undrawn; ColliderVisualMismatch for a missing face, a footprint
+disagreement over 0.1 mm or a vertex neither within 0.5 mm of the collider nor flush). They are
+no longer a pending kind. A plain `[[switches]]` entry of kind `target` (a sensor, no collider)
+stays undrawn and unflagged, as #106 decided.
+
+**Rationale.** #106 refused to draw stand-up targets only because no collider owner existed
+(REQ-VIS-006: a drawn surface the ball passes through). The mech kind supplies the owner, so
+REQ-VIS-001 now requires the drawing.
+
+**Alternatives.** Drawing sensor `target` switches too (rejected: still no collider, the #106
+reason stands).
+
+## #282 — Stand-up face style: material only, rectangle shape
+
+**Decision.** A `[[parts]]` `standup_target` bound to a stand-up mech (`bind = "mechs:<id>"` or
+`"<id>"`) gives the face its library material; its `width`, `height` and `thickness` do not size
+the face (the mech's collider parameters do). A bound part whose resolved `shape` is anything but
+`rectangle` is a generation error naming `mechs[i]` and the field `shape`.
+
+**Rationale.** REQ-VIS-001: the visual is generated from the same parameters as the collider and
+agrees with it within 0.5 mm. The collider is a box, so a round, capsule or other outline would
+either leave collider corners undrawn (the ball hits surfaces it cannot see) or put vertices
+outside the collider; the brief requires such a style to be an error, never silently clipped.
+
+**Alternatives.** Drawing other outlines inscribed in the face (rejected: the visual would
+disagree with the collider's surface by more than 0.5 mm at the corners); sizing the face from the
+style (rejected: the drawn face would not equal the collider footprint).
 
 
 ## Process — No prompting actions in unattended sessions
@@ -14410,6 +14669,84 @@ editing the digest line to main's value (rejected, it would fail the byte-identi
 **Rationale:** The finding asks to keep the existing fallback (auto profile), not a crash and not a silent rewrite of the stored id. The fallback lives in the router choice, not in the stored value.
 
 **Alternatives:** Resetting the stored id to "auto" with a warning. Rejected: it rewrites the user's file.
+
+## KP-011 (#91) — Apex player-view reversed-winding check and alpha-blended transparent decks
+
+**Decision:** In the Independent Tester spec test `crates/pin_app/tests/spec_kp011_view.rs`
+(`req_vis_001_apex_player_view_matches_with_reversed_winding_copies`), verify the `< 0.1 %`
+pixel-difference acceptance criterion for KP-011 (#91) using two complementary checks on the
+Apex Circuit player view (`400 × 800`):
+1. Append reversed-winding, negated-normal copies alongside the originals for every **opaque**
+   `VisualMesh` (`!m.transparent`), keeping the three `ClearAcrylic` (`transparent: true`) upper
+   decks as single copies (measured delta: `0 / 320,000` pixels = `0.0000 %`, vs `6.65 %` when
+   `double_sided = false`).
+2. Replace **every** `VisualMesh` (both opaque and `transparent: true`) with its reversed-winding,
+   negated-normal copy (`[a, c, b]` and `-normal`) (measured delta: `0 / 320,000` pixels =
+   `0.0000 %` in both HDR and LDR, vs `77.30 %` when `double_sided = false`).
+
+**Rationale:** `ClearAcrylic` (`transparent: true`) meshes already draw two-sided via a two-pass
+back-then-front alpha-blended pass with depth writes disabled (DECISIONS.md "5.2 — acrylic",
+`post_pbr_followups::acrylic_two_pass_is_independent_of_triangle_order`). Duplicating a
+`transparent: true` mesh in the draw list stacks two translucent alpha-blended layers at the same
+position, which changes `4,660 / 320,000` pixels (`1.4563 %`) by double-blending whether
+`double_sided` is `true` or `false` (measured transparent-only appended delta: identical `1.7297 %`
+for both `double_sided = true` and `double_sided = false`). Meanwhile, issue #91 specifies a
+no-cull pipeline for opaque draws and does not alter `ClearAcrylic` alpha blending. Combining (1)
+appended reversed-winding copies on all opaque meshes and (2) winding-replaced copies across every
+mesh (opaque and transparent) tests 100 % of Apex Circuit's geometry for two-sided invariance under
+the `< 0.1 %` threshold without introducing double alpha-blending artifacts.
+
+**Alternatives:**
+- Append duplicate `ClearAcrylic` draws alongside the originals anyway and compare against `< 0.1 %`:
+  mathematically impossible with depth-write-off alpha blending (`1.4563 %` delta even though
+  winding replacement gives `0.0000 %`), and would fail a correct implementation.
+- Loosen the `< 0.1 %` threshold to `2 %`: violates R10 (never weaken an acceptance threshold) and
+  hides real opaque back-face regressions.
+
+## #91 — Mechanical struct-literal owned-path extension for `double_sided`
+
+**Decision:** Extend #91's owned paths to permit mechanical `double_sided: false` struct-literal
+updates (no logic changes) in `crates/pin_render/src/backbox/tests.rs` and six integration test
+files under `crates/pin_render/tests/` (`gpu_pbr_render.rs`, `post_gpu.rs`,
+`post_pbr_followups.rs`, `reflections_gpu.rs`, `raytrace_gpu.rs`, `raytrace_lost.rs`), matching the
+precedent in `"a1-glass-height — CR-007 playfield glass_height — Struct-literal updates"`.
+
+**Rationale:** `pin_assets::PbrMaterial` and `pin_render::pbr::DrawItem` are plain structs whose
+fields are all `pub` (`base_color`, `transparent`, `emission`, etc.). Adding `pub double_sided: bool`
+directly on both structs (with `DrawItem::new` defaulting it to `false` and a builder
+`DrawItem::with_double_sided`) is the idiomatic representation requested by #91, and updating those
+seven existing test literals to `double_sided: false` is strictly required for `--all-targets` to
+compile without altering any test logic or 5.1/5.2 golden output.
+
+**Alternatives:**
+- Hide `double_sided` behind a private field or parallel side-table: inconsistent with every other
+  field on `PbrMaterial` and `DrawItem` and breaks struct-update syntax (`DrawItem { .. }`) used
+  across `pin_render`.
+- Keep the files out of #91 and open a follow-up issue: impossible because the workspace would fail
+  to compile until the literals are updated.
+
+## #91 — Port onto the new base: `gpu_device_loss.rs` literal and non-bool `doubleSided` policy
+
+**Decision:** (1) On the current `main`, `crates/pin_render/tests/gpu_device_loss.rs` (added after
+the original #91 work) builds a `DrawItem` literal; it gets the same one-field `double_sided: false`
+edit as the files listed in "#91 — Mechanical struct-literal owned-path extension for
+`double_sided`", and no other change. No other crate (`pin_sim`, `pin_tablegen`, `pin_assetgen`,
+`pin_web`, `pin_testmain`) builds a `DrawItem` or `PbrMaterial`. (2) A glTF material whose
+`doubleSided` is not a JSON bool (`1`, `"true"`, `null`, an array, an object) rejects the whole
+document with `AssetError::Gltf`, never a panic. This is the loader's existing policy for a
+malformed material field (the strict `gltf-json` deserializer, as for an overflowing
+`roughnessFactor`), and it is pinned by `gltf_load.rs`
+`req_vis_001_non_bool_double_sided_is_a_gltf_error` and the proptest
+`req_vis_001_double_sided_random_values_never_panic`. (3) The raytraced reflection path needs no
+flag: its ray queries use `RAY_FLAG_FORCE_OPAQUE` with no back-face cull flag, so BLAS triangles
+are hit from both sides for every draw already.
+
+**Rationale:** The compile fix is the smallest edit the new base needs. A lenient reading (treat a
+non-bool as `false`) would need a custom pre-pass over the JSON and would diverge from how every
+other malformed material field is handled; untrusted bundles stay strict (R11).
+
+**Alternatives:** Coerce non-bool values to `false` with a warning (inconsistent with the rest of
+the loader); add the flag to the raytrace instance records (no effect, since the trace never culls).
 
 ## #313 KP-142 (tester) — Per-window device-loss evidence: margin and pure predicate
 

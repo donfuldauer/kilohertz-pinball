@@ -1995,8 +1995,10 @@ fn req_vis_001_moved_or_scaled_mech_node_is_a_mismatch() {
 }
 
 /// The validator skips `tablegen:backbox.*` mechs and mechs the solver
-/// refuses (the loader reports those), and gives no finding for the
-/// pending kinds: a stand-up target switch with a position.
+/// refuses (the loader reports those), and gives no finding for a sensor
+/// `target` switch with a position (it has no collider, REQ-VIS-006; a
+/// stand-up target with a collider is a `standup_target` mech since #282,
+/// see `req_vis_001_standup_mech_is_drawn_and_validated`).
 #[test]
 fn req_vis_001_mech_rule_skips_backbox_refused_and_pending() {
     let (_, l) = mech_bundle("mech_skip");
@@ -2094,4 +2096,218 @@ fn req_vis_001_shipped_tables_draw_every_mech() {
     ] {
         assert!(kinds.contains(k), "{k}");
     }
+}
+
+// ------------------------------------------------------------ stand-up targets (#282)
+
+/// A stand-up target mech (#282) on the mech fixture, with its switch and
+/// a `standup_target` part bound to it.
+const STANDUP_TABLE: &str = r#"
+[[switches]]
+id = "kit_standup_sw"
+number = 210
+kind = "target"
+
+[[mechs]]
+id = "kit_standup"
+kind = "standup_target"
+switch = "kit_standup_sw"
+position = [400.0, 820.0, 0.0]
+angle_deg = 250.0
+
+[[parts]]
+id = "kit_standup_face"
+kind = "standup_target"
+bind = "mechs:kit_standup"
+material = "plastic_black"
+"#;
+
+fn standup_bundle(tag: &str) -> (GeneratedTable, Loaded) {
+    let mut base = TableManifest::from_toml_str(&format!(
+        "{}\n{KIT_TABLE}\n{MECH_TABLE}\n{STANDUP_TABLE}",
+        std::fs::read_to_string(apex_dir().join("table.toml")).unwrap()
+    ))
+    .unwrap_or_else(|e| panic!("{e}"));
+    base.balls.profiles = vec!["standard_steel".into()];
+    base.balls.restrict.clear();
+    let g = generate(&kit_layout(), &base).unwrap_or_else(|e| panic!("{e}"));
+    let l = load_generated(&g, tag);
+    (g, l)
+}
+
+/// REQ-VIS-001, REQ-VIS-002 (#282): a `standup_target` mech is drawn as
+/// `mech:<id>.face` (its contact part, the bound part's material) and
+/// `visual:mech:<id>#base`, after the other mechs in `[[mechs]]` order;
+/// the face bounds equal the collider footprint within 0.1 mm; the bundle
+/// validates clean. Undrawn is an UndrawnCollider; a missing face, a face
+/// shifted by 0.2 mm, a stray vertex or a lifted base is a
+/// ColliderVisualMismatch naming `mech:<id>`.
+#[test]
+fn req_vis_001_standup_mech_is_drawn_and_validated() {
+    let (_, l) = standup_bundle("standup");
+    let scene = &l.scene;
+    let manifest = &l.table.manifest;
+    let i = manifest
+        .mechs
+        .iter()
+        .position(|m| m.id == "kit_standup")
+        .unwrap();
+    let def = &manifest.mechs[i];
+    assert_eq!(
+        mech_node_names(def),
+        ["mech:kit_standup.face", "visual:mech:kit_standup#base"]
+    );
+    let index = |name: &str| scene.meshes.iter().position(|m| m.name == name).unwrap();
+    let face = index("mech:kit_standup.face");
+    assert_eq!(index("visual:mech:kit_standup#base"), face + 1);
+    // After the previous mech's last node.
+    let prev = mech_node_names(&manifest.mechs[i - 1]);
+    assert_eq!(index(prev.last().unwrap()) + 1, face);
+    let m = &scene.meshes[face];
+    assert!(!m.extras.collider);
+    assert_eq!(m.extras.collision_layer, Some(0));
+    assert_eq!(scene.materials[m.material.unwrap()].name, "plastic_black");
+    // Face bounds equal the collider footprint within 0.1 mm.
+    let r = resolve_mech(def, &pin_core::schema::physics::MechDefaults::default()).unwrap();
+    let (clo, chi) = mech_collider(&r).bounds().unwrap();
+    let (lo, hi) = node_bounds(m);
+    for k in 0..3 {
+        assert!((lo[k] - clo[k]).abs() <= 1.0e-4, "lo {k}: {lo} vs {clo:?}");
+        assert!((hi[k] - chi[k]).abs() <= 1.0e-4, "hi {k}: {hi} vs {chi:?}");
+    }
+    let report = validate_visuals(&l.table, scene);
+    assert!(report.is_ok(), "{:#?}", report.errors);
+    let report = validate_bundle(&l.vfs).unwrap();
+    assert!(report.is_ok(), "{:#?}", report.errors);
+
+    let owner = "mech:kit_standup";
+    // Undrawn.
+    let mut s = scene.clone();
+    s.meshes.retain(|m| !m.name.contains("mech:kit_standup"));
+    let r = validate_visuals(&l.table, &s);
+    assert_eq!(names(&r), vec![(VisualRule::UndrawnCollider, owner.into())]);
+    assert_eq!(r.errors[0].path, format!("mechs[{i}]"));
+    assert_eq!(r.errors[0].file, "table.toml");
+    // Missing contact part.
+    let mut s = scene.clone();
+    s.meshes.retain(|m| m.name != "mech:kit_standup.face");
+    let r = validate_visuals(&l.table, &s);
+    assert_eq!(
+        names(&r),
+        vec![(VisualRule::ColliderVisualMismatch, owner.into())]
+    );
+    assert!(r.errors[0].message.contains("mech:kit_standup.face"));
+    // Face shifted by 0.2 mm on each axis: a mismatch; by 0.04 mm: clean.
+    for d in [[0.0002, 0.0, 0.0], [0.0, -0.0002, 0.0], [0.0, 0.0, 0.0002]] {
+        let mut s = scene.clone();
+        shift(&mut s, "mech:kit_standup.face", true, d);
+        let r = validate_visuals(&l.table, &s);
+        assert!(!r.errors.is_empty(), "{d:?}");
+        assert!(
+            r.errors
+                .iter()
+                .all(|e| e.rule == VisualRule::ColliderVisualMismatch && e.part == owner),
+            "{:#?}",
+            r.errors
+        );
+        let mut s = scene.clone();
+        shift(&mut s, "mech:kit_standup.face", true, d.map(|v| v * 0.2));
+        let r = validate_visuals(&l.table, &s);
+        assert!(r.is_ok(), "{d:?}: {:#?}", r.errors);
+    }
+    // A stray vertex 1 mm above the face's top.
+    let mut s = scene.clone();
+    let m = s
+        .meshes
+        .iter_mut()
+        .find(|m| m.name == "mech:kit_standup.face")
+        .unwrap();
+    let top = m
+        .positions
+        .iter()
+        .map(|p| p[2])
+        .fold(f32::NEG_INFINITY, max_f32);
+    let k = m.positions.iter().position(|p| p[2] == top).unwrap();
+    m.positions[k][2] += 0.001;
+    let r = validate_visuals(&l.table, &s);
+    assert!(
+        r.errors
+            .iter()
+            .any(|e| e.rule == VisualRule::ColliderVisualMismatch
+                && e.part == owner
+                && e.message.contains("vertex")),
+        "{:#?}",
+        r.errors
+    );
+    // The flush base lifted 1 mm off the playfield.
+    let mut s = scene.clone();
+    shift(
+        &mut s,
+        "visual:mech:kit_standup#base",
+        true,
+        [0.0, 0.0, 0.001],
+    );
+    let r = validate_visuals(&l.table, &s);
+    assert_eq!(
+        names(&r),
+        vec![(VisualRule::ColliderVisualMismatch, owner.into())]
+    );
+}
+
+/// R11 (#282): hostile stand-up parameters and a non-rectangular face
+/// style are GenErrors naming `mechs[i]` and the field.
+#[test]
+fn hostile_standup_mechs_are_gen_errors_naming_the_entry() {
+    let i = {
+        let base = TableManifest::from_toml_str(&format!(
+            "{}\n{KIT_TABLE}\n{MECH_TABLE}\n{STANDUP_TABLE}",
+            std::fs::read_to_string(apex_dir().join("table.toml")).unwrap()
+        ))
+        .unwrap();
+        base.mechs
+            .iter()
+            .position(|m| m.id == "kit_standup")
+            .unwrap()
+    };
+    for (field, value) in [
+        ("length", "nan"),
+        ("height", "inf"),
+        ("thickness", "0.0"),
+        ("length", "-4.0"),
+        ("height", "10000.0"),
+        ("thickness", "500.5"),
+        ("layer", "8"),
+        ("angle_deg", "nan"),
+    ] {
+        let mut base = TableManifest::from_toml_str(&format!(
+            "{}\n{KIT_TABLE}\n{MECH_TABLE}\n{STANDUP_TABLE}",
+            std::fs::read_to_string(apex_dir().join("table.toml")).unwrap()
+        ))
+        .unwrap();
+        let m = &mut base.mechs[i];
+        let v: f32 = value.parse().unwrap();
+        match field {
+            "length" => m.length = Some(v),
+            "height" => m.height = Some(v),
+            "thickness" => m.thickness = Some(v),
+            "layer" => m.layer = Some(8),
+            _ => m.angle_deg = Some(v),
+        }
+        let e = generate(&kit_layout(), &base).unwrap_err();
+        assert_eq!(e.element, format!("mechs[{i}]"), "{field} = {value}");
+        assert!(e.message.contains(&format!("`{field}`")), "{e}");
+    }
+    let mut base = TableManifest::from_toml_str(&format!(
+        "{}\n{KIT_TABLE}\n{MECH_TABLE}\n{}",
+        std::fs::read_to_string(apex_dir().join("table.toml")).unwrap(),
+        STANDUP_TABLE.replace(
+            "material = \"plastic_black\"",
+            "overrides = { shape = \"round\" }"
+        )
+    ))
+    .unwrap();
+    base.balls.profiles = vec!["standard_steel".into()];
+    let e = generate(&kit_layout(), &base).unwrap_err();
+    assert_eq!(e.element, format!("mechs[{i}]"));
+    assert!(e.message.contains("`shape`"), "{e}");
 }
