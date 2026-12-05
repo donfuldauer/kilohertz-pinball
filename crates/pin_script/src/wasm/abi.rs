@@ -7,7 +7,8 @@
 //!
 //! [`check_module`] runs after the pre-compile scan
 //! ([`super::prescan`]) in the order the native backend has always used:
-//! every import, then every export in [`EXPORTS`] order, then `memory`.
+//! every import, then every export in [`EXPORTS`] order, then `memory`,
+//! then the `externref` refusal (the instrumentation does not model it).
 //! [`check_resources`] then compares the declared sizes with a
 //! [`WasmConfig`]; it runs again when a prepared module is instantiated,
 //! because the backend's configuration may differ from the one it was
@@ -19,7 +20,13 @@
 use super::{MAX_TABLE_ELEMENTS, MAX_TABLES, load};
 use crate::config::WasmConfig;
 use pin_core::ScriptError;
-use wasmparser::{ExternalKind, FuncType, Parser, Payload, TypeRef, ValType};
+use wasmparser::{
+    AbstractHeapType, BlockType, ConstExpr, ExternalKind, FuncType, FunctionBody, HeapType,
+    Operator, Parser, Payload, TableInit, TypeRef, ValType,
+};
+
+/// The fixed load error for a module that uses `externref` (D10, REQ-WEB-006).
+pub(crate) const EXTERNREF_UNSUPPORTED: &str = "module uses externref (not supported)";
 
 /// Import module name.
 pub(crate) const MODULE: &str = "pinball";
@@ -139,6 +146,15 @@ enum Item {
 /// `missing export <name>`, `export <name> has the wrong type`,
 /// `export memory is not a memory`, `missing export memory`, and the
 /// parser's message for bytes that do not parse.
+///
+/// After all of those, a module that uses `externref` anywhere (a value type
+/// of a function type, local or global; a block type; a defined table's or an
+/// element segment's type; `ref.null extern`; a typed `select`) is refused
+/// with the one fixed error `module uses externref (not supported)`
+/// ([`EXTERNREF_UNSUPPORTED`]), so the native backend accepts exactly the
+/// modules the load-time instrumentation accepts (D10, REQ-WEB-006). A module
+/// without `externref` is unaffected. Malformed bodies are not an error here
+/// (validation reports them later).
 pub(crate) fn check_module(bin: &[u8]) -> Result<Resources, ScriptError> {
     let mut types: Vec<FuncType> = Vec::new();
     // Type index of every function: imported first, then defined.
@@ -146,11 +162,14 @@ pub(crate) fn check_module(bin: &[u8]) -> Result<Resources, ScriptError> {
     let mut imports = Vec::new();
     let mut exports: Vec<(&str, Item)> = Vec::new();
     let mut res = Resources::default();
+    let mut externref = false;
     for payload in Parser::new(0).parse_all(bin) {
         match payload.map_err(load)? {
             Payload::TypeSection(r) => {
                 for t in r.into_iter_err_on_gc_types() {
-                    types.push(t.map_err(load)?);
+                    let t = t.map_err(load)?;
+                    externref |= t.params().iter().chain(t.results()).any(is_externref);
+                    types.push(t);
                 }
             }
             Payload::ImportSection(r) => {
@@ -176,7 +195,10 @@ pub(crate) fn check_module(bin: &[u8]) -> Result<Resources, ScriptError> {
             }
             Payload::TableSection(r) => {
                 for t in r {
-                    let t = t.map_err(load)?.ty;
+                    let t = t.map_err(load)?;
+                    externref |= t.ty.element_type.is_extern_ref()
+                        || matches!(&t.init, TableInit::Expr(e) if expr_externref(e));
+                    let t = t.ty;
                     res.tables += 1;
                     res.max_initial_table_elements =
                         Some(res.max_initial_table_elements.unwrap_or(0).max(t.initial));
@@ -193,6 +215,23 @@ pub(crate) fn check_module(bin: &[u8]) -> Result<Resources, ScriptError> {
                     exports.push((e.name, item));
                 }
             }
+            Payload::GlobalSection(r) => {
+                for g in r.into_iter().flatten() {
+                    externref |= is_externref(&g.ty.content_type) || expr_externref(&g.init_expr);
+                }
+            }
+            Payload::ElementSection(r) => {
+                for e in r.into_iter().flatten() {
+                    externref |= match e.items {
+                        wasmparser::ElementItems::Functions(_) => false,
+                        wasmparser::ElementItems::Expressions(ty, items) => {
+                            ty.is_extern_ref()
+                                || items.into_iter().flatten().any(|x| expr_externref(&x))
+                        }
+                    };
+                }
+            }
+            Payload::CodeSectionEntry(body) => externref |= body_externref(&body),
             _ => {}
         }
     }
@@ -229,7 +268,65 @@ pub(crate) fn check_module(bin: &[u8]) -> Result<Resources, ScriptError> {
         Some(_) => return Err(load("export memory is not a memory")),
         None => return Err(load("missing export memory")),
     }
+    if externref {
+        return Err(load(EXTERNREF_UNSUPPORTED));
+    }
     Ok(res)
+}
+
+/// True for `externref`.
+fn is_externref(v: &ValType) -> bool {
+    matches!(v, ValType::Ref(r) if r.is_extern_ref())
+}
+
+/// True for the `extern` heap types (`ref.null extern`).
+fn is_extern_heap(h: &HeapType) -> bool {
+    matches!(
+        h,
+        HeapType::Abstract {
+            ty: AbstractHeapType::Extern | AbstractHeapType::NoExtern,
+            ..
+        }
+    )
+}
+
+/// True if operator `op` mentions `externref`.
+fn op_externref(op: &Operator) -> bool {
+    match op {
+        Operator::RefNull { hty } => is_extern_heap(hty),
+        Operator::TypedSelect { ty } => is_externref(ty),
+        Operator::TypedSelectMulti { tys } => tys.iter().any(is_externref),
+        Operator::Block { blockty } | Operator::Loop { blockty } | Operator::If { blockty } => {
+            matches!(blockty, BlockType::Type(t) if is_externref(t))
+        }
+        _ => false,
+    }
+}
+
+/// True if a constant expression mentions `externref`.
+fn expr_externref(e: &ConstExpr) -> bool {
+    e.get_operators_reader()
+        .into_iter()
+        .map_while(Result::ok)
+        .any(|op| op_externref(&op))
+}
+
+/// True if a function body's locals or operators mention `externref`. A body
+/// that does not parse is scanned as far as it goes.
+fn body_externref(body: &FunctionBody) -> bool {
+    if let Ok(locals) = body.get_locals_reader()
+        && locals
+            .into_iter()
+            .map_while(Result::ok)
+            .any(|(_, t)| is_externref(&t))
+    {
+        return true;
+    }
+    body.get_operators_reader().is_ok_and(|ops| {
+        ops.into_iter()
+            .map_while(Result::ok)
+            .any(|op| op_externref(&op))
+    })
 }
 
 /// Static checks of the declared resources against `cfg`: the initial
@@ -282,6 +379,16 @@ mod tests {
         tables: Vec<u64>,
         /// `(name, kind, index)`.
         exports: Vec<(&'static str, ExportKind, u32)>,
+        /// Defined tables of element type `externref` (appended).
+        ext_tables: u64,
+        /// Defined globals (with a zero-ish initialiser).
+        globals: Vec<EV>,
+        /// Extra locals of the first defined function.
+        locals: Vec<EV>,
+        /// Extra instructions at the start of the first defined function.
+        body: Vec<Instruction<'static>>,
+        /// Add a passive element segment of this reference type.
+        elem: Option<RefType>,
     }
 
     impl Spec {
@@ -312,6 +419,15 @@ mod tests {
                     shared: false,
                 });
             }
+            for n in 0..self.ext_tables {
+                tables.table(TableType {
+                    element_type: RefType::EXTERNREF,
+                    table64: false,
+                    minimum: n,
+                    maximum: None,
+                    shared: false,
+                });
+            }
             m.section(&tables);
             let mut mems = MemorySection::new();
             for p in &self.memories {
@@ -324,21 +440,60 @@ mod tests {
                 });
             }
             m.section(&mems);
+            let mut globals = wasm_encoder::GlobalSection::new();
+            for g in &self.globals {
+                let init = match g {
+                    EV::I32 => wasm_encoder::ConstExpr::i32_const(0),
+                    _ => wasm_encoder::ConstExpr::ref_null(wasm_encoder::HeapType::EXTERN),
+                };
+                globals.global(
+                    wasm_encoder::GlobalType {
+                        val_type: *g,
+                        mutable: false,
+                        shared: false,
+                    },
+                    &init,
+                );
+            }
+            m.section(&globals);
             let mut exports = ExportSection::new();
             for (name, kind, i) in &self.exports {
                 exports.export(name, *kind, *i);
             }
             m.section(&exports);
+            if let Some(rt) = self.elem {
+                let mut e = wasm_encoder::ElementSection::new();
+                e.segment(wasm_encoder::ElementSegment {
+                    mode: wasm_encoder::ElementMode::Passive,
+                    elements: wasm_encoder::Elements::Expressions(
+                        rt,
+                        std::borrow::Cow::Owned(vec![wasm_encoder::ConstExpr::ref_null(
+                            rt.heap_type,
+                        )]),
+                    ),
+                });
+                m.section(&e);
+            }
             let mut code = CodeSection::new();
-            for t in &self.funcs {
-                let mut f = Function::new([]);
+            for (n, t) in self.funcs.iter().enumerate() {
+                let mut f = Function::new(if n == 0 {
+                    self.locals.iter().map(|v| (1, *v)).collect::<Vec<_>>()
+                } else {
+                    Vec::new()
+                });
+                if n == 0 {
+                    for i in &self.body {
+                        f.instruction(i);
+                    }
+                }
                 // Return zeros for every result so the body validates.
                 for r in &self.types[*t as usize].1 {
                     f.instruction(&match r {
                         EV::I32 => Instruction::I32Const(0),
                         EV::I64 => Instruction::I64Const(0),
                         EV::F32 => Instruction::F32Const(0.0f32.into()),
-                        _ => Instruction::F64Const(0.0f64.into()),
+                        EV::F64 => Instruction::F64Const(0.0f64.into()),
+                        _ => Instruction::Unreachable,
                     });
                 }
                 f.instruction(&Instruction::End);
@@ -382,6 +537,11 @@ mod tests {
             memories: vec![17],
             tables: vec![1],
             exports,
+            ext_tables: 0,
+            globals: Vec::new(),
+            locals: Vec::new(),
+            body: Vec::new(),
+            elem: None,
         }
     }
 
@@ -565,6 +725,92 @@ mod tests {
         assert_eq!(check_resources(&huge, &cfg), Err(ScriptError::MemoryLimit));
     }
 
+    const EXT: &str = "module uses externref (not supported)";
+
+    /// D10, REQ-WEB-006: `externref` anywhere is the one fixed load error.
+    #[test]
+    fn externref_is_rejected_with_the_fixed_text_d10_web006() {
+        assert_eq!(EXTERNREF_UNSUPPORTED, EXT);
+        // (a) a function-type result of a non-imported helper function.
+        let mut s = production();
+        s.types.push((vec![], vec![EV::Ref(RefType::EXTERNREF)]));
+        s.funcs.push(s.types.len() as u32 - 1);
+        assert_eq!(err(&s), EXT);
+        // (a') a parameter of a helper type.
+        let mut s = production();
+        s.types.push((vec![EV::Ref(RefType::EXTERNREF)], vec![]));
+        assert_eq!(err(&s), EXT);
+        // (b) a defined table.
+        let mut s = production();
+        s.ext_tables = 1;
+        assert_eq!(err(&s), EXT);
+        // (c) a global.
+        let mut s = production();
+        s.globals = vec![EV::Ref(RefType::EXTERNREF)];
+        assert_eq!(err(&s), EXT);
+        // (d) a local.
+        let mut s = production();
+        s.locals = vec![EV::Ref(RefType::EXTERNREF)];
+        assert_eq!(err(&s), EXT);
+        // (e) `ref.null extern` in a body.
+        let mut s = production();
+        s.body = vec![
+            Instruction::RefNull(wasm_encoder::HeapType::EXTERN),
+            Instruction::Drop,
+        ];
+        assert_eq!(err(&s), EXT);
+        // (f) a typed select, a block type and an element segment.
+        let mut s = production();
+        s.body = vec![
+            Instruction::I32Const(0),
+            Instruction::I32Const(0),
+            Instruction::I32Const(0),
+            Instruction::TypedSelect(EV::Ref(RefType::EXTERNREF)),
+            Instruction::Drop,
+        ];
+        assert_eq!(err(&s), EXT);
+        let mut s = production();
+        s.body = vec![
+            Instruction::Block(wasm_encoder::BlockType::Result(EV::Ref(RefType::EXTERNREF))),
+            Instruction::Unreachable,
+            Instruction::End,
+            Instruction::Drop,
+        ];
+        assert_eq!(err(&s), EXT);
+        let mut s = production();
+        s.elem = Some(RefType::EXTERNREF);
+        assert_eq!(err(&s), EXT);
+    }
+
+    /// D10, REQ-WEB-006: funcref stays accepted, and the existing import and
+    /// export errors win over the externref error.
+    #[test]
+    fn funcref_accepted_and_older_errors_first_d10_web006() {
+        let mut s = production();
+        s.elem = Some(RefType::FUNCREF);
+        s.body = vec![
+            Instruction::RefNull(wasm_encoder::HeapType::FUNC),
+            Instruction::Drop,
+        ];
+        check_module(&s.bytes()).unwrap();
+        let mut s = production();
+        s.ext_tables = 1;
+        s.exports.retain(|(n, ..)| *n != "on_tick");
+        assert_eq!(err(&s), "missing export on_tick");
+        let mut s = production();
+        s.ext_tables = 1;
+        s.imports[0].1 = "nope";
+        assert!(err(&s).starts_with("unsupported import"));
+        // An imported function with an externref signature keeps its error.
+        let mut s = production();
+        s.types.push((vec![EV::Ref(RefType::EXTERNREF)], vec![]));
+        s.imports[0].2 = EntityType::Function(s.types.len() as u32 - 1);
+        assert_eq!(
+            err(&s),
+            "unsupported import pinball::pulse_coil (only the pinball API is available)"
+        );
+    }
+
     /// D10: bytes that do not parse are a load error.
     #[test]
     fn malformed_bytes_are_load_errors_d10() {
@@ -597,9 +843,17 @@ mod tests {
             let _ = check_module(&with_header);
             let mut m = production().bytes();
             let n = m.len();
+            let edits_first = edits[0].0;
             for (i, b) in edits {
                 m[i % n] = b;
             }
+            let mut x = production();
+            x.ext_tables = 1;
+            x.locals = vec![EV::Ref(RefType::EXTERNREF)];
+            let mut xb = x.bytes();
+            let xn = xb.len();
+            xb[edits_first % xn] ^= 0x55;
+            let _ = check_module(&xb);
             if let Ok(r) = check_module(&m) {
                 let _ = check_resources(&r, &WasmConfig::default());
             }

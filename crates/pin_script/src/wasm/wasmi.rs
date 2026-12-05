@@ -437,8 +437,10 @@ impl WasmiBackend {
     /// # Errors
     /// Exactly the native classes and texts: `Load` for invalid bytes, a
     /// module above the size limits, unknown or mistyped imports, missing
-    /// or mistyped exports, too many/too large tables, a module the rewrite
-    /// refuses (`"instrumentation: ..."`) and a trapping start function;
+    /// or mistyped exports, too many/too large tables, a module using
+    /// `externref` (refused first by `abi::check_module` with `module uses
+    /// externref (not supported)`), any other module the rewrite refuses
+    /// (`"instrumentation: ..."`) and a trapping start function;
     /// `MemoryLimit` for a declared initial memory above the cap;
     /// `BudgetExceeded` when the start function runs out of fuel.
     pub fn new(module: &[u8], names: &NameTables, cfg: WasmConfig) -> Result<Self, ScriptError> {
@@ -925,7 +927,8 @@ mod tests {
 
     /// D10, REQ-WEB-006: load errors have the native classes and texts
     /// (the same pipeline): invalid bytes, WAT text, ABI errors, memory
-    /// above the cap, a module the rewrite refuses, start-function faults.
+    /// above the cap, a module using `externref` (the fixed `abi::check_module`
+    /// error), start-function faults.
     #[test]
     fn load_errors_equal_native_req_web_006() {
         let entry = r#"(memory (export "memory") 1)
@@ -964,7 +967,7 @@ mod tests {
         // Spot checks of the classes.
         let load = |m: &[u8]| WasmiBackend::new(m, &names(), cfg(10_000)).map(drop);
         assert!(
-            matches!(load(&cases[6]), Err(ScriptError::Load(m)) if m.starts_with("instrumentation: "))
+            matches!(load(&cases[6]), Err(ScriptError::Load(m)) if m == "module uses externref (not supported)")
         );
         assert_eq!(load(&cases[5]), Err(ScriptError::MemoryLimit));
         assert_eq!(load(&cases[8]), Err(ScriptError::BudgetExceeded));
