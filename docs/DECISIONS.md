@@ -13071,3 +13071,23 @@ to change the test.
 **Alternatives.** A getrandom `--cfg` in the nested build (gets past getrandom, then
 `wait-timeout` fails); building a generated crate from the test (diverges from the brief's
 command).
+
+## #174 KP-080 — proptest is a native-only dev-dependency of pin_script
+
+**Decision.** In `crates/pin_script/Cargo.toml`, `proptest` moves from `[dev-dependencies]` to
+`[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]` (same workspace version).
+`wasm-smith` and `arbitrary` stay in `[dev-dependencies]`, because they build for
+wasm32-unknown-unknown. The `wasmi` feature comment and the `lib.rs` crate docs no longer call
+the wasmi backend "a later unit".
+
+**Rationale.** Cargo builds the `spec_wasmi_node` example for wasm32-unknown-unknown with
+dev-dependencies in scope. proptest pulls in rand 0.10 → getrandom 0.4.3 (no
+wasm32-unknown-unknown support) and wait-timeout, which do not build for wasm32. No wasm32 test
+target uses proptest: the lib unit tests and the suites under `tests/` only run natively, so every
+native test still compiles and runs unchanged. `spec_kp070_features` checks the text of the
+manifest and still finds `wasm-smith.workspace = true` under `[dev-dependencies]`, which is why only
+proptest moves.
+
+**Alternatives.** Move every dev-dependency (breaks `spec_kp070_features`'s manifest check).
+Enable getrandom's wasm backend through a feature or cfg (a dependency/pin change, and proptest's
+wait-timeout still fails).
