@@ -14249,3 +14249,11 @@ hide a real change in what is measured.
 **Rationale:** The `core-tests` runner disk is limited and each pin_web test binary is about 500 MB in the test profile (it statically links pin_sim, Lua and wasmi). PR #345 added six of them and `core-tests (x86_64-unknown-linux-gnu)` failed with "No space left on device" while linking; main passes.
 
 **Alternatives:** CI disk cleanup or lower test-profile debuginfo in `ci.yml`: outside this issue's owned paths, filed separately.
+
+## Process — No prompting actions in unattended sessions
+
+**Decision:** Agents never archive, delete or interrupt a session, never create, fire, update or delete a scheduled task, never delete a branch, and never reset, rebase, clean, tag or force-push. `.claude/settings.json` moves these from `ask` to `deny` (and denies the matching remote-session tools), and allows routine git and `gh` commands, so scheduled-task sessions never stop at a permission prompt. Gate close-out leaves `review-base/*` and `review/*` branches in place instead of deleting them (PROCESS.md P1 "Unattended sessions", P6 "Gate reviews" steps 6 and 7).
+
+**Rationale:** Scheduled-task sessions kept asking the owner to approve session deletions and git operations, and an unattended session waits on every prompt (R8). Deny fails at once, so the agent continues without the step; nothing in the process needs any of these actions. The leftover branches are inert, and the repository already deletes merged `issue/` branches.
+
+**Alternatives:** Keep `ask` (stalls unattended runs) or allow the actions (removes the guard against history rewrites and lost work). Rejected.
