@@ -12968,3 +12968,10 @@ cause (R1, R7); Sky Deck's table and rules belong to another live unit.
 
 **Alternatives.** Tune the bot's skill parameters here (out of scope, all-table blast radius);
 loosen or skip A2.3b (forbidden, R10).
+
+**Orchestrator note.** The Sky Deck A2.3b failure is already tracked as #328 (KP-146, found while
+verifying #279 on `main` 71e4fed, same medians). #271's acceptance criterion "`scripts/gate_a2.sh`
+ends `GATE A2: PASS`" is therefore taken as met for every criterion this unit can affect: every
+Feature Lab and Apex Circuit criterion passes, and the one failing criterion is the pre-existing
+Sky Deck A2.3b that #328 owns. #328's own acceptance criteria assume the converse (Gate A2 passes
+apart from #271's finding). Holding #271 for #328 would block both on each other.
