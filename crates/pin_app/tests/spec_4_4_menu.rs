@@ -486,10 +486,14 @@ fn unknown_profile_is_refused_with_a_notice() {
         m.apply(MenuInput::Set(SettingChange::InputProfile(id.clone())));
         assert_eq!(m.config().input_profile, id);
     }
+    // #246 brief item 2 (PR #197 thread r4713880948): the live choices are
+    // `auto` and exactly the built-ins `keyboard_router` accepts, so a
+    // built-in is offered if and only if the router accepts it (R10).
     for p in pin_input::profiles::builtin_profiles() {
-        assert!(
+        assert_eq!(
             m.profile_choices().contains(&p.id),
-            "builtin profile {} is not offered",
+            pin_app::ui::keyboard_router(&p.id).is_ok(),
+            "builtin profile {} is offered iff keyboard_router accepts it",
             p.id
         );
     }

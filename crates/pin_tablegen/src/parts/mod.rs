@@ -46,6 +46,7 @@
 //! | `sling` | `rubber`, `arm` | `cover`, `base` | `rubber` + `arm` | the rest box split along the kick direction: rubber the front half, arm the back half; cover: a 0.3 mm slab on the box's top; base: a flush plate over box and stroke |
 //! | `kickback` | `rubber`, `arm` | `base` | `rubber` + `arm` | as a sling, without the cover |
 //! | `drop_target` | `face` | `base`, `frame` | `face` | face: the raised box; base: the slot below the playfield, one target height deep; frame: a flush rim around the slot |
+//! | `standup_target` (#282) | `face` | `base` | `face` | face: the collider's box (the drop target's raised box; a bound `standup_target` part restyles its material, and a `shape` other than `rectangle` is a generator error); base: a flush mounting plate 3 mm wider than the footprint. The face never moves (its slot is the identity) |
 //! | `spinner` | `flap` | `bracket`, `pivot` | `flap` | flap: the box hanging from the pivot; pivot: a 0.4 mm rod along its top edge; bracket: flush feet at the pivot's ends |
 //! | `plunger` | `rod`, `tip` | `housing`, `spring` | `tip` + `rod` | the rest box: tip the front half, rod the back half; housing and spring: flush plates behind it over the pull |
 //! | `gate` | `flap` | `bracket` | `flap`, when rest-set colliders are bound | flap: a copy of the glb colliders bound to it (`<id>`, `<id>.on`; all enabled at rest), else a flush plate `length` (default 40 mm) wide; bracket: flush feet |
@@ -150,10 +151,13 @@
 //!
 //! Kinds no kit covers yet are skipped silently (no error, no warning):
 //! the `floor`, decks, the layout's own `ramps[i]` and `inserts[i]` nodes
-//! (pre-existing drawings), the trough's switches, the backbox, and
-//! stand-up targets (a `target` switch has no collider owner yet, so
-//! nothing is drawn for it: DECISIONS.md "#106 — Stand-up targets are not
-//! drawn"). The REQ-VIS-006 guide-height
+//! (pre-existing drawings), the trough's switches and the backbox. A
+//! stand-up target is a `[[mechs]]` entry of kind `standup_target` (#282),
+//! drawn and checked like every mech above. A plain `[[switches]]` entry
+//! of kind `target` is a sensor with no collider, so nothing is drawn for
+//! it and the validator gives it no finding: drawing it would put a
+//! surface the ball passes through (REQ-VIS-006; DECISIONS.md "#282
+//! supersedes #106 — Stand-up targets are not drawn"). The REQ-VIS-006 guide-height
 //! recommendation (at least 1.2 ball diameters) is not enforced here
 //! (DECISIONS.md "#104 — Guide height of 1.2 ball diameters deferred").
 

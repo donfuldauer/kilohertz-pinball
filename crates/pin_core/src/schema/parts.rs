@@ -1535,6 +1535,7 @@ fn mech_kinds(k: MechKind) -> &'static [PartKind] {
         MechKind::DropTarget => &[PartKind::DropTarget],
         MechKind::Spinner => &[PartKind::Spinner],
         MechKind::Gate => &[PartKind::Gate],
+        MechKind::StandupTarget => &[PartKind::StandupTarget],
         MechKind::Vuk
         | MechKind::Plunger
         | MechKind::Kickback
@@ -2187,6 +2188,7 @@ mod tests {
             MechKind::Diverter,
             MechKind::NewtonBall,
             MechKind::Gate,
+            MechKind::StandupTarget,
         ] {
             assert!(!mech_kinds(k).is_empty());
         }

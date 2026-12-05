@@ -34,8 +34,8 @@
 //! bundles, D25), and registering the file is the way to draw it.
 
 use super::{
-    BackglassDesc, BackglassRenderer, DisplayContent, DmdSpec, RgbaImage, ScoreDisplayConfig,
-    ScoreRenderer,
+    BackglassDesc, BackglassRenderer, DisplayContent, DmdSpec, LcdSpec, RgbaImage,
+    ScoreDisplayConfig, ScoreRenderer,
 };
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
@@ -85,8 +85,37 @@ fn check_score_config(config: &ScoreDisplayConfig, max: u32) -> Result<(), GpuEr
             }
             Ok(())
         }
-        ScoreDisplayConfig::Lcd(_) => Ok(()),
+        ScoreDisplayConfig::Lcd(spec) => {
+            // The canvas must be a valid `LcdSpec` (16..=8192 per side); the
+            // device texture-size limit is checked separately on the target.
+            LcdSpec::new(spec.width, spec.height)
+                .map_err(|e| GpuError::InvalidArgument(format!("score display: {e}")))?;
+            Ok(())
+        }
     }
+}
+
+/// Refuses a backglass `desc` any of whose images or masks the renderer
+/// would refuse (invalid per [`RgbaImage::is_valid`], or a side above `max`),
+/// before anything is uploaded, so a failed construction queues no upload
+/// (every image and mask is checked first, in layer order).
+fn check_backglass_images(desc: &BackglassDesc, max: u32) -> Result<(), GpuError> {
+    let check = |what: &str, i: usize, img: &RgbaImage| {
+        if !img.is_valid() || img.width > max || img.height > max {
+            return Err(GpuError::InvalidArgument(format!(
+                "backglass layer {i} {what}: invalid image {}x{} (sides 1..={max}, pixels = w*h*4)",
+                img.width, img.height
+            )));
+        }
+        Ok(())
+    };
+    for (i, l) in desc.layers.iter().enumerate() {
+        check("image", i, &l.image)?;
+        if let Some(ll) = &l.lamp {
+            check("mask", i, &ll.mask)?;
+        }
+    }
+    Ok(())
 }
 
 /// Area-weighted mip step: one fullscreen triangle per level, reading the
@@ -468,7 +497,10 @@ impl BackglassTexture {
     /// `width × height` texture with [`mip_level_count`] levels, every level
     /// transparent black. A side of 0 or above the device's
     /// `max_texture_dimension_2d`, or an image refused by
-    /// [`BackglassRenderer::new`], is a [`GpuError::InvalidArgument`].
+    /// [`BackglassRenderer::new`], is a [`GpuError::InvalidArgument`]. Every
+    /// layer image and lamp mask is validated (valid per
+    /// [`RgbaImage::is_valid`], sides within the device limit) before any
+    /// upload is queued, so a failed construction queues nothing.
     pub fn new(
         ctx: &GpuContext,
         desc: &BackglassDesc,
@@ -480,6 +512,7 @@ impl BackglassTexture {
             height,
             ctx.device().limits().max_texture_dimension_2d,
         )?;
+        check_backglass_images(desc, ctx.device().limits().max_texture_dimension_2d)?;
         let renderer = BackglassRenderer::new(ctx, DISPLAY_TEXTURE_FORMAT, desc)?;
         let target = MipTexture::new(ctx, "backglass texture", width, height)?;
         Ok(BackglassTexture { renderer, target })
@@ -568,11 +601,14 @@ impl ScoreTexture {
     ///   [`DmdSpec::new`] (16..=512 × 8..=256 dots; the fields are public, so
     ///   a spec can bypass that constructor) or whose dot texture
     ///   (`spec.width × spec.height`) exceeds `max_texture_dimension_2d`
-    ///   (#163 round 13, finding 16).
+    ///   (#163 round 13, finding 16);
+    /// * an LCD `config` whose [`LcdSpec`] canvas is outside the bounds of
+    ///   [`LcdSpec::new`] (16..=8192 per side; the fields are public, so a
+    ///   spec can bypass that constructor), e.g. a zero side. The canvas is
+    ///   not a texture size, so the device limit is checked only on
+    ///   `width` and `height`.
     ///
-    /// An LCD `config` is not checked here: its renderer creates no
-    /// canvas-sized texture (the canvas only scales the draw list), so no
-    /// canvas size reaches a wgpu panic. Valid configurations are unchanged.
+    /// Valid configurations are unchanged.
     pub fn new(
         ctx: &GpuContext,
         config: ScoreDisplayConfig,
@@ -696,6 +732,96 @@ impl ScoreTexture {
 /// GPU smoke tests (one shared lib-test context, tiny textures). The
 /// Independent Tester's `tests/displays_textures_gpu.rs` is the spec
 /// evidence; these check the plumbing of this module.
+#[cfg(test)]
+mod validation_tests {
+    use super::*;
+    use crate::displays::{BackglassLayer, LayerBlend, LayerLamp};
+    use pin_core::LampId;
+
+    fn lcd(width: u32, height: u32) -> ScoreDisplayConfig {
+        ScoreDisplayConfig::Lcd(LcdSpec { width, height })
+    }
+
+    /// SPEC section 4 displays: an invalid LCD canvas is refused with
+    /// `InvalidArgument` (zero width, zero height, both), a valid one is
+    /// accepted, and the device size limit is a separate check.
+    #[test]
+    fn spec_4_lcd_canvas_validated_at_construction() {
+        for (w, h) in [(0, 32), (32, 0), (0, 0), (32, 8193), (8193, 32)] {
+            assert!(
+                matches!(
+                    check_score_config(&lcd(w, h), 16384),
+                    Err(GpuError::InvalidArgument(_))
+                ),
+                "{w}x{h}"
+            );
+        }
+        assert!(check_score_config(&lcd(32, 18), 16384).is_ok());
+        assert!(check_score_config(&lcd(1920, 1080), 16384).is_ok());
+        // The texture-size limit is not folded into the canvas check.
+        assert!(check_score_config(&lcd(1920, 1080), 64).is_ok());
+        assert!(check_texture_size(1920, 1080, 64).is_err());
+        assert!(check_texture_size(0, 5, 64).is_err());
+    }
+
+    fn glass(images: &[RgbaImage], bad_mask_last: bool) -> BackglassDesc {
+        let mut layers: Vec<BackglassLayer> = images
+            .iter()
+            .map(|i| BackglassLayer {
+                image: i.clone(),
+                lamp: None,
+            })
+            .collect();
+        if bad_mask_last {
+            layers.push(BackglassLayer {
+                image: RgbaImage::new(4, 4),
+                lamp: Some(LayerLamp {
+                    lamp: LampId(0),
+                    mask: RgbaImage {
+                        width: 4,
+                        height: 4,
+                        pixels: vec![0; 3],
+                    },
+                    blend: LayerBlend::Over,
+                }),
+            });
+        }
+        BackglassDesc { layers }
+    }
+
+    /// SPEC section 4 displays: every backglass image and mask is validated
+    /// before any upload, so an invalid last image or mask fails the whole
+    /// set up front; a valid set passes.
+    #[test]
+    fn spec_4_backglass_images_validated_before_upload() {
+        let ok = RgbaImage::new(4, 4);
+        let bad = RgbaImage {
+            width: 4,
+            height: 4,
+            pixels: vec![0; 5],
+        };
+        let zero = RgbaImage {
+            width: 0,
+            height: 4,
+            pixels: Vec::new(),
+        };
+        assert!(check_backglass_images(&glass(&[ok.clone(), ok.clone()], false), 64).is_ok());
+        for last in [bad, zero] {
+            let d = glass(&[ok.clone(), ok.clone(), last], false);
+            assert!(matches!(
+                check_backglass_images(&d, 64),
+                Err(GpuError::InvalidArgument(_))
+            ));
+        }
+        assert!(matches!(
+            check_backglass_images(&glass(std::slice::from_ref(&ok), true), 64),
+            Err(GpuError::InvalidArgument(_))
+        ));
+        // Oversized for the device.
+        assert!(check_backglass_images(&glass(&[ok], false), 3).is_err());
+    }
+}
+
 #[cfg(all(test, feature = "gpu-tests"))]
 mod gpu_tests {
     use super::*;

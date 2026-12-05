@@ -13,12 +13,27 @@ use pin_sim::autoplay::{
     FindingKind, GameOutcome, GameSummary, SkillLevel, SoakConfig, play_soak_game,
 };
 use std::path::{Path, PathBuf};
+use std::sync::OnceLock;
+use std::sync::atomic::{AtomicUsize, Ordering};
 
+/// Number of times the bundle was built in this process (must stay 1).
+static BUILDS: AtomicUsize = AtomicUsize::new(0);
+
+/// The Feature Lab bundle, built once per test binary and then only read.
+///
+/// The tests run on parallel threads of one process, so a per-test build into
+/// one scratch folder (named by process id only) would delete and copy over
+/// files another thread has open, which Windows refuses (os error 32).
 fn build_bundle() -> PathBuf {
-    let out = support::scratch("kp125_feature_lab");
-    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/feature_lab");
-    pin_tablegen::backbox::build_from(&src, &out).expect("build Feature Lab bundle");
-    out
+    static DIR: OnceLock<PathBuf> = OnceLock::new();
+    DIR.get_or_init(|| {
+        BUILDS.fetch_add(1, Ordering::SeqCst);
+        let out = support::scratch("kp125_feature_lab");
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/feature_lab");
+        pin_tablegen::backbox::build_from(&src, &out).expect("build Feature Lab bundle");
+        out
+    })
+    .clone()
 }
 
 fn soak_cfg(games: u32) -> SoakConfig {
@@ -100,4 +115,29 @@ fn kp125_a2_1a_feature_lab_neighbour_games_clean() {
         let (_, o) = play(&bundle, 617, game);
         assert_clean(game, &o);
     }
+}
+
+/// SPEC §5 Gate A2 harness / SPEC §2 CI: the bundle is built exactly once and
+/// shared by every caller. The original failure (os error 32 while two tests
+/// built into one scratch folder) only reproduces on Windows; this test pins
+/// the single-build invariant that prevents it, and runs on Linux.
+#[test]
+fn build_bundle_is_built_once_and_shared() {
+    const THREADS: usize = 8;
+    let barrier = std::sync::Barrier::new(THREADS);
+    let paths: Vec<PathBuf> = std::thread::scope(|s| {
+        let handles: Vec<_> = (0..THREADS)
+            .map(|_| {
+                s.spawn(|| {
+                    barrier.wait();
+                    build_bundle()
+                })
+            })
+            .collect();
+        handles.into_iter().map(|h| h.join().unwrap()).collect()
+    });
+    assert!(paths.iter().all(|p| p == &paths[0]), "one shared path");
+    assert!(paths[0].join("table.toml").is_file(), "table.toml exists");
+    assert!(paths[0].join("rules.lua").is_file(), "rules.lua exists");
+    assert_eq!(BUILDS.load(Ordering::SeqCst), 1, "built exactly once");
 }

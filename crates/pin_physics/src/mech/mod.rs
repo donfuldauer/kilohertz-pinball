@@ -37,6 +37,7 @@
 //! | bumper | ring axis on the playfield | upright steel cylinder, kinematic, static | impulse in `pre_step` while the coil is on |
 //! | sling, kickback | centre of the kicker footprint at rest; `u` = kick direction (face normal) | rubber box `thickness × length × height`, 1-DOF finite-mass slider | coil force on the slider (moving body via the seam) |
 //! | drop target | centre of the footprint | plastic box, kinematic | dropped by an impact event ≥ threshold; reset rises it kinematically |
+//! | standup target | centre of the footprint; `u` = face normal | plastic box `thickness × length × height`, static | none (switch on contact) |
 //! | spinner | playfield point under the pivot; `u` = direction balls pass | steel flap, 1-DOF rotor (finite inertia) about a horizontal axis | the ball spins it through the seam |
 //! | VUK | scoop centre (floor of the scoop) | none | capture by position; eject by teleport + velocity |
 //! | plunger | centre of the tip footprint at rest; `u` = launch direction | rubber box, 1-DOF finite-mass slider, spring `−k·x` | spring and hand; auto-plunger coil = pull to `auto_pull` and release |
@@ -80,6 +81,13 @@
 //!   a dropped target rises from below the playfield at `kick_speed` as a
 //!   kinematic box, so a ball over it is lifted out, never trapped inside;
 //!   the switch opens when it is fully up.
+//! * **Stand-up target.** A static plastic box with the size of a raised
+//!   drop target (`length`, `height`, `thickness`, defaults from
+//!   `[mechs.drop_target]`; CR-017): centre `position + z·height/2`,
+//!   thickness along `u`, length along `z × u`. It never moves or drops;
+//!   `coil` and the speeds are ignored. Its switch is closed on every tick
+//!   in which a ball touches it (an impulse on the box, or a gap ≤ 0.1 mm
+//!   after the step), like a bumper's ring switch.
 //! * **Spinner.** See [`spinner`]: exponential spin-down
 //!   (`dω/dt = −d·ω`, total rotation `ω₀/d`), one pulse per 180°
 //!   ([`MechSet::spinner_pulses`]); the switch is closed on a pulse tick.
@@ -270,6 +278,8 @@ enum Part {
         pulled: f32,
     },
     Drop(Drop),
+    /// Stand-up target: a static box.
+    Standup(OBox),
     Spinner(Spinner),
     Vuk(Vuk),
 }
@@ -400,6 +410,11 @@ impl MechSet {
                     vz: 0.0,
                     face_hit: false,
                     face_drop: false,
+                }),
+                KindP::Standup(t) => Part::Standup(OBox {
+                    center: pos + Vec3::Z * (0.5 * t.height),
+                    axes: [u, side, Vec3::Z],
+                    half: Vec3::new(0.5 * t.thickness, 0.5 * t.length, 0.5 * t.height),
                 }),
                 KindP::Spinner(p) => {
                     let mut s = Spinner::new(pos + Vec3::Z * p.pivot_height, u);
@@ -898,7 +913,7 @@ impl MechSet {
         for mi in 0..self.mechs.len() {
             let closed = match self.mechs[mi].part {
                 Part::None => false,
-                Part::Bumper { .. } | Part::Slider { .. } => {
+                Part::Bumper { .. } | Part::Slider { .. } | Part::Standup(_) => {
                     self.mechs[mi].touched || self.touching(solver, mi)
                 }
                 Part::Drop(d) => d.state != DropState::Up,
@@ -1187,6 +1202,7 @@ impl MovingBodies for MechSet {
                 let (lo, hi) = d.up.aabb();
                 (lo - Vec3::Z * (2.0 * d.up.half.z + DROP_HIDE), hi)
             }
+            Part::Standup(b) => b.aabb(),
             Part::Spinner(s) => s.swept_bounds(),
             Part::None | Part::Vuk(_) => (Vec3::ZERO, Vec3::ZERO),
         }
@@ -1209,6 +1225,7 @@ impl MovingBodies for MechSet {
                 DropState::Down => None,
                 _ => Some(d.body(time).closest(point)),
             },
+            Part::Standup(b) => Some(b.closest(point)),
             Part::Spinner(s) => Some(s.closest(time, point)),
             Part::None | Part::Vuk(_) => None,
         }

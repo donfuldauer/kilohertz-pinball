@@ -35,9 +35,17 @@
 //!   intervals capped at 1 s, [`base_hold_us`], saturating for any value);
 //! * `LP_NUM_THREADS`: lavapipe's worker threads (default
 //!   [`DEFAULT_LP_NUM_THREADS`]);
-//! * `DISPLAY`: an X server to use; without it the driver starts its own
-//!   Xvfb (1280x720x24, `-displayfd`: Xvfb picks the display and reports it
-//!   when it accepts connections).
+//! * `DISPLAY`: an X server to use; without it (unset or empty) the driver
+//!   starts its own Xvfb (1280x720x24, `-displayfd`: Xvfb picks the display
+//!   and reports it when it accepts connections). The choice is made once
+//!   ([`DisplayChoice::from_env`]) and used for both the preflight (Xvfb is
+//!   a required tool only when the driver will start it) and the launch.
+//!
+//! Timing: the first presented frame must arrive within
+//! [`FIRST_FRAME_TIMEOUT`] of the app's spawn; the press cutoff and the exit
+//! grace are measured from the app's own run start, the
+//! [`RUN_START_MARKER`] line it prints when its `--run-ms` clock starts
+//! ([`RunDeadlines`]), so a slow setup consumes neither.
 
 use std::ffi::OsString;
 use std::io::{BufRead, BufReader, Read};
@@ -58,9 +66,15 @@ pub const KEY_LEFT: &str = "50";
 pub const KEY_RIGHT: &str = "62";
 /// Stop pressing this long before the run's end.
 pub const PRESS_END_MARGIN: Duration = Duration::from_millis(1500);
-/// Longest wait for the first presented frame.
+/// Longest wait for the first presented frame, from the app's spawn.
 pub const FIRST_FRAME_TIMEOUT: Duration = Duration::from_secs(90);
-/// Grace after the run time before a still-running app is killed.
+/// The stderr line the app prints when its run (and its `--run-ms` clock)
+/// starts with a latency trace installed (`orchestrator::spawn_threads`).
+pub const RUN_START_MARKER: &str = "pin_app: latency trace: run started";
+/// The stderr line the app prints once a playfield frame was presented.
+pub const FIRST_FRAME_MARKER: &str = "pin_app: latency trace: first frame presented";
+/// Grace after the run time (from the app's run start) before a
+/// still-running app is killed.
 pub const EXIT_MARGIN: Duration = Duration::from_secs(60);
 /// Deadline of one helper process (xdotool, xwd, convert).
 pub const HELPER_TIMEOUT: Duration = Duration::from_secs(5);
@@ -972,10 +986,16 @@ fn drive(
     app: &mut Reaper,
     stderr_now: &dyn Fn() -> String,
 ) -> Result<Driven, String> {
-    // 1. The first presented frame (polled from stderr, bounded).
+    // 1. The first presented frame (polled from stderr, bounded from the
+    // spawn). The app's run start is the first poll that sees its marker.
     let t0 = Instant::now();
+    let mut run_start = None;
     loop {
-        if stderr_now().contains("pin_app: latency trace: first frame presented") {
+        let text = stderr_now();
+        if run_start.is_none() && text.contains(RUN_START_MARKER) {
+            run_start = Some(started.elapsed());
+        }
+        if text.contains(FIRST_FRAME_MARKER) {
             break;
         }
         if let Some(st) = app.0.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
@@ -989,6 +1009,18 @@ fn drive(
     eprintln!(
         "windowed: first frame after {} ms",
         started.elapsed().as_millis()
+    );
+    let run_start = run_start.unwrap_or_else(|| {
+        eprintln!(
+            "windowed: no {RUN_START_MARKER:?} line before the first frame; deadlines from the \
+             spawn"
+        );
+        Duration::ZERO
+    });
+    let deadlines = RunDeadlines::new(run_start, cfg.run_ms);
+    eprintln!(
+        "windowed: run started {} ms after the spawn",
+        run_start.as_millis()
     );
 
     // 2. The window: pointer over it, keyboard focus on it.
@@ -1017,8 +1049,7 @@ fn drive(
     }
 
     // 3. The press plan until shortly before the run ends.
-    let press_end = started + Duration::from_millis(cfg.run_ms) - PRESS_END_MARGIN;
-    let span = press_end.saturating_duration_since(Instant::now());
+    let span = deadlines.press_span(started.elapsed());
     let plan = press_plan(cfg.seed, span.as_micros() as u64, cfg.frame_interval_ms);
     eprintln!(
         "windowed: plan of {} presses over {} ms (holds from {} ms)",
@@ -1072,7 +1103,6 @@ fn drive(
     }
 
     // 4. The app ends by itself (`--run-ms`); bounded.
-    let deadline = started + Duration::from_millis(cfg.run_ms) + EXIT_MARGIN;
     loop {
         if let Some(st) = app.0.as_mut().and_then(|c| c.try_wait().ok().flatten()) {
             app.0 = None;
@@ -1082,7 +1112,7 @@ fn drive(
                 exit: st,
             });
         }
-        if Instant::now() > deadline {
+        if deadlines.exit_overdue(started.elapsed()) {
             return Err(format!(
                 "pin_app still running {EXIT_MARGIN:?} after its run time (hang); killed"
             ));
@@ -1224,9 +1254,84 @@ pub fn finish_capture(
     (false, text)
 }
 
+/// Which X display the run uses, resolved once from `DISPLAY` and used for
+/// both the preflight's tool check and the launch.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum DisplayChoice {
+    /// `DISPLAY` names a server: used as is (Xvfb is not needed).
+    Existing(String),
+    /// `DISPLAY` is unset or empty: the driver starts its own Xvfb.
+    StartXvfb,
+}
+
+impl DisplayChoice {
+    /// The choice for the value of `DISPLAY` (`None` when unset).
+    pub fn from_env(display: Option<&str>) -> Self {
+        match display {
+            Some(d) if !d.is_empty() => Self::Existing(d.to_owned()),
+            _ => Self::StartXvfb,
+        }
+    }
+
+    /// The external tools the run needs with this choice: xdotool, xwd,
+    /// convert and nice always; Xvfb only when the driver starts it.
+    pub fn required_tools(&self) -> &'static [&'static str] {
+        match self {
+            Self::Existing(_) => &["xdotool", "xwd", "convert", "nice"],
+            Self::StartXvfb => &["Xvfb", "xdotool", "xwd", "convert", "nice"],
+        }
+    }
+}
+
+/// The first of `display`'s [required tools](DisplayChoice::required_tools)
+/// that `have` does not find, or `None` when all are there.
+pub fn missing_tool(display: &DisplayChoice, have: &dyn Fn(&str) -> bool) -> Option<&'static str> {
+    display.required_tools().iter().copied().find(|t| !have(t))
+}
+
+/// The run-relative deadlines of one run, as offsets from the app's spawn:
+/// the app's run (its `--run-ms` clock) starts `run_start` after the spawn
+/// ([`RUN_START_MARKER`]); presses stop [`PRESS_END_MARGIN`] before the
+/// run's end and a still-running app is killed [`EXIT_MARGIN`] after it.
+/// The readiness timeout ([`FIRST_FRAME_TIMEOUT`]) stays spawn-relative.
+/// Pure arithmetic on injected times (PROCESS.md R6).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct RunDeadlines {
+    /// No press starts after this (from the spawn).
+    pub press_end: Duration,
+    /// The app is killed as hung after this (from the spawn).
+    pub exit_deadline: Duration,
+}
+
+impl RunDeadlines {
+    /// The deadlines of a run of `run_ms` that started `run_start` after
+    /// the spawn (saturating: a run shorter than the margin has no press
+    /// time).
+    pub fn new(run_start: Duration, run_ms: u64) -> Self {
+        let run_end = run_start.saturating_add(Duration::from_millis(run_ms));
+        Self {
+            press_end: run_end.saturating_sub(PRESS_END_MARGIN),
+            exit_deadline: run_end.saturating_add(EXIT_MARGIN),
+        }
+    }
+
+    /// The time left for presses at `now` (from the spawn); zero once the
+    /// press cutoff has passed.
+    pub fn press_span(&self, now: Duration) -> Duration {
+        self.press_end.saturating_sub(now)
+    }
+
+    /// Whether an app still running at `now` (from the spawn) is past its
+    /// exit grace.
+    pub fn exit_overdue(&self, now: Duration) -> bool {
+        now > self.exit_deadline
+    }
+}
+
 /// The run's preflight: creates `cfg.out_dir`, removes the previous run's
-/// artifacts ([`ARTIFACTS`], `frame_*.png`), then checks the tools (`have`),
-/// the app binary and the grey-box bundle. An artifact that cannot be
+/// artifacts ([`ARTIFACTS`], `frame_*.png`), then checks the tools (`have`;
+/// Xvfb only when `display` says the driver will start it,
+/// [`missing_tool`]), the app binary and the grey-box bundle. An artifact that cannot be
 /// removed (an absent one is fine) stops the preflight before the checks,
 /// naming its path. A failed cleanup or check writes a fresh `summary.txt`
 /// ([`write_failure_summary`]), so a stale summary of an earlier run never
@@ -1236,16 +1341,18 @@ pub fn finish_capture(
 /// # Errors
 /// The artifact directory cannot be created, an old artifact cannot be
 /// removed, or a check failed.
-pub fn preflight(cfg: &DriverConfig, have: &dyn Fn(&str) -> bool) -> Result<(), String> {
+pub fn preflight(
+    cfg: &DriverConfig,
+    display: &DisplayChoice,
+    have: &dyn Fn(&str) -> bool,
+) -> Result<(), String> {
     std::fs::create_dir_all(&cfg.out_dir).map_err(|e| format!("{}: {e}", cfg.out_dir.display()))?;
     clean_artifacts(&cfg.out_dir).map_err(|what| write_failure_summary(cfg, &what, ""))?;
     let check = || -> Result<(), String> {
-        for tool in ["Xvfb", "xdotool", "xwd", "convert", "nice"] {
-            if !have(tool) {
-                return Err(format!(
-                    "{tool} not found (apt-get install xvfb xdotool x11-apps imagemagick)"
-                ));
-            }
+        if let Some(tool) = missing_tool(display, have) {
+            return Err(format!(
+                "{tool} not found (apt-get install xvfb xdotool x11-apps imagemagick)"
+            ));
         }
         let app = resolve_app(&cfg.app);
         if !app.is_file() {
@@ -1296,10 +1403,11 @@ pub fn startup_failed(cfg: &DriverConfig, what: &str) -> String {
 /// (`bounded-runner self-check: <error>`).
 pub fn prepare(
     cfg: &DriverConfig,
+    display: &DisplayChoice,
     have: &dyn Fn(&str) -> bool,
     self_check: &dyn Fn() -> Result<(), String>,
 ) -> Result<(), String> {
-    preflight(cfg, have)?;
+    preflight(cfg, display, have)?;
     self_check().map_err(|e| startup_failed(cfg, &format!("bounded-runner self-check: {e}")))
 }
 
@@ -1374,10 +1482,12 @@ pub fn with_log_write<T>(
 /// naming the path ([`with_log_write`]; after a failed drive it follows the
 /// drive failure).
 pub fn run(cfg: &DriverConfig) -> Result<RunOutput, String> {
-    prepare(cfg, &have, &self_check_bounded_runner)?;
-    let (display, _xvfb) = match std::env::var("DISPLAY").ok().filter(|d| !d.is_empty()) {
-        Some(d) => (d, Reaper(None)),
-        None => start_xvfb().map_err(|e| startup_failed(cfg, &e))?,
+    // One display choice for the preflight and the launch.
+    let choice = DisplayChoice::from_env(std::env::var("DISPLAY").ok().as_deref());
+    prepare(cfg, &choice, &have, &self_check_bounded_runner)?;
+    let (display, _xvfb) = match choice {
+        DisplayChoice::Existing(d) => (d, Reaper(None)),
+        DisplayChoice::StartXvfb => start_xvfb().map_err(|e| startup_failed(cfg, &e))?,
     };
     eprintln!(
         "windowed: display {display}, LP_NUM_THREADS={}, app {}, run {} ms",
