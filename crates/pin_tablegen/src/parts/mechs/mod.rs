@@ -279,7 +279,7 @@ pub fn moving_parts(kind: MechKind) -> &'static [&'static str] {
         MechKind::Plunger => &["rod", "tip"],
         MechKind::Diverter => &["blade"],
         MechKind::NewtonBall => &["cradle"],
-        MechKind::Vuk => &[],
+        MechKind::Vuk | MechKind::StandupTarget => &[],
     }
 }
 
@@ -298,6 +298,7 @@ pub fn static_details(kind: MechKind) -> &'static [&'static str] {
         MechKind::Diverter => &["hinge", "base"],
         MechKind::NewtonBall => &["rail", "post"],
         MechKind::Vuk => &["rim", "cup"],
+        MechKind::StandupTarget => &[],
     }
 }
 
@@ -313,7 +314,7 @@ pub fn contact_parts(kind: MechKind) -> &'static [&'static str] {
         MechKind::Spinner | MechKind::Gate => &["flap"],
         MechKind::Plunger => &["tip", "rod"],
         MechKind::Diverter => &["blade"],
-        MechKind::NewtonBall | MechKind::Vuk => &[],
+        MechKind::NewtonBall | MechKind::Vuk | MechKind::StandupTarget => &[],
     }
 }
 
@@ -454,7 +455,7 @@ pub fn resolve_mech(def: &MechDef, defaults: &MechDefaults) -> Result<ResolvedMe
                 stroke: c.size("stroke", def.stroke, k.stroke, MAX_MECH_SIZE_M)?,
             }
         }
-        MechKind::DropTarget => {
+        MechKind::DropTarget | MechKind::StandupTarget => {
             let t = &defaults.drop_target;
             MechDims::DropTarget {
                 length: c.size("length", def.length, t.length, MAX_MECH_SIZE_M)?,
@@ -505,6 +506,9 @@ pub fn resolve_mech(def: &MechDef, defaults: &MechDefaults) -> Result<ResolvedMe
 /// module docs).
 #[must_use]
 pub fn mech_collider(m: &ResolvedMech) -> MechCollider {
+    if m.kind == MechKind::StandupTarget {
+        return MechCollider::None;
+    }
     let p = m.position_m;
     let f = Frame { o: p, u: m.dir };
     let axes = [f.axis(0), f.axis(1), f.axis(2)];
@@ -641,6 +645,9 @@ pub fn mech_visual(
     bound: &[BoundCollider<'_>],
 ) -> Result<Vec<MechNode>, PartsError> {
     let m = resolve_mech(def, defaults)?;
+    if m.kind == MechKind::StandupTarget {
+        return Ok(Vec::new());
+    }
     let id = def.id.as_str();
     let pieces = match m.dims {
         MechDims::Bumper { radius, height } => bumper(&m, radius, height, parts, id),

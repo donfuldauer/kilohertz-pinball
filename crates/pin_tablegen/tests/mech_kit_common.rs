@@ -272,6 +272,7 @@ pub fn kind_parts(kind: MechKind) -> KindParts {
         MechKind::Diverter => k(&["blade"], &["hinge", "base"], &["blade"], false),
         MechKind::NewtonBall => k(&["cradle"], &["rail", "post"], &[], false),
         MechKind::Vuk => k(&[], &["rim", "cup"], &[], false),
+        MechKind::StandupTarget => k(&[], &[], &[], false),
     }
 }
 

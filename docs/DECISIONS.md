@@ -14313,3 +14313,22 @@ walls node from the generated glb; the unchanged goldens prove the physics trace
 
 **Alternatives:** Blessing goldens (rejected, not needed and would hide a real sim change);
 editing the digest line to main's value (rejected, it would fail the byte-identity test).
+
+## #282 — standup_target lands as CR-017 (breaking), contract commit first
+
+**Decision.** The new `MechKind::StandupTarget` (TOML `"standup_target"`, the last variant) and its
+`mech_kinds` bind (`[[parts]]` `standup_target` may bind `mechs:<id>`) are requested as CR-017 and
+classified **breaking**, because dependants `match` exhaustively on `MechKind`. Following the CR-016
+precedent (DECISIONS "#148 — Coil-energised flag: a FlipperState field landed as CR-016"), the
+variant lands in the PR's first, contract-only commit, which fixes every exhaustive match with no
+behaviour change (pin_physics `mech::spec::resolve` maps the kind to its inert parameters;
+pin_tablegen lists no parts, draws no node and reports no collider for it). #282's own commit then
+adds the collider, the switch rule and the mesh.
+
+**Rationale.** R2 and the CR protocol: a variant added to an enum that dependants `match` is
+breaking and every crate using it is fixed in the same change; putting it in its own commit keeps
+the contract change reviewable on its own, as for CR-016.
+
+**Alternatives.** Adding the variant in the same commit as the behaviour (rejected: mixes the
+contract change with the implementation); a `#[non_exhaustive]` enum (rejected: itself a breaking
+change to every dependant, and it hides future kinds from exhaustive matches).

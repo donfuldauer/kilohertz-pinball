@@ -389,7 +389,9 @@ pub(crate) fn resolve(
                 exit_offset: off,
             })
         }
-        MechKind::Diverter | MechKind::NewtonBall | MechKind::Gate => KindP::Inert,
+        MechKind::Diverter | MechKind::NewtonBall | MechKind::Gate | MechKind::StandupTarget => {
+            KindP::Inert
+        }
     };
     plausible(mech, &kind)?;
     Ok((common, kind))
