@@ -13,6 +13,10 @@
 //! keeps it on the heap, never on the wasm32 shadow stack.
 #![deny(unsafe_code)]
 
+#[cfg(target_arch = "wasm32")]
+pub mod alloc;
+#[cfg(target_arch = "wasm32")]
+pub mod exports;
 
 use pin_assets::Vfs;
 use pin_core::{HostCtx, ScriptError, SwitchEdge, SwitchId, TableScriptBackend};
