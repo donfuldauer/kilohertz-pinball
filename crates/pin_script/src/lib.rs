@@ -19,7 +19,7 @@
 //! * `lua` (default): the Lua 5.4 backend (mlua, libm).
 //! * `wasmtime` (default): the native Wasm backend (wasmtime), WAT text
 //!   input and the file watcher of [`lua::reload`] (which also needs `lua`).
-//! * `wasmi`: the web Wasm engine dependency (its backend is a later unit).
+//! * `wasmi`: the web Wasm backend, `wasm::wasmi::WasmiBackend` (wasmi 2.0.2).
 //!
 //! With a backend's feature off, [`lua`] / [`wasm`] keep only their
 //! engine-neutral items ([`lua::LuaConfig`]; [`wasm::WasmConfig`], the

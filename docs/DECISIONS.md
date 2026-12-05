@@ -12900,6 +12900,201 @@ text and update these expectations again.
 **Alternatives.** Re-bless the golden (loses the base-commit record); make the instrumentation
 accept `externref` (needs a reference-type emulation the ABI never uses).
 
+## #174 KP-080 — wasmi fuel backstop
+
+**Decision.** Before every guest call `WasmiBackend` sets wasmi's own fuel to
+`16 384 × budget + 4 Mi` (`BACKSTOP_FUEL_MULTIPLE = 16_384`, `BACKSTOP_FUEL_EXTRA = 4 << 20`,
+both private), not the brief's starting point of `4 × budget + 4 Mi`. Measured with the native
+backstop test's 15 shapes (`wasmi_fuel_backstop_never_fires_first_d10`, budgets 1, 1 000,
+100 000 and 1 000 000; the grant is capped at the 200 000-unit tick allowance): the worst ratio of
+wasmi fuel to the rewrite's fuel is 7 239 (1 446 empty loops in a loop: each empty loop header
+carries the rewrite's uncharged fuel check, which wasmi charges); a plain back-edge loop is 10,
+a call loop 15, `call_indirect` 11, bulk operations 0 to 4. With `4 ×` the backstop fired first
+(the rewrite's fuel global still held the whole budget). The three production modules peak at 1.67
+(apex_circuit 1.666, sky_deck 1.536, feature_lab 1.274) over a seeded 400-tick game. `16 384`
+keeps at least the 2× margin over the worst shape, and the tests assert that wasmi uses at most
+half its backstop on every shape and every production callback.
+
+**Rationale.** D10: the rewrite's fuel decides every kill point and the engine's own fuel is only
+a backstop; brief item 4 says to widen the multiple and record the measured ratio if `4 ×` can
+fire first. The same value as the native backstop (#173), which has the same worst shape.
+
+**Alternatives.** `4 ×` (fires first on the two nested / sequential empty-loop shapes, from a
+budget of 1 000 up); `8 192` (no 2× margin); turning wasmi's fuel off (no protection against a
+rewrite bug).
+
+## #174 KP-080 — no hot reload on the web
+
+**Decision.** `WasmiBackend::apply_reload` always returns
+`Err(ScriptError::Load("hot reload is not available on the web"))` and the running module keeps
+running unchanged; there is no `prepare` / `apply_prepared` / `save_state` path in the wasmi
+backend.
+
+**Rationale.** D10: hot reload is a native developer feature (Lua and wasmtime); the brief fixes
+this exact error. The web build loads a bundle once.
+
+**Alternatives.** Re-instantiate in place (state transfer through `save_state` would need the
+snapshot machinery for no user on the web).
+
+## #174 KP-080 — per-tick budget in the wasmi backend
+
+**Decision.** `WasmiBackend` keeps its own `crate::budget::TickBudget` and runs it exactly like
+`WasmScriptBackend::run`: `on_switch_edge` and `on_tick` take `grant(fuel_per_callback)` from the
+tick's 200 000 units, `on_init` is not counted, an exhausted allowance is a `BudgetExceeded` fault
+(holds released) without calling the guest, and the fuel a call used is `grant − fuel global`
+(clamped at 0, host `id_of` charges included). A unit test runs the same scripts through both
+backends and compares every queue, fault and error.
+
+**Rationale.** D45 applies on the web as natively; the units are the rewrite's fuel, which is
+wasmtime's cost model on both engines, so the per-tick kill point is the same tick and the same
+callback.
+
+**Alternatives.** Count wasmi's own fuel (different units: replays would diverge).
+
+## #174 KP-080 — wasmi recursion and stack limits, and the load-time stack warm-up
+
+**Decision.** wasmi `Config`: `set_max_recursion_depth(100_000)` and
+`set_max_stack_height(64 MiB)` (the spike's values), `set_min_stack_height(256 KiB)`. The depth
+counter allows at most `DEPTH_LIMIT_BYTES / 64 = 4 096` frames and counts 16 bytes per value slot
+where wasmi uses 8, so wasmi's limits are never reached first (unit test: the native limits 2 338 /
+711 / 229 / 78 / 15 frames for 0 / 16 / 64 / 200 / 1 000 live locals hold exactly, and one more
+frame is `Runtime(DEPTH_FAULT)`). `WasmiBackend::new` also makes one call that nests 4 200 frames
+in a tiny internal module on the backend's own engine, so wasmi's cached call-frame stack already
+has room for every frame the counter admits. Measured: a module whose recursion deepens every tick
+made 13 allocations inside callbacks without this warm-up and 0 with it; the production modules
+make 0 either way over 60 000 ticks. Each backend has its own wasmi `Engine` (and linker), so the
+engine's stack cache and its `spin` lock are never shared between backends.
+
+**Rationale.** D10 (the counter decides the stack kill point; wasmi's limits protect the host) and
+R4 / REQ-WEB-003 (no allocation in a successful callback). wasmi's default recursion limit (1 000
+frames) is below what the counter admits, so it has to be raised.
+
+**Alternatives.** Smaller limits closer to the counter (no gain; the limits are caps, not
+allocations); no warm-up (a deeper-than-ever call grows wasmi's frame vector mid-game); one
+process-wide engine as natively (the stack cache and lock would be shared across threads).
+
+## #174 KP-080 — wasmi trap texts are wasmtime's
+
+**Decision.** A wasmi trap that is not fuel becomes `Runtime("wasm trap: <message>")` with
+wasmi's `TrapCode::trap_message`, except `IndirectCallToNull`, whose wasmi 2.0.2 text has a stray
+" 2" suffix and is reported as wasmtime's `uninitialized element`. These are wasmtime 50's
+`Trap` display texts for the same traps, so faults read the same on both engines. A host-function
+trap is recorded in the store data when it happens and classified first, with
+`HostTrap::text()` verbatim; `id_of`'s fuel charge that empties the fuel global is recorded as
+out-of-fuel (`BudgetExceeded`).
+
+**Rationale.** REQ-WEB-006 (the corpus equals native) and the spike's recommendation to give trap
+kinds fixed texts. Checked: a throwaway run of the 82-line corpus compares every call's queue,
+host RNG, memory size, fault count and exact error text, at the engine budget and at the native
+fuel threshold F and F − 1 of every call position, plus the three bisected boundaries: 82 / 82
+identical.
+
+**Alternatives.** wasmi's own texts (same class after the corpus's normalisation, different text
+shown to players).
+
+## #174 KP-080 — spec-test manifest entries need the Tester's files
+
+**Decision.** The four `[[test]]` / `[[example]]` entries of brief item 9 are added to
+`crates/pin_script/Cargo.toml` exactly as specified, but cargo refuses the whole manifest while
+`tests/spec_wasmi_corpus.rs`, `tests/spec_wasmi_alloc.rs`, `tests/spec_wasmi_node.rs` and
+`examples/spec_wasmi_node.rs` do not exist ("can't find `spec_wasmi_node` example at
+`examples/spec_wasmi_node.rs`"). The implementer ran its gates without the entries and adds them
+last; the unit must be committed together with the Tester's four files.
+
+**Rationale.** The brief fixes the entries and forbids the implementer from creating the Tester's
+files; cargo has no optional target.
+
+**Alternatives.** Explicit `path =` entries to placeholder files (would create the Tester's paths);
+leaving the entries to the Tester (outside the Tester's owned paths).
+
+## #174 KP-080 (tester) — corpus fuel fields by verification, engine against engine
+
+**Decision.** `spec_wasmi_corpus` computes each corpus line on native wasmtime with the KP-079
+golden's fuel values as hints and on `WasmiBackend` with the native line's values as hints. A hint
+is kept only when it verifies on that engine (F completes, F − 1 faults with `BudgetExceeded` no
+later than that call); otherwise the field is bisected on that engine. Boundary lines check the
+hinted loop count with two runs (n completes, n + 1 does not) on each engine, else bisect.
+
+**Rationale.** REQ-WEB-006 compares the exact per-call fuel threshold; verification with F and
+F − 1 yields exactly the bisection result (completion is monotone in the budget), applied by the
+same code to both engines, at a fraction of the cost (the full test runs in seconds).
+
+**Alternatives.** Full bisection on both engines (same values, many times slower); comparing to the
+KP-079 golden only (would not test wasmi against today's native).
+
+## #174 KP-080 (tester) — production name tables read multi-line arrays
+
+**Decision.** The tester's name-table scan (`tests/spec_wasmi_support/names.rs`, shared by the
+corpus, allocation and Node tests) also reads `[persist] keys` arrays that span several lines and
+the `[balls] profiles` list. The KP-079 scan misses both, and feature_lab's rules fault on purpose
+(`unreachable`) on an unresolved persist key, so with that scan its traffic would test a tilted
+backend.
+
+**Rationale.** REQ-WEB-003 and REQ-WEB-006 need the production modules running a game, not a
+tilted script; the ids only need to be deterministic and equal for both engines.
+
+**Alternatives.** Parse `table.toml` with a TOML crate (not a pin_script dependency, and not
+available to the wasm32 example); run only apex_circuit and sky_deck as KP-079 did (the brief asks
+for the three production tables).
+
+## #174 KP-080 (tester) — wasm-smith modules wrapped into the rules ABI
+
+**Decision.** The wasm-smith property generates import-free modules and rewrites them into rules
+modules at section level: three appended functions `on_init` (calls every second function),
+`on_tick` (calls every function) and `on_switch_edge` (calls every function, the switch id as the
+first i32 argument), seeded constant arguments, results dropped; one page of memory when the module
+has none; the export section replaced by the four ABI exports. Each module runs `on_init`,
+`on_tick`, `on_switch_edge` on both engines at fuel 100 000 and 5 000; the default proptest config
+with failure persistence next to the source (`proptest-regressions`).
+
+**Rationale.** wasm-smith's own exports never match the ABI (its `exports` option needs a
+wasm-smith feature the workspace does not enable), so unwrapped modules would only compare load
+refusals. Wrapped, 199 of 200 fixed seeds load-check and 184 run, with ok, budget, stack, memory,
+table, conversion, overflow and division outcomes.
+
+**Alternatives.** Pinball imports in the generated module (would shift every function index);
+only the KP-079 hand-written generator (not wasm-smith, as the brief asks).
+
+## #174 KP-080 (tester) — the nested wasm32 build fails on the dev-dependencies
+
+**Decision.** `spec_wasmi_node` runs the brief's command verbatim (`cargo build --target
+wasm32-unknown-unknown --example spec_wasmi_node --no-default-features --features wasmi -p
+pin_script`, separate target dir). It fails because cargo builds examples with the package's
+dev-dependencies, and proptest's `rand` → getrandom 0.4.3 (and proptest's `wait-timeout`) do not
+compile for wasm32-unknown-unknown. The test is not weakened; the fix is in `crates/pin_script/
+Cargo.toml` (outside the tester's paths): make the dev-dependencies native-only, e.g.
+`[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]`. Evidence that the rest holds: the
+same example built as a cdylib of a throwaway crate outside the repository (pin_script with only
+`wasmi`, same lock file) prints `{"result":1,"rangeError":false,"prod":"8178189257990260170"}`
+under Node 22 (the host digest is the same), and with `auto-dispatch` removed from the workspace's
+wasmi features (temporary, reverted) it prints `RangeError: Maximum call stack size exceeded`.
+
+**Rationale.** Brief item 4: a failing nested build is a finding for the implementer, not a reason
+to change the test.
+
+**Alternatives.** A getrandom `--cfg` in the nested build (gets past getrandom, then
+`wait-timeout` fails); building a generated crate from the test (diverges from the brief's
+command).
+
+## #174 KP-080 — proptest is a native-only dev-dependency of pin_script
+
+**Decision.** In `crates/pin_script/Cargo.toml`, `proptest` moves from `[dev-dependencies]` to
+`[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]` (same workspace version).
+`wasm-smith` and `arbitrary` stay in `[dev-dependencies]`, because they build for
+wasm32-unknown-unknown. The `wasmi` feature comment and the `lib.rs` crate docs no longer call
+the wasmi backend "a later unit".
+
+**Rationale.** Cargo builds the `spec_wasmi_node` example for wasm32-unknown-unknown with
+dev-dependencies in scope. proptest pulls in rand 0.10 → getrandom 0.4.3 (no
+wasm32-unknown-unknown support) and wait-timeout, which do not build for wasm32. No wasm32 test
+target uses proptest: the lib unit tests and the suites under `tests/` only run natively, so every
+native test still compiles and runs unchanged. `spec_kp070_features` checks the text of the
+manifest and still finds `wasm-smith.workspace = true` under `[dev-dependencies]`, which is why only
+proptest moves.
+
+**Alternatives.** Move every dev-dependency (breaks `spec_kp070_features`'s manifest check).
+Enable getrandom's wasm backend through a feature or cfg (a dependency/pin change, and proptest's
+wait-timeout still fails).
 
 
 ## #148 — Coil-energised flag: a FlipperState field landed as CR-016
