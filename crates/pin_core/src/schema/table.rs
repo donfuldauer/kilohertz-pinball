@@ -735,6 +735,12 @@ pub enum MechKind {
     NewtonBall,
     /// One-way gate.
     Gate,
+    /// Stand-up target (CR-017): a static plastic face the ball bounces
+    /// off, whose `switch` closes while a ball touches it. Its size
+    /// (`length`, `height`, `thickness`) defaults from
+    /// `[mechs.drop_target]`. A `[[switches]]` of kind `target` with no
+    /// mech is a sensor without a collider and is not this kind.
+    StandupTarget,
 }
 
 /// `[[mechs]]`. Kind-specific parameters default from `physics_defaults.toml`.

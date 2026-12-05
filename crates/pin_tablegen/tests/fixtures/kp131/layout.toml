@@ -1,0 +1,12 @@
+# #282 (KP-131) implementer fixture layout: an empty playfield with only
+# its border wall, so the stand-up target stands clear of everything.
+schema_version = 1
+
+[playfield]
+width = 514.0
+length = 1070.0
+wall_height = 28.0
+
+[[walls]]
+points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+material = "wood"
