@@ -13002,3 +13002,72 @@ files; cargo has no optional target.
 
 **Alternatives.** Explicit `path =` entries to placeholder files (would create the Tester's paths);
 leaving the entries to the Tester (outside the Tester's owned paths).
+
+## #174 KP-080 (tester) — corpus fuel fields by verification, engine against engine
+
+**Decision.** `spec_wasmi_corpus` computes each corpus line on native wasmtime with the KP-079
+golden's fuel values as hints and on `WasmiBackend` with the native line's values as hints. A hint
+is kept only when it verifies on that engine (F completes, F − 1 faults with `BudgetExceeded` no
+later than that call); otherwise the field is bisected on that engine. Boundary lines check the
+hinted loop count with two runs (n completes, n + 1 does not) on each engine, else bisect.
+
+**Rationale.** REQ-WEB-006 compares the exact per-call fuel threshold; verification with F and
+F − 1 yields exactly the bisection result (completion is monotone in the budget), applied by the
+same code to both engines, at a fraction of the cost (the full test runs in seconds).
+
+**Alternatives.** Full bisection on both engines (same values, many times slower); comparing to the
+KP-079 golden only (would not test wasmi against today's native).
+
+## #174 KP-080 (tester) — production name tables read multi-line arrays
+
+**Decision.** The tester's name-table scan (`tests/spec_wasmi_support/names.rs`, shared by the
+corpus, allocation and Node tests) also reads `[persist] keys` arrays that span several lines and
+the `[balls] profiles` list. The KP-079 scan misses both, and feature_lab's rules fault on purpose
+(`unreachable`) on an unresolved persist key, so with that scan its traffic would test a tilted
+backend.
+
+**Rationale.** REQ-WEB-003 and REQ-WEB-006 need the production modules running a game, not a
+tilted script; the ids only need to be deterministic and equal for both engines.
+
+**Alternatives.** Parse `table.toml` with a TOML crate (not a pin_script dependency, and not
+available to the wasm32 example); run only apex_circuit and sky_deck as KP-079 did (the brief asks
+for the three production tables).
+
+## #174 KP-080 (tester) — wasm-smith modules wrapped into the rules ABI
+
+**Decision.** The wasm-smith property generates import-free modules and rewrites them into rules
+modules at section level: three appended functions `on_init` (calls every second function),
+`on_tick` (calls every function) and `on_switch_edge` (calls every function, the switch id as the
+first i32 argument), seeded constant arguments, results dropped; one page of memory when the module
+has none; the export section replaced by the four ABI exports. Each module runs `on_init`,
+`on_tick`, `on_switch_edge` on both engines at fuel 100 000 and 5 000; the default proptest config
+with failure persistence next to the source (`proptest-regressions`).
+
+**Rationale.** wasm-smith's own exports never match the ABI (its `exports` option needs a
+wasm-smith feature the workspace does not enable), so unwrapped modules would only compare load
+refusals. Wrapped, 199 of 200 fixed seeds load-check and 184 run, with ok, budget, stack, memory,
+table, conversion, overflow and division outcomes.
+
+**Alternatives.** Pinball imports in the generated module (would shift every function index);
+only the KP-079 hand-written generator (not wasm-smith, as the brief asks).
+
+## #174 KP-080 (tester) — the nested wasm32 build fails on the dev-dependencies
+
+**Decision.** `spec_wasmi_node` runs the brief's command verbatim (`cargo build --target
+wasm32-unknown-unknown --example spec_wasmi_node --no-default-features --features wasmi -p
+pin_script`, separate target dir). It fails because cargo builds examples with the package's
+dev-dependencies, and proptest's `rand` → getrandom 0.4.3 (and proptest's `wait-timeout`) do not
+compile for wasm32-unknown-unknown. The test is not weakened; the fix is in `crates/pin_script/
+Cargo.toml` (outside the tester's paths): make the dev-dependencies native-only, e.g.
+`[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]`. Evidence that the rest holds: the
+same example built as a cdylib of a throwaway crate outside the repository (pin_script with only
+`wasmi`, same lock file) prints `{"result":1,"rangeError":false,"prod":"8178189257990260170"}`
+under Node 22 (the host digest is the same), and with `auto-dispatch` removed from the workspace's
+wasmi features (temporary, reverted) it prints `RangeError: Maximum call stack size exceeded`.
+
+**Rationale.** Brief item 4: a failing nested build is a finding for the implementer, not a reason
+to change the test.
+
+**Alternatives.** A getrandom `--cfg` in the nested build (gets past getrandom, then
+`wait-timeout` fails); building a generated crate from the test (diverges from the brief's
+command).
