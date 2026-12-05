@@ -21,13 +21,26 @@
 //!
 //! * **a. Key to coil (REQ-LAT-004, REQ-LAT-005).** For every press:
 //!   `apply_tick_end_sdl_ns >= sdl_ts_ns` (never applied before its
-//!   timestamp); the lateness `apply_tick_end_sdl_ns - sdl_ts_ns` is at most
-//!   [`TICK_NS`] + [`Params::tolerance_ns`] (the main thread's forwarding
-//!   delay and the sim thread's wake-up latency), plus, for a press with
-//!   `stall = 1`, the observed stall `drain_sdl_ns - prev_drain_sdl_ns` and
-//!   no more (a press marked `stall = 1` whose `sdl_ts_ns` is not in the
-//!   stall window `[prev_drain_sdl_ns, drain_sdl_ns)` fails and gets no
-//!   allowance: the press predates or follows the stall); and the press took
+//!   timestamp); the lateness is split at the press's receipt
+//!   (`received_sdl_ns`, the main-thread forwarder's push into the input
+//!   ring; #243, DECISIONS "#243 — Windowed check a attributes forwarding
+//!   delay separately (KP-114)"): the **engine part**
+//!   `apply_tick_end_sdl_ns - max(sdl_ts_ns, received_sdl_ns)` (saturating,
+//!   [`engine_late_ns`]) is at most [`TICK_NS`] + [`Params::tolerance_ns`]
+//!   (the sim thread's wake-up latency and the last share of forwarding),
+//!   plus, for a press with `stall = 1`, the observed stall `drain_sdl_ns -
+//!   prev_drain_sdl_ns` and no more (a press marked `stall = 1` whose
+//!   `sdl_ts_ns` is not in the stall window `[prev_drain_sdl_ns,
+//!   drain_sdl_ns)` fails and gets no allowance: the press predates or
+//!   follows the stall); a failure says `after receipt`. The **forwarding
+//!   part** `received_sdl_ns - sdl_ts_ns` (saturating, [`forwarding_ns`]:
+//!   the main thread's forwarding delay, which REQ-LAT-004 adds on top of
+//!   the 1 ms engine bound) is at most [`Params::forwarding_bound_ns`]; a
+//!   failure says `forwarding delay`. A row without a receipt stamp
+//!   (`received_sdl_ns == sdl_ts_ns`) has no forwarding part and its engine
+//!   part is the whole lateness, as before #243. Both parts' max, p99 and
+//!   p99.9 over all presses are reported (check a's third info line and the
+//!   summary table); and the press took
 //!   effect in the applying tick, in two legs (#148; DECISIONS "#148 — Check
 //!   a splits into apply-to-coil and coil-to-move"): (i) apply to coil:
 //!   `coil_tick` is present, `coil_tick >= apply_tick` and `coil_tick -
@@ -411,8 +424,14 @@ pub fn parse_shutdown(stderr: &str) -> Result<Shutdown, String> {
 /// Thresholds of the checks.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub struct Params {
-    /// Forwarding plus wake-up tolerance on top of one tick (check a).
+    /// Wake-up tolerance on top of one tick for check a's engine part
+    /// (from the press's receipt, or its timestamp when later, to the
+    /// applying tick's end).
     pub tolerance_ns: u64,
+    /// Cap on check a's forwarding part: `received_sdl_ns - sdl_ts_ns`, the
+    /// main thread's delay from SDL's timestamp to the push into the input
+    /// ring (#243; REQ-LAT-004 counts it on top of the engine bound).
+    pub forwarding_bound_ns: u64,
     /// Ticks after the applying tick within which the press's coil must be
     /// energised (`coil_tick - apply_tick`, #148).
     pub coil_energise_ticks: u64,
@@ -435,6 +454,13 @@ impl Default for Params {
     fn default() -> Self {
         Self {
             tolerance_ns: 2_000_000,
+            // Over 101 CI runs (16,535 presses) the main thread's largest
+            // stamped forwarding delay was 2.40 ms (p99.9 0.55 ms); the cap
+            // is over four times that and
+            // under a third of REQ-LAT-001's 33 ms, so a starved main thread
+            // still fails (DECISIONS "#243 — Windowed check a attributes
+            // forwarding delay separately (KP-114)").
+            forwarding_bound_ns: 10_000_000,
             // REQ-LAT-005: the coil is energised in the applying tick
             // (DECISIONS "#148 — Check a splits into apply-to-coil and
             // coil-to-move").
@@ -478,8 +504,25 @@ pub struct Summary {
     /// per-tick input buffer was full (`buffer_deferred = 1`, 1 to
     /// [`MAX_BUFFER_DEFER_TICKS`] ticks), check a (#147).
     pub buffer_deferred_presses: usize,
+    /// Largest total lateness `apply_tick_end_sdl_ns - sdl_ts_ns` (both
+    /// parts; information).
     pub max_lateness_ns: u64,
+    /// Smallest slack of check a's engine part (bound minus engine part).
     pub min_slack_ns: i64,
+    /// Check a's engine part over all presses ([`engine_late_ns`]): max,
+    /// p99 and p99.9 (#243).
+    pub max_engine_late_ns: u64,
+    /// p99 of the engine part.
+    pub p99_engine_late_ns: u64,
+    /// p99.9 of the engine part.
+    pub p999_engine_late_ns: u64,
+    /// Check a's forwarding part over all presses ([`forwarding_ns`]): max,
+    /// p99 and p99.9 (#243).
+    pub max_forwarding_ns: u64,
+    /// p99 of the forwarding part.
+    pub p99_forwarding_ns: u64,
+    /// p99.9 of the forwarding part.
+    pub p999_forwarding_ns: u64,
     /// `n_raw` (frames from the frame presented at or before the press),
     /// the gated count.
     pub max_frames_raw: u64,
@@ -520,6 +563,35 @@ pub fn percentile(sorted: &[u64], p: u64) -> u64 {
     sorted[(rank - 1) as usize]
 }
 
+/// `pm`-th permille (nearest rank) of sorted `v` (999: p99.9); 0 for an
+/// empty slice. `percentile_permille(v, 10 * p) == percentile(v, p)`.
+pub fn percentile_permille(sorted: &[u64], pm: u64) -> u64 {
+    if sorted.is_empty() {
+        return 0;
+    }
+    let rank = (sorted.len() as u64)
+        .saturating_mul(pm)
+        .div_ceil(1000)
+        .clamp(1, sorted.len() as u64);
+    sorted[(rank - 1) as usize]
+}
+
+/// Check a's forwarding part of `r` (#243): `received_sdl_ns -
+/// sdl_ts_ns`, saturating, the main thread's delay from SDL's timestamp to
+/// the push into the input ring. 0 for a row without a receipt stamp.
+pub fn forwarding_ns(r: &Row) -> u64 {
+    r.received_sdl_ns.saturating_sub(r.sdl_ts_ns)
+}
+
+/// Check a's engine part of `r` (#243): `apply_tick_end_sdl_ns -
+/// max(sdl_ts_ns, received_sdl_ns)`, saturating: the time from when the
+/// press was both stamped and in the input ring to the applying tick's end.
+/// For a row without a receipt stamp it is the whole lateness.
+pub fn engine_late_ns(r: &Row) -> u64 {
+    r.apply_tick_end_sdl_ns
+        .saturating_sub(r.sdl_ts_ns.max(r.received_sdl_ns))
+}
+
 /// Whether `r`'s timestamp lies in its stall window
 /// `[prev_drain_sdl_ns, drain_sdl_ns)` (half-open). The trace writer marks
 /// `stall = 1` only for such a press, also for one delivered in a later
@@ -529,7 +601,8 @@ pub fn in_stall_window(r: &Row) -> bool {
     r.prev_drain_sdl_ns <= r.sdl_ts_ns && r.sdl_ts_ns < r.drain_sdl_ns
 }
 
-/// Check a's bound for `r`: one tick + tolerance, plus the observed stall
+/// Check a's bound for `r`'s engine part ([`engine_late_ns`]; for a row
+/// without a receipt stamp, its whole lateness): one tick + tolerance, plus the observed stall
 /// when the row is marked as stalled and its timestamp lies in the stall
 /// window ([`in_stall_window`]); a flagged press outside it gets the
 /// ordinary bound.
@@ -760,6 +833,9 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
     let run_end = trace.run_end_ns;
     let mut raw = Vec::new();
     let mut photon = Vec::new();
+    // Check a's two lateness parts per press (#243), for the distribution.
+    let mut engine: Vec<u64> = Vec::with_capacity(presses.len());
+    let mut forwarding: Vec<u64> = Vec::with_capacity(presses.len());
     let mut gaps: Vec<u64> = trace
         .rows
         .iter()
@@ -810,7 +886,22 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
                 ),
             );
         }
+        // The forwarding part (#243): the main thread's delay from SDL's
+        // timestamp to the push into the input ring, capped on its own.
+        let fwd = forwarding_ns(r);
+        forwarding.push(fwd);
+        if fwd > p.forwarding_bound_ns {
+            fail(
+                &mut v.a,
+                format!(
+                    "{tag}: forwarding delay {fwd} ns from its timestamp to the input ring \
+                     (received at {} ns), cap {} ns: the main thread forwarded it late",
+                    r.received_sdl_ns, p.forwarding_bound_ns
+                ),
+            );
+        }
         if r.apply_tick_end_sdl_ns < r.sdl_ts_ns {
+            engine.push(0);
             if !bad_stall {
                 fail(
                     &mut v.a,
@@ -823,16 +914,20 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
         } else {
             let late = r.apply_tick_end_sdl_ns - r.sdl_ts_ns;
             s.max_lateness_ns = s.max_lateness_ns.max(late);
-            let slack = i128::from(bound) - i128::from(late);
+            // The engine part (#243): from the later of the timestamp and
+            // the receipt to the applying tick's end, held to the bound.
+            let eng = engine_late_ns(r);
+            engine.push(eng);
+            let slack = i128::from(bound) - i128::from(eng);
             s.min_slack_ns = s
                 .min_slack_ns
                 .min(i64::try_from(slack).unwrap_or(if slack < 0 { i64::MIN } else { i64::MAX }));
-            if late > bound && !bad_stall {
+            if eng > bound && !bad_stall {
                 fail(
                     &mut v.a,
                     format!(
-                        "{tag}: applied {late} ns after its timestamp (tick {}), bound {bound} ns \
-                         (stall {})",
+                        "{tag}: applied {eng} ns after receipt (tick {}), bound {bound} ns \
+                         (stall {}; {late} ns after its timestamp, received {fwd} ns after it)",
                         r.apply_tick,
                         u8::from(r.stall)
                     ),
@@ -962,6 +1057,14 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
     }
     raw.sort_unstable();
     photon.sort_unstable();
+    engine.sort_unstable();
+    forwarding.sort_unstable();
+    s.max_engine_late_ns = engine.last().copied().unwrap_or(0);
+    s.p99_engine_late_ns = percentile_permille(&engine, 990);
+    s.p999_engine_late_ns = percentile_permille(&engine, 999);
+    s.max_forwarding_ns = forwarding.last().copied().unwrap_or(0);
+    s.p99_forwarding_ns = percentile_permille(&forwarding, 990);
+    s.p999_forwarding_ns = percentile_permille(&forwarding, 999);
     s.max_frames_raw = raw.last().copied().unwrap_or(0);
     s.p99_frames_raw = percentile(&raw, 99);
     s.p50_photon_ms = percentile(&photon, 50) as f64 / 1e6;
@@ -970,7 +1073,9 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
         "{} presses, {} stalled, {} arrived after their tick ran; max lateness {} ns, min slack {} \
          ns, max coil delay {} ticks (apply to coil max {} of {}, coil to move max {} of {})\n    \
          {} buffer-deferred presses (applied 1 to {} ticks after their first eligible tick \
-         because the per-tick input buffer was full)",
+         because the per-tick input buffer was full)\n    \
+         lateness after receipt (engine, bound {} ns + stall) max {} p99 {} p99.9 {} ns; \
+         forwarding delay (receipt - timestamp, cap {} ns) max {} p99 {} p99.9 {} ns",
         s.presses,
         s.stalled_presses,
         s.late_arrivals,
@@ -982,7 +1087,15 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
         s.max_coil_to_move_ticks,
         p.coil_to_move_ticks,
         s.buffer_deferred_presses,
-        MAX_BUFFER_DEFER_TICKS
+        MAX_BUFFER_DEFER_TICKS,
+        TICK_NS.saturating_add(p.tolerance_ns),
+        s.max_engine_late_ns,
+        s.p99_engine_late_ns,
+        s.p999_engine_late_ns,
+        p.forwarding_bound_ns,
+        s.max_forwarding_ns,
+        s.p99_forwarding_ns,
+        s.p999_forwarding_ns
     );
     v.b.info = format!(
         "{} checked, {} excluded (final {} ms before run end); frames raw max {} p99 {}; key to \
@@ -1161,7 +1274,7 @@ impl Verdict {
             }
         }
         let s = &self.summary;
-        let rows: [(&str, String); 15] = [
+        let rows: [(&str, String); 17] = [
             ("presses", s.presses.to_string()),
             ("stalled presses", s.stalled_presses.to_string()),
             (
@@ -1176,8 +1289,28 @@ impl Verdict {
                 "frames_to_photon max / p99 (raw, gated)",
                 format!("{} / {}", s.max_frames_raw, s.p99_frames_raw),
             ),
-            ("max apply lateness (ns)", s.max_lateness_ns.to_string()),
-            ("min apply slack (ns)", s.min_slack_ns.to_string()),
+            (
+                "max apply lateness (ns, total)",
+                s.max_lateness_ns.to_string(),
+            ),
+            (
+                "min apply slack (ns, after receipt)",
+                s.min_slack_ns.to_string(),
+            ),
+            (
+                "check a lateness after receipt max / p99 / p99.9 (ns, engine)",
+                format!(
+                    "{} / {} / {}",
+                    s.max_engine_late_ns, s.p99_engine_late_ns, s.p999_engine_late_ns
+                ),
+            ),
+            (
+                "check a forwarding delay max / p99 / p99.9 (ns, receipt - timestamp)",
+                format!(
+                    "{} / {} / {}",
+                    s.max_forwarding_ns, s.p99_forwarding_ns, s.p999_forwarding_ns
+                ),
+            ),
             ("max coil delay (ticks)", s.max_coil_ticks.to_string()),
             (
                 "max apply to coil (ticks, coil_tick - apply_tick)",
@@ -1964,6 +2097,385 @@ mod tests {
             format!("{stem},18446744073709551616"),
         ] {
             assert!(parse_trace(&text.replacen(&row, &bad, 1)).is_err(), "{bad}");
+        }
+    }
+
+    // ------------------------------------- #243 forwarding vs engine split
+
+    /// A head-shaped press stamped at 240 ms, received `fwd` ns later
+    /// (`received_sdl_ns`), applied in the tick ending `eng` ns after the
+    /// receipt (its first eligible tick: a late arrival), coil energised in
+    /// it and the bat raised 5 ticks later.
+    fn split_press(fwd: u64, eng: u64) -> (Vec<Frame>, Row) {
+        let fr = frames(&[100, 225, 260, 380]);
+        let ts = 240 * MS;
+        let mut r = press(ts, &fr[2], 2);
+        let received = ts + fwd;
+        let end = received + eng;
+        r.received_sdl_ns = received;
+        r.apply_tick_end_sdl_ns = end;
+        r.apply_tick = end / MS;
+        r.prev_tick_end_sdl_ns = end - MS;
+        r.drain_sdl_ns = (end - MS / 4).max(received).min(end);
+        r.prev_drain_sdl_ns = r.drain_sdl_ns - MS;
+        r.first_eligible_tick = r.apply_tick;
+        r.coil_tick = Some(r.apply_tick);
+        r.move_tick = Some(r.apply_tick + 5);
+        (fr, r)
+    }
+
+    fn mentions(a: &Check, words: &str) -> usize {
+        a.failures.iter().filter(|f| f.contains(words)).count()
+    }
+
+    /// REQ-LAT-004 (#243): the forwarding cap defaults to 10 ms and the
+    /// engine bound stays one tick + 2 ms (3 ms).
+    #[test]
+    fn req_lat_004_forwarding_cap_default_and_engine_bound_unchanged() {
+        let p = Params::default();
+        assert_eq!(p.forwarding_bound_ns, 10 * MS);
+        assert_eq!(p.tolerance_ns, 2 * MS);
+        let (_, r) = split_press(8 * MS, 0);
+        assert_eq!(coil_bound_ns(&r, &p), 3 * MS);
+    }
+
+    /// REQ-LAT-004 (#243): with an 8 ms forwarding delay (11 ms of total
+    /// lateness, which the old rule failed), an engine part of exactly
+    /// 3 ms passes and 3 ms + 1 ns fails, naming the press with `after
+    /// receipt` and never `forwarding delay`; also on the CSV text.
+    #[test]
+    fn req_lat_004_engine_part_boundary_with_large_forwarding_delay() {
+        let bound = TICK_NS + Params::default().tolerance_ns;
+        let (fr, r) = split_press(8 * MS, bound);
+        assert!(
+            r.apply_tick_end_sdl_ns - r.sdl_ts_ns > bound,
+            "old rule fails it"
+        );
+        assert_eq!(engine_late_ns(&r), bound);
+        assert_eq!(forwarding_ns(&r), 8 * MS);
+        let a = check_a_both_ways(&fr, r);
+        assert!(a.passed(), "{a:?}");
+        let (fr, r) = split_press(8 * MS, bound + 1);
+        let a = check_a_both_ways(&fr, r);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        let f = &a.failures[0];
+        assert!(
+            f.contains("press #1")
+                && f.contains(&format!("applied {} ns after receipt", bound + 1))
+                && f.contains(&format!("bound {bound} ns"))
+                && !f.contains("forwarding delay"),
+            "{f}"
+        );
+        let v = verdict(fr, split_press(8 * MS, bound + 1).1);
+        assert_eq!(v.summary.min_slack_ns, -1);
+        assert_eq!(v.summary.max_lateness_ns, 8 * MS + bound + 1);
+    }
+
+    /// REQ-LAT-004 (#243): a forwarding delay of exactly the cap passes and
+    /// one nanosecond more fails check a with `forwarding delay` (and no
+    /// `after receipt`: the engine was on time); a configured cap is used.
+    #[test]
+    fn req_lat_004_forwarding_cap_boundary() {
+        let cap = Params::default().forwarding_bound_ns;
+        let (fr, r) = split_press(cap, MS / 2);
+        assert!(check_a_both_ways(&fr, r).passed());
+        let (fr, r) = split_press(cap + 1, MS / 2);
+        let a = check_a_both_ways(&fr, r);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        let f = &a.failures[0];
+        assert!(
+            f.contains("press #1")
+                && f.contains(&format!("forwarding delay {} ns", cap + 1))
+                && f.contains(&format!("cap {cap} ns"))
+                && !f.contains("after receipt"),
+            "{f}"
+        );
+        // A tighter configured cap is honoured.
+        let (fr, r) = split_press(2 * MS, MS / 2);
+        let trace = Trace {
+            rows: vec![r],
+            frames: fr.clone(),
+            overflows: 0,
+            run_end_ns: 60_000 * MS,
+        };
+        let sd = Shutdown {
+            ticks: 60_000,
+            dropped: 0,
+            frames: fr.len() as u64,
+            input_dropped: 0,
+        };
+        let p = |c| Params {
+            min_presses: 1,
+            forwarding_bound_ns: c,
+            ..Params::default()
+        };
+        assert!(evaluate(&trace, &sd, &p(2 * MS)).a.passed());
+        let a = evaluate(&trace, &sd, &p(2 * MS - 1)).a;
+        assert_eq!(mentions(&a, "forwarding delay"), 1, "{a:?}");
+    }
+
+    /// REQ-LAT-004 (#243): a row without a receipt stamp
+    /// (`received_sdl_ns == sdl_ts_ns`) has no forwarding part and its
+    /// engine part is the old total lateness: 3 ms passes, 3 ms + 1 ns
+    /// fails, as before; a receipt stamped before the timestamp (never
+    /// written by the app) is treated the same.
+    #[test]
+    fn req_lat_004_unstamped_row_behaves_as_before() {
+        let bound = TICK_NS + Params::default().tolerance_ns;
+        for (late, pass) in [(0, true), (bound, true), (bound + 1, false)] {
+            let (fr, r) = split_press(0, late);
+            assert_eq!(r.received_sdl_ns, r.sdl_ts_ns);
+            assert_eq!(forwarding_ns(&r), 0);
+            assert_eq!(engine_late_ns(&r), r.apply_tick_end_sdl_ns - r.sdl_ts_ns);
+            let a = check_a_both_ways(&fr, r.clone());
+            assert_eq!(a.passed(), pass, "{late}: {a:?}");
+            if !pass {
+                assert_eq!(mentions(&a, "after receipt"), 1, "{a:?}");
+                assert_eq!(mentions(&a, "forwarding delay"), 0, "{a:?}");
+            }
+            let mut early = r;
+            early.received_sdl_ns = early.sdl_ts_ns - MS;
+            assert_eq!(forwarding_ns(&early), 0);
+            assert_eq!(
+                check_a_both_ways(&fr, early).passed(),
+                pass,
+                "{late}: receipt before the timestamp"
+            );
+        }
+    }
+
+    /// REQ-LAT-004 (#243): a press stamped inside a 20 ms stall, received
+    /// 2 ms late (the main thread) and applied 13 ms after its receipt,
+    /// keeps the stall allowance on the engine part and passes; past the
+    /// stall-widened bound it fails `after receipt`; its forwarding part
+    /// gets no stall allowance.
+    #[test]
+    fn req_lat_004_stalled_press_engine_part_keeps_stall_allowance() {
+        let fr = frames(&[100, 225, 260, 380]);
+        let ts = 250 * MS - MS / 2;
+        let mut r = press(ts, &fr[2], 2);
+        r.stall = true;
+        r.prev_drain_sdl_ns = ts - MS;
+        r.drain_sdl_ns = ts + 19 * MS;
+        r.received_sdl_ns = ts + 2 * MS;
+        r.apply_tick_end_sdl_ns = ts + 15 * MS;
+        r.apply_tick = r.apply_tick_end_sdl_ns / MS;
+        r.first_eligible_tick = r.apply_tick;
+        r.coil_tick = Some(r.apply_tick);
+        r.move_tick = Some(r.apply_tick + 5);
+        let bound = coil_bound_ns(&r, &Params::default());
+        assert_eq!(bound, 3 * MS + 20 * MS);
+        assert_eq!(engine_late_ns(&r), 13 * MS);
+        assert!(check_a_both_ways(&fr, r.clone()).passed());
+        let mut over = r.clone();
+        over.apply_tick_end_sdl_ns = over.received_sdl_ns + bound + 1;
+        let a = check_a_both_ways(&fr, over);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert_eq!(mentions(&a, "after receipt"), 1, "{a:?}");
+        assert_eq!(mentions(&a, "(stall 1;"), 1, "{a:?}");
+        let mut slow = r;
+        slow.received_sdl_ns = ts + Params::default().forwarding_bound_ns + 1;
+        slow.apply_tick_end_sdl_ns = slow.received_sdl_ns + MS;
+        let a = check_a_both_ways(&fr, slow);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert_eq!(mentions(&a, "forwarding delay"), 1, "{a:?}");
+    }
+
+    /// REQ-LAT-004 (#243): a sim-side overrun (the press was in the ring
+    /// 0.1 ms after its timestamp, the applying tick ended more than 3 ms
+    /// after that) still fails check a, on the engine part.
+    #[test]
+    fn req_lat_004_sim_side_overrun_still_fails() {
+        let bound = TICK_NS + Params::default().tolerance_ns;
+        let (fr, r) = split_press(MS / 10, bound + MS / 5);
+        let a = check_a_both_ways(&fr, r);
+        assert_eq!(a.failures.len(), 1, "{a:?}");
+        assert_eq!(mentions(&a, "after receipt"), 1, "{a:?}");
+        assert_eq!(mentions(&a, "forwarding delay"), 0, "{a:?}");
+    }
+
+    /// REQ-LAT-004 (#243): the failure #81 fixed (a press applied, and its
+    /// bat moved, hundreds of ms after its timestamp) still fails check a
+    /// whichever side the delay is on: unstamped, received early (engine
+    /// part), or received late (forwarding part).
+    #[test]
+    fn req_lat_004_hundreds_of_ms_late_press_still_fails() {
+        for (fwd, eng, words) in [
+            (0, 700 * MS, "after receipt"),
+            (MS / 5, 700 * MS, "after receipt"),
+            (700 * MS, MS / 2, "forwarding delay"),
+        ] {
+            let (fr, r) = split_press(fwd, eng);
+            let a = check_a_both_ways(&fr, r);
+            assert!(!a.passed(), "{fwd} {eng}");
+            assert_eq!(mentions(&a, words), 1, "{fwd} {eng}: {a:?}");
+        }
+    }
+
+    /// REQ-LAT-004, REQ-LAT-001 (#243): the summary and check a's third
+    /// info line report the engine and forwarding parts' max, p99 and
+    /// p99.9 over all presses (nearest rank); the old total lateness and
+    /// the gates are unchanged.
+    #[test]
+    fn req_lat_004_summary_reports_the_lateness_distribution() {
+        let fr = frames(&[100, 225, 260, 380]);
+        // 1,000 presses: engine part i us, forwarding part 2 i us.
+        let rows: Vec<Row> = (1..=1000u64)
+            .map(|i| {
+                let (_, mut r) = split_press(2 * i * 1_000, i * 1_000);
+                r.seq = i;
+                r
+            })
+            .collect();
+        let trace = Trace {
+            rows,
+            frames: fr.clone(),
+            overflows: 0,
+            run_end_ns: 60_000 * MS,
+        };
+        let sd = Shutdown {
+            ticks: 60_000,
+            dropped: 0,
+            frames: fr.len() as u64,
+            input_dropped: 0,
+        };
+        let v = evaluate(
+            &trace,
+            &sd,
+            &Params {
+                min_presses: 1,
+                ..Params::default()
+            },
+        );
+        assert!(v.a.passed(), "{:?}", v.a);
+        let s = &v.summary;
+        assert_eq!(
+            (
+                s.max_engine_late_ns,
+                s.p99_engine_late_ns,
+                s.p999_engine_late_ns
+            ),
+            (1_000_000, 990_000, 999_000)
+        );
+        assert_eq!(
+            (
+                s.max_forwarding_ns,
+                s.p99_forwarding_ns,
+                s.p999_forwarding_ns
+            ),
+            (2_000_000, 1_980_000, 1_998_000)
+        );
+        assert_eq!(s.max_lateness_ns, 3_000_000);
+        assert_eq!(s.min_slack_ns, 2_000_000);
+        let line = v.a.info.lines().nth(2).unwrap_or_default();
+        assert!(
+            line.contains(
+                "lateness after receipt (engine, bound 3000000 ns + stall) max 1000000 p99 \
+                 990000 p99.9 999000 ns"
+            ) && line.contains(
+                "forwarding delay (receipt - timestamp, cap 10000000 ns) max 2000000 p99 \
+                 1980000 p99.9 1998000 ns"
+            ),
+            "{}",
+            v.a.info
+        );
+        let report = v.report();
+        assert!(
+            report.contains(
+                "| check a lateness after receipt max / p99 / p99.9 (ns, engine) | 1000000 / \
+                 990000 / 999000 |"
+            ),
+            "{report}"
+        );
+        assert!(
+            report.contains(
+                "| check a forwarding delay max / p99 / p99.9 (ns, receipt - timestamp) | \
+                 2000000 / 1980000 / 1998000 |"
+            ),
+            "{report}"
+        );
+        assert!(report.contains("| max apply lateness (ns, total) | 3000000 |"));
+        // No presses: every distribution value is 0.
+        let empty = evaluate(&Trace::default(), &sd, &Params::default()).summary;
+        assert_eq!(
+            (
+                empty.max_engine_late_ns,
+                empty.p999_engine_late_ns,
+                empty.p999_forwarding_ns
+            ),
+            (0, 0, 0)
+        );
+    }
+
+    /// `percentile_permille` is the nearest rank in thousandths and agrees
+    /// with `percentile` at whole percents.
+    #[test]
+    fn req_lat_004_percentile_permille_nearest_rank() {
+        let v: Vec<u64> = (1..=1000).collect();
+        assert_eq!(percentile_permille(&v, 999), 999);
+        assert_eq!(percentile_permille(&v, 990), 990);
+        assert_eq!(percentile_permille(&v, 1000), 1000);
+        assert_eq!(percentile_permille(&v, 0), 1);
+        assert_eq!(percentile_permille(&v, u64::MAX), 1000);
+        assert_eq!(percentile_permille(&[], 999), 0);
+        assert_eq!(percentile_permille(&[7, 9], 999), 9);
+        for p in 0..=100 {
+            assert_eq!(
+                percentile_permille(&v[..37], p * 10),
+                percentile(&v[..37], p)
+            );
+        }
+    }
+
+    proptest! {
+        /// REQ-LAT-004 (#243): with every other check-a sub-check neutral
+        /// (first eligible tick = applying tick, coil in it, bat raised 5
+        /// ticks later, no stall), check a passes exactly when
+        /// `apply_end >= sdl_ts && engine_late <= bound && fwd <= cap`,
+        /// whatever the receipt's and the applying tick's offsets.
+        #[test]
+        fn req_lat_004_check_a_lateness_is_engine_and_forwarding(
+            ts_us in 1_000u64..50_000_000,
+            recv_off in -3_000_000i64..15_000_000,
+            end_off in -3_000_000i64..25_000_000,
+            tolerance in 0u64..4_000_000,
+            cap in 0u64..20_000_000,
+        ) {
+            let fr = frames(&[100, 225, 260, 380]);
+            let ts = ts_us * 1_000;
+            let mut r = press(ts, &fr[2], 2);
+            r.received_sdl_ns = ts.saturating_add_signed(recv_off);
+            r.apply_tick_end_sdl_ns = ts.saturating_add_signed(end_off);
+            r.apply_tick = r.apply_tick_end_sdl_ns / MS;
+            r.first_eligible_tick = r.apply_tick;
+            r.coil_tick = Some(r.apply_tick);
+            r.move_tick = Some(r.apply_tick + 5);
+            let p = Params {
+                min_presses: 1,
+                tolerance_ns: tolerance,
+                forwarding_bound_ns: cap,
+                ..Params::default()
+            };
+            let trace = Trace {
+                rows: vec![r.clone()],
+                frames: fr.clone(),
+                overflows: 0,
+                run_end_ns: 60_000 * MS,
+            };
+            let sd = Shutdown { ticks: 60_000, dropped: 0, frames: fr.len() as u64, input_dropped: 0 };
+            let a = evaluate(&trace, &sd, &p).a;
+            let apply_end = r.apply_tick_end_sdl_ns;
+            let engine = apply_end.saturating_sub(ts.max(r.received_sdl_ns));
+            let fwd = r.received_sdl_ns.saturating_sub(ts);
+            let want = apply_end >= ts && engine <= TICK_NS + tolerance && fwd <= cap;
+            prop_assert_eq!(a.passed(), want, "{:?}", a);
+            prop_assert_eq!(engine_late_ns(&r), engine);
+            prop_assert_eq!(forwarding_ns(&r), fwd);
+            prop_assert_eq!(a.failures.iter().any(|f| f.contains("forwarding delay")), fwd > cap);
+            prop_assert_eq!(
+                a.failures.iter().any(|f| f.contains("after receipt")),
+                apply_end >= ts && engine > TICK_NS + tolerance
+            );
         }
     }
 
