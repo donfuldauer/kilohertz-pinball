@@ -773,14 +773,15 @@ mod tests {
         a.starts = [1, 2, 3, 4, 5];
         a.shot_start = [-1, -2, -3, -4, -5];
         a.glo_on = true;
+        a.lane_ball = true;
         a.cmp_phase = CMP_GAP;
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, FeatureLab::SAVED_BYTES);
-        // 24 scalars plus four arrays of five (the Lua s1..s5, n1..n5,
+        // 25 scalars (24 plus `lane_ball`) plus four arrays of five (the Lua s1..s5, n1..n5,
         // q1..q5, t1..t5).
         // Plus the layout fingerprint slot.
-        assert_eq!(n, (1 + 24 + 4 * 5) * 8);
+        assert_eq!(n, (1 + 25 + 4 * 5) * 8);
         assert_eq!(buf[..8], FeatureLab::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = FeatureLab::INITIAL;
         assert!(b.decode_state(&buf[..n]));
@@ -789,6 +790,7 @@ mod tests {
         assert_eq!(b.shot_start, a.shot_start);
         assert_eq!((b.score, b.mode_sel, b.cmp_phase), (42_000, 3, CMP_GAP));
         assert!(b.glo_on && !b.xl_on);
+        assert!(b.lane_ball);
     }
 
     #[test]
