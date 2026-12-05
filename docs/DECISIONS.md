@@ -13569,3 +13569,69 @@ and is a no-op natively (Rust's default hook prints to stderr).
 exactly these two edits.
 
 **Alternatives:** Edit the crate table too. Rejected: not allowed by the brief.
+
+## #177 KP-083 tests — queue_hash GI tint
+
+**Decision:** The Independent Tester's oracle encodes `gi_tint` as `1` followed by all four
+`f32` values of `HostCommandQueue::gi_tint` (`[r, g, b, intensity]`), or `0`. The brief says
+three values.
+
+**Rationale:** The brief says to use the real queue type on main and keep the byte order. On
+main the field has four values. Hashing three would leave the intensity out of the parity check
+(REQ-WEB-002). The Implementer chose the same encoding.
+
+**Alternatives:** Three values as the brief's text says. Rejected: a change to the GI intensity
+alone would not change the hash.
+
+## #177 KP-083 tests — NaN in the queue hash
+
+**Decision:** The oracle's `encode_queue` writes each `f32` as its exact bits, except that any
+NaN is written as the canonical pattern `0x7fc0_0000`, the same rule as `Fnv64::write_f32`. The
+test `req_web_002_d9_queue_hash_nan_is_canonical` checks that queues which differ only in a NaN
+payload or sign get the same `queue_hash`.
+
+**Rationale:** The brief's definitions header says that floats go "as exact bits through
+`write_f32`/`write_f64`, which canonicalise NaN", and REQ-WEB-002 and D9 require that "NaNs hash
+canonically". A Wasm guest can pass any NaN bit pattern, and wasmi, wasmtime and the browser
+engines need not keep payloads alike, so raw bits would break cross-engine parity.
+
+**Alternatives:** Raw `to_bits` for queue floats, which is one reading of the brief's
+"f32 bits". Rejected: it contradicts D9 and the definitions header.
+
+## #177 KP-083 tests — 14 audit probes
+
+**Decision:** The audit-probe check expects 14 lines, one per probe. The brief says 13. The 14
+probes are `a_limits` … `nan_sign` in `crates/pin_script/tests/spec_fixtures/lua_platform/probes/`.
+The `b_memstep_engine` line also carries the length and FNV-1a 64 of its per-callback heap trace.
+
+**Rationale:** `spec_lua_platform.rs` in pin_script records that the spike's documents say
+"13 audit probes", but its probe directory and result table have 14, and all 14 run natively.
+Dropping one would test less than native does.
+
+**Alternatives:** Pick 13 of the 14. Rejected: there is no basis for leaving one out.
+
+## #177 KP-083 tests — bundles, recordings and the soak length
+
+**Decision:** The spec tests build each included table with its own `tables/<t>/build.sh` into
+the test target directory. A build is reused while a stamp of the table's sources is unchanged.
+The tests zip the bundle with their own stored-zip writer. The `rules.wasm` variant is the same
+folder with `script_entry = "rules.wasm"`. The tests write their own recordings with the public
+`pin_sim` API:
+- a bot `GameRecording`;
+- an input `Recording` from the tests' own button and axis pattern, which includes launch
+  presses;
+- "mb8": a bot game with a spawn prelude, written byte by byte from the rustdoc format, that
+  adds 8 steel balls. Each ball is placed where, and moving as, the game's own ball was 700 ticks
+  earlier.
+
+The soak runs the full 600 000 ticks on apex_circuit with Lua and the input pattern. It takes
+about 12 s in Node. The hostile zips with sizes over the limits use a synthetic fixed-Huffman
+deflate stream, so no test archive is larger than about 1 MB.
+
+**Rationale:** These inputs are independent of the implementation's fixture builder, and each
+is cheap to make. The full soak length was practical, so it needed no shorter fallback.
+
+**Alternatives:**
+- Use `pin_web::fixtures` to build bundles and recordings. Rejected: that is code under test.
+- Use only the committed recordings. Rejected: the brief asks for the tests' own recordings. The
+  committed recordings are still replayed as extra opaque inputs.
