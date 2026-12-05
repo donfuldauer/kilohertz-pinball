@@ -214,16 +214,22 @@
 //! them, so a later engine reports the same load errors and trap texts.
 
 // #170 KP-076: the engine-neutral ABI checks and host functions are built
-// with every feature set; without `wasmtime` only the later engines use them.
-#[cfg_attr(not(feature = "wasmtime"), allow(dead_code))]
+// with every feature set; without an engine feature nothing uses them.
+#[cfg_attr(not(any(feature = "wasmtime", feature = "wasmi")), allow(dead_code))]
 mod abi;
 #[cfg(feature = "wasmtime")]
 mod host;
-#[cfg_attr(not(feature = "wasmtime"), allow(dead_code))]
+#[cfg_attr(not(any(feature = "wasmtime", feature = "wasmi")), allow(dead_code))]
 mod host_core;
 /// #171 KP-077: load-time fuel instrumentation of rules modules (D10).
 pub mod instrument;
 mod prescan;
+// #174 KP-080: the web Wasm rules backend, `WasmiBackend`: the same
+// instrumented module as the native `WasmScriptBackend`, run by wasmi 2.0.2
+// (D10, REQ-WEB-006). Built with the `wasmi` feature; its rustdoc is the
+// module's own (inner docs resolve links inside the module).
+#[cfg(feature = "wasmi")]
+pub mod wasmi;
 
 /// The Wasm backend's limits, defined in [`crate::config`] (built with
 /// every feature set).
@@ -368,7 +374,7 @@ fn load(msg: impl fmt::Display) -> ScriptError {
 /// maximum, so clamping the initial size it sees and putting the original
 /// memory section back afterwards changes no fuel and keeps the native
 /// memory behaviour exactly as it was.
-#[cfg(feature = "wasmtime")]
+#[cfg(any(feature = "wasmtime", feature = "wasmi"))]
 mod memory {
     use super::instrument::MEMORY_CAP_PAGES;
     use std::ops::Range;
@@ -448,7 +454,7 @@ mod memory {
         }
     }
 
-    #[cfg(test)]
+    #[cfg(all(test, feature = "wasmtime"))]
     mod tests {
         use super::*;
 
