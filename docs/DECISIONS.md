@@ -14404,6 +14404,7 @@ the outputs reproducible; (9) `https` is a Node built-in and TLS cannot be serve
 binaries (duplicates the sha256 pin and breaks fixture tests); editing `package.py` (outside the
 owned paths); a custom Wasm binary parser in check_module.sh (more code than the `wasm-tools`
 text scan, which the pinned tool provides).
+
 ## #281 — Gate- and diverter-bound walls are drawn once; a diverter's blade is its rest set
 
 **Decision:**
