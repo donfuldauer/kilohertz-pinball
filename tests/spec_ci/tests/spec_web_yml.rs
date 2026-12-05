@@ -1,0 +1,1381 @@
+//! Structure of `.github/workflows/web.yml` (#184 KP-090; D43, SPEC §4 Phase 9 `WEB`):
+//! REQ-WEB-026 (the POSIX-sh build recipe with pinned tools on Linux, macOS arm64 and macOS
+//! x86_64), REQ-WEB-002 / REQ-WEB-003 (Node parity against the committed goldens, alloc check),
+//! REQ-WEB-011 / REQ-WEB-012 (module checks and brotli budgets), REQ-WEB-024 (Gate A4: the web
+//! checks run in CI and are hard, JavaScriptCore and SpiderMonkey included).
+//!
+//! Each check is a function of the workflow text, so the mutation tests at the end can show that
+//! it rejects a broken copy (the checks cannot pass vacuously).
+
+use std::path::Path;
+
+use spec_ci::*;
+use yaml_rust2::{Yaml, YamlLoader};
+
+const WEB_JOBS: [&str; 5] = [
+    "changes",
+    "web-build",
+    "web-build-macos",
+    "web-parity",
+    "web-engines",
+];
+
+/// The web path list of the brief (deliverable 1).
+const WEB_PATHS: [&str; 14] = [
+    "crates/pin_web/**",
+    "crates/pin_core/**",
+    "crates/pin_physics/**",
+    "crates/pin_input/**",
+    "crates/pin_sim/**",
+    "crates/pin_script/**",
+    "crates/pin_assets/**",
+    "third_party/lua-src/**",
+    "tables/**",
+    "scripts/web/**",
+    "Cargo.toml",
+    "Cargo.lock",
+    "versions.toml",
+    ".github/workflows/web.yml",
+];
+
+const EVENTS: [&str; 4] = ["pull_request", "push", "schedule", "workflow_dispatch"];
+
+type Check = Result<(), String>;
+
+/// A predicate on a step's (label, run script).
+type StepPredicate = dyn Fn(&str, &str) -> bool;
+
+fn text() -> String {
+    workflow_text("web.yml")
+}
+
+fn root_of(text: &str) -> Yaml {
+    YamlLoader::load_from_str(text)
+        .map_err(|e| e.to_string())
+        .and_then(|mut d| {
+            if d.len() == 1 {
+                Ok(d.remove(0))
+            } else {
+                Err(format!("{} YAML documents", d.len()))
+            }
+        })
+        .expect("web.yml parses")
+}
+
+fn wf_of(text: &str) -> Workflow {
+    Workflow::parse(text).expect("web.yml parses")
+}
+
+/// The steps of job `id` as YAML nodes.
+fn steps_of(root: &Yaml, id: &str) -> Vec<Yaml> {
+    root["jobs"][id]["steps"]
+        .as_vec()
+        .cloned()
+        .unwrap_or_default()
+}
+
+fn step_label(s: &Yaml) -> String {
+    s["name"]
+        .as_str()
+        .or_else(|| s["uses"].as_str())
+        .unwrap_or("<unnamed>")
+        .to_owned()
+}
+
+/// Every mapping key anywhere in the document, with the path to it.
+fn keys_everywhere(node: &Yaml, path: &str, out: &mut Vec<(String, String)>) {
+    match node {
+        Yaml::Hash(h) => {
+            for (k, v) in h {
+                let k = match k {
+                    Yaml::String(s) => s.clone(),
+                    Yaml::Boolean(b) => b.to_string(),
+                    other => format!("{other:?}"),
+                };
+                out.push((path.to_owned(), k.clone()));
+                keys_everywhere(v, &format!("{path}/{k}"), out);
+            }
+        }
+        Yaml::Array(a) => {
+            for (i, v) in a.iter().enumerate() {
+                keys_everywhere(v, &format!("{path}[{i}]"), out);
+            }
+        }
+        _ => {}
+    }
+}
+
+// ---- the checks ---------------------------------------------------------------------------------
+
+/// (a) The job list, exactly.
+fn check_job_list(text: &str) -> Check {
+    let ids: Vec<String> = wf_of(text).jobs().into_iter().map(|j| j.id).collect();
+    if ids == WEB_JOBS {
+        Ok(())
+    } else {
+        Err(format!("jobs {ids:?}, expected {WEB_JOBS:?}"))
+    }
+}
+
+/// (c) No `continue-on-error` anywhere: no key of that name at any depth and not in the text
+/// (any value, any step or job; a flow mapping or a comment trick would still show in the text).
+fn check_no_continue_on_error(text: &str) -> Check {
+    let mut keys = Vec::new();
+    keys_everywhere(&root_of(text), "", &mut keys);
+    if let Some((p, k)) = keys
+        .iter()
+        .find(|(_, k)| k.eq_ignore_ascii_case("continue-on-error"))
+    {
+        return Err(format!("`{k}` at {p}"));
+    }
+    if text.to_ascii_lowercase().contains("continue-on-error") {
+        return Err("the text mentions continue-on-error".into());
+    }
+    Ok(())
+}
+
+/// (d) Every job has a literal `timeout-minutes` in 1..=45.
+fn check_timeouts(text: &str) -> Check {
+    for j in wf_of(text).jobs() {
+        match j.timeout_minutes() {
+            Some(t) if (1..=45).contains(&t) => {}
+            other => return Err(format!("job {}: timeout-minutes {other:?}", j.id)),
+        }
+    }
+    Ok(())
+}
+
+/// (b) Triggers: pull_request (no paths filter: the `changes` job filters), push to main,
+/// a weekly schedule, workflow_dispatch.
+fn check_triggers(text: &str) -> Check {
+    let wf = wf_of(text);
+    let mut t = wf.triggers();
+    t.sort();
+    if t != ["pull_request", "push", "schedule", "workflow_dispatch"] {
+        return Err(format!("triggers {t:?}"));
+    }
+    if wf.trigger_branches("push") != Some(vec!["main".to_owned()]) {
+        return Err(format!("push branches {:?}", wf.trigger_branches("push")));
+    }
+    for ev in ["pull_request", "push"] {
+        if wf.trigger_paths(ev).is_some() {
+            return Err(format!("{ev} has a paths filter (the changes job filters)"));
+        }
+    }
+    let root = root_of(text);
+    let crons = root["on"]["schedule"]
+        .as_vec()
+        .ok_or("schedule is not a list")?;
+    if crons.len() != 1 {
+        return Err(format!("{} schedule entries, expected 1", crons.len()));
+    }
+    let cron = crons[0]["cron"].as_str().ok_or("schedule has no cron")?;
+    let f: Vec<&str> = cron.split_whitespace().collect();
+    // Weekly: fixed minute and hour, any day of month and month, one day of the week.
+    let weekly = f.len() == 5
+        && f[0].parse::<u32>().is_ok_and(|m| m < 60)
+        && f[1].parse::<u32>().is_ok_and(|h| h < 24)
+        && f[2] == "*"
+        && f[3] == "*"
+        && f[4].parse::<u32>().is_ok_and(|d| d < 7);
+    if !weekly {
+        return Err(format!("cron `{cron}` is not weekly"));
+    }
+    Ok(())
+}
+
+/// The `WEB_PATHS` list of the changes step.
+fn web_paths_of(text: &str) -> Result<Vec<String>, String> {
+    let j = wf_of(text).job("changes").ok_or("no changes job")?;
+    let list = j
+        .step_env("WEB_PATHS", "WEB_PATHS")
+        .ok_or("the changes step has no WEB_PATHS env")?;
+    Ok(list
+        .lines()
+        .map(str::trim)
+        .filter(|l| !l.is_empty())
+        .map(str::to_owned)
+        .collect())
+}
+
+/// (b) The path list equals the brief's.
+fn check_web_paths(text: &str) -> Check {
+    let got = web_paths_of(text)?;
+    if got == WEB_PATHS {
+        Ok(())
+    } else {
+        Err(format!("WEB_PATHS {got:?}, expected {WEB_PATHS:?}"))
+    }
+}
+
+/// The legs of `web-build-macos` that run for `event`: the matrix `leg` axis minus the legs the
+/// `exclude` expressions select for that event. Only the form
+/// `${{ github.event_name == '<event>' && '<leg>' || 'none' }}` (or a literal leg) is understood;
+/// anything else is an error, so a rewrite of the exclusion updates this test.
+fn macos_legs(text: &str, event: &str) -> Result<Vec<(String, String)>, String> {
+    let root = root_of(text);
+    let m = &root["jobs"]["web-build-macos"]["strategy"]["matrix"];
+    let legs: Vec<String> = m["leg"]
+        .as_vec()
+        .ok_or("matrix has no `leg` axis")?
+        .iter()
+        .filter_map(|v| v.as_str().map(str::to_owned))
+        .collect();
+    let mut excluded = Vec::new();
+    for ex in m["exclude"].as_vec().map_or(&[][..], Vec::as_slice) {
+        let h = ex.as_hash().ok_or("exclude entry is not a mapping")?;
+        if h.len() != 1 {
+            return Err(format!("exclude entry {ex:?} has other keys than `leg`"));
+        }
+        let v = ex["leg"].as_str().ok_or("exclude entry without `leg`")?;
+        let v = v.trim();
+        if let Some(expr) = v
+            .strip_prefix("${{")
+            .and_then(|r| r.strip_suffix("}}"))
+            .map(str::trim)
+        {
+            let parts: Vec<&str> = expr.split("'").collect();
+            // github.event_name == '<ev>' && '<leg>' || 'none'
+            let ok = parts.len() == 7
+                && parts[0].trim() == "github.event_name =="
+                && parts[2].trim() == "&&"
+                && parts[4].trim() == "||"
+                && parts[5] == "none"
+                && parts[6].is_empty();
+            if !ok {
+                return Err(format!("unsupported exclude expression `{v}`"));
+            }
+            if parts[1] == event {
+                excluded.push(parts[3].to_owned());
+            }
+        } else {
+            excluded.push(v.to_owned());
+        }
+    }
+    let include = m["include"].as_vec().ok_or("matrix has no include")?;
+    let os_of = |leg: &str| {
+        include
+            .iter()
+            .find(|i| i["leg"].as_str() == Some(leg))
+            .and_then(|i| i["os"].as_str())
+            .map(str::to_owned)
+    };
+    legs.iter()
+        .filter(|l| !excluded.contains(l))
+        .map(|l| {
+            os_of(l)
+                .map(|os| (l.clone(), os))
+                .ok_or(format!("leg {l} has no os"))
+        })
+        .collect()
+}
+
+/// (b, g) arm64 on macos-15 for pull requests, pushes and dispatch; Intel on macos-26-intel for
+/// pushes, the weekly schedule and dispatch, never on pull requests.
+fn check_macos_legs(text: &str) -> Check {
+    let wf = wf_of(text);
+    let j = wf.job("web-build-macos").ok_or("no web-build-macos")?;
+    let labels = j.runner_labels();
+    if labels != ["macos-15", "macos-26-intel"] {
+        return Err(format!("runner labels {labels:?}"));
+    }
+    let root = root_of(text);
+    if root["jobs"]["web-build-macos"]["strategy"]["fail-fast"].as_bool() != Some(false) {
+        return Err("web-build-macos: fail-fast is not false".into());
+    }
+    let arm = ("arm64".to_owned(), "macos-15".to_owned());
+    let intel = ("intel".to_owned(), "macos-26-intel".to_owned());
+    for ev in EVENTS {
+        let got = macos_legs(text, ev)?;
+        let want: Vec<(String, String)> = match ev {
+            "pull_request" => vec![arm.clone()],
+            "schedule" => vec![intel.clone()],
+            _ => vec![arm.clone(), intel.clone()],
+        };
+        if got != want {
+            return Err(format!("{ev}: legs {got:?}, expected {want:?}"));
+        }
+    }
+    Ok(())
+}
+
+/// (e) `pr-checks` in ci.yml needs no web job and does not mention one.
+fn check_pr_checks(ci_text: &str) -> Check {
+    let ci = Workflow::parse(ci_text)?;
+    let pr = ci.job("pr-checks").ok_or("ci.yml has no pr-checks")?;
+    let needs = pr.needs();
+    // `changes` is ci.yml's own job of that name; the web jobs are the other four.
+    for web in &WEB_JOBS[1..] {
+        if needs.iter().any(|n| n == web) {
+            return Err(format!("pr-checks needs {web}"));
+        }
+    }
+    let root = root_of(ci_text);
+    let mut out = String::new();
+    yaml_rust2::YamlEmitter::new(&mut out)
+        .dump(&root["jobs"]["pr-checks"])
+        .map_err(|e| e.to_string())?;
+    for web in ["web-build", "web-parity", "web-engines"] {
+        if out.contains(web) {
+            return Err(format!("pr-checks mentions {web}"));
+        }
+    }
+    for j in ci.jobs() {
+        if WEB_JOBS[1..].contains(&j.id.as_str()) {
+            return Err(format!("ci.yml defines {}", j.id));
+        }
+    }
+    Ok(())
+}
+
+/// The `node` pin of scripts/web/tools.lock (equal on every platform).
+fn tools_lock_node() -> String {
+    let lock = std::fs::read_to_string(repo_root().join("scripts/web/tools.lock")).unwrap();
+    let versions: Vec<String> = lock
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .map(|l| l.split_whitespace().collect::<Vec<_>>())
+        .filter(|f| f.first() == Some(&"node"))
+        .map(|f| f[3].to_owned())
+        .collect();
+    assert!(!versions.is_empty(), "tools.lock has no node line");
+    assert!(
+        versions.iter().all(|v| v == &versions[0]),
+        "tools.lock node pins differ: {versions:?}"
+    );
+    versions[0].clone()
+}
+
+/// (f) The pinned tool versions.
+fn check_pins(text: &str, rust: &str, node: &str) -> Check {
+    let root = root_of(text);
+    let wf = wf_of(text);
+    if root["env"]["RUST_VERSION"].as_str() != Some(rust) {
+        return Err(format!(
+            "env RUST_VERSION {:?}",
+            root["env"]["RUST_VERSION"]
+        ));
+    }
+    if root["env"]["NODE_VERSION"].as_str() != Some(node) {
+        return Err(format!(
+            "env NODE_VERSION {:?}",
+            root["env"]["NODE_VERSION"]
+        ));
+    }
+    for j in wf.jobs() {
+        for s in steps_of(&root, &j.id) {
+            let Some(u) = s["uses"].as_str() else {
+                continue;
+            };
+            let (name, version) = u
+                .split_once('@')
+                .ok_or(format!("{}: `{u}` has no version", j.id))?;
+            let floating = ["latest", "main", "master", "stable", "nightly", "beta"];
+            if floating.contains(&version) || version.is_empty() {
+                return Err(format!("{}: unpinned action `{u}`", j.id));
+            }
+            if name == "dtolnay/rust-toolchain" {
+                if version != rust {
+                    return Err(format!("{}: `{u}`, expected @{rust}", j.id));
+                }
+                let targets = s["with"]["targets"].as_str().unwrap_or("");
+                if !targets
+                    .split([',', ' '])
+                    .any(|t| t.trim() == "wasm32-unknown-unknown")
+                {
+                    return Err(format!(
+                        "{}: rust-toolchain without wasm32-unknown-unknown",
+                        j.id
+                    ));
+                }
+            }
+            if name == "actions/setup-node" {
+                let v = match &s["with"]["node-version"] {
+                    Yaml::String(v) => v.clone(),
+                    other => format!("{other:?}"),
+                };
+                if v != node {
+                    return Err(format!(
+                        "{}: setup-node node-version {v}, expected {node}",
+                        j.id
+                    ));
+                }
+            }
+        }
+    }
+    // Every job that builds or fetches tools pins the toolchain, Node, the tool cache and
+    // rust-cache.
+    for id in ["web-build", "web-build-macos", "web-engines"] {
+        let uses = wf.job(id).ok_or(format!("no {id}"))?.uses();
+        let has = |p: &str| uses.iter().any(|u| u.starts_with(p));
+        for p in [
+            "dtolnay/rust-toolchain@",
+            "actions/setup-node@",
+            "Swatinem/rust-cache@",
+            "actions/cache@",
+        ] {
+            if !has(p) {
+                return Err(format!("{id} does not use {p}"));
+            }
+        }
+        let keyed = steps_of(&root, id).iter().any(|s| {
+            s["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("actions/cache@"))
+                && s["with"]["path"].as_str() == Some("target/web-tools")
+                && s["with"]["key"]
+                    .as_str()
+                    .is_some_and(|k| k.contains("hashFiles('scripts/web/tools.lock')"))
+        });
+        if !keyed {
+            return Err(format!(
+                "{id}: no cache of target/web-tools keyed on hashFiles('scripts/web/tools.lock')"
+            ));
+        }
+    }
+    let engines_keyed = steps_of(&root, "web-engines").iter().any(|s| {
+        s["with"]["key"]
+            .as_str()
+            .is_some_and(|k| k.contains("hashFiles('scripts/web/engines/engines.lock')"))
+    });
+    if !engines_keyed {
+        return Err("web-engines: no shell cache keyed on engines.lock".into());
+    }
+    Ok(())
+}
+
+/// Every occurrence of `scripts/web/<name>.sh` in `script` (code lines only).
+fn web_script_calls(script: &str) -> Vec<(String, String)> {
+    let mut out = Vec::new();
+    for line in script.lines() {
+        if line.trim_start().starts_with('#') {
+            continue;
+        }
+        let mut rest = line;
+        while let Some(i) = rest.find("scripts/web/") {
+            let tail = &rest[i..];
+            let end = tail
+                .find(|c: char| !(c.is_ascii_alphanumeric() || "_./-".contains(c)))
+                .unwrap_or(tail.len());
+            let path = &tail[..end];
+            if path.ends_with(".sh") {
+                out.push((path.to_owned(), rest[..i].to_owned()));
+            }
+            rest = &tail[end..];
+        }
+    }
+    out
+}
+
+/// (g) web-build-macos: every scripts/web/*.sh through `/bin/sh`, no bash, no brew install, no
+/// coreutils; the steps in the S11 §7 order; the sha256 step is a report.
+fn check_macos_steps(text: &str) -> Check {
+    let root = root_of(text);
+    let job = &root["jobs"]["web-build-macos"];
+    let mut dump = String::new();
+    yaml_rust2::YamlEmitter::new(&mut dump)
+        .dump(job)
+        .map_err(|e| e.to_string())?;
+    let lower = dump.to_ascii_lowercase();
+    for banned in ["bash", "brew install", "coreutils", "gsha256sum", "gnu-"] {
+        if lower.contains(banned) {
+            return Err(format!("web-build-macos mentions `{banned}`"));
+        }
+    }
+    if job["defaults"]["run"]["shell"].as_str() != Some("sh") {
+        return Err("web-build-macos: defaults.run.shell is not sh".into());
+    }
+    let steps = steps_of(&root, "web-build-macos");
+    let runs: Vec<(String, String)> = steps
+        .iter()
+        .map(|s| (step_label(s), s["run"].as_str().unwrap_or("").to_owned()))
+        .collect();
+    let mut calls = 0;
+    for (label, run) in &runs {
+        if !s_shell_ok(&steps, label) {
+            return Err(format!("step `{label}` sets a shell other than sh"));
+        }
+        for (path, before) in web_script_calls(run) {
+            calls += 1;
+            if !before.trim_end().ends_with("/bin/sh") || before.ends_with("/bin/sh") {
+                return Err(format!(
+                    "step `{label}`: `{path}` is not run as `/bin/sh {path}`"
+                ));
+            }
+        }
+    }
+    if calls < 5 {
+        return Err(format!("only {calls} scripts/web/*.sh calls on macOS"));
+    }
+    // The S11 §7 order.
+    let wanted: [(&str, &StepPredicate); 7] = [
+        ("Xcode CLT present", &|l: &str, r: &str| {
+            l == "Xcode CLT present" && r.trim() == "xcode-select -p"
+        }),
+        ("fetch_tools.sh", &|_: &str, r: &str| {
+            r.contains("/bin/sh scripts/web/fetch_tools.sh")
+        }),
+        ("build_web.sh", &|_: &str, r: &str| {
+            r.contains("/bin/sh scripts/web/build_web.sh")
+        }),
+        ("check_module.sh", &|_: &str, r: &str| {
+            r.contains("/bin/sh scripts/web/check_module.sh")
+        }),
+        ("Node parity", &|_: &str, r: &str| {
+            r.contains("node crates/pin_web/node/parity_node.mjs")
+        }),
+        ("size_report.sh", &|_: &str, r: &str| {
+            r.contains("/bin/sh scripts/web/size_report.sh")
+        }),
+        ("Module sha256 vs Linux (report)", &|l: &str, _: &str| {
+            l == "Module sha256 vs Linux (report)"
+        }),
+    ];
+    let mut at = 0;
+    for (what, pred) in wanted {
+        match runs[at..].iter().position(|(l, r)| pred(l, r)) {
+            Some(p) => at += p + 1,
+            None => return Err(format!("macOS step `{what}` missing or out of order")),
+        }
+    }
+    // Node parity: golden mode, required, both artifacts, the 20/20 line, no SKIPPED.
+    let parity = steps
+        .iter()
+        .find(|s| {
+            s["run"]
+                .as_str()
+                .is_some_and(|r| r.contains("parity_node.mjs"))
+        })
+        .ok_or("no parity step")?;
+    if parity["env"]["PIN_WEB_GOLDENS"].as_str() != Some("crates/pin_web/tests/fixtures/goldens")
+        || parity["env"]["PIN_REQUIRE_NODE"].as_str() != Some("1")
+    {
+        return Err("macOS parity step: PIN_WEB_GOLDENS / PIN_REQUIRE_NODE not set".into());
+    }
+    let pr = parity["run"].as_str().unwrap_or("");
+    for needle in [
+        "for a in webgpu webgl",
+        "'^== parity: 20/20 equal$'",
+        "SKIPPED",
+        "PIN_WEB_PKG=\"target/web/dist/$a\"",
+    ] {
+        if !pr.contains(needle) {
+            return Err(format!("macOS parity step lacks `{needle}`"));
+        }
+    }
+    if pr.contains("pin_web_headless") {
+        return Err("macOS parity step runs a native replay".into());
+    }
+    // The sha256 report: summary, both verdicts, notice/warning, never a failing exit.
+    let sha = steps
+        .iter()
+        .find(|s| s["name"].as_str() == Some("Module sha256 vs Linux (report)"))
+        .ok_or("no sha256 report step")?;
+    let run = sha["run"].as_str().unwrap_or("");
+    if run.lines().next().map(str::trim) != Some("set +e") {
+        return Err("sha256 report: the script does not start with `set +e`".into());
+    }
+    let code: String = run
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#'))
+        .collect::<Vec<_>>()
+        .join("\n");
+    if code
+        .split(|c: char| !c.is_ascii_alphanumeric())
+        .any(|w| w == "exit" || w == "false")
+    {
+        return Err("sha256 report: an `exit`/`false` path".into());
+    }
+    for needle in [
+        "GITHUB_STEP_SUMMARY",
+        "verdict=equal",
+        "verdict=different",
+        "::notice::",
+        "::warning::",
+        "SHA256SUMS",
+        "unavailable",
+    ] {
+        if !code.contains(needle) {
+            return Err(format!("sha256 report lacks `{needle}`"));
+        }
+    }
+    // The comparison uses the Linux web-build artifact.
+    let dl = steps
+        .iter()
+        .find(|s| {
+            s["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("actions/download-artifact@"))
+        })
+        .ok_or("no download of the Linux artifact")?;
+    if dl["with"]["name"].as_str() != Some("web-dist-linux") {
+        return Err("macOS downloads another artifact than web-dist-linux".into());
+    }
+    if !dl["if"]
+        .as_str()
+        .is_some_and(|c| c.contains("needs.web-build.result == 'success'"))
+    {
+        return Err("the download runs although web-build did not succeed".into());
+    }
+    Ok(())
+}
+
+fn s_shell_ok(steps: &[Yaml], label: &str) -> bool {
+    steps
+        .iter()
+        .filter(|s| step_label(s) == label)
+        .all(|s| s["shell"].is_badvalue() || s["shell"].as_str() == Some("sh"))
+}
+
+/// The header comment of a script (its usage text).
+fn usage_text(path: &Path) -> String {
+    std::fs::read_to_string(path)
+        .unwrap_or_default()
+        .lines()
+        .take_while(|l| l.starts_with('#') || l.trim().is_empty())
+        .collect::<Vec<_>>()
+        .join("\n")
+}
+
+/// (h) Every scripts/web/*.sh and crates/pin_web/node/*.mjs path the workflow runs exists, and
+/// every `--flag` given to a script is in that script's usage text.
+fn check_entry_points(text: &str) -> Check {
+    let root = root_of(text);
+    let mut seen_flags: Vec<String> = Vec::new();
+    let mut seen_mjs = Vec::new();
+    for j in wf_of(text).jobs() {
+        for s in steps_of(&root, &j.id) {
+            let Some(run) = s["run"].as_str() else {
+                continue;
+            };
+            let run = normalize_script(run);
+            for line in run.lines().filter(|l| !l.trim_start().starts_with('#')) {
+                let toks: Vec<&str> = line.split_whitespace().collect();
+                for (i, tok) in toks.iter().enumerate() {
+                    let tok = tok.trim_matches('"');
+                    if let Some(rel) = tok.strip_prefix("crates/pin_web/node/") {
+                        let p = repo_root().join(tok);
+                        if !p.is_file() {
+                            return Err(format!("{}: {tok} does not exist", j.id));
+                        }
+                        seen_mjs.push(rel.to_owned());
+                    }
+                    if !(tok.starts_with("scripts/web/") && tok.ends_with(".sh")) {
+                        continue;
+                    }
+                    let p = repo_root().join(tok);
+                    if !p.is_file() {
+                        return Err(format!("{}: {tok} does not exist", j.id));
+                    }
+                    let usage = usage_text(&p);
+                    if !usage.contains(tok) {
+                        return Err(format!("{tok}: its usage text does not name it"));
+                    }
+                    for arg in toks[i + 1..]
+                        .iter()
+                        .take_while(|a| !["&&", "||", ";", "|", ">", "2>&1"].contains(a))
+                    {
+                        if arg.starts_with("--") {
+                            let flag = arg.split('=').next().unwrap_or(arg);
+                            if !usage.contains(flag) {
+                                return Err(format!(
+                                    "{}: `{tok} {flag}`: {flag} is not in {tok}'s usage text",
+                                    j.id
+                                ));
+                            }
+                            seen_flags.push(flag.to_owned());
+                        } else if tok.ends_with("run_engines.sh")
+                            && !arg.starts_with('-')
+                            && !arg.contains('/')
+                            && !usage.contains(&format!("run_engines.sh {arg}"))
+                        {
+                            return Err(format!(
+                                "run_engines.sh: subcommand `{arg}` not in its usage"
+                            ));
+                        }
+                    }
+                }
+            }
+        }
+    }
+    for f in ["--artifact", "--webgpu", "--webgl", "--out"] {
+        if !seen_flags.iter().any(|s| s == f) {
+            return Err(format!("the workflow never passes {f}"));
+        }
+    }
+    for m in ["parity_node.mjs", "probes_node.mjs", "selftest_node.mjs"] {
+        if !seen_mjs.iter().any(|s| s == m) {
+            return Err(format!("the workflow never runs {m}"));
+        }
+    }
+    Ok(())
+}
+
+/// (i) needs, and job conditions that skip (not fail) when the web paths did not change.
+fn check_needs(text: &str) -> Check {
+    let wf = wf_of(text);
+    for id in ["web-build", "web-build-macos", "web-parity", "web-engines"] {
+        let j = wf.job(id).ok_or(format!("no {id}"))?;
+        let needs = j.needs();
+        if !needs.iter().any(|n| n == "changes") {
+            return Err(format!("{id} does not need changes"));
+        }
+        if id != "web-build" && !needs.iter().any(|n| n == "web-build") {
+            return Err(format!("{id} does not need web-build"));
+        }
+        let c = j.condition().unwrap_or_default();
+        if !c.contains("needs.changes.outputs.web == 'true'") {
+            return Err(format!("{id}: condition `{c}` does not test the web paths"));
+        }
+        if c.contains("always()") {
+            return Err(format!("{id}: always() would also run cancelled runs"));
+        }
+    }
+    let mac = wf.job("web-build-macos").unwrap().condition().unwrap();
+    if !mac.contains("!cancelled()") || !mac.contains("needs.changes.result == 'success'") {
+        return Err(format!(
+            "web-build-macos must run without a successful web-build (report only): `{mac}`"
+        ));
+    }
+    Ok(())
+}
+
+/// Runs the `changes` job's script under bash with a stub `git` that lists `files` (or fails),
+/// and returns the `web=` output.
+fn run_changes(text: &str, event: &str, files: Option<&[&str]>, before: &str) -> (String, String) {
+    let wf = wf_of(text);
+    let j = wf.job("changes").expect("changes job");
+    let script = j
+        .raw_run_scripts()
+        .into_iter()
+        .find(|s| s.contains("GITHUB_OUTPUT"))
+        .expect("changes script");
+    let paths = j.step_env("WEB_PATHS", "WEB_PATHS").expect("WEB_PATHS");
+    let dir = std::env::temp_dir().join(format!(
+        "spec_web_yml_{}_{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    let bin = dir.join("bin");
+    std::fs::create_dir_all(&bin).unwrap();
+    let git = bin.join("git");
+    std::fs::write(
+        &git,
+        "#!/bin/sh\necho \"$*\" > \"$STUB_DIR/git.args\"\n[ \"$STUB_FAIL\" = 1 ] && exit 128\n[ -n \"$STUB_FILES\" ] && printf '%s\\n' \"$STUB_FILES\" | tr '\\n' '\\000'\nexit 0\n",
+    )
+    .unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let script_file = dir.join("changes.sh");
+    std::fs::write(&script_file, script).unwrap();
+    let output = dir.join("out.txt");
+    std::fs::write(&output, "").unwrap();
+    let path = format!(
+        "{}:{}",
+        bin.display(),
+        std::env::var("PATH").unwrap_or_default()
+    );
+    let st = std::process::Command::new("bash")
+        .args(["--noprofile", "--norc", "-eo", "pipefail"])
+        .arg(&script_file)
+        .env("PATH", path)
+        .env("STUB_DIR", &dir)
+        .env("STUB_FAIL", if files.is_none() { "1" } else { "0" })
+        .env("STUB_FILES", files.unwrap_or(&[]).join("\n"))
+        .env("EVENT_NAME", event)
+        .env("BASE_SHA", "b0")
+        .env("HEAD_SHA", "h1")
+        .env("BEFORE_SHA", before)
+        .env("AFTER_SHA", "a2")
+        .env("WEB_PATHS", paths)
+        .env("GITHUB_OUTPUT", &output)
+        .output()
+        .expect("bash is required");
+    assert!(
+        st.status.success(),
+        "changes script failed: {}",
+        String::from_utf8_lossy(&st.stderr)
+    );
+    let out = std::fs::read_to_string(&output).unwrap();
+    let web = out
+        .lines()
+        .find_map(|l| l.strip_prefix("web="))
+        .unwrap_or("<none>")
+        .to_owned();
+    let args = std::fs::read_to_string(dir.join("git.args")).unwrap_or_default();
+    let _ = std::fs::remove_dir_all(&dir);
+    (web, args.trim().to_owned())
+}
+
+/// (b) The filter's behaviour: each web path triggers, an unrelated file does not, the workflow
+/// itself triggers, and every doubt runs the jobs.
+fn check_changes_behaviour(text: &str) -> Check {
+    let samples = [
+        "crates/pin_web/src/lib.rs",
+        "crates/pin_core/src/schema/table.rs",
+        "crates/pin_physics/src/lib.rs",
+        "crates/pin_input/src/lib.rs",
+        "crates/pin_sim/src/load/mod.rs",
+        "crates/pin_script/src/lua.rs",
+        "crates/pin_assets/src/lib.rs",
+        "third_party/lua-src/lua-5.4/src/lvm.c",
+        "tables/apex_circuit/rules.lua",
+        "scripts/web/build_web.sh",
+        "Cargo.toml",
+        "Cargo.lock",
+        "versions.toml",
+        ".github/workflows/web.yml",
+    ];
+    for f in samples {
+        let (web, args) = run_changes(text, "pull_request", Some(&[f]), "x");
+        if web != "true" {
+            return Err(format!("pull request changing {f}: web={web}"));
+        }
+        if !args.contains("b0...h1") || !args.contains("--no-renames") {
+            return Err(format!("pull request diff is `git {args}`"));
+        }
+    }
+    for unrelated in [
+        &["docs/SPEC.md"][..],
+        &["docs/DEVELOPMENT.md", "crates/pin_render/src/lib.rs"][..],
+        &[".github/workflows/ci.yml", "crates/pin_webx/a.rs"][..],
+        &["crates/pin_web_audio/src/lib.rs"][..],
+    ] {
+        let (web, _) = run_changes(text, "pull_request", Some(unrelated), "x");
+        if web != "false" {
+            return Err(format!("pull request changing {unrelated:?}: web={web}"));
+        }
+    }
+    let (web, args) = run_changes(text, "push", Some(&["docs/SPEC.md"]), "p0");
+    if web != "false" || !args.contains("p0..a2") {
+        return Err(format!("push of docs only: web={web}, git {args}"));
+    }
+    let (web, _) = run_changes(text, "push", Some(&["crates/pin_sim/src/lib.rs"]), "p0");
+    if web != "true" {
+        return Err(format!("push of pin_sim: web={web}"));
+    }
+    let zeros = "0000000000000000000000000000000000000000";
+    if run_changes(text, "push", Some(&["docs/SPEC.md"]), zeros).0 != "true" {
+        return Err("push without a before commit does not fail closed".into());
+    }
+    if run_changes(text, "pull_request", None, "x").0 != "true" {
+        return Err("a failing git diff does not fail closed".into());
+    }
+    if run_changes(text, "pull_request", Some(&[]), "x").0 != "true" {
+        return Err("an empty diff does not fail closed".into());
+    }
+    for ev in ["schedule", "workflow_dispatch"] {
+        if run_changes(text, ev, Some(&["docs/SPEC.md"]), "x").0 != "true" {
+            return Err(format!("{ev} does not always run the web jobs"));
+        }
+    }
+    Ok(())
+}
+
+/// (4) web-parity: both artifacts, golden mode, the 20/20 line, no SKIPPED, probes and
+/// self-test; (6) web-engines: fetch then run with PAR=2, fails on FAIL lines, uploads the
+/// summary.
+fn check_parity_and_engines(text: &str) -> Check {
+    let root = root_of(text);
+    let wf = wf_of(text);
+    let parity = wf.job("web-parity").ok_or("no web-parity")?;
+    let s = parity.script();
+    for needle in [
+        "for a in webgpu webgl",
+        "pkg=\"target/web/dist/$a\"",
+        "PIN_WEB_GOLDENS=crates/pin_web/tests/fixtures/goldens node crates/pin_web/node/parity_node.mjs",
+        "'^== parity: 20/20 equal$'",
+        "grep -q 'SKIPPED'",
+        "PIN_WEB_PKG=\"$pkg\" node crates/pin_web/node/probes_node.mjs",
+        "PIN_WEB_PKG=\"$pkg\" node crates/pin_web/node/selftest_node.mjs",
+        "'^== probes_node: all equal'",
+        "'^selftest PASS '",
+        "set -euo pipefail",
+    ] {
+        if !s.contains(needle) {
+            return Err(format!("web-parity lacks `{needle}`"));
+        }
+    }
+    if parity
+        .step_env("parity_node.mjs", "PIN_REQUIRE_NODE")
+        .as_deref()
+        != Some("1")
+    {
+        return Err("web-parity: PIN_REQUIRE_NODE is not 1".into());
+    }
+    let engines = wf.job("web-engines").ok_or("no web-engines")?;
+    let s = engines.script();
+    let fetch = s.find("sh scripts/web/run_engines.sh fetch");
+    let run = s.find("sh scripts/web/run_engines.sh run");
+    match (fetch, run) {
+        (Some(f), Some(r)) if f < r => {}
+        _ => return Err("web-engines does not run `run_engines.sh fetch` then `run`".into()),
+    }
+    if engines.step_env("run_engines.sh run", "PAR").as_deref() != Some("2") {
+        return Err("web-engines: PAR is not 2".into());
+    }
+    if !s.contains("grep -q '^FAIL'") {
+        return Err("web-engines does not fail on a FAIL line".into());
+    }
+    let uploads_summary = steps_of(&root, "web-engines").iter().any(|st| {
+        st["uses"]
+            .as_str()
+            .is_some_and(|u| u.starts_with("actions/upload-artifact@"))
+            && st["with"]["path"]
+                .as_str()
+                .is_some_and(|p| p.contains("target/web-engines/summary.md"))
+    });
+    if !uploads_summary {
+        return Err("web-engines does not upload the summary".into());
+    }
+    // web-build uploads the dist (SHA256SUMS inside) and the build log.
+    let up = steps_of(&root, "web-build")
+        .into_iter()
+        .find(|st| {
+            st["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("actions/upload-artifact@"))
+        })
+        .ok_or("web-build uploads nothing")?;
+    let p = up["with"]["path"].as_str().unwrap_or("");
+    if up["with"]["name"].as_str() != Some("web-dist-linux")
+        || !p.contains("target/web/dist\n")
+        || !p.contains("target/web/dist.log")
+    {
+        return Err(format!("web-build upload: {up:?}"));
+    }
+    let b = wf.job("web-build").unwrap().script();
+    for needle in [
+        "sh scripts/web/fetch_tools.sh",
+        "sh scripts/web/build_web.sh --artifact both",
+        "sh scripts/web/check_module.sh target/web/dist/webgpu/pin_web_bg.wasm --webgpu",
+        "sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl",
+        "sh scripts/web/size_report.sh",
+    ] {
+        if !b.contains(needle) {
+            return Err(format!("web-build lacks `{needle}`"));
+        }
+    }
+    Ok(())
+}
+
+/// (7) Playwright and Chromium rules, should a step ever use them.
+fn check_browser_rules(text: &str) -> Check {
+    for bad in ["waitForFunction", "bypassCSP"] {
+        if text.contains(bad) {
+            return Err(format!("the workflow uses {bad}"));
+        }
+    }
+    if text.contains("--use-angle") || text.contains("--enable-unsafe-webgpu") {
+        let want = "--enable-unsafe-webgpu --enable-features=Vulkan --use-angle=vulkan --ignore-gpu-blocklist";
+        if !text.contains(want)
+            || !text.contains("VK_ICD_FILENAMES")
+            || !text.contains("VK_DRIVER_FILES")
+            || !text.contains("vk_swiftshader_icd.json")
+        {
+            return Err(
+                "Chromium flags or the SwiftShader ICD variables are not the required form".into(),
+            );
+        }
+    }
+    Ok(())
+}
+
+// ---- the tests on the real files ----------------------------------------------------------------
+
+#[test]
+fn job_list_is_exactly_the_web_jobs_req_web_026() {
+    check_job_list(&text()).unwrap();
+}
+
+#[test]
+fn triggers_are_pull_request_push_main_weekly_schedule_and_dispatch_req_web_026() {
+    check_triggers(&text()).unwrap();
+}
+
+#[test]
+fn path_filter_is_the_web_path_list_req_web_026() {
+    check_web_paths(&text()).unwrap();
+}
+
+#[test]
+fn path_filter_runs_on_web_paths_only_and_fails_closed_req_web_024() {
+    check_changes_behaviour(&text()).unwrap();
+}
+
+#[test]
+fn no_continue_on_error_anywhere_req_web_024() {
+    check_no_continue_on_error(&text()).unwrap();
+}
+
+#[test]
+fn every_job_has_a_timeout_of_at_most_45_minutes_req_web_024() {
+    check_timeouts(&text()).unwrap();
+}
+
+#[test]
+fn pr_checks_needs_no_web_job_req_web_024() {
+    check_pr_checks(&workflow_text("ci.yml")).unwrap();
+}
+
+#[test]
+fn tool_versions_are_pinned_req_web_026() {
+    let node = tools_lock_node();
+    assert_eq!(node, "22.23.5", "tools.lock node pin");
+    check_pins(&text(), &pinned_toolchain(), &node).unwrap();
+}
+
+#[test]
+fn macos_legs_arm64_on_pull_requests_intel_on_push_schedule_dispatch_req_web_026() {
+    check_macos_legs(&text()).unwrap();
+}
+
+#[test]
+fn macos_runs_every_script_with_bin_sh_in_the_s11_order_req_web_026_req_web_002() {
+    check_macos_steps(&text()).unwrap();
+}
+
+#[test]
+fn every_entry_point_and_flag_exists_req_web_011_req_web_012() {
+    check_entry_points(&text()).unwrap();
+}
+
+#[test]
+fn parity_and_engine_jobs_need_web_build_req_web_002_req_web_024() {
+    check_needs(&text()).unwrap();
+}
+
+#[test]
+fn parity_and_engine_jobs_are_hard_req_web_002_req_web_003_req_web_024() {
+    check_parity_and_engines(&text()).unwrap();
+}
+
+#[test]
+fn browser_rules_hold_req_web_024() {
+    check_browser_rules(&text()).unwrap();
+}
+
+#[test]
+fn concurrency_per_workflow_and_ref_cancels_only_pull_requests() {
+    let wf = wf_of(&text());
+    let c = wf.concurrency().expect("workflow-level concurrency");
+    assert!(c.group.contains("github.workflow"), "group {}", c.group);
+    assert!(c.is_per_ref(), "group {}", c.group);
+    assert!(c.is_per_event(), "group {}", c.group);
+    assert_eq!(
+        wf.concurrency_cancel_raw().as_deref(),
+        Some("${{ github.event_name == 'pull_request' }}")
+    );
+    let name = root_of(&text())["name"].as_str().map(str::to_owned);
+    assert_eq!(name.as_deref(), Some("web"));
+    for other in ["ci.yml", "windowed.yml", "release.yml", "spikes.yml"] {
+        let n = root_of(&workflow_text(other))["name"]
+            .as_str()
+            .map(str::to_owned);
+        assert_ne!(
+            n, name,
+            "{other} has the same name, so a shared concurrency group"
+        );
+    }
+}
+
+#[test]
+fn permissions_are_contents_read_only() {
+    let root = root_of(&text());
+    let perms = root["permissions"].as_hash().expect("permissions map");
+    assert_eq!(perms.len(), 1, "permissions: {perms:?}");
+    assert_eq!(root["permissions"]["contents"].as_str(), Some("read"));
+    for id in WEB_JOBS {
+        assert!(
+            root["jobs"][id]["permissions"].is_badvalue(),
+            "{id} widens permissions"
+        );
+    }
+}
+
+#[test]
+fn engine_shell_pins_are_the_s10_pins_req_web_024() {
+    let lock =
+        std::fs::read_to_string(repo_root().join("scripts/web/engines/engines.lock")).unwrap();
+    let rows: Vec<Vec<&str>> = lock
+        .lines()
+        .filter(|l| !l.trim_start().starts_with('#') && !l.trim().is_empty())
+        .map(|l| l.split_whitespace().collect())
+        .collect();
+    let want = [
+        (
+            "jsc",
+            "327409@main",
+            "c21a415deebd6e3eb867037d4ca290b9dd21bec12cc9c71f13403da7d8d042f0",
+        ),
+        (
+            "sm160",
+            "160.0.1",
+            "b547d9ed0bc564ba4387a32cc09aa7aa490c4bdc32998a807c38d36a8078ad69",
+        ),
+        (
+            "sm153",
+            "153.7.0esr",
+            "b453f9a0cf38a7d5087d51710b9d260effff11d09b7a89282897de7f06440f5c",
+        ),
+    ];
+    assert_eq!(rows.len(), want.len(), "engines.lock rows: {rows:?}");
+    for (row, (name, ver, sha)) in rows.iter().zip(want) {
+        assert_eq!(row.len(), 8, "{row:?}");
+        assert_eq!((row[0], row[1], row[2]), (name, ver, sha));
+        assert!(row[4].starts_with("https://") && row[5].starts_with("https://"));
+    }
+}
+
+// ---- mutation tests: each check rejects a broken copy ---------------------------------------------
+
+/// `text` with the first occurrence of `from` replaced by `to` (which must exist).
+fn mutate(text: &str, from: &str, to: &str) -> String {
+    assert!(
+        text.contains(from),
+        "mutation anchor `{from}` not in web.yml"
+    );
+    text.replacen(from, to, 1)
+}
+
+#[test]
+fn mutation_continue_on_error_is_detected() {
+    let t = text();
+    let m = mutate(
+        &t,
+        "      - name: Build both artifacts\n",
+        "      - name: Build both artifacts\n        continue-on-error: true\n",
+    );
+    assert!(check_no_continue_on_error(&m).is_err());
+    let m = mutate(
+        &t,
+        "    timeout-minutes: 45\n    steps:\n      - uses: actions/checkout@v5\n\n      - uses: dtolnay",
+        "    timeout-minutes: 45\n    continue-on-error: ${{ false }}\n    steps:\n      - uses: actions/checkout@v5\n\n      - uses: dtolnay",
+    );
+    assert!(check_no_continue_on_error(&m).is_err());
+}
+
+#[test]
+fn mutation_timeout_over_45_or_missing_is_detected() {
+    let t = text();
+    assert!(check_timeouts(&mutate(&t, "timeout-minutes: 45", "timeout-minutes: 60")).is_err());
+    assert!(check_timeouts(&mutate(&t, "    timeout-minutes: 45\n", "")).is_err());
+}
+
+#[test]
+fn mutation_job_list_is_detected() {
+    let t = text();
+    assert!(check_job_list(&mutate(&t, "  web-engines:\n", "  web-engine:\n")).is_err());
+}
+
+#[test]
+fn mutation_path_list_is_detected() {
+    let t = text();
+    let m = mutate(&t, "            .github/workflows/web.yml\n", "");
+    assert!(check_web_paths(&m).is_err());
+    assert!(check_changes_behaviour(&m).is_err());
+    let m = mutate(
+        &t,
+        "            crates/pin_sim/**\n",
+        "            crates/**\n",
+    );
+    assert!(check_web_paths(&m).is_err());
+    assert!(
+        check_changes_behaviour(&m).is_err(),
+        "crates/** matches pin_render"
+    );
+    let m = mutate(&t, "web=false\n", "web=true\n");
+    assert!(
+        check_changes_behaviour(&m).is_err(),
+        "a filter that never skips"
+    );
+}
+
+#[test]
+fn mutation_triggers_are_detected() {
+    let t = text();
+    assert!(check_triggers(&mutate(&t, "  workflow_dispatch:\n", "")).is_err());
+    assert!(check_triggers(&mutate(&t, "\"41 3 * * 1\"", "\"41 3 * * *\"")).is_err());
+    assert!(
+        check_triggers(&mutate(
+            &t,
+            "on:\n  pull_request:\n",
+            "on:\n  pull_request:\n    paths: [\"crates/**\"]\n"
+        ))
+        .is_err()
+    );
+}
+
+#[test]
+fn mutation_intel_on_pull_requests_is_detected() {
+    let t = text();
+    let m = mutate(
+        &t,
+        "          - leg: ${{ github.event_name == 'pull_request' && 'intel' || 'none' }}\n",
+        "",
+    );
+    assert!(check_macos_legs(&m).is_err());
+    let m = mutate(&t, "os: macos-26-intel", "os: macos-15-intel");
+    assert!(check_macos_legs(&m).is_err());
+    let m = mutate(&t, "fail-fast: false", "fail-fast: true");
+    assert!(check_macos_legs(&m).is_err());
+}
+
+#[test]
+fn mutation_macos_bash_or_reorder_is_detected() {
+    let t = text();
+    let m = mutate(
+        &t,
+        "run: /bin/sh scripts/web/fetch_tools.sh",
+        "run: bash scripts/web/fetch_tools.sh",
+    );
+    assert!(check_macos_steps(&m).is_err());
+    let m = mutate(
+        &t,
+        "run: /bin/sh scripts/web/fetch_tools.sh",
+        "run: sh scripts/web/fetch_tools.sh",
+    );
+    assert!(check_macos_steps(&m).is_err(), "`sh` is not `/bin/sh`");
+    let m = mutate(
+        &t,
+        "      - name: Xcode CLT present\n        run: xcode-select -p\n",
+        "      - name: Xcode CLT present\n        run: brew install coreutils && xcode-select -p\n",
+    );
+    assert!(check_macos_steps(&m).is_err());
+    let m = mutate(&t, "        shell: sh\n", "        shell: bash\n");
+    assert!(check_macos_steps(&m).is_err());
+    // size_report before the Node parity step.
+    let size = "      - name: Size report (REQ-WEB-012 brotli budgets)\n        run: /bin/sh scripts/web/size_report.sh target/web/dist\n\n";
+    let m = mutate(&t, size, "");
+    let m = mutate(
+        &m,
+        "      - name: Node parity against the committed goldens",
+        &format!("{size}      - name: Node parity against the committed goldens"),
+    );
+    assert!(check_macos_steps(&m).is_err());
+}
+
+#[test]
+fn mutation_sha256_step_that_can_fail_is_detected() {
+    let t = text();
+    let m = mutate(
+        &t,
+        "              if [ -n \"$mac\" ] && [ \"$mac\" = \"$lin\" ]; then verdict=equal; else verdict=different; fi\n",
+        "              if [ -n \"$mac\" ] && [ \"$mac\" = \"$lin\" ]; then verdict=equal; else verdict=different; exit 1; fi\n",
+    );
+    assert!(check_macos_steps(&m).is_err());
+    let m = mutate(
+        &t,
+        "          set +e\n          mac_sums",
+        "          mac_sums",
+    );
+    assert!(check_macos_steps(&m).is_err());
+}
+
+#[test]
+fn mutation_pins_are_detected() {
+    let t = text();
+    let rust = pinned_toolchain();
+    let node = tools_lock_node();
+    let m = mutate(
+        &t,
+        &format!("dtolnay/rust-toolchain@{rust}"),
+        "dtolnay/rust-toolchain@1.96.0",
+    );
+    assert!(check_pins(&m, &rust, &node).is_err());
+    let m = mutate(&t, "node-version: 22.23.5", "node-version: 22");
+    assert!(check_pins(&m, &rust, &node).is_err());
+    let m = mutate(&t, "actions/checkout@v5", "actions/checkout@main");
+    assert!(check_pins(&m, &rust, &node).is_err());
+    let m = mutate(&t, "          targets: wasm32-unknown-unknown\n", "");
+    assert!(check_pins(&m, &rust, &node).is_err());
+    let m = mutate(
+        &t,
+        "key: web-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/tools.lock') }}",
+        "key: web-tools-${{ runner.os }}",
+    );
+    assert!(check_pins(&m, &rust, &node).is_err());
+}
+
+#[test]
+fn mutation_entry_points_are_detected() {
+    let t = text();
+    let m = mutate(
+        &t,
+        "build_web.sh --artifact both",
+        "build_web.sh --artefact both",
+    );
+    assert!(check_entry_points(&m).is_err());
+    let m = mutate(
+        &t,
+        "sh scripts/web/size_report.sh target",
+        "sh scripts/web/size_reports.sh target",
+    );
+    assert!(check_entry_points(&m).is_err());
+    let m = mutate(
+        &t,
+        "node crates/pin_web/node/parity_node.mjs",
+        "node crates/pin_web/node/parity.mjs",
+    );
+    assert!(check_entry_points(&m).is_err());
+    let m = mutate(
+        &t,
+        "sh scripts/web/run_engines.sh fetch",
+        "sh scripts/web/run_engines.sh download",
+    );
+    assert!(check_entry_points(&m).is_err());
+}
+
+#[test]
+fn mutation_needs_are_detected() {
+    let t = text();
+    let m = mutate(
+        &t,
+        "  web-engines:\n    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)\n    needs: [changes, web-build]",
+        "  web-engines:\n    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)\n    needs: [changes]",
+    );
+    assert!(check_needs(&m).is_err());
+}
+
+#[test]
+fn mutation_parity_without_the_20_of_20_line_is_detected() {
+    let t = text();
+    let m = mutate(
+        &t,
+        "              grep -q '^== parity: 20/20 equal$' \"$log\"",
+        "              true",
+    );
+    assert!(check_parity_and_engines(&m).is_err());
+    let m = mutate(
+        &t,
+        "          if grep -q '^FAIL' \"$log\"",
+        "          if false",
+    );
+    assert!(check_parity_and_engines(&m).is_err());
+}
+
+#[test]
+fn mutation_pr_checks_needing_a_web_job_is_detected() {
+    let ci = workflow_text("ci.yml");
+    let m = mutate(
+        &ci,
+        "      - web-audio-browser\n",
+        "      - web-audio-browser\n      - web-parity\n",
+    );
+    assert!(check_pr_checks(&m).is_err());
+}
+
+#[test]
+fn mutation_browser_rules_are_detected() {
+    let t = text();
+    let m = format!("{t}\n# page.waitForFunction(...)\n");
+    assert!(check_browser_rules(&m).is_err());
+    let m = format!("{t}\n# chromium --use-angle=swiftshader\n");
+    assert!(check_browser_rules(&m).is_err());
+}

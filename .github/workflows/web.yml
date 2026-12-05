@@ -1,0 +1,451 @@
+name: web
+
+# #184 KP-090 (D43; REQ-WEB-002, REQ-WEB-003, REQ-WEB-011, REQ-WEB-012, REQ-WEB-024, REQ-WEB-026):
+# the browser version's CI, outside `pr-checks` (ci.yml does not need any job of this file).
+#   web-build        Linux x86_64: pinned tools, both artifacts (WebGPU, WebGL2), check_module,
+#                    the brotli budgets; uploads target/web/dist (SHA256SUMS) and the build log.
+#   web-build-macos  the macOS build hosts with the same pins, every script through /bin/sh
+#                    (bash 3.2 in POSIX mode, on purpose; never GNU coreutils or a newer bash):
+#                    arm64 (macos-15) on web-path pull requests, web-path pushes to main and
+#                    dispatch; Intel (macos-26-intel) on web-path pushes to main, the weekly
+#                    schedule and dispatch, never on pull requests. Node parity against the
+#                    committed goldens (never a macOS native replay); the module sha256 against
+#                    Linux is reported, not gated.
+#   web-parity       Node: the 20 parity cases per artifact against the committed goldens, the
+#                    corpora and probes, the startup self-test (Linux artifact).
+#   web-engines      JavaScriptCore and SpiderMonkey shells (x86_64, fast tiers) on the Linux
+#                    artifact: scripts/web/run_engines.sh.
+# Path filter: the `changes` job (DECISIONS.md "#184 KP-090 — path filter"): pull requests and
+# pushes to main run the web jobs only when a file of WEB_PATHS changed (fail closed: any doubt
+# runs them); schedule and workflow_dispatch always run them. Job-level `if:` (a skipped job
+# reports success), never `paths-ignore`.
+on:
+  pull_request:
+  push:
+    branches: [main]
+  schedule:
+    # Weekly, Monday 03:41 UTC (DECISIONS.md "#184 KP-090 — path filter"): catches runner-image,
+    # shell-host and download-site drift while nothing in the web paths changes.
+    - cron: "41 3 * * 1"
+  workflow_dispatch:
+
+# One run per workflow, ref and event; only pull_request runs are cancelled when superseded.
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+# Read-only: artifacts of the same run are downloaded with the runtime token, which needs no
+# extra permission.
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # Exact toolchain from versions.toml [toolchain]; bump it there and in the
+  # dtolnay/rust-toolchain@<version> lines together.
+  RUST_VERSION: "1.97.0"
+  # Node pin = scripts/web/tools.lock's node line.
+  NODE_VERSION: "22.23.5"
+
+jobs:
+  changes:
+    name: changes
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    outputs:
+      web: ${{ steps.filter.outputs.web }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: Detect web changes
+        id: filter
+        shell: bash
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+          BEFORE_SHA: ${{ github.event.before }}
+          AFTER_SHA: ${{ github.sha }}
+          # The web path list (one glob per line; `dir/**` = everything below dir/).
+          WEB_PATHS: |
+            crates/pin_web/**
+            crates/pin_core/**
+            crates/pin_physics/**
+            crates/pin_input/**
+            crates/pin_sim/**
+            crates/pin_script/**
+            crates/pin_assets/**
+            third_party/lua-src/**
+            tables/**
+            scripts/web/**
+            Cargo.toml
+            Cargo.lock
+            versions.toml
+            .github/workflows/web.yml
+        run: |
+          set -euo pipefail
+          # Fail closed: any doubt (diff failure, no base, empty list) runs the web jobs.
+          web=true
+          range=""
+          case "$EVENT_NAME" in
+            pull_request) range="$BASE_SHA...$HEAD_SHA" ;;
+            push)
+              if [ -n "$BEFORE_SHA" ] && [ "$BEFORE_SHA" != 0000000000000000000000000000000000000000 ]; then
+                range="$BEFORE_SHA..$AFTER_SHA"
+              fi
+              ;;
+          esac
+          if [ -n "$range" ]; then
+            # -z: NUL-separated, unquoted paths; --no-renames lists the old and the new path.
+            list="$(mktemp)"
+            if git diff -z --name-only --no-renames "$range" > "$list" && [ -s "$list" ]; then
+              web=false
+              while IFS= read -r -d '' f; do
+                while IFS= read -r g; do
+                  [ -n "$g" ] || continue
+                  case "$g" in
+                    */\*\*) [[ "$f" == "${g%\*\*}"* ]] && web=true ;;
+                    *) [ "$f" = "$g" ] && web=true ;;
+                  esac
+                done <<< "$WEB_PATHS"
+              done < "$list"
+            else
+              echo "::warning::could not list changed files (or none); running the web jobs"
+            fi
+            rm -f "$list"
+          fi
+          echo "web=$web" >> "$GITHUB_OUTPUT"
+          echo "event=$EVENT_NAME range=${range:-none} web=$web"
+
+  web-build:
+    name: web-build (Linux x86_64, both artifacts)
+    needs: changes
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+
+      - name: Cache the pinned web tools (keyed by tools.lock)
+        uses: actions/cache@v4
+        with:
+          path: target/web-tools
+          key: web-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/tools.lock') }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: web-build
+
+      - name: Fetch and verify the pinned tools
+        run: sh scripts/web/fetch_tools.sh
+
+      - name: Build both artifacts
+        run: sh scripts/web/build_web.sh --artifact both --out target/web/dist
+
+      - name: check_module (WebGPU)
+        run: sh scripts/web/check_module.sh target/web/dist/webgpu/pin_web_bg.wasm --webgpu
+
+      - name: check_module (WebGL2)
+        run: sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl
+
+      - name: Size report (REQ-WEB-012 brotli budgets)
+        run: |
+          sh scripts/web/size_report.sh target/web/dist > "$RUNNER_TEMP/size_report.md"
+          cat "$RUNNER_TEMP/size_report.md"
+          cat "$RUNNER_TEMP/size_report.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Module sha256 (Linux)
+        run: grep '/pin_web_bg.wasm$' target/web/dist/SHA256SUMS | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload the Linux artifact (dist, SHA256SUMS, build log)
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-linux
+          path: |
+            target/web/dist
+            target/web/dist.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  web-build-macos:
+    name: web-build-macos (${{ matrix.leg }}, ${{ matrix.os }})
+    # web-build only for the "Module sha256 vs Linux (report)" step: the macOS legs build and
+    # check on their own, so they also run when web-build failed (the report then says so).
+    needs: [changes, web-build]
+    if: ${{ !cancelled() && needs.changes.result == 'success' && needs.changes.outputs.web == 'true' }}
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 45
+    strategy:
+      fail-fast: false
+      matrix:
+        leg: [arm64, intel]
+        include:
+          - leg: arm64
+            os: macos-15
+          - leg: intel
+            os: macos-26-intel
+        # Intel never on pull requests; arm64 not on the weekly schedule. 'none' matches no leg.
+        exclude:
+          - leg: ${{ github.event_name == 'pull_request' && 'intel' || 'none' }}
+          - leg: ${{ github.event_name == 'schedule' && 'arm64' || 'none' }}
+    defaults:
+      run:
+        # The macOS /bin/sh (bash 3.2 in POSIX mode) on purpose: the build recipe is POSIX sh.
+        shell: sh
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+
+      - name: Cache the pinned web tools (keyed by tools.lock)
+        uses: actions/cache@v4
+        with:
+          path: target/web-tools
+          key: web-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/tools.lock') }}
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: web-build-macos-${{ matrix.leg }}
+
+      - name: Xcode CLT present
+        run: xcode-select -p
+
+      - name: Fetch and verify the pinned tools (smoke checks included)
+        run: /bin/sh scripts/web/fetch_tools.sh
+
+      - name: Build both artifacts
+        run: /bin/sh scripts/web/build_web.sh --artifact both --out target/web/dist
+
+      - name: check_module (WebGPU)
+        run: /bin/sh scripts/web/check_module.sh target/web/dist/webgpu/pin_web_bg.wasm --webgpu
+
+      - name: check_module (WebGL2)
+        run: /bin/sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl
+
+      - name: Node parity against the committed goldens (20 cases per artifact)
+        env:
+          PIN_REQUIRE_NODE: "1"
+          PIN_WEB_GOLDENS: crates/pin_web/tests/fixtures/goldens
+        run: |
+          set -eu
+          for a in webgpu webgl; do
+            log="$RUNNER_TEMP/parity_$a.log"
+            rc=0
+            PIN_WEB_PKG="target/web/dist/$a" node crates/pin_web/node/parity_node.mjs > "$log" 2>&1 || rc=$?
+            cat "$log"
+            if [ "$rc" != 0 ]; then echo "::error::parity_node.mjs ($a) exit $rc"; exit 1; fi
+            if grep -q 'SKIPPED' "$log"; then echo "::error::parity_node.mjs ($a) skipped"; exit 1; fi
+            if ! grep -q '^== parity: 20/20 equal$' "$log"; then echo "::error::no '== parity: 20/20 equal' line ($a)"; exit 1; fi
+            if ! grep -q '^golden mode: ' "$log"; then echo "::error::parity_node.mjs ($a) did not run in golden mode"; exit 1; fi
+            echo "parity $a: 20/20 equal to the committed goldens" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+      - name: Size report (REQ-WEB-012 brotli budgets)
+        run: /bin/sh scripts/web/size_report.sh target/web/dist
+
+      - name: Download the Linux SHA256SUMS
+        id: linux
+        # Only when web-build produced its artifact; otherwise the report step says so.
+        if: ${{ !cancelled() && needs.web-build.result == 'success' }}
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist-linux
+          path: ${{ runner.temp }}/linux-dist
+
+      - name: Module sha256 vs Linux (report)
+        # A report, never a gate: it writes `equal` or `different` with both sums and exits 0
+        # (set +e: no command of this step can fail it; no `exit`).
+        if: ${{ !cancelled() }}
+        env:
+          LINUX_RESULT: ${{ needs.web-build.result }}
+          LEG: ${{ matrix.leg }}
+        run: |
+          set +e
+          mac_sums=target/web/dist/SHA256SUMS
+          linux_sums="$RUNNER_TEMP/linux-dist/dist/SHA256SUMS"
+          {
+            echo "### Module sha256 vs Linux ($LEG, $(uname -s) $(uname -m))"
+            if [ "$LINUX_RESULT" != success ] || [ ! -f "$linux_sums" ]; then
+              echo "Linux web-build artifact unavailable (web-build: $LINUX_RESULT); no comparison."
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ "$LINUX_RESULT" != success ] || [ ! -f "$linux_sums" ]; then
+            echo "::notice::Module sha256 vs Linux: Linux artifact unavailable (web-build: $LINUX_RESULT)"
+          else
+            for m in webgpu/pin_web_bg.wasm webgl/pin_web_bg.wasm; do
+              mac=$(awk -v p="$m" '$2 == p { print $1 }' "$mac_sums" 2> /dev/null)
+              lin=$(awk -v p="$m" '$2 == p { print $1 }' "$linux_sums")
+              if [ -n "$mac" ] && [ "$mac" = "$lin" ]; then verdict=equal; else verdict=different; fi
+              echo "- $m: $verdict (macOS $LEG ${mac:-missing}, Linux ${lin:-missing})" >> "$GITHUB_STEP_SUMMARY"
+              if [ "$verdict" = equal ]; then
+                echo "::notice::Module sha256 vs Linux: $m equal ($mac)"
+              else
+                echo "::warning::Module sha256 vs Linux: $m different (macOS $LEG ${mac:-missing}, Linux ${lin:-missing}); recorded, not a failure"
+              fi
+            done
+          fi
+          # The step's status is this last command's (always 0).
+          :
+
+      - name: Upload SHA256SUMS and the build log
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-dist-macos-${{ matrix.leg }}
+          path: |
+            target/web/dist/SHA256SUMS
+            target/web/dist.log
+          if-no-files-found: warn
+          retention-days: 14
+
+  web-parity:
+    name: web-parity (Node 22, both artifacts)
+    needs: [changes, web-build]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: web-native-helpers
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+
+      - name: Download the Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist-linux
+          path: target/web
+
+      - name: Native helpers (fixture writer, probe and headless references)
+        run: cargo build --locked --release -p pin_web --bins
+
+      - name: Node parity, probes and self-test (both artifacts; no SKIPPED)
+        shell: bash
+        env:
+          PIN_REQUIRE_NODE: "1"
+        run: |
+          set -euo pipefail
+          for a in webgpu webgl; do
+            pkg="target/web/dist/$a"
+            test -f "$pkg/pin_web.js" && test -f "$pkg/pin_web_bg.wasm"
+            for mode in golden native; do
+              log="$RUNNER_TEMP/parity_${a}_$mode.log"
+              if [ "$mode" = golden ]; then
+                PIN_WEB_PKG="$pkg" PIN_WEB_GOLDENS=crates/pin_web/tests/fixtures/goldens node crates/pin_web/node/parity_node.mjs 2>&1 | tee "$log"
+              else
+                PIN_WEB_PKG="$pkg" node crates/pin_web/node/parity_node.mjs 2>&1 | tee "$log"
+              fi
+              grep -q '^== parity: 20/20 equal$' "$log" || { echo "::error::no '== parity: 20/20 equal' ($a, $mode)"; exit 1; }
+              if grep -q 'SKIPPED' "$log"; then echo "::error::parity skipped ($a, $mode)"; exit 1; fi
+            done
+            # Corpora, probes and the zip corpus (REQ-WEB-005..007), then the startup self-test (KP-085).
+            log="$RUNNER_TEMP/probes_node_$a.log"
+            PIN_WEB_PKG="$pkg" node crates/pin_web/node/probes_node.mjs 2>&1 | tee "$log"
+            if grep -q 'SKIPPED' "$log"; then echo "::error::probes_node skipped ($a)"; exit 1; fi
+            grep -q '^== probes_node: all equal' "$log" || { echo "::error::probes_node incomplete ($a)"; exit 1; }
+            log="$RUNNER_TEMP/selftest_node_$a.log"
+            PIN_WEB_PKG="$pkg" node crates/pin_web/node/selftest_node.mjs 2>&1 | tee "$log"
+            if grep -q 'SKIPPED' "$log"; then echo "::error::selftest_node skipped ($a)"; exit 1; fi
+            grep -q '^selftest PASS ' "$log" || { echo "::error::selftest_node did not pass ($a)"; exit 1; }
+            echo "web-parity $a: parity 20/20 (goldens and native), probes, self-test" >> "$GITHUB_STEP_SUMMARY"
+          done
+
+  web-engines:
+    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)
+    needs: [changes, web-build]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: web-native-helpers
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+
+      - name: Cache the pinned web tools (keyed by tools.lock)
+        uses: actions/cache@v4
+        with:
+          path: target/web-tools
+          key: web-tools-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/tools.lock') }}
+
+      - name: Cache the pinned engine shells (keyed by engines.lock)
+        uses: actions/cache@v4
+        with:
+          path: target/web-tools/engines
+          key: web-engine-shells-${{ runner.os }}-${{ runner.arch }}-${{ hashFiles('scripts/web/engines/engines.lock') }}
+
+      - name: Download the Linux artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: web-dist-linux
+          path: target/web
+
+      - name: Fetch and verify the pinned tools (wasm-tools for the micro-test)
+        run: sh scripts/web/fetch_tools.sh
+
+      - name: Fetch and verify the engine shells
+        run: sh scripts/web/run_engines.sh fetch
+
+      - name: Run the engine checks (PAR=2)
+        shell: bash
+        env:
+          PAR: "2"
+        run: |
+          set -euo pipefail
+          log="$RUNNER_TEMP/engines.log"
+          rc=0
+          sh scripts/web/run_engines.sh run --pkg target/web/dist/webgpu --out target/web-engines 2>&1 | tee "$log" || rc=$?
+          if [ -f target/web-engines/summary.md ]; then cat target/web-engines/summary.md >> "$GITHUB_STEP_SUMMARY"; fi
+          if [ "$rc" != 0 ]; then echo "::error::run_engines.sh exit $rc"; exit 1; fi
+          if grep -q '^FAIL' "$log"; then echo "::error::a FAIL line in the engine run"; exit 1; fi
+          grep -q '^== web-engines: [0-9]*/[0-9]* PASS, 0 FAIL' "$log" || { echo "::error::no all-PASS summary line"; exit 1; }
+
+      - name: Upload the engine summary
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-engines-summary
+          path: |
+            target/web-engines/summary.md
+            target/web-engines/log
+          if-no-files-found: warn
+          retention-days: 14
