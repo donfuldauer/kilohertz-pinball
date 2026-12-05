@@ -136,6 +136,9 @@ impl SimStep for Bats {
             out.push_flipper(FlipperState {
                 id: FlipperId(i as u16),
                 angle_rad: self.angle[i],
+                // The coil is on while the button is held, from the
+                // applying tick (#148), whatever the bat's lag.
+                coil_energised: self.held[i].is_some(),
                 ..FlipperState::default()
             });
         }
@@ -155,8 +158,9 @@ fn bindings() -> FlipperBindings {
 const T0: u64 = 10_000_000_000; // 10 s on the SDL clock
 
 /// A press at `ts` applied (delivered) in a tick ending `late` ns later,
-/// on time (1 ms drain gap), moving in the same tick; received when it was
-/// stamped and applied in its first eligible tick (#147).
+/// on time (1 ms drain gap), its coil energised and its bat moving in the
+/// same tick; received when it was stamped and applied in its first eligible
+/// tick (#147).
 fn press(seq: u64, ts: u64, late: u64) -> Row {
     let end = ts + late;
     let tick = (end - T0) / TICK_NS;
@@ -175,6 +179,7 @@ fn press(seq: u64, ts: u64, late: u64) -> Row {
         move_tick: Some(tick),
         received_sdl_ns: ts,
         first_eligible_tick: tick,
+        coil_tick: Some(tick),
         ..Row::default()
     }
 }
@@ -482,13 +487,14 @@ fn req_lat_001_verdict_rejects_frame_presented_before_the_press() {
 }
 
 /// REQ-LAT-004 / REQ-LAT-005: the press must take effect in the applying
-/// tick: a bat raised 1 degree more than `coil_ticks` after the delivering
-/// tick fails check a (the pre-#81 re-stamp bug delivered on time but
-/// energised hundreds of ms late).
+/// tick: with the coil energised in the delivering tick, a bat raised 1
+/// degree more than `coil_to_move_ticks` after it fails check a (the pre-#81
+/// re-stamp bug delivered on time but energised hundreds of ms late).
 #[test]
 fn req_lat_004_check_a_coil_takes_effect_in_the_applying_tick() {
     let ts = T0 + 4_000_000_000;
-    // The bound is `Params::coil_ticks` (8: 1 degree needs about 4 ticks).
+    // The bound is `Params::coil_to_move_ticks` (8: 1 degree needs about 4
+    // ticks) after a coil energised in the applying tick (#148).
     for (delay, ok) in [(0u64, true), (4, true), (8, true), (9, false), (450, false)] {
         let mut r = press(0, ts, 500_000);
         r.move_tick = Some(r.apply_tick + delay);
@@ -684,19 +690,20 @@ fn frames_at(present_ms: &[u64], snap: &[u64]) -> Vec<Frame> {
 /// REQ-LAT-001 check b (table-driven): the raw count from the press is
 /// gated (`n_raw <= 2`) with no allowance: the frame in flight at the press
 /// counts wherever it presented. Raw 1 and 2 pass; raw 3 fails with the
-/// in-flight frame inside the old window `(ts, ts + bound_a + coil_ticks]`
+/// in-flight frame inside the old window `(ts, ts + bound_a + coil ticks]`
 /// (press at 100 ms, frames at 101, 220 and 340 ms, the bat first visible
 /// at 340 ms), at its edge and outside it; raw 4 fails; a press 700 ms late
 /// fails check a and check b, rescued by nothing.
 #[test]
 fn req_lat_001_check_b_raw_count_with_one_in_flight_frame() {
     let p = Params {
-        coil_ticks: 2,
+        coil_energise_ticks: 0,
+        coil_to_move_ticks: 2,
         ..params()
     };
     let ts = T0 + 100 * TICK_NS;
     // A press at 100 ms applied in tick 101 (1 ms late; bound_a 3 ms).
-    let deadline_ms = 100 + 3 + p.coil_ticks;
+    let deadline_ms = 100 + 3 + p.coil_energise_ticks + p.coil_to_move_ticks;
     // (in-flight present ms, in-flight snap, move tick, raw, pass)
     for (inflight_ms, inflight_snap, mv, raw, pass) in [
         (101u64, 101u64, 101u64, 1u64, true), // raw 1
@@ -1143,8 +1150,8 @@ proptest! {
 }
 
 /// REQ-LAT-004, REQ-LAT-005 check a: a press whose bat never moved fails,
-/// unless its applying tick ended within `coil_ticks + 2` ticks of the
-/// run's end.
+/// unless its applying tick ended within `coil_energise_ticks +
+/// coil_to_move_ticks + 2` ticks of the run's end.
 #[test]
 fn req_lat_004_check_a_press_that_never_moved() {
     let p = params();
@@ -1158,7 +1165,7 @@ fn req_lat_004_check_a_press_that_never_moved() {
         v.a
     );
     // Applied right before the run ended: no time to move.
-    let tail = (p.coil_ticks + 2) * TICK_NS;
+    let tail = (p.coil_energise_ticks + p.coil_to_move_ticks + 2) * TICK_NS;
     let end = r.apply_tick_end_sdl_ns + tail;
     let v = evaluate(
         &joined_until(vec![r.clone()], frames(600), end),
@@ -1679,7 +1686,7 @@ fn parsers_survive_random_bytes() {
         "\n\n",
         &format!(
             "\n{}\n\n",
-            "0,left_flipper,1,1,1,1000000,0,1000050,50,0,0,1,0,0,1,0,1,1,0"
+            "0,left_flipper,1,1,1,1000000,0,1000050,50,0,0,1,0,0,1,0,1,1,0,1"
         ),
         1,
     );
@@ -2024,6 +2031,8 @@ fn req_lat_003_trace_record_paths_do_not_allocate() {
     let t = c.collect(0);
     assert!(t.rows.len() > 500, "{}", t.rows.len());
     assert!(t.rows.iter().any(|r| r.move_tick.is_some()));
+    // The coil watch (#148, REQ-LAT-005) ran under the guard too.
+    assert!(t.rows.iter().any(|r| r.coil_tick.is_some()));
 }
 
 /// REQ-LAT-003: tracing does not change what the simulation computes: the
@@ -2882,7 +2891,7 @@ fn req_lat_004_harness_out_of_range_timing_is_unreadable() {
     use verdict::{MAX_TIMING_NS, coil_bound_ns, evaluate_text, parse_trace};
     let csv = |ts: u64, drain: u64, prev: u64, stall: u8, present: u64, run_end: u64| {
         format!(
-            "{}\n0,left_flipper,1,{ts},1,{ts},0,{drain},{prev},0,{stall},,,,,,{ts},1,0\n\n{}\n0,1,{present}\n\
+            "{}\n0,left_flipper,1,{ts},1,{ts},0,{drain},{prev},0,{stall},,,,,,{ts},1,0,\n\n{}\n0,1,{present}\n\
              # overflows: input=0 move=0 frame=0 pending=0\n# run_end_ns={run_end}\n",
             verdict::EVENT_HEADER,
             verdict::FRAME_HEADER

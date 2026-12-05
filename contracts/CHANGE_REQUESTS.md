@@ -240,7 +240,7 @@ unchanged):
 
 ### CR-016: `FlipperState::coil_energised`, the per-tick coil state of each flipper
 - **Requested by:** work item #148 / KP-062 (task executor)
-- **Status:** open
+- **Status:** merged (c824f86, PR #323)
 - **Kind:** breaking (a public field added to a struct that dependants construct with a literal)
 - **Items:** `crates/pin_core/src/snapshot.rs` (`FlipperState`).
 - **Change:** `FlipperState` gains `pub coil_energised: bool` (last field; `Default` false). It is true when the flipper's coil is energised during the tick the snapshot ends, by a staging/script command or a Thing Flip schedule, i.e. `FlipperSet::is_energised` evaluated after that tick's physics step; a press applied in tick N shows `true` in tick N's snapshot (no staging delay), and a release applied in tick N shows `false` in tick N's snapshot. It is a published view only and enters neither the replay state hash nor any seam digest. The contract-only commit fixes every literal site with `coil_energised: false`, so it changes no behaviour; `pin_sim`'s `publish_snapshot` starts writing the real value in #148's own commit.
