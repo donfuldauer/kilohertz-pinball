@@ -232,6 +232,8 @@ struct FeatureLab {
     cmp_deadline: i64,
     cmp_hold_until: i64,
     cmp_off: i64,
+    /// Lua `lane_ball`: the served ball has not been plunged yet.
+    lane_ball: bool,
     ids: Ids,
     /// `save_state` output buffer.
     blob: [u8; BLOB_LEN],
@@ -242,6 +244,7 @@ saved_fields!(FeatureLab;
     attract_at, last_flip, last_entry, started, starts, shot_next,
     shot_start, banana_on, backbox_on, xl_on, glo_on, xl_end, glo_end,
     glo_launch, cmp_phase, cmp_which, cmp_deadline, cmp_hold_until, cmp_off,
+    lane_ball,
 );
 
 /// Length of the `save_state` output buffer, bytes.
@@ -282,6 +285,7 @@ impl FeatureLab {
         cmp_deadline: -1,
         cmp_hold_until: -1,
         cmp_off: -1,
+        lane_ball: false,
         ids: Ids::NONE,
         blob: [0; BLOB_LEN],
     };
@@ -425,6 +429,7 @@ impl FeatureLab {
         self.set_sel(self.mode_sel + 1);
         pin::persist_set(id(self.ids.k_ball), self.ball);
         self.spawn(self.ids.disp_feed, self.ids.prof_steel);
+        self.lane_ball = true;
     }
 
     /// Lua `start_game`.
@@ -619,8 +624,14 @@ impl Rules for FeatureLab {
             self.add(FLIP_SHOT_POINTS);
         }
         if is(s.launch) {
-            pin::pulse_coil(id(s.coil_gate), 1500);
-            pin::pulse_coil(id(s.coil_plunger), 300);
+            // Only a ball to plunge (on the plunger tip, or the served ball
+            // not yet plunged) fires the plunger and opens the lane gate
+            // (rules.lua; Gate A2, #271).
+            if self.lane_ball || pin::switch(id(s.plunger_tip)) {
+                self.lane_ball = false;
+                pin::pulse_coil(id(s.coil_gate), 1500);
+                pin::pulse_coil(id(s.coil_plunger), 300);
+            }
         } else if is(s.b1) || is(s.b2) || is(s.b3) {
             if is(s.b1) {
                 pin::pulse_coil(id(s.coil_b1), 20);
