@@ -3,7 +3,7 @@
 [workspace]
 resolver = "3"
 members = ["crates/*", "crates/pin_script/guest-sdk"]
-exclude = ["spikes"]
+exclude = ["spikes", "third_party/lua-src"]
 
 [workspace.package]
 version = "0.1.0"
