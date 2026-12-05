@@ -14438,3 +14438,12 @@ outside the collider; the brief requires such a style to be an error, never sile
 **Alternatives.** Drawing other outlines inscribed in the face (rejected: the visual would
 disagree with the collider's surface by more than 0.5 mm at the corners); sizing the face from the
 style (rejected: the drawn face would not equal the collider footprint).
+
+
+## Process — No prompting actions in unattended sessions
+
+**Decision:** Agents never archive, delete or interrupt a session, never create, fire, update or delete a scheduled task, never delete a branch, and never reset, rebase, clean, tag or force-push. `.claude/settings.json` moves these from `ask` to `deny` (and denies the matching remote-session tools), and allows routine git and `gh` commands, so scheduled-task sessions never stop at a permission prompt. Gate close-out leaves `review-base/*` and `review/*` branches in place instead of deleting them (PROCESS.md P1 "Unattended sessions", P6 "Gate reviews" steps 6 and 7).
+
+**Rationale:** Scheduled-task sessions kept asking the owner to approve session deletions and git operations, and an unattended session waits on every prompt (R8). Deny fails at once, so the agent continues without the step; nothing in the process needs any of these actions. The leftover branches are inert, and the repository already deletes merged `issue/` branches.
+
+**Alternatives:** Keep `ask` (stalls unattended runs) or allow the actions (removes the guard against history rewrites and lost work). Rejected.
