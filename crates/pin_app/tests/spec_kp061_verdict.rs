@@ -3,7 +3,7 @@
 //! passes a genuine late arrival, and tolerates a press the per-tick input
 //! buffer (256 events) deferred by one to three ticks. Black-box tests of the
 //! verdict module (`windowed/verdict.rs`, included read-only) and of its
-//! 19-column trace parser.
+//! trace parser (19 columns at #147; 20 since `coil_tick`, #148).
 
 #[path = "windowed/verdict.rs"]
 #[allow(dead_code)]
@@ -20,16 +20,17 @@ fn end(tick: u64) -> u64 {
     E0 + tick * MS
 }
 
-/// Event-table header with the three KP-061 columns (written here, not taken
-/// from the verdict module, so a stale constant cannot hide a mismatch).
-const HEADER19: &str = "event_seq,input,down,sdl_ts_ns,apply_tick,apply_tick_end_sdl_ns,\
+/// Event-table header with the three KP-061 columns and #148's `coil_tick`
+/// (written here, not taken from the verdict module, so a stale constant
+/// cannot hide a mismatch).
+const HEADER20: &str = "event_seq,input,down,sdl_ts_ns,apply_tick,apply_tick_end_sdl_ns,\
 prev_tick_end_sdl_ns,drain_sdl_ns,prev_drain_sdl_ns,dropped_ticks_at_apply,stall,move_tick,\
 frame,frame_snap_tick,present_ns,frames_to_photon,received_sdl_ns,first_eligible_tick,\
-buffer_deferred";
+buffer_deferred,coil_tick";
 
 /// A left-flipper press stamped exactly at the end of tick `first`, received
 /// 100 us before that, first eligible in `first` and applied in `apply`; the
-/// bat moves in the applying tick.
+/// coil is energised (#148) and the bat moves in the applying tick.
 fn press(first: u64, apply: u64, deferred: bool) -> Row {
     let ts = end(first);
     Row {
@@ -48,6 +49,7 @@ fn press(first: u64, apply: u64, deferred: bool) -> Row {
         received_sdl_ns: ts - MS / 10,
         first_eligible_tick: first,
         buffer_deferred: deferred,
+        coil_tick: Some(apply),
         ..Row::default()
     }
 }
@@ -192,7 +194,8 @@ fn csv_row(f: &[String]) -> String {
     f.join(",")
 }
 
-/// A valid 19-field event row (seq 0, a press in tick 100, first eligible 100).
+/// A valid 20-field event row (seq 0, a press in tick 100, first eligible 100,
+/// coil energised in tick 100).
 fn fields() -> Vec<String> {
     let ts = end(100) - 200_000;
     [
@@ -215,6 +218,7 @@ fn fields() -> Vec<String> {
         ts - 50_000,
         100,
         0,
+        100,
     ]
     .iter()
     .enumerate()
@@ -228,19 +232,20 @@ fn fields() -> Vec<String> {
 
 fn text_with(row: &str) -> String {
     format!(
-        "{HEADER19}\n{row}\n\nframe,snap_tick,present_ns\n\
+        "{HEADER20}\n{row}\n\nframe,snap_tick,present_ns\n\
          # overflows: input=0 move=0 frame=0 pending=0\n# run_end_ns={}\n",
         end(100) + 100 * MS
     )
 }
 
-/// REQ-LAT-004 / REQ-LAT-003: the parser accepts 19 columns and exposes the
-/// three values; rejects 16 and 18 fields and a non-integer received stamp.
+/// REQ-LAT-004 / REQ-LAT-003: the parser accepts 20 columns (#148) and
+/// exposes the three values; rejects 16, 18 and 19 fields and a non-integer
+/// received stamp.
 #[test]
-fn req_lat_004_parse_19_columns() {
+fn req_lat_004_parse_20_columns() {
     let f = fields();
-    assert_eq!(f.len(), 19);
-    let t = parse_trace(&text_with(&csv_row(&f))).expect("19 columns parse");
+    assert_eq!(f.len(), 20);
+    let t = parse_trace(&text_with(&csv_row(&f))).expect("20 columns parse");
     assert_eq!(t.rows.len(), 1);
     let r = &t.rows[0];
     assert_eq!(r.received_sdl_ns, end(100) - 250_000);
@@ -262,9 +267,13 @@ fn req_lat_004_parse_19_columns() {
         parse_trace(&text_with(&csv_row(&f[..18]))).is_err(),
         "18 fields"
     );
+    assert!(
+        parse_trace(&text_with(&csv_row(&f[..19]))).is_err(),
+        "19 fields"
+    );
     let mut h = fields();
     h.push("0".into());
-    assert!(parse_trace(&text_with(&csv_row(&h))).is_err(), "20 fields");
+    assert!(parse_trace(&text_with(&csv_row(&h))).is_err(), "21 fields");
     let mut b = fields();
     b[16] = "12x".into();
     assert!(
@@ -295,6 +304,7 @@ fn req_lat_004_text_path_applies_the_rule() {
     skip[5] = end(101).to_string();
     skip[6] = end(100).to_string();
     skip[11] = "101".into();
+    skip[19] = "101".into();
     let v = evaluate_text(&text_with(&csv_row(&skip)), stderr, &p).unwrap();
     assert!(mentions_first_eligible(&v), "{:?}", v.a.failures);
 }
@@ -307,11 +317,11 @@ proptest! {
     #[test]
     fn req_lat_004_parse_survives_random_input(
         s in ".{0,200}",
-        idx in 0usize..19,
+        idx in 0usize..20,
         junk in ".{0,24}",
     ) {
         let _ = parse_trace(&s);
-        let _ = parse_trace(&format!("{HEADER19}\n{s}"));
+        let _ = parse_trace(&format!("{HEADER20}\n{s}"));
         let mut f = fields();
         f[idx] = junk.replace(['\n', '\r'], "");
         let _ = parse_trace(&text_with(&csv_row(&f)));
