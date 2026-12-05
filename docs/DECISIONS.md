@@ -14463,3 +14463,75 @@ style (rejected: the drawn face would not equal the collider footprint).
 **Rationale:** `main` push run 47552888699 at `8aa69ce` failed on Windows (`os error 32` copying `rules.lua`). The two tests ran on parallel threads and shared one scratch name (pid only), and `support::scratch` deletes that directory first. On Windows a file another thread has open cannot be removed or replaced, so one build failed. Linux tolerates it, so Linux-only PR checks (D40) never saw it, and earlier Windows runs timed out before reaching it (#348). A OnceLock makes the race impossible by construction, halves the build work and matches `kp125_launch_gate.rs`. An audit of the other `pin_sim` test binaries that use `support::scratch` (autoplay_fixtures, autoplay_record_game, autoplay_report, autoplay_shot_progress, kp125_launch_gate, spec_kp007_loader) found every scratch name distinct per test or built once behind a OnceLock.
 
 **Alternatives:** A distinct scratch name per test, which also works but builds twice. A per-call unique suffix in `support::scratch`, which is outside the owned paths and not needed by any current caller.
+
+## #246 — Latency trace stall window bounded by the scheduler batch
+
+**Decision:** The scheduler batch is one `SimLoop::run_ticks` call, which is what `sim_thread` runs per wake. `SimTraceWriter::begin_tick(end_ns, batch_start, before)` gets `batch_start = (first tick of the call)`. A late tick (drain gap > `STALL_GAP_NS` or newly dropped ticks) later in a batch extends the batch's window. A late first tick always starts a new window from the previous drain and never extends the old one. An on-time first tick keeps the old window only while the catch-up goes on (its tick was already due at the previous drain, `end_ns <= prev drain`); otherwise it clears it.
+
+**Rationale:** This fixes the round-14 finding (PR #197 thread r4713880938): a late new batch whose first tick is overdue no longer inherits the old stall's 30 ms allowance. Keeping the window on an on-time but still-overdue batch follows REQ-LAT-004 ("the first bound holds again from the first tick after the catch-up ends"). It also keeps the existing black-box spec test `spec_kp061_overflow::req_lat_004_stall_uses_the_true_per_tick_drain` valid; that test drives catch-up ticks as separate `run_ticks(1)` calls. The boundary is a property of the call, so `threads.rs` needed no new state.
+
+**Alternatives:** (a) Clear the window on every new batch. Rejected: it contradicts the "catch-up ends" wording of REQ-LAT-004 and breaks the spec test above. (b) An explicit `begin_batch()` call from `sim_thread`, falling back to the old drain heuristic. Rejected: two rules, and headless callers would keep the defect.
+
+## #246 — Run-start marker for the windowed driver
+
+**Decision:** `spawn_threads` prints `pin_app: latency trace: run started` (`orchestrator::RUN_START_MARKER`) on the calling thread after all threads spawn, only when a latency trace is installed. The driver anchors its press cutoff (`run_ms - PRESS_END_MARGIN`) and exit grace (`run_ms + EXIT_MARGIN`) on the first poll that sees it (`RunDeadlines`). The first-frame timeout stays spawn-relative. Without the marker the driver falls back to spawn time and logs that.
+
+**Rationale:** Round-14 finding r4713880956. No existing line marked the run start. `main.rs` starts its `--run-ms` clock right after `spawn_threads` returns, so a line printed there is the closest marker. A poll error of 50 ms or less is well inside the 1.5 s press margin.
+
+**Alternatives:** Using the first-frame line as the anchor (later than the run start, so presses could run past the app's end). Using the first trace row (written only at shutdown).
+
+## #246 — event_seq continuity in check d; one-row verdict fixture numbered from 0
+
+**Decision:** With no reported overflows, check d requires `event_seq` to be 0, 1, 2, … and reports the first missing id (when a row's id is too large) or the first unexpected id (duplicate or out of order). An empty table is valid. The `verdict.rs` unit-test fixture `press()` built one-row traces with `seq: 1`. It now uses `seq: 0`, and the nine `"press #1"` failure-text assertions in that module now read `"press #0"`. No other expectation changed.
+
+**Rationale:** Round-14 finding r4713880973. A one-row trace numbered 1 is exactly the lost-row case the check must reject.
+
+**Alternatives:** Adding a filler row 0 in each helper. Rejected: several helpers build traces directly, and the text-path comparison would diverge.
+
+## #246 — Cabinet-accessible Rescan
+
+**Decision:** While the menu is open, the `R` key (SDL scancode 21, `MENU_RESCAN_SCANCODE`) and the controller's D-pad down (`MENU_RESCAN_BUTTON`) map to the existing `MenuInput::Rescan` in `EventForwarder::forward`. They are handled before the input router, like the menu toggle. A non-repeat press calls `MenuController::apply(MenuInput::Rescan)`; repeats and releases are swallowed. While the menu is closed, both go to the router untouched, consistent with "4.4 — Menu UI decisions": every input except `Toggle` is ignored while closed. The browser's one-shot rescan request and the I/O worker's coalescing are unchanged. The menu hint naming the input is #350 (KP-153).
+
+**Rationale:** Round-14 finding r4713880943. The overlay never gets pointer input, so the Rescan button could not be reached at all, including over a running table. Of the cabinet-reachable inputs, Tilt is the only one without a menu meaning; it cannot be used, because existing tests in `spec_4_4_menu`, `spec_kp004_held_release` and `ui_lifecycle` require `cabinet_menu_input(Tilt) == None`. Adding a Rescan row to the Tables panel would change the row and focus numbering those tests and the view rely on. `R` and D-pad down are not bound by any shipped keyboard or gamepad profile, as a button or as a nudge; they are not camera inputs under REQ-CAM-002 (F1–F12, V, B, D-pad left/right), and they are not the toggle. D-pad down is the only such button that both shipped gamepad layouts physically have.
+
+**Alternatives:** Tilt mapped to Rescan (rejected: contradicts three existing test files). A Rescan row in the Tables panel (rejected: renumbers rows and focus). F5 (rejected: camera preset 5 under REQ-CAM-002). Acting while closed too (rejected: breaks the closed-menu rule and would take a key from play).
+
+## #246 — Input-profile choices are the keyboard-router ones
+
+**Decision:** `default_profile_choices()`, used by `MenuState::new`, offers `auto` plus the built-in profiles `keyboard_router` accepts (today `generic_keyboard` and `xarcade_keyboard`). Gamepad-only profiles are not offered, because gamepads are always auto-detected. An id read from `config.toml` that is not offered is kept as read: it is not sanitized away, not saved back, and the keyboard keeps its existing fallback to the auto profile. The panel shows it until the player cycles. `set_profile_choices` still takes the caller's list unchanged. `spec_4_4_menu::unknown_profile_is_refused_with_a_notice` asserted that every built-in profile is offered; it now asserts, for every built-in profile, offered ⇔ `keyboard_router` accepts it (R10 correction: it contradicted this finding).
+
+**Rationale:** Round-14 finding r4713880948. Picking a gamepad-only id made `keyboard_router` fail; the app then used the auto profile while the menu showed the rejected id. Filtering with `keyboard_router` itself means the menu and the router cannot disagree. Keeping a stored unsupported id respects the player's file and the existing fallback.
+
+**Alternatives:** Rewrite an unsupported stored id to `auto` (rejected: the finding forbids losing or rewriting it). Filter inside `set_profile_choices` too (rejected: that is an explicit caller-supplied list, which `ui_lifecycle` relies on).
+
+## #246 — Windows hard-link branch of the trace-destination regression
+
+**Decision:** No code, CI leg or fixture is added. On main, the Windows `gpu-tests-cross` leg (windows-latest, push only) runs `cargo test ... -p pin_app`, so `req_lat_003_config_saved_during_run_is_never_replaced_by_the_trace` runs on Windows. Its hard-link branch is skipped there, because the default NTFS directory is case-insensitive, so `session.toml` already resolves to `Session.toml` (`dest.exists()`). The case-insensitive branch is what Windows exercises.
+
+**Rationale:** Round-13 comment r4713793141. Running the hard-link branch on Windows needs a case-sensitive NTFS directory (`fsutil file setCaseSensitiveInfo`), which needs elevation or an optional Windows feature that a unit test cannot assume. Even then, the standing entry "#163 gate round 13 — Windows hard-link identity stays a documented limit" applies: non-Unix `same_file` compares canonical paths, and detecting a hard link would need `windows-sys` or `unsafe` file-id queries, which that entry rules out. The test is neither cfg'd out nor weakened (R10).
+
+**Alternatives:** A Windows-only CI step that makes a case-sensitive directory (rejected: elevation and optional-feature dependency). File-id identity via `windows-sys` (rejected by the standing entry).
+
+## #246 — Display validation (LcdSpec, backglass, DmdFrame)
+
+**Decision:** The LCD score config is validated in `check_score_config` through the existing `LcdSpec::new` (16..=8192 per side), so no new constructor is added; `LcdSpec::new` still returns `DisplayError` and the texture layer maps it to `GpuError::InvalidArgument`. The device texture-size limit stays a separate check. Backglass images and masks are validated up front in `BackglassTexture::new` (`check_backglass_images`) before `BackglassRenderer::new` can queue an upload. `DmdFrame::get` returns an off dot for a missing entry, and `set` ignores one.
+
+**Rationale:** Round-14 findings r4713880983, r4713880990, r4713880996. The upload code (backglass.rs, quad.rs) is outside this unit's owned paths; pre-validating in texture.rs gives the "nothing queued on failure" behaviour without editing it. Using `LcdSpec::new` keeps one definition of a valid canvas (an LCD canvas side below 16 that used to be accepted by `ScoreTexture::new` is now refused).
+
+**Alternatives:** Making the renderer upload transactional (rollback), which needs edits to quad.rs and backglass.rs. Changing `LcdSpec::new` to return `GpuError`, which would give display types a GPU error dependency.
+
+## #246 — KP-116 tests: what "the stall allowance" is and which first ticks must not inherit
+
+**Decision:** The tests measure a row's stall allowance as the windowed verdict does: `drain_sdl_ns - prev_drain_sdl_ns` when the row is flagged `stall` and its timestamp lies in [prev_drain, drain); otherwise the 3 ms bound (1 tick + 2 ms tolerance, `coil_bound_ns`). "Never inherits" is asserted for two kinds of first tick of a new batch. (1) A late first tick (drain gap above STALL_GAP_NS, or newly dropped ticks) must have exactly [previous drain, own drain). (2) An on-time first tick whose end is after the previous drain must be unflagged. An on-time first tick still in catch-up (end at or before the previous drain) is left unconstrained. Finding case 1 is built so that the 40 ms wake falls after the catch-up has ended, plus a late variant.
+
+**Rationale:** REQ-LAT-004 says the first bound holds again from the first tick after the catch-up ends, and the verdict is what turns the flag into an allowance.
+
+**Alternatives:** Requiring every first tick of a batch to clear the window. Rejected: it contradicts REQ-LAT-004's catch-up clause.
+
+## #246 — KP-116 (b): an unsupported stored input_profile is kept, not rewritten
+
+**Decision:** The Independent Tester's test requires that a config.toml naming a gamepad-only or unknown profile loads without rewriting: the id stays in `AppConfig` and in `MenuController`, the file is unchanged, no .bak is made, and the id survives a save of an unrelated change. `keyboard_router` refuses the id, so the keyboard uses the auto-detected profile.
+
+**Rationale:** The finding asks to keep the existing fallback (auto profile), not a crash and not a silent rewrite of the stored id. The fallback lives in the router choice, not in the stored value.
+
+**Alternatives:** Resetting the stored id to "auto" with a warning. Rejected: it rewrites the user's file.

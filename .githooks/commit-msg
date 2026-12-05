@@ -30,7 +30,10 @@ fi
 coauthor_email="${coauthor#*<}"
 coauthor_email="${coauthor_email%>}"
 coauthor_email_re="$(printf '%s' "${coauthor_email}" | sed 's/[][\.*^$+?(){}|/]/\\&/g')"
-if grep -qiE "^co-authored-by:.*<${coauthor_email_re}>" "${msg_file}"; then
+# Only a real trailer in the message's trailer block counts, not the email in body prose or a
+# quoted line: parse the trailers and match the co-author's email case-insensitively.
+existing_trailers="$(git interpret-trailers --parse "${msg_file}" 2>/dev/null || true)"
+if grep -qiE "^co-authored-by:.*<${coauthor_email_re}>" <<<"${existing_trailers}"; then
   exit 0
 fi
 

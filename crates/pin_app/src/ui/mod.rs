@@ -62,9 +62,10 @@ pub use config::{
 };
 pub use live::{InputMonitor, MAX_INPUT_SOURCES, PlungerReading};
 pub use menu::{
-    InputRoute, LoadRefusal, MENU_TOGGLE_BUTTON, MENU_TOGGLE_SCANCODE, MenuInput, MenuState,
-    NumericRange, Panel, SettingChange, SettingRow, TableLoadState, UiCommand, cabinet_menu_input,
-    default_profile_choices, is_menu_toggle_button, is_menu_toggle_key,
+    InputRoute, LoadRefusal, MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MENU_TOGGLE_BUTTON,
+    MENU_TOGGLE_SCANCODE, MenuInput, MenuState, NumericRange, Panel, SettingChange, SettingRow,
+    TableLoadState, UiCommand, cabinet_menu_input, default_profile_choices, is_menu_rescan_button,
+    is_menu_rescan_key, is_menu_toggle_button, is_menu_toggle_key,
 };
 pub use overlay::{
     MENU_PIXELS_PER_POINT, MenuDebugHooks, MenuFrames, MenuOverlay, menu_overlay_for,

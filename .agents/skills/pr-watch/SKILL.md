@@ -201,7 +201,10 @@ When all applicable conditions hold:
   `review/<gate>-missed` backstop PR, base `review-base/<gate>`), or there is no `<P>` (a split
   missed gate: check each area PR with `gh pr view <R> --json baseRefName,state`; every one has
   base `review-base/<gate>` and is never merged), never merge, even on an explicit request:
-  report the approval and apply the review-only close-out of `docs/PROCESS.md` P6 "Gate reviews"
+  a missed-gate close-out additionally requires a passing `work-verifier` result on the candidate
+  head (the gate-head SHA for a split missed gate); passing test and conformance suites alone do
+  not close a missed gate (that fallback is only for a report-only run that closes nothing, §2
+  item 4). Report the approval and apply the review-only close-out of `docs/PROCESS.md` P6 "Gate reviews"
   step 7, or for a missed gate step 6 ("Missed gate") (first close every review PR of the gate,
   each area PR of a split missed gate included, without merging and with a comment,
   `gh pr close <R> --comment "<approval and reviewed head>"`, which on a missed gate also links

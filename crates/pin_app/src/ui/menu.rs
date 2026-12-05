@@ -57,6 +57,29 @@ pub fn is_menu_toggle_button(button: GamepadButton) -> bool {
     button == MENU_TOGGLE_BUTTON
 }
 
+/// SDL scancode of `R` (`SDL_SCANCODE_R`), which asks for a table rescan
+/// ([`MenuInput::Rescan`]) while the menu is open (#246; DECISIONS.md
+/// "#246 — Cabinet-accessible Rescan"). No shipped input profile binds it
+/// and it is not a camera key (REQ-CAM-002).
+pub const MENU_RESCAN_SCANCODE: u32 = 21;
+
+/// Gamepad button that asks for a table rescan ([`MenuInput::Rescan`])
+/// while the menu is open: D-pad down, which no shipped gamepad profile
+/// binds and which is not a camera button (REQ-CAM-002 uses D-pad
+/// left/right).
+pub const MENU_RESCAN_BUTTON: GamepadButton = GamepadButton::DpadDown;
+
+/// Whether a key press with this SDL scancode asks for a rescan while the
+/// menu is open.
+pub fn is_menu_rescan_key(scancode: u32) -> bool {
+    scancode == MENU_RESCAN_SCANCODE
+}
+
+/// Whether this gamepad button asks for a rescan while the menu is open.
+pub fn is_menu_rescan_button(button: GamepadButton) -> bool {
+    button == MENU_RESCAN_BUTTON
+}
+
 /// The three menu panels.
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub enum Panel {
@@ -441,7 +464,10 @@ pub enum MenuInput {
     SetFilter(String),
     /// Direct setting edit.
     Set(SettingChange),
-    /// Ask for a new directory scan.
+    /// Ask for a new directory scan: the Tables panel's Rescan button, or
+    /// from the keyboard and controller [`MENU_RESCAN_SCANCODE`] /
+    /// [`MENU_RESCAN_BUTTON`] while the menu is open (the platform's
+    /// `EventForwarder` maps them, #246).
     Rescan,
 }
 
@@ -554,10 +580,18 @@ pub fn cabinet_menu_input(input: CabinetInput) -> Option<MenuInput> {
     }
 }
 
-/// Profile ids offered by default: [`AUTO_PROFILE`] then the built-ins.
+/// Profile ids offered by default: [`AUTO_PROFILE`] then the built-ins
+/// that [`keyboard_router`](super::keyboard_router) accepts (the input
+/// profile setting picks the keyboard's profile; gamepads are always
+/// auto-detected, so a gamepad-only profile is not offered, #246).
 pub fn default_profile_choices() -> Vec<String> {
     std::iter::once(AUTO_PROFILE.to_owned())
-        .chain(pin_input::builtin_profiles().iter().map(|p| p.id.clone()))
+        .chain(
+            pin_input::builtin_profiles()
+                .iter()
+                .filter(|p| super::app::keyboard_router(&p.id).is_ok())
+                .map(|p| p.id.clone()),
+        )
         .collect()
 }
 
@@ -1373,5 +1407,136 @@ mod tests {
             m.apply(MenuInput::Left);
         }
         assert_eq!(m.config().ui_scale, 0.5);
+    }
+
+    /// SPEC §4 4.4 (input panel), #246 / PR #197 thread r4713880948: the
+    /// input panel offers `auto` and exactly the built-in profiles
+    /// `keyboard_router` accepts; the gamepad-only ones (which it rejects)
+    /// are not offered.
+    #[test]
+    fn spec_4_4_profile_choices_are_the_keyboard_router_ones() {
+        let m = MenuState::default();
+        let want: Vec<String> = std::iter::once(AUTO_PROFILE.to_owned())
+            .chain(
+                pin_input::builtin_profiles()
+                    .iter()
+                    .filter(|p| crate::ui::keyboard_router(&p.id).is_ok())
+                    .map(|p| p.id.clone()),
+            )
+            .collect();
+        assert_eq!(m.profile_choices(), want.as_slice());
+        assert_eq!(default_profile_choices(), want);
+        assert_eq!(
+            m.profile_choices(),
+            ["auto", "generic_keyboard", "xarcade_keyboard"]
+        );
+        for id in m.profile_choices() {
+            assert!(crate::ui::keyboard_router(id).is_ok(), "{id} is rejected");
+        }
+        for rejected in ["generic_gamepad", "xarcade_gamepad"] {
+            assert!(crate::ui::keyboard_router(rejected).is_err());
+            assert!(
+                !m.profile_choices().iter().any(|c| c == rejected),
+                "{rejected} is offered"
+            );
+        }
+        // Cycling the row visits only the offered ids.
+        let mut m = m;
+        m.apply(MenuInput::Toggle);
+        m.apply(MenuInput::ShowPanel(Panel::Input));
+        m.apply(MenuInput::FocusRow(1));
+        assert_eq!(m.focused_setting(), Some(SettingRow::InputProfile));
+        let mut seen = Vec::new();
+        for _ in 0..m.profile_choices().len() {
+            m.apply(MenuInput::Right);
+            seen.push(m.config().input_profile.clone());
+        }
+        seen.sort();
+        let mut offered = m.profile_choices().to_vec();
+        offered.sort();
+        assert_eq!(seen, offered);
+        // Choosing a gamepad-only id directly is refused with a notice.
+        let before = m.config().input_profile.clone();
+        m.apply(MenuInput::Set(SettingChange::InputProfile(
+            "generic_gamepad".into(),
+        )));
+        assert_eq!(m.config().input_profile, before);
+        assert!(m.notice().is_some());
+    }
+
+    /// SPEC §4 4.4, #246 / PR #197 thread r4713880948: a gamepad-only (or
+    /// unknown) id read from an existing config is kept as read, not
+    /// rewritten or dropped; the app's existing fallback (the auto keyboard
+    /// profile, `keyboard_router` rejecting the id) is unchanged; the input
+    /// panel shows it until the player picks an offered profile (Right goes
+    /// to the first offered one).
+    #[test]
+    fn spec_4_4_unsupported_profile_from_config_keeps_its_fallback() {
+        for id in ["xarcade_gamepad", "no_such_profile"] {
+            let cfg = AppConfig {
+                input_profile: id.to_owned(),
+                ..AppConfig::default()
+            };
+            let mut m = MenuState::new(cfg.clone());
+            assert_eq!(m.config().input_profile, id, "kept as read");
+            assert!(!m.profile_choices().iter().any(|c| c == id));
+            assert!(crate::ui::keyboard_router(id).is_err(), "fallback to auto");
+            m.set_config(cfg);
+            assert_eq!(m.config().input_profile, id);
+            m.apply(MenuInput::Toggle);
+            m.apply(MenuInput::ShowPanel(Panel::Input));
+            m.apply(MenuInput::FocusRow(1));
+            // Navigation and other edits leave it alone.
+            m.apply(MenuInput::Down);
+            m.apply(MenuInput::Up);
+            m.apply(MenuInput::Set(SettingChange::Wireframe(true)));
+            assert_eq!(m.config().input_profile, id);
+            assert_eq!(
+                SettingRow::InputProfile.value_text(m.config()),
+                id,
+                "the panel shows the id read"
+            );
+            m.apply(MenuInput::Right);
+            assert_eq!(m.config().input_profile, AUTO_PROFILE);
+        }
+    }
+
+    /// SPEC §4 4.4, REQ-CAM-002, #246 / PR #197 thread r4713880943: the
+    /// rescan key and button are their own inputs: not the toggle, not a
+    /// camera key (`F1`–`F12`, `V`, `B`, D-pad left/right) and not bound by
+    /// any shipped profile (as a button or a nudge), so taking them while
+    /// the menu is open never steals a cabinet input.
+    #[test]
+    fn spec_4_4_rescan_inputs_are_unbound_by_shipped_profiles() {
+        use pin_input::RawInput;
+        assert!(is_menu_rescan_key(MENU_RESCAN_SCANCODE));
+        assert!(is_menu_rescan_button(MENU_RESCAN_BUTTON));
+        let keys: Vec<u32> = (0u32..512).filter(|&k| is_menu_rescan_key(k)).collect();
+        assert_eq!(keys, [21], "only R (SDL_SCANCODE_R)");
+        let buttons: Vec<GamepadButton> = GamepadButton::ALL
+            .into_iter()
+            .filter(|b| is_menu_rescan_button(*b))
+            .collect();
+        assert_eq!(buttons, [GamepadButton::DpadDown]);
+        assert!(!is_menu_toggle_key(MENU_RESCAN_SCANCODE));
+        assert!(!is_menu_toggle_button(MENU_RESCAN_BUTTON));
+        // F1..F12 are SDL scancodes 58..=69; V = 25, B = 5.
+        for camera in (58u32..=69).chain([25, 5]) {
+            assert!(!is_menu_rescan_key(camera), "camera key {camera}");
+        }
+        for camera in [GamepadButton::DpadLeft, GamepadButton::DpadRight] {
+            assert!(!is_menu_rescan_button(camera));
+        }
+        for p in pin_input::builtin_profiles() {
+            let raws = p
+                .buttons
+                .iter()
+                .map(|(r, _)| *r)
+                .chain(p.nudge_buttons.iter().map(|(r, _)| *r));
+            for raw in raws {
+                assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
+                assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
+            }
+        }
     }
 }

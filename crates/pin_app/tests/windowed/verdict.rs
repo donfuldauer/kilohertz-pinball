@@ -72,7 +72,10 @@
 //!   except those stamped within [`Params::end_exclusion_ns`] of `run_end_ns`
 //!   (excluded and counted): `frame` is the first presented frame whose
 //!   snapshot tick is in `[move_tick, release_tick]` (the next release of the
-//!   same input; unbounded without one) and whose snapshot shows the bat
+//!   same input; unbounded without one; `[move_tick, release_tick)` when the
+//!   same input is pressed again after that release in the release's own
+//!   tick, whose snapshot then belongs to the re-press, [`ReleaseBound`])
+//!   and whose snapshot shows the bat
 //!   displaced by at least 1 degree in the energised direction from the
 //!   press's applying-tick base (the app's join; the angles are not in the
 //!   file, so the verdict checks that the trace's frame exists, matches the
@@ -93,7 +96,10 @@
 //! * **c. Real time (REQ-LAT-002, CI form).** From the shutdown line:
 //!   `D / (N + D) <= 0.001`, and `N` within 1 % of the expected run length
 //!   (so a run that died early cannot pass).
-//! * **d. Completeness.** No trace overflow, at least
+//! * **d. Completeness.** No trace overflow; without one, `event_seq`
+//!   starts at 0 and rises by 1 per row (the first missing or unexpected id
+//!   fails: a lost interior row, such as a release, would otherwise go
+//!   unseen; an empty event table is valid); at least
 //!   [`Params::min_presses`] presses, no input event dropped by the main
 //!   thread, and (when the driver passes it) as many presses traced as were
 //!   injected. Without overflows, the frame table has exactly as many rows
@@ -635,30 +641,120 @@ pub fn raw_frames(frames: &[Frame], ts: u64, frame: u64) -> u64 {
     }
 }
 
-/// For each row, the `apply_tick` of the next release (`down = 0`) of the
-/// same input after it (`None` when there is none).
-pub fn release_ticks(rows: &[Row]) -> Vec<Option<u64>> {
+/// The next release of a press's input after it, as check b bounds the
+/// press's hold with it.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct ReleaseBound {
+    /// The release's `apply_tick`.
+    pub tick: u64,
+    /// Whether a press of the same input follows the release, in row order,
+    /// in that same tick (a same-tick re-press): the release tick's snapshot
+    /// then belongs to the re-press, never to the released press.
+    pub re_pressed: bool,
+}
+
+impl ReleaseBound {
+    /// Whether a frame drawn at `snap_tick` is inside the press's hold:
+    /// `snap_tick <= tick`, or `snap_tick < tick` after a same-tick re-press
+    /// (the app's join, `trace::join_trace`). `None` (no release) is
+    /// unbounded.
+    pub fn admits(bound: Option<Self>, snap_tick: u64) -> bool {
+        match bound {
+            None => true,
+            Some(b) if b.re_pressed => snap_tick < b.tick,
+            Some(b) => snap_tick <= b.tick,
+        }
+    }
+}
+
+/// For each row, the next release (`down = 0`) of the same input after it,
+/// with whether the same input is pressed again after that release in the
+/// release's own tick (`None` when there is no release). Rows are in
+/// delivery order, so only the next press of the input after the release
+/// can share its tick.
+pub fn release_bounds(rows: &[Row]) -> Vec<Option<ReleaseBound>> {
     let mut out = vec![None; rows.len()];
     for (i, r) in rows.iter().enumerate() {
         out[i] = rows[i + 1..]
             .iter()
-            .find(|x| !x.down && x.input == r.input)
-            .map(|x| x.apply_tick);
+            .position(|x| !x.down && x.input == r.input)
+            .map(|j| {
+                let k = i + 1 + j;
+                let tick = rows[k].apply_tick;
+                let re_pressed = rows[k + 1..]
+                    .iter()
+                    .find(|x| x.down && x.input == r.input)
+                    .is_some_and(|x| x.apply_tick == tick);
+                ReleaseBound { tick, re_pressed }
+            });
     }
     out
 }
 
-/// The first frame whose snapshot tick is in `[move_tick, release]`
-/// (`release` `None`: unbounded): the first candidate for the frame that
-/// showed the bat raised while the key was held (the app takes the first
-/// candidate whose snapshot shows the bat raised; the angles are not in the
-/// file, so the verdict checks the app's choice is a candidate at or after
-/// this one).
-pub fn frame_showing(frames: &[Frame], move_tick: u64, release: Option<u64>) -> Option<&Frame> {
-    let until = release.unwrap_or(u64::MAX);
+/// For each row, the `apply_tick` of the next release (`down = 0`) of the
+/// same input after it (`None` when there is none): [`release_bounds`]
+/// without the re-press flag.
+pub fn release_ticks(rows: &[Row]) -> Vec<Option<u64>> {
+    release_bounds(rows)
+        .into_iter()
+        .map(|b| b.map(|b| b.tick))
+        .collect()
+}
+
+/// The first frame whose snapshot tick is at or after `move_tick` and
+/// inside the press's hold ([`ReleaseBound::admits`]: up to and including
+/// the release tick, excluding it after a same-tick re-press; unbounded
+/// without a release): the first candidate for the frame that showed the
+/// bat raised while the key was held (the app takes the first candidate
+/// whose snapshot shows the bat raised; the angles are not in the file, so
+/// the verdict checks the app's choice is a candidate at or after this
+/// one).
+pub fn frame_showing(
+    frames: &[Frame],
+    move_tick: u64,
+    release: Option<ReleaseBound>,
+) -> Option<&Frame> {
     frames
         .iter()
-        .find(|f| f.snap_tick >= move_tick && f.snap_tick <= until)
+        .find(|f| f.snap_tick >= move_tick && ReleaseBound::admits(release, f.snap_tick))
+}
+
+/// Without trace overflows the event table must number its rows `0, 1,
+/// 2, ...` in order (`event_seq`, REQ-LAT-003): the first row whose id
+/// differs from its position is reported, as a missing id when the row's id
+/// is larger (rows were lost before it) and as an unexpected id otherwise
+/// (a duplicate or out-of-order row). `None` when the numbering is
+/// contiguous, also for an empty table.
+pub fn event_seq_gap(rows: &[Row]) -> Option<String> {
+    let (i, r) = rows
+        .iter()
+        .enumerate()
+        .find(|&(i, r)| u64::try_from(i).ok() != Some(r.seq))?;
+    // `i < rows.len()`, so it fits a u64 on every supported target.
+    let want = i as u64;
+    Some(if r.seq > want {
+        format!(
+            "event_seq {want} missing (row {i} has event_seq {}): an event row was lost with no \
+             overflow reported",
+            r.seq
+        )
+    } else {
+        format!(
+            "unexpected event_seq {} at row {i} (expected {want}): a duplicate or out-of-order \
+             event row",
+            r.seq
+        )
+    })
+}
+
+/// `" (re-pressed in that tick)"` for a release followed by a same-tick
+/// re-press, else empty: check b's failure text.
+fn re_pressed_note(release: Option<ReleaseBound>) -> &'static str {
+    if release.is_some_and(|b| b.re_pressed) {
+        " (re-pressed in that tick)"
+    } else {
+        ""
+    }
 }
 
 const MAX_LISTED: usize = 10;
@@ -821,8 +917,8 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
     let mut v = Verdict::default();
     let s = &mut v.summary;
     s.frames = trace.frames.len();
-    let releases = release_ticks(&trace.rows);
-    let presses: Vec<(&Row, Option<u64>)> = trace
+    let releases = release_bounds(&trace.rows);
+    let presses: Vec<(&Row, Option<ReleaseBound>)> = trace
         .rows
         .iter()
         .zip(releases)
@@ -954,7 +1050,9 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
                 &mut v.b,
                 format!(
                     "{tag}: no presented frame showed the bat raised while held (move tick {m}, \
-                     release tick {release:?})"
+                     release tick {:?}{})",
+                    release.map(|b| b.tick),
+                    re_pressed_note(release)
                 ),
             );
             continue;
@@ -978,16 +1076,18 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
         }
         let first = frame_showing(&trace.frames, m, release).map(|c| c.frame);
         if f.snap_tick < m
-            || f.snap_tick > release.unwrap_or(u64::MAX)
+            || !ReleaseBound::admits(release, f.snap_tick)
             || first.is_none_or(|c| fi < c)
         {
             fail(
                 &mut v.b,
                 format!(
                     "{tag}: trace says frame {fi} (snapshot tick {}), not a frame drawn while \
-                     held at or after the move (move tick {m}, release tick {release:?}, first \
+                     held at or after the move (move tick {m}, release tick {:?}{}, first \
                      candidate {first:?})",
-                    f.snap_tick
+                    f.snap_tick,
+                    release.map(|b| b.tick),
+                    re_pressed_note(release)
                 ),
             );
         }
@@ -1156,7 +1256,11 @@ pub fn evaluate(trace: &Trace, shutdown: &Shutdown, p: &Params) -> Verdict {
             &mut v.d,
             format!("{} trace rows lost to overflows", trace.overflows),
         );
-    } else if u64::try_from(trace.frames.len()).ok() != Some(shutdown.frames) {
+    } else if let Some(msg) = event_seq_gap(&trace.rows) {
+        // Without overflows every event row is present: a gap is a lost row.
+        fail(&mut v.d, msg);
+    }
+    if trace.overflows == 0 && u64::try_from(trace.frames.len()).ok() != Some(shutdown.frames) {
         // Valid for the windowed run only: it drives one playfield surface,
         // so the shutdown line's `F frames` (render-loop iterations that
         // presented any surface) counts exactly the playfield presents the
@@ -1383,7 +1487,9 @@ mod tests {
         let apply_end = ts + MS / 2;
         let apply_tick = apply_end / MS;
         Row {
-            seq: 1,
+            // Event 0: a one-row trace is numbered from 0 (check d's
+            // `event_seq` continuity, gate review round 14).
+            seq: 0,
             input: "left_flipper".into(),
             down: true,
             sdl_ts_ns: ts,
@@ -1625,7 +1731,7 @@ mod tests {
         let f = &a.failures[0];
         assert!(
             f.contains("first eligible tick")
-                && f.contains("press #1")
+                && f.contains("press #0")
                 && f.contains(&format!("first eligible tick {first}"))
                 && f.contains(&format!("applied in tick {}", first + 1)),
             "{f}"
@@ -1714,7 +1820,7 @@ mod tests {
             assert!(
                 v.a.failures
                     .iter()
-                    .any(|f| f.contains("press #1") && f.contains("buffer-deferred")),
+                    .any(|f| f.contains("press #0") && f.contains("buffer-deferred")),
                 "{:?}",
                 v.a
             );
@@ -1730,7 +1836,7 @@ mod tests {
             assert!(
                 a.failures
                     .iter()
-                    .any(|f| f.contains("press #1") && f.contains("after the applying tick")),
+                    .any(|f| f.contains("press #0") && f.contains("after the applying tick")),
                 "{a:?}"
             );
         }
@@ -1886,7 +1992,7 @@ mod tests {
         let f = &a.failures[0];
         let (apply, coil) = (r.apply_tick, r.apply_tick + 3);
         assert!(
-            f.contains("press #1")
+            f.contains("press #0")
                 && f.contains("apply to coil")
                 && f.contains(&format!("coil_tick {coil}"))
                 && f.contains(&format!("applied in tick {apply}"))
@@ -1910,7 +2016,7 @@ mod tests {
         assert_eq!(a.failures.len(), 1, "{a:?}");
         let f = &a.failures[0];
         assert!(
-            f.contains("press #1")
+            f.contains("press #0")
                 && f.contains("coil to move")
                 && f.contains(&format!("coil_tick {}", r.apply_tick))
                 && f.contains(&format!("applying tick {}", r.apply_tick))
@@ -1953,7 +2059,7 @@ mod tests {
         let a = check_a_both_ways(&fr, r.clone());
         assert_eq!(a.failures.len(), 1, "{a:?}");
         assert!(
-            a.failures[0].contains("press #1")
+            a.failures[0].contains("press #0")
                 && a.failures[0].contains("the coil was never energised")
                 && a.failures[0].contains(&format!("applying tick {}", r.apply_tick)),
             "{a:?}"
@@ -2020,7 +2126,7 @@ mod tests {
         let (fr, r) = coil_press(Some(4), Some(2));
         let a = check_a_both_ways(&fr, r.clone());
         assert!(
-            a.failures.iter().any(|f| f.contains("press #1")
+            a.failures.iter().any(|f| f.contains("press #0")
                 && f.contains(&format!(
                     "before its coil was energised in coil_tick {}",
                     r.apply_tick + 4
@@ -2160,7 +2266,7 @@ mod tests {
         assert_eq!(a.failures.len(), 1, "{a:?}");
         let f = &a.failures[0];
         assert!(
-            f.contains("press #1")
+            f.contains("press #0")
                 && f.contains(&format!("applied {} ns after receipt", bound + 1))
                 && f.contains(&format!("bound {bound} ns"))
                 && !f.contains("forwarding delay"),
@@ -2184,7 +2290,7 @@ mod tests {
         assert_eq!(a.failures.len(), 1, "{a:?}");
         let f = &a.failures[0];
         assert!(
-            f.contains("press #1")
+            f.contains("press #0")
                 && f.contains(&format!("forwarding delay {} ns", cap + 1))
                 && f.contains(&format!("cap {cap} ns"))
                 && !f.contains("after receipt"),
