@@ -23,7 +23,8 @@
 //! | `[[lanes]]` | `tablegen:lanes[i].left` / `.right`: visual walls of the two rails | no | two level guide `[[splines]]` with those ids |
 //! | `[[ramps]]` | `ramps[i]`: visual rails (wireform) or wall (guide) of the referenced spline | no | a `[[layer_transitions]]` entry `tablegen:ramps[i].entry` (0 to the spline's layer) when the spline's layer is not 0: the zone starts at the spline's first point and lies along its start tangent, `entry_width` long and wide (see `entry.rs`) |
 //! | `[[inserts]]` | `inserts[i]`: the shape 0.1 mm above the floor, extras `lamp` | no | — |
-//! | walls, posts, guide splines, rollover switches, flippers | `visual:<owner>` (and `visual:<owner>#<detail>`): the parts kit's visual nodes, after every other node (see [`crate::parts`]) | no | — |
+//! | walls, posts, guide splines, rollover switches, flippers | `visual:<owner>` (and `visual:<owner>#<detail>`): the parts kit's visual nodes, after every other node (see [`crate::parts`]); a wall bound to a gate or diverter of the base table (`[[mechs]]` id `walls[i]`, see [`crate::parts::is_mech_bound`]) has **no** `visual:` node: the mech's moving `mech:<id>.<part>` node draws it (#281) | no | — |
+//! | `[[mechs]]`, `[[magnets]]` | `mech:<id>.<part>` (moving) and `visual:mech:<id>#<detail>`, after the visual nodes above; a diverter's blade is its rest-set colliders (`<id>.off`) or a flush plate (see [`crate::parts`]) | no | — |
 //!
 //! Walls and posts take their height from their resolved part style
 //! (`TableManifest::all_parts`; unset means `wall_height`), for the
@@ -1028,9 +1029,21 @@ impl Builder<'_> {
         let pts: Vec<[f32; 3]> = points.iter().map(|&p| m3(p, 0.0)).collect();
         let mesh = mesh::ribbon(&pts, w.closed, height);
         let mat = self.materials.physical(w.material);
-        self.stage_visual(&e, 0, mesh.clone(), w.material, Vec::new());
+        // A wall a gate or diverter binds is drawn by the mech's moving
+        // node only (#281, REQ-VIS-002): a static copy would show the
+        // closed wall while the mech is open.
+        if !self.mech_bound(&e) {
+            self.stage_visual(&e, 0, mesh.clone(), w.material, Vec::new());
+        }
         self.push(e, mesh, mat, collider(0, w.material))?;
         Ok(())
+    }
+
+    /// Whether the collider node `name` is bound to a gate or diverter of
+    /// the base table ([`crate::parts::is_mech_bound`]), so it gets no
+    /// static `visual:` node (#281).
+    fn mech_bound(&self, name: &str) -> bool {
+        crate::parts::is_mech_bound(&self.base.mechs, name)
     }
 
     fn post(&mut self, i: usize) -> Result<(), GenError> {

@@ -145,8 +145,25 @@ jobs:
             target: x86_64-unknown-linux-gnu
     env:
       SDL_VIDEO_DRIVER: dummy
+      # Issue #347: line-table-only debug info cuts the test binaries (each pin_web
+      # integration test is about 500 MB) and the cached target dir; same as #205.
+      # Backtraces keep file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
+
+      # Issue #347 (main run 47526280652: "Free space left: 87 MB", then a doctest link
+      # died with `ld terminated with signal 7 [Bus error]`): remove preinstalled
+      # toolchains this job never uses, before the build and the rust-cache save.
+      - name: Free disk space (Linux)
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          df -h /
+          sudo rm -rf /usr/local/lib/android /usr/share/dotnet /opt/ghc /usr/local/.ghcup \
+            /usr/share/swift /usr/local/share/boost "${AGENT_TOOLSDIRECTORY:-/opt/hostedtoolcache}/CodeQL"
+          df -h /
 
       - uses: dtolnay/rust-toolchain@1.97.0
         with:
@@ -175,8 +192,21 @@ jobs:
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
           fi
 
+      - name: Disk report before tests (#347)
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
+
       - name: cargo test (GPU-free crates)
         run: cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+
+      - name: Disk report after workspace tests (#347)
+        if: always()
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
 
       - name: cargo clippy -D warnings (tests/spec_ci)
         if: runner.os == 'Linux'
@@ -193,6 +223,13 @@ jobs:
       - name: cargo test (third_party/lua-src unit tests)
         if: runner.os == 'Linux'
         run: cargo test --manifest-path third_party/lua-src/Cargo.toml
+
+      - name: Disk report after all steps (#347)
+        if: always()
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
 
 
   core-tests-cross:

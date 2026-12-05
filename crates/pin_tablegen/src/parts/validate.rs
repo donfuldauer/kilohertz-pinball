@@ -3,8 +3,8 @@
 use super::flipper::{Pose, pose};
 use super::kit::flipper_config;
 use super::mechs::{
-    FLUSH_MM, MECH_FOOTPRINT_TOLERANCE_MM, MECH_PREFIX, MechCollider, binds_collider,
-    contact_parts, mech_collider, resolve_mech,
+    FLUSH_MM, MECH_FOOTPRINT_TOLERANCE_MM, MECH_PREFIX, MechCollider, binding_mechs, contact_parts,
+    mech_collider, resolve_mech, rest_collider,
 };
 use super::surface::{Surface, segment_distance, vmax2, vmax3, vmin2, vmin3};
 use super::{
@@ -18,7 +18,7 @@ use pin_core::builtin_profile;
 use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::parts::{PartKind, ResolvedPart};
 use pin_core::schema::physics::MechDefaults;
-use pin_core::schema::table::{MechDef, SplineKind, SwitchKind};
+use pin_core::schema::table::{MechDef, MechKind, SplineKind, SwitchKind};
 use pin_physics::world::CubicSpline;
 use std::collections::BTreeMap;
 
@@ -266,6 +266,9 @@ impl<'a> Ctx<'a> {
                 continue;
             };
             let owner = m.name.as_str();
+            if section == "walls" && self.mech_bound_wall(owner) {
+                continue;
+            }
             let Some(vi) = self.visual(owner) else {
                 let glb = self.glb.clone();
                 self.undrawn(owner, &glb, format!("meshes[{mi}]"), "collider");
@@ -281,6 +284,56 @@ impl<'a> Ctx<'a> {
                 self.details_on(owner, &surface);
             }
         }
+    }
+
+    /// The nodes of the gate or diverter mechs binding the glb collider
+    /// `name` (#281): `None` when no mech binds it, else the binding mechs'
+    /// nodes ([`Self::mech_nodes`]), possibly empty.
+    fn binding_mech_nodes(&self, name: &str) -> Option<Vec<usize>> {
+        let mut any = false;
+        let mut out = Vec::new();
+        for (_, def) in binding_mechs(&self.table.manifest.mechs, name) {
+            any = true;
+            out.extend(self.mech_nodes(&def.id));
+        }
+        any.then_some(out)
+    }
+
+    /// A glb collider `walls[i]` bound to a gate or diverter (#281): it is
+    /// drawn by the mech's nodes, so it needs no `visual:walls[i]` (a
+    /// binding mech without any node is reported by [`Self::mechs`]), and
+    /// a static visual drawn for it (or a detail `visual:walls[i]#...`) is
+    /// a [`VisualRule::ColliderVisualMismatch`], one per offending node.
+    /// Returns false (nothing checked) when no mech binds it.
+    fn mech_bound_wall(&mut self, owner: &str) -> bool {
+        let manifest = &self.table.manifest;
+        let Some((_, mech)) = binding_mechs(&manifest.mechs, owner).next() else {
+            return false;
+        };
+        let (id, kind) = (mech.id.clone(), kind_name(mech.kind));
+        let exact = format!("{VISUAL_PREFIX}{owner}");
+        let detail = format!("{exact}#");
+        let offending: Vec<(usize, String)> = self
+            .scene
+            .meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.name == exact || m.name.starts_with(detail.as_str()))
+            .map(|(k, m)| (k, m.name.clone()))
+            .collect();
+        for (k, name) in offending {
+            self.mismatch(
+                owner,
+                k,
+                format!(
+                    "static visual `{name}` is drawn for collider `{owner}`, which is bound to \
+                     the {kind} mech `{id}` and drawn by the mech's moving node \
+                     `{MECH_PREFIX}{id}.<part>`: the static copy shows the wall where the mech \
+                     has moved it (REQ-VIS-001, REQ-VIS-002)"
+                ),
+            );
+        }
+        true
     }
 
     /// Post details stay within the post's plan radius plus the tolerance.
@@ -543,15 +596,15 @@ impl<'a> Ctx<'a> {
             };
             let floor = resolved.position_m[2];
             let collider = mech_collider(&resolved);
+            // Only the colliders pin_sim enables at rest (#281): a gate's
+            // bound set, a diverter's `.off` set.
             let bound: Vec<usize> = match collider {
                 MechCollider::Bound => self
                     .scene
                     .meshes
                     .iter()
                     .enumerate()
-                    .filter(|(_, m)| {
-                        m.extras.collider && binds_collider(def.kind, &def.id, &m.name)
-                    })
+                    .filter(|(_, m)| m.extras.collider && rest_collider(def.kind, &def.id, &m.name))
                     .map(|(k, _)| k)
                     .collect(),
                 _ => Vec::new(),
@@ -698,7 +751,12 @@ impl<'a> Ctx<'a> {
                 m.extras.collider
                     && m.extras.collision_layer.unwrap_or(0) == 0
                     && layout_section(&m.name) == Some("walls")
-                    && self.visual(&m.name).is_some()
+                    && (self.visual(&m.name).is_some()
+                        // A mech-bound wall is drawn by its flap or blade
+                        // at rest (#281).
+                        || self
+                            .binding_mech_nodes(&m.name)
+                            .is_some_and(|n| !n.is_empty()))
             })
             .filter_map(Wall::new)
             .collect();
@@ -1103,6 +1161,15 @@ impl<'a> Blocks<'a> {
             }
         }
         Some(lowest)
+    }
+}
+
+/// The kind's name in `table.toml` (gate or diverter, the kinds that
+/// bind glb colliders).
+fn kind_name(kind: MechKind) -> &'static str {
+    match kind {
+        MechKind::Diverter => "diverter",
+        _ => "gate",
     }
 }
 

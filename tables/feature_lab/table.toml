@@ -240,7 +240,7 @@ kind = "autoplunger"
 
 # The shooter-lane gate (mech "walls[16]" below): kind "kicker" like the
 # 2.5 gate wiring (pin_sim tests/sim_mech_wiring.rs). Pulsed for 1.5 s with
-# every plunger pulse (rules.lua).
+# every plunger pulse (rules.lua), which needs a ball on the plunger tip.
 [[coils]]
 id = "lane_gate_coil"
 number = 11

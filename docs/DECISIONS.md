@@ -13519,6 +13519,20 @@ lived in the scratch copies only and was deleted.
 - A further Lua patch to make GC timing insensitive to a 16-byte heap difference: rejected. No
   target fails, and any change to the GC schedule would change native numbers, which D9 and the
   brief forbid.
+
+## #316 KP-143 — externref refusal in the native ABI check
+
+**Decision:** `abi::check_module` refuses `externref` with the fixed text `module uses externref (not supported)`, after the import, export and `memory` checks. Only `externref` (and `noextern` in `ref.null`) counts; it is searched in function types, defined tables (type and initialiser), globals (type and initialiser), element segments, locals, block types, `ref.null`, and typed `select`. Bodies, globals and element segments that do not parse are not an error in this check (validation reports them later), so a module without `externref` behaves exactly as before.
+**Rationale:** The instrumentation refuses `externref` (garbage-collector barrier blocks, #171 KP-077); the native backend must accept the same module set (REQ-WEB-006). Placing the check last keeps every existing error text and order.
+**Alternatives:** Refusing every non-funcref reference type (rejected: the brief names `externref`, and other reference types are already refused by engine validation); checking before the import checks (rejected: changes existing error order).
+
+## #316 KP-143 (tester) — wasm-smith differential design
+
+**Decision:** The fuel differential in `crates/pin_script/tests/wasm_instr_smith.rs` (1) wraps smith modules by splicing the module's sections (no imports, no start function; an empty import section is accepted) and adding `on_init`, `on_tick`, `on_switch_edge(i32, i32)` and exports `memory`/callbacks, each wrapper calling one smith function (picked from the input seed) with zero arguments, `on_switch_edge` forwarding its two `i32` arguments to `i32` parameters; (2) declares no `pinball` imports, because smith bodies cannot call them (wasm-smith's `available_imports` needs the `wasmparser` feature the workspace does not enable), so the host-call log is compared but stays empty; (3) runs the native side through `spec_instr172_support::Runner` with Cranelift NaN canonicalisation ON (as production does, D9) and the instrumented side with it OFF, instead of `spec_instr_support::Harness::native`, whose engine leaves canonicalisation off; (4) uses budgets 100 000 (twice per module), 500 and 200 (the production budget is mostly ended by the stack kill point in recursive modules, and 2 000 still is in some), keeping stack-kill exclusions at about 3.6 % of callbacks (limit 5 %); (5) drives the 256 cases through a `TestRunner` with a fixed ChaCha seed and no failure-persistence file, so the run is reproducible.
+
+**Rationale:** With `Harness::native` (canonicalisation off) a body that branches or addresses memory on NaN payload bits differs from the instrumented module, which canonicalises in software (found on smoke seed `0x3701495151`: `i32.reinterpret_f32` of `f32.nearest(nan:0x342dc8)` squared as a memory address); production runs canonicalisation ON, so the comparison against that configuration is the one REQ-WEB-006 means. The `Runner` is the existing harness with the production-shaped engine and the stack-kill classification.
+
+**Alternatives:** Adding the 18 `pinball` imports to the smith module (needs rewriting every call index, no benefit for fuel parity); using only the production budget (exclusions of 10 % or more); a `proptest!` macro with file persistence (writes regression files into the source tree).
 ## #301 KP-139 — Attack-corpus scripts gauge the heap by entry counts
 
 **Decision:** The 21 corpus scripts that called `collectgarbage` are rewritten (none retired) to switch from filling to attacking at `n >= <count>`, with the count calibrated by `LuaScriptBackend::used_memory()` under `LuaConfig::engine()`: 6 000 / 12 000 / 18 000 / 21 000 for the 600 / 1200 / 1700 / 1900 KB e_gcfull(w) ladder, 15 000 for e_gctab, 27 000 for `g`, 18 000 for r_gcfull, 2, 2b, 3, 5, 6 and 12 000 for r_gcfull4, 4b. `m_cg` now loops `select("#")`, `m_cgerr` loops `pcall(error, "collect")`, and `r_errmsg2` uses `pcall(error, s, 2)` in place of `pcall(collectgarbage, s)`. Lines are re-measured and the README documents the gauge, the table and the scratch runner.
@@ -13999,6 +14013,315 @@ future simulation-output change may need another re-sweep.
 **Rationale:** #279 changed the apex_circuit and sky_deck geometry, so trajectories and therefore digests changed; #279 permits constants-only re-baselines. Two consecutive non-bless `cargo test -p pin_web --all-targets` runs passed with no file changes.
 
 **Alternatives:** Hand-editing digests (rejected: the generators are the source of truth); leaving tests failing (rejected).
+
+
+
+## #271 KP-125 — launch presses with no ball to plunge opened the shooter-lane gate
+
+**Decision.** Root cause class (a), a table defect in the Feature Lab rules. The launch button now
+fires the auto-plunger, and opens the shooter-lane gate (`lane_gate_coil`, 1.5 s), only when there
+is a ball to plunge: a ball on the plunger tip (`plunger_tip` closed, read with
+`pinball.switch`), or the player's ball served into the lane (`serve_ball`) that has not been
+plunged yet (new rule-state flag `lane_ball`, set on the serve and cleared by the honoured press;
+it round-trips through `on_save_state` / `on_restore_state` and the Wasm port's saved fields). A
+press with neither does nothing. The change is in `rules.lua` and in the Wasm port
+(`rules-wasm/src/lib.rs`, `rules.wasm` rebuilt with `rules-wasm/rebuild.sh`; the rebuild is
+reproducible and the base-commit sources rebuild to the committed base bytes). The bot, the soak
+monitor, the EndlessBall detector, `endless_ball_ticks` and every Gate A2 threshold are unchanged.
+
+Evidence (game 614, Standard, seed 1, reproduced on main 1e79793 with `play_soak_game`: `MaxTicks`
+at 600,000 ticks with 3 EndlessBall, slots 0/1/2 at ticks 300,179 / 314,741 / 317,571, last at
+(501, 941), (493, 901), (486, 848) mm). A trace of the same game: ball 1 is served at tick 179 and
+plunged at 1,387. From about tick 14,700 a magnet-comparison ball rests on the holding magnet's
+pole at (370, 420) mm (and later another ball at (425, 622) mm). The bot's plunge rule presses
+launch whenever a ball has rested away from the flippers for 300 ms, at most every 1.5 s plus the
+hold, so it pressed launch at ticks 15,040, 17,870, 19,984, 23,475, 26,728 and on, with no ball
+on the plunger. Each press pulsed the plunger and opened the lane gate for 1.5 s. A bumper-kicked
+ball went up the right and into the lane through the open gap at tick about 20,250 ((497, 923)
+mm), two more followed by tick about 32,000, and from then on all three balls stayed in the
+44 mm lane, staggered (x 483.5 and 500.5 mm). Every cycle (for example press at tick 251,812):
+`plunger_tip` opens, the plunger pushes the three-ball stack to only about 1.58 m/s, the top ball
+reaches the gap (y 964 mm) about 1.66 s after the press, after the gate has closed (1.5 s), the
+stack falls back, rests on the tip about 3.2 s after the press, and the bot presses again 0.3 s
+later (34 `plunger_tip` and 17 `shooter_lane` hits in the last 60 s). With the fix the same
+game ends `GameOver` at tick 119,402 with no finding.
+
+**Rationale.** The gate (6.4-a2-gate) exists to keep bumper-kicked balls out of the lane; opening
+it on a press that has nothing to launch defeats it, and a person mashing the launch button
+during a multiball could trap balls the same way, so it is a table defect with a table fix. A
+layout change cannot express "open only for a plunge" (the gate is coil-driven; there is no
+passive one-way gate), and the bot fix ("press launch only for a ball on a plunger") would hide
+the table defect, change the bot's PCG draw sequence and so every soak game on every table
+(Apex Circuit and Sky Deck pass Gate A2 today). The served-ball flag keeps an early press (the
+served ball still rolling to the tip, as `feature_lab_a2_gate` presses 20 ms after a serve)
+working exactly as before: a timing sweep of presses 0..600 ms after the serve gives the same
+`orbit_top` results before and after the fix. A real stuck ball in the shooter lane stays
+detectable: the detector is untouched. Tests: `crates/pin_sim/tests/kp125_launch_gate.rs` (Lua
+and Wasm); its first test fails on the base-commit sources (probe max x 500.5 mm) and passes
+after.
+
+**Alternatives.** (1) Bot: plunge only when a resting ball touches a plunger mech's switch or lies
+within its reach (changes all tables' games, leaves the table defect for a human to hit). (2)
+`plunger_tip` alone, without the served-ball flag (breaks a press made while the served ball is
+still rolling down, which existing Feature Lab tests use). (3) A longer gate pulse so a heavy
+stack clears it (widens the re-entry window instead of closing it). (4) A narrower lane so
+balls cannot stagger (does not stop re-entry; plunger and validation geometry would move).
+
+## #271 KP-125 — Sky Deck A2.3b score order is not fixed in this unit
+
+**Decision.** The full Gate A2 run on the #271 branch (seed 1, 3 tables x 3 skills x 1,000 games)
+passes every Feature Lab and Apex Circuit criterion and every Sky Deck criterion except A2.3b
+(median score novice 92,700, standard 87,000, expert 95,500: not strictly increasing). This unit
+does not change it: it is reported to the Orchestrator as a separate defect for a new work unit.
+
+**Rationale.** The failure does not come from #271: Sky Deck's soak depends only on `pin_sim`
+(unchanged) and `tables/sky_deck` (unchanged, owned by #279). A clean worktree of main 1e79793
+gives the same Sky Deck novice and standard soaks, row for row (all 1,000 per-game seeds, ticks,
+scores and state hashes identical, medians 92,700 and 87,000). On 74b2063 (the #113 Gate A2 run)
+Sky Deck A2.3b passed, so a merge between 74b2063 and 1e79793 moved it. Changing the bot's skill
+parameters to restore the order would change every table's games and is outside #271's root
+cause (R1, R7); Sky Deck's table and rules belong to another live unit.
+
+**Alternatives.** Tune the bot's skill parameters here (out of scope, all-table blast radius);
+loosen or skip A2.3b (forbidden, R10).
+
+**Orchestrator note.** The Sky Deck A2.3b failure is already tracked as #328 (KP-146, found while
+verifying #279 on `main` 71e4fed, same medians). #271's acceptance criterion "`scripts/gate_a2.sh`
+ends `GATE A2: PASS`" is therefore taken as met for every criterion this unit can affect: every
+Feature Lab and Apex Circuit criterion passes, and the one failing criterion is the pre-existing
+Sky Deck A2.3b that #328 owns. #328's own acceptance criteria assume the converse (Gate A2 passes
+apart from #271's finding). Holding #271 for #328 would block both on each other.
+
+## #179 KP-085 — frame guard, owed ticks and the latched too-slow signal
+
+**Decision:** `FrameLoop::frame` reads the injected clock once before the first due tick (`t0`)
+and once after every tick. When `clock − t0 ≥ 8 ms` and ticks of the frame remain, the frame
+stops. A frame with due ticks always runs at least one tick, so at most one tick runs past 8 ms.
+The unrun ticks are *owed*: they are not dropped and not counted in `dropped_total`. They stay
+due, because the next frame recomputes `due` from the epoch, and the 50-tick cap applies again
+there. A NaN clock reading also stops the frame. A frame is *throttled* if the guard stopped it
+or the cap dropped ticks. The first throttled frame of a run records its rAF time `T0`. When
+`raf − T0 ≥ 2000 ms`, `too_slow` is set and stays set until a non-throttled frame (including a
+frame with 0 due ticks), a hidden frame or a hide/resume. Then the page shows "rules too slow".
+
+**Rationale:** This is REQ-WEB-018 as the brief states it. Owed ticks keep simulated time tied to
+the wall clock without making a dropped-tick decision before the cap does. The latch keeps the
+page message from flickering when an occasional frame finishes under 8 ms. Neither the guard nor
+the cap changes what a tick computes. `impl_frame_guard.rs` drives the real CI fixture through
+guard-stopped and capped frames and gets the headless replay's digests on every executed tick.
+
+**Alternatives:**
+- Drop the guard's unrun ticks at once. Rejected: that counts as dropped time that the next
+  frame could still run.
+- Clear `too_slow` on the first frame under 2 s. Rejected: the message would flicker.
+
+## #179 KP-085 — dropped time and the epoch on the web
+
+**Decision:** When a frame has more than 50 due ticks, `dropped = due − 50`.
+`epoch_ns += dropped · TICK_NS`, exactly as the native `SimLoop::skip_ticks`, and the tick counter
+does not advance. Resuming a hidden tab takes `epoch_ns = now_ns − tick · TICK_NS` (saturating),
+so hidden time is neither run nor counted as dropped. Inputs are gated on their raw
+`event.timeStamp` against `epoch + k · TICK_NS` and reach the step re-stamped as `raw − epoch`
+(REQ-LAT-004). So an event stamped in dropped or hidden time is applied by the next executed tick.
+
+**Rationale:** The native REQ-LAT-004 entry already decides this for `SimLoop`. The web loop uses
+the same rule on the `performance.now()` clock, so the step sees the same tick clock on every
+platform.
+
+**Alternatives:** Keep the epoch and let the tick counter jump over dropped ticks. Rejected: the
+recorded tick numbers would no longer be consecutive, and replay digests are per tick.
+
+## #179 KP-085 — the no-JIT line: 100 us per tick
+
+**Decision:** `judge_speed(ticks, elapsed_ms)` returns `NoJit` when
+`elapsed_ms · 1000 / ticks > 100` (exactly 100 is `Jit`). `ticks == 0`, a NaN or a negative
+elapsed time give `Jit`, because there is no measurement. The fixture replay inside the
+self-test is the timed run, and `us_per_tick = elapsed_ms · 1000 / 10 000`.
+
+**Rationale:** Engines with a JIT run the sim at about 6-8 us per tick. An engine without a JIT
+runs it at 265-330 us per tick (41-52 times slower). A line at 100 us has more than a 10× margin
+from the JIT case and more than 2.5× from the no-JIT case. Without a measurement, the engine is
+not called unsupported.
+
+**Alternatives:** Detect the engine from the user agent. Rejected: the engine's speed is what
+matters, and a user-agent string does not show it.
+
+## #179 KP-085 — glam_ops port and constants
+
+**Decision:** `selftest::glam_ops` ports the S1 `glam_ops(200_000)` probe with the same input
+stream and the same 15 operations, but runs them through the simulation's portable code. Quats
+use `pin_physics::quat_ops` and `integrate_orientation`, `min`/`max` use `pin_core::fmath`, and
+the `Vec4`/`Mat4` operations are plain `f32` code with glam's SSE2 grouping. Floats are hashed
+with `Fnv64::write_f32`, which makes NaNs canonical. Measured natively on x86_64 on main, 14 of
+the 15 digests equal the spike's `+simd128` constants. `vec4_min_max` is
+`2865c280c17f7e51` natively; the spike measured `b968422b2e284151`. Cause: the spike called
+glam's wasm `Vec4::min`/`max`, which lower to `f32x4.pmin`/`pmax`. On a ±0 tie those return the
+first operand, while SSE2 `minps`/`maxps` and `pin_core::fmath` return the second. A native
+check with `pmin`/`pmax` semantics reproduces `b968422b2e284151` exactly. `EXPECTED_GLAM_OPS`
+embeds the native value.
+
+**Rationale:** The self-test checks that the browser computes the simulation's bits, and the
+simulation uses `fmath`, not glam's SIMD `min`/`max`. The portable code gives the same bits on
+x86_64, aarch64 (the macOS CI runs the native tests) and wasm32 with or without `simd128`. Using
+glam's SIMD types directly would fail the native test on aarch64 (NEON).
+
+**Alternatives:**
+- Use glam `Vec4`/`Mat4`/`Quat` operators as the spike did. Rejected: the bits differ per target
+  (NEON), and the simulation bans those types.
+- Embed the spike's `vec4_min_max`. Rejected: no native build gives it.
+
+## #179 KP-085 — glam_ops dependencies
+
+**Decision:** `pin_web` gains the normal dependencies `pin_physics` (path), `glam` and `libm`
+(workspace pins). These are in addition to the `pin_input` dev-dependency that the brief allows.
+
+**Rationale:** The operation digests have to run the simulation's own math, and `pin_web` cannot
+reach `pin_physics::quat_ops`, glam `Vec3` or `libm` any other way. `pin_sim` does not re-export
+them. All three crates were already in `pin_web`'s dependency graph through `pin_sim`, at the same
+pins, so no new crate enters the build and only `Cargo.lock`'s dependency list for `pin_web`
+changes.
+
+**Alternatives:** Re-implement every operation without glam or libm. Rejected: the check would
+then not exercise the code the simulation runs.
+
+## #179 KP-085 — self-test fixture and Lua stack check
+
+**Decision:** `src/selftest/fixture/` embeds the CI fixture bundle (`fixtures::replay_table_zip`)
+and its 10 000-tick input recording (`fixtures::ci_recording`). A native test regenerates both
+and asserts byte equality; `PIN_WEB_BLESS=1` rewrites them. `lua_cstack_check` re-runs case
+`cstack_pcall_nest` the way `headless::corpus` runs it (same plan, digest and fields) in
+`selftest::cstack`. The corpus runner and case table are private to `headless`, and running the
+whole 79-case corpus at page start would be too slow. Each of the two runs gets a fresh Lua
+state. A panic counts as `Fail`. A wasm trap is reported by the page script as `INSUFFICIENT`.
+
+**Rationale:** The self-test has to run without network or file access, and the byte-equality
+test keeps the embedded copy from drifting from the generator.
+
+**Alternatives:** Fetch the fixture at runtime. Rejected: that makes the self-test depend on the
+network.
+
+## #179 KP-085 tests — readings of the frame-loop contract the brief leaves open
+
+**Decision:** The independent spec tests (`crates/pin_web/tests/spec_web_frame*.rs`) and their
+model of the loop read the brief as follows. (1) `set_visible(_, now_ms)` with an invalid
+`now_ms` (NaN, infinite, negative) is a no-op for both `true` and `false`. (2) Hiding ends the
+throttle run and clears `too_slow()` as resuming does ("hide/resume also ends the run").
+(3) `ms_to_ns(-0.0)` is `Ok(0)`: only values below zero are negative, as for
+`validate_tick_count(-0.0) == Ok(0)`. (4) `inputs_refused()` counts full-queue refusals only;
+a bad stamp is an error, not a refusal. (5) On a paused frame the tests assert `paused`,
+`ticks_run == 0`, `dropped == 0`, `guard_stopped == false` and `too_slow == false`, not `owed`;
+`owed_total()` is not asserted. (6) The dual-stage threshold mode is pressed by an axis event of
+value 1.0 and released by 0.0 (both stages change in the same tick).
+
+**Rationale:** Each choice is the literal or nearest reading of the brief's text: "an invalid
+`now_ms` is ignored" names no direction; step 7 says hide and resume end the run; -0.0 is not
+below zero; the brief ties the refused counter to the full queue only; the brief defines `owed`
+for the guard and gives `owed_total` no formula.
+
+**Alternatives:** A pausing `set_visible(false, NaN)`, a hide that keeps the latch, or asserting
+`owed_total` as a running sum. Rejected: each adds a rule the brief does not state.
+
+## #179 KP-085 tests — self-test report and timing readings
+
+**Decision:** (1) `player_bundles_allowed()` is asserted for every combination in which `sim` and
+`glam_ops` are each `Pass` or `Fail` (allowed iff both pass and `lua_cstack` is not `Fail`). For
+`Skipped` `sim` or `glam_ops` (which `run` never produces), the tests assert only that a
+`lua_cstack` `Fail` refuses. (2) `summary()` contains ` -> refuse user bundles` exactly when
+`player_bundles_allowed()` is false, and contains `NO_JIT_MESSAGE` exactly when `supported()` is
+false. (3) The fake clock for `run` returns 0 on its first read and the jump on every later read,
+so the fixture's elapsed time is the jump.
+
+**Rationale:** The brief says "false when lua_cstack is Fail, or sim or glam_ops fail" without
+covering `Skipped` for those two. A summary that claimed refusal or no JIT in the opposite case
+would mislead the page. The brief computes `us_per_tick` from "the fixture timing through
+`clock`", and the fixture is the first timed check.
+
+**Alternatives:** Treat `Skipped` as a failure for `sim` and `glam_ops`, or use a clock that
+advances on every read. Rejected: the first is not in the brief, and the second would tie the
+test to the number of reads `run` makes.
+
+## #179 KP-085 — vec4_min_max reference re-measured on main
+
+**Decision:** The `vec4_min_max` reference in `req_web_009_glam_ops_match_spike_reference` is
+`2865c280c17f7e51`, not the spike's `b968422b2e284151`. The other 14 spike constants are
+unchanged and the comparison is as strict as before.
+
+**Rationale:** The spike's value came from the wasm `pmin`/`pmax` tie behaviour of glam's SIMD
+min/max. The sim takes min/max through `pin_core::fmath` (R3), which is portable. Measured on
+main, native x86_64 gives `2865c280c17f7e51`, and the wasm32 build (simd128, release, lua and
+wasmi) under Node 22 reports `selftest PASS ... glam_ops=ok`, so it computes the same value.
+Issue #179 says spike hashes are re-generated on current main before use.
+
+**Alternatives:** Keep the spike value, which fails on both native and wasm32 because the spike
+measured a different min/max. Or loosen the comparison for this one case. Rejected: it would
+hide a real change in what is measured.
+
+## #179 KP-085 — pin_web loop tests share two test binaries
+
+**Decision:** The six large pin_web test files of #179 become two test binaries: `crates/pin_web/tests/impl_web_loop/` (Implementer: `frame`, `frame_guard`, `selftest` modules) and `crates/pin_web/tests/spec_web_loop/` (Independent Tester, same modules). The single `#[global_allocator]` (`pin_sim::alloc_guard::CountingAlloc`) is declared once per binary in `main.rs`; the allocation counters are thread-local, so the tests keep their counting semantics. The two roles stay in separate binaries (R9/P5). The `*_node` targets are unchanged.
+
+**Rationale:** The `core-tests` runner disk is limited and each pin_web test binary is about 500 MB in the test profile (it statically links pin_sim, Lua and wasmi). PR #345 added six of them and `core-tests (x86_64-unknown-linux-gnu)` failed with "No space left on device" while linking; main passes.
+
+**Alternatives:** CI disk cleanup or lower test-profile debuginfo in `ci.yml`: outside this issue's owned paths, filed separately.
+
+## #347 KP-151 — core-tests disk headroom
+
+**Decision:** In the Linux `core-tests` job, add a `Free disk space (Linux)` step as the first step after checkout (same rm list as the `gpu-tests-cross` step from #200: Android, .NET, GHC, ghcup, Swift, Boost, CodeQL), and set `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to `line-tables-only` in the job `env:` (the #205 precedent). Add labelled `df -h /` and `du -sh target` reports before the workspace test step, right after it (`if: always()`) and after the last step (`if: always()`). No test, flag or step is removed or moved. The CI-measured free-space margin is not yet known: the Orchestrator adds it from the PR's `core-tests (x86_64-unknown-linux-gnu)` log.
+
+**Rationale:** Main run 47526280652 ran out of disk (87 MB free) and a doctest link died with `ld terminated with signal 7 [Bus error]`; PR #329 hit the same twice and PR #345 failed with `No space left on device`. Each `pin_web` integration test binary is about 500 MB in the test profile (pin_sim, Lua, wasmi), more are coming, and the rust-cache save on `main` needs room too. Removing unused preinstalled toolchains frees several GB with no effect on the build. Line tables keep file and line in backtraces (`RUST_BACKTRACE=1` stays useful) and drop variable-level debug info; a search of `crates/` and `tests/` found no test that asserts on DWARF. Opt-level and Cargo.toml are untouched, so numerics are unchanged. Known side effect: Swatinem/rust-cache folds `CARGO_*` env vars into its cache key, so the first run is a cold build, and PR runs restore only the `main`-saved cache, so PR runs stay cold until the first `main` run saves the new cache. The job has `timeout-minutes: 45`; the cold-build time seen in CI should be checked against it.
+
+**Alternatives:** `debug = 0` (loses file and line in backtraces); splitting the `pin_web` tests into another job (moves tests out of the job, more CI cost); a bigger runner (cost, and a configuration the owner must provide); `cargo clean` between steps (loses reuse and slows the job); sharing test binaries as #179 did (already applied to two binaries and does not scale to later web units). `CARGO_PROFILE_TEST_DEBUG=0` and an intermediate `cargo clean` remain options if the CI margin is under about 3 GB free after the tests.
+## #281 — Gate- and diverter-bound walls are drawn once; a diverter's blade is its rest set
+
+**Decision:**
+- **Mech-bound walls.** A layout wall `walls[i]` that a gate or diverter of the base table binds (`parts::binds_collider`, through the one helper `parts::is_mech_bound` / `parts::binding_mechs`, which skips `tablegen:backbox.*` mechs) gets no static `visual:walls[i]` node (nor any `visual:walls[i]#...` detail). Its collider node is emitted unchanged. The mech's moving `mech:<id>.flap` / `.blade` node is its only drawing, so an open gate no longer shows the closed wall. Only walls are covered: a post or guide bound to a mech the same way still gets its static visual (not in the brief's scope; an open risk).
+- **Rest set.** New `parts::rest_collider(kind, id, name)`: the bound colliders pin_sim enables at rest. For a gate this is `<id>` and `<id>.on`, the same set as before. For a diverter it is `<id>.off` only. pin_sim (`load::bound_colliders`) puts `<id>` and `<id>.on` in a diverter's on set, disables them at load and enables them only while the diverter is on, so they are the active state. This adopts alternative (a) of "#106 — Gate and diverter contact surfaces". The diverter's `blade` copies the rest-set colliders only. `binds_collider` keeps its meaning and still drives the validator's "bound" test.
+- **Flush fallback.** With no rest-set collider (a diverter with only `.on` or bare `<id>` colliders, or none), the blade is the existing flush plate. The ball passes freely there at rest, so nothing taller may be drawn (REQ-VIS-006). The moving `blade` node is kept so the renderer can still bind slot `i`. Known limitation: the active-state blade (the `.on` colliders, solid while the diverter is on) is not drawn at all, because a moving node can only be transformed, not swapped for another mesh.
+- **Bracket.** The gate's static `visual:mech:<id>#bracket` is flush hardware: two 0.2 mm plates at the flap's ends, off the wall line. It is not a drawing of the wall, so it stays. "Exactly one drawn node covering the wall" counts nodes above flush over the wall, and only the moving flap is there.
+- **Validator, no new rule.** No `VisualRule` variant is added (existing tests match the enum exhaustively). A mech-bound `walls[i]` is drawn by its mech's nodes: it is not `UndrawnCollider` for lacking `visual:walls[i]`. When no binding mech has any node, the wall is undrawn, and it is reported once: as the mech's own `UndrawnCollider` (`mech:<id>`, `table.toml`, `mechs[i]`), with no second finding for `walls[i]`. A static `visual:walls[i]` or `visual:walls[i]#...` drawn for it is one `ColliderVisualMismatch` per offending node: part `walls[i]`, the glb, `meshes[k]` of that node, and a message naming the node, the mech id and kind and "drawn by the mech". A diverter's footprint target is the union of its rest-set colliders. With none, no contact-bounds match is demanded and only the flush-or-inside check runs (against the rest set, so everything must be flush). A gate's footprint is unchanged. The pass-through rule (REQ-VIS-006) still counts a mech-bound wall as drawn when its mech has a node.
+- **Goldens.** The #106 sim-neutrality golden `tests/fixtures/mech_kit/main_nodes.digests` and the Feature Lab bundle digest `tests/fixtures/feature_lab_bundle.digests` recorded the generator's output with the duplicate `visual:walls[16]` node. In `main_nodes.digests` the one `feature_lab ... visual:walls[16]` line is removed and the later feature_lab indices shift down by one; every other name and digest is unchanged. In `feature_lab_bundle.digests` the `playfield.glb` line is updated (262400 bytes to 261616); every other file, including `table.toml`, is unchanged. `parts_kit_cli.rs` `req_vis_001_shipped_tables_draw_every_collider`, which demanded `visual:walls[i]` for every wall, now demands, for a mech-bound wall, no static visual and a `mech:<id>.<part>` node. No collider, `table.toml` or other node changes.
+
+**Rationale:** Issue #281 and REQ-VIS-001 / REQ-VIS-002 / REQ-VIS-006: what is drawn must be where the simulation has it on every frame. A static copy of a gate wall contradicts an open gate. A blade drawn from the `.on` colliders stands where the ball passes at rest. Keeping `binds_collider` unchanged leaves the validator's "bound" test and the duplicate-visual finding covering every collider pin_sim attaches to the mech.
+
+**Alternatives:**
+- (a) Keep the static wall visual and hide it at run time. That needs a renderer change, and the static node would still be drawn by every other consumer of the glb.
+- (b) Draw the diverter's `.on` colliders as a second moving node. The slot convention gives every mech one slot and one rest transform, and the `.on` set is not where the blade is at rest.
+- (c) A new `VisualRule::MechBoundStaticVisual`. Rejected: the brief forbids a new variant, and the finding is a collider/visual disagreement.
+- (d) Also cover posts and guides bound to a mech. This is out of scope for #281 and left as an open risk.
+
+**Open risk:** a diverter with no script `DiverterId` (no `diverter` coil binding in the loaded table) keeps all of its bound colliders enabled in pin_sim, including `<id>` and `<id>.on`. The generator cannot see that from `table.toml` alone, so it still draws only the `.off` set (or a flush plate) for such a diverter, and a solid `.on` collider would be undrawn at rest.
+
+## #281 Fixer 1 — Feature Lab bundle digest and pin_web recordings re-baselined after merging #333
+
+**Decision:** After merging origin/main (which brought #333 / KP-125) into the #281 branch, the
+`playfield.glb 261616 1ab2c39f6d756f7f` line in
+`crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` is correct and stays unchanged:
+#333 did not alter the glb, so main's `262400 5164f93e93261583` is the pre-#281 glb with the
+static `visual:walls[16]` node, and the branch's built value is the post-#281 one. `cargo test -p
+pin_tablegen` passes (650 tests, 0 failed) with no digest edit. Only the three
+`crates/pin_web/tests/fixtures/recordings/feature_lab_{bot60,mb8,pat60}.khzrec` files were stale:
+regenerated with `cargo run -p pin_web --bin pin_web_fixtures -- --regenerate
+crates/pin_web/tests/fixtures/recordings`. A byte comparison of old vs new shows only the 8 header
+bytes at offsets 21-26 and 28 (the table hash) and the final 8 bytes (the trailing hash) differ; file
+sizes and every input and tick payload byte are identical. The feature_lab goldens were not
+touched and still pass, so simulation output is unchanged (R3). Other recordings and goldens were not
+changed. `cargo test -p pin_web --all-targets` ran twice (91 passed, 0 failed each) with no further
+file changes; `cargo fmt --all --check` is clean.
+
+**Rationale:** The recordings embed the bundle hash, which changed because #281 removed the static
+walls node from the generated glb; the unchanged goldens prove the physics trace is the same.
+
+**Alternatives:** Blessing goldens (rejected, not needed and would hide a real sim change);
+editing the digest line to main's value (rejected, it would fail the byte-identity test).
+
+
+## Process — No prompting actions in unattended sessions
+
+**Decision:** Agents never archive, delete or interrupt a session, never create, fire, update or delete a scheduled task, never delete a branch, and never reset, rebase, clean, tag or force-push. `.claude/settings.json` moves these from `ask` to `deny` (and denies the matching remote-session tools), and allows routine git and `gh` commands, so scheduled-task sessions never stop at a permission prompt. Gate close-out leaves `review-base/*` and `review/*` branches in place instead of deleting them (PROCESS.md P1 "Unattended sessions", P6 "Gate reviews" steps 6 and 7).
+
+**Rationale:** Scheduled-task sessions kept asking the owner to approve session deletions and git operations, and an unattended session waits on every prompt (R8). Deny fails at once, so the agent continues without the step; nothing in the process needs any of these actions. The leftover branches are inert, and the repository already deletes merged `issue/` branches.
+
+**Alternatives:** Keep `ask` (stalls unattended runs) or allow the actions (removes the guard against history rewrites and lost work). Rejected.
 
 ## #246 — Latency trace stall window bounded by the scheduler batch
 

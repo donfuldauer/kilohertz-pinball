@@ -208,8 +208,8 @@ When all applicable conditions hold:
   step 7, or for a missed gate step 6 ("Missed gate") (first close every review PR of the gate,
   each area PR of a split missed gate included, without merging and with a comment,
   `gh pr close <R> --comment "<approval and reviewed head>"`, which on a missed gate also links
-  the review fix PRs; only then delete `review-base/<gate>` and the `review/<gate>-*` branches,
-  leaving them if the proxy refuses; for a missed gate, commit the gate's RUN_LOG row with
+  the review fix PRs; leave `review-base/<gate>` and the `review/<gate>-*` branches in place (never
+  delete a branch); for a missed gate, commit the gate's RUN_LOG row with
   `reviewed <reviewed head sha>`, the commit CodeRabbit last approved, on a fresh branch off
   `main` through an ordinary documentation-only PR, and the phase-gate row once the P5 phase
   gate on `main` is green, with the next PR).

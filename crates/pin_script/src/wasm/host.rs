@@ -385,7 +385,7 @@ mod tests {
             ("0", ""),
             (
                 "300",
-                "(table 0 funcref) (table 9 funcref) (table 3 externref)",
+                "(table 0 funcref) (table 9 funcref) (table 3 funcref)",
             ),
             ("1 2", "(table 65537 funcref)"),
             ("17", "(table 4 8 funcref)"),
@@ -406,6 +406,14 @@ mod tests {
                 theirs.max_initial_table_size
             );
         }
+        // REQ-WEB-006 / D10 (#316 KP-143): an externref table is refused
+        // with the fixed error.
+        let wat = format!("(module {} (table 3 externref))", entry.replace("MEM", "1"));
+        let bin = wat::parse_str(&wat).unwrap();
+        assert_eq!(
+            super::super::abi::check_module(&bin).unwrap_err(),
+            ScriptError::Load("module uses externref (not supported)".into())
+        );
     }
 
     /// SPEC §3.4: `id_of` works in the start function (memory read through
