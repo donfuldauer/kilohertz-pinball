@@ -7,6 +7,9 @@
 # lines re-baselined from the same (unchanged) generator on the fixed tables/<name> sources.
 # #328 (Gate A2 A2.3b, constants only): the sky_deck table.toml line and its lower-flipper
 # and inlane-wall nodes re-baselined the same way after the lower-flipper geometry change.
+# #281 (KP-130, mech-bound walls drawn once): the feature_lab line of `visual:walls[16]` (the
+# gate-bound wall's static copy, no longer generated) removed and the later feature_lab node
+# indices shifted down by one; every name and digest is unchanged.
 mech_kit table.toml 4763 feb12471452fc3db
 mech_kit node 0 floor 0187673fd508dc00
 mech_kit node 1 walls[0] 7b4a4eb3314b51dd
@@ -152,15 +155,14 @@ feature_lab node 32 visual:walls[12] 64631b01e16c3d7f
 feature_lab node 33 visual:walls[13] 0e787d591eb4f11c
 feature_lab node 34 visual:walls[14] a5605930973cf5e5
 feature_lab node 35 visual:walls[15] 082a4a3e34c59c7e
-feature_lab node 36 visual:walls[16] 3850f924fb84bc8b
-feature_lab node 37 visual:tablegen:lanes[0].left 14a5c5fc564b1573
-feature_lab node 38 visual:tablegen:lanes[0].right 63edbcb098e19364
-feature_lab node 39 visual:flipper:lower_left 64894b6192757202
-feature_lab node 40 visual:flipper:lower_left#rubber ae7746b8c87dea41
-feature_lab node 41 visual:flipper:lower_left#shaft 01144e00a612aab2
-feature_lab node 42 visual:flipper:lower_right cece68f42d9feeb7
-feature_lab node 43 visual:flipper:lower_right#rubber 97148bffc804f0b4
-feature_lab node 44 visual:flipper:lower_right#shaft bb9b11e6872305c4
+feature_lab node 36 visual:tablegen:lanes[0].left 14a5c5fc564b1573
+feature_lab node 37 visual:tablegen:lanes[0].right 63edbcb098e19364
+feature_lab node 38 visual:flipper:lower_left 64894b6192757202
+feature_lab node 39 visual:flipper:lower_left#rubber ae7746b8c87dea41
+feature_lab node 40 visual:flipper:lower_left#shaft 01144e00a612aab2
+feature_lab node 41 visual:flipper:lower_right cece68f42d9feeb7
+feature_lab node 42 visual:flipper:lower_right#rubber 97148bffc804f0b4
+feature_lab node 43 visual:flipper:lower_right#shaft bb9b11e6872305c4
 greybox table.toml 12716 cfb62a066becd47c
 greybox node 0 floor 0187673fd508dc00
 greybox node 1 decks[0] bc2565ff6d57908e
