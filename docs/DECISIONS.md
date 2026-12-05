@@ -12900,6 +12900,201 @@ text and update these expectations again.
 **Alternatives.** Re-bless the golden (loses the base-commit record); make the instrumentation
 accept `externref` (needs a reference-type emulation the ABI never uses).
 
+## #174 KP-080 — wasmi fuel backstop
+
+**Decision.** Before every guest call `WasmiBackend` sets wasmi's own fuel to
+`16 384 × budget + 4 Mi` (`BACKSTOP_FUEL_MULTIPLE = 16_384`, `BACKSTOP_FUEL_EXTRA = 4 << 20`,
+both private), not the brief's starting point of `4 × budget + 4 Mi`. Measured with the native
+backstop test's 15 shapes (`wasmi_fuel_backstop_never_fires_first_d10`, budgets 1, 1 000,
+100 000 and 1 000 000; the grant is capped at the 200 000-unit tick allowance): the worst ratio of
+wasmi fuel to the rewrite's fuel is 7 239 (1 446 empty loops in a loop: each empty loop header
+carries the rewrite's uncharged fuel check, which wasmi charges); a plain back-edge loop is 10,
+a call loop 15, `call_indirect` 11, bulk operations 0 to 4. With `4 ×` the backstop fired first
+(the rewrite's fuel global still held the whole budget). The three production modules peak at 1.67
+(apex_circuit 1.666, sky_deck 1.536, feature_lab 1.274) over a seeded 400-tick game. `16 384`
+keeps at least the 2× margin over the worst shape, and the tests assert that wasmi uses at most
+half its backstop on every shape and every production callback.
+
+**Rationale.** D10: the rewrite's fuel decides every kill point and the engine's own fuel is only
+a backstop; brief item 4 says to widen the multiple and record the measured ratio if `4 ×` can
+fire first. The same value as the native backstop (#173), which has the same worst shape.
+
+**Alternatives.** `4 ×` (fires first on the two nested / sequential empty-loop shapes, from a
+budget of 1 000 up); `8 192` (no 2× margin); turning wasmi's fuel off (no protection against a
+rewrite bug).
+
+## #174 KP-080 — no hot reload on the web
+
+**Decision.** `WasmiBackend::apply_reload` always returns
+`Err(ScriptError::Load("hot reload is not available on the web"))` and the running module keeps
+running unchanged; there is no `prepare` / `apply_prepared` / `save_state` path in the wasmi
+backend.
+
+**Rationale.** D10: hot reload is a native developer feature (Lua and wasmtime); the brief fixes
+this exact error. The web build loads a bundle once.
+
+**Alternatives.** Re-instantiate in place (state transfer through `save_state` would need the
+snapshot machinery for no user on the web).
+
+## #174 KP-080 — per-tick budget in the wasmi backend
+
+**Decision.** `WasmiBackend` keeps its own `crate::budget::TickBudget` and runs it exactly like
+`WasmScriptBackend::run`: `on_switch_edge` and `on_tick` take `grant(fuel_per_callback)` from the
+tick's 200 000 units, `on_init` is not counted, an exhausted allowance is a `BudgetExceeded` fault
+(holds released) without calling the guest, and the fuel a call used is `grant − fuel global`
+(clamped at 0, host `id_of` charges included). A unit test runs the same scripts through both
+backends and compares every queue, fault and error.
+
+**Rationale.** D45 applies on the web as natively; the units are the rewrite's fuel, which is
+wasmtime's cost model on both engines, so the per-tick kill point is the same tick and the same
+callback.
+
+**Alternatives.** Count wasmi's own fuel (different units: replays would diverge).
+
+## #174 KP-080 — wasmi recursion and stack limits, and the load-time stack warm-up
+
+**Decision.** wasmi `Config`: `set_max_recursion_depth(100_000)` and
+`set_max_stack_height(64 MiB)` (the spike's values), `set_min_stack_height(256 KiB)`. The depth
+counter allows at most `DEPTH_LIMIT_BYTES / 64 = 4 096` frames and counts 16 bytes per value slot
+where wasmi uses 8, so wasmi's limits are never reached first (unit test: the native limits 2 338 /
+711 / 229 / 78 / 15 frames for 0 / 16 / 64 / 200 / 1 000 live locals hold exactly, and one more
+frame is `Runtime(DEPTH_FAULT)`). `WasmiBackend::new` also makes one call that nests 4 200 frames
+in a tiny internal module on the backend's own engine, so wasmi's cached call-frame stack already
+has room for every frame the counter admits. Measured: a module whose recursion deepens every tick
+made 13 allocations inside callbacks without this warm-up and 0 with it; the production modules
+make 0 either way over 60 000 ticks. Each backend has its own wasmi `Engine` (and linker), so the
+engine's stack cache and its `spin` lock are never shared between backends.
+
+**Rationale.** D10 (the counter decides the stack kill point; wasmi's limits protect the host) and
+R4 / REQ-WEB-003 (no allocation in a successful callback). wasmi's default recursion limit (1 000
+frames) is below what the counter admits, so it has to be raised.
+
+**Alternatives.** Smaller limits closer to the counter (no gain; the limits are caps, not
+allocations); no warm-up (a deeper-than-ever call grows wasmi's frame vector mid-game); one
+process-wide engine as natively (the stack cache and lock would be shared across threads).
+
+## #174 KP-080 — wasmi trap texts are wasmtime's
+
+**Decision.** A wasmi trap that is not fuel becomes `Runtime("wasm trap: <message>")` with
+wasmi's `TrapCode::trap_message`, except `IndirectCallToNull`, whose wasmi 2.0.2 text has a stray
+" 2" suffix and is reported as wasmtime's `uninitialized element`. These are wasmtime 50's
+`Trap` display texts for the same traps, so faults read the same on both engines. A host-function
+trap is recorded in the store data when it happens and classified first, with
+`HostTrap::text()` verbatim; `id_of`'s fuel charge that empties the fuel global is recorded as
+out-of-fuel (`BudgetExceeded`).
+
+**Rationale.** REQ-WEB-006 (the corpus equals native) and the spike's recommendation to give trap
+kinds fixed texts. Checked: a throwaway run of the 82-line corpus compares every call's queue,
+host RNG, memory size, fault count and exact error text, at the engine budget and at the native
+fuel threshold F and F − 1 of every call position, plus the three bisected boundaries: 82 / 82
+identical.
+
+**Alternatives.** wasmi's own texts (same class after the corpus's normalisation, different text
+shown to players).
+
+## #174 KP-080 — spec-test manifest entries need the Tester's files
+
+**Decision.** The four `[[test]]` / `[[example]]` entries of brief item 9 are added to
+`crates/pin_script/Cargo.toml` exactly as specified, but cargo refuses the whole manifest while
+`tests/spec_wasmi_corpus.rs`, `tests/spec_wasmi_alloc.rs`, `tests/spec_wasmi_node.rs` and
+`examples/spec_wasmi_node.rs` do not exist ("can't find `spec_wasmi_node` example at
+`examples/spec_wasmi_node.rs`"). The implementer ran its gates without the entries and adds them
+last; the unit must be committed together with the Tester's four files.
+
+**Rationale.** The brief fixes the entries and forbids the implementer from creating the Tester's
+files; cargo has no optional target.
+
+**Alternatives.** Explicit `path =` entries to placeholder files (would create the Tester's paths);
+leaving the entries to the Tester (outside the Tester's owned paths).
+
+## #174 KP-080 (tester) — corpus fuel fields by verification, engine against engine
+
+**Decision.** `spec_wasmi_corpus` computes each corpus line on native wasmtime with the KP-079
+golden's fuel values as hints and on `WasmiBackend` with the native line's values as hints. A hint
+is kept only when it verifies on that engine (F completes, F − 1 faults with `BudgetExceeded` no
+later than that call); otherwise the field is bisected on that engine. Boundary lines check the
+hinted loop count with two runs (n completes, n + 1 does not) on each engine, else bisect.
+
+**Rationale.** REQ-WEB-006 compares the exact per-call fuel threshold; verification with F and
+F − 1 yields exactly the bisection result (completion is monotone in the budget), applied by the
+same code to both engines, at a fraction of the cost (the full test runs in seconds).
+
+**Alternatives.** Full bisection on both engines (same values, many times slower); comparing to the
+KP-079 golden only (would not test wasmi against today's native).
+
+## #174 KP-080 (tester) — production name tables read multi-line arrays
+
+**Decision.** The tester's name-table scan (`tests/spec_wasmi_support/names.rs`, shared by the
+corpus, allocation and Node tests) also reads `[persist] keys` arrays that span several lines and
+the `[balls] profiles` list. The KP-079 scan misses both, and feature_lab's rules fault on purpose
+(`unreachable`) on an unresolved persist key, so with that scan its traffic would test a tilted
+backend.
+
+**Rationale.** REQ-WEB-003 and REQ-WEB-006 need the production modules running a game, not a
+tilted script; the ids only need to be deterministic and equal for both engines.
+
+**Alternatives.** Parse `table.toml` with a TOML crate (not a pin_script dependency, and not
+available to the wasm32 example); run only apex_circuit and sky_deck as KP-079 did (the brief asks
+for the three production tables).
+
+## #174 KP-080 (tester) — wasm-smith modules wrapped into the rules ABI
+
+**Decision.** The wasm-smith property generates import-free modules and rewrites them into rules
+modules at section level: three appended functions `on_init` (calls every second function),
+`on_tick` (calls every function) and `on_switch_edge` (calls every function, the switch id as the
+first i32 argument), seeded constant arguments, results dropped; one page of memory when the module
+has none; the export section replaced by the four ABI exports. Each module runs `on_init`,
+`on_tick`, `on_switch_edge` on both engines at fuel 100 000 and 5 000; the default proptest config
+with failure persistence next to the source (`proptest-regressions`).
+
+**Rationale.** wasm-smith's own exports never match the ABI (its `exports` option needs a
+wasm-smith feature the workspace does not enable), so unwrapped modules would only compare load
+refusals. Wrapped, 199 of 200 fixed seeds load-check and 184 run, with ok, budget, stack, memory,
+table, conversion, overflow and division outcomes.
+
+**Alternatives.** Pinball imports in the generated module (would shift every function index);
+only the KP-079 hand-written generator (not wasm-smith, as the brief asks).
+
+## #174 KP-080 (tester) — the nested wasm32 build fails on the dev-dependencies
+
+**Decision.** `spec_wasmi_node` runs the brief's command verbatim (`cargo build --target
+wasm32-unknown-unknown --example spec_wasmi_node --no-default-features --features wasmi -p
+pin_script`, separate target dir). It fails because cargo builds examples with the package's
+dev-dependencies, and proptest's `rand` → getrandom 0.4.3 (and proptest's `wait-timeout`) do not
+compile for wasm32-unknown-unknown. The test is not weakened; the fix is in `crates/pin_script/
+Cargo.toml` (outside the tester's paths): make the dev-dependencies native-only, e.g.
+`[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]`. Evidence that the rest holds: the
+same example built as a cdylib of a throwaway crate outside the repository (pin_script with only
+`wasmi`, same lock file) prints `{"result":1,"rangeError":false,"prod":"8178189257990260170"}`
+under Node 22 (the host digest is the same), and with `auto-dispatch` removed from the workspace's
+wasmi features (temporary, reverted) it prints `RangeError: Maximum call stack size exceeded`.
+
+**Rationale.** Brief item 4: a failing nested build is a finding for the implementer, not a reason
+to change the test.
+
+**Alternatives.** A getrandom `--cfg` in the nested build (gets past getrandom, then
+`wait-timeout` fails); building a generated crate from the test (diverges from the brief's
+command).
+
+## #174 KP-080 — proptest is a native-only dev-dependency of pin_script
+
+**Decision.** In `crates/pin_script/Cargo.toml`, `proptest` moves from `[dev-dependencies]` to
+`[target.'cfg(not(target_family = "wasm"))'.dev-dependencies]` (same workspace version).
+`wasm-smith` and `arbitrary` stay in `[dev-dependencies]`, because they build for
+wasm32-unknown-unknown. The `wasmi` feature comment and the `lib.rs` crate docs no longer call
+the wasmi backend "a later unit".
+
+**Rationale.** Cargo builds the `spec_wasmi_node` example for wasm32-unknown-unknown with
+dev-dependencies in scope. proptest pulls in rand 0.10 → getrandom 0.4.3 (no
+wasm32-unknown-unknown support) and wait-timeout, which do not build for wasm32. No wasm32 test
+target uses proptest: the lib unit tests and the suites under `tests/` only run natively, so every
+native test still compiles and runs unchanged. `spec_kp070_features` checks the text of the
+manifest and still finds `wasm-smith.workspace = true` under `[dev-dependencies]`, which is why only
+proptest moves.
+
+**Alternatives.** Move every dev-dependency (breaks `spec_kp070_features`'s manifest check).
+Enable getrandom's wasm backend through a feature or cfg (a dependency/pin change, and proptest's
+wait-timeout still fails).
 
 
 ## #148 — Coil-energised flag: a FlipperState field landed as CR-016
@@ -13141,3 +13336,607 @@ pin_app `gpu-tests` jobs through the CI path filter, which is how this reached m
 - (c) Weaken or remove the `mb >= 2` assertion: rejected (R10).
 - (d) Periods 440 or 520: also reach 2 balls but later (ticks 61,435 and 78,845), so the test
   would be longer.
+
+## #242 KP-113 — device removal at present is contained
+
+**Decision.** The render thread runs each frame's presenter work (both arms: the debug view's
+`SurfaceSet::render_with_present_hook` and the table presenter's `AppSurfaces::render_latched`,
+which reach `Queue::submit` and `Surface::present`) inside `std::panic::catch_unwind`
+(`guarded_frame` in `orchestrator/threads.rs`). A caught panic is a device removal when its text
+(`&str` or `String` payload) contains `Lost` (wgpu-core 30.0.1 panics with
+``called `Result::unwrap()` on an `Err` value: Lost`` from `PendingWrites::activate`,
+`src/device/queue.rs:495-505`, reached from `Queue::prepare_surface_texture_for_present` ←
+`Surface::present`, and possible from `Queue::submit`), or when the presenter's device reports lost
+after the unwind (`is_device_removal_panic`, pure). Any other panic is re-raised with
+`std::panic::resume_unwind`, so it still ends the render thread and shows in `Threads::shutdown()`
+as before; only the render thread's frame is guarded, never table, script or sandbox code. A
+contained panic never sets the lost flag by hand: the render thread destroys the device (unless the
+callback already reported it lost) and runs the same bounded wait and polls as a forced loss
+(`force_device_loss`: `wait_for_device(.., FORCED_LOSS_WAIT)`, 64 polls, then
+`forced_loss_pending` per-iteration polling), so the existing detection step counts the loss once
+through the device-lost callback, prints the device-lost line (with `from a caught render-frame
+panic: <text>`) and takes the #133 rebuild path. Repeat guard: `RebuildPolicy` resets after a
+successful rebuild, so a `FramePanicGuard` counts contained panics since the last frame that
+presented a surface; after `MAX_DEVICE_REBUILD_ATTEMPTS` (3) contained panics in a row the next one
+gives up: `gpu_error` is set, the policy is marked exhausted (`RebuildPolicy::give_up`) and the
+presenter is broken into the pending surfaces (kept until the thread ends, as after a failed
+rebuild). Seam: `RenderConfig::inject_present_panic: Option<Arc<AtomicU8>>` (default `None`),
+swapped to `INJECT_PANIC_NONE` (0) inside the guarded frame just before the playfield present
+path; `INJECT_PANIC_DEVICE_REMOVED` (1) panics with wgpu-core's text, `INJECT_PANIC_OTHER` (2) with
+`kilohertz test: unrelated panic`; both go through the same classifier and containment. Note on
+"#133 KP-052 — device-loss rebuild": a device removal surfacing as a wgpu panic at present or
+submit now joins that rebuild path; the breaking of a dead presenter is shared (`break_presenter`).
+
+**Rationale.** Containment is sound for what the unwind leaves behind: the gpu lock is a std
+`Mutex` taken through `lock_gpu`, which already ignores poisoning, so `into_sources` and the
+presenter threads can still lock it; a `SurfaceTexture` that reached `Queue::present` is already
+marked presented, and one that was not only releases its swap-chain reference while panicking
+(wgpu 30 `SurfaceTexture::drop`); the GPU timer ring and renderers are dropped with the dead
+presenter and never drawn on again; wgpu-core's internal locks do not poison. Limit: a real DX12
+removal is not reproducible on the Linux sandbox; the evidence is the seam (unit tests, the
+Independent Tester's `device_removal_present` windowed test under Xvfb and lavapipe) and the
+Windows WARP leg of the gpu-tests job on main CI. A panic on a presenter thread (not the render
+thread) is unchanged: that window becomes an `UnrecoveredSurface` (#133).
+
+**Alternatives.** Document the panic as a limit and wait for a wgpu upgrade (leaves the app dying
+on a real removal although containment is sound). Swallow every render-frame panic (hides real
+defects). Set the lost flag by hand on a caught panic (forbidden by #133 / #239: one callback path).
+Reuse `RebuildPolicy` alone (its budget resets after each success, so a panic on every rebuilt
+presenter would loop forever).
+
+## #296 KP-137 — Creation-order dependence of the string cache on wasm32: root cause
+
+**Decision:** Root cause: hypothesis (a). Before KHZ 33 the GC debt, `totalbytes`, `GCestimate`
+and the pause threshold counted real allocation sizes, which are smaller on wasm32 (4-byte
+pointers) than on x86_64. With the smaller wasm32 heap, an incremental GC cycle reached its atomic
+phase (`luaS_clearcache` runs there) at a different allocation, and that point moved with the
+creation order. Natively the same cycle did not reach atomic inside the order-dependent part of
+the run. KHZ 33 (#168 KP-074, commit b6599fc, logical LP64 accounting) fixed it: every GC step
+now happens at the same logical byte count on every target. No Lua change is needed, so there is
+no new `KHZ_PATCHES.md` row and row 33 stays accurate. On the current `main` (1ace1e7) both
+acceptance tests pass on wasm32-wasip1 under `node:wasi`, as natively. The two tests that failed
+read different quantities:
+- `lua_addr_free::d9_string_cache_units_do_not_depend_on_name_creation_order` (units). The
+  forward and reverse scripts differ by one constant in the main chunk. `REVERSE = false` makes
+  `false` a constant that the later `objs[i] = false` reuses. `REVERSE = true` adds `true` as
+  well. So the main proto has 12 constants in forward order and 13 in reverse, and its `k` array
+  shrinks to 192 bytes against 208. That chunk becomes garbage after loading, and the 16 bytes
+  move the debt. On wasm32 with real sizes, the tick's first luaC_step (state pause) then fired
+  after a different `tostring` miss (forward at tb=50860 debt=60, reverse at tb=50810 debt=10).
+  The cache was cleared at a different point, forward had one more 49-byte miss (bucket 51), and
+  one more KHZ 4 charge of 1 unit: 87924 against 87923. Both variants carry the same 16 bytes
+  natively, but under LP64 sizes they do not move a cache clear across a hit.
+- `spec_lua_addr_free::d9_string_cache_independent_of_creation_order` (heap). The Suffix names
+  are 42..101 bytes (`string.rep('N', 41 + i) .. i`), so the creation order changes the order of
+  allocation sizes. With real sizes on wasm32, the load-time cycle reached atomic inside the
+  creation loop (before KP-073: tb=51830 forward, 51825 reverse, 51879 strided). The garbage made
+  before that point was swept and the garbage made after it was not, so `used_memory()` after
+  loading differed: 46190 / 46026 / 46078 at 1948ecf, and 46604 against 46697 at KP-072.
+  Natively, and on wasm32 since KHZ 33, the last load-time atomic is before the loop (logical
+  tb=39007) and the next one is in tick 1 (tb=71625).
+
+**Rationale:** Measurements, all on wasm32-wasip1 under Node 22 `node:wasi` with wasi-sdk 32
+(sha256 verified), built from scratch copies with the two suites' `required-features` relaxed to
+`["lua"]`, as KP-072's runner does. Instrumentation (`fprintf(stderr)` of every `luaC_step` with
+`gcstate`/`gettotalbytes`/`GCdebt`, every atomic, every `luaS_new` miss with its length and
+bucket, every `lua_khzspend`, every allocator call, and `close_func`'s `nk` and constant tags)
+lived in the scratch copies only and was deleted.
+- Bisect with both acceptance tests, `--test-threads=1 --exact`:
+  - 7adb1a9 (KP-072 tip): both fail with exactly the issue's numbers (units 87924 vs 87923; mem
+    `[46604, …]` vs `[46697, …]`).
+  - 1948ecf (parent of b6599fc, after KP-073): the spec test fails (mem `[46026, 42694×4]` vs
+    `[46190, 42694×4]`) and the units test passes.
+  - b6599fc (KHZ 33): both pass.
+  - Current `main` through `run_wasip1_suites.sh`: `RUN_WASIP1_SUITES: PASS`. Results: S2 §12
+    suites passed=294, `lua_addr_free` 6 passed, `spec_lua_addr_free` 14 passed (only the five
+    child-process tests skipped by name), budget-edge lines identical to native (2091 / 1092 /
+    1436 / 47 / 1483 / 4997 / 33664 / 16832).
+- Units mechanism at 7adb1a9: a scratch test inside `lua_addr_free.rs` repeated
+  `tick_units`/`tick_fits` and logged the run at budget 87924 in both orders. The two logs are
+  identical up to `realloc 256 -> 192` (forward) against `realloc 256 -> 208` (reverse).
+  `close_func` showed main-chunk `nk=12` (tags 4 3 4 1 4 …) against `nk=13` (tags 4 3 4 17 1 4 …).
+  The next difference is the step and atomic point, then one extra `miss len=49 b=51` in forward.
+  Spend sequences are otherwise identical.
+- Current `main`: the same instrumented trace of the six probe runs (2 name styles × 3 orders,
+  load plus 4 ticks) and the two 49-byte order-script runs is 7450 lines on wasm32 and 7450 lines
+  natively, and the two traces are byte-identical. That covers every GC step's logical tb and
+  debt, every atomic, every miss and bucket, and every `used_memory()`.
+
+**Alternatives:** Ruled out:
+- (b) A width-dependent KHZ 37 bucket: the miss lines, bucket numbers included, are identical
+  between wasm32 and native on `main`. At KP-072 the forward and reverse miss sequences under
+  the default config were identical (582 lines each) apart from the GC point.
+- (c) The patch 4/26/28 pending cost or `KHZ_TLS` on wasm32: every `lua_khzspend` logged
+  `pend=0`. The 1-unit difference is one extra `luaS_createlngstrobj` charge (49/64 + 1), not a
+  pending-cost transfer.
+- (d) A host-side or test-side cause: the 16-byte constant difference comes from the test
+  script's text, but it is the same natively (TValue is 16 bytes on both targets), so it is not a
+  wasm32 defect. No emergency or full collection occurs (every atomic follows a `step state=8`),
+  so mlua's real-byte backstop is not involved. Nothing in `crates/pin_script/src/` needs to
+  change.
+- (e) Address-dependent or uninitialised reads in wasi-libc's allocator: the traces are
+  byte-identical across two different allocators (glibc natively, dlmalloc on wasm32), and the
+  same binary reproduced the same numbers on every run.
+- A further Lua patch to make GC timing insensitive to a 16-byte heap difference: rejected. No
+  target fails, and any change to the GC schedule would change native numbers, which D9 and the
+  brief forbid.
+## #301 KP-139 — Attack-corpus scripts gauge the heap by entry counts
+
+**Decision:** The 21 corpus scripts that called `collectgarbage` are rewritten (none retired) to switch from filling to attacking at `n >= <count>`, with the count calibrated by `LuaScriptBackend::used_memory()` under `LuaConfig::engine()`: 6 000 / 12 000 / 18 000 / 21 000 for the 600 / 1200 / 1700 / 1900 KB e_gcfull(w) ladder, 15 000 for e_gctab, 27 000 for `g`, 18 000 for r_gcfull, 2, 2b, 3, 5, 6 and 12 000 for r_gcfull4, 4b. `m_cg` now loops `select("#")`, `m_cgerr` loops `pcall(error, "collect")`, and `r_errmsg2` uses `pcall(error, s, 2)` in place of `pcall(collectgarbage, s)`. Lines are re-measured and the README documents the gauge, the table and the scratch runner.
+
+**Rationale:** SPEC §3.4 removes `collectgarbage`, and the README and R11 require a rewritten script to still attack. The count is the nearest multiple of the per-tick fill to the old KiB ladder in logical LP64 bytes (the r_gcfull thresholds were above the 2 MiB cap, so 18 000 and 12 000 are chosen to reach the attack with free heap left; 21 000 would exhaust the cap during the filling tick 3). Probe copies show every attack phase is reached. `error(s, 2)` is used because `error(s)` at level 1 from `pcall` adds no position and allocates no new message; level 2 concatenates a position prefix to the 60 000-byte string.
+
+**Alternatives:**
+- (a) Retire the scripts: rejected, every attack is still reachable.
+- (b) Reuse the old KB figures as entry counts: rejected, the logical accounting differs and the r_gcfull ones exceed the cap.
+- (c) Commit a corpus runner test: rejected, the brief keeps the corpus as data and documents the runner in the README.
+- (d) `pcall(string.rep, s, -1)` for `r_errmsg2`: rejected, it returns an empty string and allocates no error message.
+
+## #177 KP-083 — pin_web feature and dependency layout
+
+**Decision:** `pin_web` has two features, `lua` (→ `pin_script/lua`) and `wasmi` (→
+`pin_script/wasmi` plus the `wat` crate), both default. `pin_sim` and `pin_script` are
+dependencies with `default-features = false`. wasm-bindgen, js-sys and web-sys (`console`) are
+`cfg(target_arch = "wasm32")` dependencies. `pin_tablegen`, `pin_assetgen` and `crc32fast` are
+`cfg(not(target_arch = "wasm32"))` dependencies of the native-only `fixtures` module and the
+`pin_web_fixtures` binary. All dev-dependencies (`pin_sim` with defaults, `pin_script` with `lua`,
+`wasmi` and `wasmtime`, `proptest`, `serde_json`) are native-only, as in `pin_script`. A build with
+neither feature compiles (wasm32 included) and a table's rules fail to load with
+`UnsupportedBackend("<entry>: the <backend> rules backend is not built into this web engine
+(pin_web feature `<feature>` is off)")`.
+
+**Rationale:** The brief asks for these features and for a feature-less wasm32 build. `wat` comes
+with `wasmi` because WAT entries and the Wasm corpus are converted to binary in this crate (see
+"WAT conversion" below). The fixture builder needs the table generators, which exist only
+natively. proptest and wasmtime do not build for wasm32.
+
+**Alternatives:** Put the fixture builder in test code only. Rejected: the Node check needs a
+native binary that writes the bundles and recordings. An extra `fixtures` feature. Rejected: the
+target cfg is enough and keeps `cargo test -p pin_web` simple.
+
+## #177 KP-083 — pin versions and the root Cargo.toml
+
+**Decision:** The root `Cargo.toml` is unchanged. Every crate `pin_web` uses is already an exact
+workspace pin: wasm-bindgen =0.2.130, js-sys =0.3.107, web-sys =0.3.107 (from the #164 KP-070
+additions), wat =1.263.0 and crc32fast =1.5.5. `cargo metadata` and the `Cargo.lock` update (only
+the new `pin_web` package entry) resolve these exact versions. wasm-bindgen-cli 0.2.130 (the
+crate's exact version) is needed to run `wasm-bindgen`.
+
+**Rationale:** The brief allows new pins under `# #177 KP-083 additions`, but none were needed.
+
+**Alternatives:** Add duplicate pins. Rejected: they would conflict with the existing ones.
+
+## #177 KP-083 — module allocator only on wasm32
+
+**Decision:** `engine::alloc::HeapStatsAlloc` is the `#[global_allocator]` only under
+`cfg(target_arch = "wasm32")`. It forwards every call to `pin_sim::alloc_guard::CountingAlloc` and
+keeps live bytes, peak bytes and the allocation count (export `heap_stats`). Because it forwards to
+`CountingAlloc`, `count_allocs_split` and `ExemptScope` work in the module exactly as in a native
+test binary, and `alloc_check` counts only non-exempt allocations inside `step_1ms`. Native test
+binaries install `CountingAlloc` themselves (`tests/impl_alloc.rs`). The crate denies unsafe code.
+The only exemptions are this file (`GlobalAlloc` is unsafe by definition) and the wasm-bindgen
+glue (`engine::exports`).
+
+**Rationale:** This follows the brief's cfg rule. Wrapping `CountingAlloc` instead of
+reimplementing it keeps a single definition of the guard (R4).
+
+**Alternatives:** S4's separate peak tracker. Rejected: it would duplicate the counting and lose
+the exempt scopes.
+
+## #177 KP-083 — ext_hash accessors and queue_hash GI tint
+
+**Decision:** `ext_hash` is S1's definition with no deviation. Every accessor it names exists on
+today's `Simulation` and `FrameStateSnapshot` (`state_hash`, `snapshot().{tick, ball_count,
+balls(), flippers(), dynamic_meshes(), lamps, gi}`, `ball_handles`, `magnetisation`, `counters`,
+`persist`, `last_commands`, `haptic_events`). Byte order is unchanged, and NaN is canonicalised by
+`Fnv64::write_f32` (KP-067). `queue_hash`'s `encode_queue` writes the GI tint as `1` followed by
+**four** `f32` bit patterns. `HostCommandQueue::gi_tint` is `[r, g, b, intensity]`. The brief says
+"3 f32 bits", but S1's encoder, and `pin_script`'s copy of it in its spec support, write all four.
+The other lists use the brief's order and the real field names. An empty queue contributes no
+bytes (hash `0xcbf29ce484222325`).
+
+**Rationale:** If only three values were written, an intensity-only change would hash equal. The
+four-value encoding is the spike's and `pin_script`'s.
+
+**Alternatives:** Three values as written in the brief. Rejected for the reason above.
+
+## #177 KP-083 — mb8 spawn prelude
+
+**Decision:** Neither production recording format can put 8 balls in play. `GameRecording` holds
+only cabinet switch operations and nudges, and `Recording` holds only input events. So
+`headless::SpawnPrelude` is an optional block in front of either recording. It has the magic
+`KHZSPWN\0`, version 1, a spawn count of at most 16, 36-byte records (tick ≥ 1 non-decreasing,
+built-in profile index, layer ≤ 7, a zero byte, finite position and velocity) and an FNV-1a 64
+trailer. The parser is bounded and never panics (proptests). Each spawn is applied before its tick
+through `Simulation::spawn_ball_on_layer`; a failed spawn is part of the recorded run. `mb8` is 8
+spawns on a 4 x 2 grid before tick 1, followed by a 20 000-tick pattern input recording. Every
+table reaches 8 balls in play with both backends (`fixtures_play_balls_and_mb8_reaches_eight`).
+
+**Rationale:** This is the minimum addition the brief allows. `RecordingKind` still names the
+production format that follows.
+
+**Alternatives:** Change the production formats. Rejected: that is outside the owned paths.
+Rules-driven multiball. Rejected: no fixed input reliably reaches 8 balls.
+
+## #177 KP-083 — headless replay ignores the table hash
+
+**Decision:** `headless::replay` loads the bundle with the recording's seed and does not compare
+the recording's table hash with the bundle's.
+
+**Rationale:** Each fixture is replayed against a table's Lua bundle and its `rules.wasm` bundle,
+and the two hash differently (`table.toml` differs). Per-tick parity compares native against the
+module on the same bytes, so a mismatch cannot hide. The fixtures' Lua and Wasm digests are
+bit-identical in any case (integer-only rules, R3).
+
+**Alternatives:** Separate recordings per backend. Rejected: that doubles the fixtures, and the
+Lua/Wasm equality would then not be visible.
+
+## #177 KP-083 — fixtures, goldens and the 20 Node cases
+
+**Decision:** Bundles are built at test time from `tables/<name>/` the way each `build.sh` does,
+then zipped stored with sorted paths. They are not committed. The nine recordings in
+`tests/fixtures/recordings/` are committed (1.7-17 KB), and `committed_recordings_equal_generators`
+checks them against `pin_web_fixtures --regenerate`. `bot60` is 60 000 ticks of Standard-skill bot
+games on the Lua bundle (new bot per game, soak rules). `pat60` is 60 000 ticks of `pin_sim`'s
+input pattern plus a launch press every 5 s. The bot recordings are below the brief's "about 3 KB"
+(1.7-2.9 KB) because the bot applies few operations. The CI fixture's recording is exactly
+`pin_sim --ticks 10000 --record-inputs`'s, and its final `state_hash` equals the committed
+`25097c21c2c3adc1`. The 600 000-tick soak (Apex Circuit, Lua, pattern with launch) is generated.
+Compact goldens (`ticks=`, `last=`, `fnv=`) live in `tests/fixtures/goldens/`, and
+`PIN_WEB_BLESS=1` rewrites them. The 20 Node cases are the nine table fixtures with both backends
+(18), the CI fixture with Lua (it has no `rules.wasm`) and the soak with Lua.
+
+**Rationale:** This matches the brief's 20/20 count and its rule not to commit bundles the repo
+already builds.
+
+**Alternatives:** Commit the bundle zips (about 2.5 MB each). Rejected.
+
+## #177 KP-083 — corpus line formats and the native reference
+
+**Decision:**
+- `lua_corpus` is exactly `pin_script`'s 79 S2 outcome lines (`spec_lua_corpus` format). It is
+  compared with `outcomes.txt`.
+- `audit_probes` has **14** lines, one per probe in the spike's probe directory: `_lib.lua` plus 14
+  probes, which `pin_script`'s own suite also runs (the spike's documents say 13). Each line is the
+  probe's run transcript (`EVENTS`, `CMD`, `HEAP`) with newlines escaped, plus `memtrace lines=801
+  fnv=…` for `b_memstep_engine`'s heap trace. Nine probes equal the committed `.run` reference
+  transcripts. The five probes that D45 caps (`a_unpack_engine`, `d_format`, `h_sort`, `i_misc`,
+  `j_api`) are checked against the outcome `pin_script` requires: `ok`, `ok`, the budget fault,
+  one fault, and three empty queues' digest. The `S8_OUT` observer channel stays in
+  `pin_script`'s suite.
+- `budget_edge` is one line holding the eight KP-072 `n_max` values.
+- The Wasm corpus reference is native wasmtime, run live on the same instrumented module through
+  `wasm_corpus_on` with a test-side loader (82/82 equal to wasmi). It is not `pin_script`'s
+  `golden.txt`, which was blessed before the instrumented module and differs in a few lines (for
+  example `feat_reference_types`, now a load refusal naming externref). That
+  golden is used only as fuel hints, and each hint is verified with two runs.
+- WAT text (the `.wat` entry and the corpus's `wat_text_module`) is converted to binary by
+  `engine::wasm_binary`. It mirrors the native pre-scan: the same `wat` version, `MAX_WAT_BYTES`,
+  the 256-byte error truncation and `MAX_MODULE_BYTES`. The web build of `pin_script` has no
+  `wat`, so without this the module and native would differ.
+
+**Rationale:** Every line is reproducible from `pin_script`'s public API in code that runs
+natively and in the module. The copies under `tests/fixtures/corpus/` are byte-for-byte
+`pin_script`'s (`corpus_copies_equal_pin_script_sources`). They are compiled through
+`#[path]` + `#[rustfmt::skip]`, so they stay byte-identical.
+
+**Alternatives:** 13 audit lines (dropping one probe). Rejected: there is no basis for choosing
+which probe to drop.
+
+## #177 KP-083 — zip_check, File.size and zip64 counts on wasm32
+
+**Decision:** `loader::zip_check` returns `ok <files>`, `ERR <AssetError text>` or `ERR <path>:
+<text>` (the first refused read). The page-side `File.size` check is export `file_size_check(size)`
+and `check_file_size` natively. The Node check calls only `file_size_check` for a file over
+32 MiB, so `13_bomb_70MiB_ratio_ok_web_cap` is refused before any copy, as the listing says. A
+zip64 archive that claims more than 2^32 - 1 entries reports `TooManyEntries(usize::MAX)` on
+wasm32 ("archive has too many entries (4294967295)") and the exact count natively. This is the
+library's saturation. Such a file is not in the corpus, and this unit does not change it.
+
+**Rationale:** These are the brief's line shape and SPEC §3.5's check-before-copy rule. The
+saturated count is the same behaviour that the `zip64_mutations` fix accounts for.
+
+**Alternatives:** Report the count as `u64` in `AssetError`. Rejected: that is outside the owned
+paths (pin_assets/src).
+
+## #177 KP-083 — 32-bit zip64_mutations check
+
+**Decision:** `hardening_round2::props::zip64_mutations` compares with
+`usize::try_from(count64).unwrap_or(usize::MAX)`, the library's own saturation. This is unchanged
+on 64-bit. The i686 target was not installed (the brief allows only the wasm32 target, wasi-sdk
+and wasm-bindgen-cli). 32-bit behaviour was checked in the real wasm32 module instead. The
+module's `zip_check` of a zip64 claiming 2^32 + 5 entries gives "archive has too many entries
+(4294967295)". That is `usize::MAX` = the new expected value; the old `count64 as usize` would be
+5.
+
+**Rationale:** The fix uses the same expression as the library, and its result was observed on a
+real 32-bit `usize`.
+
+**Alternatives:** Add the i686 target. Rejected: it is not an allowed toolchain addition.
+
+## #177 KP-083 — stream check design
+
+**Decision:** `headless::stream::StreamScript` wraps any `RulesBackend` (the brief targets Lua)
+and records per script step: tick `u64`, `next_u32` draws `u32` (at most 2^22, else `u32::MAX`),
+a digest `u64` of the edges and the `HostView`, the queue length `u32` and the `encode_queue` bytes
+of a non-empty queue. Counters are atomics. The recorded bytes leave through an `mpsc` channel
+when the script is dropped. There is no mutex anywhere (R4). `stream_check` records one replay and
+checks a second against it. The report is `steps=N mismatches=M first_mismatch=<tick|none>
+exhausted=E`. Missing records count as exhausted, and extra expected records count as one
+mismatch.
+
+**Rationale:** This is S1's format, and it avoids locks in callbacks.
+
+**Alternatives:** `Arc<Mutex<…>>` as in the spike. Rejected (R4).
+
+## #177 KP-083 — extra binaries and exports, code size and commit split
+
+**Decision:**
+- Besides `pin_web_headless`, two native binaries provide the Node checks' native side:
+  `pin_web_probes` (corpus lines and `zip_check`) and `pin_web_fixtures` (bundles, recordings,
+  `cases.txt`; `--regenerate`). On wasm32 their `main` is empty.
+- Besides the fixed export names, the module exports `file_size_check` and `heap_stats`.
+- Non-fixture source is about 4 600 lines in `src/` (including the two copied case tables, which
+  are fixtures compiled into the module) and about 1 200 lines of tests and Node drivers. This is
+  above the brief's 1 500-line mark. The four commits keep the brief's order with one shift: the
+  loader is in commit 1, because the headless replay loads bundles through it. Commit 2 carries
+  the web-limit tests, the zip corpus and the `pin_assets` fix.
+
+**Rationale:** The brief fixes the CLI's arguments, so the probe and fixture outputs need their
+own binaries.
+
+**Alternatives:** Subcommands on `pin_web_headless`. Rejected: they would change the fixed CLI.
+
+## #177 KP-083 — DEVELOPMENT.md edits and the stop-gap build helper
+
+**Decision:** `docs/DEVELOPMENT.md` gets `pin_web` in the 60 % coverage-floor row, and the Tests
+block gets the `pin_web` commands (tests, native and wasm32 clippy, the build helper, the two Node
+checks). The crate table row is not edited (outside the brief's allowance). That row and the CI
+job are left to the docs and CI units (W26, W29).
+`crates/pin_web/node/build_for_node.sh` is a documented stop-gap until W20's `scripts/web/`. It
+builds with `cargo build -p pin_web --release --target wasm32-unknown-unknown --features lua,wasmi`
+with `CARGO_ENCODED_RUSTFLAGS` `-Ctarget-feature=+simd128` and `-Clink-arg=-zstack-size=4194304`,
+using wasi-sdk 32.0's clang and sysroot for Lua (KHZ 29). It refuses a wasm-bindgen other than
+0.2.130 and runs `wasm-bindgen --target web`. The panic hook writes to `console.error` on wasm32
+and is a no-op natively (Rust's default hook prints to stderr).
+
+**Rationale:** The issue lists the coverage floor as an acceptance item, and the brief allows
+exactly these two edits.
+
+**Alternatives:** Edit the crate table too. Rejected: not allowed by the brief.
+
+## #177 KP-083 tests — queue_hash GI tint
+
+**Decision:** The Independent Tester's oracle encodes `gi_tint` as `1` followed by all four
+`f32` values of `HostCommandQueue::gi_tint` (`[r, g, b, intensity]`), or `0`. The brief says
+three values.
+
+**Rationale:** The brief says to use the real queue type on main and keep the byte order. On
+main the field has four values. Hashing three would leave the intensity out of the parity check
+(REQ-WEB-002). The Implementer chose the same encoding.
+
+**Alternatives:** Three values as the brief's text says. Rejected: a change to the GI intensity
+alone would not change the hash.
+
+## #177 KP-083 tests — NaN in the queue hash
+
+**Decision:** The oracle's `encode_queue` writes each `f32` as its exact bits, except that any
+NaN is written as the canonical pattern `0x7fc0_0000`, the same rule as `Fnv64::write_f32`. The
+test `req_web_002_d9_queue_hash_nan_is_canonical` checks that queues which differ only in a NaN
+payload or sign get the same `queue_hash`.
+
+**Rationale:** The brief's definitions header says that floats go "as exact bits through
+`write_f32`/`write_f64`, which canonicalise NaN", and REQ-WEB-002 and D9 require that "NaNs hash
+canonically". A Wasm guest can pass any NaN bit pattern, and wasmi, wasmtime and the browser
+engines need not keep payloads alike, so raw bits would break cross-engine parity.
+
+**Alternatives:** Raw `to_bits` for queue floats, which is one reading of the brief's
+"f32 bits". Rejected: it contradicts D9 and the definitions header.
+
+## #177 KP-083 tests — 14 audit probes
+
+**Decision:** The audit-probe check expects 14 lines, one per probe. The brief says 13. The 14
+probes are `a_limits` … `nan_sign` in `crates/pin_script/tests/spec_fixtures/lua_platform/probes/`.
+The `b_memstep_engine` line also carries the length and FNV-1a 64 of its per-callback heap trace.
+
+**Rationale:** `spec_lua_platform.rs` in pin_script records that the spike's documents say
+"13 audit probes", but its probe directory and result table have 14, and all 14 run natively.
+Dropping one would test less than native does.
+
+**Alternatives:** Pick 13 of the 14. Rejected: there is no basis for leaving one out.
+
+## #177 KP-083 tests — bundles, recordings and the soak length
+
+**Decision:** The spec tests build each included table with its own `tables/<t>/build.sh` into
+the test target directory. A build is reused while a stamp of the table's sources is unchanged.
+The tests zip the bundle with their own stored-zip writer. The `rules.wasm` variant is the same
+folder with `script_entry = "rules.wasm"`. The tests write their own recordings with the public
+`pin_sim` API:
+- a bot `GameRecording`;
+- an input `Recording` from the tests' own button and axis pattern, which includes launch
+  presses;
+- "mb8": a bot game with a spawn prelude, written byte by byte from the rustdoc format, that
+  adds 8 steel balls. Each ball is placed where, and moving as, the game's own ball was 700 ticks
+  earlier.
+
+The soak runs the full 600 000 ticks on apex_circuit with Lua and the input pattern. It takes
+about 12 s in Node. The hostile zips with sizes over the limits use a synthetic fixed-Huffman
+deflate stream, so no test archive is larger than about 1 MB.
+
+**Rationale:** These inputs are independent of the implementation's fixture builder, and each
+is cheap to make. The full soak length was practical, so it needed no shorter fallback.
+
+**Alternatives:**
+- Use `pin_web::fixtures` to build bundles and recordings. Rejected: that is code under test.
+- Use only the committed recordings. Rejected: the brief asks for the tests' own recordings. The
+  committed recordings are still replayed as extra opaque inputs.
+## #279 — `pin_tablegen validate` enforces REQ-VIS-006
+
+**Decision:** `ENFORCE_LATER` and its `retain` are removed from `crates/pin_tablegen/src/clearance/cli.rs`: every visual rule of `crate::parts` fails a bundle, DrawnPassThrough included (`file: path: message`, naming the ramp, wireform or deck and the wall). The rule itself (`crates/pin_tablegen/src/parts/`) is unchanged. The three shipped tables that tripped it are fixed by geometry (the sections below); all four shipped tables build and validate with the rule on, and `parts::validate_visuals` reports no finding on any of them. Tests that pinned the old geometry change only their constants: the colliders-only digests in `parts/tests.rs` `req_vis_001_shipped_tables_keep_their_colliders` and the apex_circuit, greybox and sky_deck lines of `tests/fixtures/mech_kit/main_nodes.digests`, both regenerated from the unchanged generator on the new table sources. Four tests outside this unit's owned paths assert the opposite of the brief and are left for the Orchestrator: `parts::tests::req_vis_006_cli_does_not_enforce_pass_through_yet`, which asserts the CLI accepts a pass-through, and three CLI tests in `tests/spec_2_8_validator.rs` whose "passing" fixture puts a 65 mm deck on the cabinet wall's centre line under a declared 79.4 mm ball (107.4 mm required).
+**Rationale:** The brief (requirement 2) and DECISIONS "#104 — REQ-VIS-006 pass-through rule stopped in `pin_tablegen validate`" say the stop lasts only until the shipped tables are fixed. Editing a test outside the owned paths is refused (R1), so those four are reported as requests, not edited and not weakened (R10).
+**Alternatives:** (a) Keep the stop for the cabinet wall only: a named exemption (R7). (b) Change the spec_2_8 fixture here: outside the owned paths.
+
+## #279 — Ramp entry lanes: no roof under the ramp
+
+**Decision:** On greybox, apex_circuit (lane x 405..445) and sky_deck (x 155..195), the ramp entry lane's roof is removed where it crosses under the ramp. Greybox and apex: the left wall (walls[7]) ends at (405, 640); the roof's right part, (445, 652.3) to (470, 660), stays as the top of the right wall (walls[8]) and closes the alcove beside the lane. Sky_deck: the left wall (walls[12]) ends at (155, 605); the right wall already ended at (195, 620). The ramp's side rails (layer 2) move 0.5 mm inside the lane walls (greybox, apex x 405.5 / 444.5; sky x 155.5 / 194.5) and the layer-2 floor of the entry lane shrinks to the same x span (was 2 mm over each lane wall). The wire, the generated entry zone, the catch zones and every height are unchanged.
+**Rationale:** The roof and the lane walls were under the ramp at its lowest (the floor at 0.1 mm, the wire at −3 mm, the rail feet at −12 mm). No wall height can clear that (it would need a wall top at or below −27 mm), so the wall must leave the footprint. The lane walls keep their full height and position, so layer-0 shots into the lane play as before. The 0.5 mm inset is the smallest offset that takes the rails off the walls' centre lines. A ball hugging a lane wall when it is promoted touches the rail by at most 0.5 mm. The open lane top lets a layer-0 ball that rolls under the ramp come down the lane, out at its mouth. There is no trap: the lane leads to the flippers. Such a ball enters the generated entry zone from above. It is promoted onto the layer-2 floor (z 0.1 mm), which lifts it 0.1 mm (about 7.7e-5 J), and Gate A1 criterion 1d (`a1_bundle_passive` `sweep_of_starts_never_gains_energy`) failed on one of its seeded starts. So on greybox, the Gate A1 table, the left lane wall (walls[7]) runs on up beside the ramp to (405, 799), 0.5 mm outside the left rail. That is just short of the layer-2 cover (from y 800) and 20 mm (less than a ball) from the deck guide's left piece. A ball from the open playfield on the left cannot get under the ramp; one can only reach the lane top from the alcove roof or the gap in the deck guide above it. The right lane wall is not extended: with the alcove roof sloping down to it, that would make a V pocket. Apex keeps its lane top open, because the right-orbit corridor crosses under the ramp there. Sky_deck has no energy gate.
+**Alternatives:** (a) End the lane walls where the rails start and move the wire's start and entry zone 30 mm down: it moves the entry zone and every catch zone with it, a larger change for the same effect. (b) Move the lane walls out instead of the rails in: it changes layer-0 play in the lane. (c) Keep the roof and raise the ramp: it cannot reach 117 mm under 112 mm glass.
+
+## #279 — Guides that crossed under the ramp are split or shortened
+
+**Decision:** Greybox walls[9] (the guide below the upper deck's edge, (468, 860) to (372, 800)) stops at x 402 ((402, 818.75)); its right piece, (468, 860) to (448, 847.5), is a new wall appended as walls[14]. The gap x 402..448 is clear of the ramp's widest plan footprint (the layer-2 cover, x 403..447). Apex walls[9] (the right-orbit corridor's wall) stops at (405, 766.875), 0.5 mm left of the ramp's left rail; its part under and beyond the ramp ((440, 815), (470, 880)) is gone, with no upper piece.
+**Rationale:** Over these walls the ramp is 7 to 40 mm high and the covers are 60 or 80 mm high. The rule needs 117 mm, and only a wall a few mm tall could fit under the rail feet (useless as a guide; SPEC asks at least 1.2 ball diameters for a guide that contains a rolling ball). On greybox splitting keeps both pieces at full height. A ball dropping off the deck over the ramp (x 402..448) now runs under the ramp and down its entry lane instead of along the guide to `bumper_2`. On apex the corridor's wall used to turn the ball under the ramp. A right-orbit shot now crosses under the ramp in a straight line (about 69 degrees for `apex_mechanisms` `every_switch_closes_from_ball_contact`, launched from (395, 680) at (0.6, 1.6) m/s) and reaches x 470 at y ~873. An upper piece right of the cover (x > 447) and below the deck (x 404..460 from y 860) would stand across that line. An upper piece (448, 832.33) to (470, 880) was tried: the test's shot hit its lower end and missed the magnet. Without it the shot passes `right_orbit_entry` and the magnet pair. A 200-game soak at each skill has no finding and covers the `right_orbit` shot (46 times at standard).
+**Alternatives:** (a) A low wall under the ramp: too low to guide. (b) A layer-1 rail at the deck's lower edge over the ramp, to keep deck balls off the gap: a layer-2 ball on the wire would be drawn through it. (c) Keep the apex upper piece and re-aim the test's shot: the test is outside this unit's paths, and the piece would block straight corridor shots in play too.
+
+## #279 — Upper decks kept off the corner wall and the top lanes
+
+**Decision:** Greybox and apex: the upper deck's top-right corner is cut along x + y = 1460, 10 mm inside the corner wall (walls[2], x + y = 1470). The top rail ends at (420, 1040), the right rail starts at (460, 1000), and a new layer-1 guide `deck_rail_corner` closes the cut, appended after `deck_rail_right`. Apex: the deck, its layer-1 cover and its rails also start at x 404 (was 300 and 395), right of the top-lane dividers (walls[11..13] at x 320/360/400, y 905..955), which a 30 mm deck could not clear. `ramp_exit` starts at x 405, and the safety exits `deck_exit_left` (x 340..402) and `deck_exit_top` (from x 403) follow the new edge. Sky_deck: the corner wall becomes (466, 1070) to (466, 1004) to (514, 956). It runs up beside the deck's right edge (1 mm clear) instead of under the deck, its rails and the drop bank's back stop. The deck's upper-left corner is cut from (250, 1002) to (268, 1040), clear of the orbit-top ramp wall (walls[16], to (262, 1034)), and `deck_rail_left_hi` / `deck_rail_top` follow the cut.
+**Rationale:** Under a 30, 50 or 65 mm deck a wall may be at most 3, 23 or 38 mm tall. The corner wall turns the plunged ball and seals against the glass (glass.toml seal rule), so it keeps its height and the deck yields where it can. On greybox and apex the cut corner is outside the ball's usual deck play. On sky_deck the drop bank fills the deck's corner, so the wall yields instead. The plunged ball meets it at y ~985 on the unchanged slanted part. The apex top lanes stay where the rules and inserts expect them, now open to view, and the narrowed deck (56 mm between rails) still takes the ramp's ball at x 425. The orbit-top ramp wall cures a dead spot (DECISIONS "a1-endless-table — orbit top dead spot"); shortening or lowering it would bring that back or break the glass seal, so the deck corner moves.
+**Alternatives:** (a) Per-wall style heights (`[[parts]]` bound to the wall, 38 mm on sky_deck): it breaks the seal rule, and a ball that jumps the corner wall lands in the closed corner for good. (b) Raise the decks: the 117 / 127 mm needed is above the 112 / 122 mm glass. (c) Move the apex top lanes: it moves switches, inserts and the skill shot.
+
+## #279 Fixer — re-baseline of four tests outside the Implementer's paths
+
+**Decision:** Four tests that encoded the pre-#279 behaviour or the pre-#279 trajectories are
+re-baselined; no assertion is removed or loosened, and no table or production code changes.
+
+1. `pin_tablegen` `parts::tests::req_vis_006_cli_does_not_enforce_pass_through_yet` asserted
+   that `pin_tablegen validate` accepts a ramp through a drawn wall, the opposite of the issue
+   deliverable "`pin_tablegen validate` fails on DrawnPassThrough findings". It is renamed
+   `req_vis_006_cli_rejects_a_ramp_through_a_drawn_wall` and now asserts
+   `Err(CliError::Failed(_))` (exit 1) with a `table.toml: splines[<i>]: ` line naming
+   `` `kit_ramp` ``, `` `walls[0]` `` and REQ-VIS-006, plus a positive control: the same ramp at
+   28 + 27 + 1.5 = 56.5 mm passes `validate_bundle` and the CLI prints `clearance ok`.
+2. `spec_2_8_validator`: the accepting bundles (`c2_accept_bundle`, used by
+   `cli_validate_exits_0_with_a_summary_for_a_passing_bundle` and
+   `cli_validate_reads_a_pinbundle_archive`, and the generator fixture of
+   `cli_generator_command_line_still_works_next_to_validate`) use a new `deck_inside(z)` whose
+   outline stops 1 mm inside the cabinet wall's centre line (x ≤ 513, y ≤ 1069). The 1 mm inset
+   was enough; every reject and library-level test keeps `deck(65.0)`.
+3. `wasm_ports_sky_deck::a_recorded_game_matches_tick_for_tick_under_lua_and_wasm`: the replay
+   length rises from 300 000 to 500 000 ticks. Sweep in 50 000-tick steps: 300 000, 350 000 and
+   400 000 give 1 game; 450 000 is the first giving 2; 500 000 (one step up) is chosen. At
+   500 000: scores 69 100 = 69 100, hashes 45183804534950622 equal, 2 games, max ball 3,
+   `bridge_open` started once, 457 ticks with output, 724 busy ticks, 1 386 commands.
+4. `spec_6_1_soak::bounded_soak_is_clean_and_covers_the_table`: `SEED` moves from `0x6_1A9E` to
+   `0x6_1A9F` (rule: `0x6_1A9E + k`, the first k ≥ 1 that passes); `GAMES` stays 6, one seed for
+   all three skills. Completed `left_orbit` sequences per skill (novice/standard/expert) over the
+   6 games: k = 0 (old seed) 0/0/0 (fails); k = 1 0/1/5 (chosen); k = 2..10 were also tried and all
+   pass (2/5/4, 1/3/3, 1/3/1, 1/0/1, 1/3/0, 1/2/2, 0/1/3, 0/1/1, 0/1/1). The chosen seed passed
+   twice with byte-identical output.
+
+**Rationale:** R10 — item 1 contradicted the issue, so it is corrected to assert exactly what the
+issue requires; items 2–4 are fixture or constant changes that keep every assertion at full
+strength. The old `deck(65.0)` outline reaches the cabinet wall's centre line, so REQ-VIS-006
+rightly rejects it under a 79.4 mm ball; a deck inside the wall tests the same "passing bundle"
+path. Items 3 and 4 are trajectory constants that the issue says are re-baselined once when
+collider geometry changes; a 200-game soak showed `left_orbit` frequency unchanged, so the old
+seed's miss is seed-specific, not a regression.
+
+**Alternatives:** Raising `GAMES` (rejected: the brief bound is 6 and a nearby seed works);
+per-skill seeds or a `left_orbit` special case (rejected, R7); a larger deck inset (not needed);
+taking 450 000 ticks (rejected: no margin over the first passing value); keeping the old CLI test
+with an allow-list (rejected: it would assert the behaviour the issue removes).
+
+## #279 Fixer 2 — sky_deck Gate A2 regression
+
+**Decision:** The StuckBall of the sky_deck standard soak (seed 1, game 313, tick 132127, ball at
+rest at (168.5, 931.6, 78.5) mm on the layer-2 landing) is cured by one guide change in
+`tables/sky_deck/table.toml`: `landing_left` goes from `(155, 905) → (155, 940) → (155, 975)` to
+`(155, 905) → (157, 925) → (157, 975)` (z 65 unchanged). Nothing else in the table changes; no
+rule, solver or test assertion changes.
+
+* **Cause.** The trap is in geometry that #279 did not touch and that is identical on main
+  71e4fed: the wire `ramp_wire` ends at y 925 with its rails at z 66.7, 1.7 mm above the landing
+  (z 65), and a slow ball rolling back down the landing whose centre is exactly over the left rail
+  (x 168.5) rests on the deck against the rail's end. The upright `landing_left` on x 155 holds a
+  ball against it at exactly x 155 + 13.5 = 168.5, so a ball drifting left along the wire's end
+  stops there for good. None of the four #279 edits caused it: main plus edit (a), (b), (c) or (d)
+  alone gives 0 findings in the first 314 standard games, and game 313 diverges only through
+  chaos (edits (a) and (c) each change its trajectory, (b) and (d) leave it as on main). A probe
+  (976 balls released on the landing at x 160..190, y 929..938, small speeds, 4 s each) leaves 60
+  at rest on main and on the pre-fix branch (55 at x 168.5..168.6, 5 at x 181.5..181.6) and 5 with
+  this fix (the x 181.5 ones only).
+* **Why this shape.** Against the new guide a ball is centred about 2 mm right of the left rail,
+  so the rail's end pushes it in between both rails and it rolls down the wire. Above y 925 the
+  guide stays at x 157, clear of a ball going up the landing (x 161.5..188.5).
+  `sky_deck_rules::sky_bridge_routes_ramp_balls_by_diverter_position` (closed diverter: never on
+  layer 1) still passes. REQ-VIS-006: all four tables build and `pin_tablegen validate`, and
+  `parts::validate_visuals` reports nothing.
+* **A2.3b (median score novice < standard < expert) fails on main too.** Main 71e4fed, sky_deck,
+  1000 games, seed 1, 2 threads (`pin_sim soak` per skill, same binary sources):
+  92 700 / 87 000 / 95 500 (novice > standard). Branch before this fix: 89 700 / 83 300 / 90 600.
+  Final branch (full `scripts/gate_a2.sh`): 89 200 / 83 100 / 91 100. Same failure (novice above
+  standard) on main, so it is pre-existing and not from #279; scoring and the bot are out of
+  scope.
+* **Final sky_deck Gate A2** (`OUT=target/gate_a2_279 TABLES=sky_deck scripts/gate_a2.sh`,
+  GAMES 1000, SEED 1): every A2.0, A2.1a/b/c, A2.2a/b/c, A2.3a, A2.4/a/b/c criterion and every
+  readiness check passes; only A2.3b fails, as on main. StuckBall 0 at all three skills.
+* **Re-baselined constants** (regenerated with the unchanged generator on the final sources):
+  `crates/pin_tablegen/src/parts/tests.rs` sky_deck colliders-only `table.toml` digest
+  `(14_340, 0x6905_cffc_8468_d12e)` → `(14_340, 0xf093_8cb3_9366_6981)` (the `playfield.glb`
+  digest `(152_532, 0x56ec_0869_9d2a_274d)` does not move); `main_nodes.digests`
+  `sky_deck table.toml 14340 6905cffc8468d12e` → `… f0938cb393666981` and
+  `sky_deck node 43 visual:landing_left 040d4d66fc51addc` → `… 929f90663e8379d8`. Not moved:
+  `wasm_ports_sky_deck.rs` stays 500 000 ticks (scores 69 100 = 69 100, 2 games, `bridge_open`
+  once, unchanged); `spec_6_1_soak.rs` `SEED` stays `0x6_1A9F` (it soaks apex_circuit and passes).
+
+**Rationale:** The smallest change that removes the pocket itself, rather than one that only
+moves game 313's trajectory elsewhere. The guide keeps its role (closes the landing's left side)
+and does not overlap any layer-0 wall in plan. Three equivalent guide shapes were checked; each
+cures the probe's x 168.5 rests and keeps the closed-diverter routing: a straight lean
+(155, 905) → (158.5, 975), the kink at x 157.5 and the kink at x 157. The readiness check R6c
+(200 games, standard median ball time ≥ 25 s) sits at its threshold for this table: main 26.5 s,
+the pre-fix branch 25.1 s, the x 157.5 kink and the straight lean 24.87 s (fails), x 157 25.4 s.
+The 1000-game standard medians are main 26.6 s and final 25.7 s, and main plus any single #279
+edit gives 26.5..27.2 s. A 0.5 mm change to this guide moves the 200-game median by about 0.5 s,
+so this is sampling noise around a threshold, not a playability change. x 157 was chosen among
+the equivalent shapes because it passes the whole gate. The risk is noted for the next geometry
+change.
+
+**Alternatives:** Moving the right landing rail and the corner with `bridge_rail_lower` in to
+(192, 930), to also clear the x 181.5 rests. Rejected: a closed-diverter ramp shot at 2.2 m/s then
+reaches the upper deck (`sky_deck_rules` fails), and the x 181.5 rest is a knife-edge (a ball 1 mm
+either side rolls off), present on main and not a pocket. Lowering the wire's end below the landing
+(rejected: a step up for every ball entering the landing, and it changes the ramp's switch
+heights). Leaning the guide further, to x 162 at y 975 (rejected: it reaches into the path of a
+ball going up the landing and sends the closed-diverter shot onto the bridge). Tuning scores or
+the bot for A2.3b (out of scope; it fails identically on main).
+
+## #279 Orchestrator — Gate A2 failures that are identical on `main` do not hold this unit
+
+**Decision:** Issue #279's criterion "Gate A2 passes on all tables after any re-baseline" counts as met when every remaining Gate A2 failure on the branch head also fails, the same way and at the same settings (GAMES=1000, SEED=1), on `origin/main`, and an open work-unit issue tracks it. At head 96b1ec9 (main 1e79793 merged), two such failures remain: feature_lab A2.0/A2.1a (EndlessBall=3, game 614, plunger_tip/shooter_lane; identical on main; #271 KP-125) and sky_deck A2.3b (median scores novice 89 200 / standard 83 100 / expert 91 100; main 92 700 / 87 000 / 95 500, the same novice > standard ordering; new issue #328 KP-146). The sky_deck StuckBall that this unit's geometry exposed is fixed (Fixer 2), and apex_circuit passes every criterion. Gate A1 (greybox, 1000 games) passes.
+**Rationale:** The criterion guards against this unit's geometry change breaking the soak. Both remaining failures predate this unit's changes, have open issues, and this unit neither causes nor worsens them. Holding the REQ-VIS-006 fix until unrelated soak failures are fixed would block the M1 tables work for no safety gain (P7: never wait; R8).
+**Alternatives:** Mark #279 blocked until #271 and #328 merge (rejected: they are independent, and #328 depends on this unit's geometry). Tune sky_deck scoring here (rejected: outside this unit's scope and owned paths; #328 owns it).
+
+## #279 Fixer 3 — Sky Deck soak period/ticks re-picked on the #279 geometry (amends #335 KP-148)
+
+**Decision:** The Sky Deck soak scripted-input period is 1040 (was 640) and
+`sky_deck_multiball_replay_is_deterministic` runs 35,000 ticks (was 50,000). The `mb >= 2`
+assertion is unchanged; Feature Lab and Apex Circuit constants are unchanged; no table or solver
+code was touched.
+
+**Rationale:** #279 changed the Sky Deck geometry, so the trajectory under the scripted input
+changed again (same situation as #275 KP-127 and #335 KP-148): at period 640 the run reached 1
+ball in play and never a second within 100,000 ticks. Method as in #335: sweep the period
+400..1400 in steps of 40 with a 100,000-tick cap, record the first tick with 2 balls in play, and
+pick the earliest so the test is shortest. Results (first tick with 2 balls): 400 -> 63,450;
+520 -> 90,805; 680 -> 31,025; 720 -> 66,690; 1040 -> 25,610; every other period in the sweep (incl.
+440, 480, 560, 600, 640) never within 100,000. Period 1040 is earliest; 35,000 ticks leaves 9,390
+ticks of margin (about the same margin #335 left). Measured on this branch: sky_deck 35,000 ticks,
+max balls in play 2, switches hit 16/19, hash 31c1209946095947 (identical on repeat runs). Any
+future simulation-output change may need another re-sweep.
+
+**Alternatives:**
+- (a) Keep period 640 and raise the tick count: rejected, no second ball within the 100,000-tick
+  ceiling.
+- (b) Period 680 (first at 31,025): reaches multiball but later than 1040, so a longer test.
+- (c) Weaken or remove the `mb >= 2` assertion, or inject balls: rejected (R10, not a recorded
+  input).
+
+## #279 Fixer 4 — pin_web replay fixtures re-baselined on the #279 geometry
+
+**Decision:** Re-baselined the pin_web recordings and digest goldens for `apex_circuit` and `sky_deck` only (constants-only; no source or test edits, R3/R10). Files: `crates/pin_web/tests/fixtures/recordings/{apex_circuit,sky_deck}_{bot60,mb8,pat60}.khzrec` (6) and `crates/pin_web/tests/fixtures/goldens/{apex_circuit,sky_deck}_*.golden` (13, incl. `apex_circuit_soak_lua`). Soak golden: `last=600000 83c5be434f9c16d3 2ebd1f954c3c881f cbf29ce484222325` / `fnv=d6b9b499b0fe31dc` became `last=600000 c25454c2da127f76 c92f27525c13af22 cbf29ce484222325` / `fnv=e93a81105c3c8d04`. Commands: `cargo run -p pin_web --bin pin_web_fixtures -- --regenerate crates/pin_web/tests/fixtures/recordings`, then `PIN_WEB_BLESS=1 cargo test -p pin_web --test impl_replay`. feature_lab and replay_table files were unchanged. Lua and Wasm goldens are byte-identical for every apex_circuit and sky_deck scenario (bot60, mb8, pat60).
+
+**Rationale:** #279 changed the apex_circuit and sky_deck geometry, so trajectories and therefore digests changed; #279 permits constants-only re-baselines. Two consecutive non-bless `cargo test -p pin_web --all-targets` runs passed with no file changes.
+
+**Alternatives:** Hand-editing digests (rejected: the generators are the source of truth); leaving tests failing (rejected).

@@ -702,7 +702,12 @@ mod props {
             let base = zip64(&three_files(), count16, count64, junk, stale.then_some(0));
             let r = open(base.clone());
             if count64 > 10_000 && !stale {
-                prop_assert_eq!(r.err(), Some(AssetError::TooManyEntries(count64 as usize)));
+                // The library reports the count saturated to `usize`
+                // (`usize::try_from(..).unwrap_or(usize::MAX)`): exact on
+                // 64-bit, `usize::MAX` above 2^32 - 1 on 32-bit targets
+                // (#177 KP-083, S4 §8; `count64 as usize` truncated there).
+                let reported = usize::try_from(count64).unwrap_or(usize::MAX);
+                prop_assert_eq!(r.err(), Some(AssetError::TooManyEntries(reported)));
             }
             let mut bytes = base;
             for (i, b) in edits {

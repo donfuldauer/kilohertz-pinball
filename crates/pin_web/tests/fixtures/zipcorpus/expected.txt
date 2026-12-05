@@ -1,0 +1,39 @@
+# #177 KP-083 (REQ-WEB-007): the 33-file hostile zip corpus (make_zip_corpus.py) and the
+# outcome of pin_web::loader::zip_check under WEB_ZIP_LIMITS, after the 32 MiB File.size
+# check. Columns (tab-separated): file, the prefix the zip_check line must start with, and
+# the intended outcome from the spike's docs/spikes/web/S4/zipcorpus/CORPUS_LISTING.md
+# (58acdfb), unchanged. "ok" lines are "ok <files>"; refusals carry the native AssetError
+# text ("ERR <path>: <text>" when the archive opens and a read is refused).
+00_production_bundle.zip	ok 	accepted (production bundle)
+01_small_ok.zip	ok 2	accepted
+10_bomb_ratio_single_50MiB.zip	ERR file "zeros.bin" is too large (	refused: file too large (web) / ratio (default)
+11_bomb_total_600x1MiB.zip	ERR bundle is too large (	refused: bundle too large (web) / archive ratio (default)
+12_bomb_archive_ratio_100x1MiB.zip	ERR file "(whole archive)" has a suspicious compression ratio (	refused: archive ratio
+13_bomb_70MiB_ratio_ok_web_cap.zip	ERR bundle file is too large (	refused under web limits (bundle too large); accepted under default
+14_bomb_declared_size_lie.zip	ERR lie.bin: invalid archive: "lie.bin": decompressed size differs from the declared	opens; read refused: decompressed size differs from declared
+20_traversal_dotdot.zip	ERR path escapes the bundle: 	refused: path escapes bundle
+21_traversal_nested_dotdot.zip	ERR path escapes the bundle: 	refused: path escapes bundle
+22_absolute_path.zip	ERR absolute path not allowed: 	refused: absolute path
+23_backslash_traversal.zip	ERR path escapes the bundle: 	refused: path escapes bundle
+24_drive_letter.zip	ERR absolute path not allowed: 	refused: absolute path
+25_nul_in_name.zip	ERR archive entry name is not valid UTF-8	refused: not valid UTF-8
+26_non_utf8_name.zip	ERR archive entry name is not valid UTF-8	refused: not valid UTF-8
+30_too_many_entries_10001.zip	ERR archive has too many entries (	refused: too many entries
+31_duplicate_names.zip	ERR duplicate archive entry 	refused: duplicate entry
+32_case_collision.zip	ok 3	accepted (case-sensitive paths)
+33_symlink_entry.zip	ERR symbolic links are not allowed: 	refused: symlink entry
+34_nested_zip_bomb_inside.zip	ok 2	accepted as opaque nested file, never extracted
+35_encrypted_flag.zip	ERR encrypted archive entry 	refused: encrypted
+36_bad_crc.zip	ERR c.txt: invalid archive: "c.txt": CRC mismatch	opens; every read refused: CRC mismatch
+37_stored_method_ok.zip	ok 2	accepted (stored method)
+38_unsupported_method_bzip2.zip	ERR invalid archive: "table.toml": unsupported compression method	refused: unsupported method
+40_zip64_forced_ok.zip	ok 2	accepted (forced ZIP64)
+41_zip64_bad_locator.zip	ERR invalid archive: Zip64 end record offset is outside the archive	refused: ZIP64 offset outside archive
+42_truncated_central_directory.zip	ERR invalid archive: end of central directory: 	refused: end-of-central-directory checks
+43_truncated_half.zip	ERR invalid archive: end of central directory: 	refused: end-of-central-directory checks
+44_prepended_junk.zip	ERR invalid archive: end of central directory: 	refused: end-of-central-directory checks
+45_trailing_junk.zip	ERR invalid archive: end of central directory: 	refused: end-of-central-directory checks
+46_comment_length_lie.zip	ERR invalid archive: end of central directory: 	refused: end-of-central-directory checks
+47_empty_file.zip	ERR invalid archive: end of central directory: archive too short	refused: empty file
+48_not_a_zip.zip	ERR invalid archive: end of central directory: 	refused: not a zip
+49_two_eocd_records.zip	ERR invalid archive: end of central directory: 	refused: end-of-central-directory checks
