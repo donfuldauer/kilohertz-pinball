@@ -13109,6 +13109,39 @@ never lengthens one. The contact decision ruled in "fix-wireform-flake" stays as
 - Relax the bound to -SKIN in all cases: rejected. It would stop checking that a clearly closing
   ball (closing above the tie tilt) contacts before the wall.
 
+## #335 KP-148 — Sky Deck soak period re-picked after the KP-147 guide-cast bound (amends #275 KP-127)
+
+**Decision:** The Sky Deck soak scripted-input period is 640 (was 560) and
+`sky_deck_multiball_replay_is_deterministic` runs 50,000 ticks (was 60,000). The `mb >= 2`
+assertion is unchanged. Feature Lab (period 640, 45,000 ticks) and Apex Circuit (period 700) are
+unchanged. No solver code changed.
+
+**Rationale:** #330 (KP-147, guide cast in-skin step bound) changed exactly one grazing cast, at
+tick 2730 on the orbit outer rail (`tablegen:lanes[0].left`, sample tie at t=4): the raw rate is
++1.85e-6 m/s against an across-curve rate of -1.41e-3 m/s. The contact moved from 0.7025 ms /
+-4.74 um to 0.6685 ms / -4.33 um. Both are within the N1 bound and the new one is the true lower
+bound. State hashes are identical through tick 2729, speeds agree to 1e-5 through tick 3000, then
+the trajectory diverges chaotically. The pin_sim tests are unchanged. The soak's multiball
+expectation is therefore legitimately trajectory-sensitive (same situation as #275 KP-127), and the
+first multiball at period 560 no longer happened within 60,000 ticks (reproduced: "sky_deck reached
+1 balls in play"). Re-sweeping by the original method (period 400..1400 step 40, 150,000 ticks)
+gives 2 balls at period 640 (first at tick 40,720), 440 (tick 61,435) and 520 (tick 78,845).
+640 is chosen because it reaches multiball earliest, so the test is shortest; 50,000 ticks leaves
+9,280 ticks of margin. Measured on this build: sky 50,000 ticks, max balls in play 2, switches hit
+19/19, hash 11ec5d031180be68, identical over 10 runs; full spec_7_1_soak 8 passed, 3 ignored
+(unchanged); the sky test runs in about 4.3 s; the #330 tests (wireform 7, spec_kp147_guide_cast 25)
+pass untouched. Any future simulation-output change may need another re-sweep. PR #334 skipped the
+pin_app `gpu-tests` jobs through the CI path filter, which is how this reached main.
+
+**Alternatives:**
+- (a) Revert the #330 cast change: rejected. It reopens #330 / KP-147 and the new contact is the
+  true lower bound.
+- (b) Inject balls into the run: rejected. It is not a recorded input and it changes the input
+  pattern of every table.
+- (c) Weaken or remove the `mb >= 2` assertion: rejected (R10).
+- (d) Periods 440 or 520: also reach 2 balls but later (ticks 61,435 and 78,845), so the test
+  would be longer.
+
 ## #242 KP-113 — device removal at present is contained
 
 **Decision.** The render thread runs each frame's presenter work (both arms: the debug view's
