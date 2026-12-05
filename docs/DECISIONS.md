@@ -14331,6 +14331,14 @@ editing the digest line to main's value (rejected, it would fail the byte-identi
 
 **Alternatives:** Raising the timeout is blocked by the 45-minute cap test (R10) and would hide the trend. `cache-on-failure` alone does not run on a timeout, hence the step split. Excluding crates or skipping tests is forbidden (R10). `CARGO_PROFILE_TEST_DEBUG=0` and `-j` changes were held back until the measured post-merge result shows they are needed. No RUSTFLAGS (cache keys, R3).
 
+## #361 KP-156 — Build the Feature Lab bundle once per test binary
+
+**Decision:** `build_bundle()` in `spec_kp125_feature_lab_endless.rs` builds the bundle once per process behind a `OnceLock` and returns a clone of the cached path. A `build_bundle_is_built_once_and_shared` test pins the single-build invariant on Linux.
+
+**Rationale:** `main` push run 47552888699 at `8aa69ce` failed on Windows (`os error 32` copying `rules.lua`). The two tests ran on parallel threads and shared one scratch name (pid only), and `support::scratch` deletes that directory first. On Windows a file another thread has open cannot be removed or replaced, so one build failed. Linux tolerates it, so Linux-only PR checks (D40) never saw it, and earlier Windows runs timed out before reaching it (#348). A OnceLock makes the race impossible by construction, halves the build work and matches `kp125_launch_gate.rs`. An audit of the other `pin_sim` test binaries that use `support::scratch` (autoplay_fixtures, autoplay_record_game, autoplay_report, autoplay_shot_progress, kp125_launch_gate, spec_kp007_loader) found every scratch name distinct per test or built once behind a OnceLock.
+
+**Alternatives:** A distinct scratch name per test, which also works but builds twice. A per-call unique suffix in `support::scratch`, which is outside the owned paths and not needed by any current caller.
+
 ## #246 — Latency trace stall window bounded by the scheduler batch
 
 **Decision:** The scheduler batch is one `SimLoop::run_ticks` call, which is what `sim_thread` runs per wake. `SimTraceWriter::begin_tick(end_ns, batch_start, before)` gets `batch_start = (first tick of the call)`. A late tick (drain gap > `STALL_GAP_NS` or newly dropped ticks) later in a batch extends the batch's window. A late first tick always starts a new window from the previous drain and never extends the old one. An on-time first tick keeps the old window only while the catch-up goes on (its tick was already due at the previous drain, `end_ns <= prev drain`); otherwise it clears it.
