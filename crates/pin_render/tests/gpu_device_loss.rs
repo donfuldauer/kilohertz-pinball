@@ -263,6 +263,7 @@ mod gpu {
                 },
                 transparent: false,
                 emission: 0.0,
+                double_sided: false,
             };
             let draws = vec![ball(-0.016), ball(0.016)];
             let balls = [
