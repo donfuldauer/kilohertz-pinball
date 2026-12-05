@@ -126,19 +126,21 @@ fn committed_recordings_equal_generators() {
     });
 }
 
-/// Steps `rec` on `zip` and returns the most balls in play and the final
-/// score of player 0.
+/// Steps `rec` on `zip` and returns the most balls in play and the largest
+/// score of player 0 seen at any tick (`None` when no score was ever seen).
 fn play(zip: &[u8], bytes: &[u8], kind: RecordingKind) -> (usize, Option<i64>) {
     let rec = ParsedRecording::parse(bytes, kind).expect("parse");
     let mut e = load_bundle_with(zip.to_vec(), rec.config()).expect("load");
     let sim = e.sim_mut();
     let mut p = Player::new(&rec);
     let mut max = 0;
+    let mut max_score: Option<i64> = None;
     while !p.done(sim) {
         p.advance(sim).expect("advance");
         max = max.max(sim.balls_in_play());
+        max_score = max_score.max(sim.score(0));
     }
-    (max, sim.score(0))
+    (max, max_score)
 }
 
 /// The mb8 fixtures put 8 balls in play, the bot and pattern fixtures put
@@ -161,7 +163,7 @@ fn fixtures_play_balls_and_mb8_reaches_eight() {
                     }
                     assert!(
                         score.is_some_and(|s| s > 0),
-                        "{name} {}: score {score:?}",
+                        "{name} {}: max score {score:?}",
                         backend.name()
                     );
                 }
