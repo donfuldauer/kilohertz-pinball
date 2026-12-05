@@ -35,7 +35,9 @@
 //!   levelers and mount, and [`attitude_gravity`] builds
 //!   `g·(−sin φ, −cos φ·sin θ, −cos φ·cos θ)`. `meta.pitch_deg` is not used
 //!   here (the bundle validator checks it). Then the 2.7 hooks
-//!   ([`register_all`]), after which gravity never changes.
+//!   ([`register_all`]) are registered; they capture no gravity: each reads
+//!   the solver's gravity every sub-step through `ForceContext::gravity`, so
+//!   it follows `BallSolver::set_gravity`.
 //! * **Magnets** (main deck), **sensors** for every switch with a position
 //!   and radius (or bound through glTF extras `switch`), **flippers**
 //!   ([`FlipperSet`], body set 0) with the input staging router, **mechs**
