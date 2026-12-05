@@ -600,9 +600,16 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
 **Checks** (presses = down events of the four flipper inputs; `TICK` = 1 ms):
 
 - **a. Key to coil (REQ-LAT-004, REQ-LAT-005).** (1) `apply_tick_end_sdl_ns >= sdl_ts_ns`; (2)
-  lateness `apply_tick_end_sdl_ns - sdl_ts_ns <= TICK + 2 ms` (the 2 ms tolerance covers the main
-  thread's forwarding delay and the sim thread's wake-up), plus, for a press with `stall = 1`, the
-  stall `drain_sdl_ns - prev_drain_sdl_ns` and no more; (3) the press takes effect in the applying
+  the lateness split at the press's receipt (`received_sdl_ns`; #243, DECISIONS.md "#243 —
+  Windowed check a attributes forwarding delay separately (KP-114)"): the engine part
+  `apply_tick_end_sdl_ns - max(sdl_ts_ns, received_sdl_ns) <= TICK + 2 ms` (the 2 ms tolerance
+  covers the sim thread's wake-up), plus, for a press with `stall = 1`, the stall `drain_sdl_ns -
+  prev_drain_sdl_ns` and no more (a failure says `after receipt`); and the forwarding part
+  `received_sdl_ns - sdl_ts_ns` (the main thread's delay from SDL's stamp to the input ring, which
+  REQ-LAT-004 adds on top of the engine bound) `<= 10 ms` (`Params::forwarding_bound_ns`; a failure
+  says `forwarding delay`). A row without a receipt stamp has no forwarding part, so its whole
+  lateness is held to the engine bound. Check a's third info line and the summary table print the
+  max, p99 and p99.9 of both parts over all presses; (3) the press takes effect in the applying
   tick, in two legs (#148; DECISIONS.md "#148 — Check a splits into apply-to-coil and
   coil-to-move"): (i) apply to coil, `coil_tick >= apply_tick` and `coil_tick - apply_tick <= 0`
   ticks (`Params::coil_energise_ticks`; REQ-LAT-005: the coil is energised in the applying tick);
