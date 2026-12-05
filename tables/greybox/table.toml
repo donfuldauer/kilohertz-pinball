@@ -333,19 +333,20 @@ gauge = 13.0
 points = [[425.0, 595.0, -6.0], [425.0, 650.0, 0.0], [425.0, 705.0, 8.0], [425.0, 760.0, 20.0], [425.0, 815.0, 36.0], [425.0, 850.0, 47.0], [425.0, 880.0, 51.5], [425.0, 905.0, 51.8]]
 
 # Side rails of the wire (layer 2, wall_height walls whose bottom edge runs
-# 6 mm below the rails), in line with the entry lane's walls: they keep the
-# ball over the rails from the entry zone to the top.
+# 6 mm below the rails), 0.5 mm inside the entry lane's walls (x 405.5 and
+# 444.5; #279, REQ-VIS-006: on the walls' line they passed over them in
+# plan): they keep the ball over the rails from the entry zone to the top.
 [[splines]]
 id = "ramp_side_left"
 kind = "guide"
 layer = 2
-points = [[405.0, 565.0, -12.0], [405.0, 590.0, -12.0], [405.0, 615.0, -9.8], [405.0, 640.0, -7.1], [405.0, 665.0, -3.8], [405.0, 690.0, -0.2], [405.0, 715.0, 4.2], [405.0, 740.0, 9.6], [405.0, 765.0, 15.5], [405.0, 790.0, 22.7], [405.0, 815.0, 30.0], [405.0, 840.0, 37.9], [405.0, 865.0, 43.2], [405.0, 890.0, 45.6]]
+points = [[405.5, 565.0, -12.0], [405.5, 590.0, -12.0], [405.5, 615.0, -9.8], [405.5, 640.0, -7.1], [405.5, 665.0, -3.8], [405.5, 690.0, -0.2], [405.5, 715.0, 4.2], [405.5, 740.0, 9.6], [405.5, 765.0, 15.5], [405.5, 790.0, 22.7], [405.5, 815.0, 30.0], [405.5, 840.0, 37.9], [405.5, 865.0, 43.2], [405.5, 890.0, 45.6]]
 
 [[splines]]
 id = "ramp_side_right"
 kind = "guide"
 layer = 2
-points = [[445.0, 565.0, -12.0], [445.0, 590.0, -12.0], [445.0, 615.0, -9.8], [445.0, 640.0, -7.1], [445.0, 665.0, -3.8], [445.0, 690.0, -0.2], [445.0, 715.0, 4.2], [445.0, 740.0, 9.6], [445.0, 765.0, 15.5], [445.0, 790.0, 22.7], [445.0, 815.0, 30.0], [445.0, 840.0, 37.9], [445.0, 865.0, 43.2], [445.0, 890.0, 45.6]]
+points = [[444.5, 565.0, -12.0], [444.5, 590.0, -12.0], [444.5, 615.0, -9.8], [444.5, 640.0, -7.1], [444.5, 665.0, -3.8], [444.5, 690.0, -0.2], [444.5, 715.0, 4.2], [444.5, 740.0, 9.6], [444.5, 765.0, 15.5], [444.5, 790.0, 22.7], [444.5, 815.0, 30.0], [444.5, 840.0, 37.9], [444.5, 865.0, 43.2], [444.5, 890.0, 45.6]]
 
 # Deck rails (layer 1, on the deck surface at z = 50): left, top and right
 # edges. The lower edge is open.
@@ -359,13 +360,22 @@ points = [[300.0, 870.0, 50.0], [300.0, 950.0, 50.0], [300.0, 1040.0, 50.0]]
 id = "deck_rail_top"
 kind = "guide"
 layer = 1
-points = [[300.0, 1040.0, 50.0], [380.0, 1040.0, 50.0], [460.0, 1040.0, 50.0]]
+points = [[300.0, 1040.0, 50.0], [360.0, 1040.0, 50.0], [420.0, 1040.0, 50.0]]
 
 [[splines]]
 id = "deck_rail_right"
 kind = "guide"
 layer = 1
-points = [[460.0, 1040.0, 50.0], [460.0, 950.0, 50.0], [460.0, 870.0, 50.0]]
+points = [[460.0, 1000.0, 50.0], [460.0, 935.0, 50.0], [460.0, 870.0, 50.0]]
+
+# #279 (REQ-VIS-006): the deck's top-right corner is cut along x + y = 1460,
+# 10 mm inside the corner wall (layout walls[2], x + y = 1470), so neither
+# the deck nor a rail passes over that wall; this rail closes the cut.
+[[splines]]
+id = "deck_rail_corner"
+kind = "guide"
+layer = 1
+points = [[420.0, 1040.0, 50.0], [440.0, 1020.0, 50.0], [460.0, 1000.0, 50.0]]
 
 # The end of the wire: the ball (centre at the deck's rest height there)
 # rolls onto the deck.

@@ -752,18 +752,18 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     let shipped: [(&str, Digest, Option<Digest>); 4] = [
         (
             "greybox",
-            (142_852, 0x7700_1ef6_3a05_8c5f),
-            Some((12_575, 0x7956_79be_2963_a3ff)),
+            (143_648, 0x9d7a_3858_d20b_f3f4),
+            Some((12_716, 0xcfb6_2a06_6bec_d47c)),
         ),
         (
             "apex_circuit",
-            (152_632, 0x1dd8_1167_0db3_5f2c),
-            Some((15_461, 0xfa1f_edf4_3935_e22f)),
+            (152_556, 0x7d13_7017_0a67_6b13),
+            Some((15_602, 0x7929_339c_7e7e_d284)),
         ),
         (
             "sky_deck",
-            (152_492, 0xae96_06b4_d206_b3f8),
-            Some((14_340, 0x4403_fe8a_b1cd_a587)),
+            (152_532, 0x56ec_0869_9d2a_274d),
+            Some((14_340, 0xf093_8cb3_9366_6981)),
         ),
         // The bundle's table.toml also has the backbox's entries.
         ("feature_lab", (42_500, 0x6f34_4d13_bed6_f16d), None),
@@ -1249,15 +1249,43 @@ fn req_vis_001_cli_reports_visual_errors() {
     );
 }
 
-/// REQ-VIS-006 pass-through is reported by the API but not enforced by
-/// `pin_tablegen validate` yet (DECISIONS.md "#104 — REQ-VIS-006
-/// pass-through rule stopped in `pin_tablegen validate`").
+/// REQ-VIS-006 is enforced by `pin_tablegen validate` (issue #279): a ramp
+/// through a drawn layer-0 wall fails with exit code 1 and a line naming the
+/// part and the wall; a ramp that clears the wall by one ball diameter
+/// passes with a `clearance ok` summary.
 #[test]
-fn req_vis_006_cli_does_not_enforce_pass_through_yet() {
+fn req_vis_006_cli_rejects_a_ramp_through_a_drawn_wall() {
     let l = crossing("cli_pass", 10.0, None);
     assert!(!validate_bundle(&l.vfs).unwrap().is_ok());
     let dir = l.dir.0.to_string_lossy().into_owned();
-    let out = crate::clearance::run_validate_cli(std::slice::from_ref(&dir)).unwrap();
+    let i = l
+        .table
+        .manifest
+        .splines
+        .iter()
+        .position(|s| s.id == "kit_ramp")
+        .unwrap();
+    match crate::clearance::run_validate_cli(std::slice::from_ref(&dir)) {
+        Err(crate::layout::CliError::Failed(text)) => {
+            let prefix = format!("table.toml: splines[{i}]: ");
+            assert!(
+                text.lines().any(|line| line.starts_with(&prefix)
+                    && line.contains("`kit_ramp`")
+                    && line.contains("`walls[0]`")
+                    && line.contains("REQ-VIS-006")),
+                "{text}"
+            );
+        }
+        other => panic!("expected CliError::Failed (exit 1), got {other:?}"),
+    }
+    // Positive control: the wire's lowest point at wall top + ball diameter
+    // (28 + 27 mm, plus the 1.5 mm tube) clears the wall.
+    let need = 28.0 + 27.0 + 1.5;
+    let ok = crossing("cli_clear", need, None);
+    assert!(validate_bundle(&ok.vfs).unwrap().is_ok());
+    let dir = ok.dir.0.to_string_lossy().into_owned();
+    let out = crate::clearance::run_validate_cli(std::slice::from_ref(&dir))
+        .unwrap_or_else(|e| panic!("{e:?}"));
     assert!(out.starts_with(&format!("{dir}: clearance ok")), "{out}");
 }
 
