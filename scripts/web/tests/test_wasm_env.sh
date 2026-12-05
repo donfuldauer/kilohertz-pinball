@@ -9,6 +9,7 @@
 # added). --no-remap (KHZ_WEB_REMAP=0) gives exactly the two -C flags and no C prefix maps.
 # Needs: rustc (for the sysroot and commit hash).
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac4-wasm-env
 
@@ -27,6 +28,7 @@ commit=$(rustc -vV | sed -n 's/^commit-hash: //p')
 # probe REMAP OUTFILE: source lib.sh + wasm_env.sh under Homebrew-style junk, then print the
 # environment, the rustflags one per line, and the cc-rs view of the C flags.
 probe() {
+  # shellcheck disable=SC2016  # the single-quoted code is for the child sh -c, expanded there
   env "CFLAGS=-I/opt/homebrew/include" "CXXFLAGS=-I/opt/homebrew/include" "CPPFLAGS=-I/opt/homebrew/include" \
     "TARGET_CFLAGS=-I/opt/homebrew/include -O0" "TARGET_CXXFLAGS=-I/opt/homebrew/include" "ARFLAGS=crs" \
     "CPATH=/opt/homebrew/include" "C_INCLUDE_PATH=/opt/homebrew/include" "CPLUS_INCLUDE_PATH=/opt/homebrew/include" \

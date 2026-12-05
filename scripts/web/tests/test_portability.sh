@@ -20,6 +20,7 @@
 # Network prerequisites (busybox .deb, shellcheck-py; cached under target/web-tests/tools) follow
 # the SKIPPED / KHZ_WEB_REQUIRE_NETWORK=1 convention.
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac2-portability
 WEB=$T_WEB
@@ -240,6 +241,7 @@ for name in $SHELL_LIST; do
       SH_CMD=("$BB" sh); ln -s "$BB" "$L/shbin/sh" ;;
   esac
   : > "$TRAPLOG"
+  # shellcheck disable=SC2016  # the single-quoted code is for the shell under test
   ver=$("${SH_CMD[@]}" -c 'echo ${BASH_VERSION:-}' 2>/dev/null)
   [ "$name" = busybox-sh ] && ver=$("$BB" 2>&1 | head -n 1 | cut -c1-40)
   [ "$name" = dash ] && ver="dash"
@@ -266,6 +268,7 @@ for name in $SHELL_LIST; do
 
   # AC1: fetch_tools.sh and build_web.sh stop with a message and exit 3 on unsupported hosts
   for host in "Linux aarch64" "MINGW64_NT-10.0-26100 x86_64" "FreeBSD amd64"; do
+    # shellcheck disable=SC2086  # intentional word splitting of "uname -s uname -m"
     set -- $host
     for s in fetch_tools.sh build_web.sh; do
       out=$(XPATH="$RB" rsh "$name" "$1" "$2" - -- "$WEB/$s" 2>&1)
@@ -280,7 +283,7 @@ for name in $SHELL_LIST; do
 
   # S: sha256 helper per backend, automatic order, size, CPU count
   for t in node shasum sha256sum; do
-    got=$(XENV=(KHZ_SHA256_TOOL=$t); XPATH="$TP/min-sha256sum" rsh "$name" Linux x86_64 - -- -c ". '$WEB/lib.sh'; khz_sha256 '$TF'" 2>&1)
+    got=$(XENV=("KHZ_SHA256_TOOL=$t"); XPATH="$TP/min-sha256sum" rsh "$name" Linux x86_64 - -- -c ". '$WEB/lib.sh'; khz_sha256 '$TF'" 2>&1)
     if [ "$got" = "$REF_SHA" ]; then t_row "$name" "khz_sha256 via $t (file name with a space)" PASS "${got:0:16}"; else t_row "$name" "khz_sha256 via $t" FAIL "got $got"; fi
   done
   got=$(rsh "$name" Linux x86_64 - -- -c ". '$WEB/lib.sh'; khz_sha256 '$TF'" 2>&1)
@@ -300,6 +303,7 @@ for name in $SHELL_LIST; do
   # F: fetch_tools.sh (--print per platform; fixture fetch on a Darwin shim)
   for pk in "Linux x86_64 - linux-x86_64 wasi-sdk-32.0-x86_64-linux" "Darwin arm64 - darwin-arm64 wasi-sdk-32.0-arm64-macos" \
     "Darwin x86_64 1 darwin-arm64 wasi-sdk-32.0-arm64-macos" "Darwin x86_64 0 darwin-x86_64 wasi-sdk-32.0-x86_64-macos"; do
+    # shellcheck disable=SC2086  # intentional word splitting of a space-separated record
     set -- $pk
     out=$(rsh "$name" "$1" "$2" "$3" -- "$WEB/fetch_tools.sh" --print --node 2>&1)
     if printf '%s\n' "$out" | grep -qx "platform $4" && printf '%s\n' "$out" | grep -q " $5 " &&

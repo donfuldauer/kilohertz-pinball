@@ -14,6 +14,7 @@
 # A host that cannot reach a publisher is a missing prerequisite (SKIPPED; FAIL under
 # KHZ_WEB_REQUIRE_NETWORK=1). A mismatch is always a FAIL.
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac8-tools-lock
 LOCK=$T_WEB/tools.lock
@@ -100,6 +101,7 @@ else
   checked=""
   bad=""
   for p in linux-x86_64 darwin-arm64 darwin-x86_64; do
+    # shellcheck disable=SC2046  # intentional word splitting of the awk fields
     set -- $(rows | awk -v p="$p" '$1 == "wasi-sdk" && $2 == p { print $5, $6, $8 }')
     name=${3##*/}
     got=$(awk -v n="$name" '$1 == n { print $2, $3 }' "$T_WORK/digests.txt")
@@ -123,6 +125,7 @@ bad=""
 ok=0
 unreach=""
 for p in linux-x86_64 darwin-arm64 darwin-x86_64; do
+  # shellcheck disable=SC2046  # intentional word splitting of the awk fields
   set -- $(rows | awk -v p="$p" '$1 == "binaryen" && $2 == p { print $5, $8, $9 }')
   if pub=$($C "$3" 2>/dev/null); then
     if [ "$pub" = "$1  ${2##*/}" ]; then ok=$((ok + 1)); else bad="$bad $p(published: $pub)"; fi
@@ -146,6 +149,7 @@ else
   t_prereq "$N" "node pins = nodejs.org SHASUMS256.txt" "nodejs.org unreachable"
 fi
 for c in wasm-bindgen-cli wasm-tools; do
+  # shellcheck disable=SC2046  # intentional word splitting of the awk fields
   set -- $(rows | awk -v c="$c" '$1 == c { print $4, $5, $9 }')
   if idx=$($C "$3" 2>/dev/null); then
     got=$(printf '%s\n' "$idx" | node -e '

@@ -12,6 +12,7 @@
 # DECISIONS "#178 KP-084 — S9's module ...". The same-host reproducibility of --no-remap on the
 # current tree is repro_paths.sh's.
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac5-s9-module
 S9_SHA=88e06b166af4781bacd199d136ea8059077fdd191ddadd023b07b1e1ae16e95b

@@ -19,6 +19,7 @@
 # the render units add them), without table bundles. About 4 cold wasm32 builds.
 # usage: sh scripts/web/tests/repro_paths.sh      (run_all.sh runs it)
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac5-repro
 

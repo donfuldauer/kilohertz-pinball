@@ -11,6 +11,7 @@
 # Node 22, python3, git (to list the tree's files). Slow: a cold wasm32 build and the native
 # table and Node-check builds (about 10-20 minutes on 2 jobs).
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac1-build
 

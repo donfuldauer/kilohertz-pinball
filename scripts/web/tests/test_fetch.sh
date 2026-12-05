@@ -17,6 +17,7 @@
 # binary once. A host that cannot reach the download sites is a missing prerequisite (SKIPPED,
 # FAIL under KHZ_WEB_REQUIRE_NETWORK=1).
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac3-fetch-tools
 FT=$T_WEB/fetch_tools.sh
@@ -189,6 +190,7 @@ bad_case "archive without .tar.gz" "binaryen linux-x86_64 archive 2 $SB $ZB optf
 seed=12345
 k=0
 while [ $k -lt 12 ]; do
+  # shellcheck disable=SC2016  # JavaScript for node -e, not shell
   line=$(node -e '
     let x = Number(process.argv[1]) >>> 0; const r = (n) => { x ^= x << 13; x >>>= 0; x ^= x >>> 17; x ^= x << 5; x >>>= 0; return x % n; };
     const words = ["binaryen", "linux-x86_64", "archive", "cargo", "any", "2", "-", "https://", "x", "#", "\t", "%", "../", "$(id)", "`id`", ";", "\\"];
@@ -214,9 +216,13 @@ done
 
 # --- the real run on this host ------------------------------------------------------------------
 reach=1
-for u in $(awk '!/^[[:space:]]*#/ && NF == 9 && $2 == "linux-x86_64" && $3 == "archive" && $1 != "node" { print $8 }' "$T_WEB/tools.lock"); do
+urls=$(awk '!/^[[:space:]]*#/ && NF == 9 && $2 == "linux-x86_64" && $3 == "archive" && $1 != "node" { print $8 }' "$T_WEB/tools.lock")
+while IFS= read -r u; do
+  [ -n "$u" ] || continue
   curl -fsSIL --retry 2 --connect-timeout 20 -o /dev/null "$u" 2>/dev/null || { reach=0; unreach=$u; }
-done
+done <<EOF
+$urls
+EOF
 if [ "$(uname -s)" != Linux ] || [ "$(uname -m)" != x86_64 ]; then
   t_prereq "$N" "real archives (linux-x86_64) fetched into a fresh directory" "this host is not Linux x86_64"
 elif [ "$reach" = 0 ]; then

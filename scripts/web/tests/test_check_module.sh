@@ -9,6 +9,7 @@
 # with only glue imports, legacy try and simd128 passes. The real optimised modules are checked
 # by test_build.sh (AC1). Needs: fetch_tools.sh run (wasm-tools), Node 22.
 set -u
+# shellcheck source=/dev/null  # sibling common.sh, checked as its own file
 . "$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)/common.sh"
 N=ac6-check-module
 CM=$T_WEB/check_module.sh
