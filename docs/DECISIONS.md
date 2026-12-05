@@ -13336,3 +13336,16 @@ pin_app `gpu-tests` jobs through the CI path filter, which is how this reached m
 - (c) Weaken or remove the `mb >= 2` assertion: rejected (R10).
 - (d) Periods 440 or 520: also reach 2 balls but later (ticks 61,435 and 78,845), so the test
   would be longer.
+
+## #301 KP-139 — Attack-corpus scripts gauge the heap by entry counts
+
+**Decision:** The 21 corpus scripts that called `collectgarbage` are rewritten (none retired) to switch from filling to attacking at `n >= <count>`, with the count calibrated by `LuaScriptBackend::used_memory()` under `LuaConfig::engine()`: 6 000 / 12 000 / 18 000 / 21 000 for the 600 / 1200 / 1700 / 1900 KB e_gcfull(w) ladder, 15 000 for e_gctab, 27 000 for `g`, 18 000 for r_gcfull, 2, 2b, 3, 5, 6 and 12 000 for r_gcfull4, 4b. `m_cg` now loops `select("#")`, `m_cgerr` loops `pcall(error, "collect")`, and `r_errmsg2` uses `pcall(error, s, 2)` in place of `pcall(collectgarbage, s)`. Lines are re-measured and the README documents the gauge, the table and the scratch runner.
+
+**Rationale:** SPEC §3.4 removes `collectgarbage`, and the README and R11 require a rewritten script to still attack. The count is the nearest multiple of the per-tick fill to the old KiB ladder in logical LP64 bytes (the r_gcfull thresholds were above the 2 MiB cap, so 18 000 and 12 000 are chosen to reach the attack with free heap left; 21 000 would exhaust the cap during the filling tick 3). Probe copies show every attack phase is reached. `error(s, 2)` is used because `error(s)` at level 1 from `pcall` adds no position and allocates no new message; level 2 concatenates a position prefix to the 60 000-byte string.
+
+**Alternatives:**
+- (a) Retire the scripts: rejected, every attack is still reachable.
+- (b) Reuse the old KB figures as entry counts: rejected, the logical accounting differs and the r_gcfull ones exceed the cap.
+- (c) Commit a corpus runner test: rejected, the brief keeps the corpus as data and documents the runner in the README.
+- (d) `pcall(string.rep, s, -1)` for `r_errmsg2`: rejected, it returns an empty string and allocates no error message.
+
