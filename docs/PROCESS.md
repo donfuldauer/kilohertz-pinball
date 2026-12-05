@@ -74,6 +74,20 @@ tracking issues and body dependency lists"):
   first) or `gh issue edit --add-label ... --remove-label ...` / `gh api -X PUT .../labels`. Every
   label exists before the first issue that uses it is created.
 
+### Unattended sessions
+
+Scheduled-task sessions run with nobody watching, so a permission prompt stalls them until a
+person answers. Agents therefore never take an action that prompts (DECISIONS.md "Process — No
+prompting actions in unattended sessions"): they never archive, delete or interrupt a session,
+never create, fire, update or delete a scheduled task (`send_later` check-ins and
+`subscribe_pr_activity` are fine), never delete a branch (local or remote: the repository deletes
+merged branches, and stale `review-base/*` and `review/*` branches are inert), and never reset,
+rebase, clean, tag, force-push or otherwise rewrite git history (fix forward with new commits and
+`git merge`). `.claude/settings.json` denies these outright, so an attempt fails at once instead of
+waiting for approval; an agent that hits a denial continues without that step. Routine git
+(`add`, `commit`, `fetch`, `merge`, `switch`, `checkout`, `worktree`, a plain `push`) and `gh` are
+allowed without a prompt.
+
 ## P2. Execution rules (R1–R12)
 
 These apply to every change, by every agent. Briefs inline them in full.
@@ -735,14 +749,15 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    gate after its merge, and the row falls inside the next gate review's cumulative diff. Close-out, in
    place of step 7's merge: close every review PR of the gate (the `review/<gate>-missed` PR or
    every area PR) **without merging**, with a comment naming the reviewed head and linking the
-   review fix PRs; delete the `review-base/<gate>` and any `review/<gate>-*` branches (if the
-   session proxy refuses branch deletion, leave them; they are inert); then unblock dependents.
+   review fix PRs; leave the `review-base/<gate>` and any `review/<gate>-*` branches in place
+   (they are inert; never delete a branch); then unblock dependents.
    Nothing is pushed to `main` directly.
 7. **Close out.** (A missed gate has no gate issue PR and closes out as step 6, "Missed gate",
    says instead.) Merge the gate issue's PR into `main`. Close every review PR **without
-   merging**, with a comment linking the merge commit. Delete the `review-base/<gate>` and any
-   `review/<gate>-*` branches (if the session proxy refuses branch deletion, leave them; they are
-   inert). The gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues) is committed
+   merging**, with a comment linking the merge commit. Leave the `review-base/<gate>` and any
+   `review/<gate>-*` branches in place: they are inert, and deleting a branch would stop an
+   unattended session at a permission prompt (P1 "Unattended sessions"); the owner may prune
+   them in bulk. The gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues) is committed
    on the gate branch before the final verifier run (after the last review, it is the single
    documentation-only commit step 6 allows on top of the reviewed head); the next PR's RUN_LOG row records
    `reviewed <reviewed head sha>` for the gate (the reviewed head of step 6, the approved commit
@@ -796,8 +811,8 @@ calls are decisions (R8).
 - `setting`: repository settings an agent cannot change: branch protection and the required
   checks (`pr-checks`), the CodeRabbit app and its settings (its `path_filters` keep binary,
   generated, vendored and recorded-data files out of review), Actions runners (including an
-  optional self-hosted ray-tracing runner, D33), secrets, and deleting branches the session's
-  proxy refuses to delete.
+  optional self-hosted ray-tracing runner, D33), secrets, and pruning stale `review-base/*` and
+  `review/*` branches (agents never delete branches).
 
 **Manual and physical testing.** A session never waits for a person to test anything by hand or
 on physical hardware, and never asks for it mid-run. Such checks are reserved for final human
