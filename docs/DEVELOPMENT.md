@@ -146,6 +146,7 @@ kilohertz-pinball/
 │   ├── pin_sim/        # sim/ · tick/ · commands/ · load/ · replay/ · hash/ · alloc_guard/ · autoplay/ · cli/ (binary pin_sim)
 │   ├── pin_render/     # topology/ · gpu/ · debug/ · pbr/ · reflections/ · raytrace/ · post/ · displays/ · backbox/ · ui/
 │   ├── pin_audio/      # mixer/ · ssf/ · telemetry/
+│   ├── pin_web_audio/  # Browser audio cdylib: pwa_* C ABI · trigger records · www/ (AudioWorklet glue)
 │   ├── pin_app/        # Binary: platform/ · orchestrator/ · ui/ · dof/ · profiler/
 │   └── pin_testmain/   # Dev-only: libtest-compatible arguments for `harness = false` test targets
 ├── tests/
@@ -176,6 +177,7 @@ kilohertz-pinball/
 | `pin_assetgen` | yes | none set | `pin_assetgen` | `--title <t> --palette <hex,…> --out <dir>`. |
 | `pin_render` | no | 60 % | feature `gpu-tests` | Adapter-dependent tests behind the feature. |
 | `pin_audio` | no | 60 % | feature `sdl` (default) | SDL output stream behind `sdl`. |
+| `pin_web_audio` | no (one test needs a browser) | 60 % | cdylib | Browser audio (D43, REQ-WEB-022): `pin_audio::Mixer` without SDL in an AudioWorklet wasm module (cdylib); `pwa_*` C ABI and trigger record protocol; main-thread fallback. `www/` holds `worklet.js`, `fallback-worklet.js` and `audio.js`. The Chromium parity test `tests/wa_browser.rs` needs node, Playwright, Chromium and the wasm32 target; `PIN_REQUIRE_BROWSER=1` turns a missing one into a failure instead of a skip (same convention as `PIN_REQUIRE_GPU`). |
 | `pin_app` | no | 60 % | `pin_app`; feature `gpu-tests` | The application. |
 | `pin_testmain` | yes | none set | — | Dev-only test helper. |
 | `pin_guest_sdk` | yes | none set | — | Built for `wasm32-unknown-unknown` by the rule ports. |
@@ -199,7 +201,8 @@ Only `pin_app` (and `pin_render`'s window tests) use SDL video.
 - SDL tests run headless with `SDL_VIDEO_DRIVER=dummy`, `SDL_AUDIO_DRIVER=dummy`,
   `SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS=1`, from `harness = false` targets so SDL runs on the main
   thread (required on macOS). `PIN_REQUIRE_GPU=1` turns a missing GPU adapter into a failure
-  instead of a skip.
+  instead of a skip. `PIN_REQUIRE_BROWSER=1` does the same for the `pin_web_audio` Chromium test
+  (missing node, Playwright, Chromium or wasm32 target); the `web-audio-browser` CI job sets it.
 - Allocation guard (R4): the `*_alloc` test targets of the touched crate (for example
   `cargo test -p pin_sim --test sim_alloc --test spec_2_5_alloc`,
   `cargo test -p pin_app --test orchestrator_alloc --test profiler_alloc`).
@@ -279,6 +282,12 @@ cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_ap
 xvfb-run -a env WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 \
   cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app            # GPU crates, Linux
 cargo test --manifest-path tests/spec_ci/Cargo.toml                                 # workflow conformance
+# Browser audio (REQ-WEB-022). Prerequisites: node 22, `playwright` resolvable by node (for example
+# NODE_PATH=<dir>/node_modules), `playwright install chromium`, `rustup target add wasm32-unknown-unknown`.
+cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
+cargo clippy -p pin_web_audio --lib --target wasm32-unknown-unknown -- -D warnings
+cargo clippy -p pin_web_audio --all-targets -- -D warnings
+PIN_REQUIRE_BROWSER=1 cargo test -p pin_web_audio                                   # without it a missing prerequisite skips
 python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
@@ -354,8 +363,8 @@ Workflows live in `.github/workflows/`. The single required status check on `mai
 `req-coverage` is advisory: it is not in `pr-checks` and blocks nothing.
 
 **D40 split.** Pull requests run the Linux set only: `fmt`, `clippy` (Linux), `core-tests`
-(Linux), `replay-hash` (Linux), and `gpu-tests` (lavapipe), `dof-bridge` and `replay-hash-aarch64`
-(qemu-user) only when their paths change. Pushes to `main` and `workflow_dispatch` run everything: the Windows and macOS legs (the
+(Linux), `replay-hash` (Linux), and `gpu-tests` (lavapipe), `dof-bridge`, `replay-hash-aarch64`
+(qemu-user) and `web-audio-browser` (Chromium) only when their paths change. Pushes to `main` and `workflow_dispatch` run everything: the Windows and macOS legs (the
 `*-cross` jobs), all GPU adapters and coverage. A red `main` stops merges until a fix or revert
 lands (P6 routine step 3). Pull-request runs are cancelled when superseded. An active `main` or dispatch run is never
 cancelled (`cancel-in-progress` is false for those events); a pending one waiting behind it is
@@ -364,18 +373,19 @@ run is guaranteed to run.
 
 | Workflow / job | Runs | What it does |
 |---|---|---|
-| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`, except `docs/SPEC.md`, which a compiled test reads), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`), `dof` (`tools/dof_bridge/*`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
+| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`, except `docs/SPEC.md`, which a compiled test reads), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
 | `ci.yml` `fmt` | code | `cargo fmt --all --check`, and for `tests/spec_ci`. |
 | `ci.yml` `clippy` / `clippy-cross` | code; cross on main | `cargo clippy --workspace --all-targets -- -D warnings` on Linux; Windows MSVC and macOS arm64 on main. |
 | `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates `cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app`; on Linux also `tests/spec_ci` clippy and tests. |
 | `ci.yml` `gpu-tests` / `gpu-tests-cross` | code and gpu; cross on main | `cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app` with `PIN_REQUIRE_GPU=1`: lavapipe under Xvfb on Linux; WARP (Windows) and Metal (macOS) on main. |
 | `ci.yml` `replay-hash` / `replay-hash-cross` | code; cross on main | `scripts/ci/replay_hash_assert.sh`: record the fixture for 10 000 ticks, replay it 10 times, fail on any mismatch on that machine and unless the recorded `state_hash` equals the committed x86_64-linux golden `crates/pin_sim/tests/fixtures/replay_table.golden`; `ball_seam_bitident` with its printed `[seam digest]` lines checked (all five `same`). Gates x86_64 Linux on PRs, Windows x86_64 and macOS arm64 on main (D9 reference set). |
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
+| `ci.yml` `web-audio-browser` | PRs touching the `webaudio` paths; every push to `main`; dispatch | REQ-WEB-022 (D43): node 22, Playwright (exact pin, installed under `$RUNNER_TEMP`, found through `NODE_PATH`) and Chromium; builds `pin_web_audio` for `wasm32-unknown-unknown` (release, default flags), clippy on its lib for that target, then `cargo test -p pin_web_audio` with `PIN_REQUIRE_BROWSER=1`, failing if the log shows `SKIPPED wa_browser` or no `PASS`. |
 | `ci.yml` `dof-bridge` | code and dof | `dotnet build` and every `tools/dof_bridge/tests/*/*.csproj` on Windows; .NET coverage reported. |
 | `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only -p <crate>` per leg of a seven-leg matrix (one per core crate; each leg far inside its timeout); non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
 | `ci.yml` `req-coverage` | every pull request (documentation-only too), push to `main`, dispatch | `python3 scripts/req_coverage.py` with `permissions: contents: read, issues: read` and `GH_TOKEN: ${{ github.token }}`: every SPEC REQ ID is named by a `work-unit` issue. Advisory, not in `pr-checks`; becoming required is a P8 setting decision (KP-045). |
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
-| `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
+| `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`, `web-audio-browser`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
 | `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `human_acceptance.py --check` as a warning, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
 | `rules-wasm.yml` | PRs and main pushes touching rule ports, `pin_script` or the parity tests | Rebuilds each `tables/*/rules.wasm` twice and compares it with the committed binary; fmt, clippy and tests of each `rules-wasm` crate; the Lua/Wasm parity tests. |
 | `soak.yml` | weekly, dispatch, main pushes touching sim, physics, script, app or tables | `cargo test --release -p pin_app --test profiler_soak -- --ignored` on each OS: 10-minute multiball replays per table, `SOAK_HASH` lines compared across OSes (report only). |
@@ -402,7 +412,7 @@ owned modules (PROCESS.md P5 unit gate item 4):
 | Crates | Floor |
 |---|---|
 | `pin_core`, `pin_physics`, `pin_input`, `pin_script`, `pin_assets`, `pin_tablegen`, `pin_sim` | 85 % |
-| `pin_render`, `pin_audio`, `pin_app` | 60 % |
+| `pin_render`, `pin_audio`, `pin_app`, `pin_web_audio` | 60 % |
 
 A new public function with no test fails even when the crate total passes. `pin_assetgen`,
 `pin_testmain`, `pin_guest_sdk`, `tests/spec_ci` and the DOF bridge have no floor set; their
@@ -494,7 +504,8 @@ while the input ring has room): it checks the input ring has room, pushes the st
 event. The sim thread's trace writer (`SimTraceWriter::set_receipt_stamps`) pops one stamp per
 delivered event (buttons and axes), after the event, so the stamp is always there; `InputEvent`
 is unchanged and the pop is allocation-, lock- and I/O-free. Three columns are appended after
-`frames_to_photon` (every earlier column keeps its name and position; a row has 19 fields):
+`frames_to_photon` (every earlier column keeps its name and position; a row had 19 fields until
+#148 appended `coil_tick` as the 20th):
 `received_sdl_ns` (the stamp; `sdl_ts_ns` when there is no stamp source or the side ring is
 unexpectedly empty), `first_eligible_tick` (the first executed tick whose true drain, the SDL
 clock read when it started, is not before `received_sdl_ns` and whose end is not before
@@ -515,7 +526,9 @@ drained) has `first_eligible_tick == apply_tick` and passes.
 integers only; an event table (one row per delivered button event: `event_seq, input, down,
 sdl_ts_ns, apply_tick, apply_tick_end_sdl_ns, prev_tick_end_sdl_ns, drain_sdl_ns,
 prev_drain_sdl_ns, dropped_ticks_at_apply, stall, move_tick, frame, frame_snap_tick, present_ns,
-frames_to_photon, received_sdl_ns, first_eligible_tick, buffer_deferred`), an empty line, the frame table (`frame, snap_tick, present_ns`, one row per
+frames_to_photon, received_sdl_ns, first_eligible_tick, buffer_deferred, coil_tick`; 20 fields
+since #148 appended `coil_tick`, every earlier column keeping its name and position), an empty
+line, the frame table (`frame, snap_tick, present_ns`, one row per
 presented playfield frame; a backglass-only present is not a frame) and a two-line trailer:
 `# overflows: input=N move=N frame=N pending=N` (each counter exactly once) and `# run_end_ns=N`
 (the SDL clock read on the main thread when the run loop ended, before the threads were joined).
@@ -526,6 +539,18 @@ are stable (Gate A3 and KP-043 read them). All times are on SDL's clock (`SDL_Ge
 (the sign of the flipper's sweep); a bat still returning from an earlier release never sets it,
 and a press's watch ends at its release (a raise at the release tick still counts; a later press's
 raise never does).
+`coil_tick` (#148, REQ-LAT-005) is, for a press of an input bound to flippers, the first executed
+tick from the applying tick on (inclusive) whose published snapshot shows at least one of the
+press's flippers with its coil energised; its source is `FlipperState::coil_energised` (CR-016),
+which the sim writes every tick from `FlipperSet::is_energised` after the tick's physics step
+(a press applied in tick N reads energised in tick N's snapshot; the flag is not part of the
+replay state hash). Its watch ends like `move_tick`'s (at the release, the release tick included,
+or 5 000 ticks after the applying tick), and it is recorded whether or not the bat later moves.
+It is empty for a release, an unbound input and a press whose flippers were never energised in
+the watch. The sim thread's writer watches it in a second fixed table beside the move watches and
+pushes it into its own preallocated ring; a lost coil record counts under the trailer's `move`
+counter and a press that finds a watch table full counts once under `pending` (DECISIONS.md "#148
+— Coil tick storage in the latency trace").
 `frame` is the first presented frame, in present order, whose snapshot tick lies between
 `move_tick` and the `apply_tick` of the next release of the same input and whose snapshot shows the
 bat displaced at least 1 degree in the energised direction from the press's applying-tick base (a
@@ -575,9 +600,19 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
 - **a. Key to coil (REQ-LAT-004, REQ-LAT-005).** (1) `apply_tick_end_sdl_ns >= sdl_ts_ns`; (2)
   lateness `apply_tick_end_sdl_ns - sdl_ts_ns <= TICK + 2 ms` (the 2 ms tolerance covers the main
   thread's forwarding delay and the sim thread's wake-up), plus, for a press with `stall = 1`, the
-  stall `drain_sdl_ns - prev_drain_sdl_ns` and no more; (3) `move_tick - apply_tick <= 8`
-  ticks (the press takes effect in the applying tick). A press whose bat never moved fails, unless
-  its applying tick ended within `8 + 2` ticks of `run_end_ns`. `stall = 1` when the press was
+  stall `drain_sdl_ns - prev_drain_sdl_ns` and no more; (3) the press takes effect in the applying
+  tick, in two legs (#148; DECISIONS.md "#148 — Check a splits into apply-to-coil and
+  coil-to-move"): (i) apply to coil, `coil_tick >= apply_tick` and `coil_tick - apply_tick <= 0`
+  ticks (`Params::coil_energise_ticks`; REQ-LAT-005: the coil is energised in the applying tick);
+  (ii) coil to move, `coil_tick <= move_tick` and `move_tick - coil_tick <= 8` ticks
+  (`Params::coil_to_move_ticks`). The two defaults sum to 8 ticks, the press-to-raise bound that
+  the render thread's 11 ms late-latch lag rests on. Both are tick counts of the sim, so a stall
+  adds nothing to them; a failure names the press, `coil_tick` and the applying tick, so the
+  failing leg is visible. A press with no `coil_tick` fails (the coil was never energised), and
+  one with a `coil_tick` but no `move_tick` fails (the bat never moved), unless its applying tick
+  ended within `0 + 8 + 2` ticks of `run_end_ns`. The summary prints `max coil delay`
+  (`move_tick - apply_tick`), `max apply to coil` and `max coil to move`. Check b keeps
+  `move_tick`. `stall = 1` when the press was
   stamped at or after the start and before the end of a stall the sim thread observed (a tick that started more than 2 ms
   after the previous executed tick, or after dropped ticks) and was applied in that tick or a later
   tick of the same catch-up batch: the sim thread's own scheduling and the timestamp, never the

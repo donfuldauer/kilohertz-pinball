@@ -12424,6 +12424,10 @@ wasm-smith-based property test as well (requested from the Orchestrator).
 **Alternatives:** (A') An `RwLock` guard on the shared context, write-locked by surface-configuring tests (rejected: 12 call sites and a process-wide lock on every GPU lib test). (B) On `Disconnected` in `recv_map` / `finish_map`, check the buffer's real mapped state via `get_mapped_range` (a readback-robustness follow-up outside this unit's paths that touches every readback caller; accepted by the Orchestrator as a separate issue). A retry or skip in `small_circles_have_no_joint_gaps` (rejected by the issue: no retry-until-green, no skip, R10).
 **Follow-up hazard (inferred, not reproduced):** `pin_app`'s `GpuFrameTimer` map callback (`crates/pin_app/src/orchestrator/gpu_timer.rs` ~359) can be dropped by the same path when a presenter-thread surface configure fails after `maintain` (for example `Outdated` on a resize), leaving its ring entry pending. Candidate follow-up together with (B).
 
+## #252 — CI job for the pin_web_audio browser test
+**Decision:** New `ci.yml` job `web-audio-browser` (REQ-WEB-022, D43), aggregated by `pr-checks`. (1) Playwright is installed with `npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2` (the current stable release on the npm registry when written; the test was also run locally against 1.63.0), outside the repository, with `NODE_PATH=$RUNNER_TEMP/pw/node_modules` exported through `$GITHUB_ENV`, followed by `playwright install --with-deps chromium`; node 22 from `actions/setup-node@v4`. (2) The PR path filter is a new `changes` output `webaudio`, default true (fail closed), true for `crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml` and `.github/workflows/ci.yml`; the job runs when `code == 'true' && (webaudio == 'true' || event != pull_request)`. (3) The test step sets `PIN_REQUIRE_BROWSER: "1"` and also tees its log and fails when it contains `SKIPPED wa_browser` or lacks `PASS`. The job builds the crate for wasm32 in release and runs clippy on its lib for that target, all with default flags (no RUSTFLAGS, no `+simd128`, DECISIONS.md "#180 — Web audio wasm built with default flags").
+**Rationale:** An exact Playwright pin keeps the Chromium revision and the `wa_run.cjs` API reproducible; installing under `RUNNER_TEMP` needs no `package.json` and leaves the tree untouched. The filter lists what the crate compiles from (`pin_audio`, `pin_core`) so a mixer or contract change re-runs the bit-for-bit parity test, and fails closed like `aarch64`. `PIN_REQUIRE_BROWSER=1` alone makes the Rust test panic; the log guard is defence in depth, and the `PASS` check catches a run in which the browser part never printed. The whole `pin_web_audio` test set runs under `PIN_REQUIRE_BROWSER=1` because `spec_kp086_browser.rs` honours it too (verified locally: all 4 of its tests need the wasm32 target when it is set).
+**Alternatives:** A separate web workflow (rejected: #185 has not landed). A repository `package.json` (outside the owned paths). `playwright@latest` or a caret range (non-reproducible). Running only `--test wa_browser` (rejected: the other browser tests would stay skippable). A required path filter on every PR (rejected: pure documentation PRs would pay a Chromium install).
 ## #172 KP-078 — Call-depth weight: what it counts
 
 **Decision.** Each defined function weighs `16 * (params + locals + max operand stack) + 64`
@@ -13091,3 +13095,120 @@ proptest moves.
 **Alternatives.** Move every dev-dependency (breaks `spec_kp070_features`'s manifest check).
 Enable getrandom's wasm backend through a feature or cfg (a dependency/pin change, and proptest's
 wait-timeout still fails).
+
+
+## #148 — Coil-energised flag: a FlipperState field landed as CR-016
+
+**Decision.** The sim publishes each flipper's coil state as a new field
+`pin_core::snapshot::FlipperState::coil_energised: bool` (last field, default false), requested as
+CR-016 and classified **breaking**. It lands in its own contract-only commit that also fixes every
+struct literal of `FlipperState` (`crates/pin_core/tests/triple_buffer_stress.rs`,
+`crates/pin_sim/src/tick/mod.rs` `publish_snapshot`, `crates/pin_sim/src/autoplay/monitor.rs` and
+`crates/pin_render/tests/spec_debug_lines.rs`, each with `coil_energised: false`, so that commit
+changes no behaviour); #148's own commit then makes `publish_snapshot` write
+`FlipperSet::is_energised` after the tick's physics step. The contract commit may merge
+immediately, ahead of the unit's own commit.
+
+**Rationale.** An additive route was looked for and does not exist inside #148's owned paths:
+`FrameStateSnapshot` is the only channel from the sim to the latency-trace writer, and a `SimStep`
+default method would need plumbing in `orchestrator/mod.rs`, `table.rs` and `profiler/mod.rs`,
+which this unit does not own. A public field on a struct dependants construct with a literal is
+breaking per CHANGE_REQUESTS ("if unsure, call it breaking"). The "breaking changes merge between
+phases" rule protects in-flight units from a contract changing underneath them; this change is a
+defaulted bool, all four literal sites are fixed in the same contract-only commit, and no live
+claim touches a literal site, so nothing in flight can break. The flag is a published view: it
+enters neither the replay state hash (which reads the flipper set directly) nor any seam digest,
+and the replay hash is unchanged.
+
+**Alternatives.** (i) A `SimStep` default method returning the coil mask: needs files outside the
+owned paths. (ii) Encoding the flag in an existing field (for example the sign of
+`zipper_offset_m`): a hack, not accepted. (iii) Keep the 1-degree raise as the coil proxy: does
+not measure REQ-LAT-005's "tick its coil is energised".
+
+## #148 — Coil tick storage in the latency trace
+
+**Decision.** `coil_tick` is recorded by `SimTraceWriter` through a second fixed-capacity watch
+table (`MAX_PENDING_MOVES` = 32 entries, beside the existing move table) and its own SPSC ring of
+`CoilRecord { seq, coil_tick }` (capacity equal to the input ring's), both allocated in
+`latency_trace_with_capacity` before the threads start. `end_tick` compares each watched press's
+flipper mask with the mask of flippers whose `coil_energised` is set in the `after` snapshot; the
+watch is released and retired exactly like the move watch (release tick inclusive, a same-tick
+re-press takes the release tick over, `MOVE_TIMEOUT_TICKS` deadline). The collector drains the
+ring and sets `TraceRow::coil_tick` by `event_seq` with the new `fill_coil_ticks` after
+`join_trace`, which keeps its signature and leaves `coil_tick` empty. A coil record lost to a full
+ring counts under the trailer's `move` counter; a press that finds either watch table full counts
+once under `pending`. `MoveRecord`, `InputRecord` and `join_trace` keep their shapes;
+`TraceRow` gains `coil_tick: Option<u64>`.
+
+**Rationale.** A separate table keeps the `move_tick` watch exactly as it was: one shared entry
+that lived until both the move and the coil were seen would keep moved presses pending longer and
+change `move_tick`'s pending-overflow behaviour. A separate record type keeps `MoveRecord` (built
+by literal in the KP-096 join tests) unchanged, and filling the column after the join keeps
+`join_trace`'s public signature. The ring cannot overflow in practice (at most one coil record per
+recorded input row, and it has the input ring's capacity); the overflow path is still counted so
+the trailer stays honest. In a real run the coil is energised in the applying tick, so the coil
+watches empty at once; a stub that never sets the flag (an older test snapshot) keeps them until
+the release, which is why `req_lat_003_pending_and_move_overflows`' raised stub now also shows the
+coil energised.
+
+**Alternatives.** (i) One watch per press for both events: changes the move watch's lifetime.
+(ii) `coil_tick` in `MoveRecord`: a press whose bat never moves would need a move record with an
+optional `move_tick`, changing that type. (iii) A third trailer counter for coil records:
+rejected by the brief (the trailer keeps exactly four counters; Gate A3 and KP-043 read it).
+
+## #148 — Check a splits into apply-to-coil and coil-to-move
+
+**Decision.** Check a (3) of the windowed verdict bounds two legs separately, for every press:
+(i) apply to coil, `coil_tick` present, `coil_tick >= apply_tick` and `coil_tick - apply_tick <=
+Params::coil_energise_ticks` (default **0**); (ii) coil to move, `move_tick` present,
+`coil_tick <= move_tick` and `move_tick - coil_tick <= Params::coil_to_move_ticks` (default
+**8**). `Params::coil_ticks` is removed. Both are tick counts of the sim, so a stall adds no
+allowance. A press with no `coil_tick` fails ("the coil was never energised after the press was
+applied") and one with a `coil_tick` but no `move_tick` keeps the never-moved failure, each unless
+its applying tick ended within `coil_energise_ticks + coil_to_move_ticks + 2` ticks (10 with the
+defaults, as before) of `run_end_ns` and the press is stamped at or before it. Failure messages
+name the press, `coil_tick` and the applying tick. Check b keeps `move_tick`. The summary keeps
+`max coil delay` (`move_tick - apply_tick`) and adds `max apply to coil` and `max coil to move`.
+This supersedes the coil-proxy statements of "#82 — Windowed latency check definitions" (check a
+measuring the press to the bat's first 1 degree of raise) and the "coil-energisation follow-up
+still stands" sentence of "#147 — Receipt stamp and first eligible tick in the windowed trace";
+those entries are not edited.
+
+**Rationale.** REQ-LAT-005 measures the tick the coil is energised; the 1-degree raise was a proxy
+under which a coil energised a few ticks late still passed while the bat reached 1 degree within
+8 ticks. The sim is deterministic and `publish_snapshot` reads `FlipperSet::is_energised` after
+the applying tick's physics step, so 0 is expected and measured. The two defaults must sum to at
+most 8 ticks: the render thread's 11 ms late-latch lag (`LATE_LATCH_MIN_LAG`, #149) is justified
+by check a's total press-to-raise bound (1 tick + 2 ms + 8 ticks), which is unchanged. Measured on
+the 4-core agent VM (Xvfb + lavapipe, `LP_NUM_THREADS=2`, grey-box, 60 s): the head run passed
+checks a to d with 168 presses, every press with a `coil_tick`, apply to coil max 0 (min 0), coil
+to move max 5 (min 4), raw frames max 2, 6 dropped ticks (0.010 %); with KP-001 reverted locally
+(`SimLoop::run_ticks_inner` handing the step the raw SDL stamp) check a failed on the
+apply-to-coil leg for every listed press (coil 38 to 66 ticks after the applying tick, 170
+presses) and check b failed too. No measured value called for a non-zero `coil_energise_ticks`.
+
+**Alternatives.** (i) Keep one `move_tick - apply_tick <= 8` bound: does not measure the coil,
+and passes a late coil. (ii) A 1- or 2-tick apply-to-coil allowance: nothing measured needs it,
+and it would hide a one-tick staging delay that REQ-LAT-005 rules out. (iii) Gate check b on
+`coil_tick`: check b is about the bat shown on screen, so it keeps `move_tick`.
+
+## #148 tester — State-hash invariance and window-boundary cases in the KP-062 spec tests
+
+**Decision.** (1) "The `state_hash` of the replay fixture is the same whether or not flippers are
+pressed" is tested as: the fixture's 10 000-tick `record_pattern` run (flippers pressed, so the
+coil flag is set and cleared many times) ends at the committed `replay_table.golden` hash, which
+predates the flag, and an idle run (flag never set) hashes identically twice; the test reads the
+golden file at run time. (2) The `MOVE_TIMEOUT_TICKS` end of the `coil_tick` watch is tested only
+well inside (timeout - 1000) and well beyond (timeout + 1000), not at the boundary tick. (3) The
+end-tail rule (iii) is tested at `tail - 1` (passes) and `tail + 1` ticks (fails), not exactly at
+`tail`; the stamped-after-run-end case uses `run_end_ns = sdl_ts_ns - 1`. (4) A press with no
+`coil_tick` but with a `move_tick` is asserted to fail only outside the tail. (5) The new
+proptests use a fixed `RngSeed` (R3 asks for seeded proptests).
+
+**Rationale.** Pressing a flipper changes the physics, so the hash cannot literally be the same
+with and without presses (`replay_determinism.rs` asserts that inputs matter); the golden that
+predates the flag is the only black-box evidence that the flag is not hashed. The brief does not
+say whether the timeout and tail boundaries are inclusive, so the tests pin only what it states.
+
+**Alternatives.** (i) Compare against a hash computed with a flag-free build: needs the
+implementation. (ii) Pin the boundaries as inclusive: would assert more than the brief specifies.

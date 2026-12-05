@@ -93,6 +93,8 @@ fn reference_join(
                 frame_snap_tick: drawn.map(|f| f.snap_tick),
                 present_ns: drawn.map(|f| f.present_ns),
                 frames_to_photon: drawn.map(|f| frames_to_photon(frames, r.sdl_ts_ns, f.frame)),
+                // `join_trace` leaves `coil_tick` to `fill_coil_ticks` (#148).
+                coil_tick: None,
             }
         })
         .collect()
@@ -492,6 +494,7 @@ fn edge_empty_moves() {
             frame_snap_tick: None,
             present_ns: None,
             frames_to_photon: None,
+            coil_tick: None,
         }
     );
 }

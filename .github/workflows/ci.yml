@@ -4,8 +4,8 @@ name: ci
 # Targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-apple-darwin.
 #
 # D40: pull requests run the Linux set only (fmt, Linux clippy, core-tests, replay-hash; the
-# lavapipe GPU tests, the DOF bridge and the qemu-user replay-hash-aarch64 only when their paths
-# change). Pushes to main and
+# lavapipe GPU tests, the DOF bridge, the qemu-user replay-hash-aarch64 and the Chromium
+# web-audio-browser only when their paths change). Pushes to main and
 # workflow_dispatch run everything: the Windows/macOS legs live in the `*-cross` jobs below
 # (job-level `if: github.event_name != 'pull_request'`, so a skipped job reports success), and
 # coverage runs on push and workflow_dispatch, not on pull requests. Linux jobs keep their ids; every target stays covered across the file.
@@ -44,7 +44,7 @@ jobs:
   # job reports success, so required checks stay satisfied), not `paths-ignore` on the triggers
   # (which would leave required checks pending). Docs files are `**/*.md` and `.coderabbit.yaml`;
   # docs/SPEC.md counts as code because crates/pin_core/tests/schema_fixtures.rs include_str!s it.
-  # Pushes and workflow_dispatch always run everything (gpu, dof and aarch64 default to true). The diff is from the merge base
+  # Pushes and workflow_dispatch always run everything (gpu, dof, aarch64 and webaudio default to true). The diff is from the merge base
   # (three dots), so later changes on the base branch are not counted, and --no-renames lists
   # both the old and new path of a rename, so renaming a .rs file to .md still counts as code.
   changes:
@@ -56,6 +56,7 @@ jobs:
       gpu: ${{ steps.filter.outputs.gpu }}
       dof: ${{ steps.filter.outputs.dof }}
       aarch64: ${{ steps.filter.outputs.aarch64 }}
+      webaudio: ${{ steps.filter.outputs.webaudio }}
     steps:
       - uses: actions/checkout@v5
         with:
@@ -75,6 +76,7 @@ jobs:
           gpu=true
           dof=true
           aarch64=true
+          webaudio=true
           if [ "$EVENT_NAME" = "pull_request" ]; then
             # -z: NUL-separated, unquoted paths (git quotes non-ASCII and special characters
             # otherwise, which would miss the globs below). Written to a file, not a variable,
@@ -85,6 +87,7 @@ jobs:
               gpu=false
               dof=false
               aarch64=false
+              webaudio=false
               while IFS= read -r -d '' f; do
                 case "$f" in
                   docs/SPEC.md) code=true ;;
@@ -107,6 +110,12 @@ jobs:
                   Cargo.toml | Cargo.lock | versions.toml | .github/workflows/ci.yml | \
                   scripts/ci/replay_hash_assert.sh) aarch64=true ;;
                 esac
+                # web-audio-browser (REQ-WEB-022): the crate, what it mixes with (pin_audio) and
+                # the contracts it builds from (pin_core), the lock/toolchain files and this workflow.
+                case "$f" in
+                  crates/pin_web_audio/* | crates/pin_audio/* | crates/pin_core/* | \
+                  Cargo.toml | Cargo.lock | versions.toml | .github/workflows/ci.yml) webaudio=true ;;
+                esac
               done < "$list"
             else
               echo "::warning::could not list changed files (or none); running full CI"
@@ -117,7 +126,8 @@ jobs:
           echo "gpu=$gpu" >> "$GITHUB_OUTPUT"
           echo "dof=$dof" >> "$GITHUB_OUTPUT"
           echo "aarch64=$aarch64" >> "$GITHUB_OUTPUT"
-          echo "code=$code gpu=$gpu dof=$dof aarch64=$aarch64"
+          echo "webaudio=$webaudio" >> "$GITHUB_OUTPUT"
+          echo "code=$code gpu=$gpu dof=$dof aarch64=$aarch64 webaudio=$webaudio"
 
   # GPU-free crates (PLAN.md §2.3 rule 3): pin_core, pin_physics, pin_input,
   # pin_script, pin_assets, pin_tablegen, pin_sim (+ pin_assetgen, a GPU-free tool).
@@ -707,6 +717,79 @@ jobs:
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
 
+  # REQ-WEB-022 / D43: the real-Chromium AudioWorklet parity test of pin_web_audio (its output
+  # equals native Mixer::render bit for bit; the context starts on the first user gesture). Runs on
+  # pull requests that touch the `webaudio` paths of `changes` and on every push to main and
+  # dispatch; aggregated by pr-checks. PIN_REQUIRE_BROWSER=1 turns a missing node, Playwright,
+  # Chromium or wasm32 target into a failure instead of a skip, and the log is also checked for
+  # `SKIPPED wa_browser` (defence in depth). Playwright is installed outside the repository
+  # (RUNNER_TEMP) and found through NODE_PATH. The wasm is built with default flags (DECISIONS.md
+  # "#180 - Web audio wasm built with default flags"): no RUSTFLAGS, no +simd128.
+  web-audio-browser:
+    name: web-audio-browser (node 22, Chromium, wasm32)
+    needs: changes
+    if: needs.changes.outputs.code == 'true' && (needs.changes.outputs.webaudio == 'true' || github.event_name != 'pull_request')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+          key: wasm32-web-audio
+
+      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, target wasm32-unknown-unknown)
+        shell: bash
+        run: |
+          rustc -vV && cargo --version
+          version=$(rustc --version | awk '{print $2}')
+          if [ "$version" != "$RUST_VERSION" ]; then
+            echo "::error::rustc $version, expected exactly $RUST_VERSION"; exit 1
+          fi
+          if ! rustup target list --installed | grep -qx wasm32-unknown-unknown; then
+            echo "::error::target wasm32-unknown-unknown not installed"; exit 1
+          fi
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install Playwright 1.65.2 and Chromium (outside the repository, found via NODE_PATH)
+        shell: bash
+        run: |
+          set -euo pipefail
+          node --version
+          npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
+          echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
+
+      - name: cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
+        run: cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
+
+      - name: cargo clippy -p pin_web_audio --lib --target wasm32-unknown-unknown
+        run: cargo clippy -p pin_web_audio --lib --target wasm32-unknown-unknown -- -D warnings
+
+      - name: pin_web_audio tests with the Chromium AudioWorklet parity test (PIN_REQUIRE_BROWSER=1, no skip)
+        shell: bash
+        env:
+          PIN_REQUIRE_BROWSER: "1"
+        run: |
+          set -euo pipefail
+          log="$(mktemp)"
+          cargo test -p pin_web_audio -- --nocapture 2>&1 | tee "$log"
+          if grep -q 'SKIPPED wa_browser' "$log"; then
+            echo "::error::the browser test was skipped"; exit 1
+          fi
+          if ! grep -q 'PASS' "$log"; then
+            echo "::error::no PASS from the browser run"; exit 1
+          fi
+
   # The Windows and macOS legs of the replay-hash gate (D9), on push to main and dispatch (D40):
   # the same assert script, so Windows x86_64 and macOS arm64 must reproduce the committed
   # x86_64-linux golden and the seam test's EXPECTED digests (macOS arm64: the test asserts them
@@ -918,7 +1001,8 @@ jobs:
   # PRs that skip them; and a skipped dependent of a failed `changes` reads as success. This job
   # always runs, requires `changes` to succeed, and fails on any needed job that failed or was
   # cancelled (success and skipped both pass). replay-hash-aarch64 is in the set (skipped on PRs
-  # that do not touch the simulation). The `*-cross` jobs, coverage and gate-a1 are not part of
+  # that do not touch the simulation) and so is web-audio-browser (skipped on PRs that do not
+  # touch the web audio path). The `*-cross` jobs, coverage and gate-a1 are not part of
   # the PR set and are not aggregated.
   pr-checks:
     needs:
@@ -930,6 +1014,7 @@ jobs:
       - replay-hash-aarch64
       - gpu-tests
       - dof-bridge
+      - web-audio-browser
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5
