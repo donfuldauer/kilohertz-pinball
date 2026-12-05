@@ -497,7 +497,10 @@ impl BackglassTexture {
     /// `width × height` texture with [`mip_level_count`] levels, every level
     /// transparent black. A side of 0 or above the device's
     /// `max_texture_dimension_2d`, or an image refused by
-    /// [`BackglassRenderer::new`], is a [`GpuError::InvalidArgument`].
+    /// [`BackglassRenderer::new`], is a [`GpuError::InvalidArgument`]. Every
+    /// layer image and lamp mask is validated (valid per
+    /// [`RgbaImage::is_valid`], sides within the device limit) before any
+    /// upload is queued, so a failed construction queues nothing.
     pub fn new(
         ctx: &GpuContext,
         desc: &BackglassDesc,
@@ -598,11 +601,14 @@ impl ScoreTexture {
     ///   [`DmdSpec::new`] (16..=512 × 8..=256 dots; the fields are public, so
     ///   a spec can bypass that constructor) or whose dot texture
     ///   (`spec.width × spec.height`) exceeds `max_texture_dimension_2d`
-    ///   (#163 round 13, finding 16).
+    ///   (#163 round 13, finding 16);
+    /// * an LCD `config` whose [`LcdSpec`] canvas is outside the bounds of
+    ///   [`LcdSpec::new`] (16..=8192 per side; the fields are public, so a
+    ///   spec can bypass that constructor), e.g. a zero side. The canvas is
+    ///   not a texture size, so the device limit is checked only on
+    ///   `width` and `height`.
     ///
-    /// An LCD `config` is not checked here: its renderer creates no
-    /// canvas-sized texture (the canvas only scales the draw list), so no
-    /// canvas size reaches a wgpu panic. Valid configurations are unchanged.
+    /// Valid configurations are unchanged.
     pub fn new(
         ctx: &GpuContext,
         config: ScoreDisplayConfig,
