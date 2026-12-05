@@ -25,7 +25,9 @@
 //! a bumper's upright cylinder; the rest box of a sling, kickback, plunger
 //! tip or raised drop target; a spinner flap hanging from its pivot; the
 //! glb colliders bound to a gate or diverter by name
-//! ([`binds_collider`]); nothing for a VUK or a Newton ball.
+//! ([`binds_collider`]); nothing for a VUK or a Newton ball. The drawn
+//! flap or blade, and its validated footprint, are the subset pin_sim
+//! enables at rest ([`rest_collider`]: a diverter's `<id>.off` only).
 //!
 //! # Frame of the moving nodes
 //!
@@ -301,7 +303,7 @@ pub fn static_details(kind: MechKind) -> &'static [&'static str] {
 
 /// The moving parts whose union at rest is the collider's footprint
 /// (empty for kinds without a collider; gates and diverters only when
-/// colliders are bound to them).
+/// rest-set colliders ([`rest_collider`]) are bound to them).
 #[must_use]
 pub fn contact_parts(kind: MechKind) -> &'static [&'static str] {
     match kind {
@@ -329,6 +331,48 @@ pub fn binds_collider(kind: MechKind, id: &str, name: &str) -> bool {
         MechKind::Diverter => rest.is_empty() || rest == ".on" || rest == ".off",
         _ => false,
     }
+}
+
+/// Whether the glb collider node `name` is bound to the mech `id` of
+/// `kind` **and** enabled by pin_sim at rest, so the mech's moving node
+/// draws it at rest (#281; DECISIONS.md "#281 — Gate- and diverter-bound
+/// walls are drawn once"): a gate's `<id>` and `<id>.on` (solid until the
+/// coil opens it, the same set as [`binds_collider`]); a diverter's
+/// `<id>.off` only (pin_sim disables `<id>` and `<id>.on` at load and
+/// enables them only while the diverter is on). Always a subset of
+/// [`binds_collider`].
+#[must_use]
+pub fn rest_collider(kind: MechKind, id: &str, name: &str) -> bool {
+    let Some(rest) = name.strip_prefix(id) else {
+        return false;
+    };
+    match kind {
+        MechKind::Gate => rest.is_empty() || rest == ".on",
+        MechKind::Diverter => rest == ".off",
+        _ => false,
+    }
+}
+
+/// The `[[mechs]]` entries (index, entry) that bind the glb collider
+/// `name` ([`binds_collider`]: gates and diverters), in manifest order,
+/// skipping the backbox's (`tablegen:backbox.*`, never drawn by this kit).
+/// A collider bound this way is drawn by the mech's moving node, not by a
+/// static `visual:<name>` node (#281).
+pub fn binding_mechs<'a>(
+    mechs: &'a [MechDef],
+    name: &'a str,
+) -> impl Iterator<Item = (usize, &'a MechDef)> + 'a {
+    mechs.iter().enumerate().filter(move |(_, m)| {
+        !m.id.starts_with(BACKBOX_PREFIX) && binds_collider(m.kind, &m.id, name)
+    })
+}
+
+/// Whether any of `mechs` binds the glb collider `name`
+/// ([`binding_mechs`]): such a collider gets no static `visual:` node; its
+/// gate's or diverter's moving node draws it (#281, REQ-VIS-002).
+#[must_use]
+pub fn is_mech_bound(mechs: &[MechDef], name: &str) -> bool {
+    binding_mechs(mechs, name).next().is_some()
 }
 
 struct Check<'a> {
@@ -619,9 +663,11 @@ pub fn mech_visual(
         } => spinner(&m, [width, flap, pivot_height, thickness], parts, id),
         MechDims::Vuk { radius } => vuk(&m, radius),
         MechDims::Hinged { width } => {
+            // Only the colliders pin_sim enables at rest (#281): a
+            // diverter's `.off` set, a gate's whole bound set.
             let mine: Vec<&BoundCollider<'_>> = bound
                 .iter()
-                .filter(|b| binds_collider(m.kind, id, b.name))
+                .filter(|b| rest_collider(m.kind, id, b.name))
                 .collect();
             hinged(&m, width, &mine, parts, id)
         }
@@ -885,8 +931,9 @@ fn vuk(m: &ResolvedMech, r: f64) -> Vec<Piece> {
     ]
 }
 
-/// Gate (`flap`) or diverter (`blade`): a copy of the colliders bound to
-/// it, or, with none, a flush plate (the ball passes freely); flush
+/// Gate (`flap`) or diverter (`blade`): a copy of its rest-set colliders
+/// ([`rest_collider`]), or, with none, a flush plate (the ball passes
+/// freely at rest; the node is kept so the renderer can bind the slot); flush
 /// `bracket` (gate) or `hinge` and `base` (diverter) at the hinge.
 fn hinged(
     m: &ResolvedMech,

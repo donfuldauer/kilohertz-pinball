@@ -15,7 +15,7 @@ use pin_core::schema::TableManifest;
 use pin_core::schema::table::{SplineDef, SplineKind};
 use pin_tablegen::clearance::validate_cli_output;
 use pin_tablegen::layout::{CliError, generate, parse_layout, write_bundle};
-use pin_tablegen::parts::{VisualRule, validate_bundle, validate_visuals};
+use pin_tablegen::parts::{VisualRule, is_mech_bound, validate_bundle, validate_visuals};
 use std::path::{Path, PathBuf};
 
 /// Replaces every `"from"` (quoted) in `file` by `"to"` of the same length,
@@ -218,7 +218,9 @@ fn shipped_findings(
 
 /// REQ-VIS-001 and REQ-VIS-006: the four shipped tables' sources generate
 /// bundles in which every wall and post is a layer-0 collider node next to its
-/// visual, with no visual finding of any rule (errors or warnings).
+/// visual (a wall bound to a gate or diverter: next to its mech's moving
+/// node and with no static visual, #281 REQ-VIS-002), with no visual finding
+/// of any rule (errors or warnings).
 #[test]
 fn req_vis_001_shipped_tables_draw_every_collider() {
     let mut failures = Vec::new();
@@ -237,7 +239,21 @@ fn req_vis_001_shipped_tables_draw_every_collider() {
                 {
                     failures.push(format!("{name}: collider `{col}` missing"));
                 }
-                if !has(&scene, &format!("visual:{col}")) {
+                // #281: a wall bound to a gate or diverter is drawn only by
+                // the mech's moving node, never by a static `visual:` node.
+                let bound = section == "walls" && is_mech_bound(&table.manifest.mechs, &col);
+                if bound {
+                    if has(&scene, &format!("visual:{col}")) {
+                        failures.push(format!("{name}: mech-bound `visual:{col}` present"));
+                    }
+                    if !scene
+                        .meshes
+                        .iter()
+                        .any(|m| m.name.starts_with(&format!("mech:{col}.")))
+                    {
+                        failures.push(format!("{name}: mech-bound `{col}` has no mech node"));
+                    }
+                } else if !has(&scene, &format!("visual:{col}")) {
                     failures.push(format!("{name}: `visual:{col}` missing"));
                 }
             }
