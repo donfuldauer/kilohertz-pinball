@@ -1,0 +1,7 @@
+# Seeds for failure cases proptest has generated in the past. It is
+# automatically read and these particular cases re-run before any
+# novel cases are generated.
+#
+# It is recommended to check this file in to source control so that
+# everyone who runs the test benefits from these saved cases.
+cc 668d31fea221399fa95e6642135eb76bb02c3496a61aaf54d6d616ae6263b71e # shrinks to (turns, steps, rises, rolls, rolled, gauge, sides, radius, p0, a0) = ([0.0, 0.0, 0.0, 0.0, 0.5491308, 0.0, 0.0, 0.0], [25.0, 25.0, 25.0, 78.76193, 25.0, 42.015068, 51.002914, 25.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0], [0.0, 0.0, 0.0, 0.0, 0.0, 0.0, -39.464108, 37.026196], true, 39.839684, 16, 0.5, [100.0, 100.0, 20.0], 0.0)
