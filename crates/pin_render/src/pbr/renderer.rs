@@ -4,7 +4,7 @@ use super::cluster::{ClusterAssignment, ClusterGrid, DEFAULT_CLUSTER_DIMS, assig
 use super::light::{LightList, PointLight};
 use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
-use super::mesh::MeshGeometry;
+use super::mesh::{MeshGeometry, generate_tangents, validate_mesh, validate_uv_mesh};
 use super::{FORWARD_SOURCE, MAX_LIGHTS};
 use crate::gpu::{GpuContext, GpuError};
 use wgpu::util::DeviceExt;
@@ -84,7 +84,8 @@ pub struct ExternalTarget<'a> {
     pub height: u32,
 }
 
-/// A mesh uploaded with [`PbrRenderer::upload_mesh`].
+/// A mesh uploaded with [`PbrRenderer::upload_mesh`],
+/// [`PbrRenderer::upload_mesh_data`] or [`PbrRenderer::upload_mesh_data_uv`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MeshId(u32);
 
@@ -293,10 +294,25 @@ struct DrawUniform {
 const _: () = assert!(core::mem::size_of::<DrawUniform>() as u64 == DRAW_STRIDE);
 const _: () = assert!(core::mem::size_of::<FrameUniform>() == 320);
 
+/// The vertex format of an uploaded mesh; each has its own pipelines.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum VertexLayout {
+    /// Position + normal, 24-byte stride, entry point `vs_main`
+    /// ([`PbrRenderer::upload_mesh_data`]).
+    PositionNormal,
+    /// Position + normal + UV0 + tangent, 48-byte stride, entry point
+    /// `vs_main_uv` ([`PbrRenderer::upload_mesh_data_uv`], #92 KP-012).
+    PositionNormalUvTangent,
+}
+
+/// Floats per vertex of [`VertexLayout::PositionNormalUvTangent`].
+const UV_VERTEX_FLOATS: usize = 3 + 3 + 2 + 4;
+
 struct GpuMesh {
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    layout: VertexLayout,
 }
 
 struct Targets {
@@ -400,30 +416,65 @@ pub(crate) fn is_mirrored(model: &Mat4) -> bool {
     det < 0.0
 }
 
+/// The pipelines of the position + normal layout (24-byte stride, `vs_main`).
 fn make_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     samples: u32,
 ) -> Pipelines {
+    make_layout_pipelines(
+        device,
+        layout,
+        module,
+        samples,
+        VertexLayout::PositionNormal,
+    )
+}
+
+/// The pipelines of `vertex` (identical except for the vertex stage).
+fn make_layout_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    samples: u32,
+    vertex: VertexLayout,
+) -> Pipelines {
     const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+    const UV_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        0 => Float32x3,
+        1 => Float32x3,
+        2 => Float32x2,
+        3 => Float32x4
+    ];
+    let (vs_entry, stride, attributes, prefix): (_, u64, &[wgpu::VertexAttribute], _) = match vertex
+    {
+        VertexLayout::PositionNormal => ("vs_main", 24, &ATTRIBUTES, ""),
+        VertexLayout::PositionNormalUvTangent => (
+            "vs_main_uv",
+            (UV_VERTEX_FLOATS * 4) as u64,
+            &UV_ATTRIBUTES,
+            "uv ",
+        ),
+    };
     let make = |label: &str,
                 entry: &str,
                 front_face: wgpu::FrontFace,
                 cull_mode: Option<wgpu::Face>,
                 blended: bool| {
+        let label = format!("{prefix}{label}");
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(label),
+            label: Some(&label),
             layout: Some(layout),
             vertex: wgpu::VertexState {
                 module,
-                entry_point: Some("vs_main"),
+                entry_point: Some(vs_entry),
                 compilation_options: Default::default(),
                 buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: 24,
+                    array_stride: stride,
                     step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes: &ATTRIBUTES,
+                    attributes,
                 })],
             },
             primitive: wgpu::PrimitiveState {
@@ -583,6 +634,11 @@ pub struct PbrRenderer {
     pipeline_layout: wgpu::PipelineLayout,
     pipelines: Pipelines,
     msaa_pipelines: Option<Pipelines>,
+    /// Pipelines of the UV + tangent layout, built on the first
+    /// [`upload_mesh_data_uv`](Self::upload_mesh_data_uv) (single sample)
+    /// and when MSAA is enabled with UV meshes present (multisampled).
+    uv_pipelines: Option<Pipelines>,
+    uv_msaa_pipelines: Option<Pipelines>,
     samples: u32,
     reflection_layout: wgpu::BindGroupLayout,
     no_reflections: wgpu::BindGroup,
@@ -713,6 +769,8 @@ impl PbrRenderer {
             pipeline_layout,
             pipelines,
             msaa_pipelines: None,
+            uv_pipelines: None,
+            uv_msaa_pipelines: None,
             samples: 1,
             reflection_layout,
             no_reflections,
@@ -833,9 +891,37 @@ impl PbrRenderer {
             ));
         }
         self.samples = samples;
+        self.ensure_uv_pipelines();
         let (w, h) = self.size();
         self.targets = make_targets(&self.device, w, h, samples);
         Ok(())
+    }
+
+    /// Builds the UV-layout pipelines the current sample count needs, once
+    /// a UV mesh exists (renderers without UV meshes never build them).
+    fn ensure_uv_pipelines(&mut self) {
+        let has_uv = self
+            .meshes
+            .iter()
+            .any(|m| m.layout == VertexLayout::PositionNormalUvTangent);
+        if !has_uv {
+            return;
+        }
+        let make = |samples| {
+            make_layout_pipelines(
+                &self.device,
+                &self.pipeline_layout,
+                &self.module,
+                samples,
+                VertexLayout::PositionNormalUvTangent,
+            )
+        };
+        if self.uv_pipelines.is_none() {
+            self.uv_pipelines = Some(make(1));
+        }
+        if self.samples > 1 && self.uv_msaa_pipelines.is_none() {
+            self.uv_msaa_pipelines = Some(make(self.samples));
+        }
     }
 
     /// The MSAA sample count of the main pass (1 = off).
@@ -885,34 +971,56 @@ impl PbrRenderer {
         normals: &[[f32; 3]],
         indices: &[u32],
     ) -> Result<MeshId, GpuError> {
-        if positions.is_empty() || normals.len() != positions.len() {
-            return Err(GpuError::InvalidArgument(format!(
-                "mesh: {} positions, {} normals",
-                positions.len(),
-                normals.len()
-            )));
-        }
-        if indices.is_empty()
-            || !indices.len().is_multiple_of(3)
-            || indices.iter().any(|&i| i as usize >= positions.len())
-            || u32::try_from(indices.len()).is_err()
-        {
-            return Err(GpuError::InvalidArgument(format!(
-                "mesh: {} indices over {} vertices (need a non-empty triangle list in range)",
-                indices.len(),
-                positions.len()
-            )));
-        }
+        validate_mesh(positions, normals, indices)?;
         let mut vertices = Vec::with_capacity(positions.len() * 6);
         for (p, n) in positions.iter().zip(normals) {
             vertices.extend_from_slice(p);
             vertices.extend_from_slice(n);
         }
+        Ok(self.push_mesh(&vertices, indices, VertexLayout::PositionNormal))
+    }
+
+    /// Uploads a UV-mapped triangle mesh with per-vertex tangents computed
+    /// on the CPU by [`generate_tangents`](super::generate_tangents)
+    /// (REQ-VIS-003, REQ-VIS-004: the vertex data for textured and
+    /// normal-mapped materials).
+    ///
+    /// Inputs are checked like [`upload_mesh_data`](Self::upload_mesh_data)
+    /// plus `uvs.len() == positions.len()`; a violation is a
+    /// [`GpuError::InvalidArgument`]. The vertex is position, normal, UV0
+    /// and tangent `[x, y, z, w]` (48 bytes, shader locations 0..=3). The
+    /// returned [`MeshId`] is used in a [`DrawItem`] like any other (opaque,
+    /// double-sided, transparent, mirrored). The shading does not read UV
+    /// or tangent yet, so such a mesh renders exactly like the same mesh
+    /// uploaded with [`upload_mesh_data`](Self::upload_mesh_data).
+    pub fn upload_mesh_data_uv(
+        &mut self,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<MeshId, GpuError> {
+        validate_uv_mesh(positions, normals, uvs, indices)?;
+        let tangents = generate_tangents(positions, normals, uvs, indices)?;
+        let mut vertices = Vec::with_capacity(positions.len() * UV_VERTEX_FLOATS);
+        for (((p, n), uv), t) in positions.iter().zip(normals).zip(uvs).zip(&tangents) {
+            vertices.extend_from_slice(p);
+            vertices.extend_from_slice(n);
+            vertices.extend_from_slice(uv);
+            vertices.extend_from_slice(t);
+        }
+        let id = self.push_mesh(&vertices, indices, VertexLayout::PositionNormalUvTangent);
+        self.ensure_uv_pipelines();
+        Ok(id)
+    }
+
+    /// Creates the GPU buffers of a validated mesh and registers it.
+    fn push_mesh(&mut self, vertices: &[f32], indices: &[u32], layout: VertexLayout) -> MeshId {
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("pbr mesh vertices"),
-                contents: bytemuck::cast_slice(&vertices),
+                contents: bytemuck::cast_slice(vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
         let index_buffer = self
@@ -927,8 +1035,9 @@ impl PbrRenderer {
             vertices,
             indices: index_buffer,
             index_count: indices.len() as u32,
+            layout,
         });
-        Ok(id)
+        id
     }
 
     /// Records `frame` into the HDR target (cleared to `frame.clear`).
@@ -1073,22 +1182,40 @@ impl PbrRenderer {
             .sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
 
         let [r, g, b, a] = frame.clear.map(|c| f64::from(sanitize_non_negative(c)));
-        let (color_view, resolve, depth_view, pipelines) = match dest {
-            Dest::External(t) => (t.color, None, t.depth, &self.pipelines),
+        let (color_view, resolve, depth_view, pipelines, uv_pipelines) = match dest {
+            Dest::External(t) => (
+                t.color,
+                None,
+                t.depth,
+                &self.pipelines,
+                self.uv_pipelines.as_ref(),
+            ),
             Dest::Main => match (&self.targets.msaa_view, &self.msaa_pipelines) {
                 (Some(ms), Some(p)) if self.samples > 1 => (
                     ms,
                     Some(&self.targets.hdr_view),
                     &self.targets.depth_view,
                     p,
+                    self.uv_msaa_pipelines.as_ref(),
                 ),
                 _ => (
                     &self.targets.hdr_view,
                     None,
                     &self.targets.depth_view,
                     &self.pipelines,
+                    self.uv_pipelines.as_ref(),
                 ),
             },
+        };
+        // The pipeline family of a mesh's vertex layout (`None`: unknown
+        // mesh, or no pipelines for its layout; the draw is skipped).
+        let meshes = &self.meshes;
+        let family = |d: &DrawItem| -> Option<(VertexLayout, &Pipelines)> {
+            let layout = meshes.get(d.mesh.0 as usize)?.layout;
+            match layout {
+                VertexLayout::PositionNormal => Some((layout, pipelines)),
+                VertexLayout::PositionNormalUvTangent => uv_pipelines.map(|p| (layout, p)),
+            }
         };
         let reflection_group = match (&dest, reflections) {
             (Dest::Main, Some(r)) => r.bind_group,
@@ -1124,8 +1251,10 @@ impl PbrRenderer {
         pass.set_bind_group(0, &self.frame_bind, &[]);
         pass.set_bind_group(2, reflection_group, &[]);
         let mut skipped = 0u64;
+        // Draws skipped before binding a pipeline (unknown mesh).
+        let mut unbound = 0u64;
         let mut draw = |pass: &mut wgpu::RenderPass<'_>, i: usize, d: &DrawItem| {
-            let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
+            let Some(mesh) = meshes.get(d.mesh.0 as usize) else {
                 skipped += 1;
                 return false;
             };
@@ -1135,16 +1264,20 @@ impl PbrRenderer {
             pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             true
         };
-        // Opaque draws: the pipeline changes only when the winding or
-        // double-sided state does.
-        let mut state: Option<(bool, bool)> = None;
+        // Opaque draws: the pipeline changes only when the vertex layout,
+        // winding or double-sided state does.
+        let mut state: Option<(VertexLayout, bool, bool)> = None;
         for (i, d) in frame.draws.iter().enumerate() {
             if !d.transparent {
+                let Some((layout, family)) = family(d) else {
+                    unbound += 1;
+                    continue;
+                };
                 let mirrored = is_mirrored(&d.model);
-                let next = (mirrored, d.double_sided);
+                let next = (layout, mirrored, d.double_sided);
                 if state != Some(next) {
                     state = Some(next);
-                    let set = pipelines.for_model(&d.model);
+                    let set = family.for_model(&d.model);
                     let pipeline = if d.double_sided {
                         &set.opaque_double_sided
                     } else {
@@ -1157,7 +1290,11 @@ impl PbrRenderer {
         }
         for &(_, i) in &self.blend_order {
             let d = &frame.draws[i as usize];
-            let set = pipelines.for_model(&d.model);
+            let Some((_, family)) = family(d) else {
+                unbound += 1;
+                continue;
+            };
+            let set = family.for_model(&d.model);
             pass.set_pipeline(&set.blended_back);
             if draw(&mut pass, i as usize, d) {
                 pass.set_pipeline(&set.blended_front);
@@ -1165,7 +1302,11 @@ impl PbrRenderer {
             }
         }
         drop(pass);
-        self.stats.draws_skipped = self.stats.draws_skipped.saturating_add(skipped);
+        self.stats.draws_skipped = self
+            .stats
+            .draws_skipped
+            .saturating_add(skipped)
+            .saturating_add(unbound);
     }
 
     /// Uploads the cluster lists, growing the storage buffers as needed.
