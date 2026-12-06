@@ -31,6 +31,8 @@ pub use surfaces::{
 pub use surfaces::{PRESENTER_JOIN_TIMEOUT, WindowGuard, spawn_guarded};
 // #239 (KP-112): a device-loss rebuild on DX12 / Vulkan recreates surfaces.
 pub use surfaces::recreate_surface;
+// #313 (KP-142): what a dissolved debug view hands back after a device loss.
+pub use surfaces::{DissolvedSet, LostSurface};
 // Issue #10: display layers composite in display-encoded space on `*Srgb`
 // (fallback) surfaces too.
 pub use surfaces::{LayerCompositor, LayerTarget};

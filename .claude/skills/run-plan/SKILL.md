@@ -79,7 +79,8 @@ issues never share a working tree. Keep going with other ready issues while a PR
 or a gate review. Run at most one gate review at a time (PROCESS.md P6): a second gate issue
 waits, with its PR open, until the first gate closes out. Within one phase, a ready PR waits while
 a lower-numbered issue of the phase has an open PR (unless that issue depends on the ready PR's
-issue, as a gate issue waiting for its blocking fix does, or the ready PR is a red-`main` fix
+issue, directly or through other issues, as a gate issue waiting for its blocking fix does, in
+which case the ready PR takes that issue's lower number and does not wait on the PRs in between, or the ready PR is a red-`main` fix
 PR, which never waits on this ordering, PROCESS.md P6 "Merge conditions"; a `status:blocked-failure` issue never holds a PR waiting, P6 "Gate issue"; a blocked core issue still counts as open for gate detection, since P7 item 5 halts its dependents, while an optional one that P7 item 4 skips does not count), and the gate test is re-run immediately
 before each merge (PROCESS.md P6 "Gate issue"), so the phase's last issue always gets its gate review.
 
