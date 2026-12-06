@@ -1472,12 +1472,17 @@ fn swap_table(
 /// Hands the forwarder's receipt-stamp consumer (#147; created by
 /// `enable_receipt_stamps` when tracing, and again by every
 /// `replace_channels`) to the engine's sim trace writer, before its threads
-/// start: the trace's `received_sdl_ns` and `first_eligible_tick`.
+/// start: the trace's `received_sdl_ns` and `first_eligible_tick`. The
+/// publish-stamp consumer (#374, created with it) goes along: the first
+/// eligible tick is computed from it.
 fn attach_receipt_stamps(cfg: &mut ThreadsConfig, forwarder: &mut EventForwarder) {
     if let (Some(writer), Some(stamps)) =
         (cfg.latency_trace.as_mut(), forwarder.take_receipt_stamps())
     {
         writer.set_receipt_stamps(stamps);
+        if let Some(published) = forwarder.take_publish_stamps() {
+            writer.set_publish_stamps(published);
+        }
     }
 }
 

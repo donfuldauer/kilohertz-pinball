@@ -59,9 +59,21 @@
 //!   stamp and first eligible tick in the windowed trace"): a press with
 //!   `first_eligible_tick > apply_tick` fails (inconsistent); one with
 //!   `apply_tick > first_eligible_tick` fails unless `buffer_deferred = 1`
-//!   (it was applied after the first executed tick that had received it,
-//!   `drain >= received_sdl_ns`, and whose end was not before its
-//!   timestamp). A `buffer_deferred` press passes this sub-check only when
+//!   (it was applied after the first executed tick that could see it in
+//!   the input ring and whose end was not before its timestamp). Since
+//!   #374 (DECISIONS "#374 — First eligible tick uses a post-push publish
+//!   stamp (KP-159)") "could see it" is `drain >= t1`, the forwarder's
+//!   publish stamp: the clock read right after the event push. The
+//!   receipt stamp `received_sdl_ns` (t0, read before the push) is only a
+//!   lower bound on publication: a main-thread pre-emption between that
+//!   read and the push let a tick drain in the gap, and `drain >=
+//!   received_sdl_ns` then named a tick that could not have applied the
+//!   press (a false skip). `drain >= t1` still implies the event was in the
+//!   ring when the tick peeked it, so a genuine skip still fails; an event
+//!   the sim popped before its t1 was pushed is first eligible in its
+//!   applying tick. The CSV carries t0 as `received_sdl_ns` only (the
+//!   forwarding / engine split above uses it); t1 is not a column.
+//!   A `buffer_deferred` press passes this sub-check only when
 //!   `apply_tick - first_eligible_tick` is 1 to [`MAX_BUFFER_DEFER_TICKS`]
 //!   (the per-tick input buffer of 256 events was full; the app's 1,024-slot
 //!   input ring cannot hold a longer wait) and is counted in
