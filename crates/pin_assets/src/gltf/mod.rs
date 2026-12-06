@@ -156,6 +156,10 @@ pub struct NodeExtras {
     pub lamp: Option<String>,
     /// `collider` (bool, or 0/1 as Blender exports booleans).
     pub collider: bool,
+    /// `material`: a snake_case [`pin_core::Material`] name (for example
+    /// `"rubber"`). Overrides the rule that derives a collider's physics
+    /// material from its glTF PBR material name. `None` when absent.
+    pub material: Option<pin_core::Material>,
 }
 
 /// Metallic-roughness PBR material.
@@ -352,6 +356,21 @@ fn apply_extras(
                 )));
             }
         };
+    }
+    if let Some(v) = map.get("material") {
+        let material = v.as_str().and_then(pin_core::Material::from_name);
+        out.material = Some(material.ok_or_else(|| {
+            let mut expected = String::new();
+            for (i, m) in pin_core::Material::ALL.iter().enumerate() {
+                if i > 0 {
+                    expected.push_str(", ");
+                }
+                expected.push_str(m.name());
+            }
+            gerr(format!(
+                "{owner}: extras.material must be one of {expected}, got {v}"
+            ))
+        })?);
     }
     Ok(())
 }
@@ -938,7 +957,8 @@ mod tests {
                 collision_layer: Some(2),
                 switch: Some("s".into()),
                 lamp: Some("l".into()),
-                collider: true
+                collider: true,
+                material: None,
             }
         );
         apply_extras(
@@ -959,6 +979,11 @@ mod tests {
             r#"{"lamp":null}"#,
             r#"{"collider":"yes"}"#,
             r#"{"collider":2}"#,
+            r#"{"material":3}"#,
+            r#"{"material":null}"#,
+            r#"{"material":"granite"}"#,
+            r#"{"material":"Rubber"}"#,
+            r#"{"material":""}"#,
         ] {
             assert!(
                 matches!(
@@ -968,6 +993,46 @@ mod tests {
                 "{bad}"
             );
         }
+    }
+
+    #[test]
+    fn material_extra() {
+        use pin_core::Material;
+        let raw = |s: &str| -> json::Extras {
+            Some(serde_json::value::RawValue::from_string(s.to_owned()).unwrap())
+        };
+        for m in Material::ALL {
+            let mut e = NodeExtras::default();
+            assert_eq!(e.material, None);
+            let text = format!(r#"{{"material":"{}"}}"#, m.name());
+            apply_extras(&raw(&text), "n", &mut e).unwrap();
+            assert_eq!(e.material, Some(m));
+        }
+        // Node keys override mesh keys; absent key keeps the mesh value.
+        let mut e = NodeExtras::default();
+        apply_extras(&raw(r#"{"material":"steel"}"#), "mesh", &mut e).unwrap();
+        apply_extras(&raw(r#"{"collider":true}"#), "node", &mut e).unwrap();
+        assert_eq!(e.material, Some(Material::Steel));
+        apply_extras(&raw(r#"{"material":"rubber"}"#), "node", &mut e).unwrap();
+        assert_eq!(e.material, Some(Material::Rubber));
+        // The error names the owner, the key and the value, and lists names.
+        let err = apply_extras(
+            &raw(r#"{"material":"Rubber"}"#),
+            "node \"Rail\"",
+            &mut NodeExtras::default(),
+        )
+        .unwrap_err()
+        .to_string();
+        for want in ["node \"Rail\"", "extras.material", "\"Rubber\"", "acrylic"] {
+            assert!(err.contains(want), "{err}");
+        }
+        let err = apply_extras(&raw(r#"{"material":7}"#), "n", &mut e)
+            .unwrap_err()
+            .to_string();
+        assert!(
+            err.contains("extras.material") && err.contains('7'),
+            "{err}"
+        );
     }
 
     #[test]
