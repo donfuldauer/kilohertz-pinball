@@ -93,7 +93,7 @@ fn sky() -> Table {
     Table {
         name: "sky_deck",
         dir: sky_deck_support::sky_deck_bundle().to_path_buf(),
-        period: 1040,
+        period: 1120,
     }
 }
 fn lab() -> Table {
@@ -248,10 +248,11 @@ fn feature_lab_bounded_soak_is_deterministic() {
 
 /// The same checks on runs long enough for the scripted game to have two or
 /// more balls in play at once (Feature Lab from about tick 37,000, Sky Deck
-/// from about tick 25,600 with period 1040, re-picked for #279). Apex
-/// Circuit never serves a second ball while one is live (its rules serve one
-/// ball per `serve_ball`), so it has no multiball to reach; its bounded test
-/// above covers it and this limitation is stated in the decision log.
+/// from about tick 69,000 with period 1120, re-picked for #279 and again for
+/// #328). Apex Circuit never serves a second ball while one is live (its
+/// rules serve one ball per `serve_ball`), so it has no multiball to reach;
+/// its bounded test above covers it and this limitation is stated in the
+/// decision log.
 #[test]
 fn feature_lab_multiball_replay_is_deterministic() {
     let t = lab();
@@ -263,8 +264,8 @@ fn feature_lab_multiball_replay_is_deterministic() {
 #[test]
 fn sky_deck_multiball_replay_is_deterministic() {
     let t = sky();
-    let (o, mb) = soak(&t, 35_000);
-    report(&t, 35_000, &o, mb);
+    let (o, mb) = soak(&t, 75_000);
+    report(&t, 75_000, &o, mb);
     assert!(mb >= 2, "sky_deck reached {mb} balls in play");
 }
 

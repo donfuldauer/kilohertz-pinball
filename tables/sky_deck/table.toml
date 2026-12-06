@@ -243,20 +243,24 @@ response = "led"
 # --- Flippers ----------------------------------------------------------------
 
 # Lower flippers: 76 mm StraightCapsule bats like the grey-box pair, pivots
-# 180 mm apart (x 167 and 347), resting 25 degrees below horizontal and
-# sweeping 45 degrees up to +20 degrees (docs/decisions/2026-11-18-6.2.md
-# "6.2-tuning"): about 29 mm clear between the resting tips (a ball just
-# fits through), 24 mm between the raised tips (a ball rests on two raised
-# bats instead of wedging).
+# 174 mm apart (x 170 and 344), resting 30 degrees below horizontal and
+# sweeping 50 degrees up to +20 degrees, the rest angle and sweep of every
+# other table's lower pair: about 29 mm clear between the resting tips (a
+# ball just fits through), 18 mm between the raised tips (a ball rests on
+# two raised bats instead of wedging). #328 (Gate A2 A2.3b, docs/DECISIONS.md
+# "#328 KP-146"): with the earlier flatter bats (-25 / 45 degrees, pivots
+# 167 / 347, the same tip gap; "6.2-tuning") a press at the autoplay bot's
+# planned time met the ball near the pivot, a weak shot wide of the ramp,
+# so the steadier the play, the lower the score.
 [[flippers]]
 id = "lower_left"
 coil = "left_flipper_coil"
 eos_switch = "lower_left_eos"
 collision_layer = 0
-base_position = [167.0, 150.0, 0.0]
+base_position = [170.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
-rest_angle_deg = -25.0
-sweep_angle_deg = 45.0
+rest_angle_deg = -30.0
+sweep_angle_deg = 50.0
 eos_angle_fraction = 0.92
 shape = { type = "StraightCapsule", length = 76.0, base_radius = 11.0, tip_radius = 6.5 }
 staging = { type = "DedicatedButton", input = "left_flipper" }
@@ -266,10 +270,10 @@ id = "lower_right"
 coil = "right_flipper_coil"
 eos_switch = "lower_right_eos"
 collision_layer = 0
-base_position = [347.0, 150.0, 0.0]
+base_position = [344.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
-rest_angle_deg = 205.0
-sweep_angle_deg = -45.0
+rest_angle_deg = 210.0
+sweep_angle_deg = -50.0
 eos_angle_fraction = 0.92
 shape = { type = "StraightCapsule", length = 76.0, base_radius = 11.0, tip_radius = 6.5 }
 staging = { type = "DedicatedButton", input = "right_flipper" }
