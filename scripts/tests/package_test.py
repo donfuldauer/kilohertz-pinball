@@ -1065,7 +1065,7 @@ class WorkflowTextTest(unittest.TestCase):
 
     def test_jobs(self):
         jobs = self.jobs()
-        self.assertEqual(set(jobs), {"dry-run", "verify", "version", "package", "draft-release"})
+        self.assertEqual(set(jobs), {"dry-run", "verify", "version", "package", "web-dist", "draft-release"})
         self.assertIn("if: github.event_name == 'pull_request'", jobs["dry-run"])
         for j in ("verify", "version", "package"):
             self.assertIn("if: github.event_name != 'pull_request'", jobs[j], j)
@@ -1103,7 +1103,7 @@ class WorkflowTextTest(unittest.TestCase):
 
     def test_action_refs_are_the_pinned_ones(self):
         allowed = {"actions/checkout@v5", "Swatinem/rust-cache@v2", "dtolnay/rust-toolchain@1.97.0",
-                   "actions/setup-dotnet@v4", "actions/upload-artifact@v4", "actions/download-artifact@v4"}
+                   "actions/setup-dotnet@v4", "actions/setup-node@v4", "actions/upload-artifact@v4", "actions/download-artifact@v4"}
         used = set(re.findall(r"uses: (\S+)", workflow_text()))
         self.assertTrue(used <= allowed, used - allowed)
         self.assertIn('RUST_VERSION: "1.97.0"', workflow_text())

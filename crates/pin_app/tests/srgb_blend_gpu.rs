@@ -89,6 +89,7 @@ fn visuals() -> TableVisuals {
         }),
         debug_lines: Vec::new(),
         warnings: Vec::new(),
+        pitch_deg: 6.5,
     }
 }
 

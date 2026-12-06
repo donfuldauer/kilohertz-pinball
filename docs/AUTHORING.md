@@ -52,7 +52,9 @@ loader) before shipping.
 ### Generated output
 - `playfield.glb`: metres, `z` up (table frame), one node per element:
   `floor`, `decks[i]`, `walls[i]`, `posts[i]` (colliders: extras
-  `collider: true`, `collision_layer`, `material`), `tablegen:lanes[i].left`
+  `collider: true`, `collision_layer`, `material`; the `material` extra is
+  the same physics material name as the node's glTF material, so it and the
+  name rule agree, see "Bundles"), `tablegen:lanes[i].left`
   / `.right` (visual; extras `guide` = the spline id), `ramps[i]` (visual;
   extras `spline`; wireform rails are drawn as 1.5 mm-radius tubes centred
   on the zero-thickness physics rails), `inserts[i]` (extras `lamp`, 0.1 mm above the floor).
@@ -75,3 +77,163 @@ loader) before shipping.
   4 points (3 distinct). Sloped guides need a plan view with no bend under
   ~22 mm (~30 mm for a plain arc) and no stretch within ~44 mm of another;
   helical ramps must be wireforms.
+
+## Rules scripts (Lua)
+
+Rules run under the sandbox and budgets below. Each rule names the
+`docs/DECISIONS.md` section it comes from.
+
+- **Iterate `pairs()` only over tables whose keys are integers or strings.**
+  Iteration order over tables whose keys are tables, functions or other
+  reference values is not guaranteed to match across processes, because those
+  keys hash by address; a script whose commands depend on that order breaks
+  determinism (R3). Use integer or string keys for anything whose iteration
+  order affects commands. String and integer keys are deterministic, thanks to
+  the fixed hash seed.
+  (DECISIONS.md "Orchestrator — 4.2 pointer-keyed `pairs` order")
+- **Engine budgets.** A rules script runs under `LuaConfig::engine()`: 100 000
+  instructions per callback and a 2 MiB memory cap. `LuaConfig::default()`
+  stays at 1 M instructions and 16 MiB.
+  (DECISIONS.md "4.2 — fix round 3 (review B10–B14, N9, N10)")
+- **Strings over 64 KiB.** Creating a string longer than 64 KiB raises a Lua
+  error (a `Runtime` fault, not a memory abort). The cap bounds the cost of
+  `..`, `==`, `string.rep`, `upper`, `find` and every other per-byte operation.
+  (DECISIONS.md "4.2 — fix round 1 (review B1–B6, N1–N4)")
+- **Memory guidance.** Under the engine config a script that keeps more than
+  about 1.2 MB live while allocating about 1.6 MB of garbage per tick faults
+  (a full collection costs heap/64), and 60 strings of 65 KB in one callback
+  exceed the instruction budget. This figure comes from the 4.2 review note in
+  `docs/HUMAN_QUEUE.md` (moved to issue #127); `docs/DECISIONS.md` holds no
+  section with the 1.2 MB and 1.6 MB figures, so the measurements that are in
+  it follow.
+  (HUMAN_QUEUE.md "[4.2 review, non-blocking] Table authors", no DECISIONS.md section)
+- **Measured heap behaviour.** In real allocator bytes, a script that fills
+  tables per tick had a live heap of 1 419 345 B after 14 000 tables and
+  1 579 451 B after 16 000, which is 517 701 B below the 2 MiB cap, and jumped
+  to about 2.0 MB once its array part doubled past 16 384 slots. A string loop
+  that makes every collection an emergency one faulted with `BudgetExceeded`
+  from a live heap of about 1.1 MB up, and ran clean at about 0.65 MB and
+  below and on an empty heap.
+  (DECISIONS.md "KP-068 — emergency_gc_is_charged sizing after KHZ 34")
+- **What the cap counts.** The cap counts logical LP64 sizes (`Table` 56 bytes,
+  `CallInfo` 64, `TString` header 24, and so on), the same on every target,
+  not the real allocator bytes of the measurement above; the host's own
+  bookkeeping words are not charged.
+  (DECISIONS.md "#168 KP-074 — Logical size table and where each allocation is accounted")
+- **Allocation inside the Lua VM.** The Lua VM allocates inside its capped
+  arena during a tick; this is an accepted exemption to the "no allocation on
+  the sim thread" rule for Lua only. Wasm rules are not exempt.
+  (DECISIONS.md "2.5 — allocation guard and the Lua arena")
+
+## Rules modules (Wasm)
+
+A `.wasm` or `.wat` module named by `meta.script_entry` is checked before it
+is compiled; a module over any limit is a load error naming the limit.
+
+- **Build guests in release.** Rules must be built in release. The headroom
+  figures below were measured on a release and an `opt-level=s` build of a
+  realistic guest.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Accepted proposals.** Wasm 1.0 plus mutable globals, sign extension,
+  saturating float-to-int, multi-value, bulk memory and reference types.
+  SIMD (`+simd128`), relaxed SIMD, tail calls and extended-const are rejected,
+  as is everything else that is off. A guest built for `wasm32` with rustc
+  uses bulk memory (`memory.fill` for `memset`) and reference types
+  (`call_indirect` table-index encoding) by default, so both stay enabled.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Compile-cost limits.** Each operator is charged by cost class (weight 1
+  for plain operators, 8 for calls, 64 for `call_indirect`, table access, bulk
+  and library operators). Limits: `MAX_OPERATOR_COST` 131 072 (sum of
+  weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29 (per function, the
+  sum of the squares of the weights inside loops), `MAX_NESTING` 512 nested
+  blocks, loops nested at most 32 deep.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Other size limits.** Binary at most 1 MiB; WAT text at most 4 MiB; at most
+  2 048 functions; function body at most 256 KiB; locals 1 024 per function and
+  65 536 in all; operators 65 536 per function; 4 096 blocks, loops and ifs in
+  all; `br_table` targets 1 024 per instruction and per function; 256 types
+  with at most 32 params and 8 results each; 64 imports and 256 exports; 1 000
+  globals; 1 000 data segments and 1 000 element segments; 100 000 table
+  elements in all; 1 024 element items in all; merge work 65 536, branch work
+  2 097 152 and pressure work 8 388 608. Round 3 replaced the operator and
+  nesting rows of this table (above); the other rows stand.
+  (DECISIONS.md "4.5 — fix round 2 (review B1 compile cost, N7)")
+- **Stack.** Recursion deeper than 256 KiB of Wasm stack (`MAX_WASM_STACK_BYTES`)
+  traps and is a normal fault; the host thread that calls a Wasm backend needs
+  at least 2 MiB of stack (`MIN_HOST_STACK_BYTES`).
+  (DECISIONS.md "4.5 — fix round 1 (review B1, N1–N5)")
+- **Memory, tables and state.** `memory.grow` past the memory cap returns -1 to
+  the guest (no trap); a declared initial memory above the cap is a load
+  error; at most 4 tables of at most 65 536 elements each; a save-state blob
+  over 64 KiB means "no state".
+  (DECISIONS.md "4.5 — Wasm backend: sandbox, state protocol and load-time rules")
+- **Headroom of a realistic guest** (release / `opt-level=s`): merge work
+  7.0 % / 4.0 % of its limit (the closest), branch work 3.4 % / 1.5 %,
+  operator cost 2.9 % / 2.3 %, nesting 33 / 37 of 512, imports 17 of 64,
+  everything else below 10 %.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Not the same feature set as the browser build.** The audit module of the
+  browser build of the Lua VM is validated against a different list that
+  allows `+simd128` and Wasm exception handling. That list does not apply to
+  rules modules, which may not use SIMD.
+  (DECISIONS.md "KP-072 — Independent Tester: the pinned Wasm feature list of the module audit")
+
+## Bundles
+
+- **One zip, nothing around it.** A bundle zip must end with its end-of-central-
+  directory record: trailing bytes after it are refused, and an archive with
+  prepended data (a self-extractor) is not a bundle and is refused. The check
+  looks at exactly one end record, so a comment that contains the signature
+  does not confuse it. To repair a file that has data in front of the
+  archive, run `zip -A <file>` (this repair advice comes from
+  `docs/HUMAN_QUEUE.md`, moved to issue #127).
+  (DECISIONS.md "4.1 — fix task H, review round 1 (B1–B4 and follow-ups)")
+- **A collider's physics material comes from its glTF material name.** Every
+  collider node (extras `collider: true`) gets the physics material named by
+  its glTF PBR material: one of `steel`, `ceramic`, `plastic`, `resin`,
+  `rubber`, `wood`, `acrylic`. When the node has no material, or the name is
+  not one of those seven (`Paint`, `Rubber`, `Material.001`), the collider is
+  silently wood. The playfield mesh and the backbox colliders use the same
+  rule.
+  (DECISIONS.md "w7pre-backbox-colliders — backbox colliders in the runtime world (2026-11-17)")
+- **The `material` node extra overrides the name rule.** A node (or its mesh)
+  may carry extras `material`: a string equal to one of the seven names above,
+  in lower case. It sets the collider's physics material whatever the glTF
+  material is called, so an artist's glTF with materials named `Paint` or
+  `Rubber_Red` needs no renaming. Node extras win over mesh extras. Without the
+  extra the name rule applies unchanged. A value that is not a string, or a
+  string that is not one of the seven names (`"Rubber"`, `"granite"`), is a
+  load error that names the node, the key `extras.material` and the value,
+  for example `node "Rail": extras.material must be one of steel, ceramic,
+  plastic, resin, rubber, wood, acrylic, got "Rubber"`. The key is read on
+  every node, so do not use `material` as a Blender custom property for
+  anything else. Example extras of a rubber rail on layer 2:
+
+  ```json
+  { "collider": true, "collision_layer": 2, "material": "rubber" }
+  ```
+
+  (DECISIONS.md "#127 — Authoring rules and the `material` glTF extra")
+- **Generated tables already agree.** `pin_tablegen` writes each collider's
+  extras `material` equal to its glTF material name (`Material::name()`), so
+  the extra and the name rule give the same material and generated tables load
+  as before.
+  (DECISIONS.md "4.3 — Procedural table generator (`pin_tablegen::layout`)")
+
+## Geometry
+
+- **Rolling surfaces are single colliders or triangle meshes.** Never build a
+  rolling floor from abutting cuboids: a ball hops at the seam of two flush
+  cuboids. Generated tables use triangle meshes, where the welded-edge rule
+  applies.
+  (DECISIONS.md "Orchestrator — 2.2 review round 1 rulings")
+- **Flippers on inverted playfield planes use exactly -Z.** A flipper's angle 0
+  is world +X carried along by the shortest rotation taking world +Z to the
+  mounting normal, and +angles are counter-clockwise seen from the tip of the
+  normal; the one normal with no shortest rotation, -Z, uses the half turn about
+  +X. So mount an inverted flipper with the normal exactly (0, 0, -1).
+  (DECISIONS.md "2.3 — Flipper solver (standard, upper, zipper, Thing Flip)")
+- **Normals near -Z.** Normals with z below -0.999999 (up to about 0.08 degrees
+  off -Z) use a fixed frame instead of the shortest-rotation one. Use exactly -Z
+  rather than a nearly -Z normal.
+  (DECISIONS.md "Orchestrator — 2.6 review B1 is a 2.3 defect; fixed under 2.6")
