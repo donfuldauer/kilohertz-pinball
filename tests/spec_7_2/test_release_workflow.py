@@ -6,7 +6,7 @@ from support import RELEASE_YML, strip_yaml_comments
 
 ALLOWED_USES = {
     "actions/checkout@v5", "Swatinem/rust-cache@v2", "dtolnay/rust-toolchain@1.97.0",
-    "actions/setup-dotnet@v4", "actions/upload-artifact@v4", "actions/download-artifact@v4",
+    "actions/setup-dotnet@v4", "actions/setup-node@v4", "actions/upload-artifact@v4", "actions/download-artifact@v4",
 }
 
 
