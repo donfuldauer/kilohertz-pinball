@@ -14988,6 +14988,77 @@ change into #328's PR (loses the separate issue and its history).
 **Rationale:** the goldens come from the unmodified main-branch generator and must never be regenerated from this branch. The generator output is unchanged (sim state hashes identical to main), so only the Debug text of `NodeExtras` drifted.
 
 **Alternatives:** regenerating the goldens (rejected, it defeats the neutrality proof); hashing the new field into the digest (rejected, same reason); dropping the extras from the digest (rejected, it weakens the check).
+## #99 KP-019 tests — Overlay projection checks
+
+**Decision:** `spec_kp019_room_frame.rs` takes "the legacy orthographic top-down projection of the plan" to be `pin_render::debug::Camera::ortho_top_down_with_margin(plan_min, plan_max, m)` for margins 0, 5, 10, 20 and 50 mm, and a debug line qualifies only when its midpoint's perspective pixel position is more than 6 px from all of them. For the default top-down camera the 6 px check runs in a 400 x 200 window (wider than the table, so the perspective camera fits the plan with side margins where a stretched orthographic map would fill the window); at the 200 x 400 wiring size the test checks only that the overlay draws at the perspective positions, without the 6 px filter.
+
+**Rationale:** At 200 x 400 the top-down perspective camera and the orthographic fit of the plan agree within 6 px for every grey-box debug line (all 44 lines failed the filter in the first run), so the filter cannot select a line there; the wide window keeps the discriminating check for the default camera. The margins cover the plausible legacy variants without reading the implementation.
+
+**Alternatives:** Dropping the default-camera repeat (rejected: the brief asks for it). Comparing against one assumed margin only (rejected: brittle against an unseen legacy choice).
+
+## #99 KP-019 tests — Room-pixel checks skip the projected table box
+
+**Decision:** The REQ-VIEW-004 per-pixel checks (luma at least 8/255, never pure black) apply to every pixel outside the projected bounding box of the table's bounds box (grown by 4 px). A camera that sees no table (the bounds box entirely behind it or off screen) is checked on every pixel; one such camera (turned toward the open front) is asserted to see no table. The player-side camera is placed relative to the room position of the table's front edge (0.7 m in front of it, 0.75 m above) rather than at the brief's example absolute coordinates; the "foreshortening" check compares the on-screen width of the front edge with that of the back edge.
+
+**Rationale:** REQ-VIEW-004 is about the room around the machine; the brief's example cameras can see the table (the straight-down camera at 6 m does), and table pixels (dark rubbers, shadows) are not room pixels. The room position of the table is not specified (only relative properties are), so a camera placed relative to it is robust to where the implementation stands the table.
+
+**Alternatives:** Asserting every pixel including the table (rejected: tests table shading, not the room). Absolute example coordinates (rejected: depends on an unspecified table placement).
+
+## #99 KP-019 — Front-edge height of the playfield in the room
+
+**Decision:** The centre of the playfield's front edge stands at room `(0, 0, 0.80)` m (`PLAYFIELD_FRONT_HEIGHT_M` in `crates/pin_app/src/orchestrator/view/camera.rs`). The table → room transform is `room_from_table_transform(pitch_rad, front_edge_m)`: a rotation about +x by the pitch, then the translation that puts `front_edge_m` there. It is computed in `f64` (`libm` sin/cos) and narrowed once to `f32`. The pitch is an argument, so the cabinet attitude of KP-032 can feed it later without changing the function.
+
+**Rationale:** 0.80 m is about the waist height of a standing adult, which is where a cabinet playfield's front edge sits. The brief proposes this value, and nothing in SPEC or the cabinet schema gives a better one until KP-032 drives the attitude.
+
+**Alternatives:** Deriving the height from `pin_core::schema::cabinet` now (rejected: the brief defers the KP-032 wiring). Putting the playfield at the room origin (rejected: the floor would cut through the table).
+
+## #99 KP-019 — Room dimensions, light and background
+
+**Decision:** The floor is a 12 m x 12 m quad at z = 0, centred under the playfield's centre. The back wall is a vertical quad 1.5 m behind the back edge (room y), 4 m high and as wide as the floor. Both are `double_sided` and use one plain matte dielectric: albedo `[0.30, 0.29, 0.27]` (a slightly warm mid grey), roughness 0.9, metallic 0, F0 0.04, no clear coat. The material is built from `MaterialParams::DEFAULT` rather than `from_gltf_factors`, because every `MaterialKind` either tints the albedo (wood brown) or adds a clear coat or transmission. The key light is a warm-white `PointLight` at room `(0, -0.6, 2.5)` with intensity 0.6 and range 10 m, added after the four table lights, which are mapped into the room. The ambient stays `Environment::STUDIO` (named `ROOM_ENVIRONMENT`). The background `frame.clear` is `[0.055, 0.052, 0.048, 1]` linear (`ROOM_CLEAR`).
+
+**Rationale:** The sizes meet the brief's minimums (8 m x 8 m floor, wall at least 3 m high) with margin, so wide and high views still land on the floor or the wall. Measured on lavapipe: with room-only oblique and high far cameras the darkest room pixel has luma 16 or more, and no pixel is black (`req_view_004_room_only_views_have_no_black_pixels`). The key light intensity is kept moderate so the default top-down playfield stays close to its previous look; the PR report gives the measured change.
+
+**Alternatives:** A brighter key light (rejected: it changes the playfield's look more). `from_gltf_factors(PlayfieldWood, …)` with the clear coat zeroed afterwards (rejected: the albedo would be multiplied by the wood brown). A black clear colour (rejected: REQ-VIEW-004).
+
+## #99 KP-019 — `camera()` is table-frame, `room_camera()` is room-frame
+
+**Decision:** `TableRenderer::set_camera(PbrCamera)` takes a room-frame camera, and `room_camera()` returns it exactly as set. `camera()` returns the same camera expressed in the table frame: `view = room.view · room_from_table`, the eye mapped back through the rigid inverse, and every other field equal. The renderer stores both cameras and updates them together. The default room camera is `table_camera(plan, aspect)` with its eye, target and up mapped into the room, so `camera()` equals the old `table_camera` within 1e-5. `resize` recomputes the default camera. After `set_camera`, `resize` keeps the caller's camera unchanged. The debug overlay camera is `view_proj(room) · room_from_table` and is recomputed on construction, on `resize` and on `set_camera`. `DebugRenderer` needs no change for this: its lines have no depth attachment and are clipped by the hardware in clip space, so a perspective `view_proj` draws correctly.
+
+**Rationale:** Existing callers and tests project table-frame points through `pbr::model_view_proj(r.camera(), &IDENTITY)`, so `camera()` has to stay in the table frame. Later camera presets (KP-020 and after) work in the room.
+
+**Alternatives:** Making `camera()` return the room camera (rejected: it breaks every existing projection in the tests). Recomputing the table camera on demand without storing it (rejected: `camera()` returns a reference).
+
+## #99 KP-019 — `TableVisuals.pitch_deg` and sanitising the pitch
+
+**Decision:** `TableVisuals` gets a new field, `pub pitch_deg: f32`, which `TableVisuals::of` sets from `meta.pitch_deg`. A value that is not finite, or is outside -45..=45 degrees, is replaced by 6.5 (`pin_core::schema::table::DEFAULT_PITCH_DEG`), and a warning is pushed to `TableVisuals::warnings`. `TableRenderer` applies the same clamp again without a warning, so a hand-built `TableVisuals` cannot produce a NaN transform.
+
+**Rationale:** The renderer receives only `visuals`. `present.rs` and `threads.rs` are reserved for other units, so the pitch can only reach the renderer through this field. `meta.pitch_deg` is untrusted table input (R11).
+
+**Alternatives:** Passing the pitch through `TableRenderOptions` (rejected: it would need edits to the reserved `present.rs` and `threads.rs`). Rejecting the table on a bad pitch (rejected: validation belongs to `pin_assets`, and the renderer must not fail).
+
+## #99 KP-019 — Struct literals of `TableVisuals` in existing tests
+
+**Decision:** The new field breaks every `TableVisuals { … }` literal. The brief authorises the edit `pitch_deg: visuals.pitch_deg,` in `crates/pin_app/tests/spec_kp011_view.rs` "at lines 76 and 117", but that file has a third literal of the same kind at line 128 (`with_double_sided`). Two other test files the brief lists as "must pass unmodified" also build the struct literally: `crates/pin_app/tests/srgb_blend_gpu.rs` (line 69) and `crates/pin_app/tests/profiler_gpu.rs` (line 70). The same one-line mechanical edit was made in all five literals: `pitch_deg: visuals.pitch_deg,` in the three spec_kp011 literals, and `pitch_deg: 6.5,` (the `meta.pitch_deg` default) in the other two, which have no source visuals. Nothing else in those files changed. This is reported to the Orchestrator as an owned-path deviation.
+
+**Rationale:** Adding a field to a struct with public fields necessarily breaks every literal of it, and no route that avoids a new field exists (see the previous entry). The brief intended exactly this edit and undercounted the literals. Leaving the other three literals unedited would stop those test targets from compiling and fail the unit gate. The pitch does not change what those tests render of the table, because the default camera is rigidly attached to it.
+
+**Alternatives:** Reporting the break and leaving the build red (rejected: it blocks the unit for a purely mechanical change the brief already accepts in principle). `#[non_exhaustive]` or a constructor (rejected: they break the same literals).
+
+## #99 KP-019 — GPU unit tests of the view use their own lavapipe context
+
+**Decision:** The GPU tests of `view/scene.rs` (`--features gpu-tests --lib`) create one process-wide context of their own (`OnceLock`, `context_for_tests("view")`), as the existing `gpu_timer` lib tests do.
+
+**Rationale:** The brief keeps these tests as unit tests inside the owned `view/` module. `pin_render`'s shared lib-test context is `pub(crate)` to `pin_render`, and the `gpu_timer` context is private to that test module, which this unit does not own. Both contexts are created once and never dropped, which avoids the create/destroy-while-rendering hazard of DECISIONS "Wave 5 gate fix". Repeated runs of `cargo test -p pin_app --features gpu-tests --lib` passed.
+
+**Alternatives:** A new integration-test file (rejected: outside the owned paths). Sharing the `gpu_timer` context (rejected: not owned).
+
+## #99 KP-019 — CI gpu-tests (Linux) uses line-tables-only debug info
+
+**Decision:** The Linux `gpu-tests` job in `.github/workflows/ci.yml` sets `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to `line-tables-only`, as `core-tests` (#347), the Windows/macOS core-tests (#348) and `gpu-tests-cross` (#205) already do. `WGPU_BACKEND` and `PIN_REQUIRE_GPU` are unchanged. A `spec_ci` test pins the two variables.
+
+**Rationale:** The job builds about 140 `pin_app` test binaries at about 0.75 GB each with full DWARF. Main run 47606664659 ended with 1.0 GB free, so the two new test targets of PR #375 ran it out of disk (run 47606880525: `ld terminated with signal 7 [Bus error]`, then `No space left on device`). Measured locally, the `spec_kp019_room_frame` binary shrinks from 761 MB to 265 MB. Backtraces keep file and line.
+
+**Alternatives:** Merging the new test targets (rejected: saves one binary only). A larger runner (rejected: cost). Stripping binaries after linking (rejected: more steps, and the link still needs the disk).
 
 ## 2.8 — flipper strike end-side check applies within the bat only (KP-150)
 **Decision:** In `flipper_strike_never_tunnels_any_size` (now `flipper_strike_case` in `crates/pin_physics/tests/large_ball_props.rs`), the end-of-run side check applies only while the ball centre is within the bat's length (`along <= BAT_LEN`). Past the tip the check is that the ball is moving toward the struck side (`velocity · (Z × bat) > 0`). The per-tick tunnelling check now covers the full straight span (`0 < along <= BAT_LEN`, previously 25 %–75 % of the length), so the property is strictly stronger. The tick-end overlap bound (`cp.distance > 0.95 r`) and the "struck" check are unchanged. The CI input is pinned as `kp150_xl_weak_flip_leaves_past_the_tip`, which also asserts the ball ends past the tip so the pinned case keeps covering that path.
