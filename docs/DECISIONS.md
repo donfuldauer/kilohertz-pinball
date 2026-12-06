@@ -14748,6 +14748,43 @@ other malformed material field is handled; untrusted bundles stay strict (R11).
 **Alternatives:** Coerce non-bool values to `false` with a warning (inconsistent with the rest of
 the loader); add the flag to the raytrace instance records (no effect, since the trace never culls).
 
+## #92 KP-012 — vertex layout and tangent convention
+
+**Decision:** (1) *Layout coexistence.* Each uploaded mesh carries a private vertex-layout tag
+(`PositionNormal`, 24-byte stride, or `PositionNormalUvTangent`, 48-byte stride: position, normal,
+UV0, tangent `[x, y, z, w]` at shader locations 0..=3). The 24-byte pipelines, their labels, the
+`vs_main` entry point and every fragment entry point are unchanged; the 48-byte layout gets its own
+pipeline family (cull / no-cull opaque, blended back / front, both windings) built from the same
+descriptor with a separate vertex entry point `vs_main_uv`, whose body is a copy of `vs_main` (UV and
+tangent are declared but not read until a later unit samples textures). The UV family is built
+lazily on the first `upload_mesh_data_uv` (and, for 4x MSAA, when MSAA is on and a UV mesh exists),
+so renderers that never upload a UV mesh build exactly the pipelines they built before. The single
+draw loop (`encode_impl`, also used by probe captures through `encode_to_target`) picks the family
+from each mesh's tag and switches pipeline when the (layout, mirrored, double-sided) state changes.
+(2) *Weighting.* Each triangle's normalised `dP/du` (and `dP/dv`) is accumulated into its vertices
+weighted by the triangle's interior angle at that vertex (`atan2(|a x c|, a . c)` via `libm`), in
+`f64`, triangles in index order; then `t = normalize(t - n (n . t))`. (3) *Handedness.* `w = +1`
+when `cross(n, t)` has a non-negative dot product with the accumulated `dP/dv` of the supplied UVs
+(no v flip), else `-1`; shaders use `bitangent = w * cross(n, t)` (glTF). (4) *Fallback.* A vertex
+without a usable tangent (unreferenced, every incident triangle degenerate in area, UV area or
+finiteness, or the tangent within 1e-6 relative of the normal) gets the first vector of the
+branchless orthonormal basis of Duff et al. (2017) built from the normal alone (`+x` for a `+z`
+normal), with `w = +1`; a zero or non-finite normal is treated as `+z`, giving `[1, 0, 0, 1]`.
+
+**Rationale:** A copied vertex entry point keeps the old path's pipelines, shader entry point and
+pixels bit-identical (verified on lavapipe against a pre-change build) while the new path renders
+the same bytes for the same mesh. Angle weighting is the usual choice for per-vertex frames
+(independent of how a face is split into triangles); normalising per-triangle directions before
+weighting keeps tiny or stretched UV triangles from dominating and avoids overflow for tiny UV
+determinants on untrusted data. The fallback depends only on the normal, so it is deterministic
+and needs no special case per mesh (R7).
+
+**Alternatives:** Pad the old 24-byte vertex to 48 bytes (changes the old path's buffers and
+pipelines); one pipeline family with optional vertex attributes (WGSL has none); area weighting
+with unnormalised `dP/du` (stretch-sensitive); welding seam vertices by position (changes the
+per-vertex semantics the brief fixes; on a UV sphere a seam vertex sees one side only, so its
+tangent deviates from the analytic `dP/du` by `pi / segments`).
+
 ## Process — A prerequisite PR of a lower-numbered PR does not wait on the PRs in between
 
 **Context:** On 2026-12-05 three ready, green, verified `20-backlog` PRs waited on each other
