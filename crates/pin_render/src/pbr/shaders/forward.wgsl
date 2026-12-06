@@ -155,6 +155,21 @@ struct Shaded {
 };
 
 fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
+    return shade_surface(
+        in,
+        front,
+        frag_xy,
+        max(draw.base_color.rgb, vec3<f32>(0.0)),
+        max(draw.emissive_metallic.rgb, vec3<f32>(0.0)),
+    );
+}
+
+// The shading of one fragment with the surface's linear base colour
+// (`base`, >= 0: diffuse, F0 of metals, lamp emission) and constant
+// emitted radiance (`emissive`, >= 0) given: untextured draws pass the
+// draw's own values (shade), textured draws multiply / add their texture
+// samples first (#93 KP-013).
+fn shade_surface(in: VsOut, front: bool, frag_xy: vec2<f32>, base: vec3<f32>, emissive: vec3<f32>) -> Shaded {
     var n = in.world_normal;
     let n_len = length(n);
     n = select(vec3<f32>(0.0, 0.0, 1.0), n / n_len, n_len > 1e-8);
@@ -165,7 +180,6 @@ fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
     let v = to_eye / max(length(to_eye), 1e-8);
     let n_o_v = clamp(dot(n, v), 1e-4, 1.0);
 
-    let base = max(draw.base_color.rgb, vec3<f32>(0.0));
     let metallic = clamp(draw.emissive_metallic.w, 0.0, 1.0);
     let roughness = clamp(draw.surface.x, MIN_ROUGHNESS, 1.0);
     let alpha = roughness * roughness;
@@ -237,7 +251,7 @@ fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
 
     // Emission: constant, GI-tint driven (UV), lamp driven (inserts).
     let gi = max(frame.gi.rgb, vec3<f32>(0.0)) * max(frame.gi.w, 0.0);
-    color = color + max(draw.emissive_metallic.rgb, vec3<f32>(0.0));
+    color = color + emissive;
     color = color + gi * max(draw.extra.z, 0.0);
     color = color + base * (max(draw.extra.w, 0.0) * clamp(draw.emission.x, 0.0, 1.0));
 
@@ -262,5 +276,72 @@ fn fs_opaque(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4
 @fragment
 fn fs_blended(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front, in.clip.xy);
+    return vec4<f32>(s.color, s.alpha);
+}
+
+// Material textures (#93 KP-013, group 3): base colour and emissive, each
+// an sRGB texture (Rgba8UnormSrgb view: samples are linear RGB) with a
+// full mip chain and a linear-mip sampler; `material_tex.scale.x` scales
+// the emissive sample. Only the *_tex entry points read group 3.
+struct MaterialTex {
+    // x: emissive scale; yzw unused.
+    scale: vec4<f32>,
+};
+
+@group(3) @binding(0) var base_color_tex: texture_2d<f32>;
+@group(3) @binding(1) var base_color_sampler: sampler;
+@group(3) @binding(2) var emissive_tex: texture_2d<f32>;
+@group(3) @binding(3) var emissive_sampler: sampler;
+@group(3) @binding(4) var<uniform> material_tex: MaterialTex;
+
+// VsOut plus UV0 (glTF convention: (0, 0) = top-left of the image).
+struct VsOutTex {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) view_depth: f32,
+    @location(3) uv: vec2<f32>,
+};
+
+@vertex
+fn vs_main_tex(in: VsInUv) -> VsOutTex {
+    var out: VsOutTex;
+    let world = draw.model * vec4<f32>(in.position, 1.0);
+    let view = frame.view * world;
+    out.clip = frame.proj * view;
+    out.world_pos = world.xyz;
+    out.world_normal = (draw.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
+    out.view_depth = -view.z;
+    out.uv = in.uv;
+    return out;
+}
+
+// Samples the draw's textures (in uniform control flow, before any
+// branch) and shades: base = draw base colour x base texture RGB,
+// emissive = draw emissive + emissive texture RGB x scale.
+fn shade_textured(in: VsOutTex, front: bool) -> Shaded {
+    let base_sample = textureSample(base_color_tex, base_color_sampler, in.uv).rgb;
+    let emissive_sample = textureSample(emissive_tex, emissive_sampler, in.uv).rgb;
+    let base = max(draw.base_color.rgb, vec3<f32>(0.0)) * max(base_sample, vec3<f32>(0.0));
+    let scale = max(material_tex.scale.x, 0.0);
+    let emissive = max(draw.emissive_metallic.rgb, vec3<f32>(0.0)) + max(emissive_sample, vec3<f32>(0.0)) * scale;
+    var v: VsOut;
+    v.clip = in.clip;
+    v.world_pos = in.world_pos;
+    v.world_normal = in.world_normal;
+    v.view_depth = in.view_depth;
+    return shade_surface(v, front, in.clip.xy, base, emissive);
+}
+
+@fragment
+fn fs_opaque_tex(in: VsOutTex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let s = shade_textured(in, front);
+    return vec4<f32>(s.color, 1.0);
+}
+
+// Premultiplied output, as fs_blended.
+@fragment
+fn fs_blended_tex(in: VsOutTex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let s = shade_textured(in, front);
     return vec4<f32>(s.color, s.alpha);
 }
