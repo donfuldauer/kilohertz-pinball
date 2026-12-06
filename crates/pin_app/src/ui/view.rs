@@ -17,7 +17,10 @@
 //!   time linear in the cache and the table count.
 
 use super::config::AppConfig;
-use super::menu::{MenuInput, MenuState, Panel, SettingChange, SettingRow, TableLoadState};
+use super::menu::{
+    MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MenuInput, MenuState, Panel, SettingChange,
+    SettingRow, TableLoadState,
+};
 use super::scan::{TableEntry, TableFeature, TableStatus};
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_render::ui::{egui, show_overlay};
@@ -146,8 +149,8 @@ impl MenuView {
             ui.style_mut().interaction.selectable_labels = false;
             self.header(ui, state, &mut out);
             ui.separator();
-            // Notice line + key hints (which may wrap to two lines).
-            let footer_h = ui.text_style_height(&egui::TextStyle::Body) * 3.0 + 8.0;
+            // Notice line + key hints at their wrapped height for this width.
+            let footer_h = footer_height(ui);
             let body_h = (ui.available_height() - footer_h).max(0.0);
             ui.allocate_ui(egui::vec2(ui.available_width(), body_h), |ui| {
                 match state.panel() {
@@ -713,19 +716,78 @@ fn live(ui: &mut egui::Ui, state: &MenuState) {
     ));
 }
 
+/// Font of the footer hint (a fraction of the body text size).
+fn hint_font(ui: &egui::Ui) -> egui::FontId {
+    let body = egui::TextStyle::Body.resolve(ui.style());
+    egui::FontId::new(
+        ui.text_style_height(&egui::TextStyle::Body) * HINT_SIZE_FRACTION,
+        body.family,
+    )
+}
+
+/// Height to reserve for the footer (SPEC §4 Subphase 4.4, #350): the notice
+/// line plus the hint laid out at the available width (it wraps to several
+/// rows in a narrow window), never less than the old three-line budget.
+fn footer_height(ui: &egui::Ui) -> f32 {
+    let body = ui.text_style_height(&egui::TextStyle::Body);
+    let hint = ui
+        .painter()
+        .layout(
+            menu_hint_text(),
+            hint_font(ui),
+            HINT_TEXT,
+            ui.available_width(),
+        )
+        .size()
+        .y;
+    let spacing = ui.spacing().item_spacing.y;
+    (body * 3.0 + 8.0).max(body + hint + spacing * 3.0 + 8.0)
+}
+
 fn footer(ui: &mut egui::Ui, state: &MenuState) {
     match state.notice() {
         Some(n) => ui.label(egui::RichText::new(n).color(ERROR_TEXT)),
         None => ui.label(egui::RichText::new(" ").small()),
     };
-    let size = ui.text_style_height(&egui::TextStyle::Body) * HINT_SIZE_FRACTION;
     ui.label(
-        egui::RichText::new(
-            "Esc / Guide: close · Flippers: up/down · Upper flippers: left/right · Start: select · Action: back",
-        )
-        .size(size)
-        .color(HINT_TEXT),
+        egui::RichText::new(menu_hint_text())
+            .font(hint_font(ui))
+            .color(HINT_TEXT),
     );
+}
+
+/// Display name of an SDL keyboard scancode: the letter for `A`..`Z`
+/// (SDL scancodes 4..=29), otherwise a generic `key N`.
+fn scancode_name(scancode: u32) -> String {
+    match scancode {
+        4..=29 => char::from(b'A' + (scancode - 4) as u8).to_string(),
+        n => format!("key {n}"),
+    }
+}
+
+/// Display name of a controller button: the D-pad directions are named,
+/// anything else is the generic `button`.
+fn button_name(button: pin_input::GamepadButton) -> &'static str {
+    use pin_input::GamepadButton as B;
+    match button {
+        B::DpadUp => "D-pad up",
+        B::DpadDown => "D-pad down",
+        B::DpadLeft => "D-pad left",
+        B::DpadRight => "D-pad right",
+        _ => "button",
+    }
+}
+
+/// The whole menu footer hint line (SPEC §4 Subphase 4.4): the navigation
+/// clauses followed by the rescan clause, separated by ` · `. The rescan key
+/// and button names are derived from [`MENU_RESCAN_SCANCODE`] and
+/// [`MENU_RESCAN_BUTTON`], so the hint follows the bindings.
+pub fn menu_hint_text() -> String {
+    format!(
+        "Esc / Guide: close · Flippers: up/down · Upper flippers: left/right · Start: select · Action: back · {} / {}: rescan",
+        scancode_name(MENU_RESCAN_SCANCODE),
+        button_name(MENU_RESCAN_BUTTON)
+    )
 }
 
 #[cfg(test)]
@@ -816,6 +878,101 @@ mod tests {
         m.apply(MenuInput::Toggle);
         m.drain_commands();
         m
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): the hint names the rescan inputs derived
+    /// from the bindings.
+    #[test]
+    fn spec_4_4_hint_names_rescan_inputs() {
+        let h = menu_hint_text();
+        assert!(h.to_lowercase().contains("rescan"), "{h}");
+        assert!(h.contains(&scancode_name(MENU_RESCAN_SCANCODE)), "{h}");
+        assert!(h.contains(button_name(MENU_RESCAN_BUTTON)), "{h}");
+        assert!(h.contains("R / D-pad down: rescan"), "{h}");
+        assert_eq!(scancode_name(999), "key 999");
+        assert_eq!(button_name(pin_input::GamepadButton::South), "button");
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): every pre-existing clause survives, in
+    /// order, before the rescan clause.
+    #[test]
+    fn spec_4_4_hint_keeps_existing_clauses_in_order() {
+        let h = menu_hint_text();
+        let mut at = 0;
+        for c in [
+            "Esc / Guide: close",
+            "Flippers: up/down",
+            "Upper flippers: left/right",
+            "Start: select",
+            "Action: back",
+            "rescan",
+        ] {
+            let i = h[at..]
+                .find(c)
+                .unwrap_or_else(|| panic!("{c} missing/out of order: {h}"));
+            at += i + c.len();
+        }
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): an open-menu frame renders the rescan
+    /// words in the footer text shapes and the footer stays within its area.
+    #[test]
+    fn spec_4_4_frame_shows_rescan_hint() {
+        let mut m = open(tables(3, 0));
+        let mut f = Frames::new();
+        let mut all = String::new();
+        for _ in 0..3 {
+            let o = f.run(&mut m);
+            all = texts(&o).join("");
+            o.drop_without_applying_deltas();
+        }
+        assert!(all.contains(&menu_hint_text()), "{all}");
+        assert!(all.contains("rescan"));
+    }
+
+    /// SPEC §4 Subphase 4.4 (#350): at 480 px wide the hint wraps to several
+    /// rows and its whole galley (so "rescan") lies inside the clip rect of
+    /// the footer and the screen; at 1280x720 it stays one row.
+    #[test]
+    fn spec_4_4_footer_hint_not_clipped_at_480_wide() {
+        for (size, single_row) in [([480u32, 800u32], false), ([1280, 720], true)] {
+            let mut m = open(tables(3, 0));
+            let ctx = egui::Context::default();
+            overlay_style(&ctx);
+            let mut view = MenuView::new();
+            let hint = menu_hint_text();
+            let screen = egui::Rect::from_min_size(
+                egui::Pos2::ZERO,
+                egui::vec2(size[0] as f32, size[1] as f32),
+            );
+            let mut found = false;
+            for k in 0..3 {
+                let raw = raw_input(size, 1.0, Vec::new(), Some(k as f64 / 60.0));
+                let (out, _) = view.run_frame(&ctx, raw, &mut m);
+                if k == 2 {
+                    for c in &out.shapes {
+                        let egui::Shape::Text(t) = &c.shape else {
+                            continue;
+                        };
+                        if t.galley.text() != hint {
+                            continue;
+                        }
+                        found = true;
+                        let r = t.galley.rect.translate(t.pos.to_vec2());
+                        let rows = t.galley.rows.len();
+                        assert_eq!(rows == 1, single_row, "{size:?}: {rows} rows");
+                        assert!(
+                            c.clip_rect.contains_rect(r),
+                            "{size:?}: hint {r:?} clipped by {:?}",
+                            c.clip_rect
+                        );
+                        assert!(screen.contains_rect(r), "{size:?}: {r:?} off screen");
+                    }
+                }
+                out.drop_without_applying_deltas();
+            }
+            assert!(found, "{size:?}: hint galley not drawn");
+        }
     }
 
     /// SPEC §4 Subphase 4.4 (#131): with 4,096 tables one frame lays out
