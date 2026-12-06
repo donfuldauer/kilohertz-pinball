@@ -71,9 +71,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use support::{greybox_bundle, on_big_stack};
 
-/// Counter polls (a `yield_now` and an SDL pump each) for any one wait (a
-/// count, not a duration: D8).
-const MAX_POLLS: u64 = 5_000_000;
+/// Hang guard and start-up budget: counter polls (a `yield_now` and an SDL
+/// pump each) for any one wait. It is a count (D8), not a requirement and
+/// NOT a wall-clock bound. Sized so the slowest observed WARP render
+/// start-up (about 1.8 s, 70-100 % of the former 5_000_000 guard) fits with
+/// ample margin; see DECISIONS.md `#384 KP-162`.
+const MAX_POLLS: u64 = 50_000_000;
 
 /// Frames presented before the first forced loss.
 const WARM_UP_FRAMES: u64 = 10;
@@ -149,10 +152,21 @@ fn wait_for(
     what: &str,
     done: impl Fn(&StatsSnapshot) -> bool,
 ) -> StatsSnapshot {
+    wait_for_polls(threads, pump, what, done).0
+}
+
+/// [`wait_for`] that also returns the polls used (printed so drift in
+/// start-up cost is visible).
+fn wait_for_polls(
+    threads: &Threads,
+    pump: &mut sdl3::EventPump,
+    what: &str,
+    done: impl Fn(&StatsSnapshot) -> bool,
+) -> (StatsSnapshot, u64) {
     wait_for_diag(threads, pump, what, done, |_| String::new())
 }
 
-/// [`wait_for`] whose timeout panic also carries `why(last stats)` (for
+/// [`wait_for_polls`] whose timeout panic also carries `why(last stats)` (for
 /// example the window that stayed dark).
 fn wait_for_diag(
     threads: &Threads,
@@ -160,18 +174,18 @@ fn wait_for_diag(
     what: &str,
     done: impl Fn(&StatsSnapshot) -> bool,
     why: impl Fn(&StatsSnapshot) -> String,
-) -> StatsSnapshot {
+) -> (StatsSnapshot, u64) {
     let mut s = threads.stats();
-    for _ in 0..MAX_POLLS {
+    for polls in 0..MAX_POLLS {
         if done(&s) {
-            return s;
+            return (s, polls);
         }
         while pump.poll_event().is_some() {}
         std::thread::yield_now();
         s = threads.stats();
     }
     if done(&s) {
-        return s;
+        return (s, MAX_POLLS);
     }
     panic!(
         "[device_loss_window] {what}: not reached within {MAX_POLLS} polls; {} stats {s:?}",
@@ -327,14 +341,14 @@ fn force_loss_and_recover_with(
     println!(
         "[device_loss_window] loss {n} counted at render iteration {i0}, frame {f0}: {lost:?}"
     );
-    let back = wait_for_diag(
+    let (back, back_polls) = wait_for_diag(
         threads,
         pump,
         &format!("{also_what} after loss {n}"),
         |s| (s.render_frames >= f0 + FRAMES_AFTER_LOSS && also(s, &lost).is_ok()) || s.gpu_error,
         |s| also(s, &lost).err().unwrap_or_default(),
     );
-    println!("[device_loss_window] after loss {n}: {back:?}");
+    println!("[device_loss_window] after loss {n} ({back_polls} polls): {back:?}");
     assert!(
         !back.gpu_error,
         "loss {n}: the render thread gave up: {back:?}"
@@ -443,10 +457,10 @@ fn run() -> pin_testmain::Outcome {
     let threads = spawn_threads(cfg).expect("spawn");
 
     // a. Warm-up (a missing adapter shows as gpu_error: a failure here).
-    let warm = wait_for(&threads, &mut pump, "warm-up", |s| {
+    let (warm, warm_polls) = wait_for_polls(&threads, &mut pump, "warm-up", |s| {
         s.render_frames >= WARM_UP_FRAMES || s.gpu_error
     });
-    println!("[device_loss_window] warm: {warm:?}");
+    println!("[device_loss_window] warm ({warm_polls} polls): {warm:?}");
     assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
     assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
     assert_eq!(warm.device_losses, 0, "{warm:?}");
@@ -567,7 +581,7 @@ fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Event
 
     // Warm-up: frames presented and the secondary surfaces handed frames.
     let start = threads.stats();
-    let warm = wait_for(&threads, pump, "presenter warm-up", |s| {
+    let (warm, warm_polls) = wait_for_polls(&threads, pump, "presenter warm-up", |s| {
         (s.render_frames >= WARM_UP_FRAMES
             && extra_presents(s, &start) >= SECONDARY_HANDOFFS
             && ALL_ROLES
@@ -575,7 +589,7 @@ fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Event
                 .all(|&r| s.presented_for(r) >= SECONDARY_HANDOFFS))
             || s.gpu_error
     });
-    println!("{tag} warm: {warm:?}");
+    println!("{tag} warm ({warm_polls} polls): {warm:?}");
     assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
     assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
     assert!(
@@ -732,11 +746,11 @@ fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
     let threads = spawn_threads(cfg).expect("spawn");
 
     // Warm-up: frames, and GPU-timed frames when the adapter can time them.
-    let warm = wait_for(&threads, pump, "debug view warm-up", |s| {
+    let (warm, warm_polls) = wait_for_polls(&threads, pump, "debug view warm-up", |s| {
         (s.render_frames >= WARM_UP_FRAMES && (!timed || gpu_samples(&reader) > 0)) || s.gpu_error
     });
     let warm_samples = gpu_samples(&reader);
-    println!("{tag} warm: {warm:?}; GPU-timed frames {warm_samples}");
+    println!("{tag} warm ({warm_polls} polls): {warm:?}; GPU-timed frames {warm_samples}");
     assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
     assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
     assert_eq!(warm.device_losses, 0, "{warm:?}");
