@@ -150,6 +150,9 @@ jobs:
       - name: Fetch and verify the pinned tools
         run: sh scripts/web/fetch_tools.sh
 
+      - name: Clean the web build output (rust-cache restores a stale target/web/dist)
+        run: rm -rf target/web/dist target/web/dist.log target/web/dist.work
+
       - name: Build both artifacts
         run: sh scripts/web/build_web.sh --artifact both --out target/web/dist
 
@@ -227,6 +230,9 @@ jobs:
 
       - name: Fetch and verify the pinned tools (smoke checks included)
         run: /bin/sh scripts/web/fetch_tools.sh
+
+      - name: Clean the web build output (rust-cache restores a stale target/web/dist)
+        run: rm -rf target/web/dist target/web/dist.log target/web/dist.work
 
       - name: Build both artifacts
         run: /bin/sh scripts/web/build_web.sh --artifact both --out target/web/dist

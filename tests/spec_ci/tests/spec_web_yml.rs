@@ -454,6 +454,47 @@ fn check_pins(text: &str, rust: &str, node: &str) -> Check {
     Ok(())
 }
 
+/// REQ-WEB-012 / #371: `web-build` and `web-build-macos` remove a stale `target/web/dist`
+/// (restored by rust-cache without its `.khz-web-dist` marker) after the cache restore and before
+/// `build_web.sh`, so the build always starts from a clean output directory.
+fn check_clean_before_build(text: &str) -> Check {
+    let root = root_of(text);
+    for id in ["web-build", "web-build-macos"] {
+        let steps = steps_of(&root, id);
+        let pos = |f: &dyn Fn(&Yaml) -> bool| steps.iter().position(f);
+        let cache = pos(&|s| {
+            s["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("Swatinem/rust-cache@"))
+        })
+        .ok_or(format!("{id}: no Swatinem/rust-cache@ step"))?;
+        let build = pos(&|s| {
+            s["run"]
+                .as_str()
+                .is_some_and(|r| r.contains("scripts/web/build_web.sh"))
+        })
+        .ok_or(format!("{id}: no build_web.sh step"))?;
+        let clean = pos(&|s| {
+            s["run"].as_str().is_some_and(|r| {
+                r.contains("rm -rf")
+                    && ["target/web/dist", "target/web/dist.log", "target/web/dist.work"]
+                        .iter()
+                        .all(|p| r.split_whitespace().any(|w| w == *p))
+            })
+        })
+        .ok_or(format!(
+            "{id}: no step running `rm -rf target/web/dist target/web/dist.log target/web/dist.work`"
+        ))?;
+        if !(cache < clean && clean < build) {
+            return Err(format!(
+                "{id}: the clean step must sit after rust-cache and before build_web.sh \
+                 (rust-cache {cache}, clean {clean}, build {build})"
+            ));
+        }
+    }
+    Ok(())
+}
+
 /// Every occurrence of `scripts/web/<name>.sh` in `script` (code lines only).
 fn web_script_calls(script: &str) -> Vec<(String, String)> {
     let mut out = Vec::new();
@@ -1052,6 +1093,11 @@ fn macos_runs_every_script_with_bin_sh_in_the_s11_order_req_web_026_req_web_002(
 }
 
 #[test]
+fn builds_start_from_a_clean_output_directory_req_web_012_issue_371() {
+    check_clean_before_build(&text()).unwrap();
+}
+
+#[test]
 fn every_entry_point_and_flag_exists_req_web_011_req_web_012() {
     check_entry_points(&text()).unwrap();
 }
@@ -1294,6 +1340,30 @@ fn mutation_macos_bash_or_reorder_is_detected() {
         &format!("{size}      - name: Node parity against the committed goldens"),
     );
     assert!(check_macos_steps(&m).is_err());
+}
+
+#[test]
+fn mutation_missing_or_late_clean_step_is_detected() {
+    let t = text();
+    let step = "      - name: Clean the web build output (rust-cache restores a stale target/web/dist)\n        run: rm -rf target/web/dist target/web/dist.log target/web/dist.work\n\n";
+    assert!(check_clean_before_build(&t).is_ok());
+    // Without the step (first occurrence is web-build, the second is web-build-macos).
+    let m = mutate(&t, step, "");
+    assert!(check_clean_before_build(&m).is_err(), "web-build lacks it");
+    let m2 = mutate(&m, step, "");
+    assert!(check_clean_before_build(&m2).is_err(), "both lack it");
+    // After the build step instead of before it.
+    let late = "      - name: check_module (WebGPU)\n";
+    let m = mutate(&t, step, "");
+    let m = mutate(&m, late, &format!("{step}{late}"));
+    assert!(check_clean_before_build(&m).is_err(), "clean after build");
+    // A partial clean (one path missing) is rejected.
+    let m = mutate(
+        &t,
+        "rm -rf target/web/dist target/web/dist.log target/web/dist.work",
+        "rm -rf target/web/dist target/web/dist.log",
+    );
+    assert!(check_clean_before_build(&m).is_err());
 }
 
 #[test]

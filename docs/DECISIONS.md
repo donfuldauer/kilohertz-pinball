@@ -14886,6 +14886,13 @@ change into #328's PR (loses the separate issue and its history).
 
 **Alternatives:** Adding a third element to `into_sources`' tuple (rejected: breaks callers outside the owned paths). Reading the totals before the stop (rejected by the brief: frames presented before the join would be lost).
 
+## #371 KP-158 — web-build jobs clean target/web/dist before build_web.sh
+
+**Decision:** `web-build` and `web-build-macos` each run an explicit step, after the `Swatinem/rust-cache@v2` restore and the tool fetch and before "Build both artifacts": `rm -rf target/web/dist target/web/dist.log target/web/dist.work`. `build_web.sh`'s refusal of a foreign non-empty output directory is kept unchanged. `tests/spec_ci/tests/spec_web_yml.rs` pins the step (path set and ordering) for both jobs, with a mutation self-test.
+
+**Rationale:** rust-cache restores `target/` including a previous main run's `target/web/dist`, but without its `.khz-web-dist` marker, so `build_web.sh` refuses it and warm-cache pull request runs fail. The step is correct with a warm or a cold cache, does not change cache behaviour of other jobs, and leaves `web-engines` untouched. It does not remove `target/web-tools`.
+
+**Alternatives:** keeping `target/web` out of rust-cache: rejected, it changes cache contents for all jobs and relies on cache configuration. Relaxing or removing the `build_web.sh` check: rejected, it is a safety check. A `--force` flag: rejected, `scripts/web` is out of scope.
 ## #127 tester — owner name in mesh-level `material` errors
 
 **Decision:** the mesh-level error test uses an unnamed node over a mesh named `Rail_7` and asserts the message contains `Rail_7`; it does not require the glTF mesh name to appear when the node has its own name.
