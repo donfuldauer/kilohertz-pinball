@@ -316,6 +316,11 @@ jobs:
       # (the counterpart of SPIKE_REQUIRE_GPU in spikes.yml).
       WGPU_BACKEND: ${{ matrix.wgpu_backend }}
       PIN_REQUIRE_GPU: "1"
+      # Issue #387 (after #347, #205): the Linux leg ran out of disk after its tests passed.
+      # Line-table-only debug info cuts the test binaries and target/ size; backtraces keep
+      # file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
 
@@ -360,14 +365,23 @@ jobs:
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
           fi
 
+      - name: Disk report before tests (#387)
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
+
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
       - name: cargo test (GPU crates, Linux under Xvfb)
         if: runner.os == 'Linux'
         run: xvfb-run -a cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
 
-      - name: Disk usage after tests (Linux)
+      - name: Disk report after tests (#387)
         if: runner.os == 'Linux' && always()
-        run: df -h /
+        shell: bash
+        run: |
+          df -h /
+          du -sh target 2>/dev/null || echo "no target dir"
 
       - name: cargo test (GPU crates)
         if: runner.os != 'Linux'
