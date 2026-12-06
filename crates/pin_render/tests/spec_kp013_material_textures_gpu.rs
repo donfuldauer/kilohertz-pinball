@@ -927,9 +927,141 @@ fn identity_scene(
     }
 }
 
+/// Bits of the binary16 value `v` (an f32 that is exactly an f16 value, as
+/// every Rgba16Float readback is). Zero, subnormals and normals of either
+/// sign are handled; mantissa bits below f16 precision are truncated and a
+/// magnitude above the f16 range maps to infinity, so a value that is not an
+/// f16 value fails the round trip through [`f16_to_f32`].
+///
+/// # Panics
+///
+/// On NaN or infinity.
+fn f32_to_f16_bits(v: f32) -> u16 {
+    assert!(v.is_finite(), "f32_to_f16_bits: non-finite value {v}");
+    let bits = v.to_bits();
+    let sign = ((bits >> 16) & 0x8000) as u16;
+    let a = v.abs();
+    if a == 0.0 {
+        return sign;
+    }
+    let exp = ((bits >> 23) & 0xff) as i32 - 127;
+    if exp < -14 {
+        // f16 subnormal: a = m * 2^-24 with m < 1024.
+        let m = (f64::from(a) * 16_777_216.0) as u32;
+        return sign | m.min(0x3ff) as u16;
+    }
+    let e16 = exp + 15;
+    if e16 >= 31 {
+        return sign | 0x7c00;
+    }
+    sign | ((e16 as u16) << 10) | ((bits >> 13) & 0x3ff) as u16
+}
+
+/// The f32 value of the binary16 bits `h`.
+fn f16_to_f32(h: u16) -> f32 {
+    let sign = if h & 0x8000 != 0 { -1.0f64 } else { 1.0 };
+    let exp = i32::from((h >> 10) & 0x1f);
+    let mant = f64::from(h & 0x3ff);
+    let mag = match exp {
+        0 => mant * 2f64.powi(-24),
+        31 if mant == 0.0 => f64::INFINITY,
+        31 => f64::NAN,
+        _ => (1.0 + mant / 1024.0) * 2f64.powi(exp - 15),
+    };
+    (sign * mag) as f32
+}
+
+/// Distance in f16 ULPs between two f16 bit patterns: their positions on the
+/// monotonic f16 number line (+0 and -0 coincide).
+fn f16_ulp_distance(a: u16, b: u16) -> u32 {
+    fn key(h: u16) -> i32 {
+        if h & 0x8000 != 0 {
+            -i32::from(h & 0x7fff)
+        } else {
+            i32::from(h)
+        }
+    }
+    key(a).abs_diff(key(b))
+}
+
+/// The f16 bits of a readback value, failing the test if the value is not an
+/// Rgba16Float value (the format assumption behind the ULP bound).
+fn readback_f16(v: f32, image: &str, pixel: usize, c: usize) -> u16 {
+    assert!(
+        v.is_finite(),
+        "{image} pixel {pixel} c{c}: non-finite readback {v}"
+    );
+    let h = f32_to_f16_bits(v);
+    assert_eq!(
+        f16_to_f32(h).to_bits(),
+        v.to_bits(),
+        "{image} pixel {pixel} c{c}: readback {v} is not an Rgba16Float value"
+    );
+    h
+}
+
+/// The f16 helpers of `req_vis_003_untextured_path_is_unchanged` (no GPU).
+#[test]
+fn req_vis_003_f16_ulp_helpers() {
+    assert_eq!(f32_to_f16_bits(0.0), 0x0000);
+    assert_eq!(f32_to_f16_bits(-0.0), 0x8000);
+    assert_eq!(f16_ulp_distance(0x0000, 0x8000), 0);
+    assert_eq!(f32_to_f16_bits(1.0), 0x3c00);
+    assert_eq!(f32_to_f16_bits(-2.0), 0xc000);
+    assert_eq!(f32_to_f16_bits(65504.0), 0x7bff);
+    let a = f32_to_f16_bits(1794.0 / 8192.0);
+    let b = f32_to_f16_bits(1795.0 / 8192.0);
+    assert_eq!(f16_ulp_distance(a, b), 1);
+    // The Metal failure of main run 47629585725 (adjacent f16 values).
+    assert_eq!(
+        f16_ulp_distance(f32_to_f16_bits(0.218_994_14), f32_to_f16_bits(0.219_116_21)),
+        1
+    );
+    assert_eq!(f32_to_f16_bits(2f32.powi(-24)), 0x0001);
+    assert_eq!(f32_to_f16_bits(-(2f32.powi(-24))), 0x8001);
+    assert_eq!(f32_to_f16_bits(1023.0 * 2f32.powi(-24)), 0x03ff);
+    assert_eq!(f32_to_f16_bits(2f32.powi(-14)), 0x0400);
+    assert_eq!(f16_ulp_distance(0x03ff, 0x0400), 1);
+    assert_eq!(f16_ulp_distance(0x3bff, 0x3c00), 1);
+    assert_eq!(f16_ulp_distance(0x8001, 0x0001), 2);
+    // Every finite f16 value round-trips.
+    for h in 0..=u16::MAX {
+        if h & 0x7c00 == 0x7c00 {
+            continue;
+        }
+        let v = f16_to_f32(h);
+        assert_eq!(f32_to_f16_bits(v), h, "bits {h:#06x}");
+        assert_eq!(readback_f16(v, "helper", 0, 0), h);
+    }
+    // Values that are not f16 values fail the round trip.
+    for v in [0.1f32, 1.0 + f32::EPSILON, 2f32.powi(-25), 70000.0] {
+        let h = f32_to_f16_bits(v);
+        assert_ne!(f16_to_f32(h).to_bits(), v.to_bits(), "{v}");
+    }
+}
+
+#[test]
+#[should_panic(expected = "non-finite")]
+fn req_vis_003_f16_helper_rejects_nan() {
+    f32_to_f16_bits(f32::NAN);
+}
+
+#[test]
+#[should_panic(expected = "non-finite")]
+fn req_vis_003_f16_helper_rejects_infinity() {
+    f32_to_f16_bits(f32::NEG_INFINITY);
+}
+
 /// REQ-VIS-003 acceptance 4: with no textures bound the textured entry point
-/// renders bit-identically to `render_to_image`; a `Some(id)` made from
-/// (None, None, 1.0) matches within 1e-6 per channel.
+/// renders bit-identically to `render_to_image`. A `Some(id)` made from
+/// (None, None, 1.0) matches within one Rgba16Float ULP on c0..c2 with exact
+/// alpha, and at most 1 % of all channels may differ at all: the textured
+/// and untextured shaders are different pipelines (vs_main_tex / fs_opaque_tex
+/// against fs_opaque) that the driver compiles separately (e.g. Metal with
+/// fast math on), so a few f32 ULP can flip an f16 rounding even though the
+/// multiply by 1.0 and add of 0.0 are exact. See docs/DECISIONS.md
+/// "#386 KP-167 — Default-texture identity is asserted to one Rgba16Float
+/// ULP" (and "#93 KP-013 — material texture binding").
 #[test]
 fn req_vis_003_untextured_path_is_unchanged() {
     let ctx = need_gpu!();
@@ -950,16 +1082,48 @@ fn req_vis_003_untextured_path_is_unchanged() {
         .create_material_textures(None, None, 1.0)
         .expect("defaults");
     let dflt = identity_scene(ctx, &mut r, &[None, Some(id), Some(id)], true);
+    assert_eq!(reference.pixels.len(), dflt.pixels.len());
+    let total = reference.pixels.len() * 4;
+    let budget = total / 100;
+    // D30 analytic guard: the reference is not blank, so the 1 % budget
+    // cannot pass on an empty render (clear colour f.clear = [0.02, 0.03,
+    // 0.04, 1]).
+    let clear = [0.02f32, 0.03, 0.04];
+    let lit = reference
+        .pixels
+        .iter()
+        .filter(|p| (0..3).any(|c| (p[c] - clear[c]).abs() > 1e-3))
+        .count();
+    assert!(
+        lit > budget && lit < reference.pixels.len(),
+        "reference must show the scene over the clear colour: {lit} of {} pixels lit, budget {budget}",
+        reference.pixels.len()
+    );
+    let mut differing = 0usize;
+    let mut first = None;
     for (i, (a, b)) in reference.pixels.iter().zip(&dflt.pixels).enumerate() {
         for c in 0..4 {
+            let ha = readback_f16(a[c], "reference", i, c);
+            let hb = readback_f16(b[c], "default textures", i, c);
+            let ulps = f16_ulp_distance(ha, hb);
+            let allowed = if c == 3 { 0 } else { 1 };
             assert!(
-                (a[c] - b[c]).abs() <= 1e-6,
-                "default textures pixel {i} c{c}: {} vs {}",
+                ulps <= allowed,
+                "default textures pixel {i} c{c}: {} vs {} ({ulps} f16 ULP, allowed {allowed})",
                 a[c],
                 b[c]
             );
+            if ulps > 0 {
+                differing += 1;
+                first.get_or_insert((i, c, a[c], b[c]));
+            }
         }
     }
+    eprintln!("req_vis_003 default-texture differing channels: {differing}/{total}");
+    assert!(
+        differing <= budget,
+        "default textures: {differing} of {total} channels differ by 1 f16 ULP, budget {budget}; first (pixel, channel, reference, default) = {first:?}"
+    );
 }
 
 /// R11 / REQ-VIS-003: bad arguments are errors, never panics, and leave the
