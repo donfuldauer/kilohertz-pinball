@@ -14784,6 +14784,7 @@ pipelines); one pipeline family with optional vertex attributes (WGSL has none);
 with unnormalised `dP/du` (stretch-sensitive); welding seam vertices by position (changes the
 per-vertex semantics the brief fixes; on a UV sphere a seam vertex sees one side only, so its
 tangent deviates from the analytic `dP/du` by `pi / segments`).
+
 ## Process — A prerequisite PR of a lower-numbered PR does not wait on the PRs in between
 
 **Context:** On 2026-12-05 three ready, green, verified `20-backlog` PRs waited on each other
