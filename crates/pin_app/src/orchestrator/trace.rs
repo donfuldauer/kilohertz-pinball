@@ -128,16 +128,21 @@
 //!      stamping, e.g. a headless or test loop) or should the stamp ring be
 //!      unexpectedly empty, it is `sdl_ts_ns` (documented fallback; nothing
 //!      is counted);
-//!    * `first_eligible_tick`: the first executed tick `E` that had received
-//!      the event and whose end is not before its timestamp (REQ-LAT-004):
-//!      `drain_E >= received_sdl_ns` and `end_E >= sdl_ts_ns`, where
+//!    * `first_eligible_tick`: the first executed tick `E` that could see
+//!      the event in the input ring and whose end is not before its
+//!      timestamp (REQ-LAT-004): `drain_E >= published` and
+//!      `end_E >= sdl_ts_ns`, where `published` is the event's publish
+//!      stamp (#374, "Receipt stamp" below: the clock read after the event
+//!      push; `received_sdl_ns` when no publish-stamp source is installed),
+//!      and
 //!      `drain_E` is the SDL clock read when tick `E` started (its **true**
 //!      drain, also for a row with `stall = 1`, whose `drain_sdl_ns` /
 //!      `prev_drain_sdl_ns` columns carry the stall window instead) and
 //!      `end_E` its end on the SDL clock (like `apply_tick_end_sdl_ns`). It
 //!      is at most `apply_tick` (an event pushed after the applying tick's
 //!      drain clock read but before its pop is first eligible in the
-//!      applying tick). Derived from a fixed history of the most recent
+//!      applying tick; so is an event the sim popped before its publish
+//!      stamp was pushed). Derived from a fixed history of the most recent
 //!      [`FIRST_ELIGIBLE_HISTORY_TICKS`] executed ticks; should the first
 //!      eligible tick be older than the history, the oldest tick in it is
 //!      used (not reachable with the app's 1,024-slot input ring: a backlog
@@ -226,6 +231,28 @@
 //! alike, before the button-only filter), so a popped event's stamp is
 //! always already in the side ring. The pop and the first-eligible-tick
 //! bookkeeping are allocation-, lock- and I/O-free (R4).
+//!
+//! That receipt stamp (t0) is `received_sdl_ns`, but only a lower bound on
+//! when the sim could see the event: the main thread can be pre-empted
+//! between the clock read and the event push (#374, seen up to 1.25 ms on
+//! a shared runner), and a tick that drained in that gap could not have
+//! applied the event. So the forwarder reads the clock again after the
+//! event push and pushes that publish stamp (t1) into a second side ring
+//! (order: t0, event, t1;
+//! [`EventForwarder::take_publish_stamps`](crate::platform::EventForwarder::take_publish_stamps)).
+//! With [`SimTraceWriter::set_publish_stamps`] the writer pops one publish
+//! stamp per delivered event too, and the first eligible tick needs
+//! `drain_E >= t1`. Sound for a genuine skip: `drain_E >= t1` means the
+//! event was in the ring when tick `E` peeked it, so an event visible to
+//! `E` but applied later still has `first_eligible_tick < apply_tick`. The
+//! sim may pop an event before its t1 is pushed (the main thread is
+//! between the event push and the t1 push): that event is first eligible
+//! in its applying tick and its t1 is owed, discarded before the next
+//! event's t1 is popped. At most one stamp is owed at a time (t1 of event
+//! `k` is pushed before event `k + 1`; popping `k + 1` makes it visible),
+//! but the counter saturates and the discard loop tolerates more. A full
+//! publish ring (never expected) drops t1 rather than block the main
+//! thread; the sim then counts it as owed.
 
 use pin_core::spsc::{SpscConsumer, SpscProducer, channel};
 use pin_core::{
@@ -562,7 +589,8 @@ impl TickHistory {
     }
 
     /// `(first_eligible_tick, buffer_deferred)` of an event stamped `ts`
-    /// and received at `received`, delivered in tick `tick`: the oldest
+    /// and visible in the ring no later than `received` (its publish stamp,
+    /// or its receipt stamp without one), delivered in tick `tick`: the oldest
     /// remembered tick of the newest-first run whose drain is `>=
     /// received` and whose end is `>= ts` (drains and ends never decrease,
     /// so the eligible ticks are a suffix of the history), else `tick`;
@@ -673,6 +701,13 @@ pub struct SimTraceWriter {
     pending_coils: arrayvec::ArrayVec<PendingCoil, MAX_PENDING_MOVES>,
     /// The forwarder's receipt stamps, one per ring event (#147).
     stamps: Option<SpscConsumer<u64>>,
+    /// The forwarder's publish stamps, one per ring event, each pushed
+    /// after its event (#374).
+    published: Option<SpscConsumer<u64>>,
+    /// Publish stamps of already delivered events that were not yet in the
+    /// publish ring when their event was delivered; discarded before the
+    /// next event's stamp is popped (#374).
+    owed: u64,
     /// Events (buttons and axes) delivered in the current tick.
     delivered_now: usize,
     /// The most recent executed ticks (first eligible tick).
@@ -701,6 +736,41 @@ impl SimTraceWriter {
     /// always in the ring. Call it before the sim thread starts.
     pub fn set_receipt_stamps(&mut self, stamps: SpscConsumer<u64>) {
         self.stamps = Some(stamps);
+    }
+
+    /// Installs the consumer end of the forwarder's publish-stamp ring
+    /// ([`EventForwarder::take_publish_stamps`](crate::platform::EventForwarder::take_publish_stamps),
+    /// #374, REQ-LAT-004): from now on [`delivered`](Self::delivered) pops
+    /// one publish stamp per delivered event (the clock read after the
+    /// forwarder pushed the event) and computes `first_eligible_tick` from
+    /// it instead of the receipt stamp; `received_sdl_ns` stays the receipt
+    /// stamp. An event delivered before its publish stamp was pushed is
+    /// first eligible in its applying tick and its stamp is owed: it is
+    /// discarded before the next event's stamp is popped (module docs).
+    /// Without it the first eligible tick comes from the receipt stamp, as
+    /// before. Call it before the sim thread starts.
+    pub fn set_publish_stamps(&mut self, stamps: SpscConsumer<u64>) {
+        self.published = Some(stamps);
+        self.owed = 0;
+    }
+
+    /// This event's publish stamp (#374), after discarding the stamps owed
+    /// by earlier events; `None` when no publish ring is installed or the
+    /// stamp is not pushed yet (then it is owed). Wait-free, no allocation.
+    fn pop_publish_stamp(&mut self) -> Option<Option<u64>> {
+        let ring = self.published.as_mut()?;
+        while self.owed > 0 {
+            if ring.pop().is_none() {
+                break;
+            }
+            self.owed -= 1;
+        }
+        self.owed = 0;
+        let t1 = ring.pop();
+        if t1.is_none() {
+            self.owed = self.owed.saturating_add(1);
+        }
+        Some(t1)
     }
 
     /// `ticks` more ticks were dropped by the catch-up cap.
@@ -778,25 +848,40 @@ impl SimTraceWriter {
     ///
     /// Every delivered event (buttons and axes, before the button filter)
     /// pops its receipt stamp when a stamp source is installed
-    /// ([`set_receipt_stamps`](Self::set_receipt_stamps)) and counts towards
-    /// this tick's delivered events; a button row gets `received_sdl_ns`
-    /// (the stamp, or `sdl_ts_ns` without one), `first_eligible_tick` and
-    /// `buffer_deferred` (module documentation).
+    /// ([`set_receipt_stamps`](Self::set_receipt_stamps)), its publish
+    /// stamp when a publish source is installed
+    /// ([`set_publish_stamps`](Self::set_publish_stamps), after discarding
+    /// owed stamps) and counts towards this tick's delivered events; a
+    /// button row gets `received_sdl_ns` (the receipt stamp, or `sdl_ts_ns`
+    /// without one), `first_eligible_tick` (from the publish stamp; this
+    /// tick when it is not pushed yet; from `received_sdl_ns` without a
+    /// publish source) and `buffer_deferred` (module documentation).
     pub fn delivered(&mut self, tick: u64, ev: &InputEvent) {
         let stamp = self.stamps.as_mut().and_then(SpscConsumer::pop);
+        let published = self.pop_publish_stamp();
         self.delivered_now = self.delivered_now.saturating_add(1);
         let InputEventKind::Button { input, pressed } = ev.kind else {
             return;
         };
         let received_sdl_ns = stamp.unwrap_or(ev.timestamp_ns);
         // The current tick is always eligible (it popped the event): it
-        // caps the result, the history finds an earlier one.
-        let (first_eligible_tick, buffer_deferred) = self.history.first_eligible(
-            tick,
-            ev.timestamp_ns,
-            received_sdl_ns,
-            super::INPUT_BUFFER_CAPACITY,
-        );
+        // caps the result, the history finds an earlier one. With publish
+        // stamps (#374) a tick is eligible only when its drain is not
+        // before the publish stamp; an event delivered before its publish
+        // stamp was pushed is first eligible in this tick.
+        let (first_eligible_tick, buffer_deferred) = match published {
+            Some(None) => (tick, false),
+            Some(Some(t1)) => {
+                self.history
+                    .first_eligible(tick, ev.timestamp_ns, t1, super::INPUT_BUFFER_CAPACITY)
+            }
+            None => self.history.first_eligible(
+                tick,
+                ev.timestamp_ns,
+                received_sdl_ns,
+                super::INPUT_BUFFER_CAPACITY,
+            ),
+        };
         if pressed {
             // CodeRabbit round 12 finding 15: a same-tick re-press supersedes
             // the released press, which must not claim the re-press's raise.
@@ -1053,6 +1138,8 @@ pub fn latency_trace_with_capacity(
         pending: arrayvec::ArrayVec::new(),
         pending_coils: arrayvec::ArrayVec::new(),
         stamps: None,
+        published: None,
+        owed: 0,
         delivered_now: 0,
         history: TickHistory::new(),
     };
@@ -3938,6 +4025,256 @@ mod tests {
             (i.apply_tick, i.first_eligible_tick, i.buffer_deferred),
             (5, 4, false)
         );
+    }
+
+    /// A sim loop (epoch 0) like [`stamped_loop`]`(true)` that also reads
+    /// publish stamps (#374): the input ring's, the receipt-stamp ring's
+    /// and the publish-stamp ring's producers, and the collector.
+    fn published_loop() -> (
+        SimLoop<Seen>,
+        SpscProducer<InputEvent>,
+        SpscProducer<u64>,
+        SpscProducer<u64>,
+        TraceCollector,
+    ) {
+        let (tx, rx) = pin_core::spsc::channel::<InputEvent>(1024);
+        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+        let mut l = SimLoop::new(Seen::default(), rx, w);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (stx, srx) = pin_core::spsc::channel::<u64>(1028);
+        let (ptx, prx) = pin_core::spsc::channel::<u64>(1028);
+        sim.set_receipt_stamps(srx);
+        sim.set_publish_stamps(prx);
+        l.set_latency_trace(sim);
+        (l, tx, stx, ptx, c)
+    }
+
+    /// `(apply_tick, first_eligible_tick, received_sdl_ns, buffer_deferred)`
+    /// of every row.
+    fn eligibility(t: &CollectedTrace) -> Vec<(u64, u64, u64, bool)> {
+        t.rows
+            .iter()
+            .map(|r| {
+                let i = &r.input;
+                (
+                    i.apply_tick,
+                    i.first_eligible_tick,
+                    i.received_sdl_ns,
+                    i.buffer_deferred,
+                )
+            })
+            .collect()
+    }
+
+    /// REQ-LAT-004, REQ-LAT-003 (#374, CI run 47592272367 press #33):
+    /// the main thread reads the receipt stamp t0 (1.2 ms), is pre-empted
+    /// across tick 2's drain (2.05 ms), then pushes the event and its
+    /// publish stamp t1 (2.3 ms). Tick 2 could not see the event, so the
+    /// first eligible tick is the applying tick 3 (the old `drain >= t0`
+    /// rule gave 2, a false skip); `received_sdl_ns` stays t0.
+    #[test]
+    fn req_lat_004_first_eligible_uses_the_publish_stamp() {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        let run = |l: &mut SimLoop<Seen>, k: u64| {
+            set_now(k * MS + 50_000);
+            l.run_ticks(1);
+        };
+        run(&mut l, 1);
+        stx.push(1_200_000).unwrap();
+        run(&mut l, 2);
+        tx.push(InputEvent::button(
+            1_150_000,
+            CabinetInput::LeftFlipper,
+            true,
+        ))
+        .unwrap();
+        ptx.push(2_300_000).unwrap();
+        run(&mut l, 3);
+        let t = c.collect(0);
+        assert_eq!(eligibility(&t), vec![(3, 3, 1_200_000, false)]);
+        let i = &t.rows[0].input;
+        assert!(
+            i.received_sdl_ns < i.prev_drain_sdl_ns,
+            "t0 is before tick 2's drain (the CI shape)"
+        );
+    }
+
+    /// REQ-LAT-004 (#374): an event the sim pops before its publish stamp
+    /// is pushed is first eligible in its applying tick and owes that
+    /// stamp; the stale stamp (0.99 ms, before tick 1's drain) is
+    /// discarded, so the next event B pairs with its own t1 (1.5 ms, after
+    /// tick 1's drain): first eligible 2 = apply 2 (the stale stamp would
+    /// give 1, a false skip).
+    #[test]
+    fn req_lat_004_an_owed_publish_stamp_is_discarded() {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        let ev = |ts| InputEvent::button(ts, CabinetInput::LeftFlipper, true);
+        stx.push(400_000).unwrap();
+        tx.push(ev(300_000)).unwrap();
+        set_now(MS + 50_000);
+        l.run_ticks(1);
+        // The stale publish stamp of event A lands after its pop.
+        ptx.push(990_000).unwrap();
+        stx.push(1_400_000).unwrap();
+        tx.push(InputEvent::button(
+            600_000,
+            CabinetInput::LeftFlipper,
+            false,
+        ))
+        .unwrap();
+        ptx.push(1_500_000).unwrap();
+        set_now(2 * MS + 50_000);
+        l.run_ticks(1);
+        let t = c.collect(0);
+        assert_eq!(
+            eligibility(&t),
+            vec![(1, 1, 400_000, false), (2, 2, 1_400_000, false)]
+        );
+    }
+
+    /// REQ-LAT-004 (#374): the writer alone, with publish stamps that never
+    /// arrive (a full publish ring drops them; never expected): the owed
+    /// stamp is not in the ring when it is to be discarded, so the discard
+    /// stops at the empty ring; each event without its stamp is first
+    /// eligible in its applying tick, nothing panics, and pairing resumes
+    /// once the stamps are there again.
+    #[test]
+    fn req_lat_004_missing_publish_stamps_do_not_break_pairing() {
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (mut stx, srx) = pin_core::spsc::channel::<u64>(8);
+        let (mut ptx, prx) = pin_core::spsc::channel::<u64>(8);
+        sim.set_receipt_stamps(srx);
+        sim.set_publish_stamps(prx);
+        sim.start(0);
+        let snap = at(0);
+        for k in 1..=3u64 {
+            set_now(k * MS + 50_000);
+            sim.begin_tick(k * MS, true, &snap);
+            stx.push(100).unwrap();
+            sim.delivered(
+                k,
+                &InputEvent::button(100, CabinetInput::LeftFlipper, k % 2 == 1),
+            );
+            sim.end_tick(k, &snap);
+        }
+        set_now(4 * MS + 50_000);
+        sim.begin_tick(4 * MS, true, &snap);
+        // One stamp owed and it arrives: the discard takes it, this event's
+        // stamp is missing.
+        ptx.push(200).unwrap();
+        stx.push(100).unwrap();
+        sim.delivered(
+            4,
+            &InputEvent::button(100, CabinetInput::LeftFlipper, false),
+        );
+        sim.end_tick(4, &snap);
+        set_now(5 * MS + 50_000);
+        sim.begin_tick(5 * MS, true, &snap);
+        // One owed: the stale stamp and then this event's (before tick 4's
+        // drain: first eligible 4, a skip).
+        ptx.push(300).unwrap();
+        ptx.push(4 * MS).unwrap();
+        stx.push(4 * MS).unwrap();
+        sim.delivered(
+            5,
+            &InputEvent::button(3 * MS, CabinetInput::LeftFlipper, true),
+        );
+        sim.end_tick(5, &snap);
+        let t = c.collect(0);
+        let got: Vec<(u64, u64)> = eligibility(&t).iter().map(|r| (r.0, r.1)).collect();
+        assert_eq!(got, vec![(1, 1), (2, 2), (3, 3), (4, 4), (5, 4)]);
+    }
+
+    /// REQ-LAT-004 (#374): a genuine engine skip still shows: the event
+    /// and its publish stamp are in the ring before tick 4's drain but the
+    /// event is delivered in tick 5: first eligible 4 < apply 5, not
+    /// buffer-deferred (check a fails it).
+    #[test]
+    fn req_lat_004_a_real_skip_is_still_detected_with_publish_stamps() {
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (mut stx, srx) = pin_core::spsc::channel::<u64>(4);
+        let (mut ptx, prx) = pin_core::spsc::channel::<u64>(4);
+        sim.set_receipt_stamps(srx);
+        sim.set_publish_stamps(prx);
+        sim.start(0);
+        let snap = at(0);
+        for k in 1..=4u64 {
+            set_now(k * MS + 50_000);
+            sim.begin_tick(k * MS, true, &snap);
+            sim.end_tick(k, &snap);
+        }
+        set_now(5 * MS + 50_000);
+        sim.begin_tick(5 * MS, true, &snap);
+        stx.push(3 * MS + 900_000).unwrap();
+        ptx.push(3 * MS + 950_000).unwrap();
+        sim.delivered(
+            5,
+            &InputEvent::button(3 * MS + 800_000, CabinetInput::LeftFlipper, true),
+        );
+        sim.end_tick(5, &snap);
+        let t = c.collect(0);
+        assert_eq!(eligibility(&t), vec![(5, 4, 3 * MS + 900_000, false)]);
+    }
+
+    /// REQ-LAT-004 (#374): a 300-event burst, each with its publish stamp
+    /// before tick 1's drain: tick 1 applies 256 (first eligible 1), tick 2
+    /// the other 44 (first eligible 1, buffer-deferred).
+    #[test]
+    fn req_lat_004_burst_with_publish_stamps_is_buffer_deferred() {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        for n in 0..300u64 {
+            stx.push(800_000).unwrap();
+            let input = if n % 2 == 0 {
+                CabinetInput::LeftFlipper
+            } else {
+                CabinetInput::RightFlipper
+            };
+            tx.push(InputEvent::button(500_000 + n, input, n % 4 < 2))
+                .unwrap();
+            ptx.push(900_000).unwrap();
+        }
+        for k in 1..=3u64 {
+            set_now(k * MS + 50_000);
+            l.run_ticks(1);
+        }
+        let t = c.collect(0);
+        assert_eq!(t.rows.len(), 300);
+        for (n, row) in eligibility(&t).into_iter().enumerate() {
+            let want = if n < super::super::INPUT_BUFFER_CAPACITY {
+                (1, 1, 800_000, false)
+            } else {
+                (2, 1, 800_000, true)
+            };
+            assert_eq!(row, want, "row {n}");
+        }
+    }
+
+    /// REQ-LAT-004 (#374): without a publish-stamp source the first
+    /// eligible tick comes from the receipt stamp, as before: the CI shape
+    /// of [`req_lat_004_first_eligible_uses_the_publish_stamp`] without a
+    /// publish ring gives first eligible 2 for a press applied in tick 3.
+    #[test]
+    fn req_lat_004_no_publish_source_keeps_the_receipt_rule() {
+        let (mut l, mut tx, stx, c) = stamped_loop(true);
+        let mut stx = stx.unwrap();
+        let run = |l: &mut SimLoop<Seen>, k: u64| {
+            set_now(k * MS + 50_000);
+            l.run_ticks(1);
+        };
+        run(&mut l, 1);
+        stx.push(1_200_000).unwrap();
+        run(&mut l, 2);
+        tx.push(InputEvent::button(
+            1_150_000,
+            CabinetInput::LeftFlipper,
+            true,
+        ))
+        .unwrap();
+        run(&mut l, 3);
+        let t = c.collect(0);
+        assert_eq!(eligibility(&t), vec![(3, 2, 1_200_000, false)]);
     }
 
     /// REQ-LAT-004 (#147): `buffer_deferred` counts every delivered event

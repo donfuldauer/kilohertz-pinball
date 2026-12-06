@@ -2208,6 +2208,169 @@ fn req_lat_004_multi_tick_backlog_is_buffer_deferred() {
     assert!(v.report().contains("172 buffer-deferred presses"));
 }
 
+/// A traced sim loop like [`stamped_loop`] whose trace writer also reads
+/// publish stamps (#374, the clock read after each event push), as the app
+/// wires it since #374: the input ring, the receipt-stamp ring, the
+/// publish-stamp ring and the collector.
+fn published_loop() -> (
+    SimLoop<Bats>,
+    pin_core::spsc::SpscProducer<InputEvent>,
+    pin_core::spsc::SpscProducer<u64>,
+    pin_core::spsc::SpscProducer<u64>,
+    pin_app::orchestrator::trace::TraceCollector,
+) {
+    let (tx, rx) = channel::<InputEvent>(1024);
+    let (stx, srx) = channel::<u64>(1028);
+    let (ptx, prx) = channel::<u64>(1028);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(0), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    sim.set_publish_stamps(prx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(T0);
+    (l, tx, stx, ptx, c)
+}
+
+/// REQ-LAT-004, REQ-LAT-003 (#374, CI run 47592272367 press #33): the
+/// forwarder reads the receipt stamp (`T0 + 1.2 ms`), is pre-empted across
+/// tick 2's drain (`T0 + 2.05 ms`), then pushes the press (`T0 + 1.15 ms`)
+/// and its publish stamp (`T0 + 2.3 ms`). Through `SimLoop` and the
+/// verdict: the press is applied in tick 3, its first eligible tick is 3,
+/// and check a passes. Without the publish ring the same run gives first
+/// eligible tick 2 and check a fails with the CI message (the false skip).
+#[test]
+fn req_lat_004_preempted_forwarder_is_not_an_engine_skip() {
+    for publish in [true, false] {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        let (mut l_old, mut tx_old, mut stx_old, c_old) = stamped_loop();
+        let (l, tx, stx, c) = if publish {
+            (&mut l, &mut tx, &mut stx, c)
+        } else {
+            (&mut l_old, &mut tx_old, &mut stx_old, c_old)
+        };
+        run_on_time(l, 1);
+        stx.push(T0 + 1_200_000).unwrap();
+        set_now(T0 + 2 * TICK_NS + 50_000);
+        l.run_ticks(1);
+        tx.push(InputEvent::button(
+            T0 + 1_150_000,
+            CabinetInput::LeftFlipper,
+            true,
+        ))
+        .unwrap();
+        ptx.push(T0 + 2_300_000).unwrap();
+        for k in 3..=40 {
+            set_now(T0 + k * TICK_NS + 50_000);
+            l.run_ticks(1);
+        }
+        let t = c.collect(T0 + 41 * TICK_NS);
+        assert_eq!(t.rows.len(), 1);
+        let i = &t.rows[0].input;
+        assert_eq!(i.received_sdl_ns, T0 + 1_200_000, "received stays t0");
+        assert_eq!(i.apply_tick, 3);
+        assert!(!i.buffer_deferred);
+        let csv = t.to_csv();
+        let v = evaluate_text(&csv, &shutdown_line(), &params()).unwrap();
+        if publish {
+            assert_eq!(i.first_eligible_tick, 3);
+            assert!(v.a.passed(), "{}", v.report());
+        } else {
+            assert_eq!(i.first_eligible_tick, 2);
+            assert!(!v.a.passed());
+            assert!(
+                v.report()
+                    .contains("applied in tick 3, after its first eligible tick 2"),
+                "{}",
+                v.report()
+            );
+        }
+    }
+}
+
+/// REQ-LAT-004 (#374): the sim pops press A before the forwarder pushed
+/// its publish stamp (A is first eligible in its applying tick 1 and owes
+/// the stamp); the stale stamp (`T0 + 0.99 ms`) arrives, then release B
+/// (`T0 + 0.6 ms`, receipt `T0 + 1.4 ms`, publish `T0 + 1.5 ms`): B pairs
+/// with its own publish stamp, first eligible 2 = apply 2 (the stale stamp
+/// would give 1). Every row keeps 20 fields and check a passes.
+#[test]
+fn req_lat_004_owed_publish_stamp_keeps_pairing_on_the_loop() {
+    let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+    stx.push(T0 + 400_000).unwrap();
+    tx.push(InputEvent::button(
+        T0 + 300_000,
+        CabinetInput::LeftFlipper,
+        true,
+    ))
+    .unwrap();
+    run_on_time(&mut l, 1);
+    ptx.push(T0 + 990_000).unwrap();
+    stx.push(T0 + 1_400_000).unwrap();
+    tx.push(InputEvent::button(
+        T0 + 600_000,
+        CabinetInput::LeftFlipper,
+        false,
+    ))
+    .unwrap();
+    ptx.push(T0 + 1_500_000).unwrap();
+    for k in 2..=40 {
+        set_now(T0 + k * TICK_NS + 50_000);
+        l.run_ticks(1);
+    }
+    let t = c.collect(T0 + 41 * TICK_NS);
+    let got: Vec<(u64, u64, u64, bool)> = t
+        .rows
+        .iter()
+        .map(|r| {
+            let i = &r.input;
+            (
+                i.apply_tick,
+                i.first_eligible_tick,
+                i.received_sdl_ns,
+                i.buffer_deferred,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![(1, 1, T0 + 400_000, false), (2, 2, T0 + 1_400_000, false)]
+    );
+    let csv = t.to_csv();
+    let v = evaluate_text(&csv, &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+}
+
+/// REQ-LAT-004 (#374): a 300-event burst whose publish stamps are all
+/// before tick 1's drain: tick 1 applies 256 (first eligible 1), tick 2
+/// the other 44 (first eligible 1, `buffer_deferred = 1`); check a passes.
+#[test]
+fn req_lat_004_burst_with_publish_stamps_is_buffer_deferred() {
+    let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+    push_burst(&mut tx, &mut stx, 300);
+    for _ in 0..300 {
+        ptx.push(T0 + 950_000).unwrap();
+    }
+    run_on_time(&mut l, 3);
+    let t = c.collect(T0 + 5 * TICK_NS);
+    assert_eq!(t.rows.len(), 300);
+    for (n, r) in t.rows.iter().enumerate() {
+        let i = &r.input;
+        let want = if n < INPUT_BUFFER_CAPACITY {
+            (1, 1, false)
+        } else {
+            (2, 1, true)
+        };
+        assert_eq!(
+            (i.apply_tick, i.first_eligible_tick, i.buffer_deferred),
+            want,
+            "row {n}"
+        );
+    }
+    let v = evaluate_text(&t.to_csv(), &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+}
+
 /// One executed tick of [`run_bursts`]: its number, end, drain and the
 /// events it delivered.
 #[derive(Debug)]
