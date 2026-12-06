@@ -14092,6 +14092,150 @@ Feature Lab and Apex Circuit criterion passes, and the one failing criterion is 
 Sky Deck A2.3b that #328 owns. #328's own acceptance criteria assume the converse (Gate A2 passes
 apart from #271's finding). Holding #271 for #328 would block both on each other.
 
+## #328 KP-146 — Sky Deck A2.3b: the lower flippers take the other tables' rest angle and sweep
+
+**Decision.** Sky Deck's lower flippers change from rest -25° / sweep 45° (pivots x 167 and 347)
+to rest -30° / sweep 50° (pivots x 170 and 344), the rest angle and sweep of the lower pair on
+every other table; the pivots move 3 mm inwards each so the resting tips keep their 29 mm gap
+(raised tips 18 mm apart, was 24), and the two inlane walls end 3 mm further in with them
+(`(165, 161.6)`, `(349, 157.4)`, same offset from each pivot). Nothing else in the table, its
+rules or the bot changes; `SkillParams` stay Novice 40 ms / 0.30, Standard 15 ms / 0.10, Expert
+3 ms / 0.01.
+
+**Root cause (measured).** Release `pin_sim soak`, seed 1, 2 threads; per-game figures are
+totals divided by games. A scratch probe (not committed) replayed the soak's games through the
+public `Simulation` API (same per-game seeds; scores identical to the soak's) and logged every
+upward ball crossing of y 260 mm between x 120 and 420 mm (a "shot"), switch closures and the
+path of every drained ball.
+
+1. *Score is a ramp lottery, not a skill signal.* Base 65dc8fe, 300 games: medians novice 89,100,
+   standard 91,300, expert 91,800 (1,000 games: 89,200 / 83,100 / 91,100); ball-time medians
+   26.3 / 25.6 / 27.7 s. The ramp (25,000 per pass) is the only award that differs by skill and
+   it runs backwards: `ramp_made` 1.20 / 0.64 / 0.49 per game, ramp shots 0.62 / 0.34 / 0.29;
+   loop shots 0.26 / 0.26 / 0.22, deck shots 2.88 / 2.48 / 2.74, Night Overdrive starts 0.13 /
+   0.12 / 0.16. The ramp is made only by fast shots (at least 2.0 m/s at y 260) aimed within
+   about 5 mm of the wire's axis (x 170..190 at y 515); shots entering off-axis hit the lane
+   walls and roll back. Such shots per game: novice 1.30, standard 0.71, expert 0.70.
+2. *Why the steadier bot shoots worse here.* Shots per game 20.2 / 21.2 / 24.7, but median shot
+   speed 1.90 / 1.72 / 1.65 m/s and 45 / 36 / 32 % of shots at 2.0 m/s or more; the expert's
+   left-flipper shots peak at 100..110° (wide left of the ramp), the novice's at 90°. The bot
+   presses a planned delay of 0..35 ms after a predicted crossing (`BotConfig::flip_delay_ms`,
+   shared, calibrated on the -30° / 50° pairs of the other tables). Expert games with the delay
+   pinned (100 games each, scratch probe): 0 ms: 20.9 shots/game, 0.37 ramps/game, median
+   77,600; 10 ms: 27.1, 0.39, 93,100; 20 ms: 24.2, 0.36, 92,500; 35 ms: 33.6, 1.54, 121,000;
+   50 ms: 37.6, 2.36, 187,100; 70 ms: 35.6, 2.64, 163,400. On the flatter -25° bat the planned
+   press meets the ball near the pivot: a weak shot wide left. Only presses later than the plan
+   (reaction error up to +40 ms, the novice's) reach the strong, centred shots that make the
+   ramp and keep the ball, so the larger the reaction error, the higher the score.
+3. *Drain paths.* Drains per game (right outlane / centre / left outlane): novice 2.14 / 0.65 /
+   0.34, standard 2.42 / 0.35 / 0.35, expert 2.52 / 0.20 / 0.44. Steadier flipping saves centre
+   drains and turns them into right-outlane drains. About 0.93 right-outlane drains per game, the
+   same at every skill, come straight off the upper deck (last switch `deck_opto`): the ball
+   leaves the deck funnel moving down and right, lands against the shooter-lane wall at about
+   (455, 710) and rolls down it into the outlane with no lower flipper able to reach it. That
+   path is skill-independent, which is why ball time hardly separates the skills; it is not the
+   cause of the inversion (equal at every skill) and is left as it is.
+4. *Bisect* (300 games per skill, seed 1, a scratch worktree): 74b2063 medians 74,000 / 86,000 /
+   93,300, `ramp_made` 0.65 / 0.55 / 0.47 per game; 31c492a (#272) and 774369a (#214) identical
+   to 74b2063 in every number; 6d248d1 (#260, the Newton end-stop rest rule) 92,100 / 87,500 /
+   92,600, `ramp_made` 1.26 / 0.58 / 0.52; 44a5bd5 (#278) identical to 6d248d1. #260 is the
+   change that moved it: with the Newton ball resting exactly on its stop the novice's games
+   produce twice the on-axis fast shots (0.31 to 0.62 per game; ramp entries 4.72 to 5.64), while
+   the standard and expert figures stay within noise. That physics change is correct (#211) and
+   only tipped an order that already rested on the ramp lottery of item 1: at 74b2063 the
+   novice already made more ramps than the standard bot and lost only on ball time
+   (24.0 / 26.4 / 26.8 s).
+
+**Fix and evidence.** With the -30° / 50° flippers the bot's planned shot is a good shot on Sky
+Deck too, so accuracy pays. Expert games with the delay pinned on the new geometry (100 games
+each): 0 ms median 110,200; 20 ms 102,300; 35 ms 128,500; 50 ms (later than any planned press)
+72,300, so a late press now loses instead of winning. Soaks of the new bundle, seed 1, 2 threads:
+300 games, medians 68,700 / 89,700 / 95,700, ball time 23.2 / 25.9 / 28.8 s, `ramp_made` 0.68 /
+0.77 / 0.76 per game; 1,000 games, medians 70,700 / 89,300 / 102,900, ball time 24.5 / 26.4 /
+29.7 s, ramp shots 0.39 / 0.43 / 0.46, loop shots 0.16 / 0.18 / 0.23 per game, zero StuckBall /
+EndlessBall at every skill, one LongBall (novice game 520, broad play, drained, 339 s; reported,
+not failing). The R6c sample (200 games): ball-time medians 23.0 / 27.0 / 28.1 s, longest ball
+196 s, zero findings.
+
+Full Gate A2 on this branch (`TABLES=sky_deck`, 1,000 games, seed 1, 2 threads, 20 replays):
+every Sky Deck criterion PASS, A2.3b "medians novice 70700, standard 89300, expert 102900;
+strictly increasing: yes", A2.3a 103.0 s, A2.4c 20 of 20; readiness R6c (200 games: 23.0 /
+27.0 / 28.1 s, longest 195.9 s), C6a and both C6c PASS.
+
+**No new unit test.** The defect is statistical: it lives in the distribution of shots the
+planned press makes over every incoming ball, not in one trajectory. A deterministic probe of
+single balls rolled down each inlane onto the bat and pressed 0..75 ms after the bot's predicted
+crossing gives the same picture on both geometries (left inlane: the later the press, the faster
+the shot; right inlane: a dead ball either way), so no single-ball test fails on the old table
+and passes on the new one. The brief rules out a small-N median assertion; the evidence is the
+1,000-game Gate A2 run and the pinned-delay sweeps above.
+
+**Rationale.** The order failed because the table punished the bot's planned (accurate) shot,
+not because of the skill model: the bot separates skills on Apex Circuit and Feature Lab with
+the same parameters, and the cause is the one lower-flipper geometry no other table uses.
+Matching it is a table-content change that rewards accuracy for the right reason (item 2 and
+the pinned-delay sweeps), touches no rule, threshold, bot or physics code, and leaves every
+other table's games unchanged (R1, R7). It also adds ball-time margin to R6c (standard 27.0 s
+at 200 games, was 25.4 s after #279).
+
+**Alternatives.** (1) Change `SkillParams` (reaction jitter or miss rate): not the cause, and it
+changes every table's games. (2) Change `BotConfig::flip_delay_ms` for every table: outside this
+unit's paths and calibrated on the other three tables. (3) Re-weight the scoring: replaying the
+probe's events with the ramp award at 5,000..25,000 and the loop bonus at 25,000 or 50,000
+gives at best a 4,000-point novice-to-standard median margin (ramp 5,000); it leaves the
+inverted ramp and the flat ball times in place. (4) Sweep only: rest -25° with a 50° sweep
+(300 games: 77,500 / 71,300 / 81,700, fails). (5) A layer-0 deflector under the deck's lower
+edge (`(470, 766)` to `(425, 700)`) to send deck returns to the right inlane: ball time 31.4 /
+32.7 / 34.7 s but medians 115,100 / 129,900 / 121,500 (fails) and LongBall findings at standard
+(308 s) and expert (416 s) in 300 games, which the zero-finding R6c sample cannot take. (6) A
+second ramp mouth or a moved ramp aimed at the planned shot: a far larger change (wire, rails,
+landing, catch zones, REQ-VIS-006 clearances) for the same effect.
+
+**Re-baselines (constants only, from the repository's own generators).**
+`crates/pin_tablegen/src/parts/tests.rs` sky_deck colliders-only digests: `playfield.glb`
+(152 532, 0x56ec_0869_9d2a_274d) -> (152 532, 0x5286_a43e_60e5_43c0), `table.toml`
+(14 340, 0xf093_8cb3_9366_6981) -> (14 340, 0x52fe_c977_887d_0158).
+`crates/pin_tablegen/tests/fixtures/mech_kit/main_nodes.digests` (unchanged generator):
+`sky_deck table.toml 14340` f0938cb393666981 -> 52fec977887d0158; nodes 7 `walls[3]`
+e651ceb2574ef0d6 -> 91c51eb4692b10ae, 8 `walls[4]` eb9c37fe5c944899 -> 88bfaced7bc0f50d, 27
+`visual:walls[3]` b2b3d883b4913bcb -> e650278696b1ef83, 28 `visual:walls[4]` 8cd6a68e15d6e352 ->
+1adda1bf9e10d9fe, 58..63 `visual:flipper:lower_left`, `#rubber`, `#shaft`,
+`visual:flipper:lower_right`, `#rubber`, `#shaft` 30c6e99fc9f7b30e, 3488692fc7cd0895,
+0f091e584c36c89b, 582f22431bb9d107, 89d6df21f0e81f74, 50aecc2de7cc89bf -> 93d74b6a06a56bbe,
+d22e0d56dbe93a7d, ba82d73c758f442d, 2bb6157976242187, 3fb621ff4e94a7b4, 9be427bed5c17bf2.
+`crates/pin_app/tests/spec_7_1_soak.rs` Sky Deck rhythm period 1040 -> 1120 and
+`sky_deck_multiball_replay_is_deterministic` 35 000 -> 75 000 ticks (`mb >= 2` unchanged; sweep
+as in "#279 Fixer 3": period 400..1400 step 40, 100 000-tick cap, first tick with two balls in
+play, earliest kept: 400 -> 73 050, 1120 -> 69 020, every other period never).
+`crates/pin_app/tests/spec_6_3_parity.rs` `GAME_TICKS` 120 000 -> 150 000 (shared by the three
+tables' parity games): Sky Deck's rhythm game under seed 1 now reaches ball 2 at tick 120 845
+(the other seeds 58 271 and 39 831; the other tables unchanged, at most 32 312).
+pin_web: the three `sky_deck_{bot60,mb8,pat60}.khzrec` recordings regenerated with
+`pin_web_fixtures --regenerate` and the six `sky_deck_*` goldens blessed with
+`PIN_WEB_BLESS=1 cargo test -p pin_web --test impl_replay`; the apex_circuit files are
+byte-identical.
+
+## #328 KP-146 — pin_web `sky_deck_bot60` ends on a fresh game (request outside owned paths)
+
+**Decision.** The regenerated `sky_deck_bot60.khzrec` (60 000 ticks of Standard bot games,
+`BOT_SEED` 0x0177_0083) now crosses a game boundary at tick 58 791 (game 0 scores 41,300 and
+ends; game 1 has just started at tick 60 000), so `impl_replay::fixtures_play_balls_and_mb8_reaches_eight`,
+which reads the score at the end of the recording, sees 0 and fails for `sky_deck_bot60` (Lua and
+Wasm). Every other assertion of that test and of every other pin_web test passes. This unit does
+not change the test or the generator (`crates/pin_web/tests/impl_replay.rs` and
+`crates/pin_web/src/fixtures/mod.rs` are outside its paths); it asks for a pin_web change: check
+that the recording scored at some tick (the largest `score(0)` seen while replaying), which is what
+the test's doc comment states ("the bot and pattern fixtures put a ball in play and score"), or
+re-pick `BOT_SEED` for every table's `bot60` with the fixture generator.
+
+**Rationale.** The final-tick score of a recording that spans games depends on where a game
+boundary falls, a chance event of the seed that any table change can move; the recording itself
+plays balls and scores. Tuning Sky Deck geometry to move a game boundary would be a test-shaped
+change (R7).
+
+**Alternatives.** Edit `BOT_SEED`, `FIXTURE_TICKS` or the test here (outside the owned paths, R1);
+shift Sky Deck geometry until the boundary moves (R7).
+
 ## #179 KP-085 — frame guard, owed ticks and the latched too-slow signal
 
 **Decision:** `FrameLoop::frame` reads the injected clock once before the first due tick (`t0`)
@@ -15072,3 +15216,10 @@ change into #328's PR (loses the separate issue and its history).
 **Rationale:** The job builds about 140 `pin_app` test binaries at about 0.75 GB each with full DWARF. Main run 47606664659 ended with 1.0 GB free, so the two new test targets of PR #375 ran it out of disk (run 47606880525: `ld terminated with signal 7 [Bus error]`, then `No space left on device`). Measured locally, the `spec_kp019_room_frame` binary shrinks from 761 MB to 265 MB. Backtraces keep file and line.
 
 **Alternatives:** Merging the new test targets (rejected: saves one binary only). A larger runner (rejected: cost). Stripping binaries after linking (rejected: more steps, and the link still needs the disk).
+
+## 2.8 — flipper strike end-side check applies within the bat only (KP-150)
+**Decision:** In `flipper_strike_never_tunnels_any_size` (now `flipper_strike_case` in `crates/pin_physics/tests/large_ball_props.rs`), the end-of-run side check applies only while the ball centre is within the bat's length (`along <= BAT_LEN`). Past the tip the check is that the ball is moving toward the struck side (`velocity · (Z × bat) > 0`). The per-tick tunnelling check now covers the full straight span (`0 < along <= BAT_LEN`, previously 25 %–75 % of the length), so the property is strictly stronger. The tick-end overlap bound (`cp.distance > 0.95 r`) and the "struck" check are unchanged. The CI input is pinned as `kp150_xl_weak_flip_leaves_past_the_tip`, which also asserts the ball ends past the tip so the pinned case keeps covering that path.
+
+**Rationale:** The minimal failing input from PR #329's CI (d = 0.07829757, torque = 2.5073879, fraction = 0.9343466, gap = 0.0005) reproduces deterministically. The ball stays outside the bat surface on every tick (min gap 0.052 mm, min gap/r = 1.0013). On every tick, the side of the bat line is positive while along <= BAT_LEN (76 mm). The ball passes the tip at tick 32 and is pushed off the tip cap. At tick 79, along = 112.88 mm (1.485 L, 30 mm past the 82.5 mm cap end) and side = -0.896 mm, because the bat hit its 20 degree end stop ahead of the ball's 19.54 degree angle about the pivot. The ball velocity is (0.635, 0.966) m/s, +0.69 m/s toward the struck side, and the ball is back on the struck side at tick 81. So there is no contact defect and no tunnelling: the old end check tested the side of the bat's infinite line through the pivot, which is meaningless for a centre beyond the tip. Sweeps with the new checks: 3 x 5000 real proptest cases, 0 failures; a deterministic grid of 10 920 cases and random 30 000 plus 20 000 targeted cases, 0 in-span crossings and 0 failures of the new check. The old check failed at about 3.3e-5 per case. The change is test-only: no simulation output changes, so no replay digests or trajectory pins are affected. This follows R10 (the old assertion was wrong for a ball leaving past the tip, shown by the pinned case failing with "ended behind the bat" against the old check) and does not contradict "2.8 — large balls: margins, flipper rim and validator choices (Implementer)" (the overlap bound is kept).
+
+**Alternatives:** (a) A longer run (more than 80 ticks): rejected, it only hides the end-stop geometry and the ball would still be past the tip. (b) A contact-code change: rejected, there is no contact defect. (c) Deleting the end check: rejected under R10.
