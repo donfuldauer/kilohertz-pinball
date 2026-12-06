@@ -14809,7 +14809,6 @@ change into #328's PR (loses the separate issue and its history).
 
 **Alternatives:** Keeping `include` and excluding on `os` as well (rejected: `include` still re-adds entries that match nothing, so it stays fragile). A job-level `if:` on the leg (rejected: leaves a skipped job in the PR checks list and moves the rule away from the matrix). Computing the matrix in the `changes` job with `fromJSON` (rejected: more moving parts for two legs).
 
-
 ## 2.8 — flipper strike end-side check applies within the bat only (KP-150)
 **Decision:** In `flipper_strike_never_tunnels_any_size` (now `flipper_strike_case` in `crates/pin_physics/tests/large_ball_props.rs`), the end-of-run side check applies only while the ball centre is within the bat's length (`along <= BAT_LEN`). Past the tip the check is that the ball is moving toward the struck side (`velocity · (Z × bat) > 0`). The per-tick tunnelling check now covers the full straight span (`0 < along <= BAT_LEN`, previously 25 %–75 % of the length), so the property is strictly stronger. The tick-end overlap bound (`cp.distance > 0.95 r`) and the "struck" check are unchanged. The CI input is pinned as `kp150_xl_weak_flip_leaves_past_the_tip`, which also asserts the ball ends past the tip so the pinned case keeps covering that path.
 
