@@ -14866,3 +14866,11 @@ change into #328's PR (loses the separate issue and its history).
 **Decision:** `crates/pin_assets/tests/gltf_load.rs` has two exhaustive `NodeExtras { .. }` literals; each gained `material: None,` and nothing else. Every other `NodeExtras { .. }` literal in `pin_tablegen` and `pin_sim` already ends in `..Default::default()`, so none needed a change (`cargo check --all-targets -p pin_tablegen -p pin_assets -p pin_sim` is clean).
 **Rationale:** The brief authorises exactly this mechanical change.
 **Alternatives:** Rewriting the literals with `..Default::default()` (rejected by the brief: larger diff).
+
+## #127 — node digests keep the pre-#127 extras text
+
+**Decision:** the sim-neutrality node digests (`node_digest` in `mech_kit_common.rs` and `spec_kp026_common.rs`) hash the four pre-#127 `NodeExtras` fields in the pre-#127 Debug layout (a private `LegacyExtras` wrapper), and a separate assertion (`check_material_extra`, run in both `req_vis_001_existing_nodes_and_table_toml_are_unchanged` tests) covers the new `material` field: when present it equals `Material::from_name` of the node's glTF material name, and it is absent when that name is not a physics material.
+
+**Rationale:** the goldens come from the unmodified main-branch generator and must never be regenerated from this branch. The generator output is unchanged (sim state hashes identical to main), so only the Debug text of `NodeExtras` drifted.
+
+**Alternatives:** regenerating the goldens (rejected, it defeats the neutrality proof); hashing the new field into the digest (rejected, same reason); dropping the extras from the digest (rejected, it weakens the check).
