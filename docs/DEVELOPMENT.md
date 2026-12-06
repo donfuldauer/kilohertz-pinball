@@ -327,6 +327,12 @@ PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/parity_node.mj
 # (ticks, last line, FNV-1a 64 of the text); no native pin_web_headless run, only the fixture writer.
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 PIN_WEB_GOLDENS=crates/pin_web/tests/fixtures/goldens node crates/pin_web/node/parity_node.mjs
 PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 node crates/pin_web/node/probes_node.mjs     # corpora, probes, zip corpus
+# Startup self-test (REQ-WEB-009, REQ-WEB-017). Needs the same toolchain as the build above
+# (wasi-sdk 32, wasm-bindgen-cli 0.2.130, rustup target wasm32-unknown-unknown) and Node 22;
+# <pkg_dir> is from scripts/web/build_web.sh (target/web/dist/webgpu) or build_for_node.sh.
+PIN_WEB_PKG=<pkg_dir> node crates/pin_web/node/selftest_node.mjs   # one `selftest PASS|FAIL ...` line + frame_tick_count lines; exit 1 on failure
+# The Node-gated test pair: skips without PIN_WEB_PKG or node; PIN_REQUIRE_NODE=1 makes that a failure.
+PIN_WEB_PKG=<pkg_dir> PIN_REQUIRE_NODE=1 cargo test -p pin_web --test spec_web_selftest_node --test impl_selftest_node
 # Web build (D43, REQ-WEB-010..012, REQ-WEB-026; scripts/web/). Linux x86_64 or macOS arm64/x86_64
 # (other hosts: exit 3). Prerequisites: rustup toolchain 1.97.0 with the wasm32-unknown-unknown
 # target, Node 22, python3, curl, tar; on macOS the Xcode Command Line Tools (xcode-select -p).
