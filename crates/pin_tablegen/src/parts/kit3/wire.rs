@@ -8,8 +8,9 @@ use crate::layout::mesh::{self, FACET_TOLERANCE_M, Mesh};
 use crate::parts::PartsError;
 use crate::parts::mechs::MechNode;
 use crate::parts::mechs::shapes::f32x3;
-use glam::Vec3;
-use pin_core::fmath::max_f64;
+use crate::parts::surface::segment_distance;
+use glam::{DVec3, Vec3};
+use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::parts::ResolvedPart;
 use pin_core::schema::table::SplineDef;
 use pin_physics::world::{CubicSpline, Wireform};
@@ -30,6 +31,8 @@ const MAX_SPLINE_POINTS: usize = 4096;
 const RING_TOLERANCES_M: [f64; 6] = [FACET_TOLERANCE_M, 5.0e-5, 1.0e-4, 2.0e-4, 3.0e-4, 4.5e-4];
 /// Roll probes per segment for the roll-variation estimate.
 const ROLL_PROBES: usize = 32;
+/// Rail samples per chord for the measured chord deviation.
+const SAG_PROBES: usize = 16;
 /// Sub-steps of the support position refinement.
 const SUPPORT_REFINE: usize = 32;
 /// Default tube radius, mm (SPEC A.5).
@@ -217,15 +220,91 @@ fn ring_counts(wf: &Wireform, tol: f64, cap: usize) -> Vec<usize> {
         .collect()
 }
 
+/// Curve parameter of ring `j` of `k` in segment `i` (`j = k`: the start
+/// of the next segment), as [`rail_params`] places it.
+fn ring_t(i: usize, j: usize, k: usize) -> f32 {
+    if j >= k {
+        (i + 1) as f32
+    } else {
+        i as f32 + j as f32 / k as f32
+    }
+}
+
+/// The measured chord deviation (m) of both rails between the rings at
+/// `t0` and `t1`: the largest of the distances from the chord's points
+/// (at [`SAG_PROBES`] fractions) to the rail sampled between the rings,
+/// and from those rail samples to the chord, over both rails (f64).
+fn chord_sag(wf: &Wireform, t0: f32, t1: f32) -> f64 {
+    let sample = |s: usize| {
+        let t = if s == SAG_PROBES {
+            t1
+        } else {
+            (f64::from(t0) + (f64::from(t1) - f64::from(t0)) * s as f64 / SAG_PROBES as f64) as f32
+        };
+        let (p, q) = wf.rail_points(t);
+        (p.as_dvec3(), q.as_dvec3())
+    };
+    let samples: [(DVec3, DVec3); SAG_PROBES + 1] = core::array::from_fn(sample);
+    let rails = [samples.map(|p| p.0), samples.map(|p| p.1)];
+    let mut worst = 0.0f64;
+    for line in &rails {
+        let (a, b) = (line[0], line[SAG_PROBES]);
+        for s in 1..SAG_PROBES {
+            let q = a + (b - a) * (s as f64 / SAG_PROBES as f64);
+            let to_rail = line
+                .windows(2)
+                .map(|w| segment_distance(q, w[0], w[1]))
+                .fold(f64::INFINITY, min_f64);
+            worst = max_f64(worst, max_f64(to_rail, segment_distance(line[s], a, b)));
+        }
+    }
+    worst
+}
+
+/// The ring count of segment `i` raised from the estimate `k` until every
+/// measured chord of both rails ([`chord_sag`]) is within `tol` (m);
+/// `None` once it would pass `limit`.
+fn refined_count(wf: &Wireform, i: usize, k: usize, tol: f64, limit: usize) -> Option<usize> {
+    let mut k = k;
+    loop {
+        if k > limit {
+            return None;
+        }
+        let worst = (0..k)
+            .map(|j| chord_sag(wf, ring_t(i, j, k), ring_t(i, j + 1, k)))
+            .fold(0.0f64, max_f64);
+        if worst <= tol {
+            return Some(k);
+        }
+        // A chord's sag falls with the square of its length: aim for the
+        // count that brings the worst chord within `tol`, at least one more.
+        let grow = libm::ceil(k as f64 * libm::sqrt(worst / tol) * 1.05);
+        k = if grow.is_finite() && grow < (limit + 1) as f64 {
+            (grow as usize).max(k + 1)
+        } else {
+            limit + 1
+        };
+    }
+}
+
 /// Curve parameters of the rings along `wf` keeping the rails' chords
 /// within `tol` (m), at most `cap` in all when that suffices (`None`
-/// when even one ring per segment is over `cap`).
+/// when the rings needed are over `cap`). The per-segment counts start
+/// from a curvature and roll estimate and are raised where a measured
+/// chord of either rail still deviates by more than `tol` (the estimate
+/// misses, for example, the rail's swing from a non-uniform roll rate).
 #[must_use]
 pub fn rail_params(wf: &Wireform, tol: f64, cap: usize) -> Option<Vec<f32>> {
-    let counts = ring_counts(wf, tol, cap);
-    let total: usize = counts.iter().sum::<usize>() + 1;
+    let mut counts = ring_counts(wf, tol, cap);
+    let mut total: usize = counts.iter().sum::<usize>() + 1;
     if total > cap {
         return None;
+    }
+    for (i, k) in counts.iter_mut().enumerate() {
+        let limit = cap - (total - *k);
+        let refined = refined_count(wf, i, *k, tol, limit)?;
+        total += refined - *k;
+        *k = refined;
     }
     let mut out = Vec::with_capacity(total);
     for (i, &k) in counts.iter().enumerate() {
@@ -528,4 +607,87 @@ pub fn wireform_visual(
     }
     within_budget(id, &out)?;
     Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    //! Unit tests of the measured ring refinement (REQ-VIS-001, issue
+    //! #382).
+
+    use super::*;
+    use pin_core::schema::table::SplineKind;
+
+    fn def(points: Vec<[f32; 3]>, roll: Option<Vec<f32>>) -> SplineDef {
+        SplineDef {
+            id: "w".into(),
+            kind: SplineKind::Wireform,
+            layer: 1,
+            gauge: Some(30.0),
+            points,
+            roll_deg: roll,
+        }
+    }
+
+    /// `ring_t` places ring `j` of `k` at `i + j / k` and the closing
+    /// ring at the next segment's start.
+    #[test]
+    fn req_vis_001_ring_t_matches_rail_params() {
+        assert_eq!(ring_t(3, 0, 4), 3.0);
+        assert_eq!(ring_t(3, 2, 4), 3.5);
+        assert_eq!(ring_t(3, 4, 4), 4.0);
+        let wf = wire_model(&def(
+            vec![[0.0, 0.0, 50.0], [60.0, 10.0, 50.0], [120.0, 0.0, 55.0]],
+            None,
+        ))
+        .unwrap();
+        let params = rail_params(&wf, 4.5e-4, 1000).unwrap();
+        let counts = ring_counts(&wf, 4.5e-4, 1000);
+        assert_eq!(params.len(), counts.iter().sum::<usize>() + 1);
+        let mut at = 0;
+        for (i, &k) in counts.iter().enumerate() {
+            for j in 0..k {
+                assert_eq!(params[at], ring_t(i, j, k));
+                at += 1;
+            }
+        }
+        assert_eq!(params[at], wf.centerline().max_t());
+    }
+
+    /// `chord_sag`: zero on a straight unrolled wire, the circle sag
+    /// `h (1 - cos(Δθ / 2))` or more on a rolled one.
+    #[test]
+    fn req_vis_001_chord_sag_measures_both_rails() {
+        let straight = wire_model(&def(vec![[0.0, 0.0, 50.0], [100.0, 0.0, 50.0]], None)).unwrap();
+        assert!(chord_sag(&straight, 0.0, 1.0) < 1.0e-6);
+        let rolled = wire_model(&def(
+            vec![[0.0, 0.0, 50.0], [100.0, 0.0, 50.0]],
+            Some(vec![0.0, 90.0]),
+        ))
+        .unwrap();
+        let h = 0.015;
+        let circle = h * (1.0 - libm::cos(core::f64::consts::FRAC_PI_4));
+        let sag = chord_sag(&rolled, 0.0, 1.0);
+        assert!(sag >= circle * 0.99, "{sag} vs {circle}");
+        assert!(chord_sag(&rolled, 0.0, 0.1) < sag);
+    }
+
+    /// `refined_count` keeps a count already within the tolerance, raises
+    /// one that is not until every chord is, and gives up past `limit`.
+    #[test]
+    fn req_vis_001_refined_count_raises_until_within_tol() {
+        let wf = wire_model(&def(
+            vec![[0.0, 0.0, 50.0], [100.0, 0.0, 50.0]],
+            Some(vec![0.0, 90.0]),
+        ))
+        .unwrap();
+        let tol = 4.5e-4;
+        let k = refined_count(&wf, 0, 1, tol, 1000).unwrap();
+        assert!(k > 1);
+        for j in 0..k {
+            assert!(chord_sag(&wf, ring_t(0, j, k), ring_t(0, j + 1, k)) <= tol);
+        }
+        assert_eq!(refined_count(&wf, 0, k, tol, 1000), Some(k));
+        assert_eq!(refined_count(&wf, 0, 1, tol, 2), None);
+        assert_eq!(refined_count(&wf, 0, 5, tol, 4), None);
+    }
 }
