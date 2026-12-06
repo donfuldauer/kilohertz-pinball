@@ -557,8 +557,14 @@ Parallel sessions can work issues of one phase, so the test is ordered, without 
 verifier or CodeRabbit, and that result decides how the PR merges; (2) an issue whose PR is ready
 waits (it does not merge; the session works on other issues) while another open `work-unit` issue
 of the same phase, or of the same tracking issue, has an open non-draft PR and a lower `KP-NNN`
-number, except an issue that depends on the ready PR's issue (a prerequisite, such as a blocking
-fix issue created under "Review PR" step 4, never waits for the issue that waits for it), and
+number, except an issue that depends on the ready PR's issue, directly or through other issues
+(a prerequisite, such as a blocking fix issue created under "Review PR" step 4, never waits for
+the issue that waits for it); a ready PR whose issue is such a prerequisite of a lower-numbered
+issue with an open non-draft PR takes the lowest such number for this rule, so it does not wait
+on the PRs numbered in between (otherwise they can wait on each other in a cycle: DECISIONS.md
+"Process — A prerequisite PR of a lower-numbered PR does not wait on the PRs in between"); the
+rule reads only the "Depends on" lists, so a dependency found during an issue's work is added to
+its "Depends on" list at once, not only named in a PR body; and
 except a red-`main` fix PR ("Merge conditions", red-`main` ownership), which never waits on this
 rule, even for a lower-numbered PR that is waiting for `main` to be green; when that
 PR merges or closes, or its issue is marked blocked (P7), it runs the gate test again, so the
