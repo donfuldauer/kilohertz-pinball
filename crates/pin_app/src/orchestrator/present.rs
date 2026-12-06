@@ -342,6 +342,36 @@ pub fn table_set_accepted(plans: &[(SurfaceRole, SurfacePlan)]) -> bool {
             .any(|(r, p)| *r == SurfaceRole::Playfield && *p == SurfacePlan::Unsupported)
 }
 
+/// The index of `role` in a per-window array such as
+/// [`StatsSnapshot::window_presented`](super::StatsSnapshot::window_presented)
+/// (#313): Playfield 0, Backglass 1, Score 2.
+pub(crate) const fn role_index(role: SurfaceRole) -> usize {
+    match role {
+        SurfaceRole::Playfield => 0,
+        SurfaceRole::Backglass => 1,
+        SurfaceRole::Score => 2,
+    }
+}
+
+/// Presents per window role of one render-loop frame by the render thread
+/// itself (#313, pure, no allocation): `direct` gives, per slot in the
+/// order of `statuses`, `Some(role)` for a surface the render thread
+/// presents and `None` for a presenter-thread surface (whose
+/// [`SurfaceStatus::Presented`] is a hand-off, counted by its thread when
+/// it presents). Indexed by [`role_index`].
+pub(crate) fn count_direct_presents(
+    direct: impl Iterator<Item = Option<SurfaceRole>>,
+    statuses: &[SurfaceStatus],
+) -> [u64; 3] {
+    let mut out = [0u64; 3];
+    for (role, st) in direct.zip(statuses) {
+        if let (Some(role), SurfaceStatus::Presented) = (role, st) {
+            out[role_index(role)] += 1;
+        }
+    }
+    out
+}
+
 /// How a retained surface is presented ([`AppSurfaces::slots`]).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum SlotPath {
@@ -550,6 +580,12 @@ pub struct SurfaceRecovery {
     pub unrecovered: Vec<UnrecoveredSurface>,
     /// Display and window state to restore on the new surfaces.
     pub state: CarriedState,
+    /// Frames the dissolved presenter threads presented over their life,
+    /// per window role (Playfield 0, Backglass 1, Score 2; #313), read
+    /// after each thread was stopped. The render thread banks them into
+    /// its per-window present counters, so the counters keep rising across
+    /// a device-loss rebuild.
+    pub presenter_presented: [u64; 3],
 }
 
 impl SurfaceRecovery {
@@ -874,6 +910,7 @@ impl AppSurfaces {
                 displays: std::mem::take(&mut *self.displays),
                 minimized: Vec::new(),
             },
+            presenter_presented: [0; 3],
         };
         for slot in std::mem::take(&mut self.slots) {
             let Slot {
@@ -911,6 +948,10 @@ impl AppSurfaces {
                         &t.handback,
                         &mut RealClock::new(PRESENTER_JOIN_TIMEOUT),
                     );
+                    // Read after the stop: a joined thread presents no
+                    // more (#313).
+                    out.presenter_presented[role_index(role)] +=
+                        t.presenter.handoff().stats().presented;
                     let keep_alive = t.keep_alive.take();
                     drop(t);
                     (surface, keep_alive)
@@ -1021,6 +1062,36 @@ impl AppSurfaces {
                 SlotKind::Direct(_) => None,
             })
             .collect()
+    }
+
+    /// Frames presented so far by the presenter threads, per window role
+    /// (indexed by [`role_index`]; #313): the sum of each hand-off's
+    /// [`HandoffStats::presented`]. Atomic loads only, no allocation (the
+    /// render loop reads it every iteration, unlike
+    /// [`presenter_stats`](Self::presenter_stats)).
+    pub(crate) fn presenter_presented(&self) -> [u64; 3] {
+        let mut out = [0u64; 3];
+        for s in &self.slots {
+            if let SlotKind::Threaded(t) = &s.kind {
+                out[role_index(s.role)] += t.presenter.handoff().stats().presented;
+            }
+        }
+        out
+    }
+
+    /// Presents of one frame's `statuses` (as [`render_latched`]
+    /// returned them) by the render thread itself, per window role
+    /// ([`count_direct_presents`]; #313). No allocation.
+    ///
+    /// [`render_latched`]: Self::render_latched
+    pub(crate) fn direct_presented(&self, statuses: &[SurfaceStatus]) -> [u64; 3] {
+        count_direct_presents(
+            self.slots.iter().map(|s| match s.kind {
+                SlotKind::Direct(_) => Some(s.role),
+                SlotKind::Threaded(_) => None,
+            }),
+            statuses,
+        )
     }
 
     /// Number of retained surfaces (direct and presenter-thread).
@@ -2480,6 +2551,7 @@ mod tests {
             sources: Vec::new(),
             unrecovered: Vec::new(),
             state: CarriedState::default(),
+            presenter_presented: [0; 3],
         };
         assert_eq!(r.unrecovered_note(), None);
         r.handle_window_event(&ev(1, WindowEventKind::Minimized));
@@ -2960,5 +3032,50 @@ mod tests {
             drop(a);
             assert_eq!(rig.drops.load(Ordering::SeqCst), 2);
         }
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// (#313): the per-window present arrays index Playfield 0, Backglass
+    /// 1, Score 2, and only a direct surface's `Presented` counts for the
+    /// render thread; a presenter-thread hand-off (`None`) and every other
+    /// status count nothing; extra statuses or slots are ignored.
+    #[test]
+    fn direct_presents_count_per_role_and_skip_handoffs() {
+        use SurfaceStatus as S;
+        assert_eq!(role_index(SurfaceRole::Playfield), 0);
+        assert_eq!(role_index(SurfaceRole::Backglass), 1);
+        assert_eq!(role_index(SurfaceRole::Score), 2);
+        let slots = [
+            Some(SurfaceRole::Playfield),
+            None,
+            Some(SurfaceRole::Score),
+            Some(SurfaceRole::Score),
+        ];
+        assert_eq!(
+            count_direct_presents(
+                slots.iter().copied(),
+                &[S::Presented, S::Presented, S::Presented, S::Presented]
+            ),
+            [1, 0, 2]
+        );
+        assert_eq!(
+            count_direct_presents(
+                slots.iter().copied(),
+                &[S::Occluded, S::Presented, S::Hidden, S::Busy]
+            ),
+            [0, 0, 0]
+        );
+        // Fewer statuses than slots (and the reverse) never panic.
+        assert_eq!(
+            count_direct_presents(slots.iter().copied(), &[S::Presented]),
+            [1, 0, 0]
+        );
+        assert_eq!(
+            count_direct_presents(
+                [Some(SurfaceRole::Backglass)].into_iter(),
+                &[S::Presented, S::Presented]
+            ),
+            [0, 1, 0]
+        );
     }
 }
