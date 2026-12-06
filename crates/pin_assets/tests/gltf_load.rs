@@ -47,6 +47,7 @@ fn generated_glb_with_two_nodes() {
             switch: Some("mesh_level".into()),
             lamp: Some("overdrive_ready".into()),
             collider: true,
+            material: None,
         }
     );
     assert_eq!(
@@ -56,6 +57,7 @@ fn generated_glb_with_two_nodes() {
             switch: Some("right_orbit_opto".into()),
             lamp: None,
             collider: false,
+            material: None,
         }
     );
     let mat = &scene.materials[0];
