@@ -1908,3 +1908,19 @@ fn core_tests_cross_has_headroom_line_tables_and_a_separate_build_step() {
         "no test may be skipped or allowed to fail (R10)"
     );
 }
+
+/// Issue #99 (PR #375 out of disk); SPEC §2 CI requirements: the Linux `gpu-tests` job builds
+/// about 140 `pin_app` test binaries, so it sets line-table-only debug info like #347 and #205,
+/// and keeps `WGPU_BACKEND` and `PIN_REQUIRE_GPU`.
+#[test]
+fn gpu_tests_linux_job_uses_line_tables_only_debug_info() {
+    let text = job_text("gpu-tests");
+    for key in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
+        assert!(
+            text.contains(&format!("      {key}: line-tables-only\n")),
+            "gpu-tests must set {key}: line-tables-only in its env:\n{text}"
+        );
+    }
+    assert!(text.contains("      WGPU_BACKEND: ${{ matrix.wgpu_backend }}\n"));
+    assert!(text.contains("      PIN_REQUIRE_GPU: \"1\"\n"));
+}

@@ -316,6 +316,12 @@ jobs:
       # (the counterpart of SPIKE_REQUIRE_GPU in spikes.yml).
       WGPU_BACKEND: ${{ matrix.wgpu_backend }}
       PIN_REQUIRE_GPU: "1"
+      # Issue #99 (PR #375, run 47606880525: `ld terminated with signal 7 [Bus error]`, then
+      # `No space left on device`; main run 47606664659 ended at 1.0 GB free): the ~140 pin_app
+      # test binaries are about 0.75 GB each with full DWARF. Line-table-only debug info, as in
+      # #347 and #205, keeps backtraces with file and line.
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
     steps:
       - uses: actions/checkout@v5
 

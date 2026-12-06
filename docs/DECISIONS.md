@@ -14964,3 +14964,11 @@ change into #328's PR (loses the separate issue and its history).
 **Rationale:** The brief keeps these tests as unit tests inside the owned `view/` module. `pin_render`'s shared lib-test context is `pub(crate)` to `pin_render`, and the `gpu_timer` context is private to that test module, which this unit does not own. Both contexts are created once and never dropped, which avoids the create/destroy-while-rendering hazard of DECISIONS "Wave 5 gate fix". Repeated runs of `cargo test -p pin_app --features gpu-tests --lib` passed.
 
 **Alternatives:** A new integration-test file (rejected: outside the owned paths). Sharing the `gpu_timer` context (rejected: not owned).
+
+## #99 KP-019 — CI gpu-tests (Linux) uses line-tables-only debug info
+
+**Decision:** The Linux `gpu-tests` job in `.github/workflows/ci.yml` sets `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` to `line-tables-only`, as `core-tests` (#347), the Windows/macOS core-tests (#348) and `gpu-tests-cross` (#205) already do. `WGPU_BACKEND` and `PIN_REQUIRE_GPU` are unchanged. A `spec_ci` test pins the two variables.
+
+**Rationale:** The job builds about 140 `pin_app` test binaries at about 0.75 GB each with full DWARF. Main run 47606664659 ended with 1.0 GB free, so the two new test targets of PR #375 ran it out of disk (run 47606880525: `ld terminated with signal 7 [Bus error]`, then `No space left on device`). Measured locally, the `spec_kp019_room_frame` binary shrinks from 761 MB to 265 MB. Backtraces keep file and line.
+
+**Alternatives:** Merging the new test targets (rejected: saves one binary only). A larger runner (rejected: cost). Stripping binaries after linking (rejected: more steps, and the link still needs the disk).
