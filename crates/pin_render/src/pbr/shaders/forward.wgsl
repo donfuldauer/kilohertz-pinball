@@ -82,6 +82,29 @@ fn vs_main(in: VsIn) -> VsOut {
     return out;
 }
 
+// UV0 + tangent vertex (#92 KP-012; 48-byte stride, locations 0..3): the
+// tangent is xyz plus the handedness w (bitangent = w * cross(n, t)). The
+// shading does not read uv or tangent yet, so this entry point computes
+// exactly what vs_main computes (meshes render the same in either layout).
+struct VsInUv {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+};
+
+@vertex
+fn vs_main_uv(in: VsInUv) -> VsOut {
+    var out: VsOut;
+    let world = draw.model * vec4<f32>(in.position, 1.0);
+    let view = frame.view * world;
+    out.clip = frame.proj * view;
+    out.world_pos = world.xyz;
+    out.world_normal = (draw.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
+    out.view_depth = -view.z;
+    return out;
+}
+
 // Placeholder environment (5.2 replaces it with probes): a sky above, a
 // horizon band and a ground below, in world z-up.
 fn env_radiance(dir: vec3<f32>) -> vec3<f32> {

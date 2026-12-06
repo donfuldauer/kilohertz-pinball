@@ -20,10 +20,15 @@
 //!   and [`build_light_list`] (per-frame list from snapshot lamp levels),
 //!   [`LampWarmup`] / [`LampBank`] (first-order warm-up from simulated time),
 //!   [`MaterialKind`] / [`MaterialParams`] (the material table),
-//!   [`MeshGeometry`] (test meshes) and [`shader_sources`] (the WGSL, for
+//!   [`MeshGeometry`] (test meshes), [`generate_tangents`] (per-vertex
+//!   tangents of UV-mapped meshes) and [`shader_sources`] (the WGSL, for
 //!   naga validation).
 //! * GPU: [`PbrRenderer`] — [`PbrRenderer::new`]`(&GpuContext, width,
-//!   height)`, [`PbrRenderer::upload_mesh`], [`PbrRenderer::encode`] (into a
+//!   height)`, [`PbrRenderer::upload_mesh`] / [`PbrRenderer::upload_mesh_data`]
+//!   (position + normal vertex, 24 bytes) and
+//!   [`PbrRenderer::upload_mesh_data_uv`] (position + normal + UV0 + tangent
+//!   `[x, y, z, w]`, 48 bytes, shader locations 0..=3; #92 KP-012),
+//!   [`PbrRenderer::encode`] (into a
 //!   command encoder) and [`PbrRenderer::render_to_image`] (render, submit
 //!   and read the HDR target back as linear `f32` RGBA, for tests).
 //! * 5.2 hooks: a reflection source in bind group 2
@@ -56,7 +61,7 @@ pub use cluster::{
 pub use light::{LIGHT_OFF_LEVEL, LampLight, LightList, PointLight, build_light_list};
 pub use material::{MaterialKind, MaterialParams};
 pub use math::PbrCamera;
-pub use mesh::MeshGeometry;
+pub use mesh::{MeshGeometry, generate_tangents};
 pub use renderer::{
     DEPTH_FORMAT, DrawItem, Environment, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, MeshId,
     NO_PROBE, PbrRenderer, PbrStats, ReflectionBinding, model_view_proj,
@@ -71,7 +76,7 @@ const BRDF_SOURCE: &str = include_str!("shaders/brdf.wgsl");
 
 /// The forward shading module (the BRDF library, the reflection-source
 /// include of 5.2, then the bindings and entry points `vs_main`,
-/// `fs_opaque`, `fs_blended`).
+/// `vs_main_uv` (the UV + tangent vertex), `fs_opaque`, `fs_blended`).
 pub(crate) const FORWARD_SOURCE: &str = concat!(
     include_str!("shaders/brdf.wgsl"),
     "\n",
