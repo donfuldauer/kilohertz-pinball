@@ -14885,6 +14885,14 @@ change into #328's PR (loses the separate issue and its history).
 **Rationale:** The debug view needs its threads' final totals after the join for the per-window counter; a new method keeps `into_sources`' callers (including `pin_render`'s `gpu_window` test, outside this unit's paths) unchanged. No edit outside the owned paths was needed.
 
 **Alternatives:** Adding a third element to `into_sources`' tuple (rejected: breaks callers outside the owned paths). Reading the totals before the stop (rejected by the brief: frames presented before the join would be lost).
+
+## #371 KP-158 — web-build jobs clean target/web/dist before build_web.sh
+
+**Decision:** `web-build` and `web-build-macos` each run an explicit step, after the `Swatinem/rust-cache@v2` restore and the tool fetch and before "Build both artifacts": `rm -rf target/web/dist target/web/dist.log target/web/dist.work`. `build_web.sh`'s refusal of a foreign non-empty output directory is kept unchanged. `tests/spec_ci/tests/spec_web_yml.rs` pins the step (path set and ordering) for both jobs, with a mutation self-test.
+
+**Rationale:** rust-cache restores `target/` including a previous main run's `target/web/dist`, but without its `.khz-web-dist` marker, so `build_web.sh` refuses it and warm-cache pull request runs fail. The step is correct with a warm or a cold cache, does not change cache behaviour of other jobs, and leaves `web-engines` untouched. It does not remove `target/web-tools`.
+
+**Alternatives:** keeping `target/web` out of rust-cache: rejected, it changes cache contents for all jobs and relies on cache configuration. Relaxing or removing the `build_web.sh` check: rejected, it is a safety check. A `--force` flag: rejected, `scripts/web` is out of scope.
 ## #99 KP-019 tests — Overlay projection checks
 
 **Decision:** `spec_kp019_room_frame.rs` takes "the legacy orthographic top-down projection of the plan" to be `pin_render::debug::Camera::ortho_top_down_with_margin(plan_min, plan_max, m)` for margins 0, 5, 10, 20 and 50 mm, and a debug line qualifies only when its midpoint's perspective pixel position is more than 6 px from all of them. For the default top-down camera the 6 px check runs in a 400 x 200 window (wider than the table, so the perspective camera fits the plan with side margins where a stretched orthographic map would fill the window); at the 200 x 400 wiring size the test checks only that the overlay draws at the perspective positions, without the 6 px filter.
