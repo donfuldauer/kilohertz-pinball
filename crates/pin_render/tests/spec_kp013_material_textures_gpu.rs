@@ -195,6 +195,28 @@ fn tex(w: u32, h: u32, rgba8: &[u8], wrap: TextureWrap) -> TextureImage<'_> {
     }
 }
 
+/// The four texels either literally (2x2, `(2, data)`) or as four solid
+/// 32x32 blocks of a 64x64 texture (`(64, data)`). Under the specified linear
+/// magnification a literal 2x2 texture is not flat inside a quadrant; blocks
+/// are exact except within about one texel of a block border.
+fn side(blocks: bool) -> u32 {
+    if blocks { 64 } else { 2 }
+}
+
+/// Data for [`side`].
+fn pick(t: [[u8; 4]; 4], blocks: bool) -> Vec<u8> {
+    if !blocks {
+        return texels(t);
+    }
+    let mut v = Vec::with_capacity(64 * 64 * 4);
+    for y in 0..64usize {
+        for x in 0..64usize {
+            v.extend_from_slice(&t[(y / 32) * 2 + x / 32]);
+        }
+    }
+    v
+}
+
 /// Flatten four RGBA texels (row-major, row 0 = top).
 fn texels(t: [[u8; 4]; 4]) -> Vec<u8> {
     t.iter().flatten().copied().collect()
@@ -288,14 +310,18 @@ const RANGE: f64 = 1000.0;
 /// Shared sweep of the one-light checker scene: `zone` picks the region
 /// compared against the analytic Lambert integral; `centre` additionally
 /// checks the tiny region at each quadrant centre.
-fn lit_checker_sweep(zone: Zone, centre: bool, sample: &str) {
+fn lit_checker_sweep(zone: Zone, centre: bool, blocks: bool, sample: &str) {
     let ctx = need_gpu!();
     let cam = Cam::standard();
-    let bytes = texels(CHECKER_2X2);
+    let bytes = pick(CHECKER_2X2, blocks);
     let mut r = renderer(ctx);
     let mesh = quad_mesh(&mut r, 1.0);
     let id = r
-        .create_material_textures(Some(tex(2, 2, &bytes, TextureWrap::Clamp)), None, 1.0)
+        .create_material_textures(
+            Some(tex(side(blocks), side(blocks), &bytes, TextureWrap::Clamp)),
+            None,
+            1.0,
+        )
         .expect("textures");
     for (d, inten) in [(1.0f64, 5.0f64), (2.0, 20.0), (1.5, 9.0), (0.8, 2.0)] {
         let light = [PointLight::new(
@@ -356,13 +382,15 @@ fn lit_checker_sweep(zone: Zone, centre: bool, sample: &str) {
     }
 }
 
-/// REQ-VIS-003 acceptance 1: a 2x2 sRGB checker under one light; each
+/// REQ-VIS-003 acceptance 1: a 2x2 sRGB checker (four solid 32x32 blocks of
+/// a 64x64 texture, so linear magnification is exact inside each quadrant)
+/// under one light; each
 /// quadrant's interior region mean (>= 3 px from the quad edge and from the
 /// quadrant borders) equals the analytic Lambert integral of the decoded
 /// albedo within 3 %, over four light heights / intensities.
 #[test]
 fn req_vis_003_srgb_checker_quadrant_means() {
-    lit_checker_sweep(full_quadrant, false, "checker_lit");
+    lit_checker_sweep(full_quadrant, false, true, "checker_lit");
 }
 
 /// REQ-VIS-003 acceptance 1 (on-axis-equivalent form): the pixel at the
@@ -370,7 +398,7 @@ fn req_vis_003_srgb_checker_quadrant_means() {
 /// decoded albedo x I/(pi d^2) x (d/r)^3 within 3 %.
 #[test]
 fn req_vis_003_srgb_checker_quadrant_centres() {
-    lit_checker_sweep(full_quadrant, true, "checker_lit_centres");
+    lit_checker_sweep(full_quadrant, true, false, "checker_lit_centres");
 }
 
 /// REQ-VIS-003 acceptance 1, filter-agnostic variant: the same analytic
@@ -378,7 +406,7 @@ fn req_vis_003_srgb_checker_quadrant_centres() {
 /// centre), where nearest and bilinear magnification agree.
 #[test]
 fn req_vis_003_srgb_checker_outer_zone_means() {
-    lit_checker_sweep(flat_zone, false, "checker_lit_outer");
+    lit_checker_sweep(flat_zone, false, false, "checker_lit_outer");
 }
 
 /// REQ-VIS-003 / REQ-CAB-002: texel (0,0) is the top-left quadrant, (1,0)
@@ -442,15 +470,19 @@ fn emissive_material() -> MaterialParams {
 }
 
 /// Emissive sweep over `zone` (see `req_vis_003_emissive_texture_adds_decoded_value_times_scale`).
-fn emissive_sweep(zone: Zone) {
+fn emissive_sweep(zone: Zone, blocks: bool) {
     let ctx = need_gpu!();
     let cam = Cam::standard();
-    let bytes = texels(EMIT_TEXELS);
+    let bytes = pick(EMIT_TEXELS, blocks);
     let mut r = renderer(ctx);
     let mesh = quad_mesh(&mut r, 1.0);
     for scale in [0.5f32, 1.0, 3.0, 0.0] {
         let id = r
-            .create_material_textures(None, Some(tex(2, 2, &bytes, TextureWrap::Clamp)), scale)
+            .create_material_textures(
+                None,
+                Some(tex(side(blocks), side(blocks), &bytes, TextureWrap::Clamp)),
+                scale,
+            )
             .expect("textures");
         let img = render_one(
             ctx,
@@ -492,29 +524,38 @@ fn emissive_sweep(zone: Zone) {
 /// (1 % + 2e-3), scale sweep {0.5, 1, 3}; scale 0 is exactly black.
 #[test]
 fn req_vis_003_emissive_texture_adds_decoded_value_times_scale() {
-    emissive_sweep(full_quadrant);
+    emissive_sweep(full_quadrant, true);
 }
 
 /// REQ-VIS-003 acceptance 2, filter-agnostic variant on the outer zone of each
 /// quadrant (quad edge to texel centre).
 #[test]
 fn req_vis_003_emissive_texture_outer_zone() {
-    emissive_sweep(flat_zone);
+    emissive_sweep(flat_zone, false);
 }
 
 /// Additivity sweep over `zone`.
-fn additive_sweep(zone: Zone) {
+fn additive_sweep(zone: Zone, blocks: bool) {
     let ctx = need_gpu!();
     let cam = Cam::standard();
-    let em_bytes = texels(EMIT_TEXELS);
-    let base_bytes = texels(CHECKER_2X2);
+    let em_bytes = pick(EMIT_TEXELS, blocks);
+    let base_bytes = pick(CHECKER_2X2, blocks);
     let mut r = renderer(ctx);
     let mesh = quad_mesh(&mut r, 1.0);
 
     // Draw emissive + texture * scale.
     let scale = 1.5f32;
     let id = r
-        .create_material_textures(None, Some(tex(2, 2, &em_bytes, TextureWrap::Clamp)), scale)
+        .create_material_textures(
+            None,
+            Some(tex(
+                side(blocks),
+                side(blocks),
+                &em_bytes,
+                TextureWrap::Clamp,
+            )),
+            scale,
+        )
         .unwrap();
     let mut mat = emissive_material();
     mat.emissive = [0.1, 0.0, 0.0];
@@ -545,8 +586,18 @@ fn additive_sweep(zone: Zone) {
     )];
     let both = r
         .create_material_textures(
-            Some(tex(2, 2, &base_bytes, TextureWrap::Clamp)),
-            Some(tex(2, 2, &em_bytes, TextureWrap::Clamp)),
+            Some(tex(
+                side(blocks),
+                side(blocks),
+                &base_bytes,
+                TextureWrap::Clamp,
+            )),
+            Some(tex(
+                side(blocks),
+                side(blocks),
+                &em_bytes,
+                TextureWrap::Clamp,
+            )),
             scale,
         )
         .unwrap();
@@ -582,14 +633,14 @@ fn additive_sweep(zone: Zone) {
 /// texture under a light the result is base-lit term + emissive term (3 %).
 #[test]
 fn req_vis_003_emissive_is_additive() {
-    additive_sweep(full_quadrant);
+    additive_sweep(full_quadrant, true);
 }
 
 /// REQ-VIS-003: the additivity check on the outer zone of each quadrant
 /// (filter-agnostic).
 #[test]
 fn req_vis_003_emissive_is_additive_outer_zone() {
-    additive_sweep(flat_zone);
+    additive_sweep(flat_zone, false);
 }
 
 /// A 256x256 1-pixel black/white checker (opaque).

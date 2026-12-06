@@ -14906,7 +14906,9 @@ change into #328's PR (loses the separate issue and its history).
 
 **Decision:** The brief's "interior of each quadrant, at least 3 pixels from every quadrant border" assertions (deliverables 6 and 8) are implemented literally and expect a flat quadrant (nearest-style magnification of a 2x2 texture). Each is paired with a twin that only inspects the part of the quadrant between the quad edge and the texel centre (world 0.5 to 0.25), where nearest and bilinear magnification agree, so a filter choice cannot hide a colour, intensity, orientation or scale error. The default test camera makes the quad 78 pixels wide so the texel centres fall on pixel centres. The quadrant-centre check uses the single centre pixel.
 
-**Rationale:** The brief and the verifier checklist describe "four flat, correctly coloured quadrants", so the strict form is the contract (R10: never weaker than the brief). The twins localise a failure to the filter instead of to the data path.
+**Update (fix round 1):** the brief fixes a Linear mag/min/mip sampler, so a literal 2x2 texture is not flat inside a quadrant. The strict tests (quadrant means, emissive scale, additivity) therefore use a flat-block layout: the same four colours as four solid 32x32 blocks of a 64x64 texture; margins and tolerances are unchanged. The outer-zone twins and the quadrant-centre pixel check keep the literal 2x2 texture.
+
+**Rationale (original):** The brief and the verifier checklist describe "four flat, correctly coloured quadrants", so the strict form is the contract (R10: never weaker than the brief). The twins localise a failure to the filter instead of to the data path.
 
 **Alternatives:** Only the outer-zone form (rejected: weaker than the brief). Only the strict form (rejected: a magnification-filter failure would mask every other defect in the same test).
 
