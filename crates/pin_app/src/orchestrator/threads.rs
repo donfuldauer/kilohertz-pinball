@@ -29,7 +29,8 @@ use super::audio::{AUDIO_BLOCK_FRAMES, AudioEngine, AudioSink, NullSink, Registe
 use super::gpu_timer::GpuFrameTimer;
 use super::hud::{DebugViewHooks, HudFeed, HudOverlay, hud_format_supported};
 use super::present::{
-    AppSurfaces, CarriedState, SurfacePlan, SurfaceRecovery, UnrecoveredSurface, table_set_accepted,
+    AppSurfaces, CarriedState, SurfacePlan, SurfaceRecovery, UnrecoveredSurface,
+    count_direct_presents, role_index, table_set_accepted,
 };
 use super::table::{DisplayCommand, FlipperOutline};
 use super::trace::{FrameTraceWriter, SimTraceWriter};
@@ -48,8 +49,8 @@ use pin_core::{FrameStateSnapshot, InputEvent, ProfileId, SimStep, TripleBuffer,
 use pin_input::haptics::HapticsConsumer;
 use pin_render::debug::{Camera, DebugLine, DebugLines, snapshot_lines};
 use pin_render::gpu::{
-    GpuContext, GpuOptions, SurfaceFrameHooks, SurfaceOptions, SurfaceSet, SurfaceSource,
-    WindowGuard, recreate_surface, wait_for_device, wgpu,
+    DissolvedSet, GpuContext, GpuOptions, LostSurface, SurfaceOptions, SurfaceSet, SurfaceSource,
+    recreate_surface, wait_for_device, wgpu,
 };
 use pin_render::topology::{SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::Arc;
@@ -412,6 +413,15 @@ pub struct OrchestratorStats {
     gpu_error: AtomicBool,
     device_losses: AtomicU64,
     device_rebuilds: AtomicU64,
+    /// Frames presented per window role (Playfield 0, Backglass 1, Score
+    /// 2; #313): direct presents plus presenter-thread presents, banked
+    /// across device-loss rebuilds.
+    window_presented: [AtomicU64; 3],
+    /// Render thread only: per role, the presenter-thread `presented`
+    /// total of the current presenter already added to
+    /// `window_presented` (reset to 0 when the presenter is dissolved and
+    /// its final counts are banked).
+    presenter_seen: [AtomicU64; 3],
     audio_haptic_events: AtomicU64,
     audio_frames: AtomicU64,
     audio_mixer_frames: AtomicU64,
@@ -464,6 +474,16 @@ pub struct StatsSnapshot {
     /// Successful rebuilds of the render thread's GPU context and table
     /// presenter after a device loss (#133).
     pub device_rebuilds: u64,
+    /// Frames actually presented per window role, indexed Playfield 0,
+    /// Backglass 1, Score 2 (#313; read one with
+    /// [`presented_for`](Self::presented_for)). A window the render thread
+    /// presents itself counts each of its
+    /// [`SurfaceStatus::Presented`](pin_render::gpu::SurfaceStatus::Presented);
+    /// a presenter-thread window counts the frames its thread presented
+    /// (not the hand-offs). The count never resets or falls: a device-loss
+    /// rebuild banks what the old presenter threads presented and the new
+    /// ones count on from there. Several windows of one role add up.
+    pub window_presented: [u64; 3],
 }
 
 impl Default for OrchestratorStats {
@@ -487,6 +507,8 @@ impl Default for OrchestratorStats {
             gpu_error: AtomicBool::new(false),
             device_losses: AtomicU64::new(0),
             device_rebuilds: AtomicU64::new(0),
+            window_presented: Default::default(),
+            presenter_seen: Default::default(),
             audio_haptic_events: AtomicU64::new(0),
             audio_frames: AtomicU64::new(0),
             audio_mixer_frames: AtomicU64::new(0),
@@ -530,6 +552,48 @@ impl OrchestratorStats {
         }
     }
 
+    /// Adds one frame's direct presents per window role
+    /// ([`count_direct_presents`], #313).
+    fn record_direct_presents(&self, direct: [u64; 3]) {
+        for (counter, n) in self.window_presented.iter().zip(direct) {
+            if n > 0 {
+                counter.fetch_add(n, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Takes in the current presenter threads' `presented` totals per role
+    /// (#313, render thread, every iteration): only the rise since the last
+    /// call is added, so a frame is counted once. A total that fell (a
+    /// presenter thread gone without a rebuild) adds nothing and becomes
+    /// the new base.
+    fn record_presenter_threads(&self, live: [u64; 3]) {
+        for ((counter, seen), now) in self
+            .window_presented
+            .iter()
+            .zip(&self.presenter_seen)
+            .zip(live)
+        {
+            let before = seen.swap(now, Ordering::Relaxed);
+            let rise = now.saturating_sub(before);
+            if rise > 0 {
+                counter.fetch_add(rise, Ordering::Relaxed);
+            }
+        }
+    }
+
+    /// Banks the final `presented` totals of a dissolved presenter's
+    /// threads per role (#313; [`SurfaceRecovery::presenter_presented`],
+    /// read after the threads stopped): adds what was not taken in yet and
+    /// resets the base, so the rebuilt presenter's fresh counters count on
+    /// from the bank. Never lowers a count.
+    fn bank_presenter_threads(&self, last: [u64; 3]) {
+        self.record_presenter_threads(last);
+        for seen in &self.presenter_seen {
+            seen.store(0, Ordering::Relaxed);
+        }
+    }
+
     /// Current values.
     pub fn snapshot(&self) -> StatsSnapshot {
         StatsSnapshot {
@@ -550,6 +614,9 @@ impl OrchestratorStats {
             gpu_error: self.gpu_error.load(Ordering::Relaxed),
             device_losses: self.device_losses.load(Ordering::Relaxed),
             device_rebuilds: self.device_rebuilds.load(Ordering::Relaxed),
+            window_presented: std::array::from_fn(|i| {
+                self.window_presented[i].load(Ordering::Relaxed)
+            }),
         }
     }
 
@@ -566,6 +633,13 @@ impl OrchestratorStats {
 }
 
 impl StatsSnapshot {
+    /// Frames presented for the window(s) of `role`
+    /// ([`window_presented`](Self::window_presented), #313).
+    #[must_use]
+    pub const fn presented_for(&self, role: SurfaceRole) -> u64 {
+        self.window_presented[role_index(role)]
+    }
+
     /// The render diagnostics line `pin_app` prints after its shutdown
     /// line: `pin_app: render: gpu ready after X ms, first frame after Y
     /// ms, N iterations, P presented / O occluded / S skipped / H hidden`
@@ -1014,6 +1088,21 @@ impl Presenter {
             Presenter::Debug(c, _) | Presenter::Table(c, _) => c,
         }
     }
+
+    /// Frames its presenter threads presented so far, per window role
+    /// (#313); atomic loads only, no allocation.
+    fn presenter_presented(&self) -> [u64; 3] {
+        match self {
+            Presenter::Table(_, s) => s.presenter_presented(),
+            Presenter::Debug(_, set) => {
+                let mut out = [0u64; 3];
+                for (role, n) in set.presenter_thread_frames_by_role() {
+                    out[role_index(role)] += n;
+                }
+                out
+            }
+        }
+    }
 }
 
 /// Where the render thread is in recovering from a GPU device loss.
@@ -1140,26 +1229,33 @@ struct PendingRebuild {
 }
 
 /// The windows a dissolved debug-view [`SurfaceSet`] could not hand back
-/// (`(window, role, guard)`, [`SurfaceSet::into_sources`]) as
+/// ([`LostSurface`], [`SurfaceSet::into_sources`]) as
 /// [`UnrecoveredSurface`]s (#232).
-fn unrecovered_from_set(
-    lost: Vec<(usize, SurfaceRole, Option<WindowGuard>)>,
-) -> Vec<UnrecoveredSurface> {
+fn unrecovered_from_set(lost: Vec<LostSurface>) -> Vec<UnrecoveredSurface> {
     lost.into_iter()
-        .map(|(window, role, keep_alive)| UnrecoveredSurface {
-            window,
-            role,
-            keep_alive,
+        .map(|l| UnrecoveredSurface {
+            window: l.window,
+            role: l.role,
+            keep_alive: l.keep_alive,
         })
         .collect()
 }
 
 /// Dissolves a debug-view presenter for a rebuild (#232): its surfaces
-/// ([`SurfaceSet::into_sources`]), the windows it could not hand back and
-/// the windows it had minimised. It has no display state.
+/// ([`SurfaceSet::dissolve`]), the windows it could not hand back, the
+/// windows it had minimised and what its presenter threads presented
+/// (#313). It has no display state.
 fn debug_set_recovery(set: SurfaceSet) -> SurfaceRecovery {
     let minimized = set.minimized_windows().collect();
-    let (sources, lost) = set.into_sources();
+    let DissolvedSet {
+        sources,
+        lost,
+        presenter_frames,
+    } = set.dissolve();
+    let mut presenter_presented = [0u64; 3];
+    for (role, n) in presenter_frames {
+        presenter_presented[role_index(role)] += n;
+    }
     SurfaceRecovery {
         sources,
         unrecovered: unrecovered_from_set(lost),
@@ -1167,6 +1263,7 @@ fn debug_set_recovery(set: SurfaceSet) -> SurfaceRecovery {
             displays: Default::default(),
             minimized,
         },
+        presenter_presented,
     }
 }
 
@@ -1425,14 +1522,17 @@ fn caught_panic_line(text: &str, outcome: PanicOutcome) -> String {
 /// [`PendingRebuild`] (#133): the dead presenter first (renderers, timer,
 /// presenter threads, which hand their surfaces back), then the dead
 /// context; the instance and the surfaces it made stay. The profiler
-/// writer comes back from the dead device's timer (#232).
+/// writer comes back from the dead device's timer (#232). What the
+/// presenter threads presented, read after they stopped, is banked into
+/// `stats`' per-window counters (#313), so they never fall or reset.
 fn break_presenter(
     p: Presenter,
-    debug_hooks: &mut Option<RenderDebugHooks>,
+    debug_hooks: &mut Option<DebugViewHooks>,
     present_profiler: &mut Option<PresentProfiler>,
+    stats: &OrchestratorStats,
 ) -> PendingRebuild {
-    if let Some(pp) = debug_hooks.take().and_then(RenderDebugHooks::into_profiler) {
-        *present_profiler = Some(pp);
+    if let Some(t) = debug_hooks.take().and_then(|mut h| h.take_gpu_timer()) {
+        *present_profiler = Some(t.into_profiler());
     }
     let (ctx, recovery, kind) = match p {
         Presenter::Table(ctx, mut s) => {
@@ -1443,6 +1543,7 @@ fn break_presenter(
         }
         Presenter::Debug(ctx, set) => (ctx, debug_set_recovery(set), PresenterKind::Debug),
     };
+    stats.bank_presenter_threads(recovery.presenter_presented);
     let instance = ctx.instance().clone();
     let recreation = SurfaceRecreation::new(ctx.adapter_info().backend);
     drop(ctx);
@@ -1734,83 +1835,22 @@ fn debug_view_parts(
     (timer, overlay, spare)
 }
 
-/// The render thread's debug-view hooks (#232): [`debug_view_hooks`]' HUD
-/// in a [`DebugViewHooks`] and its GPU frame timer held next to it, so a
-/// device loss can take the timer's profiler back
-/// ([`into_profiler`](Self::into_profiler)). Frames are hooked exactly as
-/// by a [`DebugViewHooks`] holding both: the timer collects and begins
-/// first, brackets every submit, and ends the frame last.
-struct RenderDebugHooks {
-    timer: Option<GpuFrameTimer>,
-    view: DebugViewHooks,
-}
-
-impl RenderDebugHooks {
-    /// The hooks for the debug view `set` on `ctx`: a timer taking
-    /// `profiler` (left in place when the device has no timestamps) and,
-    /// with `hud`, the HUD overlay. `None` when they would do nothing.
-    fn build(
-        ctx: &GpuContext,
-        set: &SurfaceSet,
-        profiler: &mut Option<PresentProfiler>,
-        hud: bool,
-    ) -> Option<RenderDebugHooks> {
-        let (timer, overlay, spare) = debug_view_parts(ctx, set, profiler.take(), hud);
-        *profiler = spare;
-        let hooks = RenderDebugHooks {
-            timer,
-            view: DebugViewHooks::new(None, overlay),
-        };
-        (hooks.timer.is_some() || !hooks.view.is_empty()).then_some(hooks)
-    }
-
-    /// Shows `lines` in the HUD from the next frame (ignored without one).
-    fn set_hud_lines(&mut self, lines: &[String]) {
-        self.view.set_hud_lines(lines);
-    }
-
-    /// The profiler writer of the timer, if there is one (#232).
-    fn into_profiler(self) -> Option<PresentProfiler> {
-        self.timer.map(GpuFrameTimer::into_profiler)
-    }
-}
-
-impl SurfaceFrameHooks for RenderDebugHooks {
-    fn begin_frame(&mut self) {
-        if let Some(t) = &mut self.timer {
-            t.collect();
-            t.begin_frame();
-        }
-        self.view.begin_frame();
-    }
-
-    fn wrap_submit(
-        &mut self,
-        frame: wgpu::CommandBuffer,
-    ) -> arrayvec::ArrayVec<wgpu::CommandBuffer, 3> {
-        match &mut self.timer {
-            Some(t) => t.bracket(frame),
-            None => self.view.wrap_submit(frame),
-        }
-    }
-
-    fn overlay(
-        &mut self,
-        role: SurfaceRole,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        size_px: (u32, u32),
-    ) {
-        self.view.overlay(role, queue, encoder, view, size_px);
-    }
-
-    fn end_frame(&mut self, submit: &mut dyn FnMut(wgpu::CommandBuffer)) {
-        self.view.end_frame(submit);
-        if let Some(t) = &mut self.timer {
-            t.end_frame(submit);
-        }
-    }
+/// The render thread's debug-view hooks (#232, #313): [`debug_view_hooks`]
+/// for the debug view `set` on `ctx`, a timer taking `profiler` (left in
+/// place when the device has no timestamps) and, with `hud`, the HUD
+/// overlay, in one [`DebugViewHooks`]; a device loss takes the timer back
+/// with [`DebugViewHooks::take_gpu_timer`] ([`break_presenter`]). `None`
+/// when they would do nothing.
+fn render_debug_hooks(
+    ctx: &GpuContext,
+    set: &SurfaceSet,
+    profiler: &mut Option<PresentProfiler>,
+    hud: bool,
+) -> Option<DebugViewHooks> {
+    let (timer, overlay, spare) = debug_view_parts(ctx, set, profiler.take(), hud);
+    *profiler = spare;
+    let hooks = DebugViewHooks::new(timer, overlay);
+    (!hooks.is_empty()).then_some(hooks)
 }
 
 /// Times the table presenter `s` on `ctx` with a timer taking `profiler`
@@ -1890,7 +1930,7 @@ fn render_thread(
     // Presented fps between HUD refreshes (REQ-LAT-003).
     let mut fps = FrameRateMeter::new();
     // The debug view's profiler hooks (`None`: plain `SurfaceSet::render`).
-    let mut debug_hooks: Option<RenderDebugHooks> = None;
+    let mut debug_hooks: Option<DebugViewHooks> = None;
     // GPU setup on this thread (the device lives here). Without surfaces
     // there is nothing to present, so no adapter is requested.
     // The rebuild after a device loss reuses these (#133).
@@ -1929,12 +1969,8 @@ fn render_thread(
                             resume_table_timing(ctx, s, &mut present_profiler);
                         }
                         Presenter::Debug(ctx, set) => {
-                            debug_hooks = RenderDebugHooks::build(
-                                ctx,
-                                set,
-                                &mut present_profiler,
-                                hud.is_some(),
-                            );
+                            debug_hooks =
+                                render_debug_hooks(ctx, set, &mut present_profiler, hud.is_some());
                         }
                     }
                     let info = p.ctx().adapter_info();
@@ -2043,7 +2079,12 @@ fn render_thread(
                 None => eprintln!("{}", device_lost_line(&reason)),
             }
             debug_menu = None;
-            pending = Some(break_presenter(p, &mut debug_hooks, &mut present_profiler));
+            pending = Some(break_presenter(
+                p,
+                &mut debug_hooks,
+                &mut present_profiler,
+                stats,
+            ));
         }
         // One rebuild attempt per iteration.
         if let (Some(n), Some(p), Some(gi)) =
@@ -2069,12 +2110,8 @@ fn render_thread(
                             resume_table_timing(ctx, s, &mut present_profiler);
                         }
                         Presenter::Debug(ctx, set) => {
-                            debug_hooks = RenderDebugHooks::build(
-                                ctx,
-                                set,
-                                &mut present_profiler,
-                                hud.is_some(),
-                            );
+                            debug_hooks =
+                                render_debug_hooks(ctx, set, &mut present_profiler, hud.is_some());
                             if menu.is_some() {
                                 debug_menu =
                                     crate::ui::menu_overlay_for(ctx, debug_playfield_format(set));
@@ -2242,6 +2279,11 @@ fn render_thread(
                         t.presented_at(paced, latch.drawn(), present_ns);
                     }
                     stats.record_statuses(&st, spawned);
+                    stats.record_direct_presents(count_direct_presents(
+                        set.choices()
+                            .map(|(_, role, c)| (!c.needs_presenter_thread()).then_some(role)),
+                        &st,
+                    ));
                     presented = st.contains(&pin_render::gpu::SurfaceStatus::Presented);
                 }
                 Some(Presenter::Table(_, s)) => {
@@ -2275,6 +2317,7 @@ fn render_thread(
                         t.presented_at(paced, latch.drawn(), present_ns);
                     }
                     stats.record_statuses(&st, spawned);
+                    stats.record_direct_presents(s.direct_presented(&st));
                     presented = st.contains(&pin_render::gpu::SurfaceStatus::Presented);
                 }
                 None => {}
@@ -2316,8 +2359,12 @@ fn render_thread(
                             debug_menu = None;
                             // Surfaces and window guards stay until the
                             // thread ends, as after a failed rebuild.
-                            pending =
-                                Some(break_presenter(p, &mut debug_hooks, &mut present_profiler));
+                            pending = Some(break_presenter(
+                                p,
+                                &mut debug_hooks,
+                                &mut present_profiler,
+                                stats,
+                            ));
                         }
                         forced_loss_pending = false;
                     }
@@ -2325,6 +2372,11 @@ fn render_thread(
                 false
             }
         };
+        // The presenter threads' presents (#313): every iteration, also
+        // while the render thread draws nothing, without allocating.
+        if let Some(p) = presenter.as_ref() {
+            stats.record_presenter_threads(p.presenter_presented());
+        }
         stats.render_iterations.fetch_add(1, Ordering::Relaxed);
         if !paced {
             std::thread::park_timeout(idle_period);
@@ -2766,6 +2818,7 @@ mod tests {
             sources: Vec::new(),
             unrecovered: Vec::new(),
             state: Default::default(),
+            presenter_presented: [0; 3],
         };
         recovery.unrecovered.extend(lost);
         let n = recovery.unrecovered_note().expect("a window was lost");
@@ -2784,8 +2837,16 @@ mod tests {
     fn debug_view_lost_windows_become_unrecovered_with_their_guards() {
         let guard = pin_render::gpu::WindowGuard::new(());
         let lost = unrecovered_from_set(vec![
-            (1, SurfaceRole::Backglass, Some(guard.clone())),
-            (2, SurfaceRole::Score, None),
+            LostSurface {
+                window: 1,
+                role: SurfaceRole::Backglass,
+                keep_alive: Some(guard.clone()),
+            },
+            LostSurface {
+                window: 2,
+                role: SurfaceRole::Score,
+                keep_alive: None,
+            },
         ]);
         assert_eq!(
             lost.iter().map(|u| (u.window, u.role)).collect::<Vec<_>>(),
@@ -2796,6 +2857,7 @@ mod tests {
             sources: Vec::new(),
             unrecovered: lost,
             state: Default::default(),
+            presenter_presented: [0; 3],
         };
         let n = recovery.unrecovered_note().expect("windows were lost");
         assert!(
@@ -2839,6 +2901,148 @@ mod tests {
             }
             proptest::prop_assert!(rebuilds <= losses);
             proptest::prop_assert!(losses <= rebuilds + 1);
+        }
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// (#313): the per-window present counters start at zero, index
+    /// Playfield 0, Backglass 1, Score 2, and `presented_for` reads the
+    /// entry of its role.
+    #[test]
+    fn window_presented_defaults_to_zero_and_indexes_by_role() {
+        let d = StatsSnapshot::default();
+        assert_eq!(d.window_presented, [0; 3]);
+        for role in [
+            SurfaceRole::Playfield,
+            SurfaceRole::Backglass,
+            SurfaceRole::Score,
+        ] {
+            assert_eq!(d.presented_for(role), 0);
+        }
+        let s = StatsSnapshot {
+            window_presented: [7, 11, 13],
+            ..StatsSnapshot::default()
+        };
+        assert_eq!(s.presented_for(SurfaceRole::Playfield), 7);
+        assert_eq!(s.presented_for(SurfaceRole::Backglass), 11);
+        assert_eq!(s.presented_for(SurfaceRole::Score), 13);
+        assert_eq!(OrchestratorStats::default().snapshot(), d);
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// (#313): direct presents add to their role and the snapshot mirrors
+    /// them; a presenter-thread hand-off (a `Presented` status of a
+    /// presenter-thread slot) adds nothing until the thread presents; the
+    /// aggregate counters keep their meaning (a hand-off is one
+    /// `render_presented`).
+    #[test]
+    fn window_presents_are_fed_per_role_and_reach_the_snapshot() {
+        let st = OrchestratorStats::default();
+        let spawned = Instant::now();
+        // Playfield direct, backglass presenter thread, score direct.
+        let slots = [Some(SurfaceRole::Playfield), None, Some(SurfaceRole::Score)];
+        let frame = [S::Presented, S::Presented, S::Occluded];
+        st.record_statuses(&frame, spawned);
+        st.record_direct_presents(count_direct_presents(slots.iter().copied(), &frame));
+        let s = st.snapshot();
+        assert_eq!(s.window_presented, [1, 0, 0]);
+        assert_eq!(s.render_presented, 2, "the hand-off still counts once");
+        // The backglass thread presented two frames, the score one direct.
+        st.record_presenter_threads([0, 2, 0]);
+        st.record_direct_presents([0, 0, 1]);
+        let s = st.snapshot();
+        assert_eq!(s.window_presented, [1, 2, 1]);
+        assert_eq!(s.presented_for(SurfaceRole::Backglass), 2);
+        // Reading the same thread totals again adds nothing.
+        st.record_presenter_threads([0, 2, 0]);
+        assert_eq!(st.snapshot().window_presented, [1, 2, 1]);
+        st.record_presenter_threads([0, 5, 3]);
+        assert_eq!(st.snapshot().window_presented, [1, 5, 4]);
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1 / Subphase 6.0 deliverable 1
+    /// (#313): a rebuild banks the dissolved presenter threads' final
+    /// totals (including frames presented after the last per-frame read),
+    /// and the rebuilt presenter's fresh counters count on from the bank:
+    /// the count never falls, resets, or counts a frame twice.
+    #[test]
+    fn window_presents_are_banked_across_a_rebuild() {
+        let st = OrchestratorStats::default();
+        st.record_direct_presents([4, 0, 0]);
+        st.record_presenter_threads([0, 3, 2]);
+        assert_eq!(st.snapshot().window_presented, [4, 3, 2]);
+        // The loss: the threads presented one more backglass frame after
+        // the last read, then stopped; their final totals are banked.
+        st.bank_presenter_threads([0, 4, 2]);
+        assert_eq!(st.snapshot().window_presented, [4, 4, 2]);
+        // The rebuilt presenter's threads start from zero again.
+        st.record_presenter_threads([0, 0, 0]);
+        assert_eq!(st.snapshot().window_presented, [4, 4, 2]);
+        st.record_presenter_threads([0, 1, 1]);
+        st.record_direct_presents([1, 0, 0]);
+        assert_eq!(st.snapshot().window_presented, [5, 5, 3]);
+        // A second loss with nothing new presented banks nothing new.
+        st.bank_presenter_threads([0, 1, 1]);
+        assert_eq!(st.snapshot().window_presented, [5, 5, 3]);
+        // A loss whose dissolved presenter had no threads (a playfield-only
+        // or all-direct set) banks nothing.
+        st.bank_presenter_threads([0; 3]);
+        st.record_presenter_threads([0, 2, 0]);
+        assert_eq!(st.snapshot().window_presented, [5, 7, 3]);
+    }
+
+    proptest::proptest! {
+        /// SPEC §4 Subphase 6.0 deliverable 1 (#313): over any sequence of
+        /// presenter lives (each thread total rising, read at arbitrary
+        /// points, banked once with its final total), the per-window count
+        /// never falls and ends equal to the sum of every presenter's final
+        /// totals plus the direct presents: nothing lost, nothing twice.
+        #[test]
+        fn window_presents_are_monotonic_and_exact_across_rebuilds(
+            lives in proptest::collection::vec(
+                (
+                    proptest::collection::vec(
+                        (0u64..4, 0u64..4, 0u64..4, 0u64..3, proptest::bool::ANY),
+                        0..12,
+                    ),
+                    (0u64..3, 0u64..3, 0u64..3),
+                ),
+                1..6,
+            ),
+        ) {
+            let st = OrchestratorStats::default();
+            let mut expected = [0u64; 3];
+            let mut last = [0u64; 3];
+            for (steps, tail) in lives {
+                let mut live = [0u64; 3];
+                for (a, b, c, direct, read) in steps {
+                    live[0] += a;
+                    live[1] += b;
+                    live[2] += c;
+                    st.record_direct_presents([direct, 0, direct]);
+                    expected[0] += direct;
+                    expected[2] += direct;
+                    if read {
+                        st.record_presenter_threads(live);
+                    }
+                    let now = st.snapshot().window_presented;
+                    for i in 0..3 {
+                        proptest::prop_assert!(now[i] >= last[i], "fell: {last:?} -> {now:?}");
+                    }
+                    last = now;
+                }
+                // Frames presented between the last read and the stop.
+                live[0] += tail.0;
+                live[1] += tail.1;
+                live[2] += tail.2;
+                st.bank_presenter_threads(live);
+                for i in 0..3 {
+                    expected[i] += live[i];
+                }
+                let now = st.snapshot().window_presented;
+                proptest::prop_assert_eq!(now, expected);
+                last = now;
+            }
         }
     }
 

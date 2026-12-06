@@ -14753,6 +14753,43 @@ other malformed material field is handled; untrusted bundles stay strict (R11).
 **Alternatives:** Coerce non-bool values to `false` with a warning (inconsistent with the rest of
 the loader); add the flag to the raytrace instance records (no effect, since the trace never culls).
 
+## #92 KP-012 — vertex layout and tangent convention
+
+**Decision:** (1) *Layout coexistence.* Each uploaded mesh carries a private vertex-layout tag
+(`PositionNormal`, 24-byte stride, or `PositionNormalUvTangent`, 48-byte stride: position, normal,
+UV0, tangent `[x, y, z, w]` at shader locations 0..=3). The 24-byte pipelines, their labels, the
+`vs_main` entry point and every fragment entry point are unchanged; the 48-byte layout gets its own
+pipeline family (cull / no-cull opaque, blended back / front, both windings) built from the same
+descriptor with a separate vertex entry point `vs_main_uv`, whose body is a copy of `vs_main` (UV and
+tangent are declared but not read until a later unit samples textures). The UV family is built
+lazily on the first `upload_mesh_data_uv` (and, for 4x MSAA, when MSAA is on and a UV mesh exists),
+so renderers that never upload a UV mesh build exactly the pipelines they built before. The single
+draw loop (`encode_impl`, also used by probe captures through `encode_to_target`) picks the family
+from each mesh's tag and switches pipeline when the (layout, mirrored, double-sided) state changes.
+(2) *Weighting.* Each triangle's normalised `dP/du` (and `dP/dv`) is accumulated into its vertices
+weighted by the triangle's interior angle at that vertex (`atan2(|a x c|, a . c)` via `libm`), in
+`f64`, triangles in index order; then `t = normalize(t - n (n . t))`. (3) *Handedness.* `w = +1`
+when `cross(n, t)` has a non-negative dot product with the accumulated `dP/dv` of the supplied UVs
+(no v flip), else `-1`; shaders use `bitangent = w * cross(n, t)` (glTF). (4) *Fallback.* A vertex
+without a usable tangent (unreferenced, every incident triangle degenerate in area, UV area or
+finiteness, or the tangent within 1e-6 relative of the normal) gets the first vector of the
+branchless orthonormal basis of Duff et al. (2017) built from the normal alone (`+x` for a `+z`
+normal), with `w = +1`; a zero or non-finite normal is treated as `+z`, giving `[1, 0, 0, 1]`.
+
+**Rationale:** A copied vertex entry point keeps the old path's pipelines, shader entry point and
+pixels bit-identical (verified on lavapipe against a pre-change build) while the new path renders
+the same bytes for the same mesh. Angle weighting is the usual choice for per-vertex frames
+(independent of how a face is split into triangles); normalising per-triangle directions before
+weighting keeps tiny or stretched UV triangles from dominating and avoids overflow for tiny UV
+determinants on untrusted data. The fallback depends only on the normal, so it is deterministic
+and needs no special case per mesh (R7).
+
+**Alternatives:** Pad the old 24-byte vertex to 48 bytes (changes the old path's buffers and
+pipelines); one pipeline family with optional vertex attributes (WGSL has none); area weighting
+with unnormalised `dP/du` (stretch-sensitive); welding seam vertices by position (changes the
+per-vertex semantics the brief fixes; on a UV sphere a seam vertex sees one side only, so its
+tangent deviates from the analytic `dP/du` by `pi / segments`).
+
 ## Process — A prerequisite PR of a lower-numbered PR does not wait on the PRs in between
 
 **Context:** On 2026-12-05 three ready, green, verified `20-backlog` PRs waited on each other
@@ -14774,3 +14811,82 @@ first changes nothing about which issue is last, and without it the rule can dea
 
 **Alternatives:** Merge #351 first out of order (breaks the ordering rule outright); fold #355's
 change into #328's PR (loses the separate issue and its history).
+## #184 KP-090 — path filter
+
+**Decision:** `web.yml` filters with a `changes` job (output `web`), not with `paths:` on the triggers. Its step lists the web path list once (`WEB_PATHS`, one glob per line, `dir/**` meaning everything below `dir/`) and sets `web=true` when a pull request (merge base to head, three dots, `--no-renames`) or a push to `main` (`before..after`) touches one of them. Any doubt (diff failure, empty list, a push without a `before` commit) gives `true`; the weekly `schedule` (Monday 03:41 UTC) and `workflow_dispatch` always give `true`. Every web job has a job-level `if:` on that output. The arm64 macOS leg follows the brief literally (web-path pull requests, web-path pushes to `main`, dispatch), so it is excluded on the schedule; the Intel leg is excluded on pull requests. Both exclusions are `exclude` entries with an expression on `github.event_name` (`'none'` matches no leg), so a leg that is not meant to run does not exist in that run (neither failed nor an empty success). `permissions` is `contents: read` only: downloading an artifact of the same run uses the runtime token and needs nothing more.
+
+**Rationale:** The job list must contain `changes` (brief deliverable 1), pushes to `main` must also be filtered by path, and job-level `if:` keeps skipped jobs reported as success (the ci.yml convention). `paths:` cannot filter only some events of a schedule/dispatch mix and leaves no single place to test. One list in one env value lets `tests/spec_ci/tests/spec_web_yml.rs` compare it with the brief and run the real step under bash with a stub `git`. Monday early morning UTC keeps the weekly run away from the working day.
+
+**Alternatives:** `paths:` on `pull_request` and `push` (no `changes` job; rejected: the brief's job list has `changes`, and a path list duplicated across two triggers can drift). A dynamic matrix computed in `changes` (rejected: the static `runs-on` labels would no longer be visible to the structure tests). Step-level `if:` per leg (rejected: a skipped leg would read as a green job that did nothing).
+
+## #184 KP-090 — golden mode and fixtures delivery
+
+**Decision:** `parity_node.mjs` gets a golden mode, on when `PIN_WEB_GOLDENS=<dir>` is set: each case of `cases.txt` (whose names are the golden file names: `<table>_<bot60|pat60|mb8>_<lua|wasm>`, `replay_table_lua`, `apex_circuit_soak_lua`, as `pin_web::fixtures::write_node_fixtures` writes them) is compared with `<dir>/<case>.golden` by the rule of `pin_web::fixtures::compact_golden`: `ticks` = number of `str::lines` lines minus 1, `last` = the last of those lines, `fnv` = FNV-1a 64 (BigInt) of the whole text's UTF-8 bytes. A difference prints `FAIL <case>: golden mismatch (<file>)` with got and want and exits 1; a missing golden is a failure. The native `pin_web_headless` is not run in that mode; when the fixtures are missing only `pin_web_fixtures` is built (`cargo build --release -p pin_web --bin pin_web_fixtures`) and run. Without the variable, behaviour and output are unchanged (the PASS line gets a ` golden` suffix only in golden mode). On Linux `web-parity` runs both modes for both artifacts; macOS runs only the golden mode.
+
+**Rationale:** The brief allows the native fixture writer: it writes bundles (pin_tablegen and pin_assetgen, `libm` only) and recordings and replays nothing, so a host build does not bring native replay numerics into the comparison; a fixture that differed on a host would show up as a golden mismatch, not pass silently. Building it natively is simpler than shipping the 20-case fixture set from the Linux job, which would make the macOS parity depend on `web-build` having run. Running the native mode in addition on Linux keeps the per-tick first-difference diagnostics the goldens cannot give.
+
+**Alternatives:** Shipping the fixtures in the Linux artifact (rejected: macOS parity would then fail whenever `web-build` failed, and the brief wants the macOS legs independent of it except for the sha256 report). Committing the fixtures (rejected: large binaries, already reproducible from the repository).
+
+## #184 KP-090 — web-engines subset
+
+**Decision:** `scripts/web/run_engines.sh` ports from spike S10 only what runs against the web artifact's own files and the committed references: (a) sim: the 20 parity cases (three tables x bot60/pat60/mb8 x Lua/rules.wasm, the CI replay fixture, the 600 000-tick soak) against the committed compact goldens, a superset of S10's 11 "2a sim" scenarios as far as the production module allows; (b) the Lua corpus (79 lines), the audit probes (14), the budget edge and the Wasm (wasmi) corpus (82) against the native `pin_web_probes` lines, and the 33-file hostile zip corpus against `pin_web_probes zip_check`; (c) the 115-op float micro-test (S10's `gen_micro.py`, `ref.c` and `compare_micro.py`, unchanged), both its first and its last pass compared with the native C reference: a MISMATCH or SPEC record fails, NaN-bit differences the Wasm spec leaves open (seen between JSC tiers) are information; plus (d) the startup self-test (fixture hash, glam op digests, Lua C stack; the JIT verdict as information). Engines and tiers: Node (control), JavaScriptCore 327409@main default/bbq/omg, SpiderMonkey 160.0.1 and 153.7.0esr default/baseline/ion (S10's "fast" class F); one module, the WebGPU artifact (both artifacts are byte-identical until the render features exist; the Node parity runs both). Not ported, for a follow-up work unit: the S1/S7 spike module builds (`s1_simd`, `s7_portable_simd`, `s7_portable_nosimd`) and their op-level probes (`glam_iso`, `quat_ops_iso`, `fp_ties`) and NaN-bit probes; the S8 per-tick `tickstats` with the uncapped/capped budget and the adversarial `advtick` mixes; the S4 `rules_play` designs (`jit-depth`), `rules_stack` and `rules_s8adv`; the EH-encoding variants (`lua_eh_legacy`/`lua_eh_exnref`) and the KHZ 38 candidate rebuilds; the S8 13 probes as separate `lua_probe` units with heap traces; the JSC `ipint`/`nojit` interpreter tiers and the aarch64 SpiderMonkey shells under qemu.
+
+**Rationale:** Those parts need spike-only module builds (exports and glue the production `pin_web` module does not have), spike reference files (S1/S4/S8 native outputs) or interpreter/emulated runs that are 30-60 times slower; the brief allows leaving them out if they are listed. What is ported runs in about 3.5 minutes at `PAR=2` (270 units, all PASS locally) and checks the parity promise on the module that ships.
+
+**Alternatives:** Porting the spike harness with its own module builds (rejected: it would test modules the product never ships). Adding the interpreter tiers (rejected for now: they push the job toward its 45-minute limit; a follow-up can add a `jsc:ipint` subset).
+
+## #184 KP-090 — Intel macOS leg evidence comes from the first push to `main`
+
+**Decision:** The Intel `web-build-macos` leg (`macos-26-intel`) is proven by the `web.yml` run on the push to `main` that merges PR #366, not by a `workflow_dispatch` on the issue branch. The pull request merges on its own green checks (including the arm64 leg); if the Intel leg then fails, the Orchestrator files a `work-unit` fix issue under PROCESS.md P7 (a macOS parity failure is a defect; a sha256 difference alone is only recorded).
+
+**Rationale:** GitHub only dispatches a workflow whose file exists on the default branch: `POST actions/workflows/web.yml/dispatches` with `ref=issue/184-web-ci-build` returned 404 before merge. The leg never runs on pull requests by design (S11 §9, W26), so no pre-merge run can exercise it. `web.yml` is outside `pr-checks`, so a red Intel leg does not turn `main`'s required CI red.
+
+**Alternatives:** Temporarily allowing the Intel leg on pull requests (rejected: changes the design under test and the spec_web_yml checks). Holding the issue open until a second PR (rejected: no way to exercise the leg without merging the workflow first).
+
+## #184 KP-090 — macOS legs: no matrix include with exclude
+
+**Decision:** The `web-build-macos` matrix in `.github/workflows/web.yml` has only the `leg: [arm64, intel]` axis and the two `exclude` expressions. It has no `include`. The runner is derived from the leg in `runs-on` (and in the job `name`): `${{ matrix.leg == 'intel' && 'macos-26-intel' || 'macos-15' }}`. `tests/spec_ci/tests/spec_web_yml.rs` rejects an `include` next to the `exclude` and requires that exact `runs-on` expression.
+
+**Rationale:** GitHub expands the matrix, removes the `exclude` combinations, and only then applies `include`. An `include` entry that no longer matches any remaining combination is added back as a new combination. With `include: {leg: intel, os: macos-26-intel}` the excluded Intel leg therefore returned on pull requests: PR #366 `web` run 47576470779 (event pull_request) ran job 145854091157 `web-build-macos (intel, macos-26-intel)`, against the design (Intel only on push to main, the weekly schedule and dispatch). The same applied to arm64 on the schedule. The old tests passed because they evaluated `exclude` by hand and read `include` only for the `os` value.
+
+**Alternatives:** Keeping `include` and excluding on `os` as well (rejected: `include` still re-adds entries that match nothing, so it stays fragile). A job-level `if:` on the leg (rejected: leaves a skipped job in the PR checks list and moves the rule away from the matrix). Computing the matrix in the `changes` job with `fromJSON` (rejected: more moving parts for two legs).
+
+## #313 KP-142 (tester) — Per-window device-loss evidence: margin and pure predicate
+
+**Decision:** After each forced loss the presenter-thread scenario requires every role's `presented_for(role)` to rise by at least `FRAMES_AFTER_LOSS` (5) beyond its value in the stats snapshot taken when the loss was counted, as the `also` condition of the existing bound (`REBUILD_ITERATIONS + FRAMES_AFTER_LOSS` render iterations). The predicate is the pure `every_window_advanced(now, lost, need) -> Result<(), String>` (built on `roles_advanced`); it names the dark role with its counts at the loss and after, and rejects a count that went down. `predicate_self_checks()` runs first in `run()`, before any window exists, with synthetic `StatsSnapshot { window_presented, ..default }` cases: Playfield, Backglass or Score flat is rejected, one short of `need` is rejected, exactly `need` on all three passes, a decreased count is rejected. The warm-up requires each role at least `SECONDARY_HANDOFFS` (playfield positive), and monotonicity is asserted across each snapshot (warm, loss counted, recovered). The playfield-only scenario also requires `presented_for(Playfield)` to rise by `FRAMES_AFTER_LOSS`. The API matched the brief as written (`window_presented`, `presented_for`); no mismatch was found at write time, but the Implementer's code had not landed in the working tree when this was written, so it was not yet compiled.
+
+**Rationale:** A presenter thread has at most `HANDOFF_SLOTS` = 3 frames queued from before the loss, so a window that stays dark gains at most 3 after the loss is counted, below 5: the margin separates a dark window from a draining queue without a new constant. Counts only, no clocks (R6).
+
+**Alternatives:** Requiring only more than 3 (rejected: ties the test to a queue depth). Asserting the sum of the roles equals `render_presented` (rejected: not guaranteed by the brief).
+
+## #313 KP-142 — Per-window present counter: delta feeding and banking at the join
+
+**Decision:** `OrchestratorStats` keeps one `AtomicU64` per window role (`window_presented`, the only thing `snapshot()` reads) plus a render-thread-only base per role (`presenter_seen`). Every render-loop frame adds the direct presents of that frame (a `SurfaceStatus::Presented` of a slot the render thread presents itself; a presenter-thread slot's `Presented` is a hand-off and counts nothing here). Every render-loop iteration (also one that draws nothing) reads the current presenter threads' `presented` totals per role without allocating (`AppSurfaces::presenter_presented`, `SurfaceSet::presenter_thread_frames_by_role`) and adds only the rise since the base. When a presenter is dissolved (`break_presenter`), the threads' final totals are read after the stop/join (`SurfaceRecovery::presenter_presented`, filled by `AppSurfaces::into_sources` and, for the debug view, by the new `SurfaceSet::dissolve`), the rise past the base is added, and the base is reset to 0, so the rebuilt presenter's fresh `HandoffStats` count on from the bank. A total that falls without a rebuild (a thread replaced) adds nothing and becomes the base.
+
+**Rationale:** One atomic per role read by the snapshot can never be observed falling (a bank-plus-live pair of atomics read without a lock can, for one read, either double count or drop the live part); each presented frame is added exactly once (as a rise or as the final remainder), including frames presented between the last per-frame read and the join. No allocation, mutex or I/O per frame.
+
+**Alternatives:** Storing bank and live totals separately and summing in `snapshot()` (rejected: a torn read can show a value that later falls). Counting hand-offs (rejected by the brief: a hand-off is not a present). Calling `presenter_stats()` per frame (rejected: it allocates a `Vec`).
+
+## #313 KP-142 — Per-window arrays are indexed Playfield 0, Backglass 1, Score 2
+
+**Decision:** `StatsSnapshot::window_presented: [u64; 3]` and `SurfaceRecovery::presenter_presented: [u64; 3]` are indexed by the crate-private `present::role_index` (Playfield 0, Backglass 1, Score 2, the order of `SurfaceRole`'s variants); `StatsSnapshot::presented_for(role)` reads one entry. Several windows of one role (not produced by today's topologies) add up in their role's entry.
+
+**Rationale:** The shape the brief fixed; a fixed array keeps `StatsSnapshot` `Copy + Eq + Default` and needs no allocation. Summing a repeated role keeps the counter defined for any topology.
+
+**Alternatives:** A per-window (index) array (rejected: the window count is not fixed and the tests name roles).
+
+## #313 KP-142 — DebugViewHooks hands its timer back with both `take_gpu_timer` and `into_parts`
+
+**Decision:** `DebugViewHooks` gains `take_gpu_timer(&mut self) -> Option<GpuFrameTimer>` (the HUD stays, later frames are untimed) and `into_parts(self) -> (Option<GpuFrameTimer>, Option<HudOverlay>)`. The private `RenderDebugHooks` wrapper in threads.rs is deleted; the render thread holds an `Option<DebugViewHooks>` built by the private `render_debug_hooks` (as `debug_view_hooks`, but leaving a profiler no timer took in place), and `break_presenter` takes the timer back with `take_gpu_timer` then `GpuFrameTimer::into_profiler`. The frame-hook order is `DebugViewHooks`' own, identical to the old wrapper's (timer collect + begin, bracket on submit, HUD overlay on the playfield, timer end last). The unit test of the hand-back covers hooks without a timer only: a timer needs a GPU device and the `pin_app` lib tests may not build a second lavapipe device next to `gpu_timer`'s; the path with a timer runs in the windowed debug-view device-loss scenario.
+
+**Rationale:** `take_gpu_timer` is what the device-loss path needs (it matches `AppSurfaces::take_gpu_timer`); `into_parts` is the by-value form for callers that discard the hooks. Both are one line each.
+
+**Alternatives:** Keeping `RenderDebugHooks` (rejected by the brief). Only one of the two methods (either would do; both cost nothing).
+
+## #313 KP-142 — Named `LostSurface` and `DissolvedSet` in pin_render::gpu (optional item done)
+
+**Decision:** The lost-surface tuple of `SurfaceSet::into_sources` / `try_new` is now the public struct `LostSurface { window, role, keep_alive }`, re-exported from `pin_render::gpu`. `SurfaceSet::dissolve(self) -> DissolvedSet { sources, lost, presenter_frames }` is the same dissolution with each presenter thread's `presented` total read after it stopped; `into_sources` keeps its two-element signature and delegates to it.
+
+**Rationale:** The debug view needs its threads' final totals after the join for the per-window counter; a new method keeps `into_sources`' callers (including `pin_render`'s `gpu_window` test, outside this unit's paths) unchanged. No edit outside the owned paths was needed.
+
+**Alternatives:** Adding a third element to `into_sources`' tuple (rejected: breaks callers outside the owned paths). Reading the totals before the stop (rejected by the brief: frames presented before the join would be lost).
