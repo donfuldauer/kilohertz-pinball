@@ -14748,6 +14748,28 @@ other malformed material field is handled; untrusted bundles stay strict (R11).
 **Alternatives:** Coerce non-bool values to `false` with a warning (inconsistent with the rest of
 the loader); add the flag to the raytrace instance records (no effect, since the trace never culls).
 
+## Process — A prerequisite PR of a lower-numbered PR does not wait on the PRs in between
+
+**Context:** On 2026-12-05 three ready, green, verified `20-backlog` PRs waited on each other
+under the work-issue §5 step 2 ordering rule. PR #351 (#346, KP-150) waited for the lower-numbered
+PR #362 (#328, KP-146). PR #362 waited for PR #359 (#355, KP-155), whose commits it carries.
+PR #359 waited for both lower-numbered PRs, because #328's "Depends on" list did not name #355
+(the dependency was found during #328's work and noted only in the PR bodies), so the rule's
+"other than an issue that depends on `#<N>`" exception did not apply. Nothing could merge.
+
+**Decision:** (1) When an issue's work finds that it needs another issue, add that issue to its
+"Depends on" list at once, not only to the PR body. (2) A PR whose issue is a dependency of a
+lower-numbered issue with an open non-draft PR takes that lower number for the ordering rule: it
+does not wait on PRs numbered between the two. (3) The cycle was broken by adding #355 to #328's
+"Depends on" and merging #359, then #362, then #351, in that order, each with `main` merged in
+and CI green.
+
+**Rationale:** The ordering rule exists so a gate issue merges last; letting a prerequisite merge
+first changes nothing about which issue is last, and without it the rule can deadlock.
+
+**Alternatives:** Merge #351 first out of order (breaks the ordering rule outright); fold #355's
+change into #328's PR (loses the separate issue and its history).
+
 ## #313 KP-142 (tester) — Per-window device-loss evidence: margin and pure predicate
 
 **Decision:** After each forced loss the presenter-thread scenario requires every role's `presented_for(role)` to rise by at least `FRAMES_AFTER_LOSS` (5) beyond its value in the stats snapshot taken when the loss was counted, as the `also` condition of the existing bound (`REBUILD_ITERATIONS + FRAMES_AFTER_LOSS` render iterations). The predicate is the pure `every_window_advanced(now, lost, need) -> Result<(), String>` (built on `roles_advanced`); it names the dark role with its counts at the loss and after, and rejects a count that went down. `predicate_self_checks()` runs first in `run()`, before any window exists, with synthetic `StatsSnapshot { window_presented, ..default }` cases: Playfield, Backglass or Score flat is rejected, one short of `need` is rejected, exactly `need` on all three passes, a decreased count is rejected. The warm-up requires each role at least `SECONDARY_HANDOFFS` (playfield positive), and monotonicity is asserted across each snapshot (warm, loss counted, recovered). The playfield-only scenario also requires `presented_for(Playfield)` to rise by `FRAMES_AFTER_LOSS`. The API matched the brief as written (`window_presented`, `presented_for`); no mismatch was found at write time, but the Implementer's code had not landed in the working tree when this was written, so it was not yet compiled.
