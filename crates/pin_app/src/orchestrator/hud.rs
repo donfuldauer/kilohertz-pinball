@@ -302,6 +302,21 @@ impl DebugViewHooks {
         self.hud.as_ref()
     }
 
+    /// Takes the GPU frame timer back (#313), leaving these hooks without
+    /// one: the render thread does this when the device is lost, to keep
+    /// the timer's profiler writer
+    /// ([`GpuFrameTimer::into_profiler`]) for a timer on the rebuilt
+    /// device. The HUD stays; frames hooked afterwards are not timed.
+    pub fn take_gpu_timer(&mut self) -> Option<GpuFrameTimer> {
+        self.timer.take()
+    }
+
+    /// The GPU frame timer and the HUD, consuming the hooks (#313).
+    #[must_use]
+    pub fn into_parts(mut self) -> (Option<GpuFrameTimer>, Option<HudOverlay>) {
+        (self.timer.take(), self.hud.take())
+    }
+
     /// Shows `lines` in the HUD from the next frame (ignored without one).
     pub fn set_hud_lines(&mut self, lines: &[String]) {
         if let Some(h) = &mut self.hud {
@@ -424,6 +439,29 @@ mod tests {
         let mut n = 0;
         h.end_frame(&mut |_| n += 1);
         assert_eq!(n, 0);
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1 (#313): hooks without a timer
+    /// hand back none and stay as they were (`take_gpu_timer` twice,
+    /// `into_parts` empty); after a take, hooks frame without timing (no
+    /// end-of-frame submit). The hand-back of a real timer is exercised by
+    /// the render thread's device-loss path (`break_presenter`) in the
+    /// windowed device-loss test's debug-view scenario: a lib test cannot
+    /// build a second lavapipe device next to `gpu_timer`'s.
+    #[test]
+    fn hooks_hand_back_their_timer_and_parts() {
+        let mut h = DebugViewHooks::new(None, None);
+        assert!(h.take_gpu_timer().is_none());
+        assert!(h.take_gpu_timer().is_none());
+        assert!(h.is_empty() && h.gpu_timer().is_none());
+        h.begin_frame();
+        let mut n = 0;
+        h.end_frame(&mut |_| n += 1);
+        assert_eq!(n, 0, "an untimed frame submits nothing at its end");
+        let (timer, hud) = h.into_parts();
+        assert!(timer.is_none() && hud.is_none());
+        let (timer, hud) = DebugViewHooks::default().into_parts();
+        assert!(timer.is_none() && hud.is_none());
     }
 
     #[test]

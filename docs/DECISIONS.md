@@ -14808,3 +14808,43 @@ change into #328's PR (loses the separate issue and its history).
 **Rationale:** GitHub expands the matrix, removes the `exclude` combinations, and only then applies `include`. An `include` entry that no longer matches any remaining combination is added back as a new combination. With `include: {leg: intel, os: macos-26-intel}` the excluded Intel leg therefore returned on pull requests: PR #366 `web` run 47576470779 (event pull_request) ran job 145854091157 `web-build-macos (intel, macos-26-intel)`, against the design (Intel only on push to main, the weekly schedule and dispatch). The same applied to arm64 on the schedule. The old tests passed because they evaluated `exclude` by hand and read `include` only for the `os` value.
 
 **Alternatives:** Keeping `include` and excluding on `os` as well (rejected: `include` still re-adds entries that match nothing, so it stays fragile). A job-level `if:` on the leg (rejected: leaves a skipped job in the PR checks list and moves the rule away from the matrix). Computing the matrix in the `changes` job with `fromJSON` (rejected: more moving parts for two legs).
+
+## #313 KP-142 (tester) — Per-window device-loss evidence: margin and pure predicate
+
+**Decision:** After each forced loss the presenter-thread scenario requires every role's `presented_for(role)` to rise by at least `FRAMES_AFTER_LOSS` (5) beyond its value in the stats snapshot taken when the loss was counted, as the `also` condition of the existing bound (`REBUILD_ITERATIONS + FRAMES_AFTER_LOSS` render iterations). The predicate is the pure `every_window_advanced(now, lost, need) -> Result<(), String>` (built on `roles_advanced`); it names the dark role with its counts at the loss and after, and rejects a count that went down. `predicate_self_checks()` runs first in `run()`, before any window exists, with synthetic `StatsSnapshot { window_presented, ..default }` cases: Playfield, Backglass or Score flat is rejected, one short of `need` is rejected, exactly `need` on all three passes, a decreased count is rejected. The warm-up requires each role at least `SECONDARY_HANDOFFS` (playfield positive), and monotonicity is asserted across each snapshot (warm, loss counted, recovered). The playfield-only scenario also requires `presented_for(Playfield)` to rise by `FRAMES_AFTER_LOSS`. The API matched the brief as written (`window_presented`, `presented_for`); no mismatch was found at write time, but the Implementer's code had not landed in the working tree when this was written, so it was not yet compiled.
+
+**Rationale:** A presenter thread has at most `HANDOFF_SLOTS` = 3 frames queued from before the loss, so a window that stays dark gains at most 3 after the loss is counted, below 5: the margin separates a dark window from a draining queue without a new constant. Counts only, no clocks (R6).
+
+**Alternatives:** Requiring only more than 3 (rejected: ties the test to a queue depth). Asserting the sum of the roles equals `render_presented` (rejected: not guaranteed by the brief).
+
+## #313 KP-142 — Per-window present counter: delta feeding and banking at the join
+
+**Decision:** `OrchestratorStats` keeps one `AtomicU64` per window role (`window_presented`, the only thing `snapshot()` reads) plus a render-thread-only base per role (`presenter_seen`). Every render-loop frame adds the direct presents of that frame (a `SurfaceStatus::Presented` of a slot the render thread presents itself; a presenter-thread slot's `Presented` is a hand-off and counts nothing here). Every render-loop iteration (also one that draws nothing) reads the current presenter threads' `presented` totals per role without allocating (`AppSurfaces::presenter_presented`, `SurfaceSet::presenter_thread_frames_by_role`) and adds only the rise since the base. When a presenter is dissolved (`break_presenter`), the threads' final totals are read after the stop/join (`SurfaceRecovery::presenter_presented`, filled by `AppSurfaces::into_sources` and, for the debug view, by the new `SurfaceSet::dissolve`), the rise past the base is added, and the base is reset to 0, so the rebuilt presenter's fresh `HandoffStats` count on from the bank. A total that falls without a rebuild (a thread replaced) adds nothing and becomes the base.
+
+**Rationale:** One atomic per role read by the snapshot can never be observed falling (a bank-plus-live pair of atomics read without a lock can, for one read, either double count or drop the live part); each presented frame is added exactly once (as a rise or as the final remainder), including frames presented between the last per-frame read and the join. No allocation, mutex or I/O per frame.
+
+**Alternatives:** Storing bank and live totals separately and summing in `snapshot()` (rejected: a torn read can show a value that later falls). Counting hand-offs (rejected by the brief: a hand-off is not a present). Calling `presenter_stats()` per frame (rejected: it allocates a `Vec`).
+
+## #313 KP-142 — Per-window arrays are indexed Playfield 0, Backglass 1, Score 2
+
+**Decision:** `StatsSnapshot::window_presented: [u64; 3]` and `SurfaceRecovery::presenter_presented: [u64; 3]` are indexed by the crate-private `present::role_index` (Playfield 0, Backglass 1, Score 2, the order of `SurfaceRole`'s variants); `StatsSnapshot::presented_for(role)` reads one entry. Several windows of one role (not produced by today's topologies) add up in their role's entry.
+
+**Rationale:** The shape the brief fixed; a fixed array keeps `StatsSnapshot` `Copy + Eq + Default` and needs no allocation. Summing a repeated role keeps the counter defined for any topology.
+
+**Alternatives:** A per-window (index) array (rejected: the window count is not fixed and the tests name roles).
+
+## #313 KP-142 — DebugViewHooks hands its timer back with both `take_gpu_timer` and `into_parts`
+
+**Decision:** `DebugViewHooks` gains `take_gpu_timer(&mut self) -> Option<GpuFrameTimer>` (the HUD stays, later frames are untimed) and `into_parts(self) -> (Option<GpuFrameTimer>, Option<HudOverlay>)`. The private `RenderDebugHooks` wrapper in threads.rs is deleted; the render thread holds an `Option<DebugViewHooks>` built by the private `render_debug_hooks` (as `debug_view_hooks`, but leaving a profiler no timer took in place), and `break_presenter` takes the timer back with `take_gpu_timer` then `GpuFrameTimer::into_profiler`. The frame-hook order is `DebugViewHooks`' own, identical to the old wrapper's (timer collect + begin, bracket on submit, HUD overlay on the playfield, timer end last). The unit test of the hand-back covers hooks without a timer only: a timer needs a GPU device and the `pin_app` lib tests may not build a second lavapipe device next to `gpu_timer`'s; the path with a timer runs in the windowed debug-view device-loss scenario.
+
+**Rationale:** `take_gpu_timer` is what the device-loss path needs (it matches `AppSurfaces::take_gpu_timer`); `into_parts` is the by-value form for callers that discard the hooks. Both are one line each.
+
+**Alternatives:** Keeping `RenderDebugHooks` (rejected by the brief). Only one of the two methods (either would do; both cost nothing).
+
+## #313 KP-142 — Named `LostSurface` and `DissolvedSet` in pin_render::gpu (optional item done)
+
+**Decision:** The lost-surface tuple of `SurfaceSet::into_sources` / `try_new` is now the public struct `LostSurface { window, role, keep_alive }`, re-exported from `pin_render::gpu`. `SurfaceSet::dissolve(self) -> DissolvedSet { sources, lost, presenter_frames }` is the same dissolution with each presenter thread's `presented` total read after it stopped; `into_sources` keeps its two-element signature and delegates to it.
+
+**Rationale:** The debug view needs its threads' final totals after the join for the per-window counter; a new method keeps `into_sources`' callers (including `pin_render`'s `gpu_window` test, outside this unit's paths) unchanged. No edit outside the owned paths was needed.
+
+**Alternatives:** Adding a third element to `into_sources`' tuple (rejected: breaks callers outside the owned paths). Reading the totals before the stop (rejected by the brief: frames presented before the join would be lost).
