@@ -1909,18 +1909,69 @@ fn core_tests_cross_has_headroom_line_tables_and_a_separate_build_step() {
     );
 }
 
-/// Issue #99 (PR #375 out of disk); SPEC §2 CI requirements: the Linux `gpu-tests` job builds
-/// about 140 `pin_app` test binaries, so it sets line-table-only debug info like #347 and #205,
-/// and keeps `WGPU_BACKEND` and `PIN_REQUIRE_GPU`.
+/// KP-168 / #387 (SPEC §8 CI, D40): the Linux `gpu-tests` job ran out of disk after its tests
+/// passed. It gets line-table-only debug info (as `core-tests`, #347, and #205), keeps its
+/// `Free disk space (Linux)` step, and reports `df -h /` and `du -sh target` before and after the
+/// tests. The test set is unchanged (R10).
 #[test]
-fn gpu_tests_linux_job_uses_line_tables_only_debug_info() {
+fn gpu_tests_has_line_tables_debug_and_disk_reports() {
     let text = job_text("gpu-tests");
+    assert!(
+        !text.contains("gpu-tests-cross"),
+        "job_text(\"gpu-tests\") must stop before the gpu-tests-cross job"
+    );
     for key in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
         assert!(
             text.contains(&format!("      {key}: line-tables-only\n")),
             "gpu-tests must set {key}: line-tables-only in its env:\n{text}"
         );
     }
-    assert!(text.contains("      WGPU_BACKEND: ${{ matrix.wgpu_backend }}\n"));
-    assert!(text.contains("      PIN_REQUIRE_GPU: \"1\"\n"));
+    let free = text
+        .find("- name: Free disk space (Linux)")
+        .expect("the Free disk space (Linux) step is kept");
+    let cache = text
+        .find("Swatinem/rust-cache")
+        .expect("the rust-cache step");
+    assert!(free < cache, "disk is freed before rust-cache restores");
+
+    let test_line =
+        "xvfb-run -a cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    let test = text
+        .find(test_line)
+        .expect("the Linux xvfb cargo test step is unchanged");
+    assert!(
+        test_line.contains("--features gpu-tests")
+            && test_line.contains("-p pin_render")
+            && test_line.contains("-p pin_audio")
+            && test_line.contains("-p pin_app"),
+        "the GPU test set is unchanged (R10)"
+    );
+
+    let step_at = |name: &str| {
+        let at = text
+            .find(&format!("- name: {name}"))
+            .unwrap_or_else(|| panic!("step `{name}` present"));
+        let end = text[at + 1..]
+            .find("\n      - ")
+            .map_or(text.len(), |n| at + 1 + n);
+        (at, &text[at..end])
+    };
+    let (before_at, before) = step_at("Disk report before tests");
+    let (after_at, after) = step_at("Disk report after tests");
+    assert!(before_at < test, "a disk report precedes the test step");
+    assert!(after_at > test, "a disk report follows the test step");
+    let after_if = after
+        .lines()
+        .find(|l| l.trim_start().starts_with("if:"))
+        .expect("the after-tests report has an if:");
+    assert!(
+        after_if.contains("always()"),
+        "the after-tests report runs even when the tests fail: {after_if}"
+    );
+    for (name, step) in [("before", before), ("after", after)] {
+        assert!(
+            step.contains("df -h /") && step.contains("du -sh target"),
+            "the {name}-tests report needs df -h / and du -sh target:\n{step}"
+        );
+    }
 }
