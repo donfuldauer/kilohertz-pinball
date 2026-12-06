@@ -1699,3 +1699,106 @@ fn req_vis_001_validator_plastic_ramp_details() {
     assert_eq!(moved("visual:wire_p#flap", b0, 5.0e-3), want);
     assert!(moved("visual:wire_p#floor", n0, 0.2e-3).is_empty());
 }
+
+/// The wireform of issue #382's minimal failing input of
+/// `req_vis_001_random_wireforms_follow_the_rails` (built exactly as the
+/// property builds it), with its tube style.
+fn issue_382_wire() -> (SplineDef, ResolvedPart) {
+    let turns: [f32; 17] = [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.293_434_5,
+        0.203_533_26,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ];
+    let steps: [f32; 17] = [
+        25.0, 25.0, 66.692_16, 25.0, 25.0, 62.993_48, 73.9553, 43.507_91, 43.341_04, 54.201_424,
+        72.558_044, 25.0, 25.0, 67.709_53, 25.0, 25.0, 25.0,
+    ];
+    let rises: [f32; 17] = [
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        -3.741_064_3,
+        5.248_145_6,
+        5.864_428,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+        0.0,
+    ];
+    let rolls: Vec<f32> = vec![
+        -36.820_053,
+        10.362_515,
+        -35.632_668,
+        15.475_098,
+        16.879_211,
+        10.247_551,
+        -1.278_030_9,
+        8.966_606,
+        -31.285_578,
+        35.616_684,
+        -12.058_272,
+        -0.356_823,
+        15.068_472,
+        31.266_726,
+        27.841_915,
+        37.959_02,
+        2.820_672_3,
+    ];
+    let mut p = [250.0f32, 300.0, 60.0];
+    let mut a = 1.2f32;
+    let mut points = Vec::new();
+    for i in 0..17 {
+        points.push(p);
+        a += turns[i];
+        p = [
+            p[0] + steps[i] * libm::cosf(a),
+            p[1] + steps[i] * libm::sinf(a),
+            p[2] + rises[i],
+        ];
+    }
+    let def = wire("rnd", points, 33.688_63, Some(rolls));
+    let part = wire_part(StyleFields {
+        tube_radius: Some(3.786_646_4),
+        tube_sides: Some(8),
+        ..StyleFields::default()
+    });
+    (def, part)
+}
+
+/// REQ-VIS-001 (issue #382 regression): the minimal failing input of the
+/// random-wireform property (a fast roll swing on a straight run between
+/// two turns) keeps every ring centre and every chord midpoint of both
+/// tubes within 0.5 mm of the rails, with the ring count uncapped.
+#[test]
+fn req_vis_001_issue_382_chord_midpoint_regression() {
+    let (def, part) = issue_382_wire();
+    let out = wireform_visual(&def, Some(&part), None, &empty_scene()).unwrap();
+    assert_eq!(out[0].name, "visual:rnd");
+    let wf = wire_model(&def).unwrap();
+    let cap = (MAX_PART_VERTICES - MAX_SUPPORTS * 48) / (2 * 8);
+    let uncapped = rail_params(&wf, 4.5e-4, cap).is_some();
+    assert!(uncapped, "the issue #382 input fits the budget at 0.45 mm");
+    let worst = check_tubes(&def, &out[0], 8, 3.786_646_4e-3, uncapped);
+    assert!(worst <= TOL, "{worst}");
+}
