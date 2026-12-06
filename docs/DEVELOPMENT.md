@@ -628,12 +628,25 @@ stamp into a parallel side ring of `u64` (`INPUT_RING_CAPACITY + 4` slots, so it
 while the input ring has room): it checks the input ring has room, pushes the stamp, then the
 event. The sim thread's trace writer (`SimTraceWriter::set_receipt_stamps`) pops one stamp per
 delivered event (buttons and axes), after the event, so the stamp is always there; `InputEvent`
-is unchanged and the pop is allocation-, lock- and I/O-free. Three columns are appended after
+is unchanged and the pop is allocation-, lock- and I/O-free. That receipt stamp (t0) is only a
+lower bound on when the sim could see the event (a main-thread pre-emption between the clock read
+and the push can span a tick's drain), so since #374 (DECISIONS.md "#374 — First eligible tick
+uses a post-push publish stamp (KP-159)") the forwarder also reads the clock after the event push
+and pushes that publish stamp (t1) into a second side ring of the same capacity
+(`EventForwarder::take_publish_stamps` → `SimTraceWriter::set_publish_stamps`): the order is
+stamp t0, event, stamp t1, one t1 per event sent (a retained release's retry too); a full input
+ring takes neither, and a full publish ring (never expected) drops t1 rather than block. The
+writer pops one t1 per delivered event and computes the first eligible tick from it. An event the
+sim pops before its t1 is pushed is first eligible in its applying tick and its t1 is owed: it is
+discarded before the next event's t1 is popped (at most one is owed at a time). `received_sdl_ns`
+stays t0, the forwarding / engine split of check a is unchanged, and t1 is not a column (a row
+still has 20 fields). Three columns are appended after
 `frames_to_photon` (every earlier column keeps its name and position; a row had 19 fields until
 #148 appended `coil_tick` as the 20th):
 `received_sdl_ns` (the stamp; `sdl_ts_ns` when there is no stamp source or the side ring is
 unexpectedly empty), `first_eligible_tick` (the first executed tick whose true drain, the SDL
-clock read when it started, is not before `received_sdl_ns` and whose end is not before
+clock read when it started, is not before the publish stamp t1 (`received_sdl_ns` without a
+publish-stamp source) and whose end is not before
 `sdl_ts_ns`; at most `apply_tick`; a `stall = 1` row's drain columns carry the stall window, the
 rule uses each tick's true drain) and `buffer_deferred` (`1` when `first_eligible_tick <
 apply_tick` and every executed tick from it to `apply_tick - 1` delivered the full per-tick input
