@@ -11,6 +11,12 @@
 //   PIN_WEB_BIN       directory of the native release binaries
 //                     (pin_web_headless, pin_web_probes, pin_web_fixtures);
 //                     default $CARGO_TARGET_DIR/release (built when missing).
+//   PIN_WEB_GOLDENS   golden mode of parity_node.mjs (#184 KP-090): directory
+//                     of the committed compact goldens (CI:
+//                     crates/pin_web/tests/fixtures/goldens); each case's
+//                     module digest text is compared with <dir>/<case>.golden
+//                     and the native pin_web_headless is not run. Unset: the
+//                     native comparison (unchanged).
 //   CARGO_TARGET_DIR  default <repo>/target.
 import { existsSync, readFileSync } from 'node:fs';
 import { spawnSync } from 'node:child_process';
@@ -71,6 +77,64 @@ export function native(bin, args) {
     process.exit(1);
   }
   return r.stdout;
+}
+
+/// The fixture writer only (golden mode, #184 KP-090): `pin_web_fixtures`
+/// writes bundles and recordings and replays nothing, so a host build of it
+/// does not bring native replay numerics into the comparison. Built when
+/// missing (`cargo build --release -p pin_web --bin pin_web_fixtures`).
+export function ensureFixtureWriter() {
+  if (existsSync(path.join(FIXTURES, 'cases.txt')) || existsSync(path.join(BIN, 'pin_web_fixtures'))) return;
+  const r = run('cargo', ['build', '--release', '-p', 'pin_web', '--bin', 'pin_web_fixtures'], { cwd: REPO, stdio: 'inherit' });
+  if (r.status !== 0) {
+    console.log('FAIL cargo build --release -p pin_web --bin pin_web_fixtures');
+    process.exit(1);
+  }
+}
+
+/// FNV-1a 64 of `bytes` as 16 lower-case hex digits (BigInt arithmetic;
+/// the rule of `pin_sim::hash::fnv1a64`).
+export function fnv1a64Hex(bytes) {
+  const prime = 0x100000001b3n;
+  const mask = 0xffffffffffffffffn;
+  let h = 0xcbf29ce484222325n;
+  for (let i = 0; i < bytes.length; i++) {
+    h ^= BigInt(bytes[i]);
+    h = (h * prime) & mask;
+  }
+  return h.toString(16).padStart(16, '0');
+}
+
+/// The compact golden of a digest text (`pin_web::fixtures::compact_golden`):
+/// `ticks=<lines - 1>\nlast=<last line>\nfnv=<FNV-1a 64 of the UTF-8 bytes>\n`,
+/// where the lines are those of Rust's `str::lines` (a final newline does
+/// not start another line; a `\r` before `\n` is not part of the line).
+export function compactGolden(text) {
+  const lines = text.split('\n');
+  if (lines.length > 0 && lines[lines.length - 1] === '') lines.pop();
+  const n = lines.length;
+  const last = n > 0 ? lines[n - 1].replace(/\r$/, '') : '';
+  return `ticks=${Math.max(n - 1, 0)}\nlast=${last}\nfnv=${fnv1a64Hex(new TextEncoder().encode(text))}\n`;
+}
+
+/// Compares the module's digest text of case `name` with
+/// `<dir>/<name>.golden`; on a difference prints
+/// `FAIL <name>: golden mismatch` with got and want and exits 1. Returns
+/// the tick count.
+export function compareGolden(dir, name, moduleText) {
+  const file = path.join(dir, `${name}.golden`);
+  if (!existsSync(file)) {
+    console.log(`FAIL ${name}: no golden ${file}`);
+    process.exit(1);
+  }
+  const want = readFileSync(file, 'utf8');
+  const got = compactGolden(moduleText);
+  if (got !== want) {
+    console.log(`FAIL ${name}: golden mismatch (${file})\n  got:  ${got.trimEnd().split('\n').join(' | ')}` +
+      `\n  want: ${want.trimEnd().split('\n').join(' | ')}`);
+    process.exit(1);
+  }
+  return Number(got.split('\n')[0].slice('ticks='.length));
 }
 
 /// The fixtures directory (written by pin_web_fixtures when missing).

@@ -27,9 +27,13 @@
 //!   configuration), so both secondary windows are drawn through presenter
 //!   threads. After each of two forced losses the run counts the loss and the
 //!   rebuild and checks, within the same iteration bound as the playfield-only
-//!   scenario, that frames are presented again and that the render thread
-//!   hands frames to the secondary surfaces again (`render_presented` counts a
-//!   presenter-thread hand-off as a present; see the API note below).
+//!   scenario, that frames are presented again, that the render thread hands
+//!   frames to the secondary surfaces again (`render_presented` counts a
+//!   presenter-thread hand-off as a present) and, per window (#313), that the
+//!   per-role presented count of each of the playfield, the backglass and the
+//!   score window has risen by at least `FRAMES_AFTER_LOSS` beyond its value
+//!   when the loss was counted, so one window that stays dark fails the run.
+//!   Pure self-checks of that predicate run first, before any window exists.
 //! * **Debug presenter with GPU frame timing** (SPEC §4 Subphase 1.4
 //!   deliverable 1, SPEC §4 Subphase 7.1 deliverable 1): the render thread
 //!   with no table (the debug view), a present profiler and the profiler HUD.
@@ -42,11 +46,11 @@
 //!   adapter"; adapters with it carry the timed evidence (lavapipe on every
 //!   PR, WARP and Metal where available on main).
 //!
-//! API note (reported by the #232 Independent Tester): `StatsSnapshot` has no
-//! per-window counters, so the presenter-thread scenario can show only that
-//! secondary hand-offs resume (in aggregate) and that every window is still
-//! held by a surface after each rebuild (its guard count), not which
-//! presenter thread presented which frame.
+//! Per-window evidence (#313): `StatsSnapshot::window_presented` and
+//! `StatsSnapshot::presented_for` count the frames each window role actually
+//! presented (a presenter thread's own presents, not hand-offs), monotonic
+//! across rebuilds. The aggregate hand-off check and the guard-count checks
+//! of #232 are kept beside them.
 
 mod support;
 
@@ -67,9 +71,12 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 use support::{greybox_bundle, on_big_stack};
 
-/// Counter polls (a `yield_now` and an SDL pump each) for any one wait (a
-/// count, not a duration: D8).
-const MAX_POLLS: u64 = 5_000_000;
+/// Hang guard and start-up budget: counter polls (a `yield_now` and an SDL
+/// pump each) for any one wait. It is a count (D8), not a requirement and
+/// NOT a wall-clock bound. Sized so the slowest observed WARP render
+/// start-up (about 1.8 s, 70-100 % of the former 5_000_000 guard) fits with
+/// ample margin; see DECISIONS.md `#384 KP-162`.
+const MAX_POLLS: u64 = 50_000_000;
 
 /// Frames presented before the first forced loss.
 const WARM_UP_FRAMES: u64 = 10;
@@ -145,19 +152,45 @@ fn wait_for(
     what: &str,
     done: impl Fn(&StatsSnapshot) -> bool,
 ) -> StatsSnapshot {
+    wait_for_polls(threads, pump, what, done).0
+}
+
+/// [`wait_for`] that also returns the polls used (printed so drift in
+/// start-up cost is visible).
+fn wait_for_polls(
+    threads: &Threads,
+    pump: &mut sdl3::EventPump,
+    what: &str,
+    done: impl Fn(&StatsSnapshot) -> bool,
+) -> (StatsSnapshot, u64) {
+    wait_for_diag(threads, pump, what, done, |_| String::new())
+}
+
+/// [`wait_for_polls`] whose timeout panic also carries `why(last stats)` (for
+/// example the window that stayed dark).
+fn wait_for_diag(
+    threads: &Threads,
+    pump: &mut sdl3::EventPump,
+    what: &str,
+    done: impl Fn(&StatsSnapshot) -> bool,
+    why: impl Fn(&StatsSnapshot) -> String,
+) -> (StatsSnapshot, u64) {
     let mut s = threads.stats();
-    for _ in 0..MAX_POLLS {
+    for polls in 0..MAX_POLLS {
         if done(&s) {
-            return s;
+            return (s, polls);
         }
         while pump.poll_event().is_some() {}
         std::thread::yield_now();
         s = threads.stats();
     }
     if done(&s) {
-        return s;
+        return (s, MAX_POLLS);
     }
-    panic!("[device_loss_window] {what}: not reached within {MAX_POLLS} polls; stats {s:?}");
+    panic!(
+        "[device_loss_window] {what}: not reached within {MAX_POLLS} polls; {} stats {s:?}",
+        why(&s)
+    );
 }
 
 /// Forces loss number `n` and checks the counted recovery. Returns the
@@ -168,7 +201,118 @@ fn force_loss_and_recover(
     flag: &AtomicBool,
     n: u64,
 ) -> StatsSnapshot {
-    force_loss_and_recover_with(threads, pump, flag, n, "frames", |_| {}, |_, _| true).1
+    // #313: the playfield's own presented count also rises again.
+    force_loss_and_recover_with(
+        threads,
+        pump,
+        flag,
+        n,
+        "frames and playfield presents",
+        |_| {},
+        |now, lost| roles_advanced(now, lost, FRAMES_AFTER_LOSS, &[SurfaceRole::Playfield]),
+    )
+    .1
+}
+
+/// SPEC §4 Subphase 6.0 deliverable 1, D19 (#313): every role in `roles` has
+/// presented at least `need` more frames in `now` than in `lost` (the stats
+/// when the loss was counted), and no role's count went down. `Err` names the
+/// first dark (or regressed) role with its counts at the loss and after.
+fn roles_advanced(
+    now: &StatsSnapshot,
+    lost: &StatsSnapshot,
+    need: u64,
+    roles: &[SurfaceRole],
+) -> Result<(), String> {
+    for &role in roles {
+        let (at_loss, after) = (lost.presented_for(role), now.presented_for(role));
+        if after < at_loss {
+            return Err(format!(
+                "window {role:?} presented count went down: {at_loss} at the loss, {after} after"
+            ));
+        }
+        if after - at_loss < need {
+            return Err(format!(
+                "window {role:?} stayed dark: {at_loss} presented at the loss, {after} after \
+                 (need at least {need} more)"
+            ));
+        }
+    }
+    Ok(())
+}
+
+/// [`roles_advanced`] for all three window roles (D19: playfield, backglass
+/// and score window each present again after a loss).
+fn every_window_advanced(
+    now: &StatsSnapshot,
+    lost: &StatsSnapshot,
+    need: u64,
+) -> Result<(), String> {
+    roles_advanced(now, lost, need, &ALL_ROLES)
+}
+
+/// Every window role, in `window_presented` index order.
+const ALL_ROLES: [SurfaceRole; 3] = [
+    SurfaceRole::Playfield,
+    SurfaceRole::Backglass,
+    SurfaceRole::Score,
+];
+
+/// SPEC §4 Subphase 6.0 deliverable 1 (#313): no role's presented count is
+/// lower in `now` than in `prev` (a rebuild never resets it).
+fn assert_monotonic(prev: &StatsSnapshot, now: &StatsSnapshot, what: &str) {
+    for role in ALL_ROLES {
+        assert!(
+            now.presented_for(role) >= prev.presented_for(role),
+            "{what}: window {role:?} presented count went down ({} -> {}): {now:?}",
+            prev.presented_for(role),
+            now.presented_for(role)
+        );
+    }
+}
+
+/// A snapshot with the given per-role presented counts and nothing else.
+fn counts(window_presented: [u64; 3]) -> StatsSnapshot {
+    StatsSnapshot {
+        window_presented,
+        ..StatsSnapshot::default()
+    }
+}
+
+/// SPEC §4 Subphase 6.0 deliverable 1, D19 (#313): the pure predicate rejects
+/// a window that stays dark (shows the test's power, before any window is
+/// created), accepts exactly `need` more on every window, and rejects a
+/// count that went down.
+fn predicate_self_checks() {
+    let need = FRAMES_AFTER_LOSS;
+    let lost = counts([10, 20, 30]);
+    assert_eq!(
+        every_window_advanced(&counts([15, 25, 35]), &lost, need),
+        Ok(())
+    );
+    assert_eq!(
+        every_window_advanced(&counts([99, 99, 99]), &lost, need),
+        Ok(())
+    );
+    for (flat, name) in [(0usize, "Playfield"), (1, "Backglass"), (2, "Score")] {
+        let mut now = [15, 25, 35];
+        now[flat] = lost.window_presented[flat];
+        let err = every_window_advanced(&counts(now), &lost, need)
+            .expect_err("a window that stays flat must be rejected");
+        assert!(err.contains(name) && err.contains("dark"), "{err}");
+        // One short of `need` is still dark.
+        now[flat] = lost.window_presented[flat] + need - 1;
+        assert!(every_window_advanced(&counts(now), &lost, need).is_err());
+    }
+    let err = every_window_advanced(&counts([15, 19, 35]), &lost, need)
+        .expect_err("a count that went down must be rejected");
+    assert!(
+        err.contains("Backglass") && err.contains("went down"),
+        "{err}"
+    );
+    // Only the other windows may not mask a dark one in the aggregate.
+    assert!(every_window_advanced(&counts([100, 20, 100]), &lost, need).is_err());
+    println!("[device_loss_window] predicate self-checks ok");
 }
 
 /// [`force_loss_and_recover`] with a further recovery condition `also(now,
@@ -183,7 +327,7 @@ fn force_loss_and_recover_with(
     n: u64,
     also_what: &str,
     on_lost: impl FnOnce(&StatsSnapshot),
-    also: impl Fn(&StatsSnapshot, &StatsSnapshot) -> bool,
+    also: impl Fn(&StatsSnapshot, &StatsSnapshot) -> Result<(), String>,
 ) -> (StatsSnapshot, StatsSnapshot) {
     let before = threads.stats();
     assert_eq!(before.device_losses, n - 1, "{before:?}");
@@ -197,10 +341,14 @@ fn force_loss_and_recover_with(
     println!(
         "[device_loss_window] loss {n} counted at render iteration {i0}, frame {f0}: {lost:?}"
     );
-    let back = wait_for(threads, pump, &format!("{also_what} after loss {n}"), |s| {
-        (s.render_frames >= f0 + FRAMES_AFTER_LOSS && also(s, &lost)) || s.gpu_error
-    });
-    println!("[device_loss_window] after loss {n}: {back:?}");
+    let (back, back_polls) = wait_for_diag(
+        threads,
+        pump,
+        &format!("{also_what} after loss {n}"),
+        |s| (s.render_frames >= f0 + FRAMES_AFTER_LOSS && also(s, &lost).is_ok()) || s.gpu_error,
+        |s| also(s, &lost).err().unwrap_or_default(),
+    );
+    println!("[device_loss_window] after loss {n} ({back_polls} polls): {back:?}");
     assert!(
         !back.gpu_error,
         "loss {n}: the render thread gave up: {back:?}"
@@ -219,7 +367,9 @@ fn force_loss_and_recover_with(
         !flag.load(Ordering::Acquire),
         "the render thread did not clear the force flag"
     );
-    assert!(also(&back, &lost), "loss {n}: {also_what}: {back:?}");
+    if let Err(e) = also(&back, &lost) {
+        panic!("loss {n}: {also_what}: {e}: {back:?}");
+    }
     (lost, back)
 }
 
@@ -259,6 +409,7 @@ fn main() {
 /// rebuilds and presents again within a bounded number of render
 /// iterations, twice, and shuts down cleanly.
 fn run() -> pin_testmain::Outcome {
+    predicate_self_checks();
     assert_eq!(MAX_DEVICE_REBUILD_ATTEMPTS, 3, "rebuild budget per loss");
     let sdl = sdl3::init().expect("SDL_Init (a missing display is a failure here)");
     let video = sdl.video().expect("SDL video");
@@ -306,19 +457,21 @@ fn run() -> pin_testmain::Outcome {
     let threads = spawn_threads(cfg).expect("spawn");
 
     // a. Warm-up (a missing adapter shows as gpu_error: a failure here).
-    let warm = wait_for(&threads, &mut pump, "warm-up", |s| {
+    let (warm, warm_polls) = wait_for_polls(&threads, &mut pump, "warm-up", |s| {
         s.render_frames >= WARM_UP_FRAMES || s.gpu_error
     });
-    println!("[device_loss_window] warm: {warm:?}");
+    println!("[device_loss_window] warm ({warm_polls} polls): {warm:?}");
     assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
     assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
     assert_eq!(warm.device_losses, 0, "{warm:?}");
     assert_eq!(warm.device_rebuilds, 0, "{warm:?}");
 
     // b. First forced loss.
-    force_loss_and_recover(&threads, &mut pump, &flag, 1);
+    let first = force_loss_and_recover(&threads, &mut pump, &flag, 1);
+    assert_monotonic(&warm, &first, "playfield-only loss 1");
     // c. Second forced loss on the same run.
     let last = force_loss_and_recover(&threads, &mut pump, &flag, 2);
+    assert_monotonic(&first, &last, "playfield-only loss 2");
     println!("[device_loss_window] final stats {last:?}");
     screenshot(&threads, &mut pump, last.render_frames);
 
@@ -428,20 +581,35 @@ fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Event
 
     // Warm-up: frames presented and the secondary surfaces handed frames.
     let start = threads.stats();
-    let warm = wait_for(&threads, pump, "presenter warm-up", |s| {
-        (s.render_frames >= WARM_UP_FRAMES && extra_presents(s, &start) >= SECONDARY_HANDOFFS)
+    let (warm, warm_polls) = wait_for_polls(&threads, pump, "presenter warm-up", |s| {
+        (s.render_frames >= WARM_UP_FRAMES
+            && extra_presents(s, &start) >= SECONDARY_HANDOFFS
+            && ALL_ROLES
+                .iter()
+                .all(|&r| s.presented_for(r) >= SECONDARY_HANDOFFS))
             || s.gpu_error
     });
-    println!("{tag} warm: {warm:?}");
+    println!("{tag} warm ({warm_polls} polls): {warm:?}");
     assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
     assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
     assert!(
         extra_presents(&warm, &start) >= SECONDARY_HANDOFFS,
         "the presenter-thread surfaces were never handed a frame: {warm:?}"
     );
+    // #313: every window presented before the first loss, so a loss cannot
+    // pass on a stale count.
+    assert!(warm.presented_for(SurfaceRole::Playfield) > 0, "{warm:?}");
+    for role in ALL_ROLES {
+        assert!(
+            warm.presented_for(role) >= SECONDARY_HANDOFFS,
+            "window {role:?} presented only {} frames before the first loss: {warm:?}",
+            warm.presented_for(role)
+        );
+    }
     assert_eq!(warm.device_losses, 0, "{warm:?}");
     assert_eq!(warm.device_rebuilds, 0, "{warm:?}");
     assert_guards_held(&guards, "warm-up");
+    let mut prev = warm;
 
     // Two forced losses on the same run (the budget resets after a success).
     for n in 1..=2u64 {
@@ -450,10 +618,33 @@ fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Event
             pump,
             &flag,
             n,
-            "frames and presenter-thread hand-offs",
+            "frames, presenter-thread hand-offs and per-window presents",
             |_| {},
-            |s, lost| extra_presents(s, lost) >= SECONDARY_HANDOFFS,
+            |s, lost| {
+                // SPEC §4 Subphase 6.0 deliverable 1, D19 (#313): each window
+                // (playfield, backglass, score) presents `FRAMES_AFTER_LOSS`
+                // more frames after the loss was counted. A presenter thread
+                // has at most `HANDOFF_SLOTS` (3) frames queued from before the
+                // loss, so a window that stays dark gains at most 3 < 5.
+                if extra_presents(s, lost) < SECONDARY_HANDOFFS {
+                    return Err(format!(
+                        "presenter-thread hand-offs {} < {SECONDARY_HANDOFFS}",
+                        extra_presents(s, lost)
+                    ));
+                }
+                every_window_advanced(s, lost, FRAMES_AFTER_LOSS)
+            },
         );
+        assert_monotonic(&prev, &lost, &format!("loss {n} counted"));
+        assert_monotonic(&lost, &back, &format!("after loss {n}"));
+        prev = back;
+        for role in ALL_ROLES {
+            println!(
+                "{tag} loss {n}: window {role:?} presented {} at the loss -> {} after",
+                lost.presented_for(role),
+                back.presented_for(role)
+            );
+        }
         println!(
             "{tag} after loss {n}: {} hand-offs to presenter-thread surfaces in {} iterations: {back:?}",
             extra_presents(&back, &lost),
@@ -555,11 +746,11 @@ fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
     let threads = spawn_threads(cfg).expect("spawn");
 
     // Warm-up: frames, and GPU-timed frames when the adapter can time them.
-    let warm = wait_for(&threads, pump, "debug view warm-up", |s| {
+    let (warm, warm_polls) = wait_for_polls(&threads, pump, "debug view warm-up", |s| {
         (s.render_frames >= WARM_UP_FRAMES && (!timed || gpu_samples(&reader) > 0)) || s.gpu_error
     });
     let warm_samples = gpu_samples(&reader);
-    println!("{tag} warm: {warm:?}; GPU-timed frames {warm_samples}");
+    println!("{tag} warm ({warm_polls} polls): {warm:?}; GPU-timed frames {warm_samples}");
     assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
     assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
     assert_eq!(warm.device_losses, 0, "{warm:?}");
@@ -580,7 +771,7 @@ fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
             n,
             "debug view frames",
             |_| at_loss.set(gpu_samples(&reader)),
-            |_, _| true,
+            |_, _| Ok(()),
         );
         assert_eq!(
             guard.strong_count(),

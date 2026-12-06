@@ -1312,7 +1312,11 @@ impl SurfaceSet {
                             return Err(Box::new((
                                 e,
                                 None,
-                                Some((src.window, role, src.keep_alive)),
+                                Some(LostSurface {
+                                    window: src.window,
+                                    role,
+                                    keep_alive: src.keep_alive,
+                                }),
                             )));
                         }
                     }
@@ -1347,14 +1351,24 @@ impl SurfaceSet {
     /// and hands its surface back; every renderer is dropped. Returns, in
     /// source order, each surface as a [`SurfaceSource`] with its window
     /// guard, its current viewports, logical size and pixel size, and
-    /// separately `(window, role, guard)` for every window whose surface
+    /// separately a [`LostSurface`] for every window whose surface
     /// could not be handed back (its presenter thread panicked, which drops
     /// the surface, or did not stop in time and was detached; it then drops
     /// the surface itself before its own guard clone). A surface stays
     /// configured on the old device until a new set configures it.
     pub fn into_sources(self) -> (Vec<SurfaceSource>, Vec<LostSurface>) {
+        let DissolvedSet { sources, lost, .. } = self.dissolve();
+        (sources, lost)
+    }
+
+    /// [`into_sources`](Self::into_sources) that also reports, per
+    /// presenter thread, the frames it presented over its life (#313),
+    /// read once the thread was stopped, so a per-window present count
+    /// kept across a device-loss rebuild loses none of its frames.
+    pub fn dissolve(self) -> DissolvedSet {
         let mut back = Vec::with_capacity(self.slots.len());
         let mut lost = Vec::new();
+        let mut presenter_frames = Vec::new();
         for slot in self.slots {
             let Slot {
                 window,
@@ -1373,7 +1387,11 @@ impl SurfaceSet {
                 Present::Direct { surface, .. } => Some(surface),
                 // `p` drops (with any surface a late thread leaves in its
                 // hand-back slot) while `keep_alive` is still held.
-                Present::Thread(mut p) => p.stop_and_take_surface(),
+                Present::Thread(mut p) => {
+                    let surface = p.stop_and_take_surface();
+                    presenter_frames.push((role, p.presented.load(Ordering::Acquire)));
+                    surface
+                }
             };
             match surface {
                 Some(surface) => back.push(SurfaceSource {
@@ -1384,10 +1402,18 @@ impl SurfaceSet {
                     pixel_size,
                     keep_alive,
                 }),
-                None => lost.push((window, role, keep_alive)),
+                None => lost.push(LostSurface {
+                    window,
+                    role,
+                    keep_alive,
+                }),
             }
         }
-        (back, lost)
+        DissolvedSet {
+            sources: back,
+            lost,
+            presenter_frames,
+        }
     }
 
     /// Windows currently minimised or hidden (their surfaces are not
@@ -1419,6 +1445,17 @@ impl SurfaceSet {
     /// the caller must sleep instead of spinning.
     pub fn frame_paced(&self, statuses: &[SurfaceStatus]) -> bool {
         paced_by(self.slots.iter().map(|s| s.role), statuses)
+    }
+
+    /// The frames each presenter thread presented so far, `(role,
+    /// presented)` in source order (#313). Reads one atomic per presenter
+    /// thread and allocates nothing, so the render loop may call it every
+    /// frame.
+    pub fn presenter_thread_frames_by_role(&self) -> impl Iterator<Item = (SurfaceRole, u64)> + '_ {
+        self.slots.iter().filter_map(|s| match &s.present {
+            Present::Thread(p) => Some((s.role, p.presented.load(Ordering::Acquire))),
+            Present::Direct { .. } => None,
+        })
     }
 
     /// Frames handed to presenter threads and presented by them, in total.
@@ -1758,9 +1795,34 @@ impl SurfaceSet {
     }
 }
 
-/// A window whose surface was lost: `(window, role, guard)`
-/// ([`SurfaceSet::try_new`], [`SurfaceSet::into_sources`]).
-type LostSurface = (usize, SurfaceRole, Option<WindowGuard>);
+/// A window whose surface was lost ([`SurfaceSet::try_new`],
+/// [`SurfaceSet::into_sources`]): its presenter thread could not be
+/// spawned, panicked (dropping the surface) or did not stop in time. The
+/// window's guard is kept so the window stays guarded.
+#[derive(Debug)]
+pub struct LostSurface {
+    /// Window index (as in the [`SurfaceSource`] it came from).
+    pub window: usize,
+    /// The window's primary role.
+    pub role: SurfaceRole,
+    /// The window guard (a clone of the one the thread held).
+    pub keep_alive: Option<WindowGuard>,
+}
+
+/// A dissolved [`SurfaceSet`] ([`SurfaceSet::dissolve`], #313): the
+/// surfaces handed back, the windows whose surface was lost, and the frames
+/// each presenter thread presented over its life.
+pub struct DissolvedSet {
+    /// Every surface handed back, in source order, as by
+    /// [`SurfaceSet::into_sources`].
+    pub sources: Vec<SurfaceSource>,
+    /// Every window whose surface could not be handed back.
+    pub lost: Vec<LostSurface>,
+    /// `(role, presented)` of every presenter thread, in source order:
+    /// the frames it presented, read after it was stopped (joined, or
+    /// detached after [`PRESENTER_JOIN_TIMEOUT`]).
+    pub presenter_frames: Vec<(SurfaceRole, u64)>,
+}
 
 /// Why [`SurfaceSet::try_new`] failed: the error, every source handed
 /// back and every window whose surface was lost.

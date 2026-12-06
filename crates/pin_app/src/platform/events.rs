@@ -38,9 +38,23 @@
 //! push (for a retained release, at the retry push that succeeded). The
 //! producer checks the input ring has room, pushes the stamp, then the
 //! event; the sim thread's trace writer pops the event, then its stamp, so
-//! a popped event's stamp is always there. A full input ring takes neither
-//! (the existing retain / drop rules apply). Without stamping nothing
-//! changes: no side ring, no clock read.
+//! a popped event's stamp is always there. That receipt stamp (t0) is the
+//! trace's `received_sdl_ns`, but only a lower bound on when the event
+//! became visible to the sim: the main thread can be pre-empted between
+//! the clock read and the event push (#374). So after the event push the
+//! producer reads the clock again and pushes this publish stamp (t1) into
+//! a second side ring ([`EventForwarder::take_publish_stamps`]): the order
+//! is stamp t0, event, stamp t1, exactly one t1 per event sent, and t1 is
+//! an upper bound on the event's publication. The sim thread's trace
+//! writer computes the first eligible tick from t1; it may pop an event
+//! before its t1 is pushed, and then owes that stamp (it discards it
+//! later, see [`SimTraceWriter::set_publish_stamps`]). A full publish ring
+//! (never expected, same capacity) drops t1 rather than block. A full
+//! input ring takes neither the event nor either stamp (the existing
+//! retain / drop rules apply). Without stamping nothing changes: no side
+//! ring, no clock read.
+//!
+//! [`SimTraceWriter::set_publish_stamps`]: crate::orchestrator::trace::SimTraceWriter::set_publish_stamps
 
 use super::INPUT_RING_CAPACITY;
 use super::input_router::{InputRouter, gamepad_button};
@@ -209,9 +223,12 @@ fn release_key(ev: &InputEvent) -> Option<ReleaseKey> {
 /// pop the stamp ring holds at most one stamp more than the input ring).
 pub const RECEIPT_STAMP_RING_CAPACITY: usize = INPUT_RING_CAPACITY + 4;
 
-/// The producer end of the receipt-stamp ring and the clock it reads.
+/// The producer ends of the receipt-stamp (t0) and publish-stamp (t1)
+/// rings and the clock they read.
 struct Stamper {
     ring: SpscProducer<u64>,
+    /// Publish stamps: the clock read after each event push (#374).
+    published: SpscProducer<u64>,
     clock: fn() -> u64,
 }
 
@@ -235,9 +252,11 @@ impl InputPath {
         }
     }
 
-    /// Pushes `ev` into the ring; with stamping, the stamp (the clock read
-    /// now) goes into the side ring first, and only when the input ring has
-    /// room (module docs). `false` when the ring took nothing.
+    /// Pushes `ev` into the ring; with stamping, the receipt stamp (the
+    /// clock read now) goes into the side ring first, and only when the
+    /// input ring has room, and after the event push the publish stamp (the
+    /// clock read again) goes into the publish ring (module docs). `false`
+    /// when the ring took nothing.
     fn send(&mut self, ev: InputEvent) -> bool {
         let Some(st) = self.stamper.as_mut() else {
             return self.ring.push(ev).is_ok();
@@ -250,6 +269,13 @@ impl InputPath {
         }
         let pushed = self.ring.push(ev).is_ok();
         debug_assert!(pushed, "input ring had room for the stamped event");
+        if pushed {
+            // The publish stamp (#374): read after the event is visible, so
+            // it bounds the event's publication from above. Never block: a
+            // full publish ring drops it (the trace writer treats a missing
+            // stamp as owed).
+            let _ = st.published.push((st.clock)());
+        }
         pushed
     }
 
@@ -315,6 +341,8 @@ pub struct EventForwarder {
     stamp_clock: Option<fn() -> u64>,
     /// The consumer end of the current stamp ring, until taken.
     stamp_rx: Option<SpscConsumer<u64>>,
+    /// The consumer end of the current publish-stamp ring, until taken.
+    publish_rx: Option<SpscConsumer<u64>>,
 }
 
 impl EventForwarder {
@@ -329,6 +357,7 @@ impl EventForwarder {
             menu: None,
             stamp_clock: None,
             stamp_rx: None,
+            publish_rx: None,
         }
     }
 
@@ -340,18 +369,27 @@ impl EventForwarder {
     /// [`take_receipt_stamps`](Self::take_receipt_stamps), and must be
     /// drained one stamp per event the sim pops
     /// ([`SimTraceWriter::set_receipt_stamps`](crate::orchestrator::trace::SimTraceWriter::set_receipt_stamps)).
-    /// Calling it again replaces the ring. Allocates the ring now; pushing
-    /// never allocates.
+    /// It also creates the publish-stamp ring (same capacity, #374): the
+    /// clock read again after each event push, handed out once by
+    /// [`take_publish_stamps`](Self::take_publish_stamps).
+    /// Calling it again replaces both rings. Allocates the rings now;
+    /// pushing never allocates.
     pub fn enable_receipt_stamps(&mut self, clock: fn() -> u64) {
         self.stamp_clock = Some(clock);
         self.install_stamp_ring(clock);
     }
 
-    /// A fresh stamp ring for the current input ring.
+    /// Fresh receipt- and publish-stamp rings for the current input ring.
     fn install_stamp_ring(&mut self, clock: fn() -> u64) {
         let (tx, rx) = pin_core::spsc::channel(RECEIPT_STAMP_RING_CAPACITY);
-        self.input.stamper = Some(Stamper { ring: tx, clock });
+        let (ptx, prx) = pin_core::spsc::channel(RECEIPT_STAMP_RING_CAPACITY);
+        self.input.stamper = Some(Stamper {
+            ring: tx,
+            published: ptx,
+            clock,
+        });
         self.stamp_rx = Some(rx);
+        self.publish_rx = Some(prx);
     }
 
     /// The consumer end of the receipt-stamp ring, once (`None` when
@@ -362,16 +400,30 @@ impl EventForwarder {
         self.stamp_rx.take()
     }
 
+    /// The consumer end of the publish-stamp ring (#374, REQ-LAT-004), once
+    /// (`None` when stamping is disabled or the consumer was already
+    /// taken). Each event pushed into the input ring is followed by one
+    /// publish stamp: the clock read right after the event push, an upper
+    /// bound on when the sim could first see the event (module docs). Hand
+    /// it to
+    /// [`SimTraceWriter::set_publish_stamps`](crate::orchestrator::trace::SimTraceWriter::set_publish_stamps).
+    /// After a [`replace_channels`](Self::replace_channels) the new ring's
+    /// consumer can be taken.
+    pub fn take_publish_stamps(&mut self) -> Option<SpscConsumer<u64>> {
+        self.publish_rx.take()
+    }
+
     /// Re-points the forwarder at new rings (the table browser restarts the
     /// engine threads on a table swap, issue #85): events forwarded after
     /// this call go to `input` and `window` only. The menu, the router (and
     /// its held inputs and gamepads), the registered windows and the
     /// counters are kept; the old producers are dropped, and so are any
     /// releases retained for the old ring (the simulation that saw their
-    /// presses is gone). With receipt stamping enabled a fresh stamp ring
-    /// is created for the new input ring (the old one, and an untaken old
-    /// consumer, are dropped); take its consumer with
-    /// [`take_receipt_stamps`](Self::take_receipt_stamps).
+    /// presses is gone). With receipt stamping enabled a fresh pair of
+    /// stamp rings is created for the new input ring (the old ones, and
+    /// untaken old consumers, are dropped); take their consumers with
+    /// [`take_receipt_stamps`](Self::take_receipt_stamps) and
+    /// [`take_publish_stamps`](Self::take_publish_stamps).
     pub fn replace_channels(
         &mut self,
         input: SpscProducer<InputEvent>,
@@ -1599,6 +1651,140 @@ mod tests {
             }
             assert_eq!(irx.len(), srx.len(), "lockstep after push {i}");
         }
+    }
+
+    thread_local! {
+        /// The probe clock's read counter (per test thread).
+        static PROBE_READS: std::cell::Cell<u64> = const { std::cell::Cell::new(0) };
+        /// The input-ring consumer the probe clock looks at (per test thread).
+        static PROBE_RING: std::cell::RefCell<Option<SpscConsumer<InputEvent>>> =
+            const { std::cell::RefCell::new(None) };
+    }
+
+    /// A fake stamp clock for the publish-stamp tests: each read returns
+    /// `reads * 1_000 + events in the probed input ring`, so a stamp is
+    /// strictly later than every earlier one and tells whether the event
+    /// was already in the ring when the clock was read.
+    fn probe_now() -> u64 {
+        let reads = PROBE_READS.with(|c| {
+            c.set(c.get() + 1);
+            c.get()
+        });
+        let queued = PROBE_RING.with(|r| r.borrow().as_ref().map_or(0, |rx| rx.len() as u64));
+        reads * 1_000 + queued
+    }
+
+    /// Pops one event from the probed input ring.
+    fn probe_pop() -> Option<InputEvent> {
+        PROBE_RING.with(|r| r.borrow_mut().as_mut().and_then(SpscConsumer::pop))
+    }
+
+    /// REQ-LAT-004 (#374): with stamping on, every event sent into the
+    /// input ring gets exactly one publish stamp t1, read and pushed after
+    /// the event (the clock already sees the event in the ring) and after
+    /// its receipt stamp t0 (`t1 > t0`); nothing is in the publish ring
+    /// before the send. The consumer is handed out once.
+    #[test]
+    fn req_lat_004_publish_stamp_follows_each_event() {
+        let (itx, irx) = channel(8);
+        let (wtx, _wrx) = channel(1);
+        PROBE_READS.with(|c| c.set(0));
+        PROBE_RING.with(|r| *r.borrow_mut() = Some(irx));
+        let mut f = EventForwarder::new(itx, wtx);
+        f.enable_receipt_stamps(probe_now);
+        let mut srx = f.take_receipt_stamps().unwrap();
+        let mut prx = f.take_publish_stamps().expect("a publish consumer");
+        assert!(f.take_publish_stamps().is_none(), "handed out once");
+        assert_eq!(prx.capacity(), RECEIPT_STAMP_RING_CAPACITY);
+        for (i, sc) in [Scancode::LShift, Scancode::RShift].into_iter().enumerate() {
+            assert_eq!(prx.len(), 0, "no publish stamp before the send");
+            f.forward(&key(true, sc, 10 + i as u64, false));
+            let ev = probe_pop().expect("the event");
+            assert_eq!(ev.timestamp_ns, 10 + i as u64);
+            let t0 = srx.pop().expect("t0");
+            let t1 = prx.pop().expect("t1");
+            assert_eq!(prx.pop(), None, "exactly one t1 per event");
+            assert!(t1 > t0, "t1 {t1} read after t0 {t0}");
+            assert_eq!(t0 % 1_000, 0, "t0 read before the event push");
+            assert_eq!(t1 % 1_000, 1, "t1 read after the event push");
+        }
+        // An ignored key sends nothing and stamps nothing.
+        f.forward(&key(true, Scancode::Q, 20, false));
+        assert_eq!((srx.len(), prx.len()), (0, 0));
+        PROBE_RING.with(|r| *r.borrow_mut() = None);
+    }
+
+    /// REQ-LAT-004 (#374): a full input ring takes neither the event nor
+    /// either stamp; the retained release's retry goes through the same
+    /// send and gets its own publish stamp, after the event.
+    #[test]
+    fn req_lat_004_full_ring_and_retry_publish_stamps() {
+        let (itx, irx) = channel(1);
+        let (wtx, _wrx) = channel(1);
+        PROBE_READS.with(|c| c.set(0));
+        PROBE_RING.with(|r| *r.borrow_mut() = Some(irx));
+        let mut f = EventForwarder::new(itx, wtx);
+        f.enable_receipt_stamps(probe_now);
+        let mut srx = f.take_receipt_stamps().unwrap();
+        let mut prx = f.take_publish_stamps().unwrap();
+        f.forward(&key(true, Scancode::LShift, 10, false));
+        assert_eq!((srx.len(), prx.len()), (1, 1));
+        // Ring full: a press is dropped, a release retained; no stamps.
+        f.forward(&key(true, Scancode::RShift, 20, false));
+        f.forward(&key(false, Scancode::LShift, 30, false));
+        assert_eq!(f.stats().input_dropped, 1);
+        assert_eq!(f.retained_releases().len(), 1);
+        assert_eq!((srx.len(), prx.len()), (1, 1), "full ring: no stamps");
+        assert_eq!(probe_pop().map(|e| e.timestamp_ns), Some(10));
+        let (t0, t1) = (srx.pop().unwrap(), prx.pop().unwrap());
+        assert!(t1 > t0);
+        // The retry pushes the retained release with both stamps.
+        f.poll(3_000);
+        assert!(f.retained_releases().is_empty());
+        let t0 = srx.pop().expect("retry t0");
+        let t1 = prx.pop().expect("retry t1");
+        assert_eq!((t0 % 1_000, t1 % 1_000), (0, 1), "t0, event, t1");
+        assert!(t1 > t0);
+        assert_eq!(
+            probe_pop(),
+            Some(InputEvent::button(30, CabinetInput::LeftFlipper, false))
+        );
+        assert_eq!((srx.pop(), prx.pop()), (None, None));
+        PROBE_RING.with(|r| *r.borrow_mut() = None);
+    }
+
+    /// REQ-LAT-004 (#374): `replace_channels` with stamping on makes a
+    /// fresh publish ring whose consumer can be taken (once); the old one
+    /// gets nothing more. Stamping off: never a publish consumer.
+    #[test]
+    fn req_lat_004_replace_channels_creates_a_fresh_publish_ring() {
+        let (itx, mut irx) = channel(8);
+        let (wtx, _wrx) = channel(1);
+        let mut f = EventForwarder::new(itx, wtx);
+        assert!(f.take_publish_stamps().is_none(), "stamping off");
+        f.enable_receipt_stamps(stamp_now);
+        let mut old = f.take_publish_stamps().unwrap();
+        set_stamp_now(11);
+        f.forward(&key(true, Scancode::LShift, 1, false));
+        let (itx2, mut irx2) = channel(8);
+        let (wtx2, _wrx2) = channel(1);
+        f.replace_channels(itx2, wtx2);
+        let mut new = f.take_publish_stamps().expect("a fresh publish ring");
+        assert!(f.take_publish_stamps().is_none());
+        set_stamp_now(22);
+        f.forward(&key(false, Scancode::LShift, 2, false));
+        assert_eq!(drain(&mut irx).len(), 1);
+        assert_eq!(drain_stamps(&mut old), vec![11]);
+        assert_eq!(drain(&mut irx2).len(), 1);
+        assert_eq!(drain_stamps(&mut new), vec![22]);
+
+        let (itx, _irx) = channel(8);
+        let (wtx, _wrx) = channel(1);
+        let mut off = EventForwarder::new(itx, wtx);
+        let (itx2, _irx2) = channel(8);
+        let (wtx2, _wrx2) = channel(1);
+        off.replace_channels(itx2, wtx2);
+        assert!(off.take_publish_stamps().is_none());
     }
 
     fn pad(down: bool, button: Button, ts: u64) -> Event {

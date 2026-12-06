@@ -1,0 +1,32 @@
+# JavaScript engine shell pins of the web-engines CI job (#184 KP-090; D43, REQ-WEB-024). Read by
+# scripts/web/run_engines.sh with POSIX awk; the cache key of web.yml's web-engines job is this
+# file's hash, so a pin change refetches.
+#
+# One line per shell; whitespace-separated columns; '#' starts a comment line. Every non-comment
+# line has exactly these 8 columns:
+#
+#   name version sha256 bytes url checksum_url checksum_entry kind
+#
+#   name            the engine name of run_engines.sh (jsc | sm160 | sm153); the shell is
+#                   extracted into <tools>/engines/<name>/
+#   version         the publisher's version string
+#   sha256, bytes   of the .zip; a download is accepted only when both match
+#   url             https only
+#   checksum_url    the publisher's checksum file (fetched on every `fetch`; its line for
+#                   checksum_entry must carry the same sha256)
+#   checksum_entry  the file name in that checksum file
+#   kind            jsc (WebKitGTK JSC CLI bundle: <dir>/jsc launcher) | sm (SpiderMonkey jsshell:
+#                   <dir>/js)
+#
+# Pin policy: a pin changes only together with a re-verification against the publisher's checksum
+# file and a docs/DECISIONS.md entry. Values verified on 2026-12-05 (#184): sha256 and sizes from
+# the downloads, each equal to the publisher's checksum line.
+#
+# JavaScriptCore: WebKitGTK JSC CLI bundle, WebKit trunk 327409@main (x86_64 release). The server
+# keeps about a month of builds: CI keeps the verified zip in the actions cache (key: this file),
+# and a retired build is replaced by a newer pin (DEVELOPMENT.md "web-engines").
+jsc    327409@main  c21a415deebd6e3eb867037d4ca290b9dd21bec12cc9c71f13403da7d8d042f0  34718105  https://webkitgtk.org/jsc-built-products/x86_64/release/327409@main.zip                      https://webkitgtk.org/jsc-built-products/x86_64/release/327409@main.sha256sum  327409@main.zip                    jsc
+# SpiderMonkey jsshell of Firefox 160.0.1 (release) and Firefox ESR 153.7.0, linux-x86_64; the
+# checksum file is the release directory's SHA256SUMS.
+sm160  160.0.1      b547d9ed0bc564ba4387a32cc09aa7aa490c4bdc32998a807c38d36a8078ad69  18259420  https://archive.mozilla.org/pub/firefox/releases/160.0.1/jsshell/jsshell-linux-x86_64.zip    https://archive.mozilla.org/pub/firefox/releases/160.0.1/SHA256SUMS            jsshell/jsshell-linux-x86_64.zip   sm
+sm153  153.7.0esr   b453f9a0cf38a7d5087d51710b9d260effff11d09b7a89282897de7f06440f5c  18200225  https://archive.mozilla.org/pub/firefox/releases/153.7.0esr/jsshell/jsshell-linux-x86_64.zip https://archive.mozilla.org/pub/firefox/releases/153.7.0esr/SHA256SUMS         jsshell/jsshell-linux-x86_64.zip   sm

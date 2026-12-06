@@ -11,10 +11,13 @@ name: release
 #     macOS x86_64 (the Intel slice is cross-built and tested under Rosetta 2 on the arm64
 #     macos-latest runner), then `package`
 #     builds the three platform packages and keeps them as workflow artifacts (14 days).
-#     That is the end of the pipeline: artifacts only.
+#     That is the end of the pipeline: artifacts only. `web-dist` also runs (it needs only
+#     `version`, not `verify`): it builds both browser (WebAssembly) artifacts on Linux x64
+#     and keeps `kilohertz-web-<version>.zip` (the static site, `serve.cjs` and a readme) as
+#     the workflow artifact `kilohertz-web` (14 days), artifact only as well (D43, REQ-WEB-025).
 #   * push of a `v*` tag (the owner pushes tags; agents never do, D39): the same as
-#     dispatch, then `draft-release` attaches the artifacts and SHA256SUMS to a DRAFT
-#     prerelease for that tag. A person reviews and publishes it by hand after Phase 8.
+#     dispatch, then `draft-release` attaches the artifacts, the web zip and SHA256SUMS
+#     (which lists the zip too) to a DRAFT prerelease for that tag. A person reviews and publishes it by hand after Phase 8.
 # Nothing here publishes a release, signs with a real identity, notarizes, or pushes
 # commits or tags. The artifacts are unsigned (macOS gets only an ad-hoc signature,
 # made by scripts/package.py) and the Windows DOF bridge is unverified on hardware (D33).
@@ -398,13 +401,141 @@ jobs:
           if-no-files-found: error
           retention-days: 14
 
-  # Tag pushes only: a DRAFT prerelease with the three archives, SHA256SUMS and the
+  # Browser version (D43, REQ-WEB-025): both web artifacts built on Linux x64 from the pinned
+  # tools (scripts/web), packed as kilohertz-web-<version>.zip, unzipped and served like a user
+  # would, then uploaded as the workflow artifact `kilohertz-web`. The artifact name is kept
+  # outside the `kilohertz-pinball-*` pattern so draft-release's three-.sha256 check is untouched.
+  # No rust-cache: a release build is cold and reproducible; the clean step is kept (as in
+  # web.yml, #371) so the job stays correct if a cache is ever added. Nothing is published.
+  web-dist:
+    name: web-dist (kilohertz-web-<version>.zip)
+    if: github.event_name != 'pull_request'
+    needs: [version]
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          targets: wasm32-unknown-unknown
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+
+      - name: Fetch the pinned web tools
+        run: sh scripts/web/fetch_tools.sh
+
+      - name: Clean the web build output (rust-cache restores a stale target/web/dist)
+        run: rm -rf target/web/dist target/web/dist.log target/web/dist.work
+
+      - name: Build both artifacts
+        run: sh scripts/web/build_web.sh --artifact both --out target/web/dist
+
+      - name: check_module (WebGPU)
+        run: sh scripts/web/check_module.sh target/web/dist/webgpu/pin_web_bg.wasm --webgpu
+
+      - name: check_module (WebGL2)
+        run: sh scripts/web/check_module.sh target/web/dist/webgl/pin_web_bg.wasm --webgl
+
+      - name: Assemble and zip kilohertz-web-<version>.zip
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          stage="$RUNNER_TEMP/kilohertz-web-$VERSION"
+          rm -rf "$stage" "$stage.zip"
+          mkdir -p "$stage"
+          cp -R target/web/dist "$stage/dist"
+          rm -f "$stage/dist/.khz-web-dist"
+          cp scripts/web/serve.cjs "$stage/serve.cjs"
+          cat > "$stage/README.txt" <<EOF
+          Kilohertz Pinball $VERSION, browser version (static site, unsigned draft build).
+
+          Contents: dist/ (WebGPU and WebGL2 modules, table bundles, SHA256SUMS), serve.cjs.
+          Requirements: Node 22 or newer, and a browser with WebGPU or WebGL2.
+
+          Run:   node serve.cjs dist 8790
+          Then open the URL it prints. It listens on 127.0.0.1 only. For a phone use
+          --host <addr> --tls <cert> <key>: a plain-HTTP LAN address is not a secure context.
+
+          The server sends a strict Content-Security-Policy. COOP and COEP headers are
+          deliberately absent; the site does not need them.
+
+          dist/SHA256SUMS lists the sha256 of every file. From inside dist/ check it with
+          shasum -a 256 -c SHA256SUMS   or   sha256sum -c SHA256SUMS
+
+          This is a draft build. Publishing is done by a person after review.
+          EOF
+          (cd "$RUNNER_TEMP" && zip -X -r -9 "kilohertz-web-$VERSION.zip" "kilohertz-web-$VERSION")
+          if [ ! -s "$RUNNER_TEMP/kilohertz-web-$VERSION.zip" ]; then
+            echo "::error::kilohertz-web-$VERSION.zip is missing or empty"; exit 1
+          fi
+          ls -l "$RUNNER_TEMP/kilohertz-web-$VERSION.zip"
+
+      - name: Verify the zip like a user (unzip, checksums, serve.cjs headers)
+        shell: bash
+        env:
+          VERSION: ${{ needs.version.outputs.version }}
+        run: |
+          set -euo pipefail
+          zip="$RUNNER_TEMP/kilohertz-web-$VERSION.zip"
+          work=$(mktemp -d)
+          server=""
+          trap '[ -z "$server" ] || kill "$server" 2>/dev/null || true' EXIT
+          unzip -q "$zip" -d "$work"
+          root="$work/kilohertz-web-$VERSION"
+          for f in README.txt serve.cjs dist/webgpu/pin_web_bg.wasm dist/webgl/pin_web_bg.wasm dist/SHA256SUMS; do
+            if [ ! -s "$root/$f" ]; then echo "::error::missing or empty $f in the zip"; exit 1; fi
+          done
+          if ! ls "$root"/dist/tables/*.pinbundle >/dev/null 2>&1; then
+            echo "::error::no dist/tables/*.pinbundle in the zip"; exit 1
+          fi
+          (cd "$root/dist" && sha256sum -c SHA256SUMS)
+          cd "$root"
+          node serve.cjs dist 0 > "$work/serve.log" 2>&1 &
+          server=$!
+          port=""
+          for _ in $(seq 1 50); do
+            port=$(sed -n 's|^serve\.cjs listening http://[^:]*:\([0-9][0-9]*\)/ .*|\1|p' "$work/serve.log" | head -n 1)
+            if [ -n "$port" ]; then break; fi
+            sleep 0.2
+          done
+          if [ -z "$port" ]; then echo "::error::serve.cjs did not report a port"; cat "$work/serve.log"; exit 1; fi
+          curl -sS -D "$work/headers.txt" -o /dev/null --max-time 20 "http://127.0.0.1:$port/webgpu/pin_web_bg.wasm"
+          cat "$work/headers.txt"
+          head -n 1 "$work/headers.txt" | grep -Eq '^HTTP/[0-9.]+ 200' || { echo "::error::wasm not served with 200"; exit 1; }
+          grep -iq '^content-type: *application/wasm' "$work/headers.txt" || { echo "::error::wasm content-type"; exit 1; }
+          grep -i '^content-security-policy:' "$work/headers.txt" | grep -q "'wasm-unsafe-eval'" || { echo "::error::CSP lacks 'wasm-unsafe-eval'"; exit 1; }
+          if grep -iq '^cross-origin-\(opener\|embedder\)-policy:' "$work/headers.txt"; then
+            echo "::error::COOP/COEP header present"; exit 1
+          fi
+          {
+            echo "### kilohertz-web-$VERSION.zip"
+            echo
+            echo '```'
+            unzip -Z1 "$zip"
+            echo
+            sha256sum "$zip"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: kilohertz-web
+          path: ${{ runner.temp }}/kilohertz-web-*.zip
+          if-no-files-found: error
+          retention-days: 14
+
+  # Tag pushes only: a DRAFT prerelease with the three archives, the web zip, SHA256SUMS and the
   # manifests. It never publishes, never marks a release as the newest, and never creates
   # or moves a tag (--verify-tag requires the owner-pushed tag to exist).
   draft-release:
     name: draft release (tag ${{ github.ref_name }})
     if: github.event_name == 'push' && github.ref_type == 'tag'
-    needs: [package, version]
+    needs: [package, version, web-dist]
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
@@ -414,6 +545,11 @@ jobs:
         with:
           pattern: kilohertz-pinball-*
           path: dist
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: kilohertz-web
+          path: web
 
       - name: Create the draft prerelease
         shell: bash
@@ -429,12 +565,15 @@ jobs:
             cp "$dir"/kilohertz-pinball-* assets/
             cp "$dir"/PACKAGE_MANIFEST.json "assets/PACKAGE_MANIFEST-$platform.json"
           done
+          webzips=(web/kilohertz-web-*.zip)
+          if [ ${#webzips[@]} -ne 1 ]; then echo "::error::expected 1 web zip, found ${#webzips[@]}"; exit 1; fi
+          cp "${webzips[0]}" assets/
           sums=(dist/*/*.sha256)
           if [ ${#sums[@]} -ne 3 ]; then echo "::error::expected 3 .sha256 files, found ${#sums[@]}"; exit 1; fi
-          cat "${sums[@]}" | sort -k 2 > assets/SHA256SUMS
+          { cat "${sums[@]}"; (cd assets && sha256sum "$(basename "${webzips[0]}")"); } | sort -k 2 > assets/SHA256SUMS
           rm -f assets/*.sha256
           cat assets/SHA256SUMS
           notes="Kilohertz Pinball $VERSION (draft prerelease built by the release workflow).
 
-          These artifacts are unsigned: no Authenticode, no macOS Developer ID and no notarization (the macOS app has an ad-hoc signature only). The Windows DOF bridge is unverified on hardware (D33). Ray-query reflections are off by default. Verify downloads against SHA256SUMS. Publish this draft by hand after Phase 8 acceptance (docs/HUMAN_ACCEPTANCE.md)."
+          These artifacts are unsigned: no Authenticode, no macOS Developer ID and no notarization (the macOS app has an ad-hoc signature only). The Windows DOF bridge is unverified on hardware (D33). Ray-query reflections are off by default. The web zip is the unsigned static site plus serve.cjs, to be served locally. Verify downloads against SHA256SUMS. Publish this draft by hand after Phase 8 acceptance (docs/HUMAN_ACCEPTANCE.md)."
           gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag --repo "$GITHUB_REPOSITORY" --title "Kilohertz Pinball $VERSION (draft, unsigned)" --notes "$notes" assets/*
