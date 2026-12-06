@@ -21,8 +21,9 @@
 //!   [`LampWarmup`] / [`LampBank`] (first-order warm-up from simulated time),
 //!   [`MaterialKind`] / [`MaterialParams`] (the material table),
 //!   [`MeshGeometry`] (test meshes), [`generate_tangents`] (per-vertex
-//!   tangents of UV-mapped meshes) and [`shader_sources`] (the WGSL, for
-//!   naga validation).
+//!   tangents of UV-mapped meshes), [`generate_mips`] (CPU mip chains of
+//!   material textures, averaged in linear light for sRGB data; #93
+//!   KP-013) and [`shader_sources`] (the WGSL, for naga validation).
 //! * GPU: [`PbrRenderer`] — [`PbrRenderer::new`]`(&GpuContext, width,
 //!   height)`, [`PbrRenderer::upload_mesh`] / [`PbrRenderer::upload_mesh_data`]
 //!   (position + normal vertex, 24 bytes) and
@@ -36,6 +37,32 @@
 //!   into external targets for probe faces ([`ExternalTarget`],
 //!   [`PbrRenderer::encode_to_target`]) and MSAA
 //!   ([`PbrRenderer::set_msaa_samples`]).
+//! * Material textures (#93 KP-013, REQ-VIS-003, REQ-CAB-002):
+//!   [`TextureImage`] / [`TextureWrap`] (an 8-bit sRGB RGBA image and its
+//!   repeat or clamp sampler), [`PbrRenderer::create_material_textures`]
+//!   (base colour + emissive + emissive scale → [`MaterialTexturesId`]),
+//!   [`PbrRenderer::encode_textured`] and
+//!   [`PbrRenderer::render_textured_to_image`] (a `materials` slice
+//!   parallel to [`FrameDesc::draws`]; `None` = untextured). Textured draws
+//!   need a mesh from [`PbrRenderer::upload_mesh_data_uv`].
+//!
+//! # Bind groups
+//! * 0 — frame: frame uniform, lights, cluster ranges, cluster indices.
+//! * 1 — draw: the per-draw uniform (dynamic offset).
+//! * 2 — reflection source ([`PbrRenderer::reflection_layout`], 5.2).
+//! * 3 — material textures: base-colour texture + sampler, emissive
+//!   texture + sampler, a uniform with the emissive scale. Untextured
+//!   draws and the old entry points bind a shared default group (1×1
+//!   white base, 1×1 black emissive, scale 0) that their pipelines never
+//!   read, so their output is unchanged.
+//!
+//! # Colour space
+//! Material textures are display-encoded sRGB RGBA8 (row 0 = top; UV
+//! `(0, 0)` = top-left, v down as in glTF). They are uploaded as
+//! `Rgba8UnormSrgb`, so they are decoded to linear before shading; their
+//! mips are averaged in linear light ([`generate_mips`]). The base-colour
+//! texture multiplies the material base colour (diffuse, metal F0, lamp
+//! emission); the emissive texture × scale adds to the emissive radiance.
 //!
 //! # Shading model
 //! One model for every material (no per-material branches in the shader):
@@ -45,7 +72,8 @@
 //! plastic (subsurface); blended transmission (premultiplied, no depth
 //! write); a placeholder environment ([`Environment`]: sky / horizon / ground
 //! radiance) for ambient and mirror terms; and three emission terms
-//! (constant, GI tint · `gi_emissive`, lamp level · `lamp_emissive`).
+//! (constant plus the scaled emissive texture, GI tint · `gi_emissive`,
+//! lamp level · `lamp_emissive`).
 
 mod cluster;
 mod light;
@@ -53,6 +81,7 @@ mod material;
 pub mod math;
 mod mesh;
 mod renderer;
+mod texture;
 mod warmup;
 
 pub use cluster::{
@@ -66,6 +95,7 @@ pub use renderer::{
     DEPTH_FORMAT, DrawItem, Environment, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, MeshId,
     NO_PROBE, PbrRenderer, PbrStats, ReflectionBinding, model_view_proj,
 };
+pub use texture::{MaterialTexturesId, MipLevel, TextureImage, TextureWrap, generate_mips};
 pub use warmup::{LampBank, LampKind, LampWarmup};
 
 /// Most dynamic lights per frame; further lights are dropped and counted.
@@ -76,7 +106,9 @@ const BRDF_SOURCE: &str = include_str!("shaders/brdf.wgsl");
 
 /// The forward shading module (the BRDF library, the reflection-source
 /// include of 5.2, then the bindings and entry points `vs_main`,
-/// `vs_main_uv` (the UV + tangent vertex), `fs_opaque`, `fs_blended`).
+/// `vs_main_uv` (the UV + tangent vertex), `fs_opaque`, `fs_blended`, and
+/// the textured `vs_main_tex`, `fs_opaque_tex`, `fs_blended_tex` of #93
+/// KP-013).
 pub(crate) const FORWARD_SOURCE: &str = concat!(
     include_str!("shaders/brdf.wgsl"),
     "\n",
