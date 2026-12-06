@@ -46,13 +46,15 @@ material = "wood"
 
 # Inlane slopes onto the flipper pivots (the grey-box lines, ending on the
 # back of the 11 mm pivot caps). Each starts at its inlane/outlane
-# separator, so a 30 mm outlane runs outside it.
+# separator, so a 30 mm outlane runs outside it. #328: the ends follow the
+# pivots 3 mm inwards (x 170 and 344, table.toml), keeping their offset
+# from each pivot.
 [[walls]]
-points = [[30.0, 298.8], [162.0, 161.6]]
+points = [[30.0, 298.8], [165.0, 161.6]]
 material = "wood"
 
 [[walls]]
-points = [[440.0, 286.1], [352.0, 157.4]]
+points = [[440.0, 286.1], [349.0, 157.4]]
 material = "wood"
 
 # Inlane/outlane separators (x 30 and x 440): the outlanes are the 30 mm
@@ -80,7 +82,7 @@ points = [[0.0, 488.0], [44.0, 418.0]]
 material = "wood"
 
 # Outlane floors and drain funnel: from each outlane down under its flipper
-# (35 mm clear of the pivot cap) to the cabinet bottom beside the trough.
+# (at least 35 mm clear of the pivot cap) to the cabinet bottom beside the trough.
 # The two walls are the funnel: a ball resting in either bottom corner has
 # its centre about 7 mm from a trough switch centre (zones of radius 36),
 # so every ball that gets below the flippers drains.
