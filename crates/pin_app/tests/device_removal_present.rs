@@ -31,8 +31,12 @@ use support::{greybox_bundle, on_big_stack};
 
 const TAG: &str = "[device_removal_present]";
 
-/// Counter polls (a `yield_now` and an SDL pump each) for any one wait.
-const MAX_POLLS: u64 = 5_000_000;
+/// Hang guard and start-up budget: counter polls (a `yield_now` and an SDL
+/// pump each) for any one wait. It is a count (D8), not a requirement and
+/// NOT a wall-clock bound. Sized so the slowest observed WARP render
+/// start-up (about 1.8 s, 70-100 % of the former 5_000_000 guard) fits with
+/// ample margin; see DECISIONS.md `#384 KP-162`.
+const MAX_POLLS: u64 = 50_000_000;
 /// Frames presented before an injection.
 const WARM_UP_FRAMES: u64 = 10;
 /// Render-loop iterations within which the first present after a loss follows.
@@ -61,17 +65,28 @@ fn wait_for(
     what: &str,
     done: impl Fn(&StatsSnapshot) -> bool,
 ) -> StatsSnapshot {
+    wait_for_polls(threads, pump, what, done).0
+}
+
+/// [`wait_for`] that also returns the polls used (printed so drift in
+/// start-up cost is visible).
+fn wait_for_polls(
+    threads: &Threads,
+    pump: &mut sdl3::EventPump,
+    what: &str,
+    done: impl Fn(&StatsSnapshot) -> bool,
+) -> (StatsSnapshot, u64) {
     let mut s = threads.stats();
-    for _ in 0..MAX_POLLS {
+    for polls in 0..MAX_POLLS {
         if done(&s) {
-            return s;
+            return (s, polls);
         }
         while pump.poll_event().is_some() {}
         std::thread::yield_now();
         s = threads.stats();
     }
     if done(&s) {
-        return s;
+        return (s, MAX_POLLS);
     }
     panic!("{TAG} {what}: not reached within {MAX_POLLS} polls; stats {s:?}");
 }
@@ -157,10 +172,10 @@ fn rig(
 
 impl Rig {
     fn warm_up(&self, pump: &mut sdl3::EventPump, tag: &str) {
-        let warm = wait_for(&self.threads, pump, "warm-up", |s| {
+        let (warm, warm_polls) = wait_for_polls(&self.threads, pump, "warm-up", |s| {
             s.render_frames >= WARM_UP_FRAMES || s.gpu_error
         });
-        println!("{TAG} {tag} warm: {warm:?}");
+        println!("{TAG} {tag} warm ({warm_polls} polls): {warm:?}");
         assert!(warm.gpu_ready && !warm.gpu_error, "no GPU: {warm:?}");
         assert!(warm.render_frames >= WARM_UP_FRAMES, "{warm:?}");
         assert_eq!(warm.device_losses, 0, "{warm:?}");
@@ -180,13 +195,13 @@ impl Rig {
         });
         println!("{TAG} {tag} loss {n} counted: {lost:?}");
         let (i0, f0) = (lost.render_iterations, lost.render_frames);
-        let back = wait_for(
+        let (back, back_polls) = wait_for_polls(
             &self.threads,
             pump,
             &format!("frames after loss {n}"),
             |s| s.render_frames >= f0 + FRAMES_AFTER_LOSS || s.gpu_error,
         );
-        println!("{TAG} {tag} after loss {n}: {back:?}");
+        println!("{TAG} {tag} after loss {n} ({back_polls} polls): {back:?}");
         assert!(!back.gpu_error, "loss {n}: gpu_error: {back:?}");
         assert!(back.render_frames >= f0 + FRAMES_AFTER_LOSS, "{back:?}");
         let iters = back.render_iterations - i0;
