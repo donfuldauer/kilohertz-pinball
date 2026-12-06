@@ -267,6 +267,7 @@ fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
     let golden = golden();
     assert_eq!(golden.len(), 1 + SHIPPED.len());
     let mut bad = Vec::new();
+    let mut with_material = 0usize;
     for (case, ((len, hash), want)) in &golden {
         let g = if case == "mech_kit" {
             generated()
@@ -279,6 +280,12 @@ fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
             bad.push(format!("{case}: table.toml differs from main"));
         }
         let scene = scene_of(&g.glb, case);
+        for m in &scene.meshes {
+            match check_material_extra(&scene, m) {
+                Ok(some) => with_material += usize::from(some),
+                Err(e) => bad.push(format!("{case}: {e}")),
+            }
+        }
         let kept: Vec<(usize, String, u64)> = scene
             .meshes
             .iter()
@@ -305,6 +312,8 @@ fn req_vis_001_existing_nodes_and_table_toml_are_unchanged() {
         }
     }
     assert!(bad.is_empty(), "sim-neutrality:\n{}", bad.join("\n"));
+    eprintln!("material extras checked: {with_material}");
+    assert!(with_material > 0, "material extra coverage is vacuous");
 }
 
 /// R3 (brief requirement 8): `generate` is byte-identical across two runs
