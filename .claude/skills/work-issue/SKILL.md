@@ -262,7 +262,9 @@ single-checkout fallback below). One branch, one PR, one issue.
    `.github/ISSUE_TEMPLATE/work-unit.md` with the next free `KP-NNN`, "Depends on" filled in,
    labels like this one plus `blocked` or `ready`), attached to its tracking issue
    (`sub_issue_write`, method `add`, or `gh api` sub-issues endpoint, with the new issue's numeric
-   `id`: #79 when M1 needs it, else #80), and linked from the PR. Never a queue line. No
+   `id`: #79 when M1 needs it, else #80), and linked from the PR. When this issue cannot merge
+   without the new one, add the new issue to this issue's "Depends on" list at once (the §5
+   step 2 ordering check reads only those lists, never PR bodies). Never a queue line. No
    third-party pinball names in the issue (DECISIONS.md "Planning — No third-party names in
    planning text").
 6. Commit the work (one commit per role or deliverable, subject prefixed `[#<N>]`), unless the
@@ -297,8 +299,10 @@ P7 failure policy. Three failed attempts plus one tier-up attempt → mark the i
    the tracking issue's sub-issues. Re-check just before merging (§7): an issue that was not a
    gate when the PR opened becomes one if every other issue of its phase merged meanwhile. Ordering (P6 "Gate
    issue"): while another open `work-unit` issue of the same phase or tracking issue has an open
-   non-draft PR and a lower `KP-NNN` number (other than an issue that depends on `#<N>`, such as a
-   gate issue waiting for this blocking fix; a `status:blocked-failure` issue never holds a PR
+   non-draft PR and a lower `KP-NNN` number (other than an issue that depends on `#<N>`, directly
+   or through other issues, such as a gate issue waiting for this blocking fix; when `#<N>` is
+   such a prerequisite of a lower-numbered issue with an open non-draft PR, it takes the lowest
+   such number for this check and does not wait on the PRs numbered in between; a `status:blocked-failure` issue never holds a PR
    waiting, P6 "Gate issue"; a blocked core issue still counts as open for gate detection, since P7 item 5 halts its dependents, while an optional one that P7 item 4 skips does not count), this PR waits instead of merging, and the gate test
    runs again when that PR merges or closes or its issue is marked blocked. A red-`main` fix PR
    (PROCESS.md P6 "Merge conditions", red-`main` ownership) is exempt from this ordering: it never
@@ -408,7 +412,9 @@ wait; step 0's gate test still applies.
 
 0. Immediately before the merge call, after the last wait for CI, the verifier or CodeRabbit,
    run §5 step 2's gate test and ordering check again. If a lower-numbered issue of the phase
-   or tracking issue now has an open non-draft PR (other than one that depends on `#<N>`; a `status:blocked-failure` issue never holds a PR
+   or tracking issue now has an open non-draft PR (other than one that depends on `#<N>`, directly
+   or through other issues; `#<N>` takes the lowest number of such a dependent with an open
+   non-draft PR, §5 step 2; a `status:blocked-failure` issue never holds a PR
    waiting, P6 "Gate issue"; a blocked core issue still counts as open for gate detection, since P7 item 5 halts its dependents, while an optional one that P7 item 4 skips does not count), wait;
    if `#<N>` has become a gate issue, run §6's gate review first instead of merging. A red-`main`
    fix PR skips this ordering wait (§5 step 2), even for a lower-numbered PR waiting for `main` to
