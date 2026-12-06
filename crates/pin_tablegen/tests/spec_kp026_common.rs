@@ -1542,6 +1542,42 @@ pub fn fnv(h: &mut u64, bytes: &[u8]) {
 /// FNV-1a 64 offset basis.
 pub const FNV0: u64 = 0xcbf2_9ce4_8422_2325;
 
+/// The pre-#127 `NodeExtras` Debug layout (four fields, no `material`).
+/// The text must stay exactly that layout: the goldens were produced from
+/// the unmodified main-branch generator and must never be regenerated.
+struct LegacyExtras<'a>(&'a pin_assets::gltf::NodeExtras);
+
+impl std::fmt::Debug for LegacyExtras<'_> {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("NodeExtras")
+            .field("collision_layer", &self.0.collision_layer)
+            .field("switch", &self.0.switch)
+            .field("lamp", &self.0.lamp)
+            .field("collider", &self.0.collider)
+            .finish()
+    }
+}
+
+/// D25 / SPEC §4.1: the `material` extra of a node, when present, is the
+/// physics material named like the node's glTF material; when that name is
+/// not a physics material name the extra must be absent. Returns whether the
+/// extra was `Some`, or the problem found.
+pub fn check_material_extra(scene: &GltfScene, m: &MeshData) -> Result<bool, String> {
+    let name = m
+        .material
+        .and_then(|k| scene.materials.get(k))
+        .map(|p| p.name.as_str());
+    let want = name.and_then(pin_core::Material::from_name);
+    match (m.extras.material, want) {
+        (None, _) => Ok(false),
+        (Some(got), Some(w)) if got == w => Ok(true),
+        (got, _) => Err(format!(
+            "`{}`: material extra {got:?} but glTF material {name:?}",
+            m.name
+        )),
+    }
+}
+
 /// The digest of one primitive used by the sim-neutrality golden
 /// (`fixtures/mech_kit/main_nodes.digests`, the #106 tester's
 /// `node_digest`): name, positions, normals, uvs, indices, transform, the
@@ -1587,7 +1623,7 @@ pub fn node_digest(scene: &GltfScene, m: &MeshData) -> u64 {
         }
         None => fnv(&mut h, b"-"),
     }
-    fnv(&mut h, format!("{:?}", m.extras).as_bytes());
+    fnv(&mut h, format!("{:?}", LegacyExtras(&m.extras)).as_bytes());
     h
 }
 

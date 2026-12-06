@@ -9,9 +9,10 @@
 //! * **Static world** from `meta.playfield_mesh` (glTF, table frame: `x`
 //!   across, `y` up the table, `z` the playfield normal, metres): every node
 //!   with extras `collider: true` becomes a two-sided triangle mesh on
-//!   `layer_bit(collision_layer)` (default layer 0), with the material named
-//!   by its glTF material (the generator writes the physics material name
-//!   there; unknown names are wood).
+//!   `layer_bit(collision_layer)` (default layer 0), with the material of
+//!   its extras `material` when present, else the one named by its glTF
+//!   material (the generator writes the physics material name there;
+//!   unknown names are wood).
 //! * **Backbox colliders** (optional): when the bundle has
 //!   [`BACKBOX_COLLIDERS_FILE`], its nodes become colliders the same way
 //!   ([`backbox_colliders`], [`mesh_collider`]), each on a backbox layer
@@ -448,13 +449,16 @@ pub struct MeshCollider {
     pub shape: StaticShape,
     /// `layer_bit(collision_layer)`; layer 0 when the node names none.
     pub layer_mask: u8,
-    /// The material named by the node's glTF material; wood when it has
-    /// none or the name is not a physics material.
+    /// The node's extras `material` when present; otherwise the material
+    /// named by its glTF material, and wood when it has none or the name is
+    /// not a physics material.
     pub material: Material,
 }
 
 /// Converts collider node `mesh` of `scene` exactly as the loader does for
-/// the playfield mesh and the backbox colliders.
+/// the playfield mesh and the backbox colliders. The collider's material is
+/// `mesh.extras.material` when set; otherwise the glTF material's name is
+/// looked up with [`Material::from_name`], falling back to wood.
 #[must_use]
 pub fn mesh_collider(scene: &GltfScene, mesh: &MeshData) -> MeshCollider {
     let m = Mat4::from_cols_array_2d(&mesh.transform);
@@ -469,11 +473,12 @@ pub fn mesh_collider(scene: &GltfScene, mesh: &MeshData) -> MeshCollider {
         .map(|t| [t[0], t[1], t[2]])
         .collect();
     let layer = mesh.extras.collision_layer.unwrap_or(0);
-    let material = mesh
-        .material
-        .and_then(|i| scene.materials.get(i))
-        .and_then(|m| Material::from_name(&m.name))
-        .unwrap_or(Material::Wood);
+    let material = mesh.extras.material.unwrap_or_else(|| {
+        mesh.material
+            .and_then(|i| scene.materials.get(i))
+            .and_then(|m| Material::from_name(&m.name))
+            .unwrap_or(Material::Wood)
+    });
     MeshCollider {
         name: mesh.name.clone(),
         shape: StaticShape::TriMesh { vertices, indices },
@@ -1157,6 +1162,66 @@ pub(crate) mod external_tests;
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-triangle collider node whose glTF material is named `name`
+    /// (when `Some`) and whose extras carry `extra`.
+    fn collider_scene(name: Option<&str>, extra: Option<Material>) -> (GltfScene, MeshData) {
+        let materials = name
+            .map(|n| pin_assets::PbrMaterial {
+                name: n.to_owned(),
+                base_color: [1.0; 4],
+                metallic: 0.0,
+                roughness: 1.0,
+                emissive: [0.0; 3],
+                base_color_image: None,
+                metallic_roughness_image: None,
+                normal_image: None,
+                emissive_image: None,
+                double_sided: false,
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mesh = MeshData {
+            name: "Rail".to_owned(),
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+            material: name.map(|_| 0),
+            transform: Mat4::IDENTITY.to_cols_array_2d(),
+            extras: pin_assets::NodeExtras {
+                collider: true,
+                material: extra,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let scene = GltfScene {
+            meshes: vec![mesh.clone()],
+            materials,
+            images: Vec::new(),
+        };
+        (scene, mesh)
+    }
+
+    #[test]
+    fn material_extra_beats_the_gltf_material_name() {
+        // SPEC 4.1 glTF extras: `material` overrides the material-name rule.
+        let (scene, mesh) = collider_scene(Some("Paint"), Some(Material::Rubber));
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Rubber);
+        let (scene, mesh) = collider_scene(Some("steel"), Some(Material::Ceramic));
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Ceramic);
+        let (scene, mesh) = collider_scene(None, Some(Material::Acrylic));
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Acrylic);
+    }
+
+    #[test]
+    fn material_name_rule_applies_without_the_extra() {
+        let (scene, mesh) = collider_scene(Some("rubber"), None);
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Rubber);
+        let (scene, mesh) = collider_scene(Some("Paint"), None);
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Wood);
+        let (scene, mesh) = collider_scene(None, None);
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Wood);
+    }
 
     #[test]
     fn glass_sits_on_the_old_ceiling_and_raises_only_the_escape_top() {
