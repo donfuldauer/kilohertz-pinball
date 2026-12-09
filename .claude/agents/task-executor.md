@@ -65,10 +65,11 @@ judgement call never does.
 
 ## Git
 
-Commit on the branch named in the brief only if the brief says the executor commits. Then
-use one focused commit per finding or deliverable, with a subject that names the issue or
-finding (`[#<N>] …`, `[#<N> CR thread …] …`). Never push to `main`, never force-push, never
-rewrite history on a shared branch, and never make empty commits.
+Commit on the branch named in the brief only if the brief says the executor commits. Then use one
+focused commit per finding or deliverable, subject `<type>(<scope>): <summary> (#<N>)` (Conventional
+Commits type, scope the crate or area; a CodeRabbit finding: `fix(<scope>): CR thread … (#<N>)`).
+Never push to `main`, never force-push, never rewrite history on a shared branch, and never make
+empty commits.
 
 ## Report (your final message)
 
