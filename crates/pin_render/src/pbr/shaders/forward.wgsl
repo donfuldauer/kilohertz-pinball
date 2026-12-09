@@ -161,18 +161,43 @@ fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
         frag_xy,
         max(draw.base_color.rgb, vec3<f32>(0.0)),
         max(draw.emissive_metallic.rgb, vec3<f32>(0.0)),
+        draw.emissive_metallic.w,
+        draw.surface.x,
+        geometric_normal(in.world_normal),
+        1.0,
     );
+}
+
+// The unit interpolated normal (+z when degenerate), before any back-face
+// flip.
+fn geometric_normal(world_normal: vec3<f32>) -> vec3<f32> {
+    let n_len = length(world_normal);
+    return select(vec3<f32>(0.0, 0.0, 1.0), world_normal / n_len, n_len > 1e-8);
 }
 
 // The shading of one fragment with the surface's linear base colour
 // (`base`, >= 0: diffuse, F0 of metals, lamp emission) and constant
 // emitted radiance (`emissive`, >= 0) given: untextured draws pass the
 // draw's own values (shade), textured draws multiply / add their texture
-// samples first (#93 KP-013).
-fn shade_surface(in: VsOut, front: bool, frag_xy: vec2<f32>, base: vec3<f32>, emissive: vec3<f32>) -> Shaded {
-    var n = in.world_normal;
-    let n_len = length(n);
-    n = select(vec3<f32>(0.0, 0.0, 1.0), n / n_len, n_len > 1e-8);
+// samples first (#93 KP-013). `metallic_in` and `roughness_in` are
+// clamped here (the draw's values, or the draw's values times the
+// metallic-roughness texture, #94 KP-014); `n_front` is the unit shading
+// normal of the front face (the geometric normal, or the normal-mapped
+// one), flipped here for back faces; `occlusion` (0..1) scales the
+// ambient / environment term only (diffuse irradiance, specular and
+// clear-coat environment), never direct light or emission.
+fn shade_surface(
+    in: VsOut,
+    front: bool,
+    frag_xy: vec2<f32>,
+    base: vec3<f32>,
+    emissive: vec3<f32>,
+    metallic_in: f32,
+    roughness_in: f32,
+    n_front: vec3<f32>,
+    occlusion: f32,
+) -> Shaded {
+    var n = n_front;
     if (!front) {
         n = -n;
     }
@@ -180,8 +205,8 @@ fn shade_surface(in: VsOut, front: bool, frag_xy: vec2<f32>, base: vec3<f32>, em
     let v = to_eye / max(length(to_eye), 1e-8);
     let n_o_v = clamp(dot(n, v), 1e-4, 1.0);
 
-    let metallic = clamp(draw.emissive_metallic.w, 0.0, 1.0);
-    let roughness = clamp(draw.surface.x, MIN_ROUGHNESS, 1.0);
+    let metallic = clamp(metallic_in, 0.0, 1.0);
+    let roughness = clamp(roughness_in, MIN_ROUGHNESS, 1.0);
     let alpha = roughness * roughness;
     let specular = max(draw.surface.y, 0.0);
     let clearcoat = clamp(draw.surface.z, 0.0, 1.0);
@@ -247,7 +272,7 @@ fn shade_surface(in: VsOut, front: bool, frag_xy: vec2<f32>, base: vec3<f32>, em
     let fc_amb = f_schlick_scalar(0.04, 1.0, n_o_v) * clearcoat;
     let cc_env = mix(mirror_radiance(refl), env_irradiance(refl), cc_roughness);
     ambient = ambient * (1.0 - fc_amb) + cc_env * fc_amb;
-    color = color + ambient;
+    color = color + ambient * occlusion;
 
     // Emission: constant, GI-tint driven (UV), lamp driven (inserts).
     let gi = max(frame.gi.rgb, vec3<f32>(0.0)) * max(frame.gi.w, 0.0);
@@ -279,12 +304,15 @@ fn fs_blended(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec
     return vec4<f32>(s.color, s.alpha);
 }
 
-// Material textures (#93 KP-013, group 3): base colour and emissive, each
-// an sRGB texture (Rgba8UnormSrgb view: samples are linear RGB) with a
-// full mip chain and a linear-mip sampler; `material_tex.scale.x` scales
-// the emissive sample. Only the *_tex entry points read group 3.
+// Material textures (group 3; #93 KP-013, #94 KP-014). Colour data:
+// base colour and emissive, each an sRGB texture (Rgba8UnormSrgb view:
+// samples are linear RGB). Non-colour data (Rgba8Unorm, values sampled
+// as stored): a tangent-space normal map, a glTF metallic-roughness
+// texture (G = roughness, B = metallic) and an occlusion texture
+// (R = occlusion, 1 = unoccluded). Every texture has a full mip chain and
+// a trilinear sampler. Only the *_tex entry points read group 3.
 struct MaterialTex {
-    // x: emissive scale; yzw unused.
+    // x: emissive scale; y: normal scale; z: occlusion strength; w unused.
     scale: vec4<f32>,
 };
 
@@ -293,14 +321,24 @@ struct MaterialTex {
 @group(3) @binding(2) var emissive_tex: texture_2d<f32>;
 @group(3) @binding(3) var emissive_sampler: sampler;
 @group(3) @binding(4) var<uniform> material_tex: MaterialTex;
+@group(3) @binding(5) var normal_tex: texture_2d<f32>;
+@group(3) @binding(6) var normal_sampler: sampler;
+@group(3) @binding(7) var metallic_roughness_tex: texture_2d<f32>;
+@group(3) @binding(8) var metallic_roughness_sampler: sampler;
+@group(3) @binding(9) var occlusion_tex: texture_2d<f32>;
+@group(3) @binding(10) var occlusion_sampler: sampler;
 
-// VsOut plus UV0 (glTF convention: (0, 0) = top-left of the image).
+// VsOut plus UV0 (glTF convention: (0, 0) = top-left of the image) and
+// the world tangent (xyz = the vertex tangent through the model matrix,
+// w = handedness, negated for mirroring models so that w * cross(n, t)
+// stays the direction of increasing v in world space).
 struct VsOutTex {
     @builtin(position) clip: vec4<f32>,
     @location(0) world_pos: vec3<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) view_depth: f32,
     @location(3) uv: vec2<f32>,
+    @location(4) world_tangent: vec4<f32>,
 };
 
 @vertex
@@ -313,24 +351,77 @@ fn vs_main_tex(in: VsInUv) -> VsOutTex {
     out.world_normal = (draw.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
     out.view_depth = -view.z;
     out.uv = in.uv;
+    let m = mat3x3<f32>(draw.model[0].xyz, draw.model[1].xyz, draw.model[2].xyz);
+    let det = dot(m[0], cross(m[1], m[2]));
+    let w = select(1.0, -1.0, in.tangent.w < 0.0) * select(1.0, -1.0, det < 0.0);
+    out.world_tangent = vec4<f32>(m * in.tangent.xyz, w);
     return out;
+}
+
+// Tangent-space normal of a normal-map sample `c` (values 0..1 of bytes):
+// byte 128 decodes to exactly 0 and 255 to exactly 1, so the identity
+// texel (128, 128, 255) is exactly (0, 0, 1). x, y are scaled by
+// `normal_scale` (glTF); the result is unit length ((0, 0, 1) when the
+// decoded vector is degenerate). Offsets within 1/64 of a byte step of
+// 128 snap to 0, so filtering of a constant identity map cannot leave a
+// rounding residue.
+fn decode_normal(c: vec3<f32>, normal_scale: f32) -> vec3<f32> {
+    var d = c.xy * 255.0 - vec2<f32>(128.0);
+    d = select(d, vec2<f32>(0.0), abs(d) < vec2<f32>(1.0 / 64.0));
+    let xy = clamp(d / 127.0, vec2<f32>(-1.0), vec2<f32>(1.0)) * normal_scale;
+    let z = clamp((c.z * 255.0 - 128.0) / 127.0, 0.0, 1.0);
+    let v = vec3<f32>(xy, z);
+    let len = length(v);
+    return select(vec3<f32>(0.0, 0.0, 1.0), v / len, len >= 1e-6);
+}
+
+// The front-face shading normal of a textured fragment: the unit
+// geometric normal `n` when the decoded tangent-space normal `n_ts` has
+// x = y = 0 exactly (bit-identical to the untextured path), else
+// normalize(n_ts.x T + n_ts.y B + n_ts.z N) in the world frame N = n,
+// T = the tangent Gram-Schmidt orthogonalised against N (any
+// perpendicular when degenerate), B = w cross(N, T).
+fn perturb_normal(n: vec3<f32>, tangent: vec4<f32>, n_ts: vec3<f32>) -> vec3<f32> {
+    let t_raw = tangent.xyz - n * dot(n, tangent.xyz);
+    let t_len = length(t_raw);
+    let axis = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9);
+    let t_fallback = normalize(axis - n * dot(n, axis));
+    let t = select(t_fallback, t_raw / t_len, t_len > 1e-6);
+    let w = select(1.0, -1.0, tangent.w < 0.0);
+    let b = w * cross(n, t);
+    let p = n_ts.x * t + n_ts.y * b + n_ts.z * n;
+    let p_len = length(p);
+    let perturbed = select(n, p / p_len, p_len > 1e-6);
+    let identity = n_ts.x == 0.0 && n_ts.y == 0.0;
+    return select(perturbed, n, identity);
 }
 
 // Samples the draw's textures (in uniform control flow, before any
 // branch) and shades: base = draw base colour x base texture RGB,
-// emissive = draw emissive + emissive texture RGB x scale.
+// emissive = draw emissive + emissive texture RGB x scale, metallic =
+// draw metallic x MR.b, roughness = draw roughness x MR.g, the normal
+// from the normal map, occlusion = 1 + strength (occlusion.r - 1).
 fn shade_textured(in: VsOutTex, front: bool) -> Shaded {
     let base_sample = textureSample(base_color_tex, base_color_sampler, in.uv).rgb;
     let emissive_sample = textureSample(emissive_tex, emissive_sampler, in.uv).rgb;
+    let normal_sample = textureSample(normal_tex, normal_sampler, in.uv).rgb;
+    let mr_sample = textureSample(metallic_roughness_tex, metallic_roughness_sampler, in.uv);
+    let occlusion_sample = textureSample(occlusion_tex, occlusion_sampler, in.uv).r;
     let base = max(draw.base_color.rgb, vec3<f32>(0.0)) * max(base_sample, vec3<f32>(0.0));
     let scale = max(material_tex.scale.x, 0.0);
     let emissive = max(draw.emissive_metallic.rgb, vec3<f32>(0.0)) + max(emissive_sample, vec3<f32>(0.0)) * scale;
+    let metallic = draw.emissive_metallic.w * mr_sample.b;
+    let roughness = draw.surface.x * mr_sample.g;
+    let n_ts = decode_normal(normal_sample, max(material_tex.scale.y, 0.0));
+    let n = perturb_normal(geometric_normal(in.world_normal), in.world_tangent, n_ts);
+    let strength = clamp(material_tex.scale.z, 0.0, 1.0);
+    let occlusion = clamp(1.0 + strength * (occlusion_sample - 1.0), 0.0, 1.0);
     var v: VsOut;
     v.clip = in.clip;
     v.world_pos = in.world_pos;
     v.world_normal = in.world_normal;
     v.view_depth = in.view_depth;
-    return shade_surface(v, front, in.clip.xy, base, emissive);
+    return shade_surface(v, front, in.clip.xy, base, emissive, metallic, roughness, n, occlusion);
 }
 
 @fragment
