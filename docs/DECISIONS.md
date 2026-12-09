@@ -15223,3 +15223,21 @@ change into #328's PR (loses the separate issue and its history).
 **Rationale:** The minimal failing input from PR #329's CI (d = 0.07829757, torque = 2.5073879, fraction = 0.9343466, gap = 0.0005) reproduces deterministically. The ball stays outside the bat surface on every tick (min gap 0.052 mm, min gap/r = 1.0013). On every tick, the side of the bat line is positive while along <= BAT_LEN (76 mm). The ball passes the tip at tick 32 and is pushed off the tip cap. At tick 79, along = 112.88 mm (1.485 L, 30 mm past the 82.5 mm cap end) and side = -0.896 mm, because the bat hit its 20 degree end stop ahead of the ball's 19.54 degree angle about the pivot. The ball velocity is (0.635, 0.966) m/s, +0.69 m/s toward the struck side, and the ball is back on the struck side at tick 81. So there is no contact defect and no tunnelling: the old end check tested the side of the bat's infinite line through the pivot, which is meaningless for a centre beyond the tip. Sweeps with the new checks: 3 x 5000 real proptest cases, 0 failures; a deterministic grid of 10 920 cases and random 30 000 plus 20 000 targeted cases, 0 in-span crossings and 0 failures of the new check. The old check failed at about 3.3e-5 per case. The change is test-only: no simulation output changes, so no replay digests or trajectory pins are affected. This follows R10 (the old assertion was wrong for a ball leaving past the tip, shown by the pinned case failing with "ended behind the bat" against the old check) and does not contradict "2.8 — large balls: margins, flipper rim and validator choices (Implementer)" (the overlap bound is kept).
 
 **Alternatives:** (a) A longer run (more than 80 ticks): rejected, it only hides the end-stop geometry and the ball would still be past the tip. (b) A contact-code change: rejected, there is no contact defect. (c) Deleting the end check: rejected under R10.
+
+## Process — commit subjects
+
+**Decision:** Commit subjects use Conventional Commits with the issue number at the end,
+`<type>(<scope>): <summary> (#<N>)` (e.g. `fix(pin_core): … (#386)`), replacing the `[#<N>]` / `[sp X.Y]` /
+`[cr NNN]` prefixes. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`,
+`style`, `chore`; the scope is the crate or area. A CodeRabbit finding is
+`fix(<scope>): CR thread … (#<N>)`. Earlier commits keep their prefixes; nothing parses them.
+`work-issue` §3 step 6, `task-executor` "Git" and `docs/PROCESS.md` say so.
+
+**Rationale:** The owner asked for one format across their repositories (the Kggml one).
+The prefix existed so per-subphase history on a single session branch could be split later; with
+one issue, one branch and one PR, the branch already groups the work. The type-first subject is
+the widely used convention and reads by kind of change; GitHub still links `(#<N>)`, and
+`git log --grep '(#<N>)'` still finds an issue's commits.
+
+**Alternatives:** Keeping `[#<N>]` (rejected: the owner chose one format). Type first with the
+issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-line log).
