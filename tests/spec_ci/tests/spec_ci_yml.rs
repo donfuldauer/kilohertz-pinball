@@ -1563,6 +1563,105 @@ fn gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit() {
     );
 }
 
+/// Issue #393 (KP-169): checks the gpu-tests-cross headroom invariants on a ci.yml text.
+/// Returns the first violated invariant, if any.
+fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
+    use yaml_rust2::YamlLoader;
+    let docs = YamlLoader::load_from_str(text).ok()?;
+    let j = &docs[0]["jobs"]["gpu-tests-cross"];
+    for var in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
+        if j["env"][var].as_str() != Some("0") {
+            return Some(format!("{var} must be \"0\""));
+        }
+    }
+    let cap = j["timeout-minutes"].as_i64()?;
+    if cap != 45 {
+        return Some(format!("job timeout-minutes is {cap}, must stay 45"));
+    }
+    let steps = j["steps"].as_vec()?;
+    for name in ["Build-step budget", "Test-step budget"] {
+        let step = steps.iter().find(|s| s["name"].as_str() == Some(name))?;
+        if step["env"]["JOB_TIMEOUT_MIN"].as_str() != Some(cap.to_string().as_str()) {
+            return Some(format!(
+                "`{name}` JOB_TIMEOUT_MIN differs from the job timeout"
+            ));
+        }
+    }
+    let test_cmd = "cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    let build_cmd = format!("{test_cmd} --no-run");
+    let find_run = |cmd: &str| {
+        steps
+            .iter()
+            .find(|s| s["run"].as_str().map(str::trim) == Some(cmd))
+    };
+    let build = match find_run(&build_cmd) {
+        Some(b) => b,
+        None => return Some("the --no-run build command is missing".into()),
+    };
+    if find_run(test_cmd).is_none() {
+        return Some("the test command is missing".into());
+    }
+    match build["timeout-minutes"].as_str() {
+        Some(t) if t.contains("build_budget.outputs.minutes") => {}
+        _ => return Some("the build step lost its own budgeted timeout-minutes".into()),
+    }
+    for cmd in [test_cmd, build_cmd.as_str()] {
+        for bad in ["--skip", "--exclude", "--ignored"] {
+            if cmd.contains(bad) {
+                return Some(format!("`{cmd}` must not contain {bad} (R10)"));
+            }
+        }
+    }
+    None
+}
+
+/// Issue #393 (KP-169), SPEC §8: gpu-tests-cross builds with debug info 0 for headroom, keeps
+/// the 45-minute cap and the budget steps, and runs every GPU test (no skip/exclude/ignored).
+#[test]
+fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
+    let text = workflow_text("ci.yml");
+    assert_eq!(gpu_tests_cross_headroom_violation(&text), None);
+
+    // Build step's own timeout is below the job's (its budget is clamped to MAX_BUILD_MIN 32).
+    let cap = job("gpu-tests-cross").timeout_minutes().expect("timeout");
+    assert_eq!(cap, 45, "#393 keeps the 45-minute cap");
+    assert!(text.contains("MAX_BUILD_MIN: \"32\""));
+    assert!(32 < cap);
+
+    // Mutations are caught.
+    let m = text.replacen(
+        "CARGO_PROFILE_DEV_DEBUG: \"0\"",
+        "CARGO_PROFILE_DEV_DEBUG: line-tables-only",
+        1,
+    );
+    assert!(
+        gpu_tests_cross_headroom_violation(&m).is_some(),
+        "debug var mutation"
+    );
+    let at = text.find("\n  gpu-tests-cross:").expect("job present");
+    let (head, tail) = text.split_at(at);
+    let m = format!(
+        "{head}{}",
+        tail.replacen("    timeout-minutes: 45\n", "    timeout-minutes: 60\n", 1)
+    );
+    assert!(
+        gpu_tests_cross_headroom_violation(&m).is_some(),
+        "cap mutation"
+    );
+    let m = format!(
+        "{head}{}",
+        tail.replacen(
+            "run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app\n",
+            "run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app -- --skip x\n",
+            1,
+        )
+    );
+    assert!(
+        gpu_tests_cross_headroom_violation(&m).is_some(),
+        "skip mutation"
+    );
+}
+
 /// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the clippy job (whose Linux leg
 /// installs the SDL3 build prerequisites) builds the rustdoc with warnings denied, twice, on
 /// Linux only. The workspace command excludes only `pin_app` until #292 (KP-135) fixes its five
