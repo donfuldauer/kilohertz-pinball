@@ -616,3 +616,177 @@ fn flag_values(line: &str, short: &str, long: &str) -> Vec<String> {
     }
     out
 }
+
+/// One step of a job, as written: its `name:`, step-level `if:`, normalised
+/// `run:` script ([`normalize_script`]) and `uses:` reference.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct StepInfo {
+    /// The `name:` (empty when absent).
+    pub name: String,
+    /// The step-level `if:` expression, if any.
+    pub condition: Option<String>,
+    /// The `run:` script after [`normalize_script`] (empty for `uses:` steps).
+    pub run: String,
+    /// The `uses:` reference (empty for `run:` steps).
+    pub uses: String,
+    /// The `with:` inputs as `(key, value)` strings, in file order.
+    pub with: Vec<(String, String)>,
+}
+
+impl Job {
+    /// Every step in order, as [`StepInfo`].
+    pub fn step_infos(&self) -> Vec<StepInfo> {
+        let s = |n: Option<&Yaml>| n.and_then(Yaml::as_str).unwrap_or("").to_owned();
+        self.steps()
+            .iter()
+            .map(|st| StepInfo {
+                name: s(get(st, "name")),
+                condition: match get(st, "if") {
+                    Some(Yaml::String(c)) => Some(c.clone()),
+                    Some(Yaml::Boolean(b)) => Some(b.to_string()),
+                    _ => None,
+                },
+                run: get(st, "run")
+                    .and_then(Yaml::as_str)
+                    .map(normalize_script)
+                    .unwrap_or_default(),
+                uses: s(get(st, "uses")),
+                with: get(st, "with")
+                    .and_then(Yaml::as_hash)
+                    .map(|h| {
+                        h.iter()
+                            .filter_map(|(k, v)| {
+                                let v = match v {
+                                    Yaml::String(x) => x.clone(),
+                                    Yaml::Integer(i) => i.to_string(),
+                                    Yaml::Boolean(b) => b.to_string(),
+                                    Yaml::Real(r) => r.clone(),
+                                    _ => return None,
+                                };
+                                Some((k.as_str()?.to_owned(), v))
+                            })
+                            .collect()
+                    })
+                    .unwrap_or_default(),
+            })
+            .collect()
+    }
+}
+
+/// Whether a step whose `if:` is `condition` runs for `event` (for example
+/// `pull_request`, `push`) on a runner whose `runner.os` is `os` (`Linux`,
+/// `Windows`, `macOS`), assuming every earlier step succeeded.
+///
+/// Understands exactly the forms ci.yml uses: `github.event_name == '<e>'`,
+/// `github.event_name != '<e>'`, `runner.os == '<o>'`, `runner.os != '<o>'`,
+/// `always()`, `success()`, joined by `&&`, optionally wrapped in `${{ }}`.
+/// Anything else (`||`, parentheses, other contexts) is an `Err`, so a test
+/// built on it fails loudly instead of guessing.
+pub fn step_runs_for(condition: Option<&str>, event: &str, os: &str) -> Result<bool, String> {
+    let Some(c) = condition else {
+        return Ok(true);
+    };
+    let c = c.trim();
+    let c = c
+        .strip_prefix("${{")
+        .and_then(|r| r.strip_suffix("}}"))
+        .unwrap_or(c)
+        .trim();
+    if c.is_empty() || c.contains("||") {
+        return Err(format!("unsupported step condition `{c}`"));
+    }
+    let mut runs = true;
+    for term in c.split("&&").map(str::trim) {
+        let value = match term {
+            "always()" | "success()" => true,
+            _ => {
+                let (lhs, op, rhs) = if let Some((l, r)) = term.split_once("==") {
+                    (l.trim(), true, r.trim())
+                } else if let Some((l, r)) = term.split_once("!=") {
+                    (l.trim(), false, r.trim())
+                } else {
+                    return Err(format!("unsupported term `{term}` in `{c}`"));
+                };
+                let lit = rhs
+                    .strip_prefix('\'')
+                    .and_then(|r| r.strip_suffix('\''))
+                    .filter(|l| !l.contains('\''))
+                    .ok_or_else(|| format!("unsupported literal `{rhs}` in `{c}`"))?;
+                let actual = match lhs {
+                    "github.event_name" => event,
+                    "runner.os" => os,
+                    _ => return Err(format!("unsupported context `{lhs}` in `{c}`")),
+                };
+                (actual == lit) == op
+            }
+        };
+        runs &= value;
+    }
+    Ok(runs)
+}
+
+/// One entry of the slow-test tier (DECISIONS.md "CI — nextest and main-only
+/// slow-test tier (amends D40)"): a whole test binary, or one test of it.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+pub struct SlowEntry {
+    /// The nextest binary id, `<package>::<binary>` for an integration test.
+    pub binary_id: String,
+    /// The exact test name, or `None` for every test of the binary.
+    pub test: Option<String>,
+}
+
+fn filter_name(s: &str) -> bool {
+    !s.is_empty()
+        && s.bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'_' || b == b':')
+        && !s.starts_with(':')
+        && !s.ends_with(':')
+}
+
+/// Parses the `pr` profile's `default-filter` into its slow-tier entries.
+///
+/// The only accepted shape (whitespace and newlines anywhere between tokens)
+/// is `not ( E | E | ... )` with each `E` either `binary_id(=<pkg>::<bin>)` or
+/// `(binary_id(=<pkg>::<bin>) & test(=<name>))`. Anything else is an `Err`,
+/// so the filter cannot quietly exclude more than the listed entries.
+pub fn slow_tier_entries(filter: &str) -> Result<Vec<SlowEntry>, String> {
+    let compact: String = filter.chars().filter(|c| !c.is_whitespace()).collect();
+    let words: Vec<&str> = filter.split_whitespace().collect();
+    if words.first() != Some(&"not") && !words.first().is_some_and(|w| w.starts_with("not(")) {
+        return Err(format!("filter must start with `not`: {filter:?}"));
+    }
+    let inner = compact
+        .strip_prefix("not(")
+        .and_then(|r| r.strip_suffix(')'))
+        .ok_or_else(|| format!("filter must be `not ( ... )`: {filter:?}"))?;
+    let mut out = Vec::new();
+    for part in inner.split('|') {
+        let entry = if let Some(rest) = part
+            .strip_prefix("(binary_id(=")
+            .and_then(|r| r.strip_suffix("))"))
+        {
+            let (bin, test) = rest
+                .split_once(")&test(=")
+                .ok_or_else(|| format!("entry `{part}` is not `(binary_id(=..) & test(=..))`"))?;
+            SlowEntry {
+                binary_id: bin.to_owned(),
+                test: Some(test.to_owned()),
+            }
+        } else if let Some(bin) = part
+            .strip_prefix("binary_id(=")
+            .and_then(|r| r.strip_suffix(')'))
+        {
+            SlowEntry {
+                binary_id: bin.to_owned(),
+                test: None,
+            }
+        } else {
+            return Err(format!("unsupported entry `{part}`"));
+        };
+        if !filter_name(&entry.binary_id) || !entry.test.as_deref().is_none_or(filter_name) {
+            return Err(format!("bad name in entry `{part}`"));
+        }
+        out.push(entry);
+    }
+    Ok(out)
+}
