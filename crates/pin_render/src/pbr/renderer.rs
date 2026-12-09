@@ -6,7 +6,8 @@ use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
 use super::mesh::{MeshGeometry, generate_tangents, validate_mesh, validate_uv_mesh};
 use super::texture::{
-    MAX_TEXTURE_SIDE, MaterialTexturesId, TextureImage, TextureWrap, generate_mips, validate_rgba8,
+    MAX_TEXTURE_SIDE, MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap,
+    generate_mips, validate_rgba8, validate_set_scalars,
 };
 use super::{FORWARD_SOURCE, MAX_LIGHTS};
 use crate::gpu::{GpuContext, GpuError};
@@ -616,10 +617,12 @@ fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> w
     })
 }
 
-/// The bind group layout of the material textures (group 3, #93 KP-013):
-/// binding 0 the base-colour texture, 1 its sampler, 2 the emissive
-/// texture, 3 its sampler (all fragment-visible, filterable float), 4 the
-/// [`MaterialTexUniform`].
+/// The bind group layout of the material textures (group 3, #93 KP-013,
+/// #94 KP-014): binding 0 the base-colour texture, 1 its sampler, 2 the
+/// emissive texture, 3 its sampler, 4 the [`MaterialTexUniform`], 5 the
+/// normal map, 6 its sampler, 7 the metallic-roughness texture, 8 its
+/// sampler, 9 the occlusion texture, 10 its sampler (all
+/// fragment-visible; textures filterable float).
 fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     let texture = |binding| wgpu::BindGroupLayoutEntry {
         binding,
@@ -656,28 +659,71 @@ fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
                 },
                 count: None,
             },
+            texture(5),
+            sampler(6),
+            texture(7),
+            sampler(8),
+            texture(9),
+            sampler(10),
         ],
     })
 }
 
-/// The uniform of group 3: `scale[0]` = emissive scale.
+/// Sampled textures the forward fragment stage binds: the reflection
+/// atlas (group 2) and the five material textures (group 3).
+pub(crate) const FRAGMENT_SAMPLED_TEXTURES: u32 = 6;
+
+/// Samplers the forward fragment stage binds: the reflection sampler
+/// (group 2) and the five material samplers (group 3).
+pub(crate) const FRAGMENT_SAMPLERS: u32 = 6;
+
+/// Checks that the device's per-stage texture and sampler limits fit the
+/// forward pass ([`FRAGMENT_SAMPLED_TEXTURES`], [`FRAGMENT_SAMPLERS`];
+/// the downlevel defaults allow 16 of each).
+pub(crate) fn check_stage_limits(limits: &wgpu::Limits) -> Result<(), GpuError> {
+    if limits.max_sampled_textures_per_shader_stage < FRAGMENT_SAMPLED_TEXTURES {
+        return Err(GpuError::InvalidArgument(format!(
+            "the device allows {} sampled textures per shader stage; the PBR pass needs {}",
+            limits.max_sampled_textures_per_shader_stage, FRAGMENT_SAMPLED_TEXTURES
+        )));
+    }
+    if limits.max_samplers_per_shader_stage < FRAGMENT_SAMPLERS {
+        return Err(GpuError::InvalidArgument(format!(
+            "the device allows {} samplers per shader stage; the PBR pass needs {}",
+            limits.max_samplers_per_shader_stage, FRAGMENT_SAMPLERS
+        )));
+    }
+    Ok(())
+}
+
+/// The uniform of group 3: `scale[0]` = emissive scale, `scale[1]` =
+/// normal scale, `scale[2]` = occlusion strength, `scale[3]` unused.
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialTexUniform {
     scale: [f32; 4],
 }
 
-/// The format of every material texture: an sRGB view, so the shader
-/// samples linear RGB.
+/// The format of the colour material textures (base colour, emissive): an
+/// sRGB view, so the shader samples linear RGB.
 const MATERIAL_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
-/// Creates a material texture with every level of `levels` (level 0 first)
-/// written.
+/// The format of the data material textures (normal, metallic-roughness,
+/// occlusion; #94 KP-014): the stored values, no sRGB decode.
+const DATA_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The 1×1 texel of a missing normal map: the tangent-space identity
+/// `(0, 0, 1)`.
+const FLAT_NORMAL_TEXEL: [u8; 4] = [128, 128, 255, 255];
+
+/// Creates a material texture of `format` with every level of `levels`
+/// (level 0 first) written.
 fn create_mipped_texture(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     label: &str,
-    levels: &[super::texture::MipLevel],
+    levels: &[MipLevel],
+    format: wgpu::TextureFormat,
 ) -> wgpu::TextureView {
     let (width, height) = levels.first().map_or((1, 1), |l| (l.width, l.height));
     let texture = device.create_texture(&wgpu::TextureDescriptor {
@@ -690,7 +736,7 @@ fn create_mipped_texture(
         mip_level_count: levels.len().max(1) as u32,
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
-        format: MATERIAL_TEXTURE_FORMAT,
+        format,
         usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
         view_formats: &[],
     });
@@ -724,16 +770,18 @@ fn solid_texture(
     queue: &wgpu::Queue,
     label: &str,
     texel: [u8; 4],
+    format: wgpu::TextureFormat,
 ) -> wgpu::TextureView {
     create_mipped_texture(
         device,
         queue,
         label,
-        &[super::texture::MipLevel {
+        &[MipLevel {
             width: 1,
             height: 1,
             rgba8: texel.to_vec(),
         }],
+        format,
     )
 }
 
@@ -757,30 +805,58 @@ fn material_sampler(device: &wgpu::Device, wrap: TextureWrap) -> wgpu::Sampler {
 }
 
 /// The shared resources of group 3: the default textures (white base
-/// colour, black emissive), one sampler per [`TextureWrap`] and the
-/// layout.
+/// colour, black emissive; flat normal, white metallic-roughness and
+/// white occlusion data textures), one sampler per [`TextureWrap`] and
+/// the layout.
 struct TextureDefaults {
     layout: wgpu::BindGroupLayout,
     white: wgpu::TextureView,
     black: wgpu::TextureView,
+    flat_normal: wgpu::TextureView,
+    white_data: wgpu::TextureView,
     repeat: wgpu::Sampler,
     clamp: wgpu::Sampler,
-    /// Group 3 of untextured draws: white base, black emissive, scale 0.
+    /// Group 3 of untextured draws: the default textures, emissive scale
+    /// 0, normal scale 1, occlusion strength 1.
     none: wgpu::BindGroup,
 }
 
 impl TextureDefaults {
     fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> TextureDefaults {
         let layout = texture_layout(device);
-        let white = solid_texture(device, queue, "pbr default base colour", [255; 4]);
-        let black = solid_texture(device, queue, "pbr default emissive", [0, 0, 0, 255]);
+        let colour = MATERIAL_TEXTURE_FORMAT;
+        let data = DATA_TEXTURE_FORMAT;
+        let white = solid_texture(device, queue, "pbr default base colour", [255; 4], colour);
+        let black = solid_texture(
+            device,
+            queue,
+            "pbr default emissive",
+            [0, 0, 0, 255],
+            colour,
+        );
+        let flat_normal =
+            solid_texture(device, queue, "pbr default normal", FLAT_NORMAL_TEXEL, data);
+        let white_data = solid_texture(device, queue, "pbr default data", [255; 4], data);
         let repeat = material_sampler(device, TextureWrap::Repeat);
         let clamp = material_sampler(device, TextureWrap::Clamp);
-        let none = material_bind_group(device, &layout, [(&white, &clamp), (&black, &clamp)], 0.0);
+        let none = material_bind_group(
+            device,
+            &layout,
+            [
+                (&white, &clamp),
+                (&black, &clamp),
+                (&flat_normal, &clamp),
+                (&white_data, &clamp),
+                (&white_data, &clamp),
+            ],
+            [0.0, 1.0, 1.0, 0.0],
+        );
         TextureDefaults {
             layout,
             white,
             black,
+            flat_normal,
+            white_data,
             repeat,
             clamp,
             none,
@@ -795,23 +871,36 @@ impl TextureDefaults {
     }
 }
 
-/// One group 3: `[(base view, sampler), (emissive view, sampler)]` and the
-/// emissive scale.
+/// One group 3: `[(view, sampler); 5]` in the order base colour,
+/// emissive, normal, metallic-roughness, occlusion, and the
+/// [`MaterialTexUniform`] `scale`.
 fn material_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
-    textures: [(&wgpu::TextureView, &wgpu::Sampler); 2],
-    emissive_scale: f32,
+    textures: [(&wgpu::TextureView, &wgpu::Sampler); 5],
+    scale: [f32; 4],
 ) -> wgpu::BindGroup {
-    let uniform = MaterialTexUniform {
-        scale: [emissive_scale, 0.0, 0.0, 0.0],
-    };
+    let uniform = MaterialTexUniform { scale };
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("pbr material textures"),
         contents: bytemuck::bytes_of(&uniform),
         usage: wgpu::BufferUsages::UNIFORM,
     });
-    let [(base, base_sampler), (emissive, emissive_sampler)] = textures;
+    let [
+        (base, base_sampler),
+        (emissive, emissive_sampler),
+        (normal, normal_sampler),
+        (mr, mr_sampler),
+        (occlusion, occlusion_sampler),
+    ] = textures;
+    let tex = |binding, view| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    };
+    let smp = |binding, sampler| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    };
     device.create_bind_group(&wgpu::BindGroupDescriptor {
         label: Some("pbr material textures"),
         layout,
@@ -836,6 +925,12 @@ fn material_bind_group(
                 binding: 4,
                 resource: buffer.as_entire_binding(),
             },
+            tex(5, normal),
+            smp(6, normal_sampler),
+            tex(7, mr),
+            smp(8, mr_sampler),
+            tex(9, occlusion),
+            smp(10, occlusion_sampler),
         ],
     })
 }
@@ -930,6 +1025,7 @@ impl PbrRenderer {
                 "the device allows {max_groups} bind groups; the PBR pass needs 4"
             )));
         }
+        check_stage_limits(&device.limits())?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pbr_forward"),
             source: wgpu::ShaderSource::Wgsl(FORWARD_SOURCE.into()),
@@ -1242,6 +1338,10 @@ impl PbrRenderer {
     /// with the image's [`TextureWrap`] on both axes. A missing base colour
     /// is a 1×1 white texture, a missing emissive a 1×1 black one.
     ///
+    /// The same as [`create_material_textures_pbr`](Self::create_material_textures_pbr)
+    /// with a [`MaterialTextureSet`] holding only these three fields (no
+    /// normal, metallic-roughness or occlusion texture).
+    ///
     /// Errors ([`GpuError::InvalidArgument`]; nothing is created): an image
     /// [`generate_mips`] rejects, a side above the device's
     /// `max_texture_dimension_2d`, or an `emissive_scale` that is negative
@@ -1253,46 +1353,133 @@ impl PbrRenderer {
         emissive: Option<TextureImage<'_>>,
         emissive_scale: f32,
     ) -> Result<MaterialTexturesId, GpuError> {
-        if !emissive_scale.is_finite() || emissive_scale < 0.0 {
-            return Err(GpuError::InvalidArgument(format!(
-                "emissive scale {emissive_scale} (must be finite and >= 0)"
-            )));
-        }
-        for image in [&base_color, &emissive].into_iter().flatten() {
+        self.create_material_textures_pbr(&MaterialTextureSet {
+            base_color,
+            emissive,
+            emissive_scale,
+            ..MaterialTextureSet::default()
+        })
+    }
+
+    /// Creates the full material texture set of textured draws
+    /// (REQ-VIS-004; #94 KP-014): base colour and emissive as in
+    /// [`create_material_textures`](Self::create_material_textures), plus
+    /// a tangent-space normal map, a glTF metallic-roughness texture
+    /// (G = roughness, B = metallic) and an occlusion texture (R), with
+    /// the conventions documented on [`MaterialTextureSet`].
+    ///
+    /// Formats: base colour and emissive are `Rgba8UnormSrgb` with the mip
+    /// chain of [`generate_mips`]`(.., srgb = true)`; normal,
+    /// metallic-roughness and occlusion are data textures, `Rgba8Unorm`
+    /// with [`generate_mips`]`(.., srgb = false)` (normal-map mips are
+    /// averaged in value space; the shader renormalises after sampling).
+    /// Every texture has a trilinear sampler (no anisotropy) with its
+    /// image's [`TextureWrap`]. Missing images are 1×1 defaults that leave
+    /// the uniform material unchanged: white base colour, black emissive,
+    /// normal `(128, 128, 255, 255)`, metallic-roughness and occlusion
+    /// white.
+    ///
+    /// Shading (textured fragment path only): the normal map perturbs the
+    /// shading normal in the world frame (tangent from the vertex, through
+    /// the model matrix, Gram-Schmidt against the interpolated normal;
+    /// bitangent `w · cross(n, t)`); metallic = material metallic × B and
+    /// roughness = material roughness × G (before the shader's clamps);
+    /// the ambient / environment light is multiplied by
+    /// `1 + occlusion_strength · (R − 1)`, direct light and emission are
+    /// not occluded. Constant textures reproduce the uniform-parameter
+    /// result: an identity normal map, a white metallic-roughness texture
+    /// and a white occlusion texture (or strength 0) render like none.
+    ///
+    /// Errors ([`GpuError::InvalidArgument`], checked before anything is
+    /// created): an image [`generate_mips`] rejects, a side above the
+    /// device's `max_texture_dimension_2d`, an `emissive_scale` or
+    /// `normal_scale` that is negative or not finite, or an
+    /// `occlusion_strength` that is not finite or outside `0..=1`. Ids are
+    /// never reused. Use the id in [`encode_textured`](Self::encode_textured).
+    pub fn create_material_textures_pbr(
+        &mut self,
+        set: &MaterialTextureSet<'_>,
+    ) -> Result<MaterialTexturesId, GpuError> {
+        validate_set_scalars(set)?;
+        let images = [
+            &set.base_color,
+            &set.emissive,
+            &set.normal,
+            &set.metallic_roughness,
+            &set.occlusion,
+        ];
+        for image in images.into_iter().flatten() {
             self.check_texture_image(image)?;
         }
         let id = u32::try_from(self.materials.len())
             .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
-        let upload = |image: &Option<TextureImage<'_>>, label: &str| {
+        let upload = |image: &Option<TextureImage<'_>>, label: &str, srgb: bool| {
             image
                 .as_ref()
                 .map(|i| {
-                    let levels = generate_mips(i.rgba8, i.width, i.height, true)?;
+                    let levels = generate_mips(i.rgba8, i.width, i.height, srgb)?;
+                    let format = if srgb {
+                        MATERIAL_TEXTURE_FORMAT
+                    } else {
+                        DATA_TEXTURE_FORMAT
+                    };
                     Ok::<_, GpuError>(create_mipped_texture(
                         &self.device,
                         &self.queue,
                         label,
                         &levels,
+                        format,
                     ))
                 })
                 .transpose()
         };
-        let base_view = upload(&base_color, "pbr base colour texture")?;
-        let emissive_view = upload(&emissive, "pbr emissive texture")?;
+        let base_view = upload(&set.base_color, "pbr base colour texture", true)?;
+        let emissive_view = upload(&set.emissive, "pbr emissive texture", true)?;
+        let normal_view = upload(&set.normal, "pbr normal texture", false)?;
+        let mr_view = upload(
+            &set.metallic_roughness,
+            "pbr metallic-roughness texture",
+            false,
+        )?;
+        let occlusion_view = upload(&set.occlusion, "pbr occlusion texture", false)?;
         let defaults = &self.textures;
-        let base = (
-            base_view.as_ref().unwrap_or(&defaults.white),
-            base_color.map_or(&defaults.clamp, |i| defaults.sampler(i.wrap)),
-        );
-        let emissive = (
-            emissive_view.as_ref().unwrap_or(&defaults.black),
-            emissive.map_or(&defaults.clamp, |i| defaults.sampler(i.wrap)),
-        );
+        fn pair<'v>(
+            defaults: &'v TextureDefaults,
+            view: &'v Option<wgpu::TextureView>,
+            image: &Option<TextureImage<'_>>,
+            default: &'v wgpu::TextureView,
+        ) -> (&'v wgpu::TextureView, &'v wgpu::Sampler) {
+            (
+                view.as_ref().unwrap_or(default),
+                image.map_or(&defaults.clamp, |i| defaults.sampler(i.wrap)),
+            )
+        }
         let group = material_bind_group(
             &self.device,
             &defaults.layout,
-            [base, emissive],
-            emissive_scale,
+            [
+                pair(defaults, &base_view, &set.base_color, &defaults.white),
+                pair(defaults, &emissive_view, &set.emissive, &defaults.black),
+                pair(defaults, &normal_view, &set.normal, &defaults.flat_normal),
+                pair(
+                    defaults,
+                    &mr_view,
+                    &set.metallic_roughness,
+                    &defaults.white_data,
+                ),
+                pair(
+                    defaults,
+                    &occlusion_view,
+                    &set.occlusion,
+                    &defaults.white_data,
+                ),
+            ],
+            [
+                set.emissive_scale,
+                set.normal_scale,
+                set.occlusion_strength,
+                0.0,
+            ],
         );
         self.materials.push(group);
         self.ensure_tex_pipelines();
