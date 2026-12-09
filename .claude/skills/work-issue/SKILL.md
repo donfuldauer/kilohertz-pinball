@@ -267,8 +267,10 @@ single-checkout fallback below). One branch, one PR, one issue.
    step 2 ordering check reads only those lists, never PR bodies). Never a queue line. No
    third-party pinball names in the issue (DECISIONS.md "Planning — No third-party names in
    planning text").
-6. Commit the work (one commit per role or deliverable, subject prefixed `[#<N>]`), unless the
-   brief said the executor commits.
+6. Commit the work (one commit per role or deliverable, subject `<type>(<scope>): <summary> (#<N>)`:
+   Conventional Commits type `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`,
+   `style` or `chore`; scope the crate or area, e.g. `fix(pin_core): … (#<N>)`), unless the brief
+   said the executor commits. DECISIONS.md "Process — commit subjects".
    Run `./scripts/install-git-hooks.sh` first (idempotent) so the `commit-msg` hook credits the
    contributor; after committing, `git log -1 --format=%B | grep -iF "Co-authored-by: $(git config
    kilohertz.coauthor)"` must match on every agent-authored commit. Never use `--no-verify`.

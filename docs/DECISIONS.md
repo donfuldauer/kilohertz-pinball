@@ -15224,6 +15224,24 @@ change into #328's PR (loses the separate issue and its history).
 
 **Alternatives:** (a) A longer run (more than 80 ticks): rejected, it only hides the end-stop geometry and the ball would still be past the tip. (b) A contact-code change: rejected, there is no contact defect. (c) Deleting the end check: rejected under R10.
 
+## Process — commit subjects
+
+**Decision:** Commit subjects use Conventional Commits with the issue number at the end,
+`<type>(<scope>): <summary> (#<N>)` (e.g. `fix(pin_core): … (#386)`), replacing the `[#<N>]` / `[sp X.Y]` /
+`[cr NNN]` prefixes. Types: `feat`, `fix`, `docs`, `test`, `refactor`, `perf`, `ci`, `build`,
+`style`, `chore`; the scope is the crate or area. A CodeRabbit finding is
+`fix(<scope>): CR thread … (#<N>)`. Earlier commits keep their prefixes; nothing parses them.
+`work-issue` §3 step 6, `task-executor` "Git" and `docs/PROCESS.md` say so.
+
+**Rationale:** The owner asked for one format across their repositories (the Kggml one).
+The prefix existed so per-subphase history on a single session branch could be split later; with
+one issue, one branch and one PR, the branch already groups the work. The type-first subject is
+the widely used convention and reads by kind of change; GitHub still links `(#<N>)`, and
+`git log --grep '(#<N>)'` still finds an issue's commits.
+
+**Alternatives:** Keeping `[#<N>]` (rejected: the owner chose one format). Type first with the
+issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-line log).
+
 ## #94 KP-014 (tester) — Normal-map handedness: green above 128 tilts toward increasing v
 
 **Decision:** The spec tests take the tangent frame from the public `generate_tangents` over the same UVs the quad is uploaded with: T = +x (increasing u) and B = w·cross(N, T), the direction of increasing v. With the #92 glTF convention (v down, u = x + 1/2, v = 1/2 − y) that gives w = −1 and B = −y in world space. So a normal-map texel with G > 128 tilts the shading normal toward world −y (toward increasing v, down the texture image), and R > 128 tilts it toward +x. `req_vis_004_normal_map_tilt_y_handedness` asserts this on the GPU. A +B tilt swept toward −y matches the analytic cosine lobe and peaks at 30° (0.9545 measured, 0.9548 expected). The same map swept toward +y reads 0.2441 at 45° (0.2442 expected), against 0.9229 toward −y.

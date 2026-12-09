@@ -366,11 +366,11 @@ branch, one PR. Work found along the way that the issue cannot absorb becomes a 
 issue with its dependencies filled in, attached to its tracking issue. The `issue/` prefix is
 required when GitHub-triggered session chaining is enabled: merging an `issue/` branch starts the
 next session (`work-issue` §8). If the session can push only to one assigned branch, the PR body
-says so and that the chain will not continue from this merge, and commit subjects carry the work
-item (`[#<N>] …`). A session claims an issue before working it and releases the claim by editing it
-(P1 "Working with GitHub"). Git tags are not used (D39): a session git proxy may refuse tag pushes,
-and the phase-gate row in `docs/RUN_LOG.md` (commit SHA and CI run) is the record. Release tags
-`v*` are pushed by the owner only (P8).
+says so and that the chain will not continue from this merge; commit subjects name the issue as
+always (`<type>(<scope>): <summary> (#<N>)`). A session claims an issue before working it and
+releases the claim by editing it (P1 "Working with GitHub"). Git tags are not used (D39): a session
+git proxy may refuse tag pushes, and the phase-gate row in `docs/RUN_LOG.md` (commit SHA and CI
+run) is the record. Release tags `v*` are pushed by the owner only (P8).
 
 ### Unit gate (definition of done)
 All must hold:
