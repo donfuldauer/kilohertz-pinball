@@ -415,8 +415,11 @@ jobs:
       PIN_REQUIRE_GPU: "1"
       # Issue #205: line-table-only debug info cuts the cold build and the cached target dir
       # (full debug info made a cold Windows build take 28 min). opt-level stays as in Cargo.toml.
-      CARGO_PROFILE_DEV_DEBUG: line-tables-only
-      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      # Issue #393 (KP-169): debug info is now 0 here. After run 48409083282 the build ran 12-24 min
+      # and left the tests 14 min against ~15 needed, so line-tables-only was not enough headroom.
+      # core-tests-cross and gpu-tests keep line-tables-only.
+      CARGO_PROFILE_DEV_DEBUG: "0"
+      CARGO_PROFILE_TEST_DEBUG: "0"
     steps:
       # Issue #205: the job's start time, so the test step can leave time for the cache save.
       - name: Job start

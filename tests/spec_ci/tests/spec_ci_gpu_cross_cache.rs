@@ -69,13 +69,13 @@ fn gpu_cross_cache_job_timeout_stays_45_minutes() {
 }
 
 #[test]
-fn gpu_cross_cache_debug_info_is_line_tables_only() {
+fn gpu_cross_cache_debug_info_is_zero() {
     let env = &job_node()["env"];
     for var in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
         assert_eq!(
             str_of(env, var),
-            Some("line-tables-only"),
-            "{JOB} env {var}"
+            Some("0"),
+            "{JOB} env {var}: issue #393 (KP-169) cut debug info to 0"
         );
     }
     // The existing adapter settings stay, and no opt-level override sneaks in.
