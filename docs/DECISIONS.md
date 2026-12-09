@@ -15241,3 +15241,15 @@ the widely used convention and reads by kind of change; GitHub still links `(#<N
 
 **Alternatives:** Keeping `[#<N>]` (rejected: the owner chose one format). Type first with the
 issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-line log).
+
+## #393 KP-169 — gpu-tests-cross headroom (WARP timeout on main)
+
+**Decision:** In the `gpu-tests-cross` job only, `CARGO_PROFILE_DEV_DEBUG` and `CARGO_PROFILE_TEST_DEBUG` are `"0"` (were `line-tables-only`). The 45-minute cap, `JOB_TIMEOUT_MIN` "45", `MAX_BUILD_MIN` "32", `MIN_TEST_MIN` "10", the 5/1-minute reserves, the cache config and the build and test commands are unchanged. Every test still runs on WARP and Metal. `core-tests-cross` and `gpu-tests` keep `line-tables-only`.
+
+**Rationale:** Measured on recent runs (build / tests, minutes): build 12, 19, 14, 23 and 24 (run 48409083282); tests 13m39s, 10m50s, 14m10s, 14m34s; build plus tests 37-38 of 45. Run 48409083282 at 6901dcc built for 24 min, the budget step gave the tests 14 min (elapsed 26, reserve 5), and the test step timed out with every reached binary passing. The tests need about 15 min, so the job had no headroom. The #348 KP-152 entry deferred debug=0 until measured; this run is that measurement. Expectation, not yet measured: debug 0 shrinks PDB and link work and the cached target dir, giving a shorter cold build; the margin is to be confirmed by the workflow_dispatch run (goal: at least 10 min under the cap). The env change alters what the rust-cache keys effectively contain, so the first main run after merge builds cold and the second is the warm steady state.
+
+**Alternatives:**
+- Raise `timeout-minutes`: rejected for now. Repo-wide 45-cap tests in five spec_ci files and the #348 precedent block it, it would hide the trend, and it would need a separate DECISIONS-level change to the cap.
+- Split the matrix by crate: rejected. It changes the required check names and moves tests between jobs.
+- Skip or exclude tests: forbidden (R10).
+- RUSTFLAGS or `-j` changes: rejected (cache keys, R3, no evidence).
