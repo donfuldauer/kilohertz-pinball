@@ -70,9 +70,16 @@ tracking issues and body dependency lists"):
   `gh api -X PATCH repos/donfuldauer/kilohertz-pinball/issues/comments/<comment_id> -f body='Released: <reason>'`)
   to `Released: <reason>`; a released claim does not count. Claim ordering is in the `work-issue`
   skill §1 step 4.
-- **Labels.** Applied with `issue_write` (MCP `labels` sets the whole list, so read the current list
-  first) or `gh issue edit --add-label ... --remove-label ...` / `gh api -X PUT .../labels`. Every
-  label exists before the first issue that uses it is created.
+- **Labels.** In Claude Code, every add or remove goes through
+  `python3 scripts/issue_labels.py <n> +<label> … -<label> … [--skip-if <label> …]`: it reads the
+  current list and writes the whole new one with a single `PUT`, never a `DELETE`
+  (`.claude/settings.json` denies `gh api -X DELETE *`, and the script is allowed explicitly so an
+  unattended session is never refused a label change). Do not hand-build `DELETE` or `PUT`
+  label calls instead. Other harnesses use `issue_write` (MCP `labels` sets the whole list, so read
+  the current list first) or `gh issue edit --add-label ... --remove-label ...`. When a
+  `work-unit` issue closes, `.github/workflows/issue-closed-labels.yml` removes `in-progress`,
+  `ready` and `blocked` from it, so a merge needs no label clean-up; `status:blocked-failure`
+  stays for a person. Every label exists before the first issue that uses it is created.
 
 ### Unattended sessions
 
