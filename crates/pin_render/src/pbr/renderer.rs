@@ -5,6 +5,8 @@ use super::light::{LightList, PointLight};
 use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
 use super::mesh::{MeshGeometry, generate_tangents, validate_mesh, validate_uv_mesh};
+use super::shadow_gpu::{SHADOW_UNIFORM_BYTES, ShadowResources, build_frame};
+use super::shadows::{KeyLight, ShadowSettings, ShadowSphere};
 use super::texture::{
     MAX_TEXTURE_SIDE, MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap,
     generate_mips, validate_rgba8, validate_set_scalars,
@@ -317,6 +319,30 @@ struct GpuMesh {
     indices: wgpu::Buffer,
     index_count: u32,
     layout: VertexLayout,
+    /// Object-space bounding box `(min, max)` of the positions (fits the
+    /// shadow map's depth range, #96 KP-016).
+    bounds: ([f32; 3], [f32; 3]),
+}
+
+/// The world bounding box of `bounds` (object space) under the affine
+/// `model`: the box of its eight transformed corners.
+fn world_bounds(model: &Mat4, bounds: &([f32; 3], [f32; 3])) -> ([f32; 3], [f32; 3]) {
+    let (lo, hi) = bounds;
+    let mut out_lo = [f32::INFINITY; 3];
+    let mut out_hi = [f32::NEG_INFINITY; 3];
+    for k in 0..8 {
+        let corner = [
+            if k & 1 == 0 { lo[0] } else { hi[0] },
+            if k & 2 == 0 { lo[1] } else { hi[1] },
+            if k & 4 == 0 { lo[2] } else { hi[2] },
+        ];
+        let p = transform_point(model, corner);
+        for a in 0..3 {
+            out_lo[a] = out_lo[a].min(p[a]);
+            out_hi[a] = out_hi[a].max(p[a]);
+        }
+    }
+    (out_lo, out_hi)
 }
 
 struct Targets {
@@ -669,13 +695,15 @@ fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// Sampled textures the forward fragment stage binds: the reflection
-/// atlas (group 2) and the five material textures (group 3).
-pub(crate) const FRAGMENT_SAMPLED_TEXTURES: u32 = 6;
+/// Sampled textures the forward fragment stage binds: the shadow map
+/// (group 0, #96 KP-016), the reflection atlas (group 2) and the five
+/// material textures (group 3).
+pub(crate) const FRAGMENT_SAMPLED_TEXTURES: u32 = 7;
 
-/// Samplers the forward fragment stage binds: the reflection sampler
-/// (group 2) and the five material samplers (group 3).
-pub(crate) const FRAGMENT_SAMPLERS: u32 = 6;
+/// Samplers the forward fragment stage binds: the shadow comparison
+/// sampler (group 0, #96 KP-016), the reflection sampler (group 2) and
+/// the five material samplers (group 3).
+pub(crate) const FRAGMENT_SAMPLERS: u32 = 7;
 
 /// Checks that the device's per-stage texture and sampler limits fit the
 /// forward pass ([`FRAGMENT_SAMPLED_TEXTURES`], [`FRAGMENT_SAMPLERS`];
@@ -1001,6 +1029,8 @@ pub struct PbrRenderer {
     draw_data: Vec<DrawUniform>,
     blend_order: Vec<(f32, u32)>,
     stats: PbrStats,
+    /// Key light, shadow map and contact spheres (#96 KP-016).
+    shadows: ShadowResources,
 }
 
 fn check_size(device: &wgpu::Device, width: u32, height: u32) -> Result<(), GpuError> {
@@ -1016,6 +1046,27 @@ fn check_size(device: &wgpu::Device, width: u32, height: u32) -> Result<(), GpuE
 impl PbrRenderer {
     /// A renderer with `width`×`height` HDR and depth targets.
     pub fn new(ctx: &GpuContext, width: u32, height: u32) -> Result<PbrRenderer, GpuError> {
+        Self::build(ctx, width, height, FORWARD_SOURCE)
+    }
+
+    /// Like [`PbrRenderer::new`] but with `forward_source` as the forward
+    /// shader module (the shadows-off byte-identity oracle of REQ-VIS-004).
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(crate) fn with_forward_source(
+        ctx: &GpuContext,
+        width: u32,
+        height: u32,
+        forward_source: &str,
+    ) -> Result<PbrRenderer, GpuError> {
+        Self::build(ctx, width, height, forward_source)
+    }
+
+    fn build(
+        ctx: &GpuContext,
+        width: u32,
+        height: u32,
+        forward_source: &str,
+    ) -> Result<PbrRenderer, GpuError> {
         let device = ctx.device();
         check_size(device, width, height)?;
         // Groups 0..=3 (frame, draw, reflections, material textures).
@@ -1028,7 +1079,7 @@ impl PbrRenderer {
         check_stage_limits(&device.limits())?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pbr_forward"),
-            source: wgpu::ShaderSource::Wgsl(FORWARD_SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(forward_source.into()),
         });
         let uniform = |binding, bytes| wgpu::BindGroupLayoutEntry {
             binding,
@@ -1058,6 +1109,33 @@ impl PbrRenderer {
                 uniform(1, light_bytes),
                 storage(2, 8),
                 storage(3, 4),
+                // Shadows (#96 KP-016): uniform, map, comparison sampler.
+                wgpu::BindGroupLayoutEntry {
+                    binding: 4,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Buffer {
+                        ty: wgpu::BufferBindingType::Uniform,
+                        has_dynamic_offset: false,
+                        min_binding_size: wgpu::BufferSize::new(SHADOW_UNIFORM_BYTES),
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 5,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Texture {
+                        sample_type: wgpu::TextureSampleType::Depth,
+                        view_dimension: wgpu::TextureViewDimension::D2,
+                        multisampled: false,
+                    },
+                    count: None,
+                },
+                wgpu::BindGroupLayoutEntry {
+                    binding: 6,
+                    visibility: wgpu::ShaderStages::FRAGMENT,
+                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                    count: None,
+                },
             ],
         });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
@@ -1102,6 +1180,7 @@ impl PbrRenderer {
         let clusters = DEFAULT_CLUSTER_DIMS.iter().product::<u32>() as u64;
         let ranges_buffer = storage_buffer(device, "pbr cluster ranges", clusters * 8);
         let indices_buffer = storage_buffer(device, "pbr cluster indices", clusters * 4 * 8);
+        let shadows = ShadowResources::new(device);
         let frame_bind = Self::frame_bind_group(
             device,
             &frame_layout,
@@ -1109,6 +1188,7 @@ impl PbrRenderer {
             &light_buffer,
             &ranges_buffer,
             &indices_buffer,
+            &shadows,
         );
         let draw_capacity = 16;
         let draw_buffer = Self::draw_buffer(device, draw_capacity);
@@ -1147,6 +1227,7 @@ impl PbrRenderer {
             draw_data: Vec::new(),
             blend_order: Vec::new(),
             stats: PbrStats::default(),
+            shadows,
         })
     }
 
@@ -1157,6 +1238,7 @@ impl PbrRenderer {
         lights: &wgpu::Buffer,
         ranges: &wgpu::Buffer,
         indices: &wgpu::Buffer,
+        shadows: &ShadowResources,
     ) -> wgpu::BindGroup {
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pbr frame"),
@@ -1178,8 +1260,98 @@ impl PbrRenderer {
                     binding: 3,
                     resource: indices.as_entire_binding(),
                 },
+                wgpu::BindGroupEntry {
+                    binding: 4,
+                    resource: shadows.buffer.as_entire_binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 5,
+                    resource: wgpu::BindingResource::TextureView(shadows.bound_view()),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 6,
+                    resource: wgpu::BindingResource::Sampler(&shadows.sampler),
+                },
             ],
         })
+    }
+
+    /// Rebuilds group 0 (after a storage buffer grew or the shadow map
+    /// changed).
+    fn rebuild_frame_bind(&mut self) {
+        self.frame_bind = Self::frame_bind_group(
+            &self.device,
+            &self.frame_layout,
+            &self.frame_buffer,
+            &self.light_buffer,
+            &self.ranges_buffer,
+            &self.indices_buffer,
+            &self.shadows,
+        );
+    }
+
+    /// Sets the shadow quality knobs and the off switch (REQ-VIS-004,
+    /// #96 KP-016). Stores `settings.`[`clamped`](ShadowSettings::clamped)`()`.
+    /// Enabled, the renderer owns one square `Depth32Float` shadow map of
+    /// [`effective_map_size`](ShadowSettings::effective_map_size) texels
+    /// (at most the device's `max_texture_dimension_2d`, rounded down to a
+    /// power of two), (re)created only when that size changes; disabled,
+    /// the map is released and a 1×1 dummy is bound, no shadow pass runs
+    /// and the contact shadows are off.
+    pub fn set_shadow_settings(&mut self, settings: ShadowSettings) {
+        let settings = settings.clamped();
+        let max_side = self.device.limits().max_texture_dimension_2d;
+        if self
+            .shadows
+            .apply(&self.device, &self.draw_layout, settings, max_side)
+        {
+            self.rebuild_frame_bind();
+        }
+    }
+
+    /// The current (clamped) shadow settings; [`ShadowSettings::OFF`]
+    /// until [`set_shadow_settings`](Self::set_shadow_settings).
+    pub fn shadow_settings(&self) -> ShadowSettings {
+        self.shadows.settings
+    }
+
+    /// Sets the room key light (REQ-VIS-004, REQ-VIEW-004): one
+    /// directional light shaded through the same BRDF as the point lights
+    /// for every material, with radiance `color · irradiance · visibility`.
+    /// Visibility is 1 unless shadows are enabled (then the shadow map's
+    /// PCF visibility, `min`-combined with the contact term). `None` (the
+    /// default), or a light whose direction is zero or not finite: no key
+    /// light. Probe faces ([`encode_to_target`](Self::encode_to_target))
+    /// get the key light unshadowed.
+    pub fn set_key_light(&mut self, light: Option<KeyLight>) {
+        self.shadows.key_light = light;
+    }
+
+    /// The key light set with [`set_key_light`](Self::set_key_light).
+    pub fn key_light(&self) -> Option<KeyLight> {
+        self.shadows.key_light
+    }
+
+    /// Sets the balls that cast analytic contact shadows (REQ-VIS-004:
+    /// "the ball casts a visible contact shadow"); only the first
+    /// [`MAX_SHADOW_SPHERES`](super::MAX_SHADOW_SPHERES) are used, and
+    /// spheres with a non-finite centre or a radius that is not finite and
+    /// positive are skipped. Active only when shadows are enabled with
+    /// `contact_shadows`. The list persists until the next call.
+    pub fn set_contact_spheres(&mut self, spheres: &[ShadowSphere]) {
+        self.shadows.set_spheres(spheres);
+    }
+
+    /// The contact spheres in use (at most
+    /// [`MAX_SHADOW_SPHERES`](super::MAX_SHADOW_SPHERES)).
+    pub fn contact_spheres(&self) -> &[ShadowSphere] {
+        self.shadows.spheres()
+    }
+
+    /// The edge in texels of the allocated shadow map, or `None` while
+    /// shadows are disabled (only the 1×1 dummy exists).
+    pub fn shadow_map_size(&self) -> Option<u32> {
+        self.shadows.map.as_ref().map(|m| m.size)
     }
 
     fn draw_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
@@ -1581,6 +1753,20 @@ impl PbrRenderer {
 
     /// Creates the GPU buffers of a validated mesh and registers it.
     fn push_mesh(&mut self, vertices: &[f32], indices: &[u32], layout: VertexLayout) -> MeshId {
+        let floats = match layout {
+            VertexLayout::PositionNormal => 6,
+            VertexLayout::PositionNormalUvTangent => UV_VERTEX_FLOATS,
+        };
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for v in vertices.chunks_exact(floats) {
+            for a in 0..3 {
+                if v[a].is_finite() {
+                    lo[a] = lo[a].min(v[a]);
+                    hi[a] = hi[a].max(v[a]);
+                }
+            }
+        }
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1601,6 +1787,7 @@ impl PbrRenderer {
             indices: index_buffer,
             index_count: indices.len() as u32,
             layout,
+            bounds: (lo, hi),
         });
         id
     }
@@ -1792,6 +1979,54 @@ impl PbrRenderer {
                 .write_buffer(&self.draw_buffer, 0, bytemuck::cast_slice(&self.draw_data));
         }
 
+        // Shadows (#96 KP-016): the uniform, then the depth-only pass of
+        // the opaque draws from the key light (camera passes only).
+        let main = matches!(dest, Dest::Main);
+        let wants_map = main
+            && self.shadows.settings.enabled
+            && self.shadows.map.is_some()
+            && self.shadows.key_light.is_some();
+        let mut bounds: Option<([f32; 3], [f32; 3])> = None;
+        if wants_map {
+            for d in frame.draws.iter().filter(|d| !d.transparent) {
+                let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
+                    continue;
+                };
+                // Never NaN; an empty box (no finite position) is inverted.
+                if (0..3).any(|a| mesh.bounds.0[a] > mesh.bounds.1[a]) {
+                    continue;
+                }
+                let (lo, hi) = world_bounds(&d.model, &mesh.bounds);
+                if !lo.iter().chain(hi.iter()).all(|c| c.is_finite()) {
+                    continue;
+                }
+                bounds = Some(match bounds {
+                    None => (lo, hi),
+                    Some((a, b)) => (
+                        [a[0].min(lo[0]), a[1].min(lo[1]), a[2].min(lo[2])],
+                        [b[0].max(hi[0]), b[1].max(hi[1]), b[2].max(hi[2])],
+                    ),
+                });
+            }
+        }
+        let map_size = self.shadows.map.as_ref().map_or(0, |m| m.size);
+        let shadow_frame = build_frame(
+            &self.shadows.settings,
+            self.shadows.key_light.as_ref(),
+            self.shadows.spheres(),
+            main,
+            map_size,
+            bounds,
+        );
+        self.queue.write_buffer(
+            &self.shadows.buffer,
+            0,
+            bytemuck::bytes_of(&shadow_frame.uniform),
+        );
+        if shadow_frame.pass.is_some() {
+            self.encode_shadow_pass(encoder, frame);
+        }
+
         // Blended draws back to front (by the view depth of the origin).
         self.blend_order.clear();
         for (i, d) in frame.draws.iter().enumerate() {
@@ -1963,6 +2198,52 @@ impl PbrRenderer {
             .saturating_add(unbound);
     }
 
+    /// Records the depth-only shadow pass of `frame`'s opaque draws into
+    /// the shadow map (cleared to 1), with the light view-projection of
+    /// the shadow uniform and each draw's model matrix (group 1, the
+    /// forward pass's dynamic offsets).
+    fn encode_shadow_pass(&self, encoder: &mut wgpu::CommandEncoder, frame: &FrameDesc<'_>) {
+        let (Some(map), Some(pipelines)) = (&self.shadows.map, &self.shadows.pipelines) else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("pbr shadow"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &map.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &self.shadows.pass_bind, &[]);
+        let mut bound: Option<VertexLayout> = None;
+        for (i, d) in frame.draws.iter().enumerate() {
+            if d.transparent {
+                continue;
+            }
+            let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
+                continue;
+            };
+            if bound != Some(mesh.layout) {
+                bound = Some(mesh.layout);
+                pass.set_pipeline(match mesh.layout {
+                    VertexLayout::PositionNormal => &pipelines.position_normal,
+                    VertexLayout::PositionNormalUvTangent => &pipelines.uv_tangent,
+                });
+            }
+            pass.set_bind_group(1, &self.draw_bind, &[(i as u64 * DRAW_STRIDE) as u32]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+        }
+    }
+
     /// Uploads the cluster lists, growing the storage buffers as needed.
     fn upload_clusters(&mut self) {
         let ranges = self.assignment.ranges();
@@ -1994,6 +2275,7 @@ impl PbrRenderer {
                 &self.light_buffer,
                 &self.ranges_buffer,
                 &self.indices_buffer,
+                &self.shadows,
             );
         }
         self.queue
