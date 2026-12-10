@@ -15317,3 +15317,11 @@ issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-l
 **Rationale:** Measured `pin_sim` leg times on main are 22-26 minutes (runs 1dc16ab 26m, 9f2b784 23m, c74eaa3 26m, 6901dcc 23m, 64b89c8 22m). On 79c24ea (run 48434845997) that leg hit the 30-minute timeout once, which is runner variance, not a regression: #390 did not touch `pin_sim`. At 30 minutes the headroom was only 4-8 minutes. A 40-minute bound keeps a timeout a non-gating event, as #244 intended, and still leaves 5 minutes under the 45-minute cap.
 
 **Alternatives:** Split `pin_sim`'s leg further (more work; revisit if the leg grows past about 35 minutes). A per-crate timeout expression (rejected: `spec_ci` reads one integer, and one value is simpler). Leave the timeout at 30 (rejected: owner request, and 4-8 minutes of headroom is too little for the observed variance).
+
+## CI — GPU cross-OS leg moves to nextest (amends "CI — nextest and main-only slow-test tier (amends D40)")
+
+**Decision:** The `gpu-tests-cross` build step (`cargo nextest run --no-run`) and test step (`cargo nextest run --profile default`) over `-p pin_render --features gpu-tests -p pin_audio -p pin_app` use cargo-nextest 0.9.152, installed with `taiki-e/install-action@v2` and checked against `NEXTEST_VERSION` exactly as in `gpu-tests`. The budget steps, step timeouts, rust-cache settings and debug info 0 (#205, #220, Gate #163 round 13, #393) are unchanged. The dead non-Linux `cargo test (GPU crates)` step in the Linux-only `gpu-tests` job is removed.
+
+**Rationale:** The owner asked for it. Every GPU leg now runs the same runner with nextest's one-process-per-test isolation. The three crates have no runnable doctests (only `toml`, `text` and `ignore` blocks), so there is no `cargo test --doc` step. The budgets still apply, and the nextest install counts toward the elapsed time they measure. The `harness = false` targets on Windows and macOS need the list wrapper now on main, or PR #398's pin_testmain fix; the first dispatch run is the evidence, and a failure at the listing stage points at that dependency.
+
+**Alternatives:** Keep `cargo test` on the cross legs (rejected by the owner). Keep a `cargo test --doc` step (rejected: it would run 0 tests and cost a build).
