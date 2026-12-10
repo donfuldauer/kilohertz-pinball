@@ -6,14 +6,16 @@ name: ci
 # D40 (amended by DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)"): pull
 # requests run the Linux set only (fmt, Linux clippy, core-tests, replay-hash; the lavapipe GPU
 # tests, the DOF bridge, the qemu-user replay-hash-aarch64 and the Chromium web-audio-browser only
-# when their paths change). The Linux core-tests and gpu-tests run their tests with cargo-nextest
-# (exact pin NEXTEST_VERSION; config in .config/nextest.toml), one process per test, binaries in
-# parallel, plus `cargo test --doc` for the doctests nextest does not run. On pull requests
+# when their paths change). The Linux core-tests and gpu-tests and the Windows/macOS gpu-tests-cross
+# run their tests with cargo-nextest (exact pin NEXTEST_VERSION; config in .config/nextest.toml),
+# one process per test, binaries in parallel, plus `cargo test --doc` for the doctests nextest
+# does not run (the GPU crates have none). On pull requests
 # core-tests uses the nextest `pr` profile, which leaves out the documented slow tier. Pushes to
 # main and workflow_dispatch run everything: the full nextest set (default profile, slow tier
 # included), the Windows/macOS legs in the `*-cross` jobs below (job-level
-# `if: github.event_name != 'pull_request'`, so a skipped job reports success; they keep
-# `cargo test`), and coverage (cargo llvm-cov on cargo test). A red main stops merges until a fix
+# `if: github.event_name != 'pull_request'`, so a skipped job reports success; core-tests-cross
+# keeps `cargo test`, as do replay-hash, aarch64 and web-audio), and coverage (cargo llvm-cov on
+# cargo test). A red main stops merges until a fix
 # or revert lands (PROCESS.md P6), which matters more now that the slow tier is checked only after
 # merge. Linux jobs keep their ids; every target stays covered across the file.
 on:
@@ -45,7 +47,7 @@ env:
   # Exact toolchain from versions.toml [toolchain]; bump it there and in the
   # dtolnay/rust-toolchain@<version> lines together (DECISIONS.md "Orchestrator — 1.2 review B1").
   RUST_VERSION: "1.97.0"
-  # Exact cargo-nextest for the Linux core-tests and gpu-tests (DECISIONS.md "CI — nextest and
+  # Exact cargo-nextest for the Linux core-tests and gpu-tests and the gpu-tests-cross job (DECISIONS.md "CI — nextest and
   # main-only slow-test tier (amends D40)"); .config/nextest.toml `nextest-version` names the same.
   NEXTEST_VERSION: "0.9.152"
 
@@ -433,10 +435,6 @@ jobs:
           df -h /
           du -sh target 2>/dev/null || echo "no target dir"
 
-      - name: cargo test (GPU crates)
-        if: runner.os != 'Linux'
-        run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
-
 
   gpu-tests-cross:
     name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }})
@@ -497,7 +495,12 @@ jobs:
           key: rustc-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}
           cache-on-failure: true
 
-      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
+      - name: Install cargo-nextest
+        uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@${{ env.NEXTEST_VERSION }}
+
+      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }}, nextest ${{ env.NEXTEST_VERSION }})
         shell: bash
         run: |
           rustc -vV && cargo --version
@@ -508,6 +511,10 @@ jobs:
           host=$(rustc -vV | sed -n 's/^host: //p')
           if [ "$host" != "${{ matrix.target }}" ]; then
             echo "::error::host $host, expected ${{ matrix.target }}"; exit 1
+          fi
+          nextest=$(cargo nextest --version | head -n 1 | awk '{print $2}')
+          if [ "$nextest" != "$NEXTEST_VERSION" ]; then
+            echo "::error::cargo-nextest $nextest, expected exactly $NEXTEST_VERSION"; exit 1
           fi
 
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
@@ -541,10 +548,12 @@ jobs:
           echo "elapsed ${elapsed} min, cache save reserve ${reserve} min: build step gets ${minutes} min"
           echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
 
-      - name: cargo test --no-run (build GPU crates)
+      # Build only (nextest run --no-run): the test binaries are compiled here, bounded, and the
+      # test step below reuses them.
+      - name: cargo nextest (build GPU crates)
         if: runner.os != 'Linux'
         timeout-minutes: ${{ fromJSON(steps.build_budget.outputs.minutes) }}
-        run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app --no-run
+        run: cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app
 
       # Issue #205: the test step's timeout is the job timeout minus the time used so far minus a
       # reserve for the rust-cache post-step (5 min when it has to save, issue #220: the measured
@@ -575,10 +584,13 @@ jobs:
           echo "elapsed ${elapsed} min, cache save reserve ${reserve} min: test step gets ${minutes} min"
           echo "minutes=$minutes" >> "$GITHUB_OUTPUT"
 
-      - name: cargo test (GPU crates)
+      # cargo-nextest, default profile (the full set), as in the Linux gpu-tests job. The GPU crates
+      # have no runnable doctests (only `toml`, `text` and `ignore` blocks), so there is no
+      # `cargo test --doc` step here.
+      - name: cargo nextest (GPU crates)
         if: runner.os != 'Linux'
         timeout-minutes: ${{ fromJSON(steps.budget.outputs.minutes) }}
-        run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
+        run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app
 
   clippy:
     name: clippy (${{ matrix.target }})

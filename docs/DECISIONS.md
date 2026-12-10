@@ -15334,6 +15334,14 @@ issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-l
 
 **Alternatives:** Adding an Actions policy that allows `pull_request_target`: rejected, it is the event GitHub restricts for security and this workflow does not need base-branch privileges for same-repository PRs. Deleting the workflow: rejected, the owner wants it fixed. Treating HTTP 403 on the assignment as a skip: rejected in favour of the `if`, which does not start a run for forks at all.
 
+## CI — GPU cross-OS leg moves to nextest (amends "CI — nextest and main-only slow-test tier (amends D40)")
+
+**Decision:** The `gpu-tests-cross` build step (`cargo nextest run --no-run`) and test step (`cargo nextest run --profile default`) over `-p pin_render --features gpu-tests -p pin_audio -p pin_app` use cargo-nextest 0.9.152, installed with `taiki-e/install-action@v2` and checked against `NEXTEST_VERSION` exactly as in `gpu-tests`. The budget steps, step timeouts, rust-cache settings and debug info 0 (#205, #220, Gate #163 round 13, #393) are unchanged. The dead non-Linux `cargo test (GPU crates)` step in the Linux-only `gpu-tests` job is removed.
+
+**Rationale:** The owner asked for it. Every GPU leg now runs the same runner with nextest's one-process-per-test isolation. The three crates have no runnable doctests (only `toml`, `text` and `ignore` blocks), so there is no `cargo test --doc` step. The budgets still apply, and the nextest install counts toward the elapsed time they measure. The `harness = false` targets (pin_testmain) are listed directly on Windows and macOS too, with no list wrapper, because pin_testmain prints libtest's exact terse list ("CI — nextest list wrapper removed"). The first `workflow_dispatch` run of this change on top of that is the evidence, and a failure at the listing stage would point at pin_testmain's list output on that OS.
+
+**Alternatives:** Keep `cargo test` on the cross legs (rejected by the owner). Keep a `cargo test --doc` step (rejected: it would run 0 tests and cost a build).
+
 ## #130 follow-up — Buffered frames after a rewind (CI run 48450594736)
 
 **Decision:** After a rewind, `wait_filled()` returns when no frame fits in the ring (physically full). Up to one frame of the old pass can stay in the ring until the audio thread's next `read()` discards it; that frame is the loader's held-back frame, or one pushed between its epoch check and its push. Until then `buffered_frames()`, which counts the current pass only, can be `ring_frames() - 1`. `rewind_after_steal` asserts `buffered_frames() + stale == ring_frames`, with `stale <= 1` and `loader_epoch == epoch`.
