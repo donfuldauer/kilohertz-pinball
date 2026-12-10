@@ -43,6 +43,7 @@
       "Bash(python3 scripts/package.py *)",
       "Bash(python3 scripts/human_acceptance.py *)",
       "Bash(python3 scripts/gate_a2_verdict.py *)",
+      "Bash(python3 scripts/issue_labels.py *)",
       "Bash(./scripts/gate_a1.sh *)",
       "Bash(./scripts/gate_a2.sh *)",
       "Bash(git status *)",

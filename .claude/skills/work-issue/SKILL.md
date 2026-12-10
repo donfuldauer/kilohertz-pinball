@@ -19,6 +19,15 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
 `gh run`, `gh api`) for every GitHub step below, keeping explicit paging on `search/issues` when
 `--paginate` is blocked (PROCESS.md P1 "Working with GitHub").
 
+**Labels (Claude Code).** Every label change below, adding or removing, is one call to
+`python3 scripts/issue_labels.py <n> +<label> … -<label> … [--skip-if <label> …]`. It reads the
+current list and writes the whole new one with a single `PUT`, never a `DELETE`, so it is not refused
+in an unattended session. Never hand-build a `gh api -X DELETE …/labels/…` or label-list `PUT` call
+instead (settings deny `DELETE`, and a hand-built workaround is refused as well). Where a step below
+says `issue_write` or `gh issue edit`, that is the other harnesses' equivalent. If the script is
+refused anyway, skip that label step, record it in the RUN_LOG row and carry on; never retry it
+another way.
+
 ## 1. Load and check the issue
 
 0. **No issue number** ("the next ready issue", "the next issue", "Work on the next issue"):
@@ -49,7 +58,7 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
    is claimed. If it is labelled `blocked` and its "Depends on" section has no entries at all, a
    person set that hold: stop and say so (§7 step 3). Otherwise run the dependency check of step
    2: if every dependency is satisfied the label is stale, so replace it with `ready`
-   (`issue_write`, the whole label list, or `gh issue edit`) and comment as step 0 says ("Unblocked
+   (`scripts/issue_labels.py <n> +ready -blocked`, or `issue_write` / `gh issue edit`) and comment as step 0 says ("Unblocked
    by #<N> (PR #<P>)", or no comment when none can be identified); otherwise stop as step 2 says.
    Without an issue number, exclude this candidate instead and continue with the next one under
    step 0.
@@ -167,7 +176,8 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
       higher.
    4. Only after the claim holds, run the §1 step 2 dependency check once more with fresh reads.
       If a dependency is no longer satisfied, release your claim and act as in §1 step 2.
-      Otherwise add the `in-progress` label and remove `ready` (`issue_write` with the full new
+      Otherwise add the `in-progress` label and remove `ready`
+      (`scripts/issue_labels.py <N> +in-progress -ready`, or `issue_write` with the full new
       label list), then re-read the issue once more: if it is now closed or labelled
       `status:blocked-failure` or `blocked`, remove `in-progress`, release your claim and act as
       in step 4.2. Checking after the label change closes the window between the last check and
@@ -449,8 +459,9 @@ wait; step 0's gate test still applies.
    label with `ready` and comment "Unblocked by #<N> (PR #<P>)", naming the dependency whose merged
    PR satisfied it last (`#<N>` itself, a replacement, or another dependency); if none can be
    identified, change the label without a comment, as §1 step 0 says. The label change is one
-   `issue_write` call with the full label list (`ready` in, `blocked` out) — or one `gh issue edit`
-   adding `ready` and removing `blocked` — so the issue is never without both. Re-read the issue's
+   `scripts/issue_labels.py <n> +ready -blocked --skip-if status:blocked-failure` call (or one
+   `issue_write` call with the full label list, or one `gh issue edit` adding `ready` and removing
+   `blocked`), so the issue is never without both. Re-read the issue's
    labels (`issue_read`, method `get`, or `gh issue view`) immediately before that call and build
    the list from them; if `status:blocked-failure` is now present or `blocked` is gone, skip the
    write; if `ready` is already there, the write only removes `blocked`.
@@ -463,8 +474,12 @@ wait; step 0's gate test still applies.
      that hold. Conditional entries (a "None" entry that states a condition in words) are
      evaluated with §1 step 2's check and unblock the issue once they hold;
    - do not post an "Unblocked" comment if one is already there.
-4. Remove `in-progress` from the issue if it is still present (it closes through `Closes #<N>`),
-   and release this session's claim (`Released: merged in PR #<P>`).
+4. Release this session's claim (`Released: merged in PR #<P>`). The issue closes through
+   `Closes #<N>`, and `.github/workflows/issue-closed-labels.yml` then removes `in-progress` (and
+   any `ready` / `blocked`) from it; do not remove it yourself. If the issue still shows
+   `in-progress` when you next read it (the workflow failed or has not run yet), run
+   `python3 scripts/issue_labels.py <N> -in-progress` once; if that is refused, note it in the
+   RUN_LOG row and carry on.
    For a gate issue, also close every gate review PR without merging (comment with the merge
    commit), leave `review-base/<gate>` and any `review/<gate>-*` branches in place (they are
    inert; never delete a branch), and record `reviewed <reviewed head sha>` for the gate in the next PR's
