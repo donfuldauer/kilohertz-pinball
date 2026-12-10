@@ -6,3 +6,4 @@
 # everyone who runs the test benefits from these saved cases.
 cc 3706f2e35e99ea1666417425dad53282906dd6e8660390713a296f069e92bac0 # shrinks to steps = [4], fa = (0.05, 0.05), fb = (0.05, 0.78413224), dt = 2, which = 0
 cc aad7c059d6539d4142aba1df19e0c62d04d76b21cb86d73e0d68a79f45089ea2 # shrinks to steps = [2], fa = (0.05, 0.7270356), fb = (0.05, 0.19219148), dt = 2, which = 1
+cc ef6f9d634145cfdba048b38e3ec16665620f88cb97b26dbcc850046d77270f8b # shrinks to steps = [2], fa = (0.05, 0.73254085), fb = (0.05, 0.05), dt = 2, which = 1
