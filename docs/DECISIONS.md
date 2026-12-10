@@ -15629,6 +15629,8 @@ On the Independent Tester's grey-box replay (`camera_spec_follow`, 1888 frames) 
 **Rationale:** The brief says "a table without lamps renders as before except for the new ball reflections" and requires probes in `render_to_image`. Switching the probes off to keep an unrelated heuristic threshold would remove REQ-VIS-004's "the ball reflects the room". No branch on the test's views is acceptable (R7).
 **Alternatives:** Environment-only reflections in `render_to_image` (rejected: fails acceptance 1 and the brief). Brightening the ball or the environment to restore contrast (rejected: out of scope, and the room look is #99's decision). Editing the test (rejected: not an owned path).
 
+**Superseded:** see "#102 KP-022 — Camera-cut blur, not the probes, failed the camera ball-visibility check".
+
 ## #102 KP-022 — Spec tests decode the 8-bit target with the sRGB curve
 
 **Decision:** The Independent Tester's analytic image tests decode every `Rgba8Unorm` byte with the sRGB EOTF before taking lit-minus-unlit deltas. The brief described `PostConfig::neutral()` as a "linear clamp" and asked for decoding "with the same transfer the target uses". The `pin_render::post` module docs say the chain applies "the sRGB curve unless the output format encodes it", and `Rgba8Unorm` does not encode it, so the bytes are sRGB-encoded. Decoding them as `v / 255` gave an insert floor delta 21 % under `I/(πd²)` and a height ratio of 2.24 where 2.56 was expected. The sRGB decode gives 0.294 against 0.300 and a ratio of 2.58. Thresholds stated in 8-bit levels (unchanged pixels, at most 1/255 differences) stay in encoded bytes.
@@ -15646,3 +15648,11 @@ On the Independent Tester's grey-box replay (`camera_spec_follow`, 1888 frames) 
 **Decision:** The spec tests map `LampSource::lamp` to a `[[lamps]]` entry through the simulation's lamp ids (`Simulation::ids().get(IdKind::Lamp, id)`, the `LampId` that `VisualMesh::lamp` documents). They check `radius_m == Some(radius / 1000)` exactly for any radius a table can use (finite, positive, at most 5000 mm). Any other radius (`-0`, NaN, ±inf, non-positive, or absurdly large, such as the 323 243 mm the property run found) may be refused, as the brief allows: the source then has `radius_m: None` (the default reach), and `TableVisuals::warnings` must contain a line naming the lamp and its radius. The implementation does this, for example "lamp backglass_logo: radius 323243.38 mm is not a usable flasher reach; the default reach is used".
 **Rationale:** The brief's radius equality is about the documented mm-to-metres conversion. R11 requires hostile radii to be refused or sanitised, and passing them through unchanged would defeat that.
 **Alternatives:** Requiring equality for every radius, including `-0` and 323 m (rejected: that would require a nonsensical light reach to reach the renderer). Accepting a silent refusal (rejected: the brief asks to assert the refusal behaviour, here the warning).
+
+## #102 KP-022 — Camera-cut blur, not the probes, failed the camera ball-visibility check
+
+**Decision:** In `camera_impl_render_gpu` the no-ball frame `plain` is rendered before the with-ball frame `img` after `set_camera`; the `> 12.0` threshold and the `d_room > 10.0` check are unchanged.
+
+**Rationale:** Investigation: the first `render_to_image` after `set_camera` is motion-blurred by the `PostChain` camera history (pre-existing since the motion-blur work). Numbers: with the probes and no history reset, close_playfield 10.3, backbox_showcase 10.0, custom 9.7; with the history reset 42.3, 98.3, 69.0. The probes lower the unblurred contrast (about 84 to 42 on close_playfield), which is physically correct for a chrome ball reflecting the playfield. Direct highlights, self-capture, exposure, frame and Fresnel were checked and are correct.
+
+**Alternatives:** Re-baseline the check to a projected-disc measure or lower the bar: rejected, it would hide the blur. Fix `render_to_image` in product code: deferred to #416 KP-178, which needs `threads.rs` owned by #101.
