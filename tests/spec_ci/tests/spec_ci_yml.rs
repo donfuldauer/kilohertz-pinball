@@ -1587,8 +1587,10 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
             ));
         }
     }
-    let test_cmd = "cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app";
-    let build_cmd = format!("{test_cmd} --no-run");
+    let test_cmd = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    let build_cmd =
+        "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app"
+            .to_owned();
     let find_run = |cmd: &str| {
         steps
             .iter()
@@ -1651,8 +1653,8 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     let m = format!(
         "{head}{}",
         tail.replacen(
-            "run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app\n",
-            "run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app -- --skip x\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --skip x\n",
             1,
         )
     );
