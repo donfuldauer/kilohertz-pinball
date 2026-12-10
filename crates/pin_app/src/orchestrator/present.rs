@@ -82,7 +82,9 @@ use super::presenter::{
     run_presenter,
 };
 use super::table::DisplayCommand;
-use super::view::{TableRenderOptions, TableRenderer, TableVisuals, routes_for_window};
+use super::view::{
+    CameraPreset, CameraRig, TableRenderOptions, TableRenderer, TableVisuals, routes_for_window,
+};
 use crate::ui::{MenuOverlay, MenuState};
 use arrayvec::ArrayVec;
 use pin_core::snapshot::FrameStateSnapshot;
@@ -488,6 +490,35 @@ pub struct AppSurfaces {
     /// The display state the sim sent, replayed after a rebuild (boxed:
     /// the presenter enum stays small).
     displays: Box<DisplayMemory>,
+    /// The playfield camera rig (issue #101, SPEC §7.2 REQ-CAM-002): `None`
+    /// keeps the renderer's own camera (frames unchanged).
+    camera: Option<Box<PlayfieldCamera>>,
+}
+
+/// A camera rig driving the first playfield slot's renderer
+/// ([`AppSurfaces::set_camera_rig`]).
+struct PlayfieldCamera {
+    rig: CameraRig,
+    /// The renderer size the rig's aspect was last set for.
+    size: (u32, u32),
+}
+
+impl PlayfieldCamera {
+    /// Before the playfield of `snap` is encoded: keeps the rig's aspect
+    /// equal to the renderer's (`set_aspect` only when the size changed),
+    /// advances it to the snapshot's tick with its live balls (the same
+    /// tick again for a repeated frame: `dt = 0`) and hands its camera to
+    /// the renderer. Tick time only (R6); allocates nothing.
+    fn drive(&mut self, renderer: &mut TableRenderer, snap: &FrameStateSnapshot) {
+        let size = renderer.size();
+        if size != self.size && size.0 > 0 && size.1 > 0 {
+            self.rig.set_aspect(size.0 as f32 / size.1 as f32);
+            self.size = size;
+        }
+        let n = usize::from(snap.ball_count).min(snap.balls.len());
+        self.rig.update(snap.tick, &snap.balls[..n]);
+        renderer.set_camera(self.rig.camera());
+    }
 }
 
 /// Why one source could not get a slot, and the source when it was not
@@ -707,6 +738,7 @@ impl AppSurfaces {
             menu: None,
             parked: Vec::new(),
             displays: Box::default(),
+            camera: None,
         };
         let mut rest = sources.into_iter();
         while let Some(src) = rest.next() {
@@ -903,6 +935,7 @@ impl AppSurfaces {
         }
         self.timer = None;
         self.menu = None;
+        self.camera = None;
         let mut out = SurfaceRecovery {
             sources: Vec::with_capacity(self.slots.len() + self.parked.len()),
             unrecovered: Vec::new(),
@@ -1217,6 +1250,47 @@ impl AppSurfaces {
         }
     }
 
+    /// The pixel size of the first playfield slot's renderer (`None`
+    /// without a playfield slot): the aspect a camera rig is built for.
+    pub fn playfield_size(&self) -> Option<(u32, u32)> {
+        self.slots
+            .iter()
+            .find(|s| s.role == SurfaceRole::Playfield)
+            .map(|s| s.renderer.size())
+    }
+
+    /// Drives the first playfield slot's camera with `rig` from now on
+    /// (issue #101, SPEC §7.2 REQ-CAM-002, REQ-CAM-006): before each
+    /// playfield frame is encoded the rig's aspect follows the playfield
+    /// renderer's size, [`CameraRig::update`] gets the drawn snapshot's tick
+    /// and live balls, and [`TableRenderer::set_camera`] its camera. The
+    /// backglass and score slots are unaffected. Without a rig (the
+    /// default) the renderer keeps its own camera.
+    pub fn set_camera_rig(&mut self, mut rig: CameraRig) {
+        let size = self.playfield_size().unwrap_or((0, 0));
+        if size.0 > 0 && size.1 > 0 {
+            rig.set_aspect(size.0 as f32 / size.1 as f32);
+        }
+        self.camera = Some(Box::new(PlayfieldCamera { rig, size }));
+    }
+
+    /// The playfield camera rig, if one was set.
+    pub fn camera_rig(&self) -> Option<&CameraRig> {
+        self.camera.as_deref().map(|c| &c.rig)
+    }
+
+    /// Switches the camera rig to `preset` ([`CameraRig::set_preset`]: an
+    /// eased blend; the same preset is a no-op). `false` without a rig.
+    pub fn select_camera(&mut self, preset: CameraPreset) -> bool {
+        match &mut self.camera {
+            Some(c) => {
+                c.rig.set_preset(preset);
+                true
+            }
+            None => false,
+        }
+    }
+
     /// Hands the profiler HUD text to every playfield surface's renderer
     /// (drawn only by renderers built with
     /// [`TableRenderOptions::profiler_hud`]).
@@ -1295,6 +1369,12 @@ impl AppSurfaces {
             let when = slot_latch(s.role, &mut playfield_latched);
             let status = if s.role == SurfaceRole::Playfield {
                 let mut hook = PlayfieldHook::new(&mut *on_playfield);
+                // The camera rig drives the first playfield slot only.
+                let camera = if when == SlotLatch::Late {
+                    self.camera.as_deref_mut()
+                } else {
+                    None
+                };
                 let status = Self::render_slot(
                     &self.device,
                     &self.queue,
@@ -1304,6 +1384,7 @@ impl AppSurfaces {
                     &mut *latch,
                     when,
                     self.menu.as_deref_mut(),
+                    camera,
                     &mut || hook.presented(),
                 );
                 hook.finish(status);
@@ -1320,6 +1401,7 @@ impl AppSurfaces {
                     s,
                     &mut *latch,
                     when,
+                    None,
                     None,
                     &mut || {},
                 )
@@ -1356,6 +1438,7 @@ impl AppSurfaces {
         latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
         when: SlotLatch,
         menu: Option<&mut MenuOverlay>,
+        camera: Option<&mut PlayfieldCamera>,
         on_present: &mut dyn FnMut(),
     ) -> SurfaceStatus {
         if !s.live() {
@@ -1381,6 +1464,7 @@ impl AppSurfaces {
                 latch,
                 when,
                 menu,
+                camera,
                 on_present,
             ),
             SlotKind::Threaded(t) => {
@@ -1395,6 +1479,7 @@ impl AppSurfaces {
                     latch,
                     when,
                     menu,
+                    camera,
                 );
                 if t.dead {
                     eprintln!(
@@ -1799,6 +1884,7 @@ fn render_direct(
     latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
     when: SlotLatch,
     menu: Option<&mut MenuOverlay>,
+    camera: Option<&mut PlayfieldCamera>,
     on_present: &mut dyn FnMut(),
 ) -> SurfaceStatus {
     if d.needs_configure {
@@ -1820,6 +1906,9 @@ fn render_direct(
     // The late latch (#149): the acquire has returned, so the newest
     // snapshot is read just before the frame is encoded.
     let snap = when.snapshot(latch);
+    if let Some(c) = camera {
+        c.drive(renderer, snap);
+    }
     let view = frame
         .texture
         .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1872,6 +1961,7 @@ fn render_threaded(
     latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
     when: SlotLatch,
     menu: Option<&mut MenuOverlay>,
+    camera: Option<&mut PlayfieldCamera>,
 ) -> SurfaceStatus {
     let handoff = t.presenter.handoff();
     let mut frame = match handoff.try_take_free() {
@@ -1892,6 +1982,9 @@ fn render_threaded(
         return SurfaceStatus::Skipped;
     };
     let snap = when.snapshot(latch);
+    if let Some(c) = camera {
+        c.drive(renderer, snap);
+    }
     let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
     let mut encoder = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
         label: Some("presenter-thread frame"),

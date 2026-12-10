@@ -70,9 +70,9 @@ pub use table::{
     table_lines, table_source_positions, validate_snapshot, validate_table,
 };
 pub use threads::{
-    AudioConfig, AudioStats, ClosePolicy, DropMonitor, FLIPPER_LINE_COLOR, HUD_REFRESH_NS,
-    MAX_DEVICE_REBUILD_ATTEMPTS, OrchestratorStats, RUN_START_MARKER, RenderConfig, RenderGpu,
-    RunExit, RunLimits, StatsSnapshot, Threads, ThreadsConfig, debug_view_hooks,
+    AudioConfig, AudioStats, CameraShare, ClosePolicy, DropMonitor, FLIPPER_LINE_COLOR,
+    HUD_REFRESH_NS, MAX_DEVICE_REBUILD_ATTEMPTS, OrchestratorStats, RUN_START_MARKER, RenderConfig,
+    RenderGpu, RunExit, RunLimits, StatsSnapshot, Threads, ThreadsConfig, debug_view_hooks,
     default_ball_radius, monotonic_now_ns, spawn_threads,
 };
 pub use view::{

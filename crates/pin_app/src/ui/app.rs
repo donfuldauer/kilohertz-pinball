@@ -13,7 +13,7 @@
 //! through a [`MenuShare`].
 
 use super::config::{AUTO_PROFILE, AppConfig, ConfigLoad, ConfigWarning};
-use super::menu::{InputRoute, MenuInput, MenuState, UiCommand};
+use super::menu::{InputRoute, MenuInput, MenuState, SettingChange, UiCommand};
 use super::scan::{TableEntry, scan_tables};
 use crate::platform::InputRouter;
 use pin_core::input::{InputEvent, InputEventKind};
@@ -81,7 +81,7 @@ impl MenuShare {
 }
 
 /// One of the settings the app already has a use for (issue #84 apply
-/// list). Camera is not listed: its consumer is the view (issue #91).
+/// list; the camera joined with #101).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AppSetting {
     /// Single vs. multi-monitor and the monitor indices
@@ -99,6 +99,9 @@ pub enum AppSetting {
     StagingMode,
     /// Debug wireframe over the playfield (`wireframe`).
     Wireframe,
+    /// The playfield camera (`camera_preset`, `camera_overrides`; SPEC §7.2
+    /// REQ-CAM-002): the render thread switches presets live.
+    CameraPreset,
 }
 
 /// When a changed [`AppSetting`] takes effect in the app.
@@ -130,13 +133,14 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 6] = [
+    pub const ALL: [AppSetting; 7] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
         AppSetting::ScoreDisplay,
         AppSetting::InputProfile,
         AppSetting::StagingMode,
         AppSetting::Wireframe,
+        AppSetting::CameraPreset,
     ];
 
     /// Name used on stderr.
@@ -149,6 +153,7 @@ impl AppSetting {
             AppSetting::InputProfile => "input profile",
             AppSetting::StagingMode => "staging mode",
             AppSetting::Wireframe => "debug wireframe",
+            AppSetting::CameraPreset => "camera preset",
         }
     }
 
@@ -157,7 +162,7 @@ impl AppSetting {
     pub const fn timing(self) -> ApplyTiming {
         match self {
             AppSetting::DisplayMode | AppSetting::PipPlacement => ApplyTiming::NextStart,
-            AppSetting::InputProfile => ApplyTiming::Live,
+            AppSetting::InputProfile | AppSetting::CameraPreset => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -180,6 +185,10 @@ impl AppSetting {
             AppSetting::InputProfile => old.input_profile != new.input_profile,
             AppSetting::StagingMode => old.staging_mode != new.staging_mode,
             AppSetting::Wireframe => old.wireframe != new.wireframe,
+            AppSetting::CameraPreset => {
+                old.camera_preset != new.camera_preset
+                    || old.camera_overrides != new.camera_overrides
+            }
         }
     }
 }
@@ -307,6 +316,7 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// | input profile | live | the main thread replaces the keyboard router ([`keyboard_router`]) after releasing everything the old one holds |
 /// | staging mode | no consumer yet | the table loader does not apply a staging override yet |
 /// | debug wireframe | next table load | it is a table-renderer option ORed into `TableRenderOptions::debug_overlay` when the renderer is built for a table (at start-up, and when the table browser swaps in a table) |
+/// | camera preset (global and per table) | live | the main thread hands the effective preset of the current table to the render thread (`orchestrator::CameraShare`), whose camera rig blends to it (SPEC §7.2 REQ-CAM-002, REQ-CAM-006) |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
 #[derive(Debug)]
@@ -416,6 +426,28 @@ impl MenuController {
         self.changed();
     }
 
+    /// Sets the table being played (its `meta.id`; `None`: no table), whose
+    /// per-table camera override the menu edits
+    /// ([`MenuState::set_current_table`]). The app calls it at start-up and
+    /// at every table swap. Saves nothing; republishes the menu.
+    pub fn set_current_table(&mut self, id: Option<String>) {
+        self.menu.set_current_table(id);
+        self.changed();
+    }
+
+    /// The table being played ([`set_current_table`](Self::set_current_table)).
+    #[must_use]
+    pub fn current_table(&self) -> Option<&str> {
+        self.menu.current_table()
+    }
+
+    /// The camera preset in effect for the current table
+    /// ([`MenuState::effective_camera`]).
+    #[must_use]
+    pub fn effective_camera(&self) -> super::CameraPreset {
+        self.menu.effective_camera()
+    }
+
     /// Publishes the menu state into `share` now and after every visible
     /// change (the render thread paints from it).
     pub fn set_share(&mut self, share: MenuShare) {
@@ -472,8 +504,20 @@ impl MenuController {
     /// Applies a menu input that did not come from a cabinet button (what
     /// the egui widgets produce; [`MenuInput::Toggle`] works like
     /// [`toggle`](Self::toggle)). `ts_ns` stamps any release it causes.
+    ///
+    /// A camera change ([`SettingChange::CameraPreset`],
+    /// [`SettingChange::TableCameraPreset`], what the camera keys send) also
+    /// applies while the menu is closed ([`MenuState::set_camera`]) and is
+    /// saved like any edit; every other input is ignored while closed.
     pub fn apply(&mut self, input: MenuInput, ts_ns: u64, out: &mut impl FnMut(InputEvent)) {
-        self.menu.apply(input);
+        match input {
+            MenuInput::Set(
+                change @ (SettingChange::CameraPreset(_) | SettingChange::TableCameraPreset(_)),
+            ) if !self.menu.is_open() => {
+                self.menu.set_camera(change);
+            }
+            input => self.menu.apply(input),
+        }
         self.execute(ts_ns, out);
         self.changed();
     }
@@ -691,7 +735,8 @@ mod tests {
                 NoConsumer,
                 Live,
                 NoConsumer,
-                NextTableLoad
+                NextTableLoad,
+                Live
             ]
         );
         for s in AppSetting::ALL {
@@ -711,13 +756,21 @@ mod tests {
         b.input_profile = "generic_keyboard".into();
         b.staging_mode = crate::ui::StagingMode::Dedicated;
         b.wireframe = true;
+        b.camera_preset = crate::ui::CameraPreset::FullMachine;
         assert_eq!(changed_settings(&a, &b), AppSetting::ALL.to_vec());
         let mut c = a.clone();
         c.backglass_display = Some(1);
         assert_eq!(changed_settings(&a, &c), [AppSetting::DisplayMode]);
+        // SPEC §7.2 REQ-CAM-002 (#101): the camera is applied live; a global
+        // preset or an override change is a camera change.
         let mut d = a.clone();
         d.camera_preset = crate::ui::CameraPreset::TopDown;
-        assert!(changed_settings(&a, &d).is_empty(), "camera is #91's");
+        assert_eq!(changed_settings(&a, &d), [AppSetting::CameraPreset]);
+        let mut e = a.clone();
+        e.camera_overrides
+            .insert("t".into(), crate::ui::CameraPreset::Cabinet);
+        assert_eq!(changed_settings(&a, &e), [AppSetting::CameraPreset]);
+        assert_eq!(AppSetting::CameraPreset.label(), "camera preset");
     }
 
     #[test]

@@ -32,6 +32,15 @@
 //!   the bit-identical value; preserved unknown keys are written back exactly
 //!   as read (datetimes stay TOML datetimes, `f64` values are untouched).
 //!
+//! * Camera (SPEC §7.2 REQ-CAM-002, issue #101): `camera_preset` is the
+//!   global preset ([`CameraPreset`], fourteen ids in the REQ-CAM-001 order
+//!   plus `custom` and `cabinet`; the pre-#101 `desktop` loads as
+//!   `standard` silently and is saved as `standard`), and the optional
+//!   `[camera_overrides]` table maps a table id to its own preset
+//!   ([`AppConfig::camera_for`]). Each override entry is checked alone: a bad
+//!   one is dropped with a warning, the rest are kept (at most
+//!   [`MAX_CAMERA_OVERRIDES`]).
+//!
 //! Units follow the input layer (full-scale units, Hz, ms); `config.toml` is
 //! not a table manifest, so the mm/g/deg rule (D17) does not apply.
 
@@ -137,36 +146,195 @@ impl PipConfig {
     }
 }
 
-/// Playfield camera presets.
+/// Playfield camera presets (SPEC §7.2 REQ-CAM-001, REQ-CAM-002): the twelve
+/// desktop presets in the REQ-CAM-001 order, then Custom (REQ-CAM-003) and
+/// Cabinet (REQ-CAM-004). The TOML id of each is its snake_case name
+/// (`standard`, `standard_low`, ..., `cabinet`); the pre-#101 id `desktop`
+/// still loads, as [`Standard`](Self::Standard), and is written back as
+/// `standard`. The view's own enum is
+/// [`orchestrator::CameraPreset`](crate::orchestrator::CameraPreset)
+/// ([`to_view`](Self::to_view), [`from_view`](Self::from_view)).
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum CameraPreset {
-    /// Perspective view from the player's position, for a desktop monitor.
+    /// 1 Standard (the default): whole playfield, whole backbox.
     #[default]
-    Desktop,
-    /// Cabinet: a playfield monitor lying flat, viewed from above at the
-    /// player's eye point (portrait).
-    Cabinet,
-    /// Orthographic top-down view of the whole playfield.
+    #[serde(alias = "desktop")]
+    Standard,
+    /// 2 Standard Low: whole playfield and the score display.
+    StandardLow,
+    /// 3 Full Machine: the whole machine including legs and floor contact.
+    FullMachine,
+    /// 4 High Overhead: whole playfield, backbox out of frame.
+    HighOverhead,
+    /// 5 Top-Down: whole playfield along the playfield normal.
     TopDown,
+    /// 6 Close Playfield: whole playfield filling the window height.
+    ClosePlayfield,
+    /// 7 Flipper Zone (ball-following).
+    FlipperZone,
+    /// 8 Follow Close (ball-following, 300 mm around the ball).
+    FollowClose,
+    /// 9 Follow Wide (ball-following, half the playfield).
+    FollowWide,
+    /// 10 Left Three-Quarter: whole playfield and the left cabinet side.
+    LeftThreeQuarter,
+    /// 11 Right Three-Quarter: whole playfield and the right cabinet side.
+    RightThreeQuarter,
+    /// 12 Backbox Showcase: whole backbox and the top third of the playfield.
+    BackboxShowcase,
+    /// The player's own camera (REQ-CAM-003; not in the desktop cycle).
+    Custom,
+    /// A cabinet's flat playfield monitor (REQ-CAM-004; not in the desktop
+    /// cycle).
+    Cabinet,
 }
 
 impl CameraPreset {
-    /// Every preset, in menu cycling order.
-    pub const ALL: [CameraPreset; 3] = [
-        CameraPreset::Desktop,
-        CameraPreset::Cabinet,
+    /// Every preset, in menu order (the desktop presets, then Custom and
+    /// Cabinet).
+    pub const ALL: [CameraPreset; 14] = [
+        CameraPreset::Standard,
+        CameraPreset::StandardLow,
+        CameraPreset::FullMachine,
+        CameraPreset::HighOverhead,
         CameraPreset::TopDown,
+        CameraPreset::ClosePlayfield,
+        CameraPreset::FlipperZone,
+        CameraPreset::FollowClose,
+        CameraPreset::FollowWide,
+        CameraPreset::LeftThreeQuarter,
+        CameraPreset::RightThreeQuarter,
+        CameraPreset::BackboxShowcase,
+        CameraPreset::Custom,
+        CameraPreset::Cabinet,
     ];
 
-    /// Display label.
+    /// The twelve desktop presets in the REQ-CAM-001 order: `F1`..`F12`
+    /// select them and `V` / `B` cycle through them.
+    pub const DESKTOP: [CameraPreset; 12] = [
+        CameraPreset::Standard,
+        CameraPreset::StandardLow,
+        CameraPreset::FullMachine,
+        CameraPreset::HighOverhead,
+        CameraPreset::TopDown,
+        CameraPreset::ClosePlayfield,
+        CameraPreset::FlipperZone,
+        CameraPreset::FollowClose,
+        CameraPreset::FollowWide,
+        CameraPreset::LeftThreeQuarter,
+        CameraPreset::RightThreeQuarter,
+        CameraPreset::BackboxShowcase,
+    ];
+
+    /// Display label: the REQ-CAM-001 name.
     pub const fn label(self) -> &'static str {
         match self {
-            CameraPreset::Desktop => "Desktop",
+            CameraPreset::Standard => "Standard",
+            CameraPreset::StandardLow => "Standard Low",
+            CameraPreset::FullMachine => "Full Machine",
+            CameraPreset::HighOverhead => "High Overhead",
+            CameraPreset::TopDown => "Top-Down",
+            CameraPreset::ClosePlayfield => "Close Playfield",
+            CameraPreset::FlipperZone => "Flipper Zone",
+            CameraPreset::FollowClose => "Follow Close",
+            CameraPreset::FollowWide => "Follow Wide",
+            CameraPreset::LeftThreeQuarter => "Left Three-Quarter",
+            CameraPreset::RightThreeQuarter => "Right Three-Quarter",
+            CameraPreset::BackboxShowcase => "Backbox Showcase",
+            CameraPreset::Custom => "Custom",
             CameraPreset::Cabinet => "Cabinet",
-            CameraPreset::TopDown => "Top-down",
         }
     }
+
+    /// Desktop preset `i` (`F1` is 0): `Some` for `0..12`.
+    pub fn from_desktop_index(i: usize) -> Option<CameraPreset> {
+        CameraPreset::DESKTOP.get(i).copied()
+    }
+
+    /// Position in [`DESKTOP`](Self::DESKTOP), `None` for Custom and Cabinet.
+    pub fn desktop_index(self) -> Option<usize> {
+        CameraPreset::DESKTOP.iter().position(|p| *p == self)
+    }
+
+    /// The next desktop preset (`V`, D-pad right), wrapping after Backbox
+    /// Showcase. From Custom or Cabinet (not in the desktop cycle,
+    /// REQ-CAM-004) the cycle restarts at Standard.
+    pub fn next_desktop(self) -> CameraPreset {
+        match self.desktop_index() {
+            Some(i) => CameraPreset::DESKTOP[(i + 1) % CameraPreset::DESKTOP.len()],
+            None => CameraPreset::DESKTOP[0],
+        }
+    }
+
+    /// The previous desktop preset (`B`, D-pad left), wrapping before
+    /// Standard. From Custom or Cabinet the cycle restarts at Backbox
+    /// Showcase.
+    pub fn prev_desktop(self) -> CameraPreset {
+        let n = CameraPreset::DESKTOP.len();
+        match self.desktop_index() {
+            Some(i) => CameraPreset::DESKTOP[(i + n - 1) % n],
+            None => CameraPreset::DESKTOP[n - 1],
+        }
+    }
+
+    /// The view's preset of the same name.
+    pub fn to_view(self) -> crate::orchestrator::CameraPreset {
+        use crate::orchestrator::CameraPreset as V;
+        match self {
+            CameraPreset::Standard => V::Standard,
+            CameraPreset::StandardLow => V::StandardLow,
+            CameraPreset::FullMachine => V::FullMachine,
+            CameraPreset::HighOverhead => V::HighOverhead,
+            CameraPreset::TopDown => V::TopDown,
+            CameraPreset::ClosePlayfield => V::ClosePlayfield,
+            CameraPreset::FlipperZone => V::FlipperZone,
+            CameraPreset::FollowClose => V::FollowClose,
+            CameraPreset::FollowWide => V::FollowWide,
+            CameraPreset::LeftThreeQuarter => V::LeftThreeQuarter,
+            CameraPreset::RightThreeQuarter => V::RightThreeQuarter,
+            CameraPreset::BackboxShowcase => V::BackboxShowcase,
+            CameraPreset::Custom => V::Custom,
+            CameraPreset::Cabinet => V::Cabinet,
+        }
+    }
+
+    /// The config preset of the view's preset `p` (inverse of
+    /// [`to_view`](Self::to_view)).
+    pub fn from_view(p: crate::orchestrator::CameraPreset) -> CameraPreset {
+        use crate::orchestrator::CameraPreset as V;
+        match p {
+            V::Standard => CameraPreset::Standard,
+            V::StandardLow => CameraPreset::StandardLow,
+            V::FullMachine => CameraPreset::FullMachine,
+            V::HighOverhead => CameraPreset::HighOverhead,
+            V::TopDown => CameraPreset::TopDown,
+            V::ClosePlayfield => CameraPreset::ClosePlayfield,
+            V::FlipperZone => CameraPreset::FlipperZone,
+            V::FollowClose => CameraPreset::FollowClose,
+            V::FollowWide => CameraPreset::FollowWide,
+            V::LeftThreeQuarter => CameraPreset::LeftThreeQuarter,
+            V::RightThreeQuarter => CameraPreset::RightThreeQuarter,
+            V::BackboxShowcase => CameraPreset::BackboxShowcase,
+            V::Custom => CameraPreset::Custom,
+            V::Cabinet => CameraPreset::Cabinet,
+        }
+    }
+}
+
+/// Most per-table camera overrides ([`AppConfig::camera_overrides`]) kept;
+/// further entries in the file are dropped with a warning, and the menu
+/// adds no new one while this many exist.
+pub const MAX_CAMERA_OVERRIDES: usize = 256;
+
+/// Longest table id (bytes) used as a [`AppConfig::camera_overrides`] key;
+/// a longer (or empty) id gets no override.
+pub const MAX_TABLE_ID_BYTES: usize = 128;
+
+/// Whether `id` may key a per-table camera override: 1 to
+/// [`MAX_TABLE_ID_BYTES`] bytes.
+pub fn is_override_table_id(id: &str) -> bool {
+    !id.is_empty() && id.len() <= MAX_TABLE_ID_BYTES
 }
 
 /// Score display technology the player prefers.
@@ -513,8 +681,15 @@ pub struct AppConfig {
     /// its own default.
     #[serde(deserialize_with = "de_score_pip")]
     pub score_pip: PipConfig,
-    /// Playfield camera preset.
+    /// Playfield camera preset (global; SPEC §7.2 REQ-CAM-002).
     pub camera_preset: CameraPreset,
+    /// Per-table camera overrides (`[camera_overrides]`, `"<table id>" =
+    /// "<preset id>"`), at most [`MAX_CAMERA_OVERRIDES`], keys
+    /// [`is_override_table_id`]. Left out of the file when empty. A bad
+    /// entry is dropped alone with a [`ConfigWarning::InvalidValue`] for
+    /// `camera_overrides.<id>`. See [`camera_for`](AppConfig::camera_for).
+    #[serde(skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub camera_overrides: std::collections::BTreeMap<String, CameraPreset>,
     /// Preferred score display (a table whose backglass only defines one
     /// mode uses that one).
     pub score_display: ScoreDisplayKind,
@@ -603,7 +778,8 @@ impl Default for AppConfig {
                 corner: PipCorner::BottomRight,
                 width_fraction: 0.25,
             },
-            camera_preset: CameraPreset::Desktop,
+            camera_preset: CameraPreset::Standard,
+            camera_overrides: std::collections::BTreeMap::new(),
             score_display: ScoreDisplayKind::Dmd,
             input_profile: AUTO_PROFILE.to_owned(),
             staging_mode: StagingMode::Table,
@@ -684,6 +860,7 @@ const TOP_KEYS: &[&str] = &[
     "backglass_pip",
     "score_pip",
     "camera_preset",
+    "camera_overrides",
     "score_display",
     "input_profile",
     "staging_mode",
@@ -843,12 +1020,16 @@ impl AppConfig {
         // file corrupt.
         let mut typed = raw.clone();
         lenient_audio(&mut typed, &mut warnings);
+        // Per-table camera overrides are checked entry by entry (a bad one
+        // is dropped alone), outside the typed pass.
+        let overrides = take_camera_overrides(&mut typed, &mut warnings);
         // Any other known value of the wrong type (or an unknown enum
         // variant) is dropped alone: that setting takes its default, the
         // rest of the file is kept (4.4 review N1).
         let typed = drop_bad_values(typed, &mut warnings);
         let mut config = match toml::Value::Table(typed).try_into::<AppConfig>() {
             Ok(mut c) => {
+                c.camera_overrides = overrides;
                 c.sanitize(&mut warnings);
                 c
             }
@@ -949,6 +1130,16 @@ impl AppConfig {
         }
         result?;
         sync_parent_dir(&target)
+    }
+
+    /// The camera preset for table `table_id` (its `meta.id`): its override
+    /// in [`camera_overrides`](Self::camera_overrides) if there is one,
+    /// else the global [`camera_preset`](Self::camera_preset).
+    pub fn camera_for(&self, table_id: &str) -> CameraPreset {
+        self.camera_overrides
+            .get(table_id)
+            .copied()
+            .unwrap_or(self.camera_preset)
     }
 
     /// The display topology these settings describe.
@@ -1130,6 +1321,23 @@ impl AppConfig {
                 format!("must be \"host:port\" (1..={MAX_ENDPOINT_BYTES} bytes)"),
             );
             self.telemetry.endpoint = d.telemetry.endpoint.clone();
+        }
+        let before = self.camera_overrides.len();
+        self.camera_overrides
+            .retain(|id, _| is_override_table_id(id));
+        while self.camera_overrides.len() > MAX_CAMERA_OVERRIDES {
+            self.camera_overrides.pop_last();
+        }
+        if self.camera_overrides.len() != before {
+            bad(
+                w,
+                "camera_overrides",
+                format!(
+                    "{} entries dropped (ids of 1..={MAX_TABLE_ID_BYTES} bytes, at most \
+                     {MAX_CAMERA_OVERRIDES} entries)",
+                    before - self.camera_overrides.len()
+                ),
+            );
         }
         if self.input_profile.trim().is_empty() || self.input_profile.len() > 128 {
             bad(
@@ -1416,6 +1624,64 @@ fn drop_bad_values(mut raw: toml::Table, w: &mut Vec<ConfigWarning>) -> toml::Ta
         if let Some(v) = clean(&mut path, v, w) {
             out.insert(k, v);
         }
+    }
+    out
+}
+
+/// Removes `camera_overrides` from `raw` and returns its valid entries (in
+/// key order, at most [`MAX_CAMERA_OVERRIDES`]). A non-table value, a key
+/// that is not [`is_override_table_id`], a value that is not a preset id,
+/// and every entry past the cap are dropped with one
+/// [`ConfigWarning::InvalidValue`] each (the key path holds at most
+/// [`MAX_TABLE_ID_BYTES`] bytes of the id).
+fn take_camera_overrides(
+    raw: &mut toml::Table,
+    w: &mut Vec<ConfigWarning>,
+) -> std::collections::BTreeMap<String, CameraPreset> {
+    let mut out = std::collections::BTreeMap::new();
+    let Some(value) = raw.remove("camera_overrides") else {
+        return out;
+    };
+    let toml::Value::Table(table) = value else {
+        let kind = value.type_str();
+        bad(
+            w,
+            "camera_overrides",
+            format!("expected a table, found {kind}"),
+        );
+        return out;
+    };
+    for (id, v) in table {
+        let shown: String = id.chars().take(MAX_TABLE_ID_BYTES).collect();
+        let key = format!("camera_overrides.{shown}");
+        if !is_override_table_id(&id) {
+            bad(
+                w,
+                &key,
+                format!("a table id must be 1..={MAX_TABLE_ID_BYTES} bytes"),
+            );
+            continue;
+        }
+        let preset = match v.clone().try_into::<CameraPreset>() {
+            Ok(p) => p,
+            Err(_) => {
+                bad(
+                    w,
+                    &key,
+                    truncate_message(format!("{v} is not a camera preset id")),
+                );
+                continue;
+            }
+        };
+        if out.len() >= MAX_CAMERA_OVERRIDES {
+            bad(
+                w,
+                &key,
+                format!("more than {MAX_CAMERA_OVERRIDES} camera overrides"),
+            );
+            continue;
+        }
+        out.insert(id, preset);
     }
     out
 }

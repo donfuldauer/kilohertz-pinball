@@ -20,8 +20,9 @@ action = [ "button:east" ]
 start = [ "button:start" ]
 tilt = [ "button:back" ]
 
-# The digital stick (d-pad) nudges.
+# The digital stick (d-pad) up nudges forward. D-pad left/right are the
+# camera's (SPEC §7.2 REQ-CAM-002: no shipped profile binds a camera input;
+# docs/DECISIONS.md "#101 KP-021 — D-pad left/right belong to the camera,
+# not to the X-Arcade nudge").
 [nudge]
-left = [ "button:dpad_left" ]
-right = [ "button:dpad_right" ]
 forward = [ "button:dpad_up" ]
