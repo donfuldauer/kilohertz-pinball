@@ -188,3 +188,28 @@ fn req_vis_004_kp015_greybox_player_view() {
         .count();
     assert!(lit > total / 2, "only {lit} lit pixels");
 }
+
+/// Visual checklist (R12, #95 KP-015): the grey box through the default
+/// (top-down table) camera at the windowed harness's 1280×720, to compare
+/// with the windowed app's frame (`kp015_greybox_top_down_1280x720.png`).
+#[test]
+fn req_vis_004_kp015_greybox_top_down_offscreen() {
+    let ctx = gpu();
+    let (_, v, snap) = table();
+    let mut r = TableRenderer::new(
+        ctx,
+        wgpu::TextureFormat::Rgba8Unorm,
+        (1280, 720),
+        &v,
+        TableRenderOptions::default(),
+    )
+    .unwrap_or_else(|e| panic!("TableRenderer::new: {e:?}"));
+    let img = r.render_to_image(ctx, &[], &snap).unwrap();
+    let lit = img
+        .pixels
+        .chunks(4)
+        .filter(|p| p[0] as u32 + p[1] as u32 + p[2] as u32 > 30)
+        .count();
+    assert!(lit > (1280 * 720) / 2, "only {lit} lit pixels");
+    save(&img, "kp015_greybox_top_down_1280x720.png");
+}
