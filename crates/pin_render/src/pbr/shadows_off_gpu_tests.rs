@@ -11,8 +11,11 @@
 //!   be bit-identical.
 //! - Metal: Metal compiles shaders with fast math, so the two modules
 //!   (algebraically identical, textually different) may round
-//!   differently; every channel must be finite and within
-//!   [`METAL_MAX_ULP`] ULP of the base-shader channel.
+//!   differently. The read-back target is `Rgba16Float`, so the bound is
+//!   in half (f16) ULP: every channel finite and half-representable,
+//!   within [`METAL_MAX_F16_ULP`] half ULP of the base-shader channel,
+//!   and at most [`METAL_MAX_DIFFERING_CHANNELS`] differing channels per
+//!   scene.
 //!
 //! Configuring OFF versus never configuring it renders with the same
 //! shader module and stays bit-identical on every backend. The pinned
@@ -73,29 +76,48 @@ fn pinned_digests(adapter: &str) -> Option<[u64; 4]> {
     }
 }
 
-/// Largest ULP distance (on the ordered-integer mapping of the `f32`
-/// bits, see [`ulp_distance`]) allowed between a head channel and the
-/// base-shader channel on Metal, where fast-math compilation lets two
-/// textually different but algebraically identical shader modules round
-/// differently. Provisional (#413 KP-176 pass 1): to be replaced by a
-/// bound derived from the measured Metal `[kp016 off diag]` lines.
-const METAL_MAX_ULP: u32 = 64;
+/// Largest distance, in half (f16) ULP, allowed on Metal between a head
+/// channel and the base-shader channel. Metal compiles with fast math, so
+/// two textually different but algebraically identical shader modules can
+/// round differently; the read-back is `Rgba16Float`, so one half ULP
+/// (8192 `f32` ULP in the normal half range) is the smallest possible
+/// difference. Measured (#413 KP-176, `ci.yml` run 48598247393, Metal job
+/// 149337034001, "Apple Paravirtual device"): scenes 0, 1 and 3 each had 1
+/// differing channel at 1 half ULP (max |delta| 1.2207031e-4, at x 61
+/// y 60 ch 2), scene 2 none. The 1.001 mutation (run 48598252726, Metal
+/// job 149336987578) reached 3 to 4 half ULP.
+const METAL_MAX_F16_ULP: u64 = 1;
+
+/// Largest number of differing channels per scene allowed on Metal: 16
+/// of 49152 (0.033 %), 16x the measured worst of 1 (run 48598247393) and
+/// about 1700x below the 1.001 mutation's 27525 to 27559 per scene (run
+/// 48598252726).
+const METAL_MAX_DIFFERING_CHANNELS: usize = 16;
 
 /// How the head image is compared with the base-shader image.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Oracle {
     /// Bit-identical images.
     Exact,
-    /// Same size, every channel finite on both sides, and every channel
-    /// within this many ULP.
-    MaxUlp(u32),
+    /// Same size, every channel finite and half-representable on both
+    /// sides, every channel within `max_f16_ulp` half ULP, and at most
+    /// `max_differing` channels differing.
+    Bounded {
+        /// Largest per-channel distance in half ULP.
+        max_f16_ulp: u64,
+        /// Largest number of differing channels.
+        max_differing: usize,
+    },
 }
 
 /// The head-vs-base oracle for `backend`: bounded on Metal (fast math),
 /// exact everywhere else.
 fn oracle_for(backend: wgpu::Backend) -> Oracle {
     match backend {
-        wgpu::Backend::Metal => Oracle::MaxUlp(METAL_MAX_ULP),
+        wgpu::Backend::Metal => Oracle::Bounded {
+            max_f16_ulp: METAL_MAX_F16_ULP,
+            max_differing: METAL_MAX_DIFFERING_CHANNELS,
+        },
         _ => Oracle::Exact,
     }
 }
@@ -169,6 +191,9 @@ struct ImageDiff {
     /// Differing channels at half-ULP distance 1, 2, more than 2 (or not
     /// half-representable).
     f16_hist: [usize; 3],
+    /// Differing finite channels not exactly representable as a half on
+    /// one side (impossible for an `Rgba16Float` read-back).
+    not_half: usize,
 }
 
 /// Compares `h` (head) with `o` (base shader) channel by channel.
@@ -184,6 +209,7 @@ fn diff_images(h: &HdrImage, o: &HdrImage) -> ImageDiff {
         at: None,
         max_f16_ulp: 0,
         f16_hist: [0; 3],
+        not_half: 0,
     };
     let w = h.width.max(1) as usize;
     for (i, (ph, po)) in h.pixels.iter().zip(&o.pixels).enumerate() {
@@ -198,7 +224,12 @@ fn diff_images(h: &HdrImage, o: &HdrImage) -> ImageDiff {
                         d.max_f16_ulp = d.max_f16_ulp.max(u);
                         d.f16_hist[(u.clamp(1, 3) - 1) as usize] += 1;
                     }
-                    _ => d.f16_hist[2] += 1,
+                    _ => {
+                        d.f16_hist[2] += 1;
+                        if a.is_finite() && b.is_finite() {
+                            d.not_half += 1;
+                        }
+                    }
                 }
             }
             let Some(u) = ulp_distance(a, b) else {
@@ -231,16 +262,24 @@ fn check_scene(
             fnv1a64(h),
             fnv1a64(o)
         )),
-        Oracle::MaxUlp(_) if !d.same_size => Err(format!("scene {k}: image sizes differ")),
-        Oracle::MaxUlp(_) if d.non_finite > 0 => Err(format!(
+        Oracle::Bounded { .. } if !d.same_size => Err(format!("scene {k}: image sizes differ")),
+        Oracle::Bounded { .. } if d.non_finite > 0 => Err(format!(
             "scene {k}: {} non-finite channel(s) in head or base shader",
             d.non_finite
         )),
-        Oracle::MaxUlp(n) if d.max_ulp > u64::from(n) => Err(format!(
-            "scene {k}: head differs from base-shader by {} ULP > {n} ({d:?})",
-            d.max_ulp
+        Oracle::Bounded { .. } if d.not_half > 0 => Err(format!(
+            "scene {k}: {} differing channel(s) not representable as a half",
+            d.not_half
         )),
-        Oracle::MaxUlp(_) => Ok(()),
+        Oracle::Bounded { max_f16_ulp, .. } if d.max_f16_ulp > max_f16_ulp => Err(format!(
+            "scene {k}: head differs from base-shader by {} half ULP > {max_f16_ulp} ({d:?})",
+            d.max_f16_ulp
+        )),
+        Oracle::Bounded { max_differing, .. } if d.differing > max_differing => Err(format!(
+            "scene {k}: {} channels differ from base-shader > {max_differing} ({d:?})",
+            d.differing
+        )),
+        Oracle::Bounded { .. } => Ok(()),
     }
 }
 
@@ -477,7 +516,8 @@ fn req_vis_004_shadows_off_is_byte_identical_to_base() {
         assert!(centre[0] + centre[1] + centre[2] > 0.05, "{centre:?}");
     }
     // Primary oracle: the base-commit forward shader on this adapter,
-    // compared per backend (exact; bounded ULP on Metal). Diagnostics for
+    // compared per backend (exact; bounded half ULP and count on Metal).
+    // Diagnostics for
     // every scene first, then the assertions.
     let info = ctx.adapter_info();
     let oracle = oracle_for(info.backend);
@@ -496,7 +536,7 @@ fn req_vis_004_shadows_off_is_byte_identical_to_base() {
         println!(
             "[kp016 off diag] scene {k} backend {:?} adapter {:?} oracle {oracle:?} \
              channels {} differing {} non_finite {} max_abs {:e} max_ulp {} at {at} \
-             max_f16_ulp {} f16_ulp_hist [1: {}, 2: {}, >2: {}] same_size {}",
+             max_f16_ulp {} f16_ulp_hist [1: {}, 2: {}, >2: {}] not_half {} same_size {}",
             info.backend,
             info.name,
             d.channels,
@@ -508,6 +548,7 @@ fn req_vis_004_shadows_off_is_byte_identical_to_base() {
             d.f16_hist[0],
             d.f16_hist[1],
             d.f16_hist[2],
+            d.not_half,
             d.same_size,
         );
     }
@@ -637,7 +678,7 @@ fn req_vis_004_ulp_checker_rejects_non_finite() {
         for (h, o) in [(&broken, &ok), (&ok, &broken), (&broken, &broken)] {
             let d = diff_images(h, o);
             assert_eq!(d.non_finite, 1, "{bad}");
-            assert!(check_scene(Oracle::MaxUlp(u32::MAX), 0, h, o, &d).is_err());
+            assert!(check_scene(UNLIMITED, 0, h, o, &d).is_err());
         }
         // The exact oracle rejects any change (identical non-finite images
         // are caught by the test's own finiteness assertion on the head).
@@ -646,48 +687,110 @@ fn req_vis_004_ulp_checker_rejects_non_finite() {
     }
 }
 
-/// REQ-VIS-004 (#413): the bounded checker accepts exactly up to its bound
-/// and rejects one ULP more; the exact checker rejects any bit change.
-#[test]
-fn req_vis_004_ulp_checker_bound_is_inclusive() {
-    let base = img2([0.5, 0.25, 0.125, 1.0], [0.0, 0.0, 0.0, 1.0]);
-    let bump = |n: u32| {
-        let mut h = base.clone();
-        h.pixels[1][2] = f32::from_bits(0.75f32.to_bits() + n);
-        let mut o = base.clone();
-        o.pixels[1][2] = 0.75;
-        (h, o)
-    };
-    let (h, o) = bump(0);
-    let d = diff_images(&h, &o);
-    assert_eq!((d.differing, d.max_ulp), (0, 0));
-    assert!(check_scene(Oracle::Exact, 0, &h, &o, &d).is_ok());
-    assert!(check_scene(Oracle::MaxUlp(0), 0, &h, &o, &d).is_ok());
-    let (h, o) = bump(64);
-    let d = diff_images(&h, &o);
-    assert_eq!((d.differing, d.max_ulp), (1, 64));
-    assert_eq!(d.at, Some((1, 0, 2, h.pixels[1][2], 0.75)));
-    assert!(check_scene(Oracle::Exact, 0, &h, &o, &d).is_err());
-    assert!(check_scene(Oracle::MaxUlp(64), 0, &h, &o, &d).is_ok());
-    assert!(check_scene(Oracle::MaxUlp(63), 0, &h, &o, &d).is_err());
-    // Different sizes never pass.
-    let small = HdrImage {
-        width: 1,
+/// A bounded oracle with no effective limits (only the finiteness, size
+/// and half-representability rules apply).
+const UNLIMITED: Oracle = Oracle::Bounded {
+    max_f16_ulp: u64::MAX,
+    max_differing: usize::MAX,
+};
+
+/// Base image for the bound tests: `n` pixels of half-representable
+/// values (0.75 = half 0x3a00).
+fn halves(n: usize) -> HdrImage {
+    HdrImage {
+        width: n as u32,
         height: 1,
-        pixels: vec![[0.5, 0.25, 0.125, 1.0]],
-    };
-    let d = diff_images(&base, &small);
-    assert!(!d.same_size);
-    assert!(check_scene(Oracle::MaxUlp(u32::MAX), 0, &base, &small, &d).is_err());
+        pixels: vec![[0.75, 0.25, 0.125, 1.0]; n],
+    }
 }
 
-/// REQ-VIS-004 (#413): Metal gets the bounded oracle at `METAL_MAX_ULP`;
-/// every other backend keeps exact bit-identity.
+/// `base` with channel 0 of the first `count` pixels raised by `ulp` half
+/// ULP (0.75 has half spacing 2^-11).
+fn bumped(base: &HdrImage, count: usize, ulp: u32) -> HdrImage {
+    let mut h = base.clone();
+    for p in h.pixels.iter_mut().take(count) {
+        p[0] = 0.75 + ulp as f32 / 2048.0;
+    }
+    h
+}
+
+/// REQ-VIS-004 (#413): the half-ULP bound is inclusive: 1 half ULP passes
+/// at `max_f16_ulp: 1`, 2 fail; the exact checker rejects any bit change.
+#[test]
+fn req_vis_004_bounded_checker_half_ulp_bound_is_inclusive() {
+    let o = halves(4);
+    let bound = |max_f16_ulp| Oracle::Bounded {
+        max_f16_ulp,
+        max_differing: usize::MAX,
+    };
+    let d = diff_images(&o, &o);
+    assert_eq!((d.differing, d.max_ulp, d.max_f16_ulp), (0, 0, 0));
+    assert!(check_scene(Oracle::Exact, 0, &o, &o, &d).is_ok());
+    assert!(check_scene(bound(0), 0, &o, &o, &d).is_ok());
+    let h = bumped(&o, 1, 1);
+    let d = diff_images(&h, &o);
+    assert_eq!((d.differing, d.max_f16_ulp, d.max_ulp), (1, 1, 8192));
+    assert_eq!(d.at, Some((0, 0, 0, h.pixels[0][0], 0.75)));
+    assert_eq!(d.f16_hist, [1, 0, 0]);
+    assert!(check_scene(Oracle::Exact, 0, &h, &o, &d).is_err());
+    assert!(check_scene(bound(1), 0, &h, &o, &d).is_ok());
+    assert!(check_scene(bound(0), 0, &h, &o, &d).is_err());
+    let h = bumped(&o, 1, 2);
+    let d = diff_images(&h, &o);
+    assert_eq!((d.max_f16_ulp, d.f16_hist), (2, [0, 1, 0]));
+    assert!(check_scene(bound(1), 0, &h, &o, &d).is_err());
+    assert!(check_scene(bound(2), 0, &h, &o, &d).is_ok());
+}
+
+/// REQ-VIS-004 (#413): the differing-channel cap is inclusive: 16
+/// differing channels pass at `max_differing: 16`, 17 fail.
+#[test]
+fn req_vis_004_bounded_checker_differing_cap_is_inclusive() {
+    let o = halves(32);
+    let cap = |max_differing| Oracle::Bounded {
+        max_f16_ulp: 1,
+        max_differing,
+    };
+    let h = bumped(&o, 16, 1);
+    let d = diff_images(&h, &o);
+    assert_eq!((d.differing, d.max_f16_ulp), (16, 1));
+    assert!(check_scene(cap(16), 0, &h, &o, &d).is_ok());
+    assert!(check_scene(cap(15), 0, &h, &o, &d).is_err());
+    let h = bumped(&o, 17, 1);
+    let d = diff_images(&h, &o);
+    assert_eq!(d.differing, 17);
+    assert!(check_scene(cap(16), 0, &h, &o, &d).is_err());
+    assert!(check_scene(cap(17), 0, &h, &o, &d).is_ok());
+}
+
+/// REQ-VIS-004 (#413): the bounded checker rejects images of different
+/// sizes and differing channels a half cannot hold, at any limit.
+#[test]
+fn req_vis_004_bounded_checker_rejects_size_and_non_half() {
+    let o = halves(2);
+    let small = halves(1);
+    let d = diff_images(&o, &small);
+    assert!(!d.same_size);
+    assert!(check_scene(UNLIMITED, 0, &o, &small, &d).is_err());
+    let mut h = o.clone();
+    h.pixels[1][1] = f32::from_bits(0.25f32.to_bits() + 1);
+    let d = diff_images(&h, &o);
+    assert_eq!((d.differing, d.not_half, d.max_ulp), (1, 1, 1));
+    assert!(check_scene(UNLIMITED, 0, &h, &o, &d).is_err());
+}
+
+/// REQ-VIS-004 (#413): Metal gets the bounded oracle at
+/// `METAL_MAX_F16_ULP` (1) and `METAL_MAX_DIFFERING_CHANNELS` (16); every
+/// other backend keeps exact bit-identity.
 #[test]
 fn req_vis_004_oracle_is_exact_except_on_metal() {
+    assert_eq!((METAL_MAX_F16_ULP, METAL_MAX_DIFFERING_CHANNELS), (1, 16));
     assert_eq!(
         oracle_for(wgpu::Backend::Metal),
-        Oracle::MaxUlp(METAL_MAX_ULP)
+        Oracle::Bounded {
+            max_f16_ulp: METAL_MAX_F16_ULP,
+            max_differing: METAL_MAX_DIFFERING_CHANNELS,
+        }
     );
     for b in [
         wgpu::Backend::Vulkan,
