@@ -3,7 +3,7 @@
 //! "#205 KP-099 — gpu-tests-cross build budget and robust cache save").
 //!
 //! Checked against `.github/workflows/ci.yml`: the cap stays 45 minutes, debug info is
-//! line-tables-only, the build (`cargo test --no-run`) is a bounded step before the test run,
+//! zero, the build (`cargo nextest run --no-run`) is a bounded step before the test run,
 //! the cache key is the pinned compiler plus `Cargo.lock` and is saved on failure, and the test
 //! step's timeout leaves a reserve for the cache save. The budget script is run in bash with a
 //! fixed clock.
@@ -15,7 +15,9 @@ use spec_ci::*;
 use yaml_rust2::{Yaml, YamlLoader};
 
 const JOB: &str = "gpu-tests-cross";
-const GPU_TEST: &str = "cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+const GPU_TEST: &str = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+const GPU_BUILD: &str =
+    "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app";
 const BUILD_TIMEOUT_MIN: i64 = 32;
 const MIN_TEST_MIN: i64 = 10;
 // Step timeouts never exceed the job cap.
@@ -94,7 +96,7 @@ fn gpu_cross_cache_debug_info_is_zero() {
 #[test]
 fn gpu_cross_cache_build_step_precedes_bounded_test_run() {
     let steps = steps();
-    let build = run_step_index(&steps, &format!("{GPU_TEST} --no-run"));
+    let build = run_step_index(&steps, GPU_BUILD);
     let test = run_step_index(&steps, GPU_TEST);
     assert!(
         build < test,
@@ -190,7 +192,7 @@ fn gpu_cross_cache_rust_cache_saves_on_failure_with_a_pinned_key() {
     );
     let (start, _) = step_by_id(&steps, "start");
     assert_eq!(start, 0, "the job start time is recorded by the first step");
-    let build = run_step_index(&steps, &format!("{GPU_TEST} --no-run"));
+    let build = run_step_index(&steps, GPU_BUILD);
     assert!(cache < build, "cache is restored before the build");
 }
 
@@ -338,7 +340,7 @@ fn gpu_cross_cache_budget_leaves_time_for_the_cache_save() {
 fn gpu_cross_cache_test_run_keeps_full_gpu_coverage() {
     let j = Workflow::load("ci.yml").job(JOB).unwrap();
     let script = j.script();
-    let runs: Vec<&str> = cargo_lines(&script, "test")
+    let runs: Vec<&str> = cargo_lines(&script, "nextest")
         .into_iter()
         .filter(|l| !l.contains("--no-run"))
         .collect();

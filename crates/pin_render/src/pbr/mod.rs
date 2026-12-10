@@ -45,24 +45,49 @@
 //!   [`PbrRenderer::render_textured_to_image`] (a `materials` slice
 //!   parallel to [`FrameDesc::draws`]; `None` = untextured). Textured draws
 //!   need a mesh from [`PbrRenderer::upload_mesh_data_uv`].
+//! * The full material texture set (#94 KP-014, REQ-VIS-004):
+//!   [`MaterialTextureSet`] and [`PbrRenderer::create_material_textures_pbr`]
+//!   add a tangent-space normal map, a glTF metallic-roughness texture and
+//!   an occlusion texture to base colour and emissive (same id type, same
+//!   `encode_textured`).
 //!
 //! # Bind groups
 //! * 0 — frame: frame uniform, lights, cluster ranges, cluster indices.
 //! * 1 — draw: the per-draw uniform (dynamic offset).
 //! * 2 — reflection source ([`PbrRenderer::reflection_layout`], 5.2).
-//! * 3 — material textures: base-colour texture + sampler, emissive
-//!   texture + sampler, a uniform with the emissive scale. Untextured
-//!   draws and the old entry points bind a shared default group (1×1
-//!   white base, 1×1 black emissive, scale 0) that their pipelines never
-//!   read, so their output is unchanged.
+//! * 3 — material textures: 0 base-colour texture, 1 its sampler, 2
+//!   emissive texture, 3 its sampler, 4 a uniform (x emissive scale, y
+//!   normal scale, z occlusion strength), 5 normal map, 6 its sampler, 7
+//!   metallic-roughness texture, 8 its sampler, 9 occlusion texture, 10
+//!   its sampler. Untextured draws and the old entry points bind a shared
+//!   default group (1×1 white base, black emissive, flat normal, white
+//!   metallic-roughness and occlusion) that their pipelines never read, so
+//!   their output is unchanged. [`PbrRenderer::new`] refuses a device
+//!   with fewer than 6 sampled textures or 6 samplers per shader stage
+//!   (group 2's atlas and sampler plus group 3's five of each).
 //!
 //! # Colour space
-//! Material textures are display-encoded sRGB RGBA8 (row 0 = top; UV
-//! `(0, 0)` = top-left, v down as in glTF). They are uploaded as
-//! `Rgba8UnormSrgb`, so they are decoded to linear before shading; their
-//! mips are averaged in linear light ([`generate_mips`]). The base-colour
-//! texture multiplies the material base colour (diffuse, metal F0, lamp
-//! emission); the emissive texture × scale adds to the emissive radiance.
+//! Material textures are RGBA8 (row 0 = top; UV `(0, 0)` = top-left, v
+//! down as in glTF). The colour textures (base colour, emissive) are
+//! display-encoded sRGB, uploaded as `Rgba8UnormSrgb`, so they are decoded
+//! to linear before shading; their mips are averaged in linear light
+//! ([`generate_mips`]). The base-colour texture multiplies the material
+//! base colour (diffuse, metal F0, lamp emission); the emissive texture ×
+//! scale adds to the emissive radiance. The data textures (normal,
+//! metallic-roughness, occlusion) are linear values, uploaded as
+//! `Rgba8Unorm` with mips averaged in value space.
+//!
+//! # Normal, metallic-roughness and occlusion (#94 KP-014)
+//! * Normal map: a texel decodes to `((r − 128) / 127, (g − 128) / 127)`
+//!   (clamped to ±1, times the normal scale) and `z = (b − 128) / 127`
+//!   (clamped to 0..1), renormalised; byte 128 is exactly 0, so
+//!   `(128, 128, 255)` is the exact identity. It is applied in the world
+//!   frame N (interpolated normal), T (vertex tangent through the model
+//!   matrix, orthogonalised against N), B = w · cross(N, T) (w negated for
+//!   mirroring models); back faces flip the perturbed normal.
+//! * Metallic-roughness (glTF): roughness × G, metallic × B.
+//! * Occlusion (glTF): the ambient / environment term × `1 + strength ·
+//!   (R − 1)`; direct light and emission are not occluded.
 //!
 //! # Shading model
 //! One model for every material (no per-material branches in the shader):
@@ -95,7 +120,9 @@ pub use renderer::{
     DEPTH_FORMAT, DrawItem, Environment, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, MeshId,
     NO_PROBE, PbrRenderer, PbrStats, ReflectionBinding, model_view_proj,
 };
-pub use texture::{MaterialTexturesId, MipLevel, TextureImage, TextureWrap, generate_mips};
+pub use texture::{
+    MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap, generate_mips,
+};
 pub use warmup::{LampBank, LampKind, LampWarmup};
 
 /// Most dynamic lights per frame; further lights are dropped and counted.
@@ -108,7 +135,7 @@ const BRDF_SOURCE: &str = include_str!("shaders/brdf.wgsl");
 /// include of 5.2, then the bindings and entry points `vs_main`,
 /// `vs_main_uv` (the UV + tangent vertex), `fs_opaque`, `fs_blended`, and
 /// the textured `vs_main_tex`, `fs_opaque_tex`, `fs_blended_tex` of #93
-/// KP-013).
+/// KP-013, which sample the full texture set of #94 KP-014).
 pub(crate) const FORWARD_SOURCE: &str = concat!(
     include_str!("shaders/brdf.wgsl"),
     "\n",
@@ -140,4 +167,112 @@ mod tests {
         assert!(forward.contains(&format!("MAX_LIGHTS: u32 = {MAX_LIGHTS}u")));
         assert!(forward.starts_with(BRDF_SOURCE));
     }
+
+    /// REQ-VIS-004 (#94 KP-014): the forward module validates with naga,
+    /// has every entry point, and group 3 holds the five material textures
+    /// (bindings 0, 2, 5, 7, 9), their samplers (1, 3, 6, 8, 10) and the
+    /// uniform (4); `vs_main_tex` passes the world tangent at location 4.
+    #[test]
+    fn req_vis_004_forward_shader_validates_with_material_group_3() {
+        use naga::valid::{Capabilities, ValidationFlags, Validator};
+        let module = naga::front::wgsl::parse_str(FORWARD_SOURCE)
+            .unwrap_or_else(|e| panic!("parse:\n{}", e.emit_to_string(FORWARD_SOURCE)));
+        Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap_or_else(|e| panic!("validate:\n{}", e.emit_to_string(FORWARD_SOURCE)));
+        let names: Vec<_> = module
+            .entry_points
+            .iter()
+            .map(|e| e.name.as_str())
+            .collect();
+        for ep in [
+            "vs_main",
+            "vs_main_uv",
+            "fs_opaque",
+            "fs_blended",
+            "vs_main_tex",
+            "fs_opaque_tex",
+            "fs_blended_tex",
+        ] {
+            assert!(names.contains(&ep), "missing {ep}: {names:?}");
+        }
+        let mut group3: Vec<(u32, &'static str)> = module
+            .global_variables
+            .iter()
+            .filter_map(|(_, g)| {
+                let b = g.binding.as_ref()?;
+                (b.group == 3).then(|| {
+                    let kind = match module.types[g.ty].inner {
+                        naga::TypeInner::Image { .. } => "texture",
+                        naga::TypeInner::Sampler { .. } => "sampler",
+                        _ => "uniform",
+                    };
+                    (b.binding, kind)
+                })
+            })
+            .collect();
+        group3.sort_unstable();
+        assert_eq!(
+            group3,
+            vec![
+                (0, "texture"),
+                (1, "sampler"),
+                (2, "texture"),
+                (3, "sampler"),
+                (4, "uniform"),
+                (5, "texture"),
+                (6, "sampler"),
+                (7, "texture"),
+                (8, "sampler"),
+                (9, "texture"),
+                (10, "sampler"),
+            ]
+        );
+        let vs = module
+            .entry_points
+            .iter()
+            .find(|e| e.name == "vs_main_tex")
+            .unwrap();
+        let out = module.types[vs.function.result.as_ref().unwrap().ty]
+            .inner
+            .clone();
+        let naga::TypeInner::Struct { members, .. } = out else {
+            panic!("vs_main_tex returns a struct");
+        };
+        assert!(members.iter().any(|m| {
+            m.name.as_deref() == Some("world_tangent")
+                && matches!(m.binding, Some(naga::Binding::Location { location: 4, .. }))
+        }));
+    }
+
+    /// REQ-VIS-004: the per-stage texture / sampler counts fit the
+    /// downlevel defaults; fewer are refused.
+    #[test]
+    fn req_vis_004_stage_limits_checked() {
+        use crate::gpu::GpuError;
+        let ok = wgpu::Limits::downlevel_defaults();
+        assert!(renderer::check_stage_limits(&ok).is_ok());
+        assert!(renderer::check_stage_limits(&wgpu::Limits::downlevel_webgl2_defaults()).is_ok());
+        let few_textures = wgpu::Limits {
+            max_sampled_textures_per_shader_stage: renderer::FRAGMENT_SAMPLED_TEXTURES - 1,
+            ..ok.clone()
+        };
+        assert!(matches!(
+            renderer::check_stage_limits(&few_textures),
+            Err(GpuError::InvalidArgument(_))
+        ));
+        let few_samplers = wgpu::Limits {
+            max_samplers_per_shader_stage: renderer::FRAGMENT_SAMPLERS - 1,
+            ..ok
+        };
+        assert!(matches!(
+            renderer::check_stage_limits(&few_samplers),
+            Err(GpuError::InvalidArgument(_))
+        ));
+        assert_eq!(renderer::FRAGMENT_SAMPLED_TEXTURES, 6);
+        assert_eq!(renderer::FRAGMENT_SAMPLERS, 6);
+    }
 }
+
+#[cfg(all(test, feature = "gpu-tests"))]
+mod nmr_gpu_tests;
