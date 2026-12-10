@@ -6,11 +6,15 @@
 //! `apex_replay.rs`) is recorded with `pin_sim::replay::Recorder`, then the
 //! recording is replayed on a fresh load. Snapshots are sampled at 60 Hz of
 //! simulated time (every 16 and 17 ticks, alternating) and fed to a
-//! [`CameraRig`] on each following preset at 16:9. For each preset: the
-//! tracked ball (the lowest live ball) is in frame on 100 % of the frames,
-//! inside the central 50 % (|NDC| ≤ 0.5 on both axes) on at least 95 %,
-//! and no playfield point moves more than 3 % of the frame height between
-//! two frames.
+//! [`CameraRig`] on each following preset at 16:9 and 9:16. Captive
+//! (`newton_ball`) balls are published as ordinary `balls` entries
+//! (`pin_core::snapshot` docs), so they are removed before the rig sees a
+//! snapshot, with the rule of `camera_spec_follow.rs`: REQ-CAM-005 tracks
+//! the lowest *live* ball. For each preset and aspect: the tracked ball
+//! is in frame on 100 % of the frames, inside the central 50 % (|NDC| ≤
+//! 0.5 on both axes) on at least 95 %, and no playfield point moves more
+//! than 3 % of the frame height between two frames (issue acceptance
+//! criterion 2).
 
 #[path = "profiler_support/mod.rs"]
 mod profiler_support;
@@ -18,6 +22,8 @@ mod support;
 
 use pin_app::orchestrator::{CameraPreset, CameraRig, MachineFrame, TableVisuals, validate_table};
 use pin_core::schema::cabinet::CabinetGeometry;
+use pin_core::schema::table::{MechKind, TableManifest};
+use pin_core::snapshot::BallState;
 use pin_core::{CabinetInput, FrameStateSnapshot, InputEvent, SimStep, TICK_NS};
 use pin_render::pbr::math::PbrCamera;
 use pin_sim::replay::{Recorder, Recording};
@@ -162,9 +168,90 @@ fn frame_shift(f: &MachineFrame, a: &PbrCamera, b: &PbrCamera) -> f64 {
     worst
 }
 
-/// The lowest live ball of a snapshot (table frame).
-fn lowest(s: &FrameStateSnapshot) -> Option<[f64; 3]> {
+/// A captive-ball path: (start, unit direction, length), metres.
+type CaptivePath = ([f32; 2], [f32; 2], f32);
+
+/// The captive-ball paths of the `newton_ball` mechs of the bundle in `dir`
+/// (its `table.toml`), as `camera_spec_follow.rs` reads them.
+fn captive_paths(dir: &Path) -> Vec<CaptivePath> {
+    let text = std::fs::read_to_string(dir.join("table.toml")).expect("table.toml");
+    let m = TableManifest::from_toml_str(&text).expect("table.toml parses");
+    m.mechs
+        .iter()
+        .filter(|d| d.kind == MechKind::NewtonBall)
+        .map(|d| {
+            let p = d.position.expect("newton_ball position");
+            let a = d.angle_deg.unwrap_or(0.0).to_radians();
+            (
+                [p[0] / 1000.0, p[1] / 1000.0],
+                [a.cos(), a.sin()],
+                d.length.unwrap_or(0.0) / 1000.0,
+            )
+        })
+        .collect()
+}
+
+/// A captive (Newton) ball: its centre lies within 3 mm of a `newton_ball`
+/// mech's path, taken both ways from the mech position (the rule of
+/// `camera_spec_follow.rs`).
+fn is_captive(paths: &[CaptivePath], b: &BallState) -> bool {
+    paths.iter().any(|(p, d, l)| {
+        let r = [b.position_m[0] - p[0], b.position_m[1] - p[1]];
+        let along = r[0] * d[0] + r[1] * d[1];
+        let across = (r[0] * d[1] - r[1] * d[0]).abs();
+        across <= 0.003 && along.abs() <= l + 0.003
+    })
+}
+
+/// The live balls of a snapshot: every published ball except captive ones.
+fn live_balls(s: &FrameStateSnapshot, paths: &[CaptivePath]) -> Vec<BallState> {
     s.balls()
+        .iter()
+        .filter(|b| !is_captive(paths, b))
+        .copied()
+        .collect()
+}
+
+/// How far the backbox intrudes into the frame and whether its front-face
+/// centre projects inside it. The intrusion is measured as in
+/// `camera_spec_common.rs`: the bounding rectangle of the projected corners
+/// in front of the eye, clipped to the frame; its smaller side in
+/// frame-height units (0 when it misses the frame).
+fn backbox_intrusion(f: &MachineFrame, cam: &PbrCamera) -> (f64, bool) {
+    let (lo, hi) = (
+        f.backbox_box.0.map(f64::from),
+        f.backbox_box.1.map(f64::from),
+    );
+    let (mut x0, mut x1, mut y0, mut y1) = (f64::MAX, f64::MIN, f64::MAX, f64::MIN);
+    let mut any = false;
+    for i in 0..8 {
+        let p = [
+            if i & 1 == 0 { lo[0] } else { hi[0] },
+            if i & 2 == 0 { lo[1] } else { hi[1] },
+            if i & 4 == 0 { lo[2] } else { hi[2] },
+        ];
+        if let Some(n) = ndc(cam, p) {
+            any = true;
+            x0 = x0.min(n[0]);
+            x1 = x1.max(n[0]);
+            y0 = y0.min(n[1]);
+            y1 = y1.max(n[1]);
+        }
+    }
+    let (cx0, cx1, cy0, cy1) = (x0.max(-1.0), x1.min(1.0), y0.max(-1.0), y1.min(1.0));
+    let intrusion = if !any || cx0 >= cx1 || cy0 >= cy1 {
+        0.0
+    } else {
+        ((cx1 - cx0) / 2.0 * f64::from(cam.aspect)).min((cy1 - cy0) / 2.0)
+    };
+    let centre = [0.5 * (lo[0] + hi[0]), lo[1], 0.5 * (lo[2] + hi[2])];
+    let centre_in = ndc(cam, centre).is_some_and(|n| n[0].abs() <= 1.0 && n[1].abs() <= 1.0);
+    (intrusion, centre_in)
+}
+
+/// The lowest of `balls` (table frame).
+fn lowest(balls: &[BallState]) -> Option<[f64; 3]> {
+    balls
         .iter()
         .map(|b| b.position_m.map(f64::from))
         .filter(|p| p.iter().all(|v| v.is_finite()))
@@ -212,21 +299,59 @@ fn check_table(name: &'static str, dir: PathBuf) {
         })
     };
     let f = MachineFrame::from_table(plan, pitch, &CabinetGeometry::default_preset().unwrap());
+    let paths = captive_paths(&dir);
+    let live: Vec<(u64, Vec<BallState>)> = samples
+        .iter()
+        .map(|s| (s.tick, live_balls(s, &paths)))
+        .collect();
+    let captive_seen: usize = samples
+        .iter()
+        .zip(&live)
+        .map(|(s, (_, l))| s.balls().len() - l.len())
+        .sum();
+    assert!(
+        paths.is_empty() || captive_seen > 0,
+        "{name}: the table has a newton_ball but no captive ball was filtered"
+    );
     let mut failures = Vec::new();
-    for p in [
-        CameraPreset::FlipperZone,
-        CameraPreset::FollowClose,
-        CameraPreset::FollowWide,
-    ] {
-        let mut rig = CameraRig::new(f, p, 16.0 / 9.0);
+    for (aspect, an) in [(16.0f32 / 9.0, "16:9"), (9.0 / 16.0, "9:16")] {
+        for p in [
+            CameraPreset::FlipperZone,
+            CameraPreset::FollowClose,
+            CameraPreset::FollowWide,
+        ] {
+            check_preset(name, &f, &live, p, aspect, an, &mut failures);
+        }
+    }
+    assert!(failures.is_empty(), "{name}: {failures:?}");
+}
+
+/// The replay checks of one preset at one aspect on the live-ball feed.
+fn check_preset(
+    name: &str,
+    f: &MachineFrame,
+    live: &[(u64, Vec<BallState>)],
+    p: CameraPreset,
+    aspect: f32,
+    an: &str,
+    failures: &mut Vec<String>,
+) {
+    let f = *f;
+    {
+        let mut rig = CameraRig::new(f, p, aspect);
         let (mut with_ball, mut in_frame, mut central) = (0u32, 0u32, 0u32);
         let mut worst_shift = 0.0f64;
         let mut worst_ndc = 0.0f64;
+        let mut worst_backbox = 0.0f64;
+        let mut backbox_centre_in = 0u32;
         let mut prev: Option<PbrCamera> = None;
-        for s in &samples {
-            rig.update(s.tick, s.balls());
+        for (tick, balls) in live {
+            rig.update(*tick, balls);
             let cam = rig.camera();
-            if let Some(b) = lowest(s) {
+            let (bb, bc) = backbox_intrusion(&f, &cam);
+            if let Some(b) = lowest(balls) {
+                worst_backbox = worst_backbox.max(bb);
+                backbox_centre_in += u32::from(bc);
                 with_ball += 1;
                 let n = ndc(&cam, room(&f, b));
                 if let Some(n) = n {
@@ -248,29 +373,27 @@ fn check_table(name: &'static str, dir: PathBuf) {
         }
         let central_frac = f64::from(central) / f64::from(with_ball.max(1));
         println!(
-            "CAMERA_REPLAY table={name} preset={:?} frames={} with_ball={with_ball} \
+            "CAMERA_REPLAY table={name} aspect={an} preset={:?} frames={} with_ball={with_ball} \
              in_frame={in_frame} central={central_frac:.4} worst_ndc={worst_ndc:.4} \
-             worst_shift={worst_shift:.4}",
+             worst_shift={worst_shift:.4} backbox_max={worst_backbox:.3} \
+             backbox_centre_in={backbox_centre_in}",
             p.name(),
-            samples.len()
+            live.len()
         );
+        let tag = format!("{} {an}", p.name());
         if with_ball <= 1000 {
-            failures.push(format!(
-                "{}: too few frames with a ball ({with_ball})",
-                p.name()
-            ));
+            failures.push(format!("{tag}: too few frames with a ball ({with_ball})"));
         }
         if in_frame != with_ball {
-            failures.push(format!("{}: ball left the frame", p.name()));
+            failures.push(format!("{tag}: ball left the frame"));
         }
         if central_frac < 0.95 {
-            failures.push(format!("{}: central 50 % on {central_frac}", p.name()));
+            failures.push(format!("{tag}: central 50 % on {central_frac}"));
         }
         if worst_shift > 0.03 {
-            failures.push(format!("{}: frame-to-frame shift {worst_shift}", p.name()));
+            failures.push(format!("{tag}: frame-to-frame shift {worst_shift}"));
         }
     }
-    assert!(failures.is_empty(), "{name}: {failures:?}");
 }
 
 /// REQ-CAM-005 (d) on the grey box.
