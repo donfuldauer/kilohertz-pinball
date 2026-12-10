@@ -555,6 +555,61 @@ fn req_cam_007_following_presets_keep_in_frame() {
     }
 }
 
+/// REQ-CAM-001 #8 / REQ-CAM-005 / REQ-CAM-007 (#100 fix 1): the Follow
+/// Close framing (portrait-aware follow window, lowering bounded by the
+/// follow point's height in the frame, dolly in for the rest of the backbox
+/// exclusion) on the four tables, with the ball settled on a 5 × 9 grid
+/// that reaches the top edge of the plan, at the five aspects and an
+/// aspect sweep 0.5 .. 2.5 (re-fitted with `set_aspect`): the ball and its
+/// 300 mm ring inside the 2 % margin, the backbox out of frame (intrusion
+/// ≤ 5 % of the frame height, front-face centre outside), the near plane
+/// clean, and (from 9:16 up) the settled ball inside the central 50 %
+/// (|NDC| ≤ 0.5).
+#[test]
+fn req_cam_001_follow_close_framing_sweep() {
+    let mut aspects: Vec<(f32, String)> =
+        ASPECTS.iter().map(|(a, n)| (*a, n.to_string())).collect();
+    for i in 0..=10 {
+        let a = 0.5 + 0.2 * i as f32;
+        aspects.push((a, format!("{a:.1}")));
+    }
+    let p = CameraPreset::FollowClose;
+    for t in tables() {
+        let f = frame_of(t);
+        let (lo, hi) = (f.plan.0.map(f64::from), f.plan.1.map(f64::from));
+        for i in 0..5 {
+            for j in 0..9 {
+                let fx = 0.04 + 0.23 * f64::from(i);
+                let y = lo[1] + 0.0135 + (hi[1] - lo[1] - 0.027) * f64::from(j) / 8.0;
+                let pos = [lo[0] + fx * (hi[0] - lo[0]), y, 0.0135];
+                let mut rig = CameraRig::new(f, p, 16.0 / 9.0);
+                let b = [ball_at(pos)];
+                for t in 0..=3000u64 {
+                    rig.update(t, &b);
+                }
+                for (aspect, an) in &aspects {
+                    rig.set_aspect(*aspect);
+                    let ctx = format!("{} Follow Close {an} ball {pos:?}", t.name);
+                    let cam = rig.camera();
+                    assert_finite(&cam, &ctx);
+                    assert_keep(&cam, &follow_keep(&f, p, pos), &ctx);
+                    assert_near_clean(&cam, &f, Some(pos), &ctx);
+                    let (intr, centre_out) = backbox_intrusion(&cam, &f);
+                    assert!(intr <= 0.05, "{ctx}: backbox intrudes {intr}");
+                    assert!(centre_out, "{ctx}: backbox front-face centre in frame");
+                    // Centring is checked down to 9:16; on narrower frames
+                    // the backbox exclusion may push the ball higher.
+                    let (n, w) = ndc(&cam, room(&f, pos));
+                    assert!(
+                        *aspect < 9.0 / 16.0 || (w > 0.0 && n[0].abs() <= 0.5 && n[1].abs() <= 0.5),
+                        "{ctx}: settled ball at NDC {n:?}, outside the central 50 %"
+                    );
+                }
+            }
+        }
+    }
+}
+
 /// REQ-CAM-007: the fit holds at any aspect, not only the five listed
 /// (no per-aspect special case): a sweep of aspects 0.3 .. 4.0.
 #[test]

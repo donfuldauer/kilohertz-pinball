@@ -879,6 +879,8 @@ struct FollowAt {
     s: [f64; 2],
     z: f64,
     ball: Option<V3>,
+    /// The table-plane velocity of the follow point (m/s).
+    v: [f64; 2],
 }
 
 impl FollowAt {
@@ -888,15 +890,17 @@ impl FollowAt {
             s: [r[0], r[1]],
             z: r[2],
             ball: None,
+            v: [0.0; 2],
         }
     }
 }
 
 /// The keep-set of `keep` (room frame).
 ///
-/// With `window`, a following preset's set also holds its follow window
-/// (a framing aid, not part of the REQ-CAM-001 rule).
-fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: bool) -> Pts {
+/// With `window = Some(aspect)`, a following preset's set also holds its
+/// follow window (a framing aid, not part of the REQ-CAM-001 rule) for a
+/// frame of that aspect ([`follow_window_radii`]).
+fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Option<f64>) -> Pts {
     let mut pts = Pts::new();
     let (lo, hi, l) = frame.plan64();
     let playfield = frame.plan_strip(lo[1], hi[1]);
@@ -967,13 +971,21 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: bool)
         KeepSet::FollowHalf => FOLLOW_WINDOW_WIDE_M,
         _ => 0.0,
     };
-    if window && radius > 0.0 {
-        // The follow window (REQ-CAM-005): a ring around the follow point,
-        // wide enough that the speed cap rarely binds in play.
-        let r = radius / libm::cos(core::f64::consts::PI / RING_POINTS as f64);
+    if let (Some(aspect), true) = (window, radius > 0.0) {
+        // The follow window (REQ-CAM-005): an ellipse around the aim (the
+        // follow point, led for Follow Close), wide enough that the speed
+        // cap rarely binds in play. Centred on the aim, it keeps the fit
+        // distance independent of the lead.
+        let [rx, ry] = follow_window_radii(keep, radius, aspect);
+        let c = follow_aim(keep, at);
+        let k = 1.0 / libm::cos(core::f64::consts::PI / RING_POINTS as f64);
         for i in 0..RING_POINTS {
             let a = 2.0 * core::f64::consts::PI * i as f64 / RING_POINTS as f64;
-            pts.push(frame.room([at.s[0] + r * libm::cos(a), at.s[1] + r * libm::sin(a), at.z]));
+            pts.push(frame.room([
+                c[0] + k * rx * libm::cos(a),
+                c[1] + k * ry * libm::sin(a),
+                at.z,
+            ]));
         }
     }
     if let (Some(b), true) = (
@@ -986,6 +998,57 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: bool)
         pts.push(b);
     }
     pts
+}
+
+/// Exponent of the aspect in Follow Close's window width on frames
+/// narrower than square ([`follow_window_radii`]).
+const PORTRAIT_WINDOW_EXPONENT: f64 = 0.4;
+
+/// The follow window's radii `[across, along]` the table (m) for a frame
+/// of `aspect` (width / height). Follow Close's window narrows across the
+/// table on frames narrower than square (`radius · aspect^0.4` for
+/// aspect < 1, never below the [`FOLLOW_CLOSE_RADIUS_M`] keep ring), so a
+/// portrait frame, which the window's width fits, is not made about twice
+/// as tall as a landscape one (that put the backbox in view and the ball
+/// high in the frame); it stays wide enough that a new lowest ball across
+/// the table rarely forces a jump. The other windows are circles. A
+/// continuous function of the aspect, non-decreasing in it and between the
+/// keep ring and `radius` (non-finite or non-positive aspect: 1).
+fn follow_window_radii(keep: KeepSet, radius: f64, aspect: f64) -> [f64; 2] {
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        1.0
+    };
+    match keep {
+        KeepSet::FollowRing => {
+            let across = (radius * libm::pow(aspect.min(1.0), PORTRAIT_WINDOW_EXPONENT))
+                .max(f64::from(FOLLOW_CLOSE_RADIUS_M));
+            [across.min(radius), radius]
+        }
+        _ => [radius, radius],
+    }
+}
+
+/// How far ahead (s) of the follow point Follow Close aims, along the
+/// follow point's own velocity: `1/ω`, which turns the aim's step response
+/// into `1 − e^{−ωt}` (no overshoot) and halves its lag behind a ball
+/// moving at constant speed (REQ-CAM-005: the ball stays in the central
+/// 50 % during launches).
+const FOLLOW_CLOSE_LEAD_S: f64 = 1.0 / FOLLOW_OMEGA;
+
+/// The table point a following preset centres its frame on: the follow
+/// point, and for Follow Close the follow point led by
+/// [`FOLLOW_CLOSE_LEAD_S`] × its velocity. Deterministic and tick-driven
+/// (the velocity is the spring's own state); equal to the follow point
+/// when it is at rest.
+fn follow_aim(keep: KeepSet, at: &FollowAt) -> V3 {
+    let k = if keep == KeepSet::FollowRing {
+        FOLLOW_CLOSE_LEAD_S
+    } else {
+        0.0
+    };
+    [at.s[0] + k * at.v[0], at.s[1] + k * at.v[1], at.z]
 }
 
 /// Closest a fitted eye may be to its nearest keep point along the view
@@ -1098,6 +1161,11 @@ fn push_back(ef: &mut f64, b: &Basis, solids: &[&[V3]]) {
         }
     }
 }
+
+/// Follow Close lowers its frame for the backbox at most so far that the
+/// follow point projects at this NDC height (REQ-CAM-005: the ball stays
+/// in the central 50 %, |NDC| ≤ 0.5, with headroom for the smoothing lag).
+const FOLLOW_CLOSE_MAX_LOWER_NDC: f64 = 0.45;
 
 /// Follow Close keeps the backbox's lowest projected point at or above
 /// this NDC height: it may intrude at most `(1 − 0.92) / 2` = 4 % of the
@@ -1254,7 +1322,7 @@ fn desktop_pose(
     eye: Option<V3>,
 ) -> Pose {
     let b = Basis::of(frame, def.view);
-    let pts = keep_points(frame, def.keep, at, true);
+    let pts = keep_points(frame, def.keep, at, Some(f64::from(aspect)));
     let eye = eye.unwrap_or_else(|| desktop_eye(frame, def, aspect, at));
     let dist = mean_depth(pts.as_slice(), eye, b.f);
     Pose::of(eye, &b, dist, def.fov_deg.to_radians(), [0.0; 2])
@@ -1263,7 +1331,7 @@ fn desktop_pose(
 /// The fitted eye of a desktop preset (`f64`).
 fn desktop_eye(frame: &MachineFrame, def: &PresetDef, aspect: f32, at: &FollowAt) -> V3 {
     let b = Basis::of(frame, def.view);
-    let pts = keep_points(frame, def.keep, at, true);
+    let pts = keep_points(frame, def.keep, at, Some(f64::from(aspect)));
     let cabinet = box_corners(&frame.cabinet_box);
     let backbox = box_corners(&frame.backbox_box);
     let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
@@ -1277,33 +1345,107 @@ fn desktop_eye(frame: &MachineFrame, def: &PresetDef, aspect: f32, at: &FollowAt
         &b,
         lens,
         def.align,
-        frame.room([at.s[0], at.s[1], at.z]),
+        frame.room(follow_aim(def.keep, at)),
         &[&cabinet, &backbox],
     );
     if def.keep != KeepSet::FollowRing {
         return eye;
     }
-    // Follow Close keeps the backbox out of frame: move the frame down
-    // (the content up) until every backbox corner is above the top edge,
-    // but never so far that a point of the REQ-CAM-001 keep-set (the ball
-    // and its 300 mm ring; not the follow window) leaves the margin.
-    let ef = v_dot(eye, b.f);
-    let eu = v_dot(eye, b.u);
-    let ky = (1.0 - f64::from(CameraRig::MARGIN)) * tan_half;
-    let mut above = f64::INFINITY;
-    for q in backbox {
-        let depth = v_dot(q, b.f) - ef;
-        if depth > 0.0 {
-            above = above.min(v_dot(q, b.u) - BACKBOX_EXCLUSION_NDC * tan_half * depth);
+    follow_close_exclusion(frame, &b, lens, at, eye, &[&cabinet, &backbox])
+}
+
+/// Follow Close keeps the backbox out of frame (REQ-CAM-001 #8) while the
+/// follow point stays near the frame centre (REQ-CAM-005), from the
+/// centred fit `eye`:
+///
+/// 1. lower the frame (move the eye along −up, the content up), at most so
+///    far that the follow point projects at NDC y
+///    [`FOLLOW_CLOSE_MAX_LOWER_NDC`];
+/// 2. if the backbox still reaches below NDC [`BACKBOX_EXCLUSION_NDC`],
+///    move the eye forward along the view direction (zoom in) by the
+///    smallest amount that clears it with that lowering, but never so far
+///    that the ball and its 300 mm ring (with the lowering) leave the
+///    margin or a solid box comes within [`NEAR_CLEARANCE_M`] of the eye;
+/// 3. lower by exactly what the backbox then needs (within the bound of
+///    step 1 whenever the zoom of step 2 was not limited; beyond it, on a
+///    frame much narrower than 9:16 with the ball at the top, so the
+///    backbox exclusion wins over centring), and never so far that the
+///    ring leaves the margin.
+///
+/// Every step is closed form (linear constraints per point): no
+/// iteration, no allocation, no per-aspect case.
+fn follow_close_exclusion(
+    frame: &MachineFrame,
+    b: &Basis,
+    lens: Lens,
+    at: &FollowAt,
+    eye: V3,
+    solids: &[&[V3]],
+) -> V3 {
+    let tan_half = lens.tan_half;
+    let kx = (1.0 - lens.margin) * tan_half * lens.aspect;
+    let ky = (1.0 - lens.margin) * tan_half;
+    let lower = FOLLOW_CLOSE_MAX_LOWER_NDC * tan_half;
+    let ex = BACKBOX_EXCLUSION_NDC * tan_half;
+    let (er, eu, ef) = (v_dot(eye, b.r), v_dot(eye, b.u), v_dot(eye, b.f));
+    let centre = frame.room(follow_aim(KeepSet::FollowRing, at));
+    // Depth of the follow point (the fit centres it, so its up coordinate
+    // is the eye's).
+    let dist = v_dot(centre, b.f) - ef;
+    let backbox = box_corners(&frame.backbox_box);
+    let ring = keep_points(frame, KeepSet::FollowRing, at, None);
+    // 2. Smallest zoom that clears the backbox with the largest lowering:
+    //    (u_q − eu) + lower·(D − z) ≥ ex·(d_q − z) per corner.
+    let mut zoom = 0.0f64;
+    for q in &backbox {
+        let d = v_dot(*q, b.f) - ef;
+        if d > 0.0 {
+            let need = (ex * d - (v_dot(*q, b.u) - eu) - lower * dist) / (ex - lower);
+            zoom = zoom.max(need);
         }
     }
-    let mut floor = f64::NEG_INFINITY;
-    for p in keep_points(frame, def.keep, at, false).as_slice() {
-        floor = floor.max(v_dot(*p, b.u) - ky * (v_dot(*p, b.f) - ef));
+    // The zoom limit: the ring (with the largest lowering) inside the
+    // margin, at least MIN_FIT_DEPTH_M in front, and the solids clear.
+    let mut limit = (dist - MIN_FIT_DEPTH_M).max(0.0);
+    for p in ring.as_slice() {
+        let d = v_dot(*p, b.f) - ef;
+        let (pr, pu) = (v_dot(*p, b.r) - er, v_dot(*p, b.u) - eu);
+        limit = limit
+            .min(d - pr.abs() / kx)
+            .min(d + pu / ky)
+            .min((ky * d - pu - lower * dist) / (ky - lower))
+            .min(d - MIN_FIT_DEPTH_M);
     }
-    let eu2 = eu.min(above).max(floor);
-    if eu2.is_finite() {
-        v_add(eye, v_scale(b.u, eu2 - eu))
+    for solid in solids {
+        let lo = solid
+            .iter()
+            .map(|p| v_dot(*p, b.f))
+            .fold(f64::INFINITY, f64::min);
+        if lo > ef {
+            limit = limit.min(lo - NEAR_CLEARANCE_M - ef);
+        }
+    }
+    let zoom = zoom.min(limit).max(0.0);
+    // 3. The lowering the backbox needs at that zoom. When the zoom was
+    //    not limited this is within the bound of step 1; when it was (a
+    //    frame much narrower than 9:16 with the ball at the top), the
+    //    backbox exclusion wins over centring, up to the ring's margin.
+    let mut need = 0.0f64;
+    for q in &backbox {
+        let d = v_dot(*q, b.f) - ef - zoom;
+        if d > 0.0 {
+            need = need.max(ex * d - (v_dot(*q, b.u) - eu));
+        }
+    }
+    let mut drop = need.max(0.0);
+    // Never so far that a ring point (or the ball) leaves the top margin.
+    for p in ring.as_slice() {
+        let d = v_dot(*p, b.f) - ef - zoom;
+        drop = drop.min(ky * d - (v_dot(*p, b.u) - eu)).max(0.0);
+    }
+    let out = v_add(v_add(eye, v_scale(b.f, zoom)), v_scale(b.u, -drop));
+    if out.iter().all(|v| v.is_finite()) {
+        out
     } else {
         eye
     }
@@ -1597,6 +1739,7 @@ impl Follow {
             s: [self.pos[0], self.pos[1]],
             z: self.pos[2],
             ball: self.ball,
+            v: [self.vel[0], self.vel[1]],
         }
     }
 }
@@ -1681,6 +1824,28 @@ fn screen_shift(
     grid_shift(frame, b, tan_half, aspect, e0, e1)
         .max(grid_shift(frame, b, tan_half, aspect, e1, e0))
 }
+
+/// The largest `k` in `0..=1` (to [`CAP_BISECTIONS`] bisections, rounded
+/// down) for which `shift(base + k · dir) <= cap`, given
+/// `shift(base) <= cap`: 1 when the whole of `dir` fits.
+fn cap_fraction(shift: &impl Fn(V3) -> f64, base: V3, dir: V3, cap: f64) -> f64 {
+    if shift(v_add(base, dir)) <= cap {
+        return 1.0;
+    }
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..CAP_BISECTIONS {
+        let k = 0.5 * (lo + hi);
+        if shift(v_add(base, v_scale(dir, k))) <= cap {
+            lo = k;
+        } else {
+            hi = k;
+        }
+    }
+    lo
+}
+
+/// Bisection steps of [`cap_fraction`] (resolution 2⁻¹⁴ of the step).
+const CAP_BISECTIONS: usize = 14;
 
 /// An eased blend from `from` (REQ-CAM-006).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1972,6 +2137,14 @@ impl CameraRig {
     /// One 1 ms step of the following eye toward its fit, limited so that
     /// no playfield point moves on screen by more than [`CAP_PER_TICK`]
     /// frame heights.
+    ///
+    /// When the whole step does not fit under the cap, the eye moves along
+    /// the straight line toward its fit; except for Follow Close, which
+    /// spends the cap first on the part of the step parallel to the
+    /// playfield (the pan that keeps the ball centred) and only then on the
+    /// part along the playfield normal (the dolly in that keeps the backbox
+    /// out of frame near the top of the table). For a translation along the
+    /// table, the part along the normal is zero and both rules agree.
     fn cap_step(&mut self) {
         let Some(def) = self.preset.def() else {
             return;
@@ -1986,25 +2159,31 @@ impl CameraRig {
         let b = Basis::of(&self.frame, def.view);
         let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
         let aspect = f64::from(self.aspect);
-        let shift = |k: f64| {
-            screen_shift(
-                &self.frame,
-                &b,
-                tan_half,
-                aspect,
-                e0,
-                v_add(e0, v_scale(step, k)),
-            )
-        };
-        let d = shift(1.0);
+        // Screen displacement of moving the eye by `v` from `e0`.
+        let shift = |v: V3| screen_shift(&self.frame, &b, tan_half, aspect, e0, v_add(e0, v));
         let cap_t = CAP_PER_TICK;
-        if d <= cap_t {
+        if shift(step) <= cap_t {
             self.follow_eye = desired;
             return;
         }
+        if def.keep == KeepSet::FollowRing {
+            let n = self.frame.normal();
+            let dolly = v_scale(n, v_dot(step, n));
+            let pan = v_sub(step, dolly);
+            let kp = cap_fraction(&shift, [0.0; 3], pan, cap_t);
+            let base = v_scale(pan, kp);
+            let kd = if kp < 1.0 {
+                0.0
+            } else {
+                cap_fraction(&shift, base, dolly, cap_t)
+            };
+            self.follow_eye = v_add(e0, v_add(base, v_scale(dolly, kd)));
+            return;
+        }
+        let d = shift(step);
         let mut k = cap_t / d;
         for _ in 0..4 {
-            let dk = shift(k);
+            let dk = shift(v_scale(step, k));
             if dk <= cap_t {
                 break;
             }
@@ -2332,7 +2511,7 @@ mod rig_tests {
                 let at = FollowAt::rest(&f);
                 let cam = CameraRig::static_camera(&f, p, aspect);
                 let vp = cam.view_proj();
-                for q in keep_points(&f, def.keep, &at, false).as_slice() {
+                for q in keep_points(&f, def.keep, &at, None).as_slice() {
                     let c = [0, 1, 2, 3].map(|r| {
                         f64::from(vp[0][r]) * q[0]
                             + f64::from(vp[1][r]) * q[1]
@@ -2486,6 +2665,161 @@ mod rig_tests {
         let d1 = screen_shift(&f, &b, t, 16.0 / 9.0, e, v_add(e, [0.01, 0.0, 0.0]));
         let d2 = screen_shift(&f, &b, t, 16.0 / 9.0, e, v_add(e, [0.02, 0.0, 0.0]));
         assert!(d1 > 0.0 && d2 > 1.9 * d1, "{d1} {d2}");
+    }
+
+    proptest! {
+        /// REQ-CAM-005 / REQ-CAM-001 #8 (#100 fix 1): the follow window is
+        /// a continuous, non-decreasing function of the aspect, between the
+        /// 300 mm keep ring and its radius across the table, its radius
+        /// along it, a circle from aspect 1 up, and never NaN.
+        #[test]
+        fn req_cam_005_follow_window_radii_bounded_monotone(
+            a in 0.001f64..10.0,
+            b in 0.001f64..10.0,
+        ) {
+            let r = FOLLOW_WINDOW_CLOSE_M;
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            let wl = follow_window_radii(KeepSet::FollowRing, r, lo);
+            let wh = follow_window_radii(KeepSet::FollowRing, r, hi);
+            prop_assert!(wl[0] <= wh[0]);
+            for w in [wl, wh] {
+                prop_assert!(w[0] >= f64::from(FOLLOW_CLOSE_RADIUS_M) && w[0] <= r);
+                prop_assert_eq!(w[1], r);
+            }
+            if lo >= 1.0 {
+                prop_assert_eq!(wl[0], r);
+            }
+            // Continuous: a small change of aspect gives a small change.
+            let w2 = follow_window_radii(KeepSet::FollowRing, r, lo * 1.001);
+            prop_assert!((w2[0] - wl[0]).abs() <= 1e-3 * r);
+            prop_assert_eq!(follow_window_radii(KeepSet::FollowHalf, 0.6, lo), [0.6, 0.6]);
+        }
+
+        /// REQ-CAM-005 (#100 fix 1): Follow Close's aim (the follow point led
+        /// by `v/ω`) approaches a held target without passing it: from
+        /// rest its error is exactly `Δ e^{−ωt}`.
+        #[test]
+        fn req_cam_005_follow_aim_no_overshoot(
+            pos in prop::array::uniform2(-1.0f64..1.0),
+            target in prop::array::uniform2(-1.0f64..1.0),
+        ) {
+            let mut f = Follow {
+                pos: [pos[0], pos[1], 0.0],
+                vel: [0.0; 3],
+                target: [target[0], target[1], 0.0],
+                ball: None,
+            };
+            let decay = libm::exp(-FOLLOW_OMEGA * 0.001);
+            let mut prev = [f64::INFINITY; 2];
+            for _ in 0..1500 {
+                f.step(0.001, decay);
+                let aim = follow_aim(KeepSet::FollowRing, &f.at());
+                for k in 0..2 {
+                    let e = (aim[k] - target[k]) * (pos[k] - target[k]).signum();
+                    prop_assert!(e >= -1e-12, "aim passed its target: {}", e);
+                    prop_assert!(e <= prev[k] + 1e-12, "aim error grew");
+                    prev[k] = e;
+                }
+            }
+            // At rest the aim is the follow point.
+            let at = FollowAt::rest(&frame(DEFAULT_PLAN, 6.5));
+            prop_assert_eq!(follow_aim(KeepSet::FollowRing, &at), [at.s[0], at.s[1], at.z]);
+        }
+
+        /// REQ-CAM-001 #8 / REQ-CAM-005 / REQ-CAM-007 (#100 fix 1): the
+        /// settled Follow Close eye for a ball anywhere on a standard plan,
+        /// at aspects 9:16 .. 2.4: the ball and its 300 mm ring inside NDC
+        /// ±0.97 in front of the eye, the follow point centred across and
+        /// at most at NDC y 0.45 (never below the centre), every backbox
+        /// corner in front of the eye at or above NDC y 0.92, and the
+        /// cabinet and backbox clear of the eye.
+        #[test]
+        fn req_cam_001_follow_close_exclusion_invariants(
+            fx in 0.0f64..=1.0,
+            fy in 0.0f64..=1.0,
+            aspect in 0.5625f32..2.4,
+        ) {
+            let f = frame(DEFAULT_PLAN, 6.5);
+            let (lo, hi, _) = f.plan64();
+            let r = 0.0135;
+            let ball = [
+                lo[0] + r + fx * (hi[0] - lo[0] - 2.0 * r),
+                lo[1] + r + fy * (hi[1] - lo[1] - 2.0 * r),
+                r,
+            ];
+            let at = FollowAt { s: [ball[0], ball[1]], z: ball[2], ball: Some(ball), v: [0.0; 2] };
+            let def = CameraPreset::FollowClose.def().unwrap();
+            let eye = desktop_eye(&f, def, aspect, &at);
+            let b = Basis::of(&f, def.view);
+            let t = libm::tan(0.5 * def.fov_deg.to_radians());
+            let a = f64::from(aspect);
+            for p in keep_points(&f, KeepSet::FollowRing, &at, None).as_slice() {
+                let n = ndc_of(&b, t, a, eye, *p);
+                prop_assert!(n.is_some_and(|n| n[0].abs() <= 0.97 + 1e-9 && n[1].abs() <= 0.97 + 1e-9), "{:?}", n);
+            }
+            let c = ndc(&b, t, a, eye, f.room(ball));
+            prop_assert!(c[0].abs() < 1e-9, "follow point across {}", c[0]);
+            prop_assert!(c[1] >= -1e-9 && c[1] <= FOLLOW_CLOSE_MAX_LOWER_NDC + 1e-9, "follow point at {}", c[1]);
+            for q in box_corners(&f.backbox_box) {
+                let n = ndc_of(&b, t, a, eye, q);
+                prop_assert!(n.is_none_or(|n| n[1] >= BACKBOX_EXCLUSION_NDC - 1e-9), "backbox corner at {:?}", n);
+            }
+            for solid in [box_corners(&f.cabinet_box), box_corners(&f.backbox_box)] {
+                let d: Vec<f64> = solid.iter().map(|p| v_dot(v_sub(*p, eye), b.f)).collect();
+                prop_assert!(d.iter().all(|v| *v >= NEAR_CLEARANCE_M - 1e-9) || d.iter().all(|v| *v <= 1e-9), "{:?}", d);
+            }
+        }
+
+        /// REQ-CAM-005 (#100 fix 1): `cap_fraction` returns the largest
+        /// fraction (to its resolution) whose shift stays under the cap.
+        #[test]
+        fn req_cam_005_cap_fraction_is_the_largest_under_the_cap(
+            w in prop::array::uniform3(0.1f64..3.0),
+            base in prop::array::uniform3(-0.01f64..0.01),
+            dir in prop::array::uniform3(-1.0f64..1.0),
+            cap in 0.001f64..0.1,
+        ) {
+            let shift = |v: V3| libm::sqrt((0..3).map(|k| (w[k] * v[k]).powi(2)).sum::<f64>());
+            prop_assume!(shift(base) <= cap);
+            let k = cap_fraction(&shift, base, dir, cap);
+            prop_assert!((0.0..=1.0).contains(&k));
+            prop_assert!(shift(v_add(base, v_scale(dir, k))) <= cap);
+            if k < 1.0 {
+                let res = 1.0 / f64::from(1u32 << CAP_BISECTIONS);
+                prop_assert!(shift(v_add(base, v_scale(dir, k + 2.0 * res))) > cap);
+            }
+        }
+    }
+
+    /// REQ-CAM-005 (#100 fix 1): Follow Close's capped eye moves at most
+    /// `CAP_PER_TICK` frame heights per tick while it chases a ball that
+    /// jumps to the top of the table (where the dolly in for the backbox
+    /// is deferred behind the pan), and it ends on its fit.
+    #[test]
+    fn req_cam_005_follow_close_cap_step_within_cap() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        for aspect in [16.0f32 / 9.0, 9.0 / 16.0] {
+            let mut rig = CameraRig::new(f, CameraPreset::FollowClose, aspect);
+            let def = CameraPreset::FollowClose.def().unwrap();
+            let b = Basis::of(&f, def.view);
+            let t = libm::tan(0.5 * def.fov_deg.to_radians());
+            rig.follow.target = [0.1, 1.05, 0.0135];
+            rig.follow.ball = Some(rig.follow.target);
+            let mut bound = 0usize;
+            for _ in 0..3000 {
+                rig.follow.step(0.001, rig.decay_1ms);
+                let e0 = rig.follow_eye;
+                rig.cap_step();
+                let d = screen_shift(&f, &b, t, f64::from(aspect), e0, rig.follow_eye);
+                assert!(
+                    d <= CAP_PER_TICK * (1.0 + 1e-9),
+                    "{aspect}: moved {d} in a tick"
+                );
+                bound += usize::from(d > 0.9 * CAP_PER_TICK);
+            }
+            assert!(bound > 10, "{aspect}: the cap never bound ({bound} ticks)");
+            assert_eq!(rig.follow_eye, rig.desired_follow_eye());
+        }
     }
 
     /// The rig's accessors report what it was given.

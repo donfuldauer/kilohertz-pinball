@@ -361,6 +361,88 @@ fn req_cam_001_presets_render_on_greybox() {
     }
 }
 
+/// R12 / REQ-CAM-001 #8 / REQ-CAM-005 (#100 fix 1): Follow Close on the
+/// grey box at 16:9 and 9:16 with the ball settled near the flippers and
+/// near the top of the table. Analytic checks first (the playfield near
+/// the ball and the ball itself are drawn; the ball projects inside the
+/// central 50 %; the backbox front-face centre projects outside the image
+/// and every backbox corner at most 5 % of the image height below its top
+/// edge), then the PNGs for the verifier.
+#[test]
+fn req_cam_001_follow_close_renders_top_and_flippers() {
+    let ctx = gpu();
+    let (v, snap) = load(support::greybox_bundle());
+    let f = frame_of(&v);
+    let (lo, hi) = (f.plan.0.map(f64::from), f.plan.1.map(f64::from));
+    let mut paths = Vec::new();
+    for (size, an) in [((W, H), "16x9"), ((H, W), "9x16")] {
+        let mut r = renderer(ctx, &v, size);
+        let mut room_r = renderer(ctx, &room_only(&v), size);
+        for (fy, at) in [(0.10, "flippers"), (0.95, "top")] {
+            let ball = [
+                lo[0] + 0.45 * (hi[0] - lo[0]),
+                lo[1] + fy * (hi[1] - lo[1]),
+                0.0135,
+            ];
+            let mut rig =
+                CameraRig::new(f, CameraPreset::FollowClose, size.0 as f32 / size.1 as f32);
+            let b = [BallState {
+                position_m: ball.map(|x| x as f32),
+                ..BallState::default()
+            }];
+            for t in 0..=3000u64 {
+                rig.update(t, &b);
+            }
+            let cam = rig.camera();
+            let name = format!("greybox_follow_close_{an}_{at}");
+            let (w, h) = (f64::from(size.0), f64::from(size.1));
+            let bp = pixel(&cam, room(&f, ball), size.0, size.1).expect("ball in front");
+            assert!(
+                (bp[0] - 0.5 * w).abs() <= 0.25 * w && (bp[1] - 0.5 * h).abs() <= 0.25 * h,
+                "{name}: ball at pixel {bp:?}, outside the central 50 %"
+            );
+            let (bl, bh) = (f.backbox_box.0, f.backbox_box.1);
+            let centre = [
+                0.5 * f64::from(bl[0] + bh[0]),
+                f64::from(bl[1]),
+                0.5 * f64::from(bl[2] + bh[2]),
+            ];
+            let c = pixel(&cam, centre, size.0, size.1);
+            assert!(
+                c.is_none_or(|q| q[0] < 0.0 || q[0] >= w || q[1] < 0.0 || q[1] >= h),
+                "{name}: backbox front-face centre at pixel {c:?}"
+            );
+            for i in 0..8 {
+                let q = [
+                    f64::from(if i & 1 == 0 { bl[0] } else { bh[0] }),
+                    f64::from(if i & 2 == 0 { bl[1] } else { bh[1] }),
+                    f64::from(if i & 4 == 0 { bl[2] } else { bh[2] }),
+                ];
+                if let Some(px) = pixel(&cam, q, size.0, size.1) {
+                    assert!(
+                        px[1] <= 0.05 * h + 1e-6,
+                        "{name}: backbox corner at pixel {px:?}"
+                    );
+                }
+            }
+            paths.push(check_view(
+                ctx,
+                &mut r,
+                &mut room_r,
+                &f,
+                &snap,
+                cam,
+                CameraPreset::FollowClose,
+                ball,
+                &name,
+            ));
+        }
+    }
+    for p in paths {
+        println!("CAMERA_IMAGE {}", p.display());
+    }
+}
+
 /// R12 / REQ-VIEW-004 / REQ-CAM-007: the default preset (Standard) on each
 /// of the four shipped tables.
 #[test]

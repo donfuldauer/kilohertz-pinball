@@ -341,9 +341,11 @@ fn check_preset(
         let mut rig = CameraRig::new(f, p, aspect);
         let (mut with_ball, mut in_frame, mut central) = (0u32, 0u32, 0u32);
         let mut worst_shift = 0.0f64;
+        let mut worst_tick = 0u64;
         let mut worst_ndc = 0.0f64;
         let mut worst_backbox = 0.0f64;
         let mut backbox_centre_in = 0u32;
+        let mut backbox_over = 0u32;
         let mut prev: Option<PbrCamera> = None;
         for (tick, balls) in live {
             rig.update(*tick, balls);
@@ -351,6 +353,7 @@ fn check_preset(
             let (bb, bc) = backbox_intrusion(&f, &cam);
             if let Some(b) = lowest(balls) {
                 worst_backbox = worst_backbox.max(bb);
+                backbox_over += u32::from(bb > 0.05);
                 backbox_centre_in += u32::from(bc);
                 with_ball += 1;
                 let n = ndc(&cam, room(&f, b));
@@ -367,7 +370,10 @@ fn check_preset(
             }
             if let Some(pc) = prev {
                 let sh = frame_shift(&f, &pc, &cam);
-                worst_shift = worst_shift.max(sh);
+                if sh > worst_shift {
+                    worst_shift = sh;
+                    worst_tick = *tick;
+                }
             }
             prev = Some(cam);
         }
@@ -375,8 +381,8 @@ fn check_preset(
         println!(
             "CAMERA_REPLAY table={name} aspect={an} preset={:?} frames={} with_ball={with_ball} \
              in_frame={in_frame} central={central_frac:.4} worst_ndc={worst_ndc:.4} \
-             worst_shift={worst_shift:.4} backbox_max={worst_backbox:.3} \
-             backbox_centre_in={backbox_centre_in}",
+             worst_shift={worst_shift:.4} (tick {worst_tick}) backbox_max={worst_backbox:.3} \
+             backbox_over_5pc={backbox_over} backbox_centre_in={backbox_centre_in}",
             p.name(),
             live.len()
         );
