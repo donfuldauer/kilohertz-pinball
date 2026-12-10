@@ -518,6 +518,9 @@ other version). nextest runs each test in its own process and test binaries in p
 configuration is `.config/nextest.toml`: test groups that serialise the tests which must not
 overlap (`gpu-serial`: the tests that open a GPU adapter or a window; `pin-web-bundle-cache`:
 pin_web's shared bundle cache), no retries (a flaky or nondeterministic test fails), no fail-fast.
+The `harness = false` targets of pin_app, pin_render and pin_audio list themselves through
+`crates/pin_testmain`, which prints libtest's exact terse list under `--list --format terse`, so
+nextest lists them directly (no list wrapper).
 nextest does not run doctests, so `core-tests` also runs `cargo test --doc` for the same crate
 set (the GPU crates have no runnable doctests). On pull requests `core-tests` runs the `pr`
 profile, which leaves out the **slow tier**: a short list of long tests in `.config/nextest.toml`,
