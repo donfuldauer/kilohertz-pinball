@@ -2,16 +2,20 @@ name: Auto-Assign PR Author
 
 # Automatically assigns newly opened pull requests (both ready-for-review and
 # draft) to the user who opened the PR when that user is assignable in this
-# repository. Uses `pull_request_target` so the assignment works for fork PRs
-# as well; never checks out or executes PR code.
+# repository. Never checks out or executes PR code.
+#
+# `pull_request`, not `pull_request_target`: GitHub's default Actions policy
+# ("Restrict events") blocks `pull_request_target` on public repositories, which
+# made every run end in "Startup failure" (https://gh.io/securely-using-pull_request_target).
+# Only PRs from this repository's own branches get a token that can assign, so the
+# job skips fork and Dependabot PRs (read-only token).
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened]
 
-permissions:
-  issues: write
-  pull-requests: write
+# No token permissions by default; the job below gets only what it needs.
+permissions: {}
 
 concurrency:
   group: auto-assign-pr-${{ github.event.pull_request.number }}
@@ -20,8 +24,13 @@ concurrency:
 jobs:
   assign-author:
     name: Assign PR author
+    if: >-
+      github.event.pull_request.head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
+    permissions:
+      issues: write
+      pull-requests: write
     steps:
       - name: Assign pull request to author
         env:

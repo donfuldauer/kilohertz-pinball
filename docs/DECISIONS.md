@@ -15326,6 +15326,14 @@ issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-l
 
 **Alternatives:** Keep the wrapper: rejected (experimental feature, bash/sed dependency). A `--format json` listing in pin_testmain: out of scope (nextest uses terse).
 
+## CI — Auto-Assign PR Author uses pull_request (GitHub blocks pull_request_target on public repositories)
+
+**Decision:** `.github/workflows/auto-assign-pr.yml` triggers on `pull_request` (types `[opened]`) instead of `pull_request_target`. The workflow-level permissions are `{}` and the job declares `issues: write` and `pull-requests: write`. A job-level `if` (`head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'`) skips fork and Dependabot PRs, whose token is read-only. The approach mirrors the fix already made to the same workflow in the owner's sibling repository. The workflow still never checks out or runs PR code. `tests/spec_ci/tests/spec_ci_auto_assign.rs` pins the trigger, the permissions, the fork skip and a repository-wide ban on `pull_request_target`.
+
+**Rationale:** All 81 runs since 2026-12-02 ended in "Startup failure". Settings, Actions, Policy insights shows GitHub's default "Restrict events" rule blocking `pull_request_target` on public repositories, and this repository is public. For same-repository PRs `pull_request` gives the token the explicitly declared write permissions, so base-branch privileges are not needed. Skipping forks in the `if` keeps the run list free of 403 failures and makes the limit visible.
+
+**Alternatives:** Adding an Actions policy that allows `pull_request_target`: rejected, it is the event GitHub restricts for security and this workflow does not need base-branch privileges for same-repository PRs. Deleting the workflow: rejected, the owner wants it fixed. Treating HTTP 403 on the assignment as a skip: rejected in favour of the `if`, which does not start a run for forks at all.
+
 ## CI — GPU cross-OS leg moves to nextest (amends "CI — nextest and main-only slow-test tier (amends D40)")
 
 **Decision:** The `gpu-tests-cross` build step (`cargo nextest run --no-run`) and test step (`cargo nextest run --profile default`) over `-p pin_render --features gpu-tests -p pin_audio -p pin_app` use cargo-nextest 0.9.152, installed with `taiki-e/install-action@v2` and checked against `NEXTEST_VERSION` exactly as in `gpu-tests`. The budget steps, step timeouts, rust-cache settings and debug info 0 (#205, #220, Gate #163 round 13, #393) are unchanged. The dead non-Linux `cargo test (GPU crates)` step in the Linux-only `gpu-tests` job is removed.
