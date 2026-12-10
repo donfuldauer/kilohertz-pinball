@@ -430,10 +430,13 @@ impl Drop for StreamedTrack {
 }
 
 impl StreamHandle {
-    /// Blocks the calling (load or test) thread until the ring is full for
-    /// the current pass, the current pass has ended or failed, or the track
-    /// was dropped. Wakes the loader to speed it up. Never call it on the
-    /// audio thread.
+    /// Blocks the calling (load or test) thread until no frame fits in the
+    /// ring, the current pass has ended or failed, or the track was dropped.
+    /// Wakes the loader to speed it up. Never call it on the audio thread.
+    ///
+    /// After a rewind and before the next render, up to one frame of the old
+    /// pass can still occupy the ring, so the ring can be full while
+    /// [`buffered_frames`](Self::buffered_frames) is `ring_frames() - 1`.
     pub fn wait_filled(&self) {
         let sh = &*self.shared;
         loop {
@@ -456,6 +459,10 @@ impl StreamHandle {
     }
 
     /// Frames of the current pass waiting in the ring.
+    ///
+    /// After a rewind and before the next render, up to one frame of the old
+    /// pass (the loader's held-back frame) can still occupy the ring, so this
+    /// can be `ring_frames() - 1` even when the ring is full.
     pub fn buffered_frames(&self) -> usize {
         let sh = &*self.shared;
         if sh.loader_epoch.load(Ordering::Acquire) != sh.epoch.load(Ordering::Acquire) {
@@ -834,7 +841,27 @@ mod tests {
         assert_eq!(m.stolen_voices(), 1);
         assert!(!h.is_finished());
         h.wait_filled();
-        assert_eq!(h.buffered_frames(), 500);
+        // The ring is full, but one frame of the old pass (the loader's
+        // held-back frame) may remain until the audio thread's next read
+        // discards it; see DECISIONS.md "#130 follow-up — Buffered frames
+        // after a rewind (CI run 48450594736)".
+        let sh = &*h.shared;
+        let popped = sh.popped.load(Ordering::Acquire);
+        let stale_values = sh.pass_start.load(Ordering::Acquire).saturating_sub(popped);
+        let stale = usize::try_from(stale_values / sh.channels as u64).unwrap();
+        assert_eq!(
+            sh.loader_epoch.load(Ordering::Acquire),
+            sh.epoch.load(Ordering::Acquire)
+        );
+        assert!(
+            stale <= 1,
+            "at most the loader's held-back frame of the old pass"
+        );
+        assert_eq!(
+            h.buffered_frames() + stale,
+            500,
+            "ring full: new pass plus held-back frame"
+        );
         trig(&mut tx, 0, 1.0); // steals the resident voice back
         m.render(&mut out);
         assert_eq!(left(&out), first);
