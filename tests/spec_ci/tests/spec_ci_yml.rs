@@ -1843,7 +1843,9 @@ fn coverage_legs_do_not_fail_fast_and_run_one_crate_each() {
 }
 
 /// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: `coverage` stays non-gating, skips
-/// pull requests, and finishes well inside the 37-41 minute single-job runtime that timed out.
+/// pull requests, and its per-leg timeout is at most 40 minutes (owner request: the pin_sim leg
+/// runs 22-26 min and timed out at 30 once; repo cap 45; DECISIONS "CI — coverage legs get a
+/// 40-minute timeout").
 #[test]
 fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
     let text = job_text("coverage");
@@ -1862,8 +1864,8 @@ fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
     }
     let t = j.timeout_minutes().expect("integer timeout-minutes");
     assert!(
-        (1..=30).contains(&t),
-        "coverage leg timeout {t} must be at most 30 (single job ran 37-41 min)"
+        (1..=40).contains(&t),
+        "coverage leg timeout {t} must be at most 40 (pin_sim leg ran 22-26 min and timed out at 30 once; repo cap 45)"
     );
 }
 

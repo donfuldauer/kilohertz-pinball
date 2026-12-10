@@ -15310,6 +15310,14 @@ issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-l
 
 **Alternatives:** glTF's `2c − 1` decode (rejected: no exact identity). A second bind group for the new textures (rejected: the downlevel default is 4 bind groups and all four are used). Separate textured pipelines per texture combination (rejected: pipeline count; constant defaults are exact). sRGB views for the data textures (rejected: they would gamma-decode roughness, metallic and normals). Occluding direct light too (rejected: glTF and the brief scope occlusion to indirect light). Following the brief's B = w·cross(N, T) without the mirror sign (rejected for mirrored draws only: wrong relief; identical for every non-mirrored draw).
 
+## CI — coverage legs get a 40-minute timeout (amends "#244 KP-115 — a timed-out non-gating job does not make main red")
+
+**Decision:** Each leg of the `coverage` per-crate matrix in `.github/workflows/ci.yml` gets `timeout-minutes: 40` (was 30). The legs stay non-gating (`continue-on-error: true`) and the bound stays under the repo-wide 45-minute job cap asserted by `spec_ci`. The spec_ci assertion becomes `(1..=40).contains(&t)`.
+
+**Rationale:** Measured `pin_sim` leg times on main are 22-26 minutes (runs 1dc16ab 26m, 9f2b784 23m, c74eaa3 26m, 6901dcc 23m, 64b89c8 22m). On 79c24ea (run 48434845997) that leg hit the 30-minute timeout once, which is runner variance, not a regression: #390 did not touch `pin_sim`. At 30 minutes the headroom was only 4-8 minutes. A 40-minute bound keeps a timeout a non-gating event, as #244 intended, and still leaves 5 minutes under the 45-minute cap.
+
+**Alternatives:** Split `pin_sim`'s leg further (more work; revisit if the leg grows past about 35 minutes). A per-crate timeout expression (rejected: `spec_ci` reads one integer, and one value is simpler). Leave the timeout at 30 (rejected: owner request, and 4-8 minutes of headroom is too little for the observed variance).
+
 ## CI — Auto-Assign PR Author uses pull_request (GitHub blocks pull_request_target on public repositories)
 
 **Decision:** `.github/workflows/auto-assign-pr.yml` triggers on `pull_request` (types `[opened]`) instead of `pull_request_target`. The workflow-level permissions are `{}` and the job declares `issues: write` and `pull-requests: write`. A job-level `if` (`head.repo.full_name == github.repository && github.actor != 'dependabot[bot]'`) skips fork and Dependabot PRs, whose token is read-only. The approach mirrors the fix already made to the same workflow in the owner's sibling repository. The workflow still never checks out or runs PR code. `tests/spec_ci/tests/spec_ci_auto_assign.rs` pins the trigger, the permissions, the fork skip and a repository-wide ban on `pull_request_target`.
