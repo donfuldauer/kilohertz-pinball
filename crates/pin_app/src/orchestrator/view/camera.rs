@@ -1830,9 +1830,9 @@ impl CameraRig {
     /// with no ball the follow point eases toward the rest point. The
     /// follow spring and the following camera's speed cap advance in 1 ms
     /// steps, so splitting an interval into more or fewer updates with the
-    /// same balls gives the same camera. Afterwards a following preset
-    /// keeps the tracked ball inside the frame (hard guarantee). Does not
-    /// allocate.
+    /// same balls gives the same camera. After each 1 ms tick (or, for a
+    /// `dt = 0` update, once for its balls) a following preset keeps the tracked ball inside the frame (hard
+    /// guarantee). Does not allocate.
     pub fn update(&mut self, tick: u64, balls: &[BallState]) {
         match lowest_ball(balls) {
             Some(b) => {
@@ -1850,9 +1850,14 @@ impl CameraRig {
         };
         self.last_tick = Some(tick);
         if dt > 0 {
+            // Ends with the per-tick in-frame guarantee.
             self.advance(dt);
+        } else {
+            // No tick elapsed but the balls may be new: apply the guarantee
+            // here. (Repeating it after a tick's own pan is not a no-op in
+            // floating point, so it is skipped then: bit-equal splits.)
+            self.keep_ball_in_frame();
         }
-        self.keep_ball_in_frame();
         if let Some(b) = &mut self.blend {
             b.elapsed_ms = b.elapsed_ms.saturating_add(dt);
             if b.elapsed_ms >= u64::from(Self::TRANSITION_MS) {
@@ -1935,7 +1940,8 @@ impl CameraRig {
         }
     }
 
-    /// Advances the follow spring and the capped following eye by `dt` ms.
+    /// Advances the follow spring and the capped following eye by `dt` ms,
+    /// applying the in-frame guarantee after every 1 ms step.
     fn advance(&mut self, dt: u64) {
         let following = self.preset.is_following();
         let (excess, steps) = if dt > MAX_STEPPED_TICKS {
@@ -1948,12 +1954,17 @@ impl CameraRig {
             self.follow.step(h, libm::exp(-FOLLOW_OMEGA * h));
             if following {
                 self.follow_eye = self.desired_follow_eye();
+                self.keep_ball_in_frame();
             }
         }
         for _ in 0..steps {
             self.follow.step(0.001, self.decay_1ms);
             if following {
                 self.cap_step();
+                // The hard guarantee per tick (not per update), so the
+                // result does not depend on how an interval is split
+                // (REQ-CAM-005).
+                self.keep_ball_in_frame();
             }
         }
     }
@@ -2494,6 +2505,87 @@ mod rig_tests {
         assert_eq!(rig.tracked_ball(), None);
         let rest = f.rest_point();
         assert_eq!(rig.follow_point(), [rest[0] as f32, rest[1] as f32]);
+    }
+
+    /// REQ-CAM-005 regression (frame-rate independence of the in-frame
+    /// guarantee): after the tracked ball teleports 0.7 m, advancing 1 ms
+    /// at a time and 2 ms at a time give bit-equal cameras on every
+    /// following preset and at 16:9 and 9:16, because the guarantee is
+    /// applied per tick rather than once per update.
+    #[test]
+    fn req_cam_005_teleport_one_vs_two_ms_updates_bit_equal() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let high = BallState {
+            position_m: [0.26, 0.78, 0.0135],
+            ..BallState::default()
+        };
+        let low = BallState {
+            position_m: [0.26, 0.08, 0.0135],
+            ..BallState::default()
+        };
+        for preset in [
+            CameraPreset::FlipperZone,
+            CameraPreset::FollowClose,
+            CameraPreset::FollowWide,
+        ] {
+            for aspect in [16.0 / 9.0, 9.0 / 16.0] {
+                let mut a = CameraRig::new(f, preset, aspect);
+                a.update(0, &[high]);
+                a.update(3_000, &[high]);
+                let mut b = a.clone();
+                for t in 3_001..=3_200u64 {
+                    a.update(t, &[low]);
+                    if t % 2 == 0 {
+                        b.update(t, &[low]);
+                    }
+                    if t % 2 == 0 {
+                        assert_eq!(
+                            a.follow_eye,
+                            b.follow_eye,
+                            "{} {aspect} t={t}",
+                            preset.name()
+                        );
+                        assert_eq!(a.follow, b.follow);
+                    }
+                }
+            }
+        }
+    }
+
+    proptest! {
+        /// REQ-CAM-005 property: for random ball jumps and random splits of
+        /// the same interval into updates, the following camera's eye is
+        /// identical (the spring, cap and in-frame guarantee all run per
+        /// 1 ms tick).
+        #[test]
+        fn req_cam_005_rig_split_invariant(
+            from in prop::array::uniform2(0.0f32..1.0),
+            to in prop::array::uniform2(0.0f32..1.0),
+            splits in prop::collection::vec(1u64..30, 1..12),
+            preset in 0usize..3,
+            portrait in any::<bool>(),
+        ) {
+            let f = frame(DEFAULT_PLAN, 6.5);
+            let ball = |p: [f32; 2]| BallState {
+                position_m: [p[0] * 0.52, p[1] * 1.07, 0.0135],
+                ..BallState::default()
+            };
+            let p = [CameraPreset::FlipperZone, CameraPreset::FollowClose, CameraPreset::FollowWide][preset];
+            let aspect = if portrait { 9.0 / 16.0 } else { 16.0 / 9.0 };
+            let mut a = CameraRig::new(f, p, aspect);
+            a.update(0, &[ball(from)]);
+            a.update(2_000, &[ball(from)]);
+            let mut b = a.clone();
+            let mut t = 2_000u64;
+            for s in &splits {
+                t += s;
+                b.update(t, &[ball(to)]);
+            }
+            for k in 2_001..=t {
+                a.update(k, &[ball(to)]);
+            }
+            prop_assert_eq!(a.follow_eye, b.follow_eye);
+        }
     }
 
     /// A tick that goes backwards only re-latches; a long gap settles the
