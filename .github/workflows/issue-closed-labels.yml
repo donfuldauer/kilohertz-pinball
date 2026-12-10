@@ -1,0 +1,42 @@
+name: Issue closed status labels
+
+# When a `work-unit` issue closes (normally through a merged PR's `Closes #<N>`), drop the status
+# labels that only make sense on an open issue: `in-progress`, `ready` and `blocked`. Agent
+# sessions used to do this after the merge and were often refused by their permission policy, which
+# left closed issues labelled `in-progress` (DECISIONS.md "Process — Label changes go through
+# scripts/issue_labels.py"). `status:blocked-failure` is kept: a person clears it. Never checks out
+# or runs repository code.
+
+on:
+  issues:
+    types: [closed]
+
+permissions:
+  issues: write
+
+concurrency:
+  group: issue-closed-labels-${{ github.event.issue.number }}
+  cancel-in-progress: false
+
+jobs:
+  clear-status:
+    name: Clear open-issue status labels
+    if: contains(github.event.issue.labels.*.name, 'work-unit')
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Remove in-progress, ready and blocked
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          REPO: ${{ github.repository }}
+          ISSUE: ${{ github.event.issue.number }}
+          LABELS: ${{ join(github.event.issue.labels.*.name, '\n') }}
+        run: |
+          set -euo pipefail
+          for label in in-progress ready blocked; do
+            if printf '%b\n' "$LABELS" | grep -qxF -- "$label"; then
+              gh api -X DELETE "repos/$REPO/issues/$ISSUE/labels/$label" --silent \
+                && echo "#$ISSUE: removed $label" \
+                || echo "#$ISSUE: $label already gone"
+            fi
+          done
