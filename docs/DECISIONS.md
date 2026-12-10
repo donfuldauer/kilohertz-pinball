@@ -15634,3 +15634,143 @@ So `main` is green and PR #412's checks hold. A held job that later runs and fai
 **Alternatives:**
 - Keep waiting on macOS capacity: blocks the chain with nothing to test.
 - Make the macOS jobs non-gating: weakens a gate (R10).
+
+## #109 KP-028 (tester) — Command-line builds in pin_tablegen tests use `pin_assetgen::cli::run`
+
+**Decision:** The pin_tablegen spec tests (`spec_kp028_hashes.rs`, `spec_kp028_cli.rs`) run the
+`pin_tablegen` binary with `--playfield-art` and then the assetgen command line through
+`pin_assetgen::cli::run` (the entry point the binary calls) with `--layout`/`--table`. The
+`pin_assetgen` binary itself is checked against `generate_kit_for_layout` in pin_assetgen's own
+`spec_kp028_cli.rs`.
+**Rationale:** `CARGO_BIN_EXE_pin_assetgen` exists only in pin_assetgen's own integration tests; a
+pin_tablegen test that looked for the other crate's binary would depend on build order, and
+building it from inside a test would contend for the cargo lock. The two halves together cover
+the brief's "with CLI binaries" build.
+**Alternatives:** Locate `target/<profile>/pin_assetgen` next to the pin_tablegen binary (order
+dependent); run `cargo build` from a test (lock contention, slow); move the full build to a third
+crate (outside owned paths).
+
+## #109 KP-028 (tester) — Fixture placement and the arrow-tip tolerance
+
+**Decision:** The fixture inserts, their labels and the lane-check points are kept out of the
+title band (`title_band_mm` is y 635.4..691.4 mm on a 514 x 1070 mm playfield); the fixture
+precondition is asserted in `spec_kp028_topdown.rs`. The added arrow-tip check (farthest arrow
+pixel 16 mm from the centroid along travel) accepts 13.5..17 mm and a direction within 15
+degrees.
+**Rationale:** The title band is drawn over the art, so an insert inside it would test the band,
+not the insert. At 1 px/mm the last ~1.2 mm of the 24 x 20 mm arrow's tip is narrower than a
+pixel, so the farthest pixel centre can fall up to ~2.5 mm short of the analytic tip (measured
+14.3 mm on a correct arrow). The brief's own tolerances (1 mm insert centre, 5 % title mean,
+1.5 mm lane edge) are unchanged.
+**Alternatives:** Keep an insert in the band and skip it (weakens the sweep); a 1.5 mm tip bound
+(fails on correct rasterisation).
+
+## #109 KP-028 — Art material on the floor only; decks get UVs only
+
+**Decision:** With the art, `playfield.glb` appends one material `playfield_art` (base colour
+texture = `art/playfield.png`, factor white, metallic 0, roughness 0.35, double-sided) after every
+other material and re-points only the node `floor` at it. Every `decks[i]` node gets the same
+planar `TEXCOORD_0` (u = x / width, v = 1 - y / length) but keeps its own flat material.
+**Rationale:** The brief asks for exactly this. The floor's physics material is its `extras.material`
+(`wood`), not the glTF material name, so the new material is physics-neutral; appending keeps
+every other material index unchanged. A deck is usually clear or tinted plastic over the
+playfield; drawing the floor art on it as well would show the art twice at two heights. The UVs
+let a later renderer issue decide per deck without a glb change.
+**Alternatives:** Point decks at the art material too (double art at two heights); one textured
+material per deck (more materials, no consumer yet); replace the `wood` glTF material (changes
+indices of every other node).
+
+## #109 KP-028 — The art reference is opt-in (`generate_with_art`, `--playfield-art`)
+
+**Decision:** `generate` and `glb::write` stay byte-identical (recorded SHA-256 of the four
+shipped tables' glb and table.toml, and of a fixed glb node set, from origin/main 18d6ef8, are
+asserted in unit tests). The art reference comes only from `generate_with_art`, the layout CLI's
+`--playfield-art` flag and `pin_tablegen build`. The three `build.sh` scripts pass
+`--playfield-art` and `pin_assetgen --layout --table`.
+**Rationale:** `pin_assets::load_gltf` refuses a glb whose image file is missing; a bundle built
+with `generate` alone (tests and helpers that never run the kit, older bundles) must keep loading.
+**Alternatives:** Art on by default (every caller without a kit breaks); embed the PNG in the glb
+(the art would no longer be the replaceable `img_playfield` file, against D32).
+
+## #109 KP-028 — Apron cards deferred
+
+**Decision:** The layout art does not draw F.3's apron cards (rules summary and scoring).
+**Rationale:** The issue's deliverable list does not include them, and the apron is not a playfield
+surface: the cabinet/apron work owns that surface and its rules text source.
+**Alternatives:** Draw a card into the bottom of the playfield art (it would sit under the flippers
+and the flipper return lanes, on the wrong surface).
+
+## #109 KP-028 — No GENERATOR_VERSION bump
+
+**Decision:** `GENERATOR_VERSION` stays 1.
+**Rationale:** `generate_kit` output is unchanged (its `assets.toml` SHA-256 for a fixed meta, which
+pins every file's hash, is asserted against the pre-change value). `generate_kit_for_layout` is a
+new generator path with new inputs; its `img_playfield` hash in `assets.toml` already records which
+bytes were written.
+**Alternatives:** Bump the version (would mark every unchanged kit file as regenerated).
+
+## #109 KP-028 — Art frame, size cap and layout constants
+
+**Decision:** The art is `round(width * s)` x `round(length * s)` pixels with
+`s = 1 px/mm` up to `PLAYFIELD_MAX_SIDE_PX = 2048` mm on the longer side, else
+`2048 / max(width, length)`. A non-finite or sub-millimetre playfield side counts as 1 mm (so any
+layout that parses gives an image of at least 1 x 1). Constants: lane rails stroked 2 mm wide,
+mitre joins limited to 4 half-widths, flat end caps; lane arrow 24 mm long, 20 mm base, centroid
+30 mm behind `points[0]`; insert outline 3 mm wide drawn outward (pixels whose centre is outside
+the shape and within 3 mm of it), so the outline's box is the mesh's box grown by 3 mm on each
+side; label 2 mm below the outline, at most 32 characters, moved down a line (at most 3 times)
+when it would overlap an earlier label; title band 56 mm (full width; the whole length on a
+shorter playfield) centred at 62 % of the length, black at alpha 150; circles drawn as true
+circles (the mesh's inscribed polygon has a multiple of 4 sides, so its box equals the circle's).
+The triangle insert's position is its centroid, so its box centre (the measured contract) is
+`size * sqrt(3) / 12` above the position; the tests compare against the mesh's box centre.
+Motifs: `geometric` (the generic art's grid), `circuit`, `stripes`, `dots`; any other id picks one
+by FNV-1a hash. The art's PCG seed is `meta_seed` extended by the motif id; `TableMeta` and
+`meta_seed` are unchanged. The drawn title is `table.effective_theme().title` (brief item f,
+"`theme.title`": `[theme] title`, else `meta.name`); the palette and the PCG seed come from
+`TableMeta` (the CLI flags; `build` passes `meta.name` and `meta.palette`); the motif from
+`table.effective_theme()`. A theme-title change therefore changes only the title band's pixels.
+**Rationale:** 1 px/mm is the generic art's scale and makes the 1 mm insert check exact to the
+pixel; 2048 keeps the image well under the loader's 8192 px cap and a 12 MiB RGB buffer. The
+label stagger keeps neighbouring insert labels (three lane lamps 40 mm apart on Apex Circuit)
+readable.
+**Alternatives:** Fixed 514 x 1070 (wrong for any other playfield size); a mm-sized stroke centred
+on the outline (half of it would be hidden under the insert mesh); the title from
+`TableMeta.title` (the first implementation; the brief names `theme.title`, and the Independent
+Tester's spec tests assert the theme title, so it was changed); the palette from the theme as well
+(the brief names `palette_color(meta, ..)`).
+
+## #109 KP-028 — pin_assetgen exit codes: `cli::run_status`
+
+**Decision:** `cli::run_status` returns the exit code with the error: 2 for argument errors, 1
+when `--layout`/`--table` cannot be read or parsed or the kit cannot be written. `src/main.rs` is
+outside this unit's owned paths and still exits 2 for every error; switching it to
+`run_status` is a one-line request to the Orchestrator.
+**Rationale:** The brief asks for exit code 1 on parse errors; the code is in the owned `cli.rs`,
+ready for `main.rs`.
+**Alternatives:** Call `std::process::exit(1)` inside `cli::run` (a library function that exits the
+process breaks every in-process caller and test).
+
+## #109 KP-028 — Windowed run not applicable
+
+**Decision:** No windowed (Xvfb/lavapipe) run for this unit. The evidence is the analytic pixel
+tests, the CPU top-down check through the floor's UVs and the art images written for Apex Circuit
+and Sky Deck under `target/109/kp028/`.
+**Rationale:** Nothing in the running app reads glTF material textures or UVs yet:
+`grep -rn "base_color_image" crates/pin_app/src crates/pin_render/src` finds only a test fixture
+initialiser (`crates/pin_render/src/backbox/tests.rs`), no consumer. The app cannot show the art
+until the consuming render issue lands.
+**Alternatives:** Wire the texture into pin_render here (outside owned paths).
+
+## #109 — Feature Lab playfield digest test follows the build output
+
+**Decision:** `req_vis_001_feature_lab_playfield_matches_the_pinned_digest` now pins `generate_with_art`'s glb (what `pin_tablegen build` writes) against the same fixture line, and `backbox_option_writes_backbox_files` passes `--playfield-art` on its layout runs, so both compare like with like at full strength.
+**Rationale:** The shared digest line was re-baselined to the build output (art glb); `generate_with_art` needs no extra inputs, so no separate pin of `generate`'s glb is needed.
+**Alternatives:** Pinning `generate`'s glb in a second fixture line (weaker link to the shipped build output).
+
+## #109 KP-028 — owned paths extended (Orchestrator, 2026-12-10)
+
+**Decision:** The Orchestrator extended #109's owned paths (comment on #109) to `crates/pin_assetgen/src/{lib.rs,cli.rs,main.rs}`, `crates/pin_tablegen/src/{lib.rs,layout/mod.rs,layout/cli.rs,backbox/cli.rs}`, `tables/{apex_circuit,sky_deck,greybox}/build.sh`, the Feature Lab digest fixture `crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` (re-baselined only after the analytic tests passed), and, through a T1 Fixer, the existing tests and helpers that mirror the build (`crates/pin_tablegen/tests/{backbox_cli.rs,spec_kp131_standup_generator.rs}`, `crates/pin_app/tests/{support,apex_support,sky_deck_support}/mod.rs`, `crates/pin_app/tests/fixtures/spec_6_{1,2}/common.rs`).
+**Rationale:** The kit build re-ran the theme-only playfield image after tablegen and the floor material is set in `layout/mod.rs`, so the layout-driven art could not be produced or referenced inside the issue's two owned paths; the build-mirroring test helpers have to follow the build (R10: goldens follow an intended output change, no assertion loosened). No live claim reserves any of these paths (#102 holds `view/scene.rs` and `view/materials.rs`; #108 is `blocked` and reserves nothing). Precedent: "#107 KP-026 — owned paths extended to the layout's kit-III call".
+**Follow-ups:** Apron cards (F.3 item 1) are in #112 KP-031's deliverables. Showing the art in the running app needs a consumer of the floor's `base_color_image` and UVs in `pin_app`/`pin_render`; #114 KP-033 (depends on #93 and #112) is the unit that draws the whole machine, and a note was left on it.
+**Alternatives:** A separate work-unit issue for the build wiring (rejected: #109's acceptance, "asset hashes stable; IDs resolve" for the shipped bundles, could not be met without it).
