@@ -3,7 +3,9 @@
 //!
 //! * [`TableVisuals`] (GPU-free): the playfield glTF's meshes with their
 //!   materials (5.1 [`MaterialKind`](pin_render::pbr::MaterialKind) by glTF
-//!   material name, plain dielectric factors otherwise), lamp-tagged
+//!   material name or, for a material-library id, by the entry's render
+//!   parameters and physical material through [`material_kind`] (#95
+//!   KP-015); plain dielectric factors otherwise), lamp-tagged
 //!   meshes, the flipper outlines, the table bounds, the table's
 //!   `meta.pitch_deg`, and the display assets of `backglass.toml` and the
 //!   `[[scenes]]` ([`DisplayAssets`]), all read from the validated bundle
@@ -69,6 +71,7 @@ pub use camera::{
     MachineFrame, ScreenRotation, table_camera,
 };
 pub use displays::{DisplayAssets, load_scene_images, routes_for_window};
+pub use materials::material_kind;
 pub use scene::{
     MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals, VisualMesh,
     vertex_normals,
