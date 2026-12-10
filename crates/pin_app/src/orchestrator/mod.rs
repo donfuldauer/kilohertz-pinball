@@ -77,7 +77,7 @@ pub use threads::{
 };
 pub use view::{
     DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals,
-    VisualMesh, load_scene_images, routes_for_window, table_camera, vertex_normals,
+    VisualMesh, load_scene_images, material_kind, routes_for_window, table_camera, vertex_normals,
 };
 
 use crate::profiler::LoopProfiler;
