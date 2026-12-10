@@ -495,7 +495,7 @@ fn shade_surface(
 
     let f_avg = (f_amb.x + f_amb.y + f_amb.z) / 3.0;
     var out: Shaded;
-    out.color = color;
+    out.color = color * 1.001;
     out.alpha = clamp(1.0 - transmission * (1.0 - f_avg), 0.0, 1.0);
     return out;
 }
