@@ -1,9 +1,15 @@
 //! Shadows off is byte-identical to the renderer before #96 KP-016
-//! (REQ-VIS-004, brief requirement 7). The digests below were recorded
-//! from the unmodified code at base commit 556aad6 on lavapipe (llvmpipe)
-//! before any shadow code existed; the pinned comparison runs on that
-//! adapter only, the "configured OFF == never configured" equality on
-//! every adapter. SKIP without an adapter unless PIN_REQUIRE_GPU=1.
+//! (REQ-VIS-004, brief requirement 7).
+//!
+//! The oracle is a same-adapter A/B: the fixed scenes are rendered with
+//! the head renderer and with a renderer built from the frozen base
+//! forward shader (`shaders/fixtures/forward_556aad6.wgsl`, base commit
+//! 556aad6), and the outputs must be bit-identical. That holds on every
+//! adapter. The pinned FNV-1a/64 digests are secondary, per-adapter
+//! evidence only: the same base code rasterises to different bytes on
+//! llvmpipe LLVM 20.1.2 and LLVM 22.1.2, so a digest is only comparable on
+//! the exact adapter it was recorded on. SKIP without an adapter unless
+//! PIN_REQUIRE_GPU=1.
 
 use super::math::{IDENTITY, Mat4, PbrCamera, scale_translation};
 use super::{
@@ -27,14 +33,35 @@ fn fnv1a64(img: &HdrImage) -> u64 {
     h
 }
 
-/// Digests of [`render_scenes`] on lavapipe at base 556aad6, in the order
-/// untextured, untextured with 4x MSAA, textured, reflected.
-const PINNED_LAVAPIPE: [u64; 4] = [
-    10_624_894_320_209_053_725,
-    6_288_155_106_361_389_741,
-    4_583_457_415_082_241_063,
-    5_558_143_668_212_764_741,
-];
+/// The forward module of base commit 556aad6, assembled exactly as
+/// `FORWARD_SOURCE` is (brdf, reflection, forward, joined by newlines).
+const BASE_FORWARD: &str = concat!(
+    include_str!("shaders/brdf.wgsl"),
+    "\n",
+    include_str!("shaders/reflection.wgsl"),
+    "\n",
+    include_str!("shaders/fixtures/forward_556aad6.wgsl")
+);
+
+/// Pinned digests of [`render_scenes`] (untextured, untextured with 4x
+/// MSAA, textured, reflected) keyed by the exact adapter name.
+fn pinned_digests(adapter: &str) -> Option<[u64; 4]> {
+    match adapter {
+        "llvmpipe (LLVM 20.1.2, 256 bits)" => Some([
+            10_624_894_320_209_053_725,
+            6_288_155_106_361_389_741,
+            4_583_457_415_082_241_063,
+            5_558_143_668_212_764_741,
+        ]),
+        "llvmpipe (LLVM 22.1.2, 256 bits)" => Some([
+            7_447_158_328_552_904_669,
+            1_380_071_798_445_748_557,
+            4_583_457_415_082_241_063,
+            15_721_718_008_450_801_221,
+        ]),
+        _ => None,
+    }
+}
 
 const W: u32 = 128;
 const H: u32 = 96;
@@ -248,7 +275,8 @@ fn render_scenes(ctx: &GpuContext, r: &mut PbrRenderer) -> [HdrImage; 4] {
 
 /// REQ-VIS-004 (#96 KP-016, requirement 7): with shadows OFF, no key
 /// light and no contact spheres, the render is bit-identical to the code
-/// before shadows existed (pinned digests on lavapipe), and explicitly
+/// before shadows existed (the base shader rendered on the same adapter,
+/// plus per-adapter pinned digests), and explicitly
 /// configuring that state equals never configuring it.
 #[test]
 fn req_vis_004_shadows_off_is_byte_identical_to_base() {
@@ -266,6 +294,16 @@ fn req_vis_004_shadows_off_is_byte_identical_to_base() {
         let centre = img.region_mean(W / 2 - 8, H / 2 - 8, W / 2 + 8, H / 2 + 8);
         println!("[kp016 off] centre mean {centre:?}");
         assert!(centre[0] + centre[1] + centre[2] > 0.05, "{centre:?}");
+    }
+    // Primary oracle: the base-commit forward shader on this adapter.
+    let mut oracle = PbrRenderer::with_forward_source(ctx, W, H, BASE_FORWARD).unwrap();
+    let base_shader = render_scenes(ctx, &mut oracle);
+    for (k, (h, o)) in base.iter().zip(&base_shader).enumerate() {
+        let (d_head, d_base) = (fnv1a64(h), fnv1a64(o));
+        assert!(
+            h == o,
+            "scene {k}: head {d_head} differs from base-shader {d_base} on this adapter"
+        );
     }
     // Explicitly configured OFF (after a round trip through ON) renders
     // exactly what the never-configured renderer renders.
@@ -295,11 +333,13 @@ fn req_vis_004_shadows_off_is_byte_identical_to_base() {
         );
     }
     let info = ctx.adapter_info();
-    if info.name.contains("llvmpipe") {
-        assert_eq!(digests, PINNED_LAVAPIPE, "output differs from base 556aad6");
+    println!("[kp016 off] adapter {:?}", info.name);
+    if let Some(pinned) = pinned_digests(&info.name) {
+        assert_eq!(digests, pinned, "output differs from pinned digests");
+        println!("[kp016 off] pinned digests checked on {}", info.name);
     } else {
-        println!(
-            "[kp016 off] adapter {} is not lavapipe: pinned digests skipped",
+        eprintln!(
+            "[kp016 off] adapter {} has no pinned digests: pinned check skipped",
             info.name
         );
     }

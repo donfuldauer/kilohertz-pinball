@@ -1046,6 +1046,27 @@ fn check_size(device: &wgpu::Device, width: u32, height: u32) -> Result<(), GpuE
 impl PbrRenderer {
     /// A renderer with `width`×`height` HDR and depth targets.
     pub fn new(ctx: &GpuContext, width: u32, height: u32) -> Result<PbrRenderer, GpuError> {
+        Self::build(ctx, width, height, FORWARD_SOURCE)
+    }
+
+    /// Like [`PbrRenderer::new`] but with `forward_source` as the forward
+    /// shader module (the shadows-off byte-identity oracle of REQ-VIS-004).
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(crate) fn with_forward_source(
+        ctx: &GpuContext,
+        width: u32,
+        height: u32,
+        forward_source: &str,
+    ) -> Result<PbrRenderer, GpuError> {
+        Self::build(ctx, width, height, forward_source)
+    }
+
+    fn build(
+        ctx: &GpuContext,
+        width: u32,
+        height: u32,
+        forward_source: &str,
+    ) -> Result<PbrRenderer, GpuError> {
         let device = ctx.device();
         check_size(device, width, height)?;
         // Groups 0..=3 (frame, draw, reflections, material textures).
@@ -1058,7 +1079,7 @@ impl PbrRenderer {
         check_stage_limits(&device.limits())?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pbr_forward"),
-            source: wgpu::ShaderSource::Wgsl(FORWARD_SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(forward_source.into()),
         });
         let uniform = |binding, bytes| wgpu::BindGroupLayoutEntry {
             binding,
