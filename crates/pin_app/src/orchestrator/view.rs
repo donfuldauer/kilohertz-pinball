@@ -48,6 +48,17 @@
 //! frame (project a table point through it). Before any `set_camera`, the
 //! camera is [`table_camera`] (top-down over the table) mapped into the
 //! room, recomputed by [`TableRenderer::resize`].
+//!
+//! The camera presets of SPEC §7.2 (KP-020) produce those room-frame
+//! cameras: [`MachineFrame`] places the cabinet, side panels and backbox
+//! around the playfield; [`CameraRig`] holds the current
+//! [`CameraPreset`] (the twelve desktop presets of REQ-CAM-001, Custom with
+//! [`CustomCameraParams`] and Cabinet with [`CabinetCameraParams`] /
+//! [`ScreenRotation`]), follows the lowest live ball for the following
+//! presets and blends preset switches; its
+//! [`camera`](CameraRig::camera) goes to [`TableRenderer::set_camera`]
+//! (re-set it after [`CameraRig::set_aspect`] on a resize). Selecting a
+//! preset from keys, menu or config is a later unit.
 
 mod camera;
 mod displays;
@@ -55,7 +66,10 @@ mod materials;
 mod mechs;
 mod scene;
 
-pub use camera::table_camera;
+pub use camera::{
+    CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
+    MachineFrame, ScreenRotation, table_camera,
+};
 pub use displays::{DisplayAssets, load_scene_images, routes_for_window};
 pub use materials::material_kind;
 pub use scene::{

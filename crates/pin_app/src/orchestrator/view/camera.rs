@@ -1,4 +1,8 @@
-//! Frames and cameras of the table view (KP-019, SPEC §7.1 REQ-VIEW-001).
+//! Frames and cameras of the table view (KP-019, SPEC §7.1 REQ-VIEW-001) and
+//! the camera presets of the machine view (KP-020, SPEC §7.2 REQ-CAM-001 ..
+//! REQ-CAM-007).
+//!
+//! # Frames
 //!
 //! * The **table frame** (the sim's world): metres, x across the playfield,
 //!   y up the playfield toward its back edge, z along the playfield normal.
@@ -12,8 +16,37 @@
 //! [`table_camera`] is the top-down camera of the table frame;
 //! [`default_room_camera`] is the same camera expressed in the room, and
 //! [`table_frame_camera`] maps any room camera back into the table frame.
+//!
+//! # Presets (KP-020)
+//!
+//! [`MachineFrame::from_table`] places the machine around the playfield:
+//! the room-frame boxes of the cabinet (legs to the floor), its side panels
+//! and the backbox, and the score-display window, from the plan bounds, the
+//! pitch and the [`CabinetGeometry`]. [`CameraPreset`] lists the twelve
+//! desktop presets of REQ-CAM-001 ([`CameraPreset::DESKTOP`]) plus Custom
+//! and Cabinet. Each desktop preset is one row of a data table (view
+//! direction, field of view, keep-in-frame set, alignment); a closed-form
+//! fit solver places the eye so every keep-set point projects inside NDC
+//! `±(1 − CameraRig::MARGIN)` at any aspect (REQ-CAM-007), then backs off
+//! so the near plane never cuts the cabinet or the backbox.
+//!
+//! [`CameraRig`] is the stateful layer: it follows the lowest live ball with
+//! a critically damped spring advanced in closed form per 1 ms tick
+//! (frame-rate independent, REQ-CAM-005), caps how fast the following
+//! camera moves on screen, keeps the tracked ball in frame, blends preset
+//! switches over [`CameraRig::TRANSITION_MS`] with a smootherstep ease
+//! (REQ-CAM-006), and produces a **room**-frame [`PbrCamera`] for
+//! [`TableRenderer::set_camera`](super::TableRenderer::set_camera). Custom
+//! ([`CustomCameraParams`], REQ-CAM-003) and Cabinet
+//! ([`CabinetCameraParams`], an off-axis projection onto the playfield
+//! plane for a flat monitor, REQ-CAM-004) are parameter-driven. Everything
+//! here is pure, GPU-free and deterministic: time is snapshot tick time
+//! only (R6) and `CameraRig::update` does not allocate. Design values and
+//! their rationale: docs/DECISIONS.md "#100 KP-020 — Camera presets".
 
 use super::Mat4;
+use pin_core::schema::cabinet::CabinetGeometry;
+use pin_core::snapshot::BallState;
 use pin_render::debug::Camera;
 use pin_render::pbr::PbrCamera;
 use pin_render::pbr::math::{mul, transform_point};
@@ -196,6 +229,2020 @@ pub fn table_frame_camera(room: &PbrCamera, room_from_table: &Mat4) -> PbrCamera
 pub fn overlay_camera(room: &PbrCamera, room_from_table: &Mat4) -> Camera {
     Camera {
         view_proj: mul(&room.view_proj(), room_from_table),
+    }
+}
+
+// ===========================================================================
+// Camera presets (KP-020, SPEC §7.2 REQ-CAM-001 .. REQ-CAM-007).
+// ===========================================================================
+
+type V3 = [f64; 3];
+
+fn v_add(a: V3, b: V3) -> V3 {
+    [a[0] + b[0], a[1] + b[1], a[2] + b[2]]
+}
+
+fn v_sub(a: V3, b: V3) -> V3 {
+    [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+}
+
+fn v_scale(a: V3, s: f64) -> V3 {
+    [a[0] * s, a[1] * s, a[2] * s]
+}
+
+fn v_dot(a: V3, b: V3) -> f64 {
+    a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+}
+
+fn v_cross(a: V3, b: V3) -> V3 {
+    [
+        a[1] * b[2] - a[2] * b[1],
+        a[2] * b[0] - a[0] * b[2],
+        a[0] * b[1] - a[1] * b[0],
+    ]
+}
+
+fn v_norm(a: V3) -> Option<V3> {
+    let l = libm::sqrt(v_dot(a, a));
+    (l.is_finite() && l > 1e-12).then(|| v_scale(a, 1.0 / l))
+}
+
+fn v64(p: [f32; 3]) -> V3 {
+    p.map(f64::from)
+}
+
+fn v32(p: V3) -> [f32; 3] {
+    p.map(|v| v as f32)
+}
+
+/// `m · [p, 1]` in `f64` (column-major `m[col][row]`).
+fn m_point(m: &Mat4, p: V3) -> V3 {
+    core::array::from_fn(|r| {
+        f64::from(m[0][r]) * p[0]
+            + f64::from(m[1][r]) * p[1]
+            + f64::from(m[2][r]) * p[2]
+            + f64::from(m[3][r])
+    })
+}
+
+/// `m`'s linear part applied to the direction `d`, in `f64`.
+fn m_dir(m: &Mat4, d: V3) -> V3 {
+    core::array::from_fn(|r| {
+        f64::from(m[0][r]) * d[0] + f64::from(m[1][r]) * d[1] + f64::from(m[2][r]) * d[2]
+    })
+}
+
+fn box_corners(b: &([f32; 3], [f32; 3])) -> [V3; 8] {
+    let (lo, hi) = (v64(b.0), v64(b.1));
+    core::array::from_fn(|i| {
+        [
+            if i & 1 == 0 { lo[0] } else { hi[0] },
+            if i & 2 == 0 { lo[1] } else { hi[1] },
+            if i & 4 == 0 { lo[2] } else { hi[2] },
+        ]
+    })
+}
+
+/// The plan used when a table's bounds are unusable: a standard-body
+/// playfield (0.52 m × 1.07 m) at the table origin.
+const DEFAULT_PLAN: ([f32; 2], [f32; 2]) = ([0.0, 0.0], [0.52, 1.07]);
+
+/// Smallest plan extent per axis (m) and the largest coordinate magnitude
+/// (m) a sanitised plan keeps.
+const MIN_PLAN_EXTENT_M: f32 = 0.01;
+const MAX_PLAN_COORD_M: f32 = 100.0;
+
+/// A usable plan rectangle: per axis, non-finite bounds are replaced by
+/// [`DEFAULT_PLAN`]'s, swapped bounds are swapped back, coordinates are
+/// clamped to ±100 m and the extent is at least 1 cm. A finite, ordered
+/// plan of at least 1 cm per axis is returned unchanged.
+fn sanitize_plan(plan: ([f32; 2], [f32; 2])) -> ([f32; 2], [f32; 2]) {
+    let mut lo = [0.0f32; 2];
+    let mut hi = [0.0f32; 2];
+    for k in 0..2 {
+        let (mut a, mut b) = (plan.0[k], plan.1[k]);
+        if !(a.is_finite() && b.is_finite()) {
+            a = DEFAULT_PLAN.0[k];
+            b = DEFAULT_PLAN.1[k];
+        }
+        if b < a {
+            core::mem::swap(&mut a, &mut b);
+        }
+        a = a.clamp(-MAX_PLAN_COORD_M, MAX_PLAN_COORD_M);
+        b = b.clamp(-MAX_PLAN_COORD_M, MAX_PLAN_COORD_M);
+        if b - a < MIN_PLAN_EXTENT_M {
+            b = a + MIN_PLAN_EXTENT_M;
+        }
+        lo[k] = a;
+        hi[k] = b;
+    }
+    (lo, hi)
+}
+
+/// The machine as the cameras see it (SPEC §7.2): the table → room
+/// transform, the playfield plan and the room-frame boxes of the cabinet,
+/// its side panels and the backbox, all derived from the table's plan
+/// bounds, its pitch and the cabinet geometry
+/// ([`MachineFrame::from_table`]). Every field is in the **room** frame
+/// (metres) unless stated.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct MachineFrame {
+    /// The rigid table → room transform ([`room_from_plan`] of the
+    /// sanitised pitch and plan).
+    pub room_from_table: Mat4,
+    /// The playfield rectangle `(min_xy, max_xy)` in the **table** frame
+    /// (sanitised: finite, ordered, at least 1 cm per axis).
+    pub plan: ([f32; 2], [f32; 2]),
+    /// Axis-aligned box `(min, max)` of the cabinet body and its legs; its
+    /// floor-contact face is at z = 0.
+    pub cabinet_box: ([f32; 3], [f32; 3]),
+    /// Axis-aligned box `(min, max)` of the backbox, translite and speaker
+    /// panel included.
+    pub backbox_box: ([f32; 3], [f32; 3]),
+    /// The four corners of the score-display window on the backbox front
+    /// face: bottom-left, bottom-right, top-right, top-left.
+    pub score_display: [[f32; 3]; 4],
+    /// Axis-aligned box `(min, max)` of the left cabinet side panel (the
+    /// side art).
+    pub left_side: ([f32; 3], [f32; 3]),
+    /// Axis-aligned box `(min, max)` of the right cabinet side panel.
+    pub right_side: ([f32; 3], [f32; 3]),
+}
+
+/// `v` when it is finite and positive, `default` otherwise.
+fn positive_or(v: f32, default: f64) -> f64 {
+    if v.is_finite() && v > 0.0 {
+        f64::from(v)
+    } else {
+        default
+    }
+}
+
+/// `v` when it is finite, `default` otherwise.
+fn finite_or(v: f32, default: f64) -> f64 {
+    if v.is_finite() { f64::from(v) } else { default }
+}
+
+impl MachineFrame {
+    /// The machine frame of a playfield `plan` (table frame, `(min_xy,
+    /// max_xy)`, m) pitched by `pitch_deg` (sanitised like
+    /// [`room_from_plan`]) in `cabinet`.
+    ///
+    /// The playfield is placed as the renderer places it (front-edge centre
+    /// at room `(0, 0, 0.80)`); the cabinet is placed around it (docs/
+    /// DECISIONS.md "#100 KP-020 — Machine frame"): across, the playfield's
+    /// centreline is the cabinet's `mount.offset_x`; the body front face is
+    /// `mount.inset` in front of the playfield's front edge and the body
+    /// heights at the front are the cabinet's shifted so the playfield's
+    /// front edge is at its mount height; the backbox and the body rear are
+    /// placed relative to the playfield's **rear** edge by the cabinet's
+    /// own offsets from its nominal playfield rear (`mount.inset +
+    /// glass_panel.length · cos(mount.pitch_deg)`), so a longer or shorter
+    /// plan or another pitch keeps the backbox behind and above the rear.
+    /// The legs reach the floor (z = 0). The cabinet box also encloses the
+    /// plan. Non-finite or non-positive cabinet values are replaced by the
+    /// default preset's; no input produces a NaN.
+    pub fn from_table(
+        plan: ([f32; 2], [f32; 2]),
+        pitch_deg: f32,
+        cabinet: &CabinetGeometry,
+    ) -> MachineFrame {
+        let plan = sanitize_plan(plan);
+        let m = room_from_plan(pitch_deg, plan);
+        let (pmin, pmax) = (plan.0.map(f64::from), plan.1.map(f64::from));
+        let cx = 0.5 * (pmin[0] + pmax[0]);
+        let plan_room: [V3; 4] = [
+            m_point(&m, [pmin[0], pmin[1], 0.0]),
+            m_point(&m, [pmax[0], pmin[1], 0.0]),
+            m_point(&m, [pmax[0], pmax[1], 0.0]),
+            m_point(&m, [pmin[0], pmax[1], 0.0]),
+        ];
+        let rear = m_point(&m, [cx, pmax[1], 0.0]);
+        let c = cabinet;
+        let mm = 0.001;
+        // Body, mount, glass and backbox dimensions (m), sanitised.
+        let body_w = positive_or(c.body.width, 560.0) * mm;
+        let body_l = positive_or(c.body.length, 1315.0);
+        let front_h = positive_or(c.body.front_height, 400.0);
+        let rear_h = positive_or(c.body.rear_height, 605.0);
+        let wall = positive_or(c.body.wall_thickness, 19.0) * mm;
+        let bar_h = finite_or(c.body.lockdown_bar.height, 20.0).max(0.0);
+        let rail_h = finite_or(c.body.side_rail.height, 15.0).max(0.0);
+        let offset_x = finite_or(c.mount.offset_x, 0.0).clamp(-2000.0, 2000.0) * mm;
+        let inset = finite_or(c.mount.inset, 30.0).clamp(0.0, 2000.0);
+        let mount_h = finite_or(c.mount.height, 220.0);
+        let mount_pitch = if c.mount.pitch_deg.is_finite() && c.mount.pitch_deg.abs() <= 45.0 {
+            f64::from(c.mount.pitch_deg)
+        } else {
+            f64::from(DEFAULT_PITCH_DEG)
+        }
+        .to_radians();
+        let glass_l = positive_or(c.glass_panel.length, 1092.0);
+        let bb = &c.backbox;
+        let bb_w = positive_or(bb.width, 730.0) * mm;
+        let bb_h = positive_or(bb.height, 730.0) * mm;
+        let bb_d = positive_or(bb.depth, 250.0) * mm;
+        let bb_front_y = finite_or(bb.front_y, 1065.0);
+        let bb_bottom = finite_or(bb.bottom_z, 710.0);
+        let sd_w = positive_or(bb.score_display.width, 320.0) * mm;
+        let sd_h = positive_or(bb.score_display.height, 80.0) * mm;
+        let sd_cv = finite_or(bb.score_display.centre_v, 100.0) * mm;
+        // Floor height (m) of a body-fixed point at cabinet y (mm), z (mm)
+        // above the body bottom; the default body bottom (490 mm) when the
+        // legs give no finite value.
+        let floor = |y: f64, z: f64| -> f64 {
+            let h = c.floor_height_mm(y, z);
+            let h = if h.is_finite() && h.abs() < 1e5 {
+                h
+            } else {
+                490.0 + z
+            };
+            h * mm
+        };
+        let pf_front = floor(inset, mount_h);
+        let delta = f64::from(PLAYFIELD_FRONT_HEIGHT_M) - pf_front;
+        let rear_nom_y = (inset + glass_l * libm::cos(mount_pitch)) * mm;
+        let rear_nom_z = pf_front + glass_l * mm * libm::sin(mount_pitch);
+        // Cabinet (y mm, floor height m) relative to the playfield's rear.
+        let at_rear = |y_mm: f64, z_floor: f64| -> (f64, f64) {
+            (
+                rear[1] + (y_mm * mm - rear_nom_y),
+                rear[2] + (z_floor - rear_nom_z),
+            )
+        };
+        let (bb_y0, bb_z0) = at_rear(bb_front_y, floor(bb_front_y, bb_bottom));
+        let bb_x0 = -0.5 * bb_w - offset_x;
+        let backbox_box = (
+            [bb_x0, bb_y0, bb_z0],
+            [bb_x0 + bb_w, bb_y0 + bb_d, bb_z0 + bb_h],
+        );
+        let body_front_y = -inset * mm;
+        let front_top = floor(0.0, front_h + bar_h) + delta;
+        let front_bottom = floor(0.0, 0.0) + delta;
+        let (body_rear_y, rear_top) = at_rear(body_l, floor(body_l, rear_h + rail_h));
+        let (_, rear_bottom) = at_rear(body_l, floor(body_l, 0.0));
+        let fold = |f: fn(f64, f64) -> f64, k: usize, init: f64| {
+            plan_room.iter().fold(init, |a, p| f(a, p[k]))
+        };
+        let x0 = fold(f64::min, 0, -0.5 * body_w - offset_x);
+        let x1 = fold(f64::max, 0, 0.5 * body_w - offset_x);
+        let y0 = fold(f64::min, 1, body_front_y);
+        let y1 = fold(f64::max, 1, body_rear_y);
+        let z1 = fold(f64::max, 2, front_top.max(rear_top) - 0.02) + 0.02;
+        let z1 = z1.max(0.05);
+        let cabinet_box = ([x0, y0, 0.0], [x1, y1, z1]);
+        let side_z0 = front_bottom.min(rear_bottom).clamp(0.0, z1);
+        let left_side = ([x0, y0, side_z0], [x0 + wall, y1, z1]);
+        let right_side = ([x1 - wall, y0, side_z0], [x1, y1, z1]);
+        let sd_x0 = bb_x0 + 0.5 * bb_w - 0.5 * sd_w;
+        let sd_z0 = bb_z0 + sd_cv - 0.5 * sd_h;
+        let score_display = [
+            [sd_x0, bb_y0, sd_z0],
+            [sd_x0 + sd_w, bb_y0, sd_z0],
+            [sd_x0 + sd_w, bb_y0, sd_z0 + sd_h],
+            [sd_x0, bb_y0, sd_z0 + sd_h],
+        ];
+        let clean = |v: f64| if v.is_finite() { v as f32 } else { 0.0 };
+        let b32 = |b: (V3, V3)| (b.0.map(clean), b.1.map(clean));
+        MachineFrame {
+            room_from_table: m,
+            plan,
+            cabinet_box: b32(cabinet_box),
+            backbox_box: b32(backbox_box),
+            score_display: score_display.map(|p| p.map(clean)),
+            left_side: b32(left_side),
+            right_side: b32(right_side),
+        }
+    }
+
+    /// Table point → room point (`f64`).
+    fn room(&self, p: V3) -> V3 {
+        m_point(&self.room_from_table, p)
+    }
+
+    /// The plan as `f64` `(min, max)` with its length along table y.
+    fn plan64(&self) -> ([f64; 2], [f64; 2], f64) {
+        let lo = self.plan.0.map(f64::from);
+        let hi = self.plan.1.map(f64::from);
+        (lo, hi, hi[1] - lo[1])
+    }
+
+    /// The room-frame corners of the table-frame plan rectangle between
+    /// table `y0` and `y1` (z = 0), anticlockwise from the front left.
+    fn plan_strip(&self, y0: f64, y1: f64) -> [V3; 4] {
+        let (lo, hi, _) = self.plan64();
+        [
+            self.room([lo[0], y0, 0.0]),
+            self.room([hi[0], y0, 0.0]),
+            self.room([hi[0], y1, 0.0]),
+            self.room([lo[0], y1, 0.0]),
+        ]
+    }
+
+    /// The playfield's unit normal (table +z) in the room.
+    fn normal(&self) -> V3 {
+        v_norm(m_dir(&self.room_from_table, [0.0, 0.0, 1.0])).unwrap_or([0.0, 0.0, 1.0])
+    }
+
+    /// The table-plane rest point of the ball-following presets: the
+    /// centre of the flipper zone (plan centre across, `0.15 L` up).
+    fn rest_point(&self) -> V3 {
+        let (lo, hi, l) = self.plan64();
+        [
+            0.5 * (lo[0] + hi[0]),
+            lo[1] + 0.5 * FLIPPER_ZONE_FRACTION * l,
+            0.0,
+        ]
+    }
+}
+
+/// Fraction of the plan length, from its front edge, that is the flipper
+/// zone (flippers, slings and inlanes; REQ-CAM-001 #7).
+const FLIPPER_ZONE_FRACTION: f64 = 0.30;
+
+/// Radius around the tracked ball that Follow Close keeps in frame (m,
+/// REQ-CAM-001 #8).
+pub const FOLLOW_CLOSE_RADIUS_M: f32 = 0.300;
+
+/// Radius of the follow window of Follow Close (m): the frame holds a
+/// ring of this radius around the follow point (it contains the
+/// [`FOLLOW_CLOSE_RADIUS_M`] keep ring).
+const FOLLOW_WINDOW_CLOSE_M: f64 = 0.55;
+
+/// Radius of the follow window of Flipper Zone (m).
+const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = 0.5;
+
+/// Radius of the follow window of Follow Wide (m).
+const FOLLOW_WINDOW_WIDE_M: f64 = 0.6;
+
+/// Number of points sampled on the Follow Close ring (a circumscribed
+/// polygon, so the true circle is inside its projection).
+const RING_POINTS: usize = 16;
+
+/// Ball radius the near plane allows for around a followed ball (m; larger
+/// than a standard 27 mm ball's 13.5 mm).
+const BALL_NEAR_RADIUS_M: f64 = 0.03;
+
+/// Floor of the near plane (m, item 4 of the brief).
+const MIN_NEAR_M: f64 = 0.01;
+
+/// A camera preset (SPEC §7.2 REQ-CAM-001, REQ-CAM-003, REQ-CAM-004).
+///
+/// The twelve desktop presets are [`CameraPreset::DESKTOP`] in the
+/// REQ-CAM-001 order; [`Custom`](CameraPreset::Custom) is the
+/// player-adjusted view and [`Cabinet`](CameraPreset::Cabinet) the flat
+/// playfield monitor of a physical cabinet (neither is in the desktop
+/// cycle).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum CameraPreset {
+    /// #1 (default): whole playfield and whole backbox.
+    Standard,
+    /// #2: whole playfield and the score display, from lower.
+    StandardLow,
+    /// #3: the whole machine including legs and floor contact.
+    FullMachine,
+    /// #4: whole playfield from high above; backbox out of frame.
+    HighOverhead,
+    /// #5: whole playfield along the playfield normal; backbox out of
+    /// frame.
+    TopDown,
+    /// #6: whole playfield filling the window height; backbox out of frame.
+    ClosePlayfield,
+    /// #7 (ball-following): flippers, slings and inlanes always; follows
+    /// the ball up the table.
+    FlipperZone,
+    /// #8 (ball-following): the ball and 300 mm around it; backbox out of
+    /// frame.
+    FollowClose,
+    /// #9 (ball-following): the ball and half the playfield; the backbox
+    /// enters when the ball is in the top third.
+    FollowWide,
+    /// #10: whole playfield and the left cabinet side art.
+    LeftThreeQuarter,
+    /// #11: whole playfield and the right cabinet side art.
+    RightThreeQuarter,
+    /// #12: whole backbox and the top third of the playfield.
+    BackboxShowcase,
+    /// The player-adjusted view ([`CustomCameraParams`], REQ-CAM-003).
+    Custom,
+    /// The flat playfield monitor of a cabinet ([`CabinetCameraParams`],
+    /// REQ-CAM-004).
+    Cabinet,
+}
+
+impl CameraPreset {
+    /// The twelve desktop presets in the REQ-CAM-001 order (#1 .. #12; the
+    /// F1–F12 order of REQ-CAM-002). Neither Custom nor Cabinet is in it.
+    pub const DESKTOP: [CameraPreset; 12] = [
+        CameraPreset::Standard,
+        CameraPreset::StandardLow,
+        CameraPreset::FullMachine,
+        CameraPreset::HighOverhead,
+        CameraPreset::TopDown,
+        CameraPreset::ClosePlayfield,
+        CameraPreset::FlipperZone,
+        CameraPreset::FollowClose,
+        CameraPreset::FollowWide,
+        CameraPreset::LeftThreeQuarter,
+        CameraPreset::RightThreeQuarter,
+        CameraPreset::BackboxShowcase,
+    ];
+
+    /// The display name (REQ-CAM-001 table).
+    pub fn name(self) -> &'static str {
+        match self {
+            CameraPreset::Standard => "Standard",
+            CameraPreset::StandardLow => "Standard Low",
+            CameraPreset::FullMachine => "Full Machine",
+            CameraPreset::HighOverhead => "High Overhead",
+            CameraPreset::TopDown => "Top-Down",
+            CameraPreset::ClosePlayfield => "Close Playfield",
+            CameraPreset::FlipperZone => "Flipper Zone",
+            CameraPreset::FollowClose => "Follow Close",
+            CameraPreset::FollowWide => "Follow Wide",
+            CameraPreset::LeftThreeQuarter => "Left Three-Quarter",
+            CameraPreset::RightThreeQuarter => "Right Three-Quarter",
+            CameraPreset::BackboxShowcase => "Backbox Showcase",
+            CameraPreset::Custom => "Custom",
+            CameraPreset::Cabinet => "Cabinet",
+        }
+    }
+
+    /// Whether the preset follows the lowest live ball (Flipper Zone,
+    /// Follow Close, Follow Wide; REQ-CAM-005).
+    pub fn is_following(self) -> bool {
+        matches!(
+            self,
+            CameraPreset::FlipperZone | CameraPreset::FollowClose | CameraPreset::FollowWide
+        )
+    }
+
+    /// The preset's row of [`PRESET_DEFS`] (desktop presets only).
+    fn def(self) -> Option<&'static PresetDef> {
+        CameraPreset::DESKTOP
+            .iter()
+            .position(|p| *p == self)
+            .map(|i| &PRESET_DEFS[i])
+    }
+}
+
+/// The view direction of a preset.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum ViewDir {
+    /// Room-frame direction: `yaw_deg` turns the view from room +y toward
+    /// +x (the eye moves to the player's left), `pitch_deg` tilts it down
+    /// from horizontal.
+    Room { yaw_deg: f64, pitch_deg: f64 },
+    /// Along the playfield normal (table −z), table +y up the screen.
+    PlayfieldNormal,
+}
+
+/// The "must keep in frame" set of a preset (REQ-CAM-001 table).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum KeepSet {
+    /// Whole playfield and whole backbox.
+    PlayfieldBackbox,
+    /// Whole playfield and the score-display window.
+    PlayfieldScore,
+    /// Cabinet (with legs and floor contact) and backbox.
+    Machine,
+    /// Whole playfield.
+    Playfield,
+    /// The flipper zone and the tracked ball.
+    FlipperZone,
+    /// The tracked ball and the ring of [`FOLLOW_CLOSE_RADIUS_M`] around
+    /// the follow point.
+    FollowRing,
+    /// The tracked ball and the full-width plan strip of length L/2 centred
+    /// on the follow point; the backbox's lower front edge when the follow
+    /// point is in the top third.
+    FollowHalf,
+    /// Whole playfield and the left side panel.
+    PlayfieldLeftSide,
+    /// Whole playfield and the right side panel.
+    PlayfieldRightSide,
+    /// Whole backbox and the top third of the playfield.
+    BackboxTopThird,
+}
+
+/// Vertical placement of the fitted keep-set when the frame has room to
+/// spare vertically.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Align {
+    /// Centred.
+    Centre,
+    /// The keep-set's top touches the top margin (pushes the backbox, which
+    /// projects above the playfield, out of the frame).
+    Top,
+    /// The follow point at the frame centre (following presets): the frame
+    /// is the smallest one centred on it that holds the keep-set.
+    Follow,
+}
+
+/// One row of the preset table (REQ-CAM-001: presets are data).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct PresetDef {
+    view: ViewDir,
+    fov_deg: f64,
+    keep: KeepSet,
+    align: Align,
+}
+
+const fn room_def(
+    yaw_deg: f64,
+    pitch_deg: f64,
+    fov_deg: f64,
+    keep: KeepSet,
+    align: Align,
+) -> PresetDef {
+    PresetDef {
+        view: ViewDir::Room { yaw_deg, pitch_deg },
+        fov_deg,
+        keep,
+        align,
+    }
+}
+
+/// The twelve desktop presets, in [`CameraPreset::DESKTOP`] order. The eye
+/// distance (and lateral and vertical position) is not stored: the fit
+/// solver derives it per machine and aspect from the keep-set.
+const PRESET_DEFS: [PresetDef; 12] = [
+    room_def(0.0, 30.0, 42.0, KeepSet::PlayfieldBackbox, Align::Centre),
+    room_def(0.0, 20.0, 40.0, KeepSet::PlayfieldScore, Align::Centre),
+    room_def(0.0, 16.0, 36.0, KeepSet::Machine, Align::Centre),
+    room_def(0.0, 58.0, 38.0, KeepSet::Playfield, Align::Top),
+    PresetDef {
+        view: ViewDir::PlayfieldNormal,
+        fov_deg: 34.0,
+        keep: KeepSet::Playfield,
+        align: Align::Top,
+    },
+    room_def(0.0, 42.0, 30.0, KeepSet::Playfield, Align::Top),
+    room_def(0.0, 45.0, 44.0, KeepSet::FlipperZone, Align::Follow),
+    room_def(0.0, 62.0, 44.0, KeepSet::FollowRing, Align::Follow),
+    room_def(0.0, 48.0, 48.0, KeepSet::FollowHalf, Align::Follow),
+    room_def(32.0, 30.0, 40.0, KeepSet::PlayfieldLeftSide, Align::Centre),
+    room_def(
+        -32.0,
+        30.0,
+        40.0,
+        KeepSet::PlayfieldRightSide,
+        Align::Centre,
+    ),
+    room_def(0.0, 6.0, 40.0, KeepSet::BackboxTopThird, Align::Centre),
+];
+
+/// A right-handed camera basis: forward `f`, right `r`, up `u` (room).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Basis {
+    f: V3,
+    r: V3,
+    u: V3,
+}
+
+impl Basis {
+    /// The basis looking along `f` with `hint` as the approximate up.
+    fn new(f: V3, hint: V3) -> Basis {
+        let f = v_norm(f).unwrap_or([0.0, 1.0, 0.0]);
+        let r = v_norm(v_cross(f, hint))
+            .or_else(|| v_norm(v_cross(f, [0.0, 1.0, 0.0])))
+            .unwrap_or([1.0, 0.0, 0.0]);
+        Basis {
+            f,
+            r,
+            u: v_cross(r, f),
+        }
+    }
+
+    fn of(frame: &MachineFrame, view: ViewDir) -> Basis {
+        match view {
+            ViewDir::Room { yaw_deg, pitch_deg } => {
+                let (sy, cy) = (
+                    libm::sin(yaw_deg.to_radians()),
+                    libm::cos(yaw_deg.to_radians()),
+                );
+                let (sp, cp) = (
+                    libm::sin(pitch_deg.to_radians()),
+                    libm::cos(pitch_deg.to_radians()),
+                );
+                Basis::new([cp * sy, cp * cy, -sp], [0.0, 0.0, 1.0])
+            }
+            ViewDir::PlayfieldNormal => Basis::new(
+                v_scale(frame.normal(), -1.0),
+                m_dir(&frame.room_from_table, [0.0, 1.0, 0.0]),
+            ),
+        }
+    }
+}
+
+/// Upper bound on the size of a keep-set.
+const MAX_KEEP: usize = 48;
+
+/// A keep-set: a fixed-size point list (no allocation).
+#[derive(Clone, Copy, Debug)]
+struct Pts {
+    p: [V3; MAX_KEEP],
+    n: usize,
+}
+
+impl Pts {
+    fn new() -> Pts {
+        Pts {
+            p: [[0.0; 3]; MAX_KEEP],
+            n: 0,
+        }
+    }
+
+    fn push(&mut self, v: V3) {
+        if self.n < MAX_KEEP {
+            self.p[self.n] = v;
+            self.n += 1;
+        }
+    }
+
+    fn extend(&mut self, vs: &[V3]) {
+        for v in vs {
+            self.push(*v);
+        }
+    }
+
+    fn as_slice(&self) -> &[V3] {
+        &self.p[..self.n]
+    }
+}
+
+/// Where a following preset looks: the smoothed table-plane follow point,
+/// the height of the plane through the tracked ball (table z) and the
+/// tracked ball itself (table frame), when there is one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct FollowAt {
+    s: [f64; 2],
+    z: f64,
+    ball: Option<V3>,
+    /// The table-plane velocity of the follow point (m/s).
+    v: [f64; 2],
+}
+
+impl FollowAt {
+    fn rest(frame: &MachineFrame) -> FollowAt {
+        let r = frame.rest_point();
+        FollowAt {
+            s: [r[0], r[1]],
+            z: r[2],
+            ball: None,
+            v: [0.0; 2],
+        }
+    }
+}
+
+/// The keep-set of `keep` (room frame).
+///
+/// With `window = Some(aspect)`, a following preset's set also holds its
+/// follow window (a framing aid, not part of the REQ-CAM-001 rule) for a
+/// frame of that aspect ([`follow_window_radii`]).
+fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Option<f64>) -> Pts {
+    let mut pts = Pts::new();
+    let (lo, hi, l) = frame.plan64();
+    let playfield = frame.plan_strip(lo[1], hi[1]);
+    let ball = at.ball.map(|b| frame.room(b));
+    match keep {
+        KeepSet::PlayfieldBackbox => {
+            pts.extend(&playfield);
+            pts.extend(&box_corners(&frame.backbox_box));
+        }
+        KeepSet::PlayfieldScore => {
+            pts.extend(&playfield);
+            pts.extend(&frame.score_display.map(v64));
+        }
+        KeepSet::Machine => {
+            pts.extend(&box_corners(&frame.cabinet_box));
+            pts.extend(&box_corners(&frame.backbox_box));
+        }
+        KeepSet::Playfield => pts.extend(&playfield),
+        KeepSet::PlayfieldLeftSide => {
+            pts.extend(&playfield);
+            pts.extend(&box_corners(&frame.left_side));
+        }
+        KeepSet::PlayfieldRightSide => {
+            pts.extend(&playfield);
+            pts.extend(&box_corners(&frame.right_side));
+        }
+        KeepSet::BackboxTopThird => {
+            pts.extend(&box_corners(&frame.backbox_box));
+            pts.extend(&frame.plan_strip(lo[1] + 2.0 * l / 3.0, hi[1]));
+        }
+        KeepSet::FlipperZone => {
+            pts.extend(&frame.plan_strip(lo[1], lo[1] + FLIPPER_ZONE_FRACTION * l));
+        }
+        KeepSet::FollowRing => {
+            let r = f64::from(FOLLOW_CLOSE_RADIUS_M)
+                / libm::cos(core::f64::consts::PI / RING_POINTS as f64);
+            for i in 0..RING_POINTS {
+                let a = 2.0 * core::f64::consts::PI * i as f64 / RING_POINTS as f64;
+                pts.push(frame.room([
+                    at.s[0] + r * libm::cos(a),
+                    at.s[1] + r * libm::sin(a),
+                    at.z,
+                ]));
+            }
+        }
+        KeepSet::FollowHalf => {
+            let half = 0.5 * l;
+            let y0 = (at.s[1] - 0.5 * half).clamp(lo[1], hi[1] - half);
+            let strip = frame.plan_strip(y0, y0 + half);
+            pts.extend(&strip);
+            // The backbox's lower front edge, pulled in continuously as the
+            // follow point climbs from L/2 to the top third (2L/3).
+            let t = ((at.s[1] - (lo[1] + 0.5 * l)) / (l / 6.0)).clamp(0.0, 1.0);
+            let w = t * t * (3.0 - 2.0 * t);
+            if w > 0.0 {
+                let (bl, bh) = (v64(frame.backbox_box.0), v64(frame.backbox_box.1));
+                let edge = [[bl[0], bl[1], bl[2]], [bh[0], bl[1], bl[2]]];
+                for (k, e) in edge.iter().enumerate() {
+                    let base = strip[3 - k];
+                    pts.push(v_add(base, v_scale(v_sub(*e, base), w)));
+                }
+            }
+        }
+    }
+    let radius = match keep {
+        KeepSet::FollowRing => FOLLOW_WINDOW_CLOSE_M,
+        KeepSet::FlipperZone => FOLLOW_WINDOW_FLIPPER_ZONE_M,
+        KeepSet::FollowHalf => FOLLOW_WINDOW_WIDE_M,
+        _ => 0.0,
+    };
+    if let (Some(aspect), true) = (window, radius > 0.0) {
+        // The follow window (REQ-CAM-005): an ellipse around the aim (the
+        // follow point, led for Follow Close), wide enough that the speed
+        // cap rarely binds in play. Centred on the aim, it keeps the fit
+        // distance independent of the lead.
+        let [rx, ry] = follow_window_radii(keep, radius, aspect);
+        let c = follow_aim(keep, at);
+        let k = 1.0 / libm::cos(core::f64::consts::PI / RING_POINTS as f64);
+        for i in 0..RING_POINTS {
+            let a = 2.0 * core::f64::consts::PI * i as f64 / RING_POINTS as f64;
+            pts.push(frame.room([
+                c[0] + k * rx * libm::cos(a),
+                c[1] + k * ry * libm::sin(a),
+                at.z,
+            ]));
+        }
+    }
+    if let (Some(b), true) = (
+        ball,
+        matches!(
+            keep,
+            KeepSet::FlipperZone | KeepSet::FollowRing | KeepSet::FollowHalf
+        ),
+    ) {
+        pts.push(b);
+    }
+    pts
+}
+
+/// Exponent of the aspect in Follow Close's window width on frames
+/// narrower than square ([`follow_window_radii`]).
+const PORTRAIT_WINDOW_EXPONENT: f64 = 0.4;
+
+/// The follow window's radii `[across, along]` the table (m) for a frame
+/// of `aspect` (width / height). Follow Close's window narrows across the
+/// table on frames narrower than square (`radius · aspect^0.4` for
+/// aspect < 1, never below the [`FOLLOW_CLOSE_RADIUS_M`] keep ring), so a
+/// portrait frame, which the window's width fits, is not made about twice
+/// as tall as a landscape one (that put the backbox in view and the ball
+/// high in the frame); it stays wide enough that a new lowest ball across
+/// the table rarely forces a jump. The other windows are circles. A
+/// continuous function of the aspect, non-decreasing in it and between the
+/// keep ring and `radius` (non-finite or non-positive aspect: 1).
+fn follow_window_radii(keep: KeepSet, radius: f64, aspect: f64) -> [f64; 2] {
+    let aspect = if aspect.is_finite() && aspect > 0.0 {
+        aspect
+    } else {
+        1.0
+    };
+    match keep {
+        KeepSet::FollowRing => {
+            let across = (radius * libm::pow(aspect.min(1.0), PORTRAIT_WINDOW_EXPONENT))
+                .max(f64::from(FOLLOW_CLOSE_RADIUS_M));
+            [across.min(radius), radius]
+        }
+        _ => [radius, radius],
+    }
+}
+
+/// How far ahead (s) of the follow point Follow Close aims, along the
+/// follow point's own velocity: `1/ω`, which turns the aim's step response
+/// into `1 − e^{−ωt}` (no overshoot) and halves its lag behind a ball
+/// moving at constant speed (REQ-CAM-005: the ball stays in the central
+/// 50 % during launches).
+const FOLLOW_CLOSE_LEAD_S: f64 = 1.0 / FOLLOW_OMEGA;
+
+/// The table point a following preset centres its frame on: the follow
+/// point, and for Follow Close the follow point led by
+/// [`FOLLOW_CLOSE_LEAD_S`] × its velocity. Deterministic and tick-driven
+/// (the velocity is the spring's own state); equal to the follow point
+/// when it is at rest.
+fn follow_aim(keep: KeepSet, at: &FollowAt) -> V3 {
+    let k = if keep == KeepSet::FollowRing {
+        FOLLOW_CLOSE_LEAD_S
+    } else {
+        0.0
+    };
+    [at.s[0] + k * at.v[0], at.s[1] + k * at.v[1], at.z]
+}
+
+/// Closest a fitted eye may be to its nearest keep point along the view
+/// direction (m).
+const MIN_FIT_DEPTH_M: f64 = 0.05;
+
+/// The fit solver (REQ-CAM-001, REQ-CAM-007): the eye position, for the
+/// fixed orientation `b` and the `lens` (vertical half-angle tangent,
+/// aspect, margin), from which every point of `pts` projects inside NDC
+/// `±(1 − margin)` on both axes, as close to the points as possible.
+///
+/// Each point gives four linear constraints on the eye (`|p_r − e_r| ≤
+/// k_x (p_f − e_f)`, likewise for up), so the largest feasible `e_f` per
+/// axis is closed form; the tighter axis sets `e_f`, the eye's right
+/// coordinate centres the set across, and its up coordinate centres it or
+/// (with [`Align::Top`]) puts its top on the top margin. Works for any
+/// aspect > 0 with no special cases.
+///
+/// `solids` are point sets of solid boxes (the cabinet, then the backbox):
+/// after the fit, the eye backs off along the view direction until each
+/// box that would straddle the eye's plane is at least
+/// [`NEAR_CLEARANCE_M`] in front of it (item 4: the near plane never cuts
+/// machine geometry). Backing off keeps every keep point inside.
+fn fit_eye(pts: &[V3], b: &Basis, lens: Lens, align: Align, centre: V3, solids: &[&[V3]]) -> V3 {
+    let Lens {
+        tan_half,
+        aspect,
+        margin,
+    } = lens;
+    let kx = (1.0 - margin) * tan_half * aspect;
+    let ky = (1.0 - margin) * tan_half;
+    if align == Align::Follow {
+        return fit_eye_centred(pts, b, kx, ky, centre, solids);
+    }
+    let (mut a, mut bb, mut c, mut d) = (
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    );
+    let mut min_f = f64::INFINITY;
+    for p in pts {
+        let (pr, pu, pf) = (v_dot(*p, b.r), v_dot(*p, b.u), v_dot(*p, b.f));
+        a = a.max(pr - kx * pf);
+        bb = bb.max(-pr - kx * pf);
+        c = c.max(pu - ky * pf);
+        d = d.max(-pu - ky * pf);
+        min_f = min_f.min(pf);
+    }
+    if !(a.is_finite() && bb.is_finite() && c.is_finite() && d.is_finite()) {
+        return [0.0, -2.0, 1.5];
+    }
+    let mut ef = (-(a + bb) / (2.0 * kx))
+        .min(-(c + d) / (2.0 * ky))
+        .min(min_f - MIN_FIT_DEPTH_M);
+    push_back(&mut ef, b, solids);
+    let er = 0.5 * (a - bb);
+    let eu = match align {
+        Align::Top => c + ky * ef,
+        Align::Centre | Align::Follow => 0.5 * (c - d),
+    };
+    let e = v_add(v_add(v_scale(b.r, er), v_scale(b.u, eu)), v_scale(b.f, ef));
+    if e.iter().all(|v| v.is_finite()) {
+        e
+    } else {
+        [0.0, -2.0, 1.5]
+    }
+}
+
+/// [`fit_eye`] with the eye on the line through `centre` along the view
+/// direction (so `centre` projects to the frame centre), at the smallest
+/// distance `D` for which every point is inside: per point and axis
+/// `D ≥ |p_r − c_r| / k − (p_f − c_f)`.
+fn fit_eye_centred(pts: &[V3], b: &Basis, kx: f64, ky: f64, centre: V3, solids: &[&[V3]]) -> V3 {
+    let (cr, cu, cf) = (v_dot(centre, b.r), v_dot(centre, b.u), v_dot(centre, b.f));
+    let mut dist = MIN_FIT_DEPTH_M;
+    for p in pts {
+        let (pr, pu, pf) = (v_dot(*p, b.r), v_dot(*p, b.u), v_dot(*p, b.f));
+        let ahead = pf - cf;
+        dist = dist
+            .max((pr - cr).abs() / kx - ahead)
+            .max((pu - cu).abs() / ky - ahead)
+            .max(MIN_FIT_DEPTH_M - ahead);
+    }
+    let mut ef = cf - dist;
+    push_back(&mut ef, b, solids);
+    let e = v_add(v_add(v_scale(b.r, cr), v_scale(b.u, cu)), v_scale(b.f, ef));
+    if e.iter().all(|v| v.is_finite()) {
+        e
+    } else {
+        [0.0, -2.0, 1.5]
+    }
+}
+
+/// Backs the eye's forward coordinate `ef` off until each solid box that
+/// would straddle the eye's plane is at least [`NEAR_CLEARANCE_M`] in front
+/// of it.
+fn push_back(ef: &mut f64, b: &Basis, solids: &[&[V3]]) {
+    for solid in solids {
+        let lo = solid
+            .iter()
+            .map(|p| v_dot(*p, b.f))
+            .fold(f64::INFINITY, f64::min);
+        let hi = solid
+            .iter()
+            .map(|p| v_dot(*p, b.f))
+            .fold(f64::NEG_INFINITY, f64::max);
+        if hi > *ef && lo < *ef + NEAR_CLEARANCE_M {
+            *ef = lo - NEAR_CLEARANCE_M;
+        }
+    }
+}
+
+/// Follow Close lowers its frame for the backbox at most so far that the
+/// follow point projects at this NDC height (REQ-CAM-005: the ball stays
+/// in the central 50 %, |NDC| ≤ 0.5, with headroom for the smoothing lag).
+const FOLLOW_CLOSE_MAX_LOWER_NDC: f64 = 0.45;
+
+/// Follow Close keeps the backbox's lowest projected point at or above
+/// this NDC height: it may intrude at most `(1 − 0.92) / 2` = 4 % of the
+/// frame height (the "backbox out of frame" tolerance is 5 %).
+const BACKBOX_EXCLUSION_NDC: f64 = 0.92;
+
+/// The lens of a fit: vertical half-angle tangent, aspect (width /
+/// height) and the NDC margin to keep.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Lens {
+    tan_half: f64,
+    aspect: f64,
+    margin: f64,
+}
+
+/// Smallest depth of a solid box's corners in front of a fitted eye (m).
+const NEAR_CLEARANCE_M: f64 = 0.05;
+
+/// Mean depth of `pts` in front of `eye` along `f`, at least 0.1 m (the
+/// look-at distance of a fitted pose).
+fn mean_depth(pts: &[V3], eye: V3, f: V3) -> f64 {
+    if pts.is_empty() {
+        return 1.0;
+    }
+    let sum: f64 = pts.iter().map(|p| v_dot(v_sub(*p, eye), f)).sum();
+    let d = sum / pts.len() as f64;
+    if d.is_finite() { d.max(0.1) } else { 1.0 }
+}
+
+/// A camera pose: what transitions blend (REQ-CAM-006). `shift` is the
+/// off-axis offset of the projection centre in NDC (`proj[2][0]`,
+/// `proj[2][1]`; zero except for the Cabinet preset).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Pose {
+    eye: [f32; 3],
+    target: [f32; 3],
+    up: [f32; 3],
+    fov: f32,
+    shift: [f32; 2],
+}
+
+impl Pose {
+    fn of(eye: V3, b: &Basis, dist: f64, fov: f64, shift: [f64; 2]) -> Pose {
+        Pose {
+            eye: v32(eye),
+            target: v32(v_add(eye, v_scale(b.f, dist))),
+            up: v32(b.u),
+            fov: fov as f32,
+            shift: shift.map(|v| v as f32),
+        }
+    }
+
+    /// `(1 − s)·a + s·b` per component: exactly `a` at `s = 0` and exactly
+    /// `b` at `s = 1`.
+    fn lerp(a: &Pose, b: &Pose, s: f32) -> Pose {
+        let l = |x: f32, y: f32| (1.0 - s) * x + s * y;
+        let l3 = |x: [f32; 3], y: [f32; 3]| core::array::from_fn(|k| l(x[k], y[k]));
+        Pose {
+            eye: l3(a.eye, b.eye),
+            target: l3(a.target, b.target),
+            up: l3(a.up, b.up),
+            fov: l(a.fov, b.fov),
+            shift: [l(a.shift[0], b.shift[0]), l(a.shift[1], b.shift[1])],
+        }
+    }
+}
+
+/// The near and far planes of a camera at `eye` looking along `f`
+/// (item 4): near is 0.9 × the smallest positive depth of any corner of the
+/// cabinet box, the backbox, the plan and (when given) the ball ± its
+/// radius, never below 1 cm; far is beyond every corner of the room (floor
+/// and back wall) and the machine.
+fn near_far(frame: &MachineFrame, eye: V3, f: V3, ball: Option<V3>) -> (f32, f32) {
+    let mut min_pos = f64::INFINITY;
+    let mut max_d = 0.0f64;
+    let mut see = |p: V3| {
+        let d = v_dot(v_sub(p, eye), f);
+        if d.is_finite() {
+            if d > 0.0 {
+                min_pos = min_pos.min(d);
+            }
+            max_d = max_d.max(d);
+        }
+    };
+    for p in box_corners(&frame.cabinet_box) {
+        see(p);
+    }
+    for p in box_corners(&frame.backbox_box) {
+        see(p);
+    }
+    let (lo, hi, _) = frame.plan64();
+    for p in frame.plan_strip(lo[1], hi[1]) {
+        see(p);
+    }
+    if let Some(b) = ball {
+        see(v_sub(b, v_scale(f, BALL_NEAR_RADIUS_M)));
+        see(v_add(b, v_scale(f, BALL_NEAR_RADIUS_M)));
+    }
+    // The room: the floor square centred under the playfield, the back
+    // wall behind the back edge (scene.rs), as a superset box.
+    let c = frame.room([0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.0]);
+    let back = frame.room([0.5 * (lo[0] + hi[0]), hi[1], 0.0]);
+    let h = 0.5 * f64::from(super::scene::ROOM_FLOOR_SIZE_M);
+    let y1 = (c[1] + h).max(back[1] + f64::from(super::scene::ROOM_WALL_GAP_M));
+    for i in 0..8 {
+        see([
+            if i & 1 == 0 { c[0] - h } else { c[0] + h },
+            if i & 2 == 0 { c[1] - h } else { y1 },
+            if i & 4 == 0 {
+                0.0
+            } else {
+                f64::from(super::scene::ROOM_WALL_HEIGHT_M)
+            },
+        ]);
+    }
+    let near = if min_pos.is_finite() {
+        (0.9 * min_pos).max(MIN_NEAR_M)
+    } else {
+        0.05
+    };
+    let far = (max_d * 1.05 + 0.5).max(near + 1.0);
+    (near as f32, far as f32)
+}
+
+/// The renderable camera of `pose` at `aspect`, with near and far from
+/// [`near_far`].
+fn pose_camera(frame: &MachineFrame, pose: &Pose, aspect: f32, ball: Option<V3>) -> PbrCamera {
+    let eye = v64(pose.eye);
+    let f = v_norm(v_sub(v64(pose.target), eye)).unwrap_or([0.0, 1.0, 0.0]);
+    let (near, far) = near_far(frame, eye, f, ball);
+    let mut cam = PbrCamera::look_at(pose.eye, pose.target, pose.up, pose.fov, aspect, near, far);
+    cam.proj[2][0] = pose.shift[0];
+    cam.proj[2][1] = pose.shift[1];
+    cam
+}
+
+/// Sanitised aspect: non-finite or non-positive → 1.0, then clamped to
+/// `1e-3 ..= 1e3`.
+fn sanitize_aspect(aspect: f32) -> f32 {
+    if aspect.is_finite() && aspect > 0.0 {
+        aspect.clamp(1e-3, 1e3)
+    } else {
+        1.0
+    }
+}
+
+/// The settled pose of a desktop preset `def` for the follow state `at`
+/// and the eye the fit solver gives (`eye = None`) or a given eye.
+fn desktop_pose(
+    frame: &MachineFrame,
+    def: &PresetDef,
+    aspect: f32,
+    at: &FollowAt,
+    eye: Option<V3>,
+) -> Pose {
+    let b = Basis::of(frame, def.view);
+    let pts = keep_points(frame, def.keep, at, Some(f64::from(aspect)));
+    let eye = eye.unwrap_or_else(|| desktop_eye(frame, def, aspect, at));
+    let dist = mean_depth(pts.as_slice(), eye, b.f);
+    Pose::of(eye, &b, dist, def.fov_deg.to_radians(), [0.0; 2])
+}
+
+/// The fitted eye of a desktop preset (`f64`).
+fn desktop_eye(frame: &MachineFrame, def: &PresetDef, aspect: f32, at: &FollowAt) -> V3 {
+    let b = Basis::of(frame, def.view);
+    let pts = keep_points(frame, def.keep, at, Some(f64::from(aspect)));
+    let cabinet = box_corners(&frame.cabinet_box);
+    let backbox = box_corners(&frame.backbox_box);
+    let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
+    let lens = Lens {
+        tan_half,
+        aspect: f64::from(aspect),
+        margin: f64::from(CameraRig::MARGIN),
+    };
+    let eye = fit_eye(
+        pts.as_slice(),
+        &b,
+        lens,
+        def.align,
+        frame.room(follow_aim(def.keep, at)),
+        &[&cabinet, &backbox],
+    );
+    if def.keep != KeepSet::FollowRing {
+        return eye;
+    }
+    follow_close_exclusion(frame, &b, lens, at, eye, &[&cabinet, &backbox])
+}
+
+/// Follow Close keeps the backbox out of frame (REQ-CAM-001 #8) while the
+/// follow point stays near the frame centre (REQ-CAM-005), from the
+/// centred fit `eye`:
+///
+/// 1. lower the frame (move the eye along −up, the content up), at most so
+///    far that the follow point projects at NDC y
+///    [`FOLLOW_CLOSE_MAX_LOWER_NDC`];
+/// 2. if the backbox still reaches below NDC [`BACKBOX_EXCLUSION_NDC`],
+///    move the eye forward along the view direction (zoom in) by the
+///    smallest amount that clears it with that lowering, but never so far
+///    that the ball and its 300 mm ring (with the lowering) leave the
+///    margin or a solid box comes within [`NEAR_CLEARANCE_M`] of the eye;
+/// 3. lower by exactly what the backbox then needs (within the bound of
+///    step 1 whenever the zoom of step 2 was not limited; beyond it, on a
+///    frame much narrower than 9:16 with the ball at the top, so the
+///    backbox exclusion wins over centring), and never so far that the
+///    ring leaves the margin.
+///
+/// Every step is closed form (linear constraints per point): no
+/// iteration, no allocation, no per-aspect case.
+fn follow_close_exclusion(
+    frame: &MachineFrame,
+    b: &Basis,
+    lens: Lens,
+    at: &FollowAt,
+    eye: V3,
+    solids: &[&[V3]],
+) -> V3 {
+    let tan_half = lens.tan_half;
+    let kx = (1.0 - lens.margin) * tan_half * lens.aspect;
+    let ky = (1.0 - lens.margin) * tan_half;
+    let lower = FOLLOW_CLOSE_MAX_LOWER_NDC * tan_half;
+    let ex = BACKBOX_EXCLUSION_NDC * tan_half;
+    let (er, eu, ef) = (v_dot(eye, b.r), v_dot(eye, b.u), v_dot(eye, b.f));
+    let centre = frame.room(follow_aim(KeepSet::FollowRing, at));
+    // Depth of the follow point (the fit centres it, so its up coordinate
+    // is the eye's).
+    let dist = v_dot(centre, b.f) - ef;
+    let backbox = box_corners(&frame.backbox_box);
+    let ring = keep_points(frame, KeepSet::FollowRing, at, None);
+    // 2. Smallest zoom that clears the backbox with the largest lowering:
+    //    (u_q − eu) + lower·(D − z) ≥ ex·(d_q − z) per corner.
+    let mut zoom = 0.0f64;
+    for q in &backbox {
+        let d = v_dot(*q, b.f) - ef;
+        if d > 0.0 {
+            let need = (ex * d - (v_dot(*q, b.u) - eu) - lower * dist) / (ex - lower);
+            zoom = zoom.max(need);
+        }
+    }
+    // The zoom limit: the ring (with the largest lowering) inside the
+    // margin, at least MIN_FIT_DEPTH_M in front, and the solids clear.
+    let mut limit = (dist - MIN_FIT_DEPTH_M).max(0.0);
+    for p in ring.as_slice() {
+        let d = v_dot(*p, b.f) - ef;
+        let (pr, pu) = (v_dot(*p, b.r) - er, v_dot(*p, b.u) - eu);
+        limit = limit
+            .min(d - pr.abs() / kx)
+            .min(d + pu / ky)
+            .min((ky * d - pu - lower * dist) / (ky - lower))
+            .min(d - MIN_FIT_DEPTH_M);
+    }
+    for solid in solids {
+        let lo = solid
+            .iter()
+            .map(|p| v_dot(*p, b.f))
+            .fold(f64::INFINITY, f64::min);
+        if lo > ef {
+            limit = limit.min(lo - NEAR_CLEARANCE_M - ef);
+        }
+    }
+    let zoom = zoom.min(limit).max(0.0);
+    // 3. The lowering the backbox needs at that zoom. When the zoom was
+    //    not limited this is within the bound of step 1; when it was (a
+    //    frame much narrower than 9:16 with the ball at the top), the
+    //    backbox exclusion wins over centring, up to the ring's margin.
+    let mut need = 0.0f64;
+    for q in &backbox {
+        let d = v_dot(*q, b.f) - ef - zoom;
+        if d > 0.0 {
+            need = need.max(ex * d - (v_dot(*q, b.u) - eu));
+        }
+    }
+    let mut drop = need.max(0.0);
+    // Never so far that a ring point (or the ball) leaves the top margin.
+    for p in ring.as_slice() {
+        let d = v_dot(*p, b.f) - ef - zoom;
+        drop = drop.min(ky * d - (v_dot(*p, b.u) - eu)).max(0.0);
+    }
+    let out = v_add(v_add(eye, v_scale(b.f, zoom)), v_scale(b.u, -drop));
+    if out.iter().all(|v| v.is_finite()) {
+        out
+    } else {
+        eye
+    }
+}
+
+/// Parameters of the Custom preset (SPEC §7.2 REQ-CAM-003). Room frame:
+/// the eye is at x = playfield centre x + `lateral_offset_m`, y = front
+/// edge y − `distance_m`, z = `height_m`, and looks toward +y pitched down
+/// by `pitch_deg` from horizontal (no yaw), with vertical field of view
+/// `fov_deg`. [`CustomCameraParams::clamped`] keeps every field in its
+/// documented range.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CustomCameraParams {
+    /// Horizontal distance of the eye in front of the playfield's front
+    /// edge (m), [`Self::MIN_DISTANCE_M`] ..= [`Self::MAX_DISTANCE_M`].
+    pub distance_m: f32,
+    /// Eye height above the floor (m), [`Self::MIN_HEIGHT_M`] ..=
+    /// [`Self::MAX_HEIGHT_M`].
+    pub height_m: f32,
+    /// Downward pitch of the view from horizontal (degrees),
+    /// [`Self::MIN_PITCH_DEG`] ..= [`Self::MAX_PITCH_DEG`].
+    pub pitch_deg: f32,
+    /// Vertical field of view (degrees), [`Self::MIN_FOV_DEG`] ..=
+    /// [`Self::MAX_FOV_DEG`].
+    pub fov_deg: f32,
+    /// Sideways offset of the eye from the playfield centreline (m, +x to
+    /// the player's right), ±[`Self::MAX_LATERAL_M`].
+    pub lateral_offset_m: f32,
+}
+
+impl CustomCameraParams {
+    /// Smallest `distance_m`.
+    pub const MIN_DISTANCE_M: f32 = 0.1;
+    /// Largest `distance_m`.
+    pub const MAX_DISTANCE_M: f32 = 4.0;
+    /// Smallest `height_m`.
+    pub const MIN_HEIGHT_M: f32 = 0.3;
+    /// Largest `height_m`.
+    pub const MAX_HEIGHT_M: f32 = 3.5;
+    /// Smallest `pitch_deg` (looking slightly up).
+    pub const MIN_PITCH_DEG: f32 = -20.0;
+    /// Largest `pitch_deg` (almost straight down).
+    pub const MAX_PITCH_DEG: f32 = 89.0;
+    /// Smallest `fov_deg`.
+    pub const MIN_FOV_DEG: f32 = 15.0;
+    /// Largest `fov_deg`.
+    pub const MAX_FOV_DEG: f32 = 100.0;
+    /// Largest `lateral_offset_m` magnitude.
+    pub const MAX_LATERAL_M: f32 = 2.0;
+
+    /// Every field clamped to its range; a non-finite field is replaced by
+    /// the [`Default`] value.
+    pub fn clamped(self) -> Self {
+        let d = Self::default();
+        let c = |v: f32, def: f32, lo: f32, hi: f32| {
+            if v.is_finite() { v.clamp(lo, hi) } else { def }
+        };
+        CustomCameraParams {
+            distance_m: c(
+                self.distance_m,
+                d.distance_m,
+                Self::MIN_DISTANCE_M,
+                Self::MAX_DISTANCE_M,
+            ),
+            height_m: c(
+                self.height_m,
+                d.height_m,
+                Self::MIN_HEIGHT_M,
+                Self::MAX_HEIGHT_M,
+            ),
+            pitch_deg: c(
+                self.pitch_deg,
+                d.pitch_deg,
+                Self::MIN_PITCH_DEG,
+                Self::MAX_PITCH_DEG,
+            ),
+            fov_deg: c(
+                self.fov_deg,
+                d.fov_deg,
+                Self::MIN_FOV_DEG,
+                Self::MAX_FOV_DEG,
+            ),
+            lateral_offset_m: c(
+                self.lateral_offset_m,
+                d.lateral_offset_m,
+                -Self::MAX_LATERAL_M,
+                Self::MAX_LATERAL_M,
+            ),
+        }
+    }
+}
+
+impl Default for CustomCameraParams {
+    /// A Standard-like view of a standard-body machine: 1.1 m in front of
+    /// the playfield, eye 1.85 m above the floor, pitched 30° down, 45°
+    /// field of view, centred.
+    fn default() -> Self {
+        CustomCameraParams {
+            distance_m: 1.1,
+            height_m: 1.85,
+            pitch_deg: 30.0,
+            fov_deg: 45.0,
+            lateral_offset_m: 0.0,
+        }
+    }
+}
+
+fn custom_pose(frame: &MachineFrame, p: CustomCameraParams) -> Pose {
+    let p = p.clamped();
+    let (lo, hi, _) = frame.plan64();
+    let front = frame.room([0.5 * (lo[0] + hi[0]), lo[1], 0.0]);
+    let centre = frame.room([0.5 * (lo[0] + hi[0]), 0.5 * (lo[1] + hi[1]), 0.0]);
+    let eye = [
+        front[0] + f64::from(p.lateral_offset_m),
+        front[1] - f64::from(p.distance_m),
+        f64::from(p.height_m),
+    ];
+    let a = f64::from(p.pitch_deg).to_radians();
+    let b = Basis::new([0.0, libm::cos(a), -libm::sin(a)], [0.0, 0.0, 1.0]);
+    let dist = v_dot(v_sub(centre, eye), b.f).max(0.1);
+    Pose::of(eye, &b, dist, f64::from(p.fov_deg).to_radians(), [0.0; 2])
+}
+
+/// Rotation of the Cabinet preset's picture on its monitor
+/// (REQ-CAM-004): the picture of [`Deg0`](ScreenRotation::Deg0) turned
+/// clockwise on the screen by the given angle.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ScreenRotation {
+    /// Table +y (toward the backbox) up the screen.
+    Deg0,
+    /// Turned 90° clockwise: table +y toward the screen's right.
+    Deg90,
+    /// Turned 180°: table +y down the screen.
+    Deg180,
+    /// Turned 270° clockwise (90° anticlockwise): table +y toward the
+    /// screen's left.
+    Deg270,
+}
+
+impl ScreenRotation {
+    /// Screen right and up as table-plane directions.
+    fn axes(self) -> ([f64; 2], [f64; 2]) {
+        match self {
+            ScreenRotation::Deg0 => ([1.0, 0.0], [0.0, 1.0]),
+            ScreenRotation::Deg90 => ([0.0, 1.0], [-1.0, 0.0]),
+            ScreenRotation::Deg180 => ([-1.0, 0.0], [0.0, -1.0]),
+            ScreenRotation::Deg270 => ([0.0, -1.0], [1.0, 0.0]),
+        }
+    }
+}
+
+/// Parameters of the Cabinet preset (SPEC §7.2 REQ-CAM-004): the player's
+/// eye point in the **table** frame (m; z > 0 above the playfield plane)
+/// and the picture's rotation on the monitor.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct CabinetCameraParams {
+    /// The eye point, table frame (m). A non-finite value or a height
+    /// `z <= 0` is replaced by the default.
+    pub eye_table_m: [f32; 3],
+    /// Rotation of the picture on the monitor.
+    pub rotation: ScreenRotation,
+}
+
+impl CabinetCameraParams {
+    /// Lowest eye height above the playfield plane (m).
+    pub const MIN_EYE_HEIGHT_M: f32 = 0.05;
+    /// Largest eye coordinate magnitude (m).
+    pub const MAX_EYE_COORD_M: f32 = 10.0;
+
+    /// The parameters with a usable eye: a non-finite coordinate or a
+    /// height `<= 0` gives the default eye; otherwise the height is at
+    /// least [`Self::MIN_EYE_HEIGHT_M`] and every coordinate within
+    /// ±[`Self::MAX_EYE_COORD_M`].
+    pub fn sanitized(self) -> Self {
+        let e = self.eye_table_m;
+        let eye = if e.iter().all(|v| v.is_finite()) && e[2] > 0.0 {
+            [
+                e[0].clamp(-Self::MAX_EYE_COORD_M, Self::MAX_EYE_COORD_M),
+                e[1].clamp(-Self::MAX_EYE_COORD_M, Self::MAX_EYE_COORD_M),
+                e[2].clamp(Self::MIN_EYE_HEIGHT_M, Self::MAX_EYE_COORD_M),
+            ]
+        } else {
+            Self::default().eye_table_m
+        };
+        CabinetCameraParams {
+            eye_table_m: eye,
+            rotation: self.rotation,
+        }
+    }
+}
+
+impl Default for CabinetCameraParams {
+    /// The eye 0.65 m above the playfield plane and 0.25 m in front of the
+    /// front edge of a standard-body playfield at the table origin (x =
+    /// 0.26 m, its centreline); no rotation.
+    fn default() -> Self {
+        CabinetCameraParams {
+            eye_table_m: [0.26, -0.25, 0.65],
+            rotation: ScreenRotation::Deg0,
+        }
+    }
+}
+
+/// The Cabinet pose (REQ-CAM-004): the eye at `eye_table_m` looking along
+/// the playfield normal, image plane = the playfield plane, an off-axis
+/// frustum whose window on the plane is the plan rectangle (rotated by
+/// `rotation`) scaled uniformly to fit `aspect` with the margin and
+/// centred.
+fn cabinet_pose(frame: &MachineFrame, p: CabinetCameraParams, aspect: f32) -> Pose {
+    let p = p.sanitized();
+    let e = v64(p.eye_table_m);
+    let (lo, hi, _) = frame.plan64();
+    let (right, up) = p.rotation.axes();
+    let mut rr = [f64::INFINITY, f64::NEG_INFINITY];
+    let mut uu = [f64::INFINITY, f64::NEG_INFINITY];
+    for (x, y) in [
+        (lo[0], lo[1]),
+        (hi[0], lo[1]),
+        (hi[0], hi[1]),
+        (lo[0], hi[1]),
+    ] {
+        let q = [x - e[0], y - e[1]];
+        let (a, b) = (
+            q[0] * right[0] + q[1] * right[1],
+            q[0] * up[0] + q[1] * up[1],
+        );
+        rr = [rr[0].min(a), rr[1].max(a)];
+        uu = [uu[0].min(b), uu[1].max(b)];
+    }
+    let aspect = f64::from(aspect);
+    let keep = 1.0 - f64::from(CameraRig::MARGIN);
+    let hh = (0.5 * (uu[1] - uu[0])).max(0.5 * (rr[1] - rr[0]) / aspect) / keep;
+    let hw = aspect * hh;
+    let (cr, cu) = (0.5 * (rr[0] + rr[1]), 0.5 * (uu[0] + uu[1]));
+    let d = e[2];
+    let m = &frame.room_from_table;
+    let eye = m_point(m, e);
+    let b = Basis::new(m_dir(m, [0.0, 0.0, -1.0]), m_dir(m, [up[0], up[1], 0.0]));
+    let fov = 2.0 * libm::atan(hh / d);
+    Pose::of(eye, &b, d, fov, [cr / hw, cu / hh])
+}
+
+/// Natural frequency of the follow spring (rad/s): a critically damped
+/// spring settles to 2 % of a step in about `5.8 / ω` ≈ 0.24 s.
+const FOLLOW_OMEGA: f64 = 24.0;
+
+/// The design speed cap of a following camera (REQ-CAM-005): screen
+/// displacement of playfield points per second, in frame heights; 2.8 %
+/// of the frame height per 1/60 s (the requirement is 3 %; a 17 ms frame
+/// then moves at most 2.86 %).
+const CAP_FRAME_HEIGHTS_PER_S: f64 = 0.028 * 60.0;
+
+/// The cap per 1 ms tick.
+const CAP_PER_TICK: f64 = CAP_FRAME_HEIGHTS_PER_S * 0.001;
+
+/// The tracked ball is kept inside NDC ±this (hard guarantee, inside the
+/// 2 % margin).
+const BALL_GUARANTEE_NDC: f64 = 0.975;
+
+/// Updates longer than this many ticks advance the follow spring in closed
+/// form for the excess and settle the following camera on its fit.
+const MAX_STEPPED_TICKS: u64 = 4_000;
+
+/// The follow state (REQ-CAM-005): the smoothed follow point (table
+/// frame; its x, y are the table-plane point, its z the height of the plane
+/// through the tracked ball), its velocity, its target and the tracked
+/// ball.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Follow {
+    pos: V3,
+    vel: V3,
+    target: V3,
+    ball: Option<V3>,
+}
+
+impl Follow {
+    /// Advances the critically damped spring by `h` seconds toward the
+    /// held target in closed form (`decay = exp(−ω h)`):
+    /// `y(h) = (y + (v + ω y) h) e^{−ωh}`, `v(h) = (v − ω (v + ω y) h) e^{−ωh}`.
+    fn step(&mut self, h: f64, decay: f64) {
+        for k in 0..3 {
+            let y = self.pos[k] - self.target[k];
+            let c = self.vel[k] + FOLLOW_OMEGA * y;
+            self.pos[k] = self.target[k] + (y + c * h) * decay;
+            self.vel[k] = (self.vel[k] - FOLLOW_OMEGA * c * h) * decay;
+        }
+    }
+
+    fn at(&self) -> FollowAt {
+        FollowAt {
+            s: [self.pos[0], self.pos[1]],
+            z: self.pos[2],
+            ball: self.ball,
+            v: [self.vel[0], self.vel[1]],
+        }
+    }
+}
+
+/// The lowest live ball (minimum table y; the first of equals), ignoring
+/// balls with a non-finite position.
+fn lowest_ball(balls: &[BallState]) -> Option<V3> {
+    let mut best: Option<V3> = None;
+    for b in balls {
+        let p = v64(b.position_m);
+        if p.iter().all(|v| v.is_finite()) && best.is_none_or(|q| p[1] < q[1]) {
+            best = Some(p);
+        }
+    }
+    best
+}
+
+/// NDC `(x, y)` of the room point `p` seen from `eye` with basis `b`, or
+/// `None` when it is not in front of the eye.
+fn ndc_of(b: &Basis, tan_half: f64, aspect: f64, eye: V3, p: V3) -> Option<[f64; 2]> {
+    let q = v_sub(p, eye);
+    let depth = v_dot(q, b.f);
+    (depth > 1e-6).then(|| {
+        [
+            v_dot(q, b.r) / (depth * tan_half * aspect),
+            v_dot(q, b.u) / (depth * tan_half),
+        ]
+    })
+}
+
+/// Largest screen displacement (fraction of the frame height) of the
+/// playfield-plane points seen at a 9 × 9 grid of the frame from `from`
+/// when the eye moves to `to` (same orientation and lens). Points that
+/// leave the frame still count, so this bounds the displacement of the
+/// points near the frame edges that stay in frame.
+fn grid_shift(
+    frame: &MachineFrame,
+    b: &Basis,
+    tan_half: f64,
+    aspect: f64,
+    from: V3,
+    to: V3,
+) -> f64 {
+    let n = frame.normal();
+    let p0 = frame.room([0.0, 0.0, 0.0]);
+    let mut worst = 0.0f64;
+    for i in 0..9 {
+        for j in 0..9 {
+            let g = [-1.0 + 0.25 * i as f64, -1.0 + 0.25 * j as f64];
+            let dir = v_add(
+                b.f,
+                v_add(
+                    v_scale(b.r, g[0] * tan_half * aspect),
+                    v_scale(b.u, g[1] * tan_half),
+                ),
+            );
+            let t = v_dot(v_sub(p0, from), n) / v_dot(dir, n);
+            if !(t.is_finite() && t > 0.0) {
+                continue;
+            }
+            let p = v_add(from, v_scale(dir, t));
+            if let Some(q) = ndc_of(b, tan_half, aspect, to, p) {
+                let dx = (q[0] - g[0]) * aspect;
+                let dy = q[1] - g[1];
+                worst = worst.max(0.5 * libm::sqrt(dx * dx + dy * dy));
+            }
+        }
+    }
+    worst
+}
+
+/// [`grid_shift`] both ways: the points of the old frame and those of the
+/// new one.
+fn screen_shift(
+    frame: &MachineFrame,
+    b: &Basis,
+    tan_half: f64,
+    aspect: f64,
+    e0: V3,
+    e1: V3,
+) -> f64 {
+    grid_shift(frame, b, tan_half, aspect, e0, e1)
+        .max(grid_shift(frame, b, tan_half, aspect, e1, e0))
+}
+
+/// The largest `k` in `0..=1` (to [`CAP_BISECTIONS`] bisections, rounded
+/// down) for which `shift(base + k · dir) <= cap`, given
+/// `shift(base) <= cap`: 1 when the whole of `dir` fits.
+fn cap_fraction(shift: &impl Fn(V3) -> f64, base: V3, dir: V3, cap: f64) -> f64 {
+    if shift(v_add(base, dir)) <= cap {
+        return 1.0;
+    }
+    let (mut lo, mut hi) = (0.0f64, 1.0f64);
+    for _ in 0..CAP_BISECTIONS {
+        let k = 0.5 * (lo + hi);
+        if shift(v_add(base, v_scale(dir, k))) <= cap {
+            lo = k;
+        } else {
+            hi = k;
+        }
+    }
+    lo
+}
+
+/// Bisection steps of [`cap_fraction`] (resolution 2⁻¹⁴ of the step).
+const CAP_BISECTIONS: usize = 14;
+
+/// An eased blend from `from` (REQ-CAM-006).
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct Blend {
+    from: Pose,
+    elapsed_ms: u64,
+}
+
+/// The smootherstep ease `t³ (6t² − 15t + 10)` on `t` clamped to
+/// `0..=1`: zero speed (and acceleration) at both ends, monotone.
+fn ease(t: f64) -> f64 {
+    let t = if t.is_finite() {
+        t.clamp(0.0, 1.0)
+    } else {
+        1.0
+    };
+    t * t * t * (t * (6.0 * t - 15.0) + 10.0)
+}
+
+/// The camera layer of the machine view (SPEC §7.2): the current preset,
+/// the ball-following state and preset transitions, producing a
+/// **room**-frame [`PbrCamera`] for
+/// [`TableRenderer::set_camera`](super::TableRenderer::set_camera).
+///
+/// Pure and deterministic: the state changes only through its methods and
+/// depends only on the sequence of calls and of `(tick, balls)` given to
+/// [`update`](Self::update) (never on wall-clock time, R6). `update` does
+/// not allocate.
+#[derive(Clone, Debug)]
+pub struct CameraRig {
+    frame: MachineFrame,
+    aspect: f32,
+    preset: CameraPreset,
+    custom: CustomCameraParams,
+    cabinet: CabinetCameraParams,
+    last_tick: Option<u64>,
+    follow: Follow,
+    /// The (speed-capped) eye of the current following preset.
+    follow_eye: V3,
+    blend: Option<Blend>,
+    /// `exp(−ω · 1 ms)`.
+    decay_1ms: f64,
+}
+
+impl CameraRig {
+    /// Duration of a preset transition (ms of tick time, ≤ 300;
+    /// REQ-CAM-006).
+    pub const TRANSITION_MS: u32 = 250;
+
+    /// Design margin of the fit solver: keep-set points project inside NDC
+    /// `±(1 − MARGIN)` (REQ-CAM-007 asks for at least 0.02).
+    pub const MARGIN: f32 = 0.03;
+
+    /// A rig for `frame` showing `preset` at `aspect` (sanitised like
+    /// [`set_aspect`](Self::set_aspect)), settled: no transition; a
+    /// following preset starts at its rest point.
+    pub fn new(frame: MachineFrame, preset: CameraPreset, aspect: f32) -> CameraRig {
+        let rest = frame.rest_point();
+        let mut rig = CameraRig {
+            frame,
+            aspect: sanitize_aspect(aspect),
+            preset,
+            custom: CustomCameraParams::default(),
+            cabinet: CabinetCameraParams::default(),
+            last_tick: None,
+            follow: Follow {
+                pos: rest,
+                vel: [0.0; 3],
+                target: rest,
+                ball: None,
+            },
+            follow_eye: [0.0; 3],
+            blend: None,
+            decay_1ms: libm::exp(-FOLLOW_OMEGA * 0.001),
+        };
+        rig.follow_eye = rig.desired_follow_eye();
+        rig
+    }
+
+    /// The machine frame the rig was built for.
+    pub fn frame(&self) -> &MachineFrame {
+        &self.frame
+    }
+
+    /// The current (destination) preset.
+    pub fn preset(&self) -> CameraPreset {
+        self.preset
+    }
+
+    /// The aspect (width / height) the rig fits for.
+    pub fn aspect(&self) -> f32 {
+        self.aspect
+    }
+
+    /// Switches to `p` with an eased blend of [`Self::TRANSITION_MS`] from
+    /// the camera as it is now (mid-transition: the blended camera). The
+    /// same preset is a no-op.
+    pub fn set_preset(&mut self, p: CameraPreset) {
+        if p == self.preset {
+            return;
+        }
+        let from = self.current_pose();
+        self.preset = p;
+        if p.is_following() {
+            self.follow_eye = self.desired_follow_eye();
+        }
+        self.blend = Some(Blend {
+            from,
+            elapsed_ms: 0,
+        });
+    }
+
+    /// Sets the aspect (width / height); non-finite or `<= 0` is 1.0. The
+    /// preset re-fits immediately (no transition).
+    pub fn set_aspect(&mut self, aspect: f32) {
+        self.aspect = sanitize_aspect(aspect);
+        self.follow_eye = self.desired_follow_eye();
+    }
+
+    /// Sets the Custom preset's parameters ([`CustomCameraParams::clamped`]);
+    /// they take effect at once when Custom is the preset.
+    pub fn set_custom(&mut self, p: CustomCameraParams) {
+        self.custom = p.clamped();
+    }
+
+    /// The Custom preset's parameters (clamped).
+    pub fn custom(&self) -> CustomCameraParams {
+        self.custom
+    }
+
+    /// Sets the Cabinet preset's parameters
+    /// ([`CabinetCameraParams::sanitized`]); they take effect at once when
+    /// Cabinet is the preset.
+    pub fn set_cabinet(&mut self, p: CabinetCameraParams) {
+        self.cabinet = p.sanitized();
+    }
+
+    /// The Cabinet preset's parameters (sanitised).
+    pub fn cabinet(&self) -> CabinetCameraParams {
+        self.cabinet
+    }
+
+    /// Advances the rig to snapshot `tick` with the snapshot's `balls`
+    /// (table frame). One call per snapshot; `dt = tick − last tick` ms
+    /// (the first call, or a tick that goes backwards, only latches the
+    /// tick). The tracked ball is the lowest live ball (minimum table y);
+    /// with no ball the follow point eases toward the rest point. The
+    /// follow spring and the following camera's speed cap advance in 1 ms
+    /// steps, so splitting an interval into more or fewer updates with the
+    /// same balls gives the same camera. After each 1 ms tick (or, for a
+    /// `dt = 0` update, once for its balls) a following preset keeps the tracked ball inside the frame (hard
+    /// guarantee). Does not allocate.
+    pub fn update(&mut self, tick: u64, balls: &[BallState]) {
+        match lowest_ball(balls) {
+            Some(b) => {
+                self.follow.target = b;
+                self.follow.ball = Some(b);
+            }
+            None => {
+                self.follow.target = self.frame.rest_point();
+                self.follow.ball = None;
+            }
+        }
+        let dt = match self.last_tick {
+            Some(t) if tick > t => tick - t,
+            _ => 0,
+        };
+        self.last_tick = Some(tick);
+        if dt > 0 {
+            // Ends with the per-tick in-frame guarantee.
+            self.advance(dt);
+        } else {
+            // No tick elapsed but the balls may be new: apply the guarantee
+            // here. (Repeating it after a tick's own pan is not a no-op in
+            // floating point, so it is skipped then: bit-equal splits.)
+            self.keep_ball_in_frame();
+        }
+        if let Some(b) = &mut self.blend {
+            b.elapsed_ms = b.elapsed_ms.saturating_add(dt);
+            if b.elapsed_ms >= u64::from(Self::TRANSITION_MS) {
+                self.blend = None;
+            }
+        }
+    }
+
+    /// The current camera (room frame): the preset's camera, or the blend
+    /// toward it during a transition.
+    pub fn camera(&self) -> PbrCamera {
+        let pose = self.current_pose();
+        let ball = self.follow.ball.map(|b| self.frame.room(b));
+        pose_camera(&self.frame, &pose, self.aspect, ball)
+    }
+
+    /// Whether a preset transition is in progress.
+    pub fn in_transition(&self) -> bool {
+        self.blend.is_some()
+    }
+
+    /// The table-plane follow point (smoothed, table frame, m).
+    pub fn follow_point(&self) -> [f32; 2] {
+        [self.follow.pos[0] as f32, self.follow.pos[1] as f32]
+    }
+
+    /// The tracked ball (table frame, m), if any.
+    pub fn tracked_ball(&self) -> Option<[f32; 3]> {
+        self.follow.ball.map(v32)
+    }
+
+    /// The settled camera of `preset` on `frame` at `aspect`: a static
+    /// preset's camera, a following preset's with its follow point at the
+    /// rest point and no ball, Custom and Cabinet with default parameters.
+    pub fn static_camera(frame: &MachineFrame, preset: CameraPreset, aspect: f32) -> PbrCamera {
+        let aspect = sanitize_aspect(aspect);
+        let pose = preset_pose(
+            frame,
+            preset,
+            aspect,
+            CustomCameraParams::default(),
+            CabinetCameraParams::default(),
+            &FollowAt::rest(frame),
+            None,
+        );
+        pose_camera(frame, &pose, aspect, None)
+    }
+
+    fn desired_follow_eye(&self) -> V3 {
+        match self.preset.def() {
+            Some(def) if self.preset.is_following() => {
+                desktop_eye(&self.frame, def, self.aspect, &self.follow.at())
+            }
+            _ => [0.0; 3],
+        }
+    }
+
+    /// The destination pose of the current preset.
+    fn dest_pose(&self) -> Pose {
+        let eye = self.preset.is_following().then_some(self.follow_eye);
+        preset_pose(
+            &self.frame,
+            self.preset,
+            self.aspect,
+            self.custom,
+            self.cabinet,
+            &self.follow.at(),
+            eye,
+        )
+    }
+
+    fn current_pose(&self) -> Pose {
+        let dest = self.dest_pose();
+        match &self.blend {
+            Some(b) => {
+                let s = ease(b.elapsed_ms as f64 / f64::from(Self::TRANSITION_MS)) as f32;
+                Pose::lerp(&b.from, &dest, s)
+            }
+            None => dest,
+        }
+    }
+
+    /// Advances the follow spring and the capped following eye by `dt` ms,
+    /// applying the in-frame guarantee after every 1 ms step.
+    fn advance(&mut self, dt: u64) {
+        let following = self.preset.is_following();
+        let (excess, steps) = if dt > MAX_STEPPED_TICKS {
+            (dt - MAX_STEPPED_TICKS, MAX_STEPPED_TICKS)
+        } else {
+            (0, dt)
+        };
+        if excess > 0 {
+            let h = excess as f64 * 0.001;
+            self.follow.step(h, libm::exp(-FOLLOW_OMEGA * h));
+            if following {
+                self.follow_eye = self.desired_follow_eye();
+                self.keep_ball_in_frame();
+            }
+        }
+        for _ in 0..steps {
+            self.follow.step(0.001, self.decay_1ms);
+            if following {
+                self.cap_step();
+                // The hard guarantee per tick (not per update), so the
+                // result does not depend on how an interval is split
+                // (REQ-CAM-005).
+                self.keep_ball_in_frame();
+            }
+        }
+    }
+
+    /// One 1 ms step of the following eye toward its fit, limited so that
+    /// no playfield point moves on screen by more than [`CAP_PER_TICK`]
+    /// frame heights.
+    ///
+    /// When the whole step does not fit under the cap, the eye moves along
+    /// the straight line toward its fit; except for Follow Close, which
+    /// spends the cap first on the part of the step parallel to the
+    /// playfield (the pan that keeps the ball centred) and only then on the
+    /// part along the playfield normal (the dolly in that keeps the backbox
+    /// out of frame near the top of the table). For a translation along the
+    /// table, the part along the normal is zero and both rules agree.
+    fn cap_step(&mut self) {
+        let Some(def) = self.preset.def() else {
+            return;
+        };
+        let desired = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+        let e0 = self.follow_eye;
+        let step = v_sub(desired, e0);
+        if v_dot(step, step) <= 1e-24 {
+            self.follow_eye = desired;
+            return;
+        }
+        let b = Basis::of(&self.frame, def.view);
+        let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
+        let aspect = f64::from(self.aspect);
+        // Screen displacement of moving the eye by `v` from `e0`.
+        let shift = |v: V3| screen_shift(&self.frame, &b, tan_half, aspect, e0, v_add(e0, v));
+        let cap_t = CAP_PER_TICK;
+        if shift(step) <= cap_t {
+            self.follow_eye = desired;
+            return;
+        }
+        if def.keep == KeepSet::FollowRing {
+            let n = self.frame.normal();
+            let dolly = v_scale(n, v_dot(step, n));
+            let pan = v_sub(step, dolly);
+            let kp = cap_fraction(&shift, [0.0; 3], pan, cap_t);
+            let base = v_scale(pan, kp);
+            let kd = if kp < 1.0 {
+                0.0
+            } else {
+                cap_fraction(&shift, base, dolly, cap_t)
+            };
+            self.follow_eye = v_add(e0, v_add(base, v_scale(dolly, kd)));
+            return;
+        }
+        let d = shift(step);
+        let mut k = cap_t / d;
+        for _ in 0..4 {
+            let dk = shift(v_scale(step, k));
+            if dk <= cap_t {
+                break;
+            }
+            k *= 0.999 * cap_t / dk;
+        }
+        self.follow_eye = v_add(e0, v_scale(step, k));
+    }
+
+    /// The hard guarantee (REQ-CAM-005): when the tracked ball is outside
+    /// NDC ±[`BALL_GUARANTEE_NDC`] of the following camera, pan the eye
+    /// (along the camera's right and up axes, which keeps the ball's depth)
+    /// by exactly the amount that brings it back to that bound.
+    fn keep_ball_in_frame(&mut self) {
+        let (Some(def), Some(ball)) = (self.preset.def(), self.follow.ball) else {
+            return;
+        };
+        if !self.preset.is_following() {
+            return;
+        }
+        let b = Basis::of(&self.frame, def.view);
+        let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
+        let aspect = f64::from(self.aspect);
+        let ball = self.frame.room(ball);
+        let q = v_sub(ball, self.follow_eye);
+        let depth = v_dot(q, b.f);
+        if depth.is_nan() || depth <= MIN_FIT_DEPTH_M {
+            // Behind or at the eye: settle on the fit, which contains it.
+            self.follow_eye = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+            return;
+        }
+        let lim = BALL_GUARANTEE_NDC;
+        for (axis, half) in [(b.r, depth * tan_half * aspect), (b.u, depth * tan_half)] {
+            let ndc = v_dot(q, axis) / half;
+            if ndc.abs() > lim {
+                let excess = (ndc - lim * ndc.signum()) * half;
+                self.follow_eye = v_add(self.follow_eye, v_scale(axis, excess));
+            }
+        }
+    }
+}
+
+/// The pose of `preset`: desktop presets by the fit solver (a following
+/// preset at `eye` when given), Custom and Cabinet from their parameters.
+fn preset_pose(
+    frame: &MachineFrame,
+    preset: CameraPreset,
+    aspect: f32,
+    custom: CustomCameraParams,
+    cabinet: CabinetCameraParams,
+    at: &FollowAt,
+    eye: Option<V3>,
+) -> Pose {
+    match preset {
+        CameraPreset::Custom => custom_pose(frame, custom),
+        CameraPreset::Cabinet => cabinet_pose(frame, cabinet, aspect),
+        p => match p.def() {
+            Some(def) => desktop_pose(frame, def, aspect, at, eye),
+            None => custom_pose(frame, custom),
+        },
     }
 }
 
@@ -390,6 +2437,521 @@ mod tests {
             l in 0.05f32..2.0,
         ) {
             check_room_transform(pitch, [x0, y0], [x0 + w, y0 + l]);
+        }
+    }
+}
+
+#[cfg(test)]
+mod rig_tests {
+    //! Unit and property tests of the KP-020 camera layer internals (SPEC
+    //! §7.2): the fit solver, the follow spring, the ease curve.
+    use super::*;
+    use proptest::prelude::*;
+
+    fn frame(plan: ([f32; 2], [f32; 2]), pitch: f32) -> MachineFrame {
+        MachineFrame::from_table(plan, pitch, &CabinetGeometry::default_preset().unwrap())
+    }
+
+    fn ndc(b: &Basis, tan_half: f64, aspect: f64, eye: V3, p: V3) -> [f64; 2] {
+        ndc_of(b, tan_half, aspect, eye, p).expect("in front of the eye")
+    }
+
+    const ALIGNS: [Align; 3] = [Align::Centre, Align::Top, Align::Follow];
+
+    proptest! {
+        /// REQ-CAM-007 property of the fit solver: for random point clouds,
+        /// view directions, fields of view and aspects 0.3 .. 4, every
+        /// point projects in front of the eye inside NDC ±(1 − margin),
+        /// whatever the alignment.
+        #[test]
+        fn req_cam_007_fit_solver_holds_every_point(
+            pts in prop::collection::vec(prop::array::uniform3(-3.0f64..3.0), 1..24),
+            yaw in -60.0f64..60.0,
+            pitch in -10.0f64..85.0,
+            fov in 15.0f64..100.0,
+            aspect in 0.3f64..4.0,
+            align in 0usize..3,
+            centre_pick in 0usize..24,
+        ) {
+            let b = Basis::of(
+                &frame(DEFAULT_PLAN, 6.5),
+                ViewDir::Room { yaw_deg: yaw, pitch_deg: pitch },
+            );
+            let tan_half = libm::tan(0.5 * fov.to_radians());
+            let centre = pts[centre_pick % pts.len()];
+            let lens = Lens { tan_half, aspect, margin: 0.03 };
+            let eye = fit_eye(&pts, &b, lens, ALIGNS[align], centre, &[]);
+            for p in &pts {
+                let depth = v_dot(v_sub(*p, eye), b.f);
+                prop_assert!(depth >= MIN_FIT_DEPTH_M - 1e-9, "depth {depth}");
+                let n = ndc(&b, tan_half, aspect, eye, *p);
+                prop_assert!(n[0].abs() <= 0.97 + 1e-9 && n[1].abs() <= 0.97 + 1e-9, "{n:?}");
+            }
+            if ALIGNS[align] == Align::Follow {
+                let n = ndc(&b, tan_half, aspect, eye, centre);
+                prop_assert!(n[0].abs() < 1e-9 && n[1].abs() < 1e-9, "centre at {n:?}");
+            }
+        }
+
+        /// REQ-CAM-007 property on machines: random plan sizes, pitch
+        /// −45 .. 45 and aspects 0.3 .. 4: every static desktop preset
+        /// keeps its keep-set inside NDC ±0.98 with w > 0.
+        #[test]
+        fn req_cam_007_static_presets_on_random_machines(
+            w in 0.3f32..0.9,
+            l in 0.6f32..1.8,
+            x0 in -0.5f32..0.5,
+            y0 in -0.5f32..0.5,
+            pitch in -45.0f32..45.0,
+            aspect in 0.3f32..4.0,
+        ) {
+            let f = frame(([x0, y0], [x0 + w, y0 + l]), pitch);
+            for p in CameraPreset::DESKTOP {
+                let def = p.def().unwrap();
+                let at = FollowAt::rest(&f);
+                let cam = CameraRig::static_camera(&f, p, aspect);
+                let vp = cam.view_proj();
+                for q in keep_points(&f, def.keep, &at, None).as_slice() {
+                    let c = [0, 1, 2, 3].map(|r| {
+                        f64::from(vp[0][r]) * q[0]
+                            + f64::from(vp[1][r]) * q[1]
+                            + f64::from(vp[2][r]) * q[2]
+                            + f64::from(vp[3][r])
+                    });
+                    prop_assert!(c[3] > 0.0);
+                    let (nx, ny) = (c[0] / c[3], c[1] / c[3]);
+                    prop_assert!(nx.abs() <= 0.98 && ny.abs() <= 0.98, "{} {nx} {ny}", p.name());
+                }
+            }
+        }
+
+        /// REQ-CAM-005 property of the follow spring: from any state, one
+        /// closed-form step of `n` ms equals `n` steps of 1 ms (and any
+        /// split of the interval) to 1e-9 m.
+        #[test]
+        fn req_cam_005_spring_split_invariant(
+            pos in prop::array::uniform3(-1.0f64..1.0),
+            vel in prop::array::uniform3(-3.0f64..3.0),
+            target in prop::array::uniform3(-1.0f64..1.0),
+            splits in prop::collection::vec(1u32..40, 1..20),
+        ) {
+            let start = Follow { pos, vel, target, ball: None };
+            let total: u32 = splits.iter().sum();
+            let mut a = start;
+            for s in &splits {
+                let h = f64::from(*s) * 0.001;
+                a.step(h, libm::exp(-FOLLOW_OMEGA * h));
+            }
+            let mut b = start;
+            let h = f64::from(total) * 0.001;
+            b.step(h, libm::exp(-FOLLOW_OMEGA * h));
+            for k in 0..3 {
+                prop_assert!((a.pos[k] - b.pos[k]).abs() < 1e-9);
+                prop_assert!((a.vel[k] - b.vel[k]).abs() < 1e-8);
+            }
+        }
+
+        /// REQ-CAM-005 property: critically damped from rest, the follow
+        /// point never passes its target and approaches it monotonically.
+        #[test]
+        fn req_cam_005_spring_no_overshoot(
+            pos in prop::array::uniform3(-1.0f64..1.0),
+            target in prop::array::uniform3(-1.0f64..1.0),
+        ) {
+            let mut f = Follow { pos, vel: [0.0; 3], target, ball: None };
+            let decay = libm::exp(-FOLLOW_OMEGA * 0.001);
+            let mut prev = pos.map(|_| f64::INFINITY);
+            for _ in 0..2000 {
+                f.step(0.001, decay);
+                for k in 0..3 {
+                    let e = (f.pos[k] - target[k]) * (pos[k] - target[k]).signum();
+                    prop_assert!(e >= -1e-12, "overshoot {e}");
+                    prop_assert!(e <= prev[k] + 1e-12);
+                    prev[k] = e;
+                }
+            }
+        }
+
+        /// REQ-CAM-006 property of the ease: monotone on 0..=1, 0 and 1 at
+        /// the ends.
+        #[test]
+        fn req_cam_006_ease_monotone(a in 0.0f64..=1.0, b in 0.0f64..=1.0) {
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            prop_assert!(ease(lo) <= ease(hi));
+            prop_assert!((0.0..=1.0).contains(&ease(a)));
+        }
+
+        /// R11: any plan bounds and pitch give a finite machine frame and
+        /// finite cameras.
+        #[test]
+        fn untrusted_plan_never_nan(
+            a in prop::array::uniform2(prop::num::f32::ANY),
+            b in prop::array::uniform2(prop::num::f32::ANY),
+            pitch in prop::num::f32::ANY,
+            aspect in prop::num::f32::ANY,
+        ) {
+            let f = frame((a, b), pitch);
+            let plan = sanitize_plan((a, b));
+            for k in 0..2 {
+                prop_assert!(plan.1[k] - plan.0[k] >= MIN_PLAN_EXTENT_M * 0.99);
+            }
+            for p in CameraPreset::DESKTOP {
+                let cam = CameraRig::static_camera(&f, p, aspect);
+                prop_assert!(cam.view.iter().flatten().all(|v| v.is_finite()));
+                prop_assert!(cam.proj.iter().flatten().all(|v| v.is_finite()));
+            }
+        }
+    }
+
+    /// REQ-CAM-006: the ease has zero speed at both ends and is exact at
+    /// 0 and 1; non-finite input is treated as the end.
+    #[test]
+    fn req_cam_006_ease_ends() {
+        assert_eq!(ease(0.0), 0.0);
+        assert_eq!(ease(1.0), 1.0);
+        assert_eq!(ease(-1.0), 0.0);
+        assert_eq!(ease(2.0), 1.0);
+        assert_eq!(ease(f64::NAN), 1.0);
+        let h = 1e-4;
+        assert!(ease(h) / h < 1e-6);
+        assert!((1.0 - ease(1.0 - h)) / h < 1e-6);
+    }
+
+    /// REQ-CAM-006: a pose blend is exactly the start at 0 and exactly the
+    /// end at 1.
+    #[test]
+    fn req_cam_006_pose_lerp_exact_ends() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let a = preset_pose(
+            &f,
+            CameraPreset::Standard,
+            1.5,
+            CustomCameraParams::default(),
+            CabinetCameraParams::default(),
+            &FollowAt::rest(&f),
+            None,
+        );
+        let b = cabinet_pose(&f, CabinetCameraParams::default(), 1.5);
+        assert_eq!(Pose::lerp(&a, &b, 0.0), a);
+        assert_eq!(Pose::lerp(&a, &b, 1.0), b);
+    }
+
+    /// Plans are sanitised per axis.
+    #[test]
+    fn sanitize_plan_cases() {
+        assert_eq!(sanitize_plan(DEFAULT_PLAN), DEFAULT_PLAN);
+        assert_eq!(
+            sanitize_plan(([0.5, 1.0], [0.0, 0.0])),
+            ([0.0, 0.0], [0.5, 1.0])
+        );
+        assert_eq!(
+            sanitize_plan(([f32::NAN, 0.0], [1.0, 2.0])),
+            ([0.0, 0.0], [0.52, 2.0])
+        );
+        let p = sanitize_plan(([0.3, 0.3], [0.3, 0.3]));
+        assert!((p.1[0] - p.0[0] - MIN_PLAN_EXTENT_M).abs() < 1e-6);
+    }
+
+    /// The screen-shift measure is zero for no motion and grows with the
+    /// eye's motion.
+    #[test]
+    fn screen_shift_measures_motion() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let def = CameraPreset::FollowClose.def().unwrap();
+        let b = Basis::of(&f, def.view);
+        let t = libm::tan(0.5 * def.fov_deg.to_radians());
+        let e = desktop_eye(&f, def, 16.0 / 9.0, &FollowAt::rest(&f));
+        assert!(screen_shift(&f, &b, t, 16.0 / 9.0, e, e) < 1e-12);
+        let d1 = screen_shift(&f, &b, t, 16.0 / 9.0, e, v_add(e, [0.01, 0.0, 0.0]));
+        let d2 = screen_shift(&f, &b, t, 16.0 / 9.0, e, v_add(e, [0.02, 0.0, 0.0]));
+        assert!(d1 > 0.0 && d2 > 1.9 * d1, "{d1} {d2}");
+    }
+
+    proptest! {
+        /// REQ-CAM-005 / REQ-CAM-001 #8 (#100 fix 1): the follow window is
+        /// a continuous, non-decreasing function of the aspect, between the
+        /// 300 mm keep ring and its radius across the table, its radius
+        /// along it, a circle from aspect 1 up, and never NaN.
+        #[test]
+        fn req_cam_005_follow_window_radii_bounded_monotone(
+            a in 0.001f64..10.0,
+            b in 0.001f64..10.0,
+        ) {
+            let r = FOLLOW_WINDOW_CLOSE_M;
+            let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+            let wl = follow_window_radii(KeepSet::FollowRing, r, lo);
+            let wh = follow_window_radii(KeepSet::FollowRing, r, hi);
+            prop_assert!(wl[0] <= wh[0]);
+            for w in [wl, wh] {
+                prop_assert!(w[0] >= f64::from(FOLLOW_CLOSE_RADIUS_M) && w[0] <= r);
+                prop_assert_eq!(w[1], r);
+            }
+            if lo >= 1.0 {
+                prop_assert_eq!(wl[0], r);
+            }
+            // Continuous: a small change of aspect gives a small change.
+            let w2 = follow_window_radii(KeepSet::FollowRing, r, lo * 1.001);
+            prop_assert!((w2[0] - wl[0]).abs() <= 1e-3 * r);
+            prop_assert_eq!(follow_window_radii(KeepSet::FollowHalf, 0.6, lo), [0.6, 0.6]);
+        }
+
+        /// REQ-CAM-005 (#100 fix 1): Follow Close's aim (the follow point led
+        /// by `v/ω`) approaches a held target without passing it: from
+        /// rest its error is exactly `Δ e^{−ωt}`.
+        #[test]
+        fn req_cam_005_follow_aim_no_overshoot(
+            pos in prop::array::uniform2(-1.0f64..1.0),
+            target in prop::array::uniform2(-1.0f64..1.0),
+        ) {
+            let mut f = Follow {
+                pos: [pos[0], pos[1], 0.0],
+                vel: [0.0; 3],
+                target: [target[0], target[1], 0.0],
+                ball: None,
+            };
+            let decay = libm::exp(-FOLLOW_OMEGA * 0.001);
+            let mut prev = [f64::INFINITY; 2];
+            for _ in 0..1500 {
+                f.step(0.001, decay);
+                let aim = follow_aim(KeepSet::FollowRing, &f.at());
+                for k in 0..2 {
+                    let e = (aim[k] - target[k]) * (pos[k] - target[k]).signum();
+                    prop_assert!(e >= -1e-12, "aim passed its target: {}", e);
+                    prop_assert!(e <= prev[k] + 1e-12, "aim error grew");
+                    prev[k] = e;
+                }
+            }
+            // At rest the aim is the follow point.
+            let at = FollowAt::rest(&frame(DEFAULT_PLAN, 6.5));
+            prop_assert_eq!(follow_aim(KeepSet::FollowRing, &at), [at.s[0], at.s[1], at.z]);
+        }
+
+        /// REQ-CAM-001 #8 / REQ-CAM-005 / REQ-CAM-007 (#100 fix 1): the
+        /// settled Follow Close eye for a ball anywhere on a standard plan,
+        /// at aspects 9:16 .. 2.4: the ball and its 300 mm ring inside NDC
+        /// ±0.97 in front of the eye, the follow point centred across and
+        /// at most at NDC y 0.45 (never below the centre), every backbox
+        /// corner in front of the eye at or above NDC y 0.92, and the
+        /// cabinet and backbox clear of the eye.
+        #[test]
+        fn req_cam_001_follow_close_exclusion_invariants(
+            fx in 0.0f64..=1.0,
+            fy in 0.0f64..=1.0,
+            aspect in 0.5625f32..2.4,
+        ) {
+            let f = frame(DEFAULT_PLAN, 6.5);
+            let (lo, hi, _) = f.plan64();
+            let r = 0.0135;
+            let ball = [
+                lo[0] + r + fx * (hi[0] - lo[0] - 2.0 * r),
+                lo[1] + r + fy * (hi[1] - lo[1] - 2.0 * r),
+                r,
+            ];
+            let at = FollowAt { s: [ball[0], ball[1]], z: ball[2], ball: Some(ball), v: [0.0; 2] };
+            let def = CameraPreset::FollowClose.def().unwrap();
+            let eye = desktop_eye(&f, def, aspect, &at);
+            let b = Basis::of(&f, def.view);
+            let t = libm::tan(0.5 * def.fov_deg.to_radians());
+            let a = f64::from(aspect);
+            for p in keep_points(&f, KeepSet::FollowRing, &at, None).as_slice() {
+                let n = ndc_of(&b, t, a, eye, *p);
+                prop_assert!(n.is_some_and(|n| n[0].abs() <= 0.97 + 1e-9 && n[1].abs() <= 0.97 + 1e-9), "{:?}", n);
+            }
+            let c = ndc(&b, t, a, eye, f.room(ball));
+            prop_assert!(c[0].abs() < 1e-9, "follow point across {}", c[0]);
+            prop_assert!(c[1] >= -1e-9 && c[1] <= FOLLOW_CLOSE_MAX_LOWER_NDC + 1e-9, "follow point at {}", c[1]);
+            for q in box_corners(&f.backbox_box) {
+                let n = ndc_of(&b, t, a, eye, q);
+                prop_assert!(n.is_none_or(|n| n[1] >= BACKBOX_EXCLUSION_NDC - 1e-9), "backbox corner at {:?}", n);
+            }
+            for solid in [box_corners(&f.cabinet_box), box_corners(&f.backbox_box)] {
+                let d: Vec<f64> = solid.iter().map(|p| v_dot(v_sub(*p, eye), b.f)).collect();
+                prop_assert!(d.iter().all(|v| *v >= NEAR_CLEARANCE_M - 1e-9) || d.iter().all(|v| *v <= 1e-9), "{:?}", d);
+            }
+        }
+
+        /// REQ-CAM-005 (#100 fix 1): `cap_fraction` returns the largest
+        /// fraction (to its resolution) whose shift stays under the cap.
+        #[test]
+        fn req_cam_005_cap_fraction_is_the_largest_under_the_cap(
+            w in prop::array::uniform3(0.1f64..3.0),
+            base in prop::array::uniform3(-0.01f64..0.01),
+            dir in prop::array::uniform3(-1.0f64..1.0),
+            cap in 0.001f64..0.1,
+        ) {
+            let shift = |v: V3| libm::sqrt((0..3).map(|k| (w[k] * v[k]).powi(2)).sum::<f64>());
+            prop_assume!(shift(base) <= cap);
+            let k = cap_fraction(&shift, base, dir, cap);
+            prop_assert!((0.0..=1.0).contains(&k));
+            prop_assert!(shift(v_add(base, v_scale(dir, k))) <= cap);
+            if k < 1.0 {
+                let res = 1.0 / f64::from(1u32 << CAP_BISECTIONS);
+                prop_assert!(shift(v_add(base, v_scale(dir, k + 2.0 * res))) > cap);
+            }
+        }
+    }
+
+    /// REQ-CAM-005 (#100 fix 1): Follow Close's capped eye moves at most
+    /// `CAP_PER_TICK` frame heights per tick while it chases a ball that
+    /// jumps to the top of the table (where the dolly in for the backbox
+    /// is deferred behind the pan), and it ends on its fit.
+    #[test]
+    fn req_cam_005_follow_close_cap_step_within_cap() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        for aspect in [16.0f32 / 9.0, 9.0 / 16.0] {
+            let mut rig = CameraRig::new(f, CameraPreset::FollowClose, aspect);
+            let def = CameraPreset::FollowClose.def().unwrap();
+            let b = Basis::of(&f, def.view);
+            let t = libm::tan(0.5 * def.fov_deg.to_radians());
+            rig.follow.target = [0.1, 1.05, 0.0135];
+            rig.follow.ball = Some(rig.follow.target);
+            let mut bound = 0usize;
+            for _ in 0..3000 {
+                rig.follow.step(0.001, rig.decay_1ms);
+                let e0 = rig.follow_eye;
+                rig.cap_step();
+                let d = screen_shift(&f, &b, t, f64::from(aspect), e0, rig.follow_eye);
+                assert!(
+                    d <= CAP_PER_TICK * (1.0 + 1e-9),
+                    "{aspect}: moved {d} in a tick"
+                );
+                bound += usize::from(d > 0.9 * CAP_PER_TICK);
+            }
+            assert!(bound > 10, "{aspect}: the cap never bound ({bound} ticks)");
+            assert_eq!(rig.follow_eye, rig.desired_follow_eye());
+        }
+    }
+
+    /// The rig's accessors report what it was given.
+    #[test]
+    fn rig_accessors() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let mut rig = CameraRig::new(f, CameraPreset::Cabinet, 0.0);
+        assert_eq!(rig.frame(), &f);
+        assert_eq!(rig.aspect(), 1.0);
+        assert_eq!(rig.preset(), CameraPreset::Cabinet);
+        let p = CabinetCameraParams {
+            eye_table_m: [0.2, 0.1, 0.5],
+            rotation: ScreenRotation::Deg270,
+        };
+        rig.set_cabinet(p);
+        assert_eq!(rig.cabinet(), p);
+        assert_eq!(rig.tracked_ball(), None);
+        let rest = f.rest_point();
+        assert_eq!(rig.follow_point(), [rest[0] as f32, rest[1] as f32]);
+    }
+
+    /// REQ-CAM-005 regression (frame-rate independence of the in-frame
+    /// guarantee): after the tracked ball teleports 0.7 m, advancing 1 ms
+    /// at a time and 2 ms at a time give bit-equal cameras on every
+    /// following preset and at 16:9 and 9:16, because the guarantee is
+    /// applied per tick rather than once per update.
+    #[test]
+    fn req_cam_005_teleport_one_vs_two_ms_updates_bit_equal() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let high = BallState {
+            position_m: [0.26, 0.78, 0.0135],
+            ..BallState::default()
+        };
+        let low = BallState {
+            position_m: [0.26, 0.08, 0.0135],
+            ..BallState::default()
+        };
+        for preset in [
+            CameraPreset::FlipperZone,
+            CameraPreset::FollowClose,
+            CameraPreset::FollowWide,
+        ] {
+            for aspect in [16.0 / 9.0, 9.0 / 16.0] {
+                let mut a = CameraRig::new(f, preset, aspect);
+                a.update(0, &[high]);
+                a.update(3_000, &[high]);
+                let mut b = a.clone();
+                for t in 3_001..=3_200u64 {
+                    a.update(t, &[low]);
+                    if t % 2 == 0 {
+                        b.update(t, &[low]);
+                    }
+                    if t % 2 == 0 {
+                        assert_eq!(
+                            a.follow_eye,
+                            b.follow_eye,
+                            "{} {aspect} t={t}",
+                            preset.name()
+                        );
+                        assert_eq!(a.follow, b.follow);
+                    }
+                }
+            }
+        }
+    }
+
+    proptest! {
+        /// REQ-CAM-005 property: for random ball jumps and random splits of
+        /// the same interval into updates, the following camera's eye is
+        /// identical (the spring, cap and in-frame guarantee all run per
+        /// 1 ms tick).
+        #[test]
+        fn req_cam_005_rig_split_invariant(
+            from in prop::array::uniform2(0.0f32..1.0),
+            to in prop::array::uniform2(0.0f32..1.0),
+            splits in prop::collection::vec(1u64..30, 1..12),
+            preset in 0usize..3,
+            portrait in any::<bool>(),
+        ) {
+            let f = frame(DEFAULT_PLAN, 6.5);
+            let ball = |p: [f32; 2]| BallState {
+                position_m: [p[0] * 0.52, p[1] * 1.07, 0.0135],
+                ..BallState::default()
+            };
+            let p = [CameraPreset::FlipperZone, CameraPreset::FollowClose, CameraPreset::FollowWide][preset];
+            let aspect = if portrait { 9.0 / 16.0 } else { 16.0 / 9.0 };
+            let mut a = CameraRig::new(f, p, aspect);
+            a.update(0, &[ball(from)]);
+            a.update(2_000, &[ball(from)]);
+            let mut b = a.clone();
+            let mut t = 2_000u64;
+            for s in &splits {
+                t += s;
+                b.update(t, &[ball(to)]);
+            }
+            for k in 2_001..=t {
+                a.update(k, &[ball(to)]);
+            }
+            prop_assert_eq!(a.follow_eye, b.follow_eye);
+        }
+    }
+
+    /// A tick that goes backwards only re-latches; a long gap settles the
+    /// following camera on its fit (closed-form spring for the excess).
+    #[test]
+    fn update_handles_backward_ticks_and_long_gaps() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let ball = BallState {
+            position_m: [0.4, 0.8, 0.0135],
+            ..BallState::default()
+        };
+        let mut rig = CameraRig::new(f, CameraPreset::FollowClose, 16.0 / 9.0);
+        rig.update(1_000, &[ball]);
+        rig.update(10, &[ball]);
+        let fp = rig.follow_point();
+        rig.update(10 + 100_000, &[ball]);
+        let settled = rig.follow_point();
+        assert_ne!(fp, settled);
+        assert!((settled[0] - 0.4).abs() < 1e-5 && (settled[1] - 0.8).abs() < 1e-5);
+        let mut fresh = CameraRig::new(f, CameraPreset::FollowClose, 16.0 / 9.0);
+        fresh.update(0, &[ball]);
+        for t in 1..=5000 {
+            fresh.update(t, &[ball]);
+        }
+        let (a, b) = (rig.camera(), fresh.camera());
+        for k in 0..3 {
+            assert!(
+                (a.eye[k] - b.eye[k]).abs() < 1e-4,
+                "{:?} vs {:?}",
+                a.eye,
+                b.eye
+            );
         }
     }
 }
