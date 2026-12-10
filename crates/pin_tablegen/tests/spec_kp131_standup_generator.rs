@@ -19,7 +19,7 @@ use pin_core::ids::SwitchId;
 use pin_core::schema::TableManifest;
 use pin_core::schema::table::{MechDef, MechKind};
 use pin_physics::mech::{MechSet, MechSpec};
-use pin_tablegen::layout::generate;
+use pin_tablegen::layout::{generate, generate_with_art};
 use pin_tablegen::parts::MAX_MECH_VERTICES;
 
 type Case = (String, Box<dyn Fn(&mut MechDef)>);
@@ -352,12 +352,14 @@ fn req_vis_001_no_shipped_table_has_a_standup_target() {
 }
 
 /// REQ-VIS-001 (sim neutrality): the Feature Lab `playfield.glb` has the
-/// length and FNV-1a-64 pinned in `fixtures/feature_lab_bundle.digests`.
+/// length and FNV-1a-64 pinned in `fixtures/feature_lab_bundle.digests`
+/// (the `pin_tablegen build` output, which maps the playfield art since
+/// KP-028 (#109): `generate_with_art`).
 #[test]
 fn req_vis_001_feature_lab_playfield_matches_the_pinned_digest() {
     let (len, hash) = pinned("playfield.glb");
     let (l, t) = shipped("feature_lab");
-    let g = gen_ok(&l, &t);
+    let g = generate_with_art(&l, &t).expect("generate_with_art");
     assert_eq!(g.glb.len(), len, "playfield.glb length");
     assert_eq!(fnv1a64(&g.glb), hash, "playfield.glb FNV-1a-64");
 }
