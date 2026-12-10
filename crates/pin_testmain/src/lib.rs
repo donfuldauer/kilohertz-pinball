@@ -23,7 +23,10 @@
 //! ```
 //!
 //! [`parse_args`] and [`plan`] are pure; [`libtest_main`] only formats libtest's
-//! output and dispatches on the [`Plan`]; a skipped body is reported in
+//! output and dispatches on the [`Plan`]; listing honours `--format terse` (and
+//! `-q` / `--quiet`) exactly as libtest does: a selected test prints only
+//! `<name>: test` (no blank line, no summary) and anything else prints nothing,
+//! so `cargo nextest list` reads these targets directly; a skipped body is reported in
 //! libtest's `ignored` form (0 passed, 1 ignored). The helper spawns no thread and
 //! touches no SDL or GPU state, and it calls `body` on the calling thread.
 
@@ -49,6 +52,19 @@ pub struct Options {
     pub filters: Vec<String>,
     /// `--skip` values; the test is deselected if any of them matches.
     pub skips: Vec<String>,
+    /// The last `--format <value>` / `--format=<value>`, if any (`None` when absent
+    /// or when `--format` was the final argument with no value).
+    pub format: Option<String>,
+    /// `-q` / `--quiet`: libtest lists tersely under this flag, as with `--format terse`.
+    pub quiet: bool,
+}
+
+impl Options {
+    /// Whether listing uses libtest's terse format (`--format terse` as the last
+    /// `--format`, or `-q` / `--quiet`).
+    pub fn is_terse(&self) -> bool {
+        self.quiet || self.format.as_deref() == Some("terse")
+    }
 }
 
 /// What [`libtest_main`] does for its single test, as decided by [`plan`].
@@ -108,6 +124,16 @@ pub fn parse_args<I: IntoIterator<Item = S>, S: AsRef<str>>(args: I) -> Options 
             "--ignored" => opts.ignored = true,
             "--include-ignored" => opts.include_ignored = true,
             "--help" | "-h" => opts.help = true,
+            "--quiet" | "-q" if inline_value.is_none() => opts.quiet = true,
+            "--format" => {
+                let value = match inline_value {
+                    Some(v) => Some(v.to_owned()),
+                    None => iter.next().map(|v| v.as_ref().to_owned()),
+                };
+                if value.is_some() {
+                    opts.format = value;
+                }
+            }
             "--skip" => {
                 let value = match inline_value {
                     Some(v) => Some(v.to_owned()),
@@ -200,6 +226,27 @@ fn render_outcome(test_name: &str, outcome: &Outcome, elapsed: f64) -> String {
     }
 }
 
+/// The text `--list` prints for the single test `test_name` under `opts`. Pure.
+///
+/// Terse (`--format terse`, `-q`): exactly `"<name>: test\n"` when the test is
+/// selected and the empty string otherwise (no blank line, no summary), as
+/// libtest prints it. Any other format: the pretty list, `"<name>: test\n"`
+/// (if selected) then `"\n1 test, 0 benchmarks\n"` (or `"\n0 tests, 0 benchmarks\n"`).
+pub fn render_list(opts: &Options, test_name: &str) -> String {
+    let is_selected = selected(opts, test_name);
+    if opts.is_terse() {
+        if is_selected {
+            format!("{test_name}: test\n")
+        } else {
+            String::new()
+        }
+    } else if is_selected {
+        format!("{test_name}: test\n\n1 test, 0 benchmarks\n")
+    } else {
+        "\n0 tests, 0 benchmarks\n".to_owned()
+    }
+}
+
 /// The `main` of a `harness = false` target with one test named `test_name`.
 ///
 /// Reads `std::env::args().skip(1)`, prints libtest-style output to stdout
@@ -208,7 +255,8 @@ fn render_outcome(test_name: &str, outcome: &Outcome, elapsed: f64) -> String {
 /// test filtered out). `body` returns an [`Outcome`]: [`Outcome::Passed`] is
 /// reported as `ok` (1 passed), [`Outcome::Skipped`] in libtest's ignored form
 /// (`... ignored, <reason>`, 0 passed, 1 ignored); both return normally, so
-/// the process exits 0. A panic in `body` propagates unchanged. Call it before
+/// the process exits 0. `--list` prints [`render_list`]: with `--format terse`
+/// exactly libtest's terse list (`<name>: test`, or nothing). A panic in `body` propagates unchanged. Call it before
 /// any SDL or GPU initialisation; it spawns no thread.
 pub fn libtest_main(test_name: &str, body: impl FnOnce() -> Outcome) {
     let opts = parse_args(std::env::args().skip(1));
@@ -220,12 +268,7 @@ pub fn libtest_main(test_name: &str, body: impl FnOnce() -> Outcome) {
     }
     match plan(&opts, test_name) {
         Plan::List => {
-            if selected(&opts, test_name) {
-                println!("{test_name}: test");
-                print!("\n1 test, 0 benchmarks\n");
-            } else {
-                print!("\n0 tests, 0 benchmarks\n");
-            }
+            print!("{}", render_list(&opts, test_name));
             exit_ok();
         }
         Plan::SkipAll => {
@@ -352,8 +395,6 @@ mod tests {
             &["--test-threads", "1"][..],
             &["--test-threads=1"],
             &["--color", "always"],
-            &["--format=terse"],
-            &["--format", "json"],
             &["--logfile", "out.txt"],
             &["--shuffle-seed", "42"],
             &["--shuffle-seed=42"],
@@ -362,6 +403,23 @@ mod tests {
         ] {
             let o = p(args);
             assert_eq!(o, Options::default(), "{args:?}");
+            assert_eq!(plan(&o, NAME), Plan::Run, "{args:?}");
+        }
+        // `--format` values are consumed, recorded, and never filters.
+        for (args, fmt) in [
+            (&["--format=terse"][..], "terse"),
+            (&["--format", "json"], "json"),
+        ] {
+            let o = p(args);
+            assert_eq!(
+                o,
+                Options {
+                    format: Some(fmt.to_owned()),
+                    ..Options::default()
+                },
+                "{args:?}"
+            );
+            assert!(o.filters.is_empty(), "{args:?}");
             assert_eq!(plan(&o, NAME), Plan::Run, "{args:?}");
         }
         // The value is consumed even when it looks like a filter for this test.
@@ -442,8 +500,6 @@ mod tests {
         for flag in [
             "--nocapture",
             "--no-capture",
-            "-q",
-            "--quiet",
             "--show-output",
             "--test",
             "--bench",
@@ -460,6 +516,19 @@ mod tests {
         ] {
             let o = p(&[flag]);
             assert_eq!(o, Options::default(), "{flag}");
+            assert_eq!(plan(&o, NAME), Plan::Run, "{flag}");
+        }
+        // `-q` / `--quiet` are accepted; they only select the terse list.
+        for flag in ["-q", "--quiet"] {
+            let o = p(&[flag]);
+            assert_eq!(
+                o,
+                Options {
+                    quiet: true,
+                    ..Options::default()
+                },
+                "{flag}"
+            );
             assert_eq!(plan(&o, NAME), Plan::Run, "{flag}");
         }
         // An unknown flag does not swallow the next argument.
@@ -519,7 +588,85 @@ mod tests {
         for flag in ["--skip", "--test-threads", "--format", "-Z"] {
             let o = p(&[flag]);
             assert!(o.filters.is_empty() && o.skips.is_empty(), "{flag}");
+            assert_eq!(o.format, None, "{flag}");
             assert_eq!(plan(&o, NAME), Plan::Run, "{flag}");
+        }
+    }
+
+    const PRETTY_ONE: &str = "orchestrator_window: test\n\n1 test, 0 benchmarks\n";
+    const PRETTY_ZERO: &str = "\n0 tests, 0 benchmarks\n";
+
+    #[test]
+    fn format_terse_parses_in_both_forms() {
+        for args in [&["--format", "terse"][..], &["--format=terse"]] {
+            let o = p(args);
+            assert_eq!(o.format.as_deref(), Some("terse"), "{args:?}");
+            assert!(o.is_terse() && o.filters.is_empty(), "{args:?}");
+        }
+    }
+
+    #[test]
+    fn format_json_and_trailing_format_are_not_terse() {
+        assert!(!p(&["--format", "json"]).is_terse());
+        let o = p(&["--list", "--format"]);
+        assert_eq!(o.format, None);
+        assert!(!o.is_terse() && o.filters.is_empty());
+        // A trailing bare `--format` leaves an earlier value in place.
+        assert!(p(&["--format", "terse", "--format"]).is_terse());
+    }
+
+    #[test]
+    fn last_format_wins() {
+        assert!(p(&["--format", "pretty", "--format=terse"]).is_terse());
+        assert!(!p(&["--format=terse", "--format", "pretty"]).is_terse());
+    }
+
+    #[test]
+    fn terse_list_selected_is_exactly_one_line() {
+        for args in [
+            &["--list", "--format", "terse"][..],
+            &["--list", "--format=terse"],
+            &["--list", "-q"],
+            &["--list", "--quiet"],
+            &["--format", "terse", "--list", "orchestrator"],
+        ] {
+            assert_eq!(
+                render_list(&p(args), NAME),
+                "orchestrator_window: test\n",
+                "{args:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn terse_list_not_selected_is_empty() {
+        for args in [
+            &["--list", "--format", "terse", "unrelated"][..],
+            &["--list", "--format", "terse", "--skip", "orchestrator"],
+            &["--list", "--format", "terse", "--exact", "orchestrator"],
+            &["--list", "--ignored", "--format", "terse"],
+            &["--list", "--ignored", "--format=terse"],
+        ] {
+            assert_eq!(render_list(&p(args), NAME), "", "{args:?}");
+        }
+    }
+
+    #[test]
+    fn non_terse_list_is_the_pretty_list() {
+        for args in [
+            &["--list"][..],
+            &["--list", "--format", "pretty"],
+            &["--list", "--format", "json"],
+            &["--list", "--format"],
+        ] {
+            assert_eq!(render_list(&p(args), NAME), PRETTY_ONE, "{args:?}");
+        }
+        for args in [
+            &["--list", "unrelated"][..],
+            &["--list", "--format", "pretty", "unrelated"],
+            &["--list", "--ignored"],
+        ] {
+            assert_eq!(render_list(&p(args), NAME), PRETTY_ZERO, "{args:?}");
         }
     }
 

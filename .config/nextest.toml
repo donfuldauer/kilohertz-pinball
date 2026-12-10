@@ -11,17 +11,6 @@
 # The exact version CI installs (ci.yml NEXTEST_VERSION); older versions refuse this file.
 nextest-version = { required = "0.9.152" }
 
-# The `harness = false` targets of pin_app, pin_render and pin_audio print their test list through
-# crates/pin_testmain, which adds libtest's human summary ("1 test, 0 benchmarks") after the terse
-# `<name>: test` line; nextest rejects any other line. The list wrapper below keeps only the
-# `: test` / `: benchmark` lines (pipefail keeps the binary's exit status). It changes listing only,
-# never how a test runs. Remove it (and this experimental flag) once pin_testmain prints libtest's
-# exact terse format.
-experimental = ["wrapper-scripts"]
-
-[scripts.wrapper.terse-list]
-command = { command-line = ["bash", "-c", "set -o pipefail; \"$0\" \"$@\" | sed -n -e '/: test$/p' -e '/: benchmark$/p'"] }
-
 [test-groups]
 # Tests that open a GPU adapter or an SDL window: one at a time on lavapipe under Xvfb.
 gpu-serial = { max-threads = 1 }
@@ -37,10 +26,6 @@ fail-fast = false
 # Report (never fail) tests that run longer than 60 s; the summary lists them.
 slow-timeout = { period = "60s" }
 final-status-level = "slow"
-
-[[profile.default.scripts]]
-filter = 'package(pin_app) | package(pin_render) | package(pin_audio)'
-list-wrapper = "terse-list"
 
 # gpu-serial: every pin_render test, pin_app's GPU unit tests (`::gpu::` modules of the lib) and
 # pin_app's test binaries that open an adapter or an SDL window (by name: any binary with `gpu`,

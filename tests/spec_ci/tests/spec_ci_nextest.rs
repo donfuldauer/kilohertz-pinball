@@ -583,6 +583,39 @@ fn serial_test_groups_exist_and_are_used() {
     );
 }
 
+/// DECISIONS.md "CI — nextest list wrapper removed": `pin_testmain` prints libtest's exact terse
+/// list, so nextest.toml has no experimental `wrapper-scripts`, no `scripts` table and no
+/// list-wrapper / run-wrapper key under any profile.
+#[test]
+fn nextest_toml_has_no_list_wrapper() {
+    const MSG: &str = "the list wrapper was removed once pin_testmain printed libtest's exact terse list; see DECISIONS.md \"CI — nextest list wrapper removed\"";
+    fn walk(path: &str, v: &toml::Value, bad: &mut Vec<String>) {
+        if let Some(t) = v.as_table() {
+            for (k, child) in t {
+                let here = format!("{path}.{k}");
+                if k == "list-wrapper" || k == "run-wrapper" {
+                    bad.push(here.clone());
+                }
+                walk(&here, child, bad);
+            }
+        } else if let Some(a) = v.as_array() {
+            for (i, child) in a.iter().enumerate() {
+                walk(&format!("{path}[{i}]"), child, bad);
+            }
+        }
+    }
+    let t = nextest_toml();
+    let experimental = t
+        .get("experimental")
+        .map(|e| e.to_string())
+        .unwrap_or_default();
+    assert!(!experimental.contains("wrapper-scripts"), "{MSG}");
+    assert!(t.get("scripts").is_none(), "{MSG}");
+    let mut bad = Vec::new();
+    walk("", &toml::Value::Table(t.clone()), &mut bad);
+    assert!(bad.is_empty(), "wrapper keys {bad:?}: {MSG}");
+}
+
 /// D40 amendment, deliverable 4: the docs. The ci.yml header names nextest, the pr profile and
 /// the DECISIONS entry; DECISIONS.md has the entry with the red-main rule, the slow tier and
 /// the pin; DEVELOPMENT.md documents the local commands and the install.
