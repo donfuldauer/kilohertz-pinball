@@ -91,9 +91,14 @@ the target directory per issue).
   says so.
 * Toolchain: rustc 1.97.0 (CI pins it), clippy, rustfmt, cargo-llvm-cov + llvm-tools, lavapipe
   (`mesa-vulkan-drivers`), Xvfb, SDL3 build headers, .NET 8 SDK (`dotnet`). Do not install other
-  toolchains. Workspace dependency pins live in the root `Cargo.toml`; you may add exact pins under
-  a `# #<N> KP-NNN additions` comment, one line per crate naming your issue. `versions.toml` stays
-  unchanged.
+  toolchains. cargo-nextest is CI's test runner for the Linux `core-tests` and `gpu-tests` jobs,
+  pinned to exactly **0.9.152** (`NEXTEST_VERSION` in `ci.yml`, `nextest-version` in
+  `.config/nextest.toml`); it is not part of the image, and an agent that needs it (a CI or
+  nextest-config change, or to reproduce a CI run) may install it with
+  `cargo install cargo-nextest --locked --version 0.9.152` and says so in its report. Plain
+  `cargo test` stays valid for everything else. Workspace dependency pins live in the root
+  `Cargo.toml`; you may add exact pins under a `# #<N> KP-NNN additions` comment, one line per
+  crate naming your issue. `versions.toml` stays unchanged.
 * Stale-build hazard: when two agents share a target dir and a result contradicts the other's
   report, `touch` the changed sources and rebuild before calling it a defect.
 * GPU tests: `--features gpu-tests` on the render crates, run on lavapipe (`WGPU_BACKEND=vulkan`,
@@ -304,6 +309,15 @@ cargo clippy --manifest-path third_party/lua-src/Cargo.toml --all-targets -- -D 
 cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app   # GPU-free crates
 xvfb-run -a env WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 \
   cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app            # GPU crates, Linux
+# The same sets the way CI runs them (cargo-nextest 0.9.152, config in .config/nextest.toml; see "CI").
+# The default profile is the full set (main and dispatch); `--profile pr` leaves out the slow tier
+# (pull requests). nextest does not run doctests, so `cargo test --doc` runs them.
+cargo nextest run --workspace --exclude pin_render --exclude pin_audio --exclude pin_app                 # full set
+cargo nextest run --profile pr --workspace --exclude pin_render --exclude pin_audio --exclude pin_app    # PR set
+cargo test --doc --workspace --exclude pin_render --exclude pin_audio --exclude pin_app                  # doctests
+cargo nextest run --profile slow --workspace --exclude pin_render --exclude pin_audio --exclude pin_app  # slow tier only
+xvfb-run -a env WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 \
+  cargo nextest run -p pin_render --features gpu-tests -p pin_audio -p pin_app     # GPU crates, Linux, as CI
 cargo test --manifest-path tests/spec_ci/Cargo.toml                                 # workflow conformance
 cargo test --manifest-path third_party/lua-src/Cargo.toml                         # vendored lua-src unit tests (excluded from the workspace)
 # Browser audio (REQ-WEB-022). Prerequisites: node 22, `playwright` resolvable by node (for example
@@ -497,13 +511,30 @@ cancelled (`cancel-in-progress` is false for those events); a pending one waitin
 replaced by a newer run in the same group (workflow, ref and event), so only the newest queued
 run is guaranteed to run.
 
+**Test runner and slow tier** (D40 as amended by DECISIONS.md
+"CI — nextest and main-only slow-test tier (amends D40)"). The Linux `core-tests` and `gpu-tests` jobs run their tests with
+cargo-nextest, pinned to exactly 0.9.152 (`NEXTEST_VERSION` in `ci.yml`; the job fails on any
+other version). nextest runs each test in its own process and test binaries in parallel; its
+configuration is `.config/nextest.toml`: test groups that serialise the tests which must not
+overlap (`gpu-serial`: the tests that open a GPU adapter or a window; `pin-web-bundle-cache`:
+pin_web's shared bundle cache), no retries (a flaky or nondeterministic test fails), no fail-fast.
+nextest does not run doctests, so `core-tests` also runs `cargo test --doc` for the same crate
+set (the GPU crates have no runnable doctests). On pull requests `core-tests` runs the `pr`
+profile, which leaves out the **slow tier**: a short list of long tests in `.config/nextest.toml`,
+each with its measured time and the reason it is not an essential PR guard. Pushes to `main` and
+`workflow_dispatch` run the default profile, the full set. The replay-hash, determinism,
+golden-digest and allocation guards stay on pull requests. A slow-tier regression is found on
+`main` after merge, so a red `main` matters even more: only a PR that fixes or reverts the failing
+run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` (cargo llvm-cov),
+`replay-hash*` and `web-audio-browser` keep `cargo test`.
+
 | Workflow / job | Runs | What it does |
 |---|---|---|
-| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`, except `docs/SPEC.md`, which a compiled test reads), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
+| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`, except `docs/SPEC.md`, which a compiled test reads), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`, `.config/nextest.toml`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
 | `ci.yml` `fmt` | code | `cargo fmt --all --check`, and for `tests/spec_ci`. |
 | `ci.yml` `clippy` / `clippy-cross` | code; cross on main | `cargo clippy --workspace --all-targets -- -D warnings` on Linux; Windows MSVC and macOS arm64 on main. |
-| `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates `cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app`; on Linux also `tests/spec_ci` clippy and tests, and clippy and unit tests of `third_party/lua-src`. |
-| `ci.yml` `gpu-tests` / `gpu-tests-cross` | code and gpu; cross on main | `cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app` with `PIN_REQUIRE_GPU=1`: lavapipe under Xvfb on Linux; WARP (Windows) and Metal (macOS) on main. |
+| `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates (`--workspace --exclude pin_render --exclude pin_audio --exclude pin_app`). Linux: `cargo nextest run --profile pr` on pull requests (slow tier left out) and `cargo nextest run --profile default` (full set) on push and dispatch, then `cargo test --doc` for the doctests; also `tests/spec_ci` clippy and tests, and clippy and unit tests of `third_party/lua-src` (`cargo test`). Windows and macOS (`core-tests-cross`, main only): `cargo test`. |
+| `ci.yml` `gpu-tests` / `gpu-tests-cross` | code and gpu; cross on main | `-p pin_render --features gpu-tests -p pin_audio -p pin_app` with `PIN_REQUIRE_GPU=1`: on Linux `xvfb-run -a cargo nextest run --profile default` on lavapipe (the full set on every event; window and adapter tests serialised in the `gpu-serial` test group); WARP (Windows) and Metal (macOS) `cargo test` on main. |
 | `ci.yml` `replay-hash` / `replay-hash-cross` | code; cross on main | `scripts/ci/replay_hash_assert.sh`: record the fixture for 10 000 ticks, replay it 10 times, fail on any mismatch on that machine and unless the recorded `state_hash` equals the committed x86_64-linux golden `crates/pin_sim/tests/fixtures/replay_table.golden`; `ball_seam_bitident` with its printed `[seam digest]` lines checked (all five `same`). Gates x86_64 Linux on PRs, Windows x86_64 and macOS arm64 on main (D9 reference set). |
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
 | `ci.yml` `web-audio-browser` | PRs touching the `webaudio` paths; every push to `main`; dispatch | REQ-WEB-022 (D43): node 22, Playwright (exact pin, installed under `$RUNNER_TEMP`, found through `NODE_PATH`) and Chromium; builds `pin_web_audio` for `wasm32-unknown-unknown` (release, default flags), clippy on its lib for that target, then `cargo test -p pin_web_audio` with `PIN_REQUIRE_BROWSER=1`, failing if the log shows `SKIPPED wa_browser` or no `PASS`. |
