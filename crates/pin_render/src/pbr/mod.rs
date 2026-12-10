@@ -276,3 +276,6 @@ mod tests {
 
 #[cfg(all(test, feature = "gpu-tests"))]
 mod nmr_gpu_tests;
+
+#[cfg(all(test, feature = "gpu-tests"))]
+mod kinds_gpu_tests;
