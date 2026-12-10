@@ -81,6 +81,7 @@ fn with_replaced_reversed_winding(visuals: &TableVisuals) -> TableVisuals {
         debug_lines: Vec::new(),
         warnings: Vec::new(),
         pitch_deg: visuals.pitch_deg,
+        lamp_sources: Vec::new(),
     }
 }
 
@@ -123,6 +124,7 @@ fn with_opaque_reversed_winding_copies(visuals: &TableVisuals) -> TableVisuals {
         debug_lines: Vec::new(),
         warnings: Vec::new(),
         pitch_deg: visuals.pitch_deg,
+        lamp_sources: Vec::new(),
     }
 }
 
@@ -142,6 +144,7 @@ fn with_double_sided(visuals: &TableVisuals, double_sided: bool) -> TableVisuals
         debug_lines: Vec::new(),
         warnings: Vec::new(),
         pitch_deg: visuals.pitch_deg,
+        lamp_sources: Vec::new(),
     }
 }
 
