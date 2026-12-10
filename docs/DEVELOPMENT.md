@@ -242,7 +242,14 @@ The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (S
 - **Detection.** `GpuContext` registers the device's single device-lost callback; it sets a loss
   flag on the context (`device_lost()`, `device_lost_reason()`, first reason wins). The render
   loop checks it at the top of every iteration and never draws on a lost device. The forced-loss
-  test hook `RenderConfig::force_device_loss` destroys the device and then takes the same path.
+  test hook `RenderConfig::force_device_loss` (and the #242 containment of a caught device-removal
+  panic) destroys the device and then takes the same path: `force_device_loss` waits for the
+  queue with `wait_for_device` (5 s), repeating the wait while the callback is missing, at most
+  3 times (`FORCED_LOSS_WAITS`; a presenter-thread submit that raced the destroy can outlive the
+  first wait), then polls without blocking at most 64 times (`FORCED_LOSS_POLLS`). The flag is
+  never set by hand. While a forced loss is pending and the callback is still missing, the loop
+  polls once per iteration and skips the frame (`frame_blocked`), so a destroyed device never
+  encodes work or creates resources; the iteration still parks.
 - **Dissolving the dead presenter.** The table presenter breaks into its surfaces with
   `AppSurfaces::into_sources`: renderers, menu overlay and GPU timer are dropped (the timer is
   taken first, `take_gpu_timer`), and every surface comes back as a `SurfaceSource` with its window

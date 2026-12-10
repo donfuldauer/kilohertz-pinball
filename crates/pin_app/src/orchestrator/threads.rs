@@ -1374,35 +1374,75 @@ fn recreate_sources(
     }
 }
 
-/// Longest blocking wait after a forced `Device::destroy` for the queue to
-/// drain. wgpu queues the device-lost callback from device maintenance only
-/// once the destroyed device's queue is empty, so the in-flight submissions
-/// must finish first (see DECISIONS "#239 KP-112 — forced loss waits for the
-/// queue").
+/// Longest blocking wait, per wait, after a forced `Device::destroy` for the
+/// queue to drain. wgpu queues the device-lost callback from device
+/// maintenance only once the destroyed device's queue is empty, so the
+/// in-flight submissions must finish first (see DECISIONS "#239 KP-112 —
+/// forced loss waits for the queue"). A wait (`submission_index: None`)
+/// only covers the submissions registered when it started, so a presenter
+/// thread's submit that raced the destroy can outlive it: the wait is
+/// repeated, at most [`FORCED_LOSS_WAITS`] times (DECISIONS "devloss-flake
+/// — forced loss waits until the callback is delivered").
 const FORCED_LOSS_WAIT: std::time::Duration = std::time::Duration::from_secs(5);
 
-/// Fallback non-blocking polls after the [`FORCED_LOSS_WAIT`] wait, should
+/// Most [`FORCED_LOSS_WAIT`] waits after a forced `Device::destroy` while
+/// the device-lost callback is still missing. Once the first wait returned,
+/// every submit that passed wgpu's validity check before the destroy has
+/// registered (a submit holds the device's submission-index lock until it
+/// is tracked) and no new one can pass it, so the second wait's target
+/// covers any straggler; the third is a margin.
+const FORCED_LOSS_WAITS: u32 = 3;
+
+/// Fallback non-blocking polls after the [`FORCED_LOSS_WAIT`] waits, should
 /// the callback still be outstanding.
 const FORCED_LOSS_POLLS: u32 = 64;
 
-/// Destroys `ctx`'s device (the [`RenderConfig::force_device_loss`] hook),
-/// then waits, at most [`FORCED_LOSS_WAIT`], for its submitted work so wgpu
-/// delivers the device-lost callback, then polls it without blocking at
-/// most [`FORCED_LOSS_POLLS`] times while the callback is still missing.
-/// Runs on the render thread only (tests only). The loss itself is never
-/// flagged by hand: a forced loss and a real one take the same callback
-/// path.
+/// Destroys `ctx`'s device (the [`RenderConfig::force_device_loss`] hook,
+/// and the #242 containment of a caught device-removal panic), then lets
+/// wgpu deliver the device-lost callback: it waits for the submitted work,
+/// at most [`FORCED_LOSS_WAIT`] per wait, repeating the wait while the
+/// callback is still missing, at most [`FORCED_LOSS_WAITS`] times, then
+/// polls without blocking at most [`FORCED_LOSS_POLLS`] times. Runs on the
+/// render thread only. The loss itself is never flagged by hand: a forced
+/// loss and a real one take the same callback path. Should the callback
+/// still be missing, the render loop keeps polling and skips the frame
+/// ([`frame_blocked`]).
 fn force_device_loss(ctx: &GpuContext) {
+    force_device_loss_with(ctx, wait_for_device);
+}
+
+/// [`force_device_loss`] with the blocking wait as a parameter (the test
+/// seam: production passes [`wait_for_device`]).
+fn force_device_loss_with(
+    ctx: &GpuContext,
+    mut wait: impl FnMut(&wgpu::Device, std::time::Duration) -> Result<(), wgpu::PollError>,
+) {
     ctx.device().destroy();
-    // A timeout is not fatal: the fallback polls below and the render
-    // loop's per-iteration poll still deliver a late callback.
-    let _ = wait_for_device(ctx.device(), FORCED_LOSS_WAIT);
+    // A timeout is not fatal: the next wait, the fallback polls below and
+    // the render loop's per-iteration poll still deliver a late callback.
+    for _ in 0..FORCED_LOSS_WAITS {
+        if ctx.device_lost() {
+            break;
+        }
+        let _ = wait(ctx.device(), FORCED_LOSS_WAIT);
+    }
     for _ in 0..FORCED_LOSS_POLLS {
         if ctx.device_lost() {
             break;
         }
         let _ = ctx.device().poll(wgpu::PollType::Poll);
     }
+}
+
+/// Whether the render loop skips this iteration's frame (pure): a forced
+/// loss is pending (the device was destroyed by [`force_device_loss`]) and
+/// its device-lost callback has not been delivered (`device_lost` false).
+/// The destroyed device must not encode work or create resources; the
+/// loop's per-iteration poll delivers the late callback, and then the
+/// detection step takes the presenter. Without a pending forced loss the
+/// frame always runs.
+fn frame_blocked(forced_loss_pending: bool, device_lost: bool) -> bool {
+    forced_loss_pending && !device_lost
 }
 
 /// The panic text wgpu-core 30.0.1 produces when a removed device is used
@@ -2193,7 +2233,18 @@ fn render_thread(
         // at `Surface::present` or `Queue::submit`. Such a panic is handled
         // as a device loss; any other panic is re-raised and still ends the
         // render thread.
+        //
+        // A forced loss whose callback is still outstanding skips the frame
+        // (the device is destroyed): the iteration is still counted and
+        // still parks below (`paced` is false).
+        let blocked = frame_blocked(
+            forced_loss_pending,
+            presenter.as_ref().is_some_and(|p| p.ctx().device_lost()),
+        );
         let frame = guarded_frame(|| {
+            if blocked {
+                return (false, false);
+            }
             let mut paced = false;
             let mut presented = false;
             match presenter.as_mut() {
@@ -3245,6 +3296,123 @@ mod tests {
                     g.presented();
                 }
             }
+        }
+    }
+
+    /// devloss-flake (SPEC §4 Subphase 1.4, #239, #242): the render loop
+    /// skips the frame exactly while a forced loss is pending and its
+    /// device-lost callback has not been delivered; with no forced loss
+    /// pending, or once the callback set the flag, the frame runs as before
+    /// (the detection step then takes a lost presenter first).
+    #[test]
+    fn frame_blocked_only_while_forced_loss_unresolved() {
+        assert!(frame_blocked(true, false), "pending, callback missing");
+        assert!(!frame_blocked(true, true), "pending, callback delivered");
+        assert!(!frame_blocked(false, false), "no forced loss");
+        assert!(!frame_blocked(false, true), "real loss, no forced loss");
+    }
+
+    /// Forced device-loss GPU tests (gpu-tests, devloss-flake). The test
+    /// destroys its device, so it builds its own headless context instead
+    /// of sharing one.
+    #[cfg(feature = "gpu-tests")]
+    mod gpu {
+        use super::*;
+
+        /// Invocations per dispatch of [`submit_long_compute`].
+        const INVOCATIONS: u32 = 64 * 256;
+
+        /// Submits one long-running compute workload (an integer hash loop
+        /// per invocation, [`LOOP_ITERS`] iterations, [`DISPATCHES`]
+        /// dispatches) on `ctx`'s queue, so the queue is still busy when the
+        /// device is destroyed right after.
+        fn submit_long_compute(ctx: &GpuContext) {
+            let device = ctx.device();
+            let src = format!(
+                "@group(0) @binding(0) var<storage, read_write> out: array<u32>;\n\
+                 @compute @workgroup_size(64)\n\
+                 fn main(@builtin(global_invocation_id) id: vec3<u32>) {{\n\
+                 var x = id.x;\n\
+                 for (var i = 0u; i < {LOOP_ITERS}u; i++) {{\n\
+                 x = (x ^ (x >> 15u)) * 2246822519u + i;\n\
+                 }}\n\
+                 out[id.x] = x;\n\
+                 }}\n"
+            );
+            let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+                label: Some("devloss long compute"),
+                source: wgpu::ShaderSource::Wgsl(src.into()),
+            });
+            let pipeline = device.create_compute_pipeline(&wgpu::ComputePipelineDescriptor {
+                label: Some("devloss long compute"),
+                layout: None,
+                module: &module,
+                entry_point: Some("main"),
+                compilation_options: Default::default(),
+                cache: None,
+            });
+            let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("devloss long compute out"),
+                size: u64::from(INVOCATIONS) * 4,
+                usage: wgpu::BufferUsages::STORAGE,
+                mapped_at_creation: false,
+            });
+            let bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: None,
+                layout: &pipeline.get_bind_group_layout(0),
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: buffer.as_entire_binding(),
+                }],
+            });
+            let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("devloss long compute"),
+            });
+            {
+                let mut pass = enc.begin_compute_pass(&wgpu::ComputePassDescriptor::default());
+                pass.set_pipeline(&pipeline);
+                pass.set_bind_group(0, &bind, &[]);
+                for _ in 0..DISPATCHES {
+                    pass.dispatch_workgroups(INVOCATIONS / 64, 1, 1);
+                }
+            }
+            ctx.queue().submit([enc.finish()]);
+        }
+
+        /// Hash-loop iterations per invocation of [`submit_long_compute`].
+        const LOOP_ITERS: u32 = 4_000;
+        /// Dispatches in [`submit_long_compute`]'s pass.
+        const DISPATCHES: u32 = 16;
+
+        /// devloss-flake requirement 1 (SPEC §4 Subphase 1.4; #239, #242):
+        /// the forced-loss routine delivers the device-lost callback even
+        /// when its first wait does not cover the queued work (as when a
+        /// presenter thread's submit registers after the wait read its
+        /// target). The injected first wait only polls; the work then still
+        /// runs, so the old single wait plus the non-blocking polls returned
+        /// with no callback. The repeated wait covers it.
+        #[test]
+        fn forced_loss_delivers_callback_after_short_wait() {
+            let Some(ctx) = pin_render::gpu::context_for_tests("forced_loss") else {
+                return;
+            };
+            submit_long_compute(&ctx);
+            let mut waits = 0u32;
+            force_device_loss_with(&ctx, |device, timeout| {
+                waits += 1;
+                if waits == 1 {
+                    // A wait whose target excluded the queued work.
+                    device.poll(wgpu::PollType::Poll).map(|_| ())
+                } else {
+                    wait_for_device(device, timeout)
+                }
+            });
+            assert!(
+                ctx.device_lost(),
+                "the device-lost callback was not delivered after {waits} waits"
+            );
+            let reason = ctx.device_lost_reason().unwrap_or_default();
+            assert!(reason.starts_with("Destroyed"), "loss reason {reason:?}");
         }
     }
 }
