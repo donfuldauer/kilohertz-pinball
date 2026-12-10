@@ -1,0 +1,89 @@
+# cargo-nextest configuration (DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)").
+#
+# Profiles:
+#   default  every test (local runs, agents, and CI on pushes to main and workflow_dispatch).
+#   pr       inherits default and leaves out the slow tier below (CI core-tests on pull requests).
+#   slow     inherits default and runs only the slow tier (local runs).
+#
+# Doctests are not run by nextest: CI runs `cargo test --doc` for the same crate set.
+# tests/spec_ci/tests/spec_ci_nextest.rs checks this file against ci.yml and the docs.
+
+# The exact version CI installs (ci.yml NEXTEST_VERSION); older versions refuse this file.
+nextest-version = { required = "0.9.152" }
+
+[test-groups]
+# Tests that open a GPU adapter or an SDL window: one at a time on lavapipe under Xvfb.
+gpu-serial = { max-threads = 1 }
+# pin_web's spec bundle cache (<CARGO_TARGET_TMPDIR>/spec_web_bundles) is shared by every test
+# process of these binaries and is guarded only by an in-process mutex: one at a time.
+pin-web-bundle-cache = { max-threads = 1 }
+
+[profile.default]
+# Determinism and replay-hash tests must fail, never pass on a retry (R3); flaky tests fail.
+retries = 0
+# Report every failure of the run, as `cargo test --no-fail-fast` would.
+fail-fast = false
+# Report (never fail) tests that run longer than 60 s; the summary lists them.
+slow-timeout = { period = "60s" }
+final-status-level = "slow"
+
+# gpu-serial: every pin_render test, pin_app's GPU unit tests (`::gpu::` modules of the lib) and
+# pin_app's test binaries that open an adapter or an SDL window (by name: any binary with `gpu`,
+# `window`, `render` or `present` in it, plus the listed ones the names do not give away).
+[[profile.default.overrides]]
+filter = '''
+    package(pin_render)
+  | (binary_id(=pin_app) & test(/::gpu::/))
+  | (package(pin_app) & binary(/gpu|window|render|present/))
+  | binary_id(=pin_app::app_menu)
+  | binary_id(=pin_app::app_menu_surfaces)
+  | binary_id(=pin_app::platform_headless)
+  | binary_id(=pin_app::profiler_debug_view)
+  | binary_id(=pin_app::spec_kp011_view)
+  | binary_id(=pin_app::spec_kp019_room_frame)
+  | binary_id(=pin_app::ui_snapshots)
+'''
+test-group = 'gpu-serial'
+
+# pin-web-bundle-cache: the pin_web binaries whose tests share spec_fixtures/support.rs `bundle()`.
+[[profile.default.overrides]]
+filter = 'package(pin_web) & (binary_id(=pin_web::spec_web_alloc) | binary_id(=pin_web::spec_web_hashes) | binary_id(=pin_web::spec_web_loader) | binary_id(=pin_web::spec_web_node))'
+test-group = 'pin-web-bundle-cache'
+
+[profile.pr]
+inherits = "default"
+# The slow tier: left out on pull requests, run on pushes to main and workflow_dispatch (the
+# default profile) and locally with `--profile slow`. Rule: a single test over about 30 s on CI
+# hardware that is neither a replay-hash / determinism / golden-digest guard (R3), a sandbox or
+# parser guard (R11), nor the only PR coverage of its requirement. Times: CI = the binary's
+# `cargo test` time in PR run 48336859886 (4 vCPU); local = the single test under nextest, full
+# set on 4 shared cores (slower than CI). Each entry below, in filter order:
+#
+# drop_reset_escape (pin_sim), all 4 tests: CI 119 s for the binary; local 42 s to 48 s per
+#   test (124 s to 192 s when the grey-box build tools are cold). Gate A1 "a1-glass" regression (balls over the rising drop target stay under the glass).
+#   No REQ ID; not a determinism guard. glass_lid and glass_height (pin_sim) keep the glass on PRs.
+# spec_2_8_kp054_fine_index_matches_legacy_on_random_scenes (pin_tablegen clearance_props):
+#   CI 60 s for the binary (this test is nearly all of it); local 52 s to 72 s. Property test of SPEC 2.8
+#   KP-054 (fine index = legacy grid on random scenes). PRs keep KP-054 through clearance_index
+#   (spec_2_8_kp054_generated_tables_have_identical_verdicts, ..._shipped_tables_...) and the
+#   other four clearance_props tests.
+# spec_fix_2_9_bot_timing (pin_sim), its 1 test: CI 42 s; local 43 s to 46 s (4 worker threads). Bot
+#   skill-ordering regression of fix-2.9-bot-timing; no REQ ID, not a determinism guard.
+#   spec_2_9_bot (expert_outplays_novice_over_fixed_seeds) keeps skill ordering on PRs.
+default-filter = '''
+not (
+    binary_id(=pin_sim::drop_reset_escape)
+  | (binary_id(=pin_tablegen::clearance_props) & test(=spec_2_8_kp054_fine_index_matches_legacy_on_random_scenes))
+  | binary_id(=pin_sim::spec_fix_2_9_bot_timing)
+)
+'''
+
+[profile.slow]
+inherits = "default"
+# Only the slow tier, for local runs (`cargo nextest run --profile slow ...`). The same entries as
+# the `pr` filter above (tests/spec_ci checks that the two agree).
+default-filter = '''
+    binary_id(=pin_sim::drop_reset_escape)
+  | (binary_id(=pin_tablegen::clearance_props) & test(=spec_2_8_kp054_fine_index_matches_legacy_on_random_scenes))
+  | binary_id(=pin_sim::spec_fix_2_9_bot_timing)
+'''
