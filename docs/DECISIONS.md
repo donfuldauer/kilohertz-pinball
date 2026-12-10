@@ -15310,6 +15310,14 @@ issue in a `Refs: #<N>` trailer only (rejected: the number would leave the one-l
 
 **Alternatives:** glTF's `2c − 1` decode (rejected: no exact identity). A second bind group for the new textures (rejected: the downlevel default is 4 bind groups and all four are used). Separate textured pipelines per texture combination (rejected: pipeline count; constant defaults are exact). sRGB views for the data textures (rejected: they would gamma-decode roughness, metallic and normals). Occluding direct light too (rejected: glTF and the brief scope occlusion to indirect light). Following the brief's B = w·cross(N, T) without the mirror sign (rejected for mirrored draws only: wrong relief; identical for every non-mirrored draw).
 
+## CI — coverage legs get a 40-minute timeout (amends "#244 KP-115 — a timed-out non-gating job does not make main red")
+
+**Decision:** Each leg of the `coverage` per-crate matrix in `.github/workflows/ci.yml` gets `timeout-minutes: 40` (was 30). The legs stay non-gating (`continue-on-error: true`) and the bound stays under the repo-wide 45-minute job cap asserted by `spec_ci`. The spec_ci assertion becomes `(1..=40).contains(&t)`.
+
+**Rationale:** Measured `pin_sim` leg times on main are 22-26 minutes (runs 1dc16ab 26m, 9f2b784 23m, c74eaa3 26m, 6901dcc 23m, 64b89c8 22m). On 79c24ea (run 48434845997) that leg hit the 30-minute timeout once, which is runner variance, not a regression: #390 did not touch `pin_sim`. At 30 minutes the headroom was only 4-8 minutes. A 40-minute bound keeps a timeout a non-gating event, as #244 intended, and still leaves 5 minutes under the 45-minute cap.
+
+**Alternatives:** Split `pin_sim`'s leg further (more work; revisit if the leg grows past about 35 minutes). A per-crate timeout expression (rejected: `spec_ci` reads one integer, and one value is simpler). Leave the timeout at 30 (rejected: owner request, and 4-8 minutes of headroom is too little for the observed variance).
+
 ## CI — nextest list wrapper removed (amends "CI — nextest and main-only slow-test tier (amends D40)")
 
 **Decision:** `crates/pin_testmain` prints libtest's exact terse list under `--list --format terse` (and `-q` / `--quiet`, which libtest also lists tersely, observed on a real libtest binary): `<name>: test` for a selected test and nothing at all otherwise (no blank line, no summary); `--list --ignored` selects nothing, so it prints nothing on these targets (they have no ignored tests). Non-terse listing is unchanged (the pretty list with the `N tests, 0 benchmarks` summary). The `terse-list` list wrapper, the experimental `wrapper-scripts` flag and their comment are removed from `.config/nextest.toml`; `tests/spec_ci/tests/spec_ci_nextest.rs` (`nextest_toml_has_no_list_wrapper`) keeps them out. This supersedes item 4 and its evidence paragraph in the entry named above. `-q` / `--quiet` now parse into `Options::quiet` (previously ignored) to match libtest.
