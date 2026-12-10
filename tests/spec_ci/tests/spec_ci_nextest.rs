@@ -115,9 +115,9 @@ fn slow_tier() -> Vec<SlowEntry> {
 /// D40 amendment: nextest is installed at the exact pin in both Linux test jobs, through the
 /// same action, and the run fails unless `cargo nextest --version` is exactly that pin.
 #[test]
-fn nextest_is_installed_at_the_exact_pin_in_core_and_gpu_tests() {
+fn nextest_is_installed_at_the_exact_pin_in_core_gpu_and_gpu_cross_tests() {
     let pin = pinned_nextest();
-    for id in ["core-tests", "gpu-tests"] {
+    for id in ["core-tests", "gpu-tests", "gpu-tests-cross"] {
         let steps = job(id).step_infos();
         let install: Vec<&StepInfo> = steps
             .iter()
@@ -162,7 +162,7 @@ fn nextest_is_installed_at_the_exact_pin_in_core_and_gpu_tests() {
     assert_eq!(required, pin, "nextest.toml nextest-version vs ci.yml pin");
     // No other job installs or runs nextest (cross, coverage, replay-hash, aarch64, web-audio).
     for j in ci().jobs() {
-        if j.id == "core-tests" || j.id == "gpu-tests" {
+        if ["core-tests", "gpu-tests", "gpu-tests-cross"].contains(&j.id.as_str()) {
             continue;
         }
         assert!(
@@ -171,7 +171,7 @@ fn nextest_is_installed_at_the_exact_pin_in_core_and_gpu_tests() {
                     .uses()
                     .iter()
                     .any(|u| u.starts_with("taiki-e/install-action@v2")),
-            "job `{}` must keep cargo test (nextest is for the Linux core-tests and gpu-tests)",
+            "job `{}` must keep cargo test (nextest is for core-tests, gpu-tests and gpu-tests-cross)",
             j.id
         );
     }
@@ -361,6 +361,85 @@ fn gpu_tests_runs_nextest_under_xvfb_with_the_gpu_set() {
         "xvfb",
     ] {
         assert!(gpu.contains(want), "gpu-tests lost `{want}`");
+    }
+}
+
+/// DECISIONS.md "CI — GPU cross-OS leg moves to nextest": `gpu-tests-cross` (Windows WARP, macOS
+/// Metal) builds with `nextest run --no-run` and runs the GPU crates under nextest's default
+/// profile, bounded by the same budget steps, with no `cargo test` and no doctest step.
+#[test]
+fn gpu_cross_runs_gpu_crates_under_nextest() {
+    let j = job("gpu-tests-cross");
+    let steps = j.step_infos();
+    // (i) install step and exact version check.
+    assert_eq!(
+        steps
+            .iter()
+            .filter(|s| s.uses == "taiki-e/install-action@v2"
+                && s.with
+                    == [(
+                        "tool".to_owned(),
+                        "nextest@${{ env.NEXTEST_VERSION }}".to_owned()
+                    )])
+            .count(),
+        1,
+        "one nextest install step"
+    );
+    assert!(
+        steps
+            .iter()
+            .any(|s| s.run.contains("cargo nextest --version")
+                && s.run.contains("\"$nextest\" != \"$NEXTEST_VERSION\"")
+                && s.run.contains(
+                    "::error::cargo-nextest $nextest, expected exactly $NEXTEST_VERSION"
+                )),
+        "exact nextest version check"
+    );
+    // (ii) build and test commands; no cargo test at all.
+    let build = format!("cargo nextest run --no-run {GPU_SET}");
+    let test = format!("cargo nextest run --profile default {GPU_SET}");
+    let at = |cmd: &str| {
+        let hits: Vec<usize> = steps
+            .iter()
+            .enumerate()
+            .filter(|(_, s)| s.run.trim() == cmd)
+            .map(|(i, _)| i)
+            .collect();
+        assert_eq!(hits.len(), 1, "exactly one step runs `{cmd}`");
+        hits[0]
+    };
+    let (b, t) = (at(&build), at(&test));
+    assert!(b < t, "build before test");
+    let script = j.script();
+    assert!(
+        cargo_lines(&script, "test").is_empty(),
+        "gpu-tests-cross has no `cargo test` line"
+    );
+    // (iii) conditions and budget-computed timeouts.
+    let docs = yaml_rust2::YamlLoader::load_from_str(&workflow_text("ci.yml")).unwrap();
+    let raw = &docs[0]["jobs"]["gpu-tests-cross"]["steps"];
+    for (i, budget) in [(b, "build_budget"), (t, "budget")] {
+        assert_eq!(steps[i].condition.as_deref(), Some("runner.os != 'Linux'"));
+        assert_eq!(
+            raw[i]["timeout-minutes"].as_str(),
+            Some(format!("${{{{ fromJSON(steps.{budget}.outputs.minutes) }}}}").as_str())
+        );
+    }
+    // (iv) no doctest step.
+    assert!(
+        cargo_lines(&script, "test")
+            .iter()
+            .all(|l| !l.contains("--doc")),
+        "no `cargo test --doc` in gpu-tests-cross"
+    );
+    // (v) the Linux-only gpu-tests job has no dead non-Linux step.
+    for s in job("gpu-tests").step_infos() {
+        assert_ne!(
+            s.condition.as_deref(),
+            Some("runner.os != 'Linux'"),
+            "gpu-tests step `{}` can never run (Linux-only matrix)",
+            s.name
+        );
     }
 }
 

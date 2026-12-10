@@ -91,7 +91,7 @@ the target directory per issue).
   says so.
 * Toolchain: rustc 1.97.0 (CI pins it), clippy, rustfmt, cargo-llvm-cov + llvm-tools, lavapipe
   (`mesa-vulkan-drivers`), Xvfb, SDL3 build headers, .NET 8 SDK (`dotnet`). Do not install other
-  toolchains. cargo-nextest is CI's test runner for the Linux `core-tests` and `gpu-tests` jobs,
+  toolchains. cargo-nextest is CI's test runner for the Linux `core-tests` and `gpu-tests` jobs and the Windows/macOS `gpu-tests-cross` job,
   pinned to exactly **0.9.152** (`NEXTEST_VERSION` in `ci.yml`, `nextest-version` in
   `.config/nextest.toml`); it is not part of the image, and an agent that needs it (a CI or
   nextest-config change, or to reproduce a CI run) may install it with
@@ -512,7 +512,7 @@ replaced by a newer run in the same group (workflow, ref and event), so only the
 run is guaranteed to run.
 
 **Test runner and slow tier** (D40 as amended by DECISIONS.md
-"CI — nextest and main-only slow-test tier (amends D40)"). The Linux `core-tests` and `gpu-tests` jobs run their tests with
+"CI — nextest and main-only slow-test tier (amends D40)"). The Linux `core-tests` and `gpu-tests` jobs and the Windows/macOS `gpu-tests-cross` job run their tests with
 cargo-nextest, pinned to exactly 0.9.152 (`NEXTEST_VERSION` in `ci.yml`; the job fails on any
 other version). nextest runs each test in its own process and test binaries in parallel; its
 configuration is `.config/nextest.toml`: test groups that serialise the tests which must not
@@ -537,7 +537,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `ci.yml` `fmt` | code | `cargo fmt --all --check`, and for `tests/spec_ci`. |
 | `ci.yml` `clippy` / `clippy-cross` | code; cross on main | `cargo clippy --workspace --all-targets -- -D warnings` on Linux; Windows MSVC and macOS arm64 on main. |
 | `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates (`--workspace --exclude pin_render --exclude pin_audio --exclude pin_app`). Linux: `cargo nextest run --profile pr` on pull requests (slow tier left out) and `cargo nextest run --profile default` (full set) on push and dispatch, then `cargo test --doc` for the doctests; also `tests/spec_ci` clippy and tests, and clippy and unit tests of `third_party/lua-src` (`cargo test`). Windows and macOS (`core-tests-cross`, main only): `cargo test`. |
-| `ci.yml` `gpu-tests` / `gpu-tests-cross` | code and gpu; cross on main | `-p pin_render --features gpu-tests -p pin_audio -p pin_app` with `PIN_REQUIRE_GPU=1`: on Linux `xvfb-run -a cargo nextest run --profile default` on lavapipe (the full set on every event; window and adapter tests serialised in the `gpu-serial` test group); WARP (Windows) and Metal (macOS) `cargo test` on main. |
+| `ci.yml` `gpu-tests` / `gpu-tests-cross` | code and gpu; cross on main | `-p pin_render --features gpu-tests -p pin_audio -p pin_app` with `PIN_REQUIRE_GPU=1`: on Linux `xvfb-run -a cargo nextest run --profile default` on lavapipe (the full set on every event; window and adapter tests serialised in the `gpu-serial` test group); WARP (Windows) and Metal (macOS) `cargo nextest run --profile default` on main (the full set, no doc step because the three crates have no doctests; the build step `cargo nextest run --no-run` and the test step keep their budgets and timeouts). |
 | `ci.yml` `replay-hash` / `replay-hash-cross` | code; cross on main | `scripts/ci/replay_hash_assert.sh`: record the fixture for 10 000 ticks, replay it 10 times, fail on any mismatch on that machine and unless the recorded `state_hash` equals the committed x86_64-linux golden `crates/pin_sim/tests/fixtures/replay_table.golden`; `ball_seam_bitident` with its printed `[seam digest]` lines checked (all five `same`). Gates x86_64 Linux on PRs, Windows x86_64 and macOS arm64 on main (D9 reference set). |
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
 | `ci.yml` `web-audio-browser` | PRs touching the `webaudio` paths; every push to `main`; dispatch | REQ-WEB-022 (D43): node 22, Playwright (exact pin, installed under `$RUNNER_TEMP`, found through `NODE_PATH`) and Chromium; builds `pin_web_audio` for `wasm32-unknown-unknown` (release, default flags), clippy on its lib for that target, then `cargo test -p pin_web_audio` with `PIN_REQUIRE_BROWSER=1`, failing if the log shows `SKIPPED wa_browser` or no `PASS`. |
