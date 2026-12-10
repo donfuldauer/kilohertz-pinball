@@ -19,11 +19,11 @@ Antigravity sessions without GitHub MCP tools, use the official `gh` CLI (`gh is
 `gh run`, `gh api`) for every GitHub step below, keeping explicit paging on `search/issues` when
 `--paginate` is blocked (PROCESS.md P1 "Working with GitHub").
 
-**Labels (Claude Code).** Every label change below, adding or removing, is one call to
+**Labels (Claude Code).** Scheduled cloud sessions have no GitHub MCP tools, so `issue_write` is
+not available there. Every label change below, adding or removing, is one call to
 `python3 scripts/issue_labels.py <n> +<label> … -<label> … [--skip-if <label> …]`. It reads the
-current list and writes the whole new one with a single `PUT`, never a `DELETE`, so it is not refused
-in an unattended session. Never hand-build a `gh api -X DELETE …/labels/…` or label-list `PUT` call
-instead (settings deny `DELETE`, and a hand-built workaround is refused as well). Where a step below
+current list and writes the whole new one with a single `PUT`, never a `DELETE` (settings deny
+`gh api -X DELETE *`). Do not hand-build label `DELETE` or `PUT` calls instead. Where a step below
 says `issue_write` or `gh issue edit`, that is the other harnesses' equivalent. If the script is
 refused anyway, skip that label step, record it in the RUN_LOG row and carry on; never retry it
 another way.
