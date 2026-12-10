@@ -615,6 +615,10 @@ fn settings(
                             ui.label(egui::RichText::new("Advanced · audio").strong().weak());
                             ui.end_row();
                         }
+                        if *row == SettingRow::TableCameraPreset {
+                            ui.label(egui::RichText::new("This table").strong().weak());
+                            ui.end_row();
+                        }
                         let mut label = egui::RichText::new(row.label());
                         if focus == r {
                             label = label.background_color(FOCUS_FILL).strong();
@@ -623,7 +627,7 @@ fn settings(
                         if scroll && focus == r {
                             resp.scroll_to_me(None);
                         }
-                        setting_control(ui, *row, r, cfg, out);
+                        setting_control(ui, *row, r, cfg, &state.setting_text(*row), out);
                         ui.end_row();
                     }
                 });
@@ -635,6 +639,7 @@ fn setting_control(
     row: SettingRow,
     r: usize,
     cfg: &AppConfig,
+    text: &str,
     out: &mut Vec<MenuInput>,
 ) {
     if let (Some(range), Some(mut v)) = (row.range(), row.number(cfg)) {
@@ -661,7 +666,7 @@ fn setting_control(
         }
     } else if row == SettingRow::Wireframe {
         let mut on = cfg.wireframe;
-        if ui.checkbox(&mut on, row.value_text(cfg)).changed() {
+        if ui.checkbox(&mut on, text).changed() {
             out.push(MenuInput::FocusRow(r));
             out.push(MenuInput::Set(SettingChange::Wireframe(on)));
         }
@@ -671,7 +676,7 @@ fn setting_control(
                 out.push(MenuInput::FocusRow(r));
                 out.push(MenuInput::Left);
             }
-            ui.label(row.value_text(cfg));
+            ui.label(text);
             if ui.small_button(">").clicked() {
                 out.push(MenuInput::FocusRow(r));
                 out.push(MenuInput::Right);

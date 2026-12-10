@@ -24,6 +24,17 @@
 //! [`MAX_DEVICE_REBUILD_ATTEMPTS`] per loss, each logged; after the last
 //! failure the thread stops presenting and sets
 //! [`StatsSnapshot::gpu_error`].
+//!
+//! Camera (issue #101, SPEC §7.2 REQ-CAM-002, REQ-CAM-006): with
+//! [`RenderConfig::camera_select`] and a table, the render thread drives
+//! the PBR playfield through a [`CameraRig`] (built from the table's plan
+//! bounds and pitch and, until a table supplies its own cabinet, the default
+//! cabinet preset). The main thread's latest selection
+//! ([`CameraShare::select`]) is taken once per loop iteration and becomes
+//! the rig's preset (an eased blend of `CameraRig::TRANSITION_MS` of tick
+//! time); the rig follows the snapshot each playfield frame draws. The
+//! selection outlives a device-loss rebuild: the rebuilt presenter gets a
+//! new rig on the last selected preset.
 
 use super::audio::{AUDIO_BLOCK_FRAMES, AudioEngine, AudioSink, NullSink, RegisteredSound};
 use super::gpu_timer::GpuFrameTimer;
@@ -34,7 +45,7 @@ use super::present::{
 };
 use super::table::{DisplayCommand, FlipperOutline};
 use super::trace::{FrameTraceWriter, SimTraceWriter};
-use super::view::{TableRenderOptions, TableVisuals};
+use super::view::{CameraPreset, CameraRig, MachineFrame, TableRenderOptions, TableVisuals};
 use super::{HybridTimer, SimClock, SimLoop};
 use crate::profiler::{
     CommandQueueOverflows, FrameRateMeter, HudRates, LoopProfiler, PresentProfiler, ProfiledSim,
@@ -53,9 +64,9 @@ use pin_render::gpu::{
     recreate_surface, wait_for_device, wgpu,
 };
 use pin_render::topology::{SurfaceRole, WindowEvent, WindowEventKind};
-use std::sync::Arc;
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicBool, AtomicU8, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex};
 use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
@@ -170,6 +181,13 @@ pub struct RenderConfig {
     /// [`MenuOverlay`](crate::ui::MenuOverlay). `None` (default), or a
     /// closed menu: frames unchanged.
     pub menu: Option<crate::ui::MenuShare>,
+    /// The playfield camera selection (issue #101, SPEC §7.2 REQ-CAM-002):
+    /// `Some` makes the render thread draw a loaded table through a
+    /// [`CameraRig`] and switch it to each preset the main thread
+    /// [`select`](CameraShare::select)s (put the initial preset in before
+    /// the thread starts). `None` (default): the renderer keeps its own
+    /// camera and frames are unchanged. The debug view ignores it.
+    pub camera_select: Option<CameraShare>,
     /// Test hook (default `None`, #133): while it is `Some` and the flag
     /// reads true at the top of a render-loop iteration with a GPU
     /// presenter, the render thread clears it, destroys its current device
@@ -291,9 +309,126 @@ impl Default for RenderConfig {
             hud: None,
             latency_trace: None,
             menu: None,
+            camera_select: None,
             force_device_loss: None,
             inject_present_panic: None,
         }
+    }
+}
+
+/// A latest-wins mailbox carrying the selected playfield camera preset from
+/// the main thread to the render thread (issue #101, SPEC §7.2
+/// REQ-CAM-002). Selections are absolute, so only the newest matters: a
+/// [`select`](Self::select) replaces an untaken one. Cheap to clone; every
+/// clone is the same slot. The mutex is held only to swap an `Option` and
+/// is locked by the main and render threads only, never by the sim thread
+/// (R4); a poisoned mutex is used as is (never a panic).
+#[derive(Clone, Debug, Default)]
+pub struct CameraShare {
+    slot: Arc<Mutex<Option<CameraPreset>>>,
+}
+
+impl CameraShare {
+    /// An empty slot.
+    #[must_use]
+    pub fn new() -> CameraShare {
+        CameraShare::default()
+    }
+
+    /// Puts `preset` in the slot, replacing an untaken selection.
+    pub fn select(&self, preset: CameraPreset) {
+        match self.slot.lock() {
+            Ok(mut g) => *g = Some(preset),
+            Err(p) => *p.into_inner() = Some(preset),
+        }
+    }
+
+    /// The selection made since the last `take` (emptying the slot), if any.
+    pub fn take(&self) -> Option<CameraPreset> {
+        match self.slot.lock() {
+            Ok(mut g) => g.take(),
+            Err(p) => p.into_inner().take(),
+        }
+    }
+}
+
+/// The render thread's side of the camera selection: the share, the last
+/// selected preset (kept across presenter rebuilds) and the table's
+/// machine frame (built once). GPU-free.
+struct CameraSelection {
+    share: CameraShare,
+    preset: CameraPreset,
+    /// `None` until the first rig is wanted; `Some(None)` when the frame
+    /// could not be built (no rig, logged once).
+    frame: Option<Option<MachineFrame>>,
+}
+
+impl CameraSelection {
+    fn new(share: CameraShare) -> CameraSelection {
+        CameraSelection {
+            share,
+            preset: CameraPreset::Standard,
+            frame: None,
+        }
+    }
+
+    /// Takes the latest selection: `Some(preset)` when one was made since
+    /// the last poll (then also the remembered preset).
+    fn poll(&mut self) -> Option<CameraPreset> {
+        let p = self.share.take()?;
+        self.preset = p;
+        Some(p)
+    }
+
+    /// A rig on the remembered preset at `size` (pixels; a zero size gives
+    /// a 16:9 aspect until the first frame sets the real one) for the table
+    /// whose plan bounds are `plan` and pitch `pitch_deg`. The machine frame
+    /// is built on the first call (later calls reuse it) with the default
+    /// cabinet preset; `None` (with one stderr line) when that preset is
+    /// unavailable.
+    fn rig(
+        &mut self,
+        plan: ([f32; 2], [f32; 2]),
+        pitch_deg: f32,
+        size: (u32, u32),
+    ) -> Option<CameraRig> {
+        let frame = *self.frame.get_or_insert_with(|| {
+            match pin_core::schema::cabinet::CabinetGeometry::default_preset() {
+                Ok(cabinet) => Some(MachineFrame::from_table(plan, pitch_deg, &cabinet)),
+                Err(e) => {
+                    eprintln!("pin_app: camera presets unavailable (default cabinet: {e})");
+                    None
+                }
+            }
+        });
+        let aspect = if size.0 > 0 && size.1 > 0 {
+            size.0 as f32 / size.1 as f32
+        } else {
+            16.0 / 9.0
+        };
+        frame.map(|f| CameraRig::new(f, self.preset, aspect))
+    }
+}
+
+/// Once per render-loop iteration: applies the latest camera selection to
+/// a table presenter and gives a table presenter without a rig one (at
+/// start-up and after a device-loss rebuild).
+fn apply_camera_selection(
+    sel: &mut CameraSelection,
+    table: Option<&TableVisuals>,
+    surfaces: Option<&mut AppSurfaces>,
+) {
+    let selected = sel.poll();
+    let (Some(table), Some(s)) = (table, surfaces) else {
+        return;
+    };
+    if s.camera_rig().is_none() {
+        let size = s.playfield_size().unwrap_or((0, 0));
+        if let Some(rig) = sel.rig(table.plan_bounds(), table.pitch_deg, size) {
+            s.set_camera_rig(rig);
+        }
+    } else if let Some(p) = selected {
+        s.select_camera(p);
     }
 }
 
@@ -1956,9 +2091,11 @@ fn render_thread(
         hud,
         mut latency_trace,
         menu,
+        camera_select,
         force_device_loss: force_loss,
         inject_present_panic,
     } = cfg;
+    let mut camera_select = camera_select.map(CameraSelection::new);
     // The HUD is drawn by the playfield's table renderer (or, in the debug
     // view, by `DebugViewHooks`), only when a reader is configured
     // (`--profiler-hud`): default frames are unchanged.
@@ -2227,6 +2364,15 @@ fn render_thread(
                     }
                 }
             }
+        }
+        // The camera selection (#101): the playfield of the table presenter
+        // only; the debug view keeps its camera.
+        if let Some(sel) = camera_select.as_mut() {
+            let surfaces = match presenter.as_mut() {
+                Some(Presenter::Table(_, s)) => Some(s),
+                _ => None,
+            };
+            apply_camera_selection(sel, table.as_deref(), surfaces);
         }
         // The frame, under the unwind guard (#242): wgpu-core 30.0.1 panics
         // (`Result::unwrap()` on `Err(Lost)`) when a removed device is used
@@ -3238,6 +3384,65 @@ mod tests {
     }
 
     /// #242 seam: distinct constants, `None` by default.
+    /// #101 SPEC §7.2 REQ-CAM-002: `CameraShare` is a latest-wins slot
+    /// shared by its clones; `take` empties it; a poisoned mutex still
+    /// works.
+    #[test]
+    fn req_cam_002_camera_share_latest_wins() {
+        let s = CameraShare::new();
+        assert_eq!(s.take(), None);
+        s.select(CameraPreset::TopDown);
+        s.clone().select(CameraPreset::FollowWide);
+        assert_eq!(s.take(), Some(CameraPreset::FollowWide));
+        assert_eq!(s.clone().take(), None);
+        assert!(RenderConfig::default().camera_select.is_none());
+        let poisoned = s.clone();
+        let _ = std::thread::spawn(move || {
+            let _g = poisoned.slot.lock().unwrap();
+            panic!("poison the camera slot");
+        })
+        .join();
+        assert!(s.slot.is_poisoned());
+        s.select(CameraPreset::Cabinet);
+        assert_eq!(s.take(), Some(CameraPreset::Cabinet));
+        assert_eq!(s.take(), None);
+    }
+
+    /// #101 REQ-CAM-002 / REQ-CAM-006: the render thread's selection
+    /// remembers the last preset (for a rebuilt presenter), reports each
+    /// new selection once, and builds rigs on it from tick time only.
+    #[test]
+    fn req_cam_002_camera_selection_remembers_the_preset() {
+        let share = CameraShare::new();
+        let mut sel = CameraSelection::new(share.clone());
+        assert_eq!(sel.poll(), None);
+        let plan = ([0.0, 0.0], [0.52, 1.07]);
+        let rig = sel.rig(plan, 6.5, (0, 0)).expect("default cabinet");
+        assert_eq!(rig.preset(), CameraPreset::Standard);
+        assert!((rig.aspect() - 16.0 / 9.0).abs() < 1e-6);
+        share.select(CameraPreset::HighOverhead);
+        share.select(CameraPreset::FlipperZone);
+        assert_eq!(sel.poll(), Some(CameraPreset::FlipperZone));
+        assert_eq!(sel.poll(), None);
+        // A rebuilt presenter gets the remembered preset, at its size.
+        let rig = sel.rig(plan, 6.5, (300, 600)).expect("frame reused");
+        assert_eq!(rig.preset(), CameraPreset::FlipperZone);
+        assert!((rig.aspect() - 0.5).abs() < 1e-6);
+        // Same frame both times (built once).
+        let again = sel.rig(([0.0, 0.0], [9.0, 9.0]), 0.0, (1, 1)).unwrap();
+        assert_eq!(again.frame(), rig.frame());
+        // Deterministic: the same tick sequence gives the same camera.
+        let mut a = sel.rig(plan, 6.5, (640, 360)).unwrap();
+        let mut b = sel.rig(plan, 6.5, (640, 360)).unwrap();
+        a.set_preset(CameraPreset::TopDown);
+        b.set_preset(CameraPreset::TopDown);
+        for t in [10u64, 10, 50, 400] {
+            a.update(t, &[]);
+            b.update(t, &[]);
+        }
+        assert_eq!(a.camera(), b.camera());
+    }
+
     #[test]
     fn inject_present_panic_seam_defaults() {
         let v = [

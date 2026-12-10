@@ -23,6 +23,13 @@
 //! * [`overlay`]: [`MenuOverlay`], the menu painted over the playfield on
 //!   the render thread.
 //!
+//! Camera (issue #101, SPEC §7.2 REQ-CAM-002): the Display panel's
+//! "Camera" row cycles the fourteen [`CameraPreset`]s by name and "Camera
+//! (this table)" edits the current table's override
+//! ([`AppConfig::camera_overrides`]); the camera keys and buttons act on the
+//! same settings through [`MenuController::apply`] (also while the menu is
+//! closed), so the menu, the keys and `config.toml` always agree.
+//!
 //! Wiring (issue #84): the platform's
 //! [`EventForwarder`](crate::platform::EventForwarder) owns the
 //! [`MenuController`] and maps `Esc` ([`is_menu_toggle_key`]) and the
@@ -56,16 +63,17 @@ pub use app::{
 pub use config::{
     AUTO_PROFILE, AppConfig, AudioConfig, CONFIG_FILE, CalibrationConfig, CameraPreset, ConfigLoad,
     ConfigWarning, DEFAULT_DECODED_BUDGET_MIB, DEFAULT_TELEMETRY_ENDPOINT, DisplayMode, DofConfig,
-    MAX_CONFIG_BYTES, MAX_DECODED_BUDGET_MIB, MAX_ENDPOINT_BYTES, MIN_DECODED_BUDGET_MIB,
-    NudgeCalibration, PipConfig, PipCorner, PlungerCalibration, ScoreDisplayKind, StagingMode,
-    TelemetryConfig,
+    MAX_CAMERA_OVERRIDES, MAX_CONFIG_BYTES, MAX_DECODED_BUDGET_MIB, MAX_ENDPOINT_BYTES,
+    MAX_TABLE_ID_BYTES, MIN_DECODED_BUDGET_MIB, NudgeCalibration, PipConfig, PipCorner,
+    PlungerCalibration, ScoreDisplayKind, StagingMode, TelemetryConfig, is_override_table_id,
 };
 pub use live::{InputMonitor, MAX_INPUT_SOURCES, PlungerReading};
 pub use menu::{
-    InputRoute, LoadRefusal, MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE, MENU_TOGGLE_BUTTON,
-    MENU_TOGGLE_SCANCODE, MenuInput, MenuState, NumericRange, Panel, SettingChange, SettingRow,
-    TableLoadState, UiCommand, cabinet_menu_input, default_profile_choices, is_menu_rescan_button,
-    is_menu_rescan_key, is_menu_toggle_button, is_menu_toggle_key,
+    GLOBAL_CAMERA_LABEL, InputRoute, LoadRefusal, MENU_RESCAN_BUTTON, MENU_RESCAN_SCANCODE,
+    MENU_TOGGLE_BUTTON, MENU_TOGGLE_SCANCODE, MenuInput, MenuState, NumericRange, Panel,
+    SettingChange, SettingRow, TableLoadState, UiCommand, cabinet_menu_input,
+    default_profile_choices, is_menu_rescan_button, is_menu_rescan_key, is_menu_toggle_button,
+    is_menu_toggle_key,
 };
 pub use overlay::{
     MENU_PIXELS_PER_POINT, MenuDebugHooks, MenuFrames, MenuOverlay, menu_overlay_for,

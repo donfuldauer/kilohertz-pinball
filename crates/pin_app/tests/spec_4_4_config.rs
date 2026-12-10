@@ -605,7 +605,7 @@ fn arb_config() -> impl Strategy<Value = AppConfig> {
                 c.backglass_pip.width_fraction = at(SettingRow::BackglassPipWidth, w1);
                 c.score_pip.width_fraction = at(SettingRow::ScorePipWidth, w2);
                 c.camera_preset = [
-                    CameraPreset::Desktop,
+                    CameraPreset::Standard,
                     CameraPreset::Cabinet,
                     CameraPreset::TopDown,
                 ][cam];

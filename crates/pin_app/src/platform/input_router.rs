@@ -15,6 +15,14 @@
 //!   other event arrives). Analog axes (triggers, thumbstick nudge) pass
 //!   through the profile's axis mapping.
 //! * A disconnected gamepad releases everything it held (and only that).
+//! * Camera keys and buttons (SPEC §7.2 REQ-CAM-002: `F1`–`F12`, `V`, `B`,
+//!   D-pad right/left; [`camera_key_action`], [`camera_button_action`]) are
+//!   consumed before any device profile is consulted: a non-repeat press
+//!   records a [`CameraAction`] for [`InputRouter::take_camera_action`]
+//!   (a FIFO of [`CAMERA_ACTION_CAPACITY`]; when full the newest is
+//!   dropped); releases and repeats are ignored. They never produce a
+//!   cabinet event, never touch [`HeldInputs`] and never nudge, whatever
+//!   the profile binds.
 //!
 //! Devices are numbered for [`source_id`]: the keyboard is
 //! [`KEYBOARD_DEVICE`], a connected gamepad gets the lowest free number from
@@ -25,6 +33,9 @@
 //! mapper (allocates, main thread only).
 
 use super::held_inputs::{HeldInputs, RAW_AXIS, RAW_BUTTON, RAW_KEY, source_id};
+use super::keymap::{
+    CAMERA_ACTION_CAPACITY, CameraAction, camera_button_action, camera_key_action,
+};
 use arrayvec::ArrayVec;
 use pin_core::input::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use pin_input::{
@@ -136,6 +147,8 @@ pub struct InputRouter {
     nudge_out: [f32; 2],
     pending: ArrayVec<Pending, MAX_PENDING>,
     stats: RouterStats,
+    /// Camera actions not yet taken (oldest first).
+    camera: ArrayVec<CameraAction, CAMERA_ACTION_CAPACITY>,
 }
 
 impl Default for InputRouter {
@@ -162,6 +175,7 @@ impl InputRouter {
             nudge_out: [0.0; 2],
             pending: ArrayVec::new(),
             stats: RouterStats::default(),
+            camera: ArrayVec::new(),
         }
     }
 
@@ -322,6 +336,25 @@ impl InputRouter {
         self.stats
     }
 
+    /// The oldest camera action recorded since the last call (SPEC §7.2
+    /// REQ-CAM-002), `None` when there is none. Actions come from non-repeat
+    /// presses of camera keys ([`key`](Self::key)) and gamepad camera
+    /// buttons ([`button`](Self::button)); at most
+    /// [`CAMERA_ACTION_CAPACITY`] are kept (a newer one is dropped while
+    /// full). Does not allocate.
+    pub fn take_camera_action(&mut self) -> Option<CameraAction> {
+        if self.camera.is_empty() {
+            None
+        } else {
+            Some(self.camera.remove(0))
+        }
+    }
+
+    /// Records `action` (dropped when the FIFO is full).
+    fn record_camera(&mut self, action: CameraAction) {
+        let _ = self.camera.try_push(action);
+    }
+
     /// The pad of `which`, routing an unknown gamepad on the generic
     /// profile (an event can precede `GamepadAdded` handling).
     fn pad_index(&mut self, which: u32) -> Option<usize> {
@@ -416,7 +449,11 @@ impl InputRouter {
         }
     }
 
-    /// A key changed state (`scancode` = `SDL_Scancode`).
+    /// A key changed state (`scancode` = `SDL_Scancode`). A camera key
+    /// ([`camera_key_action`]) is consumed here: a press records its
+    /// [`CameraAction`], a release does nothing, and neither calls `out`.
+    /// Call it for non-repeat events only ([`route`](Self::route) skips
+    /// repeats).
     pub fn key(
         &mut self,
         ts_ns: u64,
@@ -424,6 +461,12 @@ impl InputRouter {
         pressed: bool,
         out: &mut impl FnMut(InputEvent),
     ) {
+        if let Some(action) = camera_key_action(scancode) {
+            if pressed {
+                self.record_camera(action);
+            }
+            return;
+        }
         self.flush_pending(ts_ns, out);
         let raw = RawInput::Key(scancode);
         if let Some(ev) = self.keyboard.key(ts_ns, scancode, pressed)
@@ -437,7 +480,10 @@ impl InputRouter {
         }
     }
 
-    /// A button of gamepad `which` changed state.
+    /// A button of gamepad `which` changed state. A camera button
+    /// ([`camera_button_action`]) is consumed here, before the pad's
+    /// profile: a press records its [`CameraAction`], a release does
+    /// nothing, and neither calls `out`.
     pub fn button(
         &mut self,
         ts_ns: u64,
@@ -446,6 +492,12 @@ impl InputRouter {
         pressed: bool,
         out: &mut impl FnMut(InputEvent),
     ) {
+        if let Some(action) = camera_button_action(b) {
+            if pressed {
+                self.record_camera(action);
+            }
+            return;
+        }
         self.flush_pending(ts_ns, out);
         let Some(i) = self.pad_index(which) else {
             return;

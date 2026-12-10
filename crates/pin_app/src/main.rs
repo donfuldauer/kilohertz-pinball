@@ -112,11 +112,11 @@ use pin_app::orchestrator::trace::{
     CollectedTrace, FlipperBindings, TraceCollector, latency_trace, summary_line,
 };
 use pin_app::orchestrator::{
-    AudioConfig, AudioSink, AudioStats, ClosePolicy, DeviceStream, DropMonitor, IoReply, IoRequest,
-    IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RunExit, RunLimits, StatsSnapshot,
-    TableRenderOptions, TelemetryFeed, TelemetryFeedStats, TelemetryLink, TelemetryReport, Threads,
-    ThreadsConfig, load_app_table_with_budget, open_telemetry, parse_telemetry_endpoint,
-    run_headless, run_headless_table, spawn_threads, ssf_playfield_mm,
+    AudioConfig, AudioSink, AudioStats, CameraShare, ClosePolicy, DeviceStream, DropMonitor,
+    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RunExit, RunLimits,
+    StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats, TelemetryLink,
+    TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget, open_telemetry,
+    parse_telemetry_endpoint, run_headless, run_headless_table, spawn_threads, ssf_playfield_mm,
 };
 use pin_app::platform::rumble::{RumbleCommand, RumbleDriver, RumbleOutput};
 use pin_app::platform::{
@@ -1024,15 +1024,27 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
 
 /// Applies a settings change from the menu (issue #84): live where the app
 /// can (the input profile replaces the keyboard router, first releasing
-/// everything the old one holds at the current SDL time), otherwise one stderr line saying when
-/// it applies ([`AppSetting::timing`]).
+/// everything the old one holds at the current SDL time; the camera preset
+/// in effect for the current table goes to the render thread through
+/// `camera`, #101), otherwise one stderr line saying when it applies
+/// ([`AppSetting::timing`]).
 fn apply_config_change(
     platform: &Platform,
     forwarder: &mut EventForwarder,
+    camera: &CameraShare,
     applied: &mut AppConfig,
     new: AppConfig,
 ) {
     for s in changed_settings(applied, &new) {
+        if s == AppSetting::CameraPreset {
+            // The menu's settings are `new`; its current table picks the
+            // override (SPEC §7.2 REQ-CAM-002).
+            let effective = forwarder
+                .menu()
+                .and_then(MenuController::current_table)
+                .map_or(new.camera_preset, |id| new.camera_for(id));
+            camera.select(effective.to_view());
+        }
         if s == AppSetting::InputProfile {
             let router = keyboard_router(&new.input_profile).unwrap_or_else(|e| {
                 eprintln!("pin_app: config: {e}");
@@ -1136,6 +1148,7 @@ fn engine_config(
     gpu: Option<RenderGpu>,
     sink: Box<dyn AudioSink>,
     menu: MenuShare,
+    camera: CameraShare,
     wireframe: bool,
     o: &EngineOptions,
 ) -> (ThreadsConfig, Engine) {
@@ -1148,6 +1161,7 @@ fn engine_config(
             ..TableRenderOptions::default()
         },
         menu: Some(menu),
+        camera_select: Some(camera),
         ..RenderConfig::default()
     };
     let mut profiler = None;
@@ -1377,6 +1391,7 @@ struct SwapContext<'a> {
     platform: &'a Platform,
     guards: &'a [WindowGuard],
     menu_share: &'a MenuShare,
+    camera_share: &'a CameraShare,
     headless: bool,
     options: &'a EngineOptions,
 }
@@ -1423,8 +1438,9 @@ fn stop_for_swap(
 /// close was pending ([`Swap::Closed`]: nothing is started), re-points the forwarder at fresh
 /// input and window rings, recreates the surfaces on the same windows and
 /// a fresh device stream, and starts the engine for `app` from tick 0 with
-/// the current `wireframe` setting. The menu (in the forwarder) and the
-/// windows persist.
+/// the current `wireframe` setting and the camera preset `camera` (the one
+/// in effect for the new table, selected once the old render thread is
+/// gone, #101). The menu (in the forwarder) and the windows persist.
 ///
 /// # Errors
 /// A thread join error of the old engine (the run then ends with it, as at
@@ -1435,6 +1451,7 @@ fn swap_table(
     old: Threads,
     mut app: LoadedApp,
     wireframe: bool,
+    camera: pin_app::orchestrator::CameraPreset,
     forwarder: &mut EventForwarder,
     audio_device: &mut Option<DeviceStream>,
     cabinet: &mut Cabinet,
@@ -1455,6 +1472,8 @@ fn swap_table(
     let gpu = render_gpu(cx.platform, cx.guards, cx.options.vrr)?;
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
+    // The old render thread is joined: the new one takes this first.
+    cx.camera_share.select(camera);
     let (mut cfg, engine) = engine_config(
         Some(app),
         input_rx,
@@ -1462,6 +1481,7 @@ fn swap_table(
         gpu,
         sink,
         cx.menu_share.clone(),
+        cx.camera_share.clone(),
         wireframe,
         cx.options,
     );
@@ -1662,6 +1682,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
         InputRouter::new()
     }));
     let menu_share = MenuShare::new();
+    // The table being played picks its camera override (#101); the render
+    // thread takes the preset in effect before its first frame.
+    menu.set_current_table(table.as_ref().map(|t| t.manifest.meta.id.clone()));
+    let camera_share = CameraShare::new();
+    camera_share.select(menu.effective_camera().to_view());
     menu.set_share(menu_share.clone());
     if browser.is_some() {
         // The table browser: menu loads and rescans go to the I/O worker,
@@ -1699,6 +1724,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
         gpu,
         sink,
         menu_share.clone(),
+        camera_share.clone(),
         applied.wireframe,
         &options,
     );
@@ -1725,7 +1751,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
             if let Some((_, worker)) = &browser {
                 worker.set_decoded_budget_bytes(new.audio.decoded_budget_bytes());
             }
-            apply_config_change(&platform, &mut forwarder, &mut applied, new);
+            apply_config_change(&platform, &mut forwarder, &camera_share, &mut applied, new);
         }
         if let Some(n) = input_drops.check(forwarder.stats().input_dropped) {
             eprintln!(
@@ -1766,6 +1792,13 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             continue;
                         }
                         let wireframe = forwarder.menu().is_some_and(|m| m.config().wireframe);
+                        // The new table's camera (its override, else the
+                        // global preset; #101).
+                        let table_id = app.manifest.meta.id.clone();
+                        let camera = forwarder.menu().map_or_else(
+                            || pin_app::ui::CameraPreset::default().to_view(),
+                            |m| m.config().camera_for(&table_id).to_view(),
+                        );
                         let name = path.file_name().map_or_else(
                             || path.display().to_string(),
                             |n| n.to_string_lossy().into_owned(),
@@ -1776,6 +1809,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             platform: &platform,
                             guards: &guards,
                             menu_share: &menu_share,
+                            camera_share: &camera_share,
                             headless,
                             options: &options,
                         };
@@ -1783,6 +1817,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             old,
                             *app,
                             wireframe,
+                            camera,
                             &mut forwarder,
                             &mut audio_device,
                             &mut cabinet,
@@ -1800,6 +1835,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                                 trace = e.trace;
                                 rendering = e.rendering;
                                 if let Some(m) = forwarder.menu_mut() {
+                                    m.set_current_table(Some(table_id));
                                     m.finish_load(id, Ok(()));
                                 }
                             }

@@ -30,9 +30,9 @@
 //! the first table start, and a refusal is visible in the menu at once.
 
 use super::config::{
-    AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX,
-    MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB, MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner,
-    ScoreDisplayKind, StagingMode,
+    AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
+    MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
+    MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, is_override_table_id,
 };
 use super::live::InputMonitor;
 use super::scan::TableEntry;
@@ -178,8 +178,14 @@ pub enum SettingRow {
     /// [`AppConfig::wireframe`].
     Wireframe,
     /// [`AudioConfig::decoded_budget_mib`](super::config::AudioConfig) (advanced;
-    /// last row of the display panel; applies to the next table load).
+    /// applies to the next table load).
     DecodedAudioBudget,
+    /// The current table's camera override
+    /// ([`AppConfig::camera_overrides`], SPEC §7.2 REQ-CAM-002): "Global"
+    /// (no override) or one of the fourteen presets. Last row of the display
+    /// panel; a no-op while no table is loaded
+    /// ([`MenuState::set_current_table`]).
+    TableCameraPreset,
 }
 
 /// Numeric range and step of a slider row.
@@ -195,7 +201,7 @@ pub struct NumericRange {
 
 impl SettingRow {
     /// Rows of the display panel, in order (menu rows `1..`).
-    pub const DISPLAY: [SettingRow; 12] = [
+    pub const DISPLAY: [SettingRow; 13] = [
         SettingRow::DisplayMode,
         SettingRow::PlayfieldDisplay,
         SettingRow::BackglassDisplay,
@@ -208,6 +214,7 @@ impl SettingRow {
         SettingRow::ScoreDisplay,
         SettingRow::UiScale,
         SettingRow::DecodedAudioBudget,
+        SettingRow::TableCameraPreset,
     ];
 
     /// Rows of the input panel, in order (menu rows `1..`).
@@ -257,6 +264,7 @@ impl SettingRow {
             SettingRow::NudgeMax => "Nudge max",
             SettingRow::Wireframe => "Debug wireframe",
             SettingRow::DecodedAudioBudget => "Audio decode budget",
+            SettingRow::TableCameraPreset => "Camera (this table)",
         }
     }
 
@@ -310,8 +318,19 @@ impl SettingRow {
         })
     }
 
-    /// The value as shown in the menu.
+    /// The value as shown in the menu. [`SettingRow::TableCameraPreset`]
+    /// has no table here and reads "Global"; the menu shows
+    /// [`value_text_for`](Self::value_text_for) with its current table
+    /// ([`MenuState::setting_text`]).
     pub fn value_text(self, c: &AppConfig) -> String {
+        self.value_text_for(c, None)
+    }
+
+    /// [`value_text`](Self::value_text) for the table `table` (its id):
+    /// [`SettingRow::TableCameraPreset`] reads that table's override label,
+    /// or "Global" when it has none (or there is no table). Every other row
+    /// ignores `table`.
+    pub fn value_text_for(self, c: &AppConfig, table: Option<&str>) -> String {
         let monitor = |m: Option<u32>| match m {
             Some(i) => format!("Monitor {}", i + 1),
             None => "PiP".to_owned(),
@@ -327,6 +346,10 @@ impl SettingRow {
             SettingRow::BackglassPipCorner => c.backglass_pip.corner.label().to_owned(),
             SettingRow::ScorePipCorner => c.score_pip.corner.label().to_owned(),
             SettingRow::CameraPreset => c.camera_preset.label().to_owned(),
+            SettingRow::TableCameraPreset => table
+                .and_then(|id| c.camera_overrides.get(id))
+                .map_or(GLOBAL_CAMERA_LABEL, |p| p.label())
+                .to_owned(),
             SettingRow::ScoreDisplay => c.score_display.label().to_owned(),
             SettingRow::InputProfile => c.input_profile.clone(),
             SettingRow::StagingMode => c.staging_mode.label().to_owned(),
@@ -343,6 +366,9 @@ impl SettingRow {
         }
     }
 }
+
+/// The value text of [`SettingRow::TableCameraPreset`] without an override.
+pub const GLOBAL_CAMERA_LABEL: &str = "Global";
 
 /// A direct edit of one setting (from a slider, combo box or checkbox).
 /// Values are clamped to the row's range when applied.
@@ -364,8 +390,14 @@ pub enum SettingChange {
     ScorePipCorner(PipCorner),
     /// Score PiP width fraction.
     ScorePipWidth(f32),
-    /// Camera preset.
+    /// Global camera preset ([`AppConfig::camera_preset`]).
     CameraPreset(CameraPreset),
+    /// The current table's camera override: `Some` sets
+    /// `camera_overrides[<current table id>]`, `None` removes it. A no-op
+    /// without a current table ([`MenuState::set_current_table`]), for an
+    /// id that is not [`is_override_table_id`], and for a new entry while
+    /// [`MAX_CAMERA_OVERRIDES`] exist.
+    TableCameraPreset(Option<CameraPreset>),
     /// DMD vs. LCD.
     ScoreDisplay(ScoreDisplayKind),
     /// Input profile id ([`AUTO_PROFILE`] or a known profile).
@@ -621,6 +653,8 @@ pub struct MenuState {
     sim_axes: u8,
     /// Id of the latest accepted load request (0 = none yet).
     load_id: u64,
+    /// `meta.id` of the table being played (the per-table camera row).
+    current_table: Option<String>,
 }
 
 impl Default for MenuState {
@@ -667,6 +701,7 @@ impl MenuState {
             sim_buttons: 0,
             sim_axes: 0,
             load_id: 0,
+            current_table: None,
         }
     }
 
@@ -738,6 +773,48 @@ impl MenuState {
     /// The last refusal or hint shown at the bottom of the menu.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// Sets the table being played (`meta.id`; `None`: no table), whose
+    /// camera override [`SettingRow::TableCameraPreset`] edits. Emits
+    /// nothing.
+    pub fn set_current_table(&mut self, id: Option<String>) {
+        self.current_table = id;
+    }
+
+    /// The table being played ([`set_current_table`](Self::set_current_table)).
+    pub fn current_table(&self) -> Option<&str> {
+        self.current_table.as_deref()
+    }
+
+    /// The camera preset in effect for the current table
+    /// ([`AppConfig::camera_for`]; the global preset without a table).
+    pub fn effective_camera(&self) -> CameraPreset {
+        match &self.current_table {
+            Some(id) => self.config.camera_for(id),
+            None => self.config.camera_preset,
+        }
+    }
+
+    /// The value text of `row` as the menu shows it
+    /// ([`SettingRow::value_text_for`] with the current table).
+    pub fn setting_text(&self, row: SettingRow) -> String {
+        row.value_text_for(&self.config, self.current_table.as_deref())
+    }
+
+    /// Applies a camera change ([`SettingChange::CameraPreset`] or
+    /// [`SettingChange::TableCameraPreset`]) whether the menu is open or
+    /// closed (camera keys work during play, SPEC §7.2 REQ-CAM-002), emitting
+    /// [`UiCommand::ConfigChanged`] when the settings changed. Returns
+    /// `false` (and changes nothing) for any other change.
+    pub fn set_camera(&mut self, change: SettingChange) -> bool {
+        match change {
+            SettingChange::CameraPreset(_) | SettingChange::TableCameraPreset(_) => {
+                self.set(change);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Profile ids the input panel cycles through.
@@ -1165,6 +1242,16 @@ impl MenuState {
                         c.camera_preset,
                         dir,
                     ))),
+                    SettingRow::TableCameraPreset => {
+                        // "Global" (no override), then the fourteen presets.
+                        let choices: [Option<CameraPreset>; 15] =
+                            std::array::from_fn(|i| i.checked_sub(1).map(|k| CameraPreset::ALL[k]));
+                        let cur = self
+                            .current_table
+                            .as_deref()
+                            .and_then(|id| c.camera_overrides.get(id).copied());
+                        Some(SettingChange::TableCameraPreset(cycle(&choices, cur, dir)))
+                    }
                     SettingRow::ScoreDisplay => Some(SettingChange::ScoreDisplay(cycle(
                         &[ScoreDisplayKind::Dmd, ScoreDisplayKind::Lcd],
                         c.score_display,
@@ -1229,6 +1316,28 @@ impl MenuState {
                 c.score_pip.width_fraction = clamp(v, SettingRow::ScorePipWidth);
             }
             SettingChange::CameraPreset(p) => c.camera_preset = p,
+            SettingChange::TableCameraPreset(p) => {
+                if let Some(id) = self.current_table.as_deref()
+                    && is_override_table_id(id)
+                {
+                    match p {
+                        Some(p) => {
+                            if c.camera_overrides.len() < MAX_CAMERA_OVERRIDES
+                                || c.camera_overrides.contains_key(id)
+                            {
+                                c.camera_overrides.insert(id.to_owned(), p);
+                            } else {
+                                self.notice = Some(format!(
+                                    "at most {MAX_CAMERA_OVERRIDES} tables keep their own camera"
+                                ));
+                            }
+                        }
+                        None => {
+                            c.camera_overrides.remove(id);
+                        }
+                    }
+                }
+            }
             SettingChange::ScoreDisplay(k) => c.score_display = k,
             SettingChange::InputProfile(id) => {
                 if self.profiles.contains(&id) {
@@ -1312,18 +1421,20 @@ mod tests {
 
     /// SPEC §4 Subphase 4.4 (#131): the `UiScale` row sits in the display
     /// panel right after `ScoreDisplay` and before the audio budget row
-    /// (which stays last, under its "Advanced" heading).
+    /// (under its "Advanced" heading), which is followed only by the
+    /// per-table camera row #101 appends (REQ-CAM-002).
     #[test]
     fn spec_4_4_ui_scale_row_placement() {
         let d = SettingRow::DISPLAY;
         let at = |r| d.iter().position(|x| *x == r).unwrap();
-        assert_eq!(d.len(), 12);
+        assert_eq!(d.len(), 13);
         assert_eq!(at(SettingRow::UiScale), at(SettingRow::ScoreDisplay) + 1);
         assert_eq!(
             at(SettingRow::DecodedAudioBudget),
             at(SettingRow::UiScale) + 1
         );
-        assert_eq!(d.last(), Some(&SettingRow::DecodedAudioBudget));
+        assert_eq!(at(SettingRow::DecodedAudioBudget), d.len() - 2);
+        assert_eq!(d.last(), Some(&SettingRow::TableCameraPreset));
         assert!(!SettingRow::INPUT.contains(&SettingRow::UiScale));
         assert_eq!(SettingRow::UiScale.label(), "UI scale");
         assert_eq!(

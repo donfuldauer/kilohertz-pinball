@@ -22,6 +22,17 @@
 //! Rescan is reachable without a pointer (#246). While the menu is closed
 //! they go to the router untouched.
 //!
+//! Camera (issue #101, SPEC §7.2 REQ-CAM-002): the router consumes the
+//! camera keys and buttons (`F1`–`F12`, `V`, `B`, D-pad right/left) before
+//! any profile and records a [`CameraAction`]; after routing each event the
+//! forwarder drains them ([`InputRouter::take_camera_action`]) and applies
+//! each to the menu's settings ([`apply_camera_action`]), so the keys, the
+//! menu and `config.toml` always agree: the target preset is computed from
+//! the preset in effect for the current table, and it changes that table's
+//! override when it has one, else the global preset (saved like a menu
+//! edit). Camera actions work with the menu open or closed and never reach
+//! the input ring; without a menu they are dropped.
+//!
 //! Releases are never lost to a full input ring (gate #163 round 11): a
 //! button release or an axis return to 0.0 that the ring rejects is retained
 //! in a fixed-capacity store (one entry per cabinet button and axis) with its
@@ -59,8 +70,12 @@
 use super::INPUT_RING_CAPACITY;
 use super::input_router::{InputRouter, gamepad_button};
 use super::keymap;
+use super::keymap::CameraAction;
 use crate::ui::menu::{is_menu_rescan_button, is_menu_rescan_key};
-use crate::ui::{MenuController, MenuInput, is_menu_toggle_button, is_menu_toggle_key};
+use crate::ui::{
+    CameraPreset, MenuController, MenuInput, SettingChange, is_menu_toggle_button,
+    is_menu_toggle_key,
+};
 use arrayvec::ArrayVec;
 use pin_core::spsc::{SpscConsumer, SpscProducer};
 use pin_core::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
@@ -678,6 +693,16 @@ impl EventForwarder {
                     }
                 }
             });
+            // Camera keys and buttons the router consumed (REQ-CAM-002).
+            while let Some(action) = router.take_camera_action() {
+                if let Some(m) = menu.as_mut() {
+                    apply_camera_action(m, action, event.get_timestamp(), &mut |e| {
+                        if Self::push_input(input, stats, e) {
+                            last = Some(e);
+                        }
+                    });
+                }
+            }
             if handled {
                 return match t {
                     Translated::GamepadRemoved(_) => t,
@@ -724,6 +749,46 @@ impl EventForwarder {
         }
         t
     }
+}
+
+/// The preset `action` selects, starting from `current` (the preset in
+/// effect): [`CameraAction::Select`] `i` is desktop preset `i` (an index
+/// past the twelve keeps `current`), [`CameraAction::Next`] /
+/// [`CameraAction::Previous`] step through the desktop cycle
+/// ([`CameraPreset::next_desktop`], [`CameraPreset::prev_desktop`]).
+pub fn camera_target(current: CameraPreset, action: CameraAction) -> CameraPreset {
+    match action {
+        CameraAction::Select(i) => CameraPreset::from_desktop_index(i).unwrap_or(current),
+        CameraAction::Next => current.next_desktop(),
+        CameraAction::Previous => current.prev_desktop(),
+    }
+}
+
+/// Applies one camera key or button `action` to `menu`'s settings (SPEC
+/// §7.2 REQ-CAM-002): the target is [`camera_target`] of the preset in
+/// effect for the current table ([`MenuController::effective_camera`]); a
+/// table with an override gets
+/// [`SettingChange::TableCameraPreset`]`(Some(target))`, otherwise the
+/// global [`SettingChange::CameraPreset`]`(target)` changes. Applied with
+/// [`MenuController::apply`] (menu open or closed), so it is saved to
+/// `config.toml` and reported by `take_config_change`. `out` receives what
+/// the menu's commands release (nothing for a camera change).
+pub fn apply_camera_action(
+    menu: &mut MenuController,
+    action: CameraAction,
+    ts_ns: u64,
+    out: &mut impl FnMut(InputEvent),
+) {
+    let target = camera_target(menu.effective_camera(), action);
+    let has_override = menu
+        .current_table()
+        .is_some_and(|id| menu.config().camera_overrides.contains_key(id));
+    let change = if has_override {
+        SettingChange::TableCameraPreset(Some(target))
+    } else {
+        SettingChange::CameraPreset(target)
+    };
+    menu.apply(MenuInput::Set(change), ts_ns, out);
 }
 
 #[cfg(test)]
