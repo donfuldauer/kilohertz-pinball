@@ -57,10 +57,6 @@ mod scene;
 
 pub use camera::table_camera;
 pub use displays::{DisplayAssets, load_scene_images, routes_for_window};
-// Re-exported for `pin_app::orchestrator` (#95 KP-015); until
-// `orchestrator/mod.rs` lists it in its `pub use view::{..}`, only this
-// module's users see it.
-#[allow(unused_imports)]
 pub use materials::material_kind;
 pub use scene::{
     MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals, VisualMesh,
