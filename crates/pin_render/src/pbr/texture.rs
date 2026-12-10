@@ -62,6 +62,126 @@ pub struct MipLevel {
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MaterialTexturesId(pub(crate) u32);
 
+/// The full texture set of one textured material (REQ-VIS-004; #94
+/// KP-014), for
+/// [`PbrRenderer::create_material_textures_pbr`](super::PbrRenderer::create_material_textures_pbr).
+///
+/// Every image is optional; a missing image is a 1×1 texture that leaves
+/// the material's uniform parameters unchanged. All images use the
+/// [`TextureImage`] layout (tightly packed RGBA8, row 0 = the top row, UV
+/// `(0, 0)` = the top-left corner, v down as in glTF) and carry their own
+/// [`TextureWrap`]. Each gets a full mip chain ([`generate_mips`]) and a
+/// trilinear sampler (linear magnification, minification and mip filter,
+/// no anisotropy).
+///
+/// Colour textures (`base_color`, `emissive`) are display-encoded sRGB:
+/// uploaded as `Rgba8UnormSrgb`, mips averaged in linear light. Data
+/// textures (`normal`, `metallic_roughness`, `occlusion`) are linear
+/// values: uploaded as `Rgba8Unorm` (no sRGB decode), mips averaged in
+/// value space (`generate_mips(.., srgb = false)`).
+///
+/// `Default` is the empty set: no images, `emissive_scale` 1,
+/// `normal_scale` 1 and `occlusion_strength` 1.
+#[derive(Copy, Clone, Debug)]
+pub struct MaterialTextureSet<'a> {
+    /// Base colour (sRGB RGB; alpha ignored): its linear RGB multiplies the
+    /// material's base colour (diffuse, metal F0 and lamp emission).
+    /// Missing: 1×1 white.
+    pub base_color: Option<TextureImage<'a>>,
+    /// Emissive (sRGB RGB; alpha ignored): its linear RGB ×
+    /// `emissive_scale` is added to the material's emissive radiance.
+    /// Missing: 1×1 black.
+    pub emissive: Option<TextureImage<'a>>,
+    /// Scale of the emissive texture; finite and `>= 0`.
+    pub emissive_scale: f32,
+    /// Tangent-space normal map (linear data; alpha ignored). A texel
+    /// `(r, g, b)` decodes to `x = clamp((r − 128) / 127, −1, 1) ·
+    /// normal_scale`, `y = clamp((g − 128) / 127, −1, 1) · normal_scale`,
+    /// `z = clamp((b − 128) / 127, 0, 1)`, then normalised: byte 128 is
+    /// exactly 0 and 255 exactly 1, so `(128, 128, 255)` is the exact
+    /// identity (the unperturbed normal). `+x` points along the tangent
+    /// (increasing u), `+y` along the bitangent `w · cross(n, t)`
+    /// (increasing v, i.e. down the image, #92 KP-012), `+z` along the
+    /// surface normal. Missing: 1×1 `(128, 128, 255, 255)`.
+    pub normal: Option<TextureImage<'a>>,
+    /// Scale of the decoded normal's x and y (glTF `normalTexture.scale`);
+    /// finite and `>= 0` (0 = no perturbation).
+    pub normal_scale: f32,
+    /// Metallic-roughness (linear data, glTF): G = roughness, B =
+    /// metallic, R and A ignored. Roughness = material roughness × G and
+    /// metallic = material metallic × B (both before the shader's clamps).
+    /// Missing: 1×1 white (the uniform parameters unchanged).
+    pub metallic_roughness: Option<TextureImage<'a>>,
+    /// Ambient occlusion (linear data, glTF): R = occlusion (1 =
+    /// unoccluded), G, B and A ignored. The ambient / environment light
+    /// (diffuse irradiance, specular and clear-coat environment) is
+    /// multiplied by `1 + occlusion_strength · (R − 1)`; direct light and
+    /// every emission term are not occluded. Missing: 1×1 white.
+    pub occlusion: Option<TextureImage<'a>>,
+    /// Strength of the occlusion texture (glTF `occlusionTexture.strength`);
+    /// finite, within `0..=1` (0 = no occlusion).
+    pub occlusion_strength: f32,
+}
+
+impl Default for MaterialTextureSet<'_> {
+    fn default() -> Self {
+        MaterialTextureSet {
+            base_color: None,
+            emissive: None,
+            emissive_scale: 1.0,
+            normal: None,
+            normal_scale: 1.0,
+            metallic_roughness: None,
+            occlusion: None,
+            occlusion_strength: 1.0,
+        }
+    }
+}
+
+/// Checks the scalars of a [`MaterialTextureSet`]: `emissive_scale` and
+/// `normal_scale` finite and `>= 0`, `occlusion_strength` finite within
+/// `0..=1`.
+pub(crate) fn validate_set_scalars(set: &MaterialTextureSet<'_>) -> Result<(), GpuError> {
+    for (name, v) in [
+        ("emissive scale", set.emissive_scale),
+        ("normal scale", set.normal_scale),
+    ] {
+        if !v.is_finite() || v < 0.0 {
+            return Err(GpuError::InvalidArgument(format!(
+                "{name} {v} (must be finite and >= 0)"
+            )));
+        }
+    }
+    let s = set.occlusion_strength;
+    if !s.is_finite() || !(0.0..=1.0).contains(&s) {
+        return Err(GpuError::InvalidArgument(format!(
+            "occlusion strength {s} (must be finite and within 0..=1)"
+        )));
+    }
+    Ok(())
+}
+
+/// The CPU mirror of the shader's normal-map decode (`decode_normal` in
+/// `forward.wgsl`) for a texel `rgb` and `normal_scale`, in `f32`: byte
+/// 128 → 0, 255 → 1, 0 → −1 (x, y; clamped), z clamped to `0..=1`,
+/// normalised (`(0, 0, 1)` when shorter than 1e-6). Used by the tests as
+/// the reference of the GPU decode.
+#[cfg(test)]
+pub(crate) fn decode_normal_texel(rgb: [u8; 3], normal_scale: f32) -> [f32; 3] {
+    let axis = |b: u8, lo: f32| ((f32::from(b) - 128.0) / 127.0).clamp(lo, 1.0);
+    let v = [
+        axis(rgb[0], -1.0) * normal_scale,
+        axis(rgb[1], -1.0) * normal_scale,
+        axis(rgb[2], 0.0),
+    ];
+    let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
+    if len >= 1e-6 {
+        [v[0] / len, v[1] / len, v[2] / len]
+    } else {
+        [0.0, 0.0, 1.0]
+    }
+}
+
 /// Checks an RGBA8 image: both sides `1..=16384` and
 /// `rgba8.len() == width · height · 4` (checked arithmetic).
 pub(crate) fn validate_rgba8(rgba8: &[u8], width: u32, height: u32) -> Result<(), GpuError> {
@@ -415,6 +535,90 @@ mod tests {
         }
     }
 
+    /// REQ-VIS-004: `MaterialTextureSet::default()` is the empty set with
+    /// unit scales.
+    #[test]
+    fn req_vis_004_material_texture_set_default() {
+        let d = MaterialTextureSet::default();
+        assert!(d.base_color.is_none());
+        assert!(d.emissive.is_none());
+        assert!(d.normal.is_none());
+        assert!(d.metallic_roughness.is_none());
+        assert!(d.occlusion.is_none());
+        assert_eq!(d.emissive_scale, 1.0);
+        assert_eq!(d.normal_scale, 1.0);
+        assert_eq!(d.occlusion_strength, 1.0);
+        assert!(validate_set_scalars(&d).is_ok());
+    }
+
+    /// REQ-VIS-004 (deliverable 8): bad scalars are `InvalidArgument`.
+    #[test]
+    fn req_vis_004_set_scalars_are_validated() {
+        let bad = |set: MaterialTextureSet<'_>| {
+            let r = validate_set_scalars(&set);
+            assert!(matches!(r, Err(GpuError::InvalidArgument(_))), "{set:?}");
+        };
+        let d = MaterialTextureSet::default();
+        for v in [f32::NAN, f32::INFINITY, f32::NEG_INFINITY, -1.0, -1e-30] {
+            bad(MaterialTextureSet {
+                emissive_scale: v,
+                ..d
+            });
+            bad(MaterialTextureSet {
+                normal_scale: v,
+                ..d
+            });
+        }
+        for v in [f32::NAN, f32::INFINITY, -0.001, 1.0001, 2.0] {
+            bad(MaterialTextureSet {
+                occlusion_strength: v,
+                ..d
+            });
+        }
+        for (e, n, o) in [(0.0, 0.0, 0.0), (1e6, 3.0, 1.0), (2.5, 0.5, 0.25)] {
+            let set = MaterialTextureSet {
+                emissive_scale: e,
+                normal_scale: n,
+                occlusion_strength: o,
+                ..d
+            };
+            assert!(validate_set_scalars(&set).is_ok());
+        }
+    }
+
+    /// REQ-VIS-004 (deliverable 4): byte 128 decodes to exactly 0, 255 to
+    /// exactly 1, 0 to −1 (clamped); the identity texel is exactly
+    /// (0, 0, 1); the scale applies to x and y only.
+    #[test]
+    fn req_vis_004_normal_decode_exact_points() {
+        assert_eq!(decode_normal_texel([128, 128, 255], 1.0), [0.0, 0.0, 1.0]);
+        assert_eq!(decode_normal_texel([128, 128, 255], 7.0), [0.0, 0.0, 1.0]);
+        assert_eq!(decode_normal_texel([255, 128, 128], 1.0), [1.0, 0.0, 0.0]);
+        assert_eq!(decode_normal_texel([128, 0, 128], 1.0), [0.0, -1.0, 0.0]);
+        // z below 128 clamps to 0; all-128 is degenerate -> (0, 0, 1).
+        assert_eq!(decode_normal_texel([128, 128, 0], 1.0), [0.0, 0.0, 1.0]);
+        assert_eq!(decode_normal_texel([128, 128, 128], 1.0), [0.0, 0.0, 1.0]);
+        assert_eq!(decode_normal_texel([0, 128, 0], 1.0), [-1.0, 0.0, 0.0]);
+        // Scale 0 removes the perturbation.
+        assert_eq!(decode_normal_texel([255, 0, 200], 0.0), [0.0, 0.0, 1.0]);
+        // 45° tilt: x = z = 1 before normalising; scale 2 doubles x.
+        let n = decode_normal_texel([255, 128, 255], 1.0);
+        assert!((n[0] - core::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        assert!((n[2] - core::f32::consts::FRAC_1_SQRT_2).abs() < 1e-6);
+        let n = decode_normal_texel([255, 128, 255], 2.0);
+        assert!((n[0] / n[2] - 2.0).abs() < 1e-6);
+    }
+
+    /// REQ-VIS-004: the WGSL `decode_normal` matches the CPU mirror's
+    /// formula (the constants appear verbatim in the shader).
+    #[test]
+    fn req_vis_004_shader_decode_uses_byte_128_zero() {
+        let src = include_str!("shaders/forward.wgsl");
+        assert!(src.contains("c.xy * 255.0 - vec2<f32>(128.0)"));
+        assert!(src.contains("(c.z * 255.0 - 128.0) / 127.0"));
+        assert!(src.contains("d / 127.0"));
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(128))]
 
@@ -457,6 +661,41 @@ mod tests {
             prop_assert_eq!((last.width, last.height), (1, 1));
             for (&got, &want) in last.rgba8.iter().zip(&px) {
                 prop_assert!((i16::from(got) - i16::from(want)).abs() <= 1);
+            }
+        }
+
+        /// REQ-VIS-004: the decoded normal is unit length, has z >= 0, is
+        /// monotonic in each of r and g, and odd about byte 128.
+        #[test]
+        fn req_vis_004_normal_decode_properties(
+            r in any::<u8>(),
+            g in any::<u8>(),
+            b in any::<u8>(),
+            scale in 0.0f32..4.0,
+        ) {
+            let n = decode_normal_texel([r, g, b], scale);
+            let len = (n[0] * n[0] + n[1] * n[1] + n[2] * n[2]).sqrt();
+            prop_assert!((len - 1.0).abs() < 1e-5, "{n:?}");
+            prop_assert!(n[2] >= 0.0);
+            prop_assert!(n.iter().all(|v| v.is_finite()));
+            if r < 255 {
+                let m = decode_normal_texel([r + 1, g, b], scale);
+                prop_assert!(m[0] >= n[0], "x not monotonic: {n:?} {m:?}");
+            }
+            if g < 255 {
+                let m = decode_normal_texel([r, g + 1, b], scale);
+                prop_assert!(m[1] >= n[1], "y not monotonic: {n:?} {m:?}");
+            }
+            // Mirror symmetry about 128 (bytes 1..=255).
+            if r >= 1 {
+                let m = decode_normal_texel([255 - r + 1, g, b], scale);
+                prop_assert!((m[0] + n[0]).abs() < 1e-6, "{n:?} {m:?}");
+            }
+            if r == 128 {
+                prop_assert_eq!(n[0], 0.0);
+            }
+            if g == 128 {
+                prop_assert_eq!(n[1], 0.0);
             }
         }
     }

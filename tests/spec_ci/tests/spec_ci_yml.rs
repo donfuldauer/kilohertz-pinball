@@ -307,10 +307,14 @@ fn core_tests_runs_every_gpu_free_crate_and_no_gpu_crate() {
 
 fn core_tests_job_runs_every_gpu_free_crate(j: &Job) {
     let script = j.script();
-    let lines = cargo_lines(&script, "test");
+    // D40 as amended (DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)"):
+    // the Linux job runs the workspace with `cargo nextest run` (and `cargo test --doc`), the
+    // cross job with `cargo test`; every one of those lines is held to the same GPU-free rules.
+    let mut lines = cargo_lines(&script, "test");
+    lines.extend(cargo_lines(&script, "nextest"));
     assert!(
         !lines.is_empty(),
-        "{} never runs `cargo test`:\n{script}",
+        "{} never runs `cargo test` or `cargo nextest`:\n{script}",
         j.id
     );
 
@@ -355,6 +359,11 @@ fn core_tests_job_runs_every_gpu_free_crate(j: &Job) {
             }
             covered.extend(sel);
         }
+        // R5: no GPU feature in the GPU-free job, whatever the runner.
+        assert!(
+            !l.contains("gpu-tests") && !l.contains("--all-features"),
+            "core-tests must not enable the GPU tests: {l}"
+        );
     }
     for c in CORE {
         assert!(
@@ -402,10 +411,13 @@ fn gpu_tests_cover_every_adapter_across_the_split() {
 
 fn gpu_job_runs_render_audio_app(j: &Job) {
     let script = j.script();
-    let lines = cargo_lines(&script, "test");
+    // The Linux gpu-tests job runs `cargo nextest run` (DECISIONS.md "CI — nextest and main-only
+    // slow-test tier (amends D40)"); gpu-tests-cross keeps `cargo test`.
+    let mut lines = cargo_lines(&script, "test");
+    lines.extend(cargo_lines(&script, "nextest"));
     assert!(
         !lines.is_empty(),
-        "{} never runs `cargo test`:\n{script}",
+        "{} never runs `cargo test` or `cargo nextest`:\n{script}",
         j.id
     );
     let sel: Vec<String> = lines.iter().flat_map(|l| selected_packages(l)).collect();
@@ -1164,6 +1176,7 @@ fn cargo_commands_in_ci_exist_in_the_brief() {
         "build",
         "check",
         "llvm-cov",
+        "nextest",
         "install",
         "fetch",
         "doc",
@@ -1574,8 +1587,10 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
             ));
         }
     }
-    let test_cmd = "cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app";
-    let build_cmd = format!("{test_cmd} --no-run");
+    let test_cmd = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    let build_cmd =
+        "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app"
+            .to_owned();
     let find_run = |cmd: &str| {
         steps
             .iter()
@@ -1638,8 +1653,8 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     let m = format!(
         "{head}{}",
         tail.replacen(
-            "run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app\n",
-            "run: cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app -- --skip x\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --skip x\n",
             1,
         )
     );
@@ -1830,7 +1845,9 @@ fn coverage_legs_do_not_fail_fast_and_run_one_crate_each() {
 }
 
 /// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: `coverage` stays non-gating, skips
-/// pull requests, and finishes well inside the 37-41 minute single-job runtime that timed out.
+/// pull requests, and its per-leg timeout is at most 40 minutes (owner request: the pin_sim leg
+/// runs 22-26 min and timed out at 30 once; repo cap 45; DECISIONS "CI — coverage legs get a
+/// 40-minute timeout").
 #[test]
 fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
     let text = job_text("coverage");
@@ -1849,8 +1866,8 @@ fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
     }
     let t = j.timeout_minutes().expect("integer timeout-minutes");
     assert!(
-        (1..=30).contains(&t),
-        "coverage leg timeout {t} must be at most 30 (single job ran 37-41 min)"
+        (1..=40).contains(&t),
+        "coverage leg timeout {t} must be at most 40 (pin_sim leg ran 22-26 min and timed out at 30 once; repo cap 45)"
     );
 }
 
@@ -2033,11 +2050,12 @@ fn gpu_tests_has_line_tables_debug_and_disk_reports() {
         .expect("the rust-cache step");
     assert!(free < cache, "disk is freed before rust-cache restores");
 
-    let test_line =
-        "xvfb-run -a cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    // DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)": the Linux step runs
+    // the same packages and feature under Xvfb with cargo-nextest (default profile, full set).
+    let test_line = "xvfb-run -a cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
     let test = text
         .find(test_line)
-        .expect("the Linux xvfb cargo test step is unchanged");
+        .expect("the Linux xvfb cargo nextest step keeps the GPU test set");
     assert!(
         test_line.contains("--features gpu-tests")
             && test_line.contains("-p pin_render")
