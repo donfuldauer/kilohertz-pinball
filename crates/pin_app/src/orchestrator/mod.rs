@@ -76,6 +76,10 @@ pub use threads::{
     default_ball_radius, monotonic_now_ns, spawn_threads,
 };
 pub use view::{
+    CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
+    MachineFrame, ScreenRotation,
+};
+pub use view::{
     DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals,
     VisualMesh, load_scene_images, routes_for_window, table_camera, vertex_normals,
 };
