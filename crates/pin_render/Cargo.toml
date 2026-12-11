@@ -68,3 +68,10 @@ required-features = ["gpu-tests"]
 [[test]]
 name = "gpu_context_concurrency"
 required-features = ["gpu-tests"]
+
+# #319 (KP-145): readbacks while another thread reconfigures a surface on the
+# same device never report a dropped map callback (SDL windows, main thread).
+[[test]]
+name = "gpu_readback_configure_stress"
+harness = false
+required-features = ["gpu-tests"]
