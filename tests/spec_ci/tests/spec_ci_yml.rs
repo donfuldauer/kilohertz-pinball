@@ -225,15 +225,19 @@ fn macos_runner_is_apple_silicon() {
     }
 }
 
+/// SPEC §8: every ci.yml job has a cap of at most 45 minutes, except the main-only
+/// `gpu-tests-cross` job, which issue #433 (KP-185) raised to 60 for its cold-cache path
+/// (DECISIONS.md "#433 KP-185"). The exemption names that one job only.
 #[test]
 fn every_job_has_a_timeout_of_at_most_45_minutes() {
     for j in ci().jobs() {
         let t = j
             .timeout_minutes()
             .unwrap_or_else(|| panic!("job `{}` lacks integer timeout-minutes", j.id));
+        let max = if j.id == "gpu-tests-cross" { 60 } else { 45 };
         assert!(
-            (1..=45).contains(&t),
-            "job `{}` timeout-minutes = {t}",
+            (1..=max).contains(&t),
+            "job `{}` timeout-minutes = {t} (cap {max})",
             j.id
         );
     }
@@ -1521,7 +1525,8 @@ fn other_workflows_rust_cache_steps_save_only_on_main() {
 }
 
 /// Issue #220 (KP-104), deliverable 3(b): the gpu-tests-cross build and test budgets reserve
-/// 5 min for the cache save on a miss and 1 min on an exact hit, and stay in step.
+/// 5 min for the cache save on a miss and 1 min on an exact hit, and stay in step. Issue #433
+/// (KP-185), SPEC §8: `JOB_TIMEOUT_MIN` and the job cap are 60.
 #[test]
 fn gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit() {
     use yaml_rust2::YamlLoader;
@@ -1549,17 +1554,17 @@ fn gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit() {
         );
         assert_eq!(
             step["env"]["JOB_TIMEOUT_MIN"].as_str(),
-            Some("45"),
-            "{name}"
+            Some("60"),
+            "{name} (issue #433: equals the 60-minute job cap)"
         );
     }
-    // Deliverable 3(c): the job cap stays at most 45 minutes.
+    // Deliverable 3(c), amended by issue #433: the job cap is 60 minutes (cold-cache path).
     let cap = job("gpu-tests-cross")
         .timeout_minutes()
         .expect("timeout-minutes");
-    assert!(
-        (1..=45).contains(&cap),
-        "gpu-tests-cross timeout-minutes = {cap}"
+    assert_eq!(
+        cap, 60,
+        "gpu-tests-cross timeout-minutes = {cap} (issue #433)"
     );
 }
 
@@ -1575,8 +1580,10 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
         }
     }
     let cap = j["timeout-minutes"].as_i64()?;
-    if cap != 45 {
-        return Some(format!("job timeout-minutes is {cap}, must stay 45"));
+    if cap != 60 {
+        return Some(format!(
+            "job timeout-minutes is {cap}, must be 60 (issue #433)"
+        ));
     }
     let steps = j["steps"].as_vec()?;
     for name in ["Build-step budget", "Test-step budget"] {
@@ -1618,7 +1625,8 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
 }
 
 /// Issue #393 (KP-169), SPEC §8: gpu-tests-cross builds with debug info 0 for headroom, keeps
-/// the 45-minute cap and the budget steps, and runs every GPU test (no skip/exclude/ignored).
+/// the budget steps, and runs every GPU test (no skip/exclude/ignored). Issue #433 (KP-185):
+/// the job cap is 60 minutes, and both budget steps' `JOB_TIMEOUT_MIN` equal it.
 #[test]
 fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     let text = workflow_text("ci.yml");
@@ -1626,7 +1634,7 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
 
     // Build step's own timeout is below the job's (its budget is clamped to MAX_BUILD_MIN 32).
     let cap = job("gpu-tests-cross").timeout_minutes().expect("timeout");
-    assert_eq!(cap, 45, "#393 keeps the 45-minute cap");
+    assert_eq!(cap, 60, "#433 sets the 60-minute cap");
     assert!(text.contains("MAX_BUILD_MIN: \"32\""));
     assert!(32 < cap);
 
@@ -1642,14 +1650,36 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     );
     let at = text.find("\n  gpu-tests-cross:").expect("job present");
     let (head, tail) = text.split_at(at);
-    let m = format!(
-        "{head}{}",
-        tail.replacen("    timeout-minutes: 45\n", "    timeout-minutes: 60\n", 1)
-    );
-    assert!(
-        gpu_tests_cross_headroom_violation(&m).is_some(),
-        "cap mutation"
-    );
+    // Issue #433: lowering the cap back to 45 or raising it to 90 is caught, and so is a
+    // JOB_TIMEOUT_MIN of 45 in either budget step alone.
+    for (from, to) in [
+        ("    timeout-minutes: 60\n", "    timeout-minutes: 45\n"),
+        ("    timeout-minutes: 60\n", "    timeout-minutes: 90\n"),
+    ] {
+        let m = format!("{head}{}", tail.replacen(from, to, 1));
+        assert_ne!(m, text, "cap mutation {to:?} applied");
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "cap mutation {to:?}"
+        );
+    }
+    for nth in 0..2 {
+        let needle = "          JOB_TIMEOUT_MIN: \"60\"\n";
+        let at = tail
+            .match_indices(needle)
+            .nth(nth)
+            .map(|(i, _)| i)
+            .expect("two JOB_TIMEOUT_MIN lines");
+        let m = format!(
+            "{head}{}          JOB_TIMEOUT_MIN: \"45\"\n{}",
+            &tail[..at],
+            &tail[at + needle.len()..]
+        );
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "JOB_TIMEOUT_MIN 45 mutation in budget step {nth}"
+        );
+    }
     let m = format!(
         "{head}{}",
         tail.replacen(
