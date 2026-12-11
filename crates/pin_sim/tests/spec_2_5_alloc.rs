@@ -12,6 +12,22 @@
 //!   (`luaM_*` frames). RULES 4 exempts these; the fixture script creates no
 //!   Lua objects in its callbacks, so after a warm-up (the VM sizes its stack
 //!   on first use) the count is expected to be zero as well.
+//!
+//! Unsymbolised builds (issue #259, KP-121; DECISIONS.md "#259 KP-121 —
+//! allocation-guard classification without symbols"): a Windows release
+//! test binary has no symbols at all (rustc links it with `/DEBUG:NONE`), so
+//! no frame of this binary resolves and the `luaM_` text can never appear.
+//! When the trace resolves no frame of this test binary or of `pin_sim`, an
+//! allocation is classified **Lua VM** only when the engine counted it
+//! inside the `ExemptScope` around a Lua call (`pin_sim::alloc_guard`'s
+//! symbol-independent split) *and* it has the alignment the Lua VM's
+//! allocator (mlua's `lua_Alloc`) requests; everything else stays
+//! **engine**. A symbolised trace is classified by the `luaM_` text alone,
+//! exactly as before.
+//!
+//! Diagnostics (#259; never part of any assertion): the classification
+//! inputs of every allocation inside a guarded tick and the per-tick split
+//! are printed as `[alloc-diag]` lines before the assertions.
 
 #[path = "fixtures/spec_2_5/support.rs"]
 mod support;
@@ -20,6 +36,7 @@ use pin_core::input::InputEvent;
 use pin_core::sim::SimStep;
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_sim::Simulation;
+use pin_sim::alloc_guard::{CountingAlloc, count_allocs_split};
 use pin_sim::hash::fnv1a64;
 use pin_sim::replay::{EVENT_BYTES, HEADER_BYTES, Recording, TRAILER_BYTES};
 use std::alloc::{GlobalAlloc, Layout, System};
@@ -38,16 +55,123 @@ thread_local! {
     static ENGINE: Cell<u64> = const { Cell::new(0) };
     static LUA_VM: Cell<u64> = const { Cell::new(0) };
     static FIRST_ENGINE_TRACE: RefCell<Option<String>> = const { RefCell::new(None) };
+    /// True while `classify` runs: the allocations it makes itself then
+    /// bypass `CountingAlloc` so that they never reach the engine's split.
+    static DIAG_BUSY: Cell<bool> = const { Cell::new(false) };
+    /// Diagnostics only: the tick `guarded_run` is stepping.
+    static DIAG_TICK: Cell<u64> = const { Cell::new(0) };
+    /// Diagnostics only: one record per allocation inside a guarded tick
+    /// (bounded, see `DIAG_MAX_RECORDS`).
+    static DIAG_RECORDS: RefCell<Vec<DiagAlloc>> = const { RefCell::new(Vec::new()) };
+    /// Diagnostics only: (tick, non-exempt, exempt) from the engine's
+    /// `count_allocs_split` for every guarded tick that allocated (bounded).
+    static DIAG_TICKS: RefCell<Vec<(u64, u64, u64)>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Diagnostics only: at most this many allocation records, full traces and
+/// per-tick split entries are kept per thread.
+const DIAG_MAX_RECORDS: usize = 64;
+const DIAG_MAX_TRACES: usize = 4;
+
+/// Diagnostics only: what one allocation inside a guarded tick looked like.
+#[derive(Debug)]
+struct DiagAlloc {
+    tick: u64,
+    op: &'static str,
+    size: usize,
+    /// The engine's own split: inside an `ExemptScope` (a Lua call).
+    exempt: bool,
+    /// Alignment of the request.
+    align: usize,
+    /// Whether the trace resolved a frame of this binary.
+    symbolised: bool,
+    /// The trace contains `luaM_`.
+    lua_m_frame: bool,
+    /// The classification the assertions use.
+    lua_vm: bool,
+    /// Frames in the trace, and how many of them printed `<unknown>`.
+    frames: usize,
+    unknown_frames: usize,
+    /// Full trace text (only for the first `DIAG_MAX_TRACES` records).
+    trace: Option<String>,
+}
+
+/// Diagnostics only: (frame lines, `<unknown>` frame lines) of a printed
+/// backtrace.
+fn frame_counts(trace: &str) -> (usize, usize) {
+    let mut frames = 0;
+    let mut unknown = 0;
+    for line in trace.lines() {
+        let t = line.trim_start();
+        let Some((idx, rest)) = t.split_once(": ") else {
+            continue;
+        };
+        if idx.is_empty() || !idx.bytes().all(|b| b.is_ascii_digit()) {
+            continue;
+        }
+        frames += 1;
+        if rest.trim() == "<unknown>" {
+            unknown += 1;
+        }
+    }
+    (frames, unknown)
+}
+
+/// Alignment of every request the Lua VM's allocator (mlua's `lua_Alloc`)
+/// makes: the platform's minimum `malloc` alignment, two words (mlua's
+/// `SYS_MIN_ALIGN`: 16 on 64-bit targets, 8 on 32-bit ones).
+const LUA_ALLOC_ALIGN: usize = 2 * std::mem::size_of::<usize>();
+
+/// Whether a printed backtrace resolved any frame of this test binary's own
+/// code (this test crate or `pin_sim`, always on the stack inside a guarded
+/// tick). Frames of system libraries resolved from their export tables do
+/// not count: a Windows release binary without a PDB resolves only those.
+fn symbolised(trace: &str) -> bool {
+    trace.contains("spec_2_5_alloc::") || trace.contains("pin_sim::")
+}
+
+/// The classification: `true` for a Lua VM allocation, `false` for engine.
+/// A symbolised trace decides by its `luaM_` frames (unchanged); an
+/// unsymbolised one by the engine's symbol-independent split (inside the
+/// Lua call's `ExemptScope`) and the Lua allocator's alignment.
+fn is_lua_vm(trace: &str, exempt: bool, align: usize) -> bool {
+    if symbolised(trace) {
+        trace.contains("luaM_")
+    } else {
+        exempt && align == LUA_ALLOC_ALIGN
+    }
+}
+
+/// Makes the allocation through the engine's counting
+/// allocator (`counting`), except while `classify` is running (its own
+/// allocations go straight to `System`, `system`, so that the engine's split
+/// counts never see them). Returns the pointer and whether the engine
+/// counted it as exempt.
+fn forward(
+    counting: impl FnOnce() -> *mut u8,
+    system: impl FnOnce() -> *mut u8,
+) -> (*mut u8, bool) {
+    if DIAG_BUSY.try_with(Cell::get).unwrap_or(true) {
+        return (system(), false);
+    }
+    let (p, _, exempt) = count_allocs_split(counting);
+    (p, exempt > 0)
 }
 
 fn bump(size: usize) {
     let _ = ALLOCS.try_with(|c| c.set(c.get() + 1));
     let _ = BYTES.try_with(|c| c.set(c.get() + size as u64));
-    // Classify allocations made inside a guarded tick. Disarmed while the
-    // backtrace is captured (capturing allocates).
+}
+
+/// Classifies an allocation made inside a guarded tick (after it was made,
+/// so the engine's split for it is known). Disarmed while the backtrace is
+/// captured (capturing allocates).
+fn classify(op: &'static str, size: usize, align: usize, exempt: bool) {
     if ARMED.try_with(|c| c.replace(false)).unwrap_or(false) {
+        let busy = DIAG_BUSY.with(|b| b.replace(true));
         let trace = Backtrace::force_capture().to_string();
-        if trace.contains("luaM_") {
+        let lua_vm = is_lua_vm(&trace, exempt, align);
+        if lua_vm {
             LUA_VM.with(|c| c.set(c.get() + 1));
         } else {
             ENGINE.with(|c| c.set(c.get() + 1));
@@ -58,23 +182,109 @@ fn bump(size: usize) {
                 }
             });
         }
+        let _ = DIAG_RECORDS.try_with(|r| {
+            let mut r = r.borrow_mut();
+            if r.len() < DIAG_MAX_RECORDS {
+                let (frames, unknown_frames) = frame_counts(&trace);
+                let keep = r.len() < DIAG_MAX_TRACES || !lua_vm;
+                let traced = r.iter().filter(|d| d.trace.is_some()).count();
+                r.push(DiagAlloc {
+                    tick: DIAG_TICK.with(Cell::get),
+                    op,
+                    size,
+                    exempt,
+                    align,
+                    symbolised: symbolised(&trace),
+                    lua_m_frame: trace.contains("luaM_"),
+                    lua_vm,
+                    frames,
+                    unknown_frames,
+                    trace: (keep && traced < DIAG_MAX_TRACES).then_some(trace),
+                });
+            }
+        });
+        DIAG_BUSY.with(|b| b.set(busy));
         ARMED.with(|c| c.set(true));
     }
 }
 
-// SAFETY: forwards to the system allocator, only adding thread-local counters.
+/// Diagnostics only: prints every `[alloc-diag]` line gathered on this
+/// thread since the last call, then forgets them.
+fn print_diag(what: &str, g: &Guarded) {
+    let records = DIAG_RECORDS.with(|r| std::mem::take(&mut *r.borrow_mut()));
+    let ticks = DIAG_TICKS.with(|t| std::mem::take(&mut *t.borrow_mut()));
+    let (split_non_exempt, split_exempt) = ticks
+        .iter()
+        .fold((0, 0), |(a, b), &(_, n, e)| (a + n, b + e));
+    println!(
+        "[alloc-diag] {what}: by trace engine={} lua_vm={} first_tick={:?}; \
+         engine split (count_allocs_split, first {DIAG_MAX_RECORDS} allocating ticks) \
+         non_exempt={split_non_exempt} exempt={split_exempt}; records={}",
+        g.engine,
+        g.lua_vm,
+        g.first_tick,
+        records.len()
+    );
+    for (tick, n, e) in &ticks {
+        println!("[alloc-diag] {what}: tick {tick}: split non_exempt={n} exempt={e}");
+    }
+    for (i, d) in records.iter().enumerate() {
+        let resolved = d.frames - d.unknown_frames;
+        println!(
+            "[alloc-diag] {what}: alloc #{i} tick={} op={} size={} align={} split={} \
+             symbolised={} luaM_frame={} class={} frames={} unknown_frames={} \
+             resolved_frames={} any_resolved={}",
+            d.tick,
+            d.op,
+            d.size,
+            d.align,
+            if d.exempt { "exempt" } else { "non_exempt" },
+            d.symbolised,
+            d.lua_m_frame,
+            if d.lua_vm { "lua_vm" } else { "engine" },
+            d.frames,
+            d.unknown_frames,
+            resolved,
+            resolved > 0
+        );
+        if let Some(t) = &d.trace {
+            for line in t.lines() {
+                println!("[alloc-diag] {what}: alloc #{i} trace | {line}");
+            }
+        }
+    }
+}
+
+// SAFETY: forwards to the system allocator, only adding thread-local counters
+// (through `CountingAlloc`, itself a plain forwarder to `System` plus
+// thread-local counters, to read the engine's split).
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, layout: Layout) -> *mut u8 {
         bump(layout.size());
-        unsafe { System.alloc(layout) }
+        let (p, exempt) = forward(
+            || unsafe { CountingAlloc.alloc(layout) },
+            || unsafe { System.alloc(layout) },
+        );
+        classify("alloc", layout.size(), layout.align(), exempt);
+        p
     }
     unsafe fn alloc_zeroed(&self, layout: Layout) -> *mut u8 {
         bump(layout.size());
-        unsafe { System.alloc_zeroed(layout) }
+        let (p, exempt) = forward(
+            || unsafe { CountingAlloc.alloc_zeroed(layout) },
+            || unsafe { System.alloc_zeroed(layout) },
+        );
+        classify("alloc_zeroed", layout.size(), layout.align(), exempt);
+        p
     }
     unsafe fn realloc(&self, ptr: *mut u8, layout: Layout, new_size: usize) -> *mut u8 {
         bump(new_size);
-        unsafe { System.realloc(ptr, layout, new_size) }
+        let (p, exempt) = forward(
+            || unsafe { CountingAlloc.realloc(ptr, layout, new_size) },
+            || unsafe { System.realloc(ptr, layout, new_size) },
+        );
+        classify("realloc", new_size, layout.align(), exempt);
+        p
     }
     unsafe fn dealloc(&self, ptr: *mut u8, layout: Layout) {
         unsafe { System.dealloc(ptr, layout) }
@@ -111,6 +321,35 @@ fn counter_detects_allocation() {
     })
     .join()
     .unwrap();
+}
+
+/// Issue #259 (KP-121): the classification without symbols. An
+/// unsymbolised trace (a Windows release binary prints only `<unknown>` and
+/// system-library frames) is Lua VM only inside the Lua call's exempt scope
+/// and at the Lua allocator's alignment; a symbolised trace is decided by its
+/// `luaM_` frames alone, whatever the split says.
+#[test]
+fn classification_without_symbols_uses_the_engine_split() {
+    let blind =
+        "   0: <unknown>\n   1: <unknown>\n   2: BaseThreadInitThunk\n   3: RtlUserThreadStart\n";
+    assert!(!symbolised(blind));
+    assert!(is_lua_vm(blind, true, LUA_ALLOC_ALIGN));
+    assert!(
+        !is_lua_vm(blind, false, LUA_ALLOC_ALIGN),
+        "outside the Lua scope"
+    );
+    assert!(
+        !is_lua_vm(blind, true, 1),
+        "not the Lua allocator's alignment"
+    );
+    assert!(!is_lua_vm(blind, true, 8 * LUA_ALLOC_ALIGN));
+    let engine = "   0: spec_2_5_alloc::classify\n   1: <pin_sim::sim::Simulation>::step_tick\n";
+    let lua = "   0: spec_2_5_alloc::classify\n   1: luaM_malloc_\n   2: pin_sim::x\n";
+    assert!(symbolised(engine) && symbolised(lua));
+    for exempt in [false, true] {
+        assert!(!is_lua_vm(engine, exempt, LUA_ALLOC_ALIGN));
+        assert!(is_lua_vm(lua, exempt, LUA_ALLOC_ALIGN));
+    }
 }
 
 /// What a guarded run saw inside `step_1ms`.
@@ -157,11 +396,20 @@ fn guarded_run(
             .expect("inject ball");
         }
         let before = allocs();
+        DIAG_TICK.with(|c| c.set(tick));
         ARMED.with(|c| c.set(true));
-        sim.step_1ms(tick, &buf[..n], &mut out);
+        let ((), split_n, split_e) = count_allocs_split(|| sim.step_1ms(tick, &buf[..n], &mut out));
         ARMED.with(|c| c.set(false));
         if allocs() != before {
             g.first_tick.get_or_insert(tick);
+        }
+        if split_n + split_e > 0 {
+            DIAG_TICKS.with(|t| {
+                let mut t = t.borrow_mut();
+                if t.len() < DIAG_MAX_RECORDS {
+                    t.push((tick, split_n, split_e));
+                }
+            });
         }
     }
     g.engine = ENGINE.with(Cell::get) - e0;
@@ -179,6 +427,7 @@ fn guard_bundle(bundle: &Path, what: &str, warm_up: u64) {
     let mut sim = load_at(bundle, DEFAULT_SEED);
     let warm = guarded_run(&mut sim, &events, warm_up, true);
     println!("{what}: step_1ms during the {warm_up}-tick warm-up: {warm:?}");
+    print_diag(&format!("{what} warm-up"), &warm);
     assert!(
         !sim.script_faulted(),
         "{what}: the script faulted during the warm-up"
@@ -194,6 +443,7 @@ fn guard_bundle(bundle: &Path, what: &str, warm_up: u64) {
     );
     let run = guarded_run(&mut sim, &events, TICKS, true);
     println!("{what}: step_1ms over the next {TICKS} ticks: {run:?}");
+    print_diag(&format!("{what} run"), &run);
     assert!(
         !sim.script_faulted(),
         "{what}: the script faulted during the guarded run"
@@ -249,6 +499,7 @@ fn allocation_guard_from_tick_one_without_script_callbacks() {
         sim.spawn_ball("ceramic_powerball", [0.20, 0.25, R], [0.4, 0.0, 0.0])
             .unwrap();
         let g = guarded_run(&mut sim, &events, 8000, true);
+        print_diag("nocallbacks", &g);
         assert_eq!(
             g.engine,
             0,
