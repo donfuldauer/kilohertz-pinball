@@ -16280,3 +16280,38 @@ Dispatch caveat: a `workflow_dispatch` or PR-branch run restores main's cache (`
 **Rationale:** The backbox now glows with the translite and the DMD, which is the change this unit makes. Measured against the old files (96×54 luma cells, 10×10 px each, from the failing run's frames): Standard mean |diff| 7.736/255, of which 7.653 lies inside the backbox box (cells x 36..59, y 6..21 = pixels 360..599 × 60..219 of the 960×540 frame, the backbox's projection plus one cell) and 0.082 outside it (max 3/255 per cell, 52 cells, the bloom halo of the lit translite: default options have bloom on); Full Machine mean 5.615/255, 5.550 inside (cells x 39..56, y 1..16) and 0.065 outside (max 4/255, 53 cells, bloom). No other region changed.
 
 **Alternatives:** Raising the snapshot tolerance (rejected, R10); rendering the snapshots with `backbox_displays = false` (rejected: the snapshots must show the default presentation).
+
+## #115 KP-034 (tester) — HDR ratio of the backbox DMD
+
+**Decision:** The test computes R_hdr like this. Render the grey box from the Standard preset (CameraRig after one simulated second, 960×540, no ball, empty routes) with the neutral post chain (`PostConfig::neutral()`: linear tone map, no bloom, motion blur or AA; exposure 0.5) and the score display overridden by an all-lit frame (every dot at drive 255) and an all-off frame (`DmdFrame::new`). Decode both 8-bit sRGB frames to linear. Take the Rec. 709 luma of the mean linear RGB over the visible display quad shrunk by 2 px. R_hdr is lit luma / off luma. The linear tone map and the exposure scale both means equally, so they cancel. The lit region must not clip (no channel at 255). R_tex is the same ratio for the whole image of `render_dmd_to_image` with the table's `DmdSpec` at 8 px per dot (1024×256), decoded sRGB → linear (#97). The assertion is |R_hdr − R_tex| / R_tex ≤ 0.10. The off texture mean is not 0 (unlit dots show `DMD_UNLIT_LEVEL`), so the brief's fallback does not apply. Beyond the brief, a checkerboard frame (dots with x + y even lit) gives Q = (half − off) / (lit − off), which must also match the texture's Q within 10 %. Q does not depend on the off level or on the texture resolution: it is exactly 0.5000 for the texture at 2, 4 and 8 px per dot. The test also prints, as a diagnostic only, the R and Q that a pipeline averaging the display-encoded bytes before decoding would show.
+**Rationale:** On a minified quad a pixel's linear radiance is the linear mean of the texels it covers, so in a linear pipeline both quotients carry over from the texture. R_tex depends on the reference resolution because the DMD renderer antialiases dot edges in encoded space (43.4 at 2 px/dot, 52.6 at 4, 63.5 at 8). The 8 px/dot render is closest to the ideal dot shape. Q is independent of that, so it is the sharper check.
+Measured on lavapipe (llvmpipe, Vulkan) against the Implementer's HEAD 246ae43:
+- visible quad 1182 px (1268 covered, bbox x 437..523, y 194..208), 800 px after erosion;
+- scene luma: lit 0.054778, off 0.001753, half 0.017282;
+- R_hdr = 31.26 and Q_hdr = 0.2929, against R_tex = 63.50 and Q_tex = 0.5000: 50.8 % and 41.4 % off;
+- the encoded-average diagnostic gives R = 35.2 and Q = 0.2895.
+
+The test fails. The numbers match a texture minified (mip-mapped or filtered) on display-encoded values before decoding, not a linear average.
+**Alternatives:** Only the plain ratio R (rejected: it is resolution-dependent and quantised near the off level, so on its own it would not separate a defect from a reference choice); per-channel ratios (rejected: the orange DMD's blue channel is about 1/255 when off); loosening the 10 % bound (rejected: R10, and Q shows the gap is systematic, not noise).
+
+## #115 KP-034 (tester) — Quad masks, the test translite and other measures
+
+**Decision:** Mask construction:
+- *Masks.* Every node of `TableVisuals.cabinet_meshes` is placed in the room by `room_from_cabinet() · model · position` and rasterised on the CPU through the same `PbrCamera` the frame was rendered with. Pixel centres sit at (x + 0.5, y + 0.5), with perspective-correct interpolation of the room point.
+- *Visible pixels.* A pixel of `cabinet.backbox.display` (or `.translite`) is visible when its depth is at least the nearest depth of every other node, less a relative 1e-5. The playfield glass is left out because it is see-through.
+- *Region bounds.* "Outside" means every pixel not in the visible quad grown by 1 px (Chebyshev). "Inside" means the visible quad shrunk by 2 px.
+- *Helpers.* The #114 tester's helpers (bundle builder, Region algebra, sRGB decode) are reused unchanged through `#[path]` from `spec_kp115_support/mod.rs`, not copied or edited.
+
+The orientation test uses a test translite: layer 0 is opaque white in its upper-left quadrant and black elsewhere, at the size of the grey box's own first layer so the aspect is unchanged. Layer 1 is mid grey (160), drawn `Over` through a full mask and lit by lamp 200, an index no grey-box lamp uses. The translite pixels are split into quarters by the sheet's centre in the room, the middle of the node's bounds: left = −x, up = +z. A guard asserts that the room's (−x, +z) corner projects up-left of the centre on screen, so the camera really sees the front.
+
+`backbox_shows_displays` reaches `(false, true)` with `backglass: None`. `(true, false)` cannot be built because `DisplayAssets::score` is not optional, so it is not tested. "Applied live" for `SettingRow::ShowPip` is checked through the existing public path: `changed_settings(old, new)` is non-empty after the toggle and every listed `AppSetting` has `timing() == ApplyTiming::Live`.
+
+Measured on lavapipe:
+- *DMD lit vs off:* outside the quad, max difference 0/255 and 0 px differ. Inside, mean 8-bit luma is 57.36 vs 5.77.
+- *Translite quarters (mean linear luma):* upper-left 0.743, upper-right 0.00072, lower-left 0.00404, lower-right 0.0. Upper-left over each other quarter is ≥ 183.
+- *Translite lamp on vs off:* 0 px differ outside. All 18494 px inside differ, with a mean luma difference of 78.3/255.
+- *Byte identity:* the backbox-off frame equals the displays-None frame (0 px) with the default and with the neutral post chain, with or without an override. The no-cabinet frame is identical for `backbox_displays` true and false. The control (on vs off) differs by 95130 px (default post).
+- *Cabinet camera:* 0 px differ.
+- *Redraw:* re-rendering, or re-setting the same override, changes 0 px. The checkerboard override changes 1182 px, and going back restores the frame byte for byte.
+**Rationale:** The mask comes from the same public geometry the renderer is pinned to use, so it does not depend on the implementation. The depth test keeps out pixels the speaker-panel window edge hides, since the display quad is recessed 5 mm. The translite split by room geometry, not by the mesh UVs, makes the upright check independent of the UV convention it verifies.
+**Alternatives:** The #114 `placements` (rejected: the pinned `room_from_cabinet()` is exact); UV-based quarters (rejected: circular); reading the implementation's timing tables (rejected: black-box role).
