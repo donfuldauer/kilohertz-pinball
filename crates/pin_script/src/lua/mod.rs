@@ -90,6 +90,19 @@ use std::rc::Rc;
 
 use crate::NameTables;
 
+/// True when the calling thread holds no Lua state's budget ownership (KHZ
+/// patches 28 and 40): the patched Lua's thread-local `luaS_khzowner` is
+/// null. A pure read, for tests.
+///
+/// Every [`LuaScriptBackend`] method releases the ownership it claimed before
+/// it returns, so after any call on a thread this is true on that thread;
+/// that is what lets the backend be dropped on another thread without leaving
+/// a dangling owner behind (#437 KP-186).
+#[doc(hidden)]
+pub fn budget_owner_is_released() -> bool {
+    sandbox::owner_is_released()
+}
+
 /// The Lua backend's limits, defined in [`crate::config`] (built with every
 /// feature set).
 pub use crate::config::LuaConfig;
@@ -133,7 +146,15 @@ pub struct LuaScriptBackend {
 // the raw `HostCtx` pointers are cleared before each callback returns. Moving
 // the backend therefore moves the whole reference graph at once, and it is only
 // ever used through `&mut self` from one thread at a time. mlua (lua54, not
-// luau) keeps no thread-local state.
+// luau) keeps no thread-local state, but the patched Lua does: KHZ patch 28
+// keeps a thread-local budget owner (`luaS_khzowner`, a pointer to the state
+// that last entered the core on that thread). Every VM entry here holds a
+// `sandbox::ReleaseOnExit` guard (KHZ patch 40, `lua_khzrelease`), so when any
+// method (and `new`) returns, on any exit path, the calling thread owns no
+// state; dropping the `Vm` releases and `lua_close` clears the dropping
+// thread's owner. No thread therefore keeps a pointer to this state between
+// calls, and the backend may be moved to and dropped on another thread
+// (#437 KP-186).
 unsafe impl Send for LuaScriptBackend {}
 
 impl fmt::Debug for LuaScriptBackend {
@@ -295,6 +316,8 @@ impl LuaScriptBackend {
     /// (whose limit is a backstop at twice the cap). Always > 0 for a live
     /// state. Allocation-free.
     pub fn used_memory(&self) -> usize {
+        // SAFETY: the guard is a local and drops before `self.vm` can.
+        let _release = unsafe { self.vm.release_on_exit() };
         self.vm.used_memory()
     }
 
@@ -332,6 +355,10 @@ impl LuaScriptBackend {
     }
 
     fn run(&mut self, entry: Entry, switch: SwitchId, closed: bool, ctx: &mut HostCtx) {
+        // KHZ 40: release this thread's budget ownership on every exit path.
+        // Declared first so it drops after every mlua handle made below.
+        // SAFETY: a local; `self.vm` is not replaced or dropped in `run`.
+        let _release = unsafe { self.vm.release_on_exit() };
         // Tilt releases still owed from a fault keep draining even after a
         // reload has cleared `faulted`; they go ahead of the callback's own
         // commands and outside its rollback mark.
@@ -403,6 +430,8 @@ impl LuaScriptBackend {
         if self.faulted {
             return None;
         }
+        // SAFETY: a local; `self.vm` outlives it (`&self`).
+        let _release = unsafe { self.vm.release_on_exit() };
         let f = self.vm.entry(&self.vm.keys.on_save_state).ok()??;
         self.vm
             .reset_budget(&self.bridge, self.cfg.instruction_budget);
@@ -410,6 +439,32 @@ impl LuaScriptBackend {
         let aborted = self.vm.exhausted(&self.bridge) || self.bridge.memory_hit();
         let v = r.ok().filter(|_| !aborted)?;
         saved::save(&v, self.cfg.memory_limit_bytes).ok().flatten()
+    }
+}
+
+impl LuaScriptBackend {
+    /// Reload step: passes the old script's `on_save_state` result to the
+    /// new script's `on_restore_state` (when both exist). The error of the
+    /// restore call, if any, rejects the reload.
+    fn carry_state(&self, new_vm: &Vm) -> Result<(), ScriptError> {
+        // KHZ 40: both states are released on every exit path; declared
+        // before every handle made below so they drop last.
+        // SAFETY: locals; `self.vm` and `new_vm` outlive this call.
+        let _release_old = unsafe { self.vm.release_on_exit() };
+        // SAFETY: as above.
+        let _release_new = unsafe { new_vm.release_on_exit() };
+        let state = self.save_state();
+        let restore = new_vm
+            .entry(&new_vm.keys.on_restore_state)
+            .map_err(|e| ScriptError::Runtime(e.to_string()))?;
+        if let (Some(state), Some(restore)) = (state, restore) {
+            new_vm.reset_budget(&self.bridge, self.cfg.instruction_budget);
+            let r = saved::restore(&new_vm.lua, &state).and_then(|arg| restore.call::<()>(arg));
+            if let Some(e) = new_vm.check(&self.bridge, r) {
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -433,17 +488,7 @@ impl TableScriptBackend for LuaScriptBackend {
     /// releases still pending from a fault keep draining).
     fn apply_reload(&mut self, source: &[u8]) -> Result<(), ScriptError> {
         let new_vm = Vm::build(source, &self.names, &self.cfg, &self.bridge)?;
-        let state = self.save_state();
-        let restore = new_vm
-            .entry(&new_vm.keys.on_restore_state)
-            .map_err(|e| ScriptError::Runtime(e.to_string()))?;
-        if let (Some(state), Some(restore)) = (state, restore) {
-            new_vm.reset_budget(&self.bridge, self.cfg.instruction_budget);
-            let r = saved::restore(&new_vm.lua, &state).and_then(|arg| restore.call::<()>(arg));
-            if let Some(e) = new_vm.check(&self.bridge, r) {
-                return Err(e);
-            }
-        }
+        self.carry_state(&new_vm)?;
         drop(std::mem::replace(&mut self.vm, new_vm));
         self.faulted = false;
         // The new script starts with a full allowance, also when the swap
@@ -913,5 +958,148 @@ mod tests {
             tick(&mut b);
         }
         assert!(!b.is_faulted());
+    }
+
+    /// R11 / KP-186 (KHZ patch 40): `lua_khzrelease` gives up ownership only
+    /// when the calling thread's owner is that state; releasing another state
+    /// leaves the owner alone, and releasing does not itself claim.
+    #[test]
+    fn kp186_release_is_a_no_op_for_a_state_that_is_not_the_owner_r11() {
+        let a = backend("x = 1");
+        let b = backend("y = 2");
+        assert!(budget_owner_is_released());
+        // `lua_khzspend` claims ownership for `a`.
+        a.vm.budget_left();
+        assert!(!budget_owner_is_released());
+        // SAFETY: the guard drops at the end of the statement; `b` lives on.
+        drop(unsafe { b.vm.release_on_exit() });
+        assert!(
+            !budget_owner_is_released(),
+            "releasing `b` dropped `a`'s ownership"
+        );
+        // Releasing the owner clears it, and a second release claims nothing.
+        // SAFETY: as above.
+        drop(unsafe { a.vm.release_on_exit() });
+        assert!(budget_owner_is_released());
+        // SAFETY: as above.
+        drop(unsafe { a.vm.release_on_exit() });
+        assert!(budget_owner_is_released());
+    }
+
+    /// R11 / KP-186 (KHZ patch 40): after every public entry into the VM
+    /// returns (`new` Ok and Err, each callback kind, a faulted and a
+    /// budget-exhausted callback, a successful and a failed reload with
+    /// save/restore hooks, `used_memory`, drop), the thread owns no state.
+    #[test]
+    fn kp186_every_vm_entry_leaves_the_thread_without_a_budget_owner_r11() {
+        let src = "n = 0 \
+            function on_init() n = 1 end \
+            function on_tick() n = n + 1 end \
+            function on_switch(id, closed) if id == 7 then error('boom') end \
+              if id == 8 then while true do end end n = n + id end \
+            function on_save_state() return { n = n } end \
+            function on_restore_state(s) n = s.n end";
+        let released = |what: &str| assert!(budget_owner_is_released(), "owner kept after {what}");
+        assert!(
+            LuaScriptBackend::new(b"x = ", &NameTables::default(), LuaConfig::default()).is_err()
+        );
+        released("new (syntax error)");
+        assert!(
+            LuaScriptBackend::new(
+                b"error('top')",
+                &NameTables::default(),
+                LuaConfig::default()
+            )
+            .is_err()
+        );
+        released("new (top-level error)");
+        assert!(
+            LuaScriptBackend::new(
+                b"while true do end",
+                &NameTables::default(),
+                LuaConfig::default()
+            )
+            .is_err()
+        );
+        released("new (top-level budget)");
+        let mut b = backend(src);
+        released("new");
+        at(&mut b, 1, &mut HostCommandQueue::default(), |b, ctx| {
+            b.on_init(ctx)
+        });
+        released("on_init");
+        tick_at(&mut b, 1);
+        released("on_tick");
+        edge(&mut b, 2, 3, true);
+        released("on_switch_edge");
+        assert!(b.used_memory() > 0);
+        released("used_memory");
+        edge(&mut b, 3, 7, true);
+        assert!(matches!(b.last_error(), Some(ScriptError::Runtime(_))));
+        released("a faulted callback");
+        b.apply_reload(src.as_bytes()).unwrap();
+        released("apply_reload");
+        assert!(!b.is_faulted());
+        edge(&mut b, 4, 8, true);
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        released("a budget-exhausted callback");
+        tick_at(&mut b, 5);
+        released("a callback skipped while faulted");
+        assert!(b.apply_reload(b"x = ").is_err());
+        released("apply_reload (syntax error)");
+        b.apply_reload(src.as_bytes()).unwrap();
+        tick_at(&mut b, 6);
+        b.apply_reload(src.as_bytes()).unwrap();
+        released("apply_reload (save and restore)");
+        let failing_restore = "function on_restore_state(s) error('no') end";
+        assert!(b.apply_reload(failing_restore.as_bytes()).is_err());
+        released("apply_reload (restore error)");
+        // The test helper reads through a handle and claims ownership; the
+        // drop must still leave the thread without an owner.
+        assert_eq!(global(&b, "n"), 1, "the state was carried over");
+        drop(b);
+        released("drop");
+    }
+
+    /// R11 / KP-186 (#437): a backend run on thread A and dropped on thread
+    /// B must not leave A's budget owner pointing into the freed state. A
+    /// then builds and runs new backends (churning the heap so the freed
+    /// block is reused): before KHZ patch 40 A's next claim wrote through the
+    /// dangling owner (use-after-free, a Windows access violation in CI).
+    #[test]
+    fn kp186_backend_dropped_on_another_thread_leaves_no_dangling_owner_r11() {
+        let src = "n = 0 s = '' \
+            function on_tick() n = n + 1 s = string.rep('k', 200) .. n end";
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    for round in 0..10u64 {
+                        let mut b = backend(src);
+                        tick_at(&mut b, round);
+                        assert!(budget_owner_is_released());
+                        // Hand the backend to another thread and drop it there.
+                        let handle = std::thread::spawn(move || {
+                            tick_at(&mut b, round + 1);
+                            drop(b);
+                            budget_owner_is_released()
+                        });
+                        assert!(handle.join().unwrap(), "dropping thread kept an owner");
+                        // Churn: new states reuse the freed blocks.
+                        let mut c = backend(src);
+                        for t in 0..20 {
+                            tick_at(&mut c, t);
+                        }
+                        assert!(!c.is_faulted(), "{:?}", c.last_error());
+                        assert!(budget_owner_is_released());
+                        // `global` claims ownership through a handle; the
+                        // drop below must release it.
+                        assert_eq!(global(&c, "n"), 20);
+                        drop(c);
+                        assert!(budget_owner_is_released());
+                    }
+                })
+                .join()
+                .unwrap();
+        });
     }
 }

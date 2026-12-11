@@ -443,6 +443,9 @@ LUA_API void (lua_closeslot) (lua_State *L, int idx);
 LUA_API void (lua_khzsetbudget) (lua_State *L, lua_Integer n);
 LUA_API lua_Integer (lua_khzspend) (lua_State *L, lua_Integer n);
 LUA_API void (lua_khzcharge) (lua_State *L, lua_Integer n);
+/* KHZ 40: give up this thread's budget ownership of 'L' (see lstring.c) */
+LUA_API void (lua_khzrelease) (lua_State *L);
+LUA_API int (lua_khzownerisnull) (void);
 /* KHZ 39: count-hook countdown left (see lstate.c) */
 LUA_API int (lua_khzhookleft) (lua_State *L);
 /* KHZ 33: logical (LP64) heap accounting (see lstate.c, lmem.c) */
