@@ -1,11 +1,12 @@
 //! LCD mode: a 16:9 compositor of rectangles, sprites and vector text.
 
+use super::fonts::DisplayFonts;
 use super::quad::{
     QuadDraw, QuadInstance, QuadRenderer, STROKE_HALF_WIDTH, WHITE, glyph_slot, render_offscreen,
 };
 use super::routing::fit_aspect;
 use super::scene::{LayerKind, Scene};
-use super::score::{ScoreState, expand_text, score_view_layout};
+use super::score::{PersistValues, ScoreState, expand_text_with, score_view_layout};
 use super::{DisplayError, ImageSet, RgbaImage};
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
@@ -143,13 +144,35 @@ impl LcdDrawList {
     /// Composes `scene` at `elapsed_ms` on a `spec` canvas. Text is shrunk to
     /// [`TEXT_FIT`] of the canvas width (score text: of its box width, or of its
     /// column in the multi-player grid). Images with `h = 0`
-    /// keep their aspect (from `images`; skipped when missing).
+    /// keep their aspect (from `images`; skipped when missing). No persist
+    /// values: [`compose_with`](Self::compose_with) with empty
+    /// [`PersistValues`].
     pub fn compose(
         spec: &LcdSpec,
         scene: &Scene,
         elapsed_ms: u64,
         scores: &ScoreState,
         images: &ImageSet,
+    ) -> LcdDrawList {
+        LcdDrawList::compose_with(
+            spec,
+            scene,
+            elapsed_ms,
+            scores,
+            images,
+            &PersistValues::default(),
+        )
+    }
+
+    /// [`compose`](Self::compose) with `persist` values for the
+    /// `{persist:<key>}` text placeholder (SPEC §4 5.3).
+    pub fn compose_with(
+        spec: &LcdSpec,
+        scene: &Scene,
+        elapsed_ms: u64,
+        scores: &ScoreState,
+        images: &ImageSet,
+        persist: &PersistValues,
     ) -> LcdDrawList {
         let (fw, fh) = (spec.width as f32, spec.height as f32);
         let mut items = Vec::new();
@@ -165,7 +188,7 @@ impl LcdDrawList {
             let color = rgba(layer.color, st.opacity);
             match &layer.kind {
                 LayerKind::Text(t) => items.push(text_item(
-                    expand_text(t, scores),
+                    expand_text_with(t, scores, persist),
                     [st.x * fw, st.y * fh],
                     layer.size * fh,
                     layer.align,
@@ -285,6 +308,24 @@ impl LcdRenderer {
         }
         self.dirty = true;
         Ok(())
+    }
+
+    /// Rebuilds the vector-font atlas from `fonts.font_5x7()` (the LCD's
+    /// vector font is the 5×7 glyph set, so a bundle's `font_dmd_5x7` sheet
+    /// drives it; the 8×16 font is DMD-only, D32) and marks the display
+    /// changed. Like [`set_image`](Self::set_image), the upload uses the
+    /// queue of the context the renderer was created with.
+    pub fn set_fonts(&mut self, ctx: &GpuContext, fonts: &DisplayFonts) {
+        let _ = ctx; // the owning queue is used (see set_image)
+        self.quads.set_font(fonts.font_5x7());
+        self.dirty = true;
+    }
+
+    /// `(uniform slots in use, instance ring capacity)` of the persistent
+    /// buffers; for tests that repeated encodes do not grow them.
+    #[doc(hidden)]
+    pub fn buffer_stats(&self) -> (usize, usize) {
+        self.quads.buffer_stats()
     }
 
     /// Textures held (the built-in white one included); for tests of

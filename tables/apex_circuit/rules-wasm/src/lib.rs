@@ -178,6 +178,7 @@ struct Ids {
     key_combo: Option<u16>,
     key_od: Option<u16>,
     key_bonus: Option<u16>,
+    key_jpval: Option<u16>,
 }
 
 impl Ids {
@@ -251,11 +252,12 @@ impl Ids {
         key_combo: None,
         key_od: None,
         key_bonus: None,
+        key_jpval: None,
     };
 
     /// Every persist key of the Lua `key` table (its `pairs` iteration only
     /// reads or fills cache slots, so the order has no observable effect).
-    fn keys(&self) -> [Option<u16>; 12] {
+    fn keys(&self) -> [Option<u16>; 13] {
         [
             self.key_ball,
             self.key_state,
@@ -269,6 +271,7 @@ impl Ids {
             self.key_combo,
             self.key_od,
             self.key_bonus,
+            self.key_jpval,
         ]
     }
 }
@@ -473,6 +476,7 @@ impl Apex {
         i.key_combo = p("combo_level");
         i.key_od = p("overdrive_ready");
         i.key_bonus = p("last_bonus");
+        i.key_jpval = p("last_jackpot");
         // One cache slot per key (filled here, so later writes add no entry).
         for k in self.ids.keys().into_iter().flatten() {
             self.written[slot(k)] = NEVER;
@@ -746,6 +750,7 @@ impl Apex {
             self.award(v);
             self.jp_count += 1;
             self.pset(self.ids.key_jp, self.jp_count);
+            self.pset(self.ids.key_jpval, v);
             pin::show_scene(id(self.ids.scene_jp));
         }
     }

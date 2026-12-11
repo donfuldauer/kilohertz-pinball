@@ -221,10 +221,96 @@ pub fn score_view_layout(state: &ScoreState) -> Vec<ScoreText> {
     out
 }
 
+/// Most persist keys a [`PersistValues`] keeps (the `[persist] keys` a
+/// script can address, SPEC §3.4).
+pub const MAX_PERSIST_KEYS: usize = 64;
+
+/// The table's persist values by key name, for the `{persist:<key>}` scene
+/// text placeholder (SPEC §4 5.3; DECISIONS "#132 — Persist placeholder
+/// API"). Key index = position in `table.toml` `[persist] keys`; values
+/// follow the rules' `persist_writes` commands
+/// ([`apply_commands`](Self::apply_commands)) and start at 0.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct PersistValues {
+    names: Vec<String>,
+    values: Vec<i64>,
+}
+
+impl PersistValues {
+    /// Values of the keys `names` (index = position; at most
+    /// [`MAX_PERSIST_KEYS`] are kept), all 0.
+    pub fn new(names: impl IntoIterator<Item = impl Into<String>>) -> PersistValues {
+        let names: Vec<String> = names
+            .into_iter()
+            .take(MAX_PERSIST_KEYS)
+            .map(Into::into)
+            .collect();
+        PersistValues {
+            values: vec![0; names.len()],
+            names,
+        }
+    }
+
+    /// Number of keys.
+    pub fn len(&self) -> usize {
+        self.names.len()
+    }
+
+    /// Whether there are no keys.
+    pub fn is_empty(&self) -> bool {
+        self.names.is_empty()
+    }
+
+    /// Sets key `index` to `value`; `false` (nothing changes) when the
+    /// index is out of range.
+    pub fn set(&mut self, index: u16, value: i64) -> bool {
+        match self.values.get_mut(usize::from(index)) {
+            Some(v) => {
+                *v = value;
+                true
+            }
+            None => false,
+        }
+    }
+
+    /// The value of key `name`; `None` for an undeclared name (the first
+    /// key of that name for duplicates).
+    pub fn get(&self, name: &str) -> Option<i64> {
+        let i = self.names.iter().position(|n| n == name)?;
+        self.values.get(i).copied()
+    }
+
+    /// Applies `q.persist_writes` in order (the last write of a key wins;
+    /// out-of-range keys are ignored). Returns whether a value differs from
+    /// before the call.
+    pub fn apply_commands(&mut self, q: &HostCommandQueue) -> bool {
+        if q.persist_writes.is_empty() {
+            return false;
+        }
+        let before = self.values.clone();
+        for &(key, value) in &q.persist_writes {
+            if let Some(v) = self.values.get_mut(key.index()) {
+                *v = value;
+            }
+        }
+        self.values != before
+    }
+}
+
 /// Replaces the placeholders of a scene text: `{score}` (player up),
 /// `{score1}`…`{score4}`, `{player}` (1-based), `{ball}`, `{credits}`.
-/// Unknown `{…}` sequences stay as written.
+/// Unknown `{…}` sequences stay as written. Equals
+/// [`expand_text_with`] with empty [`PersistValues`].
 pub fn expand_text(text: &str, state: &ScoreState) -> String {
+    expand_text_with(text, state, &PersistValues::default())
+}
+
+/// [`expand_text`] plus `{persist:NAME}` (SPEC §4 5.3): `NAME` is the text
+/// between `persist:` and the first `}` (it may contain `:`), replaced by
+/// the [`format_score`] of the key's value when `persist` declares it;
+/// otherwise the whole `{persist:NAME}` stays as written. An unterminated
+/// `{` copies the rest of the text. Never panics.
+pub fn expand_text_with(text: &str, state: &ScoreState, persist: &PersistValues) -> String {
     if !text.contains('{') {
         return text.to_owned();
     }
@@ -249,7 +335,11 @@ pub fn expand_text(text: &str, state: &ScoreState) -> String {
             ),
             "ball" => Some(state.ball.to_string()),
             "credits" => Some(state.credits.to_string()),
-            _ => None,
+            _ => key
+                .strip_prefix("persist:")
+                .filter(|name| !name.is_empty())
+                .and_then(|name| persist.get(name))
+                .map(format_score),
         };
         match value {
             Some(v) => out.push_str(&v),

@@ -10,7 +10,7 @@ art/inserts/x2.png 359 c5ebf758b909f211
 art/inserts/x3.png 367 41479d4986c25a5f
 art/inserts/x5.png 355 02b17a7d2efddddf
 art/playfield.png 21105 bd91bd276c1c7924
-assets.toml 6990 8efc9e9dc371e9b8
+assets.toml 6990 6eb8b85f9b23209a
 audio/callout_ball_saved.wav 62444 769d803cd204f44a
 audio/callout_extra_ball.wav 62444 332c2e56d8ff7bf3
 audio/callout_game_over.wav 127244 ea6c104165f591f1
@@ -46,7 +46,7 @@ display/scene_magnet_compare.toml 679 d66e345ee2fd03d0
 display/scene_score.toml 203 30e3aaac7c8871b2
 display/scene_xl_ball.toml 673 c9e75374942ce347
 fonts/dmd_5x7.png 735 15fcb68e4c707b60
-fonts/dmd_8x16.png 900 2049299fc59025c4
+fonts/dmd_8x16.png 987 1e77f76ecfae6f2b
 glass.toml 660 d078d76c35e7f9fa
 layout.toml 6509 6f75dfb06fcc8a9a
 playfield.glb 261616 1ab2c39f6d756f7f
