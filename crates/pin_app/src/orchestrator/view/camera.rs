@@ -864,11 +864,11 @@ const PRESET_DEFS: [PresetDef; 12] = [
     ),
     room_def(
         0.0,
-        62.0,
-        44.0,
+        64.0,
+        56.0,
         KeepSet::FollowRing,
         Align::Follow,
-        Some(4.0),
+        Some(6.0),
     ),
     room_def(
         0.0,
