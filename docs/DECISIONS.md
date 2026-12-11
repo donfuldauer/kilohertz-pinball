@@ -15867,3 +15867,53 @@ until the consuming render issue lands.
 **Decision:** The Orchestrator extended #112's owned paths (comment on #112) to `crates/pin_assetgen/src/lib.rs` and, only to follow the intended output change, the existing kit tests `crates/pin_assetgen/tests/{kit.rs,spec_kp028_kit.rs,spec_4_6_kit.rs}`. Downstream fixtures that hash the kit (Feature Lab digest fixture, `pin_web` recordings, build-mirroring test helpers) are updated, if they ripple, through a T1 Fixer.
 **Rationale:** The deliverable "asset manifest entries" lives in `plan()` in `lib.rs`, outside `src/art/` and `tests/`; appending kit entries changes `assets.toml` and so every kit-derived hash (R10: goldens follow an intended output change, no assertion loosened). No live claim reserves these paths (#132 holds `pin_assetgen/src/fonts/`, #259 holds `pin_sim`). Precedent: "#109 KP-028 — owned paths extended".
 **Alternatives:** A separate work-unit issue for the manifest wiring (rejected: the issue's acceptance "every ID resolves" cannot be met without it).
+
+## #112 KP-031 (tester) — Which five images the seed must change
+
+**Decision:** The brief says the seed changes "at least the five side images". The test asserts the seed changes cabinet side left and right, the front, and backbox side left and right (not speaker panel, coin door, blades or apron cards). Size comparison in the robustness proptest allows a 1 px tolerance against the f64 rule, because the brief does not fix whether the implementation scales in f32 or f64; exact equality is asserted for presets and hand-chosen geometry.
+
+**Rationale:** These are the large painted surfaces that REQ-CAB-002 names as "side art", "front art" and "backbox side art"; the small fixtures need not vary with the seed.
+
+**Alternatives:** Counting the speaker panel instead of the front (rejected: the front is the larger art surface); asserting all 11 vary (stricter than the brief).
+
+## #112 KP-031 — D-1 Cabinet art entries always in the kit
+
+**Decision:** The eleven cabinet art entries (`pin_assetgen::art::CABINET_ART`: `img_cabinet_side_left`, `img_cabinet_side_right`, `img_cabinet_front`, `img_backbox_side_left`, `img_backbox_side_right`, `img_backbox_speaker_panel`, `img_cabinet_coin_door`, `img_cabinet_blade_left`, `img_cabinet_blade_right`, `img_apron_score`, `img_apron_instructions`) are always appended to `plan()` after the insert labels, for `generate_kit` and `generate_kit_for_layout` alike; there is no opt-in flag.
+**Rationale:** REQ-CAB-002 asks for art on every visible surface with a stable asset ID (D32); every table gets a cabinet (the default preset without `cabinet.toml`), so every kit needs the art. Appending keeps every earlier id, path, order and file byte unchanged (proved by `req_cab_002_pre_kp031_entries_unchanged`).
+**Alternatives:** An opt-in CLI flag or a separate `generate_cabinet_kit` (rejected: tables would silently lack art and `stable_ids()` would depend on options).
+
+## #112 KP-031 — D-2 Cabinet art surface sizes
+
+**Decision:** Each surface's size in mm (w × h): cabinet sides `body.length` × max(`front_height`, `rear_height`); front `body.width` × `body.front_height`; backbox sides `backbox.depth` × `backbox.height`; speaker panel `backbox.width` × `backbox.speaker_panel_height`; coin door `controls.coin_door.width` × `height`; blades `body.length` × `BLADE_ART_HEIGHT_MM` (150); apron cards (`body.width` − 2 `wall_thickness`) / 2 × `APRON_CARD_HEIGHT_MM` (100). Drawn at 1 px/mm, or scaled so the longer side is 2048 px when it exceeds 2048 mm; `round` (f64, `libm::round`) each side, at least 1 px; non-finite or sub-1 mm dimensions count as 1 mm. The cabinet side image keeps the sloping wall top: the part above it (cut away on `cabinet.glb`) is painted dark and the stripes run parallel to the slope. Orientation follows `cabinet.glb`'s box-projected UVs: on a cabinet or backbox side's outer face the machine front is at the image's right for the left side and at its left for the right side; on an inside blade the front is at the left for the left blade, at the right for the right blade.
+**Rationale:** The sizes are the faces the `cabinet.glb` nodes map the art on (side walls, front, backbox sides, speaker panel below the translite opening, coin door); the blade height and apron card size have no cabinet field, so they are named constants at the scale of the parts. 1 px/mm and the 2048 cap match the playfield art (`PLAYFIELD_MAX_SIDE_PX`).
+**Alternatives:** A fixed pixel size per surface (rejected: distorts on widebody and modern presets); deriving the blade height from mount and glass geometry (deferred: the blade node in `cabinet.glb` is the authority, #114 KP-033 maps the image onto it).
+
+## #112 KP-031 — D-3 Apron card text
+
+**Decision:** The score card (`img_apron_score`) draws the heading `SCORE` (8×16 font) above the upper-cased theme title (5×7 font). The instruction card (`img_apron_instructions`) draws the upper-cased theme title (8×16) above the three lines `PRESS START`, `FLIPPERS FLIP`, `HIT THE LIT SHOTS` (5×7). Public constants `APRON_SCORE_HEADING` and `APRON_INSTRUCTION_LINES`. Text sits inside a dark card panel with a margin, fitted to the largest integer scale, divided by a stroke in palette entry 2.
+**Rationale:** Appendix F.3 item 1 asks for apron cards with the rules summary and scoring; the generic kit has no rules to summarise, so the cards carry generic, ASCII, licence-clean text and the table title. No third-party names.
+**Alternatives:** Generating rule lines from `rules.lua` or `table.toml` (deferred: no structured rules summary exists yet); invented point values on the score card (rejected: they would contradict a table's real scoring).
+
+## #112 KP-031 — D-4 No GENERATOR_VERSION bump for the cabinet art
+
+**Decision:** `GENERATOR_VERSION` stays 1.
+**Rationale:** Only new entries are added; every existing kit file is byte-identical (the 36 pre-#112 entries of the apex kit are pinned by id, path and SHA-256 in `req_cab_002_pre_kp031_entries_unchanged`), and `assets.toml` already pins each file's SHA-256. Same reasoning as "#109 KP-028 — No GENERATOR_VERSION bump".
+**Alternatives:** Bump to 2 (rejected: would mark unchanged files as regenerated and churn every kit-derived fixture for no content change).
+
+## #112 KP-031 — D-5 Kit cabinet art uses classic_standard and the default motif
+
+**Decision:** The kit renders the cabinet art with `CabinetGeometry::preset("classic_standard")` (`pin_assetgen::KIT_CABINET_PRESET`; a failed lookup is an `io::Error`). `generate_kit` uses the theme `{ title: meta.title, palette: meta.palette, motif: "geometric" (DEFAULT_MOTIF), fonts: {} }`; `generate_kit_for_layout` uses `table.effective_theme()`. Palette colours always come from `palette_color(meta, i)`, as the playfield art; `theme.palette` is not read. There is no `--cabinet` CLI flag; a table-specific `cabinet.toml` geometry is a follow-up.
+**Rationale:** Without a table the kit has no cabinet and no theme beyond `TableMeta`; the default preset is what a table without `cabinet.toml` gets (REQ-CAB-004). Using the same palette source as the playfield keeps the cabinet in the playfield's theme (F.3 item 2). An unknown motif maps like the playfield's (`motif_index`: its place in `MOTIFS`, else a hash pick) so cabinet and playfield always show the same motif look; the brief's "falls back to the first" is read as "as the playfield does".
+**Alternatives:** Reading `cabinet.toml` in `pin_assetgen` (rejected for this unit: pin_tablegen owns the build and `cabinet.toml` wiring, #114 KP-033); a `--cabinet` flag now (deferred, no consumer yet).
+
+## #112 KP-031 — D-6 Cabinet art ids use the img_* kit convention
+
+**Decision:** The ids are `img_cabinet_*`, `img_backbox_*` and `img_apron_*` like the rest of the kit, not the `cabinet.*` names of the `cabinet.glb` materials and nodes. Wiring `cabinet.toml [art]` keys (for example `"cabinet.side_left" = file`) to these ids and drawing the images on the cabinet is #114 KP-033; `pin_tablegen` is not changed here.
+**Rationale:** D32 needs one stable id per file in `assets.toml`; the kit's ids are all `img_*` and `KitManifest::from_toml` / table references already use that form. The mapping from node or material names to kit ids belongs to the consumer.
+**Alternatives:** `cabinet.side_left`-style ids (rejected: mixes two naming schemes in one manifest and would need pin_tablegen changes outside this unit).
+
+## #112 KP-031 — D-7 No windowed-app run for the cabinet art
+
+**Decision:** No Xvfb/lavapipe windowed run for #112; evidence is the analytic pixel tests (luma spread, exact palette pixels, title placement inside the frame, grille and coin-slot probes) and a visual check of the generated PNGs.
+**Rationale:** Nothing draws these images yet (#114 KP-033 consumes them), so there is no input, timing or presentation change (R12 applies to what a player sees; the D30 order still holds: analytic assertions first, no snapshot).
+**Alternatives:** A windowed run (rejected: it would show nothing new).

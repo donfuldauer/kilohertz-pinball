@@ -90,7 +90,8 @@ fn d32_kit_for_layout_is_byte_stable() {
 }
 
 /// D32 / REQ-CAB-002: an insert move or a theme-title change alters only
-/// `img_playfield`'s hash; nothing else in the kit depends on the layout.
+/// `img_playfield`'s hash (and, for the title, the cabinet art that draws the
+/// theme title, #112 KP-031); nothing else in the kit depends on the layout.
 #[test]
 fn d32_only_the_playfield_hash_tracks_the_layout_and_theme_title() {
     let t = fixture_table();
@@ -116,10 +117,24 @@ fn d32_only_the_playfield_hash_tracks_the_layout_and_theme_title() {
         &table("Renamed", &FIX_PALETTE, "geometric"),
         "h2",
     );
-    for other in [&m, &r] {
+    // #112 KP-031 (REQ-CAB-002): the cabinet art drawn from
+    // `table.effective_theme()` shows the theme title on these surfaces, so a
+    // theme-title change alters them too (never a layout move).
+    const TITLED: [&str; 7] = [
+        "img_cabinet_side_left",
+        "img_cabinet_side_right",
+        "img_cabinet_front",
+        "img_backbox_side_left",
+        "img_backbox_side_right",
+        "img_apron_score",
+        "img_apron_instructions",
+    ];
+    assert_eq!(base.len(), m.len());
+    assert_eq!(base.len(), r.len());
+    for (other, title_changed) in [(&m, false), (&r, true)] {
         for (x, y) in base.iter().zip(other) {
-            if x.0 == "img_playfield" {
-                assert_ne!(x.1, y.1, "img_playfield did not change");
+            if x.0 == "img_playfield" || (title_changed && TITLED.contains(&x.0.as_str())) {
+                assert_ne!(x.1, y.1, "{} did not change", x.0);
             } else {
                 assert_eq!(x, y, "{} changed", x.0);
             }
