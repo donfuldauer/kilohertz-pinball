@@ -23,9 +23,9 @@ use super::{
 };
 use crate::layout::{
     CliError, GENERATED_HEADER, GENERATED_PREFIX, GeneratedTable, LOCK_FILE, PLAYFIELD_FILE,
-    TABLE_FILE, generate, parse_layout,
+    TABLE_FILE, generate_with_art, parse_layout,
 };
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;
 use std::path::{Path, PathBuf};
 
@@ -269,7 +269,9 @@ fn is_plain_name(name: &str) -> bool {
 /// warnings, sorted.
 ///
 /// The placeholder kit's title is the base table's `meta.name`, its
-/// palette the table's `meta.palette`, its seed 0.
+/// palette the table's `meta.palette`, its seed 0. The playfield glb maps
+/// the playfield art ([`crate::layout::generate_with_art`]) and the kit draws
+/// that art from the layout (`pin_assetgen::generate_kit_for_layout`).
 ///
 /// # Errors
 /// A message naming the step and the file or element that failed; also
@@ -297,7 +299,7 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         parse_layout(&read_source(src, "layout.toml")?).map_err(|e| format!("layout.toml: {e}"))?;
     let base = TableManifest::from_toml_str(&read_source(src, TABLE_FILE)?)
         .map_err(|e| format!("table.toml: {e}"))?;
-    let playfield = generate(&layout, &base).map_err(|e| format!("pin_tablegen: {e}"))?;
+    let playfield = generate_with_art(&layout, &base).map_err(|e| format!("pin_tablegen: {e}"))?;
     let mut warnings: Vec<String> = playfield.warnings.iter().map(|w| w.to_string()).collect();
 
     let bb = parse_backbox_layout(&read_source(src, BACKBOX_LAYOUT_FILE)?)
@@ -339,7 +341,8 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         palette,
         seed: 0,
     };
-    generate_kit(&meta, out_dir).map_err(|e| format!("pin_assetgen: {e}"))?;
+    generate_kit_for_layout(&meta, &layout, &base, out_dir)
+        .map_err(|e| format!("pin_assetgen: {e}"))?;
     warnings.sort();
     Ok(warnings)
 }

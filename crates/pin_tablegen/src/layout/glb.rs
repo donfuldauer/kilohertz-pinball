@@ -2,6 +2,11 @@
 //! with node `extras`, flat-colour metallic-roughness materials, one buffer
 //! in the GLB `BIN` chunk. The JSON is written by hand in a fixed key order,
 //! so the same nodes always give the same bytes.
+//!
+//! [`write_with_art`] adds the playfield art (#109 KP-028, REQ-VIS-003):
+//! planar `TEXCOORD_0` on the floor and the decks, and a `playfield_art`
+//! material whose base colour texture is the art image, referenced by its
+//! bundle path.
 
 use super::mesh::Mesh;
 use core::fmt::Write as _;
@@ -97,9 +102,76 @@ fn pad4(buf: &mut Vec<u8>, fill: u8) {
     }
 }
 
+/// The playfield art a glb maps onto its floor: planar UVs on the floor and
+/// decks plus an appended `playfield_art` material. The material is present
+/// but unreferenced by any node (the floor keeps its flat `wood` material)
+/// until the texture consumer (#114 KP-033) re-points the floor at it.
+#[derive(Clone, Debug, PartialEq)]
+pub(crate) struct PlayfieldArt {
+    /// Bundle-relative path of the art image (the glTF image `uri`).
+    pub image_uri: String,
+    /// Playfield width, m (u = x / width).
+    pub width_m: f32,
+    /// Playfield length, m (v = 1 - y / length).
+    pub length_m: f32,
+}
+
+/// Name of the floor node, the node whose UVs span the whole art image.
+pub(crate) const FLOOR_NODE: &str = "floor";
+/// Name of the art material, appended after every other material.
+pub(crate) const ART_MATERIAL: &str = "playfield_art";
+/// Metallic factor of the art material.
+const ART_METALLIC: f32 = 0.0;
+/// Roughness factor of the art material (the clear coat over the art).
+const ART_ROUGHNESS: f32 = 0.35;
+
+/// Whether `name` gets planar UVs: the floor and every deck.
+pub(crate) fn takes_art_uvs(name: &str) -> bool {
+    name == FLOOR_NODE || name.starts_with("decks[")
+}
+
+/// Planar UVs of `positions` (m): `u = x / width`, `v = 1 - y / length`
+/// (glTF image row 0, the back of the table, is at `v = 0`), as
+/// little-endian `f32` pairs.
+fn planar_uvs(positions: &[[f32; 3]], art: &PlayfieldArt) -> Vec<u8> {
+    let (w, l) = (f64::from(art.width_m), f64::from(art.length_m));
+    let mut out = Vec::with_capacity(positions.len() * 8);
+    for p in positions {
+        let u = f64::from(p[0]) / w;
+        let v = 1.0 - f64::from(p[1]) / l;
+        let clean = |x: f64| {
+            let x = x as f32;
+            if x.is_finite() { x } else { 0.0 }
+        };
+        out.extend_from_slice(&clean(u).to_le_bytes());
+        out.extend_from_slice(&clean(v).to_le_bytes());
+    }
+    out
+}
+
 /// Serialises `nodes` (meshes with at least one triangle) and `materials`
 /// to GLB bytes. Every float must be finite.
 pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
+    write_with_art(nodes, materials, None)
+}
+
+/// [`write`], and with `Some(art)` the playfield art: `TEXCOORD_0` (planar,
+/// [`planar_uvs`]) on the node named `floor` and every `decks[..]` node, a
+/// textured material `playfield_art` appended after `materials` (so every
+/// other material index is unchanged), and one texture, image (`uri` =
+/// `art.image_uri`) and clamped, mipmapped sampler. With `None` the bytes
+/// are exactly [`write`]'s.
+///
+/// The art material is present but unreferenced by any node: every node,
+/// the floor included, keeps the material index [`write`] gives it, so a
+/// renderer that ignores textures draws the table exactly as before. The
+/// texture consumer (#114 KP-033) re-points the floor at `playfield_art`
+/// when it wires the base colour image.
+pub(crate) fn write_with_art(
+    nodes: &[Node],
+    materials: &[FlatMaterial],
+    art: Option<&PlayfieldArt>,
+) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let mut views = String::new();
     let mut accessors = String::new();
@@ -121,8 +193,10 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
         view_count += 1;
         view_count - 1
     };
+    let mut accessor_base = 0usize;
     for (i, node) in nodes.iter().enumerate() {
         let m = &node.mesh;
+        let uv_art = art.filter(|_| takes_art_uvs(&node.name));
         let mut pos = Vec::with_capacity(m.positions.len() * 12);
         for p in &m.positions {
             for v in p {
@@ -142,6 +216,8 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
         let vp = add_view(&mut bin, &pos, 34962, &mut views);
         let vn = add_view(&mut bin, &nrm, 34962, &mut views);
         let vi = add_view(&mut bin, &idx, 34963, &mut views);
+        let vt =
+            uv_art.map(|a| add_view(&mut bin, &planar_uvs(&m.positions, a), 34962, &mut views));
         let (lo, hi) = bounds(&m.positions);
         if i > 0 {
             accessors.push(',');
@@ -162,15 +238,33 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
              {{\"bufferView\":{vi},\"componentType\":5125,\"count\":{},\"type\":\"SCALAR\"}}",
             m.indices.len()
         );
+        if let Some(vt) = vt {
+            let _ = write!(
+                accessors,
+                ",{{\"bufferView\":{vt},\"componentType\":5126,\"count\":{count},\"type\":\"VEC2\"}}"
+            );
+        }
+        let a = accessor_base;
+        accessor_base += if vt.is_some() { 4 } else { 3 };
+        // Every node keeps its own flat material, also with the art: the
+        // art material stays unreferenced until the texture consumer (#114
+        // KP-033) re-points the floor at it.
+        let material = node.material;
         meshes.push_str("{\"name\":");
         json_str(&mut meshes, &node.name);
         let _ = write!(
             meshes,
-            ",\"primitives\":[{{\"attributes\":{{\"POSITION\":{},\"NORMAL\":{}}},\"indices\":{},\"material\":{},\"mode\":4}}]}}",
-            3 * i,
-            3 * i + 1,
-            3 * i + 2,
-            node.material
+            ",\"primitives\":[{{\"attributes\":{{\"POSITION\":{},\"NORMAL\":{}",
+            a,
+            a + 1
+        );
+        if vt.is_some() {
+            let _ = write!(meshes, ",\"TEXCOORD_0\":{}", a + 3);
+        }
+        let _ = write!(
+            meshes,
+            "}},\"indices\":{},\"material\":{material},\"mode\":4}}]}}",
+            a + 2
         );
         json_nodes.push_str("{\"name\":");
         json_str(&mut json_nodes, &node.name);
@@ -215,6 +309,26 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
         }
         mats.push_str(",\"doubleSided\":true}");
     }
+    let mut textures = String::new();
+    if let Some(art) = art {
+        if !materials.is_empty() {
+            mats.push(',');
+        }
+        mats.push_str("{\"name\":");
+        json_str(&mut mats, ART_MATERIAL);
+        mats.push_str(",\"pbrMetallicRoughness\":{\"baseColorFactor\":");
+        json_f32s(&mut mats, &[1.0; 4]);
+        mats.push_str(",\"baseColorTexture\":{\"index\":0},\"metallicFactor\":");
+        json_f32(&mut mats, ART_METALLIC);
+        mats.push_str(",\"roughnessFactor\":");
+        json_f32(&mut mats, ART_ROUGHNESS);
+        mats.push_str("},\"doubleSided\":true}");
+        textures.push_str("\"textures\":[{\"sampler\":0,\"source\":0}],\"images\":[{\"uri\":");
+        json_str(&mut textures, &art.image_uri);
+        textures.push_str(
+            "}],\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":33071,\"wrapT\":33071}],",
+        );
+    }
     pad4(&mut bin, 0);
     let scene_nodes: Vec<String> = (0..nodes.len()).map(|i| i.to_string()).collect();
     let mut json = String::new();
@@ -224,7 +338,7 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
     let _ = write!(
         json,
         "\"scenes\":[{{\"name\":\"playfield\",\"nodes\":[{}]}}],\"nodes\":[{json_nodes}],\"meshes\":[{meshes}],\
-         \"materials\":[{mats}],\"accessors\":[{accessors}],\"bufferViews\":[{views}],\
+         \"materials\":[{mats}],{textures}\"accessors\":[{accessors}],\"bufferViews\":[{views}],\
          \"buffers\":[{{\"byteLength\":{}}}]}}",
         scene_nodes.join(","),
         bin.len()
@@ -248,6 +362,279 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A fixed node set: the floor, a deck, a wall and a lamp insert.
+    pub(crate) fn fixture() -> (Vec<Node>, Vec<FlatMaterial>) {
+        let mut floor = Mesh::default();
+        floor.flat(
+            &[[0.0, 0.0], [0.514, 0.0], [0.514, 1.07], [0.0, 1.07]],
+            &[[0, 1, 2], [0, 2, 3]],
+            0.0,
+        );
+        let mut deck = Mesh::default();
+        deck.flat(&[[0.1, 0.5], [0.3, 0.5], [0.2, 0.8]], &[[0, 1, 2]], 0.03);
+        let mut wall = Mesh::default();
+        wall.quad(
+            [0.05, 0.2, 0.0],
+            [0.05, 0.6, 0.0],
+            [0.05, 0.6, 0.028],
+            [0.05, 0.2, 0.028],
+        );
+        let mut insert = Mesh::default();
+        insert.flat(
+            &[[0.25, 0.25], [0.26, 0.25], [0.26, 0.26]],
+            &[[0, 1, 2]],
+            0.0001,
+        );
+        let col = |layer, m: &str| Extras {
+            collider: true,
+            collision_layer: layer,
+            lamp: None,
+            strings: vec![("material", m.into())],
+        };
+        let nodes = vec![
+            Node {
+                name: "floor".into(),
+                mesh: floor,
+                material: 0,
+                extras: col(0, "wood"),
+            },
+            Node {
+                name: "decks[0]".into(),
+                mesh: deck,
+                material: 1,
+                extras: col(2, "plastic"),
+            },
+            Node {
+                name: "walls[0]".into(),
+                mesh: wall,
+                material: 0,
+                extras: col(0, "wood"),
+            },
+            Node {
+                name: "inserts[0]".into(),
+                mesh: insert,
+                material: 2,
+                extras: Extras {
+                    collider: false,
+                    collision_layer: 0,
+                    lamp: Some("l\"1".into()),
+                    strings: vec![],
+                },
+            },
+        ];
+        let mats = vec![
+            FlatMaterial {
+                name: "wood".into(),
+                base_color: [0.5, 0.3, 0.1, 1.0],
+                metallic: 0.0,
+                roughness: 0.6,
+            },
+            FlatMaterial {
+                name: "plastic".into(),
+                base_color: [0.9, 0.9, 0.9, 0.4],
+                metallic: 0.0,
+                roughness: 0.2,
+            },
+            FlatMaterial {
+                name: "insert".into(),
+                base_color: [1.0, 0.0, -0.0, 1.0],
+                metallic: 0.1,
+                roughness: 0.3,
+            },
+        ];
+        (nodes, mats)
+    }
+
+    /// SHA-256 and length of `write(fixture())` from the writer before
+    /// #109 (origin/main 18d6ef8), recorded before the art was added.
+    const PRE_ART_FIXTURE: (&str, usize) = (
+        "ff3332e2cd52cf0d14a85b05f72e9f7be775e43651e65dacc47678bb27ae6c0b",
+        3588,
+    );
+
+    fn art() -> PlayfieldArt {
+        PlayfieldArt {
+            image_uri: "art/playfield.png".into(),
+            width_m: 0.514,
+            length_m: 1.07,
+        }
+    }
+
+    fn json_of(glb: &[u8]) -> String {
+        let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        String::from_utf8(glb[20..20 + n].to_vec()).unwrap()
+    }
+
+    fn check_layout(glb: &[u8]) {
+        assert_eq!(&glb[..4], b"glTF");
+        assert_eq!(glb.len() % 4, 0);
+        assert_eq!(
+            u32::from_le_bytes(glb[8..12].try_into().unwrap()) as usize,
+            glb.len()
+        );
+        let n = u32::from_le_bytes(glb[12..16].try_into().unwrap()) as usize;
+        assert_eq!(n % 4, 0);
+        let bin = u32::from_le_bytes(glb[20 + n..24 + n].try_into().unwrap()) as usize;
+        assert_eq!(bin % 4, 0);
+        assert_eq!(20 + n + 8 + bin, glb.len());
+    }
+
+    /// #109 KP-028: `write` (and `write_with_art(.., None)`) is byte-for-byte
+    /// the writer before the art was added.
+    #[test]
+    fn write_without_art_is_unchanged() {
+        let (n, m) = fixture();
+        let g = write(&n, &m);
+        assert_eq!(
+            (pin_assetgen::sha256_hex(&g).as_str(), g.len()),
+            PRE_ART_FIXTURE
+        );
+        assert_eq!(write_with_art(&n, &m, None), g);
+        assert!(!json_of(&g).contains("TEXCOORD_0"));
+        check_layout(&g);
+    }
+
+    /// REQ-VIS-003: with the art, the floor and decks get planar UVs, the
+    /// `playfield_art` material is appended last, the texture, image and
+    /// sampler are written, and every node (the floor included) keeps the
+    /// material index `write` gives it (#109 CI fix: the art material is
+    /// unreferenced until #114 KP-033).
+    #[test]
+    fn req_vis_003_art_json() {
+        let (n, m) = fixture();
+        let g = write_with_art(&n, &m, Some(&art()));
+        check_layout(&g);
+        let json = json_of(&g);
+        assert_eq!(json.matches("\"TEXCOORD_0\"").count(), 2, "{json}");
+        assert!(json.contains(
+            "{\"name\":\"playfield_art\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1.0,1.0,1.0,1.0],\
+             \"baseColorTexture\":{\"index\":0},\"metallicFactor\":0.0,\"roughnessFactor\":0.35},\
+             \"doubleSided\":true}],\"textures\":[{\"sampler\":0,\"source\":0}],\
+             \"images\":[{\"uri\":\"art/playfield.png\"}],\"samplers\":[{\"magFilter\":9729,\
+             \"minFilter\":9987,\"wrapS\":33071,\"wrapT\":33071}],\"accessors\":["
+        ));
+        // Floor: accessors 0, 1, 3 (UV after the indices), material 0 (its
+        // own `wood`, as in `write`); the deck's accessors follow at 4.
+        assert!(json.contains(
+            "{\"name\":\"floor\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\
+             \"TEXCOORD_0\":3},\"indices\":2,\"material\":0,\"mode\":4}]}"
+        ));
+        // No node references the art material (index 3).
+        assert!(!json.contains("\"material\":3"), "{json}");
+        // Same material index per mesh as the no-art glb.
+        let plain = json_of(&write(&n, &m));
+        let idx = |j: &str| -> Vec<String> {
+            j.split("\"material\":")
+                .skip(1)
+                .map(|t| t.split(',').next().unwrap().to_owned())
+                .collect()
+        };
+        assert_eq!(idx(&json), idx(&plain));
+        assert!(json.contains(
+            "{\"name\":\"decks[0]\",\"primitives\":[{\"attributes\":{\"POSITION\":4,\"NORMAL\":5,\
+             \"TEXCOORD_0\":7},\"indices\":6,\"material\":1,\"mode\":4}]}"
+        ));
+        assert!(json.contains(
+            "{\"name\":\"walls[0]\",\"primitives\":[{\"attributes\":{\"POSITION\":8,\"NORMAL\":9},\
+             \"indices\":10,\"material\":0,\"mode\":4}]}"
+        ));
+        assert!(json.contains("\"indices\":13,\"material\":2"));
+        assert!(json.contains("\"type\":\"VEC2\""));
+        // Deterministic.
+        assert_eq!(g, write_with_art(&n, &m, Some(&art())));
+        // An empty material list still gets the art material at index 0.
+        let g = write_with_art(&n[..1], &[], Some(&art()));
+        assert!(json_of(&g).contains("\"materials\":[{\"name\":\"playfield_art\""));
+        assert!(json_of(&g).contains("\"material\":0"));
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d = std::env::temp_dir().join(format!("pin_tablegen_glb_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(d.join("art")).unwrap();
+        d
+    }
+
+    /// REQ-VIS-003 through the runtime loader: the floor's UVs at its four
+    /// corners are (0,1) (1,1) (1,0) (0,0) in position order, a deck vertex
+    /// has planar UVs, other nodes have none, physics extras are unchanged,
+    /// the `playfield_art` material's base colour image is the art, and the
+    /// floor keeps its flat `wood` material (#109 CI fix). Without the image
+    /// file the glb does not load (why the art is opt-in).
+    #[test]
+    fn req_vis_003_loads_with_the_art() {
+        let (n, m) = fixture();
+        let dir = scratch("load");
+        std::fs::write(
+            dir.join("playfield.glb"),
+            write_with_art(&n, &m, Some(&art())),
+        )
+        .unwrap();
+        let vfs = pin_assets::Vfs::open(&dir).unwrap();
+        assert!(pin_assets::load_gltf(&vfs, "playfield.glb").is_err());
+        let img = pin_assetgen::art::Image::new(514, 1070, pin_assetgen::art::ColorType::Rgb);
+        std::fs::write(dir.join("art/playfield.png"), img.to_png().unwrap()).unwrap();
+        let vfs = pin_assets::Vfs::open(&dir).unwrap();
+        let scene = pin_assets::load_gltf(&vfs, "playfield.glb").unwrap();
+        let floor = &scene.meshes[0];
+        assert_eq!(floor.name, "floor");
+        assert_eq!(
+            floor.uvs,
+            vec![[0.0, 1.0], [1.0, 1.0], [1.0, 0.0], [0.0, 0.0]]
+        );
+        let mat = scene
+            .materials
+            .iter()
+            .find(|m| m.name == ART_MATERIAL)
+            .unwrap();
+        assert_eq!((mat.metallic, mat.roughness), (0.0, 0.35));
+        let image = &scene.images[mat.base_color_image.unwrap()];
+        assert_eq!((image.width, image.height), (514, 1070));
+        assert_eq!(floor.material, Some(0));
+        let floor_mat = &scene.materials[0];
+        assert_eq!(floor_mat.name, "wood");
+        assert!(floor_mat.base_color_image.is_none());
+        assert!(floor.extras.collider);
+        assert_eq!(floor.extras.material, Some(pin_core::Material::Wood));
+        let deck = &scene.meshes[1];
+        assert_eq!(deck.material, Some(1));
+        for (p, uv) in deck.positions.iter().zip(&deck.uvs) {
+            assert!((uv[0] - p[0] / 0.514).abs() < 1e-6, "{p:?} {uv:?}");
+            assert!((uv[1] - (1.0 - p[1] / 1.07)).abs() < 1e-6, "{p:?} {uv:?}");
+        }
+        assert_eq!(deck.uvs.len(), deck.positions.len());
+        assert!(scene.meshes[2].uvs.is_empty());
+        assert!(scene.meshes[3].uvs.is_empty());
+        assert_eq!(scene.materials.len(), 4);
+        let plain = write(&n, &m);
+        std::fs::write(dir.join("plain.glb"), &plain).unwrap();
+        let vfs = pin_assets::Vfs::open(&dir).unwrap();
+        let p = pin_assets::load_gltf(&vfs, "plain.glb").unwrap();
+        for (a, b) in p.meshes.iter().zip(&scene.meshes) {
+            assert_eq!(
+                (&a.name, &a.positions, &a.indices, &a.extras),
+                (&b.name, &b.positions, &b.indices, &b.extras)
+            );
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    #[test]
+    fn planar_uvs_are_finite() {
+        let bad = PlayfieldArt {
+            image_uri: "x".into(),
+            width_m: 0.0,
+            length_m: 0.0,
+        };
+        let b = planar_uvs(&[[0.0, 0.0, 0.0], [1.0, 1.0, 0.0]], &bad);
+        assert!(
+            b.chunks_exact(4)
+                .all(|c| f32::from_le_bytes(c.try_into().unwrap()).is_finite())
+        );
+        assert!(takes_art_uvs("floor") && takes_art_uvs("decks[12]"));
+        assert!(!takes_art_uvs("visual:decks[0]") && !takes_art_uvs("floor2"));
+    }
 
     #[test]
     fn json_escapes() {

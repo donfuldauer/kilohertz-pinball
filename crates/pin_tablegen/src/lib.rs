@@ -18,4 +18,7 @@ pub mod clearance;
 pub mod layout;
 pub mod parts;
 
-pub use layout::{GenError, GeneratedTable, LOCK_FILE, generate, write_bundle};
+pub use layout::{
+    GenError, GeneratedTable, LOCK_FILE, PLAYFIELD_ART_FILE, generate, generate_with_art,
+    write_bundle,
+};

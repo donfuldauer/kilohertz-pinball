@@ -17,7 +17,7 @@
 //! | [`AssetKind::Motif`] | [`sounds::MOTIF_IDS`] (`callout_*`) | `audio/<id>.wav` |
 //! | [`AssetKind::Font`] | `font_dmd_5x7`, `font_dmd_8x16` | `fonts/dmd_5x7.png`, `fonts/dmd_8x16.png` (glyph sheets) |
 //! | [`AssetKind::Image`] | `img_backglass_base`, `img_backglass_logo`, `img_backglass_logo_mask` | `backglass/base.png`, `backglass/logo.png`, `backglass/logo_mask.png` (the A.2 layer layout) |
-//! | [`AssetKind::Image`] | `img_playfield` | `art/playfield.png` |
+//! | [`AssetKind::Image`] | `img_playfield` | `art/playfield.png` (generic art; [`generate_kit_for_layout`] draws it from the table's layout) |
 //! | [`AssetKind::Image`] | `img_insert_<name>` for [`art::INSERT_LABELS`] | `art/inserts/<name>.png` |
 //!
 //! Sound effects, motifs and font sheets are the same for every table; the
@@ -272,8 +272,16 @@ enum Source {
     BackglassLogo,
     BackglassLogoMask,
     Playfield,
+    /// The playfield art drawn from a layout ([`generate_kit_for_layout`]).
+    PlayfieldLayout,
     Insert(&'static str),
 }
+
+/// The table a layout-driven kit draws its playfield art from.
+type LayoutSource<'a> = (
+    &'a pin_core::schema::LayoutManifest,
+    &'a pin_core::schema::table::TableManifest,
+);
 
 struct Planned {
     id: String,
@@ -363,7 +371,11 @@ fn invalid(what: &str) -> std::io::Error {
     std::io::Error::other(format!("pin_assetgen: could not encode {what}"))
 }
 
-fn render(meta: &TableMeta, p: &Planned) -> std::io::Result<Vec<u8>> {
+fn render(
+    meta: &TableMeta,
+    p: &Planned,
+    layout: Option<LayoutSource<'_>>,
+) -> std::io::Result<Vec<u8>> {
     let rate = sounds::KIT_SAMPLE_RATE;
     let wav = |s: Option<Vec<f32>>| s.and_then(|s| sounds::encode_wav(&s, rate));
     let bytes = match p.source {
@@ -375,6 +387,9 @@ fn render(meta: &TableMeta, p: &Planned) -> std::io::Result<Vec<u8>> {
         Source::BackglassLogo => art::translite_logo(meta).to_png(),
         Source::BackglassLogoMask => art::translite_logo_mask(meta).to_png(),
         Source::Playfield => art::playfield(meta).to_png(),
+        Source::PlayfieldLayout => {
+            layout.and_then(|(l, t)| art::playfield_from_layout(meta, l, t).to_png())
+        }
         Source::Insert(text) => art::insert_label(meta, text).to_png(),
     };
     bytes.ok_or_else(|| invalid(&p.id))
@@ -384,10 +399,36 @@ fn render(meta: &TableMeta, p: &Planned) -> std::io::Result<Vec<u8>> {
 /// kit files are overwritten, other files are left alone), writes
 /// `<out_dir>/assets.toml` and returns the manifest.
 pub fn generate_kit(meta: &TableMeta, out_dir: &Path) -> std::io::Result<KitManifest> {
+    write_kit(meta, out_dir, None)
+}
+
+/// [`generate_kit`] for a table with a layout: the same files, ids, paths
+/// and manifest order, except that `img_playfield` (`art/playfield.png`) is
+/// [`art::playfield_from_layout`] of `layout` and `table` (inserts, shot
+/// lanes and title band where the generated playfield puts them, the motif
+/// of `table.effective_theme()`), the image the generated `playfield.glb`
+/// maps onto its floor (REQ-VIS-003). [`stable_ids`] are unchanged.
+pub fn generate_kit_for_layout(
+    meta: &TableMeta,
+    layout: &pin_core::schema::LayoutManifest,
+    table: &pin_core::schema::table::TableManifest,
+    out_dir: &Path,
+) -> std::io::Result<KitManifest> {
+    write_kit(meta, out_dir, Some((layout, table)))
+}
+
+fn write_kit(
+    meta: &TableMeta,
+    out_dir: &Path,
+    layout: Option<LayoutSource<'_>>,
+) -> std::io::Result<KitManifest> {
     std::fs::create_dir_all(out_dir)?;
     let mut manifest = KitManifest::default();
-    for p in plan() {
-        let bytes = render(meta, &p)?;
+    for mut p in plan() {
+        if layout.is_some() && matches!(p.source, Source::Playfield) {
+            p.source = Source::PlayfieldLayout;
+        }
+        let bytes = render(meta, &p, layout)?;
         let mut target = out_dir.to_path_buf();
         for part in p.path.split('/') {
             target.push(part);
@@ -520,6 +561,79 @@ mod tests {
         );
         assert_eq!(m.get("img_playfield").unwrap().path, "art/playfield.png");
         assert!(m.get("nope").is_none());
+    }
+
+    fn apex() -> (
+        TableMeta,
+        pin_core::schema::LayoutManifest,
+        pin_core::schema::table::TableManifest,
+    ) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/apex_circuit");
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let layout = pin_core::schema::LayoutManifest::from_toml_str(&read("layout.toml")).unwrap();
+        let table =
+            pin_core::schema::table::TableManifest::from_toml_str(&read("table.toml")).unwrap();
+        let meta = TableMeta {
+            title: "Apex Circuit".into(),
+            palette: vec![[0x0b, 0x13, 0x2b], [0x1c, 0x25, 0x41], [0xff, 0x6b, 0x35]],
+            seed: 0,
+        };
+        (meta, layout, table)
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        let d =
+            std::env::temp_dir().join(format!("pin_assetgen_kp028_{tag}_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        d
+    }
+
+    /// SHA-256 of the `assets.toml` `generate_kit` wrote for [`apex`]'s meta
+    /// before #109 (origin/main 18d6ef8): it pins every kit file's hash.
+    const PRE_KP028_APEX_KIT: &str =
+        "5680bb9777a2ed0440baa579f34546359bc753a85b8ec75f6f10e53a01724677";
+
+    /// REQ-CAB-002 / D32 (#109 KP-028): the layout kit has the same ids,
+    /// paths and order as `generate_kit`; only `img_playfield` differs; the
+    /// manifest hashes are the files' SHA-256; two runs are byte-identical;
+    /// `generate_kit` itself is unchanged.
+    #[test]
+    fn req_cab_002_kit_for_layout() {
+        let (meta, layout, table) = apex();
+        let (a, b, plain) = (scratch("a"), scratch("b"), scratch("plain"));
+        let ka = generate_kit_for_layout(&meta, &layout, &table, &a).unwrap();
+        let kb = generate_kit_for_layout(&meta, &layout, &table, &b).unwrap();
+        let kp = generate_kit(&meta, &plain).unwrap();
+        assert_eq!(ka, kb);
+        let ids: Vec<String> = ka.entries.iter().map(|e| e.id.clone()).collect();
+        assert_eq!(ids, stable_ids());
+        let paths = |k: &KitManifest| k.entries.iter().map(|e| e.path.clone()).collect::<Vec<_>>();
+        assert_eq!(paths(&ka), paths(&kp));
+        assert_eq!(
+            sha256_hex(&std::fs::read(plain.join(MANIFEST_FILE)).unwrap()),
+            PRE_KP028_APEX_KIT,
+            "generate_kit output changed"
+        );
+        assert_eq!(
+            std::fs::read(a.join(MANIFEST_FILE)).unwrap(),
+            std::fs::read(b.join(MANIFEST_FILE)).unwrap()
+        );
+        assert_eq!(KitManifest::read(&a).unwrap(), ka);
+        for e in &ka.entries {
+            let bytes = std::fs::read(a.join(&e.path)).unwrap();
+            assert_eq!(sha256_hex(&bytes), e.sha256_or_hash, "{}", e.id);
+            assert_eq!(bytes, std::fs::read(b.join(&e.path)).unwrap(), "{}", e.id);
+            let same = bytes == std::fs::read(plain.join(&e.path)).unwrap();
+            assert_eq!(same, e.id != "img_playfield", "{}", e.id);
+        }
+        let png = std::fs::read(a.join("art/playfield.png")).unwrap();
+        let want = art::playfield_from_layout(&meta, &layout, &table)
+            .to_png()
+            .unwrap();
+        assert_eq!(png, want);
+        for d in [a, b, plain] {
+            std::fs::remove_dir_all(d).unwrap();
+        }
     }
 
     #[test]

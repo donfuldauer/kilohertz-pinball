@@ -194,7 +194,12 @@ async function protocolMode(browser, origin) {
     out('digest', { name, actual: r.digest });
     check(r.length === quanta * 128, name + ': length', r.length);
     check(r.errorMessages === 0 && r.processorErrors.length === 0, name + ': no processor error', r);
+    if (arg.junk) {
+      check(r.statsBefore[1] === 2, name + ': barrier took the page own stats reply (cmds reached the processor)', r.statsBefore);
+      if (r.statsAfter) check(r.statsAfter[2] === 1, name + ': statsAfter[2] === 1', r.statsAfter);
+    }
     if (arg.late) {
+      check(r.statsBefore[1] === 0, name + ': statsBefore[1] === 0', r.statsBefore);
       check(r.suspendedStats !== null, name + ': stats while suspended', r.suspendedStats);
       if (r.suspendedStats) {
         check(r.suspendedStats[5] === cfg.late.quantum, name + ': quantum index at suspend', r.suspendedStats);
