@@ -16076,3 +16076,25 @@ Cache pressure: `gh api -X GET repos/donfuldauer/kilohertz-pinball/actions/cache
 Dispatch caveat: a `workflow_dispatch` or PR-branch run restores main's cache (`save-if` is main-only), and the cache saved by the failed run 48744893248 makes it warm, so the cold-path margin above is predicted, not measured, until the next real eviction. No cache was deleted to force a cold run.
 
 **Alternatives:** Keep 45 and split the matrix by crate (rejected: no per-crate timing, each leg rebuilds the shared dependencies, and it adds new check names). Skip or exclude tests (rejected, R10). More debug-info or compiler-flag changes (rejected: debug info is already 0; flag changes alter cache keys and R3 forbids flag games without evidence). Fix only the eviction (rejected: eviction cannot be controlled from one job, and the cold path would fail again on the next eviction). Lower `MAX_BUILD_MIN` (rejected: cold builds measure 21-24 min, so a lower clamp would cut the build instead). Raise every job's cap (rejected: only this main-only job has the measured need; #348 keeps the other cross legs at 45).
+
+## #397 KP-171 - Cluster grid from the actual projection: fallbacks, cache key and exact symmetric path
+
+**Decision:** `ClusterGrid` keeps the projection terms it was built from (`proj[0][0]`, `proj[1][1]`, shift `proj[2][0]`, `proj[2][1]`, the half extents per unit depth `kx`, `ky`, and the sanitised near/far). Boxes are `x = (n + sx)·d·kx`, `y = (n + sy)·d·ky` over the eight corners of each cluster, and `cluster_of` inverts the same mapping (`n = x/(d·kx) − sx`). (1) A projection is usable when both scales are finite, `> 0` and have a finite reciprocal and both shifts are finite; otherwise `for_camera` uses the symmetric frustum of `camera.fov_y`/`camera.aspect` and `from_projection` the sanitised default (`fov_y = π/4`, aspect 1, the values `sanitize` gives for non-finite input). (2) When `camera.proj` has zero shift and its scales equal those of `perspective(fov_y, aspect, ..)` bit for bit, `for_camera` uses the symmetric half extents `tan(fov_y/2)·aspect` and `tan(fov_y/2)` of `new`, so the boxes and light lists of symmetric cameras are bit-identical to the previous implementation (the stored goldens cannot move); otherwise `kx = 1/proj[0][0]`, `ky = 1/proj[1][1]`. (3) `matches` compares the dims and the full frustum `for_camera` would derive from the camera, so any change of scale, shift, near or far rebuilds the cached grid. A read-only `projection_terms()` accessor was added so tests can check which projection a grid follows.
+
+**Rationale:** The brief makes `camera.proj` the truth (the Cabinet preset overwrites only the shift entries) and requires symmetric results unchanged and no NaN on degenerate input. Deriving `kx` from `1/proj[0][0]` alone would change symmetric boxes at the ulp level; the exact path removes any risk to the goldens at the cost of one comparison. Rejecting a scale whose reciprocal overflows (subnormal) prevents `0·inf` NaN corners. `cluster_of` for symmetric grids now multiplies `depth·(tan·aspect)` instead of `(depth·tan)·aspect`, an ulp-level difference at exact tile boundaries only; the shader lookup (pixel position) is unaffected.
+
+**Alternatives:** Always `kx = 1/proj[0][0]` (rejected: ulp changes to symmetric boxes). Per-entry fallback (keep a valid scale, replace only the bad entry) (rejected: a partly broken matrix is not a trustworthy projection; the whole-frustum fallback is simpler to reason about). Comparing `fov_y`/`aspect` in `matches` as before (rejected: for an off-axis camera they do not describe the projection, and a grid built from the matrix has no fov to compare).
+
+## #397 KP-171 - Reference camera scales for the cropped brute-force image
+
+**Decision:** The unclustered reference for the off-axis GPU test uses a symmetric projection with
+`a' = a / (1 + |sx|)`, `b' = b / (1 + |sy|)` on a `W(1 + |sx|) x H(1 + |sy|)` image, then crops at
+`(W * max(sx, 0), H * max(-sy, 0))` (row 0 = top). The brief's literal "proj[0][0] = a, proj[1][1] = b"
+with the enlarged image would keep the window the same size and change the pixel size, so the crop
+would not align.
+
+**Rationale:** Equal pixels per metre is what the brief demands ("same pixels per unit window"); only
+the divided scales give it. The test asserts the offsets are whole pixels and that the reference
+patches match the analytic model, so a wrong crop would fail.
+
+**Alternatives:** Keep `a`, `b` and scale only the image (misaligned, rejected).
