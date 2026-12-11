@@ -1,0 +1,200 @@
+name: diag-alloc-guard (KP-121 / #259 spec_2_5_alloc)
+
+# Issue #259 (KP-121): reproduce and diagnose the intermittent Windows release failure of the
+# pin_sim allocation-guard tests (`crates/pin_sim/tests/spec_2_5_alloc.rs`): "engine" heap
+# allocations inside step_1ms at ticks 1 and 3 whose backtraces printed only `<unknown>` frames.
+# Each matrix leg builds the unmodified `spec_2_5_alloc` test binary once in release
+# (`cargo test --release -p pin_sim --test spec_2_5_alloc --no-run`, Rust 1.97.0) and runs it
+# many times, a fresh process each time, with `--nocapture` so the test's `[alloc-diag]` lines
+# (per allocation: tick, size, alignment, the engine's ExemptScope split, whether the trace was
+# symbolised, whether it named a `luaM_` frame, the class) reach the log. Legs:
+#   * windows-symbols: x86_64-pc-windows-msvc with CARGO_PROFILE_RELEASE_DEBUG=line-tables-only
+#     (a PDB, so backtraces are symbolised);
+#   * windows-release: x86_64-pc-windows-msvc with release.yml's verify flags exactly
+#     (RUSTFLAGS=-D warnings, RUST_BACKTRACE=1, no debug info: rustc links /DEBUG:NONE);
+#   * linux-release, macos-release: the same release build on ubuntu-latest and macos-latest.
+# A failing test is the datum, so every diagnostic step finishes green; the job summary has the
+# pass/fail counts per leg and the distinct [alloc-diag] allocation lines. Only infrastructure
+# errors (toolchain, build, missing test binary) fail the run. Nothing is uploaded.
+# Not referenced from ci.yml and not a required check (DECISIONS.md "#259 KP-121 — diagnostic
+# workflow"). workflow_dispatch only works for workflow files on the default branch, so a push to
+# an issue/259-* branch that changes this file also runs it, with the default run counts.
+on:
+  workflow_dispatch:
+    inputs:
+      runs_windows:
+        description: Runs per Windows leg (a push run uses 30)
+        type: string
+        default: "30"
+      runs_unix:
+        description: Runs per Linux and macOS leg (a push run uses 10)
+        type: string
+        default: "10"
+  push:
+    branches: ['issue/259-*']
+    paths: ['.github/workflows/diag-alloc-guard.yml']
+
+concurrency:
+  group: diag-alloc-guard-${{ github.ref }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  RUST_VERSION: "1.97.0"
+  CARGO_PROFILE_DEV_DEBUG: line-tables-only
+  CARGO_PROFILE_TEST_DEBUG: line-tables-only
+
+jobs:
+  diagnose:
+    name: diagnose (${{ matrix.leg }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - leg: windows-symbols
+            os: windows-latest
+            host: x86_64-pc-windows-msvc
+            release_debug: line-tables-only
+            rustflags: ""
+            backtrace: full
+            runs_kind: windows
+          - leg: windows-release
+            os: windows-latest
+            host: x86_64-pc-windows-msvc
+            release_debug: ""
+            rustflags: "-D warnings"
+            backtrace: "1"
+            runs_kind: windows
+          - leg: linux-release
+            os: ubuntu-latest
+            host: x86_64-unknown-linux-gnu
+            release_debug: ""
+            rustflags: "-D warnings"
+            backtrace: "1"
+            runs_kind: unix
+          - leg: macos-release
+            os: macos-latest
+            host: aarch64-apple-darwin
+            release_debug: ""
+            rustflags: "-D warnings"
+            backtrace: "1"
+            runs_kind: unix
+    env:
+      RUST_BACKTRACE: ${{ matrix.backtrace }}
+      RUSTFLAGS: ${{ matrix.rustflags }}
+      DIAG_LEG: ${{ matrix.leg }}
+      DIAG_RELEASE_DEBUG: ${{ matrix.release_debug }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          add-rust-environment-hash-key: false
+          key: rustc-${{ env.RUST_VERSION }}-${{ hashFiles('Cargo.lock') }}-diag-alloc-${{ matrix.leg }}
+          cache-on-failure: true
+
+      - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.host }})
+        shell: bash
+        run: |
+          rustc -vV && cargo --version
+          version=$(rustc --version | awk '{print $2}')
+          if [ "$version" != "$RUST_VERSION" ]; then
+            echo "::error::rustc $version, expected exactly $RUST_VERSION"; exit 1
+          fi
+          host=$(rustc -vV | sed -n 's/^host: //p')
+          if [ "$host" != "${{ matrix.host }}" ]; then
+            echo "::error::host $host, expected ${{ matrix.host }}"; exit 1
+          fi
+
+      - name: Pick the run count
+        id: runs
+        shell: bash
+        env:
+          RUNS_KIND: ${{ matrix.runs_kind }}
+          IN_RUNS_WINDOWS: ${{ inputs.runs_windows }}
+          IN_RUNS_UNIX: ${{ inputs.runs_unix }}
+        run: |
+          set -euo pipefail
+          if [ "$RUNS_KIND" = "windows" ]; then runs="${IN_RUNS_WINDOWS:-30}"; else runs="${IN_RUNS_UNIX:-10}"; fi
+          if ! [[ "$runs" =~ ^[0-9]+$ ]] || [ "$runs" -lt 1 ]; then
+            echo "::error::runs '$runs' is not a positive integer"; exit 1
+          fi
+          echo "runs=$runs" >> "$GITHUB_OUTPUT"
+          echo "leg $DIAG_LEG: $runs runs"
+
+      - name: Build the spec_2_5_alloc test binary (release, once)
+        id: build
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -n "$DIAG_RELEASE_DEBUG" ]; then export CARGO_PROFILE_RELEASE_DEBUG="$DIAG_RELEASE_DEBUG"; fi
+          echo "RUSTFLAGS='${RUSTFLAGS:-}' CARGO_PROFILE_RELEASE_DEBUG='${CARGO_PROFILE_RELEASE_DEBUG:-}'"
+          cargo test --release -p pin_sim --test spec_2_5_alloc --no-run --message-format=json > "$RUNNER_TEMP/build.json"
+          exe=$(jq -r 'select(.reason == "compiler-artifact" and .target.name == "spec_2_5_alloc" and (.target.kind | index("test")) and .executable != null) | .executable' "$RUNNER_TEMP/build.json" | tail -n 1)
+          if [ -z "$exe" ]; then echo "::error::no spec_2_5_alloc executable in cargo's JSON output"; exit 1; fi
+          if command -v cygpath >/dev/null 2>&1; then exe=$(cygpath -u "$exe"); fi
+          if [ ! -f "$exe" ]; then echo "::error::test binary '$exe' does not exist"; exit 1; fi
+          echo "executable: $exe"
+          ls -l "$(dirname "$exe")" | grep 'spec_2_5_alloc' || true
+          echo "exe=$exe" >> "$GITHUB_OUTPUT"
+
+      # A failing test is the datum: this step always finishes green.
+      - name: Run the test binary ${{ steps.runs.outputs.runs }} times (fresh process each)
+        shell: bash
+        env:
+          DIAG_EXE: ${{ steps.build.outputs.exe }}
+          DIAG_RUNS: ${{ steps.runs.outputs.runs }}
+        run: |
+          set -uo pipefail
+          logs="$RUNNER_TEMP/diag-logs"
+          mkdir -p "$logs"
+          pass=0; fail=0; first_fail=""; fails=""
+          for i in $(seq 1 "$DIAG_RUNS"); do
+            log="$logs/run-$i.log"
+            (cd crates/pin_sim && "$DIAG_EXE" --nocapture) > "$log" 2>&1
+            code=$?
+            if [ "$code" -eq 0 ] && grep -q '^test result: ok\.' "$log"; then
+              pass=$((pass + 1))
+            else
+              fail=$((fail + 1))
+              fails="$fails $i(exit $code)"
+              [ -z "$first_fail" ] && first_fail="$i"
+            fi
+            echo "run $i: exit $code; $(grep -m1 '^test result:' "$log" || echo 'no test result line')"
+          done
+          echo "leg $DIAG_LEG: $pass passed, $fail failed of $DIAG_RUNS runs"
+          echo "::group::run 1, every [alloc-diag] line"
+          grep -F '[alloc-diag]' "$logs/run-1.log" || echo "(no [alloc-diag] lines)"
+          echo "::endgroup::"
+          if [ -n "$first_fail" ]; then
+            echo "::group::first failing run ($first_fail), full output"
+            cat "$logs/run-$first_fail.log"
+            echo "::endgroup::"
+          fi
+          # Distinct allocation records over every run (tick, size, alignment, split, symbols,
+          # class), with how many runs printed each.
+          distinct=$(cat "$logs"/run-*.log | grep -F '[alloc-diag]' | grep -E ': alloc #[0-9]+ tick=' | sort | uniq -c | sort -rn | head -n 40)
+          summaries=$(cat "$logs"/run-*.log | grep -F '[alloc-diag]' | grep -F ': by trace ' | sort | uniq -c | sort -rn | head -n 20)
+          echo "::group::distinct [alloc-diag] allocation records over all runs"
+          echo "${distinct:-none}"
+          echo "${summaries:-none}"
+          echo "::endgroup::"
+          {
+            echo "### spec_2_5_alloc, leg \`$DIAG_LEG\`"
+            echo
+            echo "$pass passed, $fail failed of $DIAG_RUNS runs (RUSTFLAGS='${RUSTFLAGS:-}', release debug='${DIAG_RELEASE_DEBUG:-none}')."
+            [ -n "$fails" ] && echo "Failing runs:$fails; the first one's full output is in the job log."
+            echo
+            echo '```'
+            echo "${summaries:-no [alloc-diag] summary lines}"
+            echo "${distinct:-no [alloc-diag] allocation records}"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          exit 0

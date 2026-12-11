@@ -15862,6 +15862,58 @@ until the consuming render issue lands.
 
 **Alternatives:** Re-baseline the check to a projected-disc measure or lower the bar: rejected, it would hide the blur. Fix `render_to_image` in product code: deferred to #416 KP-178, which needs `threads.rs` owned by #101.
 
+## #259 KP-121 — Root cause: Lua VM allocations misclassified on an unsymbolised Windows release build
+
+**Decision:** The "engine" allocations the Windows release run reported inside `step_1ms` (128 bytes at tick 1, 880 bytes at tick 3, `<unknown>` frames) are Lua VM allocations, which R4 / SPEC §2.3 rule 4 exempts (H1 holds). No engine code allocates and no engine code changes. The fix is in `crates/pin_sim/tests/spec_2_5_alloc.rs`: a symbol-independent fallback for its classification (next section). `tick::tests::step_1ms_allocates_nothing_outside_the_lua_scope_from_tick_one` (in `crates/pin_sim/src/tick/mod.rs`) is the regression check. It uses only the engine's own `count_allocs_split`: zero non-exempt allocations from tick 1, and zero allocations at all after a 3000-tick warm-up, with the Lua scoring fixture, balls and flippers.
+
+**Rationale:** Evidence from a Linux release build of the unchanged engine (`cargo test --release -p pin_sim --test spec_2_5_alloc -- --nocapture`, `[alloc-diag]` lines, the same output on every one of 10+ runs):
+- Fixture script, tick 1: `alloc size=128 align=16 split=exempt luaM_frame=true`. The trace is `mlua::memory::allocator` ← `luaM_mallocl_` ← `luaC_newobjl` ← `luaS_newudata` ← `lua_newuserdatauv` ← `mlua::util::userdata::push_internal_userdata::<WrappedFailure>` ← `PreallocatedFailure::reserve_new` ← `RawLua::create_callback::call_callback`. This is mlua reserving its callback-failure userdata on the first host-function call.
+- Fixture script, tick 2, and the no-callbacks script, tick 2: `realloc size=880 align=16 split=exempt luaM_frame=true`, from `luaD_reallocstack` ← `luaD_shrinkstack` ← `propagatemark` ← `atomic` ← `luaC_step` ← `lua_gc`, in pin_script's per-tick `gc_step`. The collector's first atomic phase shrinks the Lua stack to 50 + 5 slots of 16 bytes.
+- The sizes and counts match the Windows report (2 allocations from tick 1 starting with 128 bytes; 1 allocation of 880 bytes). The engine's `ExemptScope` split puts every one of them in the exempt bucket. The non-exempt count is 0 on every tick.
+- A Windows MSVC release binary has no symbols at all. Cargo's release profile defaults to `strip = "debuginfo"` when `debug` is off, and rustc then links MSVC binaries with `/DEBUG:NONE` (no PDB). No frame of the binary resolves, so the test's `luaM_` text test can never see a Lua frame, and it counted every Lua VM allocation inside the guard as "engine". Linux and macOS keep their symbol tables, so the same allocations show `luaM_` frames and pass.
+
+Outcome of each hypothesis:
+- H1 (classification artefact): holds, as above.
+- H2 (lazy engine allocation): rejected. The engine split shows 0 non-exempt allocations on every guarded tick, and the unit test above asserts this symbol-independently.
+- H3 (a dependency outside the owned paths): the allocating code is mlua and the Lua collector, reached from pin_script inside the exempt scope. That makes them R4-exempt Lua VM allocations, not a defect.
+
+An engine-side warm-up was not possible: pin_sim has no handle on the Lua state, and the only calls it can make into it are the script callbacks, which change simulation state (R3). A pin_script warm-up could remove these two allocations (see Alternatives), but the classifier would still be blind on Windows to every other Lua VM allocation that SPEC §4 Subphase 2.5 permits: any during the 3000-tick warm-up, and up to 4 from an idle VM. The test would stay symbol-dependent and fragile, so the classifier itself had to change.
+
+On the intermittency (an earlier run of the same leg passed): it is not reproduced and is not explained by the code. On Linux the Lua allocations happen on the same ticks in every run. Ranked hypotheses for the diagnostic run (`.github/workflows/diag-alloc-guard.yml`) to settle:
+1. The passing run's test binary had symbols (another build configuration or cache state), so `luaM_` resolved.
+2. Lua's collector reaches its first atomic phase on a different tick on Windows: Windows reported tick 3 for the no-callbacks run where Linux shows tick 2. In a run where that phase falls outside the guarded window, nothing is misclassified.
+
+The `windows-release` leg prints `symbolised=false split=exempt align=16` for each such allocation, and the per-run pass/fail counts.
+
+**Alternatives:**
+- Pre-warm the Lua VM in pin_script: after `Vm::build`, make one host-function call so that mlua keeps its failure userdata, then run one full collection while the stack is in use as it is during `gc_step`. This is outside the owned paths and is reported as a request. It is optional, because these allocations are already exempt. It would also need a replay-hash check, because a full collection charges the budget (KHZ 19).
+- Give the test binary symbols on Windows (`CARGO_PROFILE_RELEASE_DEBUG` in ci.yml / release.yml): rejected. Those files are outside the owned paths, and the test must not depend on the build profile.
+- Classify by the engine split alone on every platform: rejected. It would move any allocation made by pin_script's Rust host functions inside the Lua scope from "engine" to "Lua VM" on symbolised builds too.
+
+## #259 KP-121 — allocation-guard classification without symbols
+
+**Decision:** (Flagged for the Orchestrator: the one non-diagnostic change to `spec_2_5_alloc.rs`. Every `assert!` / `assert_eq!` condition, threshold and message is unchanged.) The test's counting allocator now forwards through `pin_sim::alloc_guard::CountingAlloc`, which is itself a counter-only forwarder to `System`. This is not a second `#[global_allocator]`. For each allocation inside a guarded tick, the test reads the engine's symbol-independent split with a per-allocation `count_allocs_split`. The classification is now `is_lua_vm(trace, exempt, align)`:
+- When the backtrace resolves a frame of the test binary's own code (`spec_2_5_alloc::` or `pin_sim::`): Lua VM exactly when the trace contains `luaM_`. This is the old rule, unchanged, and it applies on Linux, macOS and symbolised Windows.
+- Only when it resolves none (an unsymbolised Windows release binary prints `<unknown>` and at most system-DLL export names): Lua VM exactly when the engine counted the allocation inside the `ExemptScope` around a Lua call **and** its alignment is the Lua allocator's (mlua's `SYS_MIN_ALIGN`, `2 * size_of::<usize>()`).
+
+Everything else is engine. The new test `classification_without_symbols_uses_the_engine_split` pins both branches.
+
+**Rationale:** R10 and requirement 6 of the brief. On every symbolised build the attributed set is exactly the old one. On an unsymbolised build the old rule attributed every allocation to engine, including the R4-exempt Lua VM ones. The fallback attributes to Lua VM only allocations that the engine itself marks as made inside a Lua call and that have mlua's allocator alignment. Verified on Linux release with the symbol check forced off: the two guard tests still classify the 128- and 880-byte allocations as Lua VM, `counter_detects_allocation` still counts a plain Rust `Vec` as engine (1, 0), and the classification test fails as intended. Residual gap, unsymbolised builds only: a Rust allocation of 16-byte alignment made by a pin_script host function inside the Lua scope would count as Lua VM. The same test still catches it as engine on the symbolised Linux and macOS legs, and pin_script's `tests/lua_alloc.rs` guards the host functions ("2.5 — allocation guard and the Lua arena").
+
+**Alternatives:** Resolve frames by address (`lua_getallocf` plus a frame walk): rejected. It needs an mlua dependency and an unstable frame API in the test, and it is fragile. Relax the assertions on Windows: rejected (R10).
+
+## #259 KP-121 — diagnostic workflow
+
+**Decision:** `.github/workflows/diag-alloc-guard.yml` is a single-purpose workflow: `workflow_dispatch` (inputs `runs_windows`, default 30, and `runs_unix`, default 10), plus a push trigger limited to `issue/259-*` branches and the workflow file itself. It has one job with a 4-leg matrix:
+- `windows-symbols`: `CARGO_PROFILE_RELEASE_DEBUG=line-tables-only`.
+- `windows-release`: release.yml verify's `RUSTFLAGS=-D warnings` and `RUST_BACKTRACE=1`, no debug info.
+- `linux-release` and `macos-release`.
+
+Each leg builds `cargo test --release -p pin_sim --test spec_2_5_alloc --no-run` once and runs the binary N times, each in a fresh process with `--nocapture`. Test failures are data: the step always exits 0. The job summary has pass/fail counts and the distinct `[alloc-diag]` records. The first failing run's full output goes to the log. Nothing is uploaded. The workflow is not referenced from ci.yml and is not a required check. It stays in the repository after #259 merges, as diag-srgb-blend-warp.yml did. It costs nothing unless it is dispatched or pushed on an `issue/259-*` branch, and it can be run again by dispatch if the Windows leg ever regresses.
+
+**Rationale:** No agent has a Windows machine. One build per leg and repeated fresh processes settle the intermittency question in one round, and they cost little runner time (the binary runs in about 5 s).
+
+**Alternatives:** Build with `--workspace` as release.yml does: rejected. It is much slower, and feature unification does not affect symbols, which are the variable under test.
 ## #422 KP-180 — KP-086 browser page barrier waits for its own stats reply
 
 **Decision:** The KP-086 browser page's `runDirect` barrier counts from before any junk is posted and waits for the page's own stats reply (reply index `k`, the number of stats-typed junk messages posted before it). Protocol mode asserts `statsBefore[1] === 2` and `statsAfter[2] === 1` for `junk_48000` (and `statsBefore[1] === 0` for `late_48000`). The digest assert stays bit exact.
