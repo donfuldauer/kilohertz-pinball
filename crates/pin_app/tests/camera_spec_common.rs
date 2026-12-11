@@ -83,6 +83,7 @@ pub fn copy_frame(f: &MachineFrame) -> MachineFrame {
         score_display: f.score_display,
         left_side: f.left_side,
         right_side: f.right_side,
+        front_rim: f.front_rim,
     }
 }
 

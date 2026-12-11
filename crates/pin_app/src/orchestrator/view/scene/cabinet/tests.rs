@@ -1,0 +1,690 @@
+//! GPU-free tests of the cabinet view (#114 KP-033).
+
+use super::*;
+use crate::orchestrator::table::{CabinetSource, load_cabinet, load_glb_bytes, stored_zip};
+use crate::orchestrator::view::MachineFrame;
+use crate::orchestrator::view::camera::room_from_plan;
+use crate::orchestrator::view::scene::{ROOM_FLOOR_SIZE_M, ROOM_WALL_GAP_M, room_geometry};
+use pin_assets::Vfs;
+use pin_core::FlipperId;
+use pin_core::schema::cabinet::{CabinetManifest, playfield_attitude, preset_ids};
+use pin_core::snapshot::{FlipperState, MeshTransform};
+use pin_render::pbr::math::transform_point;
+use pin_tablegen::cabinet::{NODE_NAMES, generate_cabinet};
+use proptest::prelude::*;
+
+fn preset(id: &str) -> CabinetGeometry {
+    CabinetGeometry::preset(id).expect("preset")
+}
+
+fn vfs(files: &[(&str, &[u8])]) -> Vfs {
+    Vfs::from_zip_bytes(stored_zip(files).unwrap(), pin_assets::ZipLimits::default()).unwrap()
+}
+
+fn generated(g: &CabinetGeometry) -> GltfScene {
+    load_glb_bytes("cabinet.glb", &generate_cabinet(g).unwrap().glb).unwrap()
+}
+
+fn no_files(f: &str) -> Result<Vec<u8>, String> {
+    Err(format!("{f}: not in the bundle"))
+}
+
+/// Room-frame box of the named nodes' vertices.
+fn room_box(meshes: &[VisualMesh], m: &Mat4, pick: impl Fn(&str) -> bool) -> ([f32; 3], [f32; 3]) {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for v in meshes.iter().filter(|v| pick(&v.name)) {
+        let w = pin_render::pbr::math::mul(m, &v.model);
+        for &p in &v.positions {
+            let q = transform_point(&w, p);
+            for k in 0..3 {
+                lo[k] = lo[k].min(q[k]);
+                hi[k] = hi[k].max(q[k]);
+            }
+        }
+    }
+    (lo, hi)
+}
+
+fn png(w: u32, h: u32, rgba: &[u8]) -> Vec<u8> {
+    let mut out = Vec::new();
+    image::ImageEncoder::write_image(
+        image::codecs::png::PngEncoder::new(&mut out),
+        rgba,
+        w,
+        h,
+        image::ExtendedColorType::Rgba8,
+    )
+    .unwrap();
+    out
+}
+
+/// REQ-CAB-001 / REQ-CAB-004: without `cabinet.toml` or `cabinet.glb` the
+/// table gets the generated `classic_standard` cabinet, every node of
+/// `NODE_NAMES` that has a mesh.
+#[test]
+fn req_cab_001_source_none_is_the_generated_default_preset() {
+    let mut w = Vec::new();
+    let CabinetSource { geometry, scene } = load_cabinet(&vfs(&[("x.txt", b"x")]), &mut w);
+    assert!(w.is_empty(), "{w:?}");
+    assert_eq!(geometry.as_ref(), Some(&preset("classic_standard")));
+    let scene = scene.expect("generated model");
+    let names: Vec<&str> = scene.meshes.iter().map(|m| m.name.as_str()).collect();
+    assert_eq!(
+        names,
+        NODE_NAMES.to_vec(),
+        "every node has a mesh (two grilles)"
+    );
+}
+
+/// REQ-CAB-003: a `cabinet.toml` is resolved against its preset and the
+/// model generated from it.
+#[test]
+fn req_cab_003_source_toml_generates_its_geometry() {
+    let toml = b"schema_version = 1\npreset = \"classic_widebody\"\n[mount]\ninset = 40.0\n";
+    let mut w = Vec::new();
+    let src = load_cabinet(&vfs(&[("cabinet.toml", toml)]), &mut w);
+    assert!(w.is_empty(), "{w:?}");
+    let g = src.geometry.unwrap();
+    assert_eq!((g.body.width, g.mount.inset), (630.0, 40.0));
+    let meshes = cabinet_meshes(&src.scene.unwrap(), &g, &no_files, &mut Vec::new(), &mut w);
+    let (lo, hi) = room_box(&meshes, &IDENTITY, |n| n.starts_with("cabinet.body."));
+    assert!(
+        (lo[0] + 0.315).abs() < 1e-3 && (hi[0] - 0.315).abs() < 1e-3,
+        "{lo:?} {hi:?}"
+    );
+}
+
+/// REQ-CAB-001: a bundle's own `cabinet.glb` wins over the generated one.
+#[test]
+fn req_cab_001_source_bundle_glb_wins() {
+    let wide = generate_cabinet(&preset("classic_widebody")).unwrap().glb;
+    let mut w = Vec::new();
+    let src = load_cabinet(&vfs(&[("cabinet.glb", &wide)]), &mut w);
+    assert!(w.is_empty(), "{w:?}");
+    let g = src.geometry.unwrap();
+    assert_eq!(g.body.width, 560.0, "geometry: the default preset");
+    let meshes = cabinet_meshes(&src.scene.unwrap(), &g, &no_files, &mut Vec::new(), &mut w);
+    let (lo, _) = room_box(&meshes, &IDENTITY, |n| n.starts_with("cabinet.body."));
+    assert!(
+        (lo[0] + 0.315).abs() < 1e-3,
+        "the bundle's widebody model: {lo:?}"
+    );
+}
+
+/// REQ-CAB-001: an invalid `cabinet.toml` or `cabinet.glb` is a warning,
+/// never a panic: no cabinet is drawn.
+#[test]
+fn req_cab_001_source_invalid_is_a_warning() {
+    for bad in [
+        &b"schema_version = 1\npreset = \"nope\"\n"[..],
+        b"\xff\xfe",
+        b"[body]\nwidth = -1\n",
+    ] {
+        let mut w = Vec::new();
+        let src = load_cabinet(&vfs(&[("cabinet.toml", bad)]), &mut w);
+        assert!(src.geometry.is_none() && src.scene.is_none());
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("cabinet.toml"), "{w:?}");
+    }
+    let mut w = Vec::new();
+    let src = load_cabinet(&vfs(&[("cabinet.glb", b"glTF not really")]), &mut w);
+    assert!(src.geometry.is_some() && src.scene.is_none());
+    assert_eq!(w.len(), 1, "{w:?}");
+    assert!(w[0].contains("cabinet.glb"), "{w:?}");
+}
+
+/// The plan of a playfield that fills `g`'s glass (table frame), so the
+/// machine frame's front- and rear-anchored boxes describe one rigid
+/// cabinet.
+fn glass_plan(g: &CabinetGeometry) -> ([f32; 2], [f32; 2]) {
+    let w = 0.5 * g.glass_panel.width * 1e-3 * 0.9;
+    ([-w, 0.0], [w, g.glass_panel.length * 1e-3])
+}
+
+fn within(a: ([f32; 3], [f32; 3]), b: ([f32; 3], [f32; 3]), axes: &[usize], tol: f32) -> bool {
+    axes.iter()
+        .all(|&k| (a.0[k] - b.0[k]).abs() <= tol && (a.1[k] - b.1[k]).abs() <= tol)
+}
+
+/// REQ-VIEW-001 / REQ-CAB-001: for each preset the drawn cabinet (through
+/// `room_from_cabinet`) coincides with `MachineFrame::from_table` within
+/// 1 mm on every face of the body box, the backbox box and the side panels.
+#[test]
+fn req_view_001_cabinet_transform_matches_the_machine_frame() {
+    assert_eq!(preset_ids().len(), 3);
+    for id in preset_ids() {
+        let g = preset(id);
+        let pitch = playfield_attitude(&g).pitch_deg() as f32;
+        let frame = MachineFrame::from_table(glass_plan(&g), pitch, &g);
+        let m = room_from_cabinet(&g);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        // Across and along: the body panels; up: the body with its legs
+        // (on the floor) and the rails and lockdown bar on top (the rails'
+        // rounded profile overhangs the side walls across).
+        let walls = |n: &str| n.starts_with("cabinet.body.");
+        let body = |n: &str| {
+            walls(n)
+                || n.starts_with("cabinet.leg.")
+                || n.starts_with("cabinet.rail.")
+                || n == "cabinet.lockdown_bar"
+        };
+        let xy = room_box(&meshes, &m, walls);
+        let z = room_box(&meshes, &m, body);
+        assert!(
+            within(xy, frame.cabinet_box, &[0, 1], 1e-3),
+            "{id} body {xy:?} vs {:?}",
+            frame.cabinet_box
+        );
+        assert!(
+            within(z, frame.cabinet_box, &[2], 1e-3),
+            "{id} body {z:?} vs {:?}",
+            frame.cabinet_box
+        );
+        let bb = |n: &str| {
+            matches!(
+                n,
+                "cabinet.backbox.shell"
+                    | "cabinet.backbox.speaker_panel"
+                    | "cabinet.backbox.translite_frame"
+            )
+        };
+        let drawn = room_box(&meshes, &m, bb);
+        assert!(
+            within(drawn, frame.backbox_box, &[0, 1, 2], 1e-3),
+            "{id} backbox {drawn:?} vs {:?}",
+            frame.backbox_box
+        );
+        for (node, side) in [
+            ("cabinet.body.side_left", frame.left_side),
+            ("cabinet.body.side_right", frame.right_side),
+        ] {
+            let drawn = room_box(&meshes, &m, |n| n == node);
+            assert!(
+                within(drawn, side, &[0, 1], 1e-3),
+                "{id} {node} {drawn:?} vs {side:?}"
+            );
+            assert!(
+                (drawn.0[2] - side.0[2]).abs() <= 1e-3,
+                "{id} {node} bottom {drawn:?} vs {side:?}"
+            );
+        }
+        // The playfield's front-edge centre is where the renderer puts it.
+        let pf = transform_point(
+            &m,
+            [
+                g.mount.offset_x * 1e-3,
+                g.mount.inset * 1e-3,
+                (g.floor_height_mm(f64::from(g.mount.inset), f64::from(g.mount.height)) * 1e-3)
+                    as f32,
+            ],
+        );
+        assert!(
+            pf.iter()
+                .zip([0.0, 0.0, 0.8])
+                .all(|(a, b)| (a - b).abs() < 1e-5),
+            "{pf:?}"
+        );
+    }
+}
+
+/// REQ-VIEW-004: the room contains every preset's cabinet: on the floor,
+/// inside the floor square and in front of the back wall.
+#[test]
+fn req_view_004_room_contains_the_cabinet() {
+    for id in preset_ids() {
+        let g = preset(id);
+        let plan = glass_plan(&g);
+        let pitch = playfield_attitude(&g).pitch_deg() as f32;
+        let t = room_from_plan(pitch, plan);
+        let bounds = ([plan.0[0], plan.0[1], -0.02], [plan.1[0], plan.1[1], 0.1]);
+        let room = room_geometry(&t, bounds);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let (lo, hi) = room_box(&meshes, &room_from_cabinet(&g), |_| true);
+        assert!(
+            lo[2].abs() < 1e-4,
+            "{id}: the levelers stand on the floor ({lo:?})"
+        );
+        let fx = room.floor.positions.iter().map(|p| p[0]);
+        let (x0, x1) = (
+            fx.clone().fold(f32::MAX, f32::min),
+            fx.fold(f32::MIN, f32::max),
+        );
+        assert!(x0 < lo[0] - 1.0 && x1 > hi[0] + 1.0 && x1 - x0 == ROOM_FLOOR_SIZE_M);
+        let wall_y = room.wall.positions[0][1];
+        assert!(
+            hi[1] < wall_y - 0.5,
+            "{id}: cabinet rear {} vs wall {wall_y}",
+            hi[1]
+        );
+        let back = transform_point(&t, [0.0, plan.1[1], 0.0])[1];
+        assert!((wall_y - back - ROOM_WALL_GAP_M).abs() < 1e-5);
+    }
+}
+
+/// REQ-CAB-002: the material → kit-ID mapping and the `[art]` override.
+#[test]
+fn req_cab_002_art_mapping_and_override() {
+    let mut g = preset("classic_standard");
+    assert_eq!(
+        art_file("cabinet.side_left", &g),
+        Some(("art/cabinet/side_left.png", false))
+    );
+    assert_eq!(
+        art_file("cabinet.backbox.speaker_panel", &g),
+        Some(("art/backbox/speaker_panel.png", false))
+    );
+    assert_eq!(art_file("cabinet.glass", &g), None);
+    assert_eq!(art_file("cabinet.body", &g), None);
+    g.art
+        .insert("img_cabinet_side_left".into(), "my/side.png".into());
+    g.art.insert("cabinet.front".into(), "my/front.png".into());
+    assert_eq!(
+        art_file("cabinet.side_left", &g),
+        Some(("my/side.png", true))
+    );
+    assert_eq!(art_file("cabinet.front", &g), Some(("my/front.png", true)));
+    // Every mapped material exists in the generator's list.
+    for (m, ..) in CABINET_ART_MAP {
+        assert!(pin_tablegen::cabinet::MATERIAL_NAMES.contains(&m), "{m}");
+    }
+}
+
+/// REQ-CAB-002: kit art is bound to the meshes of its material (white
+/// base colour: the art is the albedo); an `[art]` override's file is read
+/// instead; each file is decoded once.
+#[test]
+fn req_cab_002_art_binds_to_its_material() {
+    let mut g = preset("classic_standard");
+    g.art
+        .insert("img_cabinet_front".into(), "custom/front.png".into());
+    let red = png(2, 2, &[255, 0, 0, 255].repeat(4));
+    let blue = png(2, 2, &[0, 0, 255, 255].repeat(4));
+    let reads = std::cell::RefCell::new(Vec::new());
+    let read = |f: &str| {
+        reads.borrow_mut().push(f.to_owned());
+        match f {
+            "custom/front.png" => Ok(blue.clone()),
+            f if f.starts_with("art/") => Ok(red.clone()),
+            _ => Err("missing".to_owned()),
+        }
+    };
+    let mut images = Vec::new();
+    let mut w = Vec::new();
+    let meshes = cabinet_meshes(&generated(&g), &g, &read, &mut images, &mut w);
+    assert!(w.is_empty(), "{w:?}");
+    let by = |n: &str| meshes.iter().find(|m| m.name == n).unwrap();
+    let front = by("cabinet.body.front");
+    let side = by("cabinet.body.side_left");
+    let door = by("cabinet.coin_door");
+    assert_eq!(
+        images[front.base_color_image.unwrap()].rgba8[..4],
+        [0, 0, 255, 255]
+    );
+    assert_eq!(
+        images[side.base_color_image.unwrap()].rgba8[..4],
+        [255, 0, 0, 255]
+    );
+    assert!(front.is_textured() && side.is_textured() && door.is_textured());
+    assert_eq!(
+        &door.material.base_color[..3],
+        &[1.0, 1.0, 1.0],
+        "art is the albedo"
+    );
+    assert!(by("cabinet.lockdown_bar").base_color_image.is_none());
+    assert!(!by("cabinet.glass").is_textured());
+    let mut r = reads.borrow().clone();
+    let n = r.len();
+    r.sort();
+    r.dedup();
+    assert_eq!(r.len(), n, "each file read once: {r:?}");
+    assert_eq!(n, 7);
+}
+
+/// REQ-CAB-002 / R11: a missing, undecodable or oversize image is one
+/// warning and an untextured surface.
+#[test]
+fn req_cab_002_bad_art_is_a_warning() {
+    let g = preset("classic_standard");
+    let huge = png(
+        MAX_ART_SIDE + 1,
+        1,
+        &vec![0; 4 * (MAX_ART_SIDE as usize + 1)],
+    );
+    for (bytes, what) in [
+        (None, "missing"),
+        (Some(b"not a png".to_vec()), "garbage"),
+        (Some(huge), "oversize"),
+    ] {
+        let read = |f: &str| bytes.clone().ok_or_else(|| format!("{f}: missing"));
+        let mut images = Vec::new();
+        let mut w = Vec::new();
+        let meshes = cabinet_meshes(&generated(&g), &g, &read, &mut images, &mut w);
+        assert_eq!(w.len(), CABINET_ART_MAP.len(), "{what}: {w:?}");
+        assert!(w.iter().all(|l| l.starts_with("cabinet art ")), "{w:?}");
+        assert!(
+            images.is_empty() && meshes.iter().all(|m| !m.is_textured()),
+            "{what}"
+        );
+        let side = meshes
+            .iter()
+            .find(|m| m.name == "cabinet.coin_door")
+            .unwrap();
+        assert!(
+            side.material.base_color[0] < 0.1,
+            "{what}: keeps its own colour"
+        );
+    }
+    let err = decode_art(&png(
+        MAX_ART_SIDE + 1,
+        1,
+        &vec![0; 4 * (MAX_ART_SIDE as usize + 1)],
+    ))
+    .unwrap_err();
+    assert!(err.contains("8192"), "{err}");
+}
+
+/// REQ-CAB-001: the glass is blended, every other node opaque; materials
+/// come from the glTF factors (rail tint, near-black speaker panel).
+#[test]
+fn req_cab_001_cabinet_materials() {
+    let g = preset("classic_standard");
+    let meshes = cabinet_meshes(
+        &generated(&g),
+        &g,
+        &no_files,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    for m in &meshes {
+        assert_eq!(m.transparent, m.name == "cabinet.glass", "{}", m.name);
+        assert!(m.material.base_color.iter().all(|c| c.is_finite()));
+        assert_eq!(m.uvs.len(), m.positions.len(), "{}", m.name);
+    }
+    let glass = meshes.iter().find(|m| m.name == "cabinet.glass").unwrap();
+    assert!(glass.double_sided && glass.material.transmission > 0.9);
+    let panel = meshes
+        .iter()
+        .find(|m| m.name == "cabinet.backbox.speaker_panel")
+        .unwrap();
+    assert!(panel.material.base_color[0] < 0.05);
+    assert_eq!(
+        cabinet_material(None),
+        (MaterialKind::PaintedWood.params(), false)
+    );
+}
+
+/// REQ-VIEW-005: the flipper → button mapping from `staging`.
+#[test]
+fn req_view_005_flipper_button_from_staging() {
+    use FlipperStagingMode as S;
+    assert_eq!(
+        flipper_button(&S::DedicatedButton(CabinetInput::LeftFlipper)),
+        Some(CabinetInput::LeftFlipper)
+    );
+    assert_eq!(
+        flipper_button(&S::ParallelLinked(CabinetInput::RightFlipper)),
+        Some(CabinetInput::RightFlipper)
+    );
+    assert_eq!(
+        flipper_button(&S::DedicatedButton(CabinetInput::LeftUpper)),
+        Some(CabinetInput::LeftFlipper)
+    );
+    assert_eq!(
+        flipper_button(&S::ParallelLinked(CabinetInput::RightUpper)),
+        Some(CabinetInput::RightFlipper)
+    );
+    assert_eq!(
+        flipper_button(&S::DedicatedButton(CabinetInput::Action)),
+        None
+    );
+    let dual = |axis| S::DualStageThreshold {
+        axis,
+        lower_threshold: 0.3,
+        upper_threshold: 0.8,
+    };
+    assert_eq!(
+        flipper_button(&dual(CabinetAxis::LeftFlipper)),
+        Some(CabinetInput::LeftFlipper)
+    );
+    assert_eq!(
+        flipper_button(&dual(CabinetAxis::RightFlipper)),
+        Some(CabinetInput::RightFlipper)
+    );
+    assert_eq!(flipper_button(&dual(CabinetAxis::Plunger)), None);
+    let auto = S::AutoSensorThingFlip {
+        trigger_switch: pin_core::SwitchId(0),
+        delay_ms: 10.0,
+        hold_duration_ms: 50.0,
+    };
+    assert_eq!(flipper_button(&auto), None);
+}
+
+fn snap_with(flippers: &[(u16, bool)], plunger: Option<(usize, [f32; 3])>) -> FrameStateSnapshot {
+    let mut s = FrameStateSnapshot::default();
+    for &(id, on) in flippers {
+        s.push_flipper(FlipperState {
+            id: FlipperId(id),
+            angle_rad: if on { 0.5 } else { 0.0 },
+            angular_velocity_rad_s: 0.0,
+            zipper_offset_m: 0.0,
+            coil_energised: on,
+        });
+    }
+    if let Some((slot, p)) = plunger {
+        for _ in 0..=slot {
+            s.push_dynamic_mesh(MeshTransform::default());
+        }
+        s.dynamic_meshes[slot].position_m = p;
+    }
+    s
+}
+
+/// REQ-VIEW-005: a flipper's coil in this snapshot presses its button the
+/// full 4 mm (no easing), the other button rests; the rod follows the
+/// plunger slot, clamped to 80 mm; start / action as set.
+#[test]
+fn req_view_005_motion_of_a_snapshot() {
+    let buttons = [
+        Some(CabinetInput::LeftFlipper),
+        Some(CabinetInput::RightFlipper),
+        None,
+    ];
+    let rest = CabinetMotion::of(
+        &snap_with(&[(0, false), (1, false)], None),
+        &buttons,
+        None,
+        false,
+        false,
+    );
+    assert_eq!(rest, CabinetMotion::default());
+    let left = CabinetMotion::of(
+        &snap_with(&[(0, true), (1, false), (2, true)], None),
+        &buttons,
+        None,
+        false,
+        false,
+    );
+    assert!(left.left && !left.right);
+    assert_eq!(
+        left.offset_m(CabinetPart::LeftFlipperButton),
+        BUTTON_TRAVEL_M
+    );
+    assert_eq!(left.offset_m(CabinetPart::RightFlipperButton), 0.0);
+    let dir = [0.0, 1.0, 0.0];
+    for (offset, want) in [(-0.03, 0.03), (-0.5, PLUNGER_TRAVEL_M), (0.01, 0.0)] {
+        let s = snap_with(&[], Some((2, [0.0, offset, 0.0])));
+        let m = CabinetMotion::of(&s, &[], Some((2, dir)), true, false);
+        assert!(
+            (m.offset_m(CabinetPart::PlungerRod) - want).abs() < 1e-7,
+            "{offset}"
+        );
+        assert_eq!(m.offset_m(CabinetPart::StartButton), BUTTON_TRAVEL_M);
+        assert_eq!(
+            (
+                m.emission(CabinetPart::StartButton),
+                m.emission(CabinetPart::ActionButton)
+            ),
+            (1.0, 0.0)
+        );
+    }
+    // A slot past the published count leaves the rod at rest.
+    let m = CabinetMotion::of(&snap_with(&[], None), &[], Some((3, dir)), false, false);
+    assert_eq!(m.pull_m, 0.0);
+}
+
+/// REQ-VIEW-005: the moving nodes' model matrices: at rest the node's
+/// transform, pressed moved along the documented axis by the travel.
+#[test]
+fn req_view_005_part_models_move_along_their_axes() {
+    let g = preset("classic_standard");
+    let m = room_from_cabinet(&g);
+    let meshes = cabinet_meshes(
+        &generated(&g),
+        &g,
+        &no_files,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    for (name, part, axis, travel) in MOVING_NODES {
+        assert_eq!(part_of(name), (part, axis, travel));
+        let node = meshes.iter().find(|v| v.name == name).expect(name);
+        let rest = pin_render::pbr::math::mul(&m, &node.model);
+        let moved = translated(&rest, axis, travel);
+        for k in 0..3 {
+            assert!((moved[3][k] - rest[3][k] - axis[k] * travel).abs() < 1e-7);
+        }
+        assert_eq!(&moved[..3], &rest[..3]);
+        assert_eq!(translated(&rest, axis, 0.0), rest);
+    }
+    assert_eq!(
+        part_of("cabinet.glass"),
+        (CabinetPart::Static, [0.0; 3], 0.0)
+    );
+}
+
+/// REQ-VIEW-005: the plunger slot is the first plunger mech's, with its
+/// launch direction.
+#[test]
+fn req_view_005_plunger_slot_of_the_mechs() {
+    let mech = |id: &str, kind: MechKind, angle: Option<f32>| {
+        let mut m: MechDef = toml::from_str(&format!("id = \"{id}\"\nkind = \"bumper\"")).unwrap();
+        m.kind = kind;
+        m.angle_deg = angle;
+        m
+    };
+    assert_eq!(plunger_slot(&[]), None);
+    let mechs = [
+        mech("a", MechKind::Bumper, None),
+        mech("p", MechKind::Plunger, None),
+        mech("q", MechKind::Plunger, Some(0.0)),
+    ];
+    let (slot, dir) = plunger_slot(&mechs).unwrap();
+    assert_eq!(slot, 1);
+    assert!(dir[0].abs() < 1e-7 && (dir[1] - 1.0).abs() < 1e-7);
+    let (_, dir) = plunger_slot(&mechs[2..]).unwrap();
+    assert!((dir[0] - 1.0).abs() < 1e-7);
+}
+
+/// The stored-zip helper round-trips through the Vfs.
+#[test]
+fn stored_zip_round_trips() {
+    let v = vfs(&[("a.bin", b"hello"), ("dir/b.bin", b"")]);
+    assert_eq!(v.read("a.bin").unwrap(), b"hello");
+    assert_eq!(v.read("dir/b.bin").unwrap(), b"");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// REQ-VIEW-005: the button travel is 0 or the full travel.
+    #[test]
+    fn req_view_005_button_offset_in_range(pressed in any::<bool>()) {
+        let d = button_offset_m(pressed);
+        prop_assert!((0.0..=BUTTON_TRAVEL_M).contains(&d));
+        prop_assert_eq!(d == BUTTON_TRAVEL_M, pressed);
+    }
+
+    /// REQ-VIEW-005: the rod pull is finite and within 0..=80 mm for any
+    /// input, finite or not.
+    #[test]
+    fn req_view_005_plunger_pull_is_bounded(
+        o in prop::array::uniform3(any::<f32>()),
+        d in prop::array::uniform3(any::<f32>()),
+    ) {
+        let p = plunger_pull_m(o, d);
+        prop_assert!(p.is_finite() && (0.0..=PLUNGER_TRAVEL_M).contains(&p));
+    }
+
+    /// REQ-VIEW-005: the rod pull is monotone in the pull along the launch
+    /// direction.
+    #[test]
+    fn req_view_005_plunger_pull_is_monotone(
+        a in -0.2f32..0.2,
+        b in -0.2f32..0.2,
+        angle in 0.0f32..std::f32::consts::TAU,
+    ) {
+        let dir = [angle.cos(), angle.sin(), 0.0];
+        let at = |x: f32| plunger_pull_m([dir[0] * -x, dir[1] * -x, 0.0], dir);
+        let (lo, hi) = if a <= b { (a, b) } else { (b, a) };
+        prop_assert!(at(lo) <= at(hi) + 1e-6);
+    }
+
+    /// R11: random bytes as an art image never panic.
+    #[test]
+    fn r11_decode_art_survives_random_bytes(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+        let _ = decode_art(&bytes);
+        let mut b = png(1, 1, &[1, 2, 3, 4]);
+        let n = b.len();
+        for (i, x) in bytes.iter().enumerate().take(n) {
+            b[(i * 7) % n] ^= x;
+        }
+        let _ = decode_art(&b);
+    }
+
+    /// R11: random bytes as a bundle's `cabinet.glb` never panic: a warning
+    /// at most.
+    #[test]
+    fn r11_cabinet_glb_survives_random_bytes(bytes in prop::collection::vec(any::<u8>(), 0..512)) {
+        let mut glb = b"glTF\x02\0\0\0".to_vec();
+        glb.extend_from_slice(&bytes);
+        for b in [&bytes, &glb] {
+            let mut w = Vec::new();
+            let src = load_cabinet(&vfs(&[("cabinet.glb", b)]), &mut w);
+            prop_assert!(src.scene.is_some() || w.len() == 1);
+        }
+    }
+}
+
+/// R11: a `cabinet.toml` of random bytes never panics (bounded run).
+#[test]
+fn r11_cabinet_toml_survives_random_bytes() {
+    let mut x = 0x2545_F491_4F6C_DD1Du64;
+    for _ in 0..200 {
+        let len = (x % 300) as usize;
+        let bytes: Vec<u8> = (0..len)
+            .map(|_| {
+                x ^= x << 13;
+                x ^= x >> 7;
+                x ^= x << 17;
+                (x & 0x7f) as u8
+            })
+            .collect();
+        let mut w = Vec::new();
+        let src = load_cabinet(&vfs(&[("cabinet.toml", &bytes)]), &mut w);
+        assert!(src.geometry.is_some() || w.len() == 1);
+    }
+    let _ = CabinetManifest::from_toml_str("");
+}
