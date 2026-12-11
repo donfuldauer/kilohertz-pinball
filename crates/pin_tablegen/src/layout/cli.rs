@@ -1,19 +1,24 @@
 //! The `pin_tablegen` command line:
 //! `pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>
-//! [--force] [--backbox <backbox_layout.toml>]`.
+//! [--force] [--backbox <backbox_layout.toml>] [--playfield-art]`.
+//!
+//! With `--playfield-art` the glb maps the playfield art
+//! ([`super::generate_with_art`]): its floor references
+//! [`super::PLAYFIELD_ART_FILE`], which the bundle must then also hold
+//! (`pin_assetgen --layout <layout.toml> --table <table.toml>` writes it).
 //!
 //! With `--backbox` the bundle also gets the backbox (`backbox.glb`,
 //! `backbox_colliders.glb`, the aimed VUK and one merged `table.toml`; see
 //! [`crate::backbox::cli`]).
 
-use super::{GenError, generate, parse_layout_bytes, write_bundle};
+use super::{GenError, generate, generate_with_art, parse_layout_bytes, write_bundle};
 use core::fmt;
 use pin_core::schema::TableManifest;
 use std::path::{Path, PathBuf};
 
 /// Usage text.
 pub const USAGE: &str = "usage: pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir> \
-     [--force] [--backbox <backbox_layout.toml>]";
+     [--force] [--backbox <backbox_layout.toml>] [--playfield-art]";
 
 /// Largest input file read, bytes (the loader's manifest limit).
 pub const MAX_INPUT_BYTES: u64 = 4 << 20;
@@ -61,6 +66,7 @@ struct Args {
     out: PathBuf,
     force: bool,
     backbox: Option<PathBuf>,
+    art: bool,
 }
 
 fn parse_args(args: &[String]) -> Result<Args, CliError> {
@@ -69,6 +75,7 @@ fn parse_args(args: &[String]) -> Result<Args, CliError> {
     let mut out = None;
     let mut backbox = None;
     let mut force = false;
+    let mut art = false;
     let mut it = args.iter();
     while let Some(a) = it.next() {
         let (key, inline) = match a.split_once('=') {
@@ -81,6 +88,10 @@ fn parse_args(args: &[String]) -> Result<Args, CliError> {
             "--backbox" => &mut backbox,
             "--force" if inline.is_none() => {
                 force = true;
+                continue;
+            }
+            "--playfield-art" if inline.is_none() => {
+                art = true;
                 continue;
             }
             "-h" | "--help" => return Err(CliError::Usage("help requested".into())),
@@ -111,6 +122,7 @@ fn parse_args(args: &[String]) -> Result<Args, CliError> {
         out: out.ok_or_else(|| CliError::Usage("missing --out <bundle_dir>".into()))?,
         force,
         backbox,
+        art,
     })
 }
 
@@ -154,8 +166,12 @@ pub fn run_cli(args: &[String]) -> Result<String, CliError> {
     }
     let base = TableManifest::from_toml_str(&table_text)
         .map_err(|e| CliError::Failed(format!("{}: {e}", args.table.display())))?;
-    let generated = generate(&layout, &base)
-        .map_err(|e| CliError::Failed(format!("{}: {e}", args.layout.display())))?;
+    let generated = if args.art {
+        generate_with_art(&layout, &base)
+    } else {
+        generate(&layout, &base)
+    }
+    .map_err(|e| CliError::Failed(format!("{}: {e}", args.layout.display())))?;
     let mut out = match &args.backbox {
         None => {
             write_bundle(&generated, &args.out)
@@ -289,6 +305,65 @@ mod tests {
         ]);
         run_cli(&args).unwrap();
         assert!(out.join("playfield.glb").is_file());
+        std::fs::remove_dir_all(&dir).unwrap();
+    }
+
+    /// #109 KP-028: `--playfield-art` writes a glb whose floor references
+    /// `art/playfield.png`; without it the glb is `generate`'s.
+    #[test]
+    fn playfield_art_flag() {
+        let a = parse_args(&s(&["l", "--table", "t", "--out", "o", "--playfield-art"])).unwrap();
+        assert!(a.art);
+        assert!(
+            !parse_args(&s(&["l", "--table", "t", "--out", "o"]))
+                .unwrap()
+                .art
+        );
+        assert_eq!(
+            parse_args(&s(&[
+                "l",
+                "--table",
+                "t",
+                "--out",
+                "o",
+                "--playfield-art=1"
+            ]))
+            .err()
+            .unwrap()
+            .exit_code(),
+            2
+        );
+        let dir = std::env::temp_dir().join(format!("pin_tablegen_art_cli_{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        let base = dir.join("base.toml");
+        std::fs::write(&base, crate::layout::tests::BASE).unwrap();
+        let layout = dir.join("layout.toml");
+        let text =
+            "schema_version = 1\n[playfield]\nwidth = 100.0\nlength = 100.0\nwall_height = 10.0\n";
+        std::fs::write(&layout, text).unwrap();
+        let run = |out: &str, art: bool| {
+            let o = dir.join(out);
+            let mut args = s(&[
+                layout.to_str().unwrap(),
+                "--table",
+                base.to_str().unwrap(),
+                "--out",
+                o.to_str().unwrap(),
+            ]);
+            if art {
+                args.push("--playfield-art".into());
+            }
+            run_cli(&args).unwrap();
+            std::fs::read(o.join(super::super::PLAYFIELD_FILE)).unwrap()
+        };
+        let with = String::from_utf8_lossy(&run("art", true)).into_owned();
+        assert!(with.contains("\"images\":[{\"uri\":\"art/playfield.png\"}]"));
+        let plain = run("plain", false);
+        let lay = super::super::parse_layout(text).unwrap();
+        let tb = TableManifest::from_toml_str(crate::layout::tests::BASE).unwrap();
+        assert_eq!(plain, generate(&lay, &tb).unwrap().glb);
+        assert!(!String::from_utf8_lossy(&plain).contains("\"images\""));
         std::fs::remove_dir_all(&dir).unwrap();
     }
 

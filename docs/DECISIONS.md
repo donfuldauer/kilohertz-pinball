@@ -15635,6 +15635,161 @@ So `main` is green and PR #412's checks hold. A held job that later runs and fai
 - Keep waiting on macOS capacity: blocks the chain with nothing to test.
 - Make the macOS jobs non-gating: weakens a gate (R10).
 
+## #109 KP-028 (tester) — Command-line builds in pin_tablegen tests use `pin_assetgen::cli::run`
+
+**Decision:** The pin_tablegen spec tests (`spec_kp028_hashes.rs`, `spec_kp028_cli.rs`) run the
+`pin_tablegen` binary with `--playfield-art` and then the assetgen command line through
+`pin_assetgen::cli::run` (the entry point the binary calls) with `--layout`/`--table`. The
+`pin_assetgen` binary itself is checked against `generate_kit_for_layout` in pin_assetgen's own
+`spec_kp028_cli.rs`.
+**Rationale:** `CARGO_BIN_EXE_pin_assetgen` exists only in pin_assetgen's own integration tests; a
+pin_tablegen test that looked for the other crate's binary would depend on build order, and
+building it from inside a test would contend for the cargo lock. The two halves together cover
+the brief's "with CLI binaries" build.
+**Alternatives:** Locate `target/<profile>/pin_assetgen` next to the pin_tablegen binary (order
+dependent); run `cargo build` from a test (lock contention, slow); move the full build to a third
+crate (outside owned paths).
+
+## #109 KP-028 (tester) — Fixture placement and the arrow-tip tolerance
+
+**Decision:** The fixture inserts, their labels and the lane-check points are kept out of the
+title band (`title_band_mm` is y 635.4..691.4 mm on a 514 x 1070 mm playfield); the fixture
+precondition is asserted in `spec_kp028_topdown.rs`. The added arrow-tip check (farthest arrow
+pixel 16 mm from the centroid along travel) accepts 13.5..17 mm and a direction within 15
+degrees.
+**Rationale:** The title band is drawn over the art, so an insert inside it would test the band,
+not the insert. At 1 px/mm the last ~1.2 mm of the 24 x 20 mm arrow's tip is narrower than a
+pixel, so the farthest pixel centre can fall up to ~2.5 mm short of the analytic tip (measured
+14.3 mm on a correct arrow). The brief's own tolerances (1 mm insert centre, 5 % title mean,
+1.5 mm lane edge) are unchanged.
+**Alternatives:** Keep an insert in the band and skip it (weakens the sweep); a 1.5 mm tip bound
+(fails on correct rasterisation).
+
+## #109 KP-028 — Art material on the floor only; decks get UVs only
+
+**Decision:** With the art, `playfield.glb` appends one material `playfield_art` (base colour
+texture = `art/playfield.png`, factor white, metallic 0, roughness 0.35, double-sided) after every
+other material and re-points only the node `floor` at it. Every `decks[i]` node gets the same
+planar `TEXCOORD_0` (u = x / width, v = 1 - y / length) but keeps its own flat material.
+**Rationale:** The brief asks for exactly this. The floor's physics material is its `extras.material`
+(`wood`), not the glTF material name, so the new material is physics-neutral; appending keeps
+every other material index unchanged. A deck is usually clear or tinted plastic over the
+playfield; drawing the floor art on it as well would show the art twice at two heights. The UVs
+let a later renderer issue decide per deck without a glb change.
+**Alternatives:** Point decks at the art material too (double art at two heights); one textured
+material per deck (more materials, no consumer yet); replace the `wood` glTF material (changes
+indices of every other node).
+
+## #109 KP-028 — The art reference is opt-in (`generate_with_art`, `--playfield-art`)
+
+**Decision:** `generate` and `glb::write` stay byte-identical (recorded SHA-256 of the four
+shipped tables' glb and table.toml, and of a fixed glb node set, from origin/main 18d6ef8, are
+asserted in unit tests). The art reference comes only from `generate_with_art`, the layout CLI's
+`--playfield-art` flag and `pin_tablegen build`. The three `build.sh` scripts pass
+`--playfield-art` and `pin_assetgen --layout --table`.
+**Rationale:** `pin_assets::load_gltf` refuses a glb whose image file is missing; a bundle built
+with `generate` alone (tests and helpers that never run the kit, older bundles) must keep loading.
+**Alternatives:** Art on by default (every caller without a kit breaks); embed the PNG in the glb
+(the art would no longer be the replaceable `img_playfield` file, against D32).
+
+## #109 KP-028 — Apron cards deferred
+
+**Decision:** The layout art does not draw F.3's apron cards (rules summary and scoring).
+**Rationale:** The issue's deliverable list does not include them, and the apron is not a playfield
+surface: the cabinet/apron work owns that surface and its rules text source.
+**Alternatives:** Draw a card into the bottom of the playfield art (it would sit under the flippers
+and the flipper return lanes, on the wrong surface).
+
+## #109 KP-028 — No GENERATOR_VERSION bump
+
+**Decision:** `GENERATOR_VERSION` stays 1.
+**Rationale:** `generate_kit` output is unchanged (its `assets.toml` SHA-256 for a fixed meta, which
+pins every file's hash, is asserted against the pre-change value). `generate_kit_for_layout` is a
+new generator path with new inputs; its `img_playfield` hash in `assets.toml` already records which
+bytes were written.
+**Alternatives:** Bump the version (would mark every unchanged kit file as regenerated).
+
+## #109 KP-028 — Art frame, size cap and layout constants
+
+**Decision:** The art is `round(width * s)` x `round(length * s)` pixels with
+`s = 1 px/mm` up to `PLAYFIELD_MAX_SIDE_PX = 2048` mm on the longer side, else
+`2048 / max(width, length)`. A non-finite or sub-millimetre playfield side counts as 1 mm (so any
+layout that parses gives an image of at least 1 x 1). Constants: lane rails stroked 2 mm wide,
+mitre joins limited to 4 half-widths, flat end caps; lane arrow 24 mm long, 20 mm base, centroid
+30 mm behind `points[0]`; insert outline 3 mm wide drawn outward (pixels whose centre is outside
+the shape and within 3 mm of it), so the outline's box is the mesh's box grown by 3 mm on each
+side; label 2 mm below the outline, at most 32 characters, moved down a line (at most 3 times)
+when it would overlap an earlier label; title band 56 mm (full width; the whole length on a
+shorter playfield) centred at 62 % of the length, black at alpha 150; circles drawn as true
+circles (the mesh's inscribed polygon has a multiple of 4 sides, so its box equals the circle's).
+The triangle insert's position is its centroid, so its box centre (the measured contract) is
+`size * sqrt(3) / 12` above the position; the tests compare against the mesh's box centre.
+Motifs: `geometric` (the generic art's grid), `circuit`, `stripes`, `dots`; any other id picks one
+by FNV-1a hash. The art's PCG seed is `meta_seed` extended by the motif id; `TableMeta` and
+`meta_seed` are unchanged. The drawn title is `table.effective_theme().title` (brief item f,
+"`theme.title`": `[theme] title`, else `meta.name`); the palette and the PCG seed come from
+`TableMeta` (the CLI flags; `build` passes `meta.name` and `meta.palette`); the motif from
+`table.effective_theme()`. A theme-title change therefore changes only the title band's pixels.
+**Rationale:** 1 px/mm is the generic art's scale and makes the 1 mm insert check exact to the
+pixel; 2048 keeps the image well under the loader's 8192 px cap and a 12 MiB RGB buffer. The
+label stagger keeps neighbouring insert labels (three lane lamps 40 mm apart on Apex Circuit)
+readable.
+**Alternatives:** Fixed 514 x 1070 (wrong for any other playfield size); a mm-sized stroke centred
+on the outline (half of it would be hidden under the insert mesh); the title from
+`TableMeta.title` (the first implementation; the brief names `theme.title`, and the Independent
+Tester's spec tests assert the theme title, so it was changed); the palette from the theme as well
+(the brief names `palette_color(meta, ..)`).
+
+## #109 KP-028 — pin_assetgen exit codes: `cli::run_status`
+
+**Decision:** `cli::run_status` returns the exit code with the error: 2 for argument errors, 1
+when `--layout`/`--table` cannot be read or parsed or the kit cannot be written. `src/main.rs` is
+outside this unit's owned paths and still exits 2 for every error; switching it to
+`run_status` is a one-line request to the Orchestrator.
+**Rationale:** The brief asks for exit code 1 on parse errors; the code is in the owned `cli.rs`,
+ready for `main.rs`.
+**Alternatives:** Call `std::process::exit(1)` inside `cli::run` (a library function that exits the
+process breaks every in-process caller and test).
+
+## #109 KP-028 — Windowed run not applicable
+
+**Decision:** No windowed (Xvfb/lavapipe) run for this unit. The evidence is the analytic pixel
+tests, the CPU top-down check through the floor's UVs and the art images written for Apex Circuit
+and Sky Deck under `target/109/kp028/`.
+**Rationale:** Nothing in the running app reads glTF material textures or UVs yet:
+`grep -rn "base_color_image" crates/pin_app/src crates/pin_render/src` finds only a test fixture
+initialiser (`crates/pin_render/src/backbox/tests.rs`), no consumer. The app cannot show the art
+until the consuming render issue lands.
+**Alternatives:** Wire the texture into pin_render here (outside owned paths).
+
+## #109 — Feature Lab playfield digest test follows the build output
+
+**Decision:** `req_vis_001_feature_lab_playfield_matches_the_pinned_digest` now pins `generate_with_art`'s glb (what `pin_tablegen build` writes) against the same fixture line, and `backbox_option_writes_backbox_files` passes `--playfield-art` on its layout runs, so both compare like with like at full strength.
+**Rationale:** The shared digest line was re-baselined to the build output (art glb); `generate_with_art` needs no extra inputs, so no separate pin of `generate`'s glb is needed.
+**Alternatives:** Pinning `generate`'s glb in a second fixture line (weaker link to the shipped build output).
+
+## #109 KP-028 — owned paths extended (Orchestrator, 2026-12-10)
+
+**Decision:** The Orchestrator extended #109's owned paths (comment on #109) to `crates/pin_assetgen/src/{lib.rs,cli.rs,main.rs}`, `crates/pin_tablegen/src/{lib.rs,layout/mod.rs,layout/cli.rs,backbox/cli.rs}`, `tables/{apex_circuit,sky_deck,greybox}/build.sh`, the Feature Lab digest fixture `crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` (re-baselined only after the analytic tests passed), and, through a T1 Fixer, the existing tests and helpers that mirror the build (`crates/pin_tablegen/tests/{backbox_cli.rs,spec_kp131_standup_generator.rs}`, `crates/pin_app/tests/{support,apex_support,sky_deck_support}/mod.rs`, `crates/pin_app/tests/fixtures/spec_6_{1,2}/common.rs`).
+**Rationale:** The kit build re-ran the theme-only playfield image after tablegen and the floor material is set in `layout/mod.rs`, so the layout-driven art could not be produced or referenced inside the issue's two owned paths; the build-mirroring test helpers have to follow the build (R10: goldens follow an intended output change, no assertion loosened). No live claim reserves any of these paths (#102 holds `view/scene.rs` and `view/materials.rs`; #108 is `blocked` and reserves nothing). Precedent: "#107 KP-026 — owned paths extended to the layout's kit-III call".
+**Follow-ups:** Apron cards (F.3 item 1) are in #112 KP-031's deliverables. Showing the art in the running app needs a consumer of the floor's `base_color_image` and UVs in `pin_app`/`pin_render`; #114 KP-033 (depends on #93 and #112) is the unit that draws the whole machine, and a note was left on it.
+**Alternatives:** A separate work-unit issue for the build wiring (rejected: #109's acceptance, "asset hashes stable; IDs resolve" for the shipped bundles, could not be met without it).
+
+## #109 KP-028 — pin_web recordings regenerated for the art bundle hash
+
+**Decision:** Regenerated the three Feature Lab recordings (`feature_lab_bot60`, `feature_lab_pat60`, `feature_lab_mb8`) with `pin_web_fixtures --regenerate crates/pin_web/tests/fixtures/recordings`. The Apex Circuit and Sky Deck recordings were byte-identical and are untouched.
+
+**Rationale:** The KP-028 art change alters the Feature Lab bundle's files (`playfield.glb`, `art/playfield.png`, `assets.toml`), so its bundle/table hash changes. A `.khzrec` stores the table hash in the header (bytes 20..28) and an FNV-1a 64 checksum of every preceding byte in the trailer (last 8 bytes). Comparing old and new files showed exactly 16 differing bytes per file, all in those two fields: 8 in the header hash and 8 in the trailer checksum. File lengths are identical, and the seed, tick count and every operation are byte-identical, so the recorded inputs and sim behaviour are unchanged. The `*_equal_goldens` state-hash tests still pass against the unchanged goldens, which confirms this. `cargo test -p pin_web` passes in full.
+
+**Alternatives:** Keep the old recordings and relax the `committed_recordings_equal_generators` check (rejected, R10). Freeze the old bundle hash (rejected, since the hash is meant to track bundle contents).
+
+## #109 KP-028 — Revised: art material not applied to the floor until the consumer exists
+
+**Decision:** `playfield.glb` from `generate_with_art` still carries the `playfield_art` material (appended last: base colour factor [1,1,1,1], base colour texture `art/playfield.png`, metallic 0, roughness 0.35), its texture, image and sampler, and planar `TEXCOORD_0` on the floor and every deck. No node references the art material yet: the floor keeps its flat `wood` material and every node keeps the material index `generate` gives it. The texture consumer (#114 KP-033) re-points the floor at `playfield_art` when it wires `base_color_image`. This supersedes "#109 KP-028 — Art material on the floor only; decks get UVs only" on the point of the re-point; its other points stand (decks get UVs only).
+
+**Rationale:** CI (`gpu-tests`, `req_cam_001_presets_render_on_greybox`) failed on this branch: "greybox_02_standard_low: ball pixels differ by only 9.3 (> 12 needed)", while the test passes on main. The app ignores textures today and maps an unknown material name to the playfield wood kind, so the floor albedo was the wood colour times the white factor instead of times [0.58, 0.37, 0.18]: about 2.3 times brighter and glossier (roughness 0.35 against 0.55). That is a player-visible regression on every rebuilt table (R12). With the floor on `wood`, the greybox renders of all sixteen camera views are pixel-identical to main's, and a regression test pins that no node's material name, base colour factor, metallic or roughness differs between `generate` and `generate_with_art`.
+
+**Alternatives:** Copy the old factor [0.58, 0.37, 0.18] into `playfield_art` (rejected: under glTF the factor multiplies the texture, so it would tint the art once #114 lands). Rename the material (rejected: the app maps unknown names to the playfield wood kind anyway, so the white factor would still apply). Lower the camera test's ball-contrast threshold (rejected, R10).
 ## #380 KP-166 — Web path-filter harness: shell-function `git` stub and counter-named directories
 **Decision:** `run_changes` in `tests/spec_ci/tests/spec_web_yml.rs` defines the stub `git` as a bash function placed ahead of the `changes` script, instead of an executable file put on `PATH`. Each call also gets its own directory named pid + a process-wide atomic counter, created with `create_dir` so an existing directory is never reused. The tests stay parallel.
 **Rationale:** The flake had two causes. (1) The main one, reproduced locally: bash failed to exec the stub file it had just been written, with `bad interpreter: Text file busy` (ETXTBSY). This happens when another test thread forks while the write descriptor is open. The script then fails closed and reports `web=true`, which is the CI symptom for `crates/pin_web_audio/src/lib.rs`. Any stub file the process writes and then execs keeps that race. A function is never exec'd. (2) Two parallel calls could get the same pid + wall-clock-nanos directory. A probe showed equal nanosecond readings across threads. The two calls then shared `out.txt` and `git.args`. The counter makes this impossible.
@@ -15707,3 +15862,66 @@ Every Apex state, replay and parity digest in `pin_app` and `pin_web` (`impl_rep
 **Decision:** `pin_web_fixtures --regenerate crates/pin_web/tests/fixtures/recordings` rewrote all nine recordings, not only the three apex ones. In every file only the 8-byte table-hash field (bytes 20–27 of the recording header; inside the mb8 prefix for `*_mb8`) and the 8-byte trailing checksum differ; the inputs are byte-identical. The non-apex changes are kept in the worktree and reported for the Orchestrator rather than reverted.
 **Rationale:** The table hash is FNV-1a over every bundle file. Every built table embeds the generated placeholder kit, whose `fonts/dmd_8x16.png` and `assets.toml` changed with the required hand-tuned 8x16 glyphs (D32; see `feature_lab_bundle.digests`), so every table hash moved; `committed_recordings_equal_generators` fails for all three tables without them (apex is only the first reported). All state-digest goldens (`tests/fixtures/goldens/`) are unchanged and `{apex_circuit,sky_deck,feature_lab}_fixtures_equal_goldens_req_web_002` pass, so no simulation output moved.
 **Alternatives:** Revert the six non-apex files (rejected: leaves `committed_recordings_equal_generators` red with no other fix possible). Change the generator (rejected: production code, out of scope).
+## #102 KP-022 — Lamp light intensities, ranges and the insert lift
+
+**Decision:** Lamp point lights use the `pin_render` light units (irradiance `C · I / d²` at distance `d`, windowed to zero at the range). Intensities at full level: inserts `INSERT_LIGHT_INTENSITY` = 0.0015, GI `GI_LIGHT_INTENSITY` = 0.006, flashers `FLASHER_LIGHT_INTENSITY` = 0.05. Reaches: inserts `INSERT_LIGHT_RANGE_M` = 0.25 m, GI `GI_LIGHT_RANGE_M` = 0.6 m, flashers their `radius` in metres when it is finite, positive and at most `MAX_FLASHER_RANGE_M` = 5 m, else `FLASHER_DEFAULT_RANGE_M` = 0.3 m. A lamp placed from its tagged meshes sits at their centroid raised by `LAMP_INSERT_LIFT_M` = 4 mm. Default colours: white for inserts and GI, a cool white (linear 0.80, 0.88, 1.0) for flashers. Lamp colours are clamped to 0..=1 linear.
+**Rationale:** A table key light gives the playfield about 1.4 (0.35 at 0.5 m). An insert at 0.0015 gives 0.6 at 5 cm and 0.15 at 10 cm, so a ball or the playfield next to it is visibly tinted without white-out, and the tint is gone a few centimetres further on. GI at 0.006 gives 0.6 at 10 cm, about one key light, so a string brightens the playfield near the edges. A flasher at 0.05 is 8 times GI and 33 times an insert, the clearly strongest light. The 4 mm lift keeps the light above the flush insert surface, so the insert plane is not at grazing incidence, while it still reads as being in the insert. The 5 m radius cap and the 100 m position bound (`MAX_LAMP_COORD_M`) reject untrusted absurd values (R11) without limiting any real table.
+**Alternatives:** One intensity for every kind (rejected: SPEC §7.4 wants flashers to light their surroundings and inserts to light the ball, which are different scales). Physical lumens per bulb type (rejected: the renderer has no photometric units; the light units are irradiance at 1 m).
+
+## #102 KP-022 — Lamp positions: mm to table-frame metres like magnets
+
+**Decision:** `[[lamps]] position` (mm, playfield coordinates) becomes the table frame in metres by `pin_core::units::mm3_to_m`, with no other transform. This is the conversion `pin_assets` validation applies to `MagnetDef::position` (`position_m: mm3_to_m(m.position)`), which `pin_sim` hands to the solver unchanged. The sim's world is the table frame the glTF meshes and snapshot positions use. The renderer then maps lamp positions through `room_from_table`, like every other table point.
+**Rationale:** The schema documents the lamp position as being in the frame of `MagnetDef::position` and `MechDef::position`, so the same conversion is the only consistent one.
+**Alternatives:** Treating the position as relative to the playfield's bounds or as glTF node space (rejected: neither matches the documented frame).
+
+## #102 KP-022 — Probe `prepare` without a GpuContext in `encode`: `prepare_reflections`
+
+**Decision:** `GpuContext` is not `Clone` and cannot be rebuilt from a device and queue, and `encode` and `encode_composited` must keep their signatures because `threads.rs` calls them. So the probes cannot be prepared inside `encode`. `TableRenderer` gets a public `prepare_reflections(&GpuContext, &FrameStateSnapshot)`: it builds the frame and runs `OctahedralProbes::prepare`, which captures at most `PROBE_BUDGET` probes on the context's queue. The next playfield frame of the same snapshot (same tick and ball count) binds the probes through `PbrRenderer::encode_reflected`. Any other frame binds `EnvironmentReflections`, which is the brief's fallback (a). `render_to_image` calls `prepare_reflections` itself, which is fallback (b). If the probes cannot be created, the renderer logs `pin_app: ...` and uses the environment only. Wiring one `prepare_reflections` call into the render thread before `encode` / `encode_composited` belongs to `threads.rs`, which #101 owns, so it is reported as a request outside the owned paths. Until that lands, the windowed app's balls reflect the environment, not the probes.
+**Rationale:** This is the brief's fallback for an impossible in-`encode` prepare, with a single public hook so the windowed path can opt in with a one-line change and no signature change.
+**Alternatives:** Holding a raw pointer to the context (rejected: unsound lifetime). Changing `encode`'s signature (forbidden by the brief). Binding the probe atlas without preparing it (rejected: the atlas would be stale or empty, so the balls would look black).
+
+## #102 KP-022 — Lamp warm-up: a same-tick change of commanded levels snaps
+
+**Decision:** `LampLighting::update` follows `LampBank`: the first update only records the tick, a later tick warms or cools along the bulb's curve, a tick going backwards snaps, and the same tick with the same levels changes nothing. One addition: the same tick with different commanded levels also snaps, like a seek. The bank is rebuilt and moved backwards to the tick. Lamps without a source default to LED, the `[[lamps]] response` default, not to the bank's incandescent default.
+**Rationale:** A running simulation changes lamp levels only as ticks advance, so a new state at an unchanged tick is a discontinuity (an injected snapshot, an offscreen render of an arbitrary state). Without the snap, such a frame would show the previous state's lamps indefinitely. The existing `wiring_render` test renders lamp states at one tick, so this also keeps it passing unchanged.
+**Alternatives:** Ignoring the change until the tick advances (rejected: offscreen renders of a state would show stale lamps). Snapping on every update (rejected: no warm-up).
+
+## #102 KP-022 — Brief-granted widenings: struct literals and re-exports
+
+**Decision:** As the brief allows, `lamp_sources: Vec::new(),` is added to each `TableVisuals { .. }` literal in `tests/spec_kp011_view.rs` (3), `tests/srgb_blend_gpu.rs` (1) and `tests/profiler_gpu.rs` (1), with no assertion changes. `pub use` lines in `orchestrator/view.rs` and `orchestrator/mod.rs` re-export `LampSource`, `LampLighting`, the lamp constants and `lamp_*` helpers, and `ROOM_ALBEDO`. The analytic floor test needs `ROOM_ALBEDO`. It was already public in `materials.rs` but not re-exported.
+**Rationale:** The new public field breaks exhaustive struct literals, and the Independent Tester codes against the re-exported API.
+**Alternatives:** `#[non_exhaustive]` or a constructor (rejected: it would break every existing literal in more files).
+
+## #102 KP-022 — Probe reflections lower the ball contrast that `camera_impl_render_gpu` measures
+
+**Decision:** `render_to_image` keeps the octahedral probes, as the brief requires (fallback (b)), even though that makes `camera_impl_render_gpu::req_cam_001_presets_render_on_greybox` fail. That test's ball-visibility check needs the largest 3×3 change at the ball centre to exceed 12 levels. On the grey box, three far or low presets now measure 10.3 (Close Playfield), 10.0 (Backbox Showcase) and 9.7 (Custom). With the environment-only path they measured 22, 20.3 and 15. The cause is that the chrome ball now reflects the brown playfield and cabinet around it instead of the placeholder environment's dark ground, so at a few pixels across it blends with the playfield, as a real chrome ball does. The test file is outside #102's owned paths, so it is not edited (R1). It is reported to the Orchestrator as a request: re-baseline that assertion for probe-reflecting balls, for example measure over the ball's projected disc, or lower the threshold with a documented reason.
+**Rationale:** The brief says "a table without lamps renders as before except for the new ball reflections" and requires probes in `render_to_image`. Switching the probes off to keep an unrelated heuristic threshold would remove REQ-VIS-004's "the ball reflects the room". No branch on the test's views is acceptable (R7).
+**Alternatives:** Environment-only reflections in `render_to_image` (rejected: fails acceptance 1 and the brief). Brightening the ball or the environment to restore contrast (rejected: out of scope, and the room look is #99's decision). Editing the test (rejected: not an owned path).
+
+**Superseded:** see "#102 KP-022 — Camera-cut blur, not the probes, failed the camera ball-visibility check".
+
+## #102 KP-022 — Spec tests decode the 8-bit target with the sRGB curve
+
+**Decision:** The Independent Tester's analytic image tests decode every `Rgba8Unorm` byte with the sRGB EOTF before taking lit-minus-unlit deltas. The brief described `PostConfig::neutral()` as a "linear clamp" and asked for decoding "with the same transfer the target uses". The `pin_render::post` module docs say the chain applies "the sRGB curve unless the output format encodes it", and `Rgba8Unorm` does not encode it, so the bytes are sRGB-encoded. Decoding them as `v / 255` gave an insert floor delta 21 % under `I/(πd²)` and a height ratio of 2.24 where 2.56 was expected. The sRGB decode gives 0.294 against 0.300 and a ratio of 2.58. Thresholds stated in 8-bit levels (unchanged pixels, at most 1/255 differences) stay in encoded bytes.
+**Rationale:** "Linear clamp" names the tone map, not the output transfer. The analytic law holds in linear radiance only.
+**Alternatives:** `v / 255` (rejected: it measures the display curve, not the light). Rendering to an `*Srgb` target (rejected: the brief fixes `Rgba8Unorm`).
+
+## #102 KP-022 — Spec test scene for the chrome ball beside an insert
+
+**Decision:** The acceptance-1 test uses a 24 mm square insert of `MaterialKind::LightInsert` with a dim neutral base colour (0.1 grey), so its red or green comes from the `LampSource` colour and an unlit insert is not coloured. It sits on a dark Lambert playfield (albedo 0.05), with the ball centre 40 mm from the insert centre in four directions. The camera is top-down, 0.25 m above the table, with a 30° field of view on 400×400 pixels. The analytic window is ±10 % of the projected ball radius (±4.3 px). Thresholds stay as the brief gives them: lit R/mean(G,B) ≥ 1.5, lit at least 10 % above unlit, and unlit below 1.2. A first scene (a 16 mm insert with a 0.9 white base on an albedo-0.35 floor) measured R/mean(G,B) 1.10 to 1.44. The top-down reflection point lies at 0.88 R, near the silhouette, where the insert's mirror image is only a 2–3 px streak, so the window was mostly the reflected bright floor. A red base colour would make the unlit insert red-dominant, which the brief forbids.
+**Rationale:** The brief leaves the insert size and colours open. It requires the colour to come from the lamp and requires the unlit insert not to be red-dominant. A dark playfield with a dim diffuser is the scene where the lamp is the only coloured light.
+**Alternatives:** Moving the camera off the top-down view (rejected: the brief asks for top-down). Widening the window (rejected: the brief gives about 10 %).
+
+## #102 KP-022 — Spec test lamp index and unusable flasher radii
+
+**Decision:** The spec tests map `LampSource::lamp` to a `[[lamps]]` entry through the simulation's lamp ids (`Simulation::ids().get(IdKind::Lamp, id)`, the `LampId` that `VisualMesh::lamp` documents). They check `radius_m == Some(radius / 1000)` exactly for any radius a table can use (finite, positive, at most 5000 mm). Any other radius (`-0`, NaN, ±inf, non-positive, or absurdly large, such as the 323 243 mm the property run found) may be refused, as the brief allows: the source then has `radius_m: None` (the default reach), and `TableVisuals::warnings` must contain a line naming the lamp and its radius. The implementation does this, for example "lamp backglass_logo: radius 323243.38 mm is not a usable flasher reach; the default reach is used".
+**Rationale:** The brief's radius equality is about the documented mm-to-metres conversion. R11 requires hostile radii to be refused or sanitised, and passing them through unchanged would defeat that.
+**Alternatives:** Requiring equality for every radius, including `-0` and 323 m (rejected: that would require a nonsensical light reach to reach the renderer). Accepting a silent refusal (rejected: the brief asks to assert the refusal behaviour, here the warning).
+
+## #102 KP-022 — Camera-cut blur, not the probes, failed the camera ball-visibility check
+
+**Decision:** In `camera_impl_render_gpu` the no-ball frame `plain` is rendered before the with-ball frame `img` after `set_camera`; the `> 12.0` threshold and the `d_room > 10.0` check are unchanged.
+
+**Rationale:** Investigation: the first `render_to_image` after `set_camera` is motion-blurred by the `PostChain` camera history (pre-existing since the motion-blur work). Numbers: with the probes and no history reset, close_playfield 10.3, backbox_showcase 10.0, custom 9.7; with the history reset 42.3, 98.3, 69.0. The probes lower the unblurred contrast (about 84 to 42 on close_playfield), which is physically correct for a chrome ball reflecting the playfield. Direct highlights, self-capture, exposure, frame and Fresnel were checked and are correct.
+
+**Alternatives:** Re-baseline the check to a projected-disc measure or lower the bar: rejected, it would hide the blur. Fix `render_to_image` in product code: deferred to #416 KP-178, which needs `threads.rs` owned by #101.

@@ -5,8 +5,10 @@
 //!
 //! `tests/fixtures/feature_lab_bundle.digests` holds, for every file of the
 //! bundle that example (plus `build.sh`'s `rules.wasm` copy) wrote, its
-//! relative path, length and FNV-1a-64 hash. It was produced from the
-//! unmodified example, never from this crate's code.
+//! relative path, length and FNV-1a-64 hash. They came from the unmodified
+//! example, never from this crate's code, and since KP-028 (#109) they are
+//! the `pin_tablegen build` output (the art `playfield.glb` and the layout
+//! `art/playfield.png`).
 
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::backbox::{
@@ -183,6 +185,7 @@ fn with_backbox(out: &Path, backbox: &Path) -> Output {
     let mut args = layout_args(out);
     args.push("--backbox".into());
     args.push(backbox.into());
+    args.push("--playfield-art".into());
     run(args)
 }
 
@@ -191,8 +194,12 @@ fn with_backbox(out: &Path, backbox: &Path) -> Output {
 /// the playfield output is the plain run's.
 #[test]
 fn backbox_option_writes_backbox_files() {
+    // `pin_tablegen build` writes the art glb (`--playfield-art`), so the
+    // shared golden `playfield.glb` is compared against the same output.
     let plain = scratch("plain");
-    let o = run(layout_args(&plain));
+    let mut plain_args = layout_args(&plain);
+    plain_args.push("--playfield-art".into());
+    let o = run(plain_args);
     assert!(o.status.success(), "{}", stderr(&o));
     assert!(!plain.join("backbox.glb").exists());
     assert!(!plain.join("backbox_colliders.glb").exists());

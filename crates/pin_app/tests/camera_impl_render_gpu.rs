@@ -221,8 +221,13 @@ fn check_view(
         position_m: ball.map(|v| v as f32),
         ..BallState::default()
     });
-    let img = r.render_to_image(ctx, &[], &with_ball).unwrap();
+    // Render the no-ball frame first: the post chain keeps the previous camera
+    // for motion blur and `set_camera` does not reset it, so the first frame
+    // after a camera change is blurred by the jump. `plain` absorbs that, and
+    // the ball frame is rendered unblurred (follow-up #416 KP-178 removes the
+    // dependence on this order).
     let plain = r.render_to_image(ctx, &[], snap).unwrap();
+    let img = r.render_to_image(ctx, &[], &with_ball).unwrap();
     let bare = room_r.render_to_image(ctx, &[], snap).unwrap();
     let (lo, hi) = (f.plan.0.map(f64::from), f.plan.1.map(f64::from));
     let inside =
