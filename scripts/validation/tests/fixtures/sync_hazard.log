@@ -1,0 +1,11 @@
+running 1 test
+INFO | LAYER:      Insert instance layer "VK_LAYER_KHRONOS_validation" (libVkLayer_khronos_validation.so)
+INFO | LAYER:      Inserted device layer "VK_LAYER_KHRONOS_validation" (libVkLayer_khronos_validation.so)
+[device_loss_window] test playfield_only_frame (fixture context line before the hazard)
+SYNC-HAZARD-READ-AFTER-WRITE(ERROR / SPEC): msgNum: -455515022 - Validation Error: [ SYNC-HAZARD-READ-AFTER-WRITE ] Object 0: handle = 0x7f4d4c01c310, type = VK_OBJECT_TYPE_QUEUE; | MessageID = 0xe4d96472 | vkQueueSubmit():  Hazard READ_AFTER_WRITE for entry 5, VkCommandBuffer 0x7f4d1be4f290[], Submitted access info (submitted_u ...
+    Objects: 1
+        [0] 0x7f4d4c01c310, type: 4, name: NULL
+[device_loss_window/presenter_thread] ok
+test device_loss_window ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.75s
