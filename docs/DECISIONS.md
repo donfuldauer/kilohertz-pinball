@@ -15917,3 +15917,9 @@ until the consuming render issue lands.
 **Decision:** No Xvfb/lavapipe windowed run for #112; evidence is the analytic pixel tests (luma spread, exact palette pixels, title placement inside the frame, grille and coin-slot probes) and a visual check of the generated PNGs.
 **Rationale:** Nothing draws these images yet (#114 KP-033 consumes them), so there is no input, timing or presentation change (R12 applies to what a player sees; the D30 order still holds: analytic assertions first, no snapshot).
 **Alternatives:** A windowed run (rejected: it would show nothing new).
+
+## #112 KP-031 — owned paths extended for the kit ripple (Orchestrator, 2026-12-11)
+
+**Decision:** Through a T1 Fixer, #112 also owns `crates/pin_tablegen/tests/fixtures/feature_lab_bundle.digests` (re-baselined for the 11 new kit files), `crates/pin_tablegen/tests/spec_kp028_hashes.rs` (the theme-title hash test follows the intended change: the 7 titled cabinet images now also change with the title, every other entry must stay byte-equal), `crates/pin_web/tests/fixtures/recordings/` (regenerated; only the table-hash and checksum bytes may differ) and `crates/pin_assetgen/tests/spec_kp031_cabinet_art.rs` (a `clippy::type_complexity` fix, no assertion change).
+**Rationale:** The kit's `assets.toml` gains 11 entries, so every kit-derived hash moves (R10: fixtures follow an intended output change, no assertion loosened). Same handling as "#109 KP-028 — owned paths extended" and "#109 KP-028 — pin_web recordings regenerated for the art bundle hash". No live claim reserves these paths.
+**Alternatives:** Making the cabinet entries opt-in to avoid the ripple (rejected: D-1, the issue's "every ID resolves" applies to every shipped kit).
