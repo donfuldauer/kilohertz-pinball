@@ -47,6 +47,16 @@ use crate::topology::Rect;
 /// to linear if it lights in linear space.
 pub const DISPLAY_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
 
+/// The sRGB twin of [`DISPLAY_TEXTURE_FORMAT`] (`Rgba8UnormSrgb`): the
+/// format of [`BackglassTexture::sampled_view`] and
+/// [`ScoreTexture::sampled_view`] (#115 KP-034, REQ-VIEW-002). The bytes are
+/// the same display-encoded values; a view in this format makes the
+/// hardware decode them to linear before filtering, which is what a
+/// consumer lighting in linear space (the PBR emissive slot) needs. The
+/// display textures list it in their `view_formats` when the device
+/// supports view formats (`DownlevelFlags::VIEW_FORMATS`).
+pub const DISPLAY_TEXTURE_SRGB_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
 /// Number of mip levels of a full chain for a `width × height` texture:
 /// `1 + floor(log2(max(width, height)))`, or 0 when either side is 0 (no
 /// texture of that size exists).
@@ -284,6 +294,12 @@ struct MipTexture {
     queue: wgpu::Queue,
     texture: wgpu::Texture,
     view: wgpu::TextureView,
+    /// A 2D view of every level in [`DISPLAY_TEXTURE_SRGB_FORMAT`] when the
+    /// device supports view formats; otherwise a second
+    /// [`DISPLAY_TEXTURE_FORMAT`] view (`sampled_srgb` false).
+    sampled_view: wgpu::TextureView,
+    /// Whether `sampled_view` is in [`DISPLAY_TEXTURE_SRGB_FORMAT`].
+    sampled_srgb: bool,
     /// One single-level view per mip level (render targets).
     level_views: Vec<wgpu::TextureView>,
     /// `mip_groups[k]` binds level `k` as the source of level `k + 1`.
@@ -298,6 +314,18 @@ impl MipTexture {
         let device = ctx.device();
         check_texture_size(width, height, device.limits().max_texture_dimension_2d)?;
         let levels = mip_level_count(width, height);
+        // The sRGB view format needs `VIEW_FORMATS` (missing on some
+        // downlevel backends, where listing it would be a validation error).
+        let sampled_srgb = ctx
+            .adapter()
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::VIEW_FORMATS);
+        let view_formats: &[wgpu::TextureFormat] = if sampled_srgb {
+            &[DISPLAY_TEXTURE_SRGB_FORMAT]
+        } else {
+            &[]
+        };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some(label),
             size: wgpu::Extent3d {
@@ -312,10 +340,16 @@ impl MipTexture {
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
+            view_formats,
         });
         let view = texture.create_view(&wgpu::TextureViewDescriptor {
             label: Some(label),
+            dimension: Some(wgpu::TextureViewDimension::D2),
+            ..Default::default()
+        });
+        let sampled_view = texture.create_view(&wgpu::TextureViewDescriptor {
+            label: Some(label),
+            format: sampled_srgb.then_some(DISPLAY_TEXTURE_SRGB_FORMAT),
             dimension: Some(wgpu::TextureViewDimension::D2),
             ..Default::default()
         });
@@ -396,6 +430,8 @@ impl MipTexture {
             queue: ctx.queue().clone(),
             texture,
             view,
+            sampled_view,
+            sampled_srgb,
             level_views,
             mip_groups,
             mip_pipeline,
@@ -532,6 +568,14 @@ impl BackglassTexture {
     /// 21).
     pub fn update(&mut self, ctx: &GpuContext, lamps: &[f32]) -> bool {
         let _ = ctx; // the owning device and queue are used (see above)
+        self.update_on_owner(lamps)
+    }
+
+    /// [`update`](Self::update) without a context argument (#115 KP-034):
+    /// the same redraw on the device and queue `self` was created with, for
+    /// an owner that keeps only those (the table renderer's frame path has
+    /// a queue, not the [`GpuContext`]).
+    pub fn update_on_owner(&mut self, lamps: &[f32]) -> bool {
         if !self.renderer.needs_redraw(lamps) {
             return false;
         }
@@ -555,6 +599,24 @@ impl BackglassTexture {
     /// A 2D view of every mip level, for sampling.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.target.view
+    }
+
+    /// A 2D view of every mip level in [`DISPLAY_TEXTURE_SRGB_FORMAT`]
+    /// (#115 KP-034, REQ-VIEW-002): sampling it returns linear values,
+    /// decoded by the hardware before filtering, for a consumer that
+    /// lights in linear space (the backbox's emissive material). The same
+    /// texture as [`view`](Self::view), so it never needs rebuilding. On a
+    /// device without `DownlevelFlags::VIEW_FORMATS` it is a
+    /// [`DISPLAY_TEXTURE_FORMAT`] view instead
+    /// ([`sampled_view_is_srgb`](Self::sampled_view_is_srgb) is `false`).
+    pub fn sampled_view(&self) -> &wgpu::TextureView {
+        &self.target.sampled_view
+    }
+
+    /// Whether [`sampled_view`](Self::sampled_view) is in
+    /// [`DISPLAY_TEXTURE_SRGB_FORMAT`] (the device supports view formats).
+    pub fn sampled_view_is_srgb(&self) -> bool {
+        self.target.sampled_srgb
     }
 
     /// Size of mip level 0, `(width, height)`.
@@ -686,6 +748,14 @@ impl ScoreTexture {
     /// `self`), never `ctx`'s (#163 round 12, finding 21).
     pub fn update(&mut self, ctx: &GpuContext, content: &DisplayContent) -> bool {
         let _ = ctx; // the owning device and queue are used (see above)
+        self.update_on_owner(content)
+    }
+
+    /// [`update`](Self::update) without a context argument (#115 KP-034):
+    /// the same uploads and redraw on the device and queue `self` was
+    /// created with, for an owner that keeps only those (the table
+    /// renderer's frame path has a queue, not the [`GpuContext`]).
+    pub fn update_on_owner(&mut self, content: &DisplayContent) -> bool {
         if !self.renderer.update(&self.target.queue, content) {
             return false;
         }
@@ -710,6 +780,24 @@ impl ScoreTexture {
     /// A 2D view of every mip level, for sampling.
     pub fn view(&self) -> &wgpu::TextureView {
         &self.target.view
+    }
+
+    /// A 2D view of every mip level in [`DISPLAY_TEXTURE_SRGB_FORMAT`]
+    /// (#115 KP-034, REQ-VIEW-002): sampling it returns linear values,
+    /// decoded by the hardware before filtering, for a consumer that
+    /// lights in linear space (the backbox's emissive material). The same
+    /// texture as [`view`](Self::view), so it never needs rebuilding. On a
+    /// device without `DownlevelFlags::VIEW_FORMATS` it is a
+    /// [`DISPLAY_TEXTURE_FORMAT`] view instead
+    /// ([`sampled_view_is_srgb`](Self::sampled_view_is_srgb) is `false`).
+    pub fn sampled_view(&self) -> &wgpu::TextureView {
+        &self.target.sampled_view
+    }
+
+    /// Whether [`sampled_view`](Self::sampled_view) is in
+    /// [`DISPLAY_TEXTURE_SRGB_FORMAT`] (the device supports view formats).
+    pub fn sampled_view_is_srgb(&self) -> bool {
+        self.target.sampled_srgb
     }
 
     /// Size of mip level 0, `(width, height)`.
@@ -1117,5 +1205,66 @@ mod gpu_tests {
             ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(spec), 5, 0),
             Err(GpuError::InvalidArgument(_))
         ));
+    }
+
+    /// #115 KP-034, REQ-VIEW-002: `sampled_view()` is a 2D view of every
+    /// mip of the same texture, in `DISPLAY_TEXTURE_SRGB_FORMAT` on a device
+    /// with view formats (lavapipe has them), and the texture stays a
+    /// sampleable `Rgba8Unorm` texture with the documented usages.
+    #[test]
+    fn kp115_impl_sampled_view_is_an_srgb_view_of_every_mip() {
+        let Some(ctx) = crate::gpu::shared_context_for_tests("kp115_impl_sampled_view") else {
+            return;
+        };
+        assert_eq!(
+            DISPLAY_TEXTURE_SRGB_FORMAT,
+            wgpu::TextureFormat::Rgba8UnormSrgb
+        );
+        assert_eq!(
+            DISPLAY_TEXTURE_SRGB_FORMAT.remove_srgb_suffix(),
+            DISPLAY_TEXTURE_FORMAT
+        );
+        let has_view_formats = ctx
+            .adapter()
+            .get_downlevel_capabilities()
+            .flags
+            .contains(wgpu::DownlevelFlags::VIEW_FORMATS);
+        let spec = crate::displays::LcdSpec::new(32, 18).unwrap();
+        let s = ScoreTexture::new(ctx, ScoreDisplayConfig::Lcd(spec), 40, 20).unwrap();
+        let b = BackglassTexture::new(
+            ctx,
+            &BackglassDesc {
+                layers: vec![BackglassLayer {
+                    image: RgbaImage::new(4, 3),
+                    lamp: None,
+                }],
+            },
+            16,
+            12,
+        )
+        .unwrap();
+        for (tex, view, srgb, levels) in [
+            (s.texture(), s.sampled_view(), s.sampled_view_is_srgb(), 6),
+            (b.texture(), b.sampled_view(), b.sampled_view_is_srgb(), 5),
+        ] {
+            assert_eq!(srgb, has_view_formats);
+            assert_eq!(view.texture(), tex, "the same texture object");
+            assert_eq!(
+                tex.format(),
+                DISPLAY_TEXTURE_FORMAT,
+                "storage format unchanged"
+            );
+            assert_eq!(tex.dimension(), wgpu::TextureDimension::D2);
+            assert_eq!(tex.mip_level_count(), levels);
+            assert!(tex.usage().contains(
+                wgpu::TextureUsages::TEXTURE_BINDING
+                    | wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::COPY_SRC
+            ));
+        }
+        assert!(
+            has_view_formats,
+            "lavapipe / every CI adapter has view formats"
+        );
     }
 }

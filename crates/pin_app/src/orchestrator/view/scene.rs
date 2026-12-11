@@ -8,9 +8,13 @@ use super::camera::{
     DEFAULT_PITCH_DEG, default_room_camera, overlay_camera, pitch_deg_is_valid, room_from_plan,
     sanitize_pitch_deg, table_frame_camera, transform_dir,
 };
+pub use super::displays::{
+    BACKBOX_DISPLAY_EMISSIVE_SCALE, BACKBOX_DISPLAY_NODE, BACKBOX_TEXTURE_LONG_SIDE,
+    BACKBOX_TRANSLITE_NODE,
+};
 use super::displays::{
-    DisplayAssets, compositor_matches, decode_image, layer_format_allowed, load_scene_images,
-    offscreen_layer_target,
+    BackboxDisplays, DisplayAssets, backbox_display_material, compositor_matches, decode_image,
+    layer_format_allowed, load_scene_images, offscreen_layer_target,
 };
 use super::materials::{
     LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, ball_material, key_lights,
@@ -32,8 +36,8 @@ use pin_core::schema::table::{LampDef, LampKind, LampResponse};
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_render::debug::{Camera, DebugLine, DebugLines, DebugRenderer, snapshot_lines};
 use pin_render::displays::{
-    BackglassDesc, BackglassRenderer, DisplayRoute, DisplaySet, RgbaImage, SceneLibrary,
-    ScoreDisplayConfig, ScoreDisplayModel, ScoreRenderer,
+    BackglassDesc, BackglassRenderer, DisplayContent, DisplayRoute, DisplaySet, RgbaImage,
+    SceneLibrary, ScoreDisplayConfig, ScoreDisplayModel, ScoreRenderer,
 };
 #[cfg(doc)]
 use pin_render::gpu::LayerTarget;
@@ -554,8 +558,9 @@ impl TableVisuals {
     }
 }
 
-/// Options of a [`TableRenderer`] (default: post defaults, overlay off).
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+/// Options of a [`TableRenderer`] (default: post defaults, overlay off,
+/// HUD off, displays on the backbox).
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct TableRenderOptions {
     /// 5.2 post settings (MSAA, bloom, tone map).
     pub post: PostConfig,
@@ -567,6 +572,26 @@ pub struct TableRenderOptions {
     /// --profiler-hud`). Default off: no HUD is built and frames are
     /// unchanged.
     pub profiler_hud: bool,
+    /// Draw the backglass and the score display on the 3D backbox when
+    /// possible (#115 KP-034, REQ-VIEW-002): the table has displays, a
+    /// cabinet is drawn and its `cabinet.glb` has the
+    /// [`BACKBOX_TRANSLITE_NODE`] / [`BACKBOX_DISPLAY_NODE`] quads. Default
+    /// on; the app turns it off in multi-monitor cabinet mode, whose
+    /// backglass and score display have their own windows (REQ-VIEW-003).
+    /// Off, frames are exactly those of a renderer without backbox
+    /// displays.
+    pub backbox_displays: bool,
+}
+
+impl Default for TableRenderOptions {
+    fn default() -> Self {
+        TableRenderOptions {
+            post: PostConfig::default(),
+            debug_overlay: false,
+            profiler_hud: false,
+            backbox_displays: true,
+        }
+    }
 }
 
 /// Edge length of the square room floor (m), centred under the table.
@@ -657,6 +682,9 @@ struct CabinetDraw {
     part: CabinetPart,
     /// Unit travel axis (room frame).
     axis: [f32; 3],
+    /// Whether its mesh has the UV vertex layout (#115 KP-034: only such a
+    /// quad can show a backbox display texture).
+    uv: bool,
 }
 
 /// Material textures created so far, by `(base colour, emissive)` image
@@ -760,6 +788,7 @@ fn cabinet_draws(
             texture,
             part,
             axis: transform_dir(room_from_cabinet, axis),
+            uv,
         });
     }
     out
@@ -827,6 +856,15 @@ pub struct TableRenderer {
     motion: Vec<MotionBall>,
     displays: DisplaySet,
     score: Option<ScoreDisplayModel>,
+    /// The displays on the 3D backbox (#115 KP-034; empty when not shown).
+    backbox: BackboxDisplays,
+    /// The score content shown instead of the composed one
+    /// ([`set_display_content_override`](Self::set_display_content_override)).
+    content_override: Option<DisplayContent>,
+    /// The tick and lamps the backbox textures were last brought up to date
+    /// for (`None` after a display command or an override change): a
+    /// second update for the same snapshot composes nothing.
+    backbox_key: Option<(u64, [f32; pin_core::snapshot::MAX_LAMPS])>,
     overlay: Option<(DebugRenderer, DebugLines, Vec<DebugLine>, Camera)>,
     hud: Option<HudOverlay>,
     display_commands: u64,
@@ -930,11 +968,39 @@ impl TableRenderer {
             });
         }
         // The cabinet is uploaded last: every earlier mesh keeps its id.
-        let cabinet_draws = match visuals.room_from_cabinet() {
+        let mut cabinet_draws = match visuals.room_from_cabinet() {
             Some(room_from_cabinet) => {
                 cabinet_draws(&mut pbr, visuals, &room_from_cabinet, &mut texture_cache)
             }
             None => Vec::new(),
+        };
+        // The displays on the backbox quads (#115 KP-034, REQ-VIEW-002):
+        // their materials are created after every other one, so earlier
+        // ids are unchanged; without them nothing here changes the frame.
+        let backbox = match (&visuals.displays, &visuals.cabinet_geometry) {
+            (Some(assets), Some(geometry))
+                if opts.backbox_displays && !cabinet_draws.is_empty() =>
+            {
+                let b = BackboxDisplays::new(ctx, &mut pbr, assets, geometry, |name| {
+                    cabinet_draws
+                        .iter()
+                        .position(|c| c.name == name)
+                        .map(|i| (i, cabinet_draws[i].uv))
+                });
+                let bound = [
+                    b.translite.as_ref().map(|q| (q.draw, q.material)),
+                    b.score.as_ref().map(|q| (q.draw, q.material)),
+                ];
+                for (draw, material) in bound.into_iter().flatten() {
+                    let c = &mut cabinet_draws[draw];
+                    c.draw.material = backbox_display_material();
+                    c.draw.transparent = false;
+                    c.draw.emission = 0.0;
+                    c.texture = Some(material);
+                }
+                b
+            }
+            _ => BackboxDisplays::default(),
         };
         let room_camera = default_room_camera(
             plan.0,
@@ -1028,6 +1094,9 @@ impl TableRenderer {
             motion: Vec::new(),
             displays,
             score,
+            backbox,
+            content_override: None,
+            backbox_key: None,
             overlay,
             hud,
             display_commands: 0,
@@ -1136,6 +1205,7 @@ impl TableRenderer {
     /// time of the frame, the snapshot tick).
     pub fn apply_display_command(&mut self, cmd: DisplayCommand, now_ms: u64) {
         self.display_commands += 1;
+        self.backbox_key = None;
         let Some(model) = &mut self.score else {
             return;
         };
@@ -1187,6 +1257,73 @@ impl TableRenderer {
     /// The score display model (scores, the active scene).
     pub fn score_model(&self) -> Option<&ScoreDisplayModel> {
         self.score.as_ref()
+    }
+
+    /// Shows `content` on the score display instead of the content the
+    /// score model composes for each frame, while it is `Some` (#115
+    /// KP-034, REQ-VIEW-002): on the backbox's score display quad and in the
+    /// score display's PiP or window alike. `None` returns to the composed
+    /// content. A diagnostic and test seam (for example an all-lit or
+    /// all-off DMD frame); content of the other display mode than the
+    /// table's is ignored by the display, as any content is.
+    pub fn set_display_content_override(&mut self, content: Option<DisplayContent>) {
+        self.content_override = content;
+        self.backbox_key = None;
+    }
+
+    /// `(translite on the backbox, score display on the backbox)` (#115
+    /// KP-034, REQ-VIEW-002): `true` only when that quad's display texture
+    /// is bound and drawn, i.e. [`TableRenderOptions::backbox_displays`] is
+    /// on, the table has that display, a cabinet is drawn whose
+    /// `cabinet.glb` has the quad ([`BACKBOX_TRANSLITE_NODE`],
+    /// [`BACKBOX_DISPLAY_NODE`]) with UVs, and its texture was created.
+    /// The app drops the PiP of a display shown here unless `show_pip` is
+    /// on ([`filter_pip_routes`](super::filter_pip_routes)).
+    pub fn backbox_shows_displays(&self) -> (bool, bool) {
+        self.backbox.shown()
+    }
+
+    /// Brings the backbox display textures up to date for `snap` (#115
+    /// KP-034, REQ-VIEW-002): the score display with the composed content
+    /// of `snap.tick` (or the override,
+    /// [`set_display_content_override`](Self::set_display_content_override)),
+    /// the translite with `snap.lamps`. Each texture redraws, in one submit
+    /// on the queue it was created with, only when its content changed;
+    /// returns which redrew `(translite, score display)`. A second call for
+    /// a snapshot of the same tick and lamps, with no display command or
+    /// override change in between, does nothing. Every playfield
+    /// frame calls it before it encodes the scene (the redraw is submitted
+    /// before the frame that samples it); a caller that serialises queue
+    /// submissions (the app's presenter threads) calls it first under its
+    /// lock, which leaves the frame's own call nothing to do.
+    pub fn update_backbox_displays(&mut self, snap: &FrameStateSnapshot) -> (bool, bool) {
+        if self.backbox.shown() == (false, false)
+            || self
+                .backbox_key
+                .as_ref()
+                .is_some_and(|(tick, lamps)| *tick == snap.tick && *lamps == snap.lamps)
+        {
+            return (false, false);
+        }
+        self.backbox_key = Some((snap.tick, snap.lamps));
+        let composed;
+        let content = match (&self.content_override, &self.score) {
+            (Some(c), _) => Some(c),
+            (None, Some(model)) if self.backbox.score.is_some() => {
+                composed = model.compose(snap.tick);
+                Some(&composed)
+            }
+            _ => None,
+        };
+        self.backbox.update(content, &snap.lamps)
+    }
+
+    /// Redraws of the backbox display textures since construction
+    /// `(translite, score display)` (0 for a quad not shown): evidence that
+    /// they redraw only on change (#115 KP-034 tests).
+    #[doc(hidden)]
+    pub fn backbox_redraw_counts(&self) -> (u64, u64) {
+        self.backbox.redraw_counts()
     }
 
     /// Whether the table has a backglass / score display renderer.
@@ -1515,6 +1652,9 @@ impl TableRenderer {
     ) {
         let prepared = self.prepared.take();
         self.build_frame(snap);
+        // The backbox display textures redraw (and submit) before this
+        // frame, which samples them, is submitted (#115 KP-034).
+        self.update_backbox_displays(snap);
         let frame = scene_frame(
             &self.room_camera,
             self.lamps.lights(),
@@ -1576,9 +1716,17 @@ impl TableRenderer {
         routes: &[DisplayRoute],
         snap: &FrameStateSnapshot,
     ) -> usize {
-        if let (Some(model), Some(sr)) = (&self.score, &mut self.displays.score) {
-            let content = model.compose(snap.tick);
-            sr.update(queue, &content);
+        if let Some(sr) = &mut self.displays.score {
+            match (&self.content_override, &self.score) {
+                (Some(content), _) => {
+                    sr.update(queue, content);
+                }
+                (None, Some(model)) => {
+                    let content = model.compose(snap.tick);
+                    sr.update(queue, &content);
+                }
+                (None, None) => {}
+            }
         }
         self.displays
             .encode_window(window, routes, encoder, layer_view, self.size, &snap.lamps)

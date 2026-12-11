@@ -46,6 +46,7 @@ filter = '''
   | binary_id(=pin_app::spec_kp033_props)
   | binary_id(=pin_app::spec_kp033_view)
   | binary_id(=pin_app::ui_snapshots)
+  | binary_id(=pin_app::kp115_impl_backbox_gpu)
 '''
 test-group = 'gpu-serial'
 

@@ -91,6 +91,10 @@ pub enum AppSetting {
     /// Backglass and score PiP corner and width (`backglass_pip`,
     /// `score_pip`).
     PipPlacement,
+    /// Whether the PiPs of displays shown on the 3D backbox are drawn
+    /// (`show_pip`, #115 KP-034): the render thread re-filters every
+    /// window's display routes live.
+    ShowPip,
     /// DMD vs. LCD score display (`score_display`).
     ScoreDisplay,
     /// Input profile (`input_profile`).
@@ -133,9 +137,10 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 7] = [
+    pub const ALL: [AppSetting; 8] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
+        AppSetting::ShowPip,
         AppSetting::ScoreDisplay,
         AppSetting::InputProfile,
         AppSetting::StagingMode,
@@ -149,6 +154,7 @@ impl AppSetting {
         match self {
             AppSetting::DisplayMode => "display mode",
             AppSetting::PipPlacement => "PiP placement",
+            AppSetting::ShowPip => "picture-in-picture",
             AppSetting::ScoreDisplay => "score display",
             AppSetting::InputProfile => "input profile",
             AppSetting::StagingMode => "staging mode",
@@ -162,7 +168,9 @@ impl AppSetting {
     pub const fn timing(self) -> ApplyTiming {
         match self {
             AppSetting::DisplayMode | AppSetting::PipPlacement => ApplyTiming::NextStart,
-            AppSetting::InputProfile | AppSetting::CameraPreset => ApplyTiming::Live,
+            AppSetting::InputProfile | AppSetting::CameraPreset | AppSetting::ShowPip => {
+                ApplyTiming::Live
+            }
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -181,6 +189,7 @@ impl AppSetting {
             AppSetting::PipPlacement => {
                 old.backglass_pip != new.backglass_pip || old.score_pip != new.score_pip
             }
+            AppSetting::ShowPip => old.show_pip != new.show_pip,
             AppSetting::ScoreDisplay => old.score_display != new.score_display,
             AppSetting::InputProfile => old.input_profile != new.input_profile,
             AppSetting::StagingMode => old.staging_mode != new.staging_mode,
@@ -312,6 +321,7 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// |---|---|---|
 /// | display mode (and monitors) | next start | the windows and surfaces are planned and created once at start-up from [`AppConfig::topology_mode`] |
 /// | PiP placement | next start | part of the same start-up topology plan (the PiP viewports are fixed per surface) |
+/// | picture-in-picture (`show_pip`) | live | the render thread receives every menu change ([`MenuShare`]) and re-filters each window's display routes (`AppSurfaces::set_show_pip`); the PiP rectangles stay in the plan |
 /// | score display (DMD / LCD) | no consumer yet | the table's own `backglass.toml` picks the display kind; nothing in the app reads the preference |
 /// | input profile | live | the main thread replaces the keyboard router ([`keyboard_router`]) after releasing everything the old one holds |
 /// | staging mode | no consumer yet | the table loader does not apply a staging override yet |
@@ -732,6 +742,7 @@ mod tests {
             [
                 NextStart,
                 NextStart,
+                Live,
                 NoConsumer,
                 Live,
                 NoConsumer,
@@ -752,6 +763,7 @@ mod tests {
         let mut b = a.clone();
         b.display_mode = crate::ui::DisplayMode::Multi;
         b.score_pip.width_fraction = 0.5;
+        b.show_pip = true;
         b.score_display = crate::ui::ScoreDisplayKind::Lcd;
         b.input_profile = "generic_keyboard".into();
         b.staging_mode = crate::ui::StagingMode::Dedicated;
@@ -1178,6 +1190,36 @@ mod tests {
         let (again, _) = MenuController::load(&path);
         assert_eq!(again.config().input_profile, "xarcade_gamepad");
         assert!(again.config().wireframe);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #115 KP-034, REQ-VIEW-002: `show_pip` is a live setting: a toggle
+    /// from the menu is saved, published to the render thread's share (the
+    /// render thread applies it from there) and reported as applied now.
+    #[test]
+    fn kp115_impl_show_pip_applies_live() {
+        assert_eq!(AppSetting::ShowPip.timing(), ApplyTiming::Live);
+        let a = AppConfig::default();
+        let b = AppConfig {
+            show_pip: true,
+            ..a.clone()
+        };
+        assert_eq!(changed_settings(&a, &b), [AppSetting::ShowPip]);
+        let d = dir("show_pip");
+        let (mut c, _) = MenuController::load(d.join("config.toml"));
+        let share = MenuShare::new();
+        c.set_share(share.clone());
+        assert!(!share.take().unwrap().config().show_pip);
+        collect(&mut c, |c, mut o| c.toggle(1, &mut o));
+        collect(&mut c, |c, mut o| {
+            c.apply(MenuInput::Set(SettingChange::ShowPip(true)), 2, &mut o)
+        });
+        assert!(share.take().unwrap().config().show_pip, "published");
+        assert!(c.take_config_change().is_some_and(|n| n.show_pip));
+        assert!(
+            AppConfig::load(&d.join("config.toml")).config.show_pip,
+            "saved"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

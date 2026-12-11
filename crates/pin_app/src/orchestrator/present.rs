@@ -83,7 +83,8 @@ use super::presenter::{
 };
 use super::table::DisplayCommand;
 use super::view::{
-    CameraPreset, CameraRig, TableRenderOptions, TableRenderer, TableVisuals, routes_for_window,
+    CameraPreset, CameraRig, TableRenderOptions, TableRenderer, TableVisuals, filter_pip_routes,
+    routes_for_window,
 };
 use crate::ui::{MenuOverlay, MenuState};
 use arrayvec::ArrayVec;
@@ -455,9 +456,33 @@ struct Slot {
     planned_size: (u32, u32),
     pixel_size: (u32, u32),
     minimized: bool,
+    /// The drawn routes: [`routes_for_window`] of `planned` at
+    /// `route_size`, then [`filter_pip_routes`] (#115 KP-034).
     routes: Vec<DisplayRoute>,
+    /// The pixel size `routes` were computed for.
+    route_size: (u32, u32),
     renderer: TableRenderer,
     kind: SlotKind,
+}
+
+/// The routes a slot draws (#115 KP-034, REQ-VIEW-002): the routes of its
+/// planned viewports at `pixel_size` ([`routes_for_window`]), without the
+/// PiPs of displays its renderer shows on the 3D backbox unless `show_pip`
+/// ([`filter_pip_routes`]). Dedicated routes (cabinet mode, REQ-VIEW-003)
+/// are always kept.
+fn slot_routes(
+    window: usize,
+    planned: &[(SurfaceRole, Rect)],
+    planned_size: (u32, u32),
+    pixel_size: (u32, u32),
+    show_pip: bool,
+    renderer: &TableRenderer,
+) -> Vec<DisplayRoute> {
+    filter_pip_routes(
+        routes_for_window(window, planned, planned_size, pixel_size),
+        show_pip,
+        renderer.backbox_shows_displays(),
+    )
 }
 
 impl Slot {
@@ -493,6 +518,9 @@ pub struct AppSurfaces {
     /// The playfield camera rig (issue #101, SPEC §7.2 REQ-CAM-002): `None`
     /// keeps the renderer's own camera (frames unchanged).
     camera: Option<Box<PlayfieldCamera>>,
+    /// Draw the PiPs of displays shown on the 3D backbox too (`config.toml`
+    /// `show_pip`, #115 KP-034; default off).
+    show_pip: bool,
 }
 
 /// A camera rig driving the first playfield slot's renderer
@@ -739,6 +767,7 @@ impl AppSurfaces {
             parked: Vec::new(),
             displays: Box::default(),
             camera: None,
+            show_pip: false,
         };
         let mut rest = sources.into_iter();
         while let Some(src) = rest.next() {
@@ -846,7 +875,14 @@ impl AppSurfaces {
                 }
             };
             let planned: Vec<(SurfaceRole, Rect)> = src.viewports.iter().copied().collect();
-            let routes = routes_for_window(src.window, &planned, src.logical_size, (w, h));
+            let routes = slot_routes(
+                src.window,
+                &planned,
+                src.logical_size,
+                (w, h),
+                self.show_pip,
+                &renderer,
+            );
             let (window, logical_size, pixel_size) = (src.window, src.logical_size, src.pixel_size);
             let kind = if threaded {
                 let handoff = Arc::new(Handoff::new(HANDOFF_SLOTS, (w, h)));
@@ -906,6 +942,7 @@ impl AppSurfaces {
                 pixel_size,
                 minimized: false,
                 routes,
+                route_size: (w, h),
                 renderer,
                 kind,
             });
@@ -1187,7 +1224,15 @@ impl AppSurfaces {
                     if let Err(e) = s.renderer.resize(w, h) {
                         eprintln!("pin_app: resize window {}: {e}", s.window);
                     }
-                    s.routes = routes_for_window(s.window, &s.planned, s.planned_size, (w, h));
+                    s.routes = slot_routes(
+                        s.window,
+                        &s.planned,
+                        s.planned_size,
+                        (w, h),
+                        self.show_pip,
+                        &s.renderer,
+                    );
+                    s.route_size = (w, h);
                 }
             }
             WindowEventKind::Minimized | WindowEventKind::Hidden => s.minimized = true,
@@ -1243,11 +1288,54 @@ impl AppSurfaces {
         self.menu.as_deref()
     }
 
-    /// Shows `state` in the menu overlay (no effect without one).
+    /// Shows `state` in the menu overlay (no effect on the overlay without
+    /// one) and applies its `show_pip` setting live
+    /// ([`set_show_pip`](Self::set_show_pip), #115 KP-034): the render
+    /// thread receives every menu change this way.
     pub fn set_menu_state(&mut self, state: MenuState) {
+        self.set_show_pip(state.config().show_pip);
         if let Some(m) = &mut self.menu {
             m.set_state(state);
         }
+    }
+
+    /// Draws the picture-in-picture rectangles of displays that are shown
+    /// on the 3D backbox (`show_pip`, #115 KP-034, REQ-VIEW-002) or not
+    /// (the default): re-filters the routes of every window at once
+    /// ([`filter_pip_routes`]). A display not on the backbox (no cabinet,
+    /// multi-monitor mode, a quad that could not be bound) keeps its PiP
+    /// either way, and a window's own display (cabinet mode) is never
+    /// dropped. A change of nothing is a no-op.
+    pub fn set_show_pip(&mut self, show: bool) {
+        if show == self.show_pip {
+            return;
+        }
+        self.show_pip = show;
+        for s in &mut self.slots {
+            s.routes = slot_routes(
+                s.window,
+                &s.planned,
+                s.planned_size,
+                s.route_size,
+                show,
+                &s.renderer,
+            );
+        }
+    }
+
+    /// Whether PiPs of displays on the backbox are drawn
+    /// ([`set_show_pip`](Self::set_show_pip)).
+    pub fn show_pip(&self) -> bool {
+        self.show_pip
+    }
+
+    /// The display routes each retained window draws, in slot order:
+    /// `(window, routes)` (#115 KP-034: the PiP filter's result).
+    pub fn slot_routes(&self) -> Vec<(usize, Vec<DisplayRoute>)> {
+        self.slots
+            .iter()
+            .map(|s| (s.window, s.routes.clone()))
+            .collect()
     }
 
     /// The pixel size of the first playfield slot's renderer (`None`
@@ -1527,6 +1615,7 @@ struct FrameTarget<'a> {
 fn encode_frame(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
+    gpu_lock: &Mutex<()>,
     encoder: &mut wgpu::CommandEncoder,
     frame: &wgpu::Texture,
     view: &wgpu::TextureView,
@@ -1536,6 +1625,13 @@ fn encode_frame(
     snap: &FrameStateSnapshot,
 ) {
     let playfield = target.role == SurfaceRole::Playfield;
+    if playfield && renderer.backbox_shows_displays() != (false, false) {
+        // The backbox display textures redraw with their own submit (#115
+        // KP-034): under the lock that serialises submits with the
+        // presenter threads' configures, before this frame is recorded.
+        let _g = lock_gpu(gpu_lock);
+        renderer.update_backbox_displays(snap);
+    }
     if !playfield {
         // Backglass / score window: clear, then its displays.
         let _pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -1918,6 +2014,7 @@ fn render_direct(
     encode_frame(
         device,
         queue,
+        gpu_lock,
         &mut encoder,
         &frame.texture,
         &view,
@@ -1992,6 +2089,7 @@ fn render_threaded(
     encode_frame(
         device,
         queue,
+        gpu_lock,
         &mut encoder,
         tex,
         &view,
