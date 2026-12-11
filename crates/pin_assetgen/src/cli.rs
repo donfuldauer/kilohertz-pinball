@@ -302,8 +302,10 @@ mod tests {
         let n = nonutf.to_string_lossy().into_owned();
         let e = run_status(args(&["--layout", &n, "--table", &t])).unwrap_err();
         assert!(e.1.contains("UTF-8"), "{}", e.1);
-        // An unwritable output is exit 1 too.
-        let e = run_status(v(&["--title", "t", "--out", "/proc/no/such/dir"])).unwrap_err();
+        // An unwritable output is exit 1 too: a path below a regular file cannot be
+        // created on any OS.
+        let unwritable = bad.join("sub").to_string_lossy().into_owned();
+        let e = run_status(v(&["--title", "t", "--out", &unwritable])).unwrap_err();
         assert_eq!(e.0, 1);
         std::fs::remove_dir_all(out).unwrap();
         std::fs::remove_dir_all(direct_dir).unwrap();
