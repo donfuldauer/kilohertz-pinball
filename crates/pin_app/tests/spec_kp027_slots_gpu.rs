@@ -40,6 +40,17 @@ const SLOT_TABLES: [Shipped; 3] = [Shipped::SkyDeck, Shipped::Apex, Shipped::Fea
 /// A changed pixel differs by more than this in a channel (0..255).
 const CHANGE_THR: u8 = 10;
 
+/// Within a part's posed-only and rest-only footprints, a pixel counts as
+/// changed when it differs by more than this in a channel (0..255). The
+/// rest and posed frames are renders of the same table from the same
+/// camera, so they differ only where the part moved (0 px outside the
+/// footprints at any threshold from 0 to 5, every mech of the three
+/// tables, lavapipe). A part close in tone to the deck under it still
+/// changes its footprint by more than 2: the Newton cradle at rest lies on
+/// the playfield's art (REQ-VIS-003) at 3 to 9/255 from it on Sky Deck and
+/// 5 to 12+/255 on Apex Circuit (#427 KP-181), below [`CHANGE_THR`].
+const FOOTPRINT_THR: u8 = 2;
+
 /// A table's visuals and its load-time snapshot (rest slots).
 struct Fixture {
     geom: &'static TableGeom,
@@ -240,8 +251,9 @@ fn frac(m: &Mask, d: &Mask) -> f64 {
 }
 
 /// The analytic move check of one mech (item 3): the rest and posed images
-/// differ only within the rest ∪ posed footprints (dilated 4 px), the
-/// posed-only region changed and the rest-only region changed.
+/// differ (by more than [`CHANGE_THR`]) only within the rest ∪ posed
+/// footprints (dilated 4 px), and at least half of the posed-only region
+/// and of the rest-only region changed (by more than [`FOOTPRINT_THR`]).
 #[allow(clippy::too_many_arguments)]
 fn check_move(
     tag: &str,
@@ -256,12 +268,13 @@ fn check_move(
     // Balls reflect the scene, so a moved part changes them too: ball
     // pixels are left out of the check.
     let d = changed(rest_img, posed_img, CHANGE_THR).minus(m_balls);
+    let d_fp = changed(rest_img, posed_img, FOOTPRINT_THR).minus(m_balls);
     let union = m_rest.or(m_posed).dilate(4);
     let outside = d.minus(&union);
     let hidden = m_occl.dilate(2).or(m_balls);
     let newr = m_posed.erode(2).minus(&m_rest.dilate(2)).minus(&hidden);
     let oldr = m_rest.erode(2).minus(&m_posed.dilate(2)).minus(&hidden);
-    let (fn_, fo) = (frac(&newr, &d), frac(&oldr, &d));
+    let (fn_, fo) = (frac(&newr, &d_fp), frac(&oldr, &d_fp));
     println!(
         "[kp027_spec] {tag}: changed {} px, outside the footprints {} px; posed-only region {} px \
          ({:.0} % changed); rest-only region {} px ({:.0} % changed)",
