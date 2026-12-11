@@ -3,9 +3,10 @@
 
 use super::backglass::{BackglassRenderer, LAMP_REDRAW_EPSILON};
 use super::dmd::{DmdFrame, DmdRenderer, DmdSpec};
+use super::fonts::DisplayFonts;
 use super::lcd::{LcdDrawList, LcdRenderer, LcdSpec};
 use super::scene::{SCORE_SCENE, Scene, SceneLibrary, ScenePlayer, placeholder_scene};
-use super::score::ScoreState;
+use super::score::{PersistValues, ScoreState};
 use super::{DisplayError, ImageSet, RgbaImage};
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::{Rect, SurfaceRole, TopologyPlan};
@@ -112,12 +113,14 @@ pub enum DisplayContent {
     Lcd(LcdDrawList),
 }
 
-/// The GPU-free state of the score display: scores, the scene player, the
-/// scene library and scene images.
+/// The GPU-free state of the score display: scores, persist values, the
+/// scene player, the scene library, scene images and the table's fonts.
 #[derive(Clone, Debug)]
 pub struct ScoreDisplayModel {
     config: ScoreDisplayConfig,
     scores: ScoreState,
+    persist: PersistValues,
+    fonts: DisplayFonts,
     player: ScenePlayer,
     library: SceneLibrary,
     images: ImageSet,
@@ -135,6 +138,8 @@ impl ScoreDisplayModel {
         ScoreDisplayModel {
             config,
             scores: ScoreState::default(),
+            persist: PersistValues::default(),
+            fonts: DisplayFonts::builtin(),
             player: ScenePlayer::new(),
             library,
             images: ImageSet::new(),
@@ -177,9 +182,40 @@ impl ScoreDisplayModel {
         &mut self.images
     }
 
-    /// Applies one tick's rules commands (`scores`, `display_scenes`).
+    /// The fonts the DMD draws text with (built-in until
+    /// [`set_fonts`](Self::set_fonts)).
+    pub fn fonts(&self) -> &DisplayFonts {
+        &self.fonts
+    }
+
+    /// Uses `fonts` (a bundle's `font_dmd_*` sheets, D32) for DMD text from
+    /// the next [`compose`](Self::compose). (An LCD renderer takes the 5×7
+    /// font through `LcdRenderer::set_fonts`.)
+    pub fn set_fonts(&mut self, fonts: DisplayFonts) {
+        self.fonts = fonts;
+    }
+
+    /// Declares the table's persist keys (`table.toml` `[persist] keys`,
+    /// index = position), replacing the persist values; all start at 0.
+    pub fn set_persist_names(&mut self, names: impl IntoIterator<Item = impl Into<String>>) {
+        self.persist = PersistValues::new(names);
+    }
+
+    /// The persist values shown by `{persist:<key>}` scene text.
+    pub fn persist(&self) -> &PersistValues {
+        &self.persist
+    }
+
+    /// The persist values (for a host that forwards persist writes itself).
+    pub fn persist_mut(&mut self) -> &mut PersistValues {
+        &mut self.persist
+    }
+
+    /// Applies one tick's rules commands (`scores`, `persist_writes`,
+    /// `display_scenes`).
     pub fn apply_commands(&mut self, q: &HostCommandQueue, now_ms: u64) {
         self.scores.apply_commands(q);
+        self.persist.apply_commands(q);
         self.player.apply_commands(q, now_ms);
     }
 
@@ -214,19 +250,22 @@ impl ScoreDisplayModel {
             .active(&self.library, now_ms)
             .unwrap_or_else(|| (&self.score_scene, self.score_view_elapsed(now_ms)));
         match &self.config {
-            ScoreDisplayConfig::Dmd(spec) => DisplayContent::Dmd(DmdFrame::compose(
+            ScoreDisplayConfig::Dmd(spec) => DisplayContent::Dmd(DmdFrame::compose_with(
                 spec,
                 scene,
                 elapsed,
                 &self.scores,
                 &self.images,
+                &self.fonts,
+                &self.persist,
             )),
-            ScoreDisplayConfig::Lcd(spec) => DisplayContent::Lcd(LcdDrawList::compose(
+            ScoreDisplayConfig::Lcd(spec) => DisplayContent::Lcd(LcdDrawList::compose_with(
                 spec,
                 scene,
                 elapsed,
                 &self.scores,
                 &self.images,
+                &self.persist,
             )),
         }
     }

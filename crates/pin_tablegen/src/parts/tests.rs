@@ -758,7 +758,8 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
         (
             "apex_circuit",
             (152_556, 0x7d13_7017_0a67_6b13),
-            Some((15_602, 0x7929_339c_7e7e_d284)),
+            // #132: `last_jackpot` appended to [persist] keys (+16 bytes).
+            Some((15_618, 0x538c_b5f6_b9a6_465b)),
         ),
         (
             "sky_deck",

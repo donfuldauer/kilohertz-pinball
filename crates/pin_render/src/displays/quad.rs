@@ -5,7 +5,7 @@
 use super::RgbaImage;
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
-use pin_assetgen::fonts::{FIRST_CHAR, FONT_5X7, LAST_CHAR};
+use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, LAST_CHAR};
 use std::collections::BTreeMap;
 use wgpu::util::DeviceExt;
 
@@ -198,6 +198,201 @@ impl QuadDraw {
     }
 }
 
+/// Slots of a [`UniformPool`]: distinct uniform contents (viewports /
+/// target sizes) one renderer can draw within one submit before the pool is
+/// replaced by a fresh buffer (DECISIONS "#132 — Persistent display
+/// buffers").
+pub(super) const UNIFORM_SLOTS: usize = 16;
+
+/// Persistent uniform storage for one renderer: one buffer of
+/// [`UNIFORM_SLOTS`] slots addressed by dynamic offsets, each slot keyed by
+/// its content (`N` bytes).
+///
+/// A slot is written once (`queue.write_buffer`) when its content first
+/// appears and never rewritten while it holds that content, so several
+/// `encode`s between two submits, with different viewports, each read their
+/// own slot (no last-write-wins). When a new content finds the pool full,
+/// a fresh buffer replaces it (the old one stays alive while recorded
+/// commands use it) and [`generation`](Self::generation) changes so the
+/// owner rebuilds its bind group; in the steady state (a fixed set of at
+/// most [`UNIFORM_SLOTS`] viewports) nothing is created or written.
+pub(super) struct UniformPool<const N: usize> {
+    device: wgpu::Device,
+    queue: wgpu::Queue,
+    label: &'static str,
+    stride: u64,
+    buffer: wgpu::Buffer,
+    keys: Vec<[u8; N]>,
+    generation: u64,
+}
+
+impl<const N: usize> UniformPool<N> {
+    pub(super) fn new(device: &wgpu::Device, queue: &wgpu::Queue, label: &'static str) -> Self {
+        let align = u64::from(device.limits().min_uniform_buffer_offset_alignment).max(16);
+        let stride = (N as u64).div_ceil(align) * align;
+        UniformPool {
+            device: device.clone(),
+            queue: queue.clone(),
+            label,
+            stride,
+            buffer: Self::create(device, label, stride),
+            keys: Vec::with_capacity(UNIFORM_SLOTS),
+            generation: 0,
+        }
+    }
+
+    fn create(device: &wgpu::Device, label: &str, stride: u64) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some(label),
+            size: stride * UNIFORM_SLOTS as u64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    /// A binding of one slot (use with a dynamic offset).
+    pub(super) fn binding(&self) -> wgpu::BindingResource<'_> {
+        wgpu::BindingResource::Buffer(wgpu::BufferBinding {
+            buffer: &self.buffer,
+            offset: 0,
+            size: wgpu::BufferSize::new(N as u64),
+        })
+    }
+
+    /// Changes whenever the buffer is replaced.
+    pub(super) fn generation(&self) -> u64 {
+        self.generation
+    }
+
+    /// Slots in use.
+    pub(super) fn len(&self) -> usize {
+        self.keys.len()
+    }
+
+    /// The dynamic offset of the slot holding `data`, writing it into a free
+    /// slot (or a fresh buffer when the pool is full) the first time.
+    pub(super) fn slot(&mut self, data: [u8; N]) -> u32 {
+        if let Some(i) = self.keys.iter().position(|k| *k == data) {
+            return (i as u64 * self.stride) as u32;
+        }
+        if self.keys.len() == UNIFORM_SLOTS {
+            self.buffer = Self::create(&self.device, self.label, self.stride);
+            self.keys.clear();
+            self.generation += 1;
+        }
+        let i = self.keys.len();
+        let offset = i as u64 * self.stride;
+        self.queue.write_buffer(&self.buffer, offset, &data);
+        self.keys.push(data);
+        offset as u32
+    }
+}
+
+/// Initial instance capacity of an [`InstanceRing`].
+pub(super) const RING_INITIAL: usize = 256;
+/// Largest instance capacity of an [`InstanceRing`] (1 MiB of instances).
+pub(super) const RING_MAX: usize = 16_384;
+
+/// Where an encode's instances are.
+pub(super) enum Placement {
+    /// In the ring buffer, at a byte range.
+    Ring(wgpu::Buffer, u64, u64),
+    /// A per-encode buffer (content beyond the ring's bound).
+    Owned(wgpu::Buffer),
+}
+
+/// Persistent instance storage of a quad compositor: a ring buffer written
+/// at increasing offsets (`queue.write_buffer`), so the encodes between two
+/// submits each keep their own region. It grows (up to [`RING_MAX`]) until
+/// it holds at least four encodes of the largest draw list seen; a list of
+/// more than `RING_MAX / 4` instances (untrusted scene content, D25) uses a
+/// per-encode buffer. An encode whose instances equal the previous one's
+/// reuses that region without writing.
+pub(super) struct InstanceRing {
+    buffer: wgpu::Buffer,
+    capacity: usize,
+    head: usize,
+    last: Option<(usize, usize)>,
+    last_content: Vec<QuadInstance>,
+}
+
+impl InstanceRing {
+    fn create(device: &wgpu::Device, capacity: usize) -> wgpu::Buffer {
+        device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("display quads"),
+            size: (capacity * core::mem::size_of::<QuadInstance>()) as u64,
+            usage: wgpu::BufferUsages::VERTEX | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        })
+    }
+
+    pub(super) fn new(device: &wgpu::Device) -> InstanceRing {
+        InstanceRing {
+            buffer: Self::create(device, RING_INITIAL),
+            capacity: RING_INITIAL,
+            head: 0,
+            last: None,
+            last_content: Vec::new(),
+        }
+    }
+
+    /// Instance capacity.
+    pub(super) fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    pub(super) fn place(
+        &mut self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        instances: &[QuadInstance],
+    ) -> Placement {
+        let size = core::mem::size_of::<QuadInstance>();
+        let n = instances.len();
+        if n > RING_MAX / 4 {
+            return Placement::Owned(device.create_buffer_init(
+                &wgpu::util::BufferInitDescriptor {
+                    label: Some("display quads (oversized)"),
+                    contents: bytemuck::cast_slice(instances),
+                    usage: wgpu::BufferUsages::VERTEX,
+                },
+            ));
+        }
+        if let Some((at, len)) = self.last
+            && self.last_content.as_slice() == instances
+        {
+            return Placement::Ring(
+                self.buffer.clone(),
+                (at * size) as u64,
+                ((at + len) * size) as u64,
+            );
+        }
+        if self.capacity < 4 * n {
+            self.capacity = (4 * n).next_power_of_two().min(RING_MAX);
+            self.buffer = Self::create(device, self.capacity);
+            self.head = 0;
+        }
+        if self.head + n > self.capacity {
+            self.head = 0;
+        }
+        let at = self.head;
+        queue.write_buffer(
+            &self.buffer,
+            (at * size) as u64,
+            bytemuck::cast_slice(instances),
+        );
+        self.head += n;
+        self.last = Some((at, n));
+        self.last_content.clear();
+        self.last_content.extend_from_slice(instances);
+        Placement::Ring(
+            self.buffer.clone(),
+            (at * size) as u64,
+            ((at + n) * size) as u64,
+        )
+    }
+}
+
 /// Texture index of the built-in 1×1 white texture.
 pub(super) const WHITE: usize = 0;
 
@@ -220,6 +415,36 @@ pub(super) struct QuadRenderer {
     textures: Vec<wgpu::TextureView>,
     groups: BTreeMap<(usize, usize), wgpu::BindGroup>,
     srgb: bool,
+    globals: UniformPool<16>,
+    /// Bind group of the globals pool and the font atlas, and the pool
+    /// generation it was built for.
+    globals_group: (wgpu::BindGroup, u64),
+    instances: InstanceRing,
+    scratch: Vec<QuadInstance>,
+}
+
+/// The vector-font atlas of `font`'s glyph bits: `(width, height, RGBA8)`,
+/// one 5 × 7 slot per glyph (ASCII 32–126, then the fallback). Pixels
+/// outside a font's cell read as unlit, so any cell size is safe.
+pub(super) fn font_atlas(font: &BitmapFont) -> (u32, u32, Vec<u8>) {
+    let (aw, ah) = (GLYPH_SLOTS * 5, 7);
+    let mut atlas = vec![0u8; (aw * ah * 4) as usize];
+    for slot in 0..GLYPH_SLOTS {
+        let g = if slot == GLYPH_SLOTS - 1 {
+            font.fallback()
+        } else {
+            font.glyph_or_fallback(char::from_u32(FIRST_CHAR + slot).unwrap_or(' '))
+        };
+        for y in 0..7 {
+            for x in 0..5 {
+                if g.pixel(x, y) {
+                    let o = ((y * aw + slot * 5 + x) * 4) as usize;
+                    atlas[o..o + 4].copy_from_slice(&[255; 4]);
+                }
+            }
+        }
+    }
+    (aw, ah, atlas)
 }
 
 fn texture_entry(binding: u32, filterable: bool) -> wgpu::BindGroupLayoutEntry {
@@ -453,7 +678,7 @@ impl QuadRenderer {
                     visibility: wgpu::ShaderStages::VERTEX_FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: wgpu::BufferSize::new(16),
                     },
                     count: None,
@@ -542,25 +767,15 @@ impl QuadRenderer {
             ..Default::default()
         });
         // Font atlas: the 5×7 glyph bits, one 5-column slot per glyph.
-        let (aw, ah) = (GLYPH_SLOTS * 5, 7);
-        let mut atlas = vec![0u8; (aw * ah * 4) as usize];
-        for slot in 0..GLYPH_SLOTS {
-            let g = if slot == GLYPH_SLOTS - 1 {
-                FONT_5X7.fallback()
-            } else {
-                FONT_5X7.glyph_or_fallback(char::from_u32(FIRST_CHAR + slot).unwrap_or(' '))
-            };
-            for y in 0..7 {
-                for x in 0..5 {
-                    if g.pixel(x, y) {
-                        let o = ((y * aw + slot * 5 + x) * 4) as usize;
-                        atlas[o..o + 4].copy_from_slice(&[255; 4]);
-                    }
-                }
-            }
-        }
+        let (aw, ah, atlas) = font_atlas(FONT_5X7);
         let font = upload_rgba8(device, ctx.queue(), "display font atlas", aw, ah, &atlas);
+        let font_view = font.create_view(&Default::default());
         let white = upload_rgba8(device, ctx.queue(), "display white", 1, 1, &[255; 4]);
+        let globals = UniformPool::new(device, ctx.queue(), "display quad globals");
+        let globals_group = (
+            Self::globals_group(device, &globals_layout, &globals, &font_view),
+            globals.generation(),
+        );
         QuadRenderer {
             device: device.clone(),
             queue: ctx.queue().clone(),
@@ -569,11 +784,67 @@ impl QuadRenderer {
             globals_layout,
             tex_layout,
             sampler,
-            font_view: font.create_view(&Default::default()),
+            font_view,
             textures: vec![white.create_view(&Default::default())],
             groups: BTreeMap::new(),
             srgb: format.is_srgb(),
+            globals,
+            globals_group,
+            instances: InstanceRing::new(device),
+            scratch: Vec::new(),
         }
+    }
+
+    fn globals_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        globals: &UniformPool<16>,
+        font_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("display quad globals"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: globals.binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(font_view),
+                },
+            ],
+        })
+    }
+
+    /// Replaces the vector-font atlas with the glyphs of `font` (the
+    /// table's 5×7 font, D32). The upload uses the renderer's own queue.
+    pub(super) fn set_font(&mut self, font: &BitmapFont) {
+        let (aw, ah, atlas) = font_atlas(font);
+        let tex = upload_rgba8(
+            &self.device,
+            &self.queue,
+            "display font atlas",
+            aw,
+            ah,
+            &atlas,
+        );
+        self.font_view = tex.create_view(&Default::default());
+        self.globals_group = (
+            Self::globals_group(
+                &self.device,
+                &self.globals_layout,
+                &self.globals,
+                &self.font_view,
+            ),
+            self.globals.generation(),
+        );
+    }
+
+    /// `(uniform slots in use, instance ring capacity)`, for tests of the
+    /// persistent buffers.
+    pub(super) fn buffer_stats(&self) -> (usize, usize) {
+        (self.globals.len(), self.instances.capacity())
     }
 
     /// Checks that `image` can be uploaded: valid ([`RgbaImage::is_valid`])
@@ -688,45 +959,37 @@ impl QuadRenderer {
         for d in draws {
             self.group(d.tex);
         }
-        let globals = [
+        let globals: [f32; 4] = [
             target.0 as f32,
             target.1 as f32,
             if self.srgb { 1.0 } else { 0.0 },
             0.0,
         ];
-        let globals_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("display quad globals"),
-                contents: bytemuck::cast_slice(&globals),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-        let globals_group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("display quad globals"),
-            layout: &self.globals_layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: globals_buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.font_view),
-                },
-            ],
-        });
-        let instances: Vec<QuadInstance> = draws.iter().map(|d| d.inst).collect();
-        let inst_buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("display quads"),
-                contents: bytemuck::cast_slice(&instances),
-                usage: wgpu::BufferUsages::VERTEX,
-            });
+        let offset = self.globals.slot(bytemuck::cast(globals));
+        if self.globals_group.1 != self.globals.generation() {
+            self.globals_group = (
+                Self::globals_group(
+                    &self.device,
+                    &self.globals_layout,
+                    &self.globals,
+                    &self.font_view,
+                ),
+                self.globals.generation(),
+            );
+        }
+        self.scratch.clear();
+        self.scratch.extend(draws.iter().map(|d| d.inst));
+        let placement = self
+            .instances
+            .place(&self.device, &self.queue, &self.scratch);
+        let (inst_buf, range) = match &placement {
+            Placement::Ring(b, a, z) => (b, *a..*z),
+            Placement::Owned(b) => (b, 0..b.size()),
+        };
         let mut pass = load_pass(encoder, view, "display quads");
         pass.set_scissor_rect(sx, sy, sw, sh);
-        pass.set_bind_group(0, &globals_group, &[]);
-        pass.set_vertex_buffer(0, inst_buf.slice(..));
+        pass.set_bind_group(0, &self.globals_group.0, &[offset]);
+        pass.set_vertex_buffer(0, inst_buf.slice(range));
         let mut start = 0;
         while start < draws.len() {
             let (tex, blend) = (draws[start].tex, draws[start].blend);
