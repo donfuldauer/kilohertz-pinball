@@ -72,9 +72,9 @@ feat_extended_const | load=load:constant expression required: non-constant opera
 feat_gc | load=load:gc proposal not supported (at offset 0xb) F=-
 zero_length | load=load:expected at least one module field      --> <anon>:1:1       |     1 |        | ^ F=-
 bad_magic | load=load:unexpected character '\u{0}'      --> <anon>:1:1       |     1 |  wasm          | ^ F=-
-truncated_prod_half | load=load:unexpected end-of-file (at offset 0x2624) F=-
-truncated_prod_minus1 | load=load:unexpected end-of-file (at offset 0x46b2) F=-
-trailing_garbage_prod | load=load:unexpected end-of-file (at offset 0x507e) F=-
+truncated_prod_half | load=load:unexpected end-of-file (at offset 0x26b4) F=-
+truncated_prod_minus1 | load=load:unexpected end-of-file (at offset 0x478f) F=-
+trailing_garbage_prod | load=load:unexpected end-of-file (at offset 0x516f) F=-
 trailing_custom_section_prod | load=ok F=1 | Init=runtime:unreachable F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Tick=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Tick=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Switch(3, true)=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Tick=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 wat_text_module | load=ok F=1 | Init=ok F=2 q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=65536 scores=[] | Tick=ok F=2 q=f7ef70b8b2a153ff rng=9e74b5f90063d179 mem=65536 scores=[0:0x5] | Tick=ok F=2 q=f7ef70b8b2a153ff rng=9e74b5f90063d179 mem=65536 scores=[0:0x5] | Switch(3, true)=ok F=2 q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=65536 scores=[] | Tick=ok F=2 q=f7ef70b8b2a153ff rng=9e74b5f90063d179 mem=65536 scores=[0:0x5]
 production_module | load=ok F=1 | Init=runtime:unreachable F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Tick=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Tick=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Switch(3, true)=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[] | Tick=skipped F=- q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]

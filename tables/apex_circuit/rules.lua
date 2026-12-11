@@ -151,6 +151,7 @@ local function bind_ids()
   key.fw, key.jp, key.skill = p.firewall_save_count, p.apex_jackpot_count, p.skill_shot_count
   key.pb, key.chain = p["mode:powerball_mania"], p["mode:combo_chain"]
   key.combo, key.od, key.bonus = p.combo_level, p.overdrive_ready, p.last_bonus
+  key.jpval = p.last_jackpot
   -- One cache slot per key (filled here, so later writes add no entry).
   for _, k in pairs(key) do written[k] = NEVER end
 end
@@ -424,6 +425,7 @@ local function action()
     award(v)
     jp_count = jp_count + 1
     pset(key.jp, jp_count)
+    pset(key.jpval, v)
     pinball.show_scene(scene.jp)
   end
 end
