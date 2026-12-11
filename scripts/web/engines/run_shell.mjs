@@ -13,6 +13,9 @@
 //   case <pkg> <fixtures> <name> <bundle> <recording> <game|input> <golden>
 //        replay_digests of one parity case, compared with the compact golden (ticks, last line,
 //        FNV-1a 64 of the whole text; pin_web::fixtures::compact_golden)
+//   adv <pkg> <name> <bundle> <recording> <ref.txt> <tilt_tick>      (#365 KP-157; D45)
+//        replay_digests of one per-tick budget case (scripts/web/engines/adv/, input recording):
+//        every line equal to the native pin_web_headless text, and the scripts tilt at <tilt_tick>
 //   probe <pkg> <export> <ref.txt> <lines>
 //        lua_corpus | audit_probes | budget_edge | wasm_corpus: the module's text equals the native
 //        pin_web_probes text line by line and has <lines> lines
@@ -103,6 +106,26 @@ const lineCount = (t) => {
   return a.length - (a[a.length - 1] === '' ? 1 : 0);
 };
 
+/// The tilt tick of a replay_digests text (scripts/web/engines/adv/adv.py `tilt_tick`, the same
+/// rule): the first tick >= 1 whose queue digest equals tick 0's (no script command), as text;
+/// "none" when there is none, "malformed" when the text is not one digest line per tick or a
+/// later tick queues commands again.
+function tiltTick(text) {
+  const rows = text.split('\n').filter((l) => l !== '').map((l) => l.split(' '));
+  if (rows.length === 0 || rows.some((r, k) => r.length !== 4 || r[0] !== String(k))) return 'malformed';
+  const empty = rows[0][3];
+  let first = -1;
+  for (let k = 1; k < rows.length; k++) {
+    if (rows[k][3] === empty) {
+      first = k;
+      break;
+    }
+  }
+  if (first < 0) return 'none';
+  for (let k = first; k < rows.length; k++) if (rows[k][3] !== empty) return 'malformed';
+  return String(first);
+}
+
 async function loadGlue(pkg) {
   const t0 = now();
   // Absolute paths only (job.sh passes them): a shell resolves a relative specifier against this
@@ -143,6 +166,24 @@ switch (cmd) {
     } else {
       result(false, `${name}: golden mismatch got [${g.trimEnd().split('\n').join(' | ')}] want [${want.trimEnd().split('\n').join(' | ')}]`);
     }
+    break;
+  }
+  case 'adv': {
+    const [pkg, name, bundle, rec, ref, tilt] = a;
+    const glue = await loadGlue(pkg);
+    const t0 = now();
+    const got = guard(name, () => glue.replay_digests(readBin(bundle), readBin(rec), 1));
+    if (got === undefined) break;
+    const ms = (now() - t0).toFixed(0);
+    if (got.startsWith('ERR ')) {
+      result(false, `${name}: module ${got.split('\n')[0]}`);
+      break;
+    }
+    const d = firstDiff(readText(ref), got);
+    const tt = tiltTick(got);
+    if (d) result(false, `${name}: first difference at ${d}`);
+    else if (tt !== tilt) result(false, `${name}: tilt_tick=${tt}, expected ${tilt}`);
+    else result(true, `${name} ticks=${lineCount(got) - 1} tilt_tick=${tt} ms=${ms}`);
     break;
   }
   case 'probe': {

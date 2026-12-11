@@ -1060,6 +1060,105 @@ fn check_browser_rules(text: &str) -> Check {
     Ok(())
 }
 
+/// The engine:tier list `run_engines.sh run` uses by default (#184 and #365): the ten fast
+/// engine:tiers of #184 and the two JavaScriptCore interpreter tiers of #365.
+const ENGINE_TIERS: [&str; 12] = [
+    "v8:default",
+    "jsc:default",
+    "jsc:bbq",
+    "jsc:omg",
+    "sm160:default",
+    "sm160:baseline",
+    "sm160:ion",
+    "sm153:default",
+    "sm153:baseline",
+    "sm153:ion",
+    "jsc:ipint",
+    "jsc:nojit",
+];
+
+/// The unit kinds `run_engines.sh run` runs by default (#184: sim corpus selftest micro; #365:
+/// adv, the per-tick budget cases).
+const ENGINE_KINDS: [&str; 5] = ["sim", "corpus", "selftest", "micro", "adv"];
+
+/// (8) #365 KP-157 (REQ-WEB-003, REQ-WEB-024, D43): web-engines runs the full default plan of
+/// `run_engines.sh` (no `--engines`, `--only` or plan variables in the run step), and that
+/// default plan (`run_engines` = the script's text, `job` = engines/job.sh's) has every
+/// engine:tier of [`ENGINE_TIERS`] with its tier flags, every kind of [`ENGINE_KINDS`], and the
+/// per-tick budget cases with their native references and self-test.
+fn check_engine_plan(text: &str, run_engines: &str, job: &str) -> Check {
+    let wf = wf_of(text);
+    let engines = wf.job("web-engines").ok_or("no web-engines")?;
+    let run = engines
+        .run_scripts()
+        .into_iter()
+        .find(|s| s.contains("sh scripts/web/run_engines.sh run"))
+        .ok_or("web-engines has no `run_engines.sh run` step")?;
+    for flag in ["--engines", "--only"] {
+        if run.contains(flag) {
+            return Err(format!("web-engines narrows the plan with {flag}"));
+        }
+    }
+    for var in ["ENGINES", "NOJIT_SIM"] {
+        if engines.step_env("run_engines.sh run", var).is_some() || run.contains(&format!("{var}="))
+        {
+            return Err(format!("web-engines sets {var}"));
+        }
+    }
+    let line = |prefix: &str| {
+        run_engines
+            .lines()
+            .find(|l| l.starts_with(prefix))
+            .map(str::to_owned)
+            .ok_or(format!("run_engines.sh has no `{prefix}` line"))
+    };
+    let default_engines = line("engines=${ENGINES:-\"")?;
+    let listed: Vec<&str> = default_engines
+        .trim_start_matches("engines=${ENGINES:-\"")
+        .trim_end_matches("\"}")
+        .split_whitespace()
+        .collect();
+    if listed != ENGINE_TIERS {
+        return Err(format!("run_engines.sh default engines {listed:?}"));
+    }
+    let only = line("only=\"")?;
+    let kinds: Vec<&str> = only
+        .trim_start_matches("only=\"")
+        .trim_end_matches('"')
+        .split_whitespace()
+        .collect();
+    if kinds != ENGINE_KINDS {
+        return Err(format!("run_engines.sh default kinds {kinds:?}"));
+    }
+    for (et, flags) in [
+        ("jsc:ipint", "--useBBQJIT=0 --useOMGJIT=0"),
+        ("jsc:nojit", "--useJIT=0"),
+    ] {
+        if !job.contains(&format!("{et}) flags=\"{flags}\" ;;")) {
+            return Err(format!("job.sh: {et} does not run with `{flags}`"));
+        }
+    }
+    for needle in [
+        "engines/adv/adv.py\" make",
+        "engines/adv/adv.py\" check",
+        "engines/adv/adv_test.py",
+        "\"$bin/pin_web_headless\"",
+    ] {
+        if !run_engines.contains(needle) {
+            return Err(format!("run_engines.sh lacks `{needle}`"));
+        }
+    }
+    Ok(())
+}
+
+fn run_engines_text() -> String {
+    std::fs::read_to_string(repo_root().join("scripts/web/run_engines.sh")).unwrap()
+}
+
+fn job_sh_text() -> String {
+    std::fs::read_to_string(repo_root().join("scripts/web/engines/job.sh")).unwrap()
+}
+
 // ---- the tests on the real files ----------------------------------------------------------------
 
 #[test]
@@ -1236,6 +1335,11 @@ fn parity_and_engine_jobs_are_hard_req_web_002_req_web_003_req_web_024() {
 #[test]
 fn browser_rules_hold_req_web_024() {
     check_browser_rules(&text()).unwrap();
+}
+
+#[test]
+fn engine_job_runs_the_full_plan_with_interpreter_tiers_and_tick_budget_req_web_003_req_web_024() {
+    check_engine_plan(&text(), &run_engines_text(), &job_sh_text()).unwrap();
 }
 
 #[test]
@@ -1604,4 +1708,59 @@ fn mutation_browser_rules_are_detected() {
     assert!(check_browser_rules(&m).is_err());
     let m = format!("{t}\n# chromium --use-angle=swiftshader\n");
     assert!(check_browser_rules(&m).is_err());
+}
+
+#[test]
+fn mutation_engine_plan_is_detected() {
+    let (t, r, j) = (text(), run_engines_text(), job_sh_text());
+    let narrowed = mutate(
+        &t,
+        "sh scripts/web/run_engines.sh run --pkg",
+        "sh scripts/web/run_engines.sh run --engines \"v8:default\" --pkg",
+    );
+    assert!(check_engine_plan(&narrowed, &r, &j).is_err());
+    let only = mutate(
+        &t,
+        "sh scripts/web/run_engines.sh run --pkg",
+        "sh scripts/web/run_engines.sh run --only \"sim\" --pkg",
+    );
+    assert!(check_engine_plan(&only, &r, &j).is_err());
+    let env = mutate(
+        &t,
+        "          PAR: \"2\"\n",
+        "          PAR: \"2\"\n          NOJIT_SIM: \"x\"\n",
+    );
+    assert!(check_engine_plan(&env, &r, &j).is_err());
+    let r_mut = |from: &str, to: &str| {
+        assert!(
+            r.contains(from),
+            "mutation anchor `{from}` not in run_engines.sh"
+        );
+        r.replacen(from, to, 1)
+    };
+    for (from, to) in [
+        (" jsc:ipint jsc:nojit\"}", "\"}"),
+        (
+            " sm153:ion jsc:ipint jsc:nojit\"}",
+            " jsc:ipint jsc:nojit\"}",
+        ),
+        (
+            "only=\"sim corpus selftest micro adv\"",
+            "only=\"sim corpus selftest micro\"",
+        ),
+        ("engines/adv/adv.py\" check", "engines/adv/adv.py\" tilt"),
+        ("python3 -I -B \"$here/engines/adv/adv_test.py\"", "true"),
+    ] {
+        assert!(
+            check_engine_plan(&t, &r_mut(from, to), &j).is_err(),
+            "{from}"
+        );
+    }
+    let j_mut = j.replacen(
+        "jsc:nojit) flags=\"--useJIT=0\" ;;",
+        "jsc:nojit) flags=\"\" ;;",
+        1,
+    );
+    assert_ne!(j_mut, j);
+    assert!(check_engine_plan(&t, &r, &j_mut).is_err());
 }

@@ -1,11 +1,12 @@
 #!/bin/sh
 # shellcheck source-path=SCRIPTDIR
 # JavaScriptCore and SpiderMonkey parity of the browser engine module (#184 KP-090; D43 parity
-# promise, REQ-WEB-024 Gate A4, REQ-WEB-002): the web artifact's own pin_web.js and
+# promise, REQ-WEB-024 Gate A4, REQ-WEB-002, REQ-WEB-003): the web artifact's own pin_web.js and
 # pin_web_bg.wasm, run in the pinned x86_64 engine shells, must give the committed goldens and the
-# native reference lines. Ported from spike S10's run_engines.sh (history only); the parts of the
-# spike that need spike-only module builds are not here (docs/DECISIONS.md "#184 KP-090 —
-# web-engines subset").
+# native reference lines. Ported from spike S10's run_engines.sh (history only); #365 KP-157 added
+# the per-tick budget units (adv) and the JavaScriptCore interpreter tiers. What of the spike is
+# not here, and why: docs/DECISIONS.md "#184 KP-090 — web-engines subset" and the "#365 KP-157"
+# entries.
 #
 # usage: sh scripts/web/run_engines.sh fetch [--tools DIR] [--lock FILE]
 #        sh scripts/web/run_engines.sh run [--pkg DIR] [--out DIR] [--tools DIR] [--engines LIST]
@@ -30,23 +31,34 @@
 #                               corpus vs `pin_web_probes zip_check`
 #                     selftest  the startup self-test (fixture hash, glam op digests, Lua C stack)
 #                     micro     the 115-op float micro-test vs the native C reference
+#                     adv       the per-tick budget (D45) cases of scripts/web/engines/adv/: six Lua
+#                               mixes and two Wasm mixes in the CI fixture's bundle, one input
+#                               recording; every tick vs the native pin_web_headless lines, and the
+#                               scripts must tilt at tick 601 (the allowance runs out there)
+#                   Every engine:tier runs every unit, except jsc:nojit (the Wasm interpreter of
+#                   jsc:ipint with the JavaScript JITs off as well): its sim units are only the
+#                   cases of $NOJIT_SIM
 #   --pkg DIR       the web artifact (default <repo>/target/web/dist/webgpu)
 #   --out DIR       output directory (default <repo>/target/web-engines; emptied first)
 #   --tools DIR     tools root (default $KHZ_WEB_TOOLS, else <repo>/target/web-tools); the shells
-#                   live in <tools>/engines, wasm-tools (micro.wat -> micro.wasm) in <tools>/cargo/bin
-#                   (sh scripts/web/fetch_tools.sh) or on PATH
+#                   live in <tools>/engines, wasm-tools (micro.wat and the adv mixes' WAT -> wasm) in
+#                   <tools>/cargo/bin (sh scripts/web/fetch_tools.sh) or on PATH
 #   --engines LIST  space-separated engine:tier list (default: $ENGINES, else "v8:default
 #                   jsc:default jsc:bbq jsc:omg sm160:default sm160:baseline sm160:ion
-#                   sm153:default sm153:baseline sm153:ion"); v8 = Node, the control
-#   --only LIST     space-separated unit kinds (default "sim corpus selftest micro")
+#                   sm153:default sm153:baseline sm153:ion jsc:ipint jsc:nojit"); v8 = Node, the
+#                   control
+#   --only LIST     space-separated unit kinds (default "sim corpus selftest micro adv")
 #   --lock FILE     pin file (default scripts/web/engines/engines.lock)
 # env: PAR                parallel units (default 2)
-#      PIN_WEB_BIN        native release binaries pin_web_fixtures and pin_web_probes (default
-#                         $CARGO_TARGET_DIR/release; built with cargo when missing)
+#      PIN_WEB_BIN        native release binaries pin_web_fixtures, pin_web_probes and
+#                         pin_web_headless (default $CARGO_TARGET_DIR/release; built with cargo
+#                         when missing)
 #      PIN_WEB_FIXTURES   fixtures directory (default $CARGO_TARGET_DIR/pin_web_node_fixtures;
 #                         written by pin_web_fixtures when missing)
 #      PIN_WEB_GOLDENS    goldens directory (default crates/pin_web/tests/fixtures/goldens)
 #      KHZ_JOB_TIMEOUT    seconds per unit (default 1200)
+#      NOJIT_SIM          sim cases of jsc:nojit (default "replay_table_lua apex_circuit_bot60_lua
+#                         apex_circuit_bot60_wasm sky_deck_mb8_lua")
 # Exit codes: 0 every unit passed (run) / every shell verified (fetch); 1 failure; 2 usage;
 # 3 unsupported host (the shells are linux-x86_64 builds).
 set -u
@@ -71,8 +83,9 @@ tools=${KHZ_WEB_TOOLS:-$repo/target/web-tools}
 lock=$here/engines/engines.lock
 pkg=$repo/target/web/dist/webgpu
 out=$repo/target/web-engines
-engines=${ENGINES:-"v8:default jsc:default jsc:bbq jsc:omg sm160:default sm160:baseline sm160:ion sm153:default sm153:baseline sm153:ion"}
-only="sim corpus selftest micro"
+engines=${ENGINES:-"v8:default jsc:default jsc:bbq jsc:omg sm160:default sm160:baseline sm160:ion sm153:default sm153:baseline sm153:ion jsc:ipint jsc:nojit"}
+only="sim corpus selftest micro adv"
+nojit_sim=${NOJIT_SIM:-"replay_table_lua apex_circuit_bot60_lua apex_circuit_bot60_wasm sky_deck_mb8_lua"}
 while [ $# -gt 0 ]; do
   case $1 in
     --tools) [ $# -ge 2 ] || khz_die "--tools needs a directory" 2; tools=$2; shift 2 ;;
@@ -202,12 +215,22 @@ fix=${PIN_WEB_FIXTURES:-$target/pin_web_node_fixtures}
 goldens=${PIN_WEB_GOLDENS:-$repo/crates/pin_web/tests/fixtures/goldens}
 goldens=$(khz_abs_dir "$goldens") || khz_die "no goldens directory" 2
 want_kind() { case " $only " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+in_list() { case " $2 " in *" $1 "*) return 0 ;; *) return 1 ;; esac; }
+# wasm-tools (micro.wat and the adv mixes' WAT -> wasm).
+wasm_tools() {
+  if [ -x "$tools/cargo/bin/wasm-tools" ]; then
+    echo "$tools/cargo/bin/wasm-tools"
+  else
+    command -v wasm-tools || khz_die "wasm-tools not found (sh scripts/web/fetch_tools.sh)"
+  fi
+}
 
-# Native helpers: the fixture writer (bundles and recordings; it replays nothing) and the probe
-# reference lines (Linux x86_64 native, the reference platform of the committed goldens).
-if [ ! -x "$bin/pin_web_fixtures" ] || [ ! -x "$bin/pin_web_probes" ]; then
-  echo "build pin_web_fixtures and pin_web_probes (native release)"
-  (cd "$repo" && cargo build --release -p pin_web --bin pin_web_fixtures --bin pin_web_probes) || khz_die "cargo build of the native helpers failed"
+# Native helpers: the fixture writer (bundles and recordings; it replays nothing), the probe
+# reference lines and the per-tick budget cases' reference replays (Linux x86_64 native, the
+# reference platform of the committed goldens).
+if [ ! -x "$bin/pin_web_fixtures" ] || [ ! -x "$bin/pin_web_probes" ] || [ ! -x "$bin/pin_web_headless" ]; then
+  echo "build pin_web_fixtures, pin_web_probes and pin_web_headless (native release)"
+  (cd "$repo" && cargo build --release -p pin_web --bin pin_web_fixtures --bin pin_web_probes --bin pin_web_headless) || khz_die "cargo build of the native helpers failed"
 fi
 if [ ! -f "$fix/cases.txt" ]; then
   "$bin/pin_web_fixtures" "$fix" || khz_die "pin_web_fixtures $fix failed"
@@ -237,11 +260,33 @@ if want_kind micro; then
   md=$out/micro
   mkdir -p "$md"
   python3 -I "$here/engines/micro/gen_micro.py" "$md" > "$out/log/micro_gen.log" 2>&1 || khz_die "gen_micro.py failed"
-  wt=$tools/cargo/bin/wasm-tools
-  [ -x "$wt" ] || wt=$(command -v wasm-tools) || khz_die "wasm-tools not found (sh scripts/web/fetch_tools.sh)"
+  wt=$(wasm_tools) || exit 1
   "$wt" parse "$md/micro.wat" -o "$md/micro.wasm" || khz_die "wasm-tools parse micro.wat failed"
   cc -O0 -ffp-contract=off -o "$out/tmp/micro_ref" "$here/engines/micro/ref.c" -lm || khz_die "cc ref.c failed"
   "$out/tmp/micro_ref" "$md" > "$out/log/micro_ref.log" 2>&1 || khz_die "micro reference failed"
+fi
+
+if want_kind adv; then
+  # The per-tick budget cases (#365 KP-157; D45): the Wasm mixes are WAT, the bundles copies of
+  # the CI fixture's bundle with the mix as rules; the native replay of each must tilt where the
+  # case says (otherwise the case no longer exercises the tick's shared allowance).
+  ad=$out/adv
+  mkdir -p "$ad/wasm"
+  python3 -I -B "$here/engines/adv/adv_test.py" > "$out/log/adv_test.log" 2>&1 ||
+    khz_die "adv_test.py failed: $(tail -n 5 "$out/log/adv_test.log")"
+  wt=$(wasm_tools) || exit 1
+  for w in "$here"/engines/adv/*.wat; do
+    "$wt" parse "$w" -o "$ad/wasm/$(basename "$w" .wat).wasm" || khz_die "wasm-tools parse $w failed"
+  done
+  python3 -I "$here/engines/adv/adv.py" make "$ad" "$fix/bundles/replay_table_lua.zip" "$ad/wasm" > "$out/log/adv_make.log" 2>&1 ||
+    khz_die "adv.py make failed: $(tail -n 3 "$out/log/adv_make.log")"
+  while read -r a_name a_bundle a_rec a_tilt; do
+    "$bin/pin_web_headless" "$a_bundle" "$a_rec" input > "$out/refs/$a_name.txt" || khz_die "pin_web_headless $a_name failed"
+    python3 -I "$here/engines/adv/adv.py" check "$out/refs/$a_name.txt" "$a_tilt" >> "$out/log/adv_make.log" 2>&1 ||
+      khz_die "native $a_name does not tilt at tick $a_tilt: $(tail -n 1 "$out/log/adv_make.log")"
+  done < "$ad/cases.txt"
+  nadv=$(grep -c . "$ad/cases.txt")
+  [ "$nadv" = 8 ] || khz_die "$ad/cases.txt has $nadv cases, expected 8"
 fi
 
 for et in $engines; do
@@ -257,15 +302,28 @@ for et in $engines; do
   fi
   if want_kind sim; then
     while read -r c_name c_bundle c_rec c_kind; do
+      if [ "$et" = jsc:nojit ] && ! in_list "$c_name" "$nojit_sim"; then continue; fi
       echo "$e $t $c_name case $pkg $fix $c_name $c_bundle $c_rec $c_kind $goldens/$c_name.golden" >> "$joblist"
     done < "$fix/cases.txt"
+  fi
+  if want_kind adv; then
+    while read -r a_name a_bundle a_rec a_tilt; do
+      echo "$e $t $a_name adv $pkg $a_name $a_bundle $a_rec $out/refs/$a_name.txt $a_tilt" >> "$joblist"
+    done < "$out/adv/cases.txt"
   fi
 done
 njobs=$(grep -c . "$joblist")
 par=${PAR:-2}
 echo "== web-engines: $njobs units, PAR=$par, engines: $engines; module $pkg"
-# The soak units first, so the tail of the run stays parallel.
-{ grep ' apex_circuit_soak_lua ' "$joblist"; grep -v ' apex_circuit_soak_lua ' "$joblist"; } > "$joblist.sorted"
+# The soak units first (the interpreter tier's soak, the longest unit, before all), then the other
+# units of the interpreter tiers, so the tail of the run stays parallel.
+slow='^jsc (ipint|nojit) '
+{
+  grep ' apex_circuit_soak_lua ' "$joblist" | grep -E "$slow"
+  grep ' apex_circuit_soak_lua ' "$joblist" | grep -v -E "$slow"
+  grep -v ' apex_circuit_soak_lua ' "$joblist" | grep -E "$slow"
+  grep -v ' apex_circuit_soak_lua ' "$joblist" | grep -v -E "$slow"
+} > "$joblist.sorted"
 KHZ_ENGINES_OUT=$out KHZ_ENGINES_DIR=$eng xargs -P "$par" -L 1 sh "$here/engines/job.sh" < "$joblist.sorted"
 
 # ---- summary -----------------------------------------------------------------------------------
