@@ -801,3 +801,123 @@ fn kp115_impl_windowed_regions() {
             .unwrap_or_else(|e| panic!("write {path}: {e}"));
     }
 }
+
+/// Pixel (x right, y down) of room point `p` in a `w × h` frame, or `None`
+/// behind the eye.
+fn project_sized(cam: &PbrCamera, p: [f32; 3], w: u32, h: u32) -> Option<(f32, f32)> {
+    let m = cam.view_proj();
+    let c: [f32; 4] =
+        core::array::from_fn(|r| m[0][r] * p[0] + m[1][r] * p[1] + m[2][r] * p[2] + m[3][r]);
+    (c[3] > 1e-6).then(|| {
+        (
+            (c[0] / c[3] * 0.5 + 0.5) * w as f32,
+            (0.5 - c[1] / c[3] * 0.5) * h as f32,
+        )
+    })
+}
+
+/// Linear luma (Rec. 709 weights) of the mean linear RGB over `px`.
+fn mean_luma_linear(img: &RgbaImage, px: &[(u32, u32)]) -> f64 {
+    let mut s = [0.0f64; 3];
+    for &(x, y) in px {
+        let p = img.pixel(x, y);
+        for (k, sk) in s.iter_mut().enumerate() {
+            *sk += srgb_to_linear(p[k]);
+        }
+    }
+    let n = px.len().max(1) as f64;
+    (0.2126 * s[0] + 0.7152 * s[1] + 0.0722 * s[2]) / n
+}
+
+/// A DMD frame of the grey box's spec with every dot where `on(x, y)` lit
+/// white.
+fn dmd_pattern(v: &TableVisuals, on: impl Fn(u32, u32) -> bool) -> DmdFrame {
+    let spec = dmd_spec(v);
+    let mut f = DmdFrame::new(spec.width, spec.height);
+    for y in 0..spec.height {
+        for x in 0..spec.width {
+            if on(x, y) {
+                f.set(x, y, [255; 3]);
+            }
+        }
+    }
+    f
+}
+
+/// #115 KP-034 fix 1, REQ-VIEW-002 (SPEC §7.1): the backbox display
+/// textures are built with linear-light mips, so a heavily minified DMD
+/// (Standard preset at 960 × 540: the quad is about 86 × 14 px for a
+/// 1024 × 256 texture, so the sampler reads high mip levels) keeps its
+/// linear brightness. With the DMD all lit, all off and a one-dot
+/// checkerboard, `Q = (half - off) / (lit - off)` of the mean linear luma
+/// over the middle of the projected display quad is within 10 % of 0.5
+/// (the linear fraction of lit dots). Encoded-space mips gave about 0.29
+/// here. This is the Implementer's own measurement (the Independent
+/// Tester's `req_view_002_dmd_hdr_ratio_matches_texture_ratio` is the
+/// acceptance); the region is the central 60 % × 40 % of the quad's
+/// projected bounding box, away from its edges and frame.
+#[test]
+fn kp115_impl_req_view_002_minified_dmd_checkerboard_is_half_bright_in_linear_light() {
+    let (v, snap) = greybox();
+    let (w, h) = (960u32, 540u32);
+    let mut snap = *snap;
+    snap.ball_count = 0;
+    let cam = CameraRig::static_camera(&frame_of(v), CameraPreset::Standard, w as f32 / h as f32);
+    let mut r = renderer(v, (w, h), analytic_options());
+    r.set_camera(cam);
+    let mut shot = |f: DmdFrame| {
+        r.set_display_content_override(Some(DisplayContent::Dmd(f)));
+        let _ = render(&mut r, &snap);
+        render(&mut r, &snap)
+    };
+    let lit = shot(dmd_pattern(v, |_, _| true));
+    let off = shot(dmd_pattern(v, |_, _| false));
+    let half = shot(dmd_pattern(v, |x, y| (x + y) % 2 == 0));
+    // The quad's projected bounding box at w × h.
+    let model = node_model(v, BACKBOX_DISPLAY_NODE);
+    let (mut x0, mut y0, mut x1, mut y1) = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for &p in &node(v, BACKBOX_DISPLAY_NODE).positions {
+        let (x, y) = project_sized(&cam, transform_point(&model, p), w, h).expect("in front");
+        x0 = x0.min(x);
+        y0 = y0.min(y);
+        x1 = x1.max(x);
+        y1 = y1.max(y);
+    }
+    let (bw, bh) = (x1 - x0, y1 - y0);
+    let (rx0, rx1, ry0, ry1) = (x0 + 0.2 * bw, x0 + 0.8 * bw, y0 + 0.3 * bh, y0 + 0.7 * bh);
+    let px: Vec<(u32, u32)> = (0..h)
+        .flat_map(|y| (0..w).map(move |x| (x, y)))
+        .filter(|&(x, y)| {
+            let (fx, fy) = (x as f32 + 0.5, y as f32 + 0.5);
+            fx >= rx0 && fx < rx1 && fy >= ry0 && fy < ry1
+        })
+        .collect();
+    assert!(
+        px.len() >= 100,
+        "the middle of the display quad ({x0:.1},{y0:.1})..({x1:.1},{y1:.1}) has only {} px",
+        px.len()
+    );
+    // Every measured pixel is on the display (lit brighter than off) and
+    // none clips (the ratio would be meaningless).
+    for &(x, y) in &px {
+        let (l, o) = (lit.pixel(x, y), off.pixel(x, y));
+        assert!(luma(l) > luma(o), "({x},{y}) is not on the display");
+        assert!(!l[..3].contains(&255), "({x},{y}) clips: {l:?}");
+    }
+    let (hl, ho, hh) = (
+        mean_luma_linear(&lit, &px),
+        mean_luma_linear(&off, &px),
+        mean_luma_linear(&half, &px),
+    );
+    let q = (hh - ho) / (hl - ho);
+    println!(
+        "[kp115 fix1] Standard 960x540: quad bbox ({x0:.1},{y0:.1})..({x1:.1},{y1:.1}), {} px \
+         measured; linear luma lit {hl:.6} off {ho:.6} half {hh:.6}; R {:.3}, Q {q:.4}",
+        px.len(),
+        hl / ho
+    );
+    assert!(
+        (q / 0.5 - 1.0).abs() <= 0.10,
+        "REQ-VIEW-002: Q {q:.4} is not within 10 % of 0.5 (linear-light mips)"
+    );
+}

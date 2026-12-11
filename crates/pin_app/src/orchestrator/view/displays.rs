@@ -258,7 +258,7 @@ impl BackboxDisplays {
         if let Some(desc) = &assets.backglass
             && let Some((draw, (w, h))) = quad(BACKBOX_TRANSLITE_NODE)
         {
-            match BackglassTexture::new(ctx, desc, w, h) {
+            match BackglassTexture::new_linear_mips(ctx, desc, w, h) {
                 Ok(texture) => {
                     if let Some(material) = bind(
                         pbr,
@@ -279,7 +279,7 @@ impl BackboxDisplays {
             }
         }
         if let Some((draw, (w, h))) = quad(BACKBOX_DISPLAY_NODE) {
-            match ScoreTexture::new(ctx, assets.score, w, h) {
+            match ScoreTexture::new_linear_mips(ctx, assets.score, w, h) {
                 Ok(mut texture) => {
                     if matches!(assets.score, ScoreDisplayConfig::Lcd(_)) {
                         for (file, img) in &assets.scene_images {
