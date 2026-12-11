@@ -233,7 +233,32 @@ fn d32_playfield_hash_tracks_title_palette_and_inserts() {
     let retitled = fixture_table("Another Title", &FIX_PALETTE, "geometric");
     let (pf2, rest2) = split(&kit_hashes(&layout, &retitled, &meta, "h_title"));
     assert_ne!(pf2, pf0, "the theme title did not change the playfield");
-    assert_eq!(rest2, rest0, "the theme title changed another kit file");
+    // #112 KP-031 (REQ-CAB-002): exactly the seven cabinet surfaces that draw
+    // the theme title change too; every other kit file stays byte-equal.
+    const TITLED: [&str; 7] = [
+        "img_cabinet_side_left",
+        "img_cabinet_side_right",
+        "img_cabinet_front",
+        "img_backbox_side_left",
+        "img_backbox_side_right",
+        "img_apron_score",
+        "img_apron_instructions",
+    ];
+    assert_eq!(rest2.len(), rest0.len());
+    for (a, b) in rest0.iter().zip(&rest2) {
+        assert_eq!(a.0, b.0, "kit entry order changed");
+        if TITLED.contains(&a.0.as_str()) {
+            assert_ne!(a.1, b.1, "{} did not change with the theme title", a.0);
+        } else {
+            assert_eq!(a, b, "the theme title changed another kit file: {}", a.0);
+        }
+    }
+    for id in TITLED {
+        assert!(
+            pin_assetgen::art::CABINET_ART.iter().any(|(i, _)| *i == id),
+            "{id} is not a cabinet art id"
+        );
+    }
 
     let pal = [[0x30, 0x10, 0x50], [0x10, 0xc0, 0x80], [0xc0, 0xc0, 0x20]];
     let repal = fixture_table(FIX_TITLE, &pal, "geometric");

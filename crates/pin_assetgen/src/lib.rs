@@ -19,6 +19,13 @@
 //! | [`AssetKind::Image`] | `img_backglass_base`, `img_backglass_logo`, `img_backglass_logo_mask` | `backglass/base.png`, `backglass/logo.png`, `backglass/logo_mask.png` (the A.2 layer layout) |
 //! | [`AssetKind::Image`] | `img_playfield` | `art/playfield.png` (generic art; [`generate_kit_for_layout`] draws it from the table's layout) |
 //! | [`AssetKind::Image`] | `img_insert_<name>` for [`art::INSERT_LABELS`] | `art/inserts/<name>.png` |
+//! | [`AssetKind::Image`] | `img_cabinet_side_left`, `img_cabinet_side_right`, `img_cabinet_front`, `img_cabinet_coin_door`, `img_cabinet_blade_left`, `img_cabinet_blade_right` | `art/cabinet/side_left.png`, `side_right.png`, `front.png`, `coin_door.png`, `blade_left.png`, `blade_right.png` |
+//! | [`AssetKind::Image`] | `img_backbox_side_left`, `img_backbox_side_right`, `img_backbox_speaker_panel` | `art/backbox/side_left.png`, `side_right.png`, `speaker_panel.png` |
+//! | [`AssetKind::Image`] | `img_apron_score`, `img_apron_instructions` | `art/apron/score.png`, `art/apron/instructions.png` |
+//!
+//! The cabinet, backbox and apron images ([`art::CABINET_ART`], in that
+//! manifest order after the insert labels) are [`art::cabinet_art`] of the
+//! [`KIT_CABINET_PRESET`] cabinet and the table theme (REQ-CAB-002, D32).
 //!
 //! Sound effects, motifs and font sheets are the same for every table; the
 //! music loop and all images depend on the [`TableMeta`] (title, palette,
@@ -50,6 +57,10 @@ pub use sha256::{sha256, sha256_hex};
 /// Version of the generators; recorded per manifest entry. Bump when any
 /// generator's output changes.
 pub const GENERATOR_VERSION: u32 = 1;
+
+/// The cabinet preset whose geometry sizes the kit's cabinet art
+/// ([`art::CABINET_ART`]).
+pub const KIT_CABINET_PRESET: &str = "classic_standard";
 
 /// Name of the manifest written into the bundle directory.
 pub const MANIFEST_FILE: &str = "assets.toml";
@@ -275,6 +286,8 @@ enum Source {
     /// The playfield art drawn from a layout ([`generate_kit_for_layout`]).
     PlayfieldLayout,
     Insert(&'static str),
+    /// A cabinet, backbox or apron surface ([`art::CABINET_ART`] id).
+    Cabinet(&'static str),
 }
 
 /// The table a layout-driven kit draws its playfield art from.
@@ -364,7 +377,37 @@ fn plan() -> Vec<Planned> {
             Source::Insert(text),
         );
     }
+    for &(id, path) in art::CABINET_ART {
+        push(id.into(), path.into(), img, Source::Cabinet(id));
+    }
     v
+}
+
+/// What the cabinet art is drawn for: the cabinet geometry and the theme.
+struct CabinetSource {
+    cabinet: pin_core::schema::CabinetGeometry,
+    theme: pin_core::schema::Theme,
+}
+
+/// The kit's cabinet art source: the [`KIT_CABINET_PRESET`] geometry and
+/// `table.effective_theme()`, or without a table `meta`'s title and palette
+/// with the default motif.
+fn cabinet_source(
+    meta: &TableMeta,
+    table: Option<&pin_core::schema::table::TableManifest>,
+) -> std::io::Result<CabinetSource> {
+    let cabinet = pin_core::schema::CabinetGeometry::preset(KIT_CABINET_PRESET)
+        .map_err(|e| std::io::Error::other(format!("pin_assetgen: cabinet preset: {e}")))?;
+    let theme = match table {
+        Some(t) => t.effective_theme(),
+        None => pin_core::schema::Theme {
+            title: meta.title.clone(),
+            palette: meta.palette.clone(),
+            motif: pin_core::schema::parts::DEFAULT_MOTIF.to_owned(),
+            fonts: std::collections::BTreeMap::new(),
+        },
+    };
+    Ok(CabinetSource { cabinet, theme })
 }
 
 fn invalid(what: &str) -> std::io::Error {
@@ -375,6 +418,7 @@ fn render(
     meta: &TableMeta,
     p: &Planned,
     layout: Option<LayoutSource<'_>>,
+    cabinet: &CabinetSource,
 ) -> std::io::Result<Vec<u8>> {
     let rate = sounds::KIT_SAMPLE_RATE;
     let wav = |s: Option<Vec<f32>>| s.and_then(|s| sounds::encode_wav(&s, rate));
@@ -391,6 +435,8 @@ fn render(
             layout.and_then(|(l, t)| art::playfield_from_layout(meta, l, t).to_png())
         }
         Source::Insert(text) => art::insert_label(meta, text).to_png(),
+        Source::Cabinet(id) => art::cabinet_art(meta, &cabinet.theme, &cabinet.cabinet, id)
+            .and_then(|img| img.to_png()),
     };
     bytes.ok_or_else(|| invalid(&p.id))
 }
@@ -407,7 +453,10 @@ pub fn generate_kit(meta: &TableMeta, out_dir: &Path) -> std::io::Result<KitMani
 /// [`art::playfield_from_layout`] of `layout` and `table` (inserts, shot
 /// lanes and title band where the generated playfield puts them, the motif
 /// of `table.effective_theme()`), the image the generated `playfield.glb`
-/// maps onto its floor (REQ-VIS-003). [`stable_ids`] are unchanged.
+/// maps onto its floor (REQ-VIS-003), and the cabinet art
+/// ([`art::CABINET_ART`]) is drawn with `table.effective_theme()` (its title
+/// and motif; [`generate_kit`] uses `meta.title` and the default motif).
+/// [`stable_ids`] are unchanged.
 pub fn generate_kit_for_layout(
     meta: &TableMeta,
     layout: &pin_core::schema::LayoutManifest,
@@ -422,13 +471,14 @@ fn write_kit(
     out_dir: &Path,
     layout: Option<LayoutSource<'_>>,
 ) -> std::io::Result<KitManifest> {
+    let cabinet = cabinet_source(meta, layout.map(|(_, t)| t))?;
     std::fs::create_dir_all(out_dir)?;
     let mut manifest = KitManifest::default();
     for mut p in plan() {
         if layout.is_some() && matches!(p.source, Source::Playfield) {
             p.source = Source::PlayfieldLayout;
         }
-        let bytes = render(meta, &p, layout)?;
+        let bytes = render(meta, &p, layout, &cabinet)?;
         let mut target = out_dir.to_path_buf();
         for part in p.path.split('/') {
             target.push(part);
@@ -588,10 +638,223 @@ mod tests {
         d
     }
 
-    /// SHA-256 of the `assets.toml` `generate_kit` wrote for [`apex`]'s meta
-    /// before #109 (origin/main 18d6ef8): it pins every kit file's hash.
+    /// SHA-256 of the `assets.toml` `generate_kit` writes for [`apex`]'s
+    /// meta: it pins every kit file's hash. Re-baselined by #112 KP-031 (the
+    /// eleven cabinet art entries appended); before it, from #109 on
+    /// (origin/main 18d6ef8 to cd22feb), it was
+    /// `5680bb9777a2ed0440baa579f34546359bc753a85b8ec75f6f10e53a01724677`,
+    /// and [`PRE_KP031_APEX_ENTRIES`] proves those entries are unchanged.
     const PRE_KP028_APEX_KIT: &str =
-        "5680bb9777a2ed0440baa579f34546359bc753a85b8ec75f6f10e53a01724677";
+        "c80498ddfb9119b52de11f8767394cc0123d8bab4fc226acdc70875082c61e72";
+
+    /// `(id, path, sha256)` of every `generate_kit` entry for [`apex`]'s
+    /// meta at origin/main cd22feb (before #112 KP-031), captured from the
+    /// `assets.toml` whose SHA-256 was the old `PRE_KP028_APEX_KIT`.
+    const PRE_KP031_APEX_ENTRIES: &[(&str, &str, &str)] = &[
+        (
+            "sfx_flipper",
+            "audio/sfx_flipper.wav",
+            "fdfaf8719c7db59292e73eb126db9648dfc0a684326464c989b4389ae67d5010",
+        ),
+        (
+            "sfx_bumper",
+            "audio/sfx_bumper.wav",
+            "22c624ce1eeb1b518c3f0857ff8dd4328a1d80a36faf045381610b04bc6cd7b5",
+        ),
+        (
+            "sfx_sling",
+            "audio/sfx_sling.wav",
+            "97b64fed2e589eac2077e56ba45a247acdc520776a580037eae40f85899c7574",
+        ),
+        (
+            "sfx_drop_target",
+            "audio/sfx_drop_target.wav",
+            "a3bc0d42453ae0bfa1aedcf3de9bea304d41d798024a1418ad353b9cdfcc78b5",
+        ),
+        (
+            "sfx_spinner",
+            "audio/sfx_spinner.wav",
+            "343511cccc73bff222dd25d7e47eac70f08deba1625c7cb642f9b62aa767a499",
+        ),
+        (
+            "sfx_ball_roll",
+            "audio/sfx_ball_roll.wav",
+            "bb413a367695eacd759ef35f77a9caa95a4e550bff4d5baa3e8152da2673b3ee",
+        ),
+        (
+            "sfx_knocker",
+            "audio/sfx_knocker.wav",
+            "11a76b66b6af856ea5e34bf173c28698153ac2a1f4de0449dbcf355205d9b518",
+        ),
+        (
+            "sfx_drain",
+            "audio/sfx_drain.wav",
+            "e5cc9e35685ff3305375589f38c4fa5f6fb3149d436a307d451386d7be454771",
+        ),
+        (
+            "sfx_launch",
+            "audio/sfx_launch.wav",
+            "5af6b7add32d8b4735bb7097ea2801dcc5a4cf4d25471ba4d01e054df4f25610",
+        ),
+        (
+            "music_main",
+            "audio/music_main.wav",
+            "4e5455fa7c4d8fccd221403126f11134854e432879493485f81a6a302f0bd979",
+        ),
+        (
+            "callout_extra_ball",
+            "audio/callout_extra_ball.wav",
+            "c05815cb79366b9b1a25b04bf1ae952446858d168c4f7da3c40c753ca787478c",
+        ),
+        (
+            "callout_jackpot",
+            "audio/callout_jackpot.wav",
+            "12f5b25eb4383ccc573808006566ffc9524c24b6dee064f892ba0e7c0ae4857e",
+        ),
+        (
+            "callout_multiball",
+            "audio/callout_multiball.wav",
+            "4ae9f0992a051a2481af09c03233a6df313053b06e351cafb7adca46a0d257ef",
+        ),
+        (
+            "callout_tilt",
+            "audio/callout_tilt.wav",
+            "dded77a4606a4fec79e46c322e68e248140a6129dfc11be860bdb5fca5dcf7df",
+        ),
+        (
+            "callout_game_over",
+            "audio/callout_game_over.wav",
+            "f8e1ef7e39bfda2a0ba41a5881a6b59d70bf6452c33c7dd2a4ddcce5471ee5a1",
+        ),
+        (
+            "callout_ball_saved",
+            "audio/callout_ball_saved.wav",
+            "a34b2191d73b81bfbbb5f130c84af60c4dfee791cd3e65cdb96ebeb9a9b66d28",
+        ),
+        (
+            "callout_replay",
+            "audio/callout_replay.wav",
+            "07a93db67144d1cb4e5e503033d1f33edae6411b6a01be5bc93e61025b131f34",
+        ),
+        (
+            "callout_high_score",
+            "audio/callout_high_score.wav",
+            "b207fcccae8f357799005b000678c518e5a2a4e0cc91afa3e745a0e67efa746c",
+        ),
+        (
+            "callout_mode_start",
+            "audio/callout_mode_start.wav",
+            "faa65581043479bab11d70023ed88921ddddbeae787b86f0a19412ff76a03943",
+        ),
+        (
+            "callout_mode_complete",
+            "audio/callout_mode_complete.wav",
+            "c90ae28b7b013b184361226b5ef9e45e93416814040e999a426e436180aa4aed",
+        ),
+        (
+            "font_dmd_5x7",
+            "fonts/dmd_5x7.png",
+            "9b6c88a717a05cf486b9b22e7993603ac95d1d2b3039682aea27442402c5b0ce",
+        ),
+        (
+            "font_dmd_8x16",
+            "fonts/dmd_8x16.png",
+            "cfb83d07478136a061cff4c0c7821ce44d571503fa427c69b5bd7d343462155c",
+        ),
+        (
+            "img_backglass_base",
+            "backglass/base.png",
+            "0918d8539b8d05e852e095c7fb7c6b81fbf9675684ed48a9e05c7dad1a9bb6cc",
+        ),
+        (
+            "img_backglass_logo",
+            "backglass/logo.png",
+            "d0310a965e7eadba8e125fa8f1cbd9a32c22526c7ac2075de49406f4dd138c2d",
+        ),
+        (
+            "img_backglass_logo_mask",
+            "backglass/logo_mask.png",
+            "b1b3abeff83782d4dfd429527dab6194e7590826a4e9c458ba55a3a9344c3b61",
+        ),
+        (
+            "img_playfield",
+            "art/playfield.png",
+            "425290c9189d3b04ea7bc4649a236179af628133ebe7b4a0bf20b07a12d8b3d9",
+        ),
+        (
+            "img_insert_extra_ball",
+            "art/inserts/extra_ball.png",
+            "5e7fec8ec8a6c236bb21c9e9da8fcff367cae73a638e70388ff46f822700cd42",
+        ),
+        (
+            "img_insert_shoot_again",
+            "art/inserts/shoot_again.png",
+            "e4df69685ccf2857ad1f3ff124e188f78327b46e9eee3ded19c522474a798733",
+        ),
+        (
+            "img_insert_jackpot",
+            "art/inserts/jackpot.png",
+            "2295ed47ef3562a4d53fadf6f2f168e9bf96002581f42ef774fa8171269b3097",
+        ),
+        (
+            "img_insert_super_jackpot",
+            "art/inserts/super_jackpot.png",
+            "1b4e81a0adc22aa02fc93a24c390d93e90f2be7fc2d6beeaf53a28d5ae1d16c6",
+        ),
+        (
+            "img_insert_multiball",
+            "art/inserts/multiball.png",
+            "55196a1b36fc398d2680b603378cbed1af72a631f5a273c0a958f43bf780f857",
+        ),
+        (
+            "img_insert_lock",
+            "art/inserts/lock.png",
+            "5e02bf40809102ba6cc59dff997fcb356b8fe50d1ac810d4f1efb88f6eb29dbd",
+        ),
+        (
+            "img_insert_special",
+            "art/inserts/special.png",
+            "38fed4ba86afe783f9ebaffe0f6f175951390b01c3dd9caf6cb6e0b8b5900520",
+        ),
+        (
+            "img_insert_x2",
+            "art/inserts/x2.png",
+            "54dbf0398dd82c93b62461e0e354be8a04bfaa1d6db07b7322a6b454ee38f744",
+        ),
+        (
+            "img_insert_x3",
+            "art/inserts/x3.png",
+            "bb60aaa780d208034af3e915853c4d6914f014cff6ea1e85237330ae1aa96ce2",
+        ),
+        (
+            "img_insert_x5",
+            "art/inserts/x5.png",
+            "f4f4650bf6708abcbaf974a838056e80f3409469754e428ae3ebf19464c6d986",
+        ),
+    ];
+
+    /// REQ-CAB-002 / D32 (#112 KP-031, R10): the kit's entries before #112
+    /// are unchanged (ids, paths, order, file bytes); the cabinet art is
+    /// appended after them in [`art::CABINET_ART`] order.
+    #[test]
+    fn req_cab_002_pre_kp031_entries_unchanged() {
+        let (meta, _, _) = apex();
+        let dir = scratch("pre031");
+        let k = generate_kit(&meta, &dir).unwrap();
+        let old = PRE_KP031_APEX_ENTRIES.len();
+        assert_eq!(k.entries.len(), old + art::CABINET_ART.len());
+        for (e, &(id, path, sha)) in k.entries.iter().zip(PRE_KP031_APEX_ENTRIES) {
+            assert_eq!(
+                (e.id.as_str(), e.path.as_str(), e.sha256_or_hash.as_str()),
+                (id, path, sha)
+            );
+        }
+        for (e, &(id, path)) in k.entries[old..].iter().zip(art::CABINET_ART) {
+            assert_eq!((e.id.as_str(), e.path.as_str()), (id, path));
+            assert_eq!(e.kind, AssetKind::Image);
+        }
+        std::fs::remove_dir_all(dir).unwrap();
+    }
 
     /// REQ-CAB-002 / D32 (#109 KP-028): the layout kit has the same ids,
     /// paths and order as `generate_kit`; only `img_playfield` differs; the
@@ -623,6 +886,8 @@ mod tests {
             let bytes = std::fs::read(a.join(&e.path)).unwrap();
             assert_eq!(sha256_hex(&bytes), e.sha256_or_hash, "{}", e.id);
             assert_eq!(bytes, std::fs::read(b.join(&e.path)).unwrap(), "{}", e.id);
+            // The apex theme is meta's title and palette with the default
+            // motif, so the cabinet art is generate_kit's too.
             let same = bytes == std::fs::read(plain.join(&e.path)).unwrap();
             assert_eq!(same, e.id != "img_playfield", "{}", e.id);
         }

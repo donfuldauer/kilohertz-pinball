@@ -313,7 +313,7 @@ fn motif_index(id: &str) -> usize {
 
 /// The art's seed: [`crate::meta_seed`] extended by the length-prefixed
 /// motif id.
-fn layout_seed(meta: &TableMeta, motif: &str) -> u64 {
+pub(super) fn layout_seed(meta: &TableMeta, motif: &str) -> u64 {
     let mut h = fnv1a(FNV_OFFSET, &crate::meta_seed(meta).to_le_bytes());
     h = fnv1a(h, &(motif.len() as u64).to_le_bytes());
     h = fnv1a(h, motif.as_bytes());
@@ -321,7 +321,7 @@ fn layout_seed(meta: &TableMeta, motif: &str) -> u64 {
 }
 
 /// a. Background: the vertical gradient of the generic art and the motif.
-fn background(img: &mut Image, meta: &TableMeta, motif: &str, s: f64, rng: &mut Pcg32) {
+pub(super) fn background(img: &mut Image, meta: &TableMeta, motif: &str, s: f64, rng: &mut Pcg32) {
     let (w, h) = (img.width, img.height);
     let (wi, hi) = (i64::from(w), i64::from(h));
     let (c0, c1, c2) = (
@@ -636,7 +636,7 @@ fn insert(
 /// Text with a one-pixel outline, rasterised through a mask that covers
 /// only the visible part of the text's box (never larger than the image).
 #[allow(clippy::too_many_arguments)]
-fn text_clipped(
+pub(super) fn text_clipped(
     img: &mut Image,
     font: &BitmapFont,
     text: &str,
