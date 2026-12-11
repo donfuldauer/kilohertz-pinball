@@ -1,4 +1,15 @@
 .tablegen-lock 0 cbf29ce484222325
+art/apron/instructions.png 3650 63d870fc922eb6eb
+art/apron/score.png 2974 71056b3e137d7e9f
+art/backbox/side_left.png 11861 5ed82e4adf903ca0
+art/backbox/side_right.png 12280 c37dc882ebeb9c63
+art/backbox/speaker_panel.png 9620 6c2d0654089055a5
+art/cabinet/blade_left.png 10385 4ed0946e064079bf
+art/cabinet/blade_right.png 10383 9f27ede8cad24b3c
+art/cabinet/coin_door.png 5389 844e4a728c8d6ccc
+art/cabinet/front.png 10371 3932abc77f55d5fe
+art/cabinet/side_left.png 27014 7902703adbbb63a2
+art/cabinet/side_right.png 28788 625dc4317c836ed1
 art/inserts/extra_ball.png 451 854142e6bc2c1e38
 art/inserts/jackpot.png 423 eb9d8d75dcda8b9b
 art/inserts/lock.png 358 351d67386d7e4ca9
@@ -10,7 +21,7 @@ art/inserts/x2.png 359 c5ebf758b909f211
 art/inserts/x3.png 367 41479d4986c25a5f
 art/inserts/x5.png 355 02b17a7d2efddddf
 art/playfield.png 16234 8538982d252e34f1
-assets.toml 6990 9751123d0b641953
+assets.toml 9168 f06acd61ac3398a1
 audio/callout_ball_saved.wav 62444 769d803cd204f44a
 audio/callout_extra_ball.wav 62444 332c2e56d8ff7bf3
 audio/callout_game_over.wav 127244 ea6c104165f591f1
