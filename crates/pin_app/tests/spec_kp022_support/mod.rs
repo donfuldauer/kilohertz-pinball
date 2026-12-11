@@ -226,6 +226,7 @@ pub fn visuals(meshes: Vec<VisualMesh>) -> TableVisuals {
         images: Vec::new(),
         flipper_buttons: Vec::new(),
         plunger_slot: None,
+        parts: Default::default(),
     }
 }
 
