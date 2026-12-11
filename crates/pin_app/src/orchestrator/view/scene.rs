@@ -990,6 +990,10 @@ impl TableRenderer {
         let hud = opts
             .profiler_hud
             .then(|| HudOverlay::new(ctx.device(), format));
+        // Flush the pending buffer/texture uploads queued above: wgpu keeps them
+        // (with their staging memory) until the next submit, so a renderer
+        // dropped before its first frame would never release them (#438).
+        ctx.queue().submit([]);
         Ok(TableRenderer {
             format,
             layer_format,
