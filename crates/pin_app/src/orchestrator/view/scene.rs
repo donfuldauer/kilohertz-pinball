@@ -13,8 +13,9 @@ use super::displays::{
     offscreen_layer_target,
 };
 use super::materials::{
-    ROOM_CLEAR, ROOM_ENVIRONMENT, ball_material, key_lights, render_kind, room_key_light,
-    room_material,
+    LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, ball_material, key_lights,
+    lamp_default_color, lamp_parse_color, lamp_position_is_valid, lamp_radius_is_valid,
+    render_kind, room_key_light, room_material,
 };
 use super::mechs::{ball_model, flipper_model, transform, unit_box};
 use crate::orchestrator::hud::HudOverlay;
@@ -22,7 +23,7 @@ use crate::orchestrator::table::{DisplayCommand, FlipperOutline, ValidatedTable,
 use crate::orchestrator::threads::{FLIPPER_LINE_COLOR, default_ball_radius};
 use pin_assets::IdKind;
 use pin_core::LampId;
-use pin_core::schema::table::LampKind;
+use pin_core::schema::table::{LampDef, LampKind, LampResponse};
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_render::debug::{Camera, DebugLine, DebugLines, DebugRenderer, snapshot_lines};
 use pin_render::displays::{
@@ -38,6 +39,10 @@ use pin_render::pbr::{
     PbrRenderer, PointLight,
 };
 use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame};
+use pin_render::reflections::{
+    EnvironmentReflections, OctahedralProbes, ProbeConfig, ProbeStats, ReflectionSource,
+    ReflectiveBall,
+};
 
 /// One mesh of the table.
 #[derive(Clone, Debug, PartialEq)]
@@ -87,6 +92,132 @@ pub struct TableVisuals {
     /// `meta.pitch_deg` default) by [`TableVisuals::of`], with a warning,
     /// and clamped the same way by [`TableRenderer`].
     pub pitch_deg: f32,
+    /// The table's lamps that light the scene (REQ-VIS-004), in lamp-index
+    /// order: one per `[[lamps]]` entry with an explicit `position` or with
+    /// lamp-tagged meshes (see [`LampSource`]).
+    pub lamp_sources: Vec<LampSource>,
+}
+
+/// A table lamp that casts light into the scene (SPEC §7.4 REQ-VIS-004):
+/// where it is and what it looks like at full level. Table frame, SI; the
+/// [`TableRenderer`] turns it into a room-frame point light whose level
+/// follows the lamp's warm-up.
+#[derive(Clone, Debug, PartialEq)]
+pub struct LampSource {
+    /// The lamp (`LampId` index into `FrameStateSnapshot::lamps`).
+    pub lamp: usize,
+    /// Insert, GI string or flasher (sets the light's intensity and reach).
+    pub kind: LampKind,
+    /// Position (table frame, m): the lamp's `[[lamps]] position` (mm,
+    /// playfield coordinates) in metres, or the centroid of its lamp-tagged
+    /// meshes raised by
+    /// [`LAMP_INSERT_LIFT_M`](super::LAMP_INSERT_LIFT_M).
+    pub position: [f32; 3],
+    /// Colour (linear RGB) from the lamp's `color` (`#rrggbb`, sRGB);
+    /// white for inserts and GI, a cool white for flashers by default.
+    pub color: [f32; 3],
+    /// A flasher's light reach (m) from its `radius`; `None` for other
+    /// kinds or without a usable radius (the default reach applies).
+    pub radius_m: Option<f32>,
+    /// A filament bulb with warm-up (`response = "incandescent"`); `false`
+    /// is an LED.
+    pub incandescent: bool,
+}
+
+/// The [`LampSource`]s of `defs` (REQ-VIS-004), in lamp-index order:
+/// `index` maps a lamp id to its `LampId` index; `meshes` are the table
+/// meshes (their `lamp` tags and `model`s). Problems (a malformed colour,
+/// an unusable position or radius) push one warning each onto `warnings`
+/// and fall back to the default; never panics.
+fn lamp_sources(
+    defs: &[LampDef],
+    index: impl Fn(&str) -> Option<usize>,
+    meshes: &[VisualMesh],
+    warnings: &mut Vec<String>,
+) -> Vec<LampSource> {
+    let mut out = Vec::new();
+    for def in defs {
+        let Some(lamp) = index(&def.id) else {
+            continue;
+        };
+        let explicit = def.position.map(pin_core::units::mm3_to_m).and_then(|p| {
+            if lamp_position_is_valid(p) {
+                Some(p)
+            } else {
+                warnings.push(format!(
+                    "lamp {}: position {:?} mm is not a finite playfield position; \
+                     it is not used",
+                    def.id,
+                    def.position.unwrap_or_default()
+                ));
+                None
+            }
+        });
+        let Some(position) = explicit.or_else(|| lamp_centroid(lamp, meshes)) else {
+            continue;
+        };
+        let color = match def.color.as_deref() {
+            None => lamp_default_color(def.kind),
+            Some(text) => lamp_parse_color(text).unwrap_or_else(|| {
+                warnings.push(format!(
+                    "lamp {}: color {text:?} is not #rrggbb; the default colour is used",
+                    def.id
+                ));
+                lamp_default_color(def.kind)
+            }),
+        };
+        let radius_m = match (def.kind, def.radius) {
+            (LampKind::Flasher, Some(mm)) => {
+                let r = pin_core::units::mm_to_m(mm);
+                if lamp_radius_is_valid(r) {
+                    Some(r)
+                } else {
+                    warnings.push(format!(
+                        "lamp {}: radius {mm} mm is not a usable flasher reach; \
+                         the default reach is used",
+                        def.id
+                    ));
+                    None
+                }
+            }
+            _ => None,
+        };
+        out.push(LampSource {
+            lamp,
+            kind: def.kind,
+            position,
+            color,
+            radius_m,
+            incandescent: def.response == LampResponse::Incandescent,
+        });
+    }
+    out.sort_by_key(|s| s.lamp);
+    out
+}
+
+/// The centroid (table frame, m) of every finite vertex of the meshes
+/// tagged with `lamp`, raised by [`LAMP_INSERT_LIFT_M`]; `None` without
+/// such a vertex or when the result is not a usable position.
+fn lamp_centroid(lamp: usize, meshes: &[VisualMesh]) -> Option<[f32; 3]> {
+    let mut sum = [0.0f64; 3];
+    let mut n = 0u64;
+    for m in meshes.iter().filter(|m| m.lamp == Some(lamp)) {
+        for &p in &m.positions {
+            let w = transform(&m.model, p);
+            if w.iter().all(|c| c.is_finite()) {
+                for k in 0..3 {
+                    sum[k] += f64::from(w[k]);
+                }
+                n += 1;
+            }
+        }
+    }
+    if n == 0 {
+        return None;
+    }
+    let c = sum.map(|v| (v / n as f64) as f32);
+    let p = [c[0], c[1], c[2] + LAMP_INSERT_LIFT_M];
+    lamp_position_is_valid(p).then_some(p)
 }
 
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
@@ -280,7 +411,14 @@ impl TableVisuals {
                 None
             }
         };
+        let lamp_sources = lamp_sources(
+            &table.manifest.lamps,
+            |name| lamp_of(name).map(|&(_, i)| usize::from(i)),
+            &meshes,
+            &mut warnings,
+        );
         TableVisuals {
+            lamp_sources,
             meshes,
             flippers: FlipperOutline::of(table),
             bounds: (min, max),
@@ -386,6 +524,20 @@ pub struct TableRenderer {
     plan: ([f32; 2], [f32; 2]),
     /// Room-frame lights: the table's key lights and the room's key light.
     lights: Vec<PointLight>,
+    /// The table's lamps as lights with their warm-up (REQ-VIS-004); its
+    /// light list (the key lights then the lit lamps) is the frame's.
+    lamps: LampLighting,
+    /// The balls' reflection probes (`None` if they could not be created:
+    /// then `environment` only).
+    probes: Option<OctahedralProbes>,
+    /// The probe-less reflection source (frames without prepared probes).
+    environment: EnvironmentReflections,
+    /// The frame's reflective balls (room frame; reused buffer).
+    balls: Vec<ReflectiveBall>,
+    /// `(tick, ball count)` of the snapshot the probes were last prepared
+    /// for by [`prepare_reflections`](Self::prepare_reflections), until the
+    /// next playfield frame consumes it.
+    prepared: Option<(u64, usize)>,
     /// Room-frame table draws (`model` already composed with
     /// `room_from_table`).
     table_draws: Vec<(DrawItem, Option<usize>)>,
@@ -494,6 +646,17 @@ impl TableRenderer {
             })
             .collect();
         lights.push(room_key_light());
+        let lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
+        let probes = match OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()) {
+            Ok(p) => Some(p),
+            Err(e) => {
+                eprintln!(
+                    "pin_app: ball reflection probes unavailable ({e}); balls reflect the environment only"
+                );
+                None
+            }
+        };
+        let environment = EnvironmentReflections::new(ctx, &pbr);
         let mut displays = DisplaySet::default();
         let mut score = None;
         if let Some(d) = &visuals.displays {
@@ -535,6 +698,11 @@ impl TableRenderer {
             post,
             plan,
             lights,
+            lamps,
+            probes,
+            environment,
+            balls: Vec::with_capacity(pin_core::snapshot::MAX_BALLS),
+            prepared: None,
             table_draws,
             room_draws,
             ball_mesh,
@@ -810,29 +978,33 @@ impl TableRenderer {
         drawn
     }
 
-    /// The playfield part of [`encode`](Self::encode): PBR table, post
-    /// chain and the optional debug overlay into `view` (this renderer's
-    /// [`format`](Self::format)).
-    fn encode_playfield(
-        &mut self,
-        queue: &wgpu::Queue,
-        encoder: &mut wgpu::CommandEncoder,
-        view: &wgpu::TextureView,
-        snap: &FrameStateSnapshot,
-    ) {
+    /// Builds the frame of `snap` into the renderer's buffers: advances the
+    /// lamp warm-up, rebuilds the light list (key lights, then the lit
+    /// lamps, REQ-VIS-004), the draws (table draws with their lamp-tagged
+    /// emission at the warmed-up level, the room, balls, flippers), the
+    /// motion-blur balls and the reflective balls (room frame).
+    fn build_frame(&mut self, snap: &FrameStateSnapshot) {
+        self.lamps.update(snap);
+        self.lamps.build(&self.lights, snap.gi);
         self.draws.clear();
         for (d, lamp) in &self.table_draws {
             let mut d = *d;
             if let Some(l) = lamp {
-                d.emission = snap.lamps.get(*l).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                d.emission = self.lamps.level(*l);
             }
             self.draws.push(d);
         }
         self.draws.extend_from_slice(&self.room_draws);
         self.motion.clear();
+        self.balls.clear();
         let m = self.room_from_table;
         for b in snap.balls() {
             let r = default_ball_radius(b.profile);
+            self.balls.push(ReflectiveBall {
+                position: transform_point(&m, b.position_m),
+                radius: r,
+                draw: self.draws.len(),
+            });
             self.draws.push(DrawItem::new(
                 self.ball_mesh,
                 mul(&m, &ball_model(b.position_m, r)),
@@ -854,11 +1026,105 @@ impl TableRenderer {
                 ));
             }
         }
-        let mut frame = FrameDesc::new(&self.room_camera, &self.lights, &self.draws);
-        frame.environment = ROOM_ENVIRONMENT;
-        frame.clear = ROOM_CLEAR;
-        frame.gi = snap.gi;
-        self.pbr.encode(encoder, &frame);
+    }
+
+    /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
+    /// the ball reflects the room, the lit inserts and the key lights):
+    /// builds the frame and captures up to
+    /// [`PROBE_BUDGET`](pin_render::reflections::PROBE_BUDGET) probes,
+    /// submitting that GPU work on `ctx`'s queue. The next playfield frame
+    /// of the same snapshot ([`encode`](Self::encode),
+    /// [`encode_composited`](Self::encode_composited)) then binds the
+    /// probes; a playfield frame without it binds the environment only.
+    /// [`render_to_image`](Self::render_to_image) calls it itself. Without
+    /// probes (they could not be created) this only builds the frame.
+    ///
+    /// # Errors
+    /// A probe capture failure ([`GpuError`]); the next frame then binds
+    /// the environment only.
+    pub fn prepare_reflections(
+        &mut self,
+        ctx: &GpuContext,
+        snap: &FrameStateSnapshot,
+    ) -> Result<(), GpuError> {
+        self.prepared = None;
+        self.build_frame(snap);
+        let Some(probes) = &mut self.probes else {
+            return Ok(());
+        };
+        let frame = scene_frame(&self.room_camera, self.lamps.lights(), &self.draws, snap.gi);
+        probes.prepare(ctx, &mut self.pbr, &frame, &self.balls)?;
+        self.prepared = Some((snap.tick, self.balls.len()));
+        Ok(())
+    }
+
+    /// The name of the reflection source the next prepared frame binds:
+    /// `"octahedral-probes"`, or `"environment"` when the probes could not
+    /// be created.
+    pub fn reflection_source(&self) -> &'static str {
+        match &self.probes {
+            Some(p) => p.name(),
+            None => self.environment.name(),
+        }
+    }
+
+    /// Budget counters of the reflection source (the probes, else the
+    /// environment).
+    pub fn reflection_stats(&self) -> ProbeStats {
+        match &self.probes {
+            Some(p) => p.stats(),
+            None => self.environment.stats(),
+        }
+    }
+
+    /// The probe slot ball `ball` (index into the snapshot's balls) samples
+    /// after the last [`prepare_reflections`](Self::prepare_reflections):
+    /// its own or the nearest captured one; `None` without probes or before
+    /// any capture.
+    pub fn probe_slot(&self, ball: usize) -> Option<usize> {
+        self.probes
+            .as_ref()
+            .and_then(|p| p.scheduler().probe_for_ball(ball))
+    }
+
+    /// The room-frame lights of the last built frame: the key lights, then
+    /// the table's lit lamps at their warmed-up level (REQ-VIS-004).
+    pub fn frame_lights(&self) -> &[PointLight] {
+        self.lamps.lights()
+    }
+
+    /// Lights of the last built frame dropped past
+    /// [`MAX_LIGHTS`](pin_render::pbr::MAX_LIGHTS).
+    pub fn frame_lights_rejected(&self) -> u64 {
+        self.lamps.rejected()
+    }
+
+    /// The warmed-up level (`0..=1`) of lamp `lamp` as of the last built
+    /// frame (what its lamp-tagged meshes emit and its light casts).
+    pub fn lamp_level(&self, lamp: usize) -> f32 {
+        self.lamps.level(lamp)
+    }
+
+    /// The playfield part of [`encode`](Self::encode): PBR table, post
+    /// chain and the optional debug overlay into `view` (this renderer's
+    /// [`format`](Self::format)). The balls sample their probes when
+    /// [`prepare_reflections`](Self::prepare_reflections) ran for this
+    /// snapshot, the environment otherwise.
+    fn encode_playfield(
+        &mut self,
+        queue: &wgpu::Queue,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        snap: &FrameStateSnapshot,
+    ) {
+        let prepared = self.prepared.take();
+        self.build_frame(snap);
+        let frame = scene_frame(&self.room_camera, self.lamps.lights(), &self.draws, snap.gi);
+        let binding = match &self.probes {
+            Some(p) if prepared == Some((snap.tick, self.balls.len())) => p.binding(),
+            _ => self.environment.binding(),
+        };
+        self.pbr.encode_reflected(encoder, &frame, Some(&binding));
         let pf = PostFrame {
             camera: &self.room_camera,
             balls: &self.motion,
@@ -939,6 +1205,9 @@ impl TableRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("table frame"),
             });
+        if let Err(e) = self.prepare_reflections(ctx, snap) {
+            eprintln!("pin_app: ball reflection probes: {e}");
+        }
         let mut comp = LayerCompositor::new(layers);
         self.encode_composited(
             ctx.device(),
@@ -955,6 +1224,21 @@ impl TableRenderer {
         ctx.queue().submit([enc.finish()]);
         read_rgba8(ctx, &tex, self.format)
     }
+}
+
+/// The PBR frame of the room scene: `camera`, `lights`, `draws`, the
+/// room's environment and background, the snapshot's GI tint.
+fn scene_frame<'a>(
+    camera: &'a PbrCamera,
+    lights: &'a [PointLight],
+    draws: &'a [DrawItem],
+    gi: [f32; 4],
+) -> FrameDesc<'a> {
+    let mut frame = FrameDesc::new(camera, lights, draws);
+    frame.environment = ROOM_ENVIRONMENT;
+    frame.clear = ROOM_CLEAR;
+    frame.gi = gi;
+    frame
 }
 
 /// Reads an 8-bit RGBA / BGRA texture back as RGBA (bounded wait).
@@ -1109,6 +1393,155 @@ mod tests {
         }
     }
 
+    fn lamp_def(id: &str, kind: LampKind) -> LampDef {
+        LampDef {
+            id: id.to_owned(),
+            number: 0,
+            kind,
+            color: None,
+            response: LampResponse::Led,
+            position: None,
+            radius: None,
+        }
+    }
+
+    /// A unit square at z = 0 tagged with `lamp`, placed by translation `t`.
+    fn tagged_mesh(lamp: Option<usize>, t: [f32; 3]) -> VisualMesh {
+        let mut model = IDENTITY;
+        model[3] = [t[0], t[1], t[2], 1.0];
+        VisualMesh {
+            name: "insert".into(),
+            positions: vec![
+                [0.0, 0.0, 0.0],
+                [0.02, 0.0, 0.0],
+                [0.02, 0.04, 0.0],
+                [0.0, 0.04, 0.0],
+            ],
+            normals: vec![[0.0, 0.0, 1.0]; 4],
+            indices: vec![0, 1, 2, 0, 2, 3],
+            model,
+            material: MaterialKind::LightInsert.params(),
+            transparent: false,
+            lamp,
+            double_sided: false,
+        }
+    }
+
+    fn index_of(name: &str) -> Option<usize> {
+        match name {
+            "a" => Some(5),
+            "b" => Some(1),
+            "c" => Some(3),
+            "d" => Some(0),
+            _ => None,
+        }
+    }
+
+    /// REQ-VIS-004: an explicit `position` (mm) becomes metres; a lamp with
+    /// tagged meshes gets their centroid raised by the lift; a lamp with
+    /// neither gets no source; sources come in lamp-index order.
+    #[test]
+    fn req_vis_004_lamp_sources_positions() {
+        let mut a = lamp_def("a", LampKind::Insert);
+        a.position = Some([100.0, 250.0, 30.0]);
+        let b = lamp_def("b", LampKind::Insert);
+        let c = lamp_def("c", LampKind::Gi);
+        let unknown = lamp_def("zz", LampKind::Insert);
+        let meshes = [
+            tagged_mesh(Some(1), [0.3, 0.5, 0.01]),
+            tagged_mesh(Some(1), [0.32, 0.5, 0.01]),
+            tagged_mesh(None, [0.0; 3]),
+        ];
+        let mut w = Vec::new();
+        let s = lamp_sources(&[a, b, c, unknown], index_of, &meshes, &mut w);
+        assert!(w.is_empty(), "{w:?}");
+        assert_eq!(s.iter().map(|x| x.lamp).collect::<Vec<_>>(), [1, 5]);
+        let close = |p: [f32; 3], q: [f32; 3]| (0..3).all(|k| (p[k] - q[k]).abs() < 1e-6);
+        assert!(
+            close(s[1].position, [0.1, 0.25, 0.03]),
+            "{:?}",
+            s[1].position
+        );
+        // Centroid of both squares: x 0.3..0.34, y 0.5..0.54, z 0.01.
+        let want = [0.32, 0.52, 0.01 + LAMP_INSERT_LIFT_M];
+        assert!(close(s[0].position, want), "{:?}", s[0].position);
+        // An explicit position wins over the meshes.
+        let mut b2 = lamp_def("b", LampKind::Insert);
+        b2.position = Some([0.0, 0.0, 0.0]);
+        let s = lamp_sources(&[b2], index_of, &meshes, &mut w);
+        assert_eq!(s[0].position, [0.0; 3]);
+    }
+
+    /// REQ-VIS-004: colour (sRGB `#rrggbb` to linear, defaults per kind, a
+    /// malformed colour warns and uses the default), flasher radius (mm to
+    /// m; unusable values warn and fall back; other kinds ignore it) and
+    /// the response.
+    #[test]
+    fn req_vis_004_lamp_sources_colour_radius_response() {
+        let at = |mut d: LampDef| {
+            d.position = Some([10.0, 20.0, 0.0]);
+            d
+        };
+        let mut a = at(lamp_def("a", LampKind::Insert));
+        a.color = Some("#ff0000".into());
+        a.response = LampResponse::Incandescent;
+        let mut b = at(lamp_def("b", LampKind::Flasher));
+        b.radius = Some(150.0);
+        let mut c = at(lamp_def("c", LampKind::Gi));
+        c.color = Some("not a colour".into());
+        c.radius = Some(f32::NAN);
+        let d = at(lamp_def("d", LampKind::Insert));
+        let mut w = Vec::new();
+        let s = lamp_sources(&[a, b, c, d], index_of, &[], &mut w);
+        assert_eq!(w.len(), 1, "{w:?}");
+        assert!(w[0].contains("lamp c") && w[0].contains("color"), "{w:?}");
+        let by = |l: usize| s.iter().find(|x| x.lamp == l).unwrap();
+        assert_eq!(by(5).color, [1.0, 0.0, 0.0]);
+        assert!(by(5).incandescent && !by(1).incandescent);
+        assert_eq!(by(1).color, super::super::materials::DEFAULT_FLASHER_COLOR);
+        assert!((by(1).radius_m.unwrap() - 0.15).abs() < 1e-7);
+        assert_eq!(by(3).color, super::super::materials::DEFAULT_LAMP_COLOR);
+        assert_eq!(by(3).radius_m, None, "GI ignores the radius");
+        assert_eq!(by(0).color, [1.0; 3]);
+        assert_eq!(by(5).kind, LampKind::Insert);
+        assert_eq!(by(3).kind, LampKind::Gi);
+        for bad in [0.0, -10.0, f32::NAN, f32::INFINITY, 1e9] {
+            let mut f = at(lamp_def("b", LampKind::Flasher));
+            f.radius = Some(bad);
+            let mut w = Vec::new();
+            let s = lamp_sources(&[f], index_of, &[], &mut w);
+            assert_eq!((s[0].radius_m, w.len()), (None, 1), "{bad}");
+        }
+    }
+
+    /// REQ-VIS-004 / R11: an unusable explicit position warns and falls back
+    /// to the meshes' centroid, or gives no source.
+    #[test]
+    fn req_vis_004_lamp_sources_bad_positions() {
+        let meshes = [tagged_mesh(Some(3), [0.1, 0.1, 0.0])];
+        for bad in [
+            [f32::NAN, 0.0, 0.0],
+            [0.0, f32::INFINITY, 0.0],
+            [0.0, 0.0, 1e30],
+        ] {
+            let mut c = lamp_def("c", LampKind::Gi);
+            c.position = Some(bad);
+            let mut a = lamp_def("a", LampKind::Insert);
+            a.position = Some(bad);
+            let mut w = Vec::new();
+            let s = lamp_sources(&[c, a], index_of, &meshes, &mut w);
+            assert_eq!(w.len(), 2, "{w:?}");
+            assert_eq!(s.len(), 1);
+            assert_eq!(s[0].lamp, 3);
+            assert!((s[0].position[0] - 0.11).abs() < 1e-6);
+        }
+        // Meshes with no finite vertex give no centroid.
+        let mut m = tagged_mesh(Some(3), [0.0; 3]);
+        m.positions = vec![[f32::NAN; 3]; 4];
+        assert_eq!(lamp_centroid(3, &[m]), None);
+        assert_eq!(lamp_centroid(3, &[]), None);
+    }
+
     /// `TableVisuals::pitch_deg` is documented and reaches the transform
     /// sanitised.
     #[test]
@@ -1171,6 +1604,7 @@ mod tests {
                 debug_lines,
                 warnings: Vec::new(),
                 pitch_deg: 6.5,
+                lamp_sources: Vec::new(),
             }
         }
 
@@ -1290,6 +1724,108 @@ mod tests {
                 }
                 assert!(min >= 16.0, "darkest room pixel luma {min}");
             }
+        }
+
+        /// The pre-#102 playfield frame of `snap`: the fixed key lights
+        /// only, emission from the commanded levels, no reflection source
+        /// (`PbrRenderer::encode`), through the same post chain; read back.
+        fn render_legacy(
+            r: &mut TableRenderer,
+            ctx: &GpuContext,
+            snap: &FrameStateSnapshot,
+        ) -> RgbaImage {
+            r.build_frame(snap);
+            let n = r.table_draws.len();
+            for (d, (t, lamp)) in r.draws[..n].iter_mut().zip(&r.table_draws) {
+                if let Some(l) = lamp {
+                    d.emission = snap.lamps.get(*l).copied().unwrap_or(0.0).clamp(0.0, 1.0);
+                } else {
+                    d.emission = t.emission;
+                }
+            }
+            let frame = scene_frame(&r.room_camera, &r.lights, &r.draws, snap.gi);
+            let (w, h) = r.size;
+            let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+                label: Some("legacy frame"),
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: r.format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            });
+            let view = tex.create_view(&wgpu::TextureViewDescriptor::default());
+            let mut enc = ctx
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+            r.pbr.encode(&mut enc, &frame);
+            let pf = PostFrame {
+                camera: &r.room_camera,
+                balls: &r.motion,
+            };
+            r.post.encode(&mut enc, r.pbr.hdr_view(), &pf, &view);
+            ctx.queue().submit([enc.finish()]);
+            read_rgba8(ctx, &tex, r.format).expect("readback")
+        }
+
+        /// REQ-VIS-004 (#102): a table without lamp sources and balls, and
+        /// one whose lamps are all off, render pixel-identically to the
+        /// pre-change lights-only path (key lights, no reflection source).
+        #[test]
+        fn req_vis_004_unlit_table_matches_the_lights_only_path() {
+            let Some(ctx) = ctx() else { return };
+            let mut v = visuals(false);
+            let mut r = renderer(ctx, &v, false);
+            let snap = FrameStateSnapshot::default();
+            let new = r.render_to_image(ctx, &[], &snap).expect("render");
+            let old = render_legacy(&mut r, ctx, &snap);
+            assert!(
+                new.pixels == old.pixels,
+                "no-lamp frame differs from the lights-only path"
+            );
+            assert_eq!(r.frame_lights(), &r.lights[..]);
+            assert_eq!(r.frame_lights_rejected(), 0);
+            v.lamp_sources = vec![LampSource {
+                lamp: 0,
+                kind: LampKind::Gi,
+                position: [0.26, 0.5, 0.05],
+                color: [1.0; 3],
+                radius_m: None,
+                incandescent: true,
+            }];
+            let mut r = renderer(ctx, &v, false);
+            for tick in [0, 10, 20] {
+                let s = FrameStateSnapshot {
+                    tick,
+                    gi: [1.0; 4],
+                    ..FrameStateSnapshot::default()
+                };
+                let new = r.render_to_image(ctx, &[], &s).expect("render");
+                let old = render_legacy(&mut r, ctx, &s);
+                assert!(
+                    new.pixels == old.pixels,
+                    "tick {tick}: dark lamp changed the frame"
+                );
+                assert_eq!(r.lamp_level(0), 0.0);
+            }
+            // And the lamp, once lit and warm, does light the playfield.
+            let mut s = FrameStateSnapshot {
+                tick: 200,
+                gi: [1.0; 4],
+                ..FrameStateSnapshot::default()
+            };
+            s.lamps[0] = 1.0;
+            let lit = r.render_to_image(ctx, &[], &s).expect("render");
+            assert!(r.lamp_level(0) > 0.99);
+            assert_eq!(r.frame_lights().len(), r.lights.len() + 1);
+            let old = render_legacy(&mut r, ctx, &s);
+            assert!(lit.pixels != old.pixels, "a lit GI lamp changed nothing");
+            assert_eq!(r.reflection_source(), "octahedral-probes");
         }
 
         /// The pixel of table point `p` through `camera()` (table frame).

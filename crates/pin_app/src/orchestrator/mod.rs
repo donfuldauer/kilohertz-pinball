@@ -80,6 +80,13 @@ pub use view::{
     MachineFrame, ScreenRotation,
 };
 pub use view::{
+    DEFAULT_FLASHER_COLOR, DEFAULT_LAMP_COLOR, FLASHER_DEFAULT_RANGE_M, FLASHER_LIGHT_INTENSITY,
+    GI_LIGHT_INTENSITY, GI_LIGHT_RANGE_M, INSERT_LIGHT_INTENSITY, INSERT_LIGHT_RANGE_M,
+    LAMP_INSERT_LIFT_M, LampLighting, LampSource, MAX_FLASHER_RANGE_M, MAX_LAMP_COORD_M,
+    ROOM_ALBEDO, lamp_default_color, lamp_intensity, lamp_light, lamp_parse_color,
+    lamp_position_is_valid, lamp_radius_is_valid, lamp_range_m, lamp_srgb_to_linear,
+};
+pub use view::{
     DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals,
     VisualMesh, load_scene_images, material_kind, routes_for_window, table_camera, vertex_normals,
 };
