@@ -15861,3 +15861,9 @@ until the consuming render issue lands.
 **Rationale:** Investigation: the first `render_to_image` after `set_camera` is motion-blurred by the `PostChain` camera history (pre-existing since the motion-blur work). Numbers: with the probes and no history reset, close_playfield 10.3, backbox_showcase 10.0, custom 9.7; with the history reset 42.3, 98.3, 69.0. The probes lower the unblurred contrast (about 84 to 42 on close_playfield), which is physically correct for a chrome ball reflecting the playfield. Direct highlights, self-capture, exposure, frame and Fresnel were checked and are correct.
 
 **Alternatives:** Re-baseline the check to a projected-disc measure or lower the bar: rejected, it would hide the blur. Fix `render_to_image` in product code: deferred to #416 KP-178, which needs `threads.rs` owned by #101.
+
+## #112 KP-031 — owned paths extended (Orchestrator, 2026-12-11)
+
+**Decision:** The Orchestrator extended #112's owned paths (comment on #112) to `crates/pin_assetgen/src/lib.rs` and, only to follow the intended output change, the existing kit tests `crates/pin_assetgen/tests/{kit.rs,spec_kp028_kit.rs,spec_4_6_kit.rs}`. Downstream fixtures that hash the kit (Feature Lab digest fixture, `pin_web` recordings, build-mirroring test helpers) are updated, if they ripple, through a T1 Fixer.
+**Rationale:** The deliverable "asset manifest entries" lives in `plan()` in `lib.rs`, outside `src/art/` and `tests/`; appending kit entries changes `assets.toml` and so every kit-derived hash (R10: goldens follow an intended output change, no assertion loosened). No live claim reserves these paths (#132 holds `pin_assetgen/src/fonts/`, #259 holds `pin_sim`). Precedent: "#109 KP-028 — owned paths extended".
+**Alternatives:** A separate work-unit issue for the manifest wiring (rejected: the issue's acceptance "every ID resolves" cannot be met without it).
