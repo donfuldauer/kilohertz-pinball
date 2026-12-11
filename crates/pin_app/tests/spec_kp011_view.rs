@@ -70,6 +70,9 @@ fn with_replaced_reversed_winding(visuals: &TableVisuals) -> TableVisuals {
                 transparent: m.transparent,
                 lamp: m.lamp,
                 double_sided: m.double_sided,
+                uvs: m.uvs.clone(),
+                base_color_image: m.base_color_image,
+                emissive_image: m.emissive_image,
             }
         })
         .collect();
@@ -82,6 +85,11 @@ fn with_replaced_reversed_winding(visuals: &TableVisuals) -> TableVisuals {
         warnings: Vec::new(),
         pitch_deg: visuals.pitch_deg,
         lamp_sources: Vec::new(),
+        cabinet_geometry: None,
+        cabinet_meshes: Vec::new(),
+        images: Vec::new(),
+        flipper_buttons: Vec::new(),
+        plunger_slot: None,
     }
 }
 
@@ -113,6 +121,9 @@ fn with_opaque_reversed_winding_copies(visuals: &TableVisuals) -> TableVisuals {
                 transparent: m.transparent,
                 lamp: m.lamp,
                 double_sided: m.double_sided,
+                uvs: m.uvs.clone(),
+                base_color_image: m.base_color_image,
+                emissive_image: m.emissive_image,
             });
         }
     }
@@ -125,6 +136,11 @@ fn with_opaque_reversed_winding_copies(visuals: &TableVisuals) -> TableVisuals {
         warnings: Vec::new(),
         pitch_deg: visuals.pitch_deg,
         lamp_sources: Vec::new(),
+        cabinet_geometry: None,
+        cabinet_meshes: Vec::new(),
+        images: Vec::new(),
+        flipper_buttons: Vec::new(),
+        plunger_slot: None,
     }
 }
 
@@ -145,6 +161,11 @@ fn with_double_sided(visuals: &TableVisuals, double_sided: bool) -> TableVisuals
         warnings: Vec::new(),
         pitch_deg: visuals.pitch_deg,
         lamp_sources: Vec::new(),
+        cabinet_geometry: None,
+        cabinet_meshes: Vec::new(),
+        images: Vec::new(),
+        flipper_buttons: Vec::new(),
+        plunger_slot: None,
     }
 }
 

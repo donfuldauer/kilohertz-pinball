@@ -77,6 +77,9 @@ fn quad(
         transparent: false,
         lamp,
         double_sided: false,
+        uvs: Vec::new(),
+        base_color_image: None,
+        emissive_image: None,
     }
 }
 
@@ -100,6 +103,11 @@ fn table(extra: Vec<VisualMesh>, lamps: Vec<LampSource>) -> TableVisuals {
         warnings: Vec::new(),
         pitch_deg: 6.5,
         lamp_sources: lamps,
+        cabinet_geometry: None,
+        cabinet_meshes: Vec::new(),
+        images: Vec::new(),
+        flipper_buttons: Vec::new(),
+        plunger_slot: None,
     }
 }
 
