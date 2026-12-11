@@ -703,7 +703,7 @@ fn read_texture(
     buf.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
     });
-    crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT).unwrap();
+    crate::gpu::finish_map(device, &buf, &rx, crate::gpu::READBACK_WAIT_TIMEOUT).unwrap();
     let mapped = buf.get_mapped_range(..).unwrap();
     let mut pixels = Vec::new();
     for y in 0..h as usize {

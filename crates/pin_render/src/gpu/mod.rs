@@ -421,10 +421,24 @@ pub(crate) fn checked_readback_size(
 pub(crate) type MapReceiver = std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>;
 
 /// Waits (bounded by `timeout` in total) for the device to finish and for
-/// the `map_async` callback to report on `rx` (5.1 review N6: a poll that
-/// returns without the callback having run must not block forever).
+/// the `map_async` callback of `buffer` to report on `rx` (5.1 review N6: a
+/// poll that returns without the callback having run must not block
+/// forever). `buffer` is the buffer whose whole range (`..`) the caller
+/// mapped; on `Ok(())` it is mapped and `get_mapped_range(..)` succeeds.
+///
+/// A callback dropped without a result (#319) is resolved from the
+/// buffer's real map state, checked after the device wait
+/// ([`buffer_is_mapped`], see [`recv_map`]): wgpu-core 30.0.1's
+/// `Device::configure_surface` runs `maintain`, which collects the finished
+/// buffer-mapping callbacks of every thread on the device and drops them
+/// uncalled when the configure then fails, while the buffers are already
+/// mapped. This recovery depends on wgpu-core 30's ordering (the pending
+/// mapping is applied to the buffer before its callback is queued) and MUST
+/// be re-checked on every wgpu update (DECISIONS "#319 KP-145 — Dropped
+/// map_async callbacks resolved from the buffer's map state").
 pub(crate) fn finish_map(
     device: &wgpu::Device,
+    buffer: &wgpu::Buffer,
     rx: &MapReceiver,
     timeout: std::time::Duration,
 ) -> Result<(), GpuError> {
@@ -435,11 +449,42 @@ pub(crate) fn finish_map(
     let left = timeout
         .saturating_sub(start.elapsed())
         .max(std::time::Duration::from_millis(100));
-    recv_map(rx, left)
+    recv_map(rx, left, || buffer_is_mapped(buffer))
+}
+
+/// Whether `buffer`'s whole range is currently mapped:
+/// `get_mapped_range(..)` succeeds (the view is dropped at once) only when
+/// the mapping completed and no conflicting view is alive. An unmapped or
+/// still-pending buffer gives `false` (wgpu returns an error, it does not
+/// raise a validation error). Used to resolve a `map_async` callback that
+/// was dropped without a result (#319, see `finish_map`); the
+/// mapped state it reads relies on wgpu-core 30's ordering and must be
+/// re-checked on every wgpu update.
+#[must_use]
+pub fn buffer_is_mapped(buffer: &wgpu::Buffer) -> bool {
+    buffer.get_mapped_range(..).is_ok()
 }
 
 /// The `map_async` result from `rx`, waiting at most `timeout`.
-pub(crate) fn recv_map(rx: &MapReceiver, timeout: std::time::Duration) -> Result<(), GpuError> {
+///
+/// * `Ok(Ok(()))`: `Ok(())`.
+/// * `Ok(Err(e))`: [`GpuError::Readback`] naming the map error.
+/// * nothing within `timeout`: [`GpuError::Readback`] "map_async callback
+///   did not run within ...".
+/// * the sender was dropped without a result (#319): `mapped()` decides,
+///   called only on this path and only once: `true` (the buffer is in fact
+///   mapped) gives `Ok(())`; `false` gives [`GpuError::Readback`] saying the
+///   callback was dropped and the buffer is not mapped. Nothing is retried.
+///
+/// The dropped-callback recovery depends on wgpu-core 30's ordering (the
+/// pending mapping is applied to the buffer before its callback is queued,
+/// and `configure_surface` drops the queued callbacks on failure) and MUST
+/// be re-checked on every wgpu update (see [`finish_map`]).
+pub(crate) fn recv_map(
+    rx: &MapReceiver,
+    timeout: std::time::Duration,
+    mapped: impl FnOnce() -> bool,
+) -> Result<(), GpuError> {
     use std::sync::mpsc::RecvTimeoutError;
     match rx.recv_timeout(timeout) {
         Ok(Ok(())) => Ok(()),
@@ -447,8 +492,9 @@ pub(crate) fn recv_map(rx: &MapReceiver, timeout: std::time::Duration) -> Result
         Err(RecvTimeoutError::Timeout) => Err(GpuError::Readback(format!(
             "map_async callback did not run within {timeout:?}"
         ))),
+        Err(RecvTimeoutError::Disconnected) if mapped() => Ok(()),
         Err(RecvTimeoutError::Disconnected) => Err(GpuError::Readback(
-            "map_async callback dropped without a result".into(),
+            "map_async callback dropped without a result and the buffer is not mapped".into(),
         )),
     }
 }
@@ -717,9 +763,11 @@ pub fn context_for_tests(test: &str) -> Option<GpuContext> {
 /// No lib test may configure a surface (`SurfaceSet::try_new`, `Surface::configure`, `into_sources`, presenter
 /// threads) on this shared context (#318): wgpu-core's `Device::configure_surface` runs `maintain(wait_indefinitely)`,
 /// which collects finished buffer-mapping callbacks of every thread on the device and drops them uncalled if the
-/// configure then fails (`GpuWaitTimeout`, `PreviousOutputExists`, `Outdated`, ...), so a concurrent readback on
-/// another test thread reports `Readback("map_async callback dropped without a result")`. Tests that configure
-/// surfaces live in the `harness = false` window targets (`tests/gpu_window.rs`), which own their process and device.
+/// configure then fails (`GpuWaitTimeout`, `PreviousOutputExists`, `Outdated`, ...). Since #319 such a dropped
+/// callback is recovered by [`finish_map`] (the buffer is already mapped, so the readback still succeeds), but a
+/// configure on the shared device still serialises with and stalls every other test's work, and its own failures
+/// would be shared by every lib test; tests that configure surfaces live in the `harness = false` window targets
+/// (`tests/gpu_window.rs`), which own their process and device.
 #[cfg(all(test, feature = "gpu-tests"))]
 pub(crate) fn shared_context_for_tests(test: &str) -> Option<&'static GpuContext> {
     use std::sync::OnceLock;

@@ -366,9 +366,11 @@ sh scripts/web/size_report.sh                      # raw / gzip / brotli of both
 node scripts/web/serve.cjs target/web/dist 8790    # 127.0.0.1, strict CSP, no COOP/COEP; prints "serve.cjs listening <url> root <dir>"
 KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh   # every scripts/web test, PASS/FAIL table (`quick`: no cold builds)
 node --test scripts/web/tests/                     # the serve.cjs suite alone
-# JavaScriptCore / SpiderMonkey shells (#184; Linux x86_64, python3, cc, unzip; wasm-tools from fetch_tools.sh)
+# JavaScriptCore / SpiderMonkey shells (#184, #365; Linux x86_64, python3, cc, unzip; wasm-tools from fetch_tools.sh)
 sh scripts/web/run_engines.sh fetch                # pinned shells -> target/web-tools/engines/ (sha256 + size + publisher checksum, smoke run)
-PAR=2 sh scripts/web/run_engines.sh run            # web artifact in every shell/tier -> target/web-engines/summary.md; exit 1 on any FAIL
+PAR=2 sh scripts/web/run_engines.sh run            # web artifact in every shell/tier (12, JSC interpreter tiers included) -> target/web-engines/summary.md; exit 1 on any FAIL
+sh scripts/web/run_engines.sh run --engines "v8:default jsc:default sm160:default" --only "adv"   # the per-tick budget cases alone (seconds)
+python3 -I -B scripts/web/engines/adv/adv_test.py  # self-test of the per-tick budget case builder (run_engines.sh runs it too)
 python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
@@ -492,16 +494,24 @@ which uses the Linux artifact.
 **Engine shells (`web-engines`; REQ-WEB-024).** `scripts/web/run_engines.sh` runs the web
 artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned x86_64 shells
 (`scripts/web/engines/engines.lock`): JavaScriptCore of the WebKitGTK JSC CLI bundle, WebKit trunk
-**327409@main** (tiers default, `bbq`, `omg`), SpiderMonkey jsshell **160.0.1** and **153.7.0esr**
+**327409@main** (tiers default, `bbq`, `omg`, and the interpreter tiers `ipint`, the in-place Wasm
+interpreter alone, and `nojit`, no JIT at all), SpiderMonkey jsshell **160.0.1** and **153.7.0esr**
 (tiers default, `baseline`, `ion`), with Node as the control. Per shell and tier: the 20 parity
 cases against the committed goldens, the Lua corpus (79), audit probes (14), budget edge, the Wasm
 corpus (82) and the 33-file zip corpus against the native `pin_web_probes` lines, the startup
-self-test, and the 115-op float micro-test against a native C reference (`scripts/web/engines/micro/`).
-About 3.5 minutes at `PAR=2` once built. The JSC server keeps about a month of builds, so CI keeps
-the verified zips in the actions cache (key: `engines.lock`); when the pinned build is gone and the
-cache is cold, `fetch` fails and the pin moves to a newer build (re-verified against its
-`.sha256sum`, with a DECISIONS.md entry). What of spike S10 is not ported is listed in DECISIONS
-"#184 KP-090 — web-engines subset".
+self-test, the 115-op float micro-test against a native C reference (`scripts/web/engines/micro/`),
+and the eight per-tick budget cases (`adv`, #365: six Lua and two Wasm rules mixes of
+`scripts/web/engines/adv/` that exhaust the tick's shared 200 000 units, D45) against the native
+`pin_web_headless` lines tick by tick. `jsc:nojit` runs four of the 20 parity cases (`NOJIT_SIM`);
+every other tier runs every unit: 404 units, about 13 minutes at `PAR=2` once built. The
+interpreter tiers dominate (`jsc:ipint` about 14 minutes of unit time, 24 times `jsc:default`; its
+600 000-tick soak about 3.5 minutes, started first). The JSC server keeps about a month of
+builds, so CI keeps the verified zips in the actions cache (key: `engines.lock`); when the pinned
+build is gone and the cache is cold, `fetch` fails and the pin moves to a newer build
+(re-verified against its `.sha256sum`, with a DECISIONS.md entry). What of spike S10 is not
+ported, and why, is in DECISIONS "#184 KP-090 — web-engines subset" and the "#365 KP-157"
+entries (op-level probes, EH variants and separate probe units covered elsewhere; aarch64
+SpiderMonkey under qemu not ported).
 
 ## CI
 
@@ -561,7 +571,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `web.yml` `web-build` | web paths | Linux x86_64 (REQ-WEB-026, -011, -012): rustc 1.97.0 with `wasm32-unknown-unknown`, Node 22.23.5, `target/web-tools` cached by `hashFiles('scripts/web/tools.lock')`, `fetch_tools.sh`, `build_web.sh --artifact both`, `check_module.sh` (`--webgpu`, `--webgl`), `size_report.sh` budgets. Artifact `web-dist-linux` (`target/web/dist` with `SHA256SUMS`, and `dist.log`). |
 | `web.yml` `web-build-macos` | arm64 (`macos-15`): web-path PRs, web-path pushes to `main`, dispatch. Intel (`macos-26-intel`): web-path pushes to `main`, the weekly schedule, dispatch; never on PRs | REQ-WEB-026, -002, -003: every script through `/bin/sh`; Xcode CLT present, `fetch_tools.sh` (sha256 and smoke lines), `build_web.sh`, `check_module.sh`, Node parity in golden mode (20/20 per artifact, no SKIPPED), `size_report.sh`, then "Module sha256 vs Linux (report)" (`equal`/`different` with both sums in the job summary, a notice or warning, never a failure). Uploads `SHA256SUMS` and the build log. `fail-fast: false`; a leg excluded for the event does not exist (not failed). |
 | `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
-| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore and SpiderMonkey (REQ-WEB-024): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary`). |
+| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary`). |
 | `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow, `docs/DECISIONS.md` or `docs/HUMAN_QUEUE.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision and queue files. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.

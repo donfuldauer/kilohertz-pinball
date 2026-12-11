@@ -6,9 +6,11 @@
 #
 # usage: sh scripts/web/engines/job.sh <engine> <tier> <id> <cmd> <args...>
 #   engine  v8 (Node, the control) | jsc | sm160 | sm153
-#   tier    default, or a forced tier: jsc bbq | omg; sm* baseline | ion
+#   tier    default, or a forced tier: jsc ipint | nojit | bbq | omg; sm* baseline | ion
+#           (jsc ipint: the in-place Wasm interpreter only; jsc nojit: no JIT at all, the model of
+#           a JIT-less WebKit; #365 KP-157)
 #   id      the unit's name in the summary (no spaces)
-#   cmd     a run_shell.mjs command (case, probe, zip, selftest, micro) and its arguments
+#   cmd     a run_shell.mjs command (case, adv, probe, zip, selftest, micro) and its arguments
 # env (set by run_engines.sh): KHZ_ENGINES_DIR  the extracted shells (<tools>/engines)
 #                              KHZ_ENGINES_OUT  output root: res/<engine>_<tier>__<id>.res (one
 #                                               line "PASS|FAIL <engine>:<tier> <id> <detail>"),
@@ -34,6 +36,8 @@ empty=$out/tmp/empty.js
 # Tier flags (S10 versions.md: discovered with `jsc --options` and the SpiderMonkey shell's --help).
 case "$e:$t" in
   v8:default | jsc:default | sm160:default | sm153:default) flags="" ;;
+  jsc:ipint) flags="--useBBQJIT=0 --useOMGJIT=0" ;;
+  jsc:nojit) flags="--useJIT=0" ;;
   jsc:bbq) flags="--useWasmIPInt=0 --useOMGJIT=0" ;;
   jsc:omg) flags="--useWasmIPInt=0 --thresholdForOMGOptimizeAfterWarmUp=0 --thresholdForOMGOptimizeSoon=0" ;;
   sm160:baseline | sm153:baseline) flags="--wasm-compiler=baseline" ;;
