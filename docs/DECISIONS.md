@@ -15862,6 +15862,13 @@ until the consuming render issue lands.
 
 **Alternatives:** Re-baseline the check to a projected-disc measure or lower the bar: rejected, it would hide the blur. Fix `render_to_image` in product code: deferred to #416 KP-178, which needs `threads.rs` owned by #101.
 
+## #422 KP-180 — KP-086 browser page barrier waits for its own stats reply
+
+**Decision:** The KP-086 browser page's `runDirect` barrier counts from before any junk is posted and waits for the page's own stats reply (reply index `k`, the number of stats-typed junk messages posted before it). Protocol mode asserts `statsBefore[1] === 2` and `statsAfter[2] === 1` for `junk_48000` (and `statsBefore[1] === 0` for `late_48000`). The digest assert stays bit exact.
+
+**Rationale:** Main run 48692655920 rendered silence because the barrier took the junk batch's stats reply, so `startRendering()` could begin before `cmds` reached the processor. Reproduced 10/10 locally by delaying dispatch with harmless junk; fixed 15/15. The new check fails on the unfixed page (`statsBefore` = `[0,1,...]`) and passes after the fix (25/25 runs).
+
+**Alternatives:** A request id echoed by the worklet (rejected: changes the product protocol for a test-only need). Dropping the junk stats message (rejected: weakens hardening coverage, R10/R11). Retrying the test (rejected: hides a real ordering defect).
 ## #112 KP-031 — owned paths extended (Orchestrator, 2026-12-11)
 
 **Decision:** The Orchestrator extended #112's owned paths (comment on #112) to `crates/pin_assetgen/src/lib.rs` and, only to follow the intended output change, the existing kit tests `crates/pin_assetgen/tests/{kit.rs,spec_kp028_kit.rs,spec_4_6_kit.rs}`. Downstream fixtures that hash the kit (Feature Lab digest fixture, `pin_web` recordings, build-mirroring test helpers) are updated, if they ripple, through a T1 Fixer.
