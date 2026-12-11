@@ -427,10 +427,9 @@ fn to_byte(c: [f64; 3], f: [f32; 4]) -> [u8; 3] {
 /// Renders every textured mesh (material with `base_color_image`, with
 /// UVs) of `scene` top-down over the `width_mm` x `length_mm` playfield at
 /// [`STEP_MM`]; the highest z wins; unlit sRGB bytes. The `floor` node is
-/// textured with the `playfield_art` material through its UVs: the glb
-/// keeps the floor on its flat `wood` material until the texture consumer
-/// (#114 KP-033) re-points it (#109 CI fix), so this is the floor as it
-/// will be drawn.
+/// textured with the `playfield_art` material through its UVs (the glb
+/// points the floor at it since #427 KP-181), so this is the floor as it
+/// is drawn.
 pub fn render_topdown(scene: &GltfScene, width_mm: f64, length_mm: f64) -> Render {
     let art = scene.materials.iter().find(|m| m.name == "playfield_art");
     let nx = (width_mm / STEP_MM).ceil() as usize;

@@ -56,8 +56,9 @@
 //! [`generate_with_art`] (#109 KP-028, REQ-VIS-003) gives the same nodes
 //! and `table.toml`, but its glb maps the playfield art
 //! ([`PLAYFIELD_ART_FILE`], `pin_assetgen`'s `img_playfield`) onto the
-//! floor with planar UVs (decks get the UVs too) and an appended, still
-//! unreferenced `playfield_art` material; [`generate`] stays without
+//! floor with planar UVs (decks get the UVs too) and an appended
+//! `playfield_art` material that the floor uses (#427 KP-181; decks keep
+//! their flat material); [`generate`] stays without
 //! it, because the loader refuses a glb whose image file is missing.
 //!
 //! A layout that cannot be generated validly is an error naming the element
@@ -506,11 +507,10 @@ fn generate_with_limits(
 /// colour texture is the image [`PLAYFIELD_ART_FILE`] (relative to the
 /// glb). Collider extras, and with them physics, are unchanged.
 ///
-/// The art material is present but unreferenced by any node: every node,
-/// the floor included, keeps `generate`'s material, so a renderer that
-/// ignores textures draws the table as before. The texture consumer (#114
-/// KP-033) re-points the floor at `playfield_art` when it wires the base
-/// colour image.
+/// The floor references the `playfield_art` material (#427 KP-181), so the
+/// app draws the art on it through the base colour texture; its physics
+/// material stays its node `extras` (`wood`). Every other node, decks
+/// included, keeps `generate`'s material.
 ///
 /// The bundle must also hold that image (`pin_assetgen`'s
 /// `generate_kit_for_layout` writes it): the loader refuses a glb whose
@@ -1672,9 +1672,9 @@ mod art_tests {
     /// bundle has the same nodes, extras, splines and table.toml as
     /// `generate`; two builds are byte-identical; `img_playfield` is
     /// `art/playfield.png`, the glb's image uri; the `playfield_art`
-    /// material's image is the layout's size at 1 px/mm, and every node
-    /// (the floor included, which stays `wood`) keeps `generate`'s material
-    /// (#109 CI fix).
+    /// material's image is the layout's size at 1 px/mm, the floor uses
+    /// that material (#427 KP-181), and every other node keeps `generate`'s
+    /// material.
     #[test]
     fn req_vis_003_generate_with_art_matches_generate() {
         for t in SHIPPED {
@@ -1693,6 +1693,12 @@ mod art_tests {
                 assert_eq!(a.positions, b.positions, "{t} {}", a.name);
                 assert_eq!(a.indices, b.indices, "{t} {}", a.name);
                 assert_eq!(a.extras, b.extras, "{t} {}", a.name);
+                if a.name == glb::FLOOR_NODE {
+                    assert_eq!(p.materials[a.material.unwrap()].name, "wood", "{t}");
+                    assert_eq!(b.material, Some(scene.materials.len() - 1), "{t}");
+                    assert!(!b.uvs.is_empty(), "{t} floor UVs");
+                    continue;
+                }
                 assert_eq!(a.material, b.material, "{t} {}", a.name);
                 assert_eq!(
                     p.materials[a.material.unwrap()],
@@ -1718,8 +1724,9 @@ mod art_tests {
             assert_eq!(kit.get("img_playfield").unwrap().path, PLAYFIELD_ART_FILE);
             let floor = scene.meshes.iter().find(|m| m.name == "floor").unwrap();
             let floor_mat = &scene.materials[floor.material.unwrap()];
-            assert_eq!(floor_mat.name, "wood", "{t}");
-            assert!(floor_mat.base_color_image.is_none(), "{t}");
+            assert_eq!(floor_mat.name, glb::ART_MATERIAL, "{t}");
+            assert!(floor_mat.base_color_image.is_some(), "{t}");
+            assert_eq!(floor.extras.material, Some(pin_core::Material::Wood), "{t}");
             let mat = scene
                 .materials
                 .iter()
@@ -1815,9 +1822,8 @@ mod art_tests {
         for t in SHIPPED {
             let (dir, _, scene, layout, base) = art_bundle(t);
             let floor = scene.meshes.iter().find(|m| m.name == "floor").unwrap();
-            // The art image is the `playfield_art` material's; the floor
-            // keeps `wood` until #114 KP-033 re-points it, and its UVs map
-            // the image.
+            // The art image is the `playfield_art` material's, which the
+            // floor uses (#427 KP-181), and its UVs map the image.
             let mat = scene
                 .materials
                 .iter()

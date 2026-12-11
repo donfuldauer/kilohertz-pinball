@@ -140,9 +140,9 @@ fn req_vis_003_floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
 /// REQ-VIS-003 / D32 (brief 2): `playfield_art` is the last material, base
 /// colour factor [1,1,1,1], base colour texture -> image `art/playfield.png`
 /// with a clamp-to-edge, mipmapped sampler; earlier material indices are
-/// unchanged; the floor keeps its flat `wood` material and decks keep their
-/// own flat material (#109 CI fix: no node references `playfield_art`
-/// until the texture consumer #114 KP-033 re-points the floor).
+/// unchanged; the floor references `playfield_art` (#427 KP-181) while its
+/// physics material stays `wood`, and every other node, decks included,
+/// keeps its own flat material.
 #[test]
 fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
     for (name, layout, table) in cases() {
@@ -216,7 +216,35 @@ fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
         assert_eq!(pa.base_color, [1.0, 1.0, 1.0, 1.0], "{name}");
         assert!(pa.base_color_image.is_some(), "{name}: art not textured");
         let last_index = as_.materials.len() - 1;
+        assert_eq!((pa.metallic, pa.roughness), (0.0, 0.35), "{name}");
+        let mut floors = 0;
         for (a, p) in as_.meshes.iter().zip(&ps.meshes) {
+            if a.name == "floor" {
+                floors += 1;
+                assert_eq!(a.material, Some(last_index), "{name}: floor material");
+                let m = &as_.materials[a.material.expect("floor material")];
+                assert_eq!(m.name, "playfield_art", "{name}: floor material");
+                // The floor's base colour image is the art at 1 px/mm
+                // (the longer side capped at 2048 px).
+                let img = &as_.images[m.base_color_image.expect("floor untextured")];
+                let (w, l) = (layout.playfield.width, layout.playfield.length);
+                if pin_core::fmath::max_f32(w, l) <= 2048.0 {
+                    assert_eq!(
+                        (img.width, img.height),
+                        (w.round() as u32, l.round() as u32),
+                        "{name}: floor image size"
+                    );
+                } else {
+                    assert_eq!(img.width.max(img.height), 2048, "{name}: floor image size");
+                }
+                assert!(!a.uvs.is_empty(), "{name}: floor has no UVs");
+                assert_eq!(
+                    a.extras.material,
+                    Some(pin_core::Material::Wood),
+                    "{name}: floor physics material"
+                );
+                continue;
+            }
             assert_eq!(
                 a.material, p.material,
                 "{name}: {} material changed",
@@ -228,11 +256,6 @@ fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
                 "{name}: {} uses playfield_art",
                 a.name
             );
-            if a.name == "floor" {
-                let m = &as_.materials[a.material.expect("floor material")];
-                assert_eq!(m.name, "wood", "{name}: floor material");
-                assert!(m.base_color_image.is_none(), "{name}: floor textured");
-            }
             if is_deck(&a.name) {
                 let m = &as_.materials[a.material.expect("deck material")];
                 assert!(
@@ -242,14 +265,15 @@ fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
                 );
             }
         }
+        assert_eq!(floors, 1, "{name}: one floor node");
     }
 }
 
 /// REQ-VIS-003 (brief 2, "colliders unchanged"): `generate_with_art` has
 /// `generate`'s node names, positions, normals, indices, transforms, extras,
 /// `table` (splines), `table_toml` and warnings; only the appended art
-/// material and
-/// the floor/deck UVs differ.
+/// material, the floor's glTF material index (#427 KP-181) and the
+/// floor/deck UVs differ.
 #[test]
 fn req_vis_003_generate_with_art_matches_generate_except_floor_texture() {
     for (name, layout, table) in cases() {
