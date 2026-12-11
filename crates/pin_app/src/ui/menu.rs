@@ -135,6 +135,9 @@ pub enum SettingRow {
     BackglassDisplay,
     /// [`AppConfig::score_display_monitor`].
     ScoreDisplayMonitor,
+    /// [`AppConfig::show_pip`]: "Picture-in-picture" on/off (#115 KP-034;
+    /// applied live).
+    ShowPip,
     /// [`AppConfig::backglass_pip`] corner.
     BackglassPipCorner,
     /// [`AppConfig::backglass_pip`] width.
@@ -201,11 +204,12 @@ pub struct NumericRange {
 
 impl SettingRow {
     /// Rows of the display panel, in order (menu rows `1..`).
-    pub const DISPLAY: [SettingRow; 13] = [
+    pub const DISPLAY: [SettingRow; 14] = [
         SettingRow::DisplayMode,
         SettingRow::PlayfieldDisplay,
         SettingRow::BackglassDisplay,
         SettingRow::ScoreDisplayMonitor,
+        SettingRow::ShowPip,
         SettingRow::BackglassPipCorner,
         SettingRow::BackglassPipWidth,
         SettingRow::ScorePipCorner,
@@ -242,6 +246,7 @@ impl SettingRow {
             SettingRow::PlayfieldDisplay => "Playfield monitor",
             SettingRow::BackglassDisplay => "Backglass monitor",
             SettingRow::ScoreDisplayMonitor => "Score display monitor",
+            SettingRow::ShowPip => "Picture-in-picture",
             SettingRow::BackglassPipCorner => "Backglass PiP corner",
             SettingRow::BackglassPipWidth => "Backglass PiP width",
             SettingRow::ScorePipCorner => "Score PiP corner",
@@ -354,6 +359,7 @@ impl SettingRow {
             SettingRow::InputProfile => c.input_profile.clone(),
             SettingRow::StagingMode => c.staging_mode.label().to_owned(),
             SettingRow::Wireframe => if c.wireframe { "On" } else { "Off" }.to_owned(),
+            SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
             SettingRow::PlungerReleaseWindow => {
                 format!("{}", c.calibration.plunger.release_window_ms)
             }
@@ -382,6 +388,8 @@ pub enum SettingChange {
     BackglassDisplay(Option<u32>),
     /// Score display monitor (`None` = PiP).
     ScoreDisplayMonitor(Option<u32>),
+    /// Picture-in-picture on/off ([`AppConfig::show_pip`]).
+    ShowPip(bool),
     /// Backglass PiP corner.
     BackglassPipCorner(PipCorner),
     /// Backglass PiP width fraction.
@@ -1275,6 +1283,7 @@ impl MenuState {
                         dir,
                     ))),
                     SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
+                    SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
                     _ => None,
                 }
             };
@@ -1384,6 +1393,7 @@ impl MenuState {
             }
             SettingChange::NudgeMax(v) => c.calibration.nudge.max = clamp(v, SettingRow::NudgeMax),
             SettingChange::Wireframe(on) => c.wireframe = on,
+            SettingChange::ShowPip(on) => c.show_pip = on,
             SettingChange::DecodedAudioBudget(mib) => {
                 c.audio.decoded_budget_mib =
                     mib.clamp(MIN_DECODED_BUDGET_MIB, MAX_DECODED_BUDGET_MIB);
@@ -1427,7 +1437,7 @@ mod tests {
     fn spec_4_4_ui_scale_row_placement() {
         let d = SettingRow::DISPLAY;
         let at = |r| d.iter().position(|x| *x == r).unwrap();
-        assert_eq!(d.len(), 13);
+        assert_eq!(d.len(), 14);
         assert_eq!(at(SettingRow::UiScale), at(SettingRow::ScoreDisplay) + 1);
         assert_eq!(
             at(SettingRow::DecodedAudioBudget),
@@ -1649,5 +1659,50 @@ mod tests {
                 assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
             }
         }
+    }
+
+    /// #115 KP-034, REQ-VIEW-002: the "Picture-in-picture" row sits right
+    /// before the backglass PiP corner in the display panel, reads Off by
+    /// default and toggles like the wireframe row (Select, Left, Right, a
+    /// direct edit), each change queuing one `ConfigChanged` (saved and
+    /// published to the render thread, which applies it live).
+    #[test]
+    fn kp115_impl_show_pip_row_toggles() {
+        let i = SettingRow::DISPLAY
+            .iter()
+            .position(|r| *r == SettingRow::ShowPip)
+            .expect("in the display panel");
+        assert_eq!(SettingRow::DISPLAY[i + 1], SettingRow::BackglassPipCorner);
+        assert!(!SettingRow::INPUT.contains(&SettingRow::ShowPip));
+        assert_eq!(SettingRow::ShowPip.label(), "Picture-in-picture");
+        assert_eq!(SettingRow::ShowPip.range(), None);
+        let mut m = display_menu();
+        assert_eq!(m.setting_text(SettingRow::ShowPip), "Off");
+        m.apply(MenuInput::FocusRow(i + 1));
+        assert_eq!(m.focused_setting(), Some(SettingRow::ShowPip));
+        m.drain_commands();
+        m.apply(MenuInput::Select);
+        assert!(m.config().show_pip);
+        assert_eq!(m.setting_text(SettingRow::ShowPip), "On");
+        m.apply(MenuInput::Right);
+        assert!(!m.config().show_pip);
+        m.apply(MenuInput::Left);
+        assert!(m.config().show_pip);
+        m.apply(MenuInput::Set(SettingChange::ShowPip(false)));
+        assert!(!m.config().show_pip);
+        let changed: Vec<bool> = m
+            .drain_commands()
+            .iter()
+            .filter_map(|c| match c {
+                UiCommand::ConfigChanged(c) => Some(c.show_pip),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !changed.is_empty() && changed.last() == Some(&false),
+            "{changed:?}"
+        );
+        m.apply(MenuInput::Set(SettingChange::ShowPip(false)));
+        assert!(m.pending_commands().is_empty(), "no change, no command");
     }
 }

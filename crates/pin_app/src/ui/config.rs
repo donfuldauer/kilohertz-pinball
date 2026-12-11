@@ -673,6 +673,11 @@ pub struct AppConfig {
     /// Monitor of the score display in [`DisplayMode::Multi`]; `None` = PiP.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub score_display_monitor: Option<u32>,
+    /// Draw the picture-in-picture rectangles of the backglass and score
+    /// display even when the 3D backbox shows them (#115 KP-034, SPEC §7.1
+    /// REQ-VIEW-002: the PiP layout is an option, off by default). A
+    /// display not on the backbox keeps its PiP either way. Applied live.
+    pub show_pip: bool,
     /// Backglass PiP placement (used whenever the backglass has no monitor).
     /// A key missing from `[backglass_pip]` takes its own default.
     #[serde(deserialize_with = "de_backglass_pip")]
@@ -770,6 +775,7 @@ impl Default for AppConfig {
             playfield_display: 0,
             backglass_display: None,
             score_display_monitor: None,
+            show_pip: false,
             backglass_pip: PipConfig {
                 corner: PipCorner::TopRight,
                 width_fraction: 0.25,
@@ -857,6 +863,7 @@ const TOP_KEYS: &[&str] = &[
     "playfield_display",
     "backglass_display",
     "score_display_monitor",
+    "show_pip",
     "backglass_pip",
     "score_pip",
     "camera_preset",
@@ -2235,5 +2242,39 @@ mod tests {
         assert_eq!((c.ui_scale, invalid_keys(&w)), (1.0, vec!["ui_scale"]));
         let text = custom().to_toml_string().unwrap();
         assert!(text.contains("ui_scale = 2.0"), "{text}");
+    }
+
+    /// #115 KP-034, REQ-VIEW-002: `show_pip` defaults to off, round-trips
+    /// through the file, and a wrong type falls back alone with an
+    /// `InvalidValue` warning (the rest of the file is kept); the topology
+    /// plan does not depend on it.
+    #[test]
+    fn kp115_impl_show_pip_key() {
+        assert!(!AppConfig::default().show_pip);
+        assert!(TOP_KEYS.contains(&"show_pip"));
+        let l = AppConfig::from_toml_str("show_pip = true\n");
+        assert_eq!(l.warnings, []);
+        assert!(l.config.show_pip);
+        let text = l.config.to_toml_string().unwrap();
+        assert!(text.contains("show_pip = true"), "{text}");
+        assert_eq!(AppConfig::from_toml_str(&text).config, l.config);
+        let text = AppConfig::default().to_toml_string().unwrap();
+        assert!(text.contains("show_pip = false"), "{text}");
+        for v in ["\"yes\"", "1", "[]", "{}"] {
+            let l = AppConfig::from_toml_str(&format!("show_pip = {v}\nwireframe = true\n"));
+            assert!(!l.config.show_pip, "{v}");
+            assert!(l.config.wireframe, "{v}: the rest of the file is kept");
+            assert_eq!(
+                invalid_keys(&l.warnings),
+                ["show_pip"],
+                "{v}: {:?}",
+                l.warnings
+            );
+        }
+        let on = AppConfig {
+            show_pip: true,
+            ..AppConfig::default()
+        };
+        assert_eq!(on.topology_mode(), AppConfig::default().topology_mode());
     }
 }

@@ -100,7 +100,10 @@ pub use score::{
     SCORE_COLUMN_WIDTH, ScoreLines, ScoreState, ScoreText, expand_text, expand_text_with,
     format_score, format_score_with, score_lines, score_view_layout,
 };
-pub use texture::{BackglassTexture, DISPLAY_TEXTURE_FORMAT, ScoreTexture, mip_level_count};
+pub use texture::{
+    BackglassTexture, DISPLAY_TEXTURE_FORMAT, DISPLAY_TEXTURE_SRGB_FORMAT, ScoreTexture,
+    mip_level_count,
+};
 
 use core::fmt;
 

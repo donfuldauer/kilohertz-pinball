@@ -73,7 +73,7 @@ pub use camera::{
     CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
     MachineFrame, ScreenRotation, table_camera,
 };
-pub use displays::{DisplayAssets, load_scene_images, routes_for_window};
+pub use displays::{DisplayAssets, filter_pip_routes, load_scene_images, routes_for_window};
 // #132: the bundle fonts and persist key names for the display seam; unused
 // until `view/scene.rs` and `orchestrator/mod.rs` wire them (DECISIONS
 // "#132 KP-051 — App wiring deferred").
@@ -96,8 +96,9 @@ pub use mechs::{
 };
 pub use scene::LampSource;
 pub use scene::{
-    MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals, VisualMesh,
-    vertex_normals,
+    BACKBOX_DISPLAY_EMISSIVE_SCALE, BACKBOX_DISPLAY_NODE, BACKBOX_TEXTURE_LONG_SIDE,
+    BACKBOX_TRANSLITE_NODE, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer,
+    TableVisuals, VisualMesh, vertex_normals,
 };
 
 /// Column-major 4×4 (`m[column][row]`), as `pin_render::pbr::math`.

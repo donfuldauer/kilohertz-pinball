@@ -76,6 +76,12 @@ pub use threads::{
     default_ball_radius, monotonic_now_ns, spawn_threads,
 };
 pub use view::{
+    BACKBOX_DISPLAY_EMISSIVE_SCALE, BACKBOX_DISPLAY_NODE, BACKBOX_TEXTURE_LONG_SIDE,
+    BACKBOX_TRANSLITE_NODE, DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions,
+    TableRenderer, TableVisuals, VisualMesh, filter_pip_routes, load_scene_images, material_kind,
+    routes_for_window, table_camera, vertex_normals,
+};
+pub use view::{
     CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
     MachineFrame, ScreenRotation,
 };
@@ -85,10 +91,6 @@ pub use view::{
     LAMP_INSERT_LIFT_M, LampLighting, LampSource, MAX_FLASHER_RANGE_M, MAX_LAMP_COORD_M,
     ROOM_ALBEDO, lamp_default_color, lamp_intensity, lamp_light, lamp_parse_color,
     lamp_position_is_valid, lamp_radius_is_valid, lamp_range_m, lamp_srgb_to_linear,
-};
-pub use view::{
-    DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals,
-    VisualMesh, load_scene_images, material_kind, routes_for_window, table_camera, vertex_normals,
 };
 pub use view::{load_display_fonts, persist_key_names};
 

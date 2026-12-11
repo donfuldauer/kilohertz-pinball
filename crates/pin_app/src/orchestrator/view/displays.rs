@@ -3,10 +3,13 @@
 //! key names (#132), the display routes of a window and the format rules of
 //! the display layers (unchanged by KP-019).
 
+use pin_core::schema::cabinet::CabinetGeometry;
 use pin_render::displays::{
-    BackglassDesc, DisplayFonts, DisplayRoute, RgbaImage, SceneLibrary, ScoreDisplayConfig,
+    BackglassDesc, BackglassTexture, DisplayContent, DisplayFonts, DisplayRoute, RgbaImage,
+    SceneLibrary, ScoreDisplayConfig, ScoreTexture,
 };
-use pin_render::gpu::{LayerTarget, wgpu};
+use pin_render::gpu::{GpuContext, LayerTarget, wgpu};
+use pin_render::pbr::{MaterialParams, MaterialTexturesId, PbrRenderer};
 use pin_render::topology::{Rect, SurfaceRole};
 
 /// The backglass and score display content of a table.
@@ -100,6 +103,249 @@ pub fn persist_key_names(manifest: &pin_core::schema::table::TableManifest) -> V
         .unwrap_or_default()
 }
 
+/// The `cabinet.glb` node that shows the translite on the 3D backbox
+/// (#115 KP-034, REQ-VIEW-002): the backglass sheet behind the translite
+/// opening, its front face UV-mapped `(0, 0)` = upper-left seen from the
+/// front.
+pub const BACKBOX_TRANSLITE_NODE: &str = "cabinet.backbox.translite";
+
+/// The `cabinet.glb` node that shows the score display (DMD or LCD) on the
+/// 3D backbox (#115 KP-034, REQ-VIEW-002): one quad in the speaker panel's
+/// window, UV-mapped like the translite.
+pub const BACKBOX_DISPLAY_NODE: &str = "cabinet.backbox.display";
+
+/// Long side (pixels) of the backbox display textures (#115 KP-034): each
+/// texture has its quad's aspect (the cabinet geometry's
+/// `backbox.backglass` / `backbox.score_display` width × height) with this
+/// long side, clamped to the device's `max_texture_dimension_2d`.
+pub const BACKBOX_TEXTURE_LONG_SIDE: u32 = 1024;
+
+/// Emissive scale of the backbox display quads (#115 KP-034,
+/// REQ-VIEW-002): the quad's emitted radiance is the display texture's
+/// linear RGB times this. At 1.5 a fully lit translite or LCD white emits
+/// a linear radiance of 1.5 (it reaches the default bloom threshold of 1,
+/// as a backlit sheet does) and a lit DMD dot (orange, linear red 1) about
+/// 1.5 in red, several times the cabinet room's floor and walls (about
+/// 0.15 to 0.3 under its ambient and key light), so a lit dot reads clearly
+/// brighter than the room while an unlit dot stays black.
+pub const BACKBOX_DISPLAY_EMISSIVE_SCALE: f32 = 1.5;
+
+/// The texture size of a backbox quad of `width_mm × height_mm`
+/// ([`BACKBOX_TEXTURE_LONG_SIDE`] on the long side, the quad's aspect,
+/// rounded, at least 1), its long side clamped to `max_side`; `None` for a
+/// side that is not finite and positive or a `max_side` of 0.
+pub(crate) fn backbox_texture_size(
+    width_mm: f32,
+    height_mm: f32,
+    max_side: u32,
+) -> Option<(u32, u32)> {
+    if !(width_mm.is_finite() && height_mm.is_finite() && width_mm > 0.0 && height_mm > 0.0)
+        || max_side == 0
+    {
+        return None;
+    }
+    let long = BACKBOX_TEXTURE_LONG_SIDE.min(max_side);
+    let short = |a: f32, b: f32| -> u32 {
+        let v = (f64::from(long) * f64::from(a) / f64::from(b)).round();
+        // `a <= b`, so `v <= long`; tiny ratios round to at least 1.
+        (v as u32).clamp(1, long)
+    };
+    Some(if width_mm >= height_mm {
+        (long, short(height_mm, width_mm))
+    } else {
+        (short(width_mm, height_mm), long)
+    })
+}
+
+/// The material of a backbox display quad (#115 KP-034, REQ-VIEW-002):
+/// black, non-metallic, fully rough, no specular lobe, no clear coat,
+/// transmission, subsurface, GI or lamp emission; its only light is the
+/// display texture bound as emission (it lights no other geometry).
+pub(crate) fn backbox_display_material() -> MaterialParams {
+    MaterialParams {
+        base_color: [0.0, 0.0, 0.0, 1.0],
+        emissive: [0.0; 3],
+        metallic: 0.0,
+        roughness: 1.0,
+        specular: 0.0,
+        clearcoat: 0.0,
+        clearcoat_roughness: 0.0,
+        transmission: 0.0,
+        subsurface: 0.0,
+        gi_emissive: 0.0,
+        lamp_emissive: 0.0,
+    }
+}
+
+/// One display texture shown on a backbox quad.
+pub(crate) struct BackboxQuad<T> {
+    /// The display rendered into a sampleable texture.
+    pub(crate) texture: T,
+    /// Index of the quad's draw among the renderer's cabinet draws.
+    pub(crate) draw: usize,
+    /// The material binding the texture's sRGB view as emission.
+    pub(crate) material: MaterialTexturesId,
+}
+
+/// The backglass and score display drawn on the 3D backbox (#115 KP-034,
+/// REQ-VIEW-002): the 5.3 renderers' output as textures (redrawn only when
+/// their content changes) bound as emission on the backbox quads.
+#[derive(Default)]
+pub(crate) struct BackboxDisplays {
+    /// The translite on [`BACKBOX_TRANSLITE_NODE`].
+    pub(crate) translite: Option<BackboxQuad<BackglassTexture>>,
+    /// The score display on [`BACKBOX_DISPLAY_NODE`].
+    pub(crate) score: Option<BackboxQuad<ScoreTexture>>,
+}
+
+impl BackboxDisplays {
+    /// Builds the textures of `assets` for the backbox quads of `geometry`.
+    /// `node(name)` finds a cabinet node's draw: its index among the
+    /// cabinet draws and whether its mesh has the UV vertex layout (a quad
+    /// without UVs cannot show a texture). A missing node (a bundle's own
+    /// `cabinet.glb` without it) binds nothing, silently; a texture,
+    /// image or binding that cannot be created is one stderr line and that
+    /// quad keeps its glTF material (never a panic, never an error: an
+    /// untrusted bundle degrades to "that quad is not shown", D25).
+    pub(crate) fn new(
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        assets: &DisplayAssets,
+        geometry: &CabinetGeometry,
+        node: impl Fn(&str) -> Option<(usize, bool)>,
+    ) -> BackboxDisplays {
+        let max = ctx.device().limits().max_texture_dimension_2d;
+        let bb = &geometry.backbox;
+        let mut out = BackboxDisplays::default();
+        let quad = |name: &str| -> Option<(usize, (u32, u32))> {
+            let (draw, uv) = node(name)?;
+            let (w, h) = if name == BACKBOX_TRANSLITE_NODE {
+                (bb.backglass.width, bb.backglass.height)
+            } else {
+                (bb.score_display.width, bb.score_display.height)
+            };
+            let size = backbox_texture_size(w, h, max);
+            match (uv, size) {
+                (true, Some(size)) => Some((draw, size)),
+                (false, _) => {
+                    eprintln!("pin_app: {name} has no UVs; the backbox does not show its display");
+                    None
+                }
+                (true, None) => {
+                    eprintln!(
+                        "pin_app: {name}: size {w}x{h} mm; the backbox does not show its display"
+                    );
+                    None
+                }
+            }
+        };
+        let bind = |pbr: &mut PbrRenderer,
+                    name: &str,
+                    view: &wgpu::TextureView,
+                    srgb: bool|
+         -> Option<MaterialTexturesId> {
+            if !srgb {
+                eprintln!(
+                    "pin_app: {name}: the device has no sRGB texture views; the backbox does \
+                     not show its display"
+                );
+                return None;
+            }
+            pbr.create_material_textures_external_emissive(view, BACKBOX_DISPLAY_EMISSIVE_SCALE)
+                .map_err(|e| eprintln!("pin_app: {name}: {e}; the backbox does not show it"))
+                .ok()
+        };
+        if let Some(desc) = &assets.backglass
+            && let Some((draw, (w, h))) = quad(BACKBOX_TRANSLITE_NODE)
+        {
+            match BackglassTexture::new_linear_mips(ctx, desc, w, h) {
+                Ok(texture) => {
+                    if let Some(material) = bind(
+                        pbr,
+                        BACKBOX_TRANSLITE_NODE,
+                        texture.sampled_view(),
+                        texture.sampled_view_is_srgb(),
+                    ) {
+                        out.translite = Some(BackboxQuad {
+                            texture,
+                            draw,
+                            material,
+                        });
+                    }
+                }
+                Err(e) => eprintln!(
+                    "pin_app: {BACKBOX_TRANSLITE_NODE}: {e}; the backbox does not show the translite"
+                ),
+            }
+        }
+        if let Some((draw, (w, h))) = quad(BACKBOX_DISPLAY_NODE) {
+            match ScoreTexture::new_linear_mips(ctx, assets.score, w, h) {
+                Ok(mut texture) => {
+                    if matches!(assets.score, ScoreDisplayConfig::Lcd(_)) {
+                        for (file, img) in &assets.scene_images {
+                            if let Err(e) = texture.set_image(ctx, file, img) {
+                                eprintln!("pin_app: backbox LCD scene image {file}: {e}");
+                            }
+                        }
+                    }
+                    if let Some(material) = bind(
+                        pbr,
+                        BACKBOX_DISPLAY_NODE,
+                        texture.sampled_view(),
+                        texture.sampled_view_is_srgb(),
+                    ) {
+                        out.score = Some(BackboxQuad {
+                            texture,
+                            draw,
+                            material,
+                        });
+                    }
+                }
+                Err(e) => eprintln!(
+                    "pin_app: {BACKBOX_DISPLAY_NODE}: {e}; the backbox does not show the score \
+                     display"
+                ),
+            }
+        }
+        out
+    }
+
+    /// `(translite bound, score display bound)`.
+    pub(crate) fn shown(&self) -> (bool, bool) {
+        (self.translite.is_some(), self.score.is_some())
+    }
+
+    /// Brings the textures up to date: the score display with `content`
+    /// (when given) and the translite with `lamps`; each redraws (one
+    /// submit on its creating queue) only when its content changed.
+    /// Returns which redrew.
+    pub(crate) fn update(
+        &mut self,
+        content: Option<&DisplayContent>,
+        lamps: &[f32],
+    ) -> (bool, bool) {
+        let t = self
+            .translite
+            .as_mut()
+            .is_some_and(|q| q.texture.update_on_owner(lamps));
+        let s = match (self.score.as_mut(), content) {
+            (Some(q), Some(c)) => q.texture.update_on_owner(c),
+            _ => false,
+        };
+        (t, s)
+    }
+
+    /// Redraws so far `(translite, score display)` (0 for an unbound quad).
+    pub(crate) fn redraw_counts(&self) -> (u64, u64) {
+        (
+            self.translite
+                .as_ref()
+                .map_or(0, |q| q.texture.redraw_count()),
+            self.score.as_ref().map_or(0, |q| q.texture.redraw_count()),
+        )
+    }
+}
+
 /// The layer target of an offscreen texture of `format` (created without
 /// view formats) for display renderers built for `layer_format`:
 /// [`LayerTarget::Direct`] when they are equal, else
@@ -161,6 +407,32 @@ pub fn routes_for_window(
         .collect()
 }
 
+/// The routes of a window that are drawn (#115 KP-034, REQ-VIEW-002): a
+/// dedicated route (the window's own role) is always kept; a
+/// picture-in-picture route (`dedicated == false`) is kept when `show_pip`
+/// is on, or when its display is not on the 3D backbox, so no display is
+/// ever invisible. `backbox` is `(translite on the backbox, score display
+/// on the backbox)` ([`TableRenderer::backbox_shows_displays`](super::TableRenderer::backbox_shows_displays)):
+/// `backbox.0` decides a [`SurfaceRole::Backglass`] PiP, `backbox.1` a
+/// [`SurfaceRole::Score`] PiP; a [`SurfaceRole::Playfield`] route is kept.
+/// The order of the kept routes is preserved.
+pub fn filter_pip_routes(
+    routes: Vec<DisplayRoute>,
+    show_pip: bool,
+    backbox: (bool, bool),
+) -> Vec<DisplayRoute> {
+    let mut routes = routes;
+    routes.retain(|r| {
+        let on_backbox = match r.role {
+            SurfaceRole::Backglass => backbox.0,
+            SurfaceRole::Score => backbox.1,
+            SurfaceRole::Playfield => false,
+        };
+        r.dedicated || show_pip || !on_backbox
+    });
+    routes
+}
+
 /// Whether display layers of `layer` format may be drawn for a `target`
 /// format texture: equal formats, or an `*Srgb` target with its non-sRGB
 /// twin. An `*Srgb` layer on a non-sRGB target is refused (the layers would
@@ -184,6 +456,165 @@ pub(crate) fn compositor_matches(
     compositor: LayerTarget,
 ) -> bool {
     compositor.target_format() == target && compositor.layer_format() == layer
+}
+
+#[cfg(test)]
+mod kp115_impl_pip_filter_tests {
+    use super::*;
+    use proptest::prelude::*;
+
+    fn route(role: SurfaceRole, dedicated: bool, i: i32) -> DisplayRoute {
+        DisplayRoute {
+            role,
+            window: 0,
+            viewport: Rect::new(i, 0, 10, 10),
+            dedicated,
+        }
+    }
+
+    fn role_of(k: u8) -> SurfaceRole {
+        match k % 3 {
+            0 => SurfaceRole::Playfield,
+            1 => SurfaceRole::Backglass,
+            _ => SurfaceRole::Score,
+        }
+    }
+
+    /// REQ-VIEW-002: the single-window default (PiP off) with both displays
+    /// on the backbox draws no PiP; `show_pip` brings both back; a display
+    /// that is not on the backbox keeps its PiP.
+    #[test]
+    fn kp115_impl_req_view_002_pip_routes_follow_show_pip_and_backbox() {
+        let routes = vec![
+            route(SurfaceRole::Backglass, false, 1),
+            route(SurfaceRole::Score, false, 2),
+        ];
+        assert!(filter_pip_routes(routes.clone(), false, (true, true)).is_empty());
+        assert_eq!(
+            filter_pip_routes(routes.clone(), true, (true, true)),
+            routes
+        );
+        assert_eq!(
+            filter_pip_routes(routes.clone(), false, (true, false)),
+            vec![routes[1]]
+        );
+        assert_eq!(
+            filter_pip_routes(routes.clone(), false, (false, true)),
+            vec![routes[0]]
+        );
+        assert_eq!(
+            filter_pip_routes(routes.clone(), false, (false, false)),
+            routes
+        );
+    }
+
+    /// REQ-VIEW-003: a cabinet-mode window's own (dedicated) route is never
+    /// dropped, whatever `show_pip` and the backbox say.
+    #[test]
+    fn kp115_impl_req_view_003_dedicated_routes_survive() {
+        for role in [SurfaceRole::Backglass, SurfaceRole::Score] {
+            for show in [false, true] {
+                for bb in [(false, false), (true, false), (false, true), (true, true)] {
+                    let r = vec![route(role, true, 0)];
+                    assert_eq!(filter_pip_routes(r.clone(), show, bb), r);
+                }
+            }
+        }
+    }
+
+    /// REQ-VIEW-002: the backbox quads' material emits only through its
+    /// texture: black, no specular, no GI or lamp emission, opaque.
+    #[test]
+    fn kp115_impl_backbox_material_is_a_pure_emitter() {
+        let m = backbox_display_material();
+        assert_eq!(m.base_color, [0.0, 0.0, 0.0, 1.0]);
+        assert_eq!(m.emissive, [0.0; 3]);
+        assert_eq!((m.metallic, m.roughness, m.specular), (0.0, 1.0, 0.0));
+        assert_eq!((m.clearcoat, m.transmission, m.subsurface), (0.0, 0.0, 0.0));
+        assert_eq!((m.gi_emissive, m.lamp_emissive), (0.0, 0.0));
+        let s = BACKBOX_DISPLAY_EMISSIVE_SCALE;
+        assert!(s.is_finite() && s > 1.0, "a lit dot outshines the room");
+    }
+
+    /// REQ-VIEW-002: texture sizes of typical quads, and refusals.
+    #[test]
+    fn kp115_impl_backbox_texture_sizes() {
+        assert_eq!(backbox_texture_size(700.0, 500.0, 8192), Some((1024, 731)));
+        assert_eq!(backbox_texture_size(500.0, 700.0, 8192), Some((731, 1024)));
+        assert_eq!(backbox_texture_size(384.0, 96.0, 8192), Some((1024, 256)));
+        assert_eq!(backbox_texture_size(384.0, 96.0, 512), Some((512, 128)));
+        assert_eq!(backbox_texture_size(1.0, 1.0e-6, 8192), Some((1024, 1)));
+        for (w, h) in [
+            (0.0, 1.0),
+            (1.0, -1.0),
+            (f32::NAN, 1.0),
+            (1.0, f32::INFINITY),
+        ] {
+            assert_eq!(backbox_texture_size(w, h, 8192), None);
+        }
+        assert_eq!(backbox_texture_size(1.0, 1.0, 0), None);
+    }
+
+    proptest! {
+        /// REQ-VIEW-002: for any positive quad and device limit, the size
+        /// fits the limit and 1024, has a long side of `min(1024, max)` on
+        /// the quad's long axis, and keeps the aspect within a pixel.
+        #[test]
+        fn kp115_impl_backbox_texture_size_props(
+            w in 0.01f32..5000.0,
+            h in 0.01f32..5000.0,
+            max in 1u32..20000,
+        ) {
+            let (tw, th) = backbox_texture_size(w, h, max).expect("valid");
+            let long = BACKBOX_TEXTURE_LONG_SIDE.min(max);
+            prop_assert!(tw >= 1 && th >= 1 && tw <= long && th <= long);
+            prop_assert_eq!(tw.max(th), long);
+            prop_assert_eq!(tw >= th, w >= h || tw == th);
+            let (lw, lh) = if w >= h { (tw, th) } else { (th, tw) };
+            let ideal = f64::from(lw) * f64::from(w.min(h)) / f64::from(w.max(h));
+            prop_assert!((f64::from(lh) - ideal).abs() <= 0.5 + 1e-6 || lh == 1);
+        }
+    }
+
+    proptest! {
+        /// REQ-VIEW-002 / REQ-VIEW-003: over show_pip × backbox pair × role ×
+        /// dedicated, dedicated and Playfield routes are always kept, a PiP
+        /// is kept iff `show_pip || !on_backbox`, and the kept routes keep
+        /// their order.
+        #[test]
+        fn kp115_impl_filter_pip_routes_invariants(
+            spec in proptest::collection::vec((0u8..3, any::<bool>()), 0..12),
+            show in any::<bool>(),
+            bb in (any::<bool>(), any::<bool>()),
+        ) {
+            let routes: Vec<DisplayRoute> = spec
+                .iter()
+                .enumerate()
+                .map(|(i, &(k, d))| route(role_of(k), d, i as i32))
+                .collect();
+            let kept = filter_pip_routes(routes.clone(), show, bb);
+            let expected: Vec<DisplayRoute> = routes
+                .iter()
+                .copied()
+                .filter(|r| {
+                    let on = match r.role {
+                        SurfaceRole::Backglass => bb.0,
+                        SurfaceRole::Score => bb.1,
+                        SurfaceRole::Playfield => false,
+                    };
+                    r.dedicated || r.role == SurfaceRole::Playfield || show || !on
+                })
+                .collect();
+            prop_assert_eq!(&kept, &expected);
+            for r in &routes {
+                if r.dedicated || r.role == SurfaceRole::Playfield {
+                    prop_assert!(kept.contains(r));
+                }
+            }
+            // Order: the kept routes' viewport x (the original index) rises.
+            prop_assert!(kept.windows(2).all(|w| w[0].viewport.x < w[1].viewport.x));
+        }
+    }
 }
 
 #[cfg(test)]

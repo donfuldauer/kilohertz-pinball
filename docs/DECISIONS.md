@@ -16553,3 +16553,141 @@ No other golden failed: `cargo test -p pin_assets -p pin_assetgen -p pin_web -p 
 **Decision:** In `spec_kp027_slots_gpu.rs` (`check_move`, used by `req_vis_002_slots_move_each_mech_kind`), the posed-only and rest-only footprint fractions count a pixel as changed when it differs by more than `FOOTPRINT_THR = 2` in a channel between the rest and posed renders; the "moved nothing" and "changes outside the footprints" checks keep `CHANGE_THR = 10`, and both fractions still need 50 %.
 **Rationale:** Investigated first: the Newton cradle is drawn correctly. Renders of the same pose with the ball removed (scratch) show the rest cradle as a flat dark ring around the ball position, drawn over the white post where they cross (not under the floor, not depth-fighting), and the posed frame shows the cradle swung out as a lighter arc; the posed-only footprint changed 99 % on both tables at 10/255. The rest cradle simply lies flat on a grey art area of almost its own tone: its rest-only footprint (134 px, the crescent below the ball the camera sees) differs from the uncovered deck by 3 to 9/255 on Sky Deck (histogram 3:11, 4:29, 5:37, 6:22, 7:22, 8:11, 9:2) and 5 to over 12/255 on Apex Circuit, so at 10/255 only 0 % and 25 % counted; on wood the contrast was large. The rest and posed frames are renders of the same table from the same camera: 0 px differ outside the footprints at any threshold 0 to 5 for every mech on all three tables, so a step above 2 is the part. New numbers: Sky Deck rest-only 100 %, Apex Circuit 100 %, all other mechs unchanged in outcome. A scratch run with the Newton posed frame rendered at the rest pose (and the early return bypassed) gave 0 changed px and 0 % for both footprints on both tables, failing all three checks (scratch reverted).
 **Alternatives:** Lower `CHANGE_THR` for the whole check (rejected: changes the strictness of the outside-footprint check for no reason). Drop the ball from the Newton frames (rejected: the item checks the scene as the slot draws it). Report a defect (rejected: the cradle is drawn where its slot puts it).
+## #115 KP-034 — Backbox display emissive scale
+
+**Decision:** The backbox display quads emit the display texture's linear RGB × `BACKBOX_DISPLAY_EMISSIVE_SCALE` = 1.5 (exported from `pin_app::orchestrator::view::scene` and `pin_app::orchestrator`). The quad's material is black, metallic 0, roughness 1, specular 0, no clear coat, transmission, subsurface, GI or lamp emission, opaque; no point light is added, so the quad lights nothing else.
+
+**Rationale:** A lit DMD dot (orange, linear red about 1) then emits about 1.5 in red and a white translite or LCD area 1.5, several times the cabinet room's floor and walls (about 0.15 to 0.3 under its ambient and key light), and it just reaches the default bloom threshold (1.0) like a backlit sheet; unlit dots (10 % of the tint) stay dark. Measured (`kp115_impl_req_view_002_dmd_lit_vs_off_changes_only_the_display_quad`, lavapipe, exposure 0.5, neutral post): lit HDR mean / texture mean = 1.495 (expected 1.5).
+
+**Alternatives:** 1.0 (the display reads no brighter than a lit insert's base and looks painted, not lit); 4.0 like `Lens` lamp emission (white translite areas bloom over the whole backbox and the art washes out).
+
+## #115 KP-034 — Backbox display texture sizes
+
+**Decision:** Each backbox texture has its quad's aspect from the resolved cabinet geometry (translite: `backbox.backglass` width × height; score display: `backbox.score_display` width × height), long side `BACKBOX_TEXTURE_LONG_SIDE` = 1024, the short side rounded (at least 1), the long side clamped to the device's `max_texture_dimension_2d`. A side that is not finite and positive gives no texture (one stderr line; the quad keeps its glTF material).
+
+**Rationale:** 1024 across gives a 128-dot DMD 8 texels per dot and a typical translite about 1.4 texels per millimetre at 720 mm, enough for the closest preset at 1080p, with the full mip chain for distant views; matching the quad's aspect keeps texels square on the quad (the display renderers letterbox their own aspect inside it).
+
+**Alternatives:** The display's native resolution (a 128 × 32 texture magnified many times shows blocky dots, no round dot shape); 2048 (four times the memory and redraw cost for no visible gain at the default views).
+
+## #115 KP-034 — Display textures sampled through an sRGB view; external emissive in pbr
+
+**Decision:** The display textures (Rgba8Unorm, display-encoded bytes) list `DISPLAY_TEXTURE_SRGB_FORMAT` (Rgba8UnormSrgb) in their `view_formats` and expose `sampled_view()`, a 2D all-mip view in that format, so the PBR shader samples hardware-decoded linear values that are filtered in linear light. `PbrRenderer::create_material_textures_external_emissive(&TextureView, scale)` (new file `pbr/external_texture.rs`, an `impl PbrRenderer` block) binds such a view in the emissive slot of a group-3 material (the other slots the 1×1 defaults, the trilinear clamp sampler) and returns an ordinary `MaterialTexturesId`. Widenings needed for it, all visibility only: in `pbr/renderer.rs` the `PbrRenderer` fields `device`, `textures`, `materials`, the struct `TextureDefaults` and its fields `layout`, `white`, `flat_normal`, `white_data`, `clamp`, `fn material_bind_group` and `fn ensure_tex_pipelines` became `pub(crate)`; `displays/mod.rs` re-exports `DISPLAY_TEXTURE_SRGB_FORMAT`. `BackglassTexture` / `ScoreTexture` gained `update_on_owner` (the existing `update` without its unused context argument; `update` now calls it), because the table renderer's frame path holds a queue, not the `GpuContext`, and `sampled_view_is_srgb()`. On a device without `DownlevelFlags::VIEW_FORMATS` the textures are created exactly as before, `sampled_view()` is a plain Rgba8Unorm view, and the backbox shows no display (one stderr line; the PiP stays).
+
+**Rationale:** A CPU readback per change would stall the render thread on a GPU round trip and upload the same pixels back; binding the live texture costs nothing per frame and the bind group never needs rebuilding (the texture object lives as long as the display). Decoding in the sampler (rather than in a shader branch) keeps the forward shader unchanged and filters in linear light. A constant texture bound this way renders the same pixels as the image path within 1/255 (`kp115_impl_external_emissive_matches_the_image_path`).
+
+**Alternatives:** CPU readback into `create_material_textures` (rejected above); a second display texture in Rgba8UnormSrgb that the renderers draw into (the 5.3 renderers and their goldens are defined on display-encoded bytes); decoding in the forward shader (a per-material branch in the shared shader and a different filter space).
+
+## #115 KP-034 — Texture updates before the frame, under the submit lock
+
+**Decision:** `TableRenderer::update_backbox_displays(snap)` brings both textures up to date (score: the composed content of `snap.tick` or the override; translite: `snap.lamps`); each texture redraws, with its own submit on its creating queue, only when its content changed. Every playfield frame calls it before encoding the scene; the app (`present.rs` `encode_frame`) calls it first under the `gpu_lock` that serialises submits with the presenter threads' surface configures, so the frame's own call finds the same tick and lamps and does nothing (no second compose). The redraw is submitted before the frame's command buffer, on the same queue.
+
+**Rationale:** Submission order on one queue is what makes the frame sample the updated texture; an unlocked submit from the render thread could race a presenter thread's `Surface::configure`, which the lock exists to prevent.
+
+**Alternatives:** Updating inside `encode_displays` (after the scene is encoded; also correct by submission order, but the PiP-only path would then own the backbox update and the lock would be taken in the middle of encoding).
+
+## #115 KP-034 — PiP drawn only when needed; `show_pip` live through the menu state
+
+**Decision:** `filter_pip_routes(routes, show_pip, backbox)` keeps every dedicated route, every Playfield route, and a PiP route iff `show_pip` or its display is not on the backbox (`TableRenderer::backbox_shows_displays()`). So a display that is not on the backbox (no cabinet, a bundle `cabinet.glb` without the node or without UVs, a texture that could not be created, multi-monitor mode) keeps its PiP whatever `show_pip` says and is never invisible. `config.toml` `show_pip` (default false) reaches the render thread with the menu state it already receives (`AppSurfaces::set_menu_state` → `set_show_pip`, which re-filters every window's routes at once); `AppSetting::ShowPip` is `Live`. `AppConfig::topology_mode()` is unchanged: the PiP rectangles stay in the plan and are just not drawn. The Display panel row "Picture-in-picture" (`SettingRow::ShowPip`, before "Backglass PiP corner") toggles like the wireframe row in the menu state machine; in the egui view it is drawn with the generic `<` / `>` buttons, because the wireframe checkbox branch lives in `ui/view.rs`, outside this unit's paths.
+
+**Rationale:** SPEC §7.1 REQ-VIEW-002 makes the PiP layout an option, off by default, while the displays are on the backbox; hiding a PiP whose display has nowhere else to appear would lose the display. The menu state already carries the whole config to the render thread, so no new channel or thread wiring is needed.
+
+**Alternatives:** Dropping the PiP viewports from the topology plan when `show_pip` is off (a restart to change it, and multi-mode fallbacks would need their own rule); a separate share for `show_pip` (new wiring in `threads.rs`, outside this unit).
+
+## #115 KP-034 — `backbox_displays` defaults to true; how REQ-VIEW-003 is met
+
+**Decision:** `TableRenderOptions::backbox_displays` defaults to `true` (a manual `Default`; every other field as the derived default). `main.rs` sets it to `display_mode != Multi` (the display mode applies at the next start, so it is fixed for a run). With it off, or without a cabinet or displays, no texture or material is created and the cabinet draws are exactly those of KP-033, so frames are byte-identical to before (`kp115_impl_req_view_003_multi_mode_frame_is_unchanged`; the existing `req_cab_001_no_cabinet_keeps_the_draw_list`, `req_vis_004_unlit_table_matches_the_lights_only_path` and display goldens stay green). REQ-VIEW-003's "the playfield window ... draws no backbox" is met by the Cabinet camera's framing (REQ-CAM-004, which looks at the playfield only), not by skipping the backbox draw: this unit changes nothing in the Cabinet camera or in the backbox draw for multi mode; the dedicated backglass and score windows draw exactly what they drew.
+
+**Rationale:** The single-window machine view is the default presentation (REQ-VIEW-001/002), so every renderer that is not told otherwise should fill its backbox; only the app knows it runs in cabinet mode.
+
+**Alternatives:** Default `false` with the app turning it on (every other caller, tests and tools, would draw an empty backbox by default, contrary to REQ-VIEW-002); skipping the backbox draw in multi mode (redundant with the Cabinet camera and a frame change this unit must not make).
+
+## #115 KP-034 — KP-033 preset luma snapshots re-blessed (presets 1 and 3)
+
+**Decision:** `spec_kp033_support/snapshots/01_standard.pgm` and `03_full_machine.pgm` are re-blessed on lavapipe (`KP033_BLESS=1`); `10_left_three_quarter.pgm` is unchanged (mean |diff| 0.000: the backbox is out of that view). Blessed after the analytic backbox tests passed (`kp115_impl_backbox_gpu`: DMD lit/off outside max 0/255, ratio 76.42 vs texture 75.40; translite lamp and orientation; `backbox_shows_displays`).
+
+**Rationale:** The backbox now glows with the translite and the DMD, which is the change this unit makes. Measured against the old files (96×54 luma cells, 10×10 px each, from the failing run's frames): Standard mean |diff| 7.736/255, of which 7.653 lies inside the backbox box (cells x 36..59, y 6..21 = pixels 360..599 × 60..219 of the 960×540 frame, the backbox's projection plus one cell) and 0.082 outside it (max 3/255 per cell, 52 cells, the bloom halo of the lit translite: default options have bloom on); Full Machine mean 5.615/255, 5.550 inside (cells x 39..56, y 1..16) and 0.065 outside (max 4/255, 53 cells, bloom). No other region changed.
+
+**Alternatives:** Raising the snapshot tolerance (rejected, R10); rendering the snapshots with `backbox_displays = false` (rejected: the snapshots must show the default presentation).
+
+## #115 KP-034 (tester) — HDR ratio of the backbox DMD
+
+**Decision:** The test computes R_hdr like this. Render the grey box from the Standard preset (CameraRig after one simulated second, 960×540, no ball, empty routes) with the neutral post chain (`PostConfig::neutral()`: linear tone map, no bloom, motion blur or AA; exposure 0.5) and the score display overridden by an all-lit frame (every dot at drive 255) and an all-off frame (`DmdFrame::new`). Decode both 8-bit sRGB frames to linear. Take the Rec. 709 luma of the mean linear RGB over the visible display quad shrunk by 2 px. R_hdr is lit luma / off luma. The linear tone map and the exposure scale both means equally, so they cancel. The lit region must not clip (no channel at 255). R_tex is the same ratio for the whole image of `render_dmd_to_image` with the table's `DmdSpec` at 8 px per dot (1024×256), decoded sRGB → linear (#97). The assertion is |R_hdr − R_tex| / R_tex ≤ 0.10. The off texture mean is not 0 (unlit dots show `DMD_UNLIT_LEVEL`), so the brief's fallback does not apply. Beyond the brief, a checkerboard frame (dots with x + y even lit) gives Q = (half − off) / (lit − off), which must also match the texture's Q within 10 %. Q does not depend on the off level or on the texture resolution: it is exactly 0.5000 for the texture at 2, 4 and 8 px per dot. The test also prints, as a diagnostic only, the R and Q that a pipeline averaging the display-encoded bytes before decoding would show.
+**Rationale:** On a minified quad a pixel's linear radiance is the linear mean of the texels it covers, so in a linear pipeline both quotients carry over from the texture. R_tex depends on the reference resolution because the DMD renderer antialiases dot edges in encoded space (43.4 at 2 px/dot, 52.6 at 4, 63.5 at 8). The 8 px/dot render is closest to the ideal dot shape. Q is independent of that, so it is the sharper check.
+Measured on lavapipe (llvmpipe, Vulkan) against the Implementer's HEAD 246ae43:
+- visible quad 1182 px (1268 covered, bbox x 437..523, y 194..208), 800 px after erosion;
+- scene luma: lit 0.054778, off 0.001753, half 0.017282;
+- R_hdr = 31.26 and Q_hdr = 0.2929, against R_tex = 63.50 and Q_tex = 0.5000: 50.8 % and 41.4 % off;
+- the encoded-average diagnostic gives R = 35.2 and Q = 0.2895.
+
+The test fails. The numbers match a texture minified (mip-mapped or filtered) on display-encoded values before decoding, not a linear average.
+**Alternatives:** Only the plain ratio R (rejected: it is resolution-dependent and quantised near the off level, so on its own it would not separate a defect from a reference choice); per-channel ratios (rejected: the orange DMD's blue channel is about 1/255 when off); loosening the 10 % bound (rejected: R10, and Q shows the gap is systematic, not noise).
+
+## #115 KP-034 (tester) — Quad masks, the test translite and other measures
+
+**Decision:** Mask construction:
+- *Masks.* Every node of `TableVisuals.cabinet_meshes` is placed in the room by `room_from_cabinet() · model · position` and rasterised on the CPU through the same `PbrCamera` the frame was rendered with. Pixel centres sit at (x + 0.5, y + 0.5), with perspective-correct interpolation of the room point.
+- *Visible pixels.* A pixel of `cabinet.backbox.display` (or `.translite`) is visible when its depth is at least the nearest depth of every other node, less a relative 1e-5. The playfield glass is left out because it is see-through.
+- *Region bounds.* "Outside" means every pixel not in the visible quad grown by 1 px (Chebyshev). "Inside" means the visible quad shrunk by 2 px.
+- *Helpers.* The #114 tester's helpers (bundle builder, Region algebra, sRGB decode) are reused unchanged through `#[path]` from `spec_kp115_support/mod.rs`, not copied or edited.
+
+The orientation test uses a test translite: layer 0 is opaque white in its upper-left quadrant and black elsewhere, at the size of the grey box's own first layer so the aspect is unchanged. Layer 1 is mid grey (160), drawn `Over` through a full mask and lit by lamp 200, an index no grey-box lamp uses. The translite pixels are split into quarters by the sheet's centre in the room, the middle of the node's bounds: left = −x, up = +z. A guard asserts that the room's (−x, +z) corner projects up-left of the centre on screen, so the camera really sees the front.
+
+`backbox_shows_displays` reaches `(false, true)` with `backglass: None`. `(true, false)` cannot be built because `DisplayAssets::score` is not optional, so it is not tested. "Applied live" for `SettingRow::ShowPip` is checked through the existing public path: `changed_settings(old, new)` is non-empty after the toggle and every listed `AppSetting` has `timing() == ApplyTiming::Live`.
+
+Measured on lavapipe:
+- *DMD lit vs off:* outside the quad, max difference 0/255 and 0 px differ. Inside, mean 8-bit luma is 57.36 vs 5.77.
+- *Translite quarters (mean linear luma):* upper-left 0.743, upper-right 0.00072, lower-left 0.00404, lower-right 0.0. Upper-left over each other quarter is ≥ 183.
+- *Translite lamp on vs off:* 0 px differ outside. All 18494 px inside differ, with a mean luma difference of 78.3/255.
+- *Byte identity:* the backbox-off frame equals the displays-None frame (0 px) with the default and with the neutral post chain, with or without an override. The no-cabinet frame is identical for `backbox_displays` true and false. The control (on vs off) differs by 95130 px (default post).
+- *Cabinet camera:* 0 px differ.
+- *Redraw:* re-rendering, or re-setting the same override, changes 0 px. The checkerboard override changes 1182 px, and going back restores the frame byte for byte.
+**Rationale:** The mask comes from the same public geometry the renderer is pinned to use, so it does not depend on the implementation. The depth test keeps out pixels the speaker-panel window edge hides, since the display quad is recessed 5 mm. The translite split by room geometry, not by the mesh UVs, makes the upright check independent of the UV convention it verifies.
+**Alternatives:** The #114 `placements` (rejected: the pinned `room_from_cabinet()` is exact); UV-based quarters (rejected: circular); reading the implementation's timing tables (rejected: black-box role).
+
+## #115 KP-034 (fix 1) — Linear-light mips for the backbox display textures
+
+**Decision:** `BackglassTexture::new_linear_mips` and `ScoreTexture::new_linear_mips` (same arguments and errors as `new`) build a texture whose mip levels 1.. are linear-light averages; `linear_mips()` reports it on both types. `new` is unchanged (encoded-space integer mips, #97). The linear generator uses the view-format route: one single-level `Rgba8UnormSrgb` view per level, the source level bound through its sRGB view (`textureLoad` returns hardware-decoded linear values) and the destination level rendered through its sRGB view (the hardware encodes on write). The shader (`MIP_LINEAR_WGSL`) uses the same `axis_weights` as `MIP_WGSL` (same footprints and weights, odd-side rule included) in `f32`, normalising each axis by its own divisor; alpha is not converted by the hardware and is averaged as stored. Level 0 is untouched (display-encoded bytes from the renderers). Without `DownlevelFlags::VIEW_FORMATS` the sRGB level views are not created and `new_linear_mips` falls back to encoded mips (`linear_mips()` false); the backbox shows no display on such an adapter anyway. The two backbox creation sites in `pin_app` (`orchestrator/view/displays.rs`) use `new_linear_mips`; the PiP renderers do not use these textures.
+
+**Rationale:** The backbox samples the textures through `sampled_view()` (sRGB), so the sampler filters in linear light, but the mip chain averaged the encoded bytes, which darkens any mixed area: a 50 % lit checkerboard reduced to byte 128 (0.216 linear) instead of 0.5 linear (byte 187 or 188). Measured on lavapipe, `req_view_002_dmd_hdr_ratio_matches_texture_ratio` (Standard preset, 960×540, quad about 86×14 px for a 1024×256 texture): before Q_hdr 0.2929, R_hdr 31.255 against Q_tex 0.5000, R_tex 63.501 (50.8 % and 41.4 % off); after Q_hdr 0.5014 (0.29 % off), R_hdr 59.644 (6.07 % off). The remaining 6 % on R is within the test's 10 %; its cause was not isolated (R_tex itself varies with the level-0 resolution, 43.4 / 52.6 / 63.5 at 2 / 4 / 8 px per dot, and the dark off level is sensitive to one encoding step), so the stop condition of the brief did not apply. Hardware decode and encode are exact or within the format's conversion tolerance and need no hand-written transfer functions. Making it opt-in keeps every #97 test, golden and the PiP byte-identical. The KP-033 preset luma snapshots did not need re-blessing: against the committed files, mean |diff| 0.077/255 (Standard), 0.057/255 (Full Machine), 0.000/255 (Left Three-Quarter), all far inside the 3/255 lavapipe tolerance, so the snapshot files are unchanged and the per-region split was not needed.
+
+**Alternatives:** Changing the default mip generator for every display (rejected: it changes the #97 goldens and the PiP, and the #97 tests assert the encoded behaviour); compensating with the emissive scale (rejected: the error depends on content and minification, R7); reading the textures back to the CPU to build mips (rejected: a per-frame readback costs far more than a GPU pass, R4 spirit); hand-decoding sRGB in the shader on `Rgba8Unorm` views (not needed: the view-format route works on lavapipe, and the textures already list the sRGB view format); a compute-shader generator (rejected: `Rgba8UnormSrgb` is not a storage format, so it would need hand encoding).
+
+## #115 KP-034 (merge main) — scene.rs conflict resolution and the `backbox` field name clash
+
+**Decision:** The one textual conflict in `crates/pin_app/src/orchestrator/view/scene.rs` keeps both blocks in this order: the pre-existing table meshes (static draws and the #108 part draws), the ball and mark meshes, the room, then the cabinet (`cabinet_draws`), then main's generated bats and `parts.finish(...)`, then the #115 `BackboxDisplays` block. The semantic clash the textual merge left behind: main's #108 added a `TableRenderer::backbox: Option<BackboxDraw>` field (the `[backbox]` scene composited into the 2D backglass, Subphase 5.5), and #115 had a `TableRenderer::backbox: BackboxDisplays` field (the textures on the 3D backbox quads). Both were in the struct and the constructor, so the tree did not compile. The #115 field and its local are renamed to `backbox_displays`. Every `self.backbox` use in the #115 methods (`backbox_shows_displays`, `update_backbox_displays`, `backbox_redraw_counts`) now reads `self.backbox_displays`. Main's `backbox` field, `has_backbox()` and the backglass-composite path are unchanged.
+
+Checks on the merged order:
+- (a) The cabinet is still uploaded after every pre-existing mesh. Main's generated bats come after it, which is main's own choice ("every earlier mesh keeps its id"). `BackboxDisplays` uploads no mesh and creates only textures and materials, after everything else.
+- (b) `cabinet_draws()` still pushes one `CabinetDraw` per uploaded `cabinet_meshes` node, with its name. The rebind looks up `cabinet.backbox.translite` and `cabinet.backbox.display` by name (`position(|c| c.name == name)`), not by index.
+- (c) Cabinet draws are not part draws. `PartDraws` holds only table meshes with a `parts.binding` and generated bats, so the backbox quads are never animated as parts. The button nodes still move through `CabinetMotion`, and `spec_kp033_buttons` passes.
+- (d) `update_backbox_displays` still runs in `encode_playfield`, before the frame that samples the textures is encoded. The constructor-end `queue.submit([])` added by #438 runs after `BackboxDisplays::new`, so it also flushes the display textures' initial uploads. No submit was added.
+- (e) With no cabinet, no displays, or `backbox_displays = false`, the block yields `BackboxDisplays::default()` and changes no draw. The byte-identity tests pass.
+
+**Rationale:** Renaming the #115 field is the smallest edit that keeps both behaviours. The brief owns only the #115 parts of scene.rs, and main's field is used by main's code in four places.
+
+**Alternatives:**
+- Rename main's field: rejected, because that is main's code from another unit.
+- Merge both into one struct: rejected as a larger change with no behavioural gain.
+
+## #115 KP-034 (merge main) — KP-033 preset snapshots 01 and 03 re-blessed on the merged tree
+
+**Decision:** `crates/pin_app/tests/spec_kp033_support/snapshots/01_standard.pgm` and `03_full_machine.pgm` are re-blessed on lavapipe (llvmpipe, LLVM 20.1.2, 256 bits). The command was `xvfb-run -a env WGPU_BACKEND=vulkan PIN_REQUIRE_GPU=1 KP033_BLESS=1 cargo test -p pin_app --features gpu-tests --test spec_kp033_view -- req_view_001_req_cam_001_preset_luma_snapshots`. It ran after every analytic check of `spec_kp033_view`, `kp033_whole_machine_gpu`, `spec_kp115_backbox_gpu`, `kp115_impl_backbox_gpu` and the kp027 suites had passed on the merged tree.
+
+The bless also rewrites `10_left_three_quarter.pgm`. That file differs from main's by 3 cells of 5184 (mean 0.001/255, max 2), and the backbox is not in that view, so main's file is put back unchanged.
+
+Measured against main's blessed files (`git show origin/main:<path>`, 96×54 luma cells). The box is the backbox projection plus one cell, as in the earlier #115 entry "KP-033 preset luma snapshots re-blessed (presets 1 and 3)". Each "contribution" is that region's summed |diff| divided by all 5184 cells, so the two add up to the whole-frame mean.
+
+| Snapshot | Box (cells) | Whole frame | Inside, contribution | Inside, mean over its cells | Outside, contribution | Outside, mean over its cells |
+|---|---|---|---|---|---|---|
+| Standard | x 36..59, y 6..21 | 7.666/255 | 7.579 | −102.3 signed, 384 cells | 0.087 | 0.094 |
+| Full Machine | x 39..56, y 1..16 | 5.560/255 | 5.494 | −98.9 signed, 288 cells | 0.065 | 0.069 |
+
+Outside the box, Standard has 389 changed cells with a maximum of 3/255, and Full Machine has 265 with a maximum of 5/255. All of these lie in a halo around the backbox (Standard cells x 25..70, y 0..40; Full Machine x 26..69, y 0..31) and are darker by 1–5. That is the bloom halo of main's brighter unlit glTF translite, which is gone now that the quad shows the dark-ground translite and DMD.
+
+Cross-check against #115's pre-merge files (efe7190): inside the box the new files differ by only 0.077 (Standard) and 0.057 (Full Machine) contribution. So the backbox matches #115's earlier result, and everything outside it matches main.
+
+**Rationale:** The change is confined to the backbox quads and their bloom halo, which is the change #115 makes (REQ-VIEW-002). Floor art, parts, bats and cluster lighting are unchanged against main.
+
+**Alternatives:**
+- Keep #115's pre-merge files: rejected, because they predate main's floor art and parts (outside differences up to 64/255).
+- Keep main's files: rejected, because they predate the lit backbox.

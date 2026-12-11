@@ -469,7 +469,7 @@ fn ui_scale_settings_row() {
     let budget = pos(|r| matches!(r, SettingRow::DecodedAudioBudget));
     assert_eq!(scale, score + 1);
     assert_eq!(budget, scale + 1);
-    assert_eq!(SettingRow::DISPLAY.len(), 13);
+    assert_eq!(SettingRow::DISPLAY.len(), 14);
 
     let r = SettingRow::UiScale.range().expect("a range");
     assert!(
