@@ -367,6 +367,13 @@ pub struct MachineFrame {
     pub left_side: ([f32; 3], [f32; 3]),
     /// Axis-aligned box `(min, max)` of the right cabinet side panel.
     pub right_side: ([f32; 3], [f32; 3]),
+    /// The lockdown bar's rear top edge: the two end points (left, right)
+    /// of the horizontal line along room x at the bar's top height
+    /// (`front_top`, the body's front top) and `lockdown_bar.depth` behind
+    /// the body's front face, across the body width. The playfield is seen
+    /// over this line from the player's side (docs/DECISIONS.md "#114
+    /// KP-033 — Presets see the playfield over the lockdown bar").
+    pub front_rim: [[f32; 3]; 2],
 }
 
 /// `v` when it is finite and positive, `default` otherwise.
@@ -427,6 +434,7 @@ impl MachineFrame {
         let rear_h = positive_or(c.body.rear_height, 605.0);
         let wall = positive_or(c.body.wall_thickness, 19.0) * mm;
         let bar_h = finite_or(c.body.lockdown_bar.height, 20.0).max(0.0);
+        let bar_d = positive_or(c.body.lockdown_bar.depth, 64.0) * mm;
         let rail_h = finite_or(c.body.side_rail.height, 15.0).max(0.0);
         let offset_x = finite_or(c.mount.offset_x, 0.0).clamp(-2000.0, 2000.0) * mm;
         let inset = finite_or(c.mount.inset, 30.0).clamp(0.0, 2000.0);
@@ -502,9 +510,17 @@ impl MachineFrame {
             [sd_x0 + sd_w, bb_y0, sd_z0 + sd_h],
             [sd_x0, bb_y0, sd_z0 + sd_h],
         ];
+        // The bar's rear top edge, across the body (the bar spans the
+        // interior; the body width is a superset), never behind the body.
+        let rim_y = (body_front_y + bar_d).min(body_rear_y);
+        let front_rim = [
+            [-0.5 * body_w - offset_x, rim_y, front_top],
+            [0.5 * body_w - offset_x, rim_y, front_top],
+        ];
         let clean = |v: f64| if v.is_finite() { v as f32 } else { 0.0 };
         let b32 = |b: (V3, V3)| (b.0.map(clean), b.1.map(clean));
         MachineFrame {
+            front_rim: front_rim.map(|p| p.map(clean)),
             room_from_table: m,
             plan,
             cabinet_box: b32(cabinet_box),
@@ -542,6 +558,41 @@ impl MachineFrame {
     /// The playfield's unit normal (table +z) in the room.
     fn normal(&self) -> V3 {
         v_norm(m_dir(&self.room_from_table, [0.0, 0.0, 1.0])).unwrap_or([0.0, 0.0, 1.0])
+    }
+
+    /// The `(y, z)` (room, m) of the lockdown bar's rear top edge
+    /// ([`MachineFrame::front_rim`]; it runs along room x).
+    fn rim_yz(&self) -> [f64; 2] {
+        [
+            f64::from(self.front_rim[0][1]),
+            f64::from(self.front_rim[0][2]),
+        ]
+    }
+
+    /// The rule point of the lockdown-bar rule (room): the plan centreline
+    /// at [`RIM_RULE_FRACTION`] of the plan length from the front edge.
+    fn rim_rule_point(&self) -> V3 {
+        let (lo, hi, l) = self.plan64();
+        self.room([0.5 * (lo[0] + hi[0]), lo[1] + RIM_RULE_FRACTION * l, 0.0])
+    }
+
+    /// The angle (deg above horizontal, in the room's y–z plane) of the
+    /// line from the rule point ([`Self::rim_rule_point`]) over the bar's
+    /// rear top edge: an eye on the player's side sees the rule point (and
+    /// every playfield point beyond it) over the bar exactly when its sight
+    /// line to the rule point is steeper than this. `None` when the rule
+    /// point is under or in front of the edge (no eye on the player's side
+    /// sees it) or the edge is not above it (nothing to clear).
+    fn rim_angle_deg(&self) -> Option<f64> {
+        let [ry, rz] = self.rim_yz();
+        let p = self.rim_rule_point();
+        let (dy, dz) = (p[1] - ry, rz - p[2]);
+        if dy > 0.0 && dz > 0.0 {
+            let a = libm::atan2(dz, dy).to_degrees();
+            a.is_finite().then_some(a)
+        } else {
+            None
+        }
     }
 
     /// The table-plane rest point of the ball-following presets: the
@@ -746,6 +797,14 @@ struct PresetDef {
     fov_deg: f64,
     keep: KeepSet,
     align: Align,
+    /// The lockdown-bar rule ([`MachineFrame::rim_angle_deg`]): `None` for
+    /// the presets it does not cover (Full Machine, Backbox Showcase) and
+    /// for views along the playfield normal; otherwise the angle (deg) by
+    /// which the centre ray of the view may be shallower than the line from
+    /// the rule point over the bar's rear top edge (negative: steeper by
+    /// that much). It sets the floor of the view's pitch
+    /// ([`preset_view`]).
+    rim_deg: Option<f64>,
 }
 
 const fn room_def(
@@ -754,12 +813,14 @@ const fn room_def(
     fov_deg: f64,
     keep: KeepSet,
     align: Align,
+    rim_deg: Option<f64>,
 ) -> PresetDef {
     PresetDef {
         view: ViewDir::Room { yaw_deg, pitch_deg },
         fov_deg,
         keep,
         align,
+        rim_deg,
     }
 }
 
@@ -767,30 +828,129 @@ const fn room_def(
 /// distance (and lateral and vertical position) is not stored: the fit
 /// solver derives it per machine and aspect from the keep-set.
 const PRESET_DEFS: [PresetDef; 12] = [
-    room_def(0.0, 30.0, 42.0, KeepSet::PlayfieldBackbox, Align::Centre),
-    room_def(0.0, 20.0, 40.0, KeepSet::PlayfieldScore, Align::Centre),
-    room_def(0.0, 16.0, 36.0, KeepSet::Machine, Align::Centre),
-    room_def(0.0, 58.0, 38.0, KeepSet::Playfield, Align::Top),
+    room_def(
+        0.0,
+        30.0,
+        44.0,
+        KeepSet::PlayfieldBackbox,
+        Align::Centre,
+        Some(16.5),
+    ),
+    room_def(
+        0.0,
+        20.0,
+        58.0,
+        KeepSet::PlayfieldScore,
+        Align::Centre,
+        Some(20.5),
+    ),
+    room_def(0.0, 16.0, 36.0, KeepSet::Machine, Align::Centre, None),
+    room_def(0.0, 66.0, 38.0, KeepSet::Playfield, Align::Top, Some(7.5)),
     PresetDef {
         view: ViewDir::PlayfieldNormal,
         fov_deg: 34.0,
         keep: KeepSet::Playfield,
         align: Align::Top,
+        rim_deg: None,
     },
-    room_def(0.0, 42.0, 30.0, KeepSet::Playfield, Align::Top),
-    room_def(0.0, 45.0, 44.0, KeepSet::FlipperZone, Align::Follow),
-    room_def(0.0, 62.0, 44.0, KeepSet::FollowRing, Align::Follow),
-    room_def(0.0, 48.0, 48.0, KeepSet::FollowHalf, Align::Follow),
-    room_def(32.0, 30.0, 40.0, KeepSet::PlayfieldLeftSide, Align::Centre),
+    room_def(0.0, 42.0, 30.0, KeepSet::Playfield, Align::Top, Some(7.5)),
+    room_def(
+        0.0,
+        45.0,
+        44.0,
+        KeepSet::FlipperZone,
+        Align::Follow,
+        Some(-2.0),
+    ),
+    room_def(
+        0.0,
+        62.0,
+        44.0,
+        KeepSet::FollowRing,
+        Align::Follow,
+        Some(4.0),
+    ),
+    room_def(
+        0.0,
+        48.0,
+        48.0,
+        KeepSet::FollowHalf,
+        Align::Follow,
+        Some(-2.0),
+    ),
+    room_def(
+        32.0,
+        30.0,
+        46.0,
+        KeepSet::PlayfieldLeftSide,
+        Align::Centre,
+        Some(8.0),
+    ),
     room_def(
         -32.0,
         30.0,
-        40.0,
+        46.0,
         KeepSet::PlayfieldRightSide,
         Align::Centre,
+        Some(8.0),
     ),
-    room_def(0.0, 6.0, 40.0, KeepSet::BackboxTopThird, Align::Centre),
+    room_def(
+        0.0,
+        6.0,
+        40.0,
+        KeepSet::BackboxTopThird,
+        Align::Centre,
+        None,
+    ),
 ];
+
+/// Fraction of the plan length, from its front edge, from which on the
+/// presets of the lockdown-bar rule see the playfield over the bar (#114
+/// fix 1; nearer the front edge the playfield is under the bar).
+const RIM_RULE_FRACTION: f64 = 0.10;
+
+/// Largest pitch (deg below horizontal) the lockdown-bar floor gives a
+/// room view.
+const MAX_RIM_PITCH_DEG: f64 = 80.0;
+
+/// The clearance (m) by which the raise step of the lockdown-bar rule
+/// ([`rim_raise`]) passes the sight line to the rule point above the bar's
+/// rear top edge.
+const RIM_CLEARANCE_M: f64 = 0.010;
+
+/// The view direction of `def` on `frame`: its row's, with the pitch of a
+/// room view raised to the lockdown-bar floor when [`PresetDef::rim_deg`]
+/// is set. The floor is the pitch whose centre ray, seen in the room's
+/// vertical y–z plane (the bar's edge runs along x), is `rim_deg` shallower
+/// than the line over the bar ([`MachineFrame::rim_angle_deg`]): `tan α =
+/// tan(pitch) / cos(yaw)`. Capped at [`MAX_RIM_PITCH_DEG`] (never below the
+/// row's pitch). Closed form; depends only on the frame, so a rig's view
+/// direction is constant.
+fn preset_view(frame: &MachineFrame, def: &PresetDef) -> ViewDir {
+    match (def.view, def.rim_deg, frame.rim_angle_deg()) {
+        (ViewDir::Room { yaw_deg, pitch_deg }, Some(rim), Some(theta)) => {
+            let alpha = (theta - rim).clamp(0.0, MAX_RIM_PITCH_DEG);
+            let floor =
+                libm::atan(libm::tan(alpha.to_radians()) * libm::cos(yaw_deg.to_radians()).abs())
+                    .to_degrees();
+            let floor = floor.min(MAX_RIM_PITCH_DEG);
+            ViewDir::Room {
+                yaw_deg,
+                pitch_deg: if floor.is_finite() {
+                    pitch_deg.max(floor)
+                } else {
+                    pitch_deg
+                },
+            }
+        }
+        (v, _, _) => v,
+    }
+}
+
+/// The camera basis of `def` on `frame` ([`preset_view`]).
+fn preset_basis(frame: &MachineFrame, def: &PresetDef) -> Basis {
+    Basis::of(frame, preset_view(frame, def))
+}
 
 /// A right-handed camera basis: forward `f`, right `r`, up `u` (room).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1321,7 +1481,7 @@ fn desktop_pose(
     at: &FollowAt,
     eye: Option<V3>,
 ) -> Pose {
-    let b = Basis::of(frame, def.view);
+    let b = preset_basis(frame, def);
     let pts = keep_points(frame, def.keep, at, Some(f64::from(aspect)));
     let eye = eye.unwrap_or_else(|| desktop_eye(frame, def, aspect, at));
     let dist = mean_depth(pts.as_slice(), eye, b.f);
@@ -1330,7 +1490,7 @@ fn desktop_pose(
 
 /// The fitted eye of a desktop preset (`f64`).
 fn desktop_eye(frame: &MachineFrame, def: &PresetDef, aspect: f32, at: &FollowAt) -> V3 {
-    let b = Basis::of(frame, def.view);
+    let b = preset_basis(frame, def);
     let pts = keep_points(frame, def.keep, at, Some(f64::from(aspect)));
     let cabinet = box_corners(&frame.cabinet_box);
     let backbox = box_corners(&frame.backbox_box);
@@ -1348,10 +1508,184 @@ fn desktop_eye(frame: &MachineFrame, def: &PresetDef, aspect: f32, at: &FollowAt
         frame.room(follow_aim(def.keep, at)),
         &[&cabinet, &backbox],
     );
-    if def.keep != KeepSet::FollowRing {
+    let solids: [&[V3]; 2] = [&cabinet, &backbox];
+    let eye = if def.keep == KeepSet::FollowRing {
+        follow_close_exclusion(frame, &b, lens, at, eye, &solids)
+    } else {
+        eye
+    };
+    if def.rim_deg.is_none() {
         return eye;
     }
-    follow_close_exclusion(frame, &b, lens, at, eye, &[&cabinet, &backbox])
+    // The lockdown-bar rule (#114 fix 1): Follow Close also keeps the
+    // backbox excluded while it rises.
+    let rule = frame.room([0.0, rim_rule_y(frame, def.keep, at), 0.0]);
+    let target = match def.align {
+        Align::Centre => RimTarget {
+            rule,
+            centre: None,
+            keep_out: None,
+        },
+        Align::Follow => RimTarget {
+            rule,
+            centre: Some(frame.room(follow_aim(def.keep, at))),
+            keep_out: (def.keep == KeepSet::FollowRing).then_some(&backbox),
+        },
+        Align::Top => return eye,
+    };
+    rim_raise(frame, &b, lens, pts.as_slice(), eye, target)
+}
+
+/// The table y of the nearest playfield point of the keep-set of `keep`
+/// that the lockdown-bar rule covers (#114 fix 1): the keep-set's nearest
+/// plan y (the flipper zone's or the whole playfield's front edge, the near
+/// edge of Follow Close's ring or of Follow Wide's strip, or the tracked
+/// ball when it is nearer), never nearer than [`RIM_RULE_FRACTION`] of the
+/// plan length from the front edge. Seen over the bar, every keep-set
+/// playfield point beyond it and the ball (which is above the playfield)
+/// are seen too.
+fn rim_rule_y(frame: &MachineFrame, keep: KeepSet, at: &FollowAt) -> f64 {
+    let (lo, hi, l) = frame.plan64();
+    let rule = lo[1] + RIM_RULE_FRACTION * l;
+    let ball_y = at.ball.map_or(f64::INFINITY, |b| b[1]);
+    let near = match keep {
+        KeepSet::FollowRing => (at.s[1] - f64::from(FOLLOW_CLOSE_RADIUS_M)).min(ball_y),
+        KeepSet::FollowHalf => {
+            let half = 0.5 * l;
+            (at.s[1] - 0.5 * half)
+                .clamp(lo[1], hi[1] - half)
+                .min(ball_y)
+        }
+        _ => lo[1],
+    };
+    if near.is_finite() {
+        near.max(rule)
+    } else {
+        rule
+    }
+}
+
+/// Lowest NDC height to which the raise step of the lockdown-bar rule moves
+/// a following preset's follow point (REQ-CAM-005: the ball stays in the
+/// central 50 %, with headroom for the smoothing lag).
+const RIM_FOLLOW_MAX_LOWER_NDC: f64 = 0.25;
+
+/// What the raise step of the lockdown-bar rule ([`rim_raise`]) clears and
+/// respects.
+#[derive(Clone, Copy, Debug)]
+struct RimTarget<'a> {
+    /// The room point to see over the bar's rear top edge.
+    rule: V3,
+    /// A following preset's aim, kept at NDC y ≥
+    /// −[`RIM_FOLLOW_MAX_LOWER_NDC`].
+    centre: Option<V3>,
+    /// Backbox corners kept at or above NDC y [`BACKBOX_EXCLUSION_NDC`]
+    /// (Follow Close).
+    keep_out: Option<&'a [V3; 8]>,
+}
+
+/// Longest back-off (m) of the raise step of the lockdown-bar rule.
+const RIM_MAX_BACK_OFF_M: f64 = 2.0;
+
+/// The raise step of the lockdown-bar rule (#114 fix 1): when `eye` does
+/// not see the room point `target.rule` over the bar's rear top edge with
+/// [`RIM_CLEARANCE_M`], move it up along the view's up axis (the keep-set
+/// moves down the frame) by the distance `t` that clears the edge, after
+/// backing it off along the view direction by the smallest distance `d` that
+/// leaves room for that raise:
+///
+/// * every point of `pts` stays inside the margin (`t` is at most the
+///   vertical slack the keep-set leaves, which grows by `k_y·d`);
+/// * with `centre` (a following preset's aim), `centre` projects at NDC y
+///   ≥ −[`RIM_FOLLOW_MAX_LOWER_NDC`];
+/// * with `keep_out` (Follow Close's backbox corners), every corner in
+///   front of the eye stays at or above NDC y [`BACKBOX_EXCLUSION_NDC`];
+/// * `d` is at most [`RIM_MAX_BACK_OFF_M`]; when no `d` in range clears
+///   the edge, the eye only rises by what the slack allows at `d = 0`.
+///
+/// Backing off and rising keep the near-plane clearance of the fit. Closed
+/// form (each bound is linear in `d`); idempotent (an eye that clears is
+/// returned unchanged); `eye` itself for non-finite results.
+fn rim_raise(
+    frame: &MachineFrame,
+    b: &Basis,
+    lens: Lens,
+    pts: &[V3],
+    eye: V3,
+    target: RimTarget<'_>,
+) -> V3 {
+    let RimTarget {
+        rule,
+        centre,
+        keep_out,
+    } = target;
+    let [ry, rz] = frame.rim_yz();
+    let rz = rz + RIM_CLEARANCE_M;
+    let (dy, dz) = (rule[1] - ry, rz - rule[2]);
+    let len = libm::sqrt(dy * dy + dz * dz);
+    if !(dy > 0.0 && dz > 0.0 && len.is_finite()) {
+        return eye;
+    }
+    // Unit normal (y, z) of the sight line from `rule` over the edge
+    // (raised by the clearance), toward the eyes that see over it.
+    let n = [dz / len, dy / len];
+    let gap = n[0] * (eye[1] - ry) + n[1] * (eye[2] - rz);
+    let rate = n[0] * b.u[1] + n[1] * b.u[2];
+    if !(gap < 0.0 && rate > 1e-9) {
+        return eye;
+    }
+    // The raise needed after backing off by d: a0 + a1·d.
+    let a0 = -gap / rate;
+    let a1 = (n[0] * b.f[1] + n[1] * b.f[2]) / rate;
+    let ky = (1.0 - lens.margin) * lens.tan_half;
+    let (eu, ef) = (v_dot(eye, b.u), v_dot(eye, b.f));
+    // The largest raise the bounds allow after backing off by d: each is
+    // B0 + B1·d.
+    let mut slack = f64::INFINITY;
+    for p in pts {
+        slack = slack.min(v_dot(*p, b.u) + ky * (v_dot(*p, b.f) - ef) - eu);
+    }
+    let mut bounds = [(f64::INFINITY, 0.0); 10];
+    bounds[0] = (slack.max(0.0), ky);
+    if let Some(c) = centre {
+        let k = RIM_FOLLOW_MAX_LOWER_NDC * lens.tan_half;
+        let c0 = v_dot(c, b.u) - eu + k * (v_dot(c, b.f) - ef);
+        bounds[1] = (c0.max(0.0), k);
+    }
+    if let Some(backbox) = keep_out {
+        // Each backbox corner in front stays at or above NDC y
+        // BACKBOX_EXCLUSION_NDC.
+        let ex = BACKBOX_EXCLUSION_NDC * lens.tan_half;
+        for (slot, q) in bounds[2..].iter_mut().zip(backbox.iter()) {
+            let depth = v_dot(*q, b.f) - ef;
+            if depth > 0.0 {
+                *slot = ((v_dot(*q, b.u) - eu - ex * depth).max(0.0), -ex);
+            }
+        }
+    }
+    // Smallest d in [0, max] with a0 + a1·d ≤ B0 + B1·d for every bound.
+    let (mut lo, mut hi) = (0.0f64, RIM_MAX_BACK_OFF_M);
+    for (b0, b1) in bounds {
+        let (gap0, gain) = (b0 - a0, b1 - a1);
+        if gain > 0.0 {
+            lo = lo.max(-gap0 / gain);
+        } else if gain < 0.0 {
+            hi = hi.min(gap0 / -gain);
+        } else if gap0 < 0.0 {
+            hi = -1.0;
+        }
+    }
+    let (d, t) = if lo <= hi {
+        (lo, a0 + a1 * lo)
+    } else {
+        (0.0, bounds.iter().fold(a0, |t, b| t.min(b.0)))
+    };
+    let out = v_add(eye, v_add(v_scale(b.f, -d), v_scale(b.u, t.max(0.0))));
+    if out.iter().all(|v| v.is_finite()) {
+        out
+    } else {
+        eye
+    }
 }
 
 /// Follow Close keeps the backbox out of frame (REQ-CAM-001 #8) while the
@@ -2156,7 +2490,7 @@ impl CameraRig {
             self.follow_eye = desired;
             return;
         }
-        let b = Basis::of(&self.frame, def.view);
+        let b = preset_basis(&self.frame, def);
         let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
         let aspect = f64::from(self.aspect);
         // Screen displacement of moving the eye by `v` from `e0`.
@@ -2203,7 +2537,7 @@ impl CameraRig {
         if !self.preset.is_following() {
             return;
         }
-        let b = Basis::of(&self.frame, def.view);
+        let b = preset_basis(&self.frame, def);
         let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
         let aspect = f64::from(self.aspect);
         let ball = self.frame.room(ball);
@@ -2658,7 +2992,7 @@ mod rig_tests {
     fn screen_shift_measures_motion() {
         let f = frame(DEFAULT_PLAN, 6.5);
         let def = CameraPreset::FollowClose.def().unwrap();
-        let b = Basis::of(&f, def.view);
+        let b = preset_basis(&f, def);
         let t = libm::tan(0.5 * def.fov_deg.to_radians());
         let e = desktop_eye(&f, def, 16.0 / 9.0, &FollowAt::rest(&f));
         assert!(screen_shift(&f, &b, t, 16.0 / 9.0, e, e) < 1e-12);
@@ -2730,7 +3064,8 @@ mod rig_tests {
         /// settled Follow Close eye for a ball anywhere on a standard plan,
         /// at aspects 9:16 .. 2.4: the ball and its 300 mm ring inside NDC
         /// ±0.97 in front of the eye, the follow point centred across and
-        /// at most at NDC y 0.45 (never below the centre), every backbox
+        /// at NDC y −0.25 ..= 0.45 (below the centre only by the
+        /// lockdown-bar raise of #114 fix 1), every backbox
         /// corner in front of the eye at or above NDC y 0.92, and the
         /// cabinet and backbox clear of the eye.
         #[test]
@@ -2750,7 +3085,7 @@ mod rig_tests {
             let at = FollowAt { s: [ball[0], ball[1]], z: ball[2], ball: Some(ball), v: [0.0; 2] };
             let def = CameraPreset::FollowClose.def().unwrap();
             let eye = desktop_eye(&f, def, aspect, &at);
-            let b = Basis::of(&f, def.view);
+            let b = preset_basis(&f, def);
             let t = libm::tan(0.5 * def.fov_deg.to_radians());
             let a = f64::from(aspect);
             for p in keep_points(&f, KeepSet::FollowRing, &at, None).as_slice() {
@@ -2759,7 +3094,13 @@ mod rig_tests {
             }
             let c = ndc(&b, t, a, eye, f.room(ball));
             prop_assert!(c[0].abs() < 1e-9, "follow point across {}", c[0]);
-            prop_assert!(c[1] >= -1e-9 && c[1] <= FOLLOW_CLOSE_MAX_LOWER_NDC + 1e-9, "follow point at {}", c[1]);
+            // Below the centre only by the lockdown-bar raise (#114 fix 1),
+            // at most RIM_FOLLOW_MAX_LOWER_NDC: inside the central 50 %.
+            prop_assert!(
+                c[1] >= -RIM_FOLLOW_MAX_LOWER_NDC - 1e-9 && c[1] <= FOLLOW_CLOSE_MAX_LOWER_NDC + 1e-9,
+                "follow point at {}",
+                c[1]
+            );
             for q in box_corners(&f.backbox_box) {
                 let n = ndc_of(&b, t, a, eye, q);
                 prop_assert!(n.is_none_or(|n| n[1] >= BACKBOX_EXCLUSION_NDC - 1e-9), "backbox corner at {:?}", n);
@@ -2801,7 +3142,7 @@ mod rig_tests {
         for aspect in [16.0f32 / 9.0, 9.0 / 16.0] {
             let mut rig = CameraRig::new(f, CameraPreset::FollowClose, aspect);
             let def = CameraPreset::FollowClose.def().unwrap();
-            let b = Basis::of(&f, def.view);
+            let b = preset_basis(&f, def);
             let t = libm::tan(0.5 * def.fov_deg.to_radians());
             rig.follow.target = [0.1, 1.05, 0.0135];
             rig.follow.ball = Some(rig.follow.target);
@@ -2952,6 +3293,271 @@ mod rig_tests {
                 a.eye,
                 b.eye
             );
+        }
+    }
+}
+
+#[cfg(test)]
+mod rim_tests {
+    //! Unit and property tests of the lockdown-bar rule (#114 fix 1,
+    //! REQ-CAM-001, REQ-VIEW-001): the machine frame's rim, the pitch
+    //! floor and the raise step.
+    use super::*;
+    use proptest::prelude::*;
+
+    fn presets() -> Vec<(&'static str, CabinetGeometry)> {
+        pin_core::schema::cabinet::preset_ids()
+            .iter()
+            .map(|id| (*id, CabinetGeometry::preset(id).unwrap()))
+            .collect()
+    }
+
+    const PLAN: ([f32; 2], [f32; 2]) = ([0.0, 0.0], [0.514, 1.07]);
+
+    fn tgt(rule: V3, centre: Option<V3>) -> RimTarget<'static> {
+        RimTarget {
+            rule,
+            centre,
+            keep_out: None,
+        }
+    }
+
+    /// REQ-CAM-001 / REQ-VIEW-001: `front_rim` is the lockdown bar's rear
+    /// top edge of the cabinet geometry within 1 mm: `lockdown_bar.depth`
+    /// behind the body's front face (which is `mount.inset` in front of the
+    /// playfield's front edge at room y = 0), at the bar's top height
+    /// relative to the playfield's front edge (room z 0.80), across the
+    /// body width centred on `−mount.offset_x`.
+    #[test]
+    fn req_cam_001_front_rim_matches_the_geometry() {
+        for (id, c) in presets() {
+            let f = MachineFrame::from_table(PLAN, 6.5, &c);
+            let mm = 0.001;
+            let inset = f64::from(c.mount.inset);
+            let y = (f64::from(c.body.lockdown_bar.depth) - inset) * mm;
+            let z = 0.80
+                + (c.lockdown_bar_top_height_mm()
+                    - c.floor_height_mm(inset, f64::from(c.mount.height)))
+                    * mm;
+            let hw = 0.5 * f64::from(c.body.width) * mm;
+            let ox = f64::from(c.mount.offset_x) * mm;
+            for (k, x) in [(0, -hw - ox), (1, hw - ox)] {
+                let p = v64(f.front_rim[k]);
+                for (got, want) in [(p[0], x), (p[1], y), (p[2], z)] {
+                    assert!(
+                        (got - want).abs() < 1e-3,
+                        "{id}: rim end {k} {p:?} vs ({x}, {y}, {z})"
+                    );
+                }
+            }
+            // classic_standard: 200 mm above the front edge, 34 mm over the
+            // playfield.
+            if id == "classic_standard" {
+                assert!((f64::from(f.front_rim[0][2]) - 1.00).abs() < 1e-3);
+                assert!((f64::from(f.front_rim[0][1]) - 0.034).abs() < 1e-3);
+            }
+        }
+    }
+
+    proptest! {
+        /// REQ-CAM-001 (R11): hostile cabinet values never give a NaN rim
+        /// or a non-finite preset camera.
+        #[test]
+        fn req_cam_001_front_rim_never_nan(
+            depth in prop::num::f32::ANY,
+            bar_h in prop::num::f32::ANY,
+            front_h in prop::num::f32::ANY,
+            inset in prop::num::f32::ANY,
+            mount_h in prop::num::f32::ANY,
+            width in prop::num::f32::ANY,
+            offset in prop::num::f32::ANY,
+            pitch in prop::num::f32::ANY,
+        ) {
+            let mut c = CabinetGeometry::default_preset().unwrap();
+            c.body.lockdown_bar.depth = depth;
+            c.body.lockdown_bar.height = bar_h;
+            c.body.front_height = front_h;
+            c.mount.inset = inset;
+            c.mount.height = mount_h;
+            c.body.width = width;
+            c.mount.offset_x = offset;
+            let f = MachineFrame::from_table(PLAN, pitch, &c);
+            prop_assert!(f.front_rim.iter().flatten().all(|v| v.is_finite()), "{:?}", f.front_rim);
+            for p in CameraPreset::DESKTOP {
+                let cam = CameraRig::static_camera(&f, p, 16.0 / 9.0);
+                prop_assert!(cam.view.iter().flatten().all(|v| v.is_finite()), "{:?}", p);
+            }
+        }
+    }
+
+    /// The default preset with a 64 mm-deep bar: a non-positive or
+    /// non-finite depth gives the same rim as 64 mm.
+    #[test]
+    fn front_rim_depth_fallback() {
+        let base = MachineFrame::from_table(PLAN, 6.5, &CabinetGeometry::default_preset().unwrap());
+        for d in [0.0, -5.0, f32::NAN, f32::INFINITY] {
+            let mut c = CabinetGeometry::default_preset().unwrap();
+            c.body.lockdown_bar.depth = d;
+            let f = MachineFrame::from_table(PLAN, 6.5, &c);
+            assert_eq!(f.front_rim, base.front_rim, "depth {d}");
+        }
+    }
+
+    /// REQ-CAM-001: the pitch floor. On the default machine the rim angle
+    /// is about 69°; the floor raises every covered room view's pitch to
+    /// `θ − rim_deg` (in the y–z plane for the yawed three-quarter views),
+    /// never lowers a row's pitch, leaves Full Machine, Backbox Showcase
+    /// and Top-Down alone and never exceeds the cap.
+    #[test]
+    fn req_cam_001_pitch_floor() {
+        let f = MachineFrame::from_table(PLAN, 6.5, &CabinetGeometry::default_preset().unwrap());
+        let theta = f.rim_angle_deg().expect("the bar is above the rule point");
+        assert!((theta - 68.9).abs() < 0.5, "rim angle {theta}");
+        for (p, def) in CameraPreset::DESKTOP.iter().zip(PRESET_DEFS.iter()) {
+            let v = preset_view(&f, def);
+            match (def.view, v, def.rim_deg) {
+                (
+                    ViewDir::Room {
+                        pitch_deg: p0,
+                        yaw_deg,
+                    },
+                    ViewDir::Room { pitch_deg: p1, .. },
+                    Some(rim),
+                ) => {
+                    assert!(p1 >= p0 && p1 <= p0.max(MAX_RIM_PITCH_DEG), "{p:?}: {p1}");
+                    let alpha =
+                        libm::atan(libm::tan(p1.to_radians()) / libm::cos(yaw_deg.to_radians()))
+                            .to_degrees();
+                    assert!(
+                        alpha >= theta - rim - 1e-9,
+                        "{p:?}: centre ray {alpha} vs {}",
+                        theta - rim
+                    );
+                }
+                (a, b, _) => assert_eq!(a, b, "{p:?}"),
+            }
+        }
+        // No bar above the rule point: no floor.
+        let mut c = CabinetGeometry::default_preset().unwrap();
+        c.body.front_height = 1.0;
+        c.body.lockdown_bar.height = 0.0;
+        let low = MachineFrame::from_table(PLAN, 6.5, &c);
+        assert_eq!(low.rim_angle_deg(), None);
+        for def in PRESET_DEFS.iter() {
+            assert_eq!(preset_view(&low, def), def.view);
+        }
+    }
+
+    /// Signed clearance (m, along z at the rim's y) of the segment eye →
+    /// `p` over the rim; `None` when it does not cross the rim's plane.
+    fn clearance(f: &MachineFrame, eye: V3, p: V3) -> Option<f64> {
+        let [ry, rz] = f.rim_yz();
+        (eye[1] < ry && p[1] > ry).then(|| {
+            let s = (ry - eye[1]) / (p[1] - eye[1]);
+            eye[2] + s * (p[2] - eye[2]) - rz
+        })
+    }
+
+    /// REQ-CAM-001: the raise step leaves an eye that already clears the
+    /// rim unchanged, raises a low eye to exactly the clearance when the
+    /// keep-set leaves room (Standard's keep-set at 9:16, 50° pitch), is
+    /// idempotent, and keeps every keep point inside the margin.
+    #[test]
+    fn req_cam_001_rim_raise_clears_and_is_idempotent() {
+        let f = MachineFrame::from_table(PLAN, 6.5, &CabinetGeometry::default_preset().unwrap());
+        let def = &PRESET_DEFS[0];
+        let b = Basis::of(
+            &f,
+            ViewDir::Room {
+                yaw_deg: 0.0,
+                pitch_deg: 50.0,
+            },
+        );
+        let lens = Lens {
+            tan_half: libm::tan(0.5 * 44f64.to_radians()),
+            aspect: 9.0 / 16.0,
+            margin: 0.03,
+        };
+        let at = FollowAt::rest(&f);
+        let pts = keep_points(&f, def.keep, &at, None);
+        let eye = fit_eye(pts.as_slice(), &b, lens, Align::Centre, [0.0; 3], &[]);
+        let rule = f.rim_rule_point();
+        // The centred 9:16 fit passes the rim by less than the clearance.
+        assert!(
+            clearance(&f, eye, rule).is_some_and(|c| c < 0.5 * RIM_CLEARANCE_M),
+            "{:?}",
+            clearance(&f, eye, rule)
+        );
+        let up = rim_raise(&f, &b, lens, pts.as_slice(), eye, tgt(rule, None));
+        let c = clearance(&f, up, rule).unwrap();
+        assert!((c - RIM_CLEARANCE_M).abs() < 1e-6, "clearance {c}");
+        let again = rim_raise(&f, &b, lens, pts.as_slice(), up, tgt(rule, None));
+        assert!(
+            v_dot(v_sub(again, up), v_sub(again, up)) < 1e-18,
+            "{up:?} -> {again:?}"
+        );
+        for p in pts.as_slice() {
+            let n = ndc_of(&b, lens.tan_half, lens.aspect, up, *p).unwrap();
+            assert!(
+                n[0].abs() <= 0.97 + 1e-9 && n[1].abs() <= 0.97 + 1e-9,
+                "{n:?}"
+            );
+        }
+        // An eye high above already clears: unchanged, bit for bit.
+        let high = [0.0, -0.2, 3.0];
+        assert_eq!(
+            rim_raise(&f, &b, lens, pts.as_slice(), high, tgt(rule, None)),
+            high
+        );
+    }
+
+    proptest! {
+        /// REQ-CAM-001 property of the raise step on random machines,
+        /// views, lenses and keep-sets: finite, never lowers the sight line
+        /// over the rim, idempotent within 1e-9 m, every keep point stays
+        /// inside the margin, and a following centre stays at NDC y ≥
+        /// −RIM_FOLLOW_MAX_LOWER_NDC when it started centred.
+        #[test]
+        fn req_cam_001_rim_raise_property(
+            w in 0.2f32..1.0,
+            l in 0.4f32..2.0,
+            pitch in -10.0f32..15.0,
+            view_pitch in 10.0f64..85.0,
+            yaw in -40.0f64..40.0,
+            fov in 20.0f64..80.0,
+            aspect in 0.3f64..4.0,
+            row in 0usize..12,
+            follow in prop::bool::ANY,
+            sx in 0.0f64..1.0,
+            sy in 0.0f64..1.0,
+        ) {
+            let f = MachineFrame::from_table(([0.0, 0.0], [w, l]), pitch, &CabinetGeometry::default_preset().unwrap());
+            let def = &PRESET_DEFS[row];
+            let b = Basis::of(&f, ViewDir::Room { yaw_deg: yaw, pitch_deg: view_pitch });
+            let lens = Lens { tan_half: libm::tan(0.5 * fov.to_radians()), aspect, margin: 0.03 };
+            let s = [f64::from(w) * sx, f64::from(l) * sy];
+            let at = FollowAt { s, z: 0.0135, ball: Some([s[0], s[1], 0.0135]), v: [0.0; 2] };
+            let pts = keep_points(&f, def.keep, &at, Some(aspect));
+            let centre = f.room([s[0], s[1], 0.0135]);
+            let align = if follow { Align::Follow } else { Align::Centre };
+            let eye = fit_eye(pts.as_slice(), &b, lens, align, centre, &[]);
+            let rule = f.room([0.0, rim_rule_y(&f, def.keep, &at), 0.0]);
+            let c = follow.then_some(centre);
+            let up = rim_raise(&f, &b, lens, pts.as_slice(), eye, tgt(rule, c));
+            prop_assert!(up.iter().all(|v| v.is_finite()));
+            if let (Some(c0), Some(c1)) = (clearance(&f, eye, rule), clearance(&f, up, rule)) {
+                prop_assert!(c1 >= c0 - 1e-9, "clearance {c0} -> {c1}");
+            }
+            let again = rim_raise(&f, &b, lens, pts.as_slice(), up, tgt(rule, c));
+            prop_assert!(v_dot(v_sub(again, up), v_sub(again, up)) < 1e-18, "{up:?} -> {again:?}");
+            for p in pts.as_slice() {
+                let n = ndc_of(&b, lens.tan_half, aspect, up, *p);
+                prop_assert!(n.is_some_and(|n| n[0].abs() <= 0.97 + 1e-9 && n[1].abs() <= 0.97 + 1e-9), "{n:?}");
+            }
+            if follow {
+                let n = ndc_of(&b, lens.tan_half, aspect, up, centre).unwrap();
+                prop_assert!(n[1] >= -RIM_FOLLOW_MAX_LOWER_NDC - 1e-9, "{n:?}");
+            }
         }
     }
 }

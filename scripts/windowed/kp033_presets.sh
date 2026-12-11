@@ -11,10 +11,16 @@
 #                                      `camera_preset`, one app start each)
 #   <out_dir>/held_none.png            Standard, no key held
 #   <out_dir>/held_left_flipper.png    Standard, left flipper key held
-#   <out_dir>/held_launch.png          Standard, launch key (Space) held
+#   <out_dir>/launch_idle.png          Right Three-Quarter, game started (Start,
+#                                      `1`), no key held: the launch reference
+#   <out_dir>/held_launch.png          Right Three-Quarter, Space held:
+#                                      the first of a burst of up to four
+#                                      captures 70 ms apart that differs from
+#                                      launch_idle.png (the plunger pulse)
 #   <out_dir>/app_<run>.log            each run's stderr
 # Exits non-zero when a tool is missing, the app does not present a frame
-# within 120 s, or a capture is blank (one flat colour).
+# within 120 s, a capture is blank (one flat colour), or no launch capture
+# differs from launch_idle.png.
 # Keys go through xdotool when it is installed, else through XTest from a
 # python3 ctypes helper (libXtst); captures through xwd + convert, else
 # ImageMagick import.
@@ -211,10 +217,45 @@ sleep 1
 capture "$out/held_left_flipper.png"
 key up code:50
 sleep 1
+# Launch (REQ-VIEW-005): Space is the Launch cabinet switch, which the
+# grey-box rules turn into a 300 ms plunger-coil pulse only during a game,
+# and the auto-plunger rod moves only during that pulse (about two frames
+# on lavapipe). So: Right Three-Quarter (the rod in frame, seen from the
+# side so its pull shows as a change of length), Start (`1`), wait for
+# the ball, take the idle reference, then hold Space and take a burst of
+# captures 70 ms apart; the first that differs from the reference is
+# held_launch.png. No differing capture fails the run.
+key tap F11
+sleep "$settle"
+key tap 1
+sleep 2
+capture "$out/launch_idle.png"
 key down space
-sleep 1.5
-capture "$out/held_launch.png"
+burst=0
+launched=
+for k in 1 2 3 4; do
+  sleep 0.07
+  capture "$out/.launch_$k.png" >/dev/null
+  burst=$k
+  if ! convert "$out/launch_idle.png" "$out/.launch_$k.png" -metric AE \
+    -compare -format '%[distortion]' info: 2>/dev/null | grep -qx '0'; then
+    launched=$out/.launch_$k.png
+    break
+  fi
+done
 key up space
+if [ -z "$launched" ]; then
+  rm -f "$out"/.launch_*.png
+  echo "kp033_presets.sh: launch: none of $burst captures differs from launch_idle.png" >&2
+  exit 1
+fi
+mv "$launched" "$out/held_launch.png"
+rm -f "$out"/.launch_*.png
+changed=$(convert "$out/launch_idle.png" "$out/held_launch.png" -metric AE -compare \
+  -format '%[distortion]' info: 2>/dev/null || :)
+bbox=$(convert "$out/launch_idle.png" "$out/held_launch.png" -compose difference \
+  -composite -colorspace Gray -threshold 2% -format '%@' info: 2>/dev/null || :)
+echo "captured $out/held_launch.png (capture $burst of the burst; $changed pixels differ from launch_idle.png, within $bbox)"
 stop_app
 
 for pair in 13:custom 14:cabinet; do

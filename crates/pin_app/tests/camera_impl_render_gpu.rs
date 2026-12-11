@@ -235,7 +235,13 @@ fn check_view(
     // (a) the playfield centre pixel (the follow presets: a point of the
     // playfield near the ball) is in the image and shows the playfield, not
     // the room: its 5 × 5 block differs from the room-only render.
-    let probe = if preset.is_following() {
+    let probe = if preset == CameraPreset::FollowClose {
+        // Up the table from the ball: with the cabinet drawn, a point just
+        // below a ball near the flippers is under the lockdown bar (#114
+        // fix 1, docs/DECISIONS.md "#114 KP-033 — Presets see the
+        // playfield over the lockdown bar").
+        [ball[0] + 0.06, ball[1] + 0.06, 0.0]
+    } else if preset.is_following() {
         [ball[0] + 0.06, ball[1] - 0.06, 0.0]
     } else if preset == CameraPreset::BackboxShowcase {
         // Only the top third of the playfield is kept: its centre.
@@ -301,7 +307,12 @@ fn req_cam_001_presets_render_on_greybox() {
         .collect();
     for (i, p) in presets.iter().enumerate() {
         // Backbox Showcase keeps only the top third: the ball goes there.
-        let ball = if *p == CameraPreset::BackboxShowcase {
+        // Full Machine (excluded from the lockdown-bar rule of #114 fix 1)
+        // looks over the bar from low down, so its ball goes there too.
+        let ball = if matches!(
+            *p,
+            CameraPreset::BackboxShowcase | CameraPreset::FullMachine
+        ) {
             [ball[0], lo[1] + 0.85 * (hi[1] - lo[1]), ball[2]]
         } else {
             ball
