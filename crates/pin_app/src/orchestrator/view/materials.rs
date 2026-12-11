@@ -1,9 +1,18 @@
 //! Materials and lights of the table view: the render material of a glTF
 //! material, the ball materials, the room's matte surfaces and the lights
 //! (the table's key lights and the room's key light, SPEC §7.1
-//! REQ-VIEW-004).
+//! REQ-VIEW-004) and the table's lamps as point lights with their warm-up
+//! ([`LampLighting`], SPEC §7.4 REQ-VIS-004).
 
-use pin_render::pbr::{Environment, MaterialKind, MaterialParams, PointLight};
+use super::Mat4;
+use super::scene::LampSource;
+use pin_core::schema::table::LampKind;
+use pin_core::snapshot::FrameStateSnapshot;
+use pin_render::pbr::math::transform_point;
+use pin_render::pbr::{
+    Environment, LampBank, LampLight, LightList, MaterialKind, MaterialParams, PointLight,
+    build_light_list,
+};
 
 /// The render material of a glTF material.
 ///
@@ -216,9 +225,635 @@ pub fn room_key_light() -> PointLight {
     )
 }
 
+/// Height (m) a lamp light derived from the centroid of its lamp-tagged
+/// meshes is raised along the table's +z (REQ-VIS-004): 4 mm, enough to put
+/// the point light above the flush insert surface (so the insert's own
+/// plane is not at grazing incidence and the playfield around it is lit
+/// from above), low enough that it stays visibly "in" the insert.
+pub const LAMP_INSERT_LIFT_M: f32 = 0.004;
+
+/// Reach (m) of an insert's light: 0.25 m, so an insert tints the ball and
+/// the playfield around it and fades smoothly to nothing a hand's width
+/// further on.
+pub const INSERT_LIGHT_RANGE_M: f32 = 0.25;
+
+/// Reach (m) of a GI lamp's light: 0.6 m, so a string along the playfield
+/// edges lights the playfield to well past its centre line.
+pub const GI_LIGHT_RANGE_M: f32 = 0.6;
+
+/// Reach (m) of a flasher without a usable `radius`: 0.3 m.
+pub const FLASHER_DEFAULT_RANGE_M: f32 = 0.3;
+
+/// Largest flasher reach (m) taken from a table's `radius`; a larger value
+/// is absurd for a playfield and falls back to [`FLASHER_DEFAULT_RANGE_M`].
+pub const MAX_FLASHER_RANGE_M: f32 = 5.0;
+
+/// Largest absolute table-frame coordinate (m) of a lamp light; a lamp
+/// farther away than this is not part of the table (bad data) and casts no
+/// light.
+pub const MAX_LAMP_COORD_M: f32 = 100.0;
+
+/// Intensity of an insert's light at full level (irradiance at 1 m, the
+/// `pin_render` light units: `C · I / d²` at distance `d`).
+///
+/// 0.0015: 0.6 (about half of what a table key light gives the playfield)
+/// at 5 cm, 0.15 at 10 cm and 2.4 at 2.5 cm, so a ball rolling past an
+/// insert or the playfield next to it is clearly tinted in the insert's
+/// colour while the tint is gone a few centimetres further on; never a
+/// white-out except right on the insert, where the insert's own emission
+/// dominates anyway.
+pub const INSERT_LIGHT_INTENSITY: f32 = 0.0015;
+
+/// Intensity of a GI lamp's light at full level and full GI tint
+/// (irradiance at 1 m): 0.006 gives 2.4 at 5 cm, 0.6 at 10 cm and 0.15 at
+/// 20 cm, which brightens the playfield along a string by about as much as
+/// a key light (warmer when the GI tint is warm) without washing it out.
+pub const GI_LIGHT_INTENSITY: f32 = 0.006;
+
+/// Intensity of a flasher's light at full level (irradiance at 1 m): 0.05,
+/// eight times a GI lamp and 33 times an insert, so a firing flasher is by
+/// far the brightest light near it (5 at 10 cm, 0.56 at 30 cm).
+pub const FLASHER_LIGHT_INTENSITY: f32 = 0.05;
+
+/// Colour (linear RGB) of an insert or GI lamp without a `color`: white.
+pub const DEFAULT_LAMP_COLOR: [f32; 3] = [1.0, 1.0, 1.0];
+
+/// Colour (linear RGB) of a flasher without a `color`: a cool white
+/// (sRGB about `#e8f1ff`).
+pub const DEFAULT_FLASHER_COLOR: [f32; 3] = [0.80, 0.88, 1.0];
+
+/// The default colour of a lamp of `kind` (linear RGB):
+/// [`DEFAULT_FLASHER_COLOR`] for flashers, [`DEFAULT_LAMP_COLOR`]
+/// otherwise.
+pub fn lamp_default_color(kind: LampKind) -> [f32; 3] {
+    match kind {
+        LampKind::Flasher => DEFAULT_FLASHER_COLOR,
+        LampKind::Insert | LampKind::Gi => DEFAULT_LAMP_COLOR,
+    }
+}
+
+/// One sRGB-encoded 8-bit channel as linear light (`0..=1`, the sRGB
+/// transfer function).
+pub fn lamp_srgb_to_linear(c: u8) -> f32 {
+    let x = f32::from(c) / 255.0;
+    if x <= 0.04045 {
+        x / 12.92
+    } else {
+        libm::powf((x + 0.055) / 1.055, 2.4)
+    }
+}
+
+/// Parses a lamp `color` (`#rrggbb`, sRGB, either case) into linear RGB;
+/// `None` for anything else (any length, any bytes: never panics).
+pub fn lamp_parse_color(text: &str) -> Option<[f32; 3]> {
+    let b = text.as_bytes();
+    if b.len() != 7 || b[0] != b'#' || !b[1..].iter().all(u8::is_ascii_hexdigit) {
+        return None;
+    }
+    let ch = |i: usize| u8::from_str_radix(&text[i..i + 2], 16).ok();
+    Some([
+        lamp_srgb_to_linear(ch(1)?),
+        lamp_srgb_to_linear(ch(3)?),
+        lamp_srgb_to_linear(ch(5)?),
+    ])
+}
+
+/// The intensity of a lamp of `kind` at full level: [`INSERT_LIGHT_INTENSITY`],
+/// [`GI_LIGHT_INTENSITY`] or [`FLASHER_LIGHT_INTENSITY`].
+pub fn lamp_intensity(kind: LampKind) -> f32 {
+    match kind {
+        LampKind::Insert => INSERT_LIGHT_INTENSITY,
+        LampKind::Gi => GI_LIGHT_INTENSITY,
+        LampKind::Flasher => FLASHER_LIGHT_INTENSITY,
+    }
+}
+
+/// `true` when `radius_m` is a usable flasher reach: finite, positive and
+/// at most [`MAX_FLASHER_RANGE_M`].
+pub fn lamp_radius_is_valid(radius_m: f32) -> bool {
+    radius_m.is_finite() && radius_m > 0.0 && radius_m <= MAX_FLASHER_RANGE_M
+}
+
+/// The reach (m) of a lamp of `kind`: [`INSERT_LIGHT_RANGE_M`],
+/// [`GI_LIGHT_RANGE_M`], or for a flasher its `radius_m` when
+/// [valid](lamp_radius_is_valid), else [`FLASHER_DEFAULT_RANGE_M`]
+/// (`radius_m` is ignored for other kinds). Always finite and positive.
+pub fn lamp_range_m(kind: LampKind, radius_m: Option<f32>) -> f32 {
+    match kind {
+        LampKind::Insert => INSERT_LIGHT_RANGE_M,
+        LampKind::Gi => GI_LIGHT_RANGE_M,
+        LampKind::Flasher => radius_m
+            .filter(|r| lamp_radius_is_valid(*r))
+            .unwrap_or(FLASHER_DEFAULT_RANGE_M),
+    }
+}
+
+/// `true` when `p` (table frame, m) is a usable lamp position: every
+/// coordinate finite and within [`MAX_LAMP_COORD_M`].
+pub fn lamp_position_is_valid(p: [f32; 3]) -> bool {
+    p.iter()
+        .all(|c| c.is_finite() && c.abs() <= MAX_LAMP_COORD_M)
+}
+
+/// The room-frame light of `source` at full level (REQ-VIS-004): its
+/// position through `room_from_table`, its colour (each channel clamped to
+/// `0..=1`, non-finite as 0), [`lamp_intensity`] and [`lamp_range_m`] of
+/// its kind, its bulb ([`pin_render::pbr::LampKind`]) from
+/// [`LampSource::incandescent`], GI strings marked for the snapshot's GI
+/// tint. `None` (no light) for an invalid position
+/// ([`lamp_position_is_valid`]), a black colour, or a position that is not
+/// finite in the room frame.
+pub fn lamp_light(source: &LampSource, room_from_table: &Mat4) -> Option<LampLight> {
+    if !lamp_position_is_valid(source.position) {
+        return None;
+    }
+    let position = transform_point(room_from_table, source.position);
+    if !position.iter().all(|c| c.is_finite()) {
+        return None;
+    }
+    let color = source.color.map(|c| {
+        if c.is_finite() {
+            c.clamp(0.0, 1.0)
+        } else {
+            0.0
+        }
+    });
+    if color.iter().all(|c| *c <= 0.0) {
+        return None;
+    }
+    Some(LampLight {
+        lamp: source.lamp,
+        position,
+        color,
+        intensity: lamp_intensity(source.kind),
+        range: lamp_range_m(source.kind, source.radius_m),
+        kind: if source.incandescent {
+            pin_render::pbr::LampKind::Incandescent
+        } else {
+            pin_render::pbr::LampKind::Led
+        },
+        gi: source.kind == LampKind::Gi,
+    })
+}
+
+/// The table's lamps as lights of the PBR frame (REQ-VIS-004): the
+/// room-frame [`LampLight`] of every usable [`LampSource`] (lamp-index
+/// order), the warm-up of every lamp ([`LampBank`]: incandescent bulbs per
+/// [`LampSource::incandescent`], every other lamp an LED, the `led`
+/// default of `[[lamps]] response`), and the per-frame light list: the
+/// fixed lights first, then the lit lamps, at most
+/// [`MAX_LIGHTS`](pin_render::pbr::MAX_LIGHTS) in all (the rest dropped in
+/// lamp order and counted, never a panic).
+///
+/// Allocation-free after [`new`](Self::new) (fixed-capacity lists).
+#[derive(Clone, Debug)]
+pub struct LampLighting {
+    lamps: Vec<LampLight>,
+    bank: LampBank,
+    lamp_lights: LightList,
+    lights: LightList,
+    /// Tick and commanded levels of the last [`update`](Self::update).
+    last: Option<(u64, [f32; pin_core::snapshot::MAX_LAMPS])>,
+    /// Bulb kind per lamp (re-applied when the bank is rebuilt).
+    kinds: [pin_render::pbr::LampKind; pin_core::snapshot::MAX_LAMPS],
+}
+
+impl LampLighting {
+    /// The lighting of `sources` (table frame) placed by `room_from_table`.
+    /// Sources without a usable light ([`lamp_light`] `None`) still set
+    /// their lamp's bulb kind; the lights are ordered by lamp index (stable
+    /// for equal indices).
+    pub fn new(sources: &[LampSource], room_from_table: &Mat4) -> LampLighting {
+        let mut kinds = [pin_render::pbr::LampKind::Led; pin_core::snapshot::MAX_LAMPS];
+        for s in sources {
+            if let Some(k) = kinds.get_mut(s.lamp) {
+                *k = if s.incandescent {
+                    pin_render::pbr::LampKind::Incandescent
+                } else {
+                    pin_render::pbr::LampKind::Led
+                };
+            }
+        }
+        let mut lamps: Vec<LampLight> = sources
+            .iter()
+            .filter_map(|s| lamp_light(s, room_from_table))
+            .collect();
+        lamps.sort_by_key(|l| l.lamp);
+        LampLighting {
+            lamps,
+            bank: Self::bank_of(&kinds),
+            lamp_lights: LightList::new(),
+            lights: LightList::new(),
+            last: None,
+            kinds,
+        }
+    }
+
+    fn bank_of(kinds: &[pin_render::pbr::LampKind]) -> LampBank {
+        let mut bank = LampBank::new();
+        for (i, &k) in kinds.iter().enumerate() {
+            bank.set_kind(i, k);
+        }
+        bank
+    }
+
+    /// The lamp lights at full level (room frame, lamp-index order).
+    pub fn lamp_lights(&self) -> &[LampLight] {
+        &self.lamps
+    }
+
+    /// Advances the warm-up to `snap` (1 tick = 1 ms): the first update
+    /// only records the tick (lamps start dark); a later tick moves every
+    /// lamp toward its commanded level along its bulb's curve; a tick that
+    /// goes backwards (a replay seek) snaps every lamp to its commanded
+    /// level; the same tick with the same commanded levels changes nothing.
+    /// The same tick with different commanded levels cannot come from a
+    /// running simulation (levels change only as ticks advance), so it is
+    /// a discontinuity like a seek and snaps too.
+    pub fn update(&mut self, snap: &FrameStateSnapshot) {
+        if let Some((tick, levels)) = &self.last
+            && *tick == snap.tick
+            && levels != &snap.lamps
+        {
+            // Snap: a fresh bank moved backwards to `snap.tick`.
+            self.bank = Self::bank_of(&self.kinds);
+            self.bank.update_levels(u64::MAX, &snap.lamps);
+            self.bank.update_levels(0, &snap.lamps);
+            self.bank.update_levels(snap.tick, &snap.lamps);
+        } else {
+            self.bank.update(snap);
+        }
+        self.last = Some((snap.tick, snap.lamps));
+    }
+
+    /// The warmed-up level (`0..=1`) of lamp `lamp`; 0 past
+    /// [`MAX_LAMPS`](pin_core::snapshot::MAX_LAMPS).
+    pub fn level(&self, lamp: usize) -> f32 {
+        self.bank.level(lamp)
+    }
+
+    /// Rebuilds the frame's light list: `fixed` first (the key lights),
+    /// then each lamp light at its warmed-up level (lamps below
+    /// [`LIGHT_OFF_LEVEL`](pin_render::pbr::LIGHT_OFF_LEVEL) skipped), GI
+    /// strings tinted by `gi` (`rgb · a`).
+    pub fn build(&mut self, fixed: &[PointLight], gi: [f32; 4]) {
+        build_light_list(&self.lamps, &self.bank, gi, &mut self.lamp_lights);
+        self.lights.clear();
+        for l in fixed.iter().chain(self.lamp_lights.as_slice()) {
+            self.lights.push(*l);
+        }
+    }
+
+    /// The lights of the last [`build`](Self::build).
+    pub fn lights(&self) -> &[PointLight] {
+        self.lights.as_slice()
+    }
+
+    /// Lights of the last [`build`](Self::build) dropped because the frame
+    /// already held [`MAX_LIGHTS`](pin_render::pbr::MAX_LIGHTS).
+    pub fn rejected(&self) -> u64 {
+        self.lights
+            .rejected()
+            .saturating_add(self.lamp_lights.rejected())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use pin_core::snapshot::MAX_LAMPS;
+    use pin_render::pbr::MAX_LIGHTS;
+    use pin_render::pbr::math::IDENTITY;
+
+    fn source(lamp: usize, kind: LampKind, position: [f32; 3]) -> LampSource {
+        LampSource {
+            lamp,
+            kind,
+            position,
+            color: [1.0, 0.0, 0.0],
+            radius_m: None,
+            incandescent: false,
+        }
+    }
+
+    fn snap_at(tick: u64, lamps: &[(usize, f32)]) -> FrameStateSnapshot {
+        let mut s = FrameStateSnapshot {
+            tick,
+            ..FrameStateSnapshot::default()
+        };
+        for &(l, v) in lamps {
+            s.lamps[l] = v;
+        }
+        s
+    }
+
+    /// REQ-VIS-004: the lamp light constants are the values of the #102
+    /// brief, and a flasher is the strongest light, then GI, then inserts.
+    #[test]
+    fn req_vis_004_lamp_constants() {
+        assert_eq!(LAMP_INSERT_LIFT_M, 0.004);
+        assert_eq!(INSERT_LIGHT_RANGE_M, 0.25);
+        assert_eq!(GI_LIGHT_RANGE_M, 0.6);
+        assert_eq!(FLASHER_DEFAULT_RANGE_M, 0.3);
+        const {
+            assert!(FLASHER_LIGHT_INTENSITY > GI_LIGHT_INTENSITY);
+            assert!(GI_LIGHT_INTENSITY > INSERT_LIGHT_INTENSITY && INSERT_LIGHT_INTENSITY > 0.0);
+        }
+        assert_eq!(lamp_intensity(LampKind::Insert), INSERT_LIGHT_INTENSITY);
+        assert_eq!(lamp_intensity(LampKind::Gi), GI_LIGHT_INTENSITY);
+        assert_eq!(lamp_intensity(LampKind::Flasher), FLASHER_LIGHT_INTENSITY);
+        // An insert tints within 0.1 m without white-out at 5 cm: the
+        // irradiance at 5 cm is below a key light's 0.35 / 0.5^2 = 1.4.
+        let e = |i: f32, d: f32| i / (d * d);
+        assert!(e(INSERT_LIGHT_INTENSITY, 0.05) < 1.4 && e(INSERT_LIGHT_INTENSITY, 0.1) > 0.1);
+        assert_eq!(lamp_default_color(LampKind::Insert), DEFAULT_LAMP_COLOR);
+        assert_eq!(lamp_default_color(LampKind::Gi), DEFAULT_LAMP_COLOR);
+        assert_eq!(lamp_default_color(LampKind::Flasher), DEFAULT_FLASHER_COLOR);
+        // The flasher default is a cool white: blue ≥ green ≥ red.
+        let c = DEFAULT_FLASHER_COLOR;
+        assert!(c[2] >= c[1] && c[1] >= c[0] && c[0] > 0.5);
+    }
+
+    /// REQ-VIS-004: `#rrggbb` (sRGB) to linear RGB; anything else is `None`.
+    #[test]
+    fn req_vis_004_lamp_colour_parsing() {
+        assert_eq!(lamp_parse_color("#ff0000"), Some([1.0, 0.0, 0.0]));
+        assert_eq!(lamp_parse_color("#FFFFFF"), Some([1.0, 1.0, 1.0]));
+        let g = lamp_parse_color("#808080").unwrap();
+        assert!((g[0] - 0.2158605).abs() < 1e-5, "{g:?}");
+        let lo = lamp_parse_color("#0a0a0a").unwrap();
+        assert!((lo[0] - 10.0 / 255.0 / 12.92).abs() < 1e-7);
+        assert_eq!(lamp_srgb_to_linear(0), 0.0);
+        assert_eq!(lamp_srgb_to_linear(255), 1.0);
+        for bad in [
+            "", "#", "#fff", "ff0000", "#ff00000", "#gg0000", " #ff0000", "#ff 000", "#ff00é",
+            "red", "#-10000",
+        ] {
+            assert_eq!(lamp_parse_color(bad), None, "{bad:?}");
+        }
+    }
+
+    /// REQ-VIS-004: a flasher's reach is its valid radius, else the default;
+    /// other kinds ignore the radius.
+    #[test]
+    fn req_vis_004_lamp_range_selection() {
+        assert_eq!(lamp_range_m(LampKind::Flasher, Some(0.12)), 0.12);
+        assert_eq!(
+            lamp_range_m(LampKind::Flasher, Some(MAX_FLASHER_RANGE_M)),
+            5.0
+        );
+        for bad in [
+            None,
+            Some(0.0),
+            Some(-0.1),
+            Some(f32::NAN),
+            Some(f32::INFINITY),
+            Some(MAX_FLASHER_RANGE_M * 2.0),
+        ] {
+            assert_eq!(
+                lamp_range_m(LampKind::Flasher, bad),
+                FLASHER_DEFAULT_RANGE_M,
+                "{bad:?}"
+            );
+        }
+        assert_eq!(
+            lamp_range_m(LampKind::Insert, Some(1.0)),
+            INSERT_LIGHT_RANGE_M
+        );
+        assert_eq!(lamp_range_m(LampKind::Gi, Some(1.0)), GI_LIGHT_RANGE_M);
+        assert!(lamp_position_is_valid([0.0, 1.0, -2.0]));
+        assert!(!lamp_position_is_valid([f32::NAN, 0.0, 0.0]));
+        assert!(!lamp_position_is_valid([0.0, 1e30, 0.0]));
+    }
+
+    /// REQ-VIS-004: a source becomes a room-frame light of its kind's
+    /// intensity and reach; unusable sources give none.
+    #[test]
+    fn req_vis_004_lamp_light_of_a_source() {
+        let mut m = IDENTITY;
+        m[3] = [1.0, 2.0, 3.0, 1.0];
+        let mut s = source(7, LampKind::Gi, [0.1, 0.2, 0.0]);
+        s.incandescent = true;
+        let l = lamp_light(&s, &m).unwrap();
+        assert_eq!(l.lamp, 7);
+        assert_eq!(l.position, [1.1, 2.2, 3.0]);
+        assert_eq!(
+            (l.intensity, l.range),
+            (GI_LIGHT_INTENSITY, GI_LIGHT_RANGE_M)
+        );
+        assert_eq!(l.kind, pin_render::pbr::LampKind::Incandescent);
+        assert!(l.gi);
+        s.kind = LampKind::Flasher;
+        s.radius_m = Some(0.2);
+        s.incandescent = false;
+        let l = lamp_light(&s, &m).unwrap();
+        assert_eq!((l.range, l.gi), (0.2, false));
+        assert_eq!(l.kind, pin_render::pbr::LampKind::Led);
+        s.color = [f32::NAN, 2.0, -1.0];
+        assert_eq!(lamp_light(&s, &m).unwrap().color, [0.0, 1.0, 0.0]);
+        s.color = [0.0; 3];
+        assert_eq!(lamp_light(&s, &m), None);
+        s.color = [1.0; 3];
+        s.position = [f32::INFINITY, 0.0, 0.0];
+        assert_eq!(lamp_light(&s, &m), None);
+        s.position = [0.0; 3];
+        m[3][0] = f32::NAN;
+        assert_eq!(lamp_light(&s, &m), None);
+    }
+
+    /// REQ-VIS-004 warm-up: an incandescent lamp commanded to 1.0 is dimmer
+    /// after 1 ms than after 20 ms and within 1 % of 1.0 after 100 ms
+    /// (τ 4.5 ms); an LED is there much sooner; a backwards tick snaps to
+    /// the commanded level; the same tick twice changes nothing.
+    #[test]
+    fn req_vis_004_lamp_warm_up() {
+        let mut bulb = source(3, LampKind::Insert, [0.0; 3]);
+        bulb.incandescent = true;
+        let led = source(4, LampKind::Insert, [0.1, 0.0, 0.0]);
+        let mut l = LampLighting::new(&[bulb, led], &IDENTITY);
+        l.update(&snap_at(1000, &[]));
+        assert_eq!(l.level(3), 0.0);
+        let on = [(3, 1.0), (4, 1.0)];
+        l.update(&snap_at(1001, &on));
+        let (b1, d1) = (l.level(3), l.level(4));
+        l.update(&snap_at(1001, &on));
+        assert_eq!(
+            (l.level(3), l.level(4)),
+            (b1, d1),
+            "same tick changes nothing"
+        );
+        l.update(&snap_at(1020, &on));
+        let b20 = l.level(3);
+        l.update(&snap_at(1100, &on));
+        let b100 = l.level(3);
+        assert!(b1 < b20 && b20 < b100, "{b1} {b20} {b100}");
+        assert!((b1 - 0.199).abs() < 0.01, "{b1}");
+        assert!((b100 - 1.0).abs() <= 0.01, "{b100}");
+        assert!(d1 > 0.95 && d1 > 4.0 * b1, "LED {d1} vs bulb {b1}");
+        // Switch off, cool a little, then seek backwards: snap.
+        l.update(&snap_at(1102, &[]));
+        assert!(l.level(3) > 0.5 && l.level(4) < 0.01);
+        l.update(&snap_at(500, &[(3, 1.0)]));
+        assert_eq!((l.level(3), l.level(4)), (1.0, 0.0));
+        // The same tick with other commanded levels is a discontinuity.
+        l.update(&snap_at(500, &[(4, 1.0)]));
+        assert_eq!((l.level(3), l.level(4)), (0.0, 1.0));
+        l.update(&snap_at(0, &[(3, 0.5)]));
+        l.update(&snap_at(0, &[(3, 0.25)]));
+        assert_eq!(l.level(3), 0.25);
+        assert_eq!(l.level(MAX_LAMPS), 0.0);
+        assert_eq!(l.level(usize::MAX), 0.0);
+    }
+
+    /// REQ-VIS-004: the frame's lights are the fixed lights, then the lit
+    /// lamps in lamp order; GI is tinted by `gi` and vanishes at zero;
+    /// never more than MAX_LIGHTS, the rest counted.
+    #[test]
+    fn req_vis_004_lamp_light_list() {
+        let fixed = [PointLight::new([0.0, 0.0, 2.0], [1.0; 3], 0.5, 5.0); 2];
+        let mut gi = source(9, LampKind::Gi, [0.0; 3]);
+        gi.color = [1.0; 3];
+        let ins = source(2, LampKind::Insert, [0.2, 0.0, 0.0]);
+        let mut l = LampLighting::new(&[gi, ins], &IDENTITY);
+        assert_eq!(
+            l.lamp_lights().iter().map(|x| x.lamp).collect::<Vec<_>>(),
+            [2, 9]
+        );
+        l.update(&snap_at(0, &[]));
+        l.update(&snap_at(50, &[(2, 1.0), (9, 1.0)]));
+        l.build(&fixed, [0.0; 4]);
+        assert_eq!(l.lights().len(), 3, "GI with gi = 0 casts nothing");
+        assert_eq!(&l.lights()[..2], &fixed);
+        assert_eq!(l.lights()[2].color, [1.0, 0.0, 0.0]);
+        l.build(&fixed, [1.0, 0.5, 0.25, 0.8]);
+        assert_eq!(l.lights().len(), 4);
+        let g = l.lights()[3];
+        assert_eq!(g.color, [0.8, 0.4, 0.2]);
+        assert!((g.intensity - GI_LIGHT_INTENSITY).abs() < 1e-6);
+        assert_eq!(l.rejected(), 0);
+        // 200 lit inserts: 128 lights in all, the rest counted.
+        let many: Vec<_> = (0..200)
+            .map(|i| source(i, LampKind::Insert, [i as f32 * 0.01, 0.0, 0.0]))
+            .collect();
+        let mut l = LampLighting::new(&many, &IDENTITY);
+        let lit: Vec<_> = (0..200).map(|i| (i, 1.0)).collect();
+        l.update(&snap_at(0, &[]));
+        l.update(&snap_at(100, &lit));
+        l.build(&fixed, [1.0; 4]);
+        assert_eq!(l.lights().len(), MAX_LIGHTS);
+        assert_eq!(l.rejected(), 200 + 2 - MAX_LIGHTS as u64);
+        // Dropped in lamp order: the last kept light is lamp 125.
+        assert_eq!(l.lights()[MAX_LIGHTS - 1].position[0], 125.0 * 0.01);
+    }
+
+    fn arb_source() -> impl proptest::strategy::Strategy<Value = LampSource> {
+        use proptest::prelude::*;
+        let coord = prop_oneof![
+            6 => -2.0f32..2.0,
+            1 => proptest::num::f32::ANY,
+            1 => Just(f32::NAN),
+            1 => Just(1e30f32),
+        ];
+        let kind =
+            proptest::sample::select(vec![LampKind::Insert, LampKind::Gi, LampKind::Flasher]);
+        let colour = prop_oneof![
+            3 => any::<[u8; 3]>().prop_map(|c| format!("#{:02x}{:02x}{:02x}", c[0], c[1], c[2])),
+            1 => ".{0,9}",
+        ];
+        let radius = proptest::option::of(prop_oneof![
+            3 => 0.0f32..3.0,
+            1 => proptest::num::f32::ANY,
+        ]);
+        (
+            0usize..300,
+            kind,
+            [coord.clone(), coord.clone(), coord],
+            colour,
+            radius,
+            any::<bool>(),
+        )
+            .prop_map(
+                |(lamp, kind, position, text, radius_m, incandescent)| LampSource {
+                    lamp,
+                    kind,
+                    position,
+                    color: lamp_parse_color(&text).unwrap_or(lamp_default_color(kind)),
+                    radius_m,
+                    incandescent,
+                },
+            )
+    }
+
+    proptest::proptest! {
+        /// REQ-VIS-004 / R11: for arbitrary sources (any positions, radii,
+        /// colour text), levels, GI tints and ticks the lamp-light builder
+        /// never panics, never emits an inactive or NaN light, never
+        /// exceeds MAX_LIGHTS, and orders the lamp lights by lamp index.
+        #[test]
+        fn req_vis_004_lamp_light_builder_is_total(
+            sources in proptest::collection::vec(arb_source(), 0..200),
+            levels in proptest::collection::vec(
+                (0usize..MAX_LAMPS, proptest::num::f32::ANY), 0..64),
+            gi in proptest::array::uniform4(proptest::num::f32::ANY),
+            ticks in proptest::collection::vec(0u64..1000, 1..4),
+        ) {
+            let mut m = IDENTITY;
+            m[3] = [0.0, 0.0, 0.8, 1.0];
+            let mut l = LampLighting::new(&sources, &m);
+            let order: Vec<usize> = l.lamp_lights().iter().map(|x| x.lamp).collect();
+            proptest::prop_assert!(order.windows(2).all(|w| w[0] <= w[1]));
+            let fixed = key_lights([0.0; 3], [0.52, 1.07, 0.0]);
+            for t in ticks {
+                l.update(&snap_at(t, &levels));
+                l.build(&fixed, gi);
+                let lights = l.lights();
+                proptest::prop_assert!(lights.len() <= MAX_LIGHTS);
+                proptest::prop_assert_eq!(&lights[..fixed.len()], &fixed[..]);
+                for p in lights {
+                    proptest::prop_assert!(p.is_active(), "{:?}", p);
+                    proptest::prop_assert!(!p.position.iter().any(|c| c.is_nan()));
+                }
+                // The lamp lights are the lit lamps in lamp order.
+                let lit: Vec<[f32; 3]> = l
+                    .lamp_lights()
+                    .iter()
+                    .filter(|x| l.level(x.lamp) >= pin_render::pbr::LIGHT_OFF_LEVEL)
+                    .map(|x| x.position)
+                    .collect();
+                let got: Vec<[f32; 3]> =
+                    lights[fixed.len()..].iter().map(|p| p.position).collect();
+                proptest::prop_assert!(got.len() <= lit.len());
+                let mut it = lit.iter();
+                for g in &got {
+                    proptest::prop_assert!(it.any(|p| p == g), "light out of lamp order");
+                }
+            }
+        }
+
+        /// REQ-VIS-004: colour parsing and range selection are total and
+        /// bounded for any input.
+        #[test]
+        fn req_vis_004_lamp_helpers_total(
+            text in ".{0,12}",
+            bytes in proptest::array::uniform3(proptest::num::u8::ANY),
+            r in proptest::num::f32::ANY,
+        ) {
+            if let Some(c) = lamp_parse_color(&text) {
+                proptest::prop_assert!(c.iter().all(|v| (0.0..=1.0).contains(v)));
+            }
+            let hex = format!("#{:02X}{:02x}{:02x}", bytes[0], bytes[1], bytes[2]);
+            let c = lamp_parse_color(&hex).unwrap();
+            for k in 0..3 {
+                proptest::prop_assert_eq!(c[k], lamp_srgb_to_linear(bytes[k]));
+            }
+            for kind in [LampKind::Insert, LampKind::Gi, LampKind::Flasher] {
+                let range = lamp_range_m(kind, Some(r));
+                proptest::prop_assert!(range.is_finite() && range > 0.0);
+                proptest::prop_assert!(range <= MAX_FLASHER_RANGE_M);
+            }
+        }
+    }
 
     #[test]
     fn render_kind_precedence() {
