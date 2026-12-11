@@ -7,13 +7,24 @@
 //! [`layout`] draws the playfield art from a table's own `layout.toml`
 //! ([`playfield_from_layout`]); [`playfield`] is the generic art for a kit
 //! without a layout.
+//!
+//! [`cabinet`] draws the cabinet and backbox surfaces of REQ-CAB-002 other
+//! than the translite and playfield ([`cabinet_art`]): cabinet sides and
+//! front, backbox sides and speaker panel, coin door, inside art blades and
+//! the two apron cards, one stable id each ([`CABINET_ART`]), in the theme
+//! of the playfield (same palette, motif and title).
 
+pub mod cabinet;
 pub mod layout;
 pub mod png;
 
 use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16, GLYPH_SPACING, blit_text};
 use crate::rng::Pcg32;
+pub use cabinet::{
+    APRON_CARD_HEIGHT_MM, APRON_INSTRUCTION_LINES, APRON_SCORE_HEADING, BLADE_ART_HEIGHT_MM,
+    CABINET_ART, cabinet_art, cabinet_art_size_px,
+};
 pub use layout::{
     PLAYFIELD_MAX_SIDE_PX, playfield_from_layout, playfield_px_per_mm, playfield_size_px,
     title_band_mm,
@@ -285,7 +296,12 @@ fn fit_scale(font: &BitmapFont, text: &str, avail: u32, max: u32) -> u32 {
 /// characters kept (non-ASCII draws the font's fallback box), at most 48
 /// characters.
 fn display_title(meta: &TableMeta) -> String {
-    meta.title
+    display_text(&meta.title)
+}
+
+/// [`display_title`] of a title string.
+fn display_text(title: &str) -> String {
+    title
         .chars()
         .take(48)
         .map(|c| c.to_ascii_uppercase())
