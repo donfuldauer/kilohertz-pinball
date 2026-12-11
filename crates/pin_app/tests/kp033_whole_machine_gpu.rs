@@ -633,6 +633,7 @@ fn panel_table(mesh: VisualMesh, images: Vec<ImageData>) -> TableVisuals {
         images,
         flipper_buttons: Vec::new(),
         plunger_slot: None,
+        parts: Default::default(),
     }
 }
 
