@@ -792,7 +792,8 @@ fn check_needs(text: &str) -> Check {
 }
 
 /// Runs the `changes` job's script under bash with a stub `git` that lists `files` (or fails),
-/// and returns the `web=` output.
+/// and returns the `web=` output and the stub's recorded arguments. Each call has its own
+/// directory, so parallel calls never share files (#380).
 fn run_changes(text: &str, event: &str, files: Option<&[&str]>, before: &str) -> (String, String) {
     let wf = wf_of(text);
     let j = wf.job("changes").expect("changes job");
@@ -802,40 +803,19 @@ fn run_changes(text: &str, event: &str, files: Option<&[&str]>, before: &str) ->
         .find(|s| s.contains("GITHUB_OUTPUT"))
         .expect("changes script");
     let paths = j.step_env("WEB_PATHS", "WEB_PATHS").expect("WEB_PATHS");
-    let dir = std::env::temp_dir().join(format!(
-        "spec_web_yml_{}_{}",
-        std::process::id(),
-        std::time::SystemTime::now()
-            .duration_since(std::time::UNIX_EPOCH)
-            .unwrap()
-            .as_nanos()
-    ));
-    let bin = dir.join("bin");
-    std::fs::create_dir_all(&bin).unwrap();
-    let git = bin.join("git");
-    std::fs::write(
-        &git,
-        "#!/bin/sh\necho \"$*\" > \"$STUB_DIR/git.args\"\n[ \"$STUB_FAIL\" = 1 ] && exit 128\n[ -n \"$STUB_FILES\" ] && printf '%s\\n' \"$STUB_FILES\" | tr '\\n' '\\000'\nexit 0\n",
-    )
-    .unwrap();
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-        std::fs::set_permissions(&git, std::fs::Permissions::from_mode(0o755)).unwrap();
-    }
+    let guard = RemoveOnDrop(unique_stub_dir());
+    let dir = guard.0.clone();
+    // The stub `git` is a shell function defined ahead of the script, not an executable file:
+    // exec'ing a file this process just wrote fails with ETXTBSY ("Text file busy") when
+    // another test thread forks while the file's write descriptor is open, and the script then
+    // fails closed with `web=true` (#380).
     let script_file = dir.join("changes.sh");
-    std::fs::write(&script_file, script).unwrap();
+    std::fs::write(&script_file, format!("{GIT_STUB}{script}")).unwrap();
     let output = dir.join("out.txt");
     std::fs::write(&output, "").unwrap();
-    let path = format!(
-        "{}:{}",
-        bin.display(),
-        std::env::var("PATH").unwrap_or_default()
-    );
     let st = std::process::Command::new("bash")
         .args(["--noprofile", "--norc", "-eo", "pipefail"])
         .arg(&script_file)
-        .env("PATH", path)
         .env("STUB_DIR", &dir)
         .env("STUB_FAIL", if files.is_none() { "1" } else { "0" })
         .env("STUB_FILES", files.unwrap_or(&[]).join("\n"))
@@ -860,8 +840,50 @@ fn run_changes(text: &str, event: &str, files: Option<&[&str]>, before: &str) ->
         .unwrap_or("<none>")
         .to_owned();
     let args = std::fs::read_to_string(dir.join("git.args")).unwrap_or_default();
-    let _ = std::fs::remove_dir_all(&dir);
+    drop(guard);
     (web, args.trim().to_owned())
+}
+
+/// The stub `git` for [`run_changes`]: records its arguments in `$STUB_DIR/git.args`, fails
+/// with 128 when `STUB_FAIL=1`, and otherwise prints `STUB_FILES` NUL-separated.
+const GIT_STUB: &str = "git() {\n  echo \"$*\" > \"$STUB_DIR/git.args\"\n  [ \"$STUB_FAIL\" = 1 ] && return 128\n  [ -n \"$STUB_FILES\" ] && printf '%s\\n' \"$STUB_FILES\" | tr '\\n' '\\000'\n  return 0\n}\n";
+
+/// Process-wide counter that makes every [`unique_stub_dir`] name distinct (#380).
+static STUB_DIR_COUNTER: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+
+/// Creates and returns a fresh, empty directory for one [`run_changes`] call (#380,
+/// REQ-WEB-024). The name is pid + a process-wide atomic counter, so parallel calls in one test
+/// binary never share a directory (the old pid + wall-clock-nanos name could repeat across
+/// threads).
+fn unique_stub_dir() -> std::path::PathBuf {
+    use std::sync::atomic::Ordering;
+    unique_dir_in(&std::env::temp_dir(), &mut || {
+        STUB_DIR_COUNTER.fetch_add(1, Ordering::Relaxed)
+    })
+}
+
+/// Creates `base/spec_web_yml_<pid>_<n>` for the first `n` from `next` whose directory does not
+/// exist yet. The leaf is made with `create_dir`, so an existing directory (a repeated `n`, or a
+/// left-over) is never reused: the next value is tried instead.
+fn unique_dir_in(base: &Path, next: &mut dyn FnMut() -> u64) -> std::path::PathBuf {
+    for _ in 0..10_000 {
+        let dir = base.join(format!("spec_web_yml_{}_{}", std::process::id(), next()));
+        match std::fs::create_dir(&dir) {
+            Ok(()) => return dir,
+            Err(e) if e.kind() == std::io::ErrorKind::AlreadyExists => continue,
+            Err(e) => panic!("cannot create {}: {e}", dir.display()),
+        }
+    }
+    panic!("no free stub directory name in {}", base.display());
+}
+
+/// Removes the directory when dropped, also when an assertion unwinds.
+struct RemoveOnDrop(std::path::PathBuf);
+
+impl Drop for RemoveOnDrop {
+    fn drop(&mut self) {
+        let _ = std::fs::remove_dir_all(&self.0);
+    }
 }
 
 /// (b) The filter's behaviour: each web path triggers, an unrelated file does not, the workflow
@@ -1058,6 +1080,105 @@ fn path_filter_is_the_web_path_list_req_web_026() {
 #[test]
 fn path_filter_runs_on_web_paths_only_and_fails_closed_req_web_024() {
     check_changes_behaviour(&text()).unwrap();
+}
+
+/// #380 regression (REQ-WEB-024): stub directories from many parallel calls are all distinct and
+/// freshly created. Each call drops a marker naming its (thread, call); a shared directory would
+/// hold two markers or repeat a path.
+#[test]
+fn run_changes_dirs_are_unique_under_parallel_calls_req_web_024() {
+    const THREADS: usize = 64;
+    const CALLS: usize = 50;
+    let handles: Vec<_> = (0..THREADS)
+        .map(|t| {
+            std::thread::spawn(move || {
+                (0..CALLS)
+                    .map(|c| {
+                        let dir = RemoveOnDrop(unique_stub_dir());
+                        std::fs::write(dir.0.join(format!("marker_{t}_{c}")), "").unwrap();
+                        (t, c, dir)
+                    })
+                    .collect::<Vec<_>>()
+            })
+        })
+        .collect();
+    let all: Vec<_> = handles
+        .into_iter()
+        .flat_map(|h| h.join().unwrap())
+        .collect();
+    assert_eq!(all.len(), THREADS * CALLS);
+    let distinct: std::collections::BTreeSet<_> = all.iter().map(|(_, _, d)| d.0.clone()).collect();
+    assert_eq!(
+        distinct.len(),
+        all.len(),
+        "two calls got the same stub directory"
+    );
+    for (t, c, dir) in &all {
+        let mut names: Vec<_> = std::fs::read_dir(&dir.0)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().into_string().unwrap())
+            .collect();
+        names.sort();
+        assert_eq!(
+            names,
+            [format!("marker_{t}_{c}")],
+            "{} was not freshly created for one call",
+            dir.0.display()
+        );
+    }
+}
+
+/// #380 regression (REQ-WEB-024), deterministic: a name source that repeats values (as a
+/// wall clock that has not advanced between two calls does) still yields distinct, freshly
+/// created directories, because an existing directory is never reused.
+#[test]
+fn stub_dirs_stay_unique_when_the_name_source_repeats_req_web_024() {
+    let base = RemoveOnDrop(unique_stub_dir());
+    let mut seq = (0u64..).map(|i| i / 2);
+    let mut next = move || seq.next().unwrap();
+    let mut seen = std::collections::BTreeSet::new();
+    for call in 0..50 {
+        let dir = unique_dir_in(&base.0, &mut next);
+        assert_eq!(
+            std::fs::read_dir(&dir).unwrap().count(),
+            0,
+            "call {call}: {} was not freshly created",
+            dir.display()
+        );
+        std::fs::write(dir.join("marker"), "").unwrap();
+        assert!(
+            seen.insert(dir.clone()),
+            "call {call} reused {}",
+            dir.display()
+        );
+    }
+}
+
+/// #380 regression (REQ-WEB-024): concurrent `run_changes` calls with different file lists each
+/// get their own `web=` result.
+#[test]
+fn run_changes_is_correct_under_concurrent_calls_req_web_024() {
+    let text = std::sync::Arc::new(text());
+    let handles: Vec<_> = (0..8)
+        .map(|t| {
+            let text = std::sync::Arc::clone(&text);
+            std::thread::spawn(move || {
+                let (file, want) = if t % 2 == 0 {
+                    ("docs/SPEC.md", "false")
+                } else {
+                    ("crates/pin_sim/src/lib.rs", "true")
+                };
+                for _ in 0..8 {
+                    let (web, args) = run_changes(&text, "pull_request", Some(&[file]), "x");
+                    assert_eq!(web, want, "thread {t} changing {file}");
+                    assert!(args.contains("b0...h1"), "thread {t}: git {args}");
+                }
+            })
+        })
+        .collect();
+    for h in handles {
+        h.join().unwrap();
+    }
 }
 
 #[test]

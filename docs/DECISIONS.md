@@ -15635,6 +15635,14 @@ So `main` is green and PR #412's checks hold. A held job that later runs and fai
 - Keep waiting on macOS capacity: blocks the chain with nothing to test.
 - Make the macOS jobs non-gating: weakens a gate (R10).
 
+## #380 KP-166 — Web path-filter harness: shell-function `git` stub and counter-named directories
+**Decision:** `run_changes` in `tests/spec_ci/tests/spec_web_yml.rs` defines the stub `git` as a bash function placed ahead of the `changes` script, instead of an executable file put on `PATH`. Each call also gets its own directory named pid + a process-wide atomic counter, created with `create_dir` so an existing directory is never reused. The tests stay parallel.
+**Rationale:** The flake had two causes. (1) The main one, reproduced locally: bash failed to exec the stub file it had just been written, with `bad interpreter: Text file busy` (ETXTBSY). This happens when another test thread forks while the write descriptor is open. The script then fails closed and reports `web=true`, which is the CI symptom for `crates/pin_web_audio/src/lib.rs`. Any stub file the process writes and then execs keeps that race. A function is never exec'd. (2) Two parallel calls could get the same pid + wall-clock-nanos directory. A probe showed equal nanosecond readings across threads. The two calls then shared `out.txt` and `git.args`. The counter makes this impossible.
+**Alternatives:**
+- Serialise `run_changes` with a `static Mutex`: it does not stop forks from other tests that spawn processes, so ETXTBSY stays.
+- Write the stub once per process: the first write still races with other threads' forks.
+- Retry on failure: hides the defect and weakens the test (R10).
+
 ## #102 KP-022 — Lamp light intensities, ranges and the insert lift
 
 **Decision:** Lamp point lights use the `pin_render` light units (irradiance `C · I / d²` at distance `d`, windowed to zero at the range). Intensities at full level: inserts `INSERT_LIGHT_INTENSITY` = 0.0015, GI `GI_LIGHT_INTENSITY` = 0.006, flashers `FLASHER_LIGHT_INTENSITY` = 0.05. Reaches: inserts `INSERT_LIGHT_RANGE_M` = 0.25 m, GI `GI_LIGHT_RANGE_M` = 0.6 m, flashers their `radius` in metres when it is finite, positive and at most `MAX_FLASHER_RANGE_M` = 5 m, else `FLASHER_DEFAULT_RANGE_M` = 0.3 m. A lamp placed from its tagged meshes sits at their centroid raised by `LAMP_INSERT_LIFT_M` = 4 mm. Default colours: white for inserts and GI, a cool white (linear 0.80, 0.88, 1.0) for flashers. Lamp colours are clamped to 0..=1 linear.
