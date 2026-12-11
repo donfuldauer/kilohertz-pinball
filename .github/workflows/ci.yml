@@ -441,7 +441,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Issue #433 (KP-185): the cap is 60 min for this main-only job (every other job stays at
+    # <= 45). Cache eviction under the 10 GB repository limit made run 48744893248 cold: 2 min
+    # set-up + 21 min build + ~20 min tests + 5 min save reserve is ~48 min, over 45. At 60 the
+    # cold test step gets ~31 min against ~20 needed (~11 min margin), the job ends near 45 min.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -519,20 +523,22 @@ jobs:
 
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
       # Issue #205: build first (bounded, so a cold build still leaves time to save the cache),
-      # then run the tests with whatever the 45-minute job cap leaves after the save reserve.
+      # then run the tests with whatever the job cap (JOB_TIMEOUT_MIN, equal to timeout-minutes)
+      # leaves after the save reserve.
       # Gate #163 round 13: the build's timeout is min(32, JOB_TIMEOUT_MIN - reserve - elapsed),
       # computed before the build with the same reserve and elapsed formula as the Test-step
       # budget below (keep the two in step), so a timed-out build (which skips the test budget
       # step) still leaves the cache-save reserve inside the job cap whatever the set-up time.
       # Issue #220: the cache-miss reserve is 5 min (about 3x the measured 1.2-1.5 min save of
-      # a ~630 MB cache), down from 8, so a cold run (~23 min build) leaves ~16 min for the tests.
+      # a ~630 MB cache), down from 8. Issue #433: with the 60-min cap a cold run (~21 min build,
+      # test step at ~24 min elapsed) leaves ~31 min for the ~20 min cold test run.
       - name: Build-step budget
         id: build_budget
         if: runner.os != 'Linux'
         shell: bash
         env:
           JOB_START: ${{ steps.start.outputs.epoch }}
-          JOB_TIMEOUT_MIN: "45"
+          JOB_TIMEOUT_MIN: "60"
           CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           MAX_BUILD_MIN: "32"
         run: |
@@ -561,7 +567,7 @@ jobs:
       # skipped). Only main runs save (save-if). A timed-out step fails the job but the
       # cache is still saved (cache-on-failure), so the next run is warm. The reserve is never
       # reduced: when fewer than MIN_TEST_MIN minutes remain for the tests (the test run needs
-      # roughly 15 minutes, so below MIN_TEST_MIN it cannot finish), this step fails the job
+      # 15-20 minutes, issue #433, so below MIN_TEST_MIN it cannot finish), this step fails the job
       # before the test step, which then does not run, and the rust-cache post-step still saves.
       - name: Test-step budget
         id: budget
@@ -569,7 +575,7 @@ jobs:
         shell: bash
         env:
           JOB_START: ${{ steps.start.outputs.epoch }}
-          JOB_TIMEOUT_MIN: "45"
+          JOB_TIMEOUT_MIN: "60"
           CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           MIN_TEST_MIN: "10"
         run: |
