@@ -120,8 +120,10 @@ rm -f "$regions"
 KP115_REGIONS="$regions" PIN_REQUIRE_GPU=1 cargo test -p pin_app --features gpu-tests \
   --test kp115_impl_backbox_gpu kp115_impl_windowed_regions -- --exact >/dev/null
 [ -s "$regions" ] || { echo "kp115_backbox.sh: no regions written" >&2; exit 1; }
-set -- $(grep '^display ' "$regions")
-dx0=$2 dy0=$3 dx1=$4 dy1=$5
+display_line=$(grep '^display ' "$regions")
+read -r _ dx0 dy0 dx1 dy1 _rest <<EOF
+$display_line
+EOF
 echo "display quad box (Standard, 1280x720): x $dx0..$dx1, y $dy0..$dy1"
 
 # The XTest helper used without xdotool: `xtest.py <down|up|tap> <key>`, key
