@@ -116,13 +116,13 @@ at 10.
     + 1, `scene_firewall_save`.
   * **Apex Jackpot** otherwise. It scores 50,000 − 1,000 × (whole 100 ms
     since Overdrive was lit), at least 5,000. This award is fixed.
-    `apex_jackpot_count` + 1, `scene_apex_jackpot`. The scene shows the total
-    score, not the award (the renderer cannot show a scene-specific value).
+    `apex_jackpot_count` + 1, the award published in `last_jackpot`, then
+    `scene_apex_jackpot`, which shows the award (`+{persist:last_jackpot}`).
 * **Bonus.** At the drain the ball's counters are summed: ramps made, left
   orbits (`orbit_top`), right orbits, drop targets, scoops and top lanes.
-  The bonus is that sum × 1,000 × the combo level. It is announced with
-  `scene_bonus`, which shows the player's total score (the renderer cannot
-  display the bonus amount itself); the amount is published in `last_bonus`.
+  The bonus is that sum × 1,000 × the combo level. The amount is published
+  in `last_bonus`, then announced with `scene_bonus`, which shows it
+  (`+{persist:last_bonus}`).
 * **Points (multiplied).** Bumper 100, sling 10, spinner pulse 50, orbit top
   2,000, right-orbit entry 1,000, magnet opto 2,500, ramp entry 500, ramp
   made 10,000, drop target 750, completed bank 10,000 (the bank resets 1 s
@@ -131,7 +131,8 @@ at 10.
 * **Persist keys.** `ball`, `game_state` (0 attract, 1 game, 2 game over),
   `high_score`, `games_played`, `firewall_save_count`, `apex_jackpot_count`,
   `skill_shot_count`, `mode:powerball_mania`, `mode:combo_chain`,
-  `combo_level`, `overdrive_ready` and `last_bonus`.
+  `combo_level`, `overdrive_ready`, `last_bonus` and `last_jackpot` (the
+  last Apex Jackpot award).
 
 Keys (generic keyboard profile): Left/Right Shift flippers, Left Ctrl upper
 flipper, 1 start, Space or Return launch, T tilt, plus the profile's action

@@ -1142,3 +1142,363 @@ fn hostile_scenes_compose_with_bounded_work() {
         }
     }
 }
+
+// ---------- #132: bundle fonts and the persist placeholder ----------
+
+mod kp051 {
+    use super::*;
+    use pin_assetgen::art::font_sheet;
+    use pin_assetgen::fonts::{BitmapFont, FIRST_CHAR, FONT_5X7, FONT_8X16, render_text};
+    use pin_core::PersistKey;
+
+    fn persist(pairs: &[(&str, i64)]) -> PersistValues {
+        let mut p = PersistValues::new(pairs.iter().map(|(n, _)| *n));
+        for (i, (_, v)) in pairs.iter().enumerate() {
+            assert!(p.set(i as u16, *v));
+        }
+        p
+    }
+
+    /// SPEC §4 5.3: `{persist:NAME}` is replaced by the grouped value of a
+    /// declared key; everything else behaves as `expand_text`.
+    #[test]
+    fn spec_5_3_expand_text_with_persist_placeholder() {
+        let st = ScoreState {
+            scores: [1_234, 0, 0, 0],
+            ball: 2,
+            ..ScoreState::default()
+        };
+        let p = persist(&[
+            ("last_bonus", 12_000),
+            ("zero", 0),
+            ("neg", -1_500_000),
+            ("mode:combo_chain", 3),
+            ("last_bonus", 99),
+        ]);
+        let e = |t: &str| expand_text_with(t, &st, &p);
+        assert_eq!(e("+{persist:last_bonus}"), "+12,000");
+        assert_eq!(e("{persist:zero}"), "0");
+        assert_eq!(e("{persist:neg}"), "-1,500,000");
+        assert_eq!(e("x{persist:mode:combo_chain}y"), "x3y");
+        assert_eq!(e("{persist:nope}"), "{persist:nope}");
+        assert_eq!(e("{persist:}"), "{persist:}");
+        assert_eq!(e("{persist:last_bonus"), "{persist:last_bonus");
+        assert_eq!(
+            e("a {persist:last_bonus} {score} B{ball}"),
+            "a 12,000 1,234 B2"
+        );
+        assert_eq!(e("{persist:last_bonus}{unknown}{"), "12,000{unknown}{");
+        assert_eq!(e("{Persist:last_bonus}"), "{Persist:last_bonus}");
+        // Empty persist values leave the placeholder as written.
+        let none = PersistValues::default();
+        assert_eq!(
+            expand_text_with("{persist:last_bonus}", &st, &none),
+            "{persist:last_bonus}"
+        );
+        assert_eq!(
+            expand_text("{persist:last_bonus}", &st),
+            "{persist:last_bonus}"
+        );
+    }
+
+    /// SPEC §4 5.3: set / get / out of range / duplicates / the 64-key cap,
+    /// and `apply_commands` (order, last write wins, change report).
+    #[test]
+    fn spec_5_3_persist_values() {
+        let mut p = PersistValues::new(["a", "b", "a"]);
+        assert_eq!(p.len(), 3);
+        assert!(!p.is_empty());
+        assert_eq!(p.get("a"), Some(0));
+        assert!(p.set(2, 7));
+        assert_eq!(p.get("a"), Some(0), "the first `a` wins");
+        assert!(p.set(0, 5));
+        assert_eq!(p.get("a"), Some(5));
+        assert!(!p.set(3, 1));
+        assert!(!p.set(u16::MAX, 1));
+        assert_eq!(p.get("c"), None);
+        assert!(PersistValues::default().is_empty());
+        let many = PersistValues::new((0..100).map(|i| format!("k{i}")));
+        assert_eq!(many.len(), MAX_PERSIST_KEYS);
+        assert_eq!(many.get("k63"), Some(0));
+        assert_eq!(many.get("k64"), None);
+
+        let mut q = HostCommandQueue::default();
+        q.write_persist(PersistKey(1), 10).unwrap();
+        q.write_persist(PersistKey(1), 20).unwrap();
+        q.write_persist(PersistKey(9), 30).unwrap();
+        assert!(p.apply_commands(&q));
+        assert_eq!(p.get("b"), Some(20), "last write wins");
+        assert!(!p.apply_commands(&q), "same values: no change");
+        assert!(!p.apply_commands(&HostCommandQueue::default()));
+    }
+
+    proptest! {
+        /// SPEC §4 5.3: never panics on any text; with empty persist values
+        /// it equals `expand_text`; text without `{` is unchanged; a known
+        /// key equals manual replacement.
+        #[test]
+        fn spec_5_3_expand_text_with_properties(
+            text in "\\PC{0,40}",
+            braces in "[{}:a-z0-9]{0,40}",
+            persist_text in "[{}:persita-z0-9]{0,60}",
+            value in any::<i64>(),
+            prefix in "[a-zA-Z ]{0,10}",
+            suffix in "[a-zA-Z ]{0,10}",
+        ) {
+            let st = ScoreState::default();
+            let p = persist(&[("key", value), ("mode:x", value)]);
+            for t in [&text, &braces, &persist_text] {
+                let _ = expand_text_with(t, &st, &p);
+                prop_assert_eq!(
+                    expand_text_with(t, &st, &PersistValues::default()),
+                    expand_text(t, &st)
+                );
+                if !t.contains('{') {
+                    prop_assert_eq!(&expand_text_with(t, &st, &p), t);
+                }
+            }
+            let t = format!("{prefix}{{persist:key}}{suffix}");
+            prop_assert_eq!(
+                expand_text_with(&t, &st, &p),
+                format!("{prefix}{}{suffix}", format_score(value))
+            );
+            let t = format!("{prefix}{{persist:mode:x}}{suffix}");
+            prop_assert_eq!(
+                expand_text_with(&t, &st, &p),
+                format!("{prefix}{}{suffix}", format_score(value))
+            );
+        }
+    }
+
+    /// The kit sheet of `font` with glyph `c` replaced by `shape(x, y)`.
+    fn modified(font: &BitmapFont, c: char, shape: impl Fn(u32, u32) -> bool) -> BitmapFont {
+        let mut img = font_sheet(font);
+        let i = c as u32 - FIRST_CHAR;
+        let (cw, ch) = (font.width() + 1, font.height() + 1);
+        let (x0, y0) = (1 + (i % 16) * cw, 1 + (i / 16) * ch);
+        for y in 0..font.height() {
+            for x in 0..font.width() {
+                img.data[((y0 + y) * img.width + x0 + x) as usize] =
+                    if shape(x, y) { 255 } else { 0 };
+            }
+        }
+        BitmapFont::from_sheet_png(font, &img.to_png().unwrap()).unwrap()
+    }
+
+    /// D32 / SPEC §4 5.3 (acceptance 1), analytic: a bundle font whose `A`
+    /// differs from the built-in draws DMD text with the bundle's glyph,
+    /// exactly where it is lit, and differs from the built-in frame only
+    /// inside the `A` cells. Both the 5x7 and the 8x16 paths.
+    #[test]
+    fn d32_dmd_text_uses_the_bundle_font() {
+        let st = ScoreState::default();
+        let images = ImageSet::new();
+        let checker = |x: u32, y: u32| (x + y).is_multiple_of(2);
+        for (spec, font_name, size, base) in [
+            (DMD_128X32, "5x7", 0.25, FONT_5X7),
+            (DMD_192X64, "8x16", 0.25, FONT_8X16),
+        ] {
+            let bundle = modified(base, 'A', checker);
+            let fonts = if base.height() == 7 {
+                DisplayFonts::builtin().with_5x7(bundle.clone())
+            } else {
+                DisplayFonts::builtin().with_8x16(bundle.clone())
+            };
+            let scene = text_scene("BAB", size, font_name);
+            let none = PersistValues::default();
+            let f = DmdFrame::compose_with(&spec, &scene, 0, &st, &images, &fonts, &none);
+            let builtin = DmdFrame::compose(&spec, &scene, 0, &st, &images);
+            assert_eq!(
+                builtin,
+                DmdFrame::compose_with(
+                    &spec,
+                    &scene,
+                    0,
+                    &st,
+                    &images,
+                    &DisplayFonts::builtin(),
+                    &none
+                )
+            );
+            let cell = base.width() + 1;
+            for y in 0..spec.height {
+                for x in 0..spec.width {
+                    let (i, gx) = (x / cell, x % cell);
+                    let c = "BAB".chars().nth(i as usize);
+                    let want = match c {
+                        Some(c) if gx < base.width() && y < base.height() => {
+                            bundle.glyph(c).unwrap().pixel(gx, y)
+                        }
+                        _ => false,
+                    };
+                    assert_eq!(f.get(x, y)[0] > 0, want, "{font_name} ({x},{y})");
+                    let in_a = c == Some('A') && gx < base.width() && y < base.height();
+                    if !in_a {
+                        assert_eq!(f.get(x, y), builtin.get(x, y), "{font_name} ({x},{y})");
+                    }
+                }
+            }
+            assert_ne!(f, builtin);
+            let dots = dmd_text_dots_with("BAB", DmdFont::Font5x7, 2, &fonts);
+            assert_eq!(dots, dmd_text_dots("BAB", DmdFont::Font5x7, 2));
+        }
+    }
+
+    /// D32: `DisplayFonts` holds the built-ins by default and shares bundle
+    /// fonts; `ScoreDisplayModel` composes with its fonts.
+    #[test]
+    fn d32_display_fonts_and_model_fonts() {
+        let d = DisplayFonts::default();
+        assert_eq!(d, DisplayFonts::builtin());
+        assert_eq!(d.font_5x7(), FONT_5X7);
+        assert_eq!(d.font_8x16(), FONT_8X16);
+        let bundle = modified(FONT_5X7, '1', |_, _| true);
+        let f = DisplayFonts::builtin().with_5x7(bundle.clone());
+        assert_eq!(f.font_5x7(), &bundle);
+        assert_eq!(f.clone(), f);
+        assert_ne!(f, d);
+        let mut model = ScoreDisplayModel::new(
+            ScoreDisplayConfig::Dmd(DMD_128X32),
+            SceneLibrary::placeholders(),
+        );
+        assert_eq!(model.fonts(), &d);
+        model.scores_mut().ball = 1;
+        model.scores_mut().scores[0] = 1;
+        let before = model.compose(0);
+        model.set_fonts(f.clone());
+        assert_eq!(model.fonts(), &f);
+        // The status line "BALL 1  CREDITS 0" uses 5x7 and contains '1'.
+        assert_ne!(model.compose(0), before);
+    }
+
+    fn apex_dir() -> std::path::PathBuf {
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/apex_circuit")
+    }
+
+    fn apex_scene(file: &str) -> (String, Scene) {
+        let text = std::fs::read_to_string(apex_dir().join("display").join(file)).unwrap();
+        (text.clone(), Scene::from_toml_str(&text).unwrap())
+    }
+
+    /// SPEC §4 5.3 / D32: Apex's bonus and jackpot scenes carry the persist
+    /// placeholder (guard against the old `TOTAL {score}`).
+    #[test]
+    fn spec_5_3_apex_scenes_use_the_persist_placeholder() {
+        for (file, key) in [
+            ("scene_bonus.toml", "last_bonus"),
+            ("scene_apex_jackpot.toml", "last_jackpot"),
+        ] {
+            let (text, scene) = apex_scene(file);
+            assert!(!text.contains("TOTAL {score}"), "{file}");
+            assert_eq!(scene.layers.len(), 2);
+            assert_eq!(
+                scene.layers[1].kind,
+                LayerKind::Text(format!("+{{persist:{key}}}")),
+                "{file}"
+            );
+        }
+    }
+
+    /// SPEC §4 5.3 acceptance 3 (scripted): with Apex's persist keys, a
+    /// `write_persist(last_bonus, 12000)` + `show_scene(bonus)` tick makes
+    /// the composed DMD frame show "+12,000" (the built-in 5x7 dots at the
+    /// layer's position, equal to a scene with that literal text), never the
+    /// `{persist:` text; likewise the jackpot; a new bonus changes the frame.
+    #[test]
+    fn spec_5_3_apex_bonus_and_jackpot_scenes_show_the_award() {
+        let manifest: pin_core::schema::table::TableManifest =
+            toml::from_str(&std::fs::read_to_string(apex_dir().join("table.toml")).unwrap())
+                .unwrap();
+        let names = manifest.persist.unwrap().keys;
+        let mut lib = SceneLibrary::new();
+        let (_, bonus) = apex_scene("scene_bonus.toml");
+        let (_, jackpot) = apex_scene("scene_apex_jackpot.toml");
+        lib.insert(SceneId(0), "scene_bonus", bonus.clone());
+        lib.insert(SceneId(1), "scene_apex_jackpot", jackpot.clone());
+        let st = ScoreState::default();
+        let images = ImageSet::new();
+        for (scene_id, scene, key, value, literal) in [
+            (SceneId(0), &bonus, "last_bonus", 12_000, "+12,000"),
+            (SceneId(1), &jackpot, "last_jackpot", 47_000, "+47,000"),
+        ] {
+            let index = names.iter().position(|n| n == key).unwrap();
+            let mut model =
+                ScoreDisplayModel::new(ScoreDisplayConfig::Dmd(DMD_128X32), lib.clone());
+            model.set_persist_names(names.iter().cloned());
+            assert_eq!(model.persist().len(), names.len());
+            let mut q = HostCommandQueue::default();
+            q.write_persist(PersistKey(index as u16), value).unwrap();
+            q.show_scene(scene_id).unwrap();
+            model.apply_commands(&q, 1_000);
+            assert_eq!(model.persist().get(key), Some(value));
+            // 400 ms into the scene: title faded in, amount visible (blink on).
+            let DisplayContent::Dmd(frame) = model.compose(1_400) else {
+                panic!("DMD")
+            };
+            let mut lit_scene = scene.clone();
+            lit_scene.layers[1].kind = LayerKind::Text(literal.into());
+            let want = DmdFrame::compose(&DMD_128X32, &lit_scene, 400, &st, &images);
+            assert_eq!(frame, want, "{key}: the frame shows {literal}");
+            let mut raw_scene = scene.clone();
+            raw_scene.layers[1].kind = LayerKind::Text(format!("+{{persist:{key}}}"));
+            let raw = DmdFrame::compose(&DMD_128X32, &raw_scene, 400, &st, &images);
+            assert_ne!(frame, raw, "{key}: not the literal placeholder");
+            // Analytic: the amount's 5x7 dots, centred, bottom at 0.97 · 32.
+            let mut bits = Vec::new();
+            let (tw, th) = render_text(FONT_5X7, literal, &mut bits);
+            let left = (64.0 - tw as f32 / 2.0).round() as u32;
+            let top = (0.97f32 * 32.0 - th as f32).round() as u32;
+            for y in 0..th {
+                for x in 0..tw {
+                    let lit = bits[(y * tw + x) as usize] != 0;
+                    assert_eq!(
+                        frame.get(left + x, top + y)[0] == 255,
+                        lit,
+                        "{key} amount dot ({x},{y})"
+                    );
+                }
+            }
+            // A new value changes the composed frame (the renderer redraws).
+            let mut q = HostCommandQueue::default();
+            q.write_persist(PersistKey(index as u16), value + 1_000)
+                .unwrap();
+            model.apply_commands(&q, 1_400);
+            let DisplayContent::Dmd(next) = model.compose(1_400) else {
+                panic!("DMD")
+            };
+            assert_ne!(next, frame, "{key}: a new award redraws");
+            // persist_mut sets values directly (host-forwarded writes).
+            assert!(model.persist_mut().set(index as u16, value));
+            let DisplayContent::Dmd(again) = model.compose(1_400) else {
+                panic!("DMD")
+            };
+            assert_eq!(again, frame);
+        }
+        // An LCD model shows the amount in its draw list.
+        let mut model =
+            ScoreDisplayModel::new(ScoreDisplayConfig::Lcd(LcdSpec::default()), lib.clone());
+        model.set_persist_names(names.iter().cloned());
+        let mut q = HostCommandQueue::default();
+        let index = names.iter().position(|n| n == "last_bonus").unwrap();
+        q.write_persist(PersistKey(index as u16), 12_000).unwrap();
+        q.show_scene(SceneId(0)).unwrap();
+        model.apply_commands(&q, 0);
+        let DisplayContent::Lcd(list) = model.compose(400) else {
+            panic!("LCD")
+        };
+        assert!(
+            list.items
+                .iter()
+                .any(|i| matches!(i, LcdItem::Text { text, .. } if text == "+12,000"))
+        );
+        let p = model.persist().clone();
+        assert_eq!(
+            list,
+            LcdDrawList::compose_with(&LcdSpec::default(), &bonus, 400, &st, &images, &p)
+        );
+        assert_ne!(
+            list,
+            LcdDrawList::compose(&LcdSpec::default(), &bonus, 400, &st, &images)
+        );
+    }
+}

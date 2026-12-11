@@ -533,6 +533,6 @@ apex_circuit #530 t=200 Switch(71, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d
 apex_circuit #531 t=200 Switch(22, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #532 t=200 Tick=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit record p=0 F=1
-apex_circuit record p=1 F=4214
+apex_circuit record p=1 F=4345
 apex_circuit no_init record p=0 F=1
-apex_circuit no_init record p=1 F=3593
+apex_circuit no_init record p=1 F=3678

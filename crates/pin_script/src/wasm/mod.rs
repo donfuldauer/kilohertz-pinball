@@ -1740,7 +1740,7 @@ mod tests {
     #[test]
     fn production_fuel_per_callback_is_unchanged_req_web_006() {
         for (table, n, sum, digest) in [
-            ("apex_circuit", 533, 2_030_056, 0x23a8_e493_8bdb_d445),
+            ("apex_circuit", 533, 2_075_407, 0x9853_9801_a936_3bbc),
             ("sky_deck", 533, 1_029_185, 0xeea7_325a_d9dc_14da),
         ] {
             let v = production_run(table);

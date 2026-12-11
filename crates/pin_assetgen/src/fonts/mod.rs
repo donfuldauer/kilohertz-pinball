@@ -6,14 +6,24 @@
 //!   doubled (14 rows, one blank row above and below) and every column is
 //!   drawn two pixels wide (a bold 6-pixel body centred in 8 columns). This is
 //!   the usual "large" DMD style and keeps both sizes visually consistent.
+//!   The derivation smears the dense glyphs `# * @ M N W` (their 5×7 columns
+//!   touch), so those six are hand-tuned 8×16 bitmaps instead
+//!   ([`HAND_TUNED_8X16`]; DECISIONS "#132 — Hand-tuned 8x16 glyphs").
+//!
+//! A table bundle can replace either font by asset id (`font_dmd_5x7`,
+//! `font_dmd_8x16`, D32): [`BitmapFont::from_sheet_png`] reads the glyph
+//! sheet format the kit writes (`art::font_sheet`, [`sheet_size`]).
 //!
 //! Characters outside 32–126 have no glyph ([`BitmapFont::glyph`] returns
 //! `None`); [`render_text`] draws them as the font's fallback glyph, a hollow
 //! box filling the glyph cell ([`BitmapFont::fallback`]).
 
 mod data;
+mod png;
+mod sheet;
 
 use data::GLYPHS_5X7;
+pub use sheet::{FontSheetError, MAX_SHEET_BYTES, sheet_size};
 
 /// First code point with a glyph (space).
 pub const FIRST_CHAR: u32 = 32;
@@ -26,8 +36,8 @@ pub const GLYPH_SPACING: u32 = 1;
 /// row is column `x`.
 type Rows = [u8; 16];
 
-/// A fixed-cell bitmap font.
-#[derive(Debug)]
+/// A fixed-cell bitmap font. Cloning copies the glyph table (about 1.5 KiB).
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct BitmapFont {
     name: &'static str,
     width: u32,
@@ -170,12 +180,96 @@ const fn all_5x7() -> [Rows; 95] {
     out
 }
 
+/// The hand-tuned 8×16 glyphs `(char, rows)` that replace the derived ones
+/// (DECISIONS "#132 — Hand-tuned 8x16 glyphs"). Capitals use rows 1..=14
+/// like the derived capitals. `M`, `W`, `#` and `*` are left-right mirror
+/// symmetric, `N` is 180°-rotation symmetric, and `M`, `N` and `W` have
+/// stems exactly two pixels wide (columns 0–1 and 6–7) on at least 10 rows.
+#[rustfmt::skip]
+pub const HAND_TUNED_8X16: [(char, [u8; 16]); 6] = [
+    ('#', [
+        0b0000_0000, 0b0000_0000,
+        0b0110_0110, 0b0110_0110,
+        0b1111_1111, 0b1111_1111,
+        0b0110_0110, 0b0110_0110, 0b0110_0110, 0b0110_0110,
+        0b1111_1111, 0b1111_1111,
+        0b0110_0110, 0b0110_0110,
+        0b0000_0000, 0b0000_0000,
+    ]),
+    ('*', [
+        0b0000_0000, 0b0000_0000, 0b0000_0000,
+        0b0001_1000,
+        0b1101_1011,
+        0b0111_1110,
+        0b0011_1100,
+        0b1111_1111, 0b1111_1111,
+        0b0011_1100,
+        0b0111_1110,
+        0b1101_1011,
+        0b0001_1000,
+        0b0000_0000, 0b0000_0000, 0b0000_0000,
+    ]),
+    ('@', [
+        0b0000_0000,
+        0b0011_1100,
+        0b0111_1110,
+        0b1100_0011,
+        0b1100_0011,
+        0b1101_1111,
+        0b1101_1011,
+        0b1101_1011,
+        0b1101_1011,
+        0b1101_1011,
+        0b1100_1110,
+        0b1100_0000,
+        0b1100_0000,
+        0b0111_1110,
+        0b0011_1110,
+        0b0000_0000,
+    ]),
+    ('M', [
+        0b0000_0000,
+        0b1100_0011,
+        0b1110_0111, 0b1110_0111,
+        0b1101_1011, 0b1101_1011,
+        0b1100_0011, 0b1100_0011, 0b1100_0011, 0b1100_0011, 0b1100_0011,
+        0b1100_0011, 0b1100_0011, 0b1100_0011, 0b1100_0011,
+        0b0000_0000,
+    ]),
+    ('N', [
+        0b0000_0000,
+        0b1100_0011,
+        0b1110_0011, 0b1110_0011,
+        0b1101_0011, 0b1101_0011, 0b1101_0011,
+        0b1101_1011, 0b1101_1011,
+        0b1100_1011, 0b1100_1011, 0b1100_1011,
+        0b1100_0111, 0b1100_0111,
+        0b1100_0011,
+        0b0000_0000,
+    ]),
+    ('W', [
+        0b0000_0000,
+        0b1100_0011, 0b1100_0011, 0b1100_0011, 0b1100_0011, 0b1100_0011,
+        0b1100_0011, 0b1100_0011, 0b1100_0011, 0b1100_0011,
+        0b1101_1011, 0b1101_1011,
+        0b1110_0111, 0b1110_0111,
+        0b1100_0011,
+        0b0000_0000,
+    ]),
+];
+
 const fn all_8x16() -> [Rows; 95] {
     let mut out = [[0u8; 16]; 95];
     let mut i = 0;
     while i < 95 {
         out[i] = big_from_5x7(GLYPHS_5X7[i]);
         i += 1;
+    }
+    let mut k = 0;
+    while k < HAND_TUNED_8X16.len() {
+        let (c, rows) = HAND_TUNED_8X16[k];
+        out[(c as u32 - FIRST_CHAR) as usize] = rows;
+        k += 1;
     }
     out
 }
@@ -367,9 +461,13 @@ mod tests {
         }
     }
 
+    /// SPEC §4 4.6: every 8×16 glyph except the six hand-tuned ones
+    /// (`# * @ M N W`, #132) is the 5×7 derivation.
     #[test]
     fn big_font_matches_small_font() {
-        for c in printable() {
+        let tuned = ['#', '*', '@', 'M', 'N', 'W'];
+        assert_eq!(HAND_TUNED_8X16.map(|(c, _)| c), tuned);
+        for c in printable().filter(|c| !tuned.contains(c)) {
             let s = FONT_5X7.glyph(c).unwrap();
             let b = FONT_8X16.glyph(c).unwrap();
             for y in 0..16 {
@@ -379,6 +477,64 @@ mod tests {
                             || (2..=6).contains(&x) && s.pixel(x - 2, (y - 1) / 2));
                     assert_eq!(b.pixel(x, y), expect, "{c:?} ({x},{y})");
                 }
+            }
+        }
+    }
+
+    /// The derived 8×16 rows of `c` (what the font had before #132).
+    fn derived(c: char) -> Rows {
+        big_from_5x7(GLYPHS_5X7[(c as u32 - FIRST_CHAR) as usize])
+    }
+
+    fn mirror(r: u8) -> u8 {
+        r.reverse_bits()
+    }
+
+    /// SPEC §4 4.6 (#132): the six hand-tuned 8×16 glyphs `# * @ M N W`
+    /// replace the derived rows, stay in the cell, are non-blank, differ
+    /// from the derivation and from every other glyph and the fallback;
+    /// M, W, # and * mirror; N is 180° symmetric; M, N, W have 2-pixel stems.
+    #[test]
+    fn spec_4_6_hand_tuned_8x16_glyphs() {
+        for (c, rows) in HAND_TUNED_8X16 {
+            let g = FONT_8X16.glyph(c).unwrap();
+            assert_eq!(g.rows, rows, "{c:?} is in FONT_8X16");
+            assert!(!g.is_blank(), "{c:?}");
+            assert_ne!(g.rows, derived(c), "{c:?} differs from the derived glyph");
+            assert_ne!(g, FONT_8X16.fallback(), "{c:?}");
+            for d in printable().filter(|&d| d != c) {
+                assert_ne!(FONT_8X16.glyph(d).unwrap(), g, "{c:?} vs {d:?}");
+            }
+            // 8 columns use the whole u8: nothing can leave the cell.
+            assert_eq!(g.width(), 8);
+            assert_eq!(g.height(), 16);
+            match c {
+                'M' | 'W' | '#' | '*' => {
+                    for (y, &r) in rows.iter().enumerate() {
+                        assert_eq!(r, mirror(r), "{c:?} row {y} mirror");
+                    }
+                }
+                'N' => {
+                    for y in 0..16 {
+                        assert_eq!(rows[15 - y], mirror(rows[y]), "N row {y} rotation");
+                    }
+                }
+                _ => {}
+            }
+            if matches!(c, 'M' | 'N' | 'W') {
+                let stems = rows
+                    .iter()
+                    .filter(|&&r| r & 0b1110_0000 == 0b1100_0000 && r & 0b0000_0111 == 0b0000_0011)
+                    .count();
+                assert!(stems >= 10, "{c:?}: {stems} rows with exact 2-pixel stems");
+            }
+        }
+        // The 5x7 font is untouched by the tuning.
+        for (c, _) in HAND_TUNED_8X16 {
+            let g = FONT_5X7.glyph(c).unwrap();
+            let src = GLYPHS_5X7[(c as u32 - FIRST_CHAR) as usize];
+            for y in 0..7 {
+                assert_eq!(g.rows[y as usize], src[y as usize], "{c:?}");
             }
         }
     }
