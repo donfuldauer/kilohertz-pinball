@@ -18,7 +18,8 @@ use super::materials::{
     render_kind, room_key_light, room_material,
 };
 use super::mechs::{
-    BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, transform,
+    BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, rest_height_m,
+    transform,
 };
 use crate::orchestrator::hud::HudOverlay;
 use crate::orchestrator::table::{
@@ -924,7 +925,7 @@ impl TableRenderer {
                 double_sided: m.double_sided,
             };
             match motion {
-                Some(motion) => parts.add(draw, m.model, texture, motion),
+                Some(motion) => parts.add(draw, m.model, texture, motion, rest_height_m(m)),
                 None => {
                     table_textures.push(texture);
                     table_draws.push((draw, m.lamp));
@@ -992,6 +993,7 @@ impl TableRenderer {
                     flipper: g.flipper,
                     body: g.body,
                 },
+                rest_height_m(&g.mesh),
             );
         }
         parts.finish(&visuals.parts.holes);

@@ -85,6 +85,14 @@ pub const HOLE_HYSTERESIS_M: f32 = 2.0e-3;
 /// Largest translation (m) a slot may apply; a larger or non-finite one is
 /// drawn at rest.
 pub const MAX_SLOT_TRANSLATION_M: f32 = 10.0;
+/// View-only extra sink (m) of a fully dropped drop-target face (#108
+/// KP-027 fix 1, REQ-VIS-002): the generated face's top is coplanar with
+/// the deck when it is lowered by its published depth, so it is drawn this
+/// much lower near full depth (see [`drop_depth_bias_m`]) to keep it from
+/// depth-fighting the deck. Mid-travel poses are exact. 0.1 mm: ten times
+/// the smallest bias measured to show the deck over the whole footprint
+/// (10 µm), a fifth of the 0.5 mm visual / collision tolerance.
+pub const DROP_DEPTH_BIAS_M: f32 = 1.0e-4;
 /// Angular radius (rad) of each of the two dark marks on a ball (about its
 /// local `±y` axis) that make its rotation visible.
 pub const BALL_MARK_RADIUS_RAD: f32 = 0.3;
@@ -199,6 +207,30 @@ impl PartMotion {
     /// Whether the mesh is not drawn.
     pub fn is_hidden(self) -> bool {
         self == PartMotion::Hidden
+    }
+
+    /// The pose the renderer draws a node moved by `self` with, its rest
+    /// height (the node's table-frame `z` extent, [`rest_height_m`]) being
+    /// `rest_height_m`: [`PartMotion::pose`], except that a drop-target node
+    /// whose lowered top is within [`DROP_DEPTH_BIAS_M`] of its base plane
+    /// is sunk by [`drop_depth_bias_m`] more, so a fully dropped face never
+    /// depth-fights the deck (REQ-VIS-002). Continuous in the slot's `z`;
+    /// the exact published pose for every other part and pose.
+    pub fn drawn_pose(
+        self,
+        snap: &FrameStateSnapshot,
+        flippers: &[FlipperOutline],
+        rest_height_m: f32,
+    ) -> Option<Mat4> {
+        let mut m = self.pose(snap, flippers)?;
+        if let PartMotion::Mech {
+            motion: SlotMotion::Drop,
+            ..
+        } = self
+        {
+            m[3][2] -= drop_depth_bias_m(rest_height_m, m[3][2]);
+        }
+        Some(m)
     }
 
     /// The table-frame pose of a node moved by `self` in `snap`, for the
@@ -822,6 +854,39 @@ pub fn slot_pose(motion: SlotMotion, slot: usize, slots: &[MeshTransform]) -> Ma
     }
 }
 
+/// The extra depth (m) a drop-target face is drawn sunk by, below its
+/// published pose (#108 KP-027 fix 1, REQ-VIS-002): with the face's rest
+/// height above its base plane `rest_height_m` and the slot's `z`
+/// translation `slot_z_m`, the lowered top is `rest_height_m + slot_z_m`
+/// above the base plane, and the extra is
+/// `clamp(DROP_DEPTH_BIAS_M − (rest_height_m + slot_z_m), 0, DROP_DEPTH_BIAS_M)`:
+/// zero while the top is at least [`DROP_DEPTH_BIAS_M`] above the base
+/// plane (raised and mid-travel), the full bias at (or past) full depth,
+/// continuous in between. Non-finite inputs give 0.
+pub fn drop_depth_bias_m(rest_height_m: f32, slot_z_m: f32) -> f32 {
+    let top = rest_height_m + slot_z_m;
+    if !top.is_finite() {
+        return 0.0;
+    }
+    (DROP_DEPTH_BIAS_M - top).clamp(0.0, DROP_DEPTH_BIAS_M)
+}
+
+/// The table-frame `z` extent (max − min, m) of `mesh` at rest (its
+/// positions through its `model`): a drop-target face's height above its
+/// base plane. 0 for an empty mesh; non-finite positions are skipped.
+pub fn rest_height_m(mesh: &VisualMesh) -> f32 {
+    let mut lo = f32::INFINITY;
+    let mut hi = f32::NEG_INFINITY;
+    for p in &mesh.positions {
+        let z = transform(&mesh.model, *p)[2];
+        if z.is_finite() {
+            lo = lo.min(z);
+            hi = hi.max(z);
+        }
+    }
+    if hi >= lo { hi - lo } else { 0.0 }
+}
+
 /// The table-frame pose of a bat node of flipper `f` authored at rest (in
 /// world space, zipper not slid): a rotation by `angle_rad` (the published
 /// angle from rest, `FlipperState::angle_rad`, counter-clockwise about the
@@ -1023,6 +1088,8 @@ pub(super) struct PartDraw {
     pub texture: Option<MaterialTexturesId>,
     /// What moves it.
     pub motion: PartMotion,
+    /// Its table-frame `z` extent at rest ([`rest_height_m`]).
+    pub rest_height_m: f32,
 }
 
 /// The renderer's moving parts (#108 KP-027): the mech nodes, then the bat
@@ -1047,19 +1114,22 @@ pub(super) struct PartDraws {
 }
 
 impl PartDraws {
-    /// Adds the part `motion` drawn by `draw` (room frame at rest).
+    /// Adds the part `motion` drawn by `draw` (room frame at rest), with
+    /// rest height `rest_height_m` ([`rest_height_m`]).
     pub fn add(
         &mut self,
         draw: DrawItem,
         table_model: Mat4,
         texture: Option<MaterialTexturesId>,
         motion: PartMotion,
+        rest_height_m: f32,
     ) {
         let d = PartDraw {
             draw,
             table_model,
             texture,
             motion,
+            rest_height_m,
         };
         match motion {
             PartMotion::Hidden => {}
@@ -1138,7 +1208,7 @@ impl PartDraws {
         textures: &mut Vec<Option<MaterialTexturesId>>,
     ) {
         for p in list {
-            let Some(pose) = p.motion.pose(snap, flippers) else {
+            let Some(pose) = p.motion.drawn_pose(snap, flippers, p.rest_height_m) else {
                 continue;
             };
             let mut d = p.draw;
@@ -1331,6 +1401,84 @@ mod tests {
         }
         let m = slot_pose(SlotMotion::Drop, 0, &[slot([0.5, 0.5, -0.01], [0.0; 4])]);
         assert_eq!(transform(&m, [0.0; 3]), [0.0, 0.0, -0.01]);
+    }
+
+    // REQ-VIS-002 (#108 fix 1): the drawn drop-target pose is the exact
+    // published pose except for the depth-fight bias near full depth.
+    fn drop_snap(z: f32) -> FrameStateSnapshot {
+        let mut s = FrameStateSnapshot::default();
+        assert!(s.push_dynamic_mesh(slot([0.0, 0.0, z], [0.0, 0.0, 0.0, 1.0])));
+        s
+    }
+
+    /// REQ-VIS-002: raised and mid-travel drop targets are drawn at their
+    /// exact published pose (zero extra), equal to `slot_pose`.
+    #[test]
+    fn req_vis_002_drop_bias_is_zero_raised_and_mid_travel() {
+        let h = 0.032f32;
+        let drop = PartMotion::Mech {
+            slot: 0,
+            motion: SlotMotion::Drop,
+        };
+        for z in [0.0f32, -0.004, -0.016, -0.024, -(h - DROP_DEPTH_BIAS_M)] {
+            assert_eq!(drop_depth_bias_m(h, z), 0.0, "{z}");
+            let snap = drop_snap(z);
+            let exact = slot_pose(SlotMotion::Drop, 0, snap.dynamic_meshes());
+            assert_eq!(drop.drawn_pose(&snap, &[], h), Some(exact), "{z}");
+            assert_eq!(drop.pose(&snap, &[]), Some(exact), "{z}");
+        }
+    }
+
+    /// REQ-VIS-002: at (and past) full depth the face is drawn sunk by the
+    /// full bias, below the deck plane; `slot_pose` itself stays exact.
+    #[test]
+    fn req_vis_002_drop_bias_reaches_the_bias_at_full_depth() {
+        let h = 0.032f32;
+        const { assert!(DROP_DEPTH_BIAS_M > 0.0 && DROP_DEPTH_BIAS_M <= 1.0e-3) };
+        assert_eq!(drop_depth_bias_m(h, -h), DROP_DEPTH_BIAS_M);
+        assert_eq!(drop_depth_bias_m(h, -h - 0.002), DROP_DEPTH_BIAS_M);
+        let snap = drop_snap(-h);
+        let drop = PartMotion::Mech {
+            slot: 0,
+            motion: SlotMotion::Drop,
+        };
+        let drawn = drop.drawn_pose(&snap, &[], h).expect("drawn");
+        let exact = slot_pose(SlotMotion::Drop, 0, snap.dynamic_meshes());
+        assert_eq!(transform(&exact, [0.1, 0.2, h]), [0.1, 0.2, 0.0]);
+        let top = transform(&drawn, [0.1, 0.2, h]);
+        assert_eq!(&top[..2], &[0.1, 0.2]);
+        assert!((top[2] + DROP_DEPTH_BIAS_M).abs() < 1e-7, "{top:?}");
+        // Other kinds and non-finite inputs never get the bias.
+        let hinge = PartMotion::Mech {
+            slot: 0,
+            motion: SlotMotion::Offset,
+        };
+        assert_eq!(hinge.drawn_pose(&snap, &[], h), hinge.pose(&snap, &[]));
+        assert_eq!(drop_depth_bias_m(f32::NAN, -h), 0.0);
+        assert_eq!(drop_depth_bias_m(h, f32::INFINITY), 0.0);
+        assert_eq!(PartMotion::Hidden.drawn_pose(&snap, &[], h), None);
+    }
+
+    /// REQ-VIS-002: the rest height is the mesh's table-frame `z` extent.
+    #[test]
+    fn req_vis_002_rest_height_is_the_z_extent() {
+        let mut m = VisualMesh {
+            name: "mech:d.face".into(),
+            positions: vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.032], [0.0, 0.01, f32::NAN]],
+            normals: Vec::new(),
+            indices: Vec::new(),
+            model: translation([0.0, 0.0, 0.05]),
+            material: Default::default(),
+            transparent: false,
+            lamp: None,
+            double_sided: false,
+            uvs: Vec::new(),
+            base_color_image: None,
+            emissive_image: None,
+        };
+        assert!((rest_height_m(&m) - 0.032).abs() < 1e-7);
+        m.positions.clear();
+        assert_eq!(rest_height_m(&m), 0.0);
     }
 
     /// REQ-VIS-002 (A.5 sling / kickback): the arm moves along its
@@ -1714,6 +1862,31 @@ mod tests {
             prop_assert!((dn(p) - dn(d)).abs() < 1e-5);
         }
 
+        /// REQ-VIS-002 (#108 fix 1): the drop-target bias is within
+        /// `[0, DROP_DEPTH_BIAS_M]`, zero while the lowered top is at least
+        /// the bias above the base plane, the full bias at full depth or
+        /// deeper, non-increasing in slot `z` and 1-Lipschitz (continuous).
+        #[test]
+        fn req_vis_002_drop_bias_is_bounded_and_continuous(
+            h in 0.0f32..0.08,
+            z in -0.1f32..0.01,
+            dz in 0.0f32..0.005,
+        ) {
+            let b = drop_depth_bias_m(h, z);
+            prop_assert!((0.0..=DROP_DEPTH_BIAS_M).contains(&b));
+            if h + z >= DROP_DEPTH_BIAS_M {
+                prop_assert_eq!(b, 0.0);
+            }
+            if h + z <= 0.0 {
+                prop_assert_eq!(b, DROP_DEPTH_BIAS_M);
+            }
+            let b2 = drop_depth_bias_m(h, z + dz);
+            prop_assert!(b2 <= b);
+            prop_assert!(b - b2 <= dz + 1e-6);
+            // The drawn top never rises as the slot lowers.
+            prop_assert!(z + dz - b2 >= z - b - 1e-6);
+        }
+
         /// REQ-VIS-002: any quaternion gives a finite rotation, orthonormal.
         #[test]
         fn req_vis_002_quat_rotation_is_finite_and_orthonormal(
@@ -1754,8 +1927,8 @@ mod tests {
             if idx >= count {
                 prop_assert_eq!(m, IDENTITY);
             }
-            for c in 0..3 {
-                let l: f32 = (0..3).map(|k| m[c][k] * m[c][k]).sum();
+            for col in m.iter().take(3) {
+                let l: f32 = (0..3).map(|k| col[k] * col[k]).sum();
                 prop_assert!((l - 1.0).abs() < 1e-5);
             }
         }
@@ -1855,7 +2028,7 @@ mod tests {
         ));
         let (pivot, a, rb, rt, len) = (
             [0.05f32, 0.035, 0.12],
-            -0.5236f32,
+            -std::f32::consts::FRAC_PI_6,
             0.008f32,
             0.005f32,
             0.06f32,
