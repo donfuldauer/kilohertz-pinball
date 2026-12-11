@@ -347,21 +347,139 @@ fn blit_copies_source_pixels_exactly() {
     }
 }
 
-/// 5.1 review N6: waiting for a map result is bounded and reports a
-/// callback that never runs or is dropped.
+/// 5.1 review N6 / SPEC §4 Subphase 5.4 (#319): waiting for a map result is
+/// bounded and reports a callback that never runs; a callback dropped
+/// without a result is resolved from the buffer's map state (`mapped()`,
+/// asked only on that path): mapped gives `Ok(())`, not mapped gives a
+/// `Readback` error saying it was dropped and the buffer is not mapped.
 #[test]
 fn map_result_wait_is_bounded() {
+    use std::cell::Cell;
     use std::time::{Duration, Instant};
+    let asked = Cell::new(0u32);
+    let probe = |answer: bool| {
+        let asked = &asked;
+        move || {
+            asked.set(asked.get() + 1);
+            answer
+        }
+    };
     let (tx, rx) = std::sync::mpsc::channel();
     let start = Instant::now();
-    let e = super::recv_map(&rx, Duration::from_millis(20)).unwrap_err();
+    let e = super::recv_map(&rx, Duration::from_millis(20), probe(true)).unwrap_err();
     assert!(start.elapsed() < Duration::from_secs(5));
     assert!(matches!(e, GpuError::Readback(m) if m.contains("did not run")));
     tx.send(Ok(())).unwrap();
-    assert_eq!(super::recv_map(&rx, Duration::from_millis(20)), Ok(()));
+    assert_eq!(
+        super::recv_map(&rx, Duration::from_millis(20), probe(false)),
+        Ok(())
+    );
+    tx.send(Err(wgpu::BufferAsyncError)).unwrap();
+    let e = super::recv_map(&rx, Duration::from_millis(20), probe(true)).unwrap_err();
+    assert!(matches!(e, GpuError::Readback(m) if m.starts_with("map_async: ")));
+    assert_eq!(
+        asked.get(),
+        0,
+        "the map state is asked only on Disconnected"
+    );
     drop(tx);
-    let e = super::recv_map(&rx, Duration::from_millis(20)).unwrap_err();
-    assert!(matches!(e, GpuError::Readback(m) if m.contains("dropped")));
+    let e = super::recv_map(&rx, Duration::from_millis(20), probe(false)).unwrap_err();
+    assert!(
+        matches!(&e, GpuError::Readback(m) if m.contains("dropped") && m.contains("not mapped")),
+        "{e:?}"
+    );
+    assert_eq!(asked.get(), 1);
+    assert_eq!(
+        super::recv_map(&rx, Duration::from_millis(20), probe(true)),
+        Ok(()),
+        "a dropped callback on a mapped buffer is a completed map"
+    );
+    assert_eq!(asked.get(), 2);
+}
+
+/// A `MAP_READ | COPY_DST` buffer of `words` u32s on `device`, filled with
+/// `0, 1, 2, ...` by a copy submitted to `queue`.
+#[cfg(feature = "gpu-tests")]
+fn filled_map_buffer(device: &wgpu::Device, queue: &wgpu::Queue, words: u32) -> wgpu::Buffer {
+    use wgpu::util::DeviceExt;
+    let data: Vec<u8> = (0..words).flat_map(u32::to_le_bytes).collect();
+    let src = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("map src"),
+        contents: &data,
+        usage: wgpu::BufferUsages::COPY_SRC,
+    });
+    let dst = device.create_buffer(&wgpu::BufferDescriptor {
+        label: Some("map dst"),
+        size: u64::from(words) * 4,
+        usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+        mapped_at_creation: false,
+    });
+    let mut enc = device.create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None });
+    enc.copy_buffer_to_buffer(&src, 0, &dst, 0, u64::from(words) * 4);
+    queue.submit([enc.finish()]);
+    dst
+}
+
+/// SPEC §4 Subphase 5.4 / #319 deliverable 1: a `map_async` callback that
+/// is dropped without sending (as wgpu-core 30's failed `configure_surface`
+/// drops the callbacks it collected) still gives a successful readback:
+/// `finish_map` finds the buffer mapped and its data is readable. No
+/// surface is configured on the shared context.
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn dropped_map_callback_on_a_mapped_buffer_is_ok() {
+    let Some(ctx) = crate::gpu::shared_context_for_tests("dropped_map_callback_mapped") else {
+        return;
+    };
+    let device = ctx.device();
+    let words = 64u32;
+    let buf = filled_map_buffer(device, ctx.queue(), words);
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), wgpu::BufferAsyncError>>();
+    buf.map_async(wgpu::MapMode::Read, .., move |_| drop(tx));
+    crate::gpu::wait_for_device(device, crate::gpu::READBACK_WAIT_TIMEOUT).unwrap();
+    assert!(
+        matches!(
+            rx.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ),
+        "the callback ran and dropped its sender without a result"
+    );
+    assert_eq!(
+        crate::gpu::finish_map(device, &buf, &rx, crate::gpu::READBACK_WAIT_TIMEOUT),
+        Ok(())
+    );
+    {
+        let mapped = buf.get_mapped_range(..).expect("the buffer is mapped");
+        let read: Vec<u32> = mapped
+            .chunks_exact(4)
+            .map(|b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]))
+            .collect();
+        assert_eq!(read, (0..words).collect::<Vec<_>>());
+    }
+    buf.unmap();
+}
+
+/// SPEC §4 Subphase 5.4 / #319 deliverable 1: a disconnected channel for a
+/// buffer that was never mapped is a `Readback` error that says the
+/// callback was dropped (and the buffer is not mapped); nothing is faked.
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn dropped_map_callback_on_an_unmapped_buffer_is_an_error() {
+    let Some(ctx) = crate::gpu::shared_context_for_tests("dropped_map_callback_unmapped") else {
+        return;
+    };
+    let device = ctx.device();
+    let buf = filled_map_buffer(device, ctx.queue(), 16);
+    assert!(!crate::gpu::buffer_is_mapped(&buf));
+    let (tx, rx) = std::sync::mpsc::channel::<Result<(), wgpu::BufferAsyncError>>();
+    drop(tx);
+    let e =
+        crate::gpu::finish_map(device, &buf, &rx, crate::gpu::READBACK_WAIT_TIMEOUT).unwrap_err();
+    assert!(
+        matches!(&e, GpuError::Readback(m) if m.contains("dropped") && m.contains("not mapped")),
+        "{e:?}"
+    );
+    assert!(!crate::gpu::buffer_is_mapped(&buf));
 }
 
 /// A logical resize re-anchors the PiP rectangles (they used to keep their

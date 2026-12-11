@@ -482,7 +482,7 @@ fn read_rgba8(
     readback.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
     });
-    crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
+    crate::gpu::finish_map(device, &readback, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
     let mut out = Vec::with_capacity(row * height as usize);
     {
         let mapped = readback

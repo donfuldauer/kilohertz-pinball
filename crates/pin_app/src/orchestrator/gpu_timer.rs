@@ -35,6 +35,22 @@
 //! * A ring of [`GPU_TIMER_RING`] frames (query pairs and readback
 //!   buffers) is allocated once in [`GpuFrameTimer::new`]; a frame whose
 //!   ring entry is still in flight is simply not timed.
+//! * A map callback can be dropped uncalled (#319): wgpu-core 30's
+//!   `Device::configure_surface` (a presenter-thread configure on a resize,
+//!   say) collects the finished mapping callbacks of every thread on the
+//!   device and drops them when the configure fails, although the buffers
+//!   are already mapped. So an entry still pending
+//!   [`PENDING_TIMEOUT_FRAMES`] [`collect`](GpuFrameTimer::collect) calls
+//!   after its map was requested is resolved from its buffer's real map
+//!   state: a mapped buffer is read and recorded as usual
+//!   ([`GpuFrameTimer::recovered`]); a buffer still not mapped is unmapped
+//!   (aborting the map), counted ([`GpuFrameTimer::timed_out`], and
+//!   [`GpuFrameTimer::discarded`]) and its entry reused. Each map request
+//!   carries the entry's generation, and its callback only completes the
+//!   request of that generation, so a late callback can never overwrite the
+//!   state of a reused entry. This depends on wgpu-core 30's ordering (the
+//!   mapping is applied to the buffer before its callback is queued) and
+//!   must be re-checked on every wgpu update (DECISIONS "#319 KP-145").
 //! * A pair with a zero timestamp (some drivers), an end not after the
 //!   start, or a non-positive tick period counts nothing
 //!   ([`gpu_sample_ns`]); a frame none of whose pairs is valid is
@@ -56,7 +72,7 @@ use crate::profiler::PresentProfiler;
 use arrayvec::ArrayVec;
 use pin_render::gpu::{GpuContext, wgpu};
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU8, Ordering};
+use std::sync::atomic::{AtomicU64, Ordering};
 
 /// Frames whose timestamps can be in flight at once.
 pub const GPU_TIMER_RING: usize = 4;
@@ -65,6 +81,13 @@ pub const GPU_TIMER_RING: usize = 4;
 /// ([`GpuFrameTimer::bracket`]); later submissions of the same frame are
 /// not timed.
 pub const MAX_TIMED_SUBMITS: usize = 8;
+
+/// [`GpuFrameTimer::collect`] calls after which a ring entry whose map is
+/// still pending is resolved from its buffer's map state (#319: its
+/// callback may have been dropped). Far larger than [`GPU_TIMER_RING`], so
+/// a slow but live map (one frame per entry in flight) is never timed out
+/// under normal load; about two seconds at 60 frames per second.
+pub const PENDING_TIMEOUT_FRAMES: u64 = 120;
 
 /// Bytes of one resolved query pair (two `u64` timestamps).
 const PAIR_BYTES: u64 = 16;
@@ -108,12 +131,102 @@ const PENDING: u8 = 1;
 const MAPPED: u8 = 2;
 const FAILED: u8 = 3;
 
+/// The atomic word of a ring entry: its map request's generation (low 56
+/// bits of it) above its state (low 8 bits).
+fn pack(generation: u64, state: u8) -> u64 {
+    (generation << 8) | u64::from(state)
+}
+
+/// The state of a packed entry word ([`pack`]).
+fn state_of(word: u64) -> u8 {
+    (word & 0xff) as u8
+}
+
+/// The map callback of the request of `generation`: moves the entry from
+/// `PENDING` of that generation to `MAPPED` (`ok`) or `FAILED`, and does
+/// nothing when the entry has moved on (a late callback of an entry that
+/// was timed out and reused). Returns whether it stored.
+fn complete(word: &AtomicU64, generation: u64, ok: bool) -> bool {
+    let to = if ok { MAPPED } else { FAILED };
+    word.compare_exchange(
+        pack(generation, PENDING),
+        pack(generation, to),
+        Ordering::AcqRel,
+        Ordering::Acquire,
+    )
+    .is_ok()
+}
+
+/// What [`GpuFrameTimer::collect`] does with one ring entry.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Settle {
+    /// Leave it (free, or pending within the timeout).
+    Keep,
+    /// Read the mapped buffer and record its sample.
+    Read,
+    /// Read a buffer whose pending map was found mapped after the timeout
+    /// (its callback was dropped).
+    Recover,
+    /// The map failed: count a discard, release the buffer.
+    Discard,
+    /// Pending past the timeout and not mapped: abort the map, count it,
+    /// release the entry.
+    Abandon,
+}
+
+/// The decision for an entry in `state` that has been pending for
+/// `pending_frames` collects: `mapped()` (the buffer's real map state) is
+/// asked only for a `PENDING` entry at or past [`PENDING_TIMEOUT_FRAMES`].
+fn settle(state: u8, pending_frames: u64, mapped: impl FnOnce() -> bool) -> Settle {
+    match state {
+        MAPPED => Settle::Read,
+        FAILED => Settle::Discard,
+        PENDING if pending_frames >= PENDING_TIMEOUT_FRAMES => {
+            if mapped() {
+                Settle::Recover
+            } else {
+                Settle::Abandon
+            }
+        }
+        _ => Settle::Keep,
+    }
+}
+
+/// Unmaps `buffer` inside a validation error scope: it also resets wgpu's
+/// own map bookkeeping after a failed or aborted map (without it the next
+/// `map_async` on the buffer fails at once), and the "not mapped" error of
+/// a buffer whose map never completed is captured instead of reaching the
+/// uncaptured-error handler.
+fn release(device: &wgpu::Device, buffer: &wgpu::Buffer) {
+    let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
+    buffer.unmap();
+    drop(scope.pop());
+}
+
 struct Entry {
     readback: wgpu::Buffer,
-    state: Arc<AtomicU8>,
+    /// [`pack`]ed generation and state, shared with the map callback.
+    state: Arc<AtomicU64>,
+    /// Generation of the entry's latest map request (render thread only).
+    generation: u64,
+    /// [`GpuFrameTimer::collect`] count when the entry became `PENDING`.
+    pending_since: u64,
     /// Query pairs the entry's frame resolved (written by `end_frame`
     /// before the map is requested, read by `collect`; render thread only).
     pairs: usize,
+}
+
+impl Entry {
+    fn state(&self) -> u8 {
+        state_of(self.state.load(Ordering::Acquire))
+    }
+
+    /// Back to `FREE` in the current generation (a late callback of it no
+    /// longer matches `PENDING` and is ignored).
+    fn free(&self) {
+        self.state
+            .store(pack(self.generation, FREE), Ordering::Release);
+    }
 }
 
 /// Times frames on the GPU with timestamp queries and records them into a
@@ -133,6 +246,10 @@ pub struct GpuFrameTimer {
     profiler: PresentProfiler,
     recorded: u64,
     discarded: u64,
+    /// [`Self::collect`] calls so far (the pending timeout's clock).
+    frames: u64,
+    recovered: u64,
+    timed_out: u64,
 }
 
 impl std::fmt::Debug for GpuFrameTimer {
@@ -141,6 +258,8 @@ impl std::fmt::Debug for GpuFrameTimer {
             .field("period_ns", &self.period_ns)
             .field("recorded", &self.recorded)
             .field("discarded", &self.discarded)
+            .field("recovered", &self.recovered)
+            .field("timed_out", &self.timed_out)
             .finish_non_exhaustive()
     }
 }
@@ -209,7 +328,9 @@ impl GpuFrameTimer {
                     usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
                     mapped_at_creation: false,
                 }),
-                state: Arc::new(AtomicU8::new(FREE)),
+                state: Arc::new(AtomicU64::new(pack(0, FREE))),
+                generation: 0,
+                pending_since: 0,
                 pairs: 0,
             })
             .collect();
@@ -225,6 +346,9 @@ impl GpuFrameTimer {
             profiler,
             recorded: 0,
             discarded: 0,
+            frames: 0,
+            recovered: 0,
+            timed_out: 0,
         })
     }
 
@@ -251,10 +375,29 @@ impl GpuFrameTimer {
     }
 
     /// Read-back samples discarded so far ([`gpu_sample_ns`] returned
-    /// `None`, or the map failed).
+    /// `None`, the map failed, or it timed out: [`timed_out`](Self::timed_out)).
     #[must_use]
     pub fn discarded(&self) -> u64 {
         self.discarded
+    }
+
+    /// Frames whose map was still pending [`PENDING_TIMEOUT_FRAMES`]
+    /// [`collect`](Self::collect) calls after it was requested and whose
+    /// buffer was found mapped (their callback was dropped, #319): they
+    /// were read and their samples handled like any other.
+    #[must_use]
+    pub fn recovered(&self) -> u64 {
+        self.recovered
+    }
+
+    /// Frames whose map was still pending [`PENDING_TIMEOUT_FRAMES`]
+    /// [`collect`](Self::collect) calls after it was requested and whose
+    /// buffer was not mapped: the map was aborted, the frame counted in
+    /// [`discarded`](Self::discarded) too, and the ring entry reused
+    /// (#319).
+    #[must_use]
+    pub fn timed_out(&self) -> u64 {
+        self.timed_out
     }
 
     /// Whether a frame is being timed: between
@@ -268,10 +411,7 @@ impl GpuFrameTimer {
     /// Frames whose timestamps are resolved and not yet collected.
     #[must_use]
     pub fn in_flight(&self) -> usize {
-        self.entries
-            .iter()
-            .filter(|e| e.state.load(Ordering::Acquire) != FREE)
-            .count()
+        self.entries.iter().filter(|e| e.state() != FREE).count()
     }
 
     fn pass(&self, encoder: &mut wgpu::CommandEncoder, begin: Option<u32>, end: Option<u32>) {
@@ -291,7 +431,7 @@ impl GpuFrameTimer {
     pub fn begin_frame(&mut self) {
         let i = self.next;
         self.submits = 0;
-        self.open = (self.entries[i].state.load(Ordering::Acquire) == FREE).then_some(i);
+        self.open = (self.entries[i].state() == FREE).then_some(i);
     }
 
     fn timestamp_buffer(&self, begin: Option<u32>, end: Option<u32>) -> wgpu::CommandBuffer {
@@ -354,10 +494,15 @@ impl GpuFrameTimer {
         let bytes = PAIR_BYTES * k as u64;
         encoder.copy_buffer_to_buffer(&self.resolve, offset, &entry.readback, 0, bytes);
         submit(encoder.finish());
-        entry.state.store(PENDING, Ordering::Release);
+        entry.generation = entry.generation.wrapping_add(1) & (u64::MAX >> 8);
+        let generation = entry.generation;
+        entry.pending_since = self.frames;
+        entry
+            .state
+            .store(pack(generation, PENDING), Ordering::Release);
         let state = Arc::clone(&entry.state);
         entry.readback.map_async(wgpu::MapMode::Read, .., move |r| {
-            state.store(if r.is_ok() { MAPPED } else { FAILED }, Ordering::Release);
+            complete(&state, generation, r.is_ok());
         });
         self.next = (i + 1) % self.entries.len();
     }
@@ -365,27 +510,27 @@ impl GpuFrameTimer {
     /// Polls the device without waiting and records every frame whose
     /// timestamps have been read back (in ring order): one sample per
     /// frame, the sum of its valid pairs (`sum_pairs_ns`); a frame with
-    /// no valid pair is discarded. Returns the samples recorded by this
-    /// call.
+    /// no valid pair is discarded. An entry still pending
+    /// [`PENDING_TIMEOUT_FRAMES`] calls after its map was requested is
+    /// resolved from its buffer's map state (module docs, #319). Returns
+    /// the samples recorded by this call.
     pub fn collect(&mut self) -> usize {
+        self.frames += 1;
         let _ = self.device.poll(wgpu::PollType::Poll);
         let mut n = 0;
-        for e in &self.entries {
-            match e.state.load(Ordering::Acquire) {
-                MAPPED => {
-                    let n_words = 2 * e.pairs.min(MAX_TIMED_SUBMITS);
-                    let mut words = [0u64; 2 * MAX_TIMED_SUBMITS];
-                    let read = e.readback.get_mapped_range(..).ok().map(|m| {
-                        for (w, b) in words.iter_mut().zip(m.chunks_exact(8)).take(n_words) {
-                            let mut le = [0u8; 8];
-                            le.copy_from_slice(b);
-                            *w = u64::from_le_bytes(le);
-                        }
-                    });
-                    e.readback.unmap();
-                    let sample =
-                        read.and_then(|()| sum_pairs_ns(&words[..n_words], self.period_ns));
-                    match sample {
+        for i in 0..self.entries.len() {
+            let e = &self.entries[i];
+            let age = self.frames.saturating_sub(e.pending_since);
+            let action = settle(e.state(), age, || {
+                pin_render::gpu::buffer_is_mapped(&e.readback)
+            });
+            match action {
+                Settle::Keep => continue,
+                Settle::Read | Settle::Recover => {
+                    if action == Settle::Recover {
+                        self.recovered += 1;
+                    }
+                    match self.read_sample(i) {
                         Some(ns) => {
                             self.profiler.record_frame_ns(ns);
                             self.recorded += 1;
@@ -393,16 +538,34 @@ impl GpuFrameTimer {
                         }
                         None => self.discarded += 1,
                     }
-                    e.state.store(FREE, Ordering::Release);
                 }
-                FAILED => {
+                Settle::Discard => self.discarded += 1,
+                Settle::Abandon => {
+                    self.timed_out += 1;
                     self.discarded += 1;
-                    e.state.store(FREE, Ordering::Release);
                 }
-                _ => {}
             }
+            let e = &self.entries[i];
+            release(&self.device, &e.readback);
+            e.free();
         }
         n
+    }
+
+    /// The sample of entry `i`'s mapped readback buffer (`None` when it
+    /// cannot be read or no pair is valid); the buffer stays mapped.
+    fn read_sample(&self, i: usize) -> Option<u64> {
+        let e = &self.entries[i];
+        let n_words = 2 * e.pairs.min(MAX_TIMED_SUBMITS);
+        let mut words = [0u64; 2 * MAX_TIMED_SUBMITS];
+        let m = e.readback.get_mapped_range(..).ok()?;
+        for (w, b) in words.iter_mut().zip(m.chunks_exact(8)).take(n_words) {
+            let mut le = [0u8; 8];
+            le.copy_from_slice(b);
+            *w = u64::from_le_bytes(le);
+        }
+        drop(m);
+        sum_pairs_ns(&words[..n_words], self.period_ns)
     }
 }
 
@@ -478,8 +641,113 @@ mod tests {
         );
     }
 
+    /// SPEC §4 Subphase 7.1 deliverable 1 / #319: the pending-timeout
+    /// decision. A pending entry just below the limit is left alone (its
+    /// map state is not even asked); at the limit a mapped buffer is read
+    /// (recovered) and an unmapped one abandoned; mapped and failed entries
+    /// are read and discarded at any age; a free entry is never touched.
+    #[test]
+    fn pending_entries_time_out_at_the_limit_only() {
+        let never = || -> bool { panic!("map state asked") };
+        let t = PENDING_TIMEOUT_FRAMES;
+        assert!(t > GPU_TIMER_RING as u64);
+        assert_eq!(settle(PENDING, 0, never), Settle::Keep);
+        assert_eq!(settle(PENDING, t - 1, never), Settle::Keep);
+        assert_eq!(settle(PENDING, t, || true), Settle::Recover);
+        assert_eq!(settle(PENDING, t, || false), Settle::Abandon);
+        assert_eq!(settle(PENDING, u64::MAX, || true), Settle::Recover);
+        for age in [0, t - 1, t, u64::MAX] {
+            assert_eq!(settle(MAPPED, age, never), Settle::Read, "age {age}");
+            assert_eq!(settle(FAILED, age, never), Settle::Discard, "age {age}");
+            assert_eq!(settle(FREE, age, never), Settle::Keep, "age {age}");
+        }
+    }
+
+    /// SPEC §4 Subphase 7.1 deliverable 1 / #319: a map callback completes
+    /// only the request of its own generation; a stale (late) callback of
+    /// an entry that was timed out and reused changes nothing, and a
+    /// completed or freed entry is never overwritten.
+    #[test]
+    fn stale_generation_callbacks_are_ignored() {
+        let word = AtomicU64::new(pack(7, PENDING));
+        assert!(!complete(&word, 6, true), "stale generation");
+        assert_eq!(word.load(Ordering::Acquire), pack(7, PENDING));
+        assert!(complete(&word, 7, true));
+        assert_eq!(word.load(Ordering::Acquire), pack(7, MAPPED));
+        assert!(!complete(&word, 7, false), "already completed");
+        assert_eq!(word.load(Ordering::Acquire), pack(7, MAPPED));
+        word.store(pack(7, FREE), Ordering::Release);
+        assert!(!complete(&word, 7, true), "freed (timed out) entry");
+        assert_eq!(state_of(word.load(Ordering::Acquire)), FREE);
+        word.store(pack(8, PENDING), Ordering::Release);
+        assert!(!complete(&word, 7, true), "reused entry, late callback");
+        assert!(complete(&word, 8, false));
+        assert_eq!(word.load(Ordering::Acquire), pack(8, FAILED));
+    }
+
+    /// SPEC §4 Subphase 7.1 deliverable 1 / #319: an entry whose callback
+    /// was dropped (it stays `PENDING`) is resolved after exactly
+    /// `PENDING_TIMEOUT_FRAMES` collects and becomes free again, so the
+    /// ring's frames are timed afterwards: a GPU-free model of `collect`'s
+    /// clock over one entry.
+    #[test]
+    fn a_dropped_callback_frees_its_entry_after_the_timeout() {
+        for mapped in [true, false] {
+            let word = AtomicU64::new(pack(1, PENDING));
+            let pending_since = 5u64;
+            let mut frames = pending_since;
+            let resolved = loop {
+                frames += 1;
+                let age = frames.saturating_sub(pending_since);
+                match settle(state_of(word.load(Ordering::Acquire)), age, || mapped) {
+                    Settle::Keep => assert!(age < PENDING_TIMEOUT_FRAMES),
+                    other => {
+                        word.store(pack(1, FREE), Ordering::Release);
+                        break (other, age);
+                    }
+                }
+                assert!(age <= PENDING_TIMEOUT_FRAMES, "bounded");
+            };
+            let expect = if mapped {
+                Settle::Recover
+            } else {
+                Settle::Abandon
+            };
+            assert_eq!(resolved, (expect, PENDING_TIMEOUT_FRAMES));
+            assert_eq!(state_of(word.load(Ordering::Acquire)), FREE);
+        }
+    }
+
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(512))]
+
+        /// The decision depends on the age only for a pending entry, and
+        /// there exactly on `age >= PENDING_TIMEOUT_FRAMES`.
+        #[test]
+        fn settle_times_out_exactly_at_the_limit(
+            state in 0u8..=4,
+            age in prop_oneof![0u64..2 * PENDING_TIMEOUT_FRAMES, any::<u64>()],
+            mapped in any::<bool>(),
+        ) {
+            let mut asked = false;
+            let got = settle(state, age, || { asked = true; mapped });
+            let expect = match state {
+                MAPPED => Settle::Read,
+                FAILED => Settle::Discard,
+                PENDING if age >= PENDING_TIMEOUT_FRAMES && mapped => Settle::Recover,
+                PENDING if age >= PENDING_TIMEOUT_FRAMES => Settle::Abandon,
+                _ => Settle::Keep,
+            };
+            prop_assert_eq!(got, expect);
+            prop_assert_eq!(asked, state == PENDING && age >= PENDING_TIMEOUT_FRAMES);
+        }
+
+        /// Packing keeps the state and orders generations above it.
+        #[test]
+        fn pack_round_trips_the_state(generation in 0u64..1 << 56, state in 0u8..=3) {
+            prop_assert_eq!(state_of(pack(generation, state)), state);
+            prop_assert_eq!(pack(generation, state) >> 8, generation);
+        }
 
         /// A kept sample is positive and within rounding of
         /// `(end - start) · period`; it is kept exactly when both
@@ -615,6 +883,130 @@ mod tests {
             assert_eq!(again.recorded(), 0);
             drop(again.into_profiler());
             assert_eq!(reader.snapshot().gpu_frame.count, 2 + timed);
+        }
+
+        /// Times one empty frame on `timer`, waits for the device and
+        /// collects once (bounded by the device wait, never a clock).
+        fn timed_frame(ctx: &GpuContext, timer: &mut GpuFrameTimer) {
+            timer.begin_frame();
+            let frame = ctx
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None })
+                .finish();
+            ctx.queue().submit(timer.bracket(frame));
+            timer.end_frame(&mut |cb| {
+                ctx.queue().submit([cb]);
+            });
+            pin_render::gpu::wait_for_device(ctx.device(), pin_render::gpu::READBACK_WAIT_TIMEOUT)
+                .expect("device wait");
+            timer.collect();
+        }
+
+        /// SPEC §4 Subphase 7.1 deliverable 1 / #319 deliverable 2: GPU
+        /// frame timing resumes after a dropped map callback. Entry 0's map
+        /// is requested for real and its callback made stale (as if wgpu
+        /// dropped it: the buffer gets mapped but the entry stays
+        /// `PENDING`); entry 1 is forced `PENDING` with no map at all. The
+        /// ring stalls (no frame is timed) until `PENDING_TIMEOUT_FRAMES`
+        /// collects, then entry 0 is read (recovered) and entry 1 abandoned
+        /// (timed out), and every later frame is timed again, over more
+        /// than `GPU_TIMER_RING` frames, with nothing left in flight.
+        #[test]
+        fn gpu_timing_resumes_after_a_dropped_map_callback() {
+            let Some(ctx) = ctx() else { return };
+            let Profiler { present, .. } = Profiler::new();
+            let Ok(mut timer) = GpuFrameTimer::try_new(ctx, present) else {
+                println!("[gpu_timer] SKIP dropped-callback resume: no TIMESTAMP_QUERY");
+                return;
+            };
+            // A baseline frame: does this driver write usable timestamps?
+            timed_frame(ctx, &mut timer);
+            assert_eq!(timer.recorded() + timer.discarded(), 1, "baseline settled");
+            let valid = timer.recorded() == 1;
+            let (rec0, dis0) = (timer.recorded(), timer.discarded());
+            assert_eq!(timer.in_flight(), 0);
+
+            // Entry `a` (next): a real map whose callback no longer counts.
+            let a = timer.next;
+            timer.begin_frame();
+            assert!(timer.is_timing());
+            let frame = ctx
+                .device()
+                .create_command_encoder(&wgpu::CommandEncoderDescriptor { label: None })
+                .finish();
+            ctx.queue().submit(timer.bracket(frame));
+            timer.end_frame(&mut |cb| {
+                ctx.queue().submit([cb]);
+            });
+            {
+                let e = &mut timer.entries[a];
+                e.generation += 1;
+                e.state
+                    .store(pack(e.generation, PENDING), Ordering::Release);
+            }
+            // Entry `b` (the next one): pending with no map requested.
+            let b = timer.next;
+            assert_ne!(a, b);
+            {
+                let since = timer.frames;
+                let e = &mut timer.entries[b];
+                e.generation += 1;
+                e.pending_since = since;
+                e.state
+                    .store(pack(e.generation, PENDING), Ordering::Release);
+            }
+            pin_render::gpu::wait_for_device(ctx.device(), pin_render::gpu::READBACK_WAIT_TIMEOUT)
+                .expect("device wait");
+            assert!(
+                pin_render::gpu::buffer_is_mapped(&timer.entries[a].readback),
+                "the stale callback's buffer is mapped"
+            );
+            assert_eq!(
+                timer.entries[a].state(),
+                PENDING,
+                "the callback was ignored"
+            );
+
+            // The ring stalls until the timeout.
+            for k in 1..PENDING_TIMEOUT_FRAMES {
+                timed_frame(ctx, &mut timer);
+                assert_eq!(timer.in_flight(), 2, "collect {k}");
+                assert_eq!((timer.recorded(), timer.discarded()), (rec0, dis0));
+                assert_eq!((timer.recovered(), timer.timed_out()), (0, 0));
+            }
+            timed_frame(ctx, &mut timer);
+            assert_eq!(timer.recovered(), 1, "the mapped entry is read");
+            assert_eq!(timer.timed_out(), 1, "the unmapped entry is abandoned");
+            assert_eq!(timer.in_flight(), 0);
+            assert_eq!(timer.recorded() + timer.discarded(), rec0 + dis0 + 2);
+            if valid {
+                assert_eq!(timer.recorded(), rec0 + 1, "the recovered frame's sample");
+            }
+
+            // Timing resumes over more than the ring.
+            let (rec1, dis1) = (timer.recorded(), timer.discarded());
+            let more = 3 * GPU_TIMER_RING as u64;
+            for k in 1..=more {
+                timed_frame(ctx, &mut timer);
+                assert!(timer.in_flight() <= GPU_TIMER_RING);
+                assert_eq!(timer.in_flight(), 0, "frame {k} settled");
+                assert_eq!(
+                    timer.recorded() + timer.discarded(),
+                    rec1 + dis1 + k,
+                    "frame {k} timed"
+                );
+                if valid {
+                    assert_eq!(timer.recorded(), rec1 + k, "frame {k} recorded");
+                }
+            }
+            assert_eq!((timer.recovered(), timer.timed_out()), (1, 1));
+            println!(
+                "[gpu_timer] dropped-callback resume: recorded {} discarded {} recovered {} timed out {}",
+                timer.recorded(),
+                timer.discarded(),
+                timer.recovered(),
+                timer.timed_out()
+            );
         }
 
         /// The grey-box table's visuals (the bundle is built as

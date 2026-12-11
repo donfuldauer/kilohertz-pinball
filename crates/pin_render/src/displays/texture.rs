@@ -870,7 +870,7 @@ mod gpu_tests {
         buf.map_async(wgpu::MapMode::Read, .., move |r| {
             let _ = tx.send(r);
         });
-        crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT).unwrap();
+        crate::gpu::finish_map(device, &buf, &rx, crate::gpu::READBACK_WAIT_TIMEOUT).unwrap();
         let mut pixels = Vec::with_capacity(row * height as usize);
         {
             let mapped = buf.get_mapped_range(..).unwrap();
