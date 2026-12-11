@@ -3,12 +3,21 @@
 //! the Appendix A.2 layer layout), playfield art, insert labels and the DMD
 //! font sheets. Everything is integer drawing in a fixed order from the kit's
 //! own PCG; images are written by the deterministic [`png`] encoder.
+//!
+//! [`layout`] draws the playfield art from a table's own `layout.toml`
+//! ([`playfield_from_layout`]); [`playfield`] is the generic art for a kit
+//! without a layout.
 
+pub mod layout;
 pub mod png;
 
 use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16, GLYPH_SPACING, blit_text};
 use crate::rng::Pcg32;
+pub use layout::{
+    PLAYFIELD_MAX_SIDE_PX, playfield_from_layout, playfield_px_per_mm, playfield_size_px,
+    title_band_mm,
+};
 pub use png::{ColorType, encode_png};
 
 /// Palette used when the table gives none (the Appendix A example colours).

@@ -3,11 +3,11 @@
 //! for the grey box), name lookups and a big-stack runner.
 #![allow(dead_code)]
 
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;
 use pin_sim::Simulation;
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate, write_bundle};
+use pin_tablegen::{generate_with_art, write_bundle};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -46,14 +46,15 @@ fn parse_hex(c: &str) -> [u8; 3] {
 /// `tables/apex_circuit/build.sh` does): `pin_tablegen` generates
 /// `playfield.glb` and the merged `table.toml`, the rules, backglass,
 /// layout, glass and display scenes are copied, and the placeholder kit
-/// (`pin_assetgen::generate_kit`) adds the sounds, fonts and backglass art.
+/// (`pin_assetgen::generate_kit_for_layout`) adds the sounds, fonts and backglass art.
 pub fn build_apex_bundle(out_dir: &Path) {
     let src = apex_src();
     let layout_text = std::fs::read_to_string(src.join("layout.toml")).expect("layout.toml");
     let table_text = std::fs::read_to_string(src.join("table.toml")).expect("table.toml");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated = generate(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated =
+        generate_with_art(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out_dir).expect("write bundle");
     let scenes = SCENES.iter().map(|s| format!("display/{s}.toml"));
     for f in COPIED.iter().map(|s| (*s).to_owned()).chain(scenes) {
@@ -66,7 +67,7 @@ pub fn build_apex_bundle(out_dir: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit(&meta, out_dir).expect("placeholder kit");
+    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir (tests never share one).

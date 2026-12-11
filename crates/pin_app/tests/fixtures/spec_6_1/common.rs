@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use pin_app::orchestrator::{ValidatedTable, load_checked, validate_table};
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_assets::{LoadedTable, SwitchSi};
 use pin_core::input::{CabinetInput, InputEvent};
 use pin_core::schema::LayoutManifest;
@@ -21,7 +21,7 @@ use pin_core::schema::table::{SwitchKind, TableManifest};
 use pin_core::sim::{SimStep, TICK_NS};
 use pin_sim::{BallHandle, SimConfig, Simulation};
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate, write_bundle};
+use pin_tablegen::{generate_with_art, write_bundle};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -116,7 +116,8 @@ pub fn build_fallback(out: &Path) {
     let table_text = std::fs::read_to_string(src.join("table.toml")).expect("table.toml");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated = generate(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated =
+        generate_with_art(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out).expect("write bundle");
     for f in ["rules.lua", "backglass.toml", "layout.toml", "glass.toml"] {
         std::fs::copy(src.join(f), out.join(f)).unwrap_or_else(|e| panic!("copy {f}: {e}"));
@@ -127,7 +128,7 @@ pub fn build_fallback(out: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit(&meta, out).expect("placeholder kit");
+    generate_kit_for_layout(&meta, &layout, &base, out).expect("placeholder kit");
 }
 
 /// Outcome of the documented build script in this process.

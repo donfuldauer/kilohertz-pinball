@@ -53,6 +53,13 @@
 //! base) drops them first, so they are replaced, never duplicated.
 //! `meta.playfield_mesh` is set to `playfield.glb`.
 //!
+//! [`generate_with_art`] (#109 KP-028, REQ-VIS-003) gives the same nodes
+//! and `table.toml`, but its glb maps the playfield art
+//! ([`PLAYFIELD_ART_FILE`], `pin_assetgen`'s `img_playfield`) onto the
+//! floor with planar UVs (decks get the UVs too) and an appended, still
+//! unreferenced `playfield_art` material; [`generate`] stays without
+//! it, because the loader refuses a glb whose image file is missing.
+//!
 //! A layout that cannot be generated validly is an error naming the element
 //! (`walls[2]`, `lanes[0]`, ...); nothing is written. A ramp entry zone that
 //! would overlap a transition from the ramp's layer back to layer 0 is such
@@ -111,6 +118,9 @@ pub const GENERATED_HEADER: &str =
 pub const PLAYFIELD_FILE: &str = "playfield.glb";
 /// File name of the generated manifest.
 pub const TABLE_FILE: &str = "table.toml";
+/// Bundle path of the playfield art [`generate_with_art`] maps onto the
+/// floor: `pin_assetgen`'s stable asset `img_playfield` (D32).
+pub const PLAYFIELD_ART_FILE: &str = "art/playfield.png";
 /// Largest coordinate (absolute, mm) of any layout point, and largest
 /// playfield width or length.
 pub const MAX_COORD_MM: f32 = 5000.0;
@@ -384,6 +394,8 @@ struct Builder<'a> {
     parts_error: Option<GenError>,
     /// Visual nodes of walls and posts, emitted after every collider node.
     visuals: Vec<StagedVisual>,
+    /// Whether the glb maps the playfield art ([`generate_with_art`]).
+    art: bool,
 }
 
 /// A visual node waiting for its material index.
@@ -483,7 +495,34 @@ fn generate_with_limits(
     base: &TableManifest,
     limits: GltfLimits,
 ) -> Result<GeneratedTable, GenError> {
-    generate_inner(layout, base, limits, true)
+    generate_inner(layout, base, limits, true, false)
+}
+
+/// [`generate`] with the playfield art mapped onto the floor (#109 KP-028,
+/// REQ-VIS-003): the same nodes (names, geometry, extras), splines,
+/// warnings and byte-identical `table_toml`, but `playfield.glb` gives the
+/// floor and every deck planar `TEXCOORD_0` (`u = x / width`,
+/// `v = 1 - y / length`) and appends a material `playfield_art` whose base
+/// colour texture is the image [`PLAYFIELD_ART_FILE`] (relative to the
+/// glb). Collider extras, and with them physics, are unchanged.
+///
+/// The art material is present but unreferenced by any node: every node,
+/// the floor included, keeps `generate`'s material, so a renderer that
+/// ignores textures draws the table as before. The texture consumer (#114
+/// KP-033) re-points the floor at `playfield_art` when it wires the base
+/// colour image.
+///
+/// The bundle must also hold that image (`pin_assetgen`'s
+/// `generate_kit_for_layout` writes it): the loader refuses a glb whose
+/// image is missing, which is why [`generate`] stays without the art.
+///
+/// # Errors
+/// As [`generate`].
+pub fn generate_with_art(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+) -> Result<GeneratedTable, GenError> {
+    generate_inner(layout, base, GltfLimits::default(), true, true)
 }
 
 /// [`generate`] without the parts kit's visual nodes: the generator's
@@ -493,7 +532,7 @@ pub(crate) fn generate_colliders_only(
     layout: &LayoutManifest,
     base: &TableManifest,
 ) -> Result<GeneratedTable, GenError> {
-    generate_inner(layout, base, GltfLimits::default(), false)
+    generate_inner(layout, base, GltfLimits::default(), false, false)
 }
 
 fn generate_inner(
@@ -501,6 +540,7 @@ fn generate_inner(
     base: &TableManifest,
     limits: GltfLimits,
     visuals: bool,
+    art: bool,
 ) -> Result<GeneratedTable, GenError> {
     let (parts, parts_error) = match base.all_parts(layout) {
         Ok(p) => (p, None),
@@ -520,6 +560,7 @@ fn generate_inner(
         parts,
         parts_error,
         visuals: Vec::new(),
+        art,
     };
     b.playfield()?;
     for i in 0..layout.decks.len() {
@@ -901,8 +942,12 @@ impl Builder<'_> {
         let (v, i) = (mesh.positions.len() as u64, mesh.indices.len() as u64);
         self.vertices += v;
         self.indices += i;
-        // Positions and normals (12 bytes each per vertex), u32 indices.
+        // Positions and normals (12 bytes each per vertex), u32 indices,
+        // and with the art the floor's and decks' UVs (8 bytes per vertex).
         self.bin_bytes += 24 * v + 4 * i;
+        if self.art && glb::takes_art_uvs(&name) {
+            self.bin_bytes += 8 * v;
+        }
         let n = self.nodes.len() + 1;
         let l = &self.limits;
         let over = if n > l.max_meshes || n > l.max_nodes {
@@ -1331,7 +1376,15 @@ impl Builder<'_> {
             return Err(GenError::new(kind, message));
         }
         let warnings = entry::layer_exit_warnings(&table.layer_transitions, &self.nodes);
-        let glb = glb::write(&self.nodes, &self.materials.list);
+        let art = self.art.then(|| glb::PlayfieldArt {
+            image_uri: PLAYFIELD_ART_FILE.to_owned(),
+            width_m: mm_to_m(self.layout.playfield.width),
+            length_m: mm_to_m(self.layout.playfield.length),
+        });
+        let glb = match &art {
+            None => glb::write(&self.nodes, &self.materials.list),
+            Some(a) => glb::write_with_art(&self.nodes, &self.materials.list, Some(a)),
+        };
         let json = glb
             .get(12..16)
             .map_or(0, |b| u32::from_le_bytes([b[0], b[1], b[2], b[3]]));
@@ -1506,3 +1559,419 @@ fn insert_outline(shape: InsertShape, c: [f64; 2], size: f64) -> Vec<[f64; 2]> {
 
 #[cfg(test)]
 pub(crate) mod tests;
+
+#[cfg(test)]
+mod art_tests {
+    //! #109 KP-028: the playfield art on the generated playfield
+    //! (REQ-VIS-003, REQ-CAB-002, Appendix F.3), and `generate` unchanged.
+
+    use super::*;
+    use pin_assetgen::TableMeta;
+    use pin_assetgen::art::{Image, title_band_mm};
+
+    const SHIPPED: [&str; 4] = ["apex_circuit", "sky_deck", "greybox", "feature_lab"];
+
+    /// SHA-256 of `generate`'s glb and `table_toml` for the shipped tables,
+    /// recorded from origin/main 18d6ef8 before #109 changed the writer.
+    /// (A later edit of a table's sources re-records its line.)
+    const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
+        (
+            "apex_circuit",
+            "1e0c4df0a4b4fe6d9a083f14d906b0b86a01a8b1712138208fa21fbc4b16abe7",
+            "45af3c84966288e8c2702ddfc485f56d0cbe718b7cbbf753c4320a16d1a5ca9f",
+        ),
+        (
+            "sky_deck",
+            "66f87eb73931ee08378d3b1c51df02fe322c6424d570248bbbaa3600a166ee11",
+            "43e90fb9a23caf311660ae3a5da36bb6197a5f207275b1bee02a3fe9bb2fe732",
+        ),
+        (
+            "greybox",
+            "bf28ef2b5be0e7a613d68fd768cd7e7626ba3c04465381c34f4a225982891f8d",
+            "fe5b22106459d4c21ecd5d20b787baeb7ddbd9bf2448be399e01d890bb43250e",
+        ),
+        (
+            "feature_lab",
+            "b583c9fb2a4c0c7df787dcac594516fd1dada435d63ce1a9257ccc7f566625f0",
+            "75ca5653efc661c0edf7f0130d96234ed1028c82acac8594b16e056eb2bd011d",
+        ),
+    ];
+
+    fn shipped(name: &str) -> (LayoutManifest, TableManifest) {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tables")
+            .join(name);
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let layout = parse_layout(&read("layout.toml")).unwrap();
+        let base = TableManifest::from_toml_str(&read("table.toml")).unwrap();
+        (layout, base)
+    }
+
+    /// The kit meta `pin_tablegen build` uses: title `meta.name`, palette
+    /// `meta.palette`, seed 0.
+    fn meta_of(base: &TableManifest) -> TableMeta {
+        TableMeta {
+            title: base.meta.name.clone(),
+            palette: base
+                .meta
+                .palette
+                .iter()
+                .map(|c| crate::backbox::parse_hex(c).unwrap())
+                .collect(),
+            seed: 0,
+        }
+    }
+
+    fn scratch(tag: &str) -> std::path::PathBuf {
+        static N: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
+        let n = N.fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let d =
+            std::env::temp_dir().join(format!("pin_tablegen_art_{tag}_{}_{n}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&d);
+        std::fs::create_dir_all(&d).unwrap();
+        d
+    }
+
+    /// Writes the art bundle (glb, table.toml, kit) of a shipped table into
+    /// a fresh folder and loads its glb.
+    fn art_bundle(
+        name: &str,
+    ) -> (
+        std::path::PathBuf,
+        GeneratedTable,
+        pin_assets::GltfScene,
+        LayoutManifest,
+        TableManifest,
+    ) {
+        let (layout, base) = shipped(name);
+        let g = generate_with_art(&layout, &base).unwrap();
+        let dir = scratch(name);
+        write_bundle(&g, &dir).unwrap();
+        pin_assetgen::generate_kit_for_layout(&meta_of(&base), &layout, &base, &dir).unwrap();
+        let vfs = pin_assets::Vfs::open(&dir).unwrap();
+        let scene = pin_assets::load_gltf(&vfs, PLAYFIELD_FILE).unwrap();
+        (dir, g, scene, layout, base)
+    }
+
+    /// `generate` is byte-identical to before #109 for every shipped table.
+    #[test]
+    fn generate_is_unchanged() {
+        for (t, glb, toml) in PRE_ART_DIGESTS {
+            let (l, b) = shipped(t);
+            let g = generate(&l, &b).unwrap();
+            assert_eq!(pin_assetgen::sha256_hex(&g.glb), glb, "{t} glb");
+            assert_eq!(
+                pin_assetgen::sha256_hex(g.table_toml.as_bytes()),
+                toml,
+                "{t} table.toml"
+            );
+        }
+    }
+
+    /// REQ-VIS-003 and acceptance "Asset hashes stable; IDs resolve": the art
+    /// bundle has the same nodes, extras, splines and table.toml as
+    /// `generate`; two builds are byte-identical; `img_playfield` is
+    /// `art/playfield.png`, the glb's image uri; the `playfield_art`
+    /// material's image is the layout's size at 1 px/mm, and every node
+    /// (the floor included, which stays `wood`) keeps `generate`'s material
+    /// (#109 CI fix).
+    #[test]
+    fn req_vis_003_generate_with_art_matches_generate() {
+        for t in SHIPPED {
+            let (dir, g, scene, layout, base) = art_bundle(t);
+            let plain = generate(&layout, &base).unwrap();
+            assert_eq!(g.table_toml, plain.table_toml, "{t}");
+            assert_eq!(g.table, plain.table, "{t}");
+            assert_eq!(g.warnings, plain.warnings, "{t}");
+            let pdir = scratch(&format!("{t}_plain"));
+            write_bundle(&plain, &pdir).unwrap();
+            let p = pin_assets::load_gltf(&pin_assets::Vfs::open(&pdir).unwrap(), PLAYFIELD_FILE)
+                .unwrap();
+            assert_eq!(p.meshes.len(), scene.meshes.len(), "{t}");
+            for (a, b) in p.meshes.iter().zip(&scene.meshes) {
+                assert_eq!(a.name, b.name, "{t}");
+                assert_eq!(a.positions, b.positions, "{t} {}", a.name);
+                assert_eq!(a.indices, b.indices, "{t} {}", a.name);
+                assert_eq!(a.extras, b.extras, "{t} {}", a.name);
+                assert_eq!(a.material, b.material, "{t} {}", a.name);
+                assert_eq!(
+                    p.materials[a.material.unwrap()],
+                    scene.materials[b.material.unwrap()],
+                    "{t} {}",
+                    a.name
+                );
+                assert_eq!(
+                    b.uvs.is_empty(),
+                    !(b.name == "floor" || b.name.starts_with("decks[")),
+                    "{t} {}",
+                    b.name
+                );
+            }
+            let json = {
+                let n = u32::from_le_bytes(g.glb[12..16].try_into().unwrap()) as usize;
+                String::from_utf8(g.glb[20..20 + n].to_vec()).unwrap()
+            };
+            assert!(json.contains(&format!(
+                "\"images\":[{{\"uri\":\"{PLAYFIELD_ART_FILE}\"}}]"
+            )));
+            let kit = pin_assetgen::KitManifest::read(&dir).unwrap();
+            assert_eq!(kit.get("img_playfield").unwrap().path, PLAYFIELD_ART_FILE);
+            let floor = scene.meshes.iter().find(|m| m.name == "floor").unwrap();
+            let floor_mat = &scene.materials[floor.material.unwrap()];
+            assert_eq!(floor_mat.name, "wood", "{t}");
+            assert!(floor_mat.base_color_image.is_none(), "{t}");
+            let mat = scene
+                .materials
+                .iter()
+                .find(|m| m.name == glb::ART_MATERIAL)
+                .unwrap();
+            assert_eq!(mat.base_color, [1.0, 1.0, 1.0, 1.0], "{t}");
+            let img = &scene.images[mat.base_color_image.unwrap()];
+            assert_eq!(
+                (img.width, img.height),
+                (
+                    layout.playfield.width.round() as u32,
+                    layout.playfield.length.round() as u32
+                ),
+                "{t}"
+            );
+            // A second build is byte-identical.
+            let dir2 = scratch(&format!("{t}_again"));
+            let g2 = generate_with_art(&layout, &base).unwrap();
+            write_bundle(&g2, &dir2).unwrap();
+            pin_assetgen::generate_kit_for_layout(&meta_of(&base), &layout, &base, &dir2).unwrap();
+            for f in [
+                PLAYFIELD_FILE,
+                PLAYFIELD_ART_FILE,
+                "assets.toml",
+                TABLE_FILE,
+            ] {
+                assert_eq!(
+                    std::fs::read(dir.join(f)).unwrap(),
+                    std::fs::read(dir2.join(f)).unwrap(),
+                    "{t} {f}"
+                );
+            }
+            for d in [dir, dir2, pdir] {
+                std::fs::remove_dir_all(d).unwrap();
+            }
+        }
+    }
+
+    /// The floor's texture mapping inverted: pixel centre `(c + 0.5, r +
+    /// 0.5)` of a `w × h` image to playfield mm, through the floor's UVs.
+    struct UvFrame {
+        /// u = a[0] x + a[1], v = b[0] y + b[1] (x, y in mm).
+        a: [f64; 2],
+        b: [f64; 2],
+        w: f64,
+        h: f64,
+    }
+
+    impl UvFrame {
+        fn new(floor: &pin_assets::MeshData, w: u32, h: u32) -> UvFrame {
+            let p = &floor.positions;
+            let uv = &floor.uvs;
+            // Vertices 0 (0, 0) and 2 (w, l) of the floor rectangle.
+            let x = |i: usize| f64::from(p[i][0]) * 1000.0;
+            let y = |i: usize| f64::from(p[i][1]) * 1000.0;
+            let au = (f64::from(uv[2][0]) - f64::from(uv[0][0])) / (x(2) - x(0));
+            let bv = (f64::from(uv[2][1]) - f64::from(uv[0][1])) / (y(2) - y(0));
+            UvFrame {
+                a: [au, f64::from(uv[0][0]) - au * x(0)],
+                b: [bv, f64::from(uv[0][1]) - bv * y(0)],
+                w: f64::from(w),
+                h: f64::from(h),
+            }
+        }
+        /// Image pixel coordinates (continuous) to playfield mm.
+        fn to_mm(&self, c: f64, r: f64) -> [f64; 2] {
+            let (u, v) = (c / self.w, r / self.h);
+            [(u - self.a[1]) / self.a[0], (v - self.b[1]) / self.b[0]]
+        }
+        /// Playfield mm to image pixel coordinates (continuous).
+        fn to_px(&self, x: f64, y: f64) -> [f64; 2] {
+            [
+                (self.a[0] * x + self.a[1]) * self.w,
+                (self.b[0] * y + self.b[1]) * self.h,
+            ]
+        }
+    }
+
+    fn rgb_at(img: &pin_assets::ImageData, c: i64, r: i64) -> [u8; 3] {
+        let o = (r as usize * img.width as usize + c as usize) * 4;
+        [img.rgba8[o], img.rgba8[o + 1], img.rgba8[o + 2]]
+    }
+
+    /// Acceptance "top-down render" for the shipped tables: the art under
+    /// each insert (the bounding box of its exact lamp-colour stroke, mapped
+    /// through the floor's UVs back to mm) lies within 1 mm of the insert's
+    /// mesh; the title band's mean colour seen from above (the floor
+    /// textured through its UVs, sampled at 0.5 mm) matches the image's
+    /// mean over the band within 5 %.
+    #[test]
+    fn acceptance_inserts_and_title_band_on_the_floor() {
+        let mut checked = 0;
+        for t in SHIPPED {
+            let (dir, _, scene, layout, base) = art_bundle(t);
+            let floor = scene.meshes.iter().find(|m| m.name == "floor").unwrap();
+            // The art image is the `playfield_art` material's; the floor
+            // keeps `wood` until #114 KP-033 re-points it, and its UVs map
+            // the image.
+            let mat = scene
+                .materials
+                .iter()
+                .find(|m| m.name == glb::ART_MATERIAL)
+                .unwrap();
+            let img = &scene.images[mat.base_color_image.unwrap()];
+            let f = UvFrame::new(floor, img.width, img.height);
+            for m in scene.meshes.iter().filter(|m| m.extras.lamp.is_some()) {
+                let lamp = m.extras.lamp.as_deref().unwrap();
+                let rgb = base
+                    .lamps
+                    .iter()
+                    .find(|l| l.id == lamp)
+                    .and_then(|l| l.color.as_deref())
+                    .and_then(materials::parse_hex)
+                    .unwrap_or([255, 255, 255]);
+                let (mut lo, mut hi) = ([f64::MAX; 2], [f64::MIN; 2]);
+                for p in &m.positions {
+                    for k in 0..2 {
+                        let v = f64::from(p[k]) * 1000.0;
+                        lo[k] = min_f64(lo[k], v);
+                        hi[k] = max_f64(hi[k], v);
+                    }
+                }
+                let centre = [(lo[0] + hi[0]) / 2.0, (lo[1] + hi[1]) / 2.0];
+                // The stroke reaches 3 mm out; search 1.5 mm further.
+                let reach = 4.5;
+                let a = f.to_px(lo[0] - reach, hi[1] + reach);
+                let b = f.to_px(hi[0] + reach, lo[1] - reach);
+                let (mut c0, mut r0, mut c1, mut r1) = (i64::MAX, i64::MAX, i64::MIN, i64::MIN);
+                for r in (a[1] as i64).max(0)..=(b[1] as i64).min(i64::from(img.height) - 1) {
+                    for c in (a[0] as i64).max(0)..=(b[0] as i64).min(i64::from(img.width) - 1) {
+                        if rgb_at(img, c, r) == rgb {
+                            (c0, r0, c1, r1) = (c0.min(c), r0.min(r), c1.max(c), r1.max(r));
+                        }
+                    }
+                }
+                assert!(c0 <= c1, "{t} {}: no stroke of {rgb:?}", m.name);
+                let mid = f.to_mm((c0 + c1 + 1) as f64 / 2.0, (r0 + r1 + 1) as f64 / 2.0);
+                let d = [mid[0] - centre[0], mid[1] - centre[1]];
+                assert!(
+                    libm::sqrt(d[0] * d[0] + d[1] * d[1]) <= 1.0,
+                    "{t} {}: art centre {mid:?}, mesh centre {centre:?}",
+                    m.name
+                );
+                checked += 1;
+            }
+            // Title band: the image's own mean over the band's pixels, and the
+            // mean of the textured floor sampled from above.
+            let band = title_band_mm(&layout);
+            let (pa, pb) = (
+                f.to_px(f64::from(band[0]), f64::from(band[3])),
+                f.to_px(f64::from(band[2]), f64::from(band[1])),
+            );
+            let mut img_sum = [0.0f64; 3];
+            let mut n = 0.0;
+            for r in (pa[1] as i64)..(pb[1] as i64) {
+                for c in (pa[0] as i64)..(pb[0] as i64) {
+                    let p = rgb_at(img, c, r);
+                    for k in 0..3 {
+                        img_sum[k] += f64::from(p[k]);
+                    }
+                    n += 1.0;
+                }
+            }
+            let mut view_sum = [0.0f64; 3];
+            let mut m = 0.0;
+            let mut y = f64::from(band[1]) + 0.25;
+            while y < f64::from(band[3]) {
+                let mut x = f64::from(band[0]) + 0.25;
+                while x < f64::from(band[2]) {
+                    let p = f.to_px(x, y);
+                    let px = rgb_at(img, p[0] as i64, p[1] as i64);
+                    for k in 0..3 {
+                        view_sum[k] += f64::from(px[k]);
+                    }
+                    m += 1.0;
+                    x += 0.5;
+                }
+                y += 0.5;
+            }
+            for k in 0..3 {
+                let (a, b) = (img_sum[k] / n, view_sum[k] / m);
+                assert!(
+                    (a - b).abs() <= 0.05 * max_f64(a, 1.0),
+                    "{t}: band channel {k}: image {a}, view {b}"
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+        assert!(checked >= 4, "{checked} inserts checked");
+    }
+
+    /// `pin_tablegen build` writes `generate_with_art`'s glb and the layout
+    /// art of `generate_kit_for_layout` (title `meta.name`, palette
+    /// `meta.palette`, seed 0).
+    #[test]
+    fn build_writes_the_art_bundle() {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/feature_lab");
+        let dir = scratch("build");
+        crate::backbox::build_from(&src, &dir).unwrap();
+        let (layout, base) = shipped("feature_lab");
+        let g = generate_with_art(&layout, &base).unwrap();
+        assert_eq!(std::fs::read(dir.join(PLAYFIELD_FILE)).unwrap(), g.glb);
+        let art = pin_assetgen::art::playfield_from_layout(&meta_of(&base), &layout, &base);
+        assert_eq!(
+            std::fs::read(dir.join(PLAYFIELD_ART_FILE)).unwrap(),
+            art.to_png().unwrap()
+        );
+        let vfs = pin_assets::Vfs::open(&dir).unwrap();
+        assert!(pin_assets::load_gltf(&vfs, PLAYFIELD_FILE).is_ok());
+        std::fs::remove_dir_all(dir).unwrap();
+    }
+
+    /// The JSON budget still applies to the art glb.
+    #[test]
+    fn art_json_budget() {
+        let (layout, base) = shipped("greybox");
+        let g = generate_with_art(&layout, &base).unwrap();
+        let json = u64::from(u32::from_le_bytes(g.glb[12..16].try_into().unwrap()));
+        let limits = |max_json_bytes| GltfLimits {
+            max_json_bytes,
+            ..GltfLimits::default()
+        };
+        assert!(generate_inner(&layout, &base, limits(json), true, true).is_ok());
+        let e = generate_inner(&layout, &base, limits(json - 1), true, true).unwrap_err();
+        assert!(e.message.contains("JSON"), "{e}");
+        // The plain glb is smaller: it fits the art budget minus one.
+        assert!(generate_inner(&layout, &base, limits(json - 1), true, false).is_ok());
+    }
+
+    /// R11: bounded random bytes through the layout parser, then the art
+    /// generator and `generate_with_art`, never panic.
+    #[test]
+    fn random_bytes_through_parse_and_art() {
+        let (_, base) = shipped("greybox");
+        let meta = meta_of(&base);
+        let mut rng = pin_assetgen::rng::Pcg32::new(109, 28);
+        let seed = "schema_version = 1\n[playfield]\nwidth = 300.0\nlength = 500.0\nwall_height = 20.0\n\
+                    [[inserts]]\nlamp = \"x\"\nposition = [100.0, 100.0]\nshape = \"arrow\"\nsize = 18.0\n";
+        for i in 0..400 {
+            let mut bytes = seed.as_bytes().to_vec();
+            for _ in 0..1 + i % 8 {
+                let k = rng.below(bytes.len() as u32) as usize;
+                bytes[k] = rng.below(256) as u8;
+            }
+            if i % 50 == 0 {
+                bytes = (0..rng.below(256)).map(|_| rng.below(256) as u8).collect();
+            }
+            if let Ok(lay) = parse_layout_bytes(&bytes) {
+                let img: Image = pin_assetgen::art::playfield_from_layout(&meta, &lay, &base);
+                assert!(img.width >= 1 && img.height >= 1);
+                let _ = generate_with_art(&lay, &base);
+            }
+        }
+    }
+}
