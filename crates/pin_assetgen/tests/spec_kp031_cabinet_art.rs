@@ -127,7 +127,8 @@ fn req_cab_002_degenerate_geometry() {
     let t = apex_theme();
     let m = meta(&t, 0);
     let bad = [0.0f32, -5.0, f32::NAN, f32::INFINITY, f32::NEG_INFINITY];
-    let setters: Vec<(&str, fn(&mut CabinetGeometry, f32))> = vec![
+    type Setter = fn(&mut CabinetGeometry, f32);
+    let setters: Vec<(&str, Setter)> = vec![
         ("body.length", |c, v| c.body.length = v),
         ("body.width", |c, v| c.body.width = v),
         ("body.front_height", |c, v| c.body.front_height = v),
