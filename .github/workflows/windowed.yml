@@ -111,3 +111,86 @@ jobs:
             target/windowed/pin_app_stderr.log
             target/windowed/frame_*.png
           if-no-files-found: warn
+
+  # #312 KP-141 (SPEC §4 Subphase 1.4 deliverable 1, D19): ordinary runs of
+  # the two presenter-thread windowed targets under the Khronos validation
+  # layer (Xvfb + lavapipe) must report no error-level message. A separate
+  # job: the latency job's steps above are unchanged. WGPU_VALIDATION=0 and
+  # WGPU_DEBUG=0 keep wgpu from registering its own debug messenger (which
+  # routes the layer's messages to the `log` crate, unprinted here), so the
+  # layer prints to stdout; VK_LOADER_DEBUG=layer makes the loader print the
+  # layer it inserted, so a run where the layer never loaded fails instead
+  # of passing vacuously. scripts/validation/vk_validation_check.sh <log>:
+  # 0 clean, 1 validation error (lines printed), 2 missing / empty log,
+  # 3 layer not loaded; any non-zero exit fails the step, as does a failing
+  # target. DECISIONS "#312 KP-141 — CI validation-layer job".
+  vulkan-validation:
+    name: windowed targets under the Vulkan validation layer (linux, lavapipe)
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v5
+
+      - uses: dtolnay/rust-toolchain@1.97.0
+
+      - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
+
+      - name: Install Linux packages (lavapipe, validation layer, Xvfb, SDL3 build headers)
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 vulkan-validationlayers xvfb xauth cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+          ls /usr/share/vulkan/explicit_layer.d/
+
+      - name: Build the windowed GPU targets
+        run: |
+          cargo test -p pin_app --features gpu-tests \
+            --test device_loss_window --test presenter_thread_window --no-run
+
+      - name: Run both targets under the validation layer
+        shell: bash
+        env:
+          VK_LOADER_LAYERS_ENABLE: "*validation*"
+          VK_LAYER_REPORT_FLAGS: info,warn,error
+          VK_LOADER_DEBUG: layer
+          WGPU_VALIDATION: "0"
+          WGPU_DEBUG: "0"
+          WGPU_BACKEND: vulkan
+          PIN_REQUIRE_GPU: "1"
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+        run: |
+          set -uo pipefail
+          mkdir -p target/vk-validation
+          status=0
+          for t in device_loss_window presenter_thread_window; do
+            log="target/vk-validation/$t.log"
+            echo "::group::$t"
+            xvfb-run -a cargo test -p pin_app --features gpu-tests --test "$t" 2>&1 | tee "$log"
+            run=$?
+            echo "::endgroup::"
+            if [ "$run" -ne 0 ]; then
+              echo "::error::$t failed (exit $run)"; status=1
+            fi
+            bash scripts/validation/vk_validation_check.sh "$log"
+            check=$?
+            if [ "$check" -ne 0 ]; then
+              echo "::error::$t: validation check exit $check (1 error, 2 missing log, 3 layer not loaded)"
+              status=1
+            fi
+          done
+          exit "$status"
+
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: vulkan-validation-logs
+          path: |
+            target/vk-validation/device_loss_window.log
+            target/vk-validation/presenter_thread_window.log
+          if-no-files-found: warn

@@ -2592,8 +2592,31 @@ fn render_thread(
     }
     // Surfaces drop here, on the render thread, before the main thread
     // destroys the windows (it joins this thread first).
-    drop(presenter);
+    if let Some(p) = presenter {
+        retire_presenter(p);
+    }
     drop(pending);
+}
+
+/// Drops a presenter at shutdown (#312, D19). A table presenter is first
+/// dissolved with [`AppSurfaces::into_sources`], which stops and joins
+/// every presenter thread (bounded, `PRESENTER_JOIN_TIMEOUT`) while its
+/// surfaces are moved out, not dropped; the surfaces then drop after the
+/// context, each before its window guard (`SurfaceSource` field order).
+/// Dropping a configured surface waits for the whole device to go idle
+/// (`vkDeviceWaitIdle` on Vulkan), which must not overlap a presenter
+/// thread's submit or present on the same queue; a plain drop would drop
+/// the playfield's surface (slot 0) before the later slots' threads were
+/// joined. The context drops before the surfaces, as with a plain drop.
+fn retire_presenter(p: Presenter) {
+    match p {
+        Presenter::Table(ctx, s) => {
+            let recovery = s.into_sources();
+            drop(ctx);
+            drop(recovery);
+        }
+        p @ Presenter::Debug(..) => drop(p),
+    }
 }
 
 /// Records a window `CloseRequested` that `policy` accepts
