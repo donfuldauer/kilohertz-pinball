@@ -2371,7 +2371,7 @@ impl PbrRenderer {
         readback.map_async(wgpu::MapMode::Read, .., move |r| {
             let _ = tx.send(r);
         });
-        crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
+        crate::gpu::finish_map(device, &readback, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
         let mut pixels = Vec::with_capacity(width as usize * height as usize);
         {
             let mapped = readback

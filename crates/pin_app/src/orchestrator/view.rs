@@ -25,6 +25,9 @@
 //!   ([`TableRenderer::encode_composited`]).
 //! * [`TableRenderer::render_to_image`]: the same frame offscreen, read
 //!   back (analytic pixel tests, D30).
+//! * [`TableParts`] (GPU-free, #108 KP-027): the moving parts (mech nodes
+//!   posed from their dynamic-mesh slots, true flipper bats, balls with
+//!   their orientation), the held-ball rule and the `[backbox]` scene.
 //!
 //! # Frames
 //!
@@ -83,6 +86,13 @@ pub use materials::{
     LAMP_INSERT_LIFT_M, LampLighting, MAX_FLASHER_RANGE_M, MAX_LAMP_COORD_M, ROOM_ALBEDO,
     lamp_default_color, lamp_intensity, lamp_light, lamp_parse_color, lamp_position_is_valid,
     lamp_radius_is_valid, lamp_range_m, lamp_srgb_to_linear,
+};
+// #108: the moving-parts API (re-exported from `orchestrator` by a later
+// unit; DECISIONS "#108 KP-027 — Moving parts bound by mesh index").
+#[allow(unused_imports)]
+pub use mechs::{
+    BackboxAssets, BackboxBat, BackboxPlacement, GeneratedPart, Hole, HoleTracker, PartBinding,
+    PartMotion, SlotMotion, TableParts, ball_model, bat_pose, slot_pose,
 };
 pub use scene::LampSource;
 pub use scene::{

@@ -107,9 +107,13 @@ jobs:
                   *) code=true ;;
                 esac
                 # GPU tests: render/app crates, shaders and the nextest config that schedules
-                # them (its `gpu-serial` group). DOF bridge: its own tree.
+                # them (its `gpu-serial` group), plus what the pin_app GPU tests build their
+                # bundles from: pin_tablegen (the glb), pin_assetgen (the placeholder kit and
+                # playfield art the floor samples) and the table sources (#427 KP-181).
+                # DOF bridge: its own tree.
                 case "$f" in
-                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml) gpu=true ;;
+                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
+                  crates/pin_tablegen/* | crates/pin_assetgen/* | tables/*) gpu=true ;;
                 esac
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;
@@ -351,6 +355,10 @@ jobs:
       # (the counterpart of SPIKE_REQUIRE_GPU in spikes.yml).
       WGPU_BACKEND: ${{ matrix.wgpu_backend }}
       PIN_REQUIRE_GPU: "1"
+      # Issue #319: lavapipe offers TIMESTAMP_QUERY; if this leg ever lost it, device_loss_window
+      # would silently run only its no-feature branch, so the feature missing here is a failure.
+      # Not set on the cross-OS GPU job (Metal paravirtual and WARP make no such guarantee).
+      PIN_EXPECT_TIMESTAMP_QUERY: "1"
       # Issue #387 (after #347, #205): the Linux leg ran out of disk after its tests passed.
       # Line-table-only debug info cuts the test binaries and target/ size; backtraces keep
       # file and line.

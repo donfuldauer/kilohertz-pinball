@@ -368,7 +368,7 @@ pub(crate) fn read_texture(
     readback.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
     });
-    crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
+    crate::gpu::finish_map(device, &readback, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
     let mut out = Vec::with_capacity(row * height as usize);
     {
         let mapped = readback

@@ -1,10 +1,11 @@
-//! #109 KP-028 CI fix (REQ-VIS-003, REQ-CAB-002, SPEC Appendix F.3): until
-//! the texture consumer (#114 KP-033) exists, `generate_with_art` must not
-//! change how any node looks. Every node of its glb keeps the glTF material
-//! (name, base colour factor, metallic, roughness) that `generate` gives it;
-//! the `playfield_art` material is present but unreferenced. The colliders
-//! (names, positions, transforms, extras) are identical, so the replay
-//! digests are untouched.
+//! REQ-VIS-003, REQ-CAB-002, SPEC Appendix F.3 (#109 KP-028, revised by
+//! #427 KP-181): `generate_with_art` changes how exactly one node looks.
+//! The floor references the `playfield_art` material (the last material,
+//! white factor, textured, roughness 0.35) while its physics material stays
+//! `wood`; every other node, decks included, keeps the glTF material (index,
+//! name, base colour factor, metallic, roughness) that `generate` gives it
+//! and decks stay untextured. The colliders (names, positions, transforms,
+//! extras) are identical, so the replay digests are untouched.
 
 use pin_assets::{GltfScene, Vfs, load_gltf};
 use pin_core::schema::TableManifest;
@@ -37,13 +38,14 @@ fn load(glb: &[u8], tag: &str) -> GltfScene {
     scene
 }
 
-/// REQ-VIS-003 / Appendix F.3 (#109 CI fix): for every shipped table, every
-/// node of `generate_with_art` keeps `generate`'s material name, base colour
-/// factor, metallic and roughness (the floor stays `wood`); the art
-/// material exists last and no node references it; collider nodes are
-/// identical in name, positions, transform and extras.
+/// REQ-VIS-003 / Appendix F.3 (#427 KP-181): for every shipped table, the
+/// floor of `generate_with_art` references the art material (last, white,
+/// textured, metallic 0, roughness 0.35) and keeps `wood` as its physics
+/// material; every other node keeps `generate`'s material index, name, base
+/// colour factor, metallic and roughness, and is untextured; collider nodes
+/// are identical in name, positions, transform and extras.
 #[test]
-fn req_vis_003_art_glb_keeps_every_node_material_and_collider() {
+fn req_vis_003_art_glb_floor_uses_art_other_nodes_and_colliders_unchanged() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     for name in TABLES {
         let dir = root.join(name);
@@ -57,12 +59,19 @@ fn req_vis_003_art_glb_keeps_every_node_material_and_collider() {
         let ps = load(&plain.glb, &format!("plain_{name}"));
         let as_ = load(&art.glb, &format!("art_{name}"));
 
-        // The art material is still there, last, white and textured.
+        // The art material is there, last, white and textured; the flat
+        // materials before it are `generate`'s.
         assert_eq!(as_.materials.len(), ps.materials.len() + 1, "{name}");
+        assert_eq!(
+            &as_.materials[..ps.materials.len()],
+            &ps.materials[..],
+            "{name}"
+        );
         let art_index = as_.materials.len() - 1;
         let pa = &as_.materials[art_index];
         assert_eq!(pa.name, "playfield_art", "{name}");
         assert_eq!(pa.base_color, [1.0, 1.0, 1.0, 1.0], "{name}");
+        assert_eq!((pa.metallic, pa.roughness), (0.0, 0.35), "{name}");
         assert!(pa.base_color_image.is_some(), "{name}");
 
         assert_eq!(as_.meshes.len(), ps.meshes.len(), "{name}: node count");
@@ -71,6 +80,24 @@ fn req_vis_003_art_glb_keeps_every_node_material_and_collider() {
         for (a, p) in as_.meshes.iter().zip(&ps.meshes) {
             let n = &a.name;
             assert_eq!(a.name, p.name, "{name}: node order");
+            if n == "floor" {
+                floors += 1;
+                assert_eq!(a.material, Some(art_index), "{name}: floor material");
+                let mp = &ps.materials[p.material.expect("plain floor material")];
+                assert_eq!(mp.name, "wood", "{name}: plain floor material");
+                assert_eq!(
+                    a.extras.material,
+                    Some(pin_core::Material::Wood),
+                    "{name}: floor physics material"
+                );
+                assert_eq!(a.extras, p.extras, "{name}: floor extras");
+                assert_eq!(a.positions, p.positions, "{name}: floor positions");
+                assert_eq!(a.transform, p.transform, "{name}: floor transform");
+                if p.extras.collider || a.extras.collider {
+                    colliders += 1;
+                }
+                continue;
+            }
             assert_eq!(a.material, p.material, "{name}: {n} material index");
             assert_ne!(a.material, Some(art_index), "{name}: {n} uses the art");
             let (ma, mp) = match (a.material, p.material) {
@@ -84,10 +111,6 @@ fn req_vis_003_art_glb_keeps_every_node_material_and_collider() {
                 "{name}: {n} material differs"
             );
             assert!(ma.base_color_image.is_none(), "{name}: {n} is textured");
-            if n == "floor" {
-                floors += 1;
-                assert_eq!(ma.name, "wood", "{name}: floor material");
-            }
             if p.extras.collider || a.extras.collider {
                 colliders += 1;
                 assert_eq!(a.positions, p.positions, "{name}: {n} positions");

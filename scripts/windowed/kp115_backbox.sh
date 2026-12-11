@@ -33,7 +33,9 @@
 # kp033_presets.sh.)
 # Environment: CARGO_TARGET_DIR (default <repo>/target), KP_GREYBOX_BUNDLE
 # (default <target>/greybox), LP_NUM_THREADS (default 2), KP115_SETTLE_S
-# (seconds to wait after a preset switch or a key, default 4).
+# (seconds to wait after a preset switch or a key, default 4), KP115_PROFILE
+# (`release`, the default, or `dev` for the debug build under
+# <target>/debug, which builds faster and uses less disk).
 set -eu
 if [ "$#" -ne 1 ]; then
   echo "usage: $0 <out_dir>" >&2
@@ -50,7 +52,12 @@ case $target in
 esac
 export CARGO_TARGET_DIR="$target"
 bundle=${KP_GREYBOX_BUNDLE:-$target/greybox}
-app=$target/release/pin_app
+profile=${KP115_PROFILE:-release}
+case $profile in
+  release) app=$target/release/pin_app profile_flag=--release ;;
+  dev) app=$target/debug/pin_app profile_flag= ;;
+  *) echo "kp115_backbox.sh: KP115_PROFILE must be release or dev" >&2; exit 2 ;;
+esac
 settle=${KP115_SETTLE_S:-4}
 for tool in Xvfb convert compare; do
   command -v "$tool" >/dev/null 2>&1 || {
@@ -75,7 +82,7 @@ if [ "$have_xwd" = 0 ]; then
   }
 fi
 tables/greybox/build.sh "$bundle"
-cargo build --release -p pin_app
+cargo build $profile_flag -p pin_app
 
 export LP_NUM_THREADS="${LP_NUM_THREADS:-2}"
 export WGPU_BACKEND=vulkan

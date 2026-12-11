@@ -129,6 +129,19 @@ pub(crate) struct Vm {
     pub(crate) lua: Lua,
 }
 
+impl Drop for Vm {
+    /// Releases this thread's budget ownership of the state before the
+    /// handles and the state drop (KHZ patch 40). The handle drops below may
+    /// claim it again on this thread; `lua_close` (run when `lua` drops, this
+    /// `Vm` holding the only `Lua`) then clears this thread's owner, so the
+    /// dropping thread owns no state afterwards.
+    fn drop(&mut self) {
+        // SAFETY: `raw` is the live main state of `self.lua`, which has not
+        // been dropped yet.
+        unsafe { lua_khzrelease(self.raw) }
+    }
+}
+
 fn load_err(e: &mlua::Error) -> ScriptError {
     ScriptError::Load(e.to_string())
 }
@@ -152,6 +165,45 @@ unsafe extern "C-unwind" {
     fn lua_khzmemused(state: *mut mlua::ffi::lua_State) -> usize;
     // KHZ 39: the count hook's remaining countdown (`L->hookcount`).
     fn lua_khzhookleft(state: *mut mlua::ffi::lua_State) -> std::os::raw::c_int;
+    // KHZ 40: give up this thread's budget ownership of `state`, if it has it.
+    fn lua_khzrelease(state: *mut mlua::ffi::lua_State);
+    // KHZ 40: nonzero when this thread owns no state's pending cost.
+    fn lua_khzownerisnull() -> std::os::raw::c_int;
+}
+
+/// True when the calling thread holds no Lua state's budget ownership
+/// (KHZ patches 28 and 40). A pure read of one thread-local.
+pub(crate) fn owner_is_released() -> bool {
+    // SAFETY: reads one thread-local pointer of the patched Lua; no state is
+    // touched.
+    unsafe { lua_khzownerisnull() != 0 }
+}
+
+/// Releases the calling thread's budget ownership of one state when dropped
+/// (KHZ patch 40, #437 KP-186).
+///
+/// Patch 28 keeps the state whose pending cost the thread-local accumulator
+/// holds in a thread-local pointer (`luaS_khzowner`). `lua_close` clears it
+/// only on the closing thread, so a state that ran on thread A and is then
+/// moved to and dropped on thread B (the backend is `Send`) would leave A's
+/// pointer dangling, and A's next entry into any state would write through
+/// it. Every VM entry in this module holds one of these guards, created
+/// before the entry and before any mlua handle it makes, so it drops last on
+/// every exit path (`?` returns and unwinding included): when a backend
+/// method returns, the thread owns no state. The pending cost is parked in
+/// the state (`khzpending`) and charged at its next spend, exactly as when
+/// another state claims ownership, so budgets are unchanged.
+///
+/// Dropping it is one thread-local compare (plus a few stores when this
+/// thread owned the state): no allocation, no lock, no I/O (R4).
+pub(crate) struct ReleaseOnExit(*mut mlua::ffi::lua_State);
+
+impl Drop for ReleaseOnExit {
+    fn drop(&mut self) {
+        // SAFETY: per the contract of `Vm::release_on_exit`, the state is
+        // still alive; `lua_khzrelease` reads `G(L)` and takes no lock.
+        unsafe { lua_khzrelease(self.0) }
+    }
 }
 
 /// Real-byte backstop of the heap cap (KHZ 33, D25): mlua's counting
@@ -328,6 +380,15 @@ impl Vm {
         let libs = StdLib::STRING | StdLib::TABLE | StdLib::MATH | StdLib::UTF8;
         let lua = new_state(libs)?;
         let vm = Self::install(lua, names, bridge).map_err(|e| load_err(&e))?;
+        // KHZ 40: whatever happens below, this thread owns no state when
+        // `build` returns. Declared after `vm` and before every handle made
+        // below, so on any exit the handles drop first, then the guard, then
+        // (on an error) `vm`, whose `Drop` releases and closes the state.
+        // Before `vm` exists an error drops the fresh state, and `lua_close`
+        // clears this thread's owner.
+        // SAFETY: the guard is a local of this function and `vm` (moved out
+        // only on return) outlives it.
+        let _release = unsafe { vm.release_on_exit() };
 
         // The cap applies from compilation on: the compiled chunk's constants
         // live in the heap too, so a source whose compiled form does not fit
@@ -379,6 +440,18 @@ impl Vm {
             });
         }
         Ok(vm)
+    }
+
+    /// A guard that releases this thread's budget ownership of the state
+    /// when dropped (KHZ patch 40, see [`ReleaseOnExit`]).
+    ///
+    /// # Safety
+    ///
+    /// The guard must be dropped before `self` (it keeps the raw state
+    /// pointer without a borrow, so the caller can still use `&mut` access
+    /// to the struct that owns this `Vm`).
+    pub(crate) unsafe fn release_on_exit(&self) -> ReleaseOnExit {
+        ReleaseOnExit(self.raw)
     }
 
     /// Starts a fresh budget of `instructions` for the next call into Lua.

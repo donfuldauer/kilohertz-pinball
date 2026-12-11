@@ -90,6 +90,7 @@ fn with_replaced_reversed_winding(visuals: &TableVisuals) -> TableVisuals {
         images: Vec::new(),
         flipper_buttons: Vec::new(),
         plunger_slot: None,
+        parts: Default::default(),
     }
 }
 
@@ -141,6 +142,7 @@ fn with_opaque_reversed_winding_copies(visuals: &TableVisuals) -> TableVisuals {
         images: Vec::new(),
         flipper_buttons: Vec::new(),
         plunger_slot: None,
+        parts: Default::default(),
     }
 }
 
@@ -166,6 +168,7 @@ fn with_double_sided(visuals: &TableVisuals, double_sided: bool) -> TableVisuals
         images: Vec::new(),
         flipper_buttons: Vec::new(),
         plunger_slot: None,
+        parts: Default::default(),
     }
 }
 

@@ -601,16 +601,74 @@ pub fn table_source_positions(table: &LoadedTable) -> Vec<(u16, [f32; 2])> {
     out
 }
 
-/// Plan-view outline of a flipper for the debug view: pivot, length and
-/// rest angle (table frame, m / rad).
+/// Outline and mounting of a flipper (table frame, m / rad): the pivot,
+/// bat length and rest angle the debug view draws, plus the mounting plane
+/// and zipper axis the renderer poses the bat with (#108 KP-027,
+/// REQ-VIS-002).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct FlipperOutline {
     /// Pivot `[x, y, z]`, m.
     pub base_m: [f32; 3],
     /// Bat length, m.
     pub length_m: f32,
-    /// Rest angle about +z from +x, rad.
+    /// Rest angle, rad, in the mounting plane's axes ([`plane_axes`] of
+    /// [`normal`](Self::normal); for the playfield normal `+z` the angle
+    /// about `+z` from `+x`).
     pub rest_rad: f32,
+    /// Unit mounting-plane normal (the bat's rotation axis): the
+    /// flipper's `surface_normal`, `+z` when that is zero or not finite.
+    pub normal: [f32; 3],
+    /// Unit zipper slide direction (`zipper_slide_axis_mm` normalised);
+    /// zero for a flipper without a zipper axis (no slide is drawn).
+    pub slide_axis: [f32; 3],
+}
+
+/// `v` normalised, or `None` when it is zero or not finite.
+pub(crate) fn unit3(v: [f32; 3]) -> Option<[f32; 3]> {
+    let l2 = f64::from(v[0]).powi(2) + f64::from(v[1]).powi(2) + f64::from(v[2]).powi(2);
+    if !l2.is_finite() || l2 < 1.0e-18 {
+        return None;
+    }
+    let l = l2.sqrt();
+    Some(v.map(|c| (f64::from(c) / l) as f32))
+}
+
+/// The in-plane axes `(zero, quarter)` of a mounting plane with unit
+/// normal `n`, as the solver builds them (`pin_physics::flipper::plane_axes`):
+/// `zero` is `+x` turned by the shortest rotation from `+z` to `n`, made
+/// exactly orthogonal to `n`; `quarter = n × zero`. A bat at angle `a`
+/// points along `zero·cos a + quarter·sin a`. For `n = +z` this is
+/// `(+x, +y)`.
+pub fn plane_axes(n: [f32; 3]) -> ([f32; 3], [f32; 3]) {
+    let n = unit3(n).unwrap_or([0.0, 0.0, 1.0]).map(f64::from);
+    let zero = if n[2] < -0.999_999 {
+        [1.0 - n[0] * n[0], -n[0] * n[1], -n[0] * n[2]]
+    } else {
+        // Rotation from +z to n: axis z × n = (−n_y, n_x, 0), applied to
+        // +x with the half-angle quaternion q = (z × n, 1 + n_z)/|..|.
+        let (qx, qy, qz, qw) = (-n[1], n[0], 0.0, 1.0 + n[2]);
+        let l = (qx * qx + qy * qy + qz * qz + qw * qw).sqrt();
+        let (qx, qy, qz, qw) = (qx / l, qy / l, qz / l, qw / l);
+        [
+            1.0 - 2.0 * (qy * qy + qz * qz),
+            2.0 * (qx * qy + qw * qz),
+            2.0 * (qx * qz - qw * qy),
+        ]
+    };
+    let d = zero[0] * n[0] + zero[1] * n[1] + zero[2] * n[2];
+    let z = [zero[0] - n[0] * d, zero[1] - n[1] * d, zero[2] - n[2] * d];
+    let l = (z[0] * z[0] + z[1] * z[1] + z[2] * z[2]).sqrt();
+    let z = if l > 1.0e-12 {
+        [z[0] / l, z[1] / l, z[2] / l]
+    } else {
+        [1.0, 0.0, 0.0]
+    };
+    let q = [
+        n[1] * z[2] - n[2] * z[1],
+        n[2] * z[0] - n[0] * z[2],
+        n[0] * z[1] - n[1] * z[0],
+    ];
+    (z.map(|c| c as f32), q.map(|c| c as f32))
 }
 
 impl FlipperOutline {
@@ -628,18 +686,33 @@ impl FlipperOutline {
                     base_m: f.base_position_mm.map(|v| v * 1.0e-3),
                     length_m: length_mm * 1.0e-3,
                     rest_rad: f.rest_angle_deg.to_radians(),
+                    normal: unit3(f.surface_normal).unwrap_or([0.0, 0.0, 1.0]),
+                    slide_axis: f.zipper_slide_axis_mm.and_then(unit3).unwrap_or([0.0; 3]),
                 }
             })
             .collect()
     }
 
-    /// The bat line at `angle_rad` from rest.
+    /// Unit bat direction at `angle_rad` from rest, in the mounting plane.
+    pub fn direction(&self, angle_rad: f32) -> [f32; 3] {
+        let a = f64::from(self.rest_rad) + f64::from(angle_rad);
+        let (s, c) = a.sin_cos();
+        let (zero, quarter) = plane_axes(self.normal);
+        core::array::from_fn(|k| (f64::from(zero[k]) * c + f64::from(quarter[k]) * s) as f32)
+    }
+
+    /// The bat line at `angle_rad` from rest (pivot to tip, in the mounting
+    /// plane).
     pub fn line(&self, angle_rad: f32, color: [f32; 4]) -> DebugLine {
-        let a = self.rest_rad + angle_rad;
+        let d = self.direction(angle_rad);
         let [x, y, z] = self.base_m;
         DebugLine::new(
             self.base_m,
-            [x + self.length_m * a.cos(), y + self.length_m * a.sin(), z],
+            [
+                x + self.length_m * d[0],
+                y + self.length_m * d[1],
+                z + self.length_m * d[2],
+            ],
             color,
         )
     }
