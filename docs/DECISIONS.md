@@ -16224,3 +16224,27 @@ Cache pressure: `gh api -X GET repos/donfuldauer/kilohertz-pinball/actions/cache
 Dispatch caveat: a `workflow_dispatch` or PR-branch run restores main's cache (`save-if` is main-only), and the cache saved by the failed run 48744893248 makes it warm, so the cold-path margin above is predicted, not measured, until the next real eviction. No cache was deleted to force a cold run.
 
 **Alternatives:** Keep 45 and split the matrix by crate (rejected: no per-crate timing, each leg rebuilds the shared dependencies, and it adds new check names). Skip or exclude tests (rejected, R10). More debug-info or compiler-flag changes (rejected: debug info is already 0; flag changes alter cache keys and R3 forbids flag games without evidence). Fix only the eviction (rejected: eviction cannot be controlled from one job, and the cold path would fail again on the next eviction). Lower `MAX_BUILD_MIN` (rejected: cold builds measure 21-24 min, so a lower clamp would cut the build instead). Raise every job's cap (rejected: only this main-only job has the measured need; #348 keeps the other cross legs at 45).
+
+## #438 KP-187 — WARP out-of-memory in spec_kp019_room_frame
+
+**Decision:** `TableRenderer::with_layer_format` ends with `ctx.queue().submit([])`, which flushes
+the mesh and texture uploads it queued, so a renderer dropped before its first frame releases its
+staging memory. In `spec_kp019_room_frame.rs`, the `bare()` helper also clears `cabinet_meshes`
+(it keeps `cabinet_geometry`, which `room_from_table` does not need to be empty). No test, assertion
+or backend is skipped or weakened: the sweep still builds all 220 renderers.
+
+**Rationale:** CI run 48772669165, job 149941051428 (`gpu-tests (x86_64-pc-windows-msvc, WARP)`)
+failed with `wgpu error: Out of Memory` in `Device::create_texture` (`OctahedralProbes::new`) from
+`req_view_001_room_frame_property_sweep`. The renderer uploads with `queue.write_buffer` and
+`write_texture` and never submits. wgpu-core keeps those as pending writes (staging buffers plus an
+Arc to each destination) until the next `Queue::submit`, so a renderer dropped without rendering
+frees nothing. The sweep makes 220 renderers and only reads `room_from_table()`. PR #435 added the
+cabinet (37 meshes, 7 images) and `bare()` did not clear it, so each renderer rose from about 0.16 MB
+to about 14 MB, never freed (about 3 GB in total). Lavapipe RSS before the fix: 318 MB to 3.18 GB
+over 200 iterations. After the fix, the sweep alone peaks at 200 MB, and the whole
+`spec_kp019_room_frame` binary (11 tests in parallel threads) at 1437 MB in 75 s. An empty submit
+alone gave flat RSS (395 MB); `bare()` alone cut the test from 293 s to 84 s.
+
+**Alternatives:** (1) Only fix `bare()`: leaves the leak for any caller that drops an unrendered
+renderer. (2) `drop` plus `wait_for_device` in the sweep loop: not needed once the submit flushes
+the writes. (3) Skip the sweep on WARP: rejected, R10/R12.

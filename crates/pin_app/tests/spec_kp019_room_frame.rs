@@ -81,10 +81,12 @@ fn renderer(ctx: &GpuContext, v: &TableVisuals, size: (u32, u32), overlay: bool)
     .unwrap_or_else(|e| panic!("TableRenderer::new: {e:?}"))
 }
 
-/// The visuals with no geometry (a cheap renderer for frame-only checks).
+/// The visuals with no geometry, meshes or cabinet meshes (a cheap renderer for
+/// frame-only checks; `room_from_table` needs only the pitch and the plan).
 fn bare(v: &TableVisuals) -> TableVisuals {
     let mut b = v.clone();
     b.meshes.clear();
+    b.cabinet_meshes.clear();
     b.flippers.clear();
     b.debug_lines.clear();
     b.displays = None;
