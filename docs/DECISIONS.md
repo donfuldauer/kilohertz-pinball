@@ -16055,6 +16055,56 @@ Each leg builds `cargo test --release -p pin_sim --test spec_2_5_alloc --no-run`
 
 **Alternatives:** Keep the old recordings and relax `committed_recordings_equal_generators` (rejected, R10). Freeze the table hash against kit changes (rejected, the hash tracks bundle contents). Leave the title test as "only `img_playfield` changes" (rejected: it is false by design since D-1).
 
+## #379 KP-160 — coverage pin_sim split into 2 legs by test target
+
+**Decision.** The `coverage` job's `pin_sim` leg becomes two legs with disjoint, explicit
+selections (`include:` entries of the matrix; the other six crates stay as inline `crate:` legs):
+`pin_sim-slow` runs `cargo llvm-cov --summary-only -p pin_sim --test drop_reset_escape --test
+autoplay_fixtures`; `pin_sim-rest` runs `--lib --bin pin_sim` plus `--test <name>` for the other
+56 targets (all 58 `tests/*.rs` targets are listed; cargo has no exclude-test flag, so nothing is a
+catch-all). Leg names are `coverage (pin_sim-slow, non-gating)` and `coverage (pin_sim-rest,
+non-gating)`; the cache key is `coverage-${{ matrix.leg || matrix.crate }}`. `fail-fast: false`,
+`continue-on-error`, the PR skip, `needs: changes`, `save-if` main-only and `timeout-minutes: 40`
+are unchanged (the issue text says 30; the repository had 40, which is kept). spec_ci gained
+`coverage_pin_sim_legs_partition_every_test_target`: each file in `crates/pin_sim/tests/` must be
+in exactly one leg, lib and bin in exactly one leg, no leg names a missing target; a new test file
+fails it until placed in a leg. `cargo metadata` lists 58 pin_sim `test` targets (plus lib and bin),
+identical to the workflow's 58 `--test` names.
+
+**Measurement** (CI logs of `coverage (pin_sim, non-gating)` on main: run 48740238552, job
+149830468826, 24m19s; run 48734600663, job 149811900108, 27m27s). Instrumented build
+(`Finished test profile`): 2m33s (warm cache) and 6m55s. Slowest targets (finished-in seconds,
+first run / second run): `drop_reset_escape` 634 / 576; `spec_fix_2_9_bot_timing` 323 / 346;
+`glass_lid` 93 / 73; `autoplay_fixtures` 51 / 44; `spec_2_9_bot` 27 / 22; `spec_2_5_alloc` 24 / 20;
+`autoplay_endless` 18 / 15; `spec_2_9_determinism` 16 / 14; `autoplay_report` 16 / 13;
+`spec_kp125_feature_lab_endless` 10 / 8; all other targets under 8 s each. Test time summed is
+about 21 min (1260 s); the rest of the 24-27 minutes is setup and build. The hint that the
+autoplay suites dominate was wrong: two targets (`drop_reset_escape`, `spec_fix_2_9_bot_timing`)
+are 76 % of it.
+
+**Rationale.** `drop_reset_escape` alone is about 10 min and cannot be split below a target.
+Slow leg: 634 + 51 = about 685 s (11.4 min) of tests. Rest leg: 1260 - 685 = about 575 s (9.6 min)
+including `spec_fix_2_9_bot_timing`. Adding about 1.5 min of setup and tool install and at most 7
+min of instrumented build (each leg builds fewer test binaries than the old single leg, so this
+is an upper bound) and about 1 min for the summary gives a predicted worst case of about 21 min for
+the slow leg and 19 min for the rest leg, typically 16-18 min when the cache is warm. The bound is
+0.75 x 40 = 30 min, so headroom is at least 30 %. The timeout is not lowered: 21 min is not at or
+under the 22-minute condition with margin, and the other legs (pin_tablegen about 11 min,
+pin_physics and pin_script 6-10 min, the rest 2 min or less) are far from any cap. Local timings
+were not taken (shared 4-core box; not CI times). This amends "CI — coverage legs get a 40-minute
+timeout", whose Alternatives said to split pin_sim's leg further if it grew past about 35 minutes:
+it is split now, earlier, because the 24-27 min legs left under 25 % headroom.
+
+**Alternatives.** A nextest-based leg, or `--no-report` plus `cargo llvm-cov report` merging
+across legs: rejected, as separate non-merging summary tables are what the job reports today and
+merging needs artifact upload and a job `needs`, while the job must stay non-gating. Excluding the
+soak tests from coverage: rejected, no target may be dropped. Raising the timeout: rejected, the
+issue forbids it and the trend creeps. A bigger runner: rejected, a paid-runner setting is a P8
+decision. A three-way split: not needed, since a target of about 10 min bounds the slow leg anyway.
+A catch-all leg: rejected, as the partition would not be checkable.
+
+**Follow-up.** The first `main` push run after merge must show every coverage leg `success` at 30
+min or less (25 % headroom); the Orchestrator checks it.
 ## #433 KP-185 — gpu-tests-cross cold-cache budget (cap 60)
 
 **Decision:** In `.github/workflows/ci.yml`, job `gpu-tests-cross` only, `timeout-minutes` goes from 45 to 60 and `JOB_TIMEOUT_MIN` is "60" in both the `Build-step budget` and the `Test-step budget` steps (equal to the job cap, in step with each other). Everything else is unchanged: `MAX_BUILD_MIN` "32", `MIN_TEST_MIN` "10", the reserves (5 min on a cache miss, 1 min on an exact hit), debug info 0, the rust-cache key and config, the matrix and check names, the `if` condition, and the build and test commands (every test still runs on WARP and Metal; no `--skip`, `--exclude` or `--ignored`). This amends the "45-minute cap kept" statements of "#205 KP-099", "#220 KP-104" and "#393 KP-169" for this job only; every other ci.yml job stays at <= 45 (`every_job_has_a_timeout_of_at_most_45_minutes` exempts `gpu-tests-cross` by id, to 60). The spec_ci tests pin 60 (`spec_ci_yml.rs` #220 and #393 tests, `spec_ci_gpu_cross_cache.rs`, including the new `gpu_cross_cache_cold_path_fits_the_60_minute_cap_kp185` and `gpu_cross_cache_build_budget_at_start_is_clamped_to_max_build_min_kp185`).
