@@ -261,6 +261,62 @@ fn save(img: &RgbaImage, name: &str) {
         .unwrap_or_else(|e| panic!("save {}: {e}", path.display()));
 }
 
+/// [`table_px_box`] grown to the drawn cabinet (#114 KP-033): the machine's
+/// pixels (table and cabinet) are not room pixels. With no cabinet it is
+/// [`table_px_box`].
+fn machine_px_box(r: &TableRenderer, v: &TableVisuals, margin: f64) -> Option<[i64; 4]> {
+    let table = table_px_box(r, v, margin);
+    let Some(m) = v.room_from_cabinet() else {
+        return table;
+    };
+    let vp = r.room_camera().view_proj();
+    let (w, h) = r.size();
+    let mut b = [
+        f64::INFINITY,
+        f64::INFINITY,
+        f64::NEG_INFINITY,
+        f64::NEG_INFINITY,
+    ];
+    let (mut behind, mut front) = (0u64, 0u64);
+    for mesh in &v.cabinet_meshes {
+        for &q in &mesh.positions {
+            let q = q.map(f64::from);
+            let local = point(&mesh.model, q);
+            let room = point(&m, local);
+            let c = apply(&vp, room);
+            if c[3] <= 1e-6 {
+                behind += 1;
+                continue;
+            }
+            front += 1;
+            let p = ndc_px([c[0] / c[3], c[1] / c[3], c[2] / c[3]], w, h);
+            b[0] = b[0].min(p[0]);
+            b[1] = b[1].min(p[1]);
+            b[2] = b[2].max(p[0]);
+            b[3] = b[3].max(p[1]);
+        }
+    }
+    if front == 0 {
+        // The whole cabinet is behind the camera.
+        return table;
+    }
+    if behind > 0 {
+        // The camera is inside the cabinet's extent: all of it is machine.
+        return Some([0, 0, i64::from(w) - 1, i64::from(h) - 1]);
+    }
+    if let Some(t) = table {
+        b[0] = b[0].min(t[0] as f64);
+        b[1] = b[1].min(t[1] as f64);
+        b[2] = b[2].max(t[2] as f64);
+        b[3] = b[3].max(t[3] as f64);
+    }
+    let x0 = (b[0] - margin).floor().max(0.0) as i64;
+    let y0 = (b[1] - margin).floor().max(0.0) as i64;
+    let x1 = (b[2] + margin).ceil().min(f64::from(w) - 1.0) as i64;
+    let y1 = (b[3] + margin).ceil().min(f64::from(h) - 1.0) as i64;
+    (x0 <= x1 && y0 <= y1).then_some([x0, y0, x1, y1])
+}
+
 /// The pixel bounding box (inclusive, grown by `margin`) of the table's
 /// table-frame bounds box as the renderer's camera projects it, clamped to
 /// the image; `None` when the box is entirely outside the image.
@@ -780,7 +836,12 @@ fn req_view_004_no_camera_shows_a_black_void() {
     r.set_camera(room_cam([tx, -2.5, 1.7], [tx, 3.0, 2.0], 50.0, size));
     let a = r.render_to_image(ctx, &[], &snap).unwrap();
     save(&a, "room_wall");
-    assert_no_void(&a, 0..size.1, table_px_box(&r, &v, 4.0), "toward the wall");
+    assert_no_void(
+        &a,
+        0..size.1,
+        machine_px_box(&r, &v, 4.0),
+        "toward the wall",
+    );
     let top = Rect {
         x: 0,
         y: 0,
@@ -803,7 +864,7 @@ fn req_view_004_no_camera_shows_a_black_void() {
     r.set_camera(down);
     let b = r.render_to_image(ctx, &[], &snap).unwrap();
     save(&b, "room_down");
-    assert_no_void(&b, 0..size.1, table_px_box(&r, &v, 4.0), "straight down");
+    assert_no_void(&b, 0..size.1, machine_px_box(&r, &v, 4.0), "straight down");
 
     // 3: turned away from the table toward the open front (no table seen).
     r.set_camera(room_cam([tx, -1.0, 1.5], [tx, -6.0, 0.5], 50.0, size));
@@ -828,7 +889,7 @@ fn req_view_004_no_camera_shows_a_black_void() {
     assert_no_void(
         &d,
         0..size.1 / 3,
-        table_px_box(&r, &v, 4.0),
+        machine_px_box(&r, &v, 4.0),
         "player view, upper third",
     );
 }
@@ -845,7 +906,7 @@ fn req_view_004_the_room_has_a_back_wall() {
     r.set_camera(room_cam(eye, [tx, 3.0, 1.2], 60.0, size));
     let toward = r.render_to_image(ctx, &[], &snap).unwrap();
     save(&toward, "wall_toward");
-    let skip = table_px_box(&r, &v, 4.0);
+    let skip = machine_px_box(&r, &v, 4.0);
     assert_no_void(&toward, 0..size.1, skip, "toward the back wall");
 
     r.set_camera(room_cam(eye, [tx, -6.0, 1.2], 60.0, size));
@@ -854,7 +915,7 @@ fn req_view_004_the_room_has_a_back_wall() {
     assert_no_void(
         &away,
         0..size.1,
-        table_px_box(&r, &v, 4.0),
+        machine_px_box(&r, &v, 4.0),
         "away from the wall",
     );
 
