@@ -108,8 +108,15 @@ fn req_vis_003_full_cli_build_of_apex_circuit_loads() {
     assert!(out.join("art/playfield.png").is_file());
     let scene = load_scene(&out);
     let floor = scene.meshes.iter().find(|m| m.name == "floor").unwrap();
-    let mat = &scene.materials[floor.material.unwrap()];
-    let img = &scene.images[mat.base_color_image.expect("floor texture")];
+    assert!(!floor.uvs.is_empty(), "floor has no UVs");
+    // The art is the `playfield_art` material's texture (the floor keeps
+    // `wood` until #114 KP-033 re-points it; #109 CI fix).
+    let mat = scene
+        .materials
+        .iter()
+        .find(|m| m.name == "playfield_art")
+        .expect("playfield_art material");
+    let img = &scene.images[mat.base_color_image.expect("art texture")];
     let s = f64::from(pin_assetgen::art::playfield_px_per_mm(&layout));
     assert_eq!(
         (img.width, img.height),

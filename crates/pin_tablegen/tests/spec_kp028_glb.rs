@@ -139,8 +139,10 @@ fn req_vis_003_floor_and_decks_carry_planar_uvs_and_nothing_else_does() {
 
 /// REQ-VIS-003 / D32 (brief 2): `playfield_art` is the last material, base
 /// colour factor [1,1,1,1], base colour texture -> image `art/playfield.png`
-/// with a clamp-to-edge, mipmapped sampler; the floor uses it; decks keep
-/// their own flat material; earlier material indices are unchanged.
+/// with a clamp-to-edge, mipmapped sampler; earlier material indices are
+/// unchanged; the floor keeps its flat `wood` material and decks keep their
+/// own flat material (#109 CI fix: no node references `playfield_art`
+/// until the texture consumer #114 KP-033 re-points the floor).
 #[test]
 fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
     for (name, layout, table) in cases() {
@@ -212,16 +214,24 @@ fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
         let pa = as_.materials.last().unwrap();
         assert_eq!(pa.name, "playfield_art");
         assert_eq!(pa.base_color, [1.0, 1.0, 1.0, 1.0], "{name}");
+        assert!(pa.base_color_image.is_some(), "{name}: art not textured");
         let last_index = as_.materials.len() - 1;
         for (a, p) in as_.meshes.iter().zip(&ps.meshes) {
+            assert_eq!(
+                a.material, p.material,
+                "{name}: {} material changed",
+                a.name
+            );
+            assert_ne!(
+                a.material,
+                Some(last_index),
+                "{name}: {} uses playfield_art",
+                a.name
+            );
             if a.name == "floor" {
-                assert_eq!(a.material, Some(last_index), "{name}: floor material");
-            } else {
-                assert_eq!(
-                    a.material, p.material,
-                    "{name}: {} material changed",
-                    a.name
-                );
+                let m = &as_.materials[a.material.expect("floor material")];
+                assert_eq!(m.name, "wood", "{name}: floor material");
+                assert!(m.base_color_image.is_none(), "{name}: floor textured");
             }
             if is_deck(&a.name) {
                 let m = &as_.materials[a.material.expect("deck material")];
@@ -237,7 +247,8 @@ fn req_vis_003_playfield_art_material_texture_image_and_sampler() {
 
 /// REQ-VIS-003 (brief 2, "colliders unchanged"): `generate_with_art` has
 /// `generate`'s node names, positions, normals, indices, transforms, extras,
-/// `table` (splines), `table_toml` and warnings; only the floor material and
+/// `table` (splines), `table_toml` and warnings; only the appended art
+/// material and
 /// the floor/deck UVs differ.
 #[test]
 fn req_vis_003_generate_with_art_matches_generate_except_floor_texture() {

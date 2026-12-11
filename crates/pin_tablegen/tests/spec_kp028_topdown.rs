@@ -28,14 +28,21 @@ fn build_and_render(
     let scene = load_scene(&dir);
     let image = playfield_from_layout(&meta, layout, table);
     assert_eq!(image.color, ColorType::Rgb, "{name}");
-    // The image id resolves: the floor's texture is the library image.
+    // The image id resolves: the `playfield_art` texture is the library
+    // image (the floor keeps `wood` until #114 KP-033 re-points it at the
+    // art; its UVs map this image; #109 CI fix).
     let floor = scene
         .meshes
         .iter()
         .find(|m| m.name == "floor")
         .expect("floor node");
-    let mat = &scene.materials[floor.material.expect("floor material")];
-    let img = &scene.images[mat.base_color_image.expect("floor base colour texture")];
+    assert!(!floor.uvs.is_empty(), "{name}: floor has no UVs");
+    let mat = scene
+        .materials
+        .iter()
+        .find(|m| m.name == "playfield_art")
+        .expect("playfield_art material");
+    let img = &scene.images[mat.base_color_image.expect("art base colour texture")];
     assert_eq!(
         (img.width, img.height),
         (image.width, image.height),
