@@ -15861,3 +15861,11 @@ until the consuming render issue lands.
 **Rationale:** Investigation: the first `render_to_image` after `set_camera` is motion-blurred by the `PostChain` camera history (pre-existing since the motion-blur work). Numbers: with the probes and no history reset, close_playfield 10.3, backbox_showcase 10.0, custom 9.7; with the history reset 42.3, 98.3, 69.0. The probes lower the unblurred contrast (about 84 to 42 on close_playfield), which is physically correct for a chrome ball reflecting the playfield. Direct highlights, self-capture, exposure, frame and Fresnel were checked and are correct.
 
 **Alternatives:** Re-baseline the check to a projected-disc measure or lower the bar: rejected, it would hide the blur. Fix `render_to_image` in product code: deferred to #416 KP-178, which needs `threads.rs` owned by #101.
+
+## #422 KP-180 — KP-086 browser page barrier waits for its own stats reply
+
+**Decision:** The KP-086 browser page's `runDirect` barrier counts from before any junk is posted and waits for the page's own stats reply (reply index `k`, the number of stats-typed junk messages posted before it). Protocol mode asserts `statsBefore[1] === 2` and `statsAfter[2] === 1` for `junk_48000` (and `statsBefore[1] === 0` for `late_48000`). The digest assert stays bit exact.
+
+**Rationale:** Main run 48692655920 rendered silence because the barrier took the junk batch's stats reply, so `startRendering()` could begin before `cmds` reached the processor. Reproduced 10/10 locally by delaying dispatch with harmless junk; fixed 15/15. The new check fails on the unfixed page (`statsBefore` = `[0,1,...]`) and passes after the fix (25/25 runs).
+
+**Alternatives:** A request id echoed by the worklet (rejected: changes the product protocol for a test-only need). Dropping the junk stats message (rejected: weakens hardening coverage, R10/R11). Retrying the test (rejected: hides a real ordering defect).
