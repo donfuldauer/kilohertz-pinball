@@ -50,6 +50,17 @@ fn with_ball(base: &FrameStateSnapshot, b: BallState) -> FrameStateSnapshot {
     s
 }
 
+/// The pixels of `img` whose every channel is above `255 − CHANGE_THR`:
+/// clipped so near white that no brighter drawing can change them by more
+/// than [`CHANGE_THR`].
+fn clipped_white(img: &RgbaImage) -> Mask {
+    let mut m = Mask::new(img.width, img.height);
+    for (i, bit) in m.bits.iter_mut().enumerate() {
+        *bit = (0..3).all(|k| img.pixels[4 * i + k] > 255 - CHANGE_THR);
+    }
+    m
+}
+
 fn frac(m: &Mask, d: &Mask) -> f64 {
     let n = m.count();
     if n == 0 {
@@ -193,7 +204,8 @@ fn req_vis_002_ball_orientation_is_drawn() {
 /// deck, eroded 2 px, top-down): the frame equals the same frame without
 /// that ball (deck / hole colour: at least 95 % of the pixels within
 /// 8/255), while the same ball placed on the deck there (the control) is
-/// seen (at least half the pixels change).
+/// seen (at least half the pixels change, counted over the pixels that are
+/// not clipped white in both the control and the no-ball frame).
 #[test]
 fn req_vis_007_held_ball_is_hidden() {
     let ctx = gpu();
@@ -273,7 +285,14 @@ fn req_vis_007_held_ball_is_hidden() {
         let c = render(ctx, &mut r3, cam, &[], &control);
         let region = ball_disc(&r, at_deck, rad).erode(2);
         let same = 1.0 - frac(&region, &changed(&a, &b, 8));
-        let seen = frac(&region, &changed(&c, &b, CHANGE_THR));
+        // The control is measured where a drawn ball can show at all: a
+        // pixel clipped to white (every channel above 255 − CHANGE_THR) in
+        // both the no-ball frame and the control cannot change by more than
+        // CHANGE_THR, whatever is drawn there. The playfield's art under its
+        // clear coat and inserts (REQ-VIS-003) is clipped white around some
+        // holes, where a steel ball's highlight is white too (#427 KP-181).
+        let observable = region.minus(&clipped_white(&b).and(&clipped_white(&c)));
+        let seen = frac(&observable, &changed(&c, &b, CHANGE_THR));
         let tag = format!(
             "{} held ball in {} at {:?} mm (tick {})",
             t.dir_name(),
@@ -283,16 +302,21 @@ fn req_vis_007_held_ball_is_hidden() {
         );
         println!(
             "[kp027_spec] {tag}: region {} px; held frame = no-ball frame on {:.0} % (mean |diff| \
-             {:.2}); a ball on the deck there changes {:.0} %",
+             {:.2}); a ball on the deck there changes {:.0} % of the {} px not clipped white",
             region.count(),
             same * 100.0,
             mean_abs_diff(&a, &b, &region),
-            seen * 100.0
+            seen * 100.0,
+            observable.count()
         );
         save(&a, &format!("held_{}_held", t.dir_name()));
         save(&c, &format!("held_{}_control", t.dir_name()));
-        if region.count() < 50 {
-            failures.push(format!("{tag}: region too small ({} px)", region.count()));
+        if region.count() < 50 || observable.count() < 50 {
+            failures.push(format!(
+                "{tag}: region too small ({} px, {} px not clipped white)",
+                region.count(),
+                observable.count()
+            ));
             continue;
         }
         if same < 0.95 {

@@ -107,9 +107,13 @@ jobs:
                   *) code=true ;;
                 esac
                 # GPU tests: render/app crates, shaders and the nextest config that schedules
-                # them (its `gpu-serial` group). DOF bridge: its own tree.
+                # them (its `gpu-serial` group), plus what the pin_app GPU tests build their
+                # bundles from: pin_tablegen (the glb), pin_assetgen (the placeholder kit and
+                # playfield art the floor samples) and the table sources (#427 KP-181).
+                # DOF bridge: its own tree.
                 case "$f" in
-                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml) gpu=true ;;
+                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
+                  crates/pin_tablegen/* | crates/pin_assetgen/* | tables/*) gpu=true ;;
                 esac
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;

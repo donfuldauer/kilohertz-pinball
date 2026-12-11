@@ -29,8 +29,8 @@ fn build_and_render(
     let image = playfield_from_layout(&meta, layout, table);
     assert_eq!(image.color, ColorType::Rgb, "{name}");
     // The image id resolves: the `playfield_art` texture is the library
-    // image (the floor keeps `wood` until #114 KP-033 re-points it at the
-    // art; its UVs map this image; #109 CI fix).
+    // image (the floor uses the art material since #427 KP-181; its UVs map
+    // this image).
     let floor = scene
         .meshes
         .iter()

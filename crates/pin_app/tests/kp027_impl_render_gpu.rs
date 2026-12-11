@@ -221,14 +221,33 @@ fn req_vis_002_bat_moves_to_its_full_angle() {
     let gone = mean(&up, p_rest);
     let moved = mean(&up, p_full);
     let before = mean(&rest, p_full);
-    eprintln!("bat {bat:?} gone {gone:?} moved {moved:?} before {before:?}");
+    // The deck reference for the rest footprint: the same table, camera
+    // and floor with the bat swung half a turn about its pivot, so neither
+    // its rest nor its full-angle pose covers the footprint. The playfield
+    // carries its art texture (REQ-VIS-003), so the deck is not one colour:
+    // the uncovered footprint is compared with the same pixels of this
+    // reference, never with deck pixels sampled elsewhere (#427 KP-181).
+    let away = render(
+        &mut r,
+        &with_flipper(&t.snap, f, core::f32::consts::PI),
+        &[],
+    );
+    let deck = mean(&away, p_rest);
+    eprintln!(
+        "bat {bat:?} gone {gone:?} moved {moved:?} before {before:?} deck at rest footprint {deck:?}"
+    );
     assert!(dist(bat, gone) > 20.0, "rest footprint unchanged");
     assert!(dist(moved, before) > 20.0, "full-angle footprint unchanged");
     assert!(dist(bat, moved) < 25.0, "bat colour {bat:?} vs {moved:?}");
+    assert!(
+        dist(bat, deck) > 20.0,
+        "the reference still covers the rest footprint"
+    );
     // The deck shows where the bat was.
-    assert!(dist(gone, before) < 25.0, "{gone:?} vs deck {before:?}");
+    assert!(dist(gone, deck) < 8.0, "{gone:?} vs deck {deck:?}");
     save(&rest, "bat_rest");
     save(&up, "bat_full");
+    save(&away, "bat_away");
 }
 
 /// REQ-VIS-002 (checklist 2): a drop target dropped by its depth: seen
