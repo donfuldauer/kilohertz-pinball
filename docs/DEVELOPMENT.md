@@ -616,11 +616,29 @@ gate.
 What it measures (SPEC §7.5, R12): a player's flipper press in the real windowed app. The release
 `pin_app` runs the grey-box table (`--table target/greybox --latency-trace <file> --run-ms
 60000`) under Xvfb with lavapipe (`WGPU_BACKEND=vulkan`, `PIN_FORCE_FALLBACK_ADAPTER=1` so wgpu
-takes the software adapter or fails, `SDL_VIDEODRIVER=x11`); the driver starts its own Xvfb with
-`-displayfd` (Xvfb picks a free display and reports it once it accepts connections), waits for the
-app's `pin_app: latency trace: first frame presented` line, focuses the window and injects flipper
-presses for the rest of the 60 s through XTest (`xdotool keydown/keyup` of X keycodes 50 and 62,
-Shift_L and Shift_R; the keysym `Shift_R` would also press Shift_L).
+takes the software adapter or fails, `SDL_VIDEODRIVER=x11`). Xvfb is needed only when `DISPLAY` is
+unset or empty: the driver then starts its own Xvfb with `-displayfd` (Xvfb picks a free display
+and reports it once it accepts connections); a `DISPLAY` that names a server is used as is, for key
+injection and capture (`DisplayChoice`, `Existing` or `StartXvfb`: made once from `DISPLAY` and
+used for both the tool preflight and the launch; `xdotool`, `xwd`, `convert` and `nice` are always
+required, `Xvfb` only when the driver starts it). `scripts/windowed/run.sh` always runs `unset
+DISPLAY` before the driver and still checks for Xvfb, so it always gets its own Xvfb; the direct
+`cargo test ... --ignored` command honours a set `DISPLAY`, for example under `xvfb-run -a`. The
+driver waits for the app's `pin_app: latency trace: first frame presented` line, focuses the window
+and injects flipper presses for the rest of the 60 s through XTest (`xdotool keydown/keyup` of X
+keycodes 50 and 62, Shift_L and Shift_R; the keysym `Shift_R` would also press Shift_L).
+
+**Timing anchors.** The first-frame timeout (90 s, `FIRST_FRAME_TIMEOUT`) is measured from the
+app's spawn. The press cutoff (`run_ms` minus the 1.5 s `PRESS_END_MARGIN`) and the exit grace
+(`run_ms` plus the 60 s `EXIT_MARGIN`) are measured from the app's own run-start line, `pin_app:
+latency trace: run started` (`orchestrator::RUN_START_MARKER`), which `spawn_threads` prints on
+the calling thread after all threads spawn, only when a latency trace is installed, and which the
+driver sees on its first poll (every 50 ms) of the app's stderr (`RunDeadlines`). If the line is
+missing before the first frame, the driver falls back to the spawn time and logs `windowed: no "pin_app:
+latency trace: run started" line before the first frame; deadlines from the spawn`. The driver's
+mirror constant `driver::RUN_START_MARKER` is pinned to the app's by
+`req_lat_001_harness_deadlines_from_the_run_start` in `crates/pin_app/tests/windowed/main.rs`
+(DECISIONS.md "#246 — Run-start marker for the windowed driver").
 
 **Press schedule** (DECISIONS.md "#82 — Windowed press schedule"): seeded and deterministic
 (`KP_WINDOWED_SEED`), all times in microseconds so never aligned to ticks. Each key presses on its
@@ -744,10 +762,14 @@ none); `frames_to_photon = frame - F0` counts from the press timestamp (`F0` the
 presented at or before it; a press before the first presented frame counts from frame index 0,
 so the count is `frame + 1`), and `move_tick` only selects the earliest candidate frame. For a press
 with `stall = 1`, `prev_drain_sdl_ns` and `drain_sdl_ns` are the stall's start and end (so their
-difference is the stall); a tick of the same catch-up batch that is itself late again (the sim
-thread preempted between two catch-up ticks) extends the stall to its own drain and keeps the
-stall's start, so a delay inside the batch never erases the original window, while a stall that
-starts outside a batch replaces the record. On both presenters `present_ns` is the SDL clock read
+difference is the stall). The stall window is bounded by the scheduler batch, which is one
+`SimLoop::run_ticks` call (what `sim_thread` runs per wake); `SimTraceWriter::begin_tick` receives
+the batch's first tick. A late tick later in the same batch (the sim thread preempted between two
+catch-up ticks) extends the window to its own drain and keeps the window's start. A late first
+tick of a batch starts a new window from the previous drain and never extends the old one. An
+on-time first tick keeps the old window only while the catch-up goes on (its tick was already due
+at the previous drain, `end_ns <= prev drain`); otherwise it clears the window (DECISIONS.md "#246
+— Latency trace stall window bounded by the scheduler batch"). On both presenters `present_ns` is the SDL clock read
 immediately after the playfield `queue.present` returned, before a suboptimal surface is
 reconfigured and before the backglass and score surfaces are drawn. The windowed harness runs a
 table, so it uses the table presenter; `--debug-overlay` only draws the debug lines over the PBR image
@@ -841,7 +863,11 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
   driver injected, and `input dropped 0` on the shutdown line (a dropped input event is a missing
   trace row; a shutdown line without the field is malformed). The number of frame rows in the
   trace equals the `F frames` of the shutdown line (the windowed run drives one playfield
-  surface, so both count the same presents).
+  surface, so both count the same presents). When no overflow is reported, `event_seq` must be 0,
+  1, 2, ... with no gap, duplicate or reordering: the verdict reports the first missing id (a
+  row's id too large) or the first unexpected id (a duplicate or out-of-order id). An empty event
+  table is valid. This catches a lost interior row; a lost release row is otherwise accepted
+  (DECISIONS.md "#246 — event_seq continuity in check d; one-row verdict fixture numbered from 0").
 
 **The lavapipe cap.** lavapipe's worker threads are capped with `LP_NUM_THREADS=2` (the workflow
 env and `run.sh`'s default), so on a 4-vCPU GitHub runner the sim thread keeps a core next to the
@@ -861,7 +887,8 @@ DECISIONS.md "#82 — LP_NUM_THREADS cap").
 scripts/windowed/run.sh                     # builds the bundle and the release app, runs 60 s
 scripts/windowed/run.sh --print-paths       # prints the resolved paths, builds nothing
 # or, with the bundle and the release app already built (DISPLAY unset, as run.sh does, so the
-# driver starts its own Xvfb; a set DISPLAY makes it inject keys into and capture that X server):
+# driver starts its own Xvfb; a set DISPLAY, for example under `xvfb-run -a`, makes it inject keys
+# into and capture that X server and needs no Xvfb of its own):
 env -u DISPLAY LP_NUM_THREADS=2 PIN_FORCE_FALLBACK_ADAPTER=1 \
   WGPU_BACKEND=vulkan cargo test --release -p pin_app --test windowed -- --ignored --nocapture
 cargo test -p pin_app --test windowed       # the verdict, parser, property and allocation tests
@@ -871,7 +898,8 @@ python3 -I -m unittest discover -s scripts/windowed/tests -p '*_test.py'   # wor
 The bundle defaults to `<target>/greybox` (`run.sh` builds it with `tables/greybox/build.sh`);
 both `scripts/windowed/run.sh` and the direct `cargo test` command honour `KP_GREYBOX_BUNDLE` to
 use another bundle (`run.sh` builds that path, resolves a relative one against the repository root,
-and `--print-paths` shows the effective `bundle=`). The driver starts its own Xvfb (1280x720x24, `-displayfd`) when `DISPLAY` is unset. Environment:
+and `--print-paths` shows the effective `bundle=`). The driver starts its own Xvfb (1280x720x24, `-displayfd`) only when `DISPLAY` is unset or empty
+(`run.sh` always unsets it). Environment:
 `KP_GREYBOX_BUNDLE` (default `<target>/greybox`), `KP_WINDOWED_OUT` (default
 `<target>/windowed`), `KP_WINDOWED_RUN_MS` (default 60000), `KP_WINDOWED_SEED`,
 `KP_WINDOWED_FRAME_MS` (default 125), `KP_PIN_APP`, `LP_NUM_THREADS` (default 2). `run.sh` takes a
