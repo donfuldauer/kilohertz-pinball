@@ -17,7 +17,9 @@ use super::materials::{
     lamp_default_color, lamp_parse_color, lamp_position_is_valid, lamp_radius_is_valid,
     render_kind, room_key_light, room_material,
 };
-use super::mechs::{ball_model, flipper_model, transform, unit_box};
+use super::mechs::{
+    BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, transform,
+};
 use crate::orchestrator::hud::HudOverlay;
 use crate::orchestrator::table::{
     DisplayCommand, FlipperOutline, ValidatedTable, load_cabinet, table_lines,
@@ -48,6 +50,7 @@ use pin_render::reflections::{
     EnvironmentReflections, OctahedralProbes, ProbeConfig, ProbeStats, ReflectionSource,
     ReflectiveBall,
 };
+use pin_render::topology::SurfaceRole;
 
 mod cabinet;
 
@@ -155,6 +158,13 @@ pub struct TableVisuals {
     /// direction in the table frame; `None` without a plunger
     /// (REQ-VIEW-005: the rod then rests).
     pub plunger_slot: Option<(usize, [f32; 3])>,
+    /// The table's moving and hidden parts (#108 KP-027, REQ-VIS-001,
+    /// REQ-VIS-002, REQ-VIS-007): which [`meshes`](Self::meshes) follow a
+    /// mech's dynamic-mesh slot or a flipper's state, which are not drawn
+    /// because another node draws the same surface, bats generated for
+    /// flippers without a bat node, the holes that hide held balls, and the
+    /// `[backbox]` scene. Empty ([`Default`]): every mesh is static.
+    pub parts: TableParts,
 }
 
 /// A table lamp that casts light into the scene (SPEC §7.4 REQ-VIS-004):
@@ -515,7 +525,10 @@ impl TableVisuals {
             ),
             _ => Vec::new(),
         };
+        let flippers = FlipperOutline::of(table);
+        let parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
         TableVisuals {
+            parts,
             cabinet_geometry: source.geometry,
             cabinet_meshes,
             images,
@@ -527,7 +540,7 @@ impl TableVisuals {
             plunger_slot: cabinet::plunger_slot(&table.manifest.mechs),
             lamp_sources,
             meshes,
-            flippers: FlipperOutline::of(table),
+            flippers,
             bounds: (min, max),
             displays,
             debug_lines: table_lines(scene, MAX_OVERLAY_TABLE_LINES),
@@ -821,7 +834,12 @@ pub struct TableRenderer {
     /// The floor and back wall (room frame).
     room_draws: Vec<DrawItem>,
     ball_mesh: MeshId,
-    bat_mesh: MeshId,
+    /// The balls' marks (REQ-VIS-002: rotation shows).
+    mark_mesh: MeshId,
+    /// The moving parts (mech nodes, bats) and the held-ball rule (#108).
+    parts: PartDraws,
+    /// The `[backbox]` scene composited into the backglass (Subphase 5.5).
+    backbox: Option<BackboxDraw>,
     flippers: Vec<FlipperOutline>,
     draws: Vec<DrawItem>,
     motion: Vec<MotionBall>,
@@ -883,27 +901,38 @@ impl TableRenderer {
         let mut table_draws = Vec::with_capacity(visuals.meshes.len());
         let mut table_textures = Vec::with_capacity(visuals.meshes.len());
         let mut texture_cache = Vec::new();
-        for m in &visuals.meshes {
+        // Moving parts follow their slot or flipper each frame; hidden ones
+        // are drawn by another node (#108 KP-027).
+        let mut parts = PartDraws::default();
+        for (i, m) in visuals.meshes.iter().enumerate() {
+            let motion = visuals.parts.binding(i);
+            if motion == Some(super::mechs::PartMotion::Hidden) {
+                continue;
+            }
             let (id, uv) = upload_visual_mesh(&mut pbr, m, false)?;
-            table_textures.push(if uv {
+            let texture = if uv {
                 mesh_textures(&mut pbr, m, &visuals.images, &mut texture_cache)
             } else {
                 None
-            });
-            table_draws.push((
-                DrawItem {
-                    mesh: id,
-                    model: mul(&room_from_table, &m.model),
-                    material: m.material,
-                    transparent: m.transparent,
-                    emission: 0.0,
-                    double_sided: m.double_sided,
-                },
-                m.lamp,
-            ));
+            };
+            let draw = DrawItem {
+                mesh: id,
+                model: mul(&room_from_table, &m.model),
+                material: m.material,
+                transparent: m.transparent,
+                emission: 0.0,
+                double_sided: m.double_sided,
+            };
+            match motion {
+                Some(motion) => parts.add(draw, m.model, texture, motion),
+                None => {
+                    table_textures.push(texture);
+                    table_draws.push((draw, m.lamp));
+                }
+            }
         }
         let ball_mesh = pbr.upload_mesh(&MeshGeometry::uv_sphere(1.0, 24, 12))?;
-        let bat_mesh = pbr.upload_mesh(&unit_box())?;
+        let mark_mesh = pbr.upload_mesh(&ball_marks())?;
         let room = room_geometry(&room_from_table, visuals.bounds);
         let mut room_draws = Vec::with_capacity(2);
         // With a cabinet the floor is darker (REQ-VIEW-004 tuned for the
@@ -936,6 +965,36 @@ impl TableRenderer {
             }
             None => Vec::new(),
         };
+        // Bats generated for flippers without a bat node, after the
+        // cabinet (every earlier mesh keeps its id).
+        for g in &visuals.parts.generated {
+            let id = match pbr.upload_mesh_data(&g.mesh.positions, &g.mesh.normals, &g.mesh.indices)
+            {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("pin_app: bat {}: {e}; not drawn", g.mesh.name);
+                    continue;
+                }
+            };
+            let draw = DrawItem {
+                mesh: id,
+                model: mul(&room_from_table, &g.mesh.model),
+                material: g.mesh.material,
+                transparent: g.mesh.transparent,
+                emission: 0.0,
+                double_sided: g.mesh.double_sided,
+            };
+            parts.add(
+                draw,
+                g.mesh.model,
+                None,
+                super::mechs::PartMotion::Flipper {
+                    flipper: g.flipper,
+                    body: g.body,
+                },
+            );
+        }
+        parts.finish(&visuals.parts.holes);
         let room_camera = default_room_camera(
             plan.0,
             plan.1,
@@ -979,6 +1038,11 @@ impl TableRenderer {
             }
             score = Some(model);
         }
+        // The backbox scene is drawn only into a backglass (Subphase 5.5).
+        let backbox = match (&visuals.parts.backbox, &displays.backglass) {
+            (Some(assets), Some(_)) => BackboxDraw::new(ctx, layer_format, assets),
+            _ => None,
+        };
         let overlay = opts.debug_overlay.then(|| {
             (
                 DebugRenderer::new(ctx.device(), format),
@@ -1026,7 +1090,9 @@ impl TableRenderer {
             },
             room_draws,
             ball_mesh,
-            bat_mesh,
+            mark_mesh,
+            parts,
+            backbox,
             flippers: visuals.flippers.clone(),
             draws: Vec::new(),
             motion: Vec::new(),
@@ -1341,39 +1407,63 @@ impl TableRenderer {
             self.draws.push(d);
             self.frame_textures.push(c.texture);
         }
+        // The moving mech nodes, posed from their slots (REQ-VIS-002).
+        let m = self.room_from_table;
+        self.parts.push_mechs(
+            snap,
+            &m,
+            &self.flippers,
+            &mut self.draws,
+            &mut self.frame_textures,
+        );
+        // Balls: held ones sink and hide (REQ-VIS-007); backbox balls are
+        // drawn in the backbox; each ball turns with its orientation.
+        self.parts
+            .update_balls(snap, &|b: &pin_core::snapshot::BallState| {
+                default_ball_radius(b.profile)
+            });
         self.motion.clear();
         self.balls.clear();
-        let m = self.room_from_table;
-        for b in snap.balls() {
+        for (i, b) in snap.balls().iter().enumerate() {
+            let Some(at) = self.parts.ball_at.get(i).copied().flatten() else {
+                continue;
+            };
+            if self.backbox.as_ref().is_some_and(|bb| bb.owns(b)) {
+                continue;
+            }
             let r = default_ball_radius(b.profile);
+            let model = mul(&m, &ball_model(at, r, b.orientation));
             self.balls.push(ReflectiveBall {
-                position: transform_point(&m, b.position_m),
+                position: transform_point(&m, at),
                 radius: r,
                 draw: self.draws.len(),
             });
             self.draws.push(DrawItem::new(
                 self.ball_mesh,
-                mul(&m, &ball_model(b.position_m, r)),
+                model,
                 ball_material(b.profile),
             ));
+            self.frame_textures.push(None);
+            let mut mark = DrawItem::new(self.mark_mesh, model, MaterialKind::Rubber);
+            mark.material.base_color = BALL_MARK_COLOR;
+            self.draws.push(mark);
             self.frame_textures.push(None);
             // Motion blur projects through the room camera: room position
             // and velocity.
             let mut mb = MotionBall::from_state(b, r);
-            mb.position = transform_point(&m, mb.position);
+            mb.position = transform_point(&m, at);
             mb.velocity = transform_dir(&m, mb.velocity);
             self.motion.push(mb);
         }
-        for st in snap.flippers() {
-            if let Some(f) = self.flippers.get(usize::from(st.id.0)) {
-                self.draws.push(DrawItem::new(
-                    self.bat_mesh,
-                    mul(&m, &flipper_model(f, st.angle_rad)),
-                    MaterialKind::CeramicPearl,
-                ));
-                self.frame_textures.push(None);
-            }
-        }
+        // The bats last: details, then one body per flipper (`FlipperId`
+        // order), each at its published angle and zipper offset.
+        self.parts.push_bats(
+            snap,
+            &m,
+            &self.flippers,
+            &mut self.draws,
+            &mut self.frame_textures,
+        );
     }
 
     /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
@@ -1492,9 +1582,11 @@ impl TableRenderer {
         })
     }
 
-    /// The draws of the last built frame (room frame): the table meshes,
-    /// the floor and back wall, the cabinet nodes, the balls, then the
-    /// flipper bats (`FlipperId` order of the snapshot's flippers).
+    /// The draws of the last built frame (room frame): the static table
+    /// meshes, the floor and back wall, the cabinet nodes, the moving mech
+    /// nodes posed from their slots, each drawn ball followed by its marks,
+    /// the bats' rubbers and shafts, then the bat bodies last (one per
+    /// flipper with a bat, `FlipperId` order; #108 KP-027).
     pub fn frame_draws(&self) -> &[DrawItem] {
         &self.draws
     }
@@ -1584,8 +1676,69 @@ impl TableRenderer {
             let content = model.compose(snap.tick);
             sr.update(queue, &content);
         }
-        self.displays
-            .encode_window(window, routes, encoder, layer_view, self.size, &snap.lamps)
+        let backglass_here = routes
+            .iter()
+            .any(|r| r.window == window && r.role == SurfaceRole::Backglass);
+        let composite =
+            backglass_here && self.backbox.is_some() && self.displays.backglass.is_some();
+        if !composite {
+            return self.displays.encode_window(
+                window,
+                routes,
+                encoder,
+                layer_view,
+                self.size,
+                &snap.lamps,
+            );
+        }
+        // The backglass with its backbox scene composited between the
+        // translite layers (Subphase 5.5), then the other displays.
+        let mut drawn = 0;
+        if let (Some(bb), Some(bg)) = (&mut self.backbox, &mut self.displays.backglass) {
+            bb.update(snap);
+            for r in routes
+                .iter()
+                .filter(|r| r.window == window && r.role == SurfaceRole::Backglass)
+            {
+                if let Err(e) = pin_render::backbox::encode_backglass_with_backbox(
+                    encoder,
+                    layer_view,
+                    self.size,
+                    r.viewport,
+                    &snap.lamps,
+                    bg,
+                    bb.behind,
+                    &mut bb.renderer,
+                ) {
+                    eprintln!("pin_app: backbox: {e}; the backglass is drawn without it");
+                    bg.encode(encoder, layer_view, self.size, r.viewport, &snap.lamps);
+                }
+                drawn += 1;
+            }
+        }
+        let backglass = self.displays.backglass.take();
+        drawn += self.displays.encode_window(
+            window,
+            routes,
+            encoder,
+            layer_view,
+            self.size,
+            &snap.lamps,
+        );
+        self.displays.backglass = backglass;
+        drawn
+    }
+
+    /// Whether the table's `[backbox]` scene is drawn into the backglass
+    /// (Subphase 5.5): it loaded, and the table has a backglass.
+    pub fn has_backbox(&self) -> bool {
+        self.backbox.is_some()
+    }
+
+    /// Number of moving part draws (mech nodes, bat bodies and details) the
+    /// renderer poses each frame (#108 KP-027).
+    pub fn moving_part_count(&self) -> usize {
+        self.parts.mechs.len() + self.parts.bat_details.len() + self.parts.bat_bodies.len()
     }
 
     /// Renders one frame of `snap` offscreen (playfield + the displays of
@@ -2040,6 +2193,7 @@ mod tests {
                 images: Vec::new(),
                 flipper_buttons: Vec::new(),
                 plunger_slot: None,
+                parts: TableParts::default(),
             }
         }
 
@@ -2284,13 +2438,28 @@ mod tests {
                     base_m: [0.18, 0.12, 0.0],
                     length_m: 0.07,
                     rest_rad: -0.5,
+                    normal: [0.0, 0.0, 1.0],
+                    slide_axis: [0.0; 3],
                 },
                 FlipperOutline {
                     base_m: [0.34, 0.12, 0.0],
                     length_m: 0.07,
                     rest_rad: std::f32::consts::PI + 0.5,
+                    normal: [0.0, 0.0, 1.0],
+                    slide_axis: [0.0; 3],
                 },
             ];
+            // A bat body per flipper (#108: the true bat replaces the box).
+            v.parts.generated = (0..2)
+                .map(|flipper| crate::orchestrator::view::mechs::GeneratedPart {
+                    mesh: VisualMesh {
+                        name: format!("visual:flipper:f{flipper}"),
+                        ..v.meshes[0].clone()
+                    },
+                    flipper,
+                    body: true,
+                })
+                .collect();
             v.flipper_buttons = vec![
                 Some(CabinetInput::LeftFlipper),
                 Some(CabinetInput::RightFlipper),
@@ -2316,7 +2485,8 @@ mod tests {
 
         /// REQ-VIEW-005 (model level): for one snapshot the draw list's
         /// left button node moved 4 mm along its axis (+x) and the left bat
-        /// model equals `room_from_table · flipper_model(.., angle)`, both
+        /// model equals `room_from_table · bat_pose(.., angle)` (#108: the
+        /// bat node's pose replaces the box bat's model), both
         /// built in the same call; the right button rests; start / action
         /// press 4 mm along +y and light; the rod follows the plunger slot.
         #[test]
@@ -2352,11 +2522,17 @@ mod tests {
             let m = r.room_from_table;
             assert_eq!(
                 r.draws[n - 2].model,
-                mul(&m, &flipper_model(&v.flippers[0], 0.8))
+                mul(
+                    &m,
+                    &crate::orchestrator::view::mechs::bat_pose(&v.flippers[0], 0.8, 0.0)
+                )
             );
             assert_eq!(
                 r.draws[n - 1].model,
-                mul(&m, &flipper_model(&v.flippers[1], 0.0))
+                mul(
+                    &m,
+                    &crate::orchestrator::view::mechs::bat_pose(&v.flippers[1], 0.0, 0.0)
+                )
             );
             let base = r.table_draws.len() + r.room_draws.len();
             let k = r
