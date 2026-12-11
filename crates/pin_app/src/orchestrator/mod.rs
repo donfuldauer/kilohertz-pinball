@@ -83,6 +83,7 @@ pub use view::{
     DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals,
     VisualMesh, load_scene_images, material_kind, routes_for_window, table_camera, vertex_normals,
 };
+pub use view::{load_display_fonts, persist_key_names};
 
 use crate::profiler::LoopProfiler;
 use arrayvec::ArrayVec;
