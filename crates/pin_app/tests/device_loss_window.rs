@@ -44,7 +44,12 @@
 //!   behaviour instead (no GPU-timed samples, no GPU error, losses and
 //!   rebuilds counted, frames back) and reports "not available on this
 //!   adapter"; adapters with it carry the timed evidence (lavapipe on every
-//!   PR, WARP and Metal where available on main).
+//!   PR, WARP and Metal where available on main). With
+//!   `PIN_EXPECT_TIMESTAMP_QUERY=1` (#319; set on CI's Linux lavapipe
+//!   `gpu-tests` leg only) an adapter without `TIMESTAMP_QUERY` is a failure
+//!   instead, naming the adapter and the variable, so that leg cannot
+//!   silently fall back to the no-feature branch; unset (or any other
+//!   value), the no-feature branch runs as described.
 //!
 //! Per-window evidence (#313): `StatsSnapshot::window_presented` and
 //! `StatsSnapshot::presented_for` count the frames each window role actually
@@ -279,6 +284,44 @@ fn counts(window_presented: [u64; 3]) -> StatsSnapshot {
     }
 }
 
+/// The variable that makes a missing `TIMESTAMP_QUERY` a failure (#319).
+const EXPECT_TIMESTAMP_QUERY_ENV: &str = "PIN_EXPECT_TIMESTAMP_QUERY";
+
+/// #319 CI guard: `Err` (naming `adapter` and [`EXPECT_TIMESTAMP_QUERY_ENV`])
+/// when the variable's value `expect` is `"1"` and the adapter cannot time
+/// frames (`timed == false`); `Ok` otherwise, so the no-feature branch runs
+/// only where the feature is not expected.
+fn timestamp_query_expectation(
+    expect: Option<&str>,
+    timed: bool,
+    adapter: &str,
+) -> Result<(), String> {
+    if expect == Some("1") && !timed {
+        Err(format!(
+            "adapter {adapter:?} has no TIMESTAMP_QUERY but {EXPECT_TIMESTAMP_QUERY_ENV}=1 \
+             expects it (this leg must not fall back to the no-feature branch)"
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// #319: the guard fires exactly when the feature is expected and missing.
+fn timestamp_query_expectation_self_checks() {
+    let err = timestamp_query_expectation(Some("1"), false, "probe adapter")
+        .expect_err("expected and missing must fail");
+    assert!(
+        err.contains("probe adapter") && err.contains(EXPECT_TIMESTAMP_QUERY_ENV),
+        "{err}"
+    );
+    assert_eq!(timestamp_query_expectation(Some("1"), true, "a"), Ok(()));
+    for unset in [None, Some("0"), Some("")] {
+        assert_eq!(timestamp_query_expectation(unset, false, "a"), Ok(()));
+        assert_eq!(timestamp_query_expectation(unset, true, "a"), Ok(()));
+    }
+    println!("[device_loss_window] TIMESTAMP_QUERY guard self-checks ok");
+}
+
 /// SPEC §4 Subphase 6.0 deliverable 1, D19 (#313): the pure predicate rejects
 /// a window that stays dark (shows the test's power, before any window is
 /// created), accepts exactly `need` more on every window, and rejects a
@@ -410,6 +453,7 @@ fn main() {
 /// iterations, twice, and shuts down cleanly.
 fn run() -> pin_testmain::Outcome {
     predicate_self_checks();
+    timestamp_query_expectation_self_checks();
     assert_eq!(MAX_DEVICE_REBUILD_ATTEMPTS, 3, "rebuild budget per loss");
     let sdl = sdl3::init().expect("SDL_Init (a missing display is a failure here)");
     let video = sdl.video().expect("SDL video");
@@ -717,6 +761,12 @@ fn debug_presenter_gpu_timing(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Eve
             "{tag} adapter {:?}; TIMESTAMP_QUERY {timed}",
             ctx.adapter_info().name
         );
+        let expect = std::env::var(EXPECT_TIMESTAMP_QUERY_ENV).ok();
+        if let Err(e) =
+            timestamp_query_expectation(expect.as_deref(), timed, &ctx.adapter_info().name)
+        {
+            panic!("{tag} {e}");
+        }
         drop(probe);
         drop(ctx);
         timed
