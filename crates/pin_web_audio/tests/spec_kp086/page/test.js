@@ -111,10 +111,20 @@ async function newProcessor(ctx, wasm, opts = {}) {
   return { node, box, errors };
 }
 
-async function stats(box, port, ms = 5000) {
-  const from = box.msgs.length;
+// Post a stats request and return its own reply. The port is FIFO, so the reply
+// to this request is the (skip+1)-th stats reply at or after `from`, where `skip`
+// counts the stats requests posted (and not yet taken) after `from` and before this
+// one. Defaults take the first stats reply after this call.
+async function stats(box, port, ms = 5000, from = box.msgs.length, skip = 0) {
   port.postMessage({ type: 'stats' });
-  return box.next((d) => d && d.type === 'stats', ms, from);
+  const seen = [];
+  let at = from;
+  for (let n = 0; n <= skip; n++) {
+    const m = await box.next((d) => d && d.type === 'stats', ms, at);
+    at = box.msgs.indexOf(m, at) + 1;
+    seen.push(m);
+  }
+  return seen[skip];
 }
 
 const JUNK = () => [
@@ -158,11 +168,14 @@ async function runDirect({ rate, late = false, junk = false }) {
     );
     codes.push((await box.next((d) => d && d.type === 'registered' && d.id === s.id, 10000, from)).code);
   }
+  // Barrier: every junk batch carries stats requests, answered before the page's own.
+  const from0 = box.msgs.length;
+  const junkStats = (junk ? 2 : 0) * JUNK().filter((j) => j && j.type === 'stats').length;
   if (junk) for (const j of JUNK()) node.port.postMessage(j);
   const buf = records(cfg.triggers.map((t) => [1, t[1], t[2], t[0]]));
   node.port.postMessage({ type: 'cmds', buffer: buf }, [buf]);
   if (junk) for (const j of JUNK()) node.port.postMessage(j);
-  const statsBefore = (await stats(box, node.port)).stats;
+  const statsBefore = (await stats(box, node.port, 10000, from0, junkStats)).stats;
   let suspendedStats = null;
   if (late) {
     const L = cfg.late;
