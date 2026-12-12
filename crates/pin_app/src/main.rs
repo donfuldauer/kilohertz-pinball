@@ -1079,6 +1079,11 @@ struct EngineOptions {
     mixer: MixerConfig,
     /// `--latency-trace` was given.
     tracing: bool,
+    /// Draw the backglass and score display on the 3D backbox
+    /// (`TableRenderOptions::backbox_displays`, #115 KP-034): off in
+    /// multi-monitor cabinet mode, whose displays have their own windows
+    /// (SPEC §7.1 REQ-VIEW-003).
+    backbox_displays: bool,
 }
 
 /// The main thread's readers of one engine.
@@ -1158,6 +1163,7 @@ fn engine_config(
         close_policy: ClosePolicy::PlayfieldOnly,
         table_render: TableRenderOptions {
             debug_overlay: o.debug_overlay || wireframe,
+            backbox_displays: o.backbox_displays,
             ..TableRenderOptions::default()
         },
         menu: Some(menu),
@@ -1614,6 +1620,9 @@ fn run_app(args: &[String]) -> Result<(), String> {
         profiler_hud: args.iter().any(|a| a == "--profiler-hud"),
         mixer: MixerConfig::default(),
         tracing: trace_file.is_some(),
+        // The display mode applies at the next start (it is fixed for the
+        // run): multi-monitor cabinet mode keeps its dedicated windows.
+        backbox_displays: applied.display_mode != pin_app::ui::DisplayMode::Multi,
     };
     // Load the table before opening windows: a bad table fails fast.
     let mut table = path_of(args, "--table")

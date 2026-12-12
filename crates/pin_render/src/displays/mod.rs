@@ -12,6 +12,10 @@
 //!     drive levels; the shader draws round dots, unlit dots faintly visible.
 //!   * **LCD** ([`LcdRenderer`]): a 16:9 compositor of rectangles, sprites and
 //!     scalable "vector" text from an [`LcdDrawList`].
+//! * **Fonts** ([`DisplayFonts`]): the kit's built-in 5×7 / 8×16 bitmap
+//!   fonts or a bundle's `font_dmd_*` sheets (D32); persist values
+//!   ([`PersistValues`]) fill the `{persist:<key>}` scene text placeholder
+//!   ([`expand_text_with`]).
 //! * **Scenes** ([`Scene`], [`SceneLibrary`], [`ScenePlayer`]): the display
 //!   scene format (TOML; DECISIONS "5.3 — Display scene format") shown by the
 //!   rules' `display_scenes` commands, plus placeholder scenes
@@ -57,6 +61,7 @@
 
 mod backglass;
 mod dmd;
+mod fonts;
 mod lcd;
 mod quad;
 mod routing;
@@ -73,9 +78,10 @@ pub use backglass::{
 };
 pub use dmd::{
     DMD_128X32, DMD_192X64, DMD_BACKGROUND, DMD_DOT_RADIUS, DMD_UNLIT_LEVEL, DmdFont, DmdFrame,
-    DmdGeometry, DmdRenderer, DmdSpec, dmd_dot_color, dmd_geometry, dmd_text_dots, dmd_tint,
-    render_dmd_to_image,
+    DmdGeometry, DmdRenderer, DmdSpec, dmd_dot_color, dmd_geometry, dmd_text_dots,
+    dmd_text_dots_with, dmd_tint, render_dmd_to_image,
 };
+pub use fonts::{DisplayFonts, FONT_5X7_ASSET, FONT_8X16_ASSET, MAX_ASSETS_TOML_BYTES};
 pub use lcd::{
     GLYPH_ADVANCE_UNITS, GLYPH_STROKE_HALF_WIDTH, LcdDrawList, LcdItem, LcdRenderer, LcdSpec,
     TEXT_FIT, render_lcd_to_image, vector_text_width,
@@ -90,10 +96,14 @@ pub use scene::{
     VAlign, parse_color, placeholder_scene,
 };
 pub use score::{
-    MAX_PLAYERS, OTHER_PLAYER_EMPHASIS, PlayerRow, SCORE_COLUMN_WIDTH, ScoreLines, ScoreState,
-    ScoreText, expand_text, format_score, format_score_with, score_lines, score_view_layout,
+    MAX_PERSIST_KEYS, MAX_PLAYERS, OTHER_PLAYER_EMPHASIS, PersistValues, PlayerRow,
+    SCORE_COLUMN_WIDTH, ScoreLines, ScoreState, ScoreText, expand_text, expand_text_with,
+    format_score, format_score_with, score_lines, score_view_layout,
 };
-pub use texture::{BackglassTexture, DISPLAY_TEXTURE_FORMAT, ScoreTexture, mip_level_count};
+pub use texture::{
+    BackglassTexture, DISPLAY_TEXTURE_FORMAT, DISPLAY_TEXTURE_SRGB_FORMAT, ScoreTexture,
+    mip_level_count,
+};
 
 use core::fmt;
 

@@ -959,3 +959,415 @@ fn mark_dirty_forces_a_redraw_report() {
     s.mark_dirty();
     assert!(s.update(ctx.queue(), &c));
 }
+
+// ---------- #132: bundle fonts, tuned 8x16 glyphs, persistent buffers ----------
+
+/// Renders with `draw` into cleared Rgba8Unorm textures of `sizes`, all in
+/// one encoder and one submit, and reads every texture back.
+fn offscreen_many(
+    ctx: &GpuContext,
+    sizes: &[(u32, u32)],
+    draw: impl FnOnce(&mut wgpu::CommandEncoder, &[wgpu::TextureView]),
+) -> Vec<RgbaImage> {
+    let textures: Vec<wgpu::Texture> = sizes
+        .iter()
+        .map(|&(w, h)| {
+            ctx.device().create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: w,
+                    height: h,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format: wgpu::TextureFormat::Rgba8Unorm,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+                view_formats: &[],
+            })
+        })
+        .collect();
+    let views: Vec<wgpu::TextureView> = textures
+        .iter()
+        .map(|t| t.create_view(&Default::default()))
+        .collect();
+    let mut enc = ctx.device().create_command_encoder(&Default::default());
+    draw(&mut enc, &views);
+    let mut bufs = Vec::new();
+    for t in &textures {
+        let (w, h) = (t.width(), t.height());
+        let row = (w * 4).div_ceil(256) * 256;
+        let buf = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(row * h),
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        enc.copy_texture_to_buffer(
+            wgpu::TexelCopyTextureInfo {
+                texture: t,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buf,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(row),
+                    rows_per_image: Some(h),
+                },
+            },
+            t.size(),
+        );
+        bufs.push((buf, w, h, row));
+    }
+    ctx.queue().submit([enc.finish()]);
+    for (b, ..) in &bufs {
+        b.map_async(wgpu::MapMode::Read, .., |_| {});
+    }
+    pin_render::gpu::wait_for_device(ctx.device(), std::time::Duration::from_secs(60)).unwrap();
+    bufs.iter()
+        .map(|(b, w, h, row)| {
+            let mapped = b.get_mapped_range(..).unwrap();
+            let mut px = Vec::new();
+            for y in 0..*h as usize {
+                px.extend_from_slice(
+                    &mapped[y * *row as usize..y * *row as usize + (*w * 4) as usize],
+                );
+            }
+            RgbaImage::from_rgba(*w, *h, px).unwrap()
+        })
+        .collect()
+}
+
+/// The kit sheet of `font` with glyph `c` replaced by `shape(x, y)`, parsed.
+fn bundle_font(
+    font: &pin_assetgen::fonts::BitmapFont,
+    c: char,
+    shape: impl Fn(u32, u32) -> bool,
+) -> pin_assetgen::fonts::BitmapFont {
+    let mut img = art::font_sheet(font);
+    let i = c as u32 - pin_assetgen::fonts::FIRST_CHAR;
+    let (cw, ch) = (font.width() + 1, font.height() + 1);
+    let (x0, y0) = (1 + (i % 16) * cw, 1 + (i / 16) * ch);
+    for y in 0..font.height() {
+        for x in 0..font.width() {
+            img.data[((y0 + y) * img.width + x0 + x) as usize] = if shape(x, y) { 255 } else { 0 };
+        }
+    }
+    pin_assetgen::fonts::BitmapFont::from_sheet_png(font, &img.to_png().unwrap()).unwrap()
+}
+
+/// D32 / SPEC §4 5.3 acceptance 1 (GPU, analytic first): DMD text in a
+/// bundle 5x7 font whose `A` is a checkerboard; every dot centre equals
+/// `dmd_dot_color` of its drive and the lit dots follow the bundle glyph.
+#[test]
+fn d32_dmd_bundle_font_renders_bundle_glyphs() {
+    if ctx("d32_dmd_bundle_font_renders_bundle_glyphs").is_none() {
+        return;
+    }
+    use pin_assetgen::fonts::FONT_5X7;
+    let bundle = bundle_font(FONT_5X7, 'A', |x, y| (x + y).is_multiple_of(2));
+    let fonts = DisplayFonts::builtin().with_5x7(bundle.clone());
+    let scene = Scene::from_toml_str(
+        "schema_version = 1\n[[layers]]\nkind = \"text\"\ntext = \"KAT\"\nx = 0.0\ny = 0.0\nalign = \"left\"\nvalign = \"top\"\nsize = 0.25\nfont = \"5x7\"",
+    )
+    .unwrap();
+    let st = ScoreState::default();
+    let frame = DmdFrame::compose_with(
+        &DMD_128X32,
+        &scene,
+        0,
+        &st,
+        &ImageSet::new(),
+        &fonts,
+        &PersistValues::default(),
+    );
+    for (i, c) in "KAT".chars().enumerate() {
+        let g = bundle.glyph(c).unwrap();
+        for y in 0..7 {
+            for x in 0..5 {
+                let lit = frame.get(i as u32 * 6 + x, y)[0] > 0;
+                assert_eq!(lit, g.pixel(x, y), "{c:?} ({x},{y})");
+            }
+        }
+    }
+    let img = check_dmd("dmd_bundle_font_128x32", DMD_128X32, &frame, 4);
+    save("dmd_bundle_font_128x32", &img);
+    let builtin = DmdFrame::compose(&DMD_128X32, &scene, 0, &st, &ImageSet::new());
+    let img = check_dmd("dmd_builtin_font_128x32", DMD_128X32, &builtin, 4);
+    save("dmd_builtin_font_128x32", &img);
+}
+
+/// D32 (GPU, analytic): `LcdRenderer::set_fonts` rebuilds the vector-font
+/// atlas from the 5x7 font: a bundle `A` that is a solid block fills the
+/// holes the built-in `A` leaves dark (region means).
+#[test]
+fn d32_lcd_set_fonts_rebuilds_the_atlas() {
+    let Some(ctx) = ctx("d32_lcd_set_fonts_rebuilds_the_atlas") else {
+        return;
+    };
+    use pin_assetgen::fonts::FONT_5X7;
+    let spec = LcdSpec::new(160, 90).unwrap();
+    let list = LcdDrawList {
+        width: 160,
+        height: 90,
+        background: [0, 0, 0],
+        items: vec![LcdItem::Text {
+            text: "A".into(),
+            origin: [10.0, 10.0],
+            cell: 70.0,
+            color: [255, 255, 255, 255],
+        }],
+    };
+    let fmt = wgpu::TextureFormat::Rgba8Unorm;
+    let render = |fonts: Option<&DisplayFonts>| {
+        let mut r = LcdRenderer::new(ctx, fmt, spec);
+        r.set_draw_list(ctx.queue(), &list);
+        if let Some(f) = fonts {
+            r.set_fonts(ctx, f);
+            assert!(r.set_draw_list(ctx.queue(), &list), "set_fonts marks dirty");
+        }
+        offscreen(ctx, 160, 90, |enc, view| {
+            r.encode(enc, view, (160, 90), Rect::new(0, 0, 160, 90));
+        })
+    };
+    // Mean luma of a 5 × 5 px region centred at glyph unit (u, v).
+    let region = |img: &RgbaImage, u: f32, v: f32| {
+        let (cx, cy) = (10.0 + u * 10.0, 10.0 + v * 10.0);
+        let mut sum = 0.0;
+        for dy in -2..=2 {
+            for dx in -2..=2 {
+                sum += luma(px(img, cx + dx as f32, cy + dy as f32));
+            }
+        }
+        sum / 25.0
+    };
+    let block = DisplayFonts::builtin().with_5x7(bundle_font(FONT_5X7, 'A', |_, _| true));
+    let builtin = render(None);
+    let same = render(Some(&DisplayFonts::builtin()));
+    let blocky = render(Some(&block));
+    assert_eq!(builtin, same, "built-in fonts: byte-identical");
+    for (u, v) in [(2.5, 1.5), (2.5, 2.5), (2.5, 5.5)] {
+        assert!(region(&builtin, u, v) < 20.0, "built-in hole at ({u},{v})");
+        assert!(region(&blocky, u, v) > 235.0, "block filled at ({u},{v})");
+    }
+    // Outside the glyph cell both stay background.
+    assert!(region(&blocky, 8.0, 3.0) < 1.0);
+    save("lcd_builtin_font_a", &builtin);
+    save("lcd_bundle_font_block", &blocky);
+}
+
+/// SPEC §4 4.6 / 5.3 (#132): the hand-tuned 8x16 `MNW#*@` on the 128x32
+/// orange DMD. Analytic first (dots follow the tuned glyphs, dot colours),
+/// then the regression snapshot.
+#[test]
+fn spec_4_6_tuned_8x16_glyphs_on_the_dmd() {
+    if ctx("spec_4_6_tuned_8x16_glyphs_on_the_dmd").is_none() {
+        return;
+    }
+    use pin_assetgen::fonts::FONT_8X16;
+    let text = "MNW#*@";
+    let frame = DmdFrame::compose(
+        &DMD_128X32,
+        &text_scene(text, 0.5),
+        0,
+        &ScoreState::default(),
+        &ImageSet::new(),
+    );
+    let (tw, _) = dmd_text_dots(text, DmdFont::Font8x16, 1);
+    let left = (64.0 - tw as f32 / 2.0).round() as u32;
+    let top = (16.0f32 - 8.0).round() as u32;
+    let mut lit = 0;
+    for (i, c) in text.chars().enumerate() {
+        let g = FONT_8X16.glyph(c).unwrap();
+        for y in 0..16 {
+            for x in 0..8 {
+                let on = frame.get(left + i as u32 * 9 + x, top + y)[0] > 0;
+                assert_eq!(on, g.pixel(x, y), "{c:?} ({x},{y})");
+                lit += usize::from(on);
+            }
+            // The spacing column between glyphs stays dark.
+            assert_eq!(frame.get(left + i as u32 * 9 + 8, top + y)[0], 0);
+        }
+    }
+    assert_eq!(frame.lit_count(), lit);
+    let img = check_dmd("dmd_8x16_tuned_128x32_orange", DMD_128X32, &frame, 8);
+    snapshot("dmd_8x16_tuned_128x32_orange", &img);
+}
+
+/// SPEC §4 5.3 review N3 (#132): one `DmdRenderer` and one quad compositor
+/// (`LcdRenderer`) encoded twice into one command encoder before a single
+/// submit, with different viewports (and, for the LCD, different draw lists
+/// and target sizes): each draw equals what a fresh renderer draws alone (no
+/// last-write-wins on persistent buffers). Repeated for 120 frames with
+/// equal output and no growth of the persistent buffers.
+#[test]
+fn spec_5_3_persistent_buffers_survive_multiple_encodes_per_submit() {
+    let Some(ctx) = ctx("spec_5_3_persistent_buffers_survive_multiple_encodes_per_submit") else {
+        return;
+    };
+    let fmt = wgpu::TextureFormat::Rgba8Unorm;
+    let st = ScoreState::default();
+    let im = ImageSet::new();
+    // DMD: one frame, two viewports of one target.
+    let frame = DmdFrame::compose(&DMD_128X32, &text_scene("N3 OK", 0.5), 0, &st, &im);
+    let (vp_a, vp_b) = (Rect::new(0, 0, 256, 64), Rect::new(16, 80, 384, 96));
+    let expected_dmd = offscreen_many(ctx, &[(400, 180)], |enc, views| {
+        for vp in [vp_a, vp_b] {
+            let mut fresh = DmdRenderer::new(ctx, fmt, DMD_128X32);
+            fresh.set_frame(ctx.queue(), &frame);
+            fresh.encode(enc, &views[0], (400, 180), vp);
+        }
+    })
+    .remove(0);
+    // LCD: two draw lists, two viewports, two targets of different sizes.
+    let spec = LcdSpec::new(160, 90).unwrap();
+    let list = |text: &str, rgb: [u8; 3]| LcdDrawList {
+        width: 160,
+        height: 90,
+        background: [0, 0, 40],
+        items: vec![
+            LcdItem::Rect {
+                rect: [10.0, 10.0, 70.0, 40.0],
+                color: [rgb[0], rgb[1], rgb[2], 200],
+            },
+            LcdItem::Text {
+                text: text.into(),
+                origin: [20.0, 50.0],
+                cell: 28.0,
+                color: [255, 255, 255, 255],
+            },
+        ],
+    };
+    let (list_a, list_b) = (list("MNW", [255, 0, 0]), list("#*@", [0, 255, 0]));
+    let (lvp_a, lvp_b) = (Rect::new(0, 0, 160, 90), Rect::new(40, 30, 240, 135));
+    let lcd_sizes = [(160, 90), (320, 180)];
+    let expected_lcd = offscreen_many(ctx, &lcd_sizes, |enc, views| {
+        for (l, vp, i) in [(&list_a, lvp_a, 0), (&list_b, lvp_b, 1)] {
+            let mut fresh = LcdRenderer::new(ctx, fmt, spec);
+            fresh.set_draw_list(ctx.queue(), l);
+            fresh.encode(enc, &views[i], lcd_sizes[i], vp);
+        }
+    });
+    let mut dmd = DmdRenderer::new(ctx, fmt, DMD_128X32);
+    dmd.set_frame(ctx.queue(), &frame);
+    let mut lcd = LcdRenderer::new(ctx, fmt, spec);
+    let mut stats = None;
+    for i in 0..120 {
+        let got_dmd = offscreen_many(ctx, &[(400, 180)], |enc, views| {
+            dmd.encode(enc, &views[0], (400, 180), vp_a);
+            dmd.encode(enc, &views[0], (400, 180), vp_b);
+        })
+        .remove(0);
+        assert!(
+            got_dmd == expected_dmd,
+            "frame {i}: DMD double encode differs"
+        );
+        let got_lcd = offscreen_many(ctx, &lcd_sizes, |enc, views| {
+            lcd.set_draw_list(ctx.queue(), &list_a);
+            lcd.encode(enc, &views[0], lcd_sizes[0], lvp_a);
+            lcd.set_draw_list(ctx.queue(), &list_b);
+            lcd.encode(enc, &views[1], lcd_sizes[1], lvp_b);
+        });
+        assert!(
+            got_lcd == expected_lcd,
+            "frame {i}: LCD double encode differs"
+        );
+        let now = (dmd.uniform_slots_in_use(), lcd.buffer_stats());
+        assert_eq!(now.0, 2, "one DMD uniform slot per viewport");
+        assert_eq!(now.1.0, 2, "one LCD globals slot per target size");
+        if let Some(s) = stats {
+            assert_eq!(now, s, "frame {i}: persistent buffers grew");
+        }
+        stats = Some(now);
+    }
+    // Sanity: the two LCD targets really differ (different lists).
+    assert_ne!(
+        expected_lcd[0].pixel(40, 25),
+        expected_lcd[1].pixel(40 + 20, 30 + 12)
+    );
+    save("persistent_dmd_two_viewports", &expected_dmd);
+}
+
+/// SPEC §4 5.3 review N3: more distinct viewports than uniform slots in
+/// one submit still draw correctly (the pool is replaced, never rewritten
+/// in place).
+#[test]
+fn spec_5_3_uniform_pool_overflow_stays_correct() {
+    let Some(ctx) = ctx("spec_5_3_uniform_pool_overflow_stays_correct") else {
+        return;
+    };
+    let fmt = wgpu::TextureFormat::Rgba8Unorm;
+    let mut frame = DmdFrame::new(16, 8);
+    for y in 0..8u32 {
+        for x in 0..16 {
+            if (x + y).is_multiple_of(3) {
+                frame.set(x, y, [255; 3]);
+            }
+        }
+    }
+    let spec = DmdSpec::new(16, 8, DmdColor::Red).unwrap();
+    let vps: Vec<Rect> = (0..20)
+        .map(|i| {
+            Rect::new(
+                (i % 5) * 64,
+                (i / 5) * 32,
+                32 + (i as u32 % 3) * 16,
+                16 + (i as u32 % 2) * 16,
+            )
+        })
+        .collect();
+    let expected = offscreen_many(ctx, &[(320, 128)], |enc, views| {
+        for &vp in &vps {
+            let mut fresh = DmdRenderer::new(ctx, fmt, spec);
+            fresh.set_frame(ctx.queue(), &frame);
+            fresh.encode(enc, &views[0], (320, 128), vp);
+        }
+    })
+    .remove(0);
+    let mut r = DmdRenderer::new(ctx, fmt, spec);
+    r.set_frame(ctx.queue(), &frame);
+    let got = offscreen_many(ctx, &[(320, 128)], |enc, views| {
+        for &vp in &vps {
+            r.encode(enc, &views[0], (320, 128), vp);
+        }
+    })
+    .remove(0);
+    assert!(got == expected, "20 viewports in one submit");
+}
+
+/// SPEC §4 5.3 (#132, visual checklist 4): the Apex bonus and jackpot
+/// scenes with their awards. Analytic: the amount row holds exactly the
+/// literal amount's dots (the CPU test is the full check); images saved.
+#[test]
+fn spec_5_3_apex_award_scenes_render() {
+    if ctx("spec_5_3_apex_award_scenes_render").is_none() {
+        return;
+    }
+    let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/apex_circuit");
+    let st = ScoreState::default();
+    let im = ImageSet::new();
+    for (file, key, value, literal) in [
+        ("scene_bonus.toml", "last_bonus", 12_000, "+12,000"),
+        ("scene_apex_jackpot.toml", "last_jackpot", 47_000, "+47,000"),
+    ] {
+        let scene =
+            Scene::from_toml_str(&std::fs::read_to_string(dir.join("display").join(file)).unwrap())
+                .unwrap();
+        let mut p = PersistValues::new([key]);
+        p.set(0, value);
+        let mut lit = scene.clone();
+        lit.layers[1].kind = LayerKind::Text(literal.into());
+        for t in [400, 850] {
+            let fonts = DisplayFonts::builtin();
+            let frame = DmdFrame::compose_with(&DMD_128X32, &scene, t, &st, &im, &fonts, &p);
+            assert_eq!(frame, DmdFrame::compose(&DMD_128X32, &lit, t, &st, &im));
+            let name = format!("apex_{}_{t}ms", file.trim_end_matches(".toml"));
+            let img = check_dmd(&name, DMD_128X32, &frame, 4);
+            save(&name, &img);
+        }
+    }
+}

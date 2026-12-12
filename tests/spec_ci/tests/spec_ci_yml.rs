@@ -225,15 +225,19 @@ fn macos_runner_is_apple_silicon() {
     }
 }
 
+/// SPEC §8: every ci.yml job has a cap of at most 45 minutes, except the main-only
+/// `gpu-tests-cross` job, which issue #433 (KP-185) raised to 60 for its cold-cache path
+/// (DECISIONS.md "#433 KP-185"). The exemption names that one job only.
 #[test]
 fn every_job_has_a_timeout_of_at_most_45_minutes() {
     for j in ci().jobs() {
         let t = j
             .timeout_minutes()
             .unwrap_or_else(|| panic!("job `{}` lacks integer timeout-minutes", j.id));
+        let max = if j.id == "gpu-tests-cross" { 60 } else { 45 };
         assert!(
-            (1..=45).contains(&t),
-            "job `{}` timeout-minutes = {t}",
+            (1..=max).contains(&t),
+            "job `{}` timeout-minutes = {t} (cap {max})",
             j.id
         );
     }
@@ -1521,7 +1525,8 @@ fn other_workflows_rust_cache_steps_save_only_on_main() {
 }
 
 /// Issue #220 (KP-104), deliverable 3(b): the gpu-tests-cross build and test budgets reserve
-/// 5 min for the cache save on a miss and 1 min on an exact hit, and stay in step.
+/// 5 min for the cache save on a miss and 1 min on an exact hit, and stay in step. Issue #433
+/// (KP-185), SPEC §8: `JOB_TIMEOUT_MIN` and the job cap are 60.
 #[test]
 fn gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit() {
     use yaml_rust2::YamlLoader;
@@ -1549,17 +1554,17 @@ fn gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit() {
         );
         assert_eq!(
             step["env"]["JOB_TIMEOUT_MIN"].as_str(),
-            Some("45"),
-            "{name}"
+            Some("60"),
+            "{name} (issue #433: equals the 60-minute job cap)"
         );
     }
-    // Deliverable 3(c): the job cap stays at most 45 minutes.
+    // Deliverable 3(c), amended by issue #433: the job cap is 60 minutes (cold-cache path).
     let cap = job("gpu-tests-cross")
         .timeout_minutes()
         .expect("timeout-minutes");
-    assert!(
-        (1..=45).contains(&cap),
-        "gpu-tests-cross timeout-minutes = {cap}"
+    assert_eq!(
+        cap, 60,
+        "gpu-tests-cross timeout-minutes = {cap} (issue #433)"
     );
 }
 
@@ -1575,8 +1580,10 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
         }
     }
     let cap = j["timeout-minutes"].as_i64()?;
-    if cap != 45 {
-        return Some(format!("job timeout-minutes is {cap}, must stay 45"));
+    if cap != 60 {
+        return Some(format!(
+            "job timeout-minutes is {cap}, must be 60 (issue #433)"
+        ));
     }
     let steps = j["steps"].as_vec()?;
     for name in ["Build-step budget", "Test-step budget"] {
@@ -1618,7 +1625,8 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
 }
 
 /// Issue #393 (KP-169), SPEC §8: gpu-tests-cross builds with debug info 0 for headroom, keeps
-/// the 45-minute cap and the budget steps, and runs every GPU test (no skip/exclude/ignored).
+/// the budget steps, and runs every GPU test (no skip/exclude/ignored). Issue #433 (KP-185):
+/// the job cap is 60 minutes, and both budget steps' `JOB_TIMEOUT_MIN` equal it.
 #[test]
 fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     let text = workflow_text("ci.yml");
@@ -1626,7 +1634,7 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
 
     // Build step's own timeout is below the job's (its budget is clamped to MAX_BUILD_MIN 32).
     let cap = job("gpu-tests-cross").timeout_minutes().expect("timeout");
-    assert_eq!(cap, 45, "#393 keeps the 45-minute cap");
+    assert_eq!(cap, 60, "#433 sets the 60-minute cap");
     assert!(text.contains("MAX_BUILD_MIN: \"32\""));
     assert!(32 < cap);
 
@@ -1642,14 +1650,36 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     );
     let at = text.find("\n  gpu-tests-cross:").expect("job present");
     let (head, tail) = text.split_at(at);
-    let m = format!(
-        "{head}{}",
-        tail.replacen("    timeout-minutes: 45\n", "    timeout-minutes: 60\n", 1)
-    );
-    assert!(
-        gpu_tests_cross_headroom_violation(&m).is_some(),
-        "cap mutation"
-    );
+    // Issue #433: lowering the cap back to 45 or raising it to 90 is caught, and so is a
+    // JOB_TIMEOUT_MIN of 45 in either budget step alone.
+    for (from, to) in [
+        ("    timeout-minutes: 60\n", "    timeout-minutes: 45\n"),
+        ("    timeout-minutes: 60\n", "    timeout-minutes: 90\n"),
+    ] {
+        let m = format!("{head}{}", tail.replacen(from, to, 1));
+        assert_ne!(m, text, "cap mutation {to:?} applied");
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "cap mutation {to:?}"
+        );
+    }
+    for nth in 0..2 {
+        let needle = "          JOB_TIMEOUT_MIN: \"60\"\n";
+        let at = tail
+            .match_indices(needle)
+            .nth(nth)
+            .map(|(i, _)| i)
+            .expect("two JOB_TIMEOUT_MIN lines");
+        let m = format!(
+            "{head}{}          JOB_TIMEOUT_MIN: \"45\"\n{}",
+            &tail[..at],
+            &tail[at + needle.len()..]
+        );
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "JOB_TIMEOUT_MIN 45 mutation in budget step {nth}"
+        );
+    }
     let m = format!(
         "{head}{}",
         tail.replacen(
@@ -1796,8 +1826,38 @@ fn core_tests_sdl_comment_names_every_sdl3_user() {
     }
 }
 
-/// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: `coverage` is a per-crate matrix
-/// over exactly the seven GPU-free core crates, so no leg approaches the timeout.
+/// The `include:` legs of the coverage matrix as `(leg, crate, select tokens)`, read from the raw
+/// job text (the `select:` folded scalar holds the cargo target flags).
+fn coverage_include_legs() -> Vec<(String, String, Vec<String>)> {
+    let text = job_text("coverage");
+    let mut legs: Vec<(String, String, Vec<String>)> = Vec::new();
+    let mut in_select = false;
+    for l in text.lines() {
+        let t = l.trim();
+        if let Some(c) = t.strip_prefix("- crate:") {
+            legs.push((String::new(), c.trim().to_string(), Vec::new()));
+            in_select = false;
+        } else if let Some(n) = t.strip_prefix("leg:") {
+            legs.last_mut().expect("leg inside include").0 = n.trim().to_string();
+            in_select = false;
+        } else if t.starts_with("select:") {
+            in_select = true;
+        } else if in_select && t.starts_with("--") {
+            legs.last_mut()
+                .expect("select inside include")
+                .2
+                .push(t.to_string());
+        } else {
+            in_select = false;
+        }
+    }
+    legs
+}
+
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40; PROCESS.md P5 unit gate step 4:
+/// `coverage` is a per-crate matrix over exactly the seven GPU-free core crates: six in the inline
+/// `crate: [..]` list, and `pin_sim` through `include:` legs (requirement 4 of #379: the same
+/// property in the new shape), so no leg approaches the timeout.
 #[test]
 fn coverage_is_a_per_crate_matrix_over_the_core_crates() {
     let text = job_text("coverage");
@@ -1807,22 +1867,29 @@ fn coverage_is_a_per_crate_matrix_over_the_core_crates() {
     );
     let line = text
         .lines()
-        .find(|l| l.trim_start().starts_with("crate:"))
+        .find(|l| l.trim_start().starts_with("crate: ["))
         .unwrap_or_else(|| panic!("coverage matrix needs a `crate:` list:\n{text}"));
     let inner = line
         .split_once('[')
         .and_then(|(_, r)| r.split_once(']'))
         .unwrap_or_else(|| panic!("crate list must be inline `[..]`: {line}"))
         .0;
-    let mut got: Vec<&str> = inner.split(',').map(str::trim).collect();
+    let mut got: Vec<String> = inner.split(',').map(|c| c.trim().to_string()).collect();
+    got.extend(coverage_include_legs().into_iter().map(|l| l.1));
     got.sort_unstable();
+    got.dedup();
     let mut want: Vec<&str> = CORE.to_vec();
     want.sort_unstable();
     assert_eq!(got, want, "coverage matrix crates");
+    assert!(
+        coverage_include_legs().iter().all(|l| l.1 == "pin_sim"),
+        "only pin_sim is split into include legs"
+    );
 }
 
-/// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: one failing leg must not cancel the
-/// others, and each leg builds exactly one crate.
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40; PROCESS.md P5 unit gate step 4: one
+/// failing leg must not cancel the others, and each leg builds exactly one crate (the command is
+/// `cargo llvm-cov --summary-only -p ${{ matrix.crate }}` plus the leg's `matrix.select`).
 #[test]
 fn coverage_legs_do_not_fail_fast_and_run_one_crate_each() {
     let text = job_text("coverage");
@@ -1844,10 +1911,69 @@ fn coverage_legs_do_not_fail_fast_and_run_one_crate_each() {
     );
 }
 
-/// KP-115 / #244; SPEC §4 Subphase 1.2; D40; PROCESS.md P6: `coverage` stays non-gating, skips
-/// pull requests, and its per-leg timeout is at most 40 minutes (owner request: the pin_sim leg
-/// runs 22-26 min and timed out at 30 once; repo cap 45; DECISIONS "CI — coverage legs get a
-/// 40-minute timeout").
+/// KP-160 / #379; D40; PROCESS.md P5 unit gate step 4: the `pin_sim` legs together cover every
+/// test target exactly once: each `crates/pin_sim/tests/*.rs` file (a target; subdirectories are
+/// helpers unless they hold a `main.rs`) is in exactly one leg's `--test` list, the lib and bin
+/// unit tests are in exactly one leg, and no leg names a target that does not exist. A new test
+/// file fails this until it is placed in a leg.
+#[test]
+fn coverage_pin_sim_legs_partition_every_test_target() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/pin_sim/tests");
+    let mut targets: Vec<String> = Vec::new();
+    for e in std::fs::read_dir(&root).expect("crates/pin_sim/tests") {
+        let p = e.expect("dir entry").path();
+        if p.is_file() && p.extension().is_some_and(|x| x == "rs") {
+            targets.push(p.file_stem().unwrap().to_string_lossy().into_owned());
+        } else if p.is_dir() {
+            assert!(
+                !p.join("main.rs").exists(),
+                "{} is a directory target; add it to this test and the legs",
+                p.display()
+            );
+        }
+    }
+    targets.sort_unstable();
+    let legs: Vec<_> = coverage_include_legs()
+        .into_iter()
+        .filter(|l| l.1 == "pin_sim")
+        .collect();
+    assert!(legs.len() >= 2, "pin_sim must be split into 2+ legs");
+    let mut names: Vec<&str> = legs.iter().map(|l| l.0.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), legs.len(), "pin_sim legs need unique names");
+    let mut named: Vec<String> = Vec::new();
+    let (mut libs, mut bins) = (0, 0);
+    for (leg, _, sel) in &legs {
+        for tok in sel {
+            if let Some(n) = tok.strip_prefix("--test ") {
+                named.push(n.trim().to_string());
+            } else if tok == "--lib" {
+                libs += 1;
+            } else if tok == "--bin pin_sim" {
+                bins += 1;
+            } else {
+                panic!("leg {leg}: unexpected selection `{tok}`");
+            }
+        }
+    }
+    named.sort_unstable();
+    assert_eq!(libs, 1, "lib unit tests must be in exactly one leg");
+    assert_eq!(bins, 1, "bin unit tests must be in exactly one leg");
+    let mut dups = named.clone();
+    dups.dedup();
+    assert_eq!(dups, named, "a target is selected by more than one leg");
+    assert_eq!(
+        named, targets,
+        "pin_sim legs' `--test` selections must equal crates/pin_sim/tests/*.rs"
+    );
+}
+
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40; PROCESS.md P5 unit gate step 4:
+/// `coverage` stays non-gating, skips pull requests, and its per-leg timeout is at most 40
+/// minutes (every leg is predicted at about 20 minutes or less, at least 25 % headroom; pin_sim
+/// was 22-27 min before the split; repo cap 45; DECISIONS "CI — coverage legs get a 40-minute
+/// timeout" and "#379 KP-160").
 #[test]
 fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
     let text = job_text("coverage");
@@ -1867,18 +1993,23 @@ fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
     let t = j.timeout_minutes().expect("integer timeout-minutes");
     assert!(
         (1..=40).contains(&t),
-        "coverage leg timeout {t} must be at most 40 (pin_sim leg ran 22-26 min and timed out at 30 once; repo cap 45)"
+        "coverage leg timeout {t} must be at most 40 (pin_sim legs are split; repo cap 45)"
     );
 }
 
-/// KP-115 / #244; SPEC §4 Subphase 1.2; D40: every coverage leg has its own cache key, so legs do
-/// not overwrite each other's cache; saving stays on `main` only.
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40: every coverage leg has its own cache
+/// key (`matrix.leg`, falling back to `matrix.crate`), so legs do not overwrite each other's
+/// cache; saving stays on `main` only.
 #[test]
 fn coverage_cache_is_keyed_per_leg_and_saved_only_on_main() {
     let text = job_text("coverage");
     assert!(
-        text.contains("key: coverage-${{ matrix.crate }}"),
-        "coverage cache key must contain matrix.crate:\n{text}"
+        text.contains("key: coverage-${{ matrix.leg || matrix.crate }}"),
+        "coverage cache key must contain matrix.leg and matrix.crate:\n{text}"
+    );
+    assert!(
+        text.contains("name: coverage (${{ matrix.leg || matrix.crate }}, non-gating)"),
+        "coverage leg names must be unique and readable:\n{text}"
     );
     assert!(
         text.contains(&format!("save-if: {SAVE_ONLY_ON_MAIN}")),

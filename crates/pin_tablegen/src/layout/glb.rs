@@ -103,9 +103,8 @@ fn pad4(buf: &mut Vec<u8>, fill: u8) {
 }
 
 /// The playfield art a glb maps onto its floor: planar UVs on the floor and
-/// decks plus an appended `playfield_art` material. The material is present
-/// but unreferenced by any node (the floor keeps its flat `wood` material)
-/// until the texture consumer (#114 KP-033) re-points the floor at it.
+/// decks plus an appended `playfield_art` material, which the floor uses
+/// (#427 KP-181). Decks keep their own flat material.
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct PlayfieldArt {
     /// Bundle-relative path of the art image (the glTF image `uri`).
@@ -162,11 +161,13 @@ pub fn write(nodes: &[Node], materials: &[FlatMaterial]) -> Vec<u8> {
 /// `art.image_uri`) and clamped, mipmapped sampler. With `None` the bytes
 /// are exactly [`write`]'s.
 ///
-/// The art material is present but unreferenced by any node: every node,
-/// the floor included, keeps the material index [`write`] gives it, so a
-/// renderer that ignores textures draws the table exactly as before. The
-/// texture consumer (#114 KP-033) re-points the floor at `playfield_art`
-/// when it wires the base colour image.
+/// The floor references the art material (index `materials.len()`), so the
+/// art shows on the floor through the base colour texture (#427 KP-181,
+/// REQ-VIS-003). Every other node, decks included, keeps the material index
+/// [`write`] gives it: a deck is clear or tinted plastic over the playfield
+/// and keeps its flat material (its UVs stay for a later consumer). The
+/// floor's physics material is its node `extras` (`wood`), so the re-point
+/// is physics-neutral.
 pub(crate) fn write_with_art(
     nodes: &[Node],
     materials: &[FlatMaterial],
@@ -246,10 +247,14 @@ pub(crate) fn write_with_art(
         }
         let a = accessor_base;
         accessor_base += if vt.is_some() { 4 } else { 3 };
-        // Every node keeps its own flat material, also with the art: the
-        // art material stays unreferenced until the texture consumer (#114
-        // KP-033) re-points the floor at it.
-        let material = node.material;
+        // With the art, the floor uses the art material (appended last, so
+        // its index is `materials.len()`); every other node, decks
+        // included, keeps its own flat material.
+        let material = if art.is_some() && node.name == FLOOR_NODE {
+            materials.len()
+        } else {
+            node.material
+        };
         meshes.push_str("{\"name\":");
         json_str(&mut meshes, &node.name);
         let _ = write!(
@@ -497,9 +502,9 @@ mod tests {
 
     /// REQ-VIS-003: with the art, the floor and decks get planar UVs, the
     /// `playfield_art` material is appended last, the texture, image and
-    /// sampler are written, and every node (the floor included) keeps the
-    /// material index `write` gives it (#109 CI fix: the art material is
-    /// unreferenced until #114 KP-033).
+    /// sampler are written, the floor references the art material (index =
+    /// number of flat materials, #427 KP-181), and every other node (decks
+    /// included) keeps the material index `write` gives it.
     #[test]
     fn req_vis_003_art_json() {
         let (n, m) = fixture();
@@ -514,23 +519,29 @@ mod tests {
              \"images\":[{\"uri\":\"art/playfield.png\"}],\"samplers\":[{\"magFilter\":9729,\
              \"minFilter\":9987,\"wrapS\":33071,\"wrapT\":33071}],\"accessors\":["
         ));
-        // Floor: accessors 0, 1, 3 (UV after the indices), material 0 (its
-        // own `wood`, as in `write`); the deck's accessors follow at 4.
+        // Floor: accessors 0, 1, 3 (UV after the indices), material 3 (the
+        // art material, after the three flat ones); the deck's accessors
+        // follow at 4.
         assert!(json.contains(
             "{\"name\":\"floor\",\"primitives\":[{\"attributes\":{\"POSITION\":0,\"NORMAL\":1,\
-             \"TEXCOORD_0\":3},\"indices\":2,\"material\":0,\"mode\":4}]}"
+             \"TEXCOORD_0\":3},\"indices\":2,\"material\":3,\"mode\":4}]}"
         ));
-        // No node references the art material (index 3).
-        assert!(!json.contains("\"material\":3"), "{json}");
-        // Same material index per mesh as the no-art glb.
+        // Only the floor references the art material (index 3).
+        assert_eq!(json.matches("\"material\":3").count(), 1, "{json}");
+        // Every mesh but the floor (mesh 0) has the no-art glb's index.
         let plain = json_of(&write(&n, &m));
         let idx = |j: &str| -> Vec<String> {
-            j.split("\"material\":")
+            let meshes = &j[j.find("\"meshes\":[").unwrap()..j.find("\"materials\":[").unwrap()];
+            meshes
+                .split("\"material\":")
                 .skip(1)
                 .map(|t| t.split(',').next().unwrap().to_owned())
                 .collect()
         };
-        assert_eq!(idx(&json), idx(&plain));
+        let (with, without) = (idx(&json), idx(&plain));
+        assert_eq!(with.len(), n.len());
+        assert_eq!((with[0].as_str(), without[0].as_str()), ("3", "0"));
+        assert_eq!(with[1..], without[1..]);
         assert!(json.contains(
             "{\"name\":\"decks[0]\",\"primitives\":[{\"attributes\":{\"POSITION\":4,\"NORMAL\":5,\
              \"TEXCOORD_0\":7},\"indices\":6,\"material\":1,\"mode\":4}]}"
@@ -543,10 +554,15 @@ mod tests {
         assert!(json.contains("\"type\":\"VEC2\""));
         // Deterministic.
         assert_eq!(g, write_with_art(&n, &m, Some(&art())));
-        // An empty material list still gets the art material at index 0.
+        // An empty material list still gets the art material at index 0,
+        // and the floor references it.
         let g = write_with_art(&n[..1], &[], Some(&art()));
-        assert!(json_of(&g).contains("\"materials\":[{\"name\":\"playfield_art\""));
-        assert!(json_of(&g).contains("\"material\":0"));
+        let j = json_of(&g);
+        assert!(j.contains("\"materials\":[{\"name\":\"playfield_art\""));
+        assert!(j.contains("\"TEXCOORD_0\":3},\"indices\":2,\"material\":0,"));
+        // A glb without a floor node references no art material.
+        let g = write_with_art(&n[1..], &m, Some(&art()));
+        assert!(!json_of(&g).contains("\"material\":3"));
     }
 
     fn scratch(tag: &str) -> std::path::PathBuf {
@@ -559,9 +575,10 @@ mod tests {
     /// REQ-VIS-003 through the runtime loader: the floor's UVs at its four
     /// corners are (0,1) (1,1) (1,0) (0,0) in position order, a deck vertex
     /// has planar UVs, other nodes have none, physics extras are unchanged,
-    /// the `playfield_art` material's base colour image is the art, and the
-    /// floor keeps its flat `wood` material (#109 CI fix). Without the image
-    /// file the glb does not load (why the art is opt-in).
+    /// the `playfield_art` material's base colour image is the art, the
+    /// floor uses it while its physics material stays `wood` (#427 KP-181),
+    /// and the deck keeps its flat material. Without the image file the glb
+    /// does not load (why the art is opt-in).
     #[test]
     fn req_vis_003_loads_with_the_art() {
         let (n, m) = fixture();
@@ -591,14 +608,18 @@ mod tests {
         assert_eq!((mat.metallic, mat.roughness), (0.0, 0.35));
         let image = &scene.images[mat.base_color_image.unwrap()];
         assert_eq!((image.width, image.height), (514, 1070));
-        assert_eq!(floor.material, Some(0));
-        let floor_mat = &scene.materials[0];
-        assert_eq!(floor_mat.name, "wood");
-        assert!(floor_mat.base_color_image.is_none());
+        assert_eq!(floor.material, Some(3));
+        let floor_mat = &scene.materials[3];
+        assert_eq!(floor_mat.name, ART_MATERIAL);
+        assert_eq!(floor_mat.base_color, [1.0; 4]);
+        assert!(floor_mat.base_color_image.is_some());
         assert!(floor.extras.collider);
         assert_eq!(floor.extras.material, Some(pin_core::Material::Wood));
         let deck = &scene.meshes[1];
         assert_eq!(deck.material, Some(1));
+        assert!(scene.materials[1].base_color_image.is_none());
+        assert_eq!(scene.meshes[2].material, Some(0));
+        assert_eq!(scene.meshes[3].material, Some(2));
         for (p, uv) in deck.positions.iter().zip(&deck.uvs) {
             assert!((uv[0] - p[0] / 0.514).abs() < 1e-6, "{p:?} {uv:?}");
             assert!((uv[1] - (1.0 - p[1] / 1.07)).abs() < 1e-6, "{p:?} {uv:?}");

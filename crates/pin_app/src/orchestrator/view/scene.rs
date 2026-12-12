@@ -8,41 +8,56 @@ use super::camera::{
     DEFAULT_PITCH_DEG, default_room_camera, overlay_camera, pitch_deg_is_valid, room_from_plan,
     sanitize_pitch_deg, table_frame_camera, transform_dir,
 };
+pub use super::displays::{
+    BACKBOX_DISPLAY_EMISSIVE_SCALE, BACKBOX_DISPLAY_NODE, BACKBOX_TEXTURE_LONG_SIDE,
+    BACKBOX_TRANSLITE_NODE,
+};
 use super::displays::{
-    DisplayAssets, compositor_matches, decode_image, layer_format_allowed, load_scene_images,
-    offscreen_layer_target,
+    BackboxDisplays, DisplayAssets, backbox_display_material, compositor_matches, decode_image,
+    layer_format_allowed, load_scene_images, offscreen_layer_target,
 };
 use super::materials::{
     LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, ball_material, key_lights,
     lamp_default_color, lamp_parse_color, lamp_position_is_valid, lamp_radius_is_valid,
     render_kind, room_key_light, room_material,
 };
-use super::mechs::{ball_model, flipper_model, transform, unit_box};
+use super::mechs::{
+    BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, rest_height_m,
+    transform,
+};
 use crate::orchestrator::hud::HudOverlay;
-use crate::orchestrator::table::{DisplayCommand, FlipperOutline, ValidatedTable, table_lines};
+use crate::orchestrator::table::{
+    DisplayCommand, FlipperOutline, ValidatedTable, load_cabinet, table_lines,
+};
 use crate::orchestrator::threads::{FLIPPER_LINE_COLOR, default_ball_radius};
-use pin_assets::IdKind;
+use cabinet::{CabinetMotion, CabinetPart, LIT_BUTTON_EMISSIVE, part_of, translated};
+use pin_assets::{IdKind, ImageData};
 use pin_core::LampId;
+use pin_core::input::CabinetInput;
+use pin_core::schema::cabinet::CabinetGeometry;
 use pin_core::schema::table::{LampDef, LampKind, LampResponse};
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_render::debug::{Camera, DebugLine, DebugLines, DebugRenderer, snapshot_lines};
 use pin_render::displays::{
-    BackglassDesc, BackglassRenderer, DisplayRoute, DisplaySet, RgbaImage, SceneLibrary,
-    ScoreDisplayConfig, ScoreDisplayModel, ScoreRenderer,
+    BackglassDesc, BackglassRenderer, DisplayContent, DisplayRoute, DisplaySet, RgbaImage,
+    SceneLibrary, ScoreDisplayConfig, ScoreDisplayModel, ScoreRenderer,
 };
 #[cfg(doc)]
 use pin_render::gpu::LayerTarget;
 use pin_render::gpu::{GpuContext, GpuError, LayerCompositor, wgpu};
 use pin_render::pbr::math::{IDENTITY, mul, transform_point};
 use pin_render::pbr::{
-    DrawItem, FrameDesc, MaterialKind, MaterialParams, MeshGeometry, MeshId, PbrCamera,
-    PbrRenderer, PointLight,
+    DrawItem, Environment, FrameDesc, MaterialKind, MaterialParams, MaterialTexturesId,
+    MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight, TextureImage, TextureWrap,
 };
 use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame};
 use pin_render::reflections::{
     EnvironmentReflections, OctahedralProbes, ProbeConfig, ProbeStats, ReflectionSource,
     ReflectiveBall,
 };
+use pin_render::topology::SurfaceRole;
+
+mod cabinet;
 
 /// One mesh of the table.
 #[derive(Clone, Debug, PartialEq)]
@@ -68,6 +83,28 @@ pub struct VisualMesh {
     /// Whether opaque draws render both front and back faces
     /// (glTF material `doubleSided`).
     pub double_sided: bool,
+    /// `TEXCOORD_0` per vertex (glTF convention: `(0, 0)` is the image's
+    /// top-left corner); empty without UVs ([`TableVisuals::of`] keeps a
+    /// playfield mesh's UVs only when it is textured). Only a mesh with UVs
+    /// can be textured (#114 KP-033, REQ-VIS-003).
+    pub uvs: Vec<[f32; 2]>,
+    /// Base-colour image (index into [`TableVisuals::images`]): its linear
+    /// RGB multiplies [`material`](Self::material)'s base colour. Ignored
+    /// without [`uvs`](Self::uvs).
+    pub base_color_image: Option<usize>,
+    /// Emissive image (index into [`TableVisuals::images`]), added to the
+    /// material's emission. Ignored without [`uvs`](Self::uvs).
+    pub emissive_image: Option<usize>,
+}
+
+impl VisualMesh {
+    /// Whether the mesh is drawn with textures: it has a base-colour or
+    /// emissive image and one UV per position.
+    pub fn is_textured(&self) -> bool {
+        (self.base_color_image.is_some() || self.emissive_image.is_some())
+            && !self.uvs.is_empty()
+            && self.uvs.len() == self.positions.len()
+    }
 }
 
 /// Everything the render thread draws of a table (GPU-free).
@@ -96,6 +133,43 @@ pub struct TableVisuals {
     /// order: one per `[[lamps]]` entry with an explicit `position` or with
     /// lamp-tagged meshes (see [`LampSource`]).
     pub lamp_sources: Vec<LampSource>,
+    /// The table's resolved cabinet geometry (#114 KP-033, REQ-CAB-003,
+    /// REQ-CAB-004): its `cabinet.toml` resolved against its preset, or the
+    /// `classic_standard` preset without one; `None` when it does not
+    /// resolve (then no cabinet is drawn and a warning says why). The
+    /// camera presets' [`MachineFrame`](super::MachineFrame) should be
+    /// built from it.
+    pub cabinet_geometry: Option<CabinetGeometry>,
+    /// The cabinet model's meshes (REQ-CAB-001) in the **cabinet** frame
+    /// (SPEC Appendix A.4: metres, `x` across from the body centreline,
+    /// `y` from the body's front face toward the rear, `z` the height above
+    /// the floor; `model` = the node's world transform), in `cabinet.glb`
+    /// node order, every node with a mesh. From the bundle's `cabinet.glb`
+    /// when it has one, else generated from
+    /// [`cabinet_geometry`](Self::cabinet_geometry). Empty when there is no
+    /// cabinet. [`room_from_cabinet`](Self::room_from_cabinet) places them.
+    pub cabinet_meshes: Vec<VisualMesh>,
+    /// Decoded images (RGBA8, sRGB-encoded, top row first) referenced by
+    /// the meshes' [`base_color_image`](VisualMesh::base_color_image) and
+    /// [`emissive_image`](VisualMesh::emissive_image): glTF material images
+    /// and the cabinet art (REQ-VIS-003, REQ-CAB-002).
+    pub images: Vec<ImageData>,
+    /// The cabinet flipper button that drives each flipper (`FlipperId`
+    /// order): [`CabinetInput::LeftFlipper`], [`CabinetInput::RightFlipper`]
+    /// or `None` (from the flipper's `staging`; REQ-VIEW-005).
+    pub flipper_buttons: Vec<Option<CabinetInput>>,
+    /// The plunger mech's dynamic-mesh slot (the index of the table's
+    /// first `kind = "plunger"` `[[mechs]]` entry) and its unit launch
+    /// direction in the table frame; `None` without a plunger
+    /// (REQ-VIEW-005: the rod then rests).
+    pub plunger_slot: Option<(usize, [f32; 3])>,
+    /// The table's moving and hidden parts (#108 KP-027, REQ-VIS-001,
+    /// REQ-VIS-002, REQ-VIS-007): which [`meshes`](Self::meshes) follow a
+    /// mech's dynamic-mesh slot or a flipper's state, which are not drawn
+    /// because another node draws the same surface, bats generated for
+    /// flippers without a bat node, the holes that hide held balls, and the
+    /// `[backbox]` scene. Empty ([`Default`]): every mesh is static.
+    pub parts: TableParts,
 }
 
 /// A table lamp that casts light into the scene (SPEC §7.4 REQ-VIS-004):
@@ -283,6 +357,8 @@ impl TableVisuals {
         let mut min = [f32::INFINITY; 3];
         let mut max = [f32::NEG_INFINITY; 3];
         let mut meshes = Vec::new();
+        let mut images = Vec::new();
+        let mut image_map = Vec::new();
         for m in &scene.meshes {
             if m.positions.is_empty() || m.indices.len() < 3 {
                 continue;
@@ -301,7 +377,7 @@ impl TableVisuals {
                 Some(g) => render_kind(&g.name, m.extras.lamp.is_some()),
                 None => MaterialKind::PlayfieldWood,
             };
-            let material = match mat {
+            let mut material = match mat {
                 Some(g) => MaterialParams::from_gltf_factors(
                     kind,
                     g.base_color,
@@ -311,6 +387,27 @@ impl TableVisuals {
                 ),
                 None => kind.params(),
             };
+            // REQ-VIS-003: a material that carries an image is drawn with
+            // it (only a mesh with UVs can be textured).
+            let uvs = if m.uvs.len() == m.positions.len() {
+                m.uvs.clone()
+            } else {
+                Vec::new()
+            };
+            let (mut base_color_image, mut emissive_image) = (None, None);
+            if !uvs.is_empty()
+                && let Some(g) = mat
+            {
+                base_color_image =
+                    cabinet::scene_image(scene, g.base_color_image, &mut images, &mut image_map);
+                emissive_image =
+                    cabinet::scene_image(scene, g.emissive_image, &mut images, &mut image_map);
+            }
+            if emissive_image.is_some() {
+                material.emissive = [0.0; 3];
+            }
+            let textured = base_color_image.is_some() || emissive_image.is_some();
+            let uvs = if textured { uvs } else { Vec::new() };
             let normals = if m.normals.len() == m.positions.len() {
                 m.normals.clone()
             } else {
@@ -333,6 +430,9 @@ impl TableVisuals {
                 transparent: kind.is_transparent(),
                 lamp,
                 double_sided,
+                uvs,
+                base_color_image,
+                emissive_image,
             });
         }
         for f in &table.flippers {
@@ -417,10 +517,35 @@ impl TableVisuals {
             &meshes,
             &mut warnings,
         );
+        // The cabinet (#114 KP-033): the bundle's model or the generated
+        // one, with its art read from the same snapshot.
+        let source = load_cabinet(checked.snapshot.vfs(), &mut warnings);
+        let cabinet_meshes = match (&source.geometry, &source.scene) {
+            (Some(g), Some(s)) => cabinet::cabinet_meshes(
+                s,
+                g,
+                &|f: &str| checked.snapshot.read(f).map_err(|e| e.to_string()),
+                &mut images,
+                &mut warnings,
+            ),
+            _ => Vec::new(),
+        };
+        let flippers = FlipperOutline::of(table);
+        let parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
         TableVisuals {
+            parts,
+            cabinet_geometry: source.geometry,
+            cabinet_meshes,
+            images,
+            flipper_buttons: table
+                .flippers
+                .iter()
+                .map(|f| cabinet::flipper_button(&f.staging))
+                .collect(),
+            plunger_slot: cabinet::plunger_slot(&table.manifest.mechs),
             lamp_sources,
             meshes,
-            flippers: FlipperOutline::of(table),
+            flippers,
             bounds: (min, max),
             displays,
             debug_lines: table_lines(scene, MAX_OVERLAY_TABLE_LINES),
@@ -434,10 +559,22 @@ impl TableVisuals {
         let (a, b) = self.bounds;
         ([a[0], a[1]], [b[0], b[1]])
     }
+
+    /// The rigid cabinet-frame → room transform of the cabinet
+    /// of [`cabinet_geometry`](Self::cabinet_geometry); REQ-VIEW-001): a translation that puts the cabinet's playfield
+    /// front-edge centre where the renderer puts the playfield's
+    /// (`(0, 0, 0.80)`), as [`MachineFrame::from_table`](super::MachineFrame::from_table)
+    /// places the cabinet. `None` without a geometry.
+    pub fn room_from_cabinet(&self) -> Option<Mat4> {
+        self.cabinet_geometry
+            .as_ref()
+            .map(cabinet::room_from_cabinet)
+    }
 }
 
-/// Options of a [`TableRenderer`] (default: post defaults, overlay off).
-#[derive(Copy, Clone, Debug, Default, PartialEq)]
+/// Options of a [`TableRenderer`] (default: post defaults, overlay off,
+/// HUD off, displays on the backbox).
+#[derive(Copy, Clone, Debug, PartialEq)]
 pub struct TableRenderOptions {
     /// 5.2 post settings (MSAA, bloom, tone map).
     pub post: PostConfig,
@@ -449,6 +586,26 @@ pub struct TableRenderOptions {
     /// --profiler-hud`). Default off: no HUD is built and frames are
     /// unchanged.
     pub profiler_hud: bool,
+    /// Draw the backglass and the score display on the 3D backbox when
+    /// possible (#115 KP-034, REQ-VIEW-002): the table has displays, a
+    /// cabinet is drawn and its `cabinet.glb` has the
+    /// [`BACKBOX_TRANSLITE_NODE`] / [`BACKBOX_DISPLAY_NODE`] quads. Default
+    /// on; the app turns it off in multi-monitor cabinet mode, whose
+    /// backglass and score display have their own windows (REQ-VIEW-003).
+    /// Off, frames are exactly those of a renderer without backbox
+    /// displays.
+    pub backbox_displays: bool,
+}
+
+impl Default for TableRenderOptions {
+    fn default() -> Self {
+        TableRenderOptions {
+            post: PostConfig::default(),
+            debug_overlay: false,
+            profiler_hud: false,
+            backbox_displays: true,
+        }
+    }
 }
 
 /// Edge length of the square room floor (m), centred under the table.
@@ -459,6 +616,27 @@ pub const ROOM_WALL_GAP_M: f32 = 1.5;
 
 /// Height of the back wall (m); it is as wide as the floor.
 pub const ROOM_WALL_HEIGHT_M: f32 = 4.0;
+
+/// Linear RGB albedo of the floor under a drawn cabinet (#114 KP-033,
+/// REQ-VIEW-004): a third of [`ROOM_ALBEDO`](super::ROOM_ALBEDO) (a dark,
+/// slightly warm floor), so the lit machine, its legs and levelers stand
+/// out against it. A table without a cabinet keeps the room's albedo.
+pub const CABINET_FLOOR_ALBEDO: [f32; 3] = [0.10, 0.097, 0.09];
+
+/// The room's ambient light while a cabinet is drawn (#114 KP-033,
+/// REQ-VIEW-004): the room's `ROOM_ENVIRONMENT` with the ground
+/// term (what faces below the horizon see and reflect: the legs, the
+/// cabinet sides, the levelers) raised from 0.02 to 0.15, the radiance of
+/// the room's floor and walls under the ambient alone (albedo 0.30 ×
+/// the upper hemisphere's irradiance (0.90 + 0.12) / 2 ≈ 0.15). Faces
+/// pointing up (the playfield) weight the ground by at most
+/// `(1 − n_z) / 2` (under 0.4 % at a 10° pitch), so the lit playfield is
+/// unchanged within the existing tests' tolerances.
+pub const CABINET_ROOM_ENVIRONMENT: Environment = Environment {
+    sky: ROOM_ENVIRONMENT.sky,
+    horizon: ROOM_ENVIRONMENT.horizon,
+    ground: [0.15, 0.15, 0.15],
+};
 
 /// The static meshes of the room (room frame, REQ-VIEW-004).
 #[derive(Clone, Debug, PartialEq)]
@@ -506,6 +684,130 @@ pub fn room_geometry(room_from_table: &Mat4, bounds: ([f32; 3], [f32; 3])) -> Ro
     RoomGeometry { floor, wall }
 }
 
+/// One cabinet node as the renderer draws it.
+struct CabinetDraw {
+    /// Node name.
+    name: String,
+    /// The draw at rest (room frame).
+    draw: DrawItem,
+    /// Its material textures.
+    texture: Option<MaterialTexturesId>,
+    /// What moves it.
+    part: CabinetPart,
+    /// Unit travel axis (room frame).
+    axis: [f32; 3],
+    /// Whether its mesh has the UV vertex layout (#115 KP-034: only such a
+    /// quad can show a backbox display texture).
+    uv: bool,
+}
+
+/// Material textures created so far, by `(base colour, emissive)` image
+/// pair (`None`: creation failed).
+type TextureCache = Vec<((Option<usize>, Option<usize>), Option<MaterialTexturesId>)>;
+
+/// The material textures of `m` (created once per distinct image pair in
+/// `cache`); `None` for an untextured mesh or when they cannot be created
+/// (one stderr line: the mesh is drawn untextured).
+fn mesh_textures(
+    pbr: &mut PbrRenderer,
+    m: &VisualMesh,
+    images: &[ImageData],
+    cache: &mut TextureCache,
+) -> Option<MaterialTexturesId> {
+    if !m.is_textured() {
+        return None;
+    }
+    let key = (m.base_color_image, m.emissive_image);
+    if let Some((_, id)) = cache.iter().find(|(k, _)| *k == key) {
+        return *id;
+    }
+    let tex = |i: Option<usize>| {
+        i.and_then(|i| images.get(i)).map(|img| TextureImage {
+            width: img.width,
+            height: img.height,
+            rgba8: &img.rgba8,
+            wrap: TextureWrap::Clamp,
+        })
+    };
+    let id = match pbr.create_material_textures(tex(key.0), tex(key.1), 1.0) {
+        Ok(id) => Some(id),
+        Err(e) => {
+            eprintln!("pin_app: textures of {}: {e}; drawn untextured", m.name);
+            None
+        }
+    };
+    cache.push((key, id));
+    id
+}
+
+/// Uploads `m` (with UVs when it is textured or `uv` asks for them and it
+/// has one UV per position): the mesh and whether it has the UV vertex.
+fn upload_visual_mesh(
+    pbr: &mut PbrRenderer,
+    m: &VisualMesh,
+    uv: bool,
+) -> Result<(MeshId, bool), GpuError> {
+    let has_uvs = !m.uvs.is_empty() && m.uvs.len() == m.positions.len();
+    if has_uvs
+        && (uv || m.is_textured())
+        && let Ok(id) = pbr.upload_mesh_data_uv(&m.positions, &m.normals, &m.uvs, &m.indices)
+    {
+        return Ok((id, true));
+    }
+    Ok((
+        pbr.upload_mesh_data(&m.positions, &m.normals, &m.indices)?,
+        false,
+    ))
+}
+
+/// Uploads the cabinet meshes of `visuals` (UV meshes where they have
+/// UVs) placed by `room_from_cabinet`, with their textures (#114 KP-033,
+/// REQ-VIEW-001, REQ-CAB-001, REQ-CAB-002). A mesh that cannot be uploaded
+/// is left out (one stderr line); a draw always has a mesh.
+fn cabinet_draws(
+    pbr: &mut PbrRenderer,
+    visuals: &TableVisuals,
+    room_from_cabinet: &Mat4,
+    cache: &mut TextureCache,
+) -> Vec<CabinetDraw> {
+    let mut out = Vec::with_capacity(visuals.cabinet_meshes.len());
+    for m in &visuals.cabinet_meshes {
+        let (mesh, uv) = match upload_visual_mesh(pbr, m, true) {
+            Ok(x) => x,
+            Err(e) => {
+                eprintln!("pin_app: cabinet node {}: {e}; not drawn", m.name);
+                continue;
+            }
+        };
+        let texture = if uv {
+            mesh_textures(pbr, m, &visuals.images, cache)
+        } else {
+            None
+        };
+        let (part, axis, _) = part_of(&m.name);
+        let mut material = m.material;
+        if matches!(part, CabinetPart::StartButton | CabinetPart::ActionButton) {
+            material.lamp_emissive = LIT_BUTTON_EMISSIVE;
+        }
+        out.push(CabinetDraw {
+            name: m.name.clone(),
+            draw: DrawItem {
+                mesh,
+                model: mul(room_from_cabinet, &m.model),
+                material,
+                transparent: m.transparent,
+                emission: 0.0,
+                double_sided: m.double_sided,
+            },
+            texture,
+            part,
+            axis: transform_dir(room_from_cabinet, axis),
+            uv,
+        });
+    }
+    out
+}
+
 /// Draws a table frame into any colour target (see the [module
 /// docs](super)).
 pub struct TableRenderer {
@@ -541,15 +843,47 @@ pub struct TableRenderer {
     /// Room-frame table draws (`model` already composed with
     /// `room_from_table`).
     table_draws: Vec<(DrawItem, Option<usize>)>,
+    /// The material textures of each table draw (`None`: untextured).
+    table_textures: Vec<Option<MaterialTexturesId>>,
+    /// The cabinet's draws (room frame, at rest), their textures, parts and
+    /// room-frame travel axes (#114 KP-033).
+    cabinet_draws: Vec<CabinetDraw>,
+    /// The cabinet button of each flipper (`FlipperId` order).
+    flipper_buttons: Vec<Option<CabinetInput>>,
+    /// The plunger's dynamic-mesh slot and launch direction (table frame).
+    plunger_slot: Option<(usize, [f32; 3])>,
+    /// Start and action buttons pressed ([`set_cabinet_buttons`](Self::set_cabinet_buttons)).
+    cabinet_buttons: (bool, bool),
+    /// The cabinet motion of the last built frame.
+    cabinet_motion: CabinetMotion,
+    /// The material textures of each draw of the frame (reused buffer).
+    frame_textures: Vec<Option<MaterialTexturesId>>,
+    /// The frame's ambient environment ([`CABINET_ROOM_ENVIRONMENT`] with a
+    /// cabinet, the room's otherwise).
+    ambient: Environment,
     /// The floor and back wall (room frame).
     room_draws: Vec<DrawItem>,
     ball_mesh: MeshId,
-    bat_mesh: MeshId,
+    /// The balls' marks (REQ-VIS-002: rotation shows).
+    mark_mesh: MeshId,
+    /// The moving parts (mech nodes, bats) and the held-ball rule (#108).
+    parts: PartDraws,
+    /// The `[backbox]` scene composited into the backglass (Subphase 5.5).
+    backbox: Option<BackboxDraw>,
     flippers: Vec<FlipperOutline>,
     draws: Vec<DrawItem>,
     motion: Vec<MotionBall>,
     displays: DisplaySet,
     score: Option<ScoreDisplayModel>,
+    /// The displays on the 3D backbox (#115 KP-034; empty when not shown).
+    backbox_displays: BackboxDisplays,
+    /// The score content shown instead of the composed one
+    /// ([`set_display_content_override`](Self::set_display_content_override)).
+    content_override: Option<DisplayContent>,
+    /// The tick and lamps the backbox textures were last brought up to date
+    /// for (`None` after a display command or an override change): a
+    /// second update for the same snapshot composes nothing.
+    backbox_key: Option<(u64, [f32; pin_core::snapshot::MAX_LAMPS])>,
     overlay: Option<(DebugRenderer, DebugLines, Vec<DebugLine>, Camera)>,
     hud: Option<HudOverlay>,
     display_commands: u64,
@@ -604,34 +938,131 @@ impl TableRenderer {
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
         let mut table_draws = Vec::with_capacity(visuals.meshes.len());
-        for m in &visuals.meshes {
-            let id = pbr.upload_mesh_data(&m.positions, &m.normals, &m.indices)?;
-            table_draws.push((
-                DrawItem {
-                    mesh: id,
-                    model: mul(&room_from_table, &m.model),
-                    material: m.material,
-                    transparent: m.transparent,
-                    emission: 0.0,
-                    double_sided: m.double_sided,
-                },
-                m.lamp,
-            ));
+        let mut table_textures = Vec::with_capacity(visuals.meshes.len());
+        let mut texture_cache = Vec::new();
+        // Moving parts follow their slot or flipper each frame; hidden ones
+        // are drawn by another node (#108 KP-027).
+        let mut parts = PartDraws::default();
+        for (i, m) in visuals.meshes.iter().enumerate() {
+            let motion = visuals.parts.binding(i);
+            if motion == Some(super::mechs::PartMotion::Hidden) {
+                continue;
+            }
+            let (id, uv) = upload_visual_mesh(&mut pbr, m, false)?;
+            let texture = if uv {
+                mesh_textures(&mut pbr, m, &visuals.images, &mut texture_cache)
+            } else {
+                None
+            };
+            let draw = DrawItem {
+                mesh: id,
+                model: mul(&room_from_table, &m.model),
+                material: m.material,
+                transparent: m.transparent,
+                emission: 0.0,
+                double_sided: m.double_sided,
+            };
+            match motion {
+                Some(motion) => parts.add(draw, m.model, texture, motion, rest_height_m(m)),
+                None => {
+                    table_textures.push(texture);
+                    table_draws.push((draw, m.lamp));
+                }
+            }
         }
         let ball_mesh = pbr.upload_mesh(&MeshGeometry::uv_sphere(1.0, 24, 12))?;
-        let bat_mesh = pbr.upload_mesh(&unit_box())?;
+        let mark_mesh = pbr.upload_mesh(&ball_marks())?;
         let room = room_geometry(&room_from_table, visuals.bounds);
         let mut room_draws = Vec::with_capacity(2);
-        for g in [&room.floor, &room.wall] {
+        // With a cabinet the floor is darker (REQ-VIEW-004 tuned for the
+        // machine, #114 KP-033); without one the room is as before.
+        let has_cabinet =
+            visuals.room_from_cabinet().is_some() && !visuals.cabinet_meshes.is_empty();
+        for (i, g) in [&room.floor, &room.wall].into_iter().enumerate() {
+            let mut material = room_material();
+            if has_cabinet && i == 0 {
+                material.base_color = [
+                    CABINET_FLOOR_ALBEDO[0],
+                    CABINET_FLOOR_ALBEDO[1],
+                    CABINET_FLOOR_ALBEDO[2],
+                    1.0,
+                ];
+            }
             room_draws.push(DrawItem {
                 mesh: pbr.upload_mesh(g)?,
                 model: IDENTITY,
-                material: room_material(),
+                material,
                 transparent: false,
                 emission: 0.0,
                 double_sided: true,
             });
         }
+        // The cabinet is uploaded last: every earlier mesh keeps its id.
+        let mut cabinet_draws = match visuals.room_from_cabinet() {
+            Some(room_from_cabinet) => {
+                cabinet_draws(&mut pbr, visuals, &room_from_cabinet, &mut texture_cache)
+            }
+            None => Vec::new(),
+        };
+        // Bats generated for flippers without a bat node, after the
+        // cabinet (every earlier mesh keeps its id).
+        for g in &visuals.parts.generated {
+            let id = match pbr.upload_mesh_data(&g.mesh.positions, &g.mesh.normals, &g.mesh.indices)
+            {
+                Ok(id) => id,
+                Err(e) => {
+                    eprintln!("pin_app: bat {}: {e}; not drawn", g.mesh.name);
+                    continue;
+                }
+            };
+            let draw = DrawItem {
+                mesh: id,
+                model: mul(&room_from_table, &g.mesh.model),
+                material: g.mesh.material,
+                transparent: g.mesh.transparent,
+                emission: 0.0,
+                double_sided: g.mesh.double_sided,
+            };
+            parts.add(
+                draw,
+                g.mesh.model,
+                None,
+                super::mechs::PartMotion::Flipper {
+                    flipper: g.flipper,
+                    body: g.body,
+                },
+                rest_height_m(&g.mesh),
+            );
+        }
+        parts.finish(&visuals.parts.holes);
+        // The displays on the backbox quads (#115 KP-034, REQ-VIEW-002):
+        // their materials are created after every other one, so earlier
+        // ids are unchanged; without them nothing here changes the frame.
+        let backbox_displays = match (&visuals.displays, &visuals.cabinet_geometry) {
+            (Some(assets), Some(geometry))
+                if opts.backbox_displays && !cabinet_draws.is_empty() =>
+            {
+                let b = BackboxDisplays::new(ctx, &mut pbr, assets, geometry, |name| {
+                    cabinet_draws
+                        .iter()
+                        .position(|c| c.name == name)
+                        .map(|i| (i, cabinet_draws[i].uv))
+                });
+                let bound = [
+                    b.translite.as_ref().map(|q| (q.draw, q.material)),
+                    b.score.as_ref().map(|q| (q.draw, q.material)),
+                ];
+                for (draw, material) in bound.into_iter().flatten() {
+                    let c = &mut cabinet_draws[draw];
+                    c.draw.material = backbox_display_material();
+                    c.draw.transparent = false;
+                    c.draw.emission = 0.0;
+                    c.texture = Some(material);
+                }
+                b
+            }
+            _ => BackboxDisplays::default(),
+        };
         let room_camera = default_room_camera(
             plan.0,
             plan.1,
@@ -675,6 +1106,11 @@ impl TableRenderer {
             }
             score = Some(model);
         }
+        // The backbox scene is drawn only into a backglass (Subphase 5.5).
+        let backbox = match (&visuals.parts.backbox, &displays.backglass) {
+            (Some(assets), Some(_)) => BackboxDraw::new(ctx, layer_format, assets),
+            _ => None,
+        };
         let overlay = opts.debug_overlay.then(|| {
             (
                 DebugRenderer::new(ctx.device(), format),
@@ -686,6 +1122,10 @@ impl TableRenderer {
         let hud = opts
             .profiler_hud
             .then(|| HudOverlay::new(ctx.device(), format));
+        // Flush the pending buffer/texture uploads queued above: wgpu keeps them
+        // (with their staging memory) until the next submit, so a renderer
+        // dropped before its first frame would never release them (#438).
+        ctx.queue().submit([]);
         Ok(TableRenderer {
             format,
             layer_format,
@@ -704,14 +1144,31 @@ impl TableRenderer {
             balls: Vec::with_capacity(pin_core::snapshot::MAX_BALLS),
             prepared: None,
             table_draws,
+            table_textures,
+            cabinet_draws,
+            flipper_buttons: visuals.flipper_buttons.clone(),
+            plunger_slot: visuals.plunger_slot,
+            cabinet_buttons: (false, false),
+            cabinet_motion: CabinetMotion::default(),
+            frame_textures: Vec::new(),
+            ambient: if has_cabinet {
+                CABINET_ROOM_ENVIRONMENT
+            } else {
+                ROOM_ENVIRONMENT
+            },
             room_draws,
             ball_mesh,
-            bat_mesh,
+            mark_mesh,
+            parts,
+            backbox,
             flippers: visuals.flippers.clone(),
             draws: Vec::new(),
             motion: Vec::new(),
             displays,
             score,
+            backbox_displays,
+            content_override: None,
+            backbox_key: None,
             overlay,
             hud,
             display_commands: 0,
@@ -820,6 +1277,7 @@ impl TableRenderer {
     /// time of the frame, the snapshot tick).
     pub fn apply_display_command(&mut self, cmd: DisplayCommand, now_ms: u64) {
         self.display_commands += 1;
+        self.backbox_key = None;
         let Some(model) = &mut self.score else {
             return;
         };
@@ -871,6 +1329,73 @@ impl TableRenderer {
     /// The score display model (scores, the active scene).
     pub fn score_model(&self) -> Option<&ScoreDisplayModel> {
         self.score.as_ref()
+    }
+
+    /// Shows `content` on the score display instead of the content the
+    /// score model composes for each frame, while it is `Some` (#115
+    /// KP-034, REQ-VIEW-002): on the backbox's score display quad and in the
+    /// score display's PiP or window alike. `None` returns to the composed
+    /// content. A diagnostic and test seam (for example an all-lit or
+    /// all-off DMD frame); content of the other display mode than the
+    /// table's is ignored by the display, as any content is.
+    pub fn set_display_content_override(&mut self, content: Option<DisplayContent>) {
+        self.content_override = content;
+        self.backbox_key = None;
+    }
+
+    /// `(translite on the backbox, score display on the backbox)` (#115
+    /// KP-034, REQ-VIEW-002): `true` only when that quad's display texture
+    /// is bound and drawn, i.e. [`TableRenderOptions::backbox_displays`] is
+    /// on, the table has that display, a cabinet is drawn whose
+    /// `cabinet.glb` has the quad ([`BACKBOX_TRANSLITE_NODE`],
+    /// [`BACKBOX_DISPLAY_NODE`]) with UVs, and its texture was created.
+    /// The app drops the PiP of a display shown here unless `show_pip` is
+    /// on ([`filter_pip_routes`](super::filter_pip_routes)).
+    pub fn backbox_shows_displays(&self) -> (bool, bool) {
+        self.backbox_displays.shown()
+    }
+
+    /// Brings the backbox display textures up to date for `snap` (#115
+    /// KP-034, REQ-VIEW-002): the score display with the composed content
+    /// of `snap.tick` (or the override,
+    /// [`set_display_content_override`](Self::set_display_content_override)),
+    /// the translite with `snap.lamps`. Each texture redraws, in one submit
+    /// on the queue it was created with, only when its content changed;
+    /// returns which redrew `(translite, score display)`. A second call for
+    /// a snapshot of the same tick and lamps, with no display command or
+    /// override change in between, does nothing. Every playfield
+    /// frame calls it before it encodes the scene (the redraw is submitted
+    /// before the frame that samples it); a caller that serialises queue
+    /// submissions (the app's presenter threads) calls it first under its
+    /// lock, which leaves the frame's own call nothing to do.
+    pub fn update_backbox_displays(&mut self, snap: &FrameStateSnapshot) -> (bool, bool) {
+        if self.backbox_displays.shown() == (false, false)
+            || self
+                .backbox_key
+                .as_ref()
+                .is_some_and(|(tick, lamps)| *tick == snap.tick && *lamps == snap.lamps)
+        {
+            return (false, false);
+        }
+        self.backbox_key = Some((snap.tick, snap.lamps));
+        let composed;
+        let content = match (&self.content_override, &self.score) {
+            (Some(c), _) => Some(c),
+            (None, Some(model)) if self.backbox_displays.score.is_some() => {
+                composed = model.compose(snap.tick);
+                Some(&composed)
+            }
+            _ => None,
+        };
+        self.backbox_displays.update(content, &snap.lamps)
+    }
+
+    /// Redraws of the backbox display textures since construction
+    /// `(translite, score display)` (0 for a quad not shown): evidence that
+    /// they redraw only on change (#115 KP-034 tests).
+    #[doc(hidden)]
+    pub fn backbox_redraw_counts(&self) -> (u64, u64) {
+        self.backbox_displays.redraw_counts()
     }
 
     /// Whether the table has a backglass / score display renderer.
@@ -987,45 +1512,97 @@ impl TableRenderer {
         self.lamps.update(snap);
         self.lamps.build(&self.lights, snap.gi);
         self.draws.clear();
-        for (d, lamp) in &self.table_draws {
+        self.frame_textures.clear();
+        for ((d, lamp), t) in self.table_draws.iter().zip(&self.table_textures) {
             let mut d = *d;
             if let Some(l) = lamp {
                 d.emission = self.lamps.level(*l);
             }
             self.draws.push(d);
+            self.frame_textures.push(*t);
         }
         self.draws.extend_from_slice(&self.room_draws);
+        for _ in &self.room_draws {
+            self.frame_textures.push(None);
+        }
+        // The cabinet (#114 KP-033): its moving nodes from this snapshot,
+        // computed in the same call as the bats below (REQ-VIEW-005).
+        let (start, action) = self.cabinet_buttons;
+        let motion = CabinetMotion::of(
+            snap,
+            &self.flipper_buttons,
+            self.plunger_slot,
+            start,
+            action,
+        );
+        self.cabinet_motion = motion;
+        for c in &self.cabinet_draws {
+            let mut d = c.draw;
+            let off = motion.offset_m(c.part);
+            if off != 0.0 {
+                d.model = translated(&d.model, c.axis, off);
+            }
+            d.emission = motion.emission(c.part);
+            self.draws.push(d);
+            self.frame_textures.push(c.texture);
+        }
+        // The moving mech nodes, posed from their slots (REQ-VIS-002).
+        let m = self.room_from_table;
+        self.parts.push_mechs(
+            snap,
+            &m,
+            &self.flippers,
+            &mut self.draws,
+            &mut self.frame_textures,
+        );
+        // Balls: held ones sink and hide (REQ-VIS-007); backbox balls are
+        // drawn in the backbox; each ball turns with its orientation.
+        self.parts
+            .update_balls(snap, &|b: &pin_core::snapshot::BallState| {
+                default_ball_radius(b.profile)
+            });
         self.motion.clear();
         self.balls.clear();
-        let m = self.room_from_table;
-        for b in snap.balls() {
+        for (i, b) in snap.balls().iter().enumerate() {
+            let Some(at) = self.parts.ball_at.get(i).copied().flatten() else {
+                continue;
+            };
+            if self.backbox.as_ref().is_some_and(|bb| bb.owns(b)) {
+                continue;
+            }
             let r = default_ball_radius(b.profile);
+            let model = mul(&m, &ball_model(at, r, b.orientation));
             self.balls.push(ReflectiveBall {
-                position: transform_point(&m, b.position_m),
+                position: transform_point(&m, at),
                 radius: r,
                 draw: self.draws.len(),
             });
             self.draws.push(DrawItem::new(
                 self.ball_mesh,
-                mul(&m, &ball_model(b.position_m, r)),
+                model,
                 ball_material(b.profile),
             ));
+            self.frame_textures.push(None);
+            let mut mark = DrawItem::new(self.mark_mesh, model, MaterialKind::Rubber);
+            mark.material.base_color = BALL_MARK_COLOR;
+            self.draws.push(mark);
+            self.frame_textures.push(None);
             // Motion blur projects through the room camera: room position
             // and velocity.
             let mut mb = MotionBall::from_state(b, r);
-            mb.position = transform_point(&m, mb.position);
+            mb.position = transform_point(&m, at);
             mb.velocity = transform_dir(&m, mb.velocity);
             self.motion.push(mb);
         }
-        for st in snap.flippers() {
-            if let Some(f) = self.flippers.get(usize::from(st.id.0)) {
-                self.draws.push(DrawItem::new(
-                    self.bat_mesh,
-                    mul(&m, &flipper_model(f, st.angle_rad)),
-                    MaterialKind::CeramicPearl,
-                ));
-            }
-        }
+        // The bats last: details, then one body per flipper (`FlipperId`
+        // order), each at its published angle and zipper offset.
+        self.parts.push_bats(
+            snap,
+            &m,
+            &self.flippers,
+            &mut self.draws,
+            &mut self.frame_textures,
+        );
     }
 
     /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
@@ -1052,7 +1629,13 @@ impl TableRenderer {
         let Some(probes) = &mut self.probes else {
             return Ok(());
         };
-        let frame = scene_frame(&self.room_camera, self.lamps.lights(), &self.draws, snap.gi);
+        let frame = scene_frame(
+            &self.room_camera,
+            self.lamps.lights(),
+            &self.draws,
+            snap.gi,
+            self.ambient,
+        );
         probes.prepare(ctx, &mut self.pbr, &frame, &self.balls)?;
         self.prepared = Some((snap.tick, self.balls.len()));
         Ok(())
@@ -1105,6 +1688,54 @@ impl TableRenderer {
         self.lamps.level(lamp)
     }
 
+    /// Sets whether the cabinet's start and action buttons are held
+    /// (REQ-VIEW-005): from the next frame a held button is pressed in by
+    /// its 4 mm travel (along cabinet `+y`) and lit. Default: both up.
+    pub fn set_cabinet_buttons(&mut self, start: bool, action: bool) {
+        self.cabinet_buttons = (start, action);
+    }
+
+    /// The start and action buttons as last given to
+    /// [`set_cabinet_buttons`](Self::set_cabinet_buttons).
+    pub fn cabinet_buttons(&self) -> (bool, bool) {
+        self.cabinet_buttons
+    }
+
+    /// Number of cabinet nodes drawn (0 when the table has no cabinet:
+    /// its frames are drawn exactly as without one; REQ-CAB-001).
+    pub fn cabinet_node_count(&self) -> usize {
+        self.cabinet_draws.len()
+    }
+
+    /// The room-frame model matrix cabinet node `name` was drawn with in
+    /// the last built frame (at rest before any frame), or `None` for a
+    /// node that is not drawn (REQ-VIEW-005: the buttons and the plunger
+    /// rod move along their travel axes).
+    pub fn cabinet_node_model(&self, name: &str) -> Option<Mat4> {
+        let c = self.cabinet_draws.iter().find(|c| c.name == name)?;
+        let off = self.cabinet_motion.offset_m(c.part);
+        Some(if off != 0.0 {
+            translated(&c.draw.model, c.axis, off)
+        } else {
+            c.draw.model
+        })
+    }
+
+    /// The draws of the last built frame (room frame): the static table
+    /// meshes, the floor and back wall, the cabinet nodes, the moving mech
+    /// nodes posed from their slots, each drawn ball followed by its marks,
+    /// the bats' rubbers and shafts, then the bat bodies last (one per
+    /// flipper with a bat, `FlipperId` order; #108 KP-027).
+    pub fn frame_draws(&self) -> &[DrawItem] {
+        &self.draws
+    }
+
+    /// How many draws of the last built frame are textured (REQ-VIS-003,
+    /// REQ-CAB-002).
+    pub fn frame_textured_draws(&self) -> usize {
+        self.frame_textures.iter().filter(|t| t.is_some()).count()
+    }
+
     /// The playfield part of [`encode`](Self::encode): PBR table, post
     /// chain and the optional debug overlay into `view` (this renderer's
     /// [`format`](Self::format)). The balls sample their probes when
@@ -1119,12 +1750,38 @@ impl TableRenderer {
     ) {
         let prepared = self.prepared.take();
         self.build_frame(snap);
-        let frame = scene_frame(&self.room_camera, self.lamps.lights(), &self.draws, snap.gi);
+        // The backbox display textures redraw (and submit) before this
+        // frame, which samples them, is submitted (#115 KP-034).
+        self.update_backbox_displays(snap);
+        let frame = scene_frame(
+            &self.room_camera,
+            self.lamps.lights(),
+            &self.draws,
+            snap.gi,
+            self.ambient,
+        );
         let binding = match &self.probes {
             Some(p) if prepared == Some((snap.tick, self.balls.len())) => p.binding(),
             _ => self.environment.binding(),
         };
-        self.pbr.encode_reflected(encoder, &frame, Some(&binding));
+        // Textured draws (REQ-VIS-003, REQ-CAB-002) go through
+        // `encode_textured`, which binds no reflection probes (the balls
+        // then mirror the room environment); a frame without textures is
+        // encoded exactly as before.
+        let textured = self.frame_textures.iter().any(Option::is_some)
+            && match self
+                .pbr
+                .encode_textured(encoder, &frame, &self.frame_textures)
+            {
+                Ok(()) => true,
+                Err(e) => {
+                    eprintln!("pin_app: textured frame: {e}; drawn untextured");
+                    false
+                }
+            };
+        if !textured {
+            self.pbr.encode_reflected(encoder, &frame, Some(&binding));
+        }
         let pf = PostFrame {
             camera: &self.room_camera,
             balls: &self.motion,
@@ -1157,12 +1814,81 @@ impl TableRenderer {
         routes: &[DisplayRoute],
         snap: &FrameStateSnapshot,
     ) -> usize {
-        if let (Some(model), Some(sr)) = (&self.score, &mut self.displays.score) {
-            let content = model.compose(snap.tick);
-            sr.update(queue, &content);
+        if let Some(sr) = &mut self.displays.score {
+            match (&self.content_override, &self.score) {
+                (Some(content), _) => {
+                    sr.update(queue, content);
+                }
+                (None, Some(model)) => {
+                    let content = model.compose(snap.tick);
+                    sr.update(queue, &content);
+                }
+                (None, None) => {}
+            }
         }
-        self.displays
-            .encode_window(window, routes, encoder, layer_view, self.size, &snap.lamps)
+        let backglass_here = routes
+            .iter()
+            .any(|r| r.window == window && r.role == SurfaceRole::Backglass);
+        let composite =
+            backglass_here && self.backbox.is_some() && self.displays.backglass.is_some();
+        if !composite {
+            return self.displays.encode_window(
+                window,
+                routes,
+                encoder,
+                layer_view,
+                self.size,
+                &snap.lamps,
+            );
+        }
+        // The backglass with its backbox scene composited between the
+        // translite layers (Subphase 5.5), then the other displays.
+        let mut drawn = 0;
+        if let (Some(bb), Some(bg)) = (&mut self.backbox, &mut self.displays.backglass) {
+            bb.update(snap);
+            for r in routes
+                .iter()
+                .filter(|r| r.window == window && r.role == SurfaceRole::Backglass)
+            {
+                if let Err(e) = pin_render::backbox::encode_backglass_with_backbox(
+                    encoder,
+                    layer_view,
+                    self.size,
+                    r.viewport,
+                    &snap.lamps,
+                    bg,
+                    bb.behind,
+                    &mut bb.renderer,
+                ) {
+                    eprintln!("pin_app: backbox: {e}; the backglass is drawn without it");
+                    bg.encode(encoder, layer_view, self.size, r.viewport, &snap.lamps);
+                }
+                drawn += 1;
+            }
+        }
+        let backglass = self.displays.backglass.take();
+        drawn += self.displays.encode_window(
+            window,
+            routes,
+            encoder,
+            layer_view,
+            self.size,
+            &snap.lamps,
+        );
+        self.displays.backglass = backglass;
+        drawn
+    }
+
+    /// Whether the table's `[backbox]` scene is drawn into the backglass
+    /// (Subphase 5.5): it loaded, and the table has a backglass.
+    pub fn has_backbox(&self) -> bool {
+        self.backbox.is_some()
+    }
+
+    /// Number of moving part draws (mech nodes, bat bodies and details) the
+    /// renderer poses each frame (#108 KP-027).
+    pub fn moving_part_count(&self) -> usize {
+        self.parts.mechs.len() + self.parts.bat_details.len() + self.parts.bat_bodies.len()
     }
 
     /// Renders one frame of `snap` offscreen (playfield + the displays of
@@ -1227,15 +1953,16 @@ impl TableRenderer {
 }
 
 /// The PBR frame of the room scene: `camera`, `lights`, `draws`, the
-/// room's environment and background, the snapshot's GI tint.
+/// ambient `environment`, the room's background, the snapshot's GI tint.
 fn scene_frame<'a>(
     camera: &'a PbrCamera,
     lights: &'a [PointLight],
     draws: &'a [DrawItem],
     gi: [f32; 4],
+    environment: Environment,
 ) -> FrameDesc<'a> {
     let mut frame = FrameDesc::new(camera, lights, draws);
-    frame.environment = ROOM_ENVIRONMENT;
+    frame.environment = environment;
     frame.clear = ROOM_CLEAR;
     frame.gi = gi;
     frame
@@ -1424,6 +2151,9 @@ mod tests {
             transparent: false,
             lamp,
             double_sided: false,
+            uvs: Vec::new(),
+            base_color_image: None,
+            emissive_image: None,
         }
     }
 
@@ -1591,6 +2321,9 @@ mod tests {
                     transparent: false,
                     lamp: None,
                     double_sided: false,
+                    uvs: Vec::new(),
+                    base_color_image: None,
+                    emissive_image: None,
                 }]
             };
             let debug_lines = (0..4)
@@ -1605,6 +2338,12 @@ mod tests {
                 warnings: Vec::new(),
                 pitch_deg: 6.5,
                 lamp_sources: Vec::new(),
+                cabinet_geometry: None,
+                cabinet_meshes: Vec::new(),
+                images: Vec::new(),
+                flipper_buttons: Vec::new(),
+                plunger_slot: None,
+                parts: TableParts::default(),
             }
         }
 
@@ -1743,7 +2482,7 @@ mod tests {
                     d.emission = t.emission;
                 }
             }
-            let frame = scene_frame(&r.room_camera, &r.lights, &r.draws, snap.gi);
+            let frame = scene_frame(&r.room_camera, &r.lights, &r.draws, snap.gi, r.ambient);
             let (w, h) = r.size;
             let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
                 label: Some("legacy frame"),
@@ -1826,6 +2565,187 @@ mod tests {
             let old = render_legacy(&mut r, ctx, &s);
             assert!(lit.pixels != old.pixels, "a lit GI lamp changed nothing");
             assert_eq!(r.reflection_source(), "octahedral-probes");
+        }
+
+        /// `visuals(false)` with the generated `classic_standard` cabinet,
+        /// two flippers (left and right buttons) and a plunger in slot 0.
+        fn with_cabinet() -> TableVisuals {
+            use pin_core::schema::cabinet::CabinetGeometry;
+            let mut v = visuals(false);
+            let g = CabinetGeometry::default_preset().unwrap();
+            let glb = pin_tablegen::cabinet::generate_cabinet(&g).unwrap().glb;
+            let scene = crate::orchestrator::table::load_glb_bytes("cabinet.glb", &glb).unwrap();
+            v.cabinet_meshes = cabinet::cabinet_meshes(
+                &scene,
+                &g,
+                &|f: &str| Err(f.to_owned()),
+                &mut v.images,
+                &mut Vec::new(),
+            );
+            v.cabinet_geometry = Some(g);
+            v.flippers = vec![
+                FlipperOutline {
+                    base_m: [0.18, 0.12, 0.0],
+                    length_m: 0.07,
+                    rest_rad: -0.5,
+                    normal: [0.0, 0.0, 1.0],
+                    slide_axis: [0.0; 3],
+                },
+                FlipperOutline {
+                    base_m: [0.34, 0.12, 0.0],
+                    length_m: 0.07,
+                    rest_rad: std::f32::consts::PI + 0.5,
+                    normal: [0.0, 0.0, 1.0],
+                    slide_axis: [0.0; 3],
+                },
+            ];
+            // A bat body per flipper (#108: the true bat replaces the box).
+            v.parts.generated = (0..2)
+                .map(|flipper| crate::orchestrator::view::mechs::GeneratedPart {
+                    mesh: VisualMesh {
+                        name: format!("visual:flipper:f{flipper}"),
+                        ..v.meshes[0].clone()
+                    },
+                    flipper,
+                    body: true,
+                })
+                .collect();
+            v.flipper_buttons = vec![
+                Some(CabinetInput::LeftFlipper),
+                Some(CabinetInput::RightFlipper),
+            ];
+            v.plunger_slot = Some((0, [0.0, 1.0, 0.0]));
+            v
+        }
+
+        fn flipper_snap(left_on: bool, angle: f32) -> FrameStateSnapshot {
+            let mut s = FrameStateSnapshot::default();
+            for (id, on, a) in [(0u16, left_on, angle), (1, false, 0.0)] {
+                s.push_flipper(pin_core::snapshot::FlipperState {
+                    id: pin_core::FlipperId(id),
+                    angle_rad: a,
+                    angular_velocity_rad_s: 0.0,
+                    zipper_offset_m: 0.0,
+                    coil_energised: on,
+                });
+            }
+            s.push_dynamic_mesh(pin_core::snapshot::MeshTransform::default());
+            s
+        }
+
+        /// REQ-VIEW-005 (model level): for one snapshot the draw list's
+        /// left button node moved 4 mm along its axis (+x) and the left bat
+        /// model equals `room_from_table · bat_pose(.., angle)` (#108: the
+        /// bat node's pose replaces the box bat's model), both
+        /// built in the same call; the right button rests; start / action
+        /// press 4 mm along +y and light; the rod follows the plunger slot.
+        #[test]
+        fn req_view_005_draw_list_button_and_bat_same_snapshot() {
+            let Some(ctx) = ctx() else { return };
+            let v = with_cabinet();
+            let mut r = renderer(ctx, &v, false);
+            assert_eq!(r.cabinet_node_count(), v.cabinet_meshes.len());
+            let rest_left = r.cabinet_node_model("cabinet.button.left_flipper").unwrap();
+            let rest_right = r
+                .cabinet_node_model("cabinet.button.right_flipper")
+                .unwrap();
+            let rest_start = r.cabinet_node_model("cabinet.button.start").unwrap();
+            let rest_rod = r.cabinet_node_model("cabinet.plunger.rod").unwrap();
+            let mut s = flipper_snap(true, 0.8);
+            s.dynamic_meshes[0].position_m = [0.0, -0.03, 0.0];
+            r.set_cabinet_buttons(true, false);
+            r.build_frame(&s);
+            let left = r.cabinet_node_model("cabinet.button.left_flipper").unwrap();
+            assert!((left[3][0] - rest_left[3][0] - 0.004).abs() < 1e-7);
+            assert_eq!((left[3][1], left[3][2]), (rest_left[3][1], rest_left[3][2]));
+            assert_eq!(
+                r.cabinet_node_model("cabinet.button.right_flipper")
+                    .unwrap(),
+                rest_right
+            );
+            let start = r.cabinet_node_model("cabinet.button.start").unwrap();
+            assert!((start[3][1] - rest_start[3][1] - 0.004).abs() < 1e-7);
+            let rod = r.cabinet_node_model("cabinet.plunger.rod").unwrap();
+            assert!((rod[3][1] - rest_rod[3][1] + 0.03).abs() < 1e-6);
+            // The draw list holds exactly these models; the bats are last.
+            let n = r.draws.len();
+            let m = r.room_from_table;
+            assert_eq!(
+                r.draws[n - 2].model,
+                mul(
+                    &m,
+                    &crate::orchestrator::view::mechs::bat_pose(&v.flippers[0], 0.8, 0.0)
+                )
+            );
+            assert_eq!(
+                r.draws[n - 1].model,
+                mul(
+                    &m,
+                    &crate::orchestrator::view::mechs::bat_pose(&v.flippers[1], 0.0, 0.0)
+                )
+            );
+            let base = r.table_draws.len() + r.room_draws.len();
+            let k = r
+                .cabinet_draws
+                .iter()
+                .position(|c| c.name == "cabinet.button.left_flipper")
+                .unwrap();
+            assert_eq!(r.draws[base + k].model, left);
+            let ks = r
+                .cabinet_draws
+                .iter()
+                .position(|c| c.name == "cabinet.button.start")
+                .unwrap();
+            assert_eq!(r.draws[base + ks].emission, 1.0);
+            assert_eq!(r.draws.len(), r.frame_textures.len());
+            // Released: everything back at rest in the next snapshot.
+            r.set_cabinet_buttons(false, false);
+            r.build_frame(&flipper_snap(false, 0.8));
+            assert_eq!(
+                r.cabinet_node_model("cabinet.button.left_flipper").unwrap(),
+                rest_left
+            );
+            assert_eq!(r.draws[base + ks].emission, 0.0);
+            assert_eq!(r.cabinet_buttons(), (false, false));
+        }
+
+        /// REQ-CAB-001: a table without a cabinet draws exactly the
+        /// pre-#114 draw list (table, room, balls, bats; no texture), so
+        /// its frame is the pre-change frame; with a cabinet the nodes come
+        /// after the room and before the balls.
+        #[test]
+        fn req_cab_001_no_cabinet_keeps_the_draw_list() {
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            let mut r = renderer(ctx, &v, false);
+            assert_eq!(r.cabinet_node_count(), 0);
+            r.build_frame(&FrameStateSnapshot::default());
+            assert_eq!(r.draws.len(), r.table_draws.len() + r.room_draws.len());
+            assert_eq!(r.frame_textured_draws(), 0);
+            let mut w = with_cabinet();
+            w.flippers.clear();
+            let mut c = renderer(ctx, &w, false);
+            c.build_frame(&FrameStateSnapshot::default());
+            assert_eq!(
+                c.draws.len(),
+                c.table_draws.len() + c.room_draws.len() + w.cabinet_meshes.len()
+            );
+            // Same table and room draws; only the floor's albedo is tuned
+            // for the cabinet (`CABINET_FLOOR_ALBEDO`).
+            let n = r.table_draws.len();
+            assert_eq!(c.draws[..n], r.draws[..n]);
+            let (cf, rf) = (c.draws[n], r.draws[n]);
+            assert_eq!((cf.mesh, cf.model), (rf.mesh, rf.model));
+            assert_eq!(&cf.material.base_color[..3], &CABINET_FLOOR_ALBEDO[..]);
+            assert_eq!(c.draws[n + 1], r.draws[n + 1]);
+            assert_eq!(
+                (c.ambient, r.ambient),
+                (CABINET_ROOM_ENVIRONMENT, ROOM_ENVIRONMENT)
+            );
+            let img = c
+                .render_to_image(ctx, &[], &FrameStateSnapshot::default())
+                .unwrap();
+            assert!(img.pixels.chunks_exact(4).all(|p| p[3] == 255));
         }
 
         /// The pixel of table point `p` through `camera()` (table frame).

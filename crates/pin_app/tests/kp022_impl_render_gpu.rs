@@ -77,6 +77,9 @@ fn quad(
         transparent: false,
         lamp,
         double_sided: false,
+        uvs: Vec::new(),
+        base_color_image: None,
+        emissive_image: None,
     }
 }
 
@@ -100,6 +103,12 @@ fn table(extra: Vec<VisualMesh>, lamps: Vec<LampSource>) -> TableVisuals {
         warnings: Vec::new(),
         pitch_deg: 6.5,
         lamp_sources: lamps,
+        cabinet_geometry: None,
+        cabinet_meshes: Vec::new(),
+        images: Vec::new(),
+        flipper_buttons: Vec::new(),
+        plunger_slot: None,
+        parts: Default::default(),
     }
 }
 
@@ -720,9 +729,16 @@ fn req_vis_004_checklist_images() {
         );
         imgs.push(mean_lin(&img, edge, 2));
     }
+    // REQ-VIS-004: the GI lamps brighten the playfield edge. The GI light
+    // is reflected in proportion to the floor albedo, so the criterion is a
+    // relative increase, not an absolute luma step (#427 KP-181: the art
+    // floor is darker than the old flat wood; measured on lavapipe the
+    // ratio is 1.18 on the art floor and 1.44 on wood, while GI off gives
+    // exactly 1.0).
+    let gain = luma(imgs[1]) / luma(imgs[0]);
     assert!(
-        luma(imgs[1]) > luma(imgs[0]) + 0.02,
-        "GI did not brighten the edge: {imgs:?}"
+        gain > 1.10,
+        "GI did not brighten the edge: gain {gain:.3}, {imgs:?}"
     );
     assert!(
         imgs[1][0] - imgs[0][0] > imgs[1][2] - imgs[0][2],

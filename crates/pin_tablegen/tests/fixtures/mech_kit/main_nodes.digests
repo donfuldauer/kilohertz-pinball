@@ -10,6 +10,8 @@
 # #281 (KP-130, mech-bound walls drawn once): the feature_lab line of `visual:walls[16]` (the
 # gate-bound wall's static copy, no longer generated) removed and the later feature_lab node
 # indices shifted down by one; every name and digest is unchanged.
+# #132 (KP-051, constants only): the apex_circuit table.toml line re-baselined after
+# `last_jackpot` was appended to its [persist] keys (+16 bytes; nodes unchanged).
 mech_kit table.toml 4763 feb12471452fc3db
 mech_kit node 0 floor 0187673fd508dc00
 mech_kit node 1 walls[0] 7b4a4eb3314b51dd
@@ -47,7 +49,7 @@ mech_kit node 32 visual:flipper:lower_left#shaft 274d1cdba0a16a14
 mech_kit node 33 visual:flipper:lower_right a15ab9ff85c39ef7
 mech_kit node 34 visual:flipper:lower_right#rubber 45dc4c006758deac
 mech_kit node 35 visual:flipper:lower_right#shaft 3077d65cb9bee1b0
-apex_circuit table.toml 15602 7929339c7e7ed284
+apex_circuit table.toml 15618 538cb5f6b9a6465b
 apex_circuit node 0 floor 0187673fd508dc00
 apex_circuit node 1 decks[0] bc2565ff6d57908e
 apex_circuit node 2 decks[1] c7802991bb3bfcfa

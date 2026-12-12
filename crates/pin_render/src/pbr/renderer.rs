@@ -836,14 +836,14 @@ fn material_sampler(device: &wgpu::Device, wrap: TextureWrap) -> wgpu::Sampler {
 /// colour, black emissive; flat normal, white metallic-roughness and
 /// white occlusion data textures), one sampler per [`TextureWrap`] and
 /// the layout.
-struct TextureDefaults {
-    layout: wgpu::BindGroupLayout,
-    white: wgpu::TextureView,
+pub(crate) struct TextureDefaults {
+    pub(crate) layout: wgpu::BindGroupLayout,
+    pub(crate) white: wgpu::TextureView,
     black: wgpu::TextureView,
-    flat_normal: wgpu::TextureView,
-    white_data: wgpu::TextureView,
+    pub(crate) flat_normal: wgpu::TextureView,
+    pub(crate) white_data: wgpu::TextureView,
     repeat: wgpu::Sampler,
-    clamp: wgpu::Sampler,
+    pub(crate) clamp: wgpu::Sampler,
     /// Group 3 of untextured draws: the default textures, emissive scale
     /// 0, normal scale 1, occlusion strength 1.
     none: wgpu::BindGroup,
@@ -902,7 +902,7 @@ impl TextureDefaults {
 /// One group 3: `[(view, sampler); 5]` in the order base colour,
 /// emissive, normal, metallic-roughness, occlusion, and the
 /// [`MaterialTexUniform`] `scale`.
-fn material_bind_group(
+pub(crate) fn material_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     textures: [(&wgpu::TextureView, &wgpu::Sampler); 5],
@@ -987,7 +987,7 @@ fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffe
 /// (tests, tools). Uploads use `queue.write_buffer`, which takes effect at
 /// the next submit: encode at most one frame per submitted command buffer.
 pub struct PbrRenderer {
-    device: wgpu::Device,
+    pub(crate) device: wgpu::Device,
     queue: wgpu::Queue,
     targets: Targets,
     module: wgpu::ShaderModule,
@@ -1006,9 +1006,9 @@ pub struct PbrRenderer {
     tex_pipelines: Option<Pipelines>,
     tex_msaa_pipelines: Option<Pipelines>,
     /// Group 3 defaults and shared samplers.
-    textures: TextureDefaults,
+    pub(crate) textures: TextureDefaults,
     /// Group 3 of each [`MaterialTexturesId`] (index = id).
-    materials: Vec<wgpu::BindGroup>,
+    pub(crate) materials: Vec<wgpu::BindGroup>,
     samples: u32,
     reflection_layout: wgpu::BindGroupLayout,
     no_reflections: wgpu::BindGroup,
@@ -1456,7 +1456,7 @@ impl PbrRenderer {
 
     /// Builds the textured pipelines the current sample count needs, once
     /// a material texture set exists (#93 KP-013).
-    fn ensure_tex_pipelines(&mut self) {
+    pub(crate) fn ensure_tex_pipelines(&mut self) {
         if self.materials.is_empty() {
             return;
         }
@@ -2371,7 +2371,7 @@ impl PbrRenderer {
         readback.map_async(wgpu::MapMode::Read, .., move |r| {
             let _ = tx.send(r);
         });
-        crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
+        crate::gpu::finish_map(device, &readback, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
         let mut pixels = Vec::with_capacity(width as usize * height as usize);
         {
             let mapped = readback

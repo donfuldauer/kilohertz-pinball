@@ -235,7 +235,7 @@ fn settings_steps_clamp_cycle_and_coalesce() {
     m.apply(MenuInput::Right);
     assert_eq!(m.config().backglass_display, None);
     // PiP width: numeric, snaps to the 0.05 grid and clamps at 1.0.
-    m.apply(MenuInput::FocusRow(6));
+    m.apply(MenuInput::FocusRow(7));
     assert_eq!(m.focused_setting(), Some(SettingRow::BackglassPipWidth));
     for _ in 0..40 {
         m.apply(MenuInput::Right);

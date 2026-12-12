@@ -538,3 +538,140 @@ proptest! {
         }
     }
 }
+
+// ------------------------------------------- REQ-CAM-001 / REQ-VIEW-001 (#114)
+
+/// The presets whose keep-set holds playfield, flipper-zone or follow
+/// points: every desktop preset except Full Machine and Backbox Showcase
+/// (#114 fix 1 rule).
+const RIM_RULE: [CameraPreset; 10] = [
+    CameraPreset::Standard,
+    CameraPreset::StandardLow,
+    CameraPreset::HighOverhead,
+    CameraPreset::TopDown,
+    CameraPreset::ClosePlayfield,
+    CameraPreset::FlipperZone,
+    CameraPreset::FollowClose,
+    CameraPreset::FollowWide,
+    CameraPreset::LeftThreeQuarter,
+    CameraPreset::RightThreeQuarter,
+];
+
+/// The room-frame `(y, z)` of the lockdown bar's rear top edge (a line
+/// along room x), from the cabinet geometry alone: the body's front face is
+/// `mount.inset` in front of the playfield's front edge (room y = 0) and
+/// the playfield's front edge is at its mount height, room z = 0.80 m
+/// (docs/DECISIONS.md "#114 KP-033 — Cabinet frame → room transform"); the
+/// bar is `lockdown_bar.depth` deep and its top is at
+/// `lockdown_bar_top_height_mm`.
+fn rim_yz(cab: &pin_core::schema::cabinet::CabinetGeometry) -> [f64; 2] {
+    let mm = 0.001;
+    let inset = f64::from(cab.mount.inset);
+    let front_edge = cab.floor_height_mm(inset, f64::from(cab.mount.height));
+    [
+        (f64::from(cab.body.lockdown_bar.depth) - inset) * mm,
+        0.80 + (cab.lockdown_bar_top_height_mm() - front_edge) * mm,
+    ]
+}
+
+/// How far (m) the segment from `eye` to `p` passes above the rim line at
+/// the rim's y (positive: above, the point is not hidden by the bar); `None`
+/// when the segment does not cross the rim's plane (the eye is behind it).
+fn rim_clearance(eye: [f64; 3], p: [f64; 3], rim: [f64; 2]) -> Option<f64> {
+    if !(eye[1] < rim[0] && p[1] > rim[0]) {
+        return None;
+    }
+    let s = (rim[0] - eye[1]) / (p[1] - eye[1]);
+    Some(eye[2] + s * (p[2] - eye[2]) - rim[1])
+}
+
+/// REQ-CAM-001 / REQ-VIEW-001 / REQ-CAB-001 (#114 fix 1): with the cabinet
+/// drawn, every preset that shows the playfield sees it over the lockdown
+/// bar. On the four shipped tables in each of the three cabinet presets at
+/// the five aspects, for every preset of [`RIM_RULE`], the nearest
+/// keep-set playfield point at table y ≥ front edge + 0.10 L (the plan line
+/// at 0.10 L, or the near edge of the follow ring / strip when it is
+/// higher) and the tracked ball (Flipper Zone, Follow Close, Follow Wide,
+/// settled on balls from 0.10 L up the table) lie on a segment to the eye
+/// that passes above the bar's rear top edge.
+#[test]
+fn req_cam_001_playfield_not_hidden_by_lockdown_bar() {
+    use pin_core::schema::cabinet::{CabinetGeometry, preset_ids};
+    let mut failures: Vec<String> = Vec::new();
+    let mut cases = 0usize;
+    let mut worst = [f64::INFINITY; RIM_RULE.len()];
+    for id in preset_ids() {
+        let cab = CabinetGeometry::preset(id).expect("cabinet preset");
+        let rim = rim_yz(&cab);
+        for t in TABLES {
+            let (plan, pitch) = table_plan(t);
+            let f = MachineFrame::from_table(plan, pitch, &cab);
+            let (lo, hi) = plan64(&f);
+            let l = hi[1] - lo[1];
+            let cx = 0.5 * (lo[0] + hi[0]);
+            let y_rule = lo[1] + 0.10 * l;
+            for (an, a) in ASPECTS {
+                for (pi, p) in RIM_RULE.iter().copied().enumerate() {
+                    // (camera, the checked points, a label)
+                    let mut runs: Vec<(PbrCamera, Vec<[f64; 3]>, String)> = Vec::new();
+                    if p.is_following() {
+                        for fy in [0.10, 0.15, 0.20, 0.30, 0.50, 0.80] {
+                            for fx in [0.25, 0.50, 0.75] {
+                                let bx = lo[0] + fx * (hi[0] - lo[0]);
+                                let by = lo[1] + fy * l;
+                                let ball = ball_at(bx as f32, by as f32);
+                                let (rig, _) = settled(&f, p, a, &ball);
+                                let near = match p {
+                                    CameraPreset::FlipperZone => y_rule,
+                                    CameraPreset::FollowClose => (by - 0.300).max(y_rule),
+                                    _ => (by - l / 4.0).min(hi[1] - l / 2.0).max(lo[1]).max(y_rule),
+                                };
+                                runs.push((
+                                    rig.camera(),
+                                    vec![room(&f, [cx, near, 0.0]), ball_room(&f, &ball)],
+                                    format!("ball ({fx}, {fy})"),
+                                ));
+                            }
+                        }
+                    } else {
+                        runs.push((
+                            CameraRig::static_camera(&f, p, a),
+                            vec![room(&f, [cx, y_rule, 0.0])],
+                            String::new(),
+                        ));
+                    }
+                    for (cam, pts, label) in runs {
+                        cases += 1;
+                        let eye = p64(cam.eye);
+                        for q in pts {
+                            if let Some(c) = rim_clearance(eye, q, rim) {
+                                worst[pi] = worst[pi].min(c);
+                                if c <= 0.0 {
+                                    failures.push(format!(
+                                        "{id} {t} {an} {p:?} {label}: point {q:.3?} hidden by the \
+                                         lockdown bar (segment {:.1} mm below its rear top edge; \
+                                         eye {eye:.3?})",
+                                        -c * 1000.0
+                                    ));
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        failures.is_empty(),
+        "{} of {cases} cases see the playfield through the lockdown bar \
+         (REQ-CAM-001, #114 fix 1):\n{}",
+        failures.len(),
+        failures.join("\n")
+    );
+    for (p, w) in RIM_RULE.iter().zip(worst) {
+        eprintln!(
+            "lockdown-bar rule: {p:?} worst clearance {:.1} mm",
+            w * 1000.0
+        );
+    }
+}

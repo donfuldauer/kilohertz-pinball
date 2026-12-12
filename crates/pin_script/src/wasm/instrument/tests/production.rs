@@ -31,7 +31,9 @@ fn defined_functions(bin: &[u8]) -> usize {
 /// validate within a size bound. Measured (DECISIONS "#172 KP-078 —
 /// Instrumented size of the production modules"): original / #171 fuel only
 /// / this unit: apex_circuit 20 603 / 26 602 / 27 131, sky_deck 11 811 /
-/// 16 133 / 16 694, feature_lab 15 529 / 21 067 / 21 628 bytes. The bound
+/// 16 133 / 16 694, feature_lab 15 529 / 21 067 / 21 628 bytes. #132 KP-051
+/// rebuilt apex_circuit (persist key `last_jackpot`): 20 844 / 26 894 /
+/// 27 423 bytes, fuel only re-measured with the #171 rewriter. The bound
 /// is the fuel-only size plus 40 bytes per function and 128; one weight per
 /// defined function; the same input gives the same bytes (R3).
 #[test]
@@ -48,7 +50,7 @@ fn production_modules_instrument_req_web_006() {
             out.bytes.len()
         );
         let fuel_only = match table {
-            "apex_circuit" => 26_602,
+            "apex_circuit" => 26_894,
             "sky_deck" => 16_133,
             _ => 21_067,
         };

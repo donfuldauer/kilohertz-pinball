@@ -295,8 +295,15 @@ The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (S
   losses (playfield-only, presenter-thread backglass and score, debug view). The layer does report
   `SYNC-HAZARD-READ-AFTER-WRITE` (a vertex read after a buffer copy) and, in
   `presenter_thread_window`, one `UNASSIGNED-Threading-MultipleThreads-Write` (`vkDeviceWaitIdle`
-  on the queue while a presenter thread uses it); both also occur without any device loss and are
-  not part of the rebuild.
+  on the queue while a presenter thread uses it); both also occurred without any device loss. Their
+  causes and fixes are in the DECISIONS entries "#312 KP-141 — Root cause of the
+  SYNC-HAZARD-READ-AFTER-WRITE: a validation-layer range error on instance-rate vertex buffers
+  (display quads)" and "#312 KP-141 — gpu_lock discipline: presents under the lock, presenter
+  retired before its surfaces drop" (they land in `docs/DECISIONS.md` with #312; the fixes landed
+  first with #430: display-quad instance padding, presents under the `gpu_lock`, presenter threads
+  joined before an `AppSurfaces` drops its surfaces), and the check runs in the `vulkan-validation`
+  job of `windowed.yml` (also landing with #312). After #430 the layer reports no error-level
+  message on `device_loss_window` and `presenter_thread_window`.
 
 ## Commands
 
@@ -366,9 +373,11 @@ sh scripts/web/size_report.sh                      # raw / gzip / brotli of both
 node scripts/web/serve.cjs target/web/dist 8790    # 127.0.0.1, strict CSP, no COOP/COEP; prints "serve.cjs listening <url> root <dir>"
 KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh   # every scripts/web test, PASS/FAIL table (`quick`: no cold builds)
 node --test scripts/web/tests/                     # the serve.cjs suite alone
-# JavaScriptCore / SpiderMonkey shells (#184; Linux x86_64, python3, cc, unzip; wasm-tools from fetch_tools.sh)
+# JavaScriptCore / SpiderMonkey shells (#184, #365; Linux x86_64, python3, cc, unzip; wasm-tools from fetch_tools.sh)
 sh scripts/web/run_engines.sh fetch                # pinned shells -> target/web-tools/engines/ (sha256 + size + publisher checksum, smoke run)
-PAR=2 sh scripts/web/run_engines.sh run            # web artifact in every shell/tier -> target/web-engines/summary.md; exit 1 on any FAIL
+PAR=2 sh scripts/web/run_engines.sh run            # web artifact in every shell/tier (12, JSC interpreter tiers included) -> target/web-engines/summary.md; exit 1 on any FAIL
+sh scripts/web/run_engines.sh run --engines "v8:default jsc:default sm160:default" --only "adv"   # the per-tick budget cases alone (seconds)
+python3 -I -B scripts/web/engines/adv/adv_test.py  # self-test of the per-tick budget case builder (run_engines.sh runs it too)
 python3 -I -m unittest discover -s scripts/tests -p '*_test.py'                     # script suites
 python3 -I -m unittest discover -s tests/spec_7_2 -p 'test_*.py'                    # 7.2 spec suites
 
@@ -492,16 +501,24 @@ which uses the Linux artifact.
 **Engine shells (`web-engines`; REQ-WEB-024).** `scripts/web/run_engines.sh` runs the web
 artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned x86_64 shells
 (`scripts/web/engines/engines.lock`): JavaScriptCore of the WebKitGTK JSC CLI bundle, WebKit trunk
-**327409@main** (tiers default, `bbq`, `omg`), SpiderMonkey jsshell **160.0.1** and **153.7.0esr**
+**327409@main** (tiers default, `bbq`, `omg`, and the interpreter tiers `ipint`, the in-place Wasm
+interpreter alone, and `nojit`, no JIT at all), SpiderMonkey jsshell **160.0.1** and **153.7.0esr**
 (tiers default, `baseline`, `ion`), with Node as the control. Per shell and tier: the 20 parity
 cases against the committed goldens, the Lua corpus (79), audit probes (14), budget edge, the Wasm
 corpus (82) and the 33-file zip corpus against the native `pin_web_probes` lines, the startup
-self-test, and the 115-op float micro-test against a native C reference (`scripts/web/engines/micro/`).
-About 3.5 minutes at `PAR=2` once built. The JSC server keeps about a month of builds, so CI keeps
-the verified zips in the actions cache (key: `engines.lock`); when the pinned build is gone and the
-cache is cold, `fetch` fails and the pin moves to a newer build (re-verified against its
-`.sha256sum`, with a DECISIONS.md entry). What of spike S10 is not ported is listed in DECISIONS
-"#184 KP-090 — web-engines subset".
+self-test, the 115-op float micro-test against a native C reference (`scripts/web/engines/micro/`),
+and the eight per-tick budget cases (`adv`, #365: six Lua and two Wasm rules mixes of
+`scripts/web/engines/adv/` that exhaust the tick's shared 200 000 units, D45) against the native
+`pin_web_headless` lines tick by tick. `jsc:nojit` runs four of the 20 parity cases (`NOJIT_SIM`);
+every other tier runs every unit: 404 units, about 13 minutes at `PAR=2` once built. The
+interpreter tiers dominate (`jsc:ipint` about 14 minutes of unit time, 24 times `jsc:default`; its
+600 000-tick soak about 3.5 minutes, started first). The JSC server keeps about a month of
+builds, so CI keeps the verified zips in the actions cache (key: `engines.lock`); when the pinned
+build is gone and the cache is cold, `fetch` fails and the pin moves to a newer build
+(re-verified against its `.sha256sum`, with a DECISIONS.md entry). What of spike S10 is not
+ported, and why, is in DECISIONS "#184 KP-090 — web-engines subset" and the "#365 KP-157"
+entries (op-level probes, EH variants and separate probe units covered elsewhere; aarch64
+SpiderMonkey under qemu not ported).
 
 ## CI
 
@@ -549,7 +566,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `ci.yml` `replay-hash-aarch64` | PRs touching the `aarch64` paths; every push to `main`; dispatch | pin_sim and `ball_seam_bitident` cross-built for `aarch64-unknown-linux-gnu` and run under qemu-user on the Linux runner: the same assert script (golden) and the seam test asserting its EXPECTED digests. About 2-4 min warm, 8-12 min cold (the cross build; emulated runs about 20 s). |
 | `ci.yml` `web-audio-browser` | PRs touching the `webaudio` paths; every push to `main`; dispatch | REQ-WEB-022 (D43): node 22, Playwright (exact pin, installed under `$RUNNER_TEMP`, found through `NODE_PATH`) and Chromium; builds `pin_web_audio` for `wasm32-unknown-unknown` (release, default flags), clippy on its lib for that target, then `cargo test -p pin_web_audio` with `PIN_REQUIRE_BROWSER=1`, failing if the log shows `SKIPPED wa_browser` or no `PASS`. |
 | `ci.yml` `dof-bridge` | code and dof | `dotnet build` and every `tools/dof_bridge/tests/*/*.csproj` on Windows; .NET coverage reported. |
-| `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only -p <crate>` per leg of a seven-leg matrix (one per core crate; legs run about 22-26 min (pin_sim, the longest) inside a 40-minute timeout); non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
+| `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only -p <crate>` per leg of an eight-leg matrix: one leg per core crate for six crates, and `pin_sim` split by test target into `pin_sim-slow` (`drop_reset_escape`, `autoplay_fixtures`) and `pin_sim-rest` (lib, bin and every other target; spec_ci checks the two cover each `crates/pin_sim/tests/*.rs` exactly once). pin_sim legs are predicted at about 16-21 min (was 22-27 as one leg), the others at 11 min or less, all inside a 40-minute timeout with at least 25 % headroom; non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
 | `ci.yml` `req-coverage` | every pull request (documentation-only too), push to `main`, dispatch | `python3 scripts/req_coverage.py` with `permissions: contents: read, issues: read` and `GH_TOKEN: ${{ github.token }}`: every SPEC REQ ID is named by a `work-unit` issue. Advisory, not in `pr-checks`; becoming required is a P8 setting decision (KP-045). |
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
 | `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`, `web-audio-browser`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
@@ -561,7 +578,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `web.yml` `web-build` | web paths | Linux x86_64 (REQ-WEB-026, -011, -012): rustc 1.97.0 with `wasm32-unknown-unknown`, Node 22.23.5, `target/web-tools` cached by `hashFiles('scripts/web/tools.lock')`, `fetch_tools.sh`, `build_web.sh --artifact both`, `check_module.sh` (`--webgpu`, `--webgl`), `size_report.sh` budgets. Artifact `web-dist-linux` (`target/web/dist` with `SHA256SUMS`, and `dist.log`). |
 | `web.yml` `web-build-macos` | arm64 (`macos-15`): web-path PRs, web-path pushes to `main`, dispatch. Intel (`macos-26-intel`): web-path pushes to `main`, the weekly schedule, dispatch; never on PRs | REQ-WEB-026, -002, -003: every script through `/bin/sh`; Xcode CLT present, `fetch_tools.sh` (sha256 and smoke lines), `build_web.sh`, `check_module.sh`, Node parity in golden mode (20/20 per artifact, no SKIPPED), `size_report.sh`, then "Module sha256 vs Linux (report)" (`equal`/`different` with both sums in the job summary, a notice or warning, never a failure). Uploads `SHA256SUMS` and the build log. `fail-fast: false`; a leg excluded for the event does not exist (not failed). |
 | `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
-| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore and SpiderMonkey (REQ-WEB-024): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary`). |
+| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary`). |
 | `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow, `docs/DECISIONS.md` or `docs/HUMAN_QUEUE.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision and queue files. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.
@@ -616,11 +633,29 @@ gate.
 What it measures (SPEC §7.5, R12): a player's flipper press in the real windowed app. The release
 `pin_app` runs the grey-box table (`--table target/greybox --latency-trace <file> --run-ms
 60000`) under Xvfb with lavapipe (`WGPU_BACKEND=vulkan`, `PIN_FORCE_FALLBACK_ADAPTER=1` so wgpu
-takes the software adapter or fails, `SDL_VIDEODRIVER=x11`); the driver starts its own Xvfb with
-`-displayfd` (Xvfb picks a free display and reports it once it accepts connections), waits for the
-app's `pin_app: latency trace: first frame presented` line, focuses the window and injects flipper
-presses for the rest of the 60 s through XTest (`xdotool keydown/keyup` of X keycodes 50 and 62,
-Shift_L and Shift_R; the keysym `Shift_R` would also press Shift_L).
+takes the software adapter or fails, `SDL_VIDEODRIVER=x11`). Xvfb is needed only when `DISPLAY` is
+unset or empty: the driver then starts its own Xvfb with `-displayfd` (Xvfb picks a free display
+and reports it once it accepts connections); a `DISPLAY` that names a server is used as is, for key
+injection and capture (`DisplayChoice`, `Existing` or `StartXvfb`: made once from `DISPLAY` and
+used for both the tool preflight and the launch; `xdotool`, `xwd`, `convert` and `nice` are always
+required, `Xvfb` only when the driver starts it). `scripts/windowed/run.sh` always runs `unset
+DISPLAY` before the driver and still checks for Xvfb, so it always gets its own Xvfb; the direct
+`cargo test ... --ignored` command honours a set `DISPLAY`, for example under `xvfb-run -a`. The
+driver waits for the app's `pin_app: latency trace: first frame presented` line, focuses the window
+and injects flipper presses for the rest of the 60 s through XTest (`xdotool keydown/keyup` of X
+keycodes 50 and 62, Shift_L and Shift_R; the keysym `Shift_R` would also press Shift_L).
+
+**Timing anchors.** The first-frame timeout (90 s, `FIRST_FRAME_TIMEOUT`) is measured from the
+app's spawn. The press cutoff (`run_ms` minus the 1.5 s `PRESS_END_MARGIN`) and the exit grace
+(`run_ms` plus the 60 s `EXIT_MARGIN`) are measured from the app's own run-start line, `pin_app:
+latency trace: run started` (`orchestrator::RUN_START_MARKER`), which `spawn_threads` prints on
+the calling thread after all threads spawn, only when a latency trace is installed, and which the
+driver sees on its first poll (every 50 ms) of the app's stderr (`RunDeadlines`). If the line is
+missing before the first frame, the driver falls back to the spawn time and logs `windowed: no "pin_app:
+latency trace: run started" line before the first frame; deadlines from the spawn`. The driver's
+mirror constant `driver::RUN_START_MARKER` is pinned to the app's by
+`req_lat_001_harness_deadlines_from_the_run_start` in `crates/pin_app/tests/windowed/main.rs`
+(DECISIONS.md "#246 — Run-start marker for the windowed driver").
 
 **Press schedule** (DECISIONS.md "#82 — Windowed press schedule"): seeded and deterministic
 (`KP_WINDOWED_SEED`), all times in microseconds so never aligned to ticks. Each key presses on its
@@ -744,10 +779,14 @@ none); `frames_to_photon = frame - F0` counts from the press timestamp (`F0` the
 presented at or before it; a press before the first presented frame counts from frame index 0,
 so the count is `frame + 1`), and `move_tick` only selects the earliest candidate frame. For a press
 with `stall = 1`, `prev_drain_sdl_ns` and `drain_sdl_ns` are the stall's start and end (so their
-difference is the stall); a tick of the same catch-up batch that is itself late again (the sim
-thread preempted between two catch-up ticks) extends the stall to its own drain and keeps the
-stall's start, so a delay inside the batch never erases the original window, while a stall that
-starts outside a batch replaces the record. On both presenters `present_ns` is the SDL clock read
+difference is the stall). The stall window is bounded by the scheduler batch, which is one
+`SimLoop::run_ticks` call (what `sim_thread` runs per wake); `SimTraceWriter::begin_tick` receives
+the batch's first tick. A late tick later in the same batch (the sim thread preempted between two
+catch-up ticks) extends the window to its own drain and keeps the window's start. A late first
+tick of a batch starts a new window from the previous drain and never extends the old one. An
+on-time first tick keeps the old window only while the catch-up goes on (its tick was already due
+at the previous drain, `end_ns <= prev drain`); otherwise it clears the window (DECISIONS.md "#246
+— Latency trace stall window bounded by the scheduler batch"). On both presenters `present_ns` is the SDL clock read
 immediately after the playfield `queue.present` returned, before a suboptimal surface is
 reconfigured and before the backglass and score surfaces are drawn. The windowed harness runs a
 table, so it uses the table presenter; `--debug-overlay` only draws the debug lines over the PBR image
@@ -841,7 +880,11 @@ the shutdown lines. Without the flag nothing is allocated or recorded.
   driver injected, and `input dropped 0` on the shutdown line (a dropped input event is a missing
   trace row; a shutdown line without the field is malformed). The number of frame rows in the
   trace equals the `F frames` of the shutdown line (the windowed run drives one playfield
-  surface, so both count the same presents).
+  surface, so both count the same presents). When no overflow is reported, `event_seq` must be 0,
+  1, 2, ... with no gap, duplicate or reordering: the verdict reports the first missing id (a
+  row's id too large) or the first unexpected id (a duplicate or out-of-order id). An empty event
+  table is valid. This catches a lost interior row; a lost release row is otherwise accepted
+  (DECISIONS.md "#246 — event_seq continuity in check d; one-row verdict fixture numbered from 0").
 
 **The lavapipe cap.** lavapipe's worker threads are capped with `LP_NUM_THREADS=2` (the workflow
 env and `run.sh`'s default), so on a 4-vCPU GitHub runner the sim thread keeps a core next to the
@@ -861,7 +904,8 @@ DECISIONS.md "#82 — LP_NUM_THREADS cap").
 scripts/windowed/run.sh                     # builds the bundle and the release app, runs 60 s
 scripts/windowed/run.sh --print-paths       # prints the resolved paths, builds nothing
 # or, with the bundle and the release app already built (DISPLAY unset, as run.sh does, so the
-# driver starts its own Xvfb; a set DISPLAY makes it inject keys into and capture that X server):
+# driver starts its own Xvfb; a set DISPLAY, for example under `xvfb-run -a`, makes it inject keys
+# into and capture that X server and needs no Xvfb of its own):
 env -u DISPLAY LP_NUM_THREADS=2 PIN_FORCE_FALLBACK_ADAPTER=1 \
   WGPU_BACKEND=vulkan cargo test --release -p pin_app --test windowed -- --ignored --nocapture
 cargo test -p pin_app --test windowed       # the verdict, parser, property and allocation tests
@@ -871,7 +915,8 @@ python3 -I -m unittest discover -s scripts/windowed/tests -p '*_test.py'   # wor
 The bundle defaults to `<target>/greybox` (`run.sh` builds it with `tables/greybox/build.sh`);
 both `scripts/windowed/run.sh` and the direct `cargo test` command honour `KP_GREYBOX_BUNDLE` to
 use another bundle (`run.sh` builds that path, resolves a relative one against the repository root,
-and `--print-paths` shows the effective `bundle=`). The driver starts its own Xvfb (1280x720x24, `-displayfd`) when `DISPLAY` is unset. Environment:
+and `--print-paths` shows the effective `bundle=`). The driver starts its own Xvfb (1280x720x24, `-displayfd`) only when `DISPLAY` is unset or empty
+(`run.sh` always unsets it). Environment:
 `KP_GREYBOX_BUNDLE` (default `<target>/greybox`), `KP_WINDOWED_OUT` (default
 `<target>/windowed`), `KP_WINDOWED_RUN_MS` (default 60000), `KP_WINDOWED_SEED`,
 `KP_WINDOWED_FRAME_MS` (default 125), `KP_PIN_APP`, `LP_NUM_THREADS` (default 2). `run.sh` takes a

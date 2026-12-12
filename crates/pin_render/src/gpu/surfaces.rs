@@ -913,6 +913,20 @@ fn lock(m: &Mutex<()>) -> MutexGuard<'_, ()> {
     m.lock().unwrap_or_else(std::sync::PoisonError::into_inner)
 }
 
+/// Runs `submit` and then `present` (a `queue.present` of a swap-chain
+/// image) as one critical section under `gpu_lock` (D19, #430): a present
+/// uses the queue, so it must not overlap another thread's submit or
+/// present, or a `Surface::configure` / surface drop (wgpu-hal runs
+/// `vkDeviceWaitIdle` there, which needs every queue of the device
+/// externally synchronised). The lock is a leaf and not reentrant: the
+/// swap-chain acquire (`get_current_texture`) and any reconfigure
+/// ([`try_configure`] takes the lock itself) run outside this call.
+fn locked_submit_then_present(gpu_lock: &Mutex<()>, submit: impl FnOnce(), present: impl FnOnce()) {
+    let _g = lock(gpu_lock);
+    submit();
+    present();
+}
+
 fn pick_format(caps: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat> {
     // Prefer a non-sRGB 8-bit format so debug colours land unchanged, like
     // the offscreen path; otherwise the first offered format (the fallback
@@ -1712,11 +1726,15 @@ impl SurfaceSet {
                 .create_view(&wgpu::TextureViewDescriptor::default());
             draw(s, &mut encoder, &view, hooks);
             let cbs = hooks.wrap_submit(encoder.finish());
-            {
-                let _g = lock(&gpu_lock);
-                queue.submit(cbs);
-            }
-            queue.present(frame);
+            // Submit and present as one critical section (D19, #430); the
+            // hook and a reconfigure (which locks itself) run unlocked.
+            locked_submit_then_present(
+                &gpu_lock,
+                || {
+                    queue.submit(cbs);
+                },
+                || queue.present(frame),
+            );
             present.presented(s.role);
             if suboptimal && let Present::Direct { surface, config } = &s.present {
                 let ok = try_configure(&device, surface, config, &gpu_lock, &s.configure_log);
@@ -1904,11 +1922,17 @@ fn spawn_presenter(
                     label: Some("presenter blit"),
                 });
                 blit.encode(&device, &mut encoder, &src, &dst);
-                {
-                    let _g = lock(&gpu_lock);
-                    queue.submit([encoder.finish()]);
-                }
-                queue.present(frame);
+                // The acquire above stays outside the lock (it may wait for
+                // vertical blank); the submit and present hold it together
+                // (D19, #430).
+                let cb = encoder.finish();
+                locked_submit_then_present(
+                    &gpu_lock,
+                    || {
+                        queue.submit([cb]);
+                    },
+                    || queue.present(frame),
+                );
                 presented2.fetch_add(1, Ordering::AcqRel);
             } else {
                 retry2.store(true, Ordering::Release);
@@ -2008,6 +2032,67 @@ mod present_once_tests {
             once.presented(SurfaceRole::Backglass);
         }
         assert_eq!(calls, 0);
+    }
+}
+
+#[cfg(test)]
+mod gpu_lock_tests {
+    use super::*;
+    use std::cell::RefCell;
+    use std::sync::TryLockError;
+
+    fn held(m: &Mutex<()>) -> bool {
+        matches!(m.try_lock(), Err(TryLockError::WouldBlock))
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a direct or
+    /// presenter-thread present runs with its submit as one critical
+    /// section under the gpu_lock, submit first; the lock is free
+    /// afterwards, so a reconfigure (`try_configure` locks itself) after
+    /// it does not deadlock.
+    #[test]
+    fn submit_and_present_hold_the_gpu_lock_together() {
+        let gpu_lock = Mutex::new(());
+        let order = RefCell::new(Vec::new());
+        locked_submit_then_present(
+            &gpu_lock,
+            || {
+                assert!(held(&gpu_lock), "submit under the lock");
+                order.borrow_mut().push("submit");
+            },
+            || {
+                assert!(held(&gpu_lock), "present under the lock");
+                order.borrow_mut().push("present");
+            },
+        );
+        assert_eq!(*order.borrow(), ["submit", "present"]);
+        assert!(!held(&gpu_lock), "released afterwards");
+        {
+            let _reconfigure = lock(&gpu_lock);
+            assert!(held(&gpu_lock));
+        }
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a poisoned lock is
+    /// still taken (it guards no data), so a panic on another thread never
+    /// stops presenting.
+    #[test]
+    fn a_poisoned_gpu_lock_still_serialises_submit_and_present() {
+        let gpu_lock = std::sync::Arc::new(Mutex::new(()));
+        let l2 = std::sync::Arc::clone(&gpu_lock);
+        let _ = std::thread::spawn(move || {
+            let _g = l2.lock().unwrap();
+            panic!("poison the lock");
+        })
+        .join();
+        assert!(gpu_lock.is_poisoned());
+        let mut ran = 0;
+        locked_submit_then_present(
+            &gpu_lock,
+            || ran += 1,
+            || assert!(gpu_lock.try_lock().is_err()),
+        );
+        assert_eq!(ran, 1);
     }
 }
 

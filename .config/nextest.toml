@@ -41,7 +41,13 @@ filter = '''
   | binary_id(=pin_app::profiler_debug_view)
   | binary_id(=pin_app::spec_kp011_view)
   | binary_id(=pin_app::spec_kp019_room_frame)
+  | binary_id(=pin_app::spec_kp033_art)
+  | binary_id(=pin_app::spec_kp033_buttons)
+  | binary_id(=pin_app::spec_kp033_props)
+  | binary_id(=pin_app::spec_kp033_view)
   | binary_id(=pin_app::ui_snapshots)
+  | binary_id(=pin_app::kp115_impl_backbox_gpu)
+  | binary_id(=pin_app::spec_kp115_backbox_gpu)
 '''
 test-group = 'gpu-serial'
 

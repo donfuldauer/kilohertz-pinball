@@ -25,6 +25,9 @@
 //!   ([`TableRenderer::encode_composited`]).
 //! * [`TableRenderer::render_to_image`]: the same frame offscreen, read
 //!   back (analytic pixel tests, D30).
+//! * [`TableParts`] (GPU-free, #108 KP-027): the moving parts (mech nodes
+//!   posed from their dynamic-mesh slots, true flipper bats, balls with
+//!   their orientation), the held-ball rule and the `[backbox]` scene.
 //!
 //! # Frames
 //!
@@ -70,7 +73,12 @@ pub use camera::{
     CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
     MachineFrame, ScreenRotation, table_camera,
 };
-pub use displays::{DisplayAssets, load_scene_images, routes_for_window};
+pub use displays::{DisplayAssets, filter_pip_routes, load_scene_images, routes_for_window};
+// #132: the bundle fonts and persist key names for the display seam; unused
+// until `view/scene.rs` and `orchestrator/mod.rs` wire them (DECISIONS
+// "#132 KP-051 — App wiring deferred").
+#[allow(unused_imports)]
+pub use displays::{load_display_fonts, persist_key_names};
 pub use materials::material_kind;
 pub use materials::{
     DEFAULT_FLASHER_COLOR, DEFAULT_LAMP_COLOR, FLASHER_DEFAULT_RANGE_M, FLASHER_LIGHT_INTENSITY,
@@ -79,10 +87,18 @@ pub use materials::{
     lamp_default_color, lamp_intensity, lamp_light, lamp_parse_color, lamp_position_is_valid,
     lamp_radius_is_valid, lamp_range_m, lamp_srgb_to_linear,
 };
+// #108: the moving-parts API (re-exported from `orchestrator` by a later
+// unit; DECISIONS "#108 KP-027 — Moving parts bound by mesh index").
+#[allow(unused_imports)]
+pub use mechs::{
+    BackboxAssets, BackboxBat, BackboxPlacement, GeneratedPart, Hole, HoleTracker, PartBinding,
+    PartMotion, SlotMotion, TableParts, ball_model, bat_pose, slot_pose,
+};
 pub use scene::LampSource;
 pub use scene::{
-    MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals, VisualMesh,
-    vertex_normals,
+    BACKBOX_DISPLAY_EMISSIVE_SCALE, BACKBOX_DISPLAY_NODE, BACKBOX_TEXTURE_LONG_SIDE,
+    BACKBOX_TRANSLITE_NODE, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer,
+    TableVisuals, VisualMesh, vertex_normals,
 };
 
 /// Column-major 4×4 (`m[column][row]`), as `pin_render::pbr::math`.

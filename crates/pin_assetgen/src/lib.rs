@@ -644,12 +644,15 @@ mod tests {
     /// (origin/main 18d6ef8 to cd22feb), it was
     /// `5680bb9777a2ed0440baa579f34546359bc753a85b8ec75f6f10e53a01724677`,
     /// and [`PRE_KP031_APEX_ENTRIES`] proves those entries are unchanged.
+    /// #132's new 8x16 sheet moved it again (from `c80498dd...61e72`).
     const PRE_KP028_APEX_KIT: &str =
-        "c80498ddfb9119b52de11f8767394cc0123d8bab4fc226acdc70875082c61e72";
+        "54eeab90cba1b340e4c05b1f87239ad3204a510873b381d9e0d099f135852a8a";
 
     /// `(id, path, sha256)` of every `generate_kit` entry for [`apex`]'s
     /// meta at origin/main cd22feb (before #112 KP-031), captured from the
-    /// `assets.toml` whose SHA-256 was the old `PRE_KP028_APEX_KIT`.
+    /// `assets.toml` whose SHA-256 was the old `PRE_KP028_APEX_KIT`. Only the
+    /// `font_dmd_8x16` hash was updated by #132 (new sheet, was `cfb83d07...155c`);
+    /// the ids, paths, order and every other hash are the pre-#112 values.
     const PRE_KP031_APEX_ENTRIES: &[(&str, &str, &str)] = &[
         (
             "sfx_flipper",
@@ -759,7 +762,7 @@ mod tests {
         (
             "font_dmd_8x16",
             "fonts/dmd_8x16.png",
-            "cfb83d07478136a061cff4c0c7821ce44d571503fa427c69b5bd7d343462155c",
+            "6c5209c9f035152d669ea3279d898df12d2a18ce31a0a5ba88109eb763554662",
         ),
         (
             "img_backglass_base",

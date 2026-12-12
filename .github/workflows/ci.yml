@@ -107,9 +107,13 @@ jobs:
                   *) code=true ;;
                 esac
                 # GPU tests: render/app crates, shaders and the nextest config that schedules
-                # them (its `gpu-serial` group). DOF bridge: its own tree.
+                # them (its `gpu-serial` group), plus what the pin_app GPU tests build their
+                # bundles from: pin_tablegen (the glb), pin_assetgen (the placeholder kit and
+                # playfield art the floor samples) and the table sources (#427 KP-181).
+                # DOF bridge: its own tree.
                 case "$f" in
-                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml) gpu=true ;;
+                  crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
+                  crates/pin_tablegen/* | crates/pin_assetgen/* | tables/*) gpu=true ;;
                 esac
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;
@@ -351,6 +355,10 @@ jobs:
       # (the counterpart of SPIKE_REQUIRE_GPU in spikes.yml).
       WGPU_BACKEND: ${{ matrix.wgpu_backend }}
       PIN_REQUIRE_GPU: "1"
+      # Issue #319: lavapipe offers TIMESTAMP_QUERY; if this leg ever lost it, device_loss_window
+      # would silently run only its no-feature branch, so the feature missing here is a failure.
+      # Not set on the cross-OS GPU job (Metal paravirtual and WARP make no such guarantee).
+      PIN_EXPECT_TIMESTAMP_QUERY: "1"
       # Issue #387 (after #347, #205): the Linux leg ran out of disk after its tests passed.
       # Line-table-only debug info cuts the test binaries and target/ size; backtraces keep
       # file and line.
@@ -441,7 +449,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Issue #433 (KP-185): the cap is 60 min for this main-only job (every other job stays at
+    # <= 45). Cache eviction under the 10 GB repository limit made run 48744893248 cold: 2 min
+    # set-up + 21 min build + ~20 min tests + 5 min save reserve is ~48 min, over 45. At 60 the
+    # cold test step gets ~31 min against ~20 needed (~11 min margin), the job ends near 45 min.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -519,20 +531,22 @@ jobs:
 
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
       # Issue #205: build first (bounded, so a cold build still leaves time to save the cache),
-      # then run the tests with whatever the 45-minute job cap leaves after the save reserve.
+      # then run the tests with whatever the job cap (JOB_TIMEOUT_MIN, equal to timeout-minutes)
+      # leaves after the save reserve.
       # Gate #163 round 13: the build's timeout is min(32, JOB_TIMEOUT_MIN - reserve - elapsed),
       # computed before the build with the same reserve and elapsed formula as the Test-step
       # budget below (keep the two in step), so a timed-out build (which skips the test budget
       # step) still leaves the cache-save reserve inside the job cap whatever the set-up time.
       # Issue #220: the cache-miss reserve is 5 min (about 3x the measured 1.2-1.5 min save of
-      # a ~630 MB cache), down from 8, so a cold run (~23 min build) leaves ~16 min for the tests.
+      # a ~630 MB cache), down from 8. Issue #433: with the 60-min cap a cold run (~21 min build,
+      # test step at ~24 min elapsed) leaves ~31 min for the ~20 min cold test run.
       - name: Build-step budget
         id: build_budget
         if: runner.os != 'Linux'
         shell: bash
         env:
           JOB_START: ${{ steps.start.outputs.epoch }}
-          JOB_TIMEOUT_MIN: "45"
+          JOB_TIMEOUT_MIN: "60"
           CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           MAX_BUILD_MIN: "32"
         run: |
@@ -561,7 +575,7 @@ jobs:
       # skipped). Only main runs save (save-if). A timed-out step fails the job but the
       # cache is still saved (cache-on-failure), so the next run is warm. The reserve is never
       # reduced: when fewer than MIN_TEST_MIN minutes remain for the tests (the test run needs
-      # roughly 15 minutes, so below MIN_TEST_MIN it cannot finish), this step fails the job
+      # 15-20 minutes, issue #433, so below MIN_TEST_MIN it cannot finish), this step fails the job
       # before the test step, which then does not run, and the rust-cache post-step still saves.
       - name: Test-step budget
         id: budget
@@ -569,7 +583,7 @@ jobs:
         shell: bash
         env:
           JOB_START: ${{ steps.start.outputs.epoch }}
-          JOB_TIMEOUT_MIN: "45"
+          JOB_TIMEOUT_MIN: "60"
           CACHE_HIT: ${{ steps.rust-cache.outputs.cache-hit }}
           MIN_TEST_MIN: "10"
         run: |
@@ -1040,11 +1054,15 @@ jobs:
           if-no-files-found: warn
 
   # Line coverage for the GPU-free crates (gate step 4). Non-gating for now: prints one table per
-  # crate. A per-crate matrix: one instrumented run over all seven crates took 37-41 minutes
-  # against a 45-minute cap (issue #244), so each leg builds and tests a single crate.
+  # leg. A per-crate matrix: one instrumented run over all seven crates took 37-41 minutes
+  # against a 45-minute cap (issue #244), so each leg builds and tests a single crate. pin_sim
+  # alone ran 22-27 minutes (issue #379), so it is split in two legs with disjoint, explicit
+  # `--test` selections: `pin_sim-slow` (the two longest soak targets) and `pin_sim-rest` (the lib
+  # and bin unit tests plus every other target). cargo has no exclude-test flag, so every target is
+  # listed; spec_ci checks the legs together cover each `crates/pin_sim/tests/*.rs` exactly once.
   # Like core-tests, no SDL/X11 packages are installed.
   coverage:
-    name: coverage (${{ matrix.crate }}, non-gating)
+    name: coverage (${{ matrix.leg || matrix.crate }}, non-gating)
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ubuntu-latest
@@ -1053,7 +1071,74 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        crate: [pin_core, pin_physics, pin_input, pin_script, pin_assets, pin_tablegen, pin_sim]
+        crate: [pin_core, pin_physics, pin_input, pin_script, pin_assets, pin_tablegen]
+        include:
+          - crate: pin_sim
+            leg: pin_sim-slow
+            select: >-
+              --test drop_reset_escape
+              --test autoplay_fixtures
+          - crate: pin_sim
+            leg: pin_sim-rest
+            select: >-
+              --lib
+              --bin pin_sim
+              --test a1_gate_verdict
+              --test accessors_tick_outputs
+              --test autoplay_alloc
+              --test autoplay_detectors
+              --test autoplay_determinism
+              --test autoplay_endless
+              --test autoplay_record_game
+              --test autoplay_report
+              --test autoplay_shot_progress
+              --test backbox_colliders
+              --test backbox_colliders_hostile
+              --test captive_ball_publish
+              --test coil_energised_snapshot
+              --test collider_material_extra
+              --test glass_height
+              --test glass_lid
+              --test kp032_attitude_gravity
+              --test kp121_alloc_regression
+              --test kp125_launch_gate
+              --test mech_motion_impl
+              --test mech_motion_impl_alloc
+              --test replay_cli
+              --test replay_determinism
+              --test replay_format
+              --test sim_alloc
+              --test sim_api
+              --test sim_mech_wiring
+              --test sim_tick_order
+              --test spec_2_5_alloc
+              --test spec_2_5_api
+              --test spec_2_5_cli
+              --test spec_2_5_edge
+              --test spec_2_5_props
+              --test spec_2_5_recorder
+              --test spec_2_5_recording_bytes
+              --test spec_2_5_replay
+              --test spec_2_5_script
+              --test spec_2_5_tick_order
+              --test spec_2_9_bot
+              --test spec_2_9_clean
+              --test spec_2_9_defects
+              --test spec_2_9_detectors
+              --test spec_2_9_determinism
+              --test spec_2_9_fixtures
+              --test spec_2_9_report
+              --test spec_2_9_robust
+              --test spec_fix_2_9_bot_timing
+              --test spec_kp007_loader
+              --test spec_kp023_mech_motion
+              --test spec_kp032_attitude_gravity
+              --test spec_kp062_coil_snapshot
+              --test spec_kp067_nan_hash
+              --test spec_kp101_captive_snapshot
+              --test spec_kp125_feature_lab_endless
+              --test spec_kp131_standup_sim
+              --test vuk_remove_ball
     env:
       SDL_VIDEO_DRIVER: dummy
     steps:
@@ -1065,13 +1150,13 @@ jobs:
 
       - uses: Swatinem/rust-cache@v2
         with:
-          key: coverage-${{ matrix.crate }}
+          key: coverage-${{ matrix.leg || matrix.crate }}
           save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - uses: taiki-e/install-action@cargo-llvm-cov
 
       - name: cargo llvm-cov (summary)
-        run: cargo llvm-cov --summary-only -p ${{ matrix.crate }}
+        run: cargo llvm-cov --summary-only -p ${{ matrix.crate }} ${{ matrix.select }}
 
   # Subphase 3.5: the DOF bridge (tools/dof_bridge, .NET 8), a Windows-only companion
   # process. Builds it and runs every test project under tools/dof_bridge/tests/ (Implementer

@@ -117,6 +117,7 @@
 //! ambient occlusion scales the same ambient term as the occlusion texture.
 
 mod cluster;
+mod external_texture;
 mod light;
 mod material;
 pub mod math;
