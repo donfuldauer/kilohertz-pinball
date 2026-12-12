@@ -1,14 +1,15 @@
-# Apex Circuit playfield glass (copied from the grey box, docs/DECISIONS.md
-# "a1-glass-height — grey-box walls to the glass"). pin_sim reads this
-# optional bundle file (pin_core GlassManifest, CR-007); height is the glass
-# underside above the playfield surface, mm, and must be at least the table
-# geometry's max z.
+# Apex Circuit playfield glass (#118 KP-037, REQ-VIS-006, REQ-CAB-005).
+# pin_sim reads this optional bundle file (pin_core GlassManifest, CR-007);
+# height is the glass underside above the playfield surface, mm, and must be
+# at least the table geometry's max z.
 #
-# Seal rule: a wall seals against the glass only if glass underside minus
-# wall top is under one ball diameter (27 mm). Here 112 - 90 (layout.toml
-# wall_height) = 22 mm, so a ball in the air cannot cross a wall or post.
-# The glass also sits 52 mm above the ramp-top deck covers (z 60, the
-# highest deck), at least a ball diameter + 3 mm (30 mm), so a ball resting
-# on a cover (top at 87 mm) still has 25 mm to the glass and moves freely.
+# v2: walls and guides inside the cabinet are 35 mm tall (layout.toml
+# wall_height) and no longer seal against the glass (the old 90 mm walls
+# under a 112 mm glass did). Only the cabinet's outer wall (layout walls[0],
+# table.toml part `cabinet_wall`) rises to the glass. The tallest geometry is
+# the deck rails on the upper deck (30 + 35 = 65 mm) and the clear covers
+# over the top of the wire and the deck (z 60); 90 mm leaves a ball diameter
+# plus 1 mm (the clearance validator's headroom, 28 mm) over a cover, so a
+# ball that ever got onto one moves freely.
 schema_version = 1
-height = 112.0
+height = 90.0

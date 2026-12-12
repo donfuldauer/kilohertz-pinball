@@ -155,7 +155,7 @@ fn every_switch_closes_from_ball_contact() {
 
         // Right orbit: up the corridor into the shooter-lane top, through
         // the magnet pair.
-        let (a, b) = steel(&mut s, (395.0, 680.0), [0.6, 1.6, 0.0], 1500);
+        let (a, b) = steel(&mut s, (395.0, 700.0), [0.2, 1.8, 0.0], 1500);
         assert!(delta(&a, &b, "right_orbit_entry") >= 1, "right orbit entry");
         assert!(
             delta(&a, &b, "magnet_opto") >= 1,
@@ -163,12 +163,12 @@ fn every_switch_closes_from_ball_contact() {
         );
 
         // Ramp: entry and made (layers 0 -> 2 -> 1).
-        let (a, b) = steel(&mut s, (420.0, 330.0), [0.0, 2.3, 0.0], 1500);
+        let (a, b) = steel(&mut s, (445.0, 450.0), [0.0, 2.3, 0.0], 1500);
         assert!(delta(&a, &b, "ramp_entry") >= 1);
         assert_eq!(delta(&a, &b, "ramp_made"), 1);
 
         // Top lanes: a ball rolling down each lane.
-        for (name, x) in [("lane_1", 300.0), ("lane_2", 340.0), ("lane_3", 380.0)] {
+        for (name, x) in [("lane_1", 280.0), ("lane_2", 320.0), ("lane_3", 360.0)] {
             let (a, b) = steel(&mut s, (x, 952.0), [0.0, -0.3, 0.0], 200);
             assert_eq!(delta(&a, &b, name), 1, "{name}");
         }
@@ -176,7 +176,7 @@ fn every_switch_closes_from_ball_contact() {
         // Inlanes: a ball rolling down each inlane.
         let (a, b) = steel(&mut s, (60.0, 300.0), [0.5, -0.5, 0.0], 300);
         assert!(delta(&a, &b, "left_inlane") >= 1, "left inlane");
-        let (a, b) = steel(&mut s, (430.0, 300.0), [-0.4, -0.6, 0.0], 300);
+        let (a, b) = steel(&mut s, (410.0, 292.0), [-0.3, -0.45, 0.0], 300);
         assert!(delta(&a, &b, "right_inlane") >= 1, "right inlane");
 
         // Newton ball.
@@ -268,8 +268,8 @@ fn magnet_pair_tells_steel_from_the_powerball() {
         let (a, b) = trial(
             &mut s,
             "standard_steel",
-            (492.0, 860.0),
-            [0.0, 1.2, 0.0],
+            (405.0, 950.0),
+            [0.0, 1.0, 0.0],
             150,
         );
         assert_eq!(
@@ -279,8 +279,8 @@ fn magnet_pair_tells_steel_from_the_powerball() {
         let (a, b) = trial(
             &mut s,
             "ceramic_powerball",
-            (492.0, 860.0),
-            [0.0, 1.2, 0.0],
+            (405.0, 950.0),
+            [0.0, 1.0, 0.0],
             150,
         );
         assert_eq!(
