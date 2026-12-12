@@ -39,6 +39,12 @@ up beside the ramp to y 799. The side rails and the layer-2 floor sit
 around the ramp (x 402..448), and the deck's top-right corner is cut 10 mm
 inside the corner wall.
 
+Cabinet: `cabinet.toml` selects the shipped `classic_standard` preset and
+overrides nothing, so the grey box keeps that body style's 514 x 1070 mm
+playfield and sits in the cabinet (body, legs, lockdown bar, backbox) in the
+app. Default levelers give a 6.5° pitch and no roll, which agrees with
+`meta.pitch_deg = 6.5`.
+
 Only the sources live here; the generated `playfield.glb`, the merged
 `table.toml` and the placeholder art and sounds are build output and are not
 committed.
@@ -47,6 +53,7 @@ committed.
 | --- | --- |
 | `layout.toml` | `pin_tablegen` layout: walls, orbit lane, ramp, upper deck |
 | `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm walls; DECISIONS "a1-glass-height — grey-box walls to the glass") |
+| `cabinet.toml` | the cabinet: preset `classic_standard`, no overrides |
 | `table.toml` | base manifest: switches, coils, flippers, mechs, magnet, ramp spline, layer transitions, dispenser, shots, modes, sounds, scenes |
 | `rules.lua` | rules (integer only): attract → 3-ball game → game over |
 | `backglass.toml` | placeholder translite and a 128 × 32 orange DMD |
@@ -62,7 +69,7 @@ tables/greybox/build.sh target/greybox-bundle
 ```
 
 It runs `pin_tablegen` (layout → `playfield.glb` + merged `table.toml`),
-copies the rules, backglass, layout, glass and scenes, runs `pin_assetgen` (the 4.6
+copies the rules, backglass, layout, glass, cabinet and scenes, runs `pin_assetgen` (the 4.6
 placeholder kit: sounds, fonts, backglass art; title "Grey Box", the table's
 palette, seed 0) and finally `pin_tablegen validate` (ball clearances). The
 tests build the same bundle with `build_greybox_bundle(out_dir)` in
