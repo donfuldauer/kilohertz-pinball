@@ -123,10 +123,17 @@ jobs:
   # of passing vacuously. scripts/validation/vk_validation_check.sh <log>:
   # 0 clean, 1 validation error (lines printed), 2 missing / empty log,
   # 3 layer not loaded; any non-zero exit fails the step, as does a failing
-  # target. DECISIONS "#312 KP-141 — CI validation-layer job".
+  # target. DECISIONS "#312 KP-141 — CI validation-layer job". The scanner
+  # allow-lists exactly one upstream false positive,
+  # VUID-StandaloneSpirv-None-10684 / MessageID 0xb210f7c2 (naga decorations,
+  # gfx-rs/wgpu#7696), and prints how many lines it dropped; every other
+  # message still fails. DECISIONS "#312 KP-141 — Allow-list
+  # VUID-StandaloneSpirv-None-10684 in the validation-log scanner".
   vulkan-validation:
     name: windowed targets under the Vulkan validation layer (linux, lavapipe)
-    runs-on: ubuntu-latest
+    # Pinned: the validation layer version (26.04: 1.4.341) is part of what
+    # this check measures; bump it deliberately, not with ubuntu-latest.
+    runs-on: ubuntu-26.04
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -147,6 +154,7 @@ jobs:
             libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
             libasound2-dev libpulse-dev
           ls /usr/share/vulkan/explicit_layer.d/
+          dpkg -s vulkan-validationlayers | grep -E '^(Package|Version):'
 
       - name: Build the windowed GPU targets
         run: |

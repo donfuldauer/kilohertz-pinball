@@ -8,6 +8,7 @@
 #
 # Exit codes:
 #   0  the layer loaded and the log has no error-level validation message
+#      other than the one allow-listed upstream message (see below)
 #   1  at least one error-level validation message; every offending line is
 #      printed to stdout with one line of context before and after it
 #   2  the log file is missing, unreadable, not a regular file, or empty
@@ -46,6 +47,28 @@
 #
 # Layer-loaded markers: "VK_LAYER_KHRONOS_validation", "Validation Layer",
 # or any "Validation <level>" layer message of any level.
+#
+# Allow-list (exactly one upstream false positive):
+# A line carrying BOTH the fixed strings "VUID-StandaloneSpirv-None-10684" and
+# "0xb210f7c2" is dropped before error matching and counted; the count is
+# printed on every exit path that reaches the end (exit 0 and exit 1). Reason:
+# naga 30.0.1's SPIR-V backend writes Offset/ArrayStride decorations on every
+# struct and array type and reuses those types for Function/Private variables,
+# which rule 10684 (newer layers) rejects at vkCreateShaderModule. It also
+# fires for egui-wgpu 0.37.0's own shader, so it cannot be fixed in our WGSL.
+# wgpu-hal-30.0.1/src/vulkan/instance.rs:73-80 silences the same VUID /
+# MessageID in its own messenger (gfx-rs/wgpu#7696); this job sets
+# WGPU_VALIDATION=0, so the layer's default messenger prints it. Layer 1.4.341
+# format (message text on the FOLLOWING lines, no "msgNum:" prefix):
+#   Validation Error: [ VUID-StandaloneSpirv-None-10684 ] | MessageID = 0xb210f7c2
+#   vkCreateShaderModule(): pCreateInfo->pCode (spirv-val produced an error):
+#   Invalid explicit layout decorations on type for operand ... Function storage class ...
+# (1.3.275 has no such check; its messages use the "<id>(ERROR / SPEC): msgNum:"
+# form above.) Allow-listed lines are ignored for the layer-loaded marker check
+# too (the line itself contains "Validation Error:"), so a log holding only
+# such lines still exits 3. Line numbers of real errors keep the original log
+# numbering. REMOVAL: once a wgpu release that includes gfx-rs/wgpu#11173 or
+# gfx-rs/wgpu#11034 is adopted, delete this allow-list and its self-tests.
 #
 # The log is untrusted text: nothing in it is executed, every variable is
 # quoted, and non-printable bytes (CR from CRLF logs, NUL, escape sequences)
@@ -91,12 +114,34 @@ error_re="$error_re|ERROR[^A-Za-z]*UNASSIGNED-CoreValidation-|UNASSIGNED-CoreVal
 error_re="$error_re|^[[:space:]]*ERROR[[:space:]]*:[[:space:]]*\\[?[[:space:]]*VALIDATION"
 error_re="$error_re|\\(ERROR / [A-Z]+\\):[[:space:]]*msgNum:"
 
+# Allow-listed upstream false positive (see header): original line numbers,
+# "N:text" as printed by grep -n.
+allow_tok1='VUID-StandaloneSpirv-None-10684'
+allow_tok2='0xb210f7c2'
+allow_lines=$(clean | LC_ALL=C grep -n -F -e "$allow_tok1" | LC_ALL=C grep -F -e "$allow_tok2")
+allow_nums=$(printf '%s\n' "$allow_lines" | LC_ALL=C sed -n 's/^\([0-9][0-9]*\):.*/\1/p')
+allow_count=0
+if [ -n "$allow_nums" ]; then
+    allow_count=$(printf '%s\n' "$allow_nums" | LC_ALL=C grep -c -E '^[0-9]+$')
+fi
+report_allowed() {
+    if [ "$allow_count" -gt 0 ]; then
+        echo "vk_validation_check: allow-listed $allow_count message(s) VUID-StandaloneSpirv-None-10684 / 0xb210f7c2 (upstream gfx-rs/wgpu#7696: naga writes Offset/ArrayStride on Function/Private variables; wgpu-hal silences the same message; remove once a wgpu release includes gfx-rs/wgpu#11173)"
+    fi
+}
+
 # Line numbers of error-level lines (warning/info lines excluded unless they
 # also say "Validation Error").
 error_lines=$(clean | LC_ALL=C grep -n -E -e "$error_re" \
     | LC_ALL=C grep -v -E -e "^[0-9]+:.*($nonerror_level)" ; \
     clean | LC_ALL=C grep -n -E -e "$nonerror_level" \
     | LC_ALL=C grep -E -e '[Vv][Aa][Ll][Ii][Dd][Aa][Tt][Ii][Oo][Nn][[:space:]]+[Ee][Rr][Rr][Oo][Rr]')
+# Drop the allow-listed lines by number (original numbering is kept).
+if [ -n "$error_lines" ] && [ "$allow_count" -gt 0 ]; then
+    error_lines=$(printf '%s\n' "$error_lines" | LC_ALL=C awk -v list="$(printf '%s\n' "$allow_nums" | tr '\n' ' ')" '
+        BEGIN { n = split(list, a, " "); for (i = 1; i <= n; i++) if (a[i] != "") skip[a[i] + 0] = 1 }
+        { split($0, f, ":"); if (!((f[1] + 0) in skip)) print }')
+fi
 
 if [ -n "$error_lines" ]; then
     nums=$(printf '%s\n' "$error_lines" | LC_ALL=C sed -n 's/^\([0-9][0-9]*\):.*/\1/p' | sort -n -u)
@@ -122,14 +167,19 @@ if [ -n "$error_lines" ]; then
                 last = to
             }
         }'
+    report_allowed
     exit 1
 fi
 
 marker_re='VK_LAYER_KHRONOS_validation|Validation Layer|Validation (Error|Warning|Performance Warning|Perf Warning|Information|Info|Verbose)[[:space:]]*:'
-if ! clean | LC_ALL=C grep -q -i -E -e "$marker_re"; then
+# Allow-listed lines are removed first: they contain "Validation Error:".
+if ! clean | LC_ALL=C awk -v t1="$allow_tok1" -v t2="$allow_tok2" '!(index($0, t1) && index($0, t2))' \
+    | LC_ALL=C grep -q -i -E -e "$marker_re"; then
     echo "vk_validation_check: no error-level message, but '$log' shows no sign that the Vulkan validation layer loaded (expected VK_LAYER_KHRONOS_validation, 'Validation Layer' or a layer message); refusing to pass vacuously" >&2
+    report_allowed
     exit 3
 fi
 
+report_allowed
 echo "vk_validation_check: '$log': validation layer loaded, no error-level message"
 exit 0

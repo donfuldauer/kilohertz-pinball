@@ -25,10 +25,10 @@
 //! Dropping a configured surface also waits for idle, so the render thread
 //! retires a table presenter through `AppSurfaces::into_sources` (which
 //! joins every presenter thread before any surface drops) rather than by
-//! dropping it (`threads.rs`). Not yet covered (requests to their owners,
-//! DECISIONS "#312 KP-141 — gpu_lock discipline"): the render thread's own
-//! present of a direct surface and the slot-order surface drops of
-//! `AppSurfaces`' `Drop` (`present.rs`).
+//! dropping it (`threads.rs`). The render thread's own present of a direct
+//! surface now runs under `gpu_lock`, and `AppSurfaces` retires its
+//! presenters before its surfaces drop (`present.rs`, #430; DECISIONS
+//! "#312 KP-141 — gpu_lock note superseded by #430").
 //!
 //! Lock rule: `gpu_lock` is a leaf. While holding it, take no other
 //! application lock (hand-off, hand-back slot, stats) and never block on a

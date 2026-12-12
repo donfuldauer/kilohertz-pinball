@@ -113,6 +113,42 @@ run_case "messenger '(ERROR / SPEC): msgNum:' severity -> 1" 1 "$tmp/messenger_s
 grep -v -E 'SYNC-HAZARD|Objects: 1|name: NULL' "$fx/sync_hazard.log" > "$tmp/sync_removed.log"
 run_case "sync fixture with the message removed -> 0" 0 "$tmp/sync_removed.log"
 
+# --- allow-listed upstream false positive VUID-StandaloneSpirv-None-10684 /
+# 0xb210f7c2 (layer 1.4.341 format; DECISIONS "#312 KP-141 — Allow-list ...") ---
+run_case "10684 block x3 plus layer marker -> 0, count printed" 0 "$fx/spirv_10684.log" "allow-listed 3"
+
+marker='INFO | LAYER:      Insert instance layer "VK_LAYER_KHRONOS_validation" (libVkLayer_khronos_validation.so)'
+{
+    cat "$fx/spirv_10684.log"
+    echo "Validation Error: [ VUID-vkCmdDraw-None-02859 ] | MessageID = 0x1234 | other error"
+} > "$tmp/10684_plus_other.log"
+run_case "10684 plus another Validation Error -> 1" 1 "$tmp/10684_plus_other.log" "VUID-vkCmdDraw-None-02859"
+grep -E '^>' "$tmp/out" > "$tmp/marked" || true
+if [ -s "$tmp/marked" ] && ! grep -F -q -e 'StandaloneSpirv' "$tmp/marked" \
+    && grep -F -q -e 'VUID-vkCmdDraw-None-02859' "$tmp/marked"; then
+    pass=$((pass + 1))
+    echo "PASS only the other error is marked with '>'"
+else
+    fail=$((fail + 1))
+    echo "FAIL '>' lines are not exactly the other error"
+    sed 's/^/    marked| /' "$tmp/marked"
+fi
+
+grep -v -F -e 'VK_LAYER_KHRONOS_validation' "$fx/spirv_10684.log" | grep -v -F -e 'device_loss_window' > "$tmp/10684_nomarker.log"
+printf '%s\n' 'Validation Error: [ VUID-StandaloneSpirv-None-10684 ] | MessageID = 0xb210f7c2' > "$tmp/10684_only.log"
+run_case "10684 block without any layer marker -> 3" 3 "$tmp/10684_nomarker.log"
+run_case "single 10684 line, no real marker -> 3" 3 "$tmp/10684_only.log"
+
+printf '%s\n' "$marker" 'Validation Error: [ VUID-StandaloneSpirv-None-10684 ] | MessageID = 0x12345678' \
+    > "$tmp/10684_other_id.log"
+run_case "10684 with a different MessageID -> 1" 1 "$tmp/10684_other_id.log" "0x12345678"
+printf '%s\n' "$marker" 'Validation Error: [ VUID-vkCmdDraw-None-02859 ] | MessageID = 0xb210f7c2' \
+    > "$tmp/other_vuid_same_id.log"
+run_case "0xb210f7c2 with a different VUID -> 1" 1 "$tmp/other_vuid_same_id.log" "VUID-vkCmdDraw-None-02859"
+
+awk '{ printf "%s\r\n", $0 }' "$fx/spirv_10684.log" > "$tmp/10684.crlf.log"
+run_case "CRLF 10684 block x3 -> 0, count printed" 0 "$tmp/10684.crlf.log" "allow-listed 3"
+
 # --- untrusted text: shell metacharacters are not executed ---
 # shellcheck disable=SC2016 # the $(...) and backquotes must stay literal
 printf '%s\n' 'Validation Information: [ x ] $(touch '"$tmp"'/pwned) `touch '"$tmp"'/pwned2` ; touch '"$tmp"'/pwned3' \
