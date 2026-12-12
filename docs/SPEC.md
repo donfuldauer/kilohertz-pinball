@@ -702,7 +702,7 @@ The browser build is a `wasm32-unknown-unknown` build of the same engine (D43, D
 
 #### 2. Scripting
 
-The vendored Lua 5.4.9 with KHZ 1–38 is compiled into the engine module; `mlua` and the `pin_script` host code are unchanged. Wasm rules run in `wasmi` 2.0.2 from the load-time-instrumented module (§3.4).
+The vendored Lua 5.4.9 with KHZ 1–38 is compiled into the engine module; `mlua` and the `pin_script` host code are unchanged. Wasm rules run in `wasmi` 2.0.x (the version pinned in `versions.toml`; 2.0.3 or later, since 2.0.0–2.0.2 were yanked upstream) from the load-time-instrumented module (§3.4).
 
 - **REQ-WEB-005** Lua runs from the vendored Lua with KHZ 1–38; the 79-case sandbox corpus, the 13 audit probes and the budget-edge probe give the same lines as native.
 - **REQ-WEB-006** Wasm rules run in wasmi from the instrumented module; the 82-line adversarial corpus, per-callback fuel and depth limits equal native wasmtime running the same module.
@@ -955,12 +955,20 @@ Appendix F the table-design and visual rules these requirements point to.
 
 - **REQ-FEEL-001** Flipper and mechanism defaults sit in the middle of the Appendix C feel windows,
   not at their edges: a full shot from a cradled standard ball leaves at 5.0 ± 0.5 m/s for
-  contacts between 35 % and 85 % of the bat (it measured 3.2–3.7 m/s at 35–85 % in Wave 4, at the
-  floor of the 3–7 m/s window); stroke time stays inside 20–35 ms; bumper and slingshot exit
+  contacts between 50 % and 70 % of the bat and at least 4.0 m/s for contacts between 35 % and
+  85 % (it measured 3.2–3.7 m/s at 35–85 % in Wave 4, at the floor of the 3–7 m/s window; the
+  first target, 5.0 ± 0.5 m/s at every contact from 35 % to 85 %, cannot be met by any flipper
+  model whose spread between contacts exceeds 1 m/s, KP-007); stroke time stays inside 20–35 ms; bumper and slingshot exit
   medians in play lie between 2.2 and 3.3 m/s. The coil rise and fall time constants become
   Appendix C tunables with bounds. Retuning is data-only (`physics_defaults.toml`) and changes
   simulation output for every table (very-high blast radius): the unit re-baselines replay
-  digests and re-runs Gates A1 and A2. Final acceptance may retune within the bounds.
+  digests and re-runs Gates A1 and A2. The retune may change the flipper model (coil, EOS hold,
+  held-bat response) before the data. When flipper defaults change, the Subphase 2.3 and 2.6
+  criteria tests may re-baseline their measured numbers (exit speeds, convergence errors and
+  their tolerances) once, in the retuning unit, with old and new values recorded in DECISIONS.md;
+  their qualitative criteria stay as written (shot spread monotone in the contact point, the dead
+  spot an interior minimum, convergence to the straight capsule as the arc radius grows, the
+  held-flipper drop catch). Final acceptance may retune within the bounds.
 - **REQ-FEEL-002** The physics checks that showed the solver correct stay in CI as regressions:
   deck acceleration within 0.1 % of 5/7·g·(sin θ − c cos θ); slide-to-roll time within 5 % of
   2v/(7 μ g cos θ); normal restitution within ±0.005 of the material-pair table for approaches of
@@ -1138,7 +1146,7 @@ contents = ["standard_steel", "standard_steel", "standard_steel", "standard_stee
 
 [[mechs]]
 id = "bumper_1"
-kind = "bumper"      # bumper | sling | drop_target | spinner | vuk | plunger | kickback | diverter | newton_ball | gate
+kind = "bumper"      # bumper | sling | drop_target | standup_target | spinner | vuk | plunger | kickback | diverter | newton_ball | gate
 coil = "bumper_1_coil"
 switch = "bumper_1_ring"
 position = [260.0, 820.0, 0.0]
@@ -1170,14 +1178,18 @@ rom_name = "apexcircuit"
 map = [ { coil = "left_flipper_coil", type = "S", number = 1 } ]
 ```
 
-**Dynamic mesh slot convention (REQ-VIS-002).** `FrameStateSnapshot::dynamic_meshes[i]` is the
-world transform of the moving part of the i-th `[[mechs]]` entry in `table.toml` order.
+**Dynamic mesh slot convention (REQ-VIS-002).** `FrameStateSnapshot::dynamic_meshes[i]` is a
+transform in world axes (metres, radians) applied to the rest pose of the moving part of the i-th
+`[[mechs]]` entry in `table.toml` order; per kind below, its translation is either an absolute
+position (a pivot or hinge, or a full transform) or an offset from the rest or home pose, and the
+per-kind rule wins. The simulation publishes the slots (KP-023, #103).
 `dynamic_mesh_count` is the number of mechs published, at most 64; a table with more than 64
 mechs has its extra mechs unpublished (drawn at rest). Every mech has exactly one slot, so there
-are no gaps. Slot data is world space, SI (metres, radians), quaternion `[x, y, z, w]`. Meaning
+are no gaps. Slot data is in world axes, SI (metres, radians), quaternion `[x, y, z, w]`. Meaning
 per kind:
 
 - `drop_target`: translation along the playfield normal (z) = height above its raised position (0 = up, negative = dropped by that depth); orientation identity.
+- `standup_target`: identity (the face never moves); the slot stays occupied so indices line up.
 - `sling` and `kickback` (arm, slider): translation of the kicker arm along its kick axis from home, metres; the axis is the mech's `angle_deg`.
 - `spinner`: orientation = rotation of the flap about its pivot axis (angle encoded in the quaternion); translation = pivot.
 - `gate` and `diverter`: orientation = angle about the hinge; translation = hinge position.
@@ -1315,8 +1327,8 @@ rail_colour = "#101010"
 ```
 
 - The file is optional. When it is absent, the table gets the `classic_standard` preset (REQ-CAB-004). Lengths are mm, angles degrees; unknown keys, a `schema_version` other than 1 and non-finite numbers are errors.
-- Frames (REQ-BUILD-002). Cabinet frame: `x` across from the body centreline (player's right positive), `y` along the cabinet from the body's front face (`y = 0`, player side) toward the rear (backbox), `z` up. Parts fixed to the body store `z` as the height above the body bottom; their height above the floor is that plus the body bottom's height, which the legs give (body bottom = mean effective leg length of the front or rear pair − `body.leg_overlap`, linear in `y` between the leg centrelines). Playfield frame: Appendix A's (`x` across from the playfield's left edge, `y` up the table from its front edge, `z` up from the surface). The playfield origin (front-left corner of the surface) is at cabinet `(mount.offset_x − playfield width / 2, mount.inset, mount.height)`.
-- `preset`: `classic_standard`, `classic_widebody` or `modern_standard` (Appendix E; shipped as data in `crates/pin_core/data/cabinet_presets.toml`). Every key the file states replaces the preset's value, field by field inside nested tables; every other key keeps the preset value. `[legs.default]` applies to all four legs and a per-leg table (`[legs.front_left]`, `[legs.front_right]`, `[legs.rear_left]`, `[legs.rear_right]`) beats it. `[art]` entries add to the preset's; `backbox.grilles` given in the file replaces the whole list. An unknown preset is an error naming `preset`. Without `preset` the file must state every key; the first missing one is an error naming it.
+- Frames (REQ-BUILD-002). Cabinet frame: `x` across from the body centreline (player's right positive), `y` along the cabinet from the body's front face (`y = 0`, player side) toward the rear (backbox), `z` up. Parts fixed to the body store `z` as the height above the body bottom; their height above the floor is that plus the body bottom's height at that point, which the legs give. The body bottom is a plane: through the mean of the four body-bottom points at the leg centrelines (each leg's centre at the height of its effective length less `body.leg_overlap`), with the REQ-CAB-008 body pitch along `y` and body roll along `x` (slopes `(R − F) / Sy` and `(Rt − L) / Sx`). It is defined whether or not the four points are coplanar (the body is rigid, so legs that are not coplanar leave it rocking on three; the mean plane is the rule); with equal left and right legs its height is linear in `y` only and equals the mean effective length of the front or rear pair − `body.leg_overlap` at the leg centrelines. Playfield frame: Appendix A's (`x` across from the playfield's left edge, `y` up the table from its front edge, `z` up from the surface). The playfield origin (front-left corner of the surface) is at cabinet `(mount.offset_x − playfield width / 2, mount.inset, mount.height)`.
+- `preset`: `classic_standard`, `classic_widebody` or `modern_standard` (Appendix E; shipped as data in `crates/pin_core/data/cabinet_presets.toml`). Every key the file states replaces the preset's value, field by field inside nested tables; every other key keeps the preset value. `[legs.default]` applies to all four legs and a per-leg table (`[legs.front_left]`, `[legs.front_right]`, `[legs.rear_left]`, `[legs.rear_right]`) beats it. `[art]` entries add to the preset's; `backbox.grilles` given in the file replaces the whole list. An unknown preset is an error naming `preset`. Without `preset` the file must state every key except `[art]`; the first missing one is an error naming it. `[art]` may be omitted; absent means no entries.
 - `[body]`: `width`, `length` (outer, plunger excluded), `front_height`, `rear_height` (side wall height above the body bottom at `y = 0` and at `y = length`; the wall top is linear between them), `wall_thickness`, `leg_overlap` (height of each leg's top above the body bottom, the part bolted alongside the body). `[body.glass_channel]`: `width` (≥ the glass thickness), `depth` (into each side wall, < `wall_thickness`). `[body.lockdown_bar]`: `profile` (`flat` | `rounded`), `height` (bar top above the front wall top), `depth`. `[body.side_rail]`: `profile` (`flat` | `rounded` | `angled`), `width`, `height`.
 - `[legs.<leg>]` (REQ-CAB-007): `length` (without leveler), `material` (`steel` | `aluminium` | `wood`), `finish` (`chrome` | `brushed_steel` | `powder_coat` | `wrinkle` | `painted`), `surface` (`plain` | `ribbed`), `colour` (`"#rrggbb"` sRGB; the tint for chrome and brushed), `bracket` (`corner_plate` | `flush_plate`), `bolt` (`hex` | `carriage` | `button_head`), `corner_inset` (`[across, along]`, the leg centreline's inset from its body corner). `[legs.<leg>.section]`: `shape` (`square` | `round` | `tapered`), `top` (side or diameter at the body end), `bottom` (side at the foot, `tapered` only). `[legs.<leg>.leveler]`: `thread_length`, `thread_diameter`, `extension` (what the leveler adds to the leg now), `extension_min` (fully in), `extension_max` (fully out), `foot_shape` (`flat` | `domed` | `swivel`), `foot_diameter`.
 - `[mount]`: the playfield's mount in the body: `offset_x` (playfield centreline x, 0 = centred), `inset` (y of the playfield's front edge from the body front face), `height` (playfield surface at its front edge above the body bottom), `pitch_deg` (relative to the body, rear up positive), `roll_deg` (relative to the body, right side up positive).
@@ -1513,6 +1525,11 @@ These populate `physics_defaults.toml`. They are engineering starting points, no
 | Rolling resistance coefficient | 0.002 | 0.0005–0.01 |
 | Glo-Ball `magnus_coeff` | $1.0 \times 10^{-5}$ kg | 0–$5 \times 10^{-5}$ |
 | Magnet remanence $\tau$ | 60 ms | 20–200 |
+| Flipper coil rise time constant (`flipper_coil_rise_ms`) | 16 ms | 4–40 |
+| Flipper coil fall time constant (`flipper_coil_fall_ms`) | 2 ms | 0.5–8 |
+
+Stand-up targets (`[[mechs]]` kind `standup_target`) have no defaults table of their own: their
+`length`, `height` and `thickness` default from `[mechs.drop_target]` (25 × 32 × 5 mm).
 
 **Feel windows checked by Gate A1**
 
