@@ -16800,6 +16800,14 @@ Baseline measured before the change (main 17d1a3c, a detached worktree, lavapipe
 **Rationale:** `docs/DEVELOPMENT.md` mandates updating `tests/spec_ci` in the same PR as a workflow change; core-tests job 150469495630 failed on `assert_eq!(jobs.len(), 1)` in `spec_windowed_yml.rs`. `tests/spec_ci` is outside the issue's listed owned paths, so this is recorded as the required exception.
 **Alternatives:** relax `job()` to "first job": rejected, it would silently assert the wrong job. Move the validation job to its own workflow file: rejected, the CI-1 decision keeps it in windowed.yml so it shares the trigger paths and concurrency. Leave the old test: rejected, core-tests stays red.
 
+## #117 KP-036 — Grey box in its cabinet
+
+**Decision:** `tables/greybox/cabinet.toml` states only `schema_version = 1` and `preset = "classic_standard"`. It has no `[mount]`, leveler, `[trim]` or `[art]` overrides. `build.sh` copies it into the bundle. No `[[part_styles]]` or `[[parts]]` entries were added, because `pin_tablegen validate` on the built bundle reports no undrawn collider (REQ-VIS-001), no containment finding (REQ-CAB-005) and no pitch disagreement (REQ-CAB-008) with the cabinet present. `meta.pitch_deg = 6.5` stays: it agrees with the derived 6.5 degrees.
+
+**Rationale:** SPEC Appendix E gives the grey box `classic_standard` and REQ-TBL-001 keeps its Gate A1 geometry, so the file overrides nothing that touches attitude or size. The sim already resolves the same preset when a bundle has no cabinet.toml (#113), so simulation output is unchanged: the built bundle's 10 000-tick `state_hash` is `1ca6bdbb2f9576fe` before and after, and the replay fixture still gives `25097c21c2c3adc1`. The generated cabinet art needs no `[art]` entries because the app picks up the built `art/cabinet/*.png` files by their conventional names (`pin_app` cabinet scene), with the preset needing no `[art]` entry.
+
+**Alternatives:** Adding `[art]` entries or part styles pre-emptively (rejected: nothing requires them and they would widen the diff). Omitting cabinet.toml and relying on the default (rejected: REQ-CAB-006 asks the table to state its preset).
+
 ## Owner rulings — human queue sweep (2026-12-12)
 
 **Decision.** The owner asked for every open `docs/HUMAN_QUEUE.md` item to be settled on the

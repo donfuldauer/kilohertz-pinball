@@ -1,0 +1,9 @@
+# Grey-box cabinet (REQ-CAB-003, REQ-CAB-004, REQ-CAB-006).
+# The grey box uses the shipped `classic_standard` preset (SPEC Appendix E) and
+# keeps that body style's playfield size, 514 x 1070 mm, which layout.toml
+# already has. Levelers stay at their default, so the derived playfield pitch
+# is 6.5 degrees and the roll 0, matching `meta.pitch_deg = 6.5` in table.toml
+# (REQ-CAB-008). Nothing is overridden: no [mount] pitch or roll, no leveler
+# extension change, no [art] entries.
+schema_version = 1
+preset = "classic_standard"
