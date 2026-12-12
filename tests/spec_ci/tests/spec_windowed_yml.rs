@@ -3,6 +3,11 @@
 //! windowed steps and the artifact upload, SPEC §7.5 (REQ-LAT-001 and
 //! REQ-LAT-002 in their CI form). DEVELOPMENT.md: "`tests/spec_ci` asserts
 //! the workflow structure; a workflow change updates it in the same PR."
+//!
+//! The file covers both jobs of `windowed.yml`: `windowed` (the latency
+//! harness) and `vulkan-validation` (#312 KP-141, SPEC §4 Subphase 1.4
+//! deliverable 1, D19: the windowed GPU targets run once under the Khronos
+//! validation layer and fail on any validation error).
 
 use spec_ci::*;
 use yaml_rust2::{Yaml, YamlLoader};
@@ -12,11 +17,15 @@ fn windowed() -> Workflow {
 }
 
 fn job() -> Job {
-    let jobs = windowed().jobs();
-    assert_eq!(jobs.len(), 1, "expected the single `windowed` job");
-    let j = jobs.into_iter().next().unwrap();
-    assert_eq!(j.id, "windowed");
-    j
+    windowed()
+        .job("windowed")
+        .expect("windowed.yml defines the `windowed` job")
+}
+
+fn validation_job() -> Job {
+    windowed()
+        .job("vulkan-validation")
+        .expect("windowed.yml defines the `vulkan-validation` job")
 }
 
 fn root_yaml() -> Yaml {
@@ -248,4 +257,225 @@ fn pr_checks_does_not_need_the_windowed_job() {
         ci.job("windowed").is_none(),
         "ci.yml must not define windowed"
     );
+}
+
+// ---- #312 KP-141: the `vulkan-validation` job (SPEC §4 Subphase 1.4
+// deliverable 1, D19) ----
+
+/// The `vulkan-validation` job as a YAML node.
+fn validation_node() -> Yaml {
+    let root = root_yaml();
+    let n = key(key(&root, "jobs"), "vulkan-validation").clone();
+    assert!(
+        !n.is_badvalue(),
+        "windowed.yml lacks `jobs.vulkan-validation`"
+    );
+    n
+}
+
+/// The steps of the `vulkan-validation` job as YAML nodes.
+fn validation_steps() -> Vec<Yaml> {
+    validation_node()["steps"]
+        .as_vec()
+        .expect("vulkan-validation steps is a list")
+        .clone()
+}
+
+/// The script of the step that runs the scanner.
+fn validation_run_script() -> String {
+    let scripts: Vec<String> = validation_job()
+        .run_scripts()
+        .into_iter()
+        .filter(|s| s.contains("vk_validation_check.sh"))
+        .collect();
+    assert_eq!(
+        scripts.len(),
+        1,
+        "exactly one run step calls scripts/validation/vk_validation_check.sh: {scripts:?}"
+    );
+    scripts.into_iter().next().unwrap()
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the job set of
+/// `windowed.yml` is exactly the latency job and the validation job.
+#[test]
+fn jobs_are_exactly_windowed_and_vulkan_validation() {
+    let mut ids: Vec<String> = windowed().jobs().into_iter().map(|j| j.id).collect();
+    ids.sort();
+    assert_eq!(ids, ["vulkan-validation", "windowed"]);
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: pinned Ubuntu 26.04
+/// runner (the layer version is part of the measurement) and a bounded timeout.
+#[test]
+fn validation_job_runs_on_ubuntu_2604_linux_with_a_timeout() {
+    let j = validation_job();
+    assert!(
+        j.covers(Os::Linux),
+        "vulkan-validation does not run on Linux"
+    );
+    assert_eq!(
+        j.runner_labels(),
+        ["ubuntu-26.04"],
+        "runs-on must be the pinned ubuntu-26.04"
+    );
+    let t = j.timeout_minutes().expect("integer timeout-minutes");
+    assert!((1..=60).contains(&t), "timeout-minutes = {t}");
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the layer, Xvfb and
+/// lavapipe are installed, and the installed layer version is printed.
+#[test]
+fn validation_job_installs_the_layer_and_xvfb() {
+    let scripts = validation_job().run_scripts();
+    let apt: Vec<&String> = scripts
+        .iter()
+        .filter(|s| s.contains("apt-get install"))
+        .collect();
+    assert_eq!(apt.len(), 1, "one apt-get install step: {apt:?}");
+    for pkg in [
+        "vulkan-validationlayers",
+        "xvfb",
+        "mesa-vulkan-drivers",
+        "libvulkan1",
+    ] {
+        assert!(
+            apt[0].split_whitespace().any(|w| w == pkg),
+            "apt install lacks {pkg}: {}",
+            apt[0]
+        );
+    }
+    assert!(
+        scripts
+            .iter()
+            .any(|s| s.contains("dpkg -s vulkan-validationlayers")),
+        "no step prints the layer version with `dpkg -s vulkan-validationlayers`"
+    );
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the exact toolchain pin.
+#[test]
+fn validation_job_toolchain_is_the_exact_pin() {
+    let uses: Vec<String> = validation_job()
+        .uses()
+        .into_iter()
+        .filter(|u| u.starts_with("dtolnay/rust-toolchain@"))
+        .collect();
+    assert_eq!(
+        uses,
+        [format!("dtolnay/rust-toolchain@{}", pinned_toolchain())]
+    );
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: both windowed GPU
+/// targets run with the layer enabled, wgpu's own validation and debug
+/// messenger off (so the layer prints), the loader's layer trace on (the
+/// scanner's no-vacuous-pass marker) and lavapipe forced.
+#[test]
+fn validation_job_runs_both_targets_under_the_layer() {
+    let j = validation_job();
+    let scripts = j.run_scripts();
+    assert!(
+        scripts.iter().any(|s| {
+            s.contains("device_loss_window")
+                && s.contains("presenter_thread_window")
+                && s.contains("--features gpu-tests")
+        }),
+        "no run script runs device_loss_window and presenter_thread_window with --features gpu-tests"
+    );
+    for (k, v) in [
+        ("VK_LOADER_LAYERS_ENABLE", "*validation*"),
+        ("WGPU_VALIDATION", "0"),
+        ("PIN_FORCE_FALLBACK_ADAPTER", "1"),
+        ("WGPU_BACKEND", "vulkan"),
+        ("PIN_REQUIRE_GPU", "1"),
+        ("VK_LOADER_DEBUG", "layer"),
+        ("WGPU_DEBUG", "0"),
+    ] {
+        assert_eq!(
+            j.step_env("vk_validation_check.sh", k).as_deref(),
+            Some(v),
+            "the run step's env {k} must be `{v}`"
+        );
+    }
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: a validation error,
+/// a missing log or a failing target fails the step; nothing swallows it.
+#[test]
+fn validation_job_fails_on_the_scanner_exit() {
+    let script = validation_run_script();
+    assert!(
+        script.contains("vk_validation_check.sh \"$log\""),
+        "the scanner is not given the captured log path: {script}"
+    );
+    assert!(
+        !script.contains("|| true"),
+        "the run step swallows an exit code with `|| true`: {script}"
+    );
+    assert!(
+        script.contains("set -uo pipefail"),
+        "the run step lacks `set -uo pipefail`: {script}"
+    );
+    assert!(
+        script.contains("status=1"),
+        "the run step never records a failure into `status`: {script}"
+    );
+    assert!(
+        script.contains("exit \"$status\""),
+        "the run step does not finish with `exit \"$status\"`: {script}"
+    );
+    let node = validation_node();
+    assert!(
+        node["continue-on-error"].is_badvalue(),
+        "the job has continue-on-error"
+    );
+    for s in validation_steps() {
+        assert!(
+            s["continue-on-error"].is_badvalue(),
+            "a step has continue-on-error: {s:?}"
+        );
+    }
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the logs are
+/// uploaded whatever the outcome.
+#[test]
+fn validation_job_uploads_the_logs_always() {
+    let ups: Vec<Yaml> = validation_steps()
+        .into_iter()
+        .filter(|s| {
+            s["uses"]
+                .as_str()
+                .is_some_and(|u| u.starts_with("actions/upload-artifact@"))
+        })
+        .collect();
+    assert_eq!(ups.len(), 1, "one upload-artifact step");
+    assert_eq!(ups[0]["if"].as_str(), Some("always()"));
+    assert_eq!(
+        ups[0]["with"]["name"].as_str(),
+        Some("vulkan-validation-logs")
+    );
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the job keeps the
+/// workflow's read-only permissions.
+#[test]
+fn validation_job_inherits_read_only_permissions() {
+    assert!(
+        validation_node()["permissions"].is_badvalue(),
+        "the validation job must not set its own permissions"
+    );
+}
+
+/// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the validation job
+/// is separate from the latency harness and does not run its driver.
+#[test]
+fn validation_job_does_not_run_the_latency_driver() {
+    for s in validation_job().run_scripts() {
+        assert!(
+            !s.contains("scripts/windowed/run.sh"),
+            "the validation job runs the latency driver: {s}"
+        );
+    }
 }

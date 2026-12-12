@@ -1,0 +1,44 @@
+running 1 test
+[device_loss_window] predicate self-checks ok
+error: XDG_RUNTIME_DIR is invalid or not set in the environment.
+DRIVER | LAYER:    vkCreateDevice layer callstack setup to:
+DRIVER | LAYER:       <Application>
+DRIVER | LAYER:         ||
+DRIVER | LAYER:       <Loader>
+DRIVER | LAYER:         ||
+DRIVER | LAYER:       <Device>
+DRIVER | LAYER:           Using "llvmpipe (LLVM 20.1.2, 256 bits)" with driver: "libvulkan_lvp.so"
+pin_app: warning: software graphics adapter "llvmpipe (LLVM 20.1.2, 256 bits)": starting with lean quality (MSAA off, bloom off, motion blur off)
+pin_app: render on llvmpipe (LLVM 20.1.2, 256 bits) (Vulkan); PBR table on 1 surface(s): 1 direct / 0 presenter-thread / 0 skipped
+[device_loss_window] warm (562906 polls): StatsSnapshot { sim_ticks: 559, sim_dropped_ticks: 0, render_iterations: 10, render_frames: 10, render_last_tick: 559, render_non_monotonic: 0, render_presented: 10, render_occluded: 0, render_skipped: 0, render_hidden: 0, gpu_ready_ms: Some(258), first_frame_ms: Some(300), close_request ...
+pin_app: GPU device lost (Destroyed); rebuilding
+[device_loss_window] loss 1 counted at render iteration 11, frame 11: StatsSnapshot { sim_ticks: 590, sim_dropped_ticks: 0, render_iterations: 11, render_frames: 11, render_last_tick: 570, render_non_monotonic: 0, render_presented: 11, render_occluded: 0, render_skipped: 0, render_hidden: 0, gpu_ready_ms: Some(258), first_frame_ ...
+pin_app: surface recreated for the rebuild (Vulkan)
+DRIVER | LAYER:    vkCreateDevice layer callstack setup to:
+DRIVER | LAYER:       <Application>
+DRIVER | LAYER:         ||
+DRIVER | LAYER:       <Loader>
+DRIVER | LAYER:         ||
+DRIVER | LAYER:       <Device>
+DRIVER | LAYER:           Using "llvmpipe (LLVM 20.1.2, 256 bits)" with driver: "libvulkan_lvp.so"
+pin_app: warning: software graphics adapter "llvmpipe (LLVM 20.1.2, 256 bits)": starting with lean quality (MSAA off, bloom off, motion blur off)
+pin_app: GPU rebuild attempt 1 of 3: ok
+[device_loss_window] after loss 1 (393005 polls): StatsSnapshot { sim_ticks: 1015, sim_dropped_ticks: 0, render_iterations: 16, render_frames: 16, render_last_tick: 1015, render_non_monotonic: 0, render_presented: 16, render_occluded: 0, render_skipped: 0, render_hidden: 0, gpu_ready_ms: Some(258), first_frame_ms: Some(300), clo ...
+pin_app: GPU device lost (Destroyed); rebuilding[device_loss_window] loss 2 counted at render iteration 17, frame 17: StatsSnapshot { sim_ticks: 1047, sim_dropped_ticks: 0, render_iterations: 17, render_frames: 17, render_last_tick: 1026, render_non_monotonic: 0, render_presented: 17, render_occluded: 0, render_skipped: 0, rende ...
+pin_app: surface recreated for the rebuild (Vulkan)
+DRIVER | LAYER:    vkCreateDevice layer callstack setup to:
+DRIVER | LAYER:       <Application>
+DRIVER | LAYER:         ||
+DRIVER | LAYER:       <Loader>
+DRIVER | LAYER:         ||
+DRIVER | LAYER:       <Device>
+DRIVER | LAYER:           Using "llvmpipe (LLVM 20.1.2, 256 bits)" with driver: "libvulkan_lvp.so"
+pin_app: warning: software graphics adapter "llvmpipe (LLVM 20.1.2, 256 bits)": starting with lean quality (MSAA off, bloom off, motion blur off)
+pin_app: GPU rebuild attempt 1 of 3: ok
+[device_loss_window] after loss 2 (341601 polls): StatsSnapshot { sim_ticks: 1391, sim_dropped_ticks: 0, render_iterations: 22, render_frames: 22, render_last_tick: 1391, render_non_monotonic: 0, render_presented: 22, render_occluded: 0, render_skipped: 0, render_hidden: 0, gpu_ready_ms: Some(258), first_frame_ms: Some(300), clo ...
+[device_loss_window] final stats StatsSnapshot { sim_ticks: 1391, sim_dropped_ticks: 0, render_iterations: 22, render_frames: 22, render_last_tick: 1391, render_non_monotonic: 0, render_presented: 22, render_occluded: 0, render_skipped: 0, render_hidden: 0, gpu_ready_ms: Some(258), first_frame_ms: Some(300), close_requested: fal ...
+[device_loss_window] playfield-only scenario ok
+[device_loss_window] ok
+test device_loss_window ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 7.75s
