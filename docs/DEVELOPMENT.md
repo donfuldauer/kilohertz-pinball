@@ -295,8 +295,15 @@ The render thread (`pin_app::orchestrator::threads`) owns the one wgpu device (S
   losses (playfield-only, presenter-thread backglass and score, debug view). The layer does report
   `SYNC-HAZARD-READ-AFTER-WRITE` (a vertex read after a buffer copy) and, in
   `presenter_thread_window`, one `UNASSIGNED-Threading-MultipleThreads-Write` (`vkDeviceWaitIdle`
-  on the queue while a presenter thread uses it); both also occur without any device loss and are
-  not part of the rebuild.
+  on the queue while a presenter thread uses it); both also occurred without any device loss. Their
+  causes and fixes are in the DECISIONS entries "#312 KP-141 — Root cause of the
+  SYNC-HAZARD-READ-AFTER-WRITE: a validation-layer range error on instance-rate vertex buffers
+  (display quads)" and "#312 KP-141 — gpu_lock discipline: presents under the lock, presenter
+  retired before its surfaces drop" (they land in `docs/DECISIONS.md` with #312; the fixes landed
+  first with #430: display-quad instance padding, presents under the `gpu_lock`, presenter threads
+  joined before an `AppSurfaces` drops its surfaces), and the check runs in the `vulkan-validation`
+  job of `windowed.yml` (also landing with #312). After #430 the layer reports no error-level
+  message on `device_loss_window` and `presenter_thread_window`.
 
 ## Commands
 
