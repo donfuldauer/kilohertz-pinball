@@ -33,7 +33,13 @@ fn defined_functions(bin: &[u8]) -> usize {
 /// / this unit: apex_circuit 20 603 / 26 602 / 27 131, sky_deck 11 811 /
 /// 16 133 / 16 694, feature_lab 15 529 / 21 067 / 21 628 bytes. #132 KP-051
 /// rebuilt apex_circuit (persist key `last_jackpot`): 20 844 / 26 894 /
-/// 27 423 bytes, fuel only re-measured with the #171 rewriter. The bound
+/// 27 423 bytes, fuel only re-measured with the #171 rewriter. #118 KP-037
+/// rebuilt it again (Apex Circuit v2, still 16 defined functions): 23 619 /
+/// 30 514 / 31 043 bytes; fuel only derived as 26 894 + the instrumented
+/// growth (+3 620; the depth additions depend on the function count only,
+/// and #132's measurement found the two growths equal, +292 each), the #171
+/// rewriter not being in the tree (docs/DECISIONS.md "#118 KP-037 — Apex
+/// expectations re-baselined in pin_script and pin_web"). The bound
 /// is the fuel-only size plus 40 bytes per function and 128; one weight per
 /// defined function; the same input gives the same bytes (R3).
 #[test]
@@ -50,7 +56,7 @@ fn production_modules_instrument_req_web_006() {
             out.bytes.len()
         );
         let fuel_only = match table {
-            "apex_circuit" => 26_894,
+            "apex_circuit" => 30_514,
             "sky_deck" => 16_133,
             _ => 21_067,
         };

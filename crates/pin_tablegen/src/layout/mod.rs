@@ -1575,10 +1575,11 @@ mod art_tests {
     /// recorded from origin/main 18d6ef8 before #109 changed the writer.
     /// (A later edit of a table's sources re-records its line.)
     const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
+        // #118 KP-037: re-recorded for the Apex Circuit v2 sources.
         (
             "apex_circuit",
-            "1e0c4df0a4b4fe6d9a083f14d906b0b86a01a8b1712138208fa21fbc4b16abe7",
-            "07a5cb09e0e255b0d0776f580458805eb111b8262c64b71940f7fcde2a2e9874",
+            "66eca12469f3bad1fe27c558643eeb616060258bdb2bc175c46c5936260230e3",
+            "470e6f9ef20c0a694363b7617fbae4b1b3437a923b92cc2e6dafb85a2e6dccfe",
         ),
         (
             "sky_deck",

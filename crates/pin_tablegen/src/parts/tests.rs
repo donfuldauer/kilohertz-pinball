@@ -757,9 +757,10 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
         ),
         (
             "apex_circuit",
-            (152_556, 0x7d13_7017_0a67_6b13),
-            // #132: `last_jackpot` appended to [persist] keys (+16 bytes).
-            Some((15_618, 0x538c_b5f6_b9a6_465b)),
+            // #118 KP-037: the Apex Circuit v2 sources (layout, parts,
+            // cabinet), re-recorded from the unchanged generator.
+            (175_484, 0x0ce3_193a_e7f0_ec8c),
+            Some((21_010, 0x7a9d_c755_48e0_bac1)),
         ),
         (
             "sky_deck",

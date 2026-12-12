@@ -572,9 +572,12 @@ fn req_cab_002_kit_entries_resolve_and_are_stable() {
     assert_eq!(ka.to_toml(&apex()), text);
 }
 
-/// REQ-CAB-002 / D32: `generate_kit` and `generate_kit_for_layout` write the
-/// same eleven files for the same meta and theme; with a `[theme]` title and
-/// motif, the layout kit draws the cabinet art from `effective_theme()`.
+/// REQ-CAB-002 / D32: `generate_kit_for_layout` draws the eleven cabinet
+/// art files from the table's `effective_theme()`. The shipped Apex Circuit
+/// (v2, #118 KP-037) has its own `[theme]` (motif `circuit`, its palette),
+/// so its layout kit's cabinet art is exactly that theme's drawing and
+/// differs from `generate_kit`'s (meta's title and palette, the default
+/// motif); a `[theme]` title and motif added to the table text likewise.
 #[test]
 fn req_cab_002_layout_kit_uses_the_table_theme() {
     let layout = apex_layout();
@@ -582,17 +585,24 @@ fn req_cab_002_layout_kit_uses_the_table_theme() {
     let (g, l) = (temp_dir("g"), temp_dir("l"));
     generate_kit(&apex(), &g).unwrap();
     let kl = generate_kit_for_layout(&apex(), &layout, &table, &l).unwrap();
-    for (id, path) in CABINET_ART {
-        assert_eq!(
-            std::fs::read(g.join(path)).unwrap(),
-            std::fs::read(l.join(path)).unwrap(),
-            "{id}"
-        );
-    }
-    let themed = format!(
-        "{}\n[theme]\ntitle = \"Night Shift\"\nmotif = \"stripes\"\n",
-        apex_table_text()
+    let apex_theme = table.effective_theme();
+    assert_eq!(
+        (apex_theme.title.as_str(), apex_theme.motif.as_str()),
+        ("Apex Circuit", "circuit")
     );
+    let cab = preset(KIT_CABINET_PRESET);
+    for (id, path) in CABINET_ART {
+        let bytes = std::fs::read(l.join(path)).unwrap();
+        assert_eq!(bytes, png(&apex(), &apex_theme, &cab, id), "{id}");
+        assert_ne!(bytes, std::fs::read(g.join(path)).unwrap(), "{id}");
+    }
+    // Another `[theme]` title and motif (the table text has a `[theme]`
+    // since #118: its title and motif lines are replaced).
+    let text = apex_table_text();
+    assert!(text.contains("title = \"Apex Circuit\"") && text.contains("motif = \"circuit\""));
+    let themed = text
+        .replacen("title = \"Apex Circuit\"", "title = \"Night Shift\"", 1)
+        .replacen("motif = \"circuit\"", "motif = \"stripes\"", 1);
     let table2 = TableManifest::from_toml_str(&themed).unwrap();
     let t2 = temp_dir("t2");
     let k2 = generate_kit_for_layout(&apex(), &layout, &table2, &t2).unwrap();

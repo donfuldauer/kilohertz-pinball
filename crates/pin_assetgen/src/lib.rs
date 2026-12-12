@@ -860,9 +860,14 @@ mod tests {
     }
 
     /// REQ-CAB-002 / D32 (#109 KP-028): the layout kit has the same ids,
-    /// paths and order as `generate_kit`; only `img_playfield` differs; the
-    /// manifest hashes are the files' SHA-256; two runs are byte-identical;
-    /// `generate_kit` itself is unchanged.
+    /// paths and order as `generate_kit`; the manifest hashes are the files'
+    /// SHA-256; two runs are byte-identical; `generate_kit` itself is
+    /// unchanged. Besides `img_playfield`, the layout kit's cabinet art
+    /// ([`art::CABINET_ART`]) is drawn with the table's `[theme]` (Apex
+    /// Circuit v2, #118 KP-037: motif `circuit` and its own palette), so it
+    /// is exactly [`art::cabinet_art`] of that theme and differs from
+    /// `generate_kit`'s (meta's title and palette, the default motif); every
+    /// other file is `generate_kit`'s.
     #[test]
     fn req_cab_002_kit_for_layout() {
         let (meta, layout, table) = apex();
@@ -885,14 +890,24 @@ mod tests {
             std::fs::read(b.join(MANIFEST_FILE)).unwrap()
         );
         assert_eq!(KitManifest::read(&a).unwrap(), ka);
+        let theme = table.effective_theme();
+        assert_eq!(theme.motif, "circuit");
+        assert_ne!(theme.palette, meta.palette, "the table's own palette");
+        let cab = pin_core::schema::CabinetGeometry::preset(KIT_CABINET_PRESET).unwrap();
         for e in &ka.entries {
             let bytes = std::fs::read(a.join(&e.path)).unwrap();
             assert_eq!(sha256_hex(&bytes), e.sha256_or_hash, "{}", e.id);
             assert_eq!(bytes, std::fs::read(b.join(&e.path)).unwrap(), "{}", e.id);
-            // The apex theme is meta's title and palette with the default
-            // motif, so the cabinet art is generate_kit's too.
             let same = bytes == std::fs::read(plain.join(&e.path)).unwrap();
-            assert_eq!(same, e.id != "img_playfield", "{}", e.id);
+            let cabinet = art::CABINET_ART.iter().any(|(id, _)| *id == e.id);
+            assert_eq!(same, e.id != "img_playfield" && !cabinet, "{}", e.id);
+            if cabinet {
+                let want = art::cabinet_art(&meta, &theme, &cab, &e.id)
+                    .unwrap()
+                    .to_png()
+                    .unwrap();
+                assert_eq!(bytes, want, "{} drawn with the table theme", e.id);
+            }
         }
         let png = std::fs::read(a.join("art/playfield.png")).unwrap();
         let want = art::playfield_from_layout(&meta, &layout, &table)

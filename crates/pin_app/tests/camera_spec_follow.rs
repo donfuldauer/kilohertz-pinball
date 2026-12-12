@@ -355,15 +355,25 @@ fn captive_paths() -> Vec<([f32; 2], [f32; 2], f32)> {
 }
 
 /// A captive (Newton) ball: its centre lies within 3 mm of a `newton_ball`
-/// mech's path (taken both ways from the mech position, so the direction
-/// convention does not matter). A live ball cannot be there: it would
-/// overlap the captive ball or its channel.
+/// mech's path, along the path from the mech position in the `angle_deg`
+/// direction for `length` (pin_sim's `NewtonBall` path, built one way only,
+/// from the position to `position + direction * length`), and it is moving
+/// along that path (its velocity across the path and up off the playfield
+/// both at most 1e-4 m/s). A live ball crossing the path is not captive
+/// (REQ-CAM-005: the replay follows the lowest *live* ball; DECISIONS.md
+/// "#118 KP-037 — Captive-ball filter of the camera replay tests").
+/// The same rule as `camera_impl_replay.rs`.
 fn is_captive(paths: &[([f32; 2], [f32; 2], f32)], b: &BallState) -> bool {
     paths.iter().any(|(p, d, l)| {
         let r = [b.position_m[0] - p[0], b.position_m[1] - p[1]];
         let along = r[0] * d[0] + r[1] * d[1];
         let across = (r[0] * d[1] - r[1] * d[0]).abs();
-        across <= 0.003 && along.abs() <= l + 0.003
+        let v = b.velocity_m_s;
+        let v_across = (v[0] * d[1] - v[1] * d[0]).abs();
+        across <= 0.003
+            && (-0.003..=l + 0.003).contains(&along)
+            && v_across <= 1e-4
+            && v[2].abs() <= 1e-4
     })
 }
 
@@ -576,6 +586,67 @@ fn req_cam_005_replay_follow_wide_16_9() {
 #[test]
 fn req_cam_005_replay_follow_wide_9_16() {
     replay_check(CameraPreset::FollowWide, 9.0 / 16.0, "9:16");
+}
+
+/// A ball state at `p` (m) moving at `v` (m/s), for the `is_captive` checks.
+fn moving_ball(p: [f32; 3], v: [f32; 3]) -> BallState {
+    BallState {
+        position_m: p,
+        orientation: [0.0, 0.0, 0.0, 1.0],
+        velocity_m_s: v,
+        angular_velocity_rad_s: [0.0; 3],
+        profile: pin_core::ids::ProfileId(0),
+        layer: 0,
+    }
+}
+
+/// REQ-CAM-005 (the replay follows the lowest *live* ball): `is_captive` on
+/// the grey box's Newton mech (position (330, 450) mm, angle 90 degrees,
+/// length 50 mm, as on Apex Circuit). A live ball crossing (330.45, 406.78)
+/// mm at (1.125, -0.585) m/s, 43 mm below the path's start (the Apex v2
+/// replay's tick 14421, which the old both-ways rule dropped), is not
+/// captive; the captive ball at (330, 498.9) mm moving along the path is.
+#[test]
+fn req_cam_005_is_captive_newton_path() {
+    let paths = captive_paths();
+    assert_eq!(paths.len(), 1, "one newton_ball mech: {paths:?}");
+    let (p, d, l) = paths[0];
+    assert!((p[0] - 0.330).abs() < 1e-6 && (p[1] - 0.450).abs() < 1e-6);
+    assert!(d[0].abs() < 1e-6 && (d[1] - 1.0).abs() < 1e-6);
+    assert!((l - 0.050).abs() < 1e-6);
+    let live = moving_ball([0.33045, 0.40678, 0.0135], [1.125, -0.585, 0.0]);
+    assert!(!is_captive(&paths, &live), "a live ball below the path");
+    let captive = moving_ball([0.33, 0.4989, 0.0135], [0.0, -0.067, 0.0]);
+    assert!(is_captive(&paths, &captive), "the Newton ball on its path");
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig { cases: 256, ..ProptestConfig::default() })]
+
+    /// REQ-CAM-005 property of `is_captive` (a numeric helper): on a path
+    /// of random position, direction and length, a ball on the path
+    /// (along 0..=length, within 3 mm across) moving along it is captive;
+    /// the same ball moving across the path, or placed more than 3 mm
+    /// behind the path's start (the old both-ways band), is not.
+    #[test]
+    fn req_cam_005_prop_is_captive_one_way_and_moving_along(
+        px in 0.05f32..0.45, py in 0.05f32..1.0, deg in 0.0f32..360.0,
+        len in 0.02f32..0.08, t in 0.0f32..=1.0, off in -0.0025f32..0.0025,
+        speed in -1.0f32..1.0, cross in 0.01f32..2.0, back in 0.004f32..0.05,
+    ) {
+        let a = deg.to_radians();
+        let d = [a.cos(), a.sin()];
+        let paths = [([px, py], d, len)];
+        let n = [-d[1], d[0]];
+        let along = t * len;
+        let pos = [px + d[0] * along + n[0] * off, py + d[1] * along + n[1] * off, 0.0135];
+        let on = moving_ball(pos, [d[0] * speed, d[1] * speed, 0.0]);
+        prop_assert!(is_captive(&paths, &on));
+        let moving_across = moving_ball(pos, [d[0] * speed + n[0] * cross, d[1] * speed + n[1] * cross, 0.0]);
+        prop_assert!(!is_captive(&paths, &moving_across));
+        let behind = moving_ball([px - d[0] * back, py - d[1] * back, 0.0135], [d[0] * speed, d[1] * speed, 0.0]);
+        prop_assert!(!is_captive(&paths, &behind));
+    }
 }
 
 // ------------------------------------------------------------ property 7b

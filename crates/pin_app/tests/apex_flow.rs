@@ -13,10 +13,12 @@
 //!     shot's first switch closed);
 //!   - F.1 item 2: of the ramp, orbit and right-orbit exits (`orbit_top`,
 //!     `magnet_opto` after `right_orbit_entry`, `ramp_made`, the deck's
-//!     `deck_exit`) none goes down the centre, and at least 95 % of each kind
-//!     are followed by a flipper touch or an inlane rollover before the ball
-//!     drains (the counts per outcome are printed; on seed 1 every ramp and
-//!     deck exit reaches the right inlane or a flipper);
+//!     `deck_exit`) none goes down the centre, and every one (100 %, an
+//!     equality, REQ-TBL-001 / F.1 item 2: "every ramp and orbit returns the
+//!     ball to an inlane or a flipper") is followed by a flipper touch or an
+//!     inlane rollover before the ball drains: none reaches an outlane, the
+//!     drain or "other" (the counts per outcome are printed; a failure lists
+//!     each offending exit with its game, tick and outcome);
 //!   - REQ-TBL-002: the magnet is energised only while its insert
 //!     (`magnet_lamp`) is lit, and never while a ball is on the plunge path
 //!     (the shooter lane);
@@ -205,6 +207,9 @@ struct Stats {
     made: BTreeMap<&'static str, u32>,
     from_flipper: BTreeMap<&'static str, u32>,
     exits: BTreeMap<(&'static str, Outcome), u32>,
+    /// Exits that did not reach a flipper or an inlane: (kind, game, exit
+    /// tick, outcome tick, outcome).
+    bad_exits: Vec<(&'static str, u32, u64, u64, Outcome)>,
     magnet_energised: u32,
     magnet_unlit: u32,
     magnet_on_plunge_path: u32,
@@ -359,6 +364,12 @@ fn observe_game(game: u32, st: &mut Stats) {
             match outcome {
                 Some(o) => {
                     *st.exits.entry((kind, o)).or_default() += 1;
+                    if !matches!(
+                        o,
+                        Outcome::Flipper | Outcome::UpperFlipper | Outcome::Inlane
+                    ) {
+                        st.bad_exits.push((kind, game, t0, now, o));
+                    }
                     false
                 }
                 None => true,
@@ -424,6 +435,15 @@ fn expert_games_observed() {
     for (kind, outcomes) in &per_kind {
         eprintln!("exit {kind}: {outcomes:?}");
     }
+    for (kind, game, t0, t1, o) in &stats.bad_exits {
+        eprintln!("bad exit: {kind} game {game} tick {t0} -> {o:?} at tick {t1}");
+    }
+    assert!(
+        stats.bad_exits.is_empty(),
+        "every ramp and orbit exit must reach an inlane or a flipper (F.1 item 2); \
+         offending exits (kind, game, exit tick, outcome tick, outcome): {:?}",
+        stats.bad_exits
+    );
     for kind in ["left_orbit", "right_orbit", "ramp", "deck_exit"] {
         let o = per_kind
             .get(kind)
@@ -437,8 +457,8 @@ fn expert_games_observed() {
             0,
             "{kind}: an exit went straight down the centre"
         );
-        assert!(
-            good * 100 >= total * 95,
+        assert_eq!(
+            good, total,
             "{kind}: {good} of {total} exits reach a flipper or an inlane"
         );
     }
