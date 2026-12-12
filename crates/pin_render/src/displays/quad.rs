@@ -293,12 +293,163 @@ pub(super) const RING_INITIAL: usize = 256;
 /// Largest instance capacity of an [`InstanceRing`] (1 MiB of instances).
 pub(super) const RING_MAX: usize = 16_384;
 
+/// Fewest instances every instance-rate vertex binding of
+/// [`QuadRenderer::encode`] holds: from the binding's offset to the end of
+/// the bound range, and so to the end of its buffer, there are at least
+/// this many initialised [`QuadInstance`]s (the real ones, then padding
+/// that is never drawn).
+///
+/// Why (#312 / #430 KP-183, SPEC §4 Subphase 1.4 deliverable 1, D19): the
+/// Khronos validation layer 1.3.275 (synchronization validation) sizes the
+/// read of an instance-rate binding as `vertexCount × stride` from the
+/// binding offset (here `6 ×` the instance stride, the quad's six
+/// vertices) instead of the instance range. A draw of fewer than six
+/// instances near the end of a buffer then "reads" past it into
+/// neighbouring suballocations of the same `VkDeviceMemory`, whose earlier
+/// copies and fills were never barriered for a vertex read, and the layer
+/// reports a false `SYNC-HAZARD-READ-AFTER-WRITE`. Reserving and binding
+/// `max(n, 6)` instances keeps that computed read inside the binding.
+/// The draw ranges index only the real instances, so nothing drawn
+/// changes.
+pub(super) const MIN_BOUND_INSTANCES: usize = 6;
+
+/// Instance slots reserved (written and bound) for a list of `n`
+/// instances: `max(n, MIN_BOUND_INSTANCES)` ([`MIN_BOUND_INSTANCES`]).
+pub(super) const fn reserved_slots(n: usize) -> usize {
+    if n < MIN_BOUND_INSTANCES {
+        MIN_BOUND_INSTANCES
+    } else {
+        n
+    }
+}
+
+/// The bytes bound for `slots` instance slots starting at slot `at`.
+pub(super) fn slot_bytes(at: usize, slots: usize) -> (u64, u64) {
+    let size = core::mem::size_of::<QuadInstance>();
+    ((at * size) as u64, ((at + slots) * size) as u64)
+}
+
+/// A list of fewer than [`MIN_BOUND_INSTANCES`] instances followed by
+/// zeroed padding instances (never drawn), on the stack: what the ring
+/// writes for a short list, so every reserved slot is initialised.
+/// `None` when `instances` needs no padding.
+pub(super) fn short_list_block(
+    instances: &[QuadInstance],
+) -> Option<[QuadInstance; MIN_BOUND_INSTANCES]> {
+    if instances.len() >= MIN_BOUND_INSTANCES {
+        return None;
+    }
+    let mut block = [<QuadInstance as bytemuck::Zeroable>::zeroed(); MIN_BOUND_INSTANCES];
+    block[..instances.len()].copy_from_slice(instances);
+    Some(block)
+}
+
+/// The contents of a per-encode ([`Placement::Owned`]) buffer: the
+/// instances, zero-padded to [`reserved_slots`] (a no-op for the lists
+/// that take this path today, which are longer than `RING_MAX / 4`; kept
+/// so the invariant of [`MIN_BOUND_INSTANCES`] holds on both placements).
+pub(super) fn owned_contents(instances: &[QuadInstance]) -> std::borrow::Cow<'_, [QuadInstance]> {
+    match short_list_block(instances) {
+        Some(block) => std::borrow::Cow::Owned(block.to_vec()),
+        None => std::borrow::Cow::Borrowed(instances),
+    }
+}
+
 /// Where an encode's instances are.
 pub(super) enum Placement {
-    /// In the ring buffer, at a byte range.
+    /// In the ring buffer, at a byte range (the reserved slots, padding
+    /// included, [`MIN_BOUND_INSTANCES`]).
     Ring(wgpu::Buffer, u64, u64),
-    /// A per-encode buffer (content beyond the ring's bound).
+    /// A per-encode buffer (content beyond the ring's bound), bound whole.
     Owned(wgpu::Buffer),
+}
+
+/// What [`RingCursor::plan`] decided for one instance list (CPU only).
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub(super) enum RingPlan {
+    /// More than `RING_MAX / 4` instances: a per-encode buffer.
+    Owned,
+    /// Equal to the previous list: bind its slots again, no write.
+    Reuse {
+        /// First slot.
+        at: usize,
+        /// Reserved slots ([`reserved_slots`] of the list length).
+        slots: usize,
+    },
+    /// Write the list (padded) at slot `at`; when `regrow`, into a fresh
+    /// buffer of the cursor's new capacity first.
+    Write {
+        /// First slot.
+        at: usize,
+        /// Reserved slots ([`reserved_slots`] of the list length).
+        slots: usize,
+        /// The buffer must be recreated at [`RingCursor::capacity`].
+        regrow: bool,
+    },
+}
+
+/// The CPU-side bookkeeping of an [`InstanceRing`]: capacity, write head
+/// and the last written list (for the reuse-without-write path). Every
+/// list reserves [`reserved_slots`] slots, so each bound region holds at
+/// least [`MIN_BOUND_INSTANCES`] initialised instances before the
+/// buffer's end, including a reused one.
+pub(super) struct RingCursor {
+    capacity: usize,
+    head: usize,
+    last: Option<(usize, usize)>,
+    last_content: Vec<QuadInstance>,
+}
+
+impl RingCursor {
+    /// A cursor over a ring of [`RING_INITIAL`] instances.
+    pub(super) fn new() -> RingCursor {
+        RingCursor {
+            capacity: RING_INITIAL,
+            head: 0,
+            last: None,
+            last_content: Vec::new(),
+        }
+    }
+
+    /// Instance capacity.
+    pub(super) fn capacity(&self) -> usize {
+        self.capacity
+    }
+
+    /// Plans where `instances` go and advances the cursor. The capacity
+    /// grows (to `4 n` rounded up to a power of two, at most [`RING_MAX`])
+    /// while it holds fewer than four lists of `n`; a list that does not
+    /// fit before the end wraps to slot 0.
+    pub(super) fn plan(&mut self, instances: &[QuadInstance]) -> RingPlan {
+        let n = instances.len();
+        if n > RING_MAX / 4 {
+            return RingPlan::Owned;
+        }
+        let slots = reserved_slots(n);
+        if let Some((at, len)) = self.last
+            && self.last_content.as_slice() == instances
+        {
+            return RingPlan::Reuse {
+                at,
+                slots: reserved_slots(len),
+            };
+        }
+        let mut regrow = false;
+        if self.capacity < 4 * n {
+            self.capacity = (4 * n).next_power_of_two().min(RING_MAX);
+            self.head = 0;
+            regrow = true;
+        }
+        if self.head + slots > self.capacity {
+            self.head = 0;
+        }
+        let at = self.head;
+        self.head += slots;
+        self.last = Some((at, n));
+        self.last_content.clear();
+        self.last_content.extend_from_slice(instances);
+        RingPlan::Write { at, slots, regrow }
+    }
 }
 
 /// Persistent instance storage of a quad compositor: a ring buffer written
@@ -307,13 +458,11 @@ pub(super) enum Placement {
 /// it holds at least four encodes of the largest draw list seen; a list of
 /// more than `RING_MAX / 4` instances (untrusted scene content, D25) uses a
 /// per-encode buffer. An encode whose instances equal the previous one's
-/// reuses that region without writing.
+/// reuses that region without writing. Every region (and an owned buffer)
+/// holds at least [`MIN_BOUND_INSTANCES`] initialised instances.
 pub(super) struct InstanceRing {
     buffer: wgpu::Buffer,
-    capacity: usize,
-    head: usize,
-    last: Option<(usize, usize)>,
-    last_content: Vec<QuadInstance>,
+    cursor: RingCursor,
 }
 
 impl InstanceRing {
@@ -327,18 +476,16 @@ impl InstanceRing {
     }
 
     pub(super) fn new(device: &wgpu::Device) -> InstanceRing {
+        let cursor = RingCursor::new();
         InstanceRing {
-            buffer: Self::create(device, RING_INITIAL),
-            capacity: RING_INITIAL,
-            head: 0,
-            last: None,
-            last_content: Vec::new(),
+            buffer: Self::create(device, cursor.capacity()),
+            cursor,
         }
     }
 
     /// Instance capacity.
     pub(super) fn capacity(&self) -> usize {
-        self.capacity
+        self.cursor.capacity()
     }
 
     pub(super) fn place(
@@ -347,49 +494,32 @@ impl InstanceRing {
         queue: &wgpu::Queue,
         instances: &[QuadInstance],
     ) -> Placement {
-        let size = core::mem::size_of::<QuadInstance>();
-        let n = instances.len();
-        if n > RING_MAX / 4 {
-            return Placement::Owned(device.create_buffer_init(
+        match self.cursor.plan(instances) {
+            RingPlan::Owned => Placement::Owned(device.create_buffer_init(
                 &wgpu::util::BufferInitDescriptor {
                     label: Some("display quads (oversized)"),
-                    contents: bytemuck::cast_slice(instances),
+                    contents: bytemuck::cast_slice(&owned_contents(instances)),
                     usage: wgpu::BufferUsages::VERTEX,
                 },
-            ));
+            )),
+            RingPlan::Reuse { at, slots } => {
+                let (a, z) = slot_bytes(at, slots);
+                Placement::Ring(self.buffer.clone(), a, z)
+            }
+            RingPlan::Write { at, slots, regrow } => {
+                if regrow {
+                    self.buffer = Self::create(device, self.cursor.capacity());
+                }
+                let (a, z) = slot_bytes(at, slots);
+                match short_list_block(instances) {
+                    Some(block) => {
+                        queue.write_buffer(&self.buffer, a, bytemuck::cast_slice(&block));
+                    }
+                    None => queue.write_buffer(&self.buffer, a, bytemuck::cast_slice(instances)),
+                }
+                Placement::Ring(self.buffer.clone(), a, z)
+            }
         }
-        if let Some((at, len)) = self.last
-            && self.last_content.as_slice() == instances
-        {
-            return Placement::Ring(
-                self.buffer.clone(),
-                (at * size) as u64,
-                ((at + len) * size) as u64,
-            );
-        }
-        if self.capacity < 4 * n {
-            self.capacity = (4 * n).next_power_of_two().min(RING_MAX);
-            self.buffer = Self::create(device, self.capacity);
-            self.head = 0;
-        }
-        if self.head + n > self.capacity {
-            self.head = 0;
-        }
-        let at = self.head;
-        queue.write_buffer(
-            &self.buffer,
-            (at * size) as u64,
-            bytemuck::cast_slice(instances),
-        );
-        self.head += n;
-        self.last = Some((at, n));
-        self.last_content.clear();
-        self.last_content.extend_from_slice(instances);
-        Placement::Ring(
-            self.buffer.clone(),
-            (at * size) as u64,
-            ((at + n) * size) as u64,
-        )
     }
 }
 
@@ -1011,4 +1141,218 @@ impl QuadRenderer {
 /// WGSL sources of the display shaders (for naga validation in tests).
 pub(super) fn quad_shader_source() -> String {
     format!("const STROKE_HALF_WIDTH: f32 = {STROKE_HALF_WIDTH:?};\n{OUTPUT_WGSL}\n{QUAD_WGSL}")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    const SIZE: u64 = core::mem::size_of::<QuadInstance>() as u64;
+
+    fn inst(k: usize) -> QuadInstance {
+        let v = k as f32 + 1.0;
+        QuadInstance {
+            rect: [v, v, v + 1.0, v + 1.0],
+            uv: [0.0; 4],
+            color: [1.0; 4],
+            params: [0.0; 4],
+        }
+    }
+
+    fn list(n: usize) -> Vec<QuadInstance> {
+        (0..n).map(inst).collect()
+    }
+
+    /// The bound region of a ring plan: `(at, slots)`.
+    fn region(p: RingPlan) -> (usize, usize) {
+        match p {
+            RingPlan::Reuse { at, slots } | RingPlan::Write { at, slots, .. } => (at, slots),
+            RingPlan::Owned => panic!("a ring placement"),
+        }
+    }
+
+    /// Asserts the #430 binding invariant for a ring region: at least six
+    /// slots from its offset to the end of the bound range and of the
+    /// buffer.
+    fn assert_bound_six(c: &RingCursor, (at, slots): (usize, usize), n: usize) {
+        assert!(
+            slots >= MIN_BOUND_INSTANCES && slots >= n,
+            "{slots} slots for {n}"
+        );
+        assert!(at + slots <= c.capacity(), "region inside the buffer");
+        let (a, z) = slot_bytes(at, slots);
+        assert!(z - a >= 6 * SIZE);
+        assert!(c.capacity() as u64 * SIZE - a >= 6 * SIZE);
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): every list reserves
+    /// `max(n, 6)` slots: 0, 1, 5 → 6; 6 → 6; 7 → 7.
+    #[test]
+    fn reserved_slots_pad_short_lists_to_six() {
+        assert_eq!(MIN_BOUND_INSTANCES, 6);
+        for (n, want) in [(0, 6), (1, 6), (5, 6), (6, 6), (7, 7), (4096, 4096)] {
+            assert_eq!(reserved_slots(n), want, "n = {n}");
+        }
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): slot byte ranges
+    /// are whole instances from the slot offset.
+    #[test]
+    fn slot_bytes_are_instance_strides() {
+        assert_eq!(SIZE, 64);
+        assert_eq!(slot_bytes(0, 6), (0, 6 * 64));
+        assert_eq!(slot_bytes(10, 7), (640, 17 * 64));
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a short list is
+    /// written as six instances, the real ones first and zeroed padding
+    /// after; a list of six or more needs no block.
+    #[test]
+    fn short_lists_are_zero_padded_to_six() {
+        let zero = <QuadInstance as bytemuck::Zeroable>::zeroed();
+        for n in [0, 1, 5] {
+            let l = list(n);
+            let block = short_list_block(&l).expect("padded");
+            assert_eq!(&block[..n], l.as_slice());
+            assert!(block[n..].iter().all(|i| *i == zero), "n = {n}");
+        }
+        assert!(short_list_block(&list(6)).is_none());
+        assert!(short_list_block(&list(7)).is_none());
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): an owned buffer's
+    /// contents hold at least six instances (the real ones unchanged, then
+    /// zeroes); a long list is used as it is, without a copy.
+    #[test]
+    fn owned_contents_hold_at_least_six_instances() {
+        for n in [0, 1, 5, 6, 7] {
+            let l = list(n);
+            let c = owned_contents(&l);
+            assert_eq!(c.len(), reserved_slots(n), "n = {n}");
+            assert_eq!(&c[..n], l.as_slice());
+        }
+        let long = list(RING_MAX / 4 + 1);
+        assert!(matches!(
+            owned_contents(&long),
+            std::borrow::Cow::Borrowed(_)
+        ));
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): consecutive writes
+    /// of 0/1/5/6/7 instances reserve `max(n, 6)` slots each, back to back
+    /// from slot 0, every region binding at least six instances.
+    #[test]
+    fn ring_writes_reserve_six_slots_back_to_back() {
+        let mut c = RingCursor::new();
+        let mut want_at = 0;
+        for n in [1, 5, 6, 7, 0, 2] {
+            let p = c.plan(&list(n));
+            assert!(matches!(p, RingPlan::Write { regrow: false, .. }), "{p:?}");
+            let (at, slots) = region(p);
+            assert_eq!(at, want_at, "n = {n}");
+            assert_eq!(slots, reserved_slots(n));
+            assert_bound_six(&c, (at, slots), n);
+            want_at += slots;
+        }
+        assert_eq!(c.capacity(), RING_INITIAL, "capacity unchanged");
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): a list that would
+    /// leave fewer than six slots before the buffer's end wraps to slot 0,
+    /// so no region (short or long) ends past the buffer.
+    #[test]
+    fn ring_wraps_before_the_end_for_short_lists() {
+        let mut c = RingCursor::new();
+        // Fill with distinct 7-instance lists: 36 × 7 = 252, 4 slots left.
+        let mut used = 0;
+        let mut k = 0;
+        while used + 7 <= RING_INITIAL - 3 {
+            let l: Vec<_> = (0..7).map(|i| inst(k * 7 + i)).collect();
+            used += region(c.plan(&l)).1;
+            k += 1;
+        }
+        assert_eq!(used, RING_INITIAL - 4);
+        // 4 slots left: a 1-instance list needs 6, so it wraps.
+        let (at, slots) = region(c.plan(&list(1)));
+        assert_eq!((at, slots), (0, 6));
+        assert_bound_six(&c, (at, slots), 1);
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): the same list again
+    /// reuses its region without a write, still binding six slots, for
+    /// every length 0/1/5/6/7, including a region that ends at the buffer's
+    /// end.
+    #[test]
+    fn reused_regions_still_bind_six_slots() {
+        for n in [0, 1, 5, 6, 7] {
+            let mut c = RingCursor::new();
+            let l = list(n);
+            let w = region(c.plan(&l));
+            let p = c.plan(&l);
+            assert_eq!(
+                p,
+                RingPlan::Reuse {
+                    at: w.0,
+                    slots: w.1
+                },
+                "n = {n}"
+            );
+            assert_bound_six(&c, region(p), n);
+        }
+        // A short list written into the last six slots, then reused.
+        let mut c = RingCursor::new();
+        let mut k = 0;
+        loop {
+            let l: Vec<_> = (0..10).map(|i| inst(k * 10 + i)).collect();
+            if region(c.plan(&l)).0 + 10 + 10 > RING_INITIAL - 6 {
+                break;
+            }
+            k += 1;
+        }
+        // The last 10-list was written at 240; the head is at 250, so a
+        // short list takes the last six slots, ending at the buffer's end.
+        let l = list(2);
+        let (at, slots) = region(c.plan(&l));
+        assert_eq!((at, slots), (RING_INITIAL - 6, 6));
+        assert_eq!(c.plan(&l), RingPlan::Reuse { at, slots });
+        assert_bound_six(&c, (at, slots), 2);
+        // A different list after it is written, not reused.
+        assert!(matches!(c.plan(&list(3)), RingPlan::Write { .. }));
+    }
+
+    /// SPEC §4 Subphase 1.4 deliverable 1, D19 (#430): capacity grows as
+    /// before (four lists of `n`, power of two, at most `RING_MAX`),
+    /// restarting at slot 0 in a fresh buffer; more than `RING_MAX / 4`
+    /// instances take an owned buffer and leave the ring unchanged.
+    #[test]
+    fn ring_growth_and_owned_threshold_are_unchanged() {
+        let mut c = RingCursor::new();
+        c.plan(&list(3));
+        let p = c.plan(&list(100));
+        assert_eq!(
+            p,
+            RingPlan::Write {
+                at: 0,
+                slots: 100,
+                regrow: true
+            }
+        );
+        assert_eq!(c.capacity(), 512);
+        assert_eq!(
+            c.plan(&list(RING_MAX / 4)),
+            RingPlan::Write {
+                at: 0,
+                slots: RING_MAX / 4,
+                regrow: true
+            }
+        );
+        assert_eq!(c.capacity(), RING_MAX);
+        assert_eq!(c.plan(&list(RING_MAX / 4 + 1)), RingPlan::Owned);
+        assert_eq!(c.capacity(), RING_MAX);
+        // The owned list did not replace the last written one.
+        assert!(matches!(
+            c.plan(&list(RING_MAX / 4)),
+            RingPlan::Reuse { at: 0, .. }
+        ));
+    }
 }

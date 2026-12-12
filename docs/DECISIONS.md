@@ -16691,3 +16691,64 @@ Cross-check against #115's pre-merge files (efe7190): inside the box the new fil
 **Alternatives:**
 - Keep #115's pre-merge files: rejected, because they predate main's floor art and parts (outside differences up to 64/255).
 - Keep main's files: rejected, because they predate the lit backbox.
+
+## #430 KP-183 — The validation-log scanner is used from the #312 branch and not committed
+
+**Decision:** `scripts/validation/vk_validation_check.sh` is taken from `origin/issue/312-vulkan-validation-fixes` (`git show … > target/430/vk-tools/vk_validation_check.sh`) and run only as a local verification tool for the acceptance criterion. It is not added to this unit's diff. The scanner, its tests and the `vulkan-validation` CI job land with #312.
+
+**Rationale:** `scripts/validation/` belongs to #312 (KP-141), which is paused until this unit merges. Committing a copy here would create a merge conflict with #312 and two owners for one file. The acceptance criterion only needs the scanner's verdict, which the extracted copy gives unchanged.
+
+**Alternatives:**
+- Commit the scanner here: rejected, because the path is #312's and not in this unit's owned paths.
+- Count error lines with an ad-hoc `grep`: rejected, because the scanner defines what counts as an error (and exits 3 when the layer did not load), and the acceptance criterion names it.
+
+## #430 KP-183 — present.rs uses its own private lock-then-present helper
+
+**Decision:** `render_direct` in `crates/pin_app/src/orchestrator/present.rs` submits and presents the direct surface's frame through private helpers in present.rs: `submit_frame_then_present` (the frame's GPU-timer bracket, then `locked_submit_then_present`), which holds the `gpu_lock` (taken with presenter.rs's `lock_gpu`) across `queue.submit` and `queue.present` as one critical section. The present-time hook and a suboptimal surface's reconfigure still run after the lock is released, through the unchanged `present_then_reconfigure`. presenter.rs is not edited and its future `submit_then_present` helper (#312) is not used or named here. #312 unifies the two helpers after this unit merges.
+
+**Rationale:** presenter.rs and threads.rs are owned by #312, so this unit cannot add a shared helper there. A private helper keeps the fix inside the owned path and makes the lock rule testable with a plain `Mutex` (no GPU). Using a different name avoids a duplicate-definition conflict when #312 merges main.
+
+**Alternatives:**
+- Add the helper to presenter.rs: rejected, because the file is #312's.
+- Take the lock inline in `render_direct` around submit and present: rejected, because the closure form is what makes the order and the lock state testable without a GPU.
+
+## #430 KP-183 — The surfaces.rs render-thread direct present is also put under the lock
+
+**Decision:** In `crates/pin_render/src/gpu/surfaces.rs`, both the debug `SurfaceSet` presenter thread (`spawn_presenter`) and the render thread's direct path (`render_slot`) now call a private `locked_submit_then_present`, which holds the `gpu_lock` across `queue.submit` and `queue.present`. The swap-chain acquire (`get_current_texture`), the present hook and `try_configure` (which takes the lock itself) stay outside. `SurfaceSet`'s own drop order (no `impl Drop`; slots drop in order, so a direct slot-0 surface can drop while a later slot's presenter thread still runs) is not changed here; it is reported to the Orchestrator as a request.
+
+**Rationale:** The #312 "gpu_lock discipline" rule covers every present on every thread that shares the device. The brief names the presenter thread; the render-thread direct present in the same file has the same race against that presenter thread's submit and present, so it is fixed in the same way.
+
+**Alternatives:**
+- Lock only the presenter thread: rejected, because a direct present racing a presenter thread's present is the same hazard.
+- Also reorder `SurfaceSet`'s drop: not done, because the brief lists it as a request outside this unit's scope.
+
+## #430 KP-183 — The Khronos validation layer was installed with apt in the agent environment
+
+**Decision:** `apt-get install -y --no-install-recommends vulkan-validationlayers` installed `vulkan-validationlayers 1.3.275.0-1` (the Ubuntu 24.04 package CI uses), which provides `/usr/share/vulkan/explicit_layer.d/VkLayer_khronos_validation.json`. It was used only to verify the acceptance criterion locally.
+
+**Rationale:** Acceptance criterion 1 needs the layer, and this version is the one #312 measured. Installing it is a change to the agent's own environment, not to the repository, so no person needs to act.
+
+**Alternatives:**
+- Report the criterion as not verified: rejected, because the package was available.
+- Use a newer layer from the SDK: rejected, because #312 rejects pinning a newer layer, and CI uses this one.
+
+## #430 KP-183 (tester) — Quad-padding scenes from the public displays API
+
+**Decision:** The tester's scenes are `LcdDrawList`s of opaque `LcdItem::Rect` items rendered by `LcdRenderer::encode` into a viewport inset by 16 px in a target the test clears to a colour that is neither black nor the LCD background. Every list's expected image is built analytically (clear, background, integer-aligned rectangles) and compared byte for byte. The tests (`crates/pin_render/tests/spec_kp183_quad_padding_gpu.rs`) cover N = 0 to 8 items on a fresh renderer, N = 0 to 8 up and down on one renderer, the brief's size sequence 1, 5, 2, 7, 1, 3, 40, 1, 2, 300, 1, 2 (one encode per submit, 4 and 12 per submit, identical list twice in a row), a 40 000-instance run of small lists (ring wrap), 4 200 quads and 4 093 to 4 097 items (the per-encode buffer above 4 096). Layer evidence: `vulkan-validationlayers` 1.3.275.0-1 was already installed when the tester got to it (no apt run by the tester); three runs of each windowed target under the layer all ended with scanner exit 0 and test exit 0.
+
+**Rationale:** `LcdRenderer::encode` draws one letterbox quad over the viewport and, with a list set, one background quad, then one quad per `Rect` item, so N items are N + 2 quads in one draw and a renderer with no list is exactly 1 quad; that covers the 1 to 5 instance range the padding applies to through the public API alone, without reading the compositor. The DMD and score paths build their quads from dot grids and text and give no independent small counts. The viewport margin keeps the target's top-left corner outside every legitimate quad, so a drawn all-zero padding instance would show there. Integer rectangles at 1:1 scale make coverage exact, so no per-backend tolerance is needed.
+
+**Alternatives:** DMD frames (fixed dot grid, not small counts); text items (one quad per glyph, but not exact solid fills); sampling a few pixels only (the whole-image comparison also catches stray extra pixels anywhere); a snapshot (D30 puts analytic assertions first and the brief forbids one here). A harness=false `pin_app` target that builds `AppSurfaces` with a presenter-thread slot and drops it needs a `[[test]]` entry in `crates/pin_app/Cargo.toml`, outside the tester's paths: requested, not implemented.
+
+## #430 KP-183 — Instance padding lives in InstanceRing::place (and the Owned path); main no longer reproduces the hazard
+
+**Decision:** The display-quad padding is applied where the instances are placed, not in a per-encode buffer, because `QuadRenderer::encode` on main no longer creates one: instances go to the `InstanceRing` (written by `queue.write_buffer`), and only lists longer than `RING_MAX / 4` use an `Owned` buffer from `create_buffer_init`. The CPU-side bookkeeping moved into a `RingCursor` (capacity, head, last list) whose `plan` reserves `reserved_slots(n) = max(n, 6)` slots for every list (`MIN_BOUND_INSTANCES = 6`), wraps to slot 0 when those slots do not fit before the buffer end, and reuses the last region (with the same reserved count) when the list repeats. `place` writes a list shorter than six as one six-instance stack block (real instances, then zeroes) and binds the whole reserved range, so every instance-rate binding has at least six initialised instances from its offset to the end of the bound range and of the buffer. The `Owned` contents are padded the same way (`owned_contents`; a no-op for the lists that take that path today). The draw ranges still index only the real instances, and `capacity()` still grows from the list length `n` as before.
+
+Baseline measured before the change (main 17d1a3c, a detached worktree, lavapipe, Xvfb, `vulkan-validationlayers` 1.3.275.0-1, the brief's environment with `VK_LOADER_DEBUG=layer`): `device_loss_window` 0 error lines (scanner exit 0) and `presenter_thread_window` 0 error lines (scanner exit 0); the loader log shows the validation layer inserted at instance and device level. So on main neither placement triggers the layer: #312's counts (10 and 44) were measured on base 44cb5f4, where each encode had its own small `create_buffer_init` buffer, so a draw of fewer than six quads read past that buffer's end. The ring (256 instances or more) puts almost every short list well before the buffer end, and the `Owned` path always holds more than 4096 instances. A short list written into the last five slots of the ring could still have triggered it; the invariant now rules that out on both placements. After the change both targets stay at 0 error lines (three runs each, all scanner exits 0).
+
+**Rationale:** The brief requires the invariant on both placements even when only one (or neither) triggers the layer. Keeping the arithmetic in a GPU-free cursor makes the offsets, reserved counts, wrap and reuse path unit-testable without a device (R5). Writing the padding explicitly (rather than relying on wgpu's lazy zero-init) keeps the bytes beyond the real instances defined and written by the same copy. The padding adds at most five instances (320 bytes) per short list and nothing for long ones, so the bounded allocation of untrusted display content (D25) is unchanged.
+
+**Alternatives:**
+- Pad in `encode` by appending zero instances to `scratch`: rejected, because the reuse comparison (`last_content`) would then compare padded lists, and the Owned threshold would count padding.
+- Bind only the real range and rely on the ring's size: rejected, because a short list at the ring's tail would still break the invariant.
+- Skip the change since main no longer reproduces: rejected, because the brief makes the invariant a deliverable and #312's CI job relies on it.
