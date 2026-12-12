@@ -16794,3 +16794,8 @@ Baseline measured before the change (main 17d1a3c, a detached worktree, lavapipe
 **Decision:** the earlier "#312 KP-141 — gpu_lock discipline" entry's "Not covered" list (the render thread's direct `queue.present` in `present.rs` `render_direct`, and `AppSurfaces`' `Drop`) was filled by #430 KP-183 (PR #449, merged as c47a44c): both now run under `gpu_lock` / join-before-drop. The old entry is unchanged because DECISIONS is append-only.
 **Rationale:** keeps the presenter.rs module doc and the log consistent with the code.
 **Alternatives:** edit the old entry: rejected (append-only file).
+
+## #312 KP-141 — spec_ci asserts the windowed.yml vulkan-validation job
+**Decision:** `tests/spec_ci/tests/spec_windowed_yml.rs` now finds the `windowed` job by id and asserts the job set of `windowed.yml` is exactly {windowed, vulkan-validation}; the validation job's structure (runner, apt packages and layer version print, toolchain pin, env, scanner exit handling, always-uploaded logs, permissions, no latency driver) is asserted by new tests.
+**Rationale:** `docs/DEVELOPMENT.md` mandates updating `tests/spec_ci` in the same PR as a workflow change; core-tests job 150469495630 failed on `assert_eq!(jobs.len(), 1)` in `spec_windowed_yml.rs`. `tests/spec_ci` is outside the issue's listed owned paths, so this is recorded as the required exception.
+**Alternatives:** relax `job()` to "first job": rejected, it would silently assert the wrong job. Move the validation job to its own workflow file: rejected, the CI-1 decision keeps it in windowed.yml so it shares the trigger paths and concurrency. Leave the old test: rejected, core-tests stays red.
