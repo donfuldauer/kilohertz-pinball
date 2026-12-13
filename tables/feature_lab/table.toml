@@ -616,7 +616,8 @@ keys = [
 ]
 
 
-# Right sling mirrors the straight bat's side across the flipper centreline.
+# Keep a one-degree offset from a mirrored sling. It breaks a repeated
+# cross-table volley after a backbox return when neither bat is held.
 [[switches]]
 id = "sling_right_sw"
 number = 16
@@ -633,7 +634,7 @@ kind = "sling"
 coil = "sling_right_coil"
 switch = "sling_right_sw"
 position = [418.38, 310.80, 0.0]
-angle_deg = 145.0
+angle_deg = 144.0
 
 [[switches]]
 id = "outlane_left"
