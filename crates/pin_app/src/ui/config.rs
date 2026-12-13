@@ -916,7 +916,12 @@ const TOP_KEYS: &[&str] = &[
 
 /// Dotted paths of every `f32` setting, written as shortest round-trip
 /// decimals by [`AppConfig::to_toml_string`].
-const F32_KEYS: [&[&str]; 13] = [
+const F32_KEYS: [&[&str]; 18] = [
+    &["camera_distance_m"],
+    &["camera_height_m"],
+    &["camera_pitch_deg"],
+    &["camera_fov_deg"],
+    &["camera_lateral_offset_m"],
     &["backglass_pip", "width_fraction"],
     &["score_pip", "width_fraction"],
     &["calibration", "plunger", "deadzone"],
