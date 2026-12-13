@@ -18279,3 +18279,23 @@ unchanged.
 discontinuities along thin apron features. Writing depth in the
 fragment stage can reduce early rejection, so real browser performance
 measurements remain necessary.
+
+## 2026-12-13 — Measure a playable return and a natural drain (#119, #461)
+
+**Decision**. Test the physical return with controls and compare the ball handle, speed,
+light state and score across the handoff. Test Apex Circuit to GameOver with the existing
+600,000 tick ceiling. A long ball qualifies for reporting only under the existing A2
+broad-play and natural-drain conditions.
+
+**Rationale**. A layer change alone did not show that the lower flipper could affect the
+outcome. With the finished window, a press at tick 5400 reversed longitudinal travel to
+−4.326 m/s by tick 5450, and the same ball returned overhead at tick 7420. A closed gate kept
+the game on the upper surface. In Apex Circuit the original left outlane gave too little
+risk. Expert seed 1 game 0 still had a live ball at tick 600000. Opening the exit from 37
+to 56 mm led to a natural game end after 93404 ticks. Independent checks of the first four
+games for each of three seeds saw 82 of 82 successful returns and no findings. The larger
+runs remain the gate.
+
+**Alternatives**. A scripted score or a replacement ball would not test momentum through the
+return. Increasing the Apex game clock or ignoring an undrained ball would have hidden the
+playability issue.
