@@ -16807,3 +16807,63 @@ Baseline measured before the change (main 17d1a3c, a detached worktree, lavapipe
 **Rationale:** SPEC Appendix E gives the grey box `classic_standard` and REQ-TBL-001 keeps its Gate A1 geometry, so the file overrides nothing that touches attitude or size. The sim already resolves the same preset when a bundle has no cabinet.toml (#113), so simulation output is unchanged: the built bundle's 10 000-tick `state_hash` is `1ca6bdbb2f9576fe` before and after, and the replay fixture still gives `25097c21c2c3adc1`. The generated cabinet art needs no `[art]` entries because the app picks up the built `art/cabinet/*.png` files by their conventional names (`pin_app` cabinet scene), with the preset needing no `[art]` entry.
 
 **Alternatives:** Adding `[art]` entries or part styles pre-emptively (rejected: nothing requires them and they would widen the diff). Omitting cabinet.toml and relying on the default (rejected: REQ-CAB-006 asks the table to state its preset).
+
+## Owner rulings — human queue sweep (2026-12-12)
+
+**Decision.** The owner asked for every open `docs/HUMAN_QUEUE.md` item to be settled on the
+agent's recommendation. They are settled as follows.
+
+- **SPEC edits applied** (`docs/SPEC.md`):
+  - `[#164]` §4 Phase 9 names `wasmi` 2.0.x, the version pinned in `versions.toml` (2.0.3 or
+    later; 2.0.0–2.0.2 were yanked). D10 names no wasmi version, so it is unchanged. The pin itself
+    (`Cargo.toml`, `versions.toml`, the lockfiles, `spikes/`) is still `=2.0.2`; moving it to
+    2.0.3 is a follow-up work unit, which re-runs REQ-WEB-003 and REQ-WEB-006.
+  - `[KP-008-slot-meaning]` The Appendix A "Dynamic mesh slot convention" header now reads as a
+    transform in world axes applied to the part's rest pose: per kind, translation is an absolute
+    position or an offset from rest/home, and the per-kind rule wins. Slots are published by
+    KP-023 (#103).
+  - `[KP-009-floor-height-xy]` The REQ-BUILD-002 body bottom is the plane through the mean of the
+    four body-bottom points at the leg centrelines. Its slopes are the REQ-CAB-008 pitch along `y`
+    and roll along `x`, `(R − F) / Sy` and `(Rt − L) / Sx`. This rule covers the non-coplanar
+    case the round-9 entry left open. It is the least-squares plane for a rectangular leg layout,
+    it agrees with the derived tilt by construction, and it reduces to the old rule when the left
+    and right legs are equal. #217 (KP-103) is unblocked once this is on `main`.
+  - `[KP-009-art-optional]` A.4: `[art]` may be omitted; absent means no entries.
+  - `[KP-007]` Appendix C gains `flipper_coil_rise_ms` (16, 4–40) and `flipper_coil_fall_ms`
+    (2, 0.5–8).
+  - `[KP-007-feel-target]` REQ-FEEL-001 now reads 5.0 ± 0.5 m/s at 50–70 % of the bat and at least
+    4.0 m/s from 35 % to 85 %. The retuning unit (#277, KP-128) may change the flipper model
+    first. When flipper defaults change, the 2.3 / 2.6 criteria tests may re-baseline their
+    measured numbers once, in that unit, with old and new values recorded here. Their qualitative
+    criteria stay: monotone shot spread, interior dead-spot minimum, convergence to the straight
+    capsule, and the held-flipper drop catch. This keeps R10 for what the tests assert about
+    behaviour while letting numbers that came from the old defaults move with them.
+  - `[#282]` `standup_target` is in the A.1 `[[mechs]]` kind list (and in the committed A.1
+    fixture `crates/pin_core/fixtures/table.toml` and `spec_schema.rs`, which must equal SPEC
+    verbatim; comment only) and in the slot convention (identity). Appendix C notes that its sizes
+    default from `[mechs.drop_target]`.
+- **PROCESS.md edits ratified** (`[#163]`, `[#163-r13]`). The round 11, 12 and 13 P5/P6 edits
+  stand as written: they only made the gate boundary and the missed-gate path precise, and they
+  have run cleanly since.
+- **`[KP-045]` req-coverage stays advisory.** It reads live issue bodies through the API, not the
+  diff, so a required check would fail a PR because of a later issue edit, and it would block SPEC
+  edits that add REQ IDs before `plan-from-spec` has written their issues. It traces 72/72 today.
+  `pr-checks` and the ruleset are unchanged.
+- **`[4.6]` placeholder assets accepted** for the first prerelease. Assets are replaced by asset ID
+  (D32) whenever real or licensed ones exist; no new item until then.
+- **`[7.2]` unsigned archives accepted** for the first prerelease (D33). Signing needs certificates
+  only the owner can buy, and the archives are draft prereleases. The tag push after final
+  acceptance and the draft check stay open as P8 release lines.
+- **Hardware lines stay open** (`[3.2]` ×4, `[3.5]` DOF, `[PR #21 round 4]` FIFO secondary display,
+  `[5.4 CR round 1]` ray-query): they need physical devices and belong to final human acceptance
+  (P8 "Manual and physical testing"). Until then, ray-query reflections stay enabled only where
+  the device reports the feature, as today.
+
+**Rationale.** These are the recommendations the original entries already made, except where an
+entry left the choice open (floor-height rule, re-baseline policy, req-coverage). For those, the
+choices above are the smallest ones that are consistent with the existing derived quantities.
+
+**Alternatives.** Least-squares plane for any leg layout: same result for rectangular layouts but
+more complex to specify. A validation error for non-coplanar legs: rejected, because REQ-CAB-007
+makes independent levelers a feature. Keeping the 35–85 % ± 0.5 target: infeasible (KP-007).
+Making req-coverage required: rejected above.
