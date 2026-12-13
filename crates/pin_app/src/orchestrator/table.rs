@@ -11,9 +11,7 @@
 //! telemetry encoder (KP-006).
 
 #[cfg(not(target_arch = "wasm32"))]
-use super::audio::{
-    RegisteredSound, TableAudio, TelemetryFeed, TelemetryMap, TelemetrySources, table_audio,
-};
+use super::audio::{RegisteredSound, TableAudio, TelemetryFeed, TelemetryMap, TelemetrySources};
 #[cfg(not(target_arch = "wasm32"))]
 use super::trace::FlipperBindings;
 #[cfg(not(target_arch = "wasm32"))]
@@ -365,6 +363,7 @@ pub struct TableSim {
     sim: Simulation,
     haptics: Option<HapticsProducer<HapticsTelemetryEvent>>,
     sounds: Option<SoundSender>,
+    timeline: pin_audio::scene::Scheduler,
     displays: Option<HapticsProducer<DisplayCommand>>,
     rumble: Option<HapticsProducer<HapticEvent>>,
     telemetry: Option<Box<TelemetryTap>>,
@@ -461,6 +460,7 @@ impl TableSim {
             sim,
             haptics,
             sounds: None,
+            timeline: pin_audio::scene::Scheduler::default(),
             displays: None,
             rumble: None,
             telemetry: None,
@@ -527,6 +527,29 @@ impl TableSim {
         self
     }
 
+    /// Attach the compiled timeline before the first tick, after installing
+    /// the sound ring. An already running simulation cannot replay on_init.
+    fn with_timeline(mut self, scheduler: pin_audio::scene::Scheduler) -> Self {
+        self.timeline = scheduler;
+        if self.sim.tick() == 0 {
+            self.dispatch_audio();
+        }
+        self
+    }
+
+    fn dispatch_audio(&mut self) {
+        if self.timeline.is_empty() {
+            return;
+        }
+        if let Some(out) = &mut self.sounds {
+            let tick = self.sim.tick();
+            self.timeline.tick(tick, self.sim.display_scenes(), |cmd| {
+                out.send_track(cmd);
+            });
+            out.finish_tick(tick);
+        }
+    }
+
     /// Sends every display scene and score report
     /// ([`Simulation::display_scenes`], [`Simulation::score_reports`]) to
     /// the render thread. At tick 0 the `on_init` ones (the attract scene)
@@ -582,6 +605,7 @@ impl SimStep for TableSim {
         if let Some(s) = self.sounds.as_mut() {
             push_sounds(&self.sim, s);
         }
+        self.dispatch_audio();
         if let Some(d) = self.displays.as_mut() {
             push_displays(&self.sim, d);
         }
@@ -918,9 +942,9 @@ pub fn load_app_table(path: &Path, mixer: MixerConfig) -> Result<LoadedApp, Stri
 
 /// [`load_app_table`] with the bundle's decoded-audio budget in bytes
 /// (`audio.decoded_budget_mib` × 1 MiB, SPEC §4 4.4; D25): the sounds are
-/// loaded by [`table_audio`] against one budget of
-/// `decoded_budget_bytes` (music-bus sounds are streamed and charged their
-/// ring, other sounds decoded whole); a sound that does not fit stays silent and its
+/// loaded by [`super::audio::table_audio`] against one budget of
+/// `decoded_budget_bytes` (music outside the timeline is streamed and charged
+/// its ring, timeline music and other sounds are decoded whole); a sound that does not fit stays silent and its
 /// error is printed with the other sound warnings.
 ///
 /// # Errors
@@ -938,12 +962,37 @@ pub fn load_app_table_with_budget(
             eprintln!("pin_app: table warning: {w}");
         }
         let sim = load_checked(&checked, SimConfig::default())?;
+        let visuals = TableVisuals::of(&checked);
+        let mut timeline = visuals
+            .displays
+            .as_ref()
+            .map(|display| crate::scene_audio::compile(&checked.table, &display.scenes))
+            .transpose()?
+            .unwrap_or_default();
+        let TableAudio {
+            samples,
+            streams,
+            errors,
+        } = super::audio::audio_for_timeline(
+            &checked,
+            mixer.sample_rate,
+            decoded_budget_bytes,
+            &timeline,
+        );
+        if !timeline.is_empty() {
+            for (id, sample, _) in &samples {
+                let duration =
+                    (sample.frames() as u64 * 1000).div_ceil(u64::from(mixer.sample_rate.max(1)));
+                timeline.set_duration(*id, duration);
+            }
+        }
         let (htx, hrx) = haptics_ring(DEFAULT_HAPTICS_RING_CAPACITY);
         let (stx, srx) = trigger_ring(SOUND_RING_CAPACITY);
         let (dtx, drx) = haptics_ring(DISPLAY_RING_CAPACITY);
         let mut sim = Box::new(
             TableSim::new(sim, Some(htx))
                 .with_sounds(stx)
+                .with_timeline(timeline)
                 .with_displays(dtx),
         );
         let flipper_coils: Vec<(FlipperId, CoilId)> = checked
@@ -956,15 +1005,9 @@ pub fn load_app_table_with_budget(
         let ids = &checked.table.ids;
         let telemetry_map =
             TelemetryMap::from_manifest(&checked.table.manifest, |k, n| ids.get(k, n));
-        let visuals = TableVisuals::of(&checked);
         for w in &visuals.warnings {
             eprintln!("pin_app: table display warning: {w}");
         }
-        let TableAudio {
-            samples,
-            streams,
-            errors,
-        } = table_audio(&checked, mixer.sample_rate, decoded_budget_bytes);
         for e in &errors {
             eprintln!("pin_app: table sound warning: {e}");
         }

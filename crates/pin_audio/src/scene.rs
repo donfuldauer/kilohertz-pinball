@@ -97,6 +97,9 @@ pub struct Scheduler {
     current: Option<Cursor>,
     owner: u64,
     active: [Option<TrackCommand>; TRACKS],
+    order: [u64; TRACKS],
+    sequence: u64,
+    lengths: Vec<u64>,
 }
 
 impl Scheduler {
@@ -113,6 +116,16 @@ impl Scheduler {
 
     pub fn is_empty(&self) -> bool {
         self.timelines.is_empty()
+    }
+
+    /// Bind the resident sample duration at load time, rounding up to
+    /// whole milliseconds. Zero marks an unavailable sound. Until bound, a
+    /// sample has unknown lifetime and is retained conservatively on resume.
+    pub fn set_duration(&mut self, sound: SoundId, duration_ms: u64) {
+        if self.lengths.len() <= sound.index() {
+            self.lengths.resize(sound.index() + 1, u64::MAX);
+        }
+        self.lengths[sound.index()] = duration_ms;
     }
 
     /// Music referenced on the timeline needs independent seekable playheads.
@@ -192,9 +205,17 @@ impl Scheduler {
         while let Some(cue) = t.cues.get(cursor.next).filter(|c| c.start_ms <= elapsed) {
             cursor.next += 1;
             let mut cmd = cue.command;
-            let Some(slot) = self.active.get_mut(usize::from(cmd.track)) else {
+            let i = usize::from(cmd.track);
+            if i >= TRACKS {
                 continue;
-            };
+            }
+            let at = cursor.start.saturating_add(cue.start_ms);
+            for slot in &mut self.active {
+                if slot.is_some_and(|s| !alive(s, at, &self.lengths)) {
+                    *slot = None;
+                }
+            }
+            let slot = &mut self.active[i];
             cmd.tick = tick;
             cmd.offset_ms = elapsed - cue.start_ms;
             if cmd.is_stop() {
@@ -211,11 +232,29 @@ impl Scheduler {
                     cmd.owner = self.owner;
                     cursor.owned |= 1 << cmd.track;
                 }
-                // Actual voice lifetime and arbitration belong to the mixer.
-                // Keep a protected bed on the resume path when a play cannot replace it.
-                if !slot.is_some_and(|s| s.looped && (!cmd.interrupt || s.priority > cmd.priority))
+                // A suspended device cannot report refusal or completion.
+                // Mirror the mixer's arbitration for recovery, while still
+                // sending every authored command to the live device.
+                if !slot.is_some_and(|s| !cmd.interrupt || s.priority > cmd.priority)
+                    && alive(cmd, at, &self.lengths)
                 {
-                    *slot = Some(cmd);
+                    let peers = self.active.iter().enumerate().filter_map(|(k, slot)| {
+                        let old = (*slot)?;
+                        (k != i && cmd.hardware.competes(cmd, old)).then_some((k, old))
+                    });
+                    if peers.clone().count() >= cmd.hardware.limit() {
+                        let Some((k, _)) = peers
+                            .filter(|(_, old)| cmd.interrupt && old.priority <= cmd.priority)
+                            .min_by_key(|(k, old)| (old.priority, self.order[*k]))
+                        else {
+                            emit(cmd);
+                            continue;
+                        };
+                        self.active[k] = None;
+                    }
+                    self.active[i] = Some(cmd);
+                    self.sequence = self.sequence.wrapping_add(1);
+                    self.order[i] = self.sequence;
                 }
             }
             emit(cmd);
@@ -227,11 +266,37 @@ impl Scheduler {
     /// The mixer filters naturally expired shots against the actual sample length.
     pub fn resume(&self, tick: u64, mut emit: impl FnMut(TrackCommand)) {
         let mut slots = self.active;
-        slots.sort_unstable_by_key(|c| c.map(|s| (s.tick, s.track)));
+        slots.sort_unstable_by_key(|c| c.map(|s| self.order[usize::from(s.track)]));
         for mut cmd in slots.into_iter().flatten() {
+            if !alive(cmd, tick, &self.lengths) {
+                continue;
+            }
             cmd.offset_ms = cmd.offset_ms.saturating_add(tick.saturating_sub(cmd.tick));
             cmd.tick = tick;
             emit(cmd);
         }
+    }
+}
+
+fn alive(cmd: TrackCommand, tick: u64, lengths: &[u64]) -> bool {
+    let duration = match cmd.sound {
+        Some(sound) => lengths.get(sound.index()).copied().unwrap_or(u64::MAX),
+        None => 1500,
+    };
+    let start = cmd.tick.saturating_sub(cmd.offset_ms);
+    duration != 0 && (cmd.looped || tick.saturating_sub(start) < duration)
+}
+
+impl Hardware {
+    pub(crate) fn limit(self) -> usize {
+        match self {
+            Self::Em => 1,
+            Self::Dmd => 4,
+            Self::Modern => TRACKS,
+        }
+    }
+    pub(crate) fn competes(self, cmd: TrackCommand, other: TrackCommand) -> bool {
+        other.hardware == self
+            && (self != Self::Em || other.chime_hz.is_some() == cmd.chime_hz.is_some())
     }
 }

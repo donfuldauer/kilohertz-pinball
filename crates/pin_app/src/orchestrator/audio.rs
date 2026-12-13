@@ -111,7 +111,7 @@ pub fn table_samples(
 /// The table's sounds as [`table_audio`] loads them: resident samples,
 /// streamed music tracks and one message per sound that failed.
 pub struct TableAudio {
-    /// Decoded (resident) sounds of the callout and sfx buses, in id order.
+    /// Decoded callouts, effects and seekable timeline samples, in id order.
     pub samples: Vec<RegisteredSound>,
     /// Music-bus sounds, streamed from their compressed bytes
     /// ([`open_stream`]), in manifest order.
@@ -123,7 +123,12 @@ pub struct TableAudio {
 
 /// [`table_samples`], except that sounds on the music bus are opened as
 /// streamed tracks (`open_stream(bytes, sample_rate, STREAM_RING_FRAMES,
-/// budget)`) instead of being decoded whole. One shared
+/// budget)`) instead of being decoded whole. The exception is music used in
+/// a scene timeline: it needs independent seekable playheads for offset,
+/// looping and crossfades. Decode these once under the same budget as
+/// effects. Oversized or invalid assets report a warning and stay silent.
+/// Non-timeline music retains its stream, rewind and underrun behavior.
+/// One shared
 /// [`DecodeBudget::new`]`(decoded_budget_bytes)` covers the table: each
 /// streamed track is charged its ring
 /// ([`StreamedTrack::ring_bytes`]), each resident sound its
@@ -134,6 +139,21 @@ pub fn table_audio(
     checked: &ValidatedTable,
     sample_rate: u32,
     decoded_budget_bytes: u64,
+) -> TableAudio {
+    let timeline = pin_render::displays::SceneLibrary::load(&checked.table.manifest.scenes, |p| {
+        checked.snapshot.read(p).map_err(|e| e.to_string())
+    })
+    .ok()
+    .and_then(|library| crate::scene_audio::compile(&checked.table, &library).ok())
+    .unwrap_or_default();
+    audio_for_timeline(checked, sample_rate, decoded_budget_bytes, &timeline)
+}
+
+pub(super) fn audio_for_timeline(
+    checked: &ValidatedTable,
+    sample_rate: u32,
+    decoded_budget_bytes: u64,
+    timeline: &pin_audio::scene::Scheduler,
 ) -> TableAudio {
     let budget = Arc::new(DecodeBudget::new(decoded_budget_bytes));
     let message = |e: DecodeError| match e {
@@ -166,7 +186,7 @@ pub fn table_audio(
             .read(&def.file)
             .map_err(|e| e.to_string())
             .and_then(|b| {
-                if bus == Bus::Music {
+                if bus == Bus::Music && !timeline.uses_sound(id) {
                     open_stream(b, sample_rate, STREAM_RING_FRAMES, &budget)
                         .map(|t| audio.streams.push((id, t)))
                         .map_err(message)

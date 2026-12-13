@@ -106,6 +106,19 @@ pub(super) struct Tracks {
 }
 
 impl Tracks {
+    pub(super) fn skip(&mut self, frames: u64) {
+        for slot in self.voices.iter_mut().chain(&mut self.tails) {
+            let Some(v) = slot else { continue };
+            if frames >= v.left() {
+                *slot = None;
+                continue;
+            }
+            v.position = v.position.saturating_add(frames) % v.length;
+            v.age = v.age.saturating_add(frames);
+            v.remaining = v.remaining.saturating_sub(frames);
+        }
+    }
+
     pub(super) fn remove(&mut self, sound: SoundId) {
         for slot in self.voices.iter_mut().chain(&mut self.tails) {
             if slot.is_some_and(|v| v.cmd.sound == Some(sound)) {
@@ -212,18 +225,10 @@ impl Mixer {
         // On a limited board, steal the oldest voice at the lowest
         // replaceable priority. Addressing another lane cannot bypass
         // that board's polyphony or interrupt protection.
-        let limit = match cmd.hardware {
-            Hardware::Em => 1,
-            Hardware::Dmd => 4,
-            Hardware::Modern => TRACKS,
-        };
+        let limit = cmd.hardware.limit();
         let peers = self.tracks.voices.iter().enumerate().filter_map(|(k, v)| {
             let v = (*v)?;
-            (k != i
-                && v.cmd.hardware == cmd.hardware
-                && (cmd.hardware != Hardware::Em
-                    || cmd.chime_hz.is_some() == v.cmd.chime_hz.is_some()))
-            .then_some((k, v))
+            (k != i && cmd.hardware.competes(cmd, v.cmd)).then_some((k, v))
         });
         if peers.clone().count() >= limit {
             let Some((k, _)) = peers

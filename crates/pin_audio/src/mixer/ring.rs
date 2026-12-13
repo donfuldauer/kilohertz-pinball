@@ -1,9 +1,14 @@
 //! Lock-free trigger ring from the sim thread to the audio thread, built on
 //! [`pin_core::spsc`].
 
+use crate::scene::TrackCommand;
 use pin_core::SoundId;
 use pin_core::script::HostCommandQueue;
 use pin_core::spsc::{SpscConsumer, SpscProducer, channel};
+use std::sync::{
+    Arc,
+    atomic::{AtomicBool, AtomicU64, Ordering},
+};
 
 /// One "play this sound" request.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -15,19 +20,60 @@ pub struct SoundTrigger {
 }
 
 /// Creates the trigger ring. `capacity` is exact (a value of 0 is treated as
-/// 1). This is the ring's only allocation.
+/// 1). The companion track ring is independent so a busy burst of
+/// direct effects cannot consume a scheduled stop's capacity.
 pub fn trigger_ring(capacity: usize) -> (SoundSender, SoundReceiver) {
     let (tx, rx) = channel(capacity.max(1));
-    (SoundSender { tx, dropped: 0 }, SoundReceiver { rx })
+    let (tracks, commands) = channel(capacity.max(1));
+    let clock = Arc::new(SceneClock {
+        latest: AtomicU64::new(u64::MAX),
+        overflow: AtomicBool::new(false),
+    });
+    (
+        SoundSender {
+            tx,
+            tracks,
+            clock: Arc::clone(&clock),
+            dropped: 0,
+        },
+        SoundReceiver {
+            rx,
+            commands,
+            clock,
+        },
+    )
+}
+
+struct SceneClock {
+    latest: AtomicU64,
+    overflow: AtomicBool,
 }
 
 /// Sim-thread end of the ring. `send` never blocks, locks or allocates.
 pub struct SoundSender {
     tx: SpscProducer<SoundTrigger>,
+    tracks: SpscProducer<TrackCommand>,
+    clock: Arc<SceneClock>,
     dropped: u64,
 }
 
 impl SoundSender {
+    /// Dispatch a scene command in authored order. If the consumer fell
+    /// behind, fail silent on its next block rather than strand a loop.
+    pub fn send_track(&mut self, cmd: TrackCommand) -> bool {
+        if self.tracks.push(cmd).is_ok() {
+            return true;
+        }
+        self.dropped += 1;
+        self.clock.overflow.store(true, Ordering::Release);
+        false
+    }
+
+    /// Publish time after dispatching all events for a simulation tick.
+    pub fn finish_tick(&self, tick: u64) {
+        self.clock.latest.store(tick, Ordering::Release);
+    }
+
     /// Queues `t`; returns `false` (and counts it in [`dropped`](Self::dropped))
     /// when the ring is full.
     pub fn send(&mut self, t: SoundTrigger) -> bool {
@@ -65,9 +111,25 @@ impl SoundSender {
 /// Audio-thread end of the ring, owned by the [`Mixer`](super::Mixer).
 pub struct SoundReceiver {
     rx: SpscConsumer<SoundTrigger>,
+    commands: SpscConsumer<TrackCommand>,
+    clock: Arc<SceneClock>,
 }
 
 impl SoundReceiver {
+    /// Oldest authored command, independently of direct effects.
+    pub fn pop_track(&mut self) -> Option<TrackCommand> {
+        self.commands.pop()
+    }
+
+    pub(super) fn latest_tick(&self) -> Option<u64> {
+        let tick = self.clock.latest.load(Ordering::Acquire);
+        (tick != u64::MAX).then_some(tick)
+    }
+
+    pub(super) fn overflowed(&self) -> bool {
+        self.clock.overflow.swap(false, Ordering::AcqRel)
+    }
+
     /// Takes the oldest pending trigger.
     pub fn pop(&mut self) -> Option<SoundTrigger> {
         self.rx.pop()

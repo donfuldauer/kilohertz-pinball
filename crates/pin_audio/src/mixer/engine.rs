@@ -141,6 +141,8 @@ pub struct Mixer {
     cfg: MixerConfig,
     triggers: SoundReceiver,
     tracks: tracks::Tracks,
+    pending: Option<crate::scene::TrackCommand>,
+    track_frame: u64,
     sounds: Vec<Option<Registered>>,
     /// One fixed-size slot array per bus (`cfg.max_voices`).
     voices: [Vec<Voice>; 3],
@@ -180,6 +182,8 @@ impl Mixer {
         Self {
             triggers,
             tracks: tracks::Tracks::default(),
+            pending: None,
+            track_frame: 0,
             sounds: Vec::new(),
             voices: cfg.max_voices.map(|n| vec![Voice::default(); n]),
             duck: 1.0,
@@ -282,9 +286,58 @@ impl Mixer {
             out[out.len() - 1] = 0.0;
         }
         let mut done = 0;
+        let mut budget = self.triggers.capacity();
+        if self.triggers.overflowed() {
+            self.tracks = tracks::Tracks::default();
+            self.pending = None;
+            for _ in 0..budget {
+                if self.triggers.pop_track().is_none() {
+                    break;
+                }
+            }
+        }
+        let now = self
+            .triggers
+            .latest_tick()
+            .map(|t| tracks::frames(t, self.cfg.sample_rate));
+        // Seek to simulation time after a suspended or starved callback.
+        // Preserve small batches so a one-millisecond cue is not dropped.
+        if let Some(frame) = now
+            && frame.saturating_sub(self.track_frame) > 2 * BLOCK_FRAMES as u64
+        {
+            self.tracks.skip(frame - self.track_frame);
+            self.track_frame = frame;
+        }
         while done < frames {
-            let n = (frames - done).min(BLOCK_FRAMES);
-            self.render_block(&mut out[2 * done..2 * (done + n)]);
+            let mut n = (frames - done).min(BLOCK_FRAMES);
+            while budget > 0 {
+                let Some(mut cmd) = self.pending.take().or_else(|| self.triggers.pop_track())
+                else {
+                    budget = 0;
+                    break;
+                };
+                let due = tracks::frames(cmd.tick, self.cfg.sample_rate);
+                if due > self.track_frame {
+                    self.pending = Some(cmd);
+                    n = n.min(usize::try_from(due - self.track_frame).unwrap_or(usize::MAX));
+                    break;
+                }
+                let late = self.track_frame - due;
+                let rate = u64::from(self.cfg.sample_rate.max(1));
+                cmd.offset_ms = cmd
+                    .offset_ms
+                    .saturating_add(late.saturating_mul(1000) / rate);
+                self.track(cmd);
+                budget -= 1;
+            }
+            // A paused native table cannot run scene voices indefinitely.
+            // Web Audio owns its own suspension, and never sets this clock.
+            let active =
+                now.is_none_or(|t| self.track_frame < t.saturating_add(2 * BLOCK_FRAMES as u64));
+            self.render_block(&mut out[2 * done..2 * (done + n)], active);
+            if active {
+                self.track_frame = self.track_frame.saturating_add(n as u64)
+            }
             done += n;
         }
         self.clock += frames as u64;
@@ -377,7 +430,7 @@ impl Mixer {
         }
     }
 
-    fn render_block(&mut self, out: &mut [f32]) {
+    fn render_block(&mut self, out: &mut [f32], scene_active: bool) {
         let n = out.len() / 2;
         out.fill(0.0);
 
@@ -397,7 +450,11 @@ impl Mixer {
             })
             .max()
             .unwrap_or(0)
-            .max(self.tracks.callout_frames());
+            .max(if scene_active {
+                self.tracks.callout_frames()
+            } else {
+                0
+            });
         // Frame k is mixed with the multiplier as it stands, then the
         // multiplier takes one ramp step (attack if a callout played frame k).
         for (k, d) in self.duck_curve[..n].iter_mut().enumerate() {
@@ -451,13 +508,14 @@ impl Mixer {
             }
         }
 
-        self.tracks.render(
-            out,
-            &self.sounds,
-            self.cfg.sample_rate,
-            &self.duck_curve[..n],
-        );
-
+        if scene_active {
+            self.tracks.render(
+                out,
+                &self.sounds,
+                self.cfg.sample_rate,
+                &self.duck_curve[..n],
+            );
+        }
         // Master gain, then a hard clip to [-1, 1] (NaN → 0).
         let m = self.cfg.master_gain;
         for o in out.iter_mut() {
