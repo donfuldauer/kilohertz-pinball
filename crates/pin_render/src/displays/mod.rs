@@ -63,6 +63,8 @@ mod backglass;
 mod dmd;
 mod fonts;
 mod lcd;
+mod media;
+pub use media::{MediaHardware, SceneAudioAction, SceneAudioCue};
 mod quad;
 mod routing;
 mod scene;

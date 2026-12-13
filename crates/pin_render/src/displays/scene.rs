@@ -24,6 +24,7 @@
 //! blink_ms = 120              # on/off half period
 //! ```
 
+use super::media::{MediaHardware, SceneAudioCue, validate_audio};
 use pin_core::SceneId;
 use pin_core::schema::table::SceneDef;
 use pin_core::script::HostCommandQueue;
@@ -307,6 +308,10 @@ impl SceneLayer {
 /// A parsed, validated display scene.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Scene {
+    /// Presentation characteristics of authored layers and cues.
+    pub hardware: MediaHardware,
+    /// Timed sound cues in authored order.
+    pub audio: Vec<SceneAudioCue>,
     /// Length in ms; 0 = shown until replaced.
     pub duration_ms: u64,
     /// Loop the timeline (the scene then never ends by itself).
@@ -320,6 +325,10 @@ pub struct Scene {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct RawScene {
+    #[serde(default)]
+    hardware: MediaHardware,
+    #[serde(default)]
+    audio: Vec<SceneAudioCue>,
     schema_version: u32,
     #[serde(default)]
     duration_ms: u64,
@@ -422,7 +431,10 @@ impl Scene {
             .enumerate()
             .map(|(i, l)| validate_layer(i, l))
             .collect::<Result<Vec<_>, _>>()?;
+        validate_audio(&raw.audio, raw.hardware, raw.duration_ms)?;
         Ok(Scene {
+            audio: raw.audio,
+            hardware: raw.hardware,
             duration_ms: raw.duration_ms,
             repeat: raw.repeat,
             background,
