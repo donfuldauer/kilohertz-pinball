@@ -2,6 +2,8 @@
 //! stage. Pure Rust; [`Mixer::render`] fills any interleaved stereo buffer, so
 //! tests render offline and [`SdlOutput`](super::SdlOutput) only forwards.
 
+mod tracks;
+
 use std::sync::Arc;
 
 use pin_core::SoundId;
@@ -138,6 +140,7 @@ struct Voice {
 pub struct Mixer {
     cfg: MixerConfig,
     triggers: SoundReceiver,
+    tracks: tracks::Tracks,
     sounds: Vec<Option<Registered>>,
     /// One fixed-size slot array per bus (`cfg.max_voices`).
     voices: [Vec<Voice>; 3],
@@ -176,6 +179,7 @@ impl Mixer {
         let span = (1.0 - duck_target).abs();
         Self {
             triggers,
+            tracks: tracks::Tracks::default(),
             sounds: Vec::new(),
             voices: cfg.max_voices.map(|n| vec![Voice::default(); n]),
             duck: 1.0,
@@ -248,6 +252,7 @@ impl Mixer {
     }
 
     fn insert(&mut self, id: SoundId, reg: Registered) {
+        self.tracks.remove(id);
         let i = usize::from(id.0);
         if self.sounds.len() <= i {
             self.sounds.resize_with(i + 1, || None);
@@ -287,7 +292,7 @@ impl Mixer {
 
     /// Voices currently playing on `bus`.
     pub fn active_voices(&self, bus: Bus) -> usize {
-        self.voices[bus.index()].iter().filter(|v| v.active).count()
+        self.voices[bus.index()].iter().filter(|v| v.active).count() + self.tracks.active(bus)
     }
 
     /// Voices cut off by a newer trigger on a full bus.
@@ -391,7 +396,8 @@ impl Mixer {
                     })
             })
             .max()
-            .unwrap_or(0);
+            .unwrap_or(0)
+            .max(self.tracks.callout_frames());
         // Frame k is mixed with the multiplier as it stands, then the
         // multiplier takes one ramp step (attack if a callout played frame k).
         for (k, d) in self.duck_curve[..n].iter_mut().enumerate() {
@@ -444,6 +450,13 @@ impl Mixer {
                 }
             }
         }
+
+        self.tracks.render(
+            out,
+            &self.sounds,
+            self.cfg.sample_rate,
+            &self.duck_curve[..n],
+        );
 
         // Master gain, then a hard clip to [-1, 1] (NaN → 0).
         let m = self.cfg.master_gain;
