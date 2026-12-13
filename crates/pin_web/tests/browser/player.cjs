@@ -200,6 +200,8 @@ async function catalog(page,mode) {
     const started=await poll(page,s=>s.active&&s.playing,name+' start');
     const label=await page.locator('[data-pad="left_flipper"]').getAttribute('aria-label');
     assert.equal(label,name==='penny_fair'?'Nudge left':'Left flipper');
+    const guide=await page.locator('#view').getAttribute('aria-label');
+    assert.ok(guide.startsWith(title)&&guide.includes(name==='penny_fair'?'nudge':'flip'));
     await page.keyboard.down('Space');
     if(name==='deep_current')await page.click('[data-pad="action"]');
     await poll(page,s=>s.tick>=started.tick+300,name+' charge');

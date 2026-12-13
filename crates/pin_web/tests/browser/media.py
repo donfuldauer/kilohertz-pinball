@@ -64,4 +64,5 @@ end
             dest.writestr("rules.lua", script)
             dest.writestr("display/probe.kpv", clip[:-3] if broken else clip)
     (out / "media.html").write_text(
-        '<!doctype html><title>Timeline</title><canvas width="800" height="540"></canvas>')
+        '<!doctype html><title>Timeline</title><link rel="icon" href="../ball.svg">'
+        '<canvas width="800" height="540"></canvas>')

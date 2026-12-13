@@ -43,6 +43,7 @@ function update(){
   $('keys').textContent=sides+(hasBats?' flip · Ctrl controls upper flippers':' nudge · Tap either side of the pin-board to steer')+
     ' · '+actionKey+' acts · '+(config.profile?'S':'T')+' tilts'+
     ' · Space launches · 1 starts · V / B change the camera · M opens the quick menu';
+  canvas.setAttribute('aria-label',$('title').textContent+'. '+$('keys').textContent);
   for(const b of document.querySelectorAll('[data-table]')) b.setAttribute('aria-pressed',String(bundle?.id===b.dataset.table));
 }
 function save(){
