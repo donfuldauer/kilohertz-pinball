@@ -6,6 +6,46 @@ use std::path::Path;
 
 const CARDS: [&str; 2] = ["img_apron_score", "img_apron_instructions"];
 
+// Project the vertical return guides straight down onto the printed stock.
+// Clip each triangle edge against the card's XY rectangle above its face.
+// Even a thin guide through a line of text can pass an average-contrast test.
+fn check_rail_clearance(visuals: &TableVisuals, name: &str, lo: [f64; 3], hi: [f64; 3]) {
+    let intersects = |a: [f64; 3], b: [f64; 3]| {
+        let (mut near, mut far) = (0.0f64, 1.0f64);
+        for i in 0..3 {
+            let limit = if i == 2 { f64::INFINITY } else { hi[i] };
+            let delta = b[i] - a[i];
+            if delta == 0.0 {
+                if a[i] < lo[i] || a[i] > limit {
+                    return false;
+                }
+            } else {
+                let u = (lo[i] - a[i]) / delta;
+                let v = (limit - a[i]) / delta;
+                near = near.max(u.min(v));
+                far = far.min(u.max(v));
+            }
+        }
+        near <= far
+    };
+    for rail in visuals
+        .meshes
+        .iter()
+        .filter(|m| m.name.starts_with("visual:walls["))
+    {
+        for tri in rail.indices.chunks_exact(3) {
+            let [a, b, c] = [tri[0], tri[1], tri[2]].map(|i| {
+                regions::apply_point(&rail.model, rail.positions[i as usize].map(f64::from))
+            });
+            assert!(
+                !intersects(a, b) && !intersects(b, c) && !intersects(c, a),
+                "{} obscures {name}: {a:?} {b:?} {c:?}",
+                rail.name
+            );
+        }
+    }
+}
+
 pub(super) fn prints(visuals: &TableVisuals, out: &Path) {
     std::fs::create_dir_all(out).unwrap();
     let cards = CARDS.map(|name| {
@@ -15,6 +55,8 @@ pub(super) fn prints(visuals: &TableVisuals, out: &Path) {
             .find(|m| m.name == name)
             .expect("missing apron card");
         assert!(mesh.is_textured(), "{name} must have UVs");
+        let corner = |i: usize| regions::apply_point(&mesh.model, mesh.positions[i].map(f64::from));
+        check_rail_clearance(visuals, name, corner(0), corner(2));
         let im = &visuals.images[mesh.base_color_image.unwrap()];
         let mut luma: Vec<_> = im
             .rgba8

@@ -135,22 +135,29 @@ fn place(
 /// the collision wall and the visible ball path intact.
 fn fit_return(rail: &mut VisualMesh, origin: Point, center: f32, scale: f32) {
     if !rail.name.starts_with("visual:walls[")
-        || rail.indices != [0, 1, 2, 0, 2, 3]
         || !rail.uvs.is_empty()
-        || rail.normals.len() != 4
+        || rail.normals.len() != rail.positions.len()
     {
         return;
     }
-    let &[a, b, c, d] = rail.positions.as_slice() else {
+    // A return can be the final segment of a longer generated wall.
+    // All preceding quads must retain their original vertices and indices.
+    let Some(&[a, b, c, d]) = rail.positions.last_chunk::<4>() else {
         return;
     };
+    let start = rail.positions.len() - 4;
+    let quad = [0, 1, 2, 0, 2, 3].map(|i| start as u32 + i);
+    if !start.is_multiple_of(4) || !rail.indices.ends_with(&quad) {
+        return;
+    }
     let edge = origin[1] + 0.105 * scale;
     let clearance = origin[2] + 0.029;
     if a[..2] != d[..2]
         || b[..2] != c[..2]
         || a[2] != b[2]
         || c[2] != d[2]
-        || b[1] != origin[1]
+        || b[1] < origin[1]
+        || b[1] > origin[1] + 0.038 * scale
         || b[2] != origin[2]
         || a[1] <= edge
         || c[2] <= clearance
@@ -160,11 +167,16 @@ fn fit_return(rail: &mut VisualMesh, origin: Point, center: f32, scale: f32) {
     }
     let x = b[0] + (a[0] - b[0]) * ((edge - b[1]) / (a[1] - b[1]));
     let mid = origin[0] + center * 0.001 * scale;
-    if [x, b[0]].iter().all(|v| (v - mid).abs() < 0.0785 * scale) {
-        rail.positions[2][2] = clearance;
+    // A guide can enter the tray from the inner edge and end just
+    // outside it under the lockdown bar. Test the whole horizontal span.
+    let half = 0.0785 * scale;
+    if x.min(b[0]) < mid + half && x.max(b[0]) > mid - half {
+        rail.positions[start + 2][2] = clearance;
         rail.positions
             .extend([[x, edge, clearance], [x, edge, c[2]]]);
-        rail.normals.extend([rail.normals[0]; 2]);
-        rail.indices = vec![0, 1, 2, 0, 2, 4, 0, 4, 5, 0, 5, 3];
+        rail.normals.extend([rail.normals[start]; 2]);
+        rail.indices.truncate(rail.indices.len() - 3);
+        rail.indices
+            .extend([0, 2, 4, 0, 4, 5, 0, 5, 3].map(|i| start as u32 + i));
     }
 }
