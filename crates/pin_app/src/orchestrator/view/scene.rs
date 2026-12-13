@@ -572,7 +572,7 @@ impl TableVisuals {
         // The cabinet (#114 KP-033): the bundle's model or the generated
         // one, with its art read from the same snapshot.
         let source = load_cabinet(checked.snapshot.vfs(), &mut warnings);
-        let cabinet_meshes = match (&source.geometry, &source.scene) {
+        let mut cabinet_meshes = match (&source.geometry, &source.scene) {
             (Some(g), Some(s)) => cabinet::cabinet_meshes(
                 s,
                 g,
@@ -582,6 +582,20 @@ impl TableVisuals {
             ),
             _ => Vec::new(),
         };
+        // The kit's exterior has a dark painted shell. Inside, the
+        // unprinted base board is matte birch ply, visible through open
+        // mechanisms. Keep the authored materials of a bundled model.
+        if !checked
+            .snapshot
+            .vfs()
+            .exists(pin_tablegen::cabinet::CABINET_GLB_FILE)
+            && let Some(base) = cabinet_meshes
+                .iter_mut()
+                .find(|m| m.name == "cabinet.body.bottom" && !m.is_textured())
+        {
+            base.material.base_color = [0.34, 0.22, 0.13, 1.0];
+            base.material.roughness = 0.85;
+        }
         dressing::apron::mount(
             checked,
             source.geometry.as_ref(),
@@ -1344,6 +1358,14 @@ impl TableRenderer {
                 };
             }
         } else {
+            if has_cabinet {
+                // The unshadowed path still has a glass cover. Keep
+                // the four neutral fills just outside the cabinet so
+                // their specular images leave the central shots clear.
+                for (i, light) in lights.iter_mut().enumerate() {
+                    light.position[0] += if i % 2 == 0 { -0.70 } else { 0.70 };
+                }
+            }
             lights.push(room_key_light());
         }
         if studio {
