@@ -1,0 +1,119 @@
+# Night Post. Millimetres from the front left edge.
+schema_version = 1
+
+[playfield]
+width = 514.0
+length = 1070.0
+wall_height = 90.0
+
+# Arched head and 44 mm shooter lane. Keep at least a ball clear of the turn.
+
+[[walls]]
+points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+material = "wood"
+closed = true
+
+[[walls]]
+points = [[470.0, 0.0], [470.0, 883.0]]
+material = "wood"
+
+[[walls]]
+points = [[0.0, 906.0], [28.0, 970.0], [81.0, 1025.0], [155.0, 1055.0], [235.0, 1070.0], [339.0, 1055.0], [423.0, 1025.0], [480.0, 976.0], [514.0, 902.0]]
+material = "wood"
+
+# Return wing takes the plunge away from the left rail into the scoring field.
+
+[[walls]]
+points = [[0.0, 895.0], [72.0, 811.0]]
+material = "wood"
+
+# The lower guides stop at the pivot shoulders. The apron rails lead
+# the centre drain into the trough beneath the bats.
+
+[[walls]]
+points = [[0.0, 388.0], [140.0, 172.0]]
+material = "wood"
+
+[[walls]]
+points = [[470.0, 388.0], [330.0, 172.0]]
+material = "wood"
+
+[[walls]]
+points = [[145.0, 150.0], [175.0, 10.0]]
+material = "wood"
+
+[[walls]]
+points = [[325.0, 150.0], [295.0, 10.0]]
+material = "wood"
+
+[[posts]]
+position = [211.0, 915.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [335.0, 900.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [290.0, 754.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [147.0, 478.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [72.0, 432.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [395.0, 694.0]
+radius = 8.0
+rubber = true
+
+[[walls]]
+points = [[68.0, 846.0], [92.0, 770.0]]
+material = "wood"
+
+[[walls]]
+points = [[136.0, 846.0], [160.0, 770.0]]
+material = "wood"
+
+[[inserts]]
+lamp = "lamp01"
+position = [114.0, 808.0]
+shape = "circle"
+size = 24.0
+
+[[walls]]
+points = [[189.0, 674.0], [213.0, 598.0]]
+material = "wood"
+
+[[walls]]
+points = [[257.0, 674.0], [281.0, 598.0]]
+material = "wood"
+
+[[inserts]]
+lamp = "lamp02"
+position = [235.0, 636.0]
+shape = "circle"
+size = 24.0
+
+[[walls]]
+points = [[310.0, 502.0], [334.0, 426.0]]
+material = "wood"
+
+[[walls]]
+points = [[378.0, 502.0], [402.0, 426.0]]
+material = "wood"
+
+[[inserts]]
+lamp = "lamp03"
+position = [356.0, 464.0]
+shape = "circle"
+size = 24.0

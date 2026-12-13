@@ -1,0 +1,3 @@
+# With 90 mm walls, 22 mm overhead keeps the 27 mm steel ball in bounds.
+schema_version = 1
+height = 112.0
