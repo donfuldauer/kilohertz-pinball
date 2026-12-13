@@ -290,7 +290,14 @@ pub fn cabinet_art(
             // The cones and grille rings are physical parts. Keep the ink
             // between them clear of trompe-l'oeil copies.
             img.fill_rect(0, 0, w.into(), h.into(), mix(p.c0, BLACK, 162), 218);
-            for (y, ink) in [(8, p.c2), (i64::from(h) - 10, p.hi)] {
+            // A flat palette can make the upper keyline disappear
+            // into the grille. Use bright metal on this dark panel
+            // when none of the three inks separates from the others.
+            // The outer trim still reproduces all three inks exactly.
+            let inks = [p.c0, p.c1, p.c2].map(super::luma);
+            let spread = inks[0].max(inks[1]).max(inks[2]) - inks[0].min(inks[1]).min(inks[2]);
+            let upper = if spread < 16 { WHITE } else { p.c2 };
+            for (y, ink) in [(8, upper), (i64::from(h) - 10, p.hi)] {
                 img.fill_rect(0, y, w.into(), y + 2, ink, 255);
             }
         }
