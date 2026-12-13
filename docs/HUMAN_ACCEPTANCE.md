@@ -12,10 +12,10 @@ Inputs:
 
 Counts:
 
-- Open queue lines: 11
+- Open queue lines: 12
 - Resolved queue lines: 14
-- Decision entries: 1269
-- Run-log rows: 1491
+- Decision entries: 1270
+- Run-log rows: 1493
 
 ## 2. Blocked and open items
 
@@ -36,6 +36,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - [ ] [P8 release] [7.2] After final acceptance, push the first `v*` tag and publish the draft prerelease by hand (D39; DECISIONS.md "7.2 — Release workflow: draft-only, artifacts on dispatch"). (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#183 U4] Run the browser checklist in HUMAN_ACCEPTANCE.md on an iPhone with iOS 26 and a Snapdragon phone with Android 12 or newer. Record input feel, device memory, audio loopback latency, file selection and standalone launch. (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#277, #124] Compare catches, releases, re-flips, aimed shots and nudges on a physical machine with the reference trials in SPEC F.5. Supply a calibrated fixed-camera high-speed shot and matched trace for the quantitative comparison, record uncertainty and disagreements, and judge control in play. See scripts/real_shots/README.md. (docs/HUMAN_QUEUE.md)
+- [ ] [P8 hardware] [#116] After this session, run `py -3 scripts/windows_gpu/run.py` from a clean checkout on the Windows RTX 4070 PC. Follow scripts/windows_gpu/README.md. Confirm the DX12 adapter, driver, resolution, refresh, preset and replay hash. Retain screenshots, raw frame timings and p95/p99 results for all three repeats per preset. Review the local ZIP before sharing. A dry run or software-renderer smoke check cannot validate this GPU. (docs/HUMAN_QUEUE.md)
 
 ### Blocked run-log rows
 
@@ -1324,6 +1325,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-13: Distinguish a productive rally from a trapped ball (#120, #124) (docs/DECISIONS.md)
 - 2026-12-13: Test player influence and second games on period cabinets (#460) (docs/DECISIONS.md)
 - #277, #124: Measure control windows, cabinet response and physical evidence (docs/DECISIONS.md)
+- #277: Clock digital impulses from the first executed sample (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
