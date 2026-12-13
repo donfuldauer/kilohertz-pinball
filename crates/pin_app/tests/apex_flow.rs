@@ -260,7 +260,7 @@ fn lofted_left_orbit_returns_instead_of_wedging_behind_the_rail() {
             let h = sim
                 .spawn_ball(
                     "standard_steel",
-                    apex_support::mm(x, y, 64.),
+                    [x * 0.001, y * 0.001, 0.064],
                     [-1.8, 0.08, 0.],
                 )
                 .unwrap();
