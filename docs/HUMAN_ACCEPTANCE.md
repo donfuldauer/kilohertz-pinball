@@ -14,7 +14,7 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1256
+- Decision entries: 1257
 - Run-log rows: 1444
 
 ## 2. Blocked and open items
@@ -1310,6 +1310,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-13: Table generations and playfield mechanisms (#459, #460, #461) (docs/DECISIONS.md)
 - #176: Match visible surfaces across browser depth conventions (docs/DECISIONS.md)
 - 2026-12-13: Measure a playable return and a natural drain (#119, #461) (docs/DECISIONS.md)
+- #277: Manual Gate A1 wall-clock budget (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
