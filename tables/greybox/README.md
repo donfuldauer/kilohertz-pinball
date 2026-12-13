@@ -10,9 +10,11 @@ Powerball), a two-switch trough and the tilt switch. Design notes:
 `docs/DECISIONS.md` "6.0 — grey-box table layout".
 
 Gate A1 geometry (`docs/DECISIONS.md` "6.0 fix — Gate A1 grey-box
-geometry"): the inlane walls end on the back of the flipper pivot caps; the
-right drain-funnel wall meets the cabinet bottom at x 335 and the two trough
-zones cover the whole funnel bottom; the drop target faces 290°. The ramp
+geometry") places the inlane ends behind the flipper pivots. The right
+inlane now splits from a 31 mm outlane at y 334. Shots outside this divider
+reach the floor below the right flipper and roll to the trough at x 325.
+The left return stays open for balls fed by the launch orbit. The drop
+target faces 290°. The ramp
 entry is a 40 mm lane (x 405..445) whose right wall reaches down to y 430,
 so it takes balls rolling straight up beside the right inlane and the left
 flipper's 25..35° shots, which glance off that wall. Its layer change is the
@@ -28,7 +30,7 @@ at (85, 615) above the upper-left flipper, so the plunge (which rides the
 orbit top first) comes out in mid-field instead of onto the left inlane;
 `orbit_entry` sits in the orbit's left leg at (38, 700). A guide wall below
 the upper deck's edge drops balls onto `bumper_2`, a short wall closes the
-alcove right of the ramp lane, walls are 50 mm tall and both trough zones
+alcove right of the ramp lane, walls are 90 mm tall and both trough zones
 have radius 36 mm.
 
 REQ-VIS-006 clearance (`docs/DECISIONS.md` "#279 — …" sections): no
