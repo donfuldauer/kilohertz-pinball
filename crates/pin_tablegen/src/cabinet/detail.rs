@@ -6,6 +6,7 @@
 use super::backbox::Face;
 use super::mesh::{Axis, MeshMm};
 use super::{M_BACKBOX, M_BODY, M_GRILLE, M_TRIM, glb};
+use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::cabinet::{BackboxTopProfile, CabinetGeometry};
 
 /// A profile revolved about the face normal. Each (radius, relief)
@@ -37,7 +38,7 @@ fn bezel(mesh: &mut MeshMm, f: &Face, u: f64, v: f64, profile: &[(f64, f64)], st
 /// The two faces run from the back to the front along the outward normal.
 fn strip(mesh: &mut MeshMm, f: &Face, rect: [f64; 4], base: f64, height: f64) {
     let [l, b, r, t] = rect;
-    let bevel = height.min(0.35 * (r - l).min(t - b));
+    let bevel = min_f64(height, 0.35 * min_f64(r - l, t - b));
     if bevel <= 0.0 {
         return;
     }
@@ -115,11 +116,15 @@ fn surrounds(g: &CabinetGeometry, f: &Face, bright: &mut MeshMm) {
     let bottom = f64::from(o.bottom);
     let top = bottom + f64::from(o.height);
     let hw = f64::from(o.width) * 0.5;
-    let margin = (f.w * 0.5 - hw)
-        .min(bottom - f64::from(g.backbox.speaker_panel_height))
-        .min(f.v_top(f.w * 0.5, 0.0, 0.0) - top);
+    let margin = min_f64(
+        f.w * 0.5 - hw,
+        min_f64(
+            bottom - f64::from(g.backbox.speaker_panel_height),
+            f.v_top(f.w * 0.5, 0.0, 0.0) - top,
+        ),
+    );
     if margin > 6.0 {
-        let d = margin.min(12.0) * 0.6;
+        let d = min_f64(margin, 12.0) * 0.6;
         for y in [bottom - d - 1.0, top + 1.0] {
             strip(
                 bright,
@@ -181,7 +186,7 @@ fn surrounds(g: &CabinetGeometry, f: &Face, bright: &mut MeshMm) {
 fn neck(g: &CabinetGeometry, f: &Face, dark: &mut MeshMm, bright: &mut MeshMm) {
     let hw = 0.5 * f64::from(g.body.width) - f64::from(g.body.side_rail.width) - 2.0;
     let rear_top = g.floor_height_mm(f64::from(g.body.length), f64::from(g.body.rear_height));
-    let back = f.rear().min(f64::from(g.body.length)) - 8.0;
+    let back = min_f64(f.rear(), f64::from(g.body.length)) - 8.0;
     let front = f.y0 + 10.0;
     if hw < 100.0 || f.zb - rear_top < 55.0 || back - front < 60.0 || f.w * 0.5 < hw {
         return;
@@ -307,8 +312,8 @@ fn grip(g: &CabinetGeometry, dark: &mut MeshMm, bright: &mut MeshMm) {
                 [y - 6.0, z + 1.5],
                 [y - 8.0, z + 0.4],
             ],
-            a.min(b),
-            a.max(b),
+            min_f64(a, b),
+            max_f64(a, b),
         );
         for x in [a + 9.0 * sign, b - 9.0 * sign] {
             bright.lathe(
