@@ -17555,3 +17555,11 @@ from a full snapshot. A published free-ball count would remove the
 remaining ambiguity if a full snapshot ends on a non-spinning live ball
 exactly matching the captive state. That would require a snapshot
 contract revision. The app-side filter keeps existing replay formats.
+
+## #121 KP-040 — Flight scoring, pilot entry and the LCD
+
+**Decision** Bind the new scenes, sounds and persistent keys in the Sky Deck manifest. Use a short skill loop window on each plunge, a single early save per game and a repeat-bank extra ball during Night Overdrive. Match checks the hundreds digit. ACTION cycles a pilot number during the record screen. The Lua and Wasm ports use the same integer tick deadlines and switch transitions.
+
+**Rationale** The loop is reached on the reverse plunge even before the first bat shot. The shooter switch starts the timer when the ball leaves the lane. Hundreds is the lowest changing digit in the shot awards. A saved ball preserves the current bonus. The second completion of the bank motivates use of the upper bat in multiball. Manifest bindings are required for the new assets and key indices. The rules tests now exercise these rewards, the existing layered mode suite, and replay and random-traffic parity.
+
+**Alternatives** Opening a fixed timer at serve would penalize waiting to plunge. A second mode button would need additional input bindings across platforms.

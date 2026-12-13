@@ -1,0 +1,50 @@
+# 16:9 LCD. Skyline stripe and a single large score or instruction.
+schema_version = 1
+duration_ms = 2700
+repeat = false
+background = "#091532"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 0.045
+color = "#ffcc66"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 1.0
+valign = "bottom"
+w = 1.0
+h = 0.018
+color = "#ffcc66"
+
+[[layers]]
+kind = "text"
+text = "NEW HIGH SCORE"
+x = 0.5
+y = 0.19
+size = 0.14
+color = "#ffcc66"
+fade_in_ms = 140
+
+[[layers]]
+kind = "text"
+text = "{score}"
+x = 0.5
+y = 0.48
+size = 0.25
+color = "#ffffff"
+from = [0.5, 0.57]
+move_ms = 220
+
+[[layers]]
+kind = "text"
+text = "ACTION  /  PILOT {persist:pilot}"
+x = 0.5
+y = 0.81
+size = 0.105
+color = "#ffcc66"
+start_ms = 230

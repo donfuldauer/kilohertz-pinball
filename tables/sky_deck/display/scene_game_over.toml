@@ -1,24 +1,50 @@
-# Placeholder game-over scene (5.3).
+# 16:9 LCD. Skyline stripe and a single large score or instruction.
 schema_version = 1
-duration_ms = 4000
-background = "#000000"
+duration_ms = 1700
+repeat = false
+background = "#091532"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 0.045
+color = "#58e7ff"
+
+[[layers]]
+kind = "rect"
+x = 0.0
+y = 1.0
+valign = "bottom"
+w = 1.0
+h = 0.018
+color = "#58e7ff"
 
 [[layers]]
 kind = "text"
 text = "GAME OVER"
 x = 0.5
-y = 0.38
-size = 0.55
-color = "#ff4040"
-fade_in_ms = 300
-fade_out_ms = 500
+y = 0.19
+size = 0.14
+color = "#58e7ff"
+fade_in_ms = 140
 
 [[layers]]
 kind = "text"
 text = "{score}"
 x = 0.5
-y = 0.97
-valign = "bottom"
+y = 0.48
 size = 0.25
 color = "#ffffff"
-start_ms = 600
+from = [0.5, 0.57]
+move_ms = 220
+
+[[layers]]
+kind = "text"
+text = "MATCH {persist:match_digit}  /  REPLAYS {persist:replays}"
+x = 0.5
+y = 0.81
+size = 0.105
+color = "#ffcc66"
+start_ms = 230

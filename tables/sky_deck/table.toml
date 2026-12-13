@@ -758,7 +758,7 @@ id = "scene_night_overdrive"
 file = "display/scene_night_overdrive.toml"
 
 [persist]
-keys = ["games_played", "high_score", "ball", "game_state", "mode:night_overdrive", "bridge_open", "overdrive_ready"]
+keys = ["games_played", "high_score", "ball", "game_state", "mode:night_overdrive", "bridge_open", "overdrive_ready", "last_bonus", "ball_saves", "extra_balls", "match_digit", "replays", "pilot", "skill_shots"]
 
 [[lamps]]
 id = "arrow_loop"
@@ -972,3 +972,68 @@ id = "upper_right_bat"
 kind = "flipper_bat"
 style = "sky_bat"
 bind = "flippers:upper_right"
+
+[[sounds]]
+id = "callout_mode_start"
+file = "audio/callout_mode_start.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_mode_complete"
+file = "audio/callout_mode_complete.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_high_score"
+file = "audio/callout_high_score.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_extra_ball"
+file = "audio/callout_extra_ball.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_replay"
+file = "audio/callout_replay.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_ball_saved"
+file = "audio/callout_ball_saved.wav"
+bus = "callout"
+
+[[sounds]]
+id = "sfx_drop_target"
+file = "audio/sfx_drop_target.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_spinner"
+file = "audio/sfx_spinner.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_knocker"
+file = "audio/sfx_knocker.wav"
+bus = "sfx"
+
+[[scenes]]
+id = "scene_bonus"
+file = "display/scene_bonus.toml"
+
+[[scenes]]
+id = "scene_high"
+file = "display/scene_high.toml"
+
+[[scenes]]
+id = "scene_save"
+file = "display/scene_save.toml"
+
+[[scenes]]
+id = "scene_extra"
+file = "display/scene_extra.toml"
+
+[[scenes]]
+id = "scene_skill"
+file = "display/scene_skill.toml"
