@@ -166,6 +166,45 @@ fn observe(bundle: &Path, games: u32) -> Counts {
     counts
 }
 
+// Expert 65, rolling down the wire just before the ramp fallback.
+// A glancing blow on the left sling used to send this return down
+// the centre. Exercise nearby discharges with both bats at rest.
+#[test]
+fn descending_wire_returns_to_the_lower_left_bat() {
+    on_big_stack(|| {
+        let mut sim = sky_deck_support::load();
+        for dx in [0., -0.0005, 0.0005] {
+            for dv in [0., -0.005, 0.005] {
+                let h = sim
+                    .spawn_ball_on_layer(
+                        "standard_steel",
+                        1,
+                        [0.18080594 + dx, 0.6045939, 0.014198258],
+                        [-0.17869076 + dv, -1.456869, 0.03185339],
+                    )
+                    .unwrap();
+                let mut b = sim.ball(h).unwrap();
+                b.angular_velocity_rad_s = [22.345833, 2.9821692, -24.830133];
+                assert!(sim.set_ball_state(h, &b));
+                let mut touched = false;
+                for _ in 0..1000 {
+                    sim.advance(1);
+                    let b = sim.ball(h).expect("drained returning from wire");
+                    let p = b.position_m;
+                    assert!(p[1] > 0.120, "drain at dx={dx} dv={dv}: {p:?}");
+                    if b.layer == 0 && touches_flipper(&sim, ("lower_left", 76., 11., 6.5), p) {
+                        touched = true;
+                        break;
+                    }
+                }
+                assert!(touched, "missed left bat at dx={dx} dv={dv}");
+                sky_deck_support::healthy(&sim);
+                assert!(sim.remove_ball(h));
+            }
+        }
+    });
+}
+
 #[test]
 fn req_tbl_001_expert_shots_and_returns() {
     let result = on_big_stack(|| observe(sky_deck_bundle(), 100));
