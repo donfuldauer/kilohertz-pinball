@@ -16,7 +16,9 @@ with a 514 × 1070 mm main playfield.
 * **Left ramp** (wireform, layer 1) up to a landing at the deck height with
   the **Sky Bridge Diverter**: open, its blade turns the ball onto the Sky
   Bridge and the upper deck; closed, the ball stops at the landing's top
-  rail and rolls back down the ramp to the main deck. Every switch of the
+  rail and rolls back down the ramp to the main deck. The entry opto trips at the start
+  of the rising wire. A ball passing under the ramp or rolling back
+  before reaching the wire scores no ramp points. Every switch of the
   ramp (`ramp_entry`, `ramp_made`) is before the fork. The ramp, landing,
   bridge and upper deck share a collision layer so balls approaching from
   opposite directions meet on the rail or bridge. Balls on the main deck
@@ -123,7 +125,7 @@ record, press **A** to cycle your pilot number from 0 to 9.
   or at the end of the ball (GI back to white); once per ball. The Glo-Ball is a bonus ball: it never
   changes the ball count.
 * Points: sling 1000, loop entry 1000, loop top 1000 plus a 50000 loop shot
-  bonus when it follows `loop_entry` within 3 s, ramp entry 1000, ramp made
+  bonus when it follows `loop_entry` within 3 s, ramp entry 1000 per crossing of the wire opto, ramp made
   25000 (once per pass), VUK 100, upper deck 100, Newton ball 100, drop
   target 100, drop bank complete 1000 (upper-deck points doubled in Night
   Overdrive). A tilt voids scoring for the rest of the ball. Shot windows

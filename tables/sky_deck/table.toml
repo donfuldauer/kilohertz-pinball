@@ -144,13 +144,15 @@ layer = 0
 position = [170.0, 1040.0, 0.0]
 radius = 15.0
 
-# In the ramp's entry lane, below the generated entry zone (y 560..600).
+# The wire first supports the ball at y 627. Place the leading edge
+# of the 16 mm opto there, at the rolling centre height on the wire.
+# A ball under the ramp stays on the main playfield and cannot trip it.
 [[switches]]
 id = "ramp_entry"
 number = 25
 kind = "opto"
-layer = 0
-position = [175.0, 525.0, 0.0]
+layer = 1
+position = [175.0, 643.0, 2.4]
 radius = 16.0
 
 # On the wire (layer 1) near its top, before the landing (common to both
