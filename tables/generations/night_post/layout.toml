@@ -21,10 +21,11 @@ material = "wood"
 points = [[0.0, 906.0], [28.0, 970.0], [81.0, 1025.0], [155.0, 1055.0], [235.0, 1070.0], [339.0, 1055.0], [423.0, 1025.0], [480.0, 976.0], [514.0, 902.0]]
 material = "wood"
 
-# Return wing takes the plunge away from the left rail into the scoring field.
+# Continue the return wing into the left Depot guide. A separate guide
+# tip here formed an uphill-facing wedge narrower than the 27 mm ball.
 
 [[walls]]
-points = [[0.0, 895.0], [72.0, 811.0]]
+points = [[0.0, 895.0], [60.0, 825.0], [92.0, 770.0]]
 material = "wood"
 
 # The lower guides stop at the pivot shoulders. The apron rails lead
@@ -75,10 +76,6 @@ rubber = true
 position = [395.0, 694.0]
 radius = 8.0
 rubber = true
-
-[[walls]]
-points = [[68.0, 846.0], [92.0, 770.0]]
-material = "wood"
 
 [[walls]]
 points = [[136.0, 846.0], [160.0, 770.0]]

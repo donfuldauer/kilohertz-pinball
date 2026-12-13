@@ -4,8 +4,8 @@
 #![cfg(feature = "native-backends")]
 mod generation_support;
 use generation_support::copy_bundle;
-use pin_core::input::{CabinetAxis, InputEvent};
-use pin_core::sim::SimStep;
+use pin_core::input::{CabinetAxis, CabinetInput, InputEvent};
+use pin_core::sim::{SimStep, TICK_NS};
 use pin_sim::{SimConfig, Simulation};
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -104,6 +104,46 @@ fn game(path: &Path, id: &str) -> Vec<u64> {
     trace
 }
 
+/// A late plunge and lateral nudge used to park the ball between the
+/// return wing and the Depot divider at (55.47, 851.03) mm. Replay only
+/// up to the return, before any flipper input can affect the shot.
+fn depot_return(path: &Path) -> u64 {
+    let mut sim = Simulation::load(
+        path,
+        SimConfig {
+            seed: 1,
+            ..SimConfig::default()
+        },
+    )
+    .unwrap();
+    let mut snapshot = Box::<pin_core::snapshot::FrameStateSnapshot>::default();
+    let mut approached = false;
+    for t in 1..=4500 {
+        let ns = (t - 1) * TICK_NS;
+        let event = match t {
+            71 | 108 => Some(InputEvent::button(ns, CabinetInput::Start, t == 71)),
+            2751 | 2788 => Some(InputEvent::button(ns, CabinetInput::Launch, t == 2751)),
+            3605 | 3652 => Some(InputEvent::axis(
+                ns,
+                CabinetAxis::NudgeX,
+                if t == 3605 { 0.57 } else { 0.0 },
+            )),
+            _ => None,
+        };
+        sim.step_1ms(t, event.as_slice(), &mut snapshot);
+        for handle in sim.ball_handles() {
+            let [x, y, _] = sim.ball(handle).unwrap().position_m;
+            approached |= x < 0.10 && y > 0.85;
+            if approached && y < 0.60 {
+                assert_eq!(sim.score(0), Some(5000), "Depot must award the first lane");
+                assert_eq!(sim.script_fault_count(), 0);
+                return sim.state_hash();
+            }
+        }
+    }
+    panic!("Night Post ball failed to clear the Depot guide (approached={approached})");
+}
+
 /// An electrical switch test, independent of the launch replay. Isolate
 /// awards from incidental contacts by leaving the served ball on the tip.
 fn sequence(path: &Path, id: &str) {
@@ -158,6 +198,9 @@ fn generations_launch_drain_restart_and_award_with_identical_wasm_play() {
                 fs::write(&table, text.replace(entry, "script_entry = \"rules.wasm\"")).unwrap();
                 sequence(&lua, id);
                 sequence(&wasm, id);
+                if id == "night_post" {
+                    assert_eq!(depot_return(&lua), depot_return(&wasm));
+                }
                 assert_eq!(game(&lua, id), game(&wasm, id), "{id}");
                 fs::remove_dir_all(wasm).unwrap();
             }
