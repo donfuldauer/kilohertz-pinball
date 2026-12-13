@@ -17720,3 +17720,74 @@ guard, sling and test bounds the full sweep leaves two lone tip rests
 at (86.41,363.67) mm, zero two-ball arches and five of 60 tip rests
 in the single-ball probe. The free end can still balance a slow ball
 within about one millimetre of dead centre.
+
+### #277 KP-128 — Flipper impulse and one-time trajectory update
+
+REQ-FEEL-001 permits tuning the drive before the defaults. With a flat
+torque curve, increasing inertia to delay EOS also reduces the opening
+acceleration. At mid-bat the ball can knock the flipper off its stop
+without getting the second impulse needed for a good return. A pull
+solenoid instead develops more force as the plunger enters the coil.
+We approximate its linkage by a linear fraction of the lagged excitation
+from 22% at rest to 100% at full insertion. That fraction is a calibration,
+not a measured force curve. It multiplies drive before spring subtraction
+and the existing impulse, work accounting and EOS logic. The 1.2 N·m
+instant-coil test consequently expects 2.34 rad/s after 1 ms instead
+of 11.7. With finite rise the spring initially holds the rest stop.
+The free-motion inverse-mass test samples at 16 ms instead of 12 ms.
+
+| Setting or measurement | Before | After |
+| --- | ---: | ---: |
+| Power torque (N·m) | 1.2 | 3.0 |
+| Inertia (kg·m²) | 0.000100 | 0.000102 |
+| Return spring (N·m) | 0.03 | 0.05 |
+| Coil rise (ms) | 16 | 10.2 |
+| Unloaded stroke (ms) | 21 | 21 |
+| Exit at 35% (m/s) | 3.045 | 4.271 |
+| Exit at 50% (m/s) | 3.452 | 4.588 |
+| Exit at 70% (m/s) | 3.763 | 4.955 |
+| Exit at 85% (m/s) | 3.421 | 4.399 |
+
+Hold 0.15 N·m, fall 2 ms, damping 0.35 and stop restitution 0.15 remain
+unchanged. Old defaults files without the optional rise field still resolve
+to 16 ms. No production contract, replay format or input recording changed.
+The native fixture advanced from 25097c21c2c3adc1 to c34b0afde2d95995.
+The 10,000-tick recording and ten replays matched the updated golden.
+
+The KP-007 search now scores the two outer fractions by a one-sided
+shortfall and the two middle fractions by the ±0.5 m/s target. The
+follow-up grid searched the 21 ms boundary at tenths of a millisecond
+and checked all 51 integer contact percentages from 35 through 85.
+The selected 10.2 ms row had 0.073 m/s of worst-case clearance.
+A 9.8 ms, 0.06 N·m spring row gained only 0.001 m/s of clearance and
+moved the mid-bat timing minimum from 40.2% to 45.4% of held in the
+search rig. Both hands pass all 51 points. The independent 2.3 rig
+measured 36.4% and 22.3% of held at 50% and 70%. Both meet the 50%
+criterion. The 25% A1 reporting target is missed at mid-bat. The
+independent release angles decreased from 92.19° through 87.84° to
+80.01°. Drop catches and the 2.3 and 2.6 suites pass.
+
+The one-time criteria remeasurement retains the full timing sweeps in
+both directions. An impact before button closure measures a missed flip.
+It remains in the reported curve but cannot locate a moving-bat minimum.
+The 0.75 m/s unexplained-step limit remains in force. At a 50% square
+impact the -19 ms case has 4.00° of travel left and 7.74° of predicted
+motion at pre-contact speed, versus 11.74° and 6.58° at -18 ms. The
+former reaches the stop during the tick. The independent test now
+classifies this phase by angular speed and remaining travel, bounding
+the 1.233 m/s jump at 1.30 m/s. On a 120 mm radius bat at 70%, a
+seven-contact sequence changed its final gap from 3 to 2 ms and the
+closing speed from 2.209 to 0.837 m/s. The resulting 0.786 m/s change
+must stay below 0.80 and have multiple contacts, a changed gap and
+over 1 m/s of closing-speed difference. The separate -9 to -8 ms
+chase now gives 2 to 4 hits instead of 2 to 3, zero short stops instead
+of one and a 0.744 m/s step (0.74–0.75, previously above 0.75).
+
+The curved-bat mirror tolerance moves from 0.001 to 0.014 m/s after
+a 0.01345 m/s difference at the tip. With b = chord / radius, convergence
+bounds change from 70b + 0.05° and 1.5b + 0.005 m/s to 72b + 0.07°
+and 8.6b + 0.011 m/s. The 2 m radius shot differs by 2.7852° and
+0.33347 m/s and the 32 m shot by 0.1610° and 0.01111 m/s. The angle
+order remains 1.03. At 512–8192 m the largest errors are 0.0665° and
+0.01008 m/s. All sampled radii, the order test and the limiting capsule
+comparison remain in place.

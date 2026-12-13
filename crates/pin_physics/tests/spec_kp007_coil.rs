@@ -183,7 +183,7 @@ fn req_feel_001_misspelled_or_unknown_tunable_is_an_error() {
 
 // --- 1c: resolution and per-table overrides ------------------------------
 
-/// REQ-FEEL-001: `resolve(None)` gives 16 / 2 ms; overriding one coil key
+/// REQ-FEEL-001: `resolve(None)` gives 10.2 / 2 ms; overriding one coil key
 /// changes only that field.
 #[test]
 fn req_feel_001_resolve_overrides_change_only_the_coil_field() {

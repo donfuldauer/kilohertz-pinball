@@ -292,7 +292,7 @@ fn req_feel_001_greybox_coil_override_reaches_flipper() {
 }
 
 /// REQ-FEEL-001 (c): writing the shipped coil values explicitly
-/// (`flipper_coil_rise_ms = 16`, `flipper_coil_fall_ms = 2`) behaves
+/// (`flipper_coil_rise_ms = 10.2`, `flipper_coil_fall_ms = 2`) behaves
 /// bit-identically to the unchanged bundle: same stroke, same stroke
 /// trace, same `state_hash` after the scripted 2,000 ticks.
 #[test]
@@ -300,7 +300,7 @@ fn req_feel_001_greybox_explicit_shipped_coil_is_identical() {
     let a = &all();
     let (b, e) = (&a.base[0], &a.explicit[0]);
     println!(
-        "REQ-FEEL-001 grey-box explicit 16/2: stroke {:?} vs {:?}, hash {:#018x} vs {:#018x}",
+        "REQ-FEEL-001 grey-box explicit 10.2/2: stroke {:?} vs {:?}, hash {:#018x} vs {:#018x}",
         e.stroke, b.stroke, e.session_hash, b.session_hash
     );
     assert_eq!(e.stroke, b.stroke, "stroke");

@@ -975,7 +975,9 @@ impl FlipperSet {
         self.get(id).is_some_and(Flipper::energised)
     }
 
-    /// Coil torque currently applied, N·m (0 for an unknown id).
+    /// Coil excitation in peak torque units, N·m (0 for an unknown id).
+    /// The mechanical drive scales this by plunger insertion before
+    /// subtracting spring torque.
     #[must_use]
     pub fn coil_torque_nm(&self, id: FlipperId) -> f32 {
         self.get(id).map_or(0.0, |f| f.coil_torque)
