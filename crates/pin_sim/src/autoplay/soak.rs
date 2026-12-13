@@ -68,7 +68,8 @@ pub struct SoakConfig {
     /// Tick limit per game.
     pub max_game_ticks: u64,
     /// A game is over after this many ticks without a ball once one has
-    /// been on the table.
+    /// been on the table. At the game limit the rules can also confirm
+    /// completion while this idle window is still in progress.
     pub idle_end_ticks: u64,
     /// A game in which no ball appears within this many ticks ends.
     pub start_timeout_ticks: u64,
@@ -251,6 +252,32 @@ struct GameResult {
     recording: Option<GameRecording>,
 }
 
+/// Shared reference-table convention. Read by name because tables assign
+/// different key indices. Do not assume an absent key is a zero.
+fn progress(sim: &Simulation) -> Option<[i64; 3]> {
+    let value = |name| {
+        sim.ids()
+            .get(pin_assets::IdKind::PersistKey, name)
+            .map(|key| sim.persist(key))
+    };
+    Some([value("games_played")?, value("ball")?, value("game_state")?])
+}
+
+/// A final drain can fall inside the last idle window. Only recognize
+/// a newly recorded, terminal game (OVER = 2), never an inter-ball pause.
+fn completed_at_limit(
+    before: Option<[i64; 3]>,
+    after: Option<[i64; 3]>,
+    seen_ball: bool,
+    empty: bool,
+    faulted: bool,
+) -> bool {
+    let (Some([games, 0, 0]), Some([finished, 0, 2])) = (before, after) else {
+        return false;
+    };
+    seen_ball && empty && !faulted && games >= 0 && games.checked_add(1) == Some(finished)
+}
+
 /// Plays game `game` of the soak, reporting the bot's operations to `sink`
 /// (`()` for none).
 fn play_game<S: GameOpSink>(
@@ -270,6 +297,7 @@ fn play_game<S: GameOpSink>(
         .with_endless_ticks(cfg.endless_ball_ticks);
     mon.observe(&sim);
     let mut idle = 0u64;
+    let before = progress(&sim);
     let mut end = GameEnd::MaxTicks;
     while sim.tick() < cfg.max_game_ticks {
         bot.tick_recorded(&mut sim, sink);
@@ -300,7 +328,18 @@ fn play_game<S: GameOpSink>(
         }
     }
     if end == GameEnd::MaxTicks {
-        mon.end_at_cap(&sim);
+        // Preserve the hard tick limit, monitor results and replay hash.
+        if completed_at_limit(
+            before,
+            progress(&sim),
+            bot.seen_ball(),
+            sim.balls_in_play() == 0,
+            sim.script_faulted(),
+        ) {
+            end = GameEnd::GameOver;
+        } else {
+            mon.end_at_cap(&sim);
+        }
     }
     let outcome = mon.finish(&sim);
     Ok(GameResult {
@@ -731,6 +770,26 @@ fn merge(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn terminal_rules_can_confirm_a_final_drain_inside_the_idle_window() {
+        let start = Some([0, 0, 0]);
+        let end = Some([1, 0, 2]);
+        assert!(completed_at_limit(start, end, true, true, false));
+        for pending in [
+            None,
+            Some([0, 0, 2]),
+            Some([1, 3, 2]),
+            Some([1, 0, 1]),
+            Some([1, 0, 0]),
+        ] {
+            assert!(!completed_at_limit(start, pending, true, true, false));
+        }
+        assert!(!completed_at_limit(None, end, true, true, false));
+        assert!(!completed_at_limit(start, end, false, true, false));
+        assert!(!completed_at_limit(start, end, true, false, false));
+        assert!(!completed_at_limit(start, end, true, true, true));
+    }
 
     #[test]
     fn seeds_are_fixed_hashes() {

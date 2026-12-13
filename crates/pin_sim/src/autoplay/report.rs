@@ -245,9 +245,9 @@ pub struct ModeCount {
 /// Why a game ended.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum GameEnd {
-    /// No ball on the table for the configured idle time after play began.
+    /// Idle after play, or a final drain confirmed by the rules at the limit.
     GameOver,
-    /// The game reached `max_game_ticks`.
+    /// The game reached `max_game_ticks` without confirmed completion.
     MaxTicks,
     /// Every ball on the table was reported stuck.
     Stuck,
