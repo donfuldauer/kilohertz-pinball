@@ -40,27 +40,20 @@ Paragraph naming gate A1 in lower case.
 A line about D330 and xD33 only.
 """
 
-QUEUE_A = """# Queue: a
+QUEUE = """# Human Queue
 
-- [ ] [a-1] first open item
-- [x] [a-2] resolved item
-- [ ] [a-3] mentions D33 flags
+- [P8 hardware] [a-1] first open item
+  with more detail
+- ~~[P8 release] [a-2] resolved item~~ Published.
+- [P8 spec] [a-3] mentions D33 flags
 not a queue line
-- [ ] no id here
-"""
-
-QUEUE_B = """# Queue: b
-
-- [ ] [b-1] second file open item
-"""
-
-FROZEN_QUEUE = """# Human Queue
-
-- [0.1] old style open item
-- ~~[0.2] struck through item~~ Resolved.
-- [0.3] ~~struck text~~ resolved too
-- **Also review:** continuation line, not an item
-- [x] [0.4] checkbox resolved in frozen file
+- [P8 setting] missing id
+- [P8 setting] [b-1] setting item
+- [0.1] old style history
+- ~~[P8 hardware] [0.2] struck through item~~ Resolved.
+- [P8 hardware] [0.3] ~~struck text~~ resolved too
+- [P8 spec] ~~[0.4] withdrawn~~
+  no leaked continuation
 """
 
 DECISIONS_A = """# Decisions: a
@@ -74,7 +67,7 @@ DECISIONS_A = """# Decisions: a
 ## a — second topic, with D33 in it
 """
 
-FROZEN_DECISIONS = """# Decisions
+DECISIONS = """# Decisions
 
 ## Orchestrator — Branching
 ## 0.1 — Spike results
@@ -90,13 +83,8 @@ def write(path, text, crlf=False):
 def fixture(root, crlf=False, skip=()):
     files = {
         "docs/RUN_LOG.md": RUN_LOG,
-        "docs/queue/a.md": QUEUE_A,
-        "docs/queue/b.md": QUEUE_B,
-        "docs/queue/README.md": "# Human queue\n\n- [ ] [readme] must be ignored\n",
-        "docs/decisions/2026-01-01-a.md": DECISIONS_A,
-        "docs/decisions/README.md": "## readme — ignored heading\n",
-        "docs/HUMAN_QUEUE.md": FROZEN_QUEUE,
-        "docs/DECISIONS.md": FROZEN_DECISIONS,
+        "docs/HUMAN_QUEUE.md": QUEUE,
+        "docs/DECISIONS.md": DECISIONS + DECISIONS_A,
     }
     for rel, text in files.items():
         if not any(rel.startswith(s) for s in skip):
@@ -145,26 +133,37 @@ class HumanAcceptanceTest(unittest.TestCase):
 
     def test_counts(self):
         s1 = self.section(self.render(), 1)
-        # open: a-1, a-3, b-1, 0.1 ; resolved: a-2, 0.2, 0.3, 0.4
-        self.assertIn("- Open queue lines: 4", s1)
+        self.assertIn("- Open queue lines: 3", s1)
         self.assertIn("- Resolved queue lines: 4", s1)
         self.assertIn("- Decision entries: 4", s1)
         self.assertIn("- Run-log rows: 5", s1)
-        self.assertIn("docs/queue/", s1)
-        self.assertIn("docs/decisions/", s1)
+        self.assertNotIn("docs/queue/", s1)
+        self.assertNotIn("docs/decisions/", s1)
 
-    def test_open_items_both_styles(self):
+    def test_open_p8_items_and_continuations(self):
         s2 = self.section(self.render(), 2)
-        self.assertIn("- [ ] [a-1] first open item (docs/queue/a.md)", s2)
-        self.assertIn("- [ ] [a-3] mentions D33 flags (docs/queue/a.md)", s2)
-        self.assertIn("- [ ] [b-1] second file open item (docs/queue/b.md)", s2)
-        self.assertIn("- [ ] [0.1] old style open item (docs/HUMAN_QUEUE.md)", s2)
-        for gone in ("a-2", "0.2", "0.3", "0.4", "readme", "no id here", "Also review"):
+        self.assertIn("- [ ] [P8 hardware] [a-1] first open item with more detail (docs/HUMAN_QUEUE.md)", s2)
+        self.assertIn("- [ ] [P8 spec] [a-3] mentions D33 flags", s2)
+        self.assertIn("- [ ] [P8 setting] [b-1] setting item", s2)
+        for gone in ("a-2", "0.1", "0.2", "0.3", "0.4", "leaked", "missing id"):
             self.assertNotIn(gone, s2)
-        # Grouped by file, files in sorted order.
-        self.assertLess(s2.index("#### docs/HUMAN_QUEUE.md"), s2.index("#### docs/queue/a.md"))
-        self.assertLess(s2.index("#### docs/queue/a.md"), s2.index("#### docs/queue/b.md"))
         self.assertLess(s2.index("[a-1]"), s2.index("[a-3]"))
+
+    def test_open_sub_issues_sorted_filtered_and_checked(self):
+        fixture(self.root)
+        source = self.root / "issues.json"
+        write(source, '[{"state":"open","number":125},{"state":"closed","number":99},{"state":"open","number":124}]')
+        opts = ("--m1-issues", source)
+        self.assertEqual(self.run_ha(*opts).returncode, 0)
+        s = (self.root / "docs/HUMAN_ACCEPTANCE.md").read_text()
+        self.assertLess(s.index("[#124]"), s.index("[#125]"))
+        self.assertNotIn("[#99]", s)
+        self.assertIn("/issues/79", s)
+        self.assertEqual(self.run_ha(*opts, "--check").returncode, 0)
+        write(source, "[]")
+        self.assertEqual(self.run_ha(*opts, "--check").returncode, 1)
+        write(source, '[{"state":"open","number":"invalid"}]')
+        self.assertEqual(self.run_ha(*opts).returncode, 2)
 
     def test_blocked_rows(self):
         s2 = self.section(self.render(), 2)
@@ -193,8 +192,8 @@ class HumanAcceptanceTest(unittest.TestCase):
         self.assertEqual(items, [
             "- Orchestrator: Branching (docs/DECISIONS.md)",
             "- 0.1: Spike results (docs/DECISIONS.md)",
-            "- a: first topic (docs/decisions/2026-01-01-a.md)",
-            "- a: second topic, with D33 in it (docs/decisions/2026-01-01-a.md)",
+            "- a: first topic (docs/DECISIONS.md)",
+            "- a: second topic, with D33 in it (docs/DECISIONS.md)",
         ])
 
     def test_d33_flags(self):
@@ -202,8 +201,8 @@ class HumanAcceptanceTest(unittest.TestCase):
         self.assertIn("Ray-query reflections ship off by default", s4)
         self.assertIn("unverified on hardware", s4)
         self.assertIn("unsigned", s4)
-        self.assertIn("- docs/queue/a.md: - [ ] [a-3] mentions D33 flags", s4)
-        self.assertIn("- docs/decisions/2026-01-01-a.md: ## a — second topic, with D33 in it", s4)
+        self.assertIn("- docs/HUMAN_QUEUE.md: - [P8 spec] [a-3] mentions D33 flags", s4)
+        self.assertIn("- docs/DECISIONS.md: ## a — second topic, with D33 in it", s4)
         self.assertIn("- docs/RUN_LOG.md: | 7 | 7.1 |", s4)
         self.assertNotIn("D330", s4)
 
@@ -257,10 +256,10 @@ class HumanAcceptanceTest(unittest.TestCase):
         self.assertIn("HUMAN_ACCEPTANCE.md", p.stderr)
         self.assertEqual(self.run_ha().returncode, 0)
         self.assertEqual(self.run_ha("--check").returncode, 0)
-        write(self.root / "docs" / "queue" / "c.md", "- [ ] [c-1] new item\n")
+        write(self.root / "docs" / "HUMAN_QUEUE.md", QUEUE + "- [P8 setting] [c-1] new item\n")
         p = self.run_ha("--check")
         self.assertEqual(p.returncode, 1)
-        self.assertIn("+- [ ] [c-1] new item (docs/queue/c.md)", p.stderr)
+        self.assertIn("+- [ ] [P8 setting] [c-1] new item (docs/HUMAN_QUEUE.md)", p.stderr)
         self.assertFalse("c-1" in (self.root / "docs" / "HUMAN_ACCEPTANCE.md").read_text(), "--check must not write")
 
     def test_out_and_commit(self):
@@ -279,16 +278,15 @@ class HumanAcceptanceTest(unittest.TestCase):
         self.assertEqual(p.returncode, 0, p.stderr)
         text = (Path(self._tmp.name) / "empty.md").read_text()
         self.assertEqual([l for l in text.splitlines() if l.startswith("## ")], HEADINGS)
-        self.assertGreaterEqual(text.count("not present"), 5)
+        self.assertGreaterEqual(text.count("not present"), 3)
         self.assertIn("- Open queue lines: 0", text)
 
     def test_partial_inputs(self):
-        text = self.render(skip=("docs/RUN_LOG.md", "docs/HUMAN_QUEUE.md", "docs/decisions/"))
+        text = self.render(skip=("docs/RUN_LOG.md", "docs/HUMAN_QUEUE.md"))
         self.assertIn("`docs/RUN_LOG.md`: not present", text)
-        self.assertIn("`docs/HUMAN_QUEUE.md` (frozen): not present", text)
-        self.assertIn("`docs/decisions/`: not present", text)
-        self.assertIn("- Decision entries: 2", text)
-        self.assertIn("- [ ] [a-1] first open item (docs/queue/a.md)", text)
+        self.assertIn("`docs/HUMAN_QUEUE.md`: not present", text)
+        self.assertIn("- Decision entries: 4", text)
+        self.assertIn("- Open queue lines: 0", text)
 
     def test_real_repo_renders(self):
         """The real repository renders without error; a stale committed file is
