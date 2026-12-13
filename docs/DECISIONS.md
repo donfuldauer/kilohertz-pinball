@@ -18355,3 +18355,23 @@ floor in frame. The unblessed rerun measured mean absolute errors of 0.124,
 **Alternatives**. Moving the Sky Deck ball or sampling a later tick would leave
 the obstructed line of sight in the actual camera. Enlarging the DMD opening
 globally would also change tables using correctly fitted dot displays.
+
+## #120 — Apply the natural drain rule to Sky Deck
+
+**Decision**. Use the A2 long-ball classification in both Sky Deck smoke samples. Report
+every LongBall and require a natural game end, valid game index, no escaped or censored
+balls, and the original 600000 tick limit. Retain all other failure kinds, switch, mode,
+shot, median-time and return requirements.
+
+**Rationale**. The older smoke test predates the distinction between a long live rally and a
+trap. In Standard game 58 the detector fired at tick 300161. Independent replay counted
+12 distinct switches over 60 seconds. The busiest two accounted for 35 of 104 events.
+The ball drained at 322228. The whole game ended at 438198 with score 887900 and hash
+`56d90430b1f7561c`. That satisfies the existing thresholds of at least eight switches,
+strictly under half the events in the top two, and a natural drain. In contrast, the
+two-ball pinch in game 109 and the unfinished Expert game 524 are still failures under this
+test. Both needed geometry changes. The repaired geometry ended them at 254784 and 126006.
+
+**Alternatives**. Moving a divider to shorten a particular successful rally would tune the
+field to a seed. Ignoring all events after five minutes would mask a genuine recurring trap.
+Keep the reported tail visible alongside the game and ball medians.
