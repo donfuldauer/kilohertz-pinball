@@ -17041,3 +17041,61 @@ A fix belongs in `crates/pin_app/src/orchestrator/view/camera.rs`, outside this 
 **Alternatives:**
 - Raising the 0.03 limit, or filtering frames where the tracked ball disappears. Rejected: it weakens a REQ-CAM-005 check.
 - Changing the recording or its injections. Rejected: the test is not the Apex entry's to change.
+
+## #118 KP-037 — Camera replay test applies the recorded REQ-CAM-005 extreme-case rule
+
+**Decision:** `crates/pin_app/tests/camera_impl_replay.rs` checks the 3 % frame-to-frame cap on every frame except the extreme frames of the recorded rule, found by a pure classifier (`classify_frame`) from the previous sample's camera and the previous and current live-ball feed. SPEC §7.2 REQ-CAM-005: "Ball-following presets track the lowest live ball (the one nearest the flippers) with critically damped smoothing whose result does not depend on frame rate, never let the tracked ball leave the frame, and never move by more than 3 % of the frame height per frame at 60 Hz." "Follow windows: the compromise" (#100 KP-020): "At the extreme (a ball faster than the cap allows, a teleport, a new lowest ball far away), the in-frame guarantee wins and that frame may move by more than 3 %." Round 2 found the Apex recording's jumps (Flipper Zone 16:9 0.2047 at tick 34501 and others) are the rig's in-frame guarantee re-targeting after the tracked ball changes; the test did not implement the recorded exemption.
+
+The criterion, all three parts required:
+
+1. Kept-area test. The new tracked point (the lowest live ball of the current sample) is outside the area the previous camera kept: max(|x|, |y|) of its NDC under the previous camera > 0.975 (`BALL_GUARANTEE_NDC` of `camera.rs`, mirrored as a test constant), or it is behind the eye. Otherwise the guarantee did not have to move the eye, and the frame is never exempt. A frame with no tracked ball is never exempt.
+2. Identity, the "teleport" and "new lowest ball far away" cases. One of these holds: there was no tracked ball before; the tracked point moved further than `reach = interval × v_bound + d_max`; or no current live ball is within `reach` of the previous tracked point, so the tracked ball is gone. `d_max` is the largest built-in profile diameter (SPEC §3.2). `v_bound` is the largest live-ball speed in the table's whole recording, because the simulation has no global ball-speed limit: `BODY_SPEED_LIMIT` (100 m/s) is a moving-body contact ceiling, not a ball bound, and it would make every reach larger than the table. The measured `v_bound` is 3.991 m/s (greybox), 4.857 (Apex), 3.990 (Sky Deck) and 5.510 (Feature Lab). With it, `reach` is about 0.16 m per 17 ms frame.
+3. Fast, "a ball faster than the cap allows". The track is the same ball (not Identity), and its on-screen travel under the previous camera exceeds `CAP_FRAME_HEIGHTS_PER_S × interval` (0.028 × 60 per s, mirrored from `camera.rs`). Travel is measured as `frame_shift` measures it.
+
+Nothing else is exempt: no tick windows, no "large shift" rule, no table names. The test also asserts these, per preset and aspect:
+- Every non-exempt frame is at or below 0.03.
+- The frame after an exempt frame is under the cap unless it is exempt itself.
+- Runs of exempt frames are at most 2 long.
+- The exempt-frame count is at most a per-table constant: 0 for greybox, Sky Deck and Feature Lab, where 0 were measured on every view. Apex Circuit's constant is 4: the distinct identity changes that put the new lowest ball outside some view's kept area (ticks 10626, 34501, 40227 and 54021). The replay is deterministic (R3), so there is no further margin.
+
+The 100 % in-frame and central-50 % ≥ 95 % checks are unchanged and cover every frame.
+
+Reasons for the round-2 frames:
+- Tick 34501 is **Identity**. The tracked ball at (368, 57) mm drains, and the remaining ball at (197, 972) mm, 0.93 m away, becomes the lowest.
+- Tick 40227 is **Identity**. Both balls are present. The relaunched plunge ball, at x = 492 mm and rising at 3.6 m/s, passes above the slow ball at (13.5, 509) mm, so the lowest ball changes over 0.48 m, more than the 0.16 m reach.
+- Ticks 10626 and 54021 are also drain re-targets (Identity).
+- No Fast frame occurs in any recording.
+
+Measured worst non-exempt shift (tick), exempt frames, and worst exempt shift (tick):
+
+| table | view | worst non-exempt | exempt | worst exempt |
+|---|---|---|---|---|
+| greybox | all six | ≤ 0.0285 | 0 | — |
+| sky_deck | all six | ≤ 0.0285 | 0 | — |
+| feature_lab | all six | ≤ 0.0285 | 0 | — |
+| apex_circuit | Flipper Zone 16:9 | **0.0335 (10659)** | 3 Identity | 0.2047 (34501) |
+| apex_circuit | Flipper Zone 9:16 | 0.0285 (26268) | 0 | — |
+| apex_circuit | Follow Close 16:9 | 0.0285 (18579) | 1 Identity | 0.0478 (54021) |
+| apex_circuit | Follow Close 9:16 | 0.0285 (43032) | 1 Identity | 0.0323 (40227) |
+| apex_circuit | Follow Wide 16:9 | **0.0321 (10642)** | 3 Identity | 0.0756 (34501) |
+| apex_circuit | Follow Wide 9:16 | 0.0284 (40359) | 0 | — |
+
+**Open finding (fix round 3, reported, not covered):** Two Apex frames fail the rule, and neither is extreme. Both come right after the Identity re-target at tick 10626, which leaves the remaining ball at NDC y ≈ 0.97, the edge of the kept area. That ball then moves outward slowly.
+- Follow Wide 16:9, tick 10642, the frame right after the exempt frame: shift 0.0321. The ball's NDC under the previous camera is (0.119, 0.989). Its travel is 0.0123 frame heights, and the cap allows 0.0269.
+- Flipper Zone 16:9, tick 10659: shift 0.0335. NDC under the previous camera (0.157, 1.003). Travel 0.0217; the cap allows 0.0286.
+
+In both frames the in-frame correction is added on top of a capped spring step, so the camera moves more than 3 % although the ball is neither fast nor a new ball. That is the rig behaviour follow-up #456 (KP-195, M2 backlog) addresses: easing the re-target in `CameraRig`. As the brief requires, the rule is not widened to cover them: the Apex replay test stays red on these two frames until the Orchestrator decides.
+
+**Rationale:** The hard in-frame guarantee is the stricter half of REQ-CAM-005, and the recorded decision already makes it win at the extreme. The test now asserts that rule and still bounds every other frame at 0.03. The criterion is no looser than needed:
+- Part 1 is the exact condition under which the rig's guarantee moves the eye.
+- The Identity reach uses the fastest speed actually seen plus the largest ball diameter, so a same-ball track is never called a change of identity.
+- Fast uses the rig's own cap (2.8 %, below the 3 % limit).
+- Exempt counts, runs and the frame after each exempt frame are all bounded.
+
+Greybox, Sky Deck and Feature Lab have no exempt frame, so their checks are as strict as before, with the same worst shifts.
+
+**Alternatives:**
+- Raising the 0.03 limit. Rejected: it widens the non-extreme check on every table.
+- Skipping the Apex recording or filtering out its second ball. Rejected: it hides the case.
+- Exempting a window of frames after an identity change, which would cover ticks 10642 and 10659. Rejected: it is not the recorded rule and the brief forbids it.
+- Changing the rig's product code. Rejected: it is outside the owned paths, and follow-up #456 (KP-195, M2 backlog) covers easing the re-target in `CameraRig`.
