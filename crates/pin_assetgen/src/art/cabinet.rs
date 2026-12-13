@@ -269,6 +269,7 @@ pub fn cabinet_art(
     background(&mut img, meta, &theme.motif, s, &mut rng);
     let p = pal(meta);
     let title = display_text_cut(&theme.title);
+    let print = super::poster::Print::for_motif(&theme.motif);
     match surf {
         Surface::CabinetSide(side) => {
             let b = &cabinet.body;
@@ -276,10 +277,22 @@ pub fn cabinet_art(
                 dim(f64::from(b.front_height)),
                 dim(f64::from(b.rear_height)),
             );
-            cabinet_side(&mut img, &mut rng, p, &title, side, fh * s, rh * s);
+            if let Some(print) = print {
+                print.side(&mut img, meta, &title, side == Side::Left);
+            } else {
+                cabinet_side(&mut img, &mut rng, p, &title, side, fh * s, rh * s);
+            }
         }
         Surface::CabinetFront => cabinet_front(&mut img, &mut rng, p, &title),
         Surface::BackboxSide(side) => backbox_side(&mut img, &mut rng, p, &title, side),
+        Surface::SpeakerPanel if print.is_some() => {
+            // The cones and grille rings are physical parts. Keep the ink
+            // between them clear of trompe-l'oeil copies.
+            img.fill_rect(0, 0, w.into(), h.into(), mix(p.c0, BLACK, 162), 218);
+            for (y, ink) in [(8, p.c2), (i64::from(h) - 10, p.hi)] {
+                img.fill_rect(0, y, w.into(), y + 2, ink, 255);
+            }
+        }
         Surface::SpeakerPanel => speaker_panel(&mut img, &mut rng, p),
         Surface::CoinDoor => coin_door(&mut img, &mut rng, p),
         Surface::Blade(side) => blade(&mut img, &mut rng, p, side),

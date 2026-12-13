@@ -373,7 +373,17 @@ fn labels_stagger_and_avoid_the_stroke_colour() {
         length: 1070.0,
     };
     for x in [200.0, 240.0] {
-        label(&mut img, f, &m, "probe_lamp", x, 490.0, WHITE, &mut placed);
+        label(
+            &mut img,
+            f,
+            &m,
+            "probe_lamp",
+            x,
+            490.0,
+            WHITE,
+            &mut placed,
+            false,
+        );
     }
     assert_eq!(placed.len(), 2);
     assert!(placed[1][1] >= placed[0][3], "{placed:?}");
@@ -383,7 +393,17 @@ fn labels_stagger_and_avoid_the_stroke_colour() {
         s: 1.0,
         length: 100.0,
     };
-    label(&mut img, f, &m, "a_b", 100.0, 80.0, fg, &mut Vec::new());
+    label(
+        &mut img,
+        f,
+        &m,
+        "a_b",
+        100.0,
+        80.0,
+        fg,
+        &mut Vec::new(),
+        false,
+    );
     assert!(img.data.chunks_exact(3).all(|p| p != fg));
     assert!(img.data.chunks_exact(3).any(|p| p != [0, 0, 0]));
 }

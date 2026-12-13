@@ -17440,3 +17440,11 @@ path allowed by REQ-VIS-007.
 **Rationale** The machine can show the speaker grille, rolled trim, ventilation, rails and grip hardware from the player's seat without per-screw draw calls or simulation changes. Across the three presets this adds 288,256–288,260 bytes to the in-memory GLB and zero additional nodes. No extra data ships in table bundles. The display-only mesh groups therefore extend beyond the physical hinge and grille bounds.
 
 **Alternatives** Per-fastener nodes add draw and scene setup costs. Baking highlights into speaker art would require every illustration to match a single preset and would not respond to the camera.
+
+## Reference art and styled table coverage (#118, #120, #122)
+
+**Decision** Use the authored circuit, dots and atomic motifs for the racing, flight and laboratory illustrations. Generate original artwork for the translite, title mask, playfield and side panels from the palette during kit generation. Keep the upper title clear of the backbox game. The playfield uses a separate tall composition, preserves registered lane and lamp outlines, and omits redundant device tags from illustrated shot labels. The generator owns the registration of the three translite layers. Scope includes its render dispatch and the shared KP-010 table assertions after the two new table redesigns.
+
+**Rationale** This gives a custom table the same printing process without matching its file name or changing the renderer. A symmetric edge filter smooths the illustrations before placing crisp lettering and geometry. The three 47-asset kits took 0.67–0.79 seconds of user CPU each in the optimized development build versus 0.33–0.39 seconds with the earlier generator. Both runs used the same table files and CLI arguments on the shared Linux host. No per-frame work or additional textures are needed. Greybox still exercises all built-in defaults. Both newly styled tables now check round trips, physical materials, layout resolution, perimeter heights and visual part counts in KP-010.
+
+**Alternatives** Reusing a framed backglass on the field obscured shot cues. Raster sources tied to the reference names would not respond to a custom title or palette.

@@ -259,7 +259,7 @@ fn for_capsule(
 
 /// Fills (exact colour) every pixel whose centre is inside `poly` (pixel
 /// space; even-odd, [`inside`]), clipped.
-fn fill_poly(img: &mut Image, poly: &[[f64; 2]], rgb: [u8; 3], xs: &mut Vec<f64>) {
+pub(super) fn fill_poly(img: &mut Image, poly: &[[f64; 2]], rgb: [u8; 3], xs: &mut Vec<f64>) {
     if poly.len() < 3 || poly.iter().any(|p| !(p[0].is_finite() && p[1].is_finite())) {
         return;
     }
@@ -707,8 +707,18 @@ fn label(
     bottom_mm: f64,
     stroke: [u8; 3],
     placed: &mut Vec<[i64; 4]>,
+    illustrated: bool,
 ) {
-    let t = label_text(lamp);
+    // The printed lens already conveys whether it is an arrow or lamp.
+    // Keep the shot name and remove redundant device tags on illustrated boards.
+    let caption = if illustrated {
+        let name = lamp.strip_prefix("arrow_").unwrap_or(lamp);
+        let name = name.strip_suffix("_lamp").unwrap_or(name);
+        if name.is_empty() { lamp } else { name }
+    } else {
+        lamp
+    };
+    let t = label_text(caption);
     if t.is_empty() {
         return;
     }
@@ -726,13 +736,18 @@ fn label(
     // one-pixel outline and one pixel of rounding.
     let top = f.px([cx, bottom_mm - INSERT_LABEL_GAP_MM]);
     let y = libm::ceil(top[1]) + 2.0;
-    let tw = f64::from(FONT_5X7.text_width(&t));
+    let scale = if illustrated && t.len() <= 11 && !lamp.starts_with("lane_") {
+        2
+    } else {
+        1
+    };
+    let tw = f64::from(FONT_5X7.text_width(&t) * scale);
     let x = libm::round(top[0] - 0.5 * tw);
     let to_i = |v: f64| -> Option<i64> { (v.is_finite() && v.abs() < 1.0e15).then_some(v as i64) };
     if let (Some(x), Some(mut y)) = (to_i(x), to_i(y)) {
         let (w, h) = (
-            i64::from(FONT_5X7.text_width(&t)) + 2,
-            i64::from(FONT_5X7.height()) + 2,
+            i64::from(FONT_5X7.text_width(&t) * scale) + 2,
+            i64::from(FONT_5X7.height() * scale) + 2,
         );
         let hits = |y: i64, placed: &[[i64; 4]]| {
             let b = [x - 1, y - 1, x - 1 + w, y - 1 + h];
@@ -747,7 +762,15 @@ fn label(
             y += h;
         }
         placed.push([x - 1, y - 1, x - 1 + w, y - 1 + h]);
-        text_clipped(img, FONT_5X7, &t, x, y, 1, fg, outline);
+        if illustrated {
+            img.fill_rect(x - 3, y - 2, x + w + 1, y + h, outline, 245);
+            fg = if stroke == WHITE {
+                [242, 242, 240]
+            } else {
+                WHITE
+            };
+        }
+        text_clipped(img, FONT_5X7, &t, x, y, scale, fg, outline);
     }
 }
 
@@ -816,6 +839,10 @@ pub fn playfield_from_layout(
     let mut rng = Pcg32::new(layout_seed(meta, &motif), STREAM_LAYOUT_PLAYFIELD);
     let mut img = Image::new(w, h, ColorType::Rgb);
     background(&mut img, meta, &motif, f.s, &mut rng);
+    let print = super::poster::Print::for_motif(&motif);
+    if let Some(print) = print {
+        print.playfield(&mut img, meta);
+    }
     let mut bufs = LaneBufs::default();
     let lane_colors = (palette_color(meta, 1), palette_color(meta, 2));
     for l in &layout.lanes {
@@ -834,9 +861,27 @@ pub fn playfield_from_layout(
     for (ins, c, size) in shapes {
         let rgb = lamp_rgb(table, &ins.lamp);
         let bottom = insert_min_y(ins.shape, c, size) - INSERT_STROKE_MM;
-        label(&mut img, f, meta, &ins.lamp, c[0], bottom, rgb, &mut placed);
+        label(
+            &mut img,
+            f,
+            meta,
+            &ins.lamp,
+            c[0],
+            bottom,
+            rgb,
+            &mut placed,
+            print.is_some(),
+        );
     }
-    title_band(&mut img, f, meta, &theme.title, title_band_mm(layout));
+    let band = title_band_mm(layout);
+    if let Some(print) = print {
+        let top = f.px([0.0, f64::from(band[3])])[1];
+        let bottom = f.px([0.0, f64::from(band[1])])[1];
+        let (r0, r1) = centre_range(top, bottom, img.height);
+        print.mark(&mut img, meta, &theme.title, [r0, r1]);
+    } else {
+        title_band(&mut img, f, meta, &theme.title, band);
+    }
     img
 }
 

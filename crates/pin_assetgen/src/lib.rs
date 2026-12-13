@@ -422,14 +422,21 @@ fn render(
 ) -> std::io::Result<Vec<u8>> {
     let rate = sounds::KIT_SAMPLE_RATE;
     let wav = |s: Option<Vec<f32>>| s.and_then(|s| sounds::encode_wav(&s, rate));
+    let backglass = |layer, fallback: fn(&TableMeta) -> art::Image| {
+        match art::poster::Print::for_motif(&cabinet.theme.motif) {
+            Some(print) => art::poster::translite(print, meta, &cabinet.theme.title, layer),
+            None => fallback(meta),
+        }
+        .to_png()
+    };
     let bytes = match p.source {
         Source::Sfx(id) => wav(sounds::render_sfx(id, rate)),
         Source::Music => wav(sounds::render_music(meta, rate)),
         Source::Motif(id) => wav(sounds::render_motif(id, rate)),
         Source::FontSheet(f) => art::font_sheet(f).to_png(),
-        Source::BackglassBase => art::translite_base(meta).to_png(),
-        Source::BackglassLogo => art::translite_logo(meta).to_png(),
-        Source::BackglassLogoMask => art::translite_logo_mask(meta).to_png(),
+        Source::BackglassBase => backglass(art::ColorType::Rgb, art::translite_base),
+        Source::BackglassLogo => backglass(art::ColorType::Rgba, art::translite_logo),
+        Source::BackglassLogoMask => backglass(art::ColorType::Gray, art::translite_logo_mask),
         Source::Playfield => art::playfield(meta).to_png(),
         Source::PlayfieldLayout => {
             layout.and_then(|(l, t)| art::playfield_from_layout(meta, l, t).to_png())

@@ -1,7 +1,5 @@
-//! KP-010 (#90) acceptance H: the legacy tables (greybox, sky_deck, feature_lab) parse
-//! unchanged and their parts resolve, from built-in defaults alone, to the values the
-//! generator uses (REQ-BUILD-005). Apex Circuit was redesigned with a `[theme]`, part styles
-//! and visual-only parts (#118, SPEC Appendix A.5, REQ-TBL-001), so it has its own checks.
+//! KP-010 (#90) acceptance H. Greybox exercises generator defaults, while
+//! Apex Circuit, Sky Deck and Feature Lab use themed and visual-only parts.
 
 mod kp010_common;
 
@@ -12,7 +10,7 @@ use pin_core::schema::table::SplineKind;
 use pin_core::{LayoutManifest, Material, PhysicsDefaults, TableManifest};
 
 /// Indices into `TABLES` of the tables that still use no new key.
-const LEGACY: [usize; 3] = [0, 2, 3];
+const LEGACY: [usize; 1] = [0];
 /// Index into `TABLES` of the redesigned Apex Circuit.
 const APEX: usize = 1;
 
@@ -26,7 +24,7 @@ fn load(i: usize) -> (TableManifest, LayoutManifest) {
 /// REQ-BUILD-005: the legacy tables parse, round-trip equal, and none of the new keys is
 /// present.
 #[test]
-fn req_build_005_four_tables_parse_and_round_trip_without_new_keys() {
+fn req_build_005_legacy_tables_parse_and_round_trip_without_new_keys() {
     for i in LEGACY {
         let (name, t_src, l_src) = &TABLES[i];
         let (t, l) = load(i);
@@ -51,7 +49,7 @@ fn req_build_005_four_tables_parse_and_round_trip_without_new_keys() {
 /// REQ-BUILD-005: with no `[theme]` the effective theme of a legacy table is `meta.name` and
 /// `meta.palette`.
 #[test]
-fn req_build_005_four_tables_keep_title_and_palette() {
+fn req_build_005_legacy_tables_keep_title_and_palette() {
     for i in LEGACY {
         let (t, _) = load(i);
         let th = t.effective_theme();
@@ -161,7 +159,7 @@ fn check_layout_elements(
 /// REQ-BUILD-005, REQ-BUILD-004: every element of a legacy table resolves to the generator's
 /// values, and the table has no other part.
 #[test]
-fn req_build_005_four_tables_resolve_to_generator_values() {
+fn req_build_005_legacy_tables_resolve_to_generator_values() {
     for i in LEGACY {
         let (name, _, _) = TABLES[i];
         let (t, l) = load(i);
@@ -265,4 +263,45 @@ fn req_build_005_appendix_fixtures_unchanged() {
     let t = TableManifest::from_toml_str(include_str!("../fixtures/table.toml")).unwrap();
     let parts = t.all_parts(&layout()).unwrap();
     assert_eq!(parts.len(), 6);
+}
+
+/// REQ-BUILD-005, REQ-TBL-001. Sky Deck (#120) and Feature Lab (#122) now
+/// opt into styling while keeping their authored collision materials.
+#[test]
+fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
+    for (i, motif, height, bulbs, bats) in [(2, "dots", 122.0, 7, 3), (3, "atomic", 112.0, 6, 0)] {
+        let (name, _, _) = TABLES[i];
+        let (t, l) = load(i);
+        assert_eq!(
+            TableManifest::from_toml_str(&t.to_toml_string().unwrap()).unwrap(),
+            t
+        );
+        assert_eq!(
+            LayoutManifest::from_toml_str(&l.to_toml_string().unwrap()).unwrap(),
+            l
+        );
+        assert!(t.theme.is_some());
+        assert_eq!(t.effective_theme().motif, motif);
+        assert_eq!(t.effective_theme().title, t.meta.name);
+        assert_eq!(l.playfield.wall_height, 35.0);
+        let parts = check_layout_elements(name, &t, &l, &[(0, height)], false);
+        let n = l.walls.len()
+            + l.posts.len()
+            + l.lanes.len()
+            + l.ramps.len()
+            + l.decks.len()
+            + l.inserts.len();
+        assert_eq!(parts.len(), n + bulbs + bats + 2, "{name}");
+        for (kind, count) in [
+            (PartKind::GiBulb, bulbs),
+            (PartKind::FlipperBat, bats),
+            (PartKind::Plastic, 2),
+        ] {
+            assert_eq!(
+                parts.iter().filter(|p| p.kind == kind).count(),
+                count,
+                "{name}"
+            );
+        }
+    }
 }
