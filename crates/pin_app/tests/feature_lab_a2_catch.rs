@@ -310,7 +310,7 @@ fn layer_4_ball_nudged_toward_the_back_is_not_returned_into_the_pocket() {
 /// bounce off backbox walls[1], position (128, 927, 165) mm, velocity
 /// (-0.324, -0.217, -1.90) m/s, and one keyboard forward nudge 20 ms
 /// later, through the app's input router (the X-Arcade keyboard profile's
-/// Up arrow, scancode 82: NudgeY 0.6 for 60 ms). No zone used to fire and
+/// Up arrow, scancode 82). No zone used to fire and
 /// the ball left the table at (16.2, 832.9, -49.3) mm.
 #[test]
 fn layer_4_ball_after_a_keyboard_forward_nudge_does_not_escape() {
@@ -343,6 +343,28 @@ fn layer_4_ball_after_a_keyboard_forward_nudge_does_not_escape() {
             },
         );
         assert!(nudged, "the router sent the forward nudge");
+        assert!(r.ok(), "{r:?}");
+    });
+}
+
+/// Preserve the exact old keyboard impulse from PR #142 even after the
+/// standard button became gentler. A replay supplies axis samples directly.
+#[test]
+fn layer_4_ball_with_historical_nudge_does_not_escape() {
+    on_big_stack(|| {
+        let r = run_layer_4(
+            bundle(),
+            [128.0, 927.0, 165.0],
+            [-0.324, -0.217, -1.90],
+            |k, ns, out| {
+                let value = match k {
+                    21 => 0.6,
+                    81 => 0.0,
+                    _ => return,
+                };
+                out.push(InputEvent::axis(ns, CabinetAxis::NudgeY, value));
+            },
+        );
         assert!(r.ok(), "{r:?}");
     });
 }
