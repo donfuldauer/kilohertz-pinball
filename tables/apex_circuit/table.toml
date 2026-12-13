@@ -1,7 +1,8 @@
-# Apex Circuit (Subphase 6.1, variant A): base table.toml for pin_tablegen.
-# Standard-body playfield (514 x 1070 mm, as the grey box). Lengths mm,
+# Apex Circuit v2 (#118 KP-037): base table.toml for pin_tablegen.
+# classic_standard playfield (514 x 1070 mm, cabinet.toml). Lengths mm,
 # angles degrees. Build: tables/apex_circuit/build.sh <out_dir> (README.md).
-# Rules: rules.lua (README.md "Rules").
+# Rules: rules.lua (README.md "Rules"). Layout: layout.toml (SPEC Appendix
+# F.1); looks: [theme], [[part_styles]] and [[parts]] at the end.
 schema_version = 1
 
 [meta]
@@ -14,6 +15,14 @@ playfield_mesh = "playfield.glb"
 pitch_deg = 6.5
 players_max = 1
 palette = ["#0b132b", "#1c2541", "#ff6b35"]
+
+# The art theme (SPEC A.5, Appendix F.3): playfield, cabinet, backbox and
+# translite art share it (pin_assetgen via build.sh).
+[theme]
+title = "Apex Circuit"
+palette = ["#0b132b", "#1c2541", "#ff6b35", "#40c0ff", "#ffd040"]
+motif = "circuit"
+fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
 
 [balls]
 profiles = ["standard_steel", "ceramic_powerball"]
@@ -33,22 +42,23 @@ tilt = 8
 # Switch zones are given at the playfield surface (z = 0 for layer 0); the
 # loader lifts each zone to ball-centre height.
 
-# Trough: two overlapping zones over the drain funnel's bottom (grey box).
+# Trough: two overlapping zones over the drain funnel's bottom and the
+# lower ends of the outlane floors (layout walls[7], walls[8]).
 [[switches]]
 id = "trough_1"
 number = 10
 kind = "trough"
 layer = 0
-position = [225.0, 20.0, 0.0]
-radius = 36.0
+position = [200.0, 15.0, 0.0]
+radius = 62.0
 
 [[switches]]
 id = "trough_2"
 number = 11
 kind = "trough"
 layer = 0
-position = [289.0, 20.0, 0.0]
-radius = 36.0
+position = [320.0, 15.0, 0.0]
+radius = 62.0
 
 [[switches]]
 id = "left_flipper_eos"
@@ -109,17 +119,17 @@ id = "ramp_entry"
 number = 22
 kind = "opto"
 layer = 0
-position = [425.0, 560.0, 0.0]
+position = [445.0, 560.0, 0.0]
 radius = 16.0
 
 # On the wire (layer 2), near its top: z is the ball-centre height there
-# (rails ~50 mm + 11.8 mm) minus the 13.5 mm the loader adds.
+# (rails ~30.3 mm + 11.8 mm) minus the 13.5 mm the loader adds.
 [[switches]]
 id = "ramp_made"
 number = 23
 kind = "opto"
 layer = 2
-position = [425.0, 868.0, 28.6]
+position = [445.0, 868.0, 28.6]
 radius = 10.0
 
 # The centre lock scoop's switch (closed while it holds a ball).
@@ -128,25 +138,27 @@ id = "lock_scoop_sw"
 number = 24
 kind = "leaf"
 
-# Powerball detector in the shooter-lane top, where every plunge and every
-# right-orbit shot passes the magnet: the eddy sensor sees only conductive
-# balls (steel), the opto sees every ball. Opto without eddy = the ceramic
-# Powerball.
+# Powerball detector at the top right, where the right orbit meets the
+# plunge path (both turn left off the corner wall along the top into the
+# left orbit, above the ramp enclosure), so every plunge and every right-orbit shot passes it: the
+# eddy sensor sees only conductive balls (steel), the opto sees every ball.
+# Opto without eddy = the ceramic Powerball. No magnet here (v2: the magnet
+# is in front of the lock scoop, off the plunge path; REQ-TBL-002).
 [[switches]]
 id = "magnet_eddy"
 number = 25
 kind = "eddy"
 layer = 0
-position = [492.0, 910.0, 0.0]
-radius = 22.0
+position = [418.0, 1000.0, 0.0]
+radius = 30.0
 
 [[switches]]
 id = "magnet_opto"
 number = 26
 kind = "opto"
 layer = 0
-position = [492.0, 910.0, 0.0]
-radius = 22.0
+position = [418.0, 1000.0, 0.0]
+radius = 30.0
 
 # Scoop approach opto: a ring 28 mm round the lock scoop (whose capture
 # radius is 14 mm), so a ball closes it on its way into the scoop from any
@@ -190,23 +202,24 @@ id = "plunger_tip"
 number = 32
 kind = "leaf"
 
-# In the right-orbit corridor where it is 36 mm wide (layout.toml): every
-# ball running up or down the right orbit passes it.
+# In the right-orbit corridor where it is 45 mm wide (layout.toml, beside
+# the ramp enclosure): every ball running up or down the right orbit passes
+# it.
 [[switches]]
 id = "right_orbit_entry"
 number = 33
 kind = "opto"
 layer = 0
-position = [452.0, 790.0, 0.0]
+position = [405.0, 790.0, 0.0]
 radius = 15.0
 
-# Skill-shot top lanes (layout.toml dividers at x 280, 320, 360, 400).
+# Skill-shot top lanes (layout.toml dividers at x 260, 300, 340, 380).
 [[switches]]
 id = "lane_1"
 number = 34
 kind = "rollover"
 layer = 0
-position = [300.0, 930.0, 0.0]
+position = [280.0, 930.0, 0.0]
 radius = 15.0
 
 [[switches]]
@@ -214,7 +227,7 @@ id = "lane_2"
 number = 35
 kind = "rollover"
 layer = 0
-position = [340.0, 930.0, 0.0]
+position = [320.0, 930.0, 0.0]
 radius = 15.0
 
 [[switches]]
@@ -222,7 +235,7 @@ id = "lane_3"
 number = 36
 kind = "rollover"
 layer = 0
-position = [380.0, 930.0, 0.0]
+position = [360.0, 930.0, 0.0]
 radius = 15.0
 
 # Inlane rollovers, 20 mm out from the inlane walls (a ball rolling down
@@ -308,6 +321,13 @@ id = "drop_reset_coil"
 number = 11
 kind = "drop_reset"
 
+# The right orbit's one-way gate (mech `walls[24]`): held by the rules while
+# a right-orbit ball runs up through it (#118 fix round 2).
+[[coils]]
+id = "orbit_gate_coil"
+number = 12
+kind = "kicker"
+
 # --- Lamps -------------------------------------------------------------------
 
 [[lamps]]
@@ -357,14 +377,124 @@ kind = "insert"
 color = "#40ff80"
 response = "led"
 
+# Shot arrows (layout.toml inserts[4..8], Appendix F.1 item 5): the rules
+# light the arrow of every shot that scores a feature now.
+[[lamps]]
+id = "arrow_left_orbit"
+number = 47
+kind = "insert"
+color = "#ff6b35"
+response = "led"
+
+[[lamps]]
+id = "arrow_right_orbit"
+number = 48
+kind = "insert"
+color = "#40c0ff"
+response = "led"
+
+[[lamps]]
+id = "arrow_ramp"
+number = 49
+kind = "insert"
+color = "#ffd040"
+response = "led"
+
+[[lamps]]
+id = "arrow_drops"
+number = 50
+kind = "insert"
+color = "#ff6b35"
+response = "led"
+
+[[lamps]]
+id = "arrow_scoop"
+number = 51
+kind = "insert"
+color = "#40ff80"
+response = "led"
+
+# The Apex Magnet's insert (layout.toml inserts[9]): lit exactly while the
+# rules have the magnet armed (REQ-TBL-002).
+[[lamps]]
+id = "magnet_lamp"
+number = 52
+kind = "insert"
+color = "#d040ff"
+response = "led"
+
+# General illumination framing the playfield (Appendix F.1 item 5); the
+# rules switch it on at init. Bulbs in the dead space below the outlane
+# floors and outside the orbit are whole; the others are flush lenses.
+[[lamps]]
+id = "gi_sling_left"
+number = 53
+kind = "gi"
+color = "#ffe0b0"
+position = [72.0, 345.0, 10.0]
+
+[[lamps]]
+id = "gi_sling_right"
+number = 54
+kind = "gi"
+color = "#ffe0b0"
+position = [412.0, 345.0, 10.0]
+
+[[lamps]]
+id = "gi_apron_left"
+number = 55
+kind = "gi"
+color = "#ffe0b0"
+position = [40.0, 60.0, 10.0]
+
+[[lamps]]
+id = "gi_apron_right"
+number = 56
+kind = "gi"
+color = "#ffe0b0"
+position = [430.0, 60.0, 10.0]
+
+[[lamps]]
+id = "gi_orbit_left"
+number = 57
+kind = "gi"
+color = "#ffe0b0"
+position = [14.0, 560.0, 10.0]
+
+[[lamps]]
+id = "gi_top_left"
+number = 58
+kind = "gi"
+color = "#ffe0b0"
+position = [14.0, 990.0, 10.0]
+
+# Flasher domes in the dead corners at the top (the ramp's and the orbit's).
+[[lamps]]
+id = "flash_ramp"
+number = 59
+kind = "flasher"
+color = "#ffd040"
+position = [496.0, 1050.0, 0.0]
+
+[[lamps]]
+id = "flash_orbit"
+number = 60
+kind = "flasher"
+color = "#40c0ff"
+position = [22.0, 1046.0, 0.0]
+
 # --- Magnet ------------------------------------------------------------------
 
-# Under the Powerball detector in the shooter-lane top (the right orbit's
-# exit). The rules pulse it when the eddy sensor closes (a steel ball).
+# The Apex Magnet (REQ-TBL-002): under its visible cap in front of the lock
+# scoop, beside its insert `magnet_lamp`, far off the plunge path (the
+# shooter lane x 470..514 and the top). The rules arm it only while
+# Overdrive Ready is lit (`overdrive_lamp`, `magnet_lamp`): then a ball
+# closing the lock-lane opto gets a 40 ms pulse that helps it into the
+# scoop. It never acts on a plunge.
 [[magnets]]
 id = "apex_magnet"
 number = 1
-position = [492.0, 910.0, 0.0]
+position = [257.0, 568.0, 0.0]
 k_coil = 2.0e-6
 d_min = 8.0
 range = 60.0
@@ -423,87 +553,76 @@ staging = { type = "DedicatedButton", input = "left_upper" }
 
 # --- Wireform ramp and layer transitions -------------------------------------
 
-# Climbs straight up the right side (x = 425) from the entry lane
-# (layout.toml) onto the upper deck. Point heights are the rails' height:
-# with the 13 mm gauge a 27 mm ball rides 11.8 mm above them (contact 29
-# degrees from vertical). The rails start 6 mm below the playfield and rise
-# through the layer-2 floor of the entry lane; they reach the contact height
-# of a ball rolling on that floor (13.6 - 11.8 = 1.8 mm) at y ~662, so the
-# ball rolls onto the rails from below and never strikes a rail end. The
-# last two points (51.5, 51.8 mm), level over the deck, put the ball centre
-# at the deck's rest height (50 + 13.5 mm): it rolls onto the deck instead
-# of being thrown over it.
+# Climbs straight up the right side (x = 445; v2: was 425) from the entry
+# lane (layout.toml) onto the upper deck, inside the walled ramp enclosure.
+# Point heights are the rails' height: with the 13 mm gauge a 27 mm ball
+# rides 11.8 mm above them (contact 29 degrees from vertical). The rails
+# start 6 mm below the playfield and rise through the layer-2 floor of the
+# entry lane; they reach the contact height of a ball rolling on that floor
+# (13.6 - 11.8 = 1.8 mm) at y ~662, so the ball rolls onto the rails from
+# below and never strikes a rail end. The last two points (31.5, 31.8 mm),
+# level over the deck, put the ball centre at the deck's rest height (30 +
+# 13.5 mm): it rolls onto the deck instead of being thrown over it.
 [[splines]]
 id = "ramp_wire"
 kind = "wireform"
 layer = 2
 gauge = 13.0
-points = [[425.0, 595.0, -6.0], [425.0, 650.0, 0.0], [425.0, 705.0, 5.0], [425.0, 760.0, 12.0], [425.0, 815.0, 21.0], [425.0, 850.0, 27.5], [425.0, 880.0, 31.5], [425.0, 905.0, 31.8]]
+points = [[445.0, 595.0, -6.0], [445.0, 650.0, 0.0], [445.0, 705.0, 5.0], [445.0, 760.0, 12.0], [445.0, 815.0, 21.0], [445.0, 850.0, 27.5], [445.0, 880.0, 31.5], [445.0, 905.0, 31.8]]
 
 # Side rails of the wire (layer 2, wall_height walls whose bottom edge runs
-# 6 mm below the rails), 0.5 mm inside the entry lane's walls (x 405.5 and
-# 444.5; #279, REQ-VIS-006: on the walls' line they passed over them in
-# plan): they keep the ball over the rails from the entry zone to the top.
+# 6 mm below the rails), 0.5 mm inside the enclosure's walls (x 425.5 and
+# 464.5): they keep the ball over the rails from the entry zone to the top.
 [[splines]]
 id = "ramp_side_left"
 kind = "guide"
 layer = 2
-points = [[405.5, 565.0, -12.0], [405.5, 590.0, -12.0], [405.5, 615.0, -9.7], [405.5, 640.0, -7.0], [405.5, 665.0, -4.6], [405.5, 690.0, -2.4], [405.5, 715.0, 0.1], [405.5, 740.0, 3.2], [405.5, 765.0, 6.7], [405.5, 790.0, 10.7], [405.5, 815.0, 15.0], [405.5, 840.0, 19.7], [405.5, 865.0, 23.9], [405.5, 890.0, 25.9]]
+points = [[425.5, 565.0, -12.0], [425.5, 590.0, -12.0], [425.5, 615.0, -9.7], [425.5, 640.0, -7.0], [425.5, 665.0, -4.6], [425.5, 690.0, -2.4], [425.5, 715.0, 0.1], [425.5, 740.0, 3.2], [425.5, 765.0, 6.7], [425.5, 790.0, 10.7], [425.5, 815.0, 15.0], [425.5, 840.0, 19.7], [425.5, 865.0, 23.9], [425.5, 890.0, 25.9]]
 
 [[splines]]
 id = "ramp_side_right"
 kind = "guide"
 layer = 2
-points = [[444.5, 565.0, -12.0], [444.5, 590.0, -12.0], [444.5, 615.0, -9.7], [444.5, 640.0, -7.0], [444.5, 665.0, -4.6], [444.5, 690.0, -2.4], [444.5, 715.0, 0.1], [444.5, 740.0, 3.2], [444.5, 765.0, 6.7], [444.5, 790.0, 10.7], [444.5, 815.0, 15.0], [444.5, 840.0, 19.7], [444.5, 865.0, 23.9], [444.5, 890.0, 25.9]]
+points = [[464.5, 565.0, -12.0], [464.5, 590.0, -12.0], [464.5, 615.0, -9.7], [464.5, 640.0, -7.0], [464.5, 665.0, -4.6], [464.5, 690.0, -2.4], [464.5, 715.0, 0.1], [464.5, 740.0, 3.2], [464.5, 765.0, 6.7], [464.5, 790.0, 10.7], [464.5, 815.0, 15.0], [464.5, 840.0, 19.7], [464.5, 865.0, 23.9], [464.5, 890.0, 25.9]]
 
-# Deck rails (layer 1, on the deck surface at z = 50): left, top and right
-# edges. The lower edge is open.
+# Deck rails (layer 1, on the deck surface at z = 30): left, top and right
+# edges. The lower edge is open onto the wire.
 [[splines]]
 id = "deck_rail_left"
 kind = "guide"
 layer = 1
-points = [[404.0, 870.0, 30.0], [404.0, 955.0, 30.0], [404.0, 1040.0, 30.0]]
+points = [[430.0, 870.0, 30.0], [430.0, 905.0, 30.0], [430.0, 940.0, 30.0]]
 
 [[splines]]
 id = "deck_rail_top"
 kind = "guide"
 layer = 1
-points = [[404.0, 1040.0, 30.0], [412.0, 1040.0, 30.0], [420.0, 1040.0, 30.0]]
+points = [[430.0, 940.0, 30.0], [445.0, 940.0, 30.0], [460.0, 940.0, 30.0]]
 
 [[splines]]
 id = "deck_rail_right"
 kind = "guide"
 layer = 1
-points = [[460.0, 1000.0, 30.0], [460.0, 935.0, 30.0], [460.0, 870.0, 30.0]]
-
-# #279 (REQ-VIS-006): the deck's top-right corner is cut along x + y = 1460,
-# 10 mm inside the corner wall (layout walls[2], x + y = 1470), so neither
-# the deck nor a rail passes over that wall; this rail closes the cut.
-[[splines]]
-id = "deck_rail_corner"
-kind = "guide"
-layer = 1
-points = [[420.0, 1040.0, 30.0], [440.0, 1020.0, 30.0], [460.0, 1000.0, 30.0]]
+points = [[460.0, 940.0, 30.0], [460.0, 905.0, 30.0], [460.0, 870.0, 30.0]]
 
 # The end of the wire: the ball (centre at the deck's rest height there)
 # rolls onto the deck.
-# #279: from x 405 (was 395), on the deck (x 404..460).
 [[layer_transitions]]
 id = "ramp_exit"
 from_layer = 2
 to_layer = 1
-zone = { min = [405.0, 875.0, 30.0], max = [455.0, 950.0, 140.0] }
+zone = { min = [425.0, 875.0, 30.0], max = [465.0, 938.0, 140.0] }
 
 # A layer-2 ball leaving the entry zone downwards (rolled back down the
 # wire) returns to layer 0 in the entry lane. The zone ends 21 mm below the
-# generated entry zone (y 595..635, from the rails' start along the wire;
-# pin_tablegen refuses an entry zone that overlaps a 2 -> 0 zone), so it
-# never contains a ball that has just been promoted.
+# generated entry zone (from the rails' start along the wire; pin_tablegen
+# refuses an entry zone that overlaps a 2 -> 0 zone), so it never contains
+# a ball that has just been promoted.
 [[layer_transitions]]
 id = "ramp_fallback"
 from_layer = 2
 to_layer = 0
-zone = { min = [375.0, 350.0, -50.0], max = [465.0, 574.0, 150.0] }
+zone = { min = [395.0, 350.0, -50.0], max = [485.0, 574.0, 150.0] }
 
 # Catch zones beside and below the wire (from the entry zone to the wire's
 # end): a layer-2 ball that gets outside the side rails or sinks below the
@@ -513,81 +632,81 @@ zone = { min = [375.0, 350.0, -50.0], max = [465.0, 574.0, 150.0] }
 id = "ramp_catch_left"
 from_layer = 2
 to_layer = 0
-zone = { min = [325.0, 575.0, -50.0], max = [403.0, 890.0, 200.0] }
+zone = { min = [345.0, 575.0, -50.0], max = [423.0, 890.0, 200.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_right"
 from_layer = 2
 to_layer = 0
-zone = { min = [447.0, 575.0, -50.0], max = [525.0, 890.0, 200.0] }
+zone = { min = [467.0, 575.0, -50.0], max = [545.0, 890.0, 200.0] }
 
-# Below the floor (x 403..447, y 575..890, z -50..9), in five parts around
-# the generated entry zone (x 405..445, y 595..634.7894, z -6..20), which a
-# 2 -> 0 zone may neither overlap nor touch (pin_tablegen's bounds are
+# Below the floor (x 423..467, y 575..890, z -50..9), in five parts around
+# the generated entry zone (x 425..465, y 595..634.7894, z -6..20), which
+# a 2 -> 0 zone may neither overlap nor touch (pin_tablegen's bounds are
 # inclusive). Each face towards the entry zone is the adjacent f32 just
-# outside it (594.99994 below 595, 634.7895 above 634.7894, 404.99997 below
-# 405, 445.00003 above 445, -6.0000005 below -6), so only a one-ulp sliver
-# with no representable f32 inside is left between them. 634.7895 follows
-# the entry zone's generated y max (from layout.toml): if the layout moves
-# the rails' start, update it (greybox_below_deck_catch_has_no_gaps in
-# pin_tablegen's ramp_entry tests fails until it is). The catches may touch
-# one another.
+# outside it, so only a one-ulp sliver with no representable f32 inside is
+# left between them (594.99994 below 595, 634.7895 above 634.7894,
+# 424.99997 below 425, 465.00003 above 465, -6.0000005 below -6). 634.7895
+# follows the entry zone's generated y max (from the wire's first points): if
+# they move, update it. The catches may touch one another.
 [[layer_transitions]]
 id = "ramp_catch_below_mouth"
 from_layer = 2
 to_layer = 0
-zone = { min = [403.0, 575.0, -50.0], max = [447.0, 594.99994, 9.0] }
+zone = { min = [423.0, 575.0, -50.0], max = [467.0, 594.99994, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below"
 from_layer = 2
 to_layer = 0
-zone = { min = [403.0, 634.7895, -50.0], max = [447.0, 890.0, 9.0] }
+zone = { min = [423.0, 634.7895, -50.0], max = [467.0, 890.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_side_left"
 from_layer = 2
 to_layer = 0
-zone = { min = [403.0, 575.0, -50.0], max = [404.99997, 890.0, 9.0] }
+zone = { min = [423.0, 575.0, -50.0], max = [424.99997, 890.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_side_right"
 from_layer = 2
 to_layer = 0
-zone = { min = [445.00003, 575.0, -50.0], max = [447.0, 890.0, 9.0] }
+zone = { min = [465.00003, 575.0, -50.0], max = [467.0, 890.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_under"
 from_layer = 2
 to_layer = 0
-zone = { min = [403.0, 575.0, -50.0], max = [447.0, 890.0, -6.0000005] }
+zone = { min = [423.0, 575.0, -50.0], max = [467.0, 890.0, -6.0000005] }
 
-# Over the deck's lower edge back to the playfield.
+# Over the deck's lower edge back onto the wire (layer 2): the ball rolls
+# back down the ramp and out of its mouth into the right inlane (Appendix
+# F.1 item 2: the ramp returns the ball to an inlane). The zone lies below
+# ramp_exit (y 875) and over the wire's rails.
 [[layer_transitions]]
 id = "deck_exit"
 from_layer = 1
-to_layer = 0
-zone = { min = [290.0, 800.0, -50.0], max = [470.0, 858.0, 200.0] }
+to_layer = 2
+zone = { min = [425.0, 800.0, 20.0], max = [465.0, 858.0, 150.0] }
 
 # Safety exits on the railed edges (a ball can only get there over a rail).
-# #279: the left and top ones follow the deck's new left edge (x 404).
 [[layer_transitions]]
 id = "deck_exit_left"
 from_layer = 1
 to_layer = 0
-zone = { min = [340.0, 859.0, -50.0], max = [402.0, 1100.0, 200.0] }
+zone = { min = [380.0, 859.0, -50.0], max = [428.0, 1100.0, 150.0] }
 
 [[layer_transitions]]
 id = "deck_exit_right"
 from_layer = 1
 to_layer = 0
-zone = { min = [462.0, 859.0, -50.0], max = [520.0, 1100.0, 200.0] }
+zone = { min = [462.0, 859.0, -50.0], max = [530.0, 1100.0, 150.0] }
 
 [[layer_transitions]]
 id = "deck_exit_top"
 from_layer = 1
 to_layer = 0
-zone = { min = [403.0, 1042.0, -50.0], max = [461.0, 1100.0, 200.0] }
+zone = { min = [425.0, 942.0, -50.0], max = [465.0, 1100.0, 150.0] }
 
 # --- Ball dispenser ------------------------------------------------------------
 
@@ -713,6 +832,21 @@ position = [492.0, 50.0, 0.0]
 angle_deg = 90.0
 auto_pull = 0.9
 
+# The right orbit's one-way gate (#118 fix round 2; layout.toml walls[24],
+# across the corridor's top below the Powerball detector). Closed (solid) by
+# default; open while orbit_gate_coil is held. The rules hold it from
+# `right_orbit_entry` until GATE_AFTER ms after the detector opto closes
+# (the ball is then above it), at most GATE_OPEN ms, so a ball that falls
+# back from the top lands on it and rolls on, over the enclosure's top, into
+# the shooter lane, where it is relaunched round the left orbit (docs/
+# DECISIONS.md "#118 KP-037 — Upper-playfield redesign for 100 % exits (fix
+# round 2)").
+[[mechs]]
+id = "walls[24]"
+kind = "gate"
+coil = "orbit_gate_coil"
+position = [402.5, 961.0, 0.0]
+
 # --- Coverage declarations (2.9 soak harness, Gate A2) ---------------------------
 
 # Up the left orbit through the spinner and round the top.
@@ -818,3 +952,235 @@ file = "display/scene_apex_jackpot.toml"
 # mode-start signal"): rules.lua adds 1 each time the mode starts.
 [persist]
 keys = ["ball", "game_state", "high_score", "games_played", "firewall_save_count", "apex_jackpot_count", "skill_shot_count", "mode:powerball_mania", "mode:combo_chain", "combo_level", "overdrive_ready", "last_bonus", "last_jackpot"]
+
+# --- Looks: part styles and parts (SPEC A.5, REQ-VIS-001) ---------------------
+# Every collider is drawn by the generator from the same parameters as its
+# collider (pin_tablegen parts kits I-III); these entries give the parts the
+# theme's looks and add the visual-only plastics, GI bulbs and flasher domes.
+# Walls, posts and guides keep their physical materials (wood, rubber, steel):
+# each look below is a library material that plays as the same material.
+
+# Built-in styles restyled for the whole table (field by field).
+[[part_styles]]
+id = "wall"
+kind = "wall"
+material = "wood_painted"
+color = "#1c2541"
+height = 35.0
+
+[[part_styles]]
+id = "post"
+kind = "post"
+material = "rubber_white"
+
+[[part_styles]]
+id = "lane_guide"
+kind = "lane_guide"
+material = "chrome"
+
+[[part_styles]]
+id = "pop_bumper"
+kind = "pop_bumper"
+material = "plastic_white"
+trim_material = "plastic_translucent"
+color = "#ff6b35"
+
+[[part_styles]]
+id = "slingshot"
+kind = "slingshot"
+material = "rubber_white"
+trim_material = "plastic_white"
+color = "#40c0ff"
+
+[[part_styles]]
+id = "drop_target"
+kind = "drop_target"
+color = "#ffd040"
+
+[[part_styles]]
+id = "spinner"
+kind = "spinner"
+material = "brushed_steel"
+
+[[part_styles]]
+id = "wireform"
+kind = "wireform"
+material = "chrome"
+
+[[part_styles]]
+id = "insert"
+kind = "insert"
+material = "insert_lens"
+
+# Table styles.
+[[part_styles]]
+id = "apex_cabinet_wall"
+kind = "wall"
+material = "wood_painted"
+color = "#0b132b"
+height = 90.0
+
+[[part_styles]]
+id = "apex_bat"
+kind = "flipper_bat"
+material = "plastic_white"
+color = "#ff6b35"
+
+[[part_styles]]
+id = "apex_bat_rubber"
+kind = "flipper_rubber"
+base = "flipper_rubber_red"
+
+[[part_styles]]
+id = "apex_plastic"
+kind = "plastic"
+material = "plastic_translucent"
+color = "#40c0ff"
+thickness = 3.0
+
+[[part_styles]]
+id = "apex_cover"
+kind = "deck"
+material = "acrylic_clear"
+
+# The cabinet's outer wall rises to the glass (glass.toml, 90 mm); every
+# other wall and guide is 35 mm (REQ-VIS-006).
+[[parts]]
+id = "cabinet_wall"
+kind = "wall"
+style = "apex_cabinet_wall"
+bind = "walls[0]"
+
+# Flipper bats and rubbers.
+[[parts]]
+id = "left_flipper_bat"
+kind = "flipper_bat"
+style = "apex_bat"
+bind = "flippers:left_flipper"
+
+[[parts]]
+id = "left_flipper_rubber"
+kind = "flipper_rubber"
+style = "apex_bat_rubber"
+bind = "flippers:left_flipper"
+
+[[parts]]
+id = "right_flipper_bat"
+kind = "flipper_bat"
+style = "apex_bat"
+bind = "flippers:right_flipper"
+
+[[parts]]
+id = "right_flipper_rubber"
+kind = "flipper_rubber"
+style = "apex_bat_rubber"
+bind = "flippers:right_flipper"
+
+[[parts]]
+id = "left_upper_bat"
+kind = "flipper_bat"
+style = "apex_bat"
+bind = "flippers:left_upper"
+
+[[parts]]
+id = "left_upper_rubber"
+kind = "flipper_rubber"
+style = "apex_bat_rubber"
+bind = "flippers:left_upper"
+
+# The ramp's clear covers and the upper deck; the entry floor is painted wood.
+[[parts]]
+id = "ramp_floor"
+kind = "deck"
+material = "wood_painted"
+bind = "decks[0]"
+
+[[parts]]
+id = "ramp_cover"
+kind = "deck"
+style = "apex_cover"
+bind = "decks[1]"
+
+[[parts]]
+id = "deck_cover"
+kind = "deck"
+style = "apex_cover"
+bind = "decks[2]"
+
+[[parts]]
+id = "upper_deck"
+kind = "deck"
+style = "apex_cover"
+bind = "decks[3]"
+
+# GI bulbs and flasher domes on their lamps.
+[[parts]]
+id = "gi_sling_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_sling_left"
+
+[[parts]]
+id = "gi_sling_right_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_sling_right"
+
+[[parts]]
+id = "gi_apron_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_apron_left"
+
+[[parts]]
+id = "gi_apron_right_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_apron_right"
+
+[[parts]]
+id = "gi_orbit_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_orbit_left"
+
+[[parts]]
+id = "gi_top_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_top_left"
+
+[[parts]]
+id = "flash_ramp_dome"
+kind = "flasher_dome"
+bind = "lamps:flash_ramp"
+
+[[parts]]
+id = "flash_orbit_dome"
+kind = "flasher_dome"
+bind = "lamps:flash_orbit"
+
+# Plastics (visual only), 36 mm up: above the 35 mm walls and the 28 mm
+# slingshots, and above the top of any ball on the playfield (27 mm), so no
+# ball is ever drawn through one (REQ-VIS-006).
+[[parts]]
+id = "plastic_sling_left"
+kind = "plastic"
+style = "apex_plastic"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[122.1, 244.5], [64.8, 326.4], [46.7, 313.8], [104.1, 231.8]] }
+
+[[parts]]
+id = "plastic_sling_right"
+kind = "plastic"
+style = "apex_plastic"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[410.2, 326.4], [352.9, 244.5], [370.9, 231.8], [428.3, 313.8]] }
+
+[[parts]]
+id = "plastic_orbit_fill"
+kind = "plastic"
+style = "apex_plastic"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[74.0, 660.0], [110.0, 723.0], [58.0, 750.0]], color = "#ff6b35" }
+
+[[parts]]
+id = "plastic_ramp_top"
+kind = "plastic"
+style = "apex_plastic"
+position = [0.0, 0.0, 66.0]
+overrides = { shape = "polygon", outline = [[425.0, 955.0], [465.0, 945.0], [465.0, 955.0], [425.0, 965.0]], color = "#ffd040" }

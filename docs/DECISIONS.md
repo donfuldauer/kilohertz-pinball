@@ -16808,6 +16808,352 @@ Baseline measured before the change (main 17d1a3c, a detached worktree, lavapipe
 
 **Alternatives:** Adding `[art]` entries or part styles pre-emptively (rejected: nothing requires them and they would widen the diff). Omitting cabinet.toml and relying on the default (rejected: REQ-CAB-006 asks the table to state its preset).
 
+## #118 KP-037 — Apex Circuit v2 layout to Appendix F.1
+
+**Decision:** Apex Circuit keeps its Subphase 6.1 features and lower-playfield geometry (flipper pivots, 48 mm tip gap, slings, bumpers, left orbit, drop bank, lock scoop and the "a1-endless-table" fills) and changes the rest: (1) an outlane beside each inlane, behind a 5 mm rubber post at the top of each inlane guide (the guides start lower down their old lines), with outlane floors running into enlarged trough zones (`trough_1` (200, 15) r 62, `trough_2` (320, 15) r 62) and a lip on each side wall above the outlane that turns a ball rolling down the wall into the inlane; (2) the ramp lane moved 20 mm right (x 425..465) and walled up past the end of the wire and round the upper deck, closed at the top (y 945..955): the wire (its 6.1 height profile, rails to 31.8 mm) and the deck (z 30, now x 430..460, railed on three sides) lie inside the enclosure, so no ramp, wireform or deck passes over a wall and no playfield ball can get under them; (3) the deck drains back onto the wire (`deck_exit`, layer 1 -> 2): a made ramp rolls back down the wire and out of the ramp's mouth, where a short guide in the mouth's lower right corner (`walls[22]`) turns it past the right post into the right inlane (without it, the ball rolled off the right lip onto the post and sometimes into the outlane); (4) the right orbit is a corridor up beside the enclosure (45 mm wide) to the top, where it meets the plunge path, both turning left off the corner wall into the left orbit and out to the upper-left flipper; (5) the top lanes moved 20 mm left (dividers 260..380, rollovers 280/320/360); (6) lit arrow inserts in front of every shot, on the line from a flipper; (7) the Powerball detector moved to (418, 1000) r 30, where the plunge and the right orbit both pass; (8) a fill (`walls[23]`) sloping from the corridor wall's bend into bumper_2 closes the V between them (a ball sat in it being kicked by the bumper, the KP-027 bounce check flagged it). Measured on the 100-game Expert soak (seed 1, release, 1 thread): no finding, coverage complete, shots made 17 / 84 / 51 / 32 / 360 (left orbit, right orbit, ramp, bank, scoop), every shot made from a flipper, every ramp and deck exit reaching the right inlane or a flipper, 1 of 84 right-orbit exits drained down an outlane, none down the centre, median ball time 22.2 s, median game 94 s. The dry Gate A2 run passes everything but A2.3b (median score by skill: novice 102,370, standard 161,580, expert 143,600 over 20 games), left for the table gates.
+
+**Rationale:** Appendix F.1 asks for outlanes, shots returned to an inlane or a flipper and arrows; REQ-VIS-006 asks that no ball be drawn through a ramp and that ramps clear walls by a ball diameter. The first attempts are the evidence for the enclosure: raising the wire to about 70 mm so the right orbit could pass under it needed 2 m/s at the mouth and the Expert bot made the ramp 0 times in 20 games, and a deck that drained over the lane dropped balls from 85 mm into the lane under the wire. Putting the wire and deck inside walls keeps the 6.1 ramp (the bot makes it from a flipper) with nothing under it. Without the side-wall lips the outlanes took 58 of 60 drains (7.7 s median ball time); with them the drains spread (13 left outlane, 4 right, the rest through the inlanes and the centre).
+
+**Alternatives:** A wireform return from the deck to an inlane (rejected: over the 35 mm walls it must stay 62 mm up, so the ramp would climb about 70 mm, which the bot could not make). Draining the deck into the shooter lane for an auto-relaunch (rejected: the ramp would return through the plunger, not to an inlane or a flipper). Narrower outlanes without lips (rejected: a ball rolling down the wall goes in whatever the width). A low (20 mm) closing wall under a raised wire (rejected: a closing wall that holds balls back is a containment guide, at least 32.4 mm).
+
+## #118 KP-037 — Wall and glass heights
+
+**Decision:** `[playfield] wall_height = 35` and the built-in `wall` style restyled at 35 mm, so every wall, post and guide is drawn and collided 35 mm tall; the cabinet's outer wall (`walls[0]`, part `cabinet_wall`, style `apex_cabinet_wall`) is 90 mm, the glass height. `glass.toml` height 90 mm (was 112 mm): the tallest geometry is the deck rails (30 + 35 = 65 mm) and the clear covers over the wire's top and the deck (z 60), and 90 mm leaves the validator's ball-diameter-plus-1-mm headroom over a cover.
+
+**Rationale:** REQ-VIS-006 sets 35 mm (at least 1.2 ball diameters, 32.4 mm, for a guide that contains a rolling ball) and only the cabinet's inner walls to the glass; the old 90 mm walls under a 112 mm glass sealed the playfield. The 100-game Expert soak shows no escaped or stuck ball with the walls open under the glass.
+
+**Alternatives:** Keeping the glass at 112 mm (rejected: the brief asks for it to follow the new geometry). A lower glass (rejected: under 88 mm a ball on a cover could be squeezed against the glass).
+
+## #118 KP-037 — The Apex Magnet: a lock-scoop assist armed by Overdrive
+
+**Decision:** `apex_magnet` moves from the shooter-lane top (492, 910) to (257, 568), in front of the lock scoop, under its generated cap, with its own insert `magnet_lamp` (lamp 52) 31 mm away. The rules arm it only while Overdrive Ready is lit: then `magnet_lamp`, `arrow_scoop` and `flash_ramp` are lit, and a ball closing `lock_lane` gets a 40 ms pulse (`set_magnet` 1, then 0) that helps it into the scoop; losing Overdrive (use, drain) cuts a running pulse. The eddy sensor no longer pulses it. The Powerball detector stays the eddy and opto pair alone, where every plunge passes it.
+
+**Rationale:** REQ-TBL-002: a visible magnet that acts only for a feature the player can see lit and never on the plunge path. Overdrive is already the table's lit "ready" feature, and helping the ball into the lock is a feature a player can use. Measured: 37 energise ticks in the 100-game Expert soak, every one with `magnet_lamp` lit and no ball in the shooter lane; across 102 plunges the magnet is never energised and the plunged ball's speed profile equals a run with the magnet's strength scaled by 1e-6.
+
+**Alternatives:** A magnet-save hold above the flippers (rejected: holding a ball needs a hold timeout and a release rule, and a held ball is a resting place the stuck-ball check would have to exempt). Keeping the magnet at the detector but arming it only for Mania (rejected: still on the plunge path).
+
+## #118 KP-037 — Autoplunger single strike
+
+**Decision:** LAUNCH sets a pending launch; once the ball rests on the plunger tip (`plunger_tip` closed for 30 ms, or 2 s after the press at most), the rules pulse `plunger_coil` for 60 ms. The rules track `plunger_tip`'s edges (new saved state `plunge_req`, `plunge_at`, `tip_closed`, `tip_at`; the Wasm port saves 46 slots).
+
+**Rationale:** Measured in `crates/pin_app/tests/apex_autoplunger.rs` (102 launches per variant: 34 games, balls 1..3, steel and the Powerball; a strike is one contact episode of `plunger_tip` after the rod starts forward). The autoplunger pulls the rod 45 mm back in 30 ms and holds it while the coil is on; the ball rolls back after it. With the old 300 ms pulse the ball is most of the way back when the coil lets go, the slow rod hits it mid-stroke, it flies off and the accelerating rod hits it again: 68 of 102 launches struck twice (all the steel balls). Any pulse of 35 to 200 ms struck a resting ball once at the end of the stroke (102 of 102, 3.96 to 3.99 m/s), but misses a ball still bouncing a few millimetres off the tip at rest, hence the wait for a resting ball. A 1000 ms pulse lets steel settle on the pulled rod but the Powerball keeps bouncing on it and is struck twice; holding the coil until the ball lands on the pulled rod pushes steel in one run but strikes the lighter Powerball twice. The cause is the table's pulse timing, not the solver.
+
+**Alternatives:** A longer pulse (rejected, measured above). Changing `auto_pull` (rejected: a shorter pull lowers the launch speed below what reaches the top lanes).
+
+## #118 KP-037 — Theme
+
+**Decision:** `[theme]` title "Apex Circuit", palette `#0b132b, #1c2541, #ff6b35, #40c0ff, #ffd040` (the `[meta]` palette plus the Powerball blue and the lane-lamp yellow), motif `circuit`, fonts `title` "Kilohertz Display" and `label` "DejaVu Sans". `build.sh` passes the same title and palette to `pin_assetgen`; the test bundle builder uses `effective_theme()`.
+
+**Rationale:** SPEC A.5 and Appendix F.3: playfield, cabinet, backbox and translite art share one theme; `circuit` is one of the generator's motifs and matches the name. Changing the motif changes the generated cabinet art, which a `pin_assetgen` unit test compares with the default-motif kit for Apex (reported as a request outside the owned paths).
+
+**Alternatives:** Keeping the default `geometric` motif (rejected: the brief asks for a considered theme; the art would not say "circuit").
+
+## #118 KP-037 — Test expectations the redesign changes
+
+**Decision:** Existing Apex tests changed only where v2 moves a feature: `apex_game.rs` (top-lane and ramp injection positions, the detector trial position, the skill-shot count and scene order now that the Powerball's plunge rolls into its lit lane), `apex_mechanisms.rs` (right orbit, ramp, top lanes, right inlane and detector trial positions), `apex_load.rs` (the "walls seal under the glass" and "detector within the magnet's range" assertions contradict REQ-VIS-006 and REQ-TBL-002 as the brief states them; they now assert 35 mm walls, a glass lower than 112 mm and the detector out of the magnet's range plus a ball radius). The 30 declared switches are unchanged. "Made from a flipper" is checked in the test (`apex_flow.rs`) from the flipper set's pivots and bat directions, since `pin_sim` exposes no flipper-contact events.
+
+**Rationale:** R10: tests follow the brief and the new geometry; every other assertion is kept.
+
+**Alternatives:** Leaving the old geometry in the tests (rejected: they would test features that no longer exist).
+
+## #118 KP-037 — Owned-path extension for Apex re-baselining
+
+**Decision:** Fix round 1 extends the issue's owned paths, for the Apex Circuit expectations only, to: `crates/pin_app/tests/spec_6_1_structure.rs`, `camera_impl_replay.rs` and `camera_spec_follow.rs`; the `pin_tablegen` Apex digests (`layout::art_tests` `PRE_ART_DIGESTS`, `parts::tests::req_vis_001_shipped_tables_keep_their_colliders`, `tests/fixtures/mech_kit/main_nodes.digests` read by `mech_kit_shipped` and `spec_kp026_shipped`); the `pin_assetgen` Apex kit tests (`tests::req_cab_002_kit_for_layout`, `kp031_impl::req_cab_002_layout_kit_uses_the_table_theme`); the `pin_script` Apex goldens (`tests/spec_fixtures/web_sandbox/{golden.txt, production_apex_circuit.txt}`) and, by the same rule, the two in-crate `pin_script` tests that pin the Apex `rules.wasm` (`wasm::tests::production_fuel_per_callback_is_unchanged_req_web_006`, `wasm::instrument::tests::production::production_modules_instrument_req_web_006`, constants only); and the `pin_web` Apex fixtures (`tests/fixtures/corpus/wasm_golden.txt`, `tests/fixtures/recordings/apex_circuit_*.khzrec`, `tests/fixtures/goldens/apex_circuit_*.golden`). Only test code, expected values and golden or fixture data change; no generator or product code; no other table's entry.
+
+**Rationale:** The Orchestrator's decision 1: these tests fail only because of the intended v2 change and cannot merge separately. The two in-crate `pin_script` tests were not named in the brief but are the same kind of Apex constant (#132 KP-051 moved the same two constants for its `rules.wasm` rebuild); leaving them red would leave the GPU-free set red for a reason this PR causes.
+
+**Alternatives:** Reporting the two `pin_script` in-crate constants as a request outside the owned paths (rejected: the GPU-free gate would stay red on a mechanical consequence of the required Wasm port).
+
+## #118 KP-037 — Exits to an inlane or a flipper: 100 % not reached on the seed-1 soak (fix round 1)
+
+**Decision:** `apex_flow::expert_games_observed` now asserts the brief's 100 %: every `left_orbit`, `right_orbit`, `ramp` and `deck_exit` exit is followed by a flipper touch or an inlane rollover (an equality per kind, and an empty list of offending exits that names kind, game, exit tick, outcome tick and outcome). The layout is left as the Implementer built it: no layout change found in this round reaches 100 % on the seed-1 100-game Expert soak without breaking another check, so per the brief the test stays at 100 % and fails, and the trade-off is reported. On the Implementer's layout the two offending exits are `right_orbit` game 4 tick 46011 (DrainOutlane at 58100) and `right_orbit` game 56 tick 62066 (Other at 82067). Neither is an exit path: both are weak right-orbit shots (1.57 and 0.58 m/s at the detector) that stall on the top strip short of the left orbit and drop into the top lanes. Game 4 then plays 8 s between the lanes and the bumpers, rolls left over the top of lane 1's left divider onto the open playfield, comes down slowly onto the top of the left inlane/outlane post (36, 298) and falls off its outlane side; game 56 plays 20 s in the lanes and bumper_2 loop (lane 2 lies over bumper_2, and lane 3's wall column feeds it) before the 20 s timeout. Measured attempts (seed 1, 100 Expert games, release):
+- A roof over the top lanes from lane 1's divider to the corridor wall (sends weak right-orbit and plunge balls back down the corridor): all exits good, but the boxed lanes and bumper_2 become an endless loop (more than 20 EndlessBall findings, `lane_3` / `bumper_2_ring`). A steeper end over lane 3: still EndlessBall, and one right-orbit exit to an outlane.
+- bumper_2 moved to (300, 720), the corridor wall `walls[12]` straightened to x 380 from y 700 and the bumper fill `walls[23]` removed (a 50 mm channel past the bumper): 0 findings and every exit good (deck 35/35, left orbit 433/433, ramp 37/37, right orbit 74/74), but `spec_kp027_bounces` (REQ-VIS-001, not owned) finds 1 of 8332 bounces off no drawn part: a ball within both bumper_2's and bumper_3's kick reach (rings 39.7 mm apart, under 27 + 2 x 8 mm).
+- bumper_2 at (300, 705) or (300, 712) (rings 53 or 47 mm apart; `spec_kp027_bounces` passes at 712): 3 to 7 offending exits in 2 or 3 games: ramp returns that leave the mouth at x 431..436 and miss the `walls[22]` guide, or are turned onto the right sling's top corner, then rest on the right post's top and fall into the right outlane; and again a right-orbit return that plays on and falls off the left post's top. Extending `walls[22]` down its own line to (435, 380) sends every return onto the sling's top corner (1 ramp exit to the outlane).
+The causes are structural: weak orbit and plunge returns feed the top lanes over bumper_2 (long loops), the post tops between each inlane and outlane are saddles where a slow ball stops and falls either way, and the ramp return line ends at the right sling's top corner. Each attempted fix moved the failures to other games of the same soak, so choosing among them by the seed-1 result would be fitting the layout to one seed. A fix needs an upper-playfield and lane redesign (top lanes not over a bumper, post tops shaped to shed a slow ball into the inlane, a ramp return guide that ends in the inlane), checked on several seeds; it is left to the Orchestrator.
+
+**Rationale:** The brief: "If the layout cannot reach 100 % without breaking something else (a stuck ball, a made shot, Powerball Mania), stop, leave the tree building and passing what you finished, and report exactly the trade-off with soak numbers; do not lower the 100 % assertion."
+
+**Alternatives:** Keeping the attempt with 100 % on seed 1 and breaking `spec_kp027_bounces` (rejected: a REQ-VIS-001 check this issue does not own). Trying further positions until seed 1 passes (rejected: seed shopping by other means). Lowering the assertion (forbidden by the brief).
+
+## #118 KP-037 — Gate A2 A2.3b deferred to #119 KP-038
+
+**Decision:** The Gate A2 dry-run row A2.3b (median score novice < standard < expert; Apex dry run: novice 102,370, standard 161,580, expert 143,600) is deferred to #119 KP-038 (Apex Circuit v2: rules, light shows, display scenes), which owns Apex scoring and rules balance; the Orchestrator comments on #119. No scoring or rules are tuned here. F.4 (ii), the ball's contact shadow, is out of scope too: the app never turns the PBR shadows on (no `set_shadow_settings` call in `pin_app`), which is #408 KP-174; `apex_view_gpu` keeps measuring it (ratio 1.000) without asserting it.
+
+**Rationale:** A2.3b is a scoring-balance criterion, not a layout one; the shadow is an app feature owned by another ready issue.
+
+**Alternatives:** Tuning Apex scoring here (rejected: out of this issue's scope and owned by #119). Enabling shadows from this issue (rejected: product code owned by #408).
+
+## #118 KP-037 — Captive-ball filter of the camera replay tests
+
+**Decision:** Amends the captive rule of "#100 KP-020 — fix 1". In `camera_impl_replay.rs` and `camera_spec_follow.rs` a ball counts as captive only if its centre is within 3 mm of a `newton_ball` path running from the mech position in the `angle_deg` direction for `length` (pin_sim's `NewtonBall` path, built one way only), with `along` in -3 mm..length + 3 mm, and its velocity lies along the path (across-path and vertical components at most 1e-4 m/s). Unit checks in both files (Apex and grey-box Newton mech at (330, 450) mm, 90 degrees, 50 mm) and a property test of the rule in `camera_spec_follow.rs`.
+
+**Rationale:** The old rule took the path both ways, so its band covered 50 mm of open playfield below the real path. On the v2 Apex replay a live ball crossing (330.45, 406.78) mm at about 1.27 m/s at tick 14421 was dropped as "captive"; the camera jumped to the other live ball and `req_cam_005_replay_follow_apex_circuit` failed with "Flipper Zone 16:9: frame-to-frame shift 0.0924" (limit 0.03). With the fixed rule all four `req_cam_005_replay_follow_*` tests pass, worst shift 0.0285, and `captive_seen > 0` still holds; the grey-box results of `camera_spec_follow.rs` are unchanged. `crates/pin_app/src/orchestrator/present.rs:547` still passes every ball, the captive Newton ball included, to `rig.update`: the existing follow-up ("Filtering captive balls inside `CameraRig`") covers it.
+
+**Alternatives:** Widening the 3 % shift limit (rejected: it hides a measurement error). Filtering inside `CameraRig` (the existing follow-up; product code, out of scope).
+
+## #118 KP-037 — Apex expectations re-baselined in pin_app, pin_tablegen, pin_assetgen, pin_script and pin_web
+
+**Decision:** Each changed only because v2 changed the Apex sources (layout, parts, cabinet, theme, `rules.wasm`):
+- `spec_6_1_structure::magnet_with_one_eddy_and_one_opto` (REQ-TBL-002): the "eddy and opto within 100 mm of the magnet" expectation becomes: one magnet, one eddy sensor and the opto nearest it within 60 mm (one detector), the detector outside the magnet's range plus a ball radius, no other opto as close to the eddy sensor, and a plunged steel ball (shooter lane, 3.96 m/s, until it is back down the left orbit) closes both detector switches and never comes within the magnet's range plus a ball radius.
+- `spec_6_1_structure::perimeter_walls_reach_within_a_ball_of_the_glass` (REQ-VIS-006): `walls[0]` (the cabinet wall, on the perimeter) reaches within a ball diameter of the glass; every other wall collider is at least 1.2 ball diameters (32.4 mm) tall and below the glass; `wall_height` likewise.
+- `pin_tablegen`: the Apex lines of `PRE_ART_DIGESTS`, of `req_vis_001_shipped_tables_keep_their_colliders` (glb (175 484, 0x0ce3193ae7f0ec8c), table.toml (21 010, 0x7a9dc75548e0bac1)) and of `main_nodes.digests` (97 pre-existing nodes, was 70), each produced by the unchanged generator on the v2 sources (the #279 method); every other table's lines unchanged.
+- `pin_assetgen`: the Apex layout kit's cabinet art is now drawn with the table's `[theme]` (motif `circuit`, its palette), so the tests assert it equals `cabinet_art` of that theme and differs from `generate_kit`'s; the "Night Shift" case replaces the `[theme]` title and motif instead of appending a second `[theme]`.
+- `pin_script`: `KP173_BLESS=1` output for `production_apex_circuit.txt` and the three Apex-derived corpus lines of `golden.txt` (`truncated_prod_half`, `truncated_prod_minus1`, `trailing_garbage_prod`; the stack and externref lines stay at their base-commit values); the fuel constants (533, 2 360 678, 0x3822a17bcbb4321d) re-recorded; the instrumented-size bound's Apex fuel-only figure 30 514 derived as 26 894 + the instrumented growth 3 620 (still 16 defined functions; the #171 fuel-only rewriter is not in this shallow clone, and #132 measured the two growths equal).
+- `pin_web`: `wasm_golden.txt` copied from the `pin_script` golden; the three Apex recordings from `pin_web_fixtures --regenerate` (the six other recordings came out byte-identical); the seven Apex compact goldens with `PIN_WEB_BLESS=1` (no other golden changed).
+
+**Rationale:** R10: each assertion keeps or strengthens what it checks and follows SPEC; every value comes from the generator, the bless mode or a measurement, never a hand edit.
+
+**Alternatives:** Deleting or skipping the stale assertions (forbidden by R10).
+
+## #118 KP-037 — Upper-playfield redesign for 100 % exits (fix round 2)
+
+**Decision:** The top of Apex Circuit is closed. A ball that stalls on the top strip (a weak right orbit, a slow left-orbit loop) rolls down a sloping floor into the shooter lane. It is relaunched round the left orbit to the upper-left flipper and does not drop into the top lanes and the bumpers. Changes (`tables/apex_circuit`):
+- **Roof.** `walls[19]` (the ramp on the orbit's lower rail) runs on from (262, 1034) down to (380, 967), over the top lanes, under the plunge path.
+- **One-way gate.** New `walls[24]`, (380, 967) to (425, 955), across the right orbit's corridor top. It is a `gate` mech (`walls[24]`, new coil `orbit_gate_coil` 12, placed after the plunger so no dynamic-mesh slot moves; no new switch, still 30). The rules (Lua and the Wasm port) hold it open from `right_orbit_entry`. They release it 30 ms after `magnet_opto` (the ball is then above it), or 1.5 s after the entry at the latest.
+- **Enclosure top.** `walls[11]` now slopes down to the right, (425, 955) to (465, 945), into the shooter lane (it sloped into the corridor). `walls[9]` rises to 955 and `walls[10]` ends at 945 to meet it. The `plastic_ramp_top` outline follows.
+- **Lane 3.** `walls[16]` (lane 3's right divider) ends at y 930, so lane 3 opens at its top into the corridor below the gate. A ball kicked up lane 3 has a way out besides back onto bumper_2 (round 1's EndlessBall loop).
+- **Lip.** New `walls[25]`, (300, 1070) to (258.67, 1065.96), from the top wall to the orbit lane's outer-rail end. The ceramic Powerball's plunge struck that rail end and fell back into the top lanes; now it makes the orbit.
+- **Ramp return.** `walls[22]` runs on to (441, 330). The return leaves it heading down the right inlane's mouth, about 20 mm clear of the right sling's top corner (a sling kick from that corner had sent a slow return over the post into the outlane).
+
+Bumpers, slings, posts, flippers, magnet, detector, shots, inserts and the 30 switches are unchanged. The validator and clearance are clean, and `spec_kp027_bounces` passes unmodified.
+
+Exit outcomes on the 100-game Expert soaks (`apex_flow`; `observe_games` in `crates/pin_app/tests/apex_support/flow.rs`):
+
+| Seed | Before: bad exits | After: bad exits |
+| --- | --- | --- |
+| 1 | right_orbit game 4 to outlane; game 56 "other" | none |
+| 2 | right_orbit game 38 to outlane; game 81 "other"; left_orbit game 42 "other" | none |
+| 3 | right_orbit games 49 and 59 to outlane | none |
+
+After the change, by exit kind (flipper / upper flipper / inlane; nothing else occurs):
+
+| Seed | deck_exit | left_orbit | ramp | right_orbit |
+| --- | --- | --- | --- | --- |
+| 1 | 2 / 0 / 12 | 0 / 423 / 0 | 2 / 0 / 13 | 0 / 75 / 0 |
+| 2 | 1 / 0 / 11 | 0 / 407 / 0 | 1 / 0 / 12 | 0 / 65 / 0 |
+| 3 | 5 / 0 / 16 | 0 / 425 / 0 | 6 / 0 / 18 | 0 / 79 / 0 |
+
+The release `pin_sim soak` (`--threads 1`) gives 0 findings and 30 of 30 switches on all three seeds. Median ball times are 19.4 s, 24.8 s and 23.6 s.
+
+Every shot is made from a flipper on every seed (made / from a flipper):
+
+| Seed | left_orbit | right_orbit | cross_ramp | drop_bank | lock_scoop |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 25 / 25 | 75 / 72 | 15 / 14 | 38 / 36 | 557 / 520 |
+| 2 | 26 / 26 | 65 / 63 | 13 / 13 | 41 / 39 | 594 / 547 |
+| 3 | 28 / 27 | 79 / 77 | 24 / 24 | 43 / 42 | 620 / 571 |
+
+Known cost: the ramp is made less often (13 to 24 a seed, was 35 to 51). Measured: 43 to 48 a seed with the orbit-rail funnel alone, and 23 to 24 once `walls[22]` was lengthened; the longer guide meets balls that run up the right side into the ramp's mouth. The magnet stays off the plunge path, and no layer-0 ball goes under the ramp.
+
+**Rationale:**
+- Round 1 found the failures structural: weak returns fed the top lanes over bumper_2, saddles on the post tops, and the ramp return ending on the sling corner.
+- Trajectory sweeps and the three soaks found two more causes:
+  - Right-orbit and plunged balls moving left along the top struck the end of the orbit lane's lower rail and outer rail and fell back. More than half of the right-orbit exits measured at HEAD did not reach `orbit_top`.
+  - A ball falling back down the right orbit has no guided path: it leaves the corridor's mouth towards the Newton ball and the sling, in the ramp's shot path, so no wall can steer it without blocking the ramp.
+- A passive geometry cannot let a ball up the corridor and stop one falling back; the corridor's top is the only way up. A one-way gate at the orbit top (the brief's own example; a coil-held `gate` mech, as on Feature Lab's shooter lane) can.
+- With the gate and the roof every part of the top drains to the shooter lane. Every failure mode that drained in a soak (weak right orbits, slow loops, the Powerball's plunge) now ends at the upper-left flipper via a relaunch, which the bot and a player trigger with LAUNCH.
+- Each change was tried on all three seeds at once. Only the combination that passed all three was kept.
+
+**Alternatives** (each measured on seeds 1 to 3 unless noted):
+- Round 1's families: a roof over the lanes (EndlessBall), bumper_2 moves (`spec_kp027_bounces` or bad ramp returns), a longer `walls[22]` to (435, 380).
+- A funnel on the orbit's lower rail alone, (262, 1034) to (345, 1018). Bad exits fell to 1, 1 and 2 (from 2, 3 and 2), but a plunge rising at 26° grazed its end.
+- The funnel ending at (330, 1012), `walls[22]` to (441.5, 370) and the lip (no gate). 1, 0 and 4 bad exits.
+- A cap wall on the right sling's top, from (355, 400) to (404, 337), sending corridor returns into the inlane. 60 of 60 in a trajectory sweep and 0, 1 and 0 bad exits, but it stood in the ramp's shot path: 1 to 4 ramps a seed.
+- A cap from (390, 372) to (404, 337) with a steeper `walls[9]` foot. 2, 0 and 0 bad exits (on seed 1 a slow corridor return touched the sling's top and was kicked over the post), and 5 to 15 ramps a seed; with the lip added, 1, 0 and 4.
+- A quarter-circle turn at the corridor top (not built). The plunge path and the left-orbit loop both cross it, so loops would have run down the right orbit.
+- Moving the detector or `orbit_top` so that weak shots never count as exits (rejected): it redefines the measurement instead of returning the ball.
+- The shooter lane as the stalled-ball route is the one exception to "return to an inlane or a flipper directly". It applies only to balls that failed to complete an orbit. Made orbits go straight to the upper flipper, ramps to the right inlane.
+
+## #118 KP-037 — Exit measurement on three seeds (fix round 2)
+
+**Decision:**
+- The exit and shot classification moves from `apex_flow.rs` into `crates/pin_app/tests/apex_support/flow.rs`: `observe_game` and `observe_games`, up to two threads, any `SoakConfig`.
+- `apex_flow` keeps the seed-1 tests: `expert_soak_is_clean_and_makes_every_shot` and `expert_games_observed`, with 100 % equality per kind, an empty list of offending exits and no exit down the centre.
+- It adds `expert_seed_2_exits` and `expert_seed_3_exits`. Each runs its own soak with one worker thread (no finding of any kind, 100 games) and the same observed checks on those games, hashes included.
+- It adds `exit_table_counts_good_outcomes`, a unit check of the exit-table arithmetic.
+- The binary takes about 6 minutes in a debug build with `--test-threads 2`. `.config/nextest.toml` is unchanged; its rule decides the tier, and `pin_app` runs in CI's gpu-tests job with the default profile.
+
+**Rationale:** Orchestrator decision 1: seeds 2 and 3 are asserted with the same equality, and the runtime stays bounded (at most 2 threads per soak).
+
+**Alternatives:**
+- An `APEX_FLOW_SEED` environment variable. Rejected: CI would only ever run seed 1.
+- One test that loops over all three seeds. Rejected: it serialises about 4 minutes of work, and a failure names only the first seed.
+
+## #118 KP-037 — Test expectations changed by the closed top (fix round 2)
+
+**Decision:** R10 updates, each to the new truth:
+- `apex_load::mechanisms_switches_and_coils`: the table has one `gate` mech (`walls[24]`, coil `orbit_gate_coil`, no switch). The every-mech-has-a-switch rule exempts it and checks its coil.
+- `apex_game::scripted_three_ball_game`: the steel-through-the-detector step starts at (405, 760) mm at 1.6 m/s up the corridor, so it passes `right_orbit_entry` and the gate opens. It was (405, 950) at 1.0 m/s, now under the closed gate. The scene order puts `scene_skill_shot` after `scene_firewall_save`: the Powerball's plunge now makes the left orbit instead of rolling into its lit lane, so the first skill shot is ball 3's scripted lane.
+- `apex_mechanisms::magnet_pair_tells_steel_from_the_powerball`: the same start, (405, 760) at 1.6 m/s, 350 ticks.
+- `rules-wasm` `state_blob_round_trips_every_saved_local`: 47 saved slots (was 46; `gate_close_at`).
+- `pin_tablegen`, `pin_script` and `pin_web` Apex digests, goldens and recordings are regenerated as in "#118 KP-037 — Apex expectations re-baselined in pin_app, pin_tablegen, pin_assetgen, pin_script and pin_web". New values:
+  - `PRE_ART_DIGESTS` apex glb `5eb19227…2592`, table.toml `6e9215c1…0e51`.
+  - Colliders glb (177 136, 0x00ef41ae0aeafc8e), table.toml (21 170, 0xbd2f23c20433a57a).
+  - `main_nodes.digests` apex block 100 nodes, table.toml 21 170 bd2f23c20433a57a.
+  - Fuel (533, 2 390 671, 0xe1391b4a6ca391e0).
+  - Fuel-only bound 31 002: instrumented 31 531 minus the unchanged 529-byte depth addition of 16 functions; the module is 24 009 bytes.
+  - `golden.txt`: the three Apex-derived lines only.
+  - `wasm_golden.txt` copied from it.
+  - The three Apex recordings and seven Apex goldens.
+- Every other table's lines and files are byte-identical.
+
+**Rationale:** R10: the redesign adds a gate and changes where the Powerball's plunge goes; every value comes from the generator, the bless mode or a measurement.
+
+**Alternatives:** Keeping the old injection points with a pre-opened gate (rejected: they would test a state the rules never produce).
+
+## #118 KP-037 — Skill shot under the closed top (fix round 2)
+
+**Decision:**
+- The top lanes keep their rollovers, lamps and rules: a plunge opens a 6 s window, and the lit lane scores 10,000 × ball. They now lie under the roof and are entered from below. The plunge reaches them through the upper-left flipper it feeds, and through the bumpers and the lock scoop's eject.
+- Before, only a weak plunge (in practice only the ceramic Powerball's) fell into a lane. A steel plunge never did, so a steel skill shot already had to come from the upper flipper.
+- SPEC Appendix F.1 item 4 ("the plunge feeds a skill shot") is read as: the plunge opens the skill shot and feeds the flipper that makes it.
+- The rules, the lane switches and the 30-switch count are unchanged. All three lanes are hit in every soak (30 of 30 switches, Gate A2 A2.2a).
+
+**Rationale:**
+- Leaving the lanes open from above is what let weak right orbits and slow loops drain through the bumpers; that is the round-1 failure.
+- Covering only part of the lanes leaves the same drop for balls that stall over lane 3.
+
+**Alternatives:**
+- Moving the lanes onto the plunge path. Rejected: the top strip is 44 mm tall, too low for dividers.
+- Moving them under the left orbit's loop. Rejected: they would be fed only from the bumpers, the round-1 EndlessBall shape.
+- Removing them. Rejected: the skill shot is a Subphase 6.1 feature.
+
+## #118 KP-037 — Camera replay jump on the Apex recording after the closed top (fix round 2)
+
+**Decision:** `camera_impl_replay::req_cam_005_replay_follow_apex_circuit` now fails, and is left failing and reported. Its limit (0.03) and its measurement are not changed. Worst frame-to-frame shifts on the Apex replay:
+
+| Preset and aspect | Worst shift | Tick |
+| --- | --- | --- |
+| Flipper Zone 16:9 | 0.2047 | 34501 |
+| Follow Wide 16:9 | 0.0756 | 34501 |
+| Follow Close 16:9 | 0.0478 | 54021 |
+| Follow Close 9:16 | 0.0323 | 40227 |
+
+The other presets on Apex, and all presets on the other three tables, stay at or below 0.0285.
+
+At each jump the recording (the 7.1 scripted player with its scheduled ball injections, so two balls are in play) loses its lowest ball to the drain while the other ball is at the top of the table. For example, at tick 34501 the tracked ball at (368, 57) mm drains and the other is at (204, 976) mm. `CameraRig::update` then tracks the remaining ball, and its hard in-frame guarantee (`keep_ball_in_frame`) moves the eye in one frame, past the 2.8 % follow cap. At tick 40227 the lowest ball is a relaunched plunge rising at 3.7 m/s. The new geometry changes where the second ball happens to be, not the rig's behaviour: the same two snapshots give the same jump on any table.
+
+A fix belongs in `crates/pin_app/src/orchestrator/view/camera.rs`, outside this issue's owned paths: ease the re-target when the tracked ball changes, or bound the in-frame correction per frame. It is filed as a request.
+
+**Rationale:** R10 forbids widening the limit or excluding drain frames. Moving table geometry until this one recording passes would be fitting the table to a recording, as seed shopping is.
+
+**Alternatives:**
+- Raising the 0.03 limit, or filtering frames where the tracked ball disappears. Rejected: it weakens a REQ-CAM-005 check.
+- Changing the recording or its injections. Rejected: the test is not the Apex entry's to change.
+
+## #118 KP-037 — Camera replay test applies the recorded REQ-CAM-005 extreme-case rule
+
+**Decision:** `crates/pin_app/tests/camera_impl_replay.rs` checks the 3 % frame-to-frame cap on every frame except the extreme frames of the recorded rule, found by a pure classifier (`classify_frame`) from the previous sample's camera and the previous and current live-ball feed. SPEC §7.2 REQ-CAM-005: "Ball-following presets track the lowest live ball (the one nearest the flippers) with critically damped smoothing whose result does not depend on frame rate, never let the tracked ball leave the frame, and never move by more than 3 % of the frame height per frame at 60 Hz." "Follow windows: the compromise" (#100 KP-020): "At the extreme (a ball faster than the cap allows, a teleport, a new lowest ball far away), the in-frame guarantee wins and that frame may move by more than 3 %." Round 2 found the Apex recording's jumps (Flipper Zone 16:9 0.2047 at tick 34501 and others) are the rig's in-frame guarantee re-targeting after the tracked ball changes; the test did not implement the recorded exemption.
+
+The criterion, all three parts required:
+
+1. Kept-area test. The new tracked point (the lowest live ball of the current sample) is outside the area the previous camera kept: max(|x|, |y|) of its NDC under the previous camera > 0.975 (`BALL_GUARANTEE_NDC` of `camera.rs`, mirrored as a test constant), or it is behind the eye. Otherwise the guarantee did not have to move the eye, and the frame is never exempt. A frame with no tracked ball is never exempt.
+2. Identity, the "teleport" and "new lowest ball far away" cases. One of these holds: there was no tracked ball before; the tracked point moved further than `reach = interval × v_bound + d_max`; or no current live ball is within `reach` of the previous tracked point, so the tracked ball is gone. `d_max` is the largest built-in profile diameter (SPEC §3.2). `v_bound` is the largest live-ball speed in the table's whole recording, because the simulation has no global ball-speed limit: `BODY_SPEED_LIMIT` (100 m/s) is a moving-body contact ceiling, not a ball bound, and it would make every reach larger than the table. The measured `v_bound` is 3.991 m/s (greybox), 4.857 (Apex), 3.990 (Sky Deck) and 5.510 (Feature Lab). With it, `reach` is about 0.16 m per 17 ms frame.
+3. Fast, "a ball faster than the cap allows". The track is the same ball (not Identity), and its on-screen travel under the previous camera exceeds `CAP_FRAME_HEIGHTS_PER_S × interval` (0.028 × 60 per s, mirrored from `camera.rs`). Travel is measured as `frame_shift` measures it.
+
+Nothing else is exempt: no tick windows, no "large shift" rule, no table names. The test also asserts these, per preset and aspect:
+- Every non-exempt frame is at or below 0.03.
+- The frame after an exempt frame is under the cap unless it is exempt itself.
+- Runs of exempt frames are at most 2 long.
+- The exempt-frame count is at most a per-table constant: 0 for greybox, Sky Deck and Feature Lab, where 0 were measured on every view. Apex Circuit's constant is 4: the distinct identity changes that put the new lowest ball outside some view's kept area (ticks 10626, 34501, 40227 and 54021). The replay is deterministic (R3), so there is no further margin.
+
+The 100 % in-frame and central-50 % ≥ 95 % checks are unchanged and cover every frame.
+
+Reasons for the round-2 frames:
+- Tick 34501 is **Identity**. The tracked ball at (368, 57) mm drains, and the remaining ball at (197, 972) mm, 0.93 m away, becomes the lowest.
+- Tick 40227 is **Identity**. Both balls are present. The relaunched plunge ball, at x = 492 mm and rising at 3.6 m/s, passes above the slow ball at (13.5, 509) mm, so the lowest ball changes over 0.48 m, more than the 0.16 m reach.
+- Ticks 10626 and 54021 are also drain re-targets (Identity).
+- No Fast frame occurs in any recording.
+
+Measured worst non-exempt shift (tick), exempt frames, and worst exempt shift (tick):
+
+| table | view | worst non-exempt | exempt | worst exempt |
+|---|---|---|---|---|
+| greybox | all six | ≤ 0.0285 | 0 | — |
+| sky_deck | all six | ≤ 0.0285 | 0 | — |
+| feature_lab | all six | ≤ 0.0285 | 0 | — |
+| apex_circuit | Flipper Zone 16:9 | **0.0335 (10659)** | 3 Identity | 0.2047 (34501) |
+| apex_circuit | Flipper Zone 9:16 | 0.0285 (26268) | 0 | — |
+| apex_circuit | Follow Close 16:9 | 0.0285 (18579) | 1 Identity | 0.0478 (54021) |
+| apex_circuit | Follow Close 9:16 | 0.0285 (43032) | 1 Identity | 0.0323 (40227) |
+| apex_circuit | Follow Wide 16:9 | **0.0321 (10642)** | 3 Identity | 0.0756 (34501) |
+| apex_circuit | Follow Wide 9:16 | 0.0284 (40359) | 0 | — |
+
+**Open finding (fix round 3, reported, not covered):** Two Apex frames fail the rule, and neither is extreme. Both come right after the Identity re-target at tick 10626, which leaves the remaining ball at NDC y ≈ 0.97, the edge of the kept area. That ball then moves outward slowly.
+- Follow Wide 16:9, tick 10642, the frame right after the exempt frame: shift 0.0321. The ball's NDC under the previous camera is (0.119, 0.989). Its travel is 0.0123 frame heights, and the cap allows 0.0269.
+- Flipper Zone 16:9, tick 10659: shift 0.0335. NDC under the previous camera (0.157, 1.003). Travel 0.0217; the cap allows 0.0286.
+
+In both frames the in-frame correction is added on top of a capped spring step, so the camera moves more than 3 % although the ball is neither fast nor a new ball. That is the rig behaviour follow-up #456 (KP-195, M2 backlog) addresses: easing the re-target in `CameraRig`. As the brief requires, the rule is not widened to cover them: the Apex replay test stays red on these two frames until the Orchestrator decides.
+
+**Rationale:** The hard in-frame guarantee is the stricter half of REQ-CAM-005, and the recorded decision already makes it win at the extreme. The test now asserts that rule and still bounds every other frame at 0.03. The criterion is no looser than needed:
+- Part 1 is the exact condition under which the rig's guarantee moves the eye.
+- The Identity reach uses the fastest speed actually seen plus the largest ball diameter, so a same-ball track is never called a change of identity.
+- Fast uses the rig's own cap (2.8 %, below the 3 % limit).
+- Exempt counts, runs and the frame after each exempt frame are all bounded.
+
+Greybox, Sky Deck and Feature Lab have no exempt frame, so their checks are as strict as before, with the same worst shifts.
+
+**Alternatives:**
+- Raising the 0.03 limit. Rejected: it widens the non-extreme check on every table.
+- Skipping the Apex recording or filtering out its second ball. Rejected: it hides the case.
+- Exempting a window of frames after an identity change, which would cover ticks 10642 and 10659. Rejected: it is not the recorded rule and the brief forbids it.
+- Changing the rig's product code. Rejected: it is outside the owned paths, and follow-up #456 (KP-195, M2 backlog) covers easing the re-target in `CameraRig`.
+
+## #118 KP-037 — Camera rig re-target absorbed from #456
+
+**Decision:** #118 absorbs follow-up #456 (KP-195). The fix is in the product code of `CameraRig` (`crates/pin_app/src/orchestrator/view/camera.rs`), not in the test rule. For this, the owned paths of #118 are extended to `camera.rs` and `crates/pin_app/tests/camera_spec_follow.rs`. This PR closes #456. This entry supersedes the "Open finding (fix round 3, reported, not covered)" paragraph of "#118 KP-037 — Camera replay test applies the recorded REQ-CAM-005 extreme-case rule"; the rest of that entry stands.
+
+The rig now gives the spring step and the in-frame correction one shared movement budget per 1 ms tick (`CameraRig::follow_tick`). Before, it applied the correction (`keep_ball_in_frame`) after a full capped spring step, with no cap of its own. The public API is unchanged.
+
+- **What is bounded.** A tick's move is the screen displacement (`screen_shift`, frame heights) from the eye at the start of the tick to the eye at its end. The bound is a leaky bucket. Each tick adds `CAP_PER_TICK` (0.028 × 60 per s × 1 ms). The tick's move is paid from it. A move the guarantee forces beyond the allowance becomes a movement debt (`move_debt`, at most `MAX_MOVE_DEBT`, one 60 Hz frame's cap, 0.028). The next ticks repay that debt before the spring may move the eye again. A tick's allowance is `A = CAP_PER_TICK − debt`.
+- **How the correction and the spring step share it.**
+  1. If `A > 0`: the spring step capped at `A`, then the guarantee. That is the tick if the guarantee leaves the eye alone or the two together stay within `A`. With no debt, this is the pre-#456 behaviour bit for bit.
+  2. Otherwise the correction alone (`ec`, the guarantee applied at the tick's start) is measured. If it fits `A`, it is spent first and the spring step gets what is left (`budget_step`: the largest part of the step, with the guarantee re-applied, whose total move fits `A`; Follow Close spends it on the pan first, then the dolly, as `cap_step` does).
+  3. Otherwise the guarantee wins. The eye takes the smaller move of `ec` and the guaranteed spring step, and the excess becomes debt.
+- **The bound this gives.** Over `n` ticks the eye moves at most `n · CAP_PER_TICK + debt_end − debt_start`. A 60 Hz frame (16 or 17 ticks) therefore moves at most 2.86 % unless its corrections exceed the frame's budget, whatever the update interval. A ball that travelled for 17 ms but is seen at one tick (a 60 Hz feed) is corrected at that tick and paid for over the frame's other ticks. That was the failure at ticks 10642 and 10659: the correction stacked on a full capped step.
+- **When the guarantee overrides the cap.** Only when the frame's corrections exceed its budget. That happens only when the new tracked point is outside the kept area (NDC ±0.975) and either the tracked ball changed or the ball moved on screen faster than the cap. This is the extreme case of "Follow windows: the compromise", the same cases the replay classifier exempts.
+- **Re-target rule on a change of tracked ball (#456).** The follow point keeps its critically damped spring, which eases the target change over about 0.24 s. On the first tick after the change, the eye takes the minimal correction that puts the new ball on the kept-area edge, or the guaranteed spring step if that moves less. When that move is larger than one frame's cap by itself, it is not owed (`owed_debt`). Any frame containing it is extreme anyway, and repaying it would stall the camera; measured, a trial that carried that debt and always took the pure pan made the jump frame larger (0.2223 against 0.2047 at tick 34501 Flipper Zone 16:9). The spring then resumes, capped per tick, and every later frame is under the cap.
+- **No eased blend of the jump.** A REQ-CAM-006 style blend over up to 300 ms would let the new ball sit outside the frame for several frames, which violates "never let the tracked ball leave the frame". So the jump frame is bounded, not eased. It moves at most the minimal correction plus one frame's cap: `camera_spec_follow` checks "minimal pan + 3 %" against `frame_shift`.
+- A `dt = 0` update still applies the guarantee once (uncapped) and adds its move to the debt. A preset change, an aspect change and the closed-form settle of a gap longer than 4 000 ticks clear the debt.
+- **Exempt maxima of `camera_impl_replay`.** `MAX_EXEMPT_APEX_CIRCUIT` is tightened from 4 to 3, the measured per-view maximum with no margin. The exempt frames per view are unchanged: Flipper Zone 16:9 and Follow Wide 16:9 have 3 (Identity: ticks 10626, 34501, 54021), Follow Close 16:9 has 1 (54021) and Follow Close 9:16 has 1 (40227). The greybox, Sky Deck and Feature Lab maxima stay 0. The exemption path stays because the Identity jumps at 34501, 54021 and 10626 on Flipper Zone and Follow Wide at 16:9 still need it: there the guarantee legitimately wins.
+
+**Rationale:** REQ-CAM-005 asks for two things at once: "never let the tracked ball leave the frame" and "never move by more than 3 % of the frame height per frame at 60 Hz". Charging the correction to the same budget as the spring step honours both on every frame that is not an extreme case, and the guarantee is never softened. The debt carries a correction that arrives at one tick (because the feed is 60 Hz) across the frame's other ticks, so the frame-level bound holds per tick and does not depend on the update interval.
+
+Measured on the replays (shift in frame heights; before is HEAD 955103a, after is this change):
+
+| frame | before | after |
+|---|---|---|
+| Apex Follow Wide 16:9, tick 10642 (non-exempt) | 0.0321 (fail) | 0.0252 |
+| Apex Flipper Zone 16:9, tick 10659 (non-exempt) | 0.0335 (fail) | 0.0248 |
+| Apex Flipper Zone 16:9, tick 34501 (Identity) | 0.2047 | 0.2047 |
+| Apex Follow Wide 16:9, tick 34501 (Identity) | 0.0756 | 0.0756 |
+| Apex Follow Close 16:9, tick 54021 (Identity) | 0.0478 | 0.0279 |
+| Apex Follow Close 9:16, tick 40227 (Identity) | 0.0323 | 0.0266 |
+| Apex Follow Wide 16:9, tick 10626 (Identity) | 0.0187 | 0.0225 |
+
+Worst non-exempt shift per view:
+- Apex Flipper Zone 16:9: 0.0335 (10659) before, 0.0285 (32175) after.
+- Apex Follow Wide 16:9: 0.0321 (10642) before, 0.0285 (50919) after.
+- Every other view of every table is unchanged, at 0.0285 or below.
+
+Exempt frames are unchanged in number (Apex 3/1/3 at 16:9 and 0/1/0 at 9:16; 0 on the other tables). 100 % in frame and central 50 % ≥ 95 % hold on every view. The 0.2047 jump at tick 34501 is the same as before because it is the minimal move that keeps the new ball in frame. The re-target is still smoother than before: the frames after it are now bounded by 2.86 % (they reached 3.35 %), and two Follow Close re-targets drop below the 3 % limit.
+
+Frame-rate independence:
+- `req_cam_005_frame_rate_independent`, `req_cam_005_prop_random_step_splits` and the new `req_cam_005_retarget_frame_rate_independent` (1 ms against 16/17 ms updates over a drain, within 1e-4) pass.
+- The lib tests `req_cam_005_rig_split_invariant` and `req_cam_005_teleport_one_vs_two_ms_updates_bit_equal` (bit-equal) pass.
+
+The synthetic sweep `req_cam_005_retarget_slow_outward_drift_at_edge` fails on the pre-#456 rig: non-extreme Flipper Zone 16:9 frames reached 0.0355. It passes now.
+
+**Alternatives:**
+- Widening the test rule to exempt the frames right after a re-target. Rejected: round 3 and the Orchestrator chose to fix the product code, and the frames are not extreme.
+- Raising the 0.03 limit. Rejected: it is the SPEC number.
+- Softening the in-frame guarantee (a capped correction that lets the ball leave the frame for a few frames). Rejected: REQ-CAM-005 says never.
+- An eased REQ-CAM-006 style blend of the follow point after an identity change. Rejected: the ball would be out of frame during the blend, and the spring already eases the follow point.
+- A per-tick budget without debt (the correction first, then the spring with what is left, within `CAP_PER_TICK`). Tried first and rejected: a 60 Hz feed delivers 17 ms of ball travel at one tick, so that tick's correction exceeded the per-tick cap and was uncapped, and frames still reached 0.034 on the synthetic sweep.
+- Carrying the debt of a jump larger than a frame's cap, and always taking the pure pan on such a tick. Rejected: it stalls the spring, and that trial measured a larger jump frame (0.2223 against 0.2047 at tick 34501; not owing it but still always taking the pure pan gave 0.2061, hence the choice of the smaller move).
+- A per-update budget (`dt × CAP_PER_TICK`). Rejected: it breaks the bit-equal split invariance that REQ-CAM-005's "result does not depend on frame rate" tests assert.
+
 ## Owner rulings — human queue sweep (2026-12-12)
 
 **Decision.** The owner asked for every open `docs/HUMAN_QUEUE.md` item to be settled on the
@@ -16867,3 +17213,127 @@ choices above are the smallest ones that are consistent with the existing derive
 more complex to specify. A validation error for non-coplanar legs: rejected, because REQ-CAB-007
 makes independent levelers a feature. Keeping the 35–85 % ± 0.5 target: infeasible (KP-007).
 Making req-coverage required: rejected above.
+
+## #118 KP-037 — F.4 (iii) and (v) asserted on the GPU render (fix round 5)
+
+**Decision:** Visual checklist items (iii) and (v) are analytic assertions in
+`crates/pin_app/tests/apex_view_gpu.rs`; neither is deferred.
+
+- **(iii) display and translite**, test `full_machine_display_and_translite_analytic_then_image`.
+  - The Full Machine preset at 960x540 renders through the #115 neutral post chain. The
+    `cabinet.backbox.display` and `cabinet.backbox.translite` regions are the CPU raster of the
+    cabinet nodes, made with the #115 helpers (`spec_kp115_support`, reused through `#[path]`).
+  - Display: the lit/off DMD luma ratio must be within 10 % of the texture's ratio (the #115
+    tolerance). The lit region's linear chromaticity must be within 0.05 of the texture's on
+    every channel. Measured: ratio 6.1 % off, chromaticity 0.0022 off.
+  - Translite: the luma standard deviation must be above 12, the threshold of (i). Measured: 42.0.
+  - Neither region may be the clear colour.
+- **(v) art under each insert**, test `top_down_art_under_each_insert_within_1_mm`.
+  - Each of the 12 inserts gets its own top-down close-up: straight down the playfield normal,
+    8 px/mm. The 1920x1080 Top Down preset gives about 1 px/mm, which is too coarse to resolve
+    1 mm.
+  - Each close-up is rendered three times: with the shipped art, an all-white art image and an
+    all-black one. The art's albedo per pixel is (art − black) / (white − black), in linear light.
+  - The insert's outline colour (its lamp colour) is matched within 12 per sRGB byte, inside the
+    mesh box grown by 4.5 mm. The centre of the bounding box of the matched pixels is compared with
+    the insert mesh's box centre, as in the #109 check.
+  - Measured: every insert is at 0.000 mm, except `magnet_lamp` at 0.312 mm. Each insert matches
+    7,241 to 9,764 px, with 0 clipped.
+  - Control: the same art shifted 2 mm is measured at 1.75 to 1.94 mm and fails, so the check sees
+    a misplaced art.
+  - In the close-ups only, every part other than the floor and the inserts is collapsed below the
+    playfield, the floor is matte, and the cabinet (glass) is hidden.
+
+**Rationale:**
+- (v): The albedo division needs unclipped, linear pixels. In the real view, the room lights'
+  reflections in the glossy floor and the glass clip the all-white frame next to `lane_1_lamp`
+  and `arrow_drops` (5,580 and 6,480 clipped px). A plastic over `overdrive_lamp` also hid part of
+  its outline. The #109 top-down check likewise draws only the textured floor. Hiding parts and
+  highlights changes neither where the art is nor where the insert is, and the shift control shows
+  the measurement still resolves 1 mm.
+- (iii): The #115 helpers already rasterise the backbox nodes exactly. Reusing them means the
+  regions and tolerances are the ones the backbox work proved.
+
+**Alternatives:**
+- Measure (v) on the 1920x1080 Top Down frame: about 1 px/mm, so 1 mm is not resolvable.
+- Match the lamp colour on the lit frame without the white/black division: the lighting, insert
+  emission and highlights change the colour.
+- Skip inserts whose lamp colour is also a palette colour, as #109 does: that would skip 9 of 12.
+  The 4.5 mm window keeps the palette lanes out.
+- Record measured values only: the render API allows the assertion.
+
+## #118 KP-037 — #456 two-ball drain evidence produced on Feature Lab
+
+**Decision.** #456's "Windowed-app evidence of a two-ball drain (R12)" is produced on Feature Lab, not on Apex Circuit or Sky Deck. Run: release `pin_app`, Xvfb 1280x720, lavapipe, preset `follow_wide`, scripted XTest input, 4001 frames presented, no validation errors. The live ball count went 2 → 1 at tick 82922 and again at tick 107856, read from a replay of the run's input trace that matches the app's switch telemetry tick for tick (2,561 transitions).
+
+**Rationale.** Apex Circuit's rules have no multiball. Sky Deck's multiball needs the Newton ball struck, all three drop targets down and an ACTION press within one ball, which scripted play rarely reaches. Feature Lab's glo-ball mode reaches two or three balls on every run. The re-target code under test is table-independent.
+
+**Alternatives.** Sky Deck (rejected: its multiball is unreliable under scripted play). A test-only ball injection in the windowed app (rejected: it would need product code, and it would not be a real two-ball game).
+
+## #118 KP-037 — KP-010 legacy-table tests exclude the redesigned Apex Circuit
+
+**Decision:** In `crates/pin_core/tests/kp010_tables.rs` the "no new keys", "title and palette
+from `meta`" and "resolves to the generator's values, no extra parts" checks run over the three
+tables that still have no new keys (greybox, sky_deck, feature_lab), each assertion unchanged.
+Apex Circuit gets its own tests (REQ-BUILD-005, SPEC Appendix A.5, REQ-TBL-001): it round-trips
+equal, its effective theme is its `[theme]` (title, palette, motif `circuit`), every layout
+element resolves to one `walls[k]`-style part with the generator rule's physical material
+(its cabinet wall at the 90 mm glass height from its part style, all else 35 mm), and the
+extra parts are pinned at exactly 18 (6 mech-bound flipper parts, 6 GI bulbs, 2 flasher domes,
+4 plastics), all mech-bound or visual-only.
+
+**Rationale:** #118 deliberately gives Apex a theme, part styles and visual-only parts, so the
+KP-010 claim "today's four tables use no new keys" is no longer true for it; REQ-BUILD-005 is
+about legacy tables, which are the other three. Splitting keeps every legacy assertion as
+strict as before and asserts the new truth for Apex instead of loosening anything (R10).
+
+**Alternatives:** Relaxing the shared loop to tolerate new keys (weakens the legacy check);
+deleting Apex from the shared table list (other KP-010 tests use it); an exact-parts-list
+snapshot for Apex (brittle; a count plus kind breakdown notices changes just as well).
+
+## #118 KP-037 — CI fix: flasher/GI white-out, sling plastics, snapshot re-bless
+
+**Decision:** Table data only, in `tables/apex_circuit/table.toml` (layout.toml, rules.lua and
+rules.wasm unchanged; physics unchanged: the 10 000-tick seed-1 `pin_sim` state hash is
+`fcdc5760a253ef99` on the bundle before and after).
+- `flash_ramp` (496, 1050, 0) gets `color = "#ffd040"` and `flash_orbit` (22, 1046, 0) gets
+  `color = "#40c0ff"`, both from the `[theme]` palette (the default flasher colour is a cool
+  white, so the white `lamp_lens` domes and the wall lobe beside each clipped).
+- `gi_top_left` moves from (14, 1056, 10) to (14, 990, 10): 56.6 mm from the `flash_orbit`
+  centre (the dome is 19 mm in radius, the bulb 5 mm), in the dead space between the cabinet
+  wall and the left orbit's outer rail (the orbit centreline is at x 86 at y 990, 40 mm wide),
+  off the shot paths and under no ramp, deck or insert. GI still frames the playfield.
+- All six GI lamps get the warm `color = "#ffe0b0"`.
+- The sling plastics move behind the slings (v from -8 to -30 mm behind the kick face, +-50 mm
+  along it), so the rubber face and its whole stroke are visible from above (REQ-VIS-002, R12):
+  `plastic_sling_left` `[[122.1, 244.5], [64.8, 326.4], [46.7, 313.8], [104.1, 231.8]]`,
+  `plastic_sling_right` `[[410.2, 326.4], [352.9, 244.5], [370.9, 231.8], [428.3, 313.8]]`
+  (still 36 mm up; validator "clearance ok (0 warnings)").
+- Measured (local llvmpipe, LLVM 20.1.2; the as-committed table read 54 452 here and 54 431 in
+  CI): `req_vis_004_checklist_images` white-out at 1080x1920 54 452 -> 40 874 px (limit
+  41 472, 1.97 %); 1280x720 7 629 -> 5 738 px (limit 18 432). In the app (ACES, top-down,
+  1080x1920, both flashers forced on in a scratch bundle) the clipped pixels (all channels
+  >= 232) in the two top-corner cells fell from 6 661 / 6 140 to 153 / 41.
+- `req_vis_002_slots_move_each_mech_kind` Apex `sling_left`: posed-only region 586 px, 0 % ->
+  100 % changed. The two Apex snapshots (`held_apex_circuit`,
+  `table_apex_circuit_all_slots_moved`) were re-blessed with `KP027_BLESS=1` after their
+  analytic checks passed; every other `.pgm` was restored.
+- Re-baselined from the generator: the Apex `PRE_ART_DIGESTS` line, the Apex table.toml entry
+  of `req_vis_001_shipped_tables_keep_their_colliders` (colliders glb unchanged), the Apex
+  table.toml line of `main_nodes.digests` (nodes unchanged), and the three Apex `pin_web`
+  recordings (the bundle hash in their header; the seven Apex goldens re-blessed
+  byte-identical).
+
+**Rationale:** The white-out came from white flasher domes and a GI bulb inside one of them,
+which is also what a player sees as blown-out white corners; colouring them from the theme fixes
+the test and the look without touching the 2 % bound (R10). The sling plastics covered the
+rubber and its stroke, so neither the test nor a player could see a sling fire; behind the
+sling, a plastic 36 mm up shifts at most 9.6 mm under the test's 15 degree camera and stays
+clear of the posed footprint (5 to 15 mm in front of the face).
+
+**Alternatives:** Moving `gi_orbit_left` off the wall, a darker magnet-cap material, or lower
+flasher intensity or dome emissive (not needed: the first three levers brought the count under
+the bound with 598 px margin, about 28 times the local-to-CI difference measured on the
+as-committed table; kept as the next levers). Relaxing the bound or editing the test (R10, not
+allowed). Keeping the plastics over the slings and masking them in the test (would hide the
+sling from players too).

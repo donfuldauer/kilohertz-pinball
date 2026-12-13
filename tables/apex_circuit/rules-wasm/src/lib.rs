@@ -1,4 +1,4 @@
-//! Apex Circuit rules (Subphase 6.1, variant A) ported one-to-one from
+//! Apex Circuit rules (v2, #118 KP-037) ported one-to-one from
 //! `../rules.lua` to Rust on `pin_guest_sdk` (Subphase 6.3), built to
 //! `../rules.wasm` by `rebuild.sh`.
 //!
@@ -33,6 +33,9 @@ const BALLS_PER_GAME: i64 = 3;
 const POWERBALL_BALL: i64 = 2;
 const DETECT_WINDOW: i64 = 30;
 const MAGNET_PULSE: i64 = 40;
+const PLUNGE_PULSE: u16 = 60;
+const PLUNGE_SETTLE: i64 = 30;
+const PLUNGE_MAX: i64 = 2000;
 const SKILL_WINDOW: i64 = 6000;
 const SKILL_VALUE: i64 = 10000;
 const LANE_VALUE: i64 = 1000;
@@ -55,6 +58,10 @@ const GAME_OVER_TICKS: i64 = 4000;
 const SCOOP_HOLD: i64 = 1000;
 const DROP_RESET_DELAY: i64 = 1000;
 const NEVER: i64 = -1000000;
+// Lua GATE_OPEN, GATE_AFTER: the right-orbit gate's hold limit and its close
+// delay after the detector opto.
+const GATE_OPEN: i64 = 1500;
+const GATE_AFTER: i64 = 30;
 
 // Points per switch (multiplied).
 const P_BUMPER: i64 = 100;
@@ -70,6 +77,18 @@ const P_BANK: i64 = 10000;
 const P_LOCK_LANE: i64 = 100;
 const P_SCOOP: i64 = 5000;
 const P_INLANE: i64 = 100;
+
+/// Lamps `update_lamps` drives (Lua `lamp_on` cache entries), and their
+/// index in `Ids::driven` / `Apex::lamp_on`.
+const DRIVEN: usize = 8;
+const LAMP_A_LO: usize = 0;
+const LAMP_A_RO: usize = 1;
+const LAMP_A_RAMP: usize = 2;
+const LAMP_A_DROPS: usize = 3;
+const LAMP_A_SCOOP: usize = 4;
+const LAMP_MAGNET: usize = 5;
+const LAMP_FL_ORBIT: usize = 6;
+const LAMP_FL_RAMP: usize = 7;
 
 /// Persist keys hold at most this many slots (`pin_core::script::MAX_PERSIST`).
 const PERSIST_SLOTS: usize = 64;
@@ -132,6 +151,7 @@ struct Ids {
     d3: Option<u16>,
     ro_entry: Option<u16>,
     shooter_lane: Option<u16>,
+    tip: Option<u16>,
     left_inlane: Option<u16>,
     right_inlane: Option<u16>,
     lane_sw: [Option<u16>; 3],
@@ -143,6 +163,7 @@ struct Ids {
     coil_scoop: Option<u16>,
     coil_plunger: Option<u16>,
     coil_drop: Option<u16>,
+    coil_gate: Option<u16>,
     scene_attract: Option<u16>,
     scene_score: Option<u16>,
     scene_over: Option<u16>,
@@ -160,6 +181,8 @@ struct Ids {
     lamp_od: Option<u16>,
     lamp_combo: Option<u16>,
     lane_lamp: [Option<u16>; 3],
+    /// The lamps `update_lamps` drives, in `LAMP_*` order.
+    driven: [Option<u16>; DRIVEN],
     disp_feed: Option<u16>,
     prof_steel: Option<u16>,
     prof_power: Option<u16>,
@@ -206,6 +229,7 @@ impl Ids {
         d3: None,
         ro_entry: None,
         shooter_lane: None,
+        tip: None,
         left_inlane: None,
         right_inlane: None,
         lane_sw: [None; 3],
@@ -217,6 +241,7 @@ impl Ids {
         coil_scoop: None,
         coil_plunger: None,
         coil_drop: None,
+        coil_gate: None,
         scene_attract: None,
         scene_score: None,
         scene_over: None,
@@ -234,6 +259,7 @@ impl Ids {
         lamp_od: None,
         lamp_combo: None,
         lane_lamp: [None; 3],
+        driven: [None; DRIVEN],
         disp_feed: None,
         prof_steel: None,
         prof_power: None,
@@ -313,6 +339,7 @@ struct Apex {
     magnet_off_at: i64,
     scoop_at: i64,
     drop_at: i64,
+    gate_close_at: i64,
     zipper_off_at: i64,
     end_at: i64,
     over_at: i64,
@@ -322,9 +349,15 @@ struct Apex {
     fw_count: i64,
     jp_count: i64,
     skill_count: i64,
+    plunge_req: bool,
+    plunge_at: i64,
+    tip_closed: bool,
+    tip_at: i64,
     ids: Ids,
     /// Lua `written`: the last value written per persist key.
     written: [i64; PERSIST_SLOTS],
+    /// Lua `lamp_on`: the value last written to each driven lamp (-1 none).
+    lamp_on: [i64; DRIVEN],
     /// `save_state` output buffer.
     blob: [u8; BLOB_LEN],
 }
@@ -336,7 +369,8 @@ saved_fields!(Apex;
     skill_open, launch_tick, lit_lane, inlane_tick, d1, d2, d3,
     opto_tick, eddy_tick, opto_pending, magnet_off_at, scoop_at, drop_at,
     zipper_off_at, end_at, over_at, attract_at, pb_starts, chain_starts,
-    fw_count, jp_count, skill_count,
+    fw_count, jp_count, skill_count, plunge_req, plunge_at, tip_closed, tip_at,
+    gate_close_at,
 );
 
 /// Length of the `save_state` output buffer, bytes.
@@ -382,6 +416,7 @@ impl Apex {
         magnet_off_at: -1,
         scoop_at: -1,
         drop_at: -1,
+        gate_close_at: -1,
         zipper_off_at: -1,
         end_at: -1,
         over_at: -1,
@@ -391,8 +426,13 @@ impl Apex {
         fw_count: 0,
         jp_count: 0,
         skill_count: 0,
+        plunge_req: false,
+        plunge_at: NEVER,
+        tip_closed: false,
+        tip_at: NEVER,
         ids: Ids::NONE,
         written: [0; PERSIST_SLOTS],
+        lamp_on: [-1; DRIVEN],
         blob: [0; BLOB_LEN],
     };
 
@@ -426,6 +466,7 @@ impl Apex {
         i.d3 = s("drop_3_sw");
         i.ro_entry = s("right_orbit_entry");
         i.shooter_lane = s("shooter_lane");
+        i.tip = s("plunger_tip");
         i.left_inlane = s("left_inlane");
         i.right_inlane = s("right_inlane");
         i.lane_sw = [s("lane_1"), s("lane_2"), s("lane_3")];
@@ -438,6 +479,7 @@ impl Apex {
         i.coil_scoop = c("lock_scoop_coil");
         i.coil_plunger = c("plunger_coil");
         i.coil_drop = c("drop_reset_coil");
+        i.coil_gate = c("orbit_gate_coil");
         let sc = |n| pin::id_of(Kind::Scene, n);
         i.scene_attract = sc("scene_attract");
         i.scene_score = sc("scene_score");
@@ -457,6 +499,16 @@ impl Apex {
         i.lamp_od = l("overdrive_lamp");
         i.lamp_combo = l("combo_lamp");
         i.lane_lamp = [l("lane_1_lamp"), l("lane_2_lamp"), l("lane_3_lamp")];
+        i.driven = [
+            l("arrow_left_orbit"),
+            l("arrow_right_orbit"),
+            l("arrow_ramp"),
+            l("arrow_drops"),
+            l("arrow_scoop"),
+            l("magnet_lamp"),
+            l("flash_orbit"),
+            l("flash_ramp"),
+        ];
         i.disp_feed = pin::id_of(Kind::Dispenser, "feed");
         i.prof_steel = pin::id_of(Kind::Profile, "standard_steel");
         i.prof_power = pin::id_of(Kind::Profile, "ceramic_powerball");
@@ -481,6 +533,7 @@ impl Apex {
         for k in self.ids.keys().into_iter().flatten() {
             self.written[slot(k)] = NEVER;
         }
+        self.lamp_on = [-1; DRIVEN];
     }
 
     /// Lua `pset`: writes a persist key only when its value changes.
@@ -551,6 +604,37 @@ impl Apex {
         self.od_ready = false;
         pin::set_lamp(id(self.ids.lamp_od), 0.0);
         self.pset(self.ids.key_od, 0);
+        // Disarmed: a magnet pulse still running stops with it.
+        if self.magnet_off_at >= 0 {
+            self.magnet_off_at = -1;
+            pin::set_magnet(id(self.ids.mag), 0.0);
+        }
+    }
+
+    /// Lua `lamp_set`: writes driven lamp `i` only when its value changes.
+    fn lamp_set(&mut self, i: usize, v: i64) {
+        let l = id(self.ids.driven[i]);
+        if self.lamp_on[i] != v {
+            self.lamp_on[i] = v;
+            pin::set_lamp(l, if v == 1 { 1.0 } else { 0.0 });
+        }
+    }
+
+    /// Lua `update_lamps`: the shot arrows, the magnet's insert and the
+    /// flashers (once per tick).
+    fn update_lamps(&mut self) {
+        let live = self.state == GAME && self.ball_live;
+        let on = |b: bool| i64::from(b);
+        self.lamp_set(LAMP_A_LO, on(live));
+        let v = on(live && self.combo > 1);
+        self.lamp_set(LAMP_A_RO, v);
+        self.lamp_set(LAMP_FL_ORBIT, v);
+        self.lamp_set(LAMP_A_RAMP, on(live && !self.od_ready));
+        self.lamp_set(LAMP_A_DROPS, on(live && !(self.d1 && self.d2 && self.d3)));
+        let v = on(live && self.od_ready);
+        self.lamp_set(LAMP_A_SCOOP, v);
+        self.lamp_set(LAMP_MAGNET, v);
+        self.lamp_set(LAMP_FL_RAMP, v);
     }
 
     /// Lua `start_chain`.
@@ -782,6 +866,13 @@ impl Rules for Apex {
         self.pset(ids.key_state, ATTRACT);
         self.pset(ids.key_combo, 1);
         self.pset(ids.key_od, 0);
+        let l = pin::lamp;
+        pin::set_lamp(id(l("gi_sling_left")), 1.0);
+        pin::set_lamp(id(l("gi_sling_right")), 1.0);
+        pin::set_lamp(id(l("gi_apron_left")), 1.0);
+        pin::set_lamp(id(l("gi_apron_right")), 1.0);
+        pin::set_lamp(id(l("gi_orbit_left")), 1.0);
+        pin::set_lamp(id(l("gi_top_left")), 1.0);
         pin::show_scene(id(ids.scene_attract));
     }
 
@@ -796,6 +887,9 @@ impl Rules for Apex {
             self.d2 = closed;
         } else if is(s.d3) {
             self.d3 = closed;
+        } else if is(s.tip) {
+            self.tip_closed = closed;
+            self.tip_at = self.ticks;
         }
         if !closed {
             return;
@@ -828,19 +922,28 @@ impl Rules for Apex {
                 self.shot_hit();
             }
         } else if is(s.launch) {
-            pin::pulse_coil(id(s.coil_plunger), 300);
+            if !self.plunge_req {
+                self.plunge_req = true;
+                self.plunge_at = self.ticks;
+            }
         } else if is(s.start) {
             if self.state != GAME {
                 self.start_game();
             }
         } else if is(s.eddy) {
             self.eddy_tick = self.ticks;
-            pin::set_magnet(id(s.mag), 1.0);
-            self.magnet_off_at = self.ticks + MAGNET_PULSE;
         } else if is(s.opto) {
             self.opto_tick = self.ticks;
             self.opto_pending = true;
             self.add(P_MAGNET);
+            // The ball is past the right-orbit gate: close it behind the ball.
+            if self.gate_close_at >= 0 && self.gate_close_at > self.ticks + GATE_AFTER {
+                self.gate_close_at = self.ticks + GATE_AFTER;
+            }
+        } else if is(s.ro_entry) {
+            // A ball in the right orbit: open the gate at its top for it.
+            pin::hold_coil(id(s.coil_gate), true);
+            self.gate_close_at = self.ticks + GATE_OPEN;
         }
         if self.state != GAME || !self.ball_live {
             return;
@@ -874,6 +977,12 @@ impl Rules for Apex {
             self.bank_check();
         } else if is(s.lock_lane) {
             self.add(P_LOCK_LANE);
+            // The armed Apex Magnet (its insert lit) pulls the ball into the
+            // scoop.
+            if self.od_ready {
+                pin::set_magnet(id(s.mag), 1.0);
+                self.magnet_off_at = self.ticks + MAGNET_PULSE;
+            }
         } else if is(s.lane_sw[0]) {
             self.lane(1);
         } else if is(s.lane_sw[1]) {
@@ -905,6 +1014,18 @@ impl Rules for Apex {
             {
                 self.start_powerball();
             }
+        }
+        // The autoplunger fires once the ball rests on the tip.
+        if self.plunge_req
+            && ((self.tip_closed && self.ticks - self.tip_at >= PLUNGE_SETTLE)
+                || self.ticks - self.plunge_at >= PLUNGE_MAX)
+        {
+            self.plunge_req = false;
+            pin::pulse_coil(id(s.coil_plunger), PLUNGE_PULSE);
+        }
+        if self.gate_close_at >= 0 && self.ticks >= self.gate_close_at {
+            self.gate_close_at = -1;
+            pin::hold_coil(id(s.coil_gate), false);
         }
         if self.magnet_off_at >= 0 && self.ticks >= self.magnet_off_at {
             self.magnet_off_at = -1;
@@ -956,6 +1077,7 @@ impl Rules for Apex {
                 pin::show_scene(id(s.scene_attract));
             }
         }
+        self.update_lamps();
         if self.dirty {
             pin::set_score(1, self.score);
             self.dirty = false;
@@ -975,6 +1097,8 @@ impl Rules for Apex {
     /// redraws the score.
     fn restore_state(&mut self, blob: &[u8]) {
         self.bind_ids();
+        // A Lua reload starts a fresh VM: its lamp cache is empty.
+        self.lamp_on = [-1; DRIVEN];
         if !self.decode_state(blob) {
             return;
         }
@@ -1004,11 +1128,13 @@ mod tests {
         a.d3 = true;
         a.skill_count = -7;
         a.opto_pending = true;
+        a.gate_close_at = 1_234;
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, Apex::SAVED_BYTES);
-        // The layout fingerprint slot plus 42 saved slots.
-        assert_eq!(n, (1 + 42) * 8);
+        // The layout fingerprint slot plus 47 saved slots (#118 fix round 2
+        // added the right-orbit gate's `gate_close_at`).
+        assert_eq!(n, (1 + 47) * 8);
         assert_eq!(buf[..8], Apex::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = Apex::INITIAL;
         assert!(b.decode_state(&buf[..n]));
@@ -1016,8 +1142,8 @@ mod tests {
         assert_eq!(b.encode_state(&mut again), n);
         assert_eq!(buf[..n], again[..n]);
         assert_eq!(
-            (b.score, b.ball, b.combo, b.skill_count),
-            (123_456, 2, 4, -7)
+            (b.score, b.ball, b.combo, b.skill_count, b.gate_close_at),
+            (123_456, 2, 4, -7, 1_234)
         );
         assert!(b.pb_mode && b.d3 && b.opto_pending && !b.d1);
     }

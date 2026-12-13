@@ -265,7 +265,7 @@ fn scripted_game() -> (i64, u64) {
     g.until_hit("shooter_lane", 500);
     let before = g.score();
     let a = hits(&g.s);
-    g.put(mm(340.0, 950.0), [0.0, -0.3, 0.0]);
+    g.put(mm(320.0, 950.0), [0.0, -0.3, 0.0]);
     g.until_hit("lane_2", 200);
     g.step(1);
     let b = hits(&g.s);
@@ -278,7 +278,7 @@ fn scripted_game() -> (i64, u64) {
     assert_eq!(g.p("combo_level"), 1);
     let a = hits(&g.s);
     let before = g.score();
-    g.put(mm(420.0, 330.0), [0.0, 2.3, 0.0]);
+    g.put(mm(445.0, 450.0), [0.0, 2.3, 0.0]);
     g.until_hit("ramp_made", 1500);
     g.step(2);
     let b = hits(&g.s);
@@ -288,8 +288,10 @@ fn scripted_game() -> (i64, u64) {
     assert_eq!(g.score() - before, points(&a, &b), "ramp points");
 
     // A steel ball through the magnet pair closes eddy and opto: no Mania.
+    // (#118 fix round 2: up the right orbit's corridor, through
+    // `right_orbit_entry`, which opens the gate at the corridor's top.)
     let a = hits(&g.s);
-    g.put(mm(492.0, 860.0), [0.0, 1.2, 0.0]);
+    g.put(mm(405.0, 760.0), [0.0, 1.6, 0.0]);
     g.until_hit("magnet_opto", 300);
     g.step(100);
     let b = hits(&g.s);
@@ -439,11 +441,14 @@ fn scripted_game() -> (i64, u64) {
     }
     // Plunge: the lit lane (lane_3 on ball 3) is the skill shot,
     // 10,000 × 3, fixed.
+    // (v2: the Powerball's own plunge may already have rolled into its lit
+    // lane, a skill shot of its own; count from here.)
+    let skills = g.p("skill_shot_count");
     g.launch();
     g.until_hit("shooter_lane", 500);
     let before = g.score();
     let a = hits(&g.s);
-    g.put(mm(380.0, 950.0), [0.0, -0.3, 0.0]);
+    g.put(mm(360.0, 950.0), [0.0, -0.3, 0.0]);
     g.until_hit("lane_3", 200);
     g.step(1);
     let b = hits(&g.s);
@@ -453,7 +458,7 @@ fn scripted_game() -> (i64, u64) {
         30_000 + combo * (points(&a, &b) - 1000),
         "skill shot"
     );
-    assert_eq!(g.p("skill_shot_count"), 1);
+    assert_eq!(g.p("skill_shot_count"), skills + 1);
     assert!(g.scenes.contains(&g.scene("scene_skill_shot")));
     g.healthy();
     g.drain(&serve3);
@@ -476,7 +481,11 @@ fn scripted_game() -> (i64, u64) {
     assert_eq!(g.s.counters().balls_drained, 3);
     g.healthy();
 
-    // The scene sequence of the game (first occurrences, in order).
+    // The scene sequence of the game (first occurrences, in order). #118 fix
+    // round 2: the Powerball's plunge now makes the left orbit (the lip at
+    // the orbit's mouth, layout.toml walls[25]) instead of rolling into its
+    // lit top lane, so the first skill shot is ball 3's lit lane, after the
+    // Firewall Save.
     let order = [
         "scene_attract",
         "scene_score",

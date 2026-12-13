@@ -1,29 +1,51 @@
-# Apex Circuit (Subphase 6.1, variant A)
+# Apex Circuit (v2, #118 KP-037)
 
-A single-player table built on the grey box's Gate A1 geometry
-(`tables/greybox`). It has:
+A single-player table on the `classic_standard` cabinet (514 × 1070 mm
+playfield, 6.5° pitch), redesigned in v2 to the table design rules of SPEC
+Appendix F (layout and flow, art) from the Subphase 6.1 table built on the
+grey box's Gate A1 geometry (`tables/greybox`). It has:
 
 * two 76 mm lower flippers, `left_flipper` and `right_flipper`, with Zipper
   mode ("Firewall Save");
 * a 55 mm upper-left flipper, `left_upper`, at 10 o'clock, fed by the left
   orbit's lower end;
-* two slingshots and a 3-bumper cluster;
+* two slingshots, one directly above each flipper, and an inlane and an
+  outlane on each side, separated by a rubber post (a lip on each side wall
+  turns a ball rolling down the wall into the inlane);
+* a 3-bumper cluster;
 * a left orbit with a spinner (`left_spinner`) and `orbit_top`;
-* a right orbit corridor (`right_orbit_entry`) that merges into the
-  shooter-lane top through the magnet `apex_magnet` and the Powerball
-  detector (`magnet_eddy` + `magnet_opto`);
+* a right orbit corridor (`right_orbit_entry`) up beside the ramp to the top,
+  through a one-way gate (mech `walls[24]`, coil `orbit_gate_coil`), where it
+  meets the plunge path through the Powerball detector (`magnet_eddy` +
+  `magnet_opto`) and both turn into the left orbit;
+* a closed top: a roof over the top lanes, the closed gate and the
+  enclosure's top form one floor sloping down to the shooter lane, so a ball
+  that stalls on the top strip (a weak right orbit, a slow left-orbit loop)
+  rolls into the shooter lane and is relaunched round the left orbit;
 * an upper-right cross-shot jackpot ramp (wireform, layer 0 → 2 → upper deck
-  on layer 1, `ramp_entry` / `ramp_made`);
+  on layer 1, `ramp_entry` / `ramp_made`) inside a walled enclosure: the ball
+  stops on the deck and rolls back down the wire, out of the ramp's mouth
+  into the right inlane;
+* the Apex Magnet `apex_magnet` in front of the lock scoop, under its visible
+  cap beside its insert `magnet_lamp`, off the plunge path;
 * a 3-bank of drop targets (`drop_1..3`, one reset coil);
 * a centre lock scoop (VUK `lock_scoop`, approach opto `lock_lane`) that
   ejects back into play;
-* three skill-shot top lanes (`lane_1..3`) and two inlane rollovers, left
-  of the upper deck (x 404..460; REQ-VIS-006, `docs/DECISIONS.md` "#279 — …"
-  sections: no layer-0 wall passes under the deck or the ramp);
+* three skill-shot top lanes (`lane_1..3`, under the roof, entered from
+  below) and two inlane rollovers;
+* lit arrow inserts in front of every shot, GI bulbs and flasher domes,
+  plastics and the theme's part styles (`[theme]`, `[[part_styles]]`,
+  `[[parts]]` in `table.toml`);
 * a dispenser `feed` (four steel balls, then the ceramic Powerball), the
   plunger, a two-switch trough and the tilt switch.
 
-Design choices are logged in `docs/decisions/2026-11-18-6.1.md`.
+Design choices are logged in `docs/decisions/2026-11-18-6.1.md` (6.1) and
+in `docs/DECISIONS.md` "#118 KP-037 — …" (v2).
+
+Walls, posts and guides are 35 mm tall (REQ-VIS-006); only the cabinet's
+outer wall rises to the 90 mm glass. No ramp, wireform or deck passes over a
+wall, and no playfield ball can get under the wire or the deck (they are
+inside the ramp enclosure), so no ball is ever drawn through them.
 
 Only the sources live here. The generated `playfield.glb`, the merged
 `table.toml` and the placeholder art and sounds are build output and are not
@@ -31,10 +53,12 @@ committed.
 
 | File | What |
 | --- | --- |
-| `layout.toml` | `pin_tablegen` layout: walls, orbit lane, right-orbit corridor, top lanes, ramp, upper deck |
-| `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm walls, as the grey box) |
-| `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, magnet, ramp spline, layer transitions, dispenser, shots, modes, sounds, scenes, persist keys |
+| `layout.toml` | `pin_tablegen` layout: walls, posts, orbit lane, right-orbit corridor, top lanes, ramp enclosure, upper deck, inserts |
+| `glass.toml` | playfield glass underside, 90 mm (over the 35 mm walls; the tallest parts are the ramp covers and deck rails) |
+| `cabinet.toml` | the `classic_standard` cabinet preset, nothing overridden |
+| `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, magnet, ramp spline, layer transitions, dispenser, shots, modes, sounds, scenes, persist keys, theme, part styles and parts |
 | `rules.lua` | rules (integer only) |
+| `rules-wasm/`, `rules.wasm` | the Wasm port of the rules (Subphase 6.3; `rules-wasm/rebuild.sh`) |
 | `backglass.toml` | placeholder translite and a 128 × 32 orange DMD |
 | `display/*.toml` | display scenes (5.3 placeholder style) |
 | `build.sh` | the one-command build |
@@ -49,9 +73,11 @@ tables/apex_circuit/build.sh target/apex-bundle
 
 This works like `tables/greybox/build.sh`. It runs `pin_tablegen`
 (layout → `playfield.glb` + merged `table.toml`) and copies the rules,
-backglass, layout, glass and scenes. Then it runs `pin_assetgen` for the
-placeholder kit (title "Apex Circuit", the `[meta]` palette, seed 0).
-Last, `pin_tablegen validate` checks the ball clearances. The tests build
+backglass, layout, glass, cabinet and scenes. Then it runs `pin_assetgen`
+for the placeholder kit and the playfield and cabinet art (the `[theme]`:
+title "Apex Circuit", its palette and the `circuit` motif, seed 0). Last,
+`pin_tablegen validate` checks the ball clearances and that every collider is
+drawn. The tests build
 the same bundle with `build_apex_bundle(out_dir)` in
 `crates/pin_app/tests/apex_support/`.
 
@@ -76,8 +102,14 @@ multiplier: the combo level (1..5), times 2 during Powerball Mania, capped
 at 10.
 
 * **Game.** START begins a 3-ball game from attract (or game over). Each ball
-  is served from `feed` into the shooter lane and launched with LAUNCH (the
-  auto-plunger coil). Ball 2 is the ceramic Powerball; balls 1 and 3 are
+  is served from `feed` into the shooter lane and launched with LAUNCH: once
+  the ball rests on the plunger tip the auto-plunger coil is pulsed for 60 ms,
+  so the rod strikes it once at full speed (the old 300 ms pulse struck it
+  twice). The plunge rides the corner wall along the top, over the roof of the
+  top lanes and into the left orbit, out to the upper-left flipper. A ball in
+  the shooter lane (a stalled orbit that rolled down the closed top) is
+  launched the same way. Ball 2 is the
+  ceramic Powerball; balls 1 and 3 are
   steel. A ball ends when it drains into `trough_1` / `trough_2`. After the
   bonus (2 s) the next ball is served. After ball 3 the game is over.
 * **High score.** If the final score beats `high_score`, it is stored and
@@ -101,9 +133,22 @@ at 10.
   no eddy-sensor edge within 30 ms: the ball is the non-conductive
   Powerball. Then `mode:powerball_mania` + 1, `scene_powerball_mania` shows
   and scoring doubles until that ball drains. A steel ball closes both
-  sensors and never starts it. The detector is in the shooter-lane top, so
-  every plunge of ball 2 passes it. The rules pulse the magnet for 40 ms
-  when the eddy sensor closes.
+  sensors and never starts it. The detector is at the top right where the
+  plunge and the right orbit turn along the top, so every plunge of ball 2
+  passes it.
+* **Right-orbit gate.** `right_orbit_entry` holds `orbit_gate_coil` (the gate
+  at the corridor's top opens); 30 ms after `magnet_opto` closes (the ball is
+  above the gate), or 1.5 s after the entry at the latest, it is released and
+  the gate closes. These timers work in every state.
+* **Apex Magnet.** Armed only while Overdrive Ready is lit, and then shown by
+  its insert `magnet_lamp` (with the lock-scoop arrow): a ball closing the
+  lock-lane opto gets a 40 ms pulse that pulls it into the lock scoop. It is
+  never energised on the plunge path.
+* **Shot arrows.** `arrow_left_orbit` while a ball is in play;
+  `arrow_right_orbit` (and `flash_orbit`) while a combo runs; `arrow_ramp`
+  until Overdrive is lit; `arrow_drops` until the bank is down;
+  `arrow_scoop` (and `flash_ramp`) with the armed magnet. The GI is on from
+  start-up.
 * **Overdrive and the action button.** 3 ramps (`ramp_made`) or 5 combo
   steps on a ball light Overdrive Ready (`overdrive_lamp`,
   `overdrive_ready` = 1, `scene_overdrive`). Overdrive is lost at the drain.
