@@ -93,14 +93,14 @@ fn sky() -> Table {
     Table {
         name: "sky_deck",
         dir: sky_deck_support::sky_deck_bundle().to_path_buf(),
-        period: 1120,
+        period: 471,
     }
 }
 fn lab() -> Table {
     Table {
         name: "feature_lab",
         dir: feature_lab_support::bundle().to_path_buf(),
-        period: 640,
+        period: 471,
     }
 }
 
@@ -247,9 +247,9 @@ fn feature_lab_bounded_soak_is_deterministic() {
 }
 
 /// The same checks on runs long enough for the scripted game to have two or
-/// more balls in play at once (Feature Lab from about tick 37,000, Sky Deck
-/// from about tick 69,000 with period 1120, re-picked for #279 and again for
-/// #328). Apex Circuit never serves a second ball while one is live (its
+/// more balls in play at once. With the new layouts and #277 dynamics, a
+/// 471-tick rhythm reaches multiball at tick 4,020 on Feature Lab and
+/// tick 13,949 on Sky Deck. Apex Circuit never serves a second ball while one is live (its
 /// rules serve one ball per `serve_ball`), so it has no multiball to reach;
 /// its bounded test above covers it and this limitation is stated in the
 /// decision log.

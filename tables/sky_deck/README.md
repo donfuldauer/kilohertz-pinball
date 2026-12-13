@@ -4,9 +4,8 @@ Sky Deck has two playable levels in the `modern_standard` cabinet
 with a 514 × 1070 mm main playfield.
 
 * **Main deck** (layer 0, z 0): two 76 mm lower flippers, two slingshots,
-  inlanes and guarded outlanes, a drain
-  funnel into a two-switch trough, a
-  shooter lane with plunger and auto-plunger, a centre VUK in a V pocket,
+  inlanes and guarded outlanes, a rubber centre post between the drain
+  channels, a two-switch trough, a shooter lane with plunger and auto-plunger, a centre VUK in a V pocket,
   the captive Newton ball ("Reactor Core" guard) and an upper-left
   wrap-around loop.
 * **Upper deck** (layer 1, z 65 mm, clear acrylic) at the upper right: a

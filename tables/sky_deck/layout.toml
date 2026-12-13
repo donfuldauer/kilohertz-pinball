@@ -41,25 +41,26 @@ material = "wood"
 # The inlane guides meet the rubber posts and run to the flipper pivots.
 # A 31 mm outlane passes outside each post.
 [[walls]]
-points = [[36.0, 292.7], [165.0, 161.6]]
+points = [[36.0, 292.7], [146.0, 161.6]]
 material = "wood"
 
 [[walls]]
-points = [[434.0, 277.6], [349.0, 157.4]]
+points = [[434.0, 277.6], [368.0, 157.4]]
 material = "wood"
 
 [[walls]]
-points = [[36.0, 292.7], [30.0, 385.0]]
+points = [[36.0, 292.7], [30.0, 406.0]]
 material = "wood"
 
 [[walls]]
-points = [[434.0, 277.6], [440.0, 455.0]]
+points = [[434.0, 277.6], [440.0, 490.0]]
 material = "wood"
 
-# The guards turn returns along the rails into the inlanes. Sideways
-# rebounds off the slings still have a route to the outlanes.
+# The guards turn returns along the rails into the inlanes. Shorten
+# each raised divider just enough to leave a 30 mm diagonal passage
+# into the outlane for rebounds off the slings.
 [[walls]]
-points = [[0.0, 488.0], [50.0, 418.0]]
+points = [[0.0, 488.0], [59.0, 418.0]]
 material = "wood"
 
 # Outlane floors and drain funnel: from each outlane down under its flipper
@@ -185,7 +186,7 @@ material = "wood"
 
 # Right guard below the orbit exit.
 [[walls]]
-points = [[470.0, 580.0], [435.0, 502.0]]
+points = [[470.0, 580.0], [411.0, 502.0]]
 material = "wood"
 
 [[posts]]
@@ -195,6 +196,14 @@ rubber = true
 
 [[posts]]
 position = [434.0, 277.6]
+radius = 5.0
+rubber = true
+
+# The centre post can save a straight rebound. A ball still clears
+# either side even with the corresponding flipper at rest.
+[[posts]]
+# Offset 1 mm to deflect a straight centre drain instead of balancing it.
+position = [258.0, 100.0]
 radius = 5.0
 rubber = true
 
@@ -243,4 +252,11 @@ size = 16.0
 # Close the narrow space behind the orbit's outer rail.
 [[walls]]
 points = [[300.0, 1070.0], [258.67, 1065.96]]
+material = "wood"
+
+# Protect the back of the right sling and lead the return from the orbit
+# into the right inlane. The approach clears the Newton ball and remains
+# open between the outer guard and this rail.
+[[walls]]
+points = [[369.0, 500.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"

@@ -4,7 +4,7 @@ mod sky_deck_support;
 use pin_assets::{Vfs, load_gltf};
 use pin_core::schema::LayoutManifest;
 use pin_core::schema::cabinet::{CabinetManifest, TableEnvelope, playfield_attitude};
-use pin_core::schema::table::TableManifest;
+use pin_core::schema::table::{FlipperShapeDef, TableManifest};
 use sky_deck_support::{sky_deck_bundle, sky_deck_src};
 
 /// Ball diameter, mm.
@@ -181,14 +181,52 @@ fn f1_flippers_lanes_and_entrances() {
         .filter(|f| f.id == "lower_left" || f.id == "lower_right")
         .collect();
     assert_eq!(lower.len(), 2);
+    assert_eq!(l.posts.len(), 3, "two lane posts and a centre post");
+    let centre = &l.posts[2];
+    assert!(centre.rubber);
+    let distance = |p: [f32; 2], wall: usize| {
+        l.walls[wall]
+            .points
+            .windows(2)
+            .map(|seg| {
+                let [a, b] = seg[0];
+                let [x, y] = [p[0] - a, p[1] - b];
+                let [dx, dy] = [seg[1][0] - a, seg[1][1] - b];
+                let t = ((x * dx + y * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+                (x - t * dx).hypot(y - t * dy)
+            })
+            .fold(f32::INFINITY, f32::min)
+    };
     for f in &lower {
-        assert!(
-            format!("{:?}", f.shape).contains("length: 76.0"),
-            "{:?}",
-            f.shape
-        );
+        let FlipperShapeDef::StraightCapsule {
+            length,
+            base_radius,
+            tip_radius,
+        } = f.shape
+        else {
+            panic!("{} must be a straight bat", f.id);
+        };
+        assert_eq!(length, 76.0);
+        // The entire swept bat fits within this radius around its pivot.
+        let [x, y, _] = f.base_position;
+        let floor = if f.id == "lower_left" { 8 } else { 9 };
+        let drain = distance([x, y], floor) - base_radius;
+        assert!(drain >= D + 1.0, "{} outlane floor {drain}", f.id);
+        let gap = (x - centre.position[0]).hypot(y - centre.position[1])
+            - length
+            - tip_radius
+            - centre.radius;
+        assert!(gap >= D + 1.0, "{} centre drain {gap}", f.id);
     }
-    assert_eq!(l.posts.len(), 2, "one post per inlane/outlane pair");
+    // Minimum distance to the angled guard, not just to its endpoint.
+    for (divider, guard, sling) in [(5, 7, 10), (6, 17, 19)] {
+        let gap = distance(l.walls[divider].points[1], guard);
+        assert!(gap >= D + 1.0, "guard {guard} outlane opening {gap}");
+        for &point in &l.walls[sling].points {
+            let gap = distance(point, divider);
+            assert!(gap >= D + 1.0, "sling {sling} inlane {gap}");
+        }
+    }
     // Outlane: post to the outer wall (left x 0, right the shooter wall x
     // 470); inlane: post to the sling (its guard on the left, its back on
     // the right): both take the ball.
@@ -225,7 +263,13 @@ fn f1_arrow_insert_in_front_of_every_shot() {
     ];
     let shots: Vec<&str> = t.shots.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(shots.len(), entrances.len());
-    let pivots = [[170.0f32, 150.0], [344.0, 150.0]];
+    let pivots = ["lower_left", "lower_right"].map(|id| {
+        t.flippers
+            .iter()
+            .find(|f| f.id == id)
+            .unwrap()
+            .base_position
+    });
     for (shot, lamp, e) in entrances {
         assert!(shots.contains(&shot), "{shot}");
         let ins = l.inserts.iter().find(|i| i.lamp == lamp).expect(lamp);

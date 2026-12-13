@@ -18008,3 +18008,25 @@ exactly. Sky Deck's production recording was unchanged.
 
 **Alternatives.** Replacing the entire corpus with a new recording
 would overwrite the historical stack and externref comparisons.
+
+## #120 return lanes after the #277 flipper changes
+
+**Decision.** Route the right return behind a guard, give both dividers a
+30 mm approach and move the two 76 mm bats to 151 and 363 mm. Add a rubber
+centre post with a 1 mm bias to the right. Measure the approach, rear guide,
+drain floor and swept-bat clearances. Use a 471 tick input period in the
+deterministic multiball fixtures on Sky Deck and Feature Lab.
+
+**Rationale.** The first trial at 145 mm trapped a ball below the left pivot.
+A perfectly centred post allowed a straight shot to balance on top of it.
+The offset drains the three independent vertical probes and preserves a full
+ball plus at least 1 mm between the post and either bat. The three ramp
+speeds return with the bridge closed. Generated geometry, colliders and the
+serialized table changed together. The original rhythm no longer played
+multiball. The new period starts it on both tables within the same tick
+budgets, leaving the replay and profiler comparisons intact.
+
+**Alternatives.** Narrowing the divider to its endpoint left under 27 mm
+across the actual diagonal. Keeping the previous post-free drain allowed
+long games at the original spacing and lost slow ramp returns at wider
+spacings. No game or ball timeout was changed.
