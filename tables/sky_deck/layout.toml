@@ -168,15 +168,16 @@ width = 40.0
 # Fill outside the loop's right rail (grey-box "a1-endless-table — loop 2"):
 # its lower face sends a ball leaving the rail down and right.
 [[walls]]
-points = [[73.53804, 658.2306], [111.5, 724.0], [55.695015, 752.3393]]
+points = [[73.53804, 658.2306], [111.5, 724.0], [55.695015, 752.3393], [58.0, 732.866], [59.0, 713.41], [61.5, 694.1], [66.5, 675.36]]
+closed = true
 material = "wood"
 
 # Fill between the cabinet wall and the loop's outer rail, below the point
 # where they are a ball apart: a ball thrown up the left side cannot jam in
 # the narrowing gap between them.
 [[walls]]
-points = [[0.0, 620.0], [44.140556, 630.6047]]
-material = "wood"
+points = [[0.0, 620.0], [44.140556, 630.6047], [31.0, 647.35], [23.0, 665.59], [18.0, 684.83], [15.0, 704.55], [13.5, 744.38], [13.5, 786.0], [0.0, 814.0]]
+material = "acrylic"
 
 # Ramp on the loop's lower rail at its right end (grey-box "a1-endless-table
 # — orbit top dead spot"): no flat ledge where a slow ball can stop.
@@ -258,7 +259,7 @@ material = "wood"
 # into the right inlane. The approach clears the Newton ball and remains
 # open between the outer guard and this rail.
 [[walls]]
-points = [[369.0, 500.0], [403.13, 329.40], [342.33, 242.57]]
+points = [[409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"
 
 # Acrylic lip behind the orbit's outer steel guide. The rail still carries

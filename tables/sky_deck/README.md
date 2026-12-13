@@ -19,6 +19,13 @@ with a 514 × 1070 mm main playfield.
   rail and rolls back down the ramp to the main deck. Every switch of the
   ramp (`ramp_entry`, `ramp_made`) is before the fork.
 
+The right return runs single file between the back of the sling and the
+outlane divider. The channel widens from 30 to 32 mm as it feeds the bat,
+so two balls cannot form an arch in a narrowing throat. At the left orbit,
+the inner and outer screens follow the backs of the rolling rails. Each
+leaves only 22 mm under the glass, less than the 27 mm ball diameter,
+to keep a high cross shot out of the cavities behind the rails.
+
 Design and calibration notes are in [DECISIONS.md](../../docs/DECISIONS.md).
 
 Only the sources live here; the generated `playfield.glb`, the merged
