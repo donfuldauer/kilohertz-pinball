@@ -347,7 +347,7 @@ fn sanitize_plan(plan: ([f32; 2], [f32; 2])) -> ([f32; 2], [f32; 2]) {
 /// (metres) unless stated.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MachineFrame {
-    /// The rigid table → room transform ([`room_from_plan`] of the
+    /// The rigid table → room transform (`room_from_plan` of the
     /// sanitised pitch and plan).
     pub room_from_table: Mat4,
     /// The playfield rectangle `(min_xy, max_xy)` in the **table** frame
@@ -393,7 +393,7 @@ fn finite_or(v: f32, default: f64) -> f64 {
 impl MachineFrame {
     /// The machine frame of a playfield `plan` (table frame, `(min_xy,
     /// max_xy)`, m) pitched by `pitch_deg` (sanitised like
-    /// [`room_from_plan`]) in `cabinet`.
+    /// `room_from_plan`) in `cabinet`.
     ///
     /// The playfield is placed as the renderer places it (front-edge centre
     /// at room `(0, 0, 0.80)`); the cabinet is placed around it (docs/

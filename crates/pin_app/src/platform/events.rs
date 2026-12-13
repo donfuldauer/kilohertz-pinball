@@ -377,7 +377,7 @@ impl EventForwarder {
     }
 
     /// Starts stamping (#147, REQ-LAT-003): creates a receipt-stamp ring of
-    /// [`RECEIPT_STAMP_RING_CAPACITY`] and, from now on, reads `clock` (the
+    /// `RECEIPT_STAMP_RING_CAPACITY` and, from now on, reads `clock` (the
     /// app passes `SDL_GetTicksNS`) at each push into the input ring and
     /// pushes that stamp into the side ring first (module docs). Its
     /// consumer is handed out once by

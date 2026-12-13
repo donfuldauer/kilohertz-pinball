@@ -381,7 +381,7 @@ impl GpuFrameTimer {
         self.discarded
     }
 
-    /// Frames whose map was still pending [`PENDING_TIMEOUT_FRAMES`]
+    /// Frames whose map was still pending `PENDING_TIMEOUT_FRAMES`
     /// [`collect`](Self::collect) calls after it was requested and whose
     /// buffer was found mapped (their callback was dropped, #319): they
     /// were read and their samples handled like any other.
@@ -390,7 +390,7 @@ impl GpuFrameTimer {
         self.recovered
     }
 
-    /// Frames whose map was still pending [`PENDING_TIMEOUT_FRAMES`]
+    /// Frames whose map was still pending `PENDING_TIMEOUT_FRAMES`
     /// [`collect`](Self::collect) calls after it was requested and whose
     /// buffer was not mapped: the map was aborted, the frame counted in
     /// [`discarded`](Self::discarded) too, and the ring entry reused
@@ -511,7 +511,7 @@ impl GpuFrameTimer {
     /// timestamps have been read back (in ring order): one sample per
     /// frame, the sum of its valid pairs (`sum_pairs_ns`); a frame with
     /// no valid pair is discarded. An entry still pending
-    /// [`PENDING_TIMEOUT_FRAMES`] calls after its map was requested is
+    /// `PENDING_TIMEOUT_FRAMES` calls after its map was requested is
     /// resolved from its buffer's map state (module docs, #319). Returns
     /// the samples recorded by this call.
     pub fn collect(&mut self) -> usize {

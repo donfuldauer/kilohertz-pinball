@@ -611,7 +611,7 @@ pub struct FlipperOutline {
     pub base_m: [f32; 3],
     /// Bat length, m.
     pub length_m: f32,
-    /// Rest angle, rad, in the mounting plane's axes ([`plane_axes`] of
+    /// Rest angle, rad, in the mounting plane's axes (`plane_axes` of
     /// [`normal`](Self::normal); for the playfield normal `+z` the angle
     /// about `+z` from `+x`).
     pub rest_rad: f32,

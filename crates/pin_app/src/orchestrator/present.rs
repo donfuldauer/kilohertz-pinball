@@ -1587,7 +1587,7 @@ impl Drop for AppSurfaces {
     /// together, then joins every presenter thread (each bounded by
     /// `PRESENTER_JOIN_TIMEOUT`, detaching a stuck one, which keeps its
     /// window through its guard) before any slot drops
-    /// ([`retire_presenters`]). So a direct surface's drop (wgpu-hal runs
+    /// (`retire_presenters`). So a direct surface's drop (wgpu-hal runs
     /// `vkDeviceWaitIdle` there) never overlaps a presenter thread's submit
     /// or present (D19, #430), as in [`into_sources`](Self::into_sources).
     /// No lock is held while joining. After `into_sources` the slots are
