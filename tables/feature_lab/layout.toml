@@ -21,7 +21,13 @@ wall_height = 29.0
 
 # walls[0]: cabinet, closed outer wall.
 [[walls]]
-points = [[0.0, 0.0], [0.0, 1070.0], [584.0, 1070.0], [584.0, 0.0]]
+# Back the launch deflector with a parallel cabinet face 4.24 mm
+# behind it. A loft over walls[2] can no longer land in the corner
+# and wedge between the guide and the right wall (A2 Expert 956).
+points = [
+    [0.0, 0.0], [0.0, 1070.0], [476.0, 1070.0],
+    [584.0, 962.0], [584.0, 0.0],
+]
 closed = true
 material = "wood"
 

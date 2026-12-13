@@ -215,3 +215,34 @@ fn paired_rebound_cannot_enter_the_pinch_behind_the_orbit() {
         panic!("both balls must leave the guide, cleared = {clear:?}");
     });
 }
+
+/// A2 Expert 956 at tick 84,680. The loft clears the launch guide and
+/// used to strand the ball at (570.5, 988.6) mm behind it. The tall
+/// cabinet face must turn it back before it lands in that pocket.
+#[test]
+fn airborne_rebound_returns_to_the_playfield_at_the_launch_corner() {
+    let dir = bundle().to_path_buf();
+    on_big_stack(move || {
+        let mut s = Simulation::load(&dir, SimConfig::default()).unwrap();
+        let h = s
+            .spawn_ball(
+                "standard_steel",
+                [0.490762, 0.990655, 0.047525],
+                [2.1806824, 2.2258706, 0.28493932],
+            )
+            .unwrap();
+        for tick in 1..=300 {
+            s.advance(1);
+            let [x, y, z] = s.ball(h).expect("ball remains in play").position_m;
+            // walls[2] runs along x + y = 1.540 m.
+            assert!(
+                x + y < 1.540,
+                "crossed the guide at tick {tick}: {x}, {y}, {z}"
+            );
+            if x < 0.47 && y < 0.97 {
+                return;
+            }
+        }
+        panic!("ball did not return from the launch corner");
+    });
+}
