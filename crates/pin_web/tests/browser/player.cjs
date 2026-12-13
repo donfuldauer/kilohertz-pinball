@@ -116,6 +116,22 @@ async function files(page) {
   assert.equal(refused.memory,before);
   const lines=fs.readFileSync(path.join(root,'corpus.txt'),'utf8').trimEnd().split('\n');
   assert.equal(lines.length,33);
+  // Exercise the actual UI routes as well as the corpus API. The error
+  // text must be identical to the platform-independent native loader.
+  for (const [route,prefix] of [['picker','31_duplicate_names'],['drop','30_too_many_entries']]) {
+    const row=lines.find(line=>line.startsWith(prefix));
+    assert.ok(row?.includes(' ERR '),prefix);
+    const [file,expected]=row.split(' ERR ');
+    if(route==='picker') await picker.setInputFiles(path.join(root,'corpus',file));
+    else await page.evaluate(async file=>{
+      const dt=new DataTransfer();
+      dt.items.add(new File([await (await fetch('test/corpus/'+file)).blob()],file));
+      window.dispatchEvent(new DragEvent('drop',{dataTransfer:dt}));
+    },file);
+    const error=await poll(page,s=>!s.loading&&s.lastError,route+' invalid file');
+    assert.equal(error.lastError,expected,route+' native error');
+    assert.match(error.title,/sky deck/i);
+  }
   for(const row of lines) {
     const file=row.split(' ')[0];
     const got=await page.evaluate(async file=>{
@@ -174,6 +190,7 @@ async function mobile(browser,url,device,landscape) {
 }
 
 async function guard(page) {
+  await page.click("#dismiss");
   // Use the actual FrameLoop, with a controlled monotonic clock. Every tick costs 9 ms.
   await page.evaluate(()=>{
     const real=performance.now.bind(performance);
