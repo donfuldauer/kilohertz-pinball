@@ -33,7 +33,10 @@
 //! * the bat-normal part of `Δg` may be absorbed by the contact anywhere
 //!   between fully and not at all: `|Δg − (Δg·t̂) t̂| · T_c`;
 //! * the ball's extra weight loads the bat: relative bat-speed change at most
-//!   `m·|Δg|·r / τ_power` (`r` the contact radius), times `|v_h|`;
+//!   `m·|Δg|·r / τ_mean` (`r` the contact radius), times `|v_h|`.
+//!   The extra load is present over the whole contact interval. Compare
+//!   angular impulses over that interval using the mean drive torque,
+//!   including coil rise and the change in pull with plunger insertion.
 //! * separation is detected to one tick: `|Δa| · dt`.
 //!
 //! After separation the vertical ball is in free flight with exactly `−g ŵ`
@@ -62,16 +65,23 @@ const SEPARATED: f32 = 1.0e-3;
 struct Shot {
     exit: Vec3,
     contact_s: f32,
+    mean_torque: f32,
     bat_dir: Vec3,
     radius: f32,
     flight: Vec<Vec3>,
 }
 
 /// The cradle: ball resting on the lowered bat at `fraction` of its length,
-/// held from rolling down the bat by a post. `torque` scales the coil.
-fn shot(frame: Quat, fraction: f32, torque: f32, layer: u8) -> Shot {
+/// held from rolling down the bat by a post. `torque` is the peak coil torque in N·m.
+fn shot(frame: Quat, fraction: f32, torque: f32, layer: u8, legacy: bool) -> Shot {
     let mut cfg = flipper_config(frame, Vec3::ZERO, layer, dedicated());
-    cfg.power_torque_nm *= torque;
+    cfg.power_torque_nm = torque;
+    if legacy {
+        // Keep the original 5.5 mechanical fixture with its original
+        // torques. The new spring alone would change this rig.
+        cfg.return_spring_torque_nm = 0.03;
+        cfg.inertia_kg_m2 = 1.0e-4;
+    }
     let dir = bat_dir(-30.0);
     let n = v(-dir.y, dir.x, 0.0);
     let radius = BASE_R + (TIP_R - BASE_R) * fraction;
@@ -101,8 +111,12 @@ fn shot(frame: Quat, fraction: f32, torque: f32, layer: u8) -> Shot {
     let inv = frame.inverse();
     let normal = frame * Vec3::Z;
     rig.flippers.set_energised(BB_FLIPPER, true);
+    let mut total = 0.0;
     for t in 1..=200u32 {
+        // Insertion at the start of the tick. The rig sweeps −30° to +20°.
+        let progress = (rig.flippers.angle_deg(BB_FLIPPER) + 30.0) / 50.0;
         rig.step();
+        total += rig.flippers.coil_torque_nm(BB_FLIPPER) * (0.22 + 0.78 * progress.clamp(0.0, 1.0));
         let b = rig.ball(h);
         if bat_gap(&rig.flippers, BB_FLIPPER, normal, b.position) > SEPARATED {
             let bat = inv * rig.flippers.bat_direction(BB_FLIPPER).unwrap();
@@ -115,6 +129,7 @@ fn shot(frame: Quat, fraction: f32, torque: f32, layer: u8) -> Shot {
             return Shot {
                 exit,
                 contact_s: t as f32 * DT,
+                mean_torque: total / t as f32,
                 bat_dir: v(bat.x, bat.y, 0.0).normalize(),
                 radius: max_f32(c.length(), BAT_LEN * fraction),
                 flight,
@@ -129,6 +144,35 @@ fn steel_wood_friction() -> f32 {
     pin_core::materials::lookup_pair(&d.material_pairs, Material::Steel, Material::Wood)
         .expect("steel-wood pair")
         .friction
+}
+
+#[test]
+fn unloaded_angular_impulse_matches_the_mechanical_drive() {
+    // Check the pull law used by the gravity correction against measured
+    // angular momentum, independent of the solver's internal drive work.
+    let cfg = flipper_config(vertical_frame(), Vec3::ZERO, BACKBOX_LAYER, dedicated());
+    let mut set = pin_physics::flipper::FlipperSet::new(std::slice::from_ref(&cfg)).unwrap();
+    set.set_energised(BB_FLIPPER, true);
+    let mut sampled = [false; 2];
+    for _ in 0..35 {
+        let q = (set.angle_deg(BB_FLIPPER) - cfg.rest_angle_deg) / cfg.sweep_angle_deg;
+        let w = set.angular_velocity(BB_FLIPPER);
+        set.advance(DT);
+        if !set.eos_closed(BB_FLIPPER) {
+            break;
+        }
+        if q > 0.0 {
+            let measured = cfg.inertia_kg_m2 * (set.angular_velocity(BB_FLIPPER) - w) / DT
+                + cfg.return_spring_torque_nm;
+            let expected = set.coil_torque_nm(BB_FLIPPER) * (0.22 + 0.78 * q);
+            assert!(
+                (measured - expected).abs() < 1.0e-5,
+                "{measured} vs {expected} at {q}"
+            );
+            sampled[usize::from(q >= 0.5)] = true;
+        }
+    }
+    assert_eq!(sampled, [true, true]);
 }
 
 #[test]
@@ -152,27 +196,33 @@ fn vertical_flipper_shot_speed_matches_the_horizontal_prediction() {
     let mass = pin_core::builtin_profile("standard_steel")
         .expect("steel")
         .mass_kg;
-    let tau = PhysicsDefaults::builtin()
-        .resolve(None)
-        .flipper_power_torque;
     let dg = v(0.0, -G * (1.0 - libm::sinf(p)), 0.0);
     let mut worst = 0.0f32;
     let mut n = 0;
-    for torque in [0.7f32, 1.0, 1.5] {
+    let peak = PhysicsDefaults::builtin()
+        .resolve(None)
+        .flipper_power_torque;
+    for (torque, legacy) in [
+        (0.84, true),
+        (1.2, true),
+        (1.8, true),
+        (0.7 * peak, false),
+        (peak, false),
+    ] {
         for fraction in [0.2f32, 0.4, 0.6, 0.8] {
-            let h = shot(pitched_frame(PITCH_DEG), fraction, torque, 0);
-            let vt = shot(vertical_frame(), fraction, torque, BACKBOX_LAYER);
+            let h = shot(pitched_frame(PITCH_DEG), fraction, torque, 0, legacy);
+            let vt = shot(vertical_frame(), fraction, torque, BACKBOX_LAYER, legacy);
             let tc = vt.contact_s;
             let t_hat = vt.bat_dir;
             let s_hat = h.exit.normalize();
             let along = t_hat * dg.dot(t_hat);
             let pred = h.exit + (along + s_hat * (mu * G * libm::cosf(p))) * tc;
             let tol = (dg - along).length() * tc
-                + h.exit.length() * mass * dg.length() * vt.radius / (tau * torque)
+                + h.exit.length() * mass * dg.length() * vt.radius / vt.mean_torque
                 + (dg.length() + mu * G) * DT;
             let err = (vt.exit - pred).length();
             println!(
-                "fraction {fraction:.1}, coil x{torque:.1}: v_h {:.3} m/s, v_v {:.3} m/s, predicted {:.3} m/s, |error| {:.3} <= tol {:.3} (T_c {:.0} ms)",
+                "fraction {fraction:.1}, coil {torque:.2} N·m: v_h {:.3} m/s, v_v {:.3} m/s, predicted {:.3} m/s, |error| {:.3} <= tol {:.3} (T_c {:.0} ms)",
                 h.exit.length(),
                 vt.exit.length(),
                 pred.length(),

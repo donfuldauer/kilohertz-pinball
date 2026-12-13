@@ -18,8 +18,9 @@
 //! The coil is energised from tick 0 and the exit velocity is measured with
 //! the 2.3 rebound measurement (`run_shot`: velocity when the ball first
 //! clears the bat axis by ball radius + base radius + 15 mm after its first
-//! impact). Sweep: 21 cradle offsets `s` ∈ [16, 66] mm × 3 coil power
-//! torques (0.6×, 1×, 1.5× the 1.2 N·m default, so three bat angular
+//! impact). Sweep: 21 cradle offsets `s` ∈ [16, 66] mm × 4 coil power
+//! torques (0.72, 1.2 and 1.8 N·m as before KP-128, plus the new
+//! 3.0 N·m maximum, so four bat angular
 //! speeds, reported).
 //!
 //! # Prediction (derivation)
@@ -194,7 +195,12 @@ fn resolution(v: &[f32]) -> f32 {
 
 #[test]
 fn vertical_shot_speed_matches_gravity_corrected_horizontal_prediction() {
-    let powers = [0.6f32, 1.0, 1.5];
+    // Use absolute torques for the historical cases. 1.5 times the
+    // new 3 N·m default would exceed the Appendix C upper limit.
+    let tau = pin_core::PhysicsDefaults::builtin()
+        .resolve(None)
+        .flipper_power_torque;
+    let powers = [0.72 / tau, 1.2 / tau, 1.8 / tau, 1.0];
     let offsets: Vec<f32> = (0..21).map(|i| 0.016 + 0.0025 * i as f32).collect();
     assert!(offsets.len() >= 20 && powers.len() >= 3);
     let mut failures = Vec::new();
@@ -209,7 +215,7 @@ fn vertical_shot_speed_matches_gravity_corrected_horizontal_prediction() {
             let eps = pt.tol + 3.0 * sigma;
             let ok = pt.v_v >= pt.v_pred - eps && pt.v_v <= pt.v_h + eps;
             println!(
-                "s {:5.1} mm  power ×{:.1}  bat ω {:6.1}/{:6.1} rad/s  v_h {:.3}  v_v {:.3}  \
+                "s {:5.1} mm  power ×{:.2}  bat ω {:6.1}/{:6.1} rad/s  v_h {:.3}  v_v {:.3}  \
                  pred {:.3}  bracket [{:.3}, {:.3}]  T_h {:.0} ms  T_v {:.0} ms{}",
                 pt.s_mm,
                 pt.power,
@@ -236,7 +242,7 @@ fn vertical_shot_speed_matches_gravity_corrected_horizontal_prediction() {
         let eps_mean = m_e + 3.0 * sigma / n.sqrt();
         let realised = (m_h - m_v) / (m_h - m_p);
         println!(
-            "power ×{p:.1}: σ {sigma:.4} m/s  mean v_h {m_h:.3}  v_v {m_v:.3}  pred {m_p:.3}  \
+            "power ×{p:.2}: σ {sigma:.4} m/s  mean v_h {m_h:.3}  v_v {m_v:.3}  pred {m_p:.3}  \
              bracket [{:.3}, {:.3}]  realised fraction of the first-order correction {realised:.2}",
             m_p - eps_mean,
             m_h + eps_mean

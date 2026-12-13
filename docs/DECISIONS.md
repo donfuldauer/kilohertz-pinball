@@ -17811,3 +17811,31 @@ full-frame checks. Reviewers follow the ball through the affected shot and compa
 replay before and after a fix. The card reader uses the same images as the physical apron so
 a custom print or corrected price appears in both places. The grey box keeps its calibration
 geometry. These changes retain the collision, flight, visibility, timing and replay checks.
+
+### #277 KP-128 — Search report and vertical flipper verification
+
+The revised KP-007 search measured 5,234 candidates including 1,974
+coarse candidates inside the stroke window. The best coarse score was
+0.86. The final four-point winner (2.95 N·m, 0.0001625 kg·m², 6 ms
+rise) scored 0.81 at 4.19/4.62/4.78/4.19 m/s and 22 ms. The dense
+check rejected it at 39% with 3.986 m/s. The selected row scores 0.87
+on the four-point grid and passes the dense test. The separate KP-007
+Appendix C test uses 10 µm nearest-surface clearance instead of the
+canonical KP-007 search's 20 µm radial clearance. It reads 4.279,
+4.496, 4.962 and 4.406 m/s. This sensitivity to placement puts the
+second rig 0.004 m/s below the newer central target at 50%.
+
+The old Subphase 5.5 test multiplied the 1.2 N·m default by 1.5.
+Multiplying the new default would instead test 4.5 N·m outside the
+Appendix C limit and reverse the mean gravity effect. The independent
+test now uses the same 0.72/1.2/1.8 N·m shots plus 3 N·m at all 21
+offsets. Horizontal/vertical means at the maximum are 4.505/4.417 m/s.
+The separate cradle/post rig keeps the former spring and inertia with
+its original 0.84/1.2/1.8 N·m cases, adding 70% and 100% of the new
+peak with the new mechanical settings. Extra gravity loads the bat
+throughout contact. The angular impulse error term now uses mean
+drive torque over those ticks, including coil rise and insertion,
+instead of assuming peak torque throughout. A separate unloaded
+angular momentum check verifies that torque to 0.00001 N·m during
+both halves of the stroke. All 20 cradle pairs pass with worst
+error/tolerance 0.89, including the unchanged gravity and 2 m/s checks.
