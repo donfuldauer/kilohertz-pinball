@@ -18030,3 +18030,22 @@ budgets, leaving the replay and profiler comparisons intact.
 across the actual diagonal. Keeping the previous post-free drain allowed
 long games at the original spacing and lost slow ramp returns at wider
 spacings. No game or ball timeout was changed.
+
+## #108 / #279 — Grey Box deck discharge
+
+The upper deck ends at z = 50 mm. Standard bot game 20 exposed a
+layer-change overlap in the original Grey Box. At tick 55287 the ball
+was on layer 1 at (443.657, 858.373, 63.460) mm. It crossed to layer 0
+at (443.875, 857.860, 63.427) on tick 55288, already less than a radius
+from the end of the 90 mm high guide at (448, 847.5). The next solve
+pushed it to (442.402, 860.116, 63.509), reversing its downhill motion
+without an observable approach to contact on layer 0.
+
+The internal guide now ends at z = 38 mm, 12 mm below the lip and
+11 mm above a rolling standard ball's top. Its drawn mesh and collider
+keep their shared footprint and height. Cabinet and ramp safety rails
+remain full height. The A1 ramp regression injects the observed incoming
+state immediately before the transition, checks every step through the
+drop, then verifies a lower-level ball still rebounds off the same face.
+All four ramp tests passed, including the 45 approach shots with no
+escapes and real cradled shots making the ramp at 25.64 and 30.22 degrees.
