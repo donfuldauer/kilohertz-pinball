@@ -17448,3 +17448,26 @@ path allowed by REQ-VIS-007.
 **Rationale** This gives a custom table the same printing process without matching its file name or changing the renderer. A symmetric edge filter smooths the illustrations before placing crisp lettering and geometry. The three 47-asset kits took 0.67–0.79 seconds of user CPU each in the optimized development build versus 0.33–0.39 seconds with the earlier generator. Both runs used the same table files and CLI arguments on the shared Linux host. No per-frame work or additional textures are needed. Greybox still exercises all built-in defaults. Both newly styled tables now check round trips, physical materials, layout resolution, perimeter heights and visual part counts in KP-010.
 
 **Alternatives** Reusing a framed backglass on the field obscured shot cues. Raster sources tied to the reference names would not respond to a custom title or palette.
+
+### #402 KP-172 — local material resolution and the reference-table finishes
+
+**Decision.** Resolve the validated manifest's part library when preparing the
+scene and any fallback bats. The app keeps this short-lived lookup local to
+each table. An explicit shader name wins, then a lamp tag, then the library.
+An authored override replaces the exported factors as well as the kind,
+since exported metallic or clearcoat values can predate a change to rubber.
+The existing load boundary validates the complete declaration.
+
+**Rationale.** The manifest travels with the loaded table. This preserves
+the built-in fast path without adding fields to a public asset type. The
+scope extends to generated bats in mechs.rs so a fallback flipper and an
+exported bat use the same mapping. In the themed parts kit, the renderer
+adds up to six shared 128² prints at load and gives thin guide strips a
+5 mm rolled lip in their original draw. Each table gets at most 1,024
+segments (12 triangles apiece). Authored materials take precedence over
+these finishes. Mesh motion uses the existing transforms.
+
+**Alternatives.** A global mutable library could leak a finish into the
+next table. New meshes for each printed face would cost extra draws. The
+shared patterns leave the simulation, generated bundles and replay data
+untouched.

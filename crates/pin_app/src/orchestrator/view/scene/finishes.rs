@@ -1,0 +1,324 @@
+//! Small screen-printed surfaces for the generated parts kit. The patterns
+//! share one texture per finish per table. They follow the existing meshes,
+//! including their animated transforms, without another draw or shader.
+use super::{ImageData, VisualMesh};
+
+type Ink = [u8; 3];
+const IVORY: Ink = [252, 246, 221];
+const INK: Ink = [12, 19, 38];
+const SILVER: Ink = [188, 205, 224];
+const SIDE: u32 = 128;
+
+#[derive(Clone, Copy, PartialEq)]
+enum Print {
+    Bumper,
+    Wing,
+    Bat,
+    Target,
+    Stud,
+    Rail,
+}
+
+pub(super) struct Finishes {
+    accent: Ink,
+    trim: Ink,
+    images: Vec<(Print, usize)>,
+    remaining_lips: usize,
+}
+
+impl Finishes {
+    pub(super) fn new(palette: &[Ink]) -> Self {
+        Self {
+            accent: palette.get(2).copied().unwrap_or([245, 74, 36]),
+            trim: palette.get(3).copied().unwrap_or([78, 198, 248]),
+            images: Vec::new(),
+            // Bound extra geometry even for untrusted custom tables.
+            remaining_lips: 1024,
+        }
+    }
+
+    pub(super) fn apply(
+        &mut self,
+        m: &mut VisualMesh,
+        material: &str,
+        images: &mut Vec<ImageData>,
+    ) {
+        let p = &mut m.material;
+        if material == "playfield_art" && m.base_color_image.is_some() {
+            // The exported art already includes its background. Tinting it
+            // again with bare wood flattens blues and dulls the white ink.
+            p.base_color = [1.0; 4];
+            p.clearcoat = 0.48;
+            p.clearcoat_roughness = 0.28;
+            return;
+        }
+        if m.base_color_image.is_some() || m.emissive_image.is_some() || m.lamp.is_some() {
+            return;
+        }
+        let name = m.name.as_str();
+        let print = match material {
+            "plastic_translucent" if name.starts_with("visual:mech:") && name.ends_with("#cap") => {
+                Print::Bumper
+            }
+            "plastic_translucent"
+                if name.starts_with("visual:part:") || name.ends_with("#cover") =>
+            {
+                Print::Wing
+            }
+            "plastic_white" if name.starts_with("visual:flipper:") => Print::Bat,
+            "plastic_white" if name.starts_with("mech:") && name.ends_with(".face") => {
+                Print::Target
+            }
+            "chrome" if name.ends_with("#shaft") || name.ends_with("#cap") => Print::Stud,
+            "wood_painted" if name.starts_with("visual:walls[") => Print::Rail,
+            "steel" if name.starts_with("visual:tablegen:lanes[") => Print::Rail,
+            "chrome" if name.starts_with("visual:") || name.ends_with(".ring") => Print::Rail,
+            _ => return,
+        };
+        let Some(uvs) = project(&m.positions, print) else {
+            return;
+        };
+        if matches!(print, Print::Stud | Print::Rail) {
+            p.base_color = [0.89, 0.92, 0.99, 1.0];
+            p.metallic = 0.72;
+            p.roughness = 0.21;
+            p.clearcoat = 0.24;
+        } else {
+            p.clearcoat = 0.65;
+            p.clearcoat_roughness = 0.25;
+            p.roughness = 0.31;
+            p.base_color = [1.0; 4];
+            p.subsurface = 0.12;
+        }
+        m.uvs = uvs;
+        if print == Print::Rail {
+            roll_lips(m, &mut self.remaining_lips);
+        }
+        let index = match self.images.iter().find(|(k, _)| *k == print) {
+            Some((_, index)) => *index,
+            None => {
+                let index = images.len();
+                images.push(self.image(print));
+                self.images.push((print, index));
+                index
+            }
+        };
+        m.base_color_image = Some(index);
+    }
+
+    fn image(&self, print: Print) -> ImageData {
+        let mut rgba8 = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+        for y in 0..SIDE {
+            for x in 0..SIDE {
+                // Centred coordinates in [-1,1]. Uniform pixel centres
+                // keep symmetric designs aligned on even-sized textures.
+                let coord = |v| ((2 * v + 1) as f32 - SIDE as f32) / SIDE as f32;
+                let [r, g, b] = self.ink(print, coord(x), coord(y));
+                rgba8.extend_from_slice(&[r, g, b, 255]);
+            }
+        }
+        ImageData {
+            width: SIDE,
+            height: SIDE,
+            rgba8,
+        }
+    }
+
+    fn ink(&self, print: Print, x: f32, y: f32) -> Ink {
+        let a = x.abs();
+        let b = y.abs();
+        let r2 = a * a + b * b;
+        match print {
+            Print::Bumper => {
+                // Concentric moulded lip, veneered ring and eight bright
+                // petals around the central starburst.
+                let spoke = a
+                    .min(b)
+                    .min((a - b).abs() * std::f32::consts::FRAC_1_SQRT_2);
+                if r2 > 0.94 {
+                    INK
+                } else if r2 > 0.80 {
+                    if y < 0.0 { IVORY } else { SILVER }
+                } else if r2 > 0.72 {
+                    INK
+                } else if r2 > 0.30 {
+                    if spoke < 0.045 { IVORY } else { self.accent }
+                } else if r2 > 0.25 {
+                    IVORY
+                } else if a + 3.0 * b < 0.44 || b + 3.0 * a < 0.44 {
+                    self.trim
+                } else {
+                    INK
+                }
+            }
+            Print::Wing => {
+                // Twin pinstripes around a colour-stepped chevron panel.
+                let edge = b.max(a);
+                let stripe = (x + 0.22 * b).rem_euclid(0.48);
+                if edge > 0.89 {
+                    self.trim
+                } else if edge > 0.73 || stripe < 0.08 {
+                    INK
+                } else if stripe < 0.16 {
+                    IVORY
+                } else {
+                    self.accent
+                }
+            }
+            Print::Bat => {
+                if b > 0.62 {
+                    self.accent
+                } else if b > 0.44 {
+                    INK
+                } else if a < 0.45 && b < 0.25 {
+                    self.trim
+                } else {
+                    IVORY
+                }
+            }
+            Print::Target => {
+                if !(0.10..=0.54).contains(&r2) {
+                    self.accent
+                } else if r2 < 0.25 {
+                    INK
+                } else {
+                    IVORY
+                }
+            }
+            Print::Stud => {
+                if r2 > 0.86 || (r2 < 0.53 && a.min(b) < 0.12) {
+                    INK
+                } else if y < -0.35 {
+                    IVORY
+                } else {
+                    SILVER
+                }
+            }
+            Print::Rail => {
+                // Brushed strip at the base, two specular bands across
+                // the vertical span. The BRDF adds moving reflections.
+                let v = (185.0 - 50.0 * y + 95.0 * (1.0 - (y + 0.26).abs() * 7.0).max(0.0)
+                    - 110.0 * (1.0 - (y - 0.12).abs() * 5.0).max(0.0))
+                    as u8;
+                [v.saturating_sub(12), v, v.saturating_add(19)]
+            }
+        }
+    }
+}
+
+/// Planar projection in the part's own frame. Determine a bat or
+/// playfield plate's major axis from its longest rim-to-rim span; UVs
+/// then rotate with the bat. Steel uses its height and targets their face.
+fn project(points: &[[f32; 3]], print: Print) -> Option<Vec<[f32; 2]>> {
+    let mut axis = [1.0, 0.0];
+    if matches!(print, Print::Wing | Print::Bat | Print::Target) {
+        let mut p = *points.first()?;
+        for _ in 0..2 {
+            let mut far = 0.0;
+            let mut end = p;
+            for q in points {
+                let d = (q[0] - p[0]).powi(2) + (q[1] - p[1]).powi(2);
+                if d > far {
+                    far = d;
+                    end = *q;
+                }
+            }
+            if far > 0.0 {
+                axis = [(end[0] - p[0]) / far.sqrt(), (end[1] - p[1]) / far.sqrt()];
+            }
+            p = end;
+        }
+    }
+    let [u, v] = axis;
+    let coords = |[x, y, z]: [f32; 3]| {
+        let across = if matches!(print, Print::Rail | Print::Target) {
+            z
+        } else {
+            y * u - x * v
+        };
+        [x * u + y * v, across]
+    };
+    let mut min = [f32::INFINITY; 2];
+    let mut max = [f32::NEG_INFINITY; 2];
+    for p in points {
+        let q = coords(*p);
+        for i in 0..2 {
+            if !q[i].is_finite() {
+                return None;
+            }
+            min[i] = min[i].min(q[i]);
+            max[i] = max[i].max(q[i]);
+        }
+    }
+    if !(max[0] - min[0]).is_finite()
+        || !(max[1] - min[1]).is_finite()
+        || max[1] <= min[1]
+        || (max[0] <= min[0] && print != Print::Rail)
+    {
+        return None;
+    }
+    let uv = |x: f32, i: usize| (x - min[i]) / (max[i] - min[i]).max(1e-8);
+    Some(
+        points
+            .iter()
+            .map(|p| {
+                let [x, y] = coords(*p);
+                [uv(x, 0), 1.0 - uv(y, 1)]
+            })
+            .collect(),
+    )
+}
+
+/// The generated playfield walls are vertical quads in the order
+/// low A, low B, high B, high A. Roll a narrow steel lip over the top
+/// edge. Keep its crown within the wall height and the original strip in
+/// place, so the ball clearance and collision surfaces stay unchanged.
+fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
+    // Profile offsets in units of the 2.5 mm radius and texture V. Map
+    // across the bright and dark bands of the same satin steel texture.
+    const SECTION: [(f32, f32, f32); 7] = [
+        (-1.0, 0.0, 0.10),
+        (-0.866, 0.5, 0.35),
+        (-0.5, 0.866, 0.62),
+        (0.0, 1.0, 0.64),
+        (0.5, 0.866, 0.48),
+        (0.866, 0.5, 0.36),
+        (1.0, 0.0, 0.15),
+    ];
+    let n = m.positions.len();
+    if !n.is_multiple_of(4) || n / 4 > *remaining {
+        return;
+    }
+    for i in (0..n).step_by(4) {
+        let [low_a, low_b, b, a] = std::array::from_fn(|j| m.positions[i + j]);
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let length = (dx * dx + dy * dy).sqrt();
+        if !(0.0001..=3.0).contains(&length)
+            || [(a, low_a), (b, low_b)]
+                .iter()
+                .any(|(hi, lo)| hi[..2] != lo[..2] || !(0.032..=0.080).contains(&(hi[2] - lo[2])))
+        {
+            continue;
+        }
+        let start = m.positions.len() as u32;
+        for (j, (radial, height, v)) in SECTION.iter().copied().enumerate() {
+            let nx = -dy / length * radial;
+            let ny = dx / length * radial;
+            for [x, y, z] in [a, b] {
+                m.positions.push([
+                    x + 0.0025 * nx,
+                    y + 0.0025 * ny,
+                    z + 0.0025 * (height - 1.0),
+                ]);
+                m.normals.push([nx, ny, height]);
+                m.uvs.push([0.5, v]);
+            }
+            if j > 0 {
+                let k = start + 2 * (j as u32 - 1);
+                m.indices.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
+            }
+        }
+        *remaining -= 1;
+    }
+}

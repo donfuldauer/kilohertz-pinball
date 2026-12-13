@@ -39,7 +39,7 @@
 //!   the playfield, until it leaves the hole.
 
 use super::Mat4;
-use super::materials::render_kind;
+use super::materials::{TableMaterials, override_factors};
 use super::scene::{VisualMesh, vertex_normals};
 use crate::orchestrator::table::{FlipperOutline, ValidatedTable, unit3};
 use pin_assets::{GltfScene, IdKind, LoadedTable};
@@ -509,6 +509,7 @@ fn generated_bats(
     warnings: &mut Vec<String>,
 ) -> Vec<GeneratedPart> {
     let mut out = Vec::new();
+    let library = TableMaterials::new(&table.manifest);
     for (name, idx) in table.ids.entries(IdKind::Flipper) {
         if name.starts_with(BACKBOX_ID_PREFIX)
             || meshes
@@ -538,7 +539,7 @@ fn generated_bats(
             if part.positions.is_empty() || part.indices.len() < 3 {
                 continue;
             }
-            let kind = render_kind(&part.material, false);
+            let (kind, authored) = library.resolve(&part.material, false);
             let normals = if part.normals.len() == part.positions.len() {
                 part.normals
             } else {
@@ -551,7 +552,7 @@ fn generated_bats(
                     normals,
                     indices: part.indices,
                     model: IDENTITY,
-                    material: kind.params(),
+                    material: authored.map_or_else(|| kind.params(), override_factors),
                     transparent: kind.is_transparent(),
                     lamp: None,
                     double_sided: true,

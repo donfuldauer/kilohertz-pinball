@@ -14,18 +14,63 @@ use pin_render::pbr::{
     build_light_list,
 };
 
-/// The render material of a glTF material.
-///
-/// An exact `pbr_*` shader name wins (the 13 kinds of
-/// [`MaterialKind::ALL`]); otherwise a lamp-tagged mesh (glTF extras
-/// `lamp`, e.g. a generated insert) is a [`MaterialKind::LightInsert`] so it
-/// brightens with its lamp; otherwise the name is looked up exactly (`==`)
-/// as a material id of the built-in material library
-/// ([`pin_core::schema::PartLibrary::builtin`]; the generator names a part's glTF
-/// material after its library id) and mapped with [`material_kind`]; an
-/// unknown name is printed wood. If the built-in library cannot be loaded,
-/// the physical material the name denotes picks acrylic and steel as before
-/// #95. Names are never matched by prefix (REQ-BUILD-004).
+/// Resolve a glTF material against this validated table. Explicit shader
+/// names and lamp tags retain precedence over library ids (REQ-BUILD-004).
+/// A bare glTF keeps its own factors. Generated geometry with no material
+/// block uses the same built-in library as the table generator.
+pub(super) struct TableMaterials<'a> {
+    library: Option<pin_core::schema::PartLibrary>,
+    overrides: &'a [pin_core::schema::MaterialDef],
+}
+
+impl<'a> TableMaterials<'a> {
+    pub(super) fn new(manifest: &'a pin_core::schema::table::TableManifest) -> Self {
+        Self {
+            library: if manifest.materials.is_empty() {
+                None
+            } else {
+                manifest.part_library().ok()
+            },
+            overrides: &manifest.materials,
+        }
+    }
+
+    pub(super) fn resolve(
+        &self,
+        name: &str,
+        lamp: bool,
+    ) -> (MaterialKind, Option<&pin_core::schema::MaterialDef>) {
+        if !lamp
+            && MaterialKind::from_shader_name(name).is_none()
+            && let Some(def) = self.library.as_ref().and_then(|lib| lib.material(name))
+        {
+            return (
+                material_kind(def),
+                self.overrides.iter().any(|m| m.id == name).then_some(def),
+            );
+        }
+        (render_kind(name, lamp), None)
+    }
+}
+
+/// Apply explicit table overrides even when the glTF was exported before
+/// the author changed the finish. The material id replaces the whole entry.
+pub(super) fn override_factors(def: &pin_core::schema::MaterialDef) -> MaterialParams {
+    let mut p = material_kind(def).params();
+    if let Some(rgb) = def.base_rgb() {
+        p.base_color[..3].copy_from_slice(&rgb.map(lamp_srgb_to_linear));
+    }
+    p.base_color[3] = def.alpha;
+    p.metallic = def.metallic;
+    p.roughness = def.roughness;
+    p.clearcoat = def.clearcoat.unwrap_or(0.0);
+    if let Some(emissive) = def.emissive.as_deref().and_then(lamp_parse_color) {
+        p.emissive = emissive.map(|x| x * def.emissive_strength.unwrap_or(1.0));
+    }
+    p
+}
+
+/// Built-in fallback for meshes without a table material override.
 pub(crate) fn render_kind(gltf_name: &str, lamp_tagged: bool) -> MaterialKind {
     if let Some(k) = MaterialKind::from_shader_name(gltf_name) {
         return k;

@@ -17,9 +17,9 @@ use super::displays::{
     layer_format_allowed, load_scene_images, offscreen_layer_target,
 };
 use super::materials::{
-    LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, ball_material, key_lights,
-    lamp_default_color, lamp_parse_color, lamp_position_is_valid, lamp_radius_is_valid,
-    render_kind, room_key_light, room_material,
+    LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, TableMaterials, ball_material,
+    key_lights, lamp_default_color, lamp_parse_color, lamp_position_is_valid, lamp_radius_is_valid,
+    override_factors, room_key_light, room_material,
 };
 use super::mechs::{
     BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, rest_height_m,
@@ -59,6 +59,7 @@ use pin_render::reflections::{
 use pin_render::topology::SurfaceRole;
 
 mod cabinet;
+mod finishes;
 mod room;
 
 /// One mesh of the table.
@@ -361,6 +362,12 @@ impl TableVisuals {
         let mut meshes = Vec::new();
         let mut images = Vec::new();
         let mut image_map = Vec::new();
+        let library = TableMaterials::new(&table.manifest);
+        let mut finishes = table
+            .manifest
+            .theme
+            .as_ref()
+            .map(|_| finishes::Finishes::new(&table.manifest.effective_theme().palette));
         for m in &scene.meshes {
             if m.positions.is_empty() || m.indices.len() < 3 {
                 continue;
@@ -375,19 +382,20 @@ impl TableVisuals {
                 }
             }
             let mat = m.material.and_then(|i| scene.materials.get(i));
-            let kind = match mat {
-                Some(g) => render_kind(&g.name, m.extras.lamp.is_some()),
-                None => MaterialKind::PlayfieldWood,
+            let (kind, authored) = match mat {
+                Some(g) => library.resolve(&g.name, m.extras.lamp.is_some()),
+                None => (MaterialKind::PlayfieldWood, None),
             };
-            let mut material = match mat {
-                Some(g) => MaterialParams::from_gltf_factors(
+            let mut material = match (mat, authored) {
+                (_, Some(def)) => override_factors(def),
+                (Some(g), None) => MaterialParams::from_gltf_factors(
                     kind,
                     g.base_color,
                     Some(g.metallic),
                     Some(g.roughness),
                     g.emissive,
                 ),
-                None => kind.params(),
+                (None, None) => kind.params(),
             };
             // REQ-VIS-003: a material that carries an image is drawn with
             // it (only a mesh with UVs can be textured).
@@ -422,7 +430,7 @@ impl TableVisuals {
                 .and_then(lamp_of)
                 .map(|&(_, i)| usize::from(i));
             let double_sided = mat.is_some_and(|g| g.double_sided);
-            meshes.push(VisualMesh {
+            let mut visual = VisualMesh {
                 name: m.name.clone(),
                 positions: m.positions.clone(),
                 normals,
@@ -435,7 +443,11 @@ impl TableVisuals {
                 uvs,
                 base_color_image,
                 emissive_image,
-            });
+            };
+            if let (Some(finish), Some(g), None) = (&mut finishes, mat, authored) {
+                finish.apply(&mut visual, &g.name, &mut images);
+            }
+            meshes.push(visual);
         }
         for f in &table.flippers {
             let p = f.base_position_mm.map(|v| v * 1.0e-3);
