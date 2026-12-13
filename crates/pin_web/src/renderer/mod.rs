@@ -90,6 +90,11 @@ impl BrowserRenderer {
         Ok(())
     }
 
+    /// The active table's validated assets for close-up menu views.
+    pub(crate) fn visuals(&self) -> Option<&TableVisuals> {
+        self.table.as_ref().map(|table| &table.visuals)
+    }
+
     pub(crate) fn score(&mut self, player: u8, score: i64, tick: u64) {
         if let Some(t) = self.table.as_mut() {
             t.scores.insert(player, (score, tick));
