@@ -27,6 +27,7 @@ on:
       - "scripts/package.py"
       - "scripts/human_acceptance.py"
       - "scripts/tests/**"
+      - "scripts/real_shots/**"
       - "tables/**"
       - "tools/dof_bridge/**"
       - "crates/pin_app/**"
