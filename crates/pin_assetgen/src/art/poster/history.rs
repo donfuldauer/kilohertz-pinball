@@ -432,9 +432,10 @@ impl Plate {
                     [48, 50, 379, 210],
                     178,
                 );
-                self.emblem(235, 560, 96);
-                self.caption("HIGH", 235, 535, 4, p.light, p.dark);
-                self.caption("SCORE", 235, 573, 3, p.key, p.dark);
+                // The title ribbon crosses this medallion below the last
+                // row of pegs, leaving the pin bed free of lettering.
+                self.emblem(235, 597, 65);
+                self.spark(235, 597, 45);
                 for (x, n) in [(175, "10"), (235, "25"), (295, "50")] {
                     self.emblem(x, 771, 29);
                     self.caption(n, x, 771, 2, p.light, p.dark);

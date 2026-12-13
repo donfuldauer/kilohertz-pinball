@@ -219,21 +219,25 @@ impl Print {
             }
             return;
         }
-        // Fit both logos inside the return rails. Garden has clear
-        // space above its centre bell, Post below the lower skyline.
+        // Register ribbons on each plate's 514 × 1070 mm grid. Keep
+        // Penny Fair between the final pegs and the scoring guides,
+        // and Solar Relay between the two outside posts.
+        let ribbon = |row, margin, height| {
+            let left = w * margin / 514;
+            let right = w * (470 - margin) / 514;
+            (
+                i64::from(img.height) * row / 1070,
+                left,
+                right,
+                right - left,
+                height,
+            )
+        };
         let (top, left, right, width, height) = match self {
-            Self::Historical(era @ (Era::Post | Era::Garden)) => {
-                let row = if era == Era::Garden { 234 } else { 737 };
-                let left = w * 85 / 514;
-                let right = w * 385 / 514;
-                (
-                    i64::from(img.height) * row / 1070,
-                    left,
-                    right,
-                    right - left,
-                    h * 3 / 4,
-                )
-            }
+            Self::Historical(Era::Fair) => ribbon(580, 107, h * 3 / 5),
+            Self::Historical(Era::Garden) => ribbon(234, 85, h * 3 / 4),
+            Self::Historical(Era::Solar) => ribbon(385, 85, h * 3 / 4),
+            Self::Historical(Era::Post) => ribbon(737, 85, h * 3 / 4),
             _ => (top, w / 12, w * 53 / 60, w * 4 / 5, h),
         };
         stamp(
