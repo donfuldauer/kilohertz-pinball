@@ -139,12 +139,15 @@ async function desktop(page,mode) {
   const intro=await page.screenshot({path:'target/'+mode+'-intro.png'});
   await checkPresentedTable(page,mode,intro,'backglass');
   await page.click('#play');
-  await poll(page,s=>s.camera===5&&s.pip,'automatic landscape view');
+  const switching=await poll(page,s=>s.camera===5&&s.pip,'automatic landscape view');
   await landscapeControls(page);
   await press(page,'left',false);
   await press(page,'right',false);
   await poll(page,s=>s.audio==='worklet','audio unlock');
-  await poll(page,s=>s.tick>1400&&s.frame>12,'settled close playfield');
+  // CameraRig::TRANSITION_MS = 250. Wait from the actual preset change,
+  // even if the simulation clock had been running before Start.
+  const settled=await poll(page,s=>s.tick>=switching.tick+300,'close camera blend');
+  await poll(page,s=>s.frame>settled.frame,'settled close playfield');
   await checkPresentedTable(page,mode,await page.screenshot({path:'target/'+mode+'.png'}),'playfield');
   await page.click('#menu');
   await page.click('#cards');
