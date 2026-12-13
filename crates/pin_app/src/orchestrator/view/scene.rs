@@ -47,8 +47,9 @@ use pin_render::gpu::LayerTarget;
 use pin_render::gpu::{GpuContext, GpuError, LayerCompositor, wgpu};
 use pin_render::pbr::math::{IDENTITY, mul, transform_point};
 use pin_render::pbr::{
-    DrawItem, Environment, FrameDesc, MaterialKind, MaterialParams, MaterialTexturesId,
-    MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight, TextureImage, TextureWrap,
+    DrawItem, Environment, FrameDesc, KeyLight, MAX_SHADOW_SPHERES, MaterialKind, MaterialParams,
+    MaterialTexturesId, MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight, ShadowSettings,
+    ShadowSphere, TextureImage, TextureWrap,
 };
 use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame};
 use pin_render::reflections::{
@@ -578,6 +579,9 @@ impl TableVisuals {
 pub struct TableRenderOptions {
     /// 5.2 post settings (MSAA, bloom, tone map).
     pub post: PostConfig,
+    /// Room key light and contact shadows. The app enables these unless
+    /// config.toml opts out. The bare renderer keeps its unlit-key baseline.
+    pub shadows: ShadowSettings,
     /// Draw the 1.4 debug lines (collider outlines, balls, flippers) over
     /// the PBR image. Default off.
     pub debug_overlay: bool,
@@ -601,6 +605,7 @@ impl Default for TableRenderOptions {
     fn default() -> Self {
         TableRenderOptions {
             post: PostConfig::default(),
+            shadows: ShadowSettings::OFF,
             debug_overlay: false,
             profiler_hud: false,
             backbox_displays: true,
@@ -936,6 +941,23 @@ impl TableRenderer {
         post.set_config(opts.post);
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
+        if opts.shadows.enabled {
+            // A warm light from above the player's left shoulder. Centre
+            // the footprint in room space, including the floor and legs.
+            let (min, max) = plan;
+            let center = transform_point(
+                &room_from_table,
+                [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, 0.0],
+            );
+            pbr.set_key_light(Some(KeyLight {
+                direction: [0.55, 0.35, -1.0],
+                color: [1.0, 0.94, 0.86],
+                irradiance: 0.65,
+                center,
+                radius: (max[1] - min[1]).max(max[0] - min[0]).max(1.5),
+            }));
+            pbr.set_shadow_settings(opts.shadows);
+        }
         let mut table_draws = Vec::with_capacity(visuals.meshes.len());
         let mut table_textures = Vec::with_capacity(visuals.meshes.len());
         let mut texture_cache = Vec::new();
@@ -1591,6 +1613,22 @@ impl TableRenderer {
             mb.position = transform_point(&m, at);
             mb.velocity = transform_dir(&m, mb.velocity);
             self.motion.push(mb);
+        }
+        if self.pbr.shadow_settings().enabled {
+            // Exactly the visible balls (including the sink animation)
+            // in the same room frame and with the same profile radii.
+            const _: () = assert!(pin_core::snapshot::MAX_BALLS <= MAX_SHADOW_SPHERES);
+            let mut spheres = [ShadowSphere {
+                center: [0.0; 3],
+                radius: 0.0,
+            }; MAX_SHADOW_SPHERES];
+            for (sphere, ball) in spheres.iter_mut().zip(&self.balls) {
+                *sphere = ShadowSphere {
+                    center: ball.position,
+                    radius: ball.radius,
+                };
+            }
+            self.pbr.set_contact_spheres(&spheres[..self.balls.len()]);
         }
         // The bats last: details, then one body per flipper (`FlipperId`
         // order), each at its published angle and zipper offset.
@@ -2426,6 +2464,106 @@ mod tests {
         fn render(r: &mut TableRenderer, ctx: &GpuContext) -> RgbaImage {
             r.render_to_image(ctx, &[], &FrameStateSnapshot::default())
                 .expect("render")
+        }
+
+        /// REQ-VIS-004. Inspect the actual contact list, then the receiver
+        /// just beyond the silhouette and a patch of floor in the projected
+        /// shadow of the playfield. Both views use the same key direction.
+        #[test]
+        fn req_vis_004_room_key_and_visible_ball_contacts() {
+            use pin_core::snapshot::BallState;
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            let mut r = TableRenderer::new(
+                ctx,
+                wgpu::TextureFormat::Rgba8Unorm,
+                (W, H),
+                &v,
+                TableRenderOptions {
+                    shadows: ShadowSettings {
+                        enabled: true,
+                        ..ShadowSettings::OFF
+                    },
+                    post: PostConfig::neutral(),
+                    ..TableRenderOptions::default()
+                },
+            )
+            .unwrap();
+            let m = r.room_from_table();
+            let light = r.pbr.key_light().unwrap();
+            assert!(r.pbr.shadow_settings().enabled);
+            let mut snap = FrameStateSnapshot::default();
+            let radius = default_ball_radius(pin_core::ProfileId(0));
+            let ball = [0.26, 0.535, radius];
+            snap.push_ball(BallState {
+                position_m: ball,
+                ..BallState::default()
+            });
+            snap.push_ball(BallState {
+                position_m: [0.2, 0.3, 0.04],
+                profile: pin_core::ProfileId(2),
+                ..BallState::default()
+            });
+            r.build_frame(&snap);
+            for (sphere, b) in r.pbr.contact_spheres().iter().zip(snap.balls()) {
+                assert_eq!(sphere.center, transform_point(&m, b.position_m));
+                assert_eq!(sphere.radius, default_ball_radius(b.profile));
+            }
+            assert_eq!(r.pbr.contact_spheres().len(), 2);
+            snap.ball_count = 1;
+            let top = |center: [f32; 3]| {
+                PbrCamera::look_at(
+                    [center[0], center[1], center[2] + 0.2],
+                    center,
+                    [0., 1., 0.],
+                    25f32.to_radians(),
+                    W as f32 / H as f32,
+                    0.01,
+                    40.,
+                )
+            };
+            let at = transform_point(&m, ball);
+            r.set_camera(top(at));
+            let on = r.render_to_image(ctx, &[], &snap).unwrap();
+            assert_eq!(r.pbr.contact_spheres().len(), 1);
+            let settings = r.pbr.shadow_settings();
+            r.pbr.set_shadow_settings(ShadowSettings::OFF);
+            r.pbr.set_key_light(None);
+            let off = r.render_to_image(ctx, &[], &snap).unwrap();
+            let mean = |img: &RgbaImage, x: u32, y: u32| {
+                let mut sum = 0.;
+                for j in y - 2..=y + 2 {
+                    for i in x - 2..=x + 2 {
+                        sum += luma(pixel(img, i, j));
+                    }
+                }
+                sum / 25.
+            };
+            // Radius ~19.5 pixels, key travels to image right and up.
+            let patch = |img| mean(img, W / 2 + 19, H / 2 - 12);
+            assert!(
+                patch(&on) < patch(&off),
+                "contact {} vs {}",
+                patch(&on),
+                patch(&off)
+            );
+            let mut baseline = renderer(ctx, &v, false);
+            assert_eq!(baseline.pbr.key_light(), None);
+            assert_eq!(baseline.pbr.shadow_settings(), ShadowSettings::OFF);
+            baseline.build_frame(&snap);
+            assert!(baseline.pbr.contact_spheres().is_empty());
+            r.pbr.set_key_light(Some(light));
+            let floor = [
+                light.center[0] + 0.55 * light.center[2],
+                light.center[1] + 0.35 * light.center[2],
+                0.,
+            ];
+            r.set_camera(top(floor));
+            let bare = render(&mut r, ctx);
+            r.pbr.set_shadow_settings(settings);
+            let shaded = render(&mut r, ctx);
+            assert!(r.pbr.contact_spheres().is_empty());
+            assert!(mean(&shaded, W / 2, H / 2) < mean(&bare, W / 2, H / 2));
         }
 
         /// REQ-VIEW-004: with nothing but the room in view (an oblique

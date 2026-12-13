@@ -17408,3 +17408,9 @@ path allowed by REQ-VIS-007.
 **Rationale** Keeping the layer-4 geometry fixed preserves the nudge reproductions. Widening the VUK roof at its old endpoint height left the divider sticking through it. In 100 Expert games 21 balls stopped on that joint. Extending the original slope eliminates the exposed tip. Lowering the orbit lip by 6 mm admits the new plunge, and the outer guides feed both returns. Tests use the relocated lane and count the new outlane drains separately from the XL trough.
 
 **Alternatives** Scaling all x coordinates also changes the XL area, Banana shot and backbox drops. A shell-only cabinet copy would leave test, replay and CLI bundles on different presets.
+
+## #408 KP-174 — Room key and moving ball contacts
+
+**Decision:** Enable the warm key light and contact shadows at app startup, including table swaps. The top-level `shadows = false` in config.toml omits the key as well as the map and ball terms. The low-level renderer's default options stay unchanged for existing offscreen consumers. The contact list comes from the same visible room-space balls as reflections, after sink and backbox selection. Owned paths extend to pin_app's main.rs and ui/config.rs for configuration.
+**Rationale:** Keeping the room key on with shadows disabled would brighten the baseline. Sharing the visible sphere data keeps the shadows attached to profile-sized balls with no extra allocation.
+**Alternatives:** A second pass over snapshot balls could project shadows from hidden balls. Baking contacts into the playfield would not follow moving balls.

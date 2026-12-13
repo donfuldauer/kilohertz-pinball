@@ -705,6 +705,8 @@ pub struct AppConfig {
     pub staging_mode: StagingMode,
     /// Plunger, nudge and dual-stage calibration.
     pub calibration: CalibrationConfig,
+    /// Room key light, shadow map and ball contact shadows. Applied at startup.
+    pub shadows: bool,
     /// Debug wireframe overlay on the playfield.
     pub wireframe: bool,
     /// Menu scale factor, [`MIN_UI_SCALE`]..=[`MAX_UI_SCALE`] (default
@@ -790,6 +792,7 @@ impl Default for AppConfig {
             input_profile: AUTO_PROFILE.to_owned(),
             staging_mode: StagingMode::Table,
             calibration: CalibrationConfig::default(),
+            shadows: true,
             wireframe: false,
             ui_scale: DEFAULT_UI_SCALE,
             audio: AudioConfig::default(),
@@ -872,6 +875,7 @@ const TOP_KEYS: &[&str] = &[
     "input_profile",
     "staging_mode",
     "calibration",
+    "shadows",
     "wireframe",
     "ui_scale",
     "audio",
@@ -1892,6 +1896,19 @@ mod tests {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
+    }
+
+    #[test]
+    fn req_vis_004_shadows_opt_out_round_trips() {
+        assert!(AppConfig::from_toml_str("").config.shadows);
+        let disabled = AppConfig::from_toml_str("shadows = false");
+        assert!(disabled.warnings.is_empty());
+        assert!(!disabled.config.shadows);
+        let saved = toml::to_string(&disabled.config).unwrap();
+        assert!(!AppConfig::from_toml_str(&saved).config.shadows);
+        let bad = AppConfig::from_toml_str("shadows = 1");
+        assert!(!bad.warnings.is_empty());
+        assert!(bad.config.shadows);
     }
 
     fn custom() -> AppConfig {
