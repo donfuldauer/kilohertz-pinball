@@ -228,12 +228,12 @@ material = "wood"
 points = [[221.73027, 1024.4989], [262.0, 1034.0], [380.0, 967.0]]
 material = "wood"
 
-# walls[20], walls[21] Outlane lips: a ball rolling down a side wall is
-# turned in past the post into the inlane; the outlane takes balls that come
-# off the sling or the post sideways (its mouth between the lip's end and
-# the post is 37 mm on the left, 30 mm on the right).
+# walls[20], walls[21] Outlane lips. The short left lip leaves a 56 mm
+# mouth to the post. A side feed can now drain there unless the player
+# nudges it clear. The right lip keeps its 30 mm throat beneath the
+# dedicated ramp return, which feeds the right inlane.
 [[walls]]
-points = [[0.0, 420.0], [30.0, 340.0]]
+points = [[0.0, 420.0], [17.0, 356.0]]
 material = "wood"
 
 [[walls]]

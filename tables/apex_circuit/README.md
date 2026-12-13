@@ -10,8 +10,8 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 * a 55 mm upper-left flipper, `left_upper`, at 10 o'clock, fed by the left
   orbit's lower end;
 * two slingshots, one directly above each flipper, and an inlane and an
-  outlane on each side, separated by a rubber post (a lip on each side wall
-  turns a ball rolling down the wall into the inlane);
+  outlane on each side, separated by a rubber post (the shorter left lip
+  leaves space for a side drain, so nudge early to protect the ball);
 * a 3-bumper cluster;
 * a left orbit with a spinner (`left_spinner`) and `orbit_top`;
 * a right orbit corridor (`right_orbit_entry`) up beside the ramp to the top,
