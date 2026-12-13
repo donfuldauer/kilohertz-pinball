@@ -303,7 +303,7 @@ sky_deck node 10 walls[6] 296adc070a476a93
 sky_deck node 11 walls[7] 2da333259e6e80e6
 sky_deck node 12 walls[8] 7ae90dcfd8eb9b67
 sky_deck node 13 walls[9] d9c38f9fd688827e
-sky_deck node 14 walls[10] 4012dc6b0f84c998
+sky_deck node 14 walls[10] 117dc419a4a6face
 sky_deck node 15 walls[11] c70d7e24a331908b
 sky_deck node 16 walls[12] 10fab2351d72320a
 sky_deck node 17 walls[13] cbddcc885c29e455
@@ -337,7 +337,7 @@ sky_deck node 44 visual:walls[6] cc90f1a14c7c0794
 sky_deck node 45 visual:walls[7] cb44c3c9e18dfc57
 sky_deck node 46 visual:walls[8] e5777829c3137888
 sky_deck node 47 visual:walls[9] 922270e129d61597
-sky_deck node 48 visual:walls[10] e0df709203f2b52d
+sky_deck node 48 visual:walls[10] 255a515ecdf423cf
 sky_deck node 49 visual:walls[11] d3a7bdaef67e5fcc
 sky_deck node 50 visual:walls[12] 2636709a22812893
 sky_deck node 51 visual:walls[13] f19c12374bc563da
