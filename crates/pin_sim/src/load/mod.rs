@@ -95,7 +95,7 @@ use pin_physics::ball::{
 };
 use pin_physics::ball_ext::register_all;
 use pin_physics::flipper::FlipperSet;
-use pin_physics::mech::{MechSet, MechSpec};
+use pin_physics::mech::{MechSet, MechSpec, TiltBob, TiltBobParams};
 use pin_physics::world::{
     ColliderHandle, CubicSpline, GuideCurve, LayerTransition, StaticShape, StaticWorld,
     StaticWorldBuilder, TransitionSet, Wireform, layers,
@@ -1140,6 +1140,13 @@ impl Simulation {
             }
         }
         let mut mechs = MechSet::new(&specs, &defaults).map_err(|e| build_err(format!("{e:?}")))?;
+        // Hang the bob at equilibrium in the mounted cabinet. Changing
+        // gravity on its first tick would swing a 120 mm rod by 13.6 mm
+        // at the standard pitch, already outside the 12 mm contact ring.
+        mechs.set_tilt_bob(TiltBob::new(TiltBobParams {
+            gravity: solver.config().gravity,
+            ..TiltBobParams::from_defaults(&defaults)
+        }));
         // Spinner pivots and axes come from the mech set (its own defaults).
         for (i, slot) in slots.iter_mut().enumerate() {
             if slot.source == SlotSource::Spinner {
