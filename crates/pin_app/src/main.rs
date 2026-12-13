@@ -1772,6 +1772,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
             }
             apply_config_change(&platform, &mut forwarder, &camera_share, &mut applied, new);
         }
+        camera_share.publish_buttons(forwarder.router().map(|r| r.held()));
         if let Some(n) = input_drops.check(forwarder.stats().input_dropped) {
             eprintln!(
                 "pin_app: input ring full, dropped {n} event(s) ({} total)",

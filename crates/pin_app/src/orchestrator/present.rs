@@ -531,6 +531,7 @@ pub struct AppSurfaces {
 /// ([`AppSurfaces::set_camera_rig`]).
 struct PlayfieldCamera {
     rig: CameraRig,
+    buttons: Option<super::threads::CabinetButtons>,
     /// The renderer size the rig's aspect was last set for.
     size: (u32, u32),
 }
@@ -549,6 +550,10 @@ impl PlayfieldCamera {
         }
         self.rig.update(snap.tick, renderer.camera_balls(snap));
         renderer.set_camera(self.rig.camera());
+        if let Some(buttons) = &self.buttons {
+            let (start, action) = buttons.read();
+            renderer.set_cabinet_buttons(start, action);
+        }
     }
 }
 
@@ -1435,7 +1440,18 @@ impl AppSurfaces {
         if size.0 > 0 && size.1 > 0 {
             rig.set_aspect(size.0 as f32 / size.1 as f32);
         }
-        self.camera = Some(Box::new(PlayfieldCamera { rig, size }));
+        self.camera = Some(Box::new(PlayfieldCamera {
+            rig,
+            size,
+            buttons: None,
+        }));
+    }
+
+    /// Connect the event thread's held-state mask to this rig.
+    pub(super) fn attach_buttons(&mut self, buttons: super::threads::CabinetButtons) {
+        if let Some(camera) = &mut self.camera {
+            camera.buttons = Some(buttons);
+        }
     }
 
     /// The playfield camera rig, if one was set.

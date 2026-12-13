@@ -322,6 +322,22 @@ impl Default for RenderConfig {
 #[derive(Clone, Debug, Default)]
 pub struct CameraShare {
     slot: Arc<Mutex<Option<CameraPreset>>>,
+    buttons: CabinetButtons,
+}
+
+/// Held input state sampled at the last possible moment by the playfield
+/// presenter. Both buttons come from one event-pump pass, independent of
+/// camera preset changes, sim ticks and input-ring capacity.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CabinetButtons(Arc<AtomicU8>);
+
+impl CabinetButtons {
+    pub(super) fn read(&self) -> (bool, bool) {
+        use pin_core::input::CabinetInput;
+        let mask = self.0.load(Ordering::Acquire);
+        let down = |button: CabinetInput| mask & (1 << button.index()) != 0;
+        (down(CabinetInput::Start), down(CabinetInput::Action))
+    }
 }
 
 impl CameraShare {
@@ -329,6 +345,13 @@ impl CameraShare {
     #[must_use]
     pub fn new() -> CameraShare {
         CameraShare::default()
+    }
+
+    /// Publishes the router's aggregate held state after an event pump.
+    /// A missing router releases both buttons.
+    pub fn publish_buttons(&self, held: Option<&crate::platform::HeldInputs>) {
+        let mask = held.map_or(0, crate::platform::HeldInputs::pressed_mask);
+        self.buttons.0.store(mask, Ordering::Release);
     }
 
     /// Puts `preset` in the slot, replacing an untaken selection.
@@ -422,6 +445,7 @@ fn apply_camera_selection(
         let size = s.playfield_size().unwrap_or((0, 0));
         if let Some(rig) = sel.rig(table.plan_bounds(), table.pitch_deg, size) {
             s.set_camera_rig(rig);
+            s.attach_buttons(sel.share.buttons.clone());
         }
     } else if let Some(p) = selected {
         s.select_camera(p);
@@ -3447,6 +3471,33 @@ mod tests {
         .join()
         .unwrap_err();
         assert_eq!(panic_text(&*joined), Some(UNRELATED_PANIC));
+    }
+
+    /// REQ-VIEW-005. The render thread samples a level, not an edge.
+    /// A second device can hold Start through a keyboard release.
+    #[test]
+    fn req_view_005_button_mask_tracks_holds_and_releases() {
+        use pin_core::input::CabinetInput::{Action, Start};
+        let main = CameraShare::new();
+        let renderer = main.buttons.clone();
+        let mut held = crate::platform::HeldInputs::new();
+        assert_eq!(renderer.read(), (false, false));
+        for (source, button, pressed, expected) in [
+            (1, Start, true, (true, false)),
+            (2, Start, true, (true, false)),
+            (1, Action, true, (true, true)),
+            (1, Start, false, (true, true)),
+            (2, Start, false, (false, true)),
+            (1, Action, false, (false, false)),
+            (1, Start, true, (true, false)),
+        ] {
+            held.set(source, button, pressed);
+            main.publish_buttons(Some(&held));
+            assert_eq!(renderer.read(), expected);
+            assert_eq!(renderer.read(), expected);
+        }
+        main.publish_buttons(None);
+        assert_eq!(renderer.read(), (false, false));
     }
 
     /// #242 seam: distinct constants, `None` by default.
