@@ -17868,3 +17868,16 @@ themed translite bytes for the illustrated edition.
 **Alternatives.** Text baked into the playfield would sit behind hardware.
 Fixed scenery lettering excluded author overrides and repeated a tiny subset
 of the printed instructions. Neither would supply the same image to the reader.
+
+### #277 KP-128 — Mechanism exits on Grey Box
+
+The initial first-ball probe on the original defaults found bumper and
+sling medians of 2.521 and 2.316 m/s (371 and 807 closures). The final
+measurement follows the soak's five-second idle criterion through
+inter-ball serves. On 100 Standard games with seed 1 it recorded 1,600
+bumper exits at median 2.48635 m/s and 2,505 sling exits at median
+2.33612 m/s. Both satisfy 2.2–3.3 m/s, so both mechanisms keep their
+original settings. The samples are the single ball's speed ten 1 ms
+ticks after closure unless superseded by another closure or a drain.
+Run with GREYBOX_BUNDLE pointing at a built Grey Box bundle and
+`cargo test -p pin_sim --test feel_mechs -- --ignored --nocapture`.
