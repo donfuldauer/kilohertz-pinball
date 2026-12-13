@@ -294,6 +294,10 @@ fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
         if name == "feature_lab" {
             styled.extend((1..22).map(|index| (index, 35.0)));
             styled.push((22, height));
+            styled.push((23, 35.0));
+        } else {
+            // Sky Deck protects the two closed corners above the rolling rails.
+            styled.extend([(2, 100.0), (20, 100.0)]);
         }
         let parts = check_layout_elements(name, &t, &l, &styled, false);
         let n = l.walls.len()
