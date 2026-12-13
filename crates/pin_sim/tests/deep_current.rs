@@ -60,7 +60,7 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
             (500, Launch),
             (650, Action),
             (2650, RightFlipper),
-            (4115, LeftFlipper),
+            (5400, RightFlipper),
         ]
         .into_iter()
         .find_map(|(tick, key)| {
@@ -107,16 +107,16 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
                 assert_eq!(sim.persist(6), 1);
                 landed = true;
             }
-            if t == 4115 {
-                assert!((0.15..0.21).contains(&x) && y > 0.65);
-                assert_eq!(sim.score(0), Some(7500));
+            if t == 5400 {
+                assert!((0.25..0.31).contains(&x) && y > 0.65);
+                assert_eq!(sim.score(0), Some(2500));
                 reached[1] = true;
             }
-            if (4116..4200).contains(&t) && b.velocity_m_s[1] < -2.0 {
+            if (5401..5500).contains(&t) && b.velocity_m_s[1] < -2.0 {
                 reached[2] = true;
             }
-            if t == 4200 {
-                assert_eq!(sim.score(0), Some(10000));
+            if t == 5500 {
+                assert_eq!(sim.score(0), Some(5000));
             }
             if sim.switch_closed("cup") == Some(true) {
                 cup.get_or_insert(t);
