@@ -22,6 +22,14 @@ export function zone(x, y, width, height) {
   return x < width / 2 ? 'left_flipper' : 'right_flipper';
 }
 
+// A pin-board has no bats. Use the same side controls for cabinet nudges,
+// including keyboard, gamepad, both visible buttons and bare canvas zones.
+export function cabinetControl(name,hasBats) {
+  if(!hasBats&&name==='left_flipper')return 'nudge_left';
+  if(!hasBats&&name==='right_flipper')return 'nudge_right';
+  return name;
+}
+
 // Release a switch only when the last physical source lets go.
 export function switches(deliver) {
   const held = new Map();

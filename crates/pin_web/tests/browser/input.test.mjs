@@ -1,6 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HID,profiles,zone,switches} from '../../www/input.js';
+import {HID,profiles,zone,switches,cabinetControl} from '../../www/input.js';
+
+test('REQ-TBL-004 pre-flipper cabinet nudges and action',()=>{
+  for(const side of ['left','right']){
+    const pad=side+'_flipper';
+    assert.equal(cabinetControl(pad,false),'nudge_'+side);
+    assert.equal(cabinetControl(pad,true),pad);
+  }
+  for(const pad of ['action','launch','start'])assert.equal(cabinetControl(pad,false),pad);
+});
 
 test('REQ-WEB-021 physical keys for both profiles',()=>{
   assert.deepEqual(Object.values(HID),[225,229,224,228,44,40,88,30,4,23,6,34,226,22,80,79,82,92,94,96]);

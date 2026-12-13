@@ -31,6 +31,7 @@ output{display:block;font:700 clamp(22px,3vw,48px)/1.1 ui-monospace,monospace;co
 #play:hover,#resume:hover{background:#fff098}
 #install{display:block;font-size:12px;margin:8px auto 0;text-shadow:0 1px 4px black;background:var(--glass);padding:6px;border-radius:8px}
 #pads{bottom:var(--bottom);gap:8px}
+#pads [data-pad=action]{position:absolute;bottom:56px;left:0}
 #pads button{opacity:.86;min-height:48px}
 kbd{font:600 .72rem system-ui,sans-serif;border:1px solid currentColor;border-radius:5px;padding:3px 6px}
 #loading{top:46%;gap:12px;background:var(--glass);padding:12px 20px;border-radius:16px;white-space:nowrap}
@@ -102,5 +103,6 @@ summary{cursor:pointer;min-height:36px}
 }
 @media(orientation:landscape) and (max-height:379px) and (min-width:480px){
  #pads button{min-width:0;padding:0 6px}
+ #pads [data-pad=action]{position:static;margin-right:auto}
  #pads [data-pad=launch]{position:static;margin-left:auto}
 }

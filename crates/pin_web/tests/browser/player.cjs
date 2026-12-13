@@ -102,6 +102,9 @@ async function landscapeControls(page) {
   assert.ok(launch.x>width*.625&&launch.y>=insetBottom,'plunger clears flippers and PiP');
   assert.ok(launch.y+launch.height<=right.y||launch.x+launch.width<=right.x,'separate pads');
   assert.ok(launch.width>=44&&launch.height>=44,'touch target');
+  const action=await page.locator('[data-pad="action"]').boundingBox();
+  assert.ok(action.width>=44&&action.height>=44&&action.x+action.width<width*.375,
+    'Action stays outside the flipper lane');
 }
 
 // REQ-WEB-015/016. A successful submission can still display only the PiP.
@@ -195,6 +198,8 @@ async function catalog(page,mode) {
     assert.equal(await button.getAttribute('aria-pressed'),'true');
     await page.click('#play');
     const started=await poll(page,s=>s.active&&s.playing,name+' start');
+    const label=await page.locator('[data-pad="left_flipper"]').getAttribute('aria-label');
+    assert.equal(label,name==='penny_fair'?'Nudge left':'Left flipper');
     await page.keyboard.down('Space');
     await poll(page,s=>s.tick>=started.tick+300,name+' charge');
     await page.keyboard.up('Space');

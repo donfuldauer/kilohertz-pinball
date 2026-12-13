@@ -1,5 +1,5 @@
 import {backend, supportsGL, playerBytes, preferences, viewIndex, showDisplays, tables, cameras, qualities} from './loader.js';
-import {inputs, standardPad} from './input.js';
+import {inputs, standardPad, cabinetControl} from './input.js';
 import {audio} from './sound.js';
 
 const $=id=>document.getElementById(id);
@@ -8,13 +8,14 @@ const mobile=matchMedia('(pointer:coarse)').matches;
 const config=preferences(()=>localStorage,standardPad,mobile);
 const dialog=$('settings'),reader=$('reader');
 let canvas=$('view'), game, memory, bundle, glue, frame=0, sequence=0, active=false;
+let hasBats=true,releaseStartAt=null;
 let warned=false, generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
 let width=1,height=1, scale=1, unlocked=false, loading=true, mode, loadMs=0, lastError='';
 const started=performance.now();
 const sound=audio(e=>message('Audio unavailable. '+String(e)));
 const controls=inputs({config, menu:toggleOverlay, camera,ui,playing:()=>active&&!paused(),
   start:()=>{if(game&&!paused()){active=true;update();keepAwake();}},
-  send:(name,down,time)=>{if(game&&!playback) safe(()=>game.input(name,down,time));}});
+  send:(name,down,time)=>{if(game&&!playback) safe(()=>game.input(cabinetControl(name,hasBats),down,time));}});
 
 function message(text){
   lastError=text;
@@ -34,7 +35,13 @@ function update(){
   $('quality').selectedIndex=config.quality;
   $('pip').checked=selectedPip();
   $('touch').checked=config.touch;
-  $('keys').textContent=(config.profile?'C / 5 flip · Left Alt acts · S tilts':'Shift flips · Ctrl controls upper flippers · A acts · T tilts')+
+  const action=document.querySelector('[data-pad="action"]');
+  const actionKey=config.profile?'Left Alt':'A';
+  action.querySelector('kbd').textContent=actionKey;
+  action.title='Table action ('+actionKey+') · See the apron for rules';
+  const sides=config.profile?'C / 5':'Left / Right Shift';
+  $('keys').textContent=sides+(hasBats?' flip · Ctrl controls upper flippers':' nudge · Tap either side of the pin-board to steer')+
+    ' · '+actionKey+' acts · '+(config.profile?'S':'T')+' tilts'+
     ' · Space launches · 1 starts · V / B change the camera · M opens the quick menu';
   for(const b of document.querySelectorAll('[data-table]')) b.setAttribute('aria-pressed',String(bundle?.id===b.dataset.table));
 }
@@ -89,9 +96,10 @@ function play(){
   controls.clear(performance.now());
   update();
   keepAwake();
-  const current=game;
+  // A wall-time timer can deliver both edges on a single tick after a
+  // slow frame. Hold the synthetic Start switch for 90 simulation ticks.
+  releaseStartAt=game.tick()+90;
   safe(()=>game.input('start',true,performance.now()));
-  setTimeout(()=>{if(current===game&&!playback) safe(()=>game.input('start',false,performance.now()));},90);
 }
 function safe(action){
   try{return action();}
@@ -139,6 +147,10 @@ function animate(time){
     controls.poll(time);
     if (!paused()) {
       const slow=game.step(time);
+      if(releaseStartAt!==null&&game.tick()>=releaseStartAt){
+        releaseStartAt=null;
+        game.input('start',false,time);
+      }
       if(slow&&!warned&&!lastError)message("rules too slow: this table's rules cannot keep up on this device");
       warned=slow;
       sound.play(game);
@@ -159,6 +171,15 @@ function animate(time){
 function load(data){
   const title=game.load(data.bytes,!data.id);
   controls.clear(performance.now());
+  releaseStartAt=null;
+  hasBats=game.angles().length>0;
+  for(const side of ['left','right']){
+    const pad=document.querySelector('[data-pad="'+side+'_flipper"]');
+    const label=hasBats?(side==='left'?'Left flipper':'Right flipper'):'Nudge '+side;
+    pad.setAttribute('aria-label',label);
+    pad.querySelector('span').textContent=label;
+    pad.title=hasBats?label:'Tap to move the cabinet '+side+' without flippers';
+  }
   bundle=data;
   if(data.id)config.table=data.id;
   active=false;
