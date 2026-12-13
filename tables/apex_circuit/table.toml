@@ -1252,3 +1252,10 @@ kind = "plastic"
 style = "apex_plastic"
 position = [0.0, 0.0, 66.0]
 overrides = { shape = "polygon", outline = [[425.0, 955.0], [465.0, 945.0], [465.0, 955.0], [425.0, 965.0]], color = "#ffd040" }
+
+# Explicit opt-in to the scenic plastics fitted to this layout.
+[[part_styles]]
+id = "scenery_apex_circuit"
+kind = "plastic"
+material = "plastic_white"
+color = "#ff4718"

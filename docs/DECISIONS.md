@@ -17569,3 +17569,11 @@ contract revision. The app-side filter keeps existing replay formats.
 **Decision:** Keep the bounded wait and polling policy. Use one callback observation for both the pending-loss gate and presenter removal, before dispatching window changes or rendering. A force-destroyed table device takes the presenter GPU lock through destruction and the bounded wait (scope extended to `present.rs`). The #242 panic budget covers invalid-resource diagnostics after self-destruction. A GPU-test hook omits the wait and defers observation one iteration on each forced loss.
 **Rationale:** The previous late gate checked the callback again after detection. If it arrived between the checks, that gate let a destroyed device encode a frame. Window and quality changes could also upload resources before the gate. A callback remains the only signal that counts a loss and starts a rebuild.
 **Alternatives:** Classifying all invalid buffers as removal could hide unrelated errors. Waiting longer cannot close the race between two reads.
+
+## Reference table scenic assemblies
+
+**Decision** Each reference manifest opts in to its fitted scenery with a named plastic style and an accent colour. The scene loader adds a miniature racing car, jet or robot on a cantilever, a loop marquee, shot guides and printed apron cards. Sky Deck also gets a suspended truss, cyan edge, rails and a marked landing strip on the actual 65 mm deck. The lower loop remains visible through the clear wing panels. Scope includes the single style entry on each reference table, the scene registration and geometry tests.
+
+**Rationale** Static assemblies share six material batches, built once on load. The validated geometry adds 4,484 triangles for Apex Circuit, 7,604 for Sky Deck and 2,950 for Feature Lab. It does not add any simulation objects or replace ball, bat, switch or lamp behaviour. The front lip is above the lower ball path, the loop sign spans its two guides, and Feature Lab keeps the XL bay open. The tests check all coordinates, normal lengths, index bounds, shooter and lower bat clearances, upper play surface, opt-in and batch budgets.
+
+**Alternatives** Selecting solely by table name would have modified custom tables. A single opaque deck would have concealed lower play. Individual hardware draws would have added many small submissions per camera.

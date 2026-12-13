@@ -1037,3 +1037,10 @@ file = "display/scene_extra.toml"
 [[scenes]]
 id = "scene_skill"
 file = "display/scene_skill.toml"
+
+# Explicit opt-in to the scenic plastics fitted to this layout.
+[[part_styles]]
+id = "scenery_sky_deck"
+kind = "plastic"
+material = "plastic_white"
+color = "#725adc"

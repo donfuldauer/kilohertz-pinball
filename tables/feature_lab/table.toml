@@ -879,3 +879,10 @@ file = "display/scene_high.toml"
 [[scenes]]
 id = "scene_match"
 file = "display/scene_match.toml"
+
+# Explicit opt-in to the scenic plastics fitted to this layout.
+[[part_styles]]
+id = "scenery_feature_lab"
+kind = "plastic"
+material = "plastic_white"
+color = "#15cbb5"
