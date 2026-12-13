@@ -702,6 +702,13 @@ pub struct AppSurfacesError {
 }
 
 impl AppSurfaces {
+    /// Exclude presenter submits while the render thread destroys its own
+    /// device. The callback must not acquire the GPU lock or join a thread.
+    pub(super) fn with_gpu_lock(&self, f: impl FnOnce()) {
+        let _guard = lock_gpu(&self.gpu_lock);
+        f();
+    }
+
     /// The plan of every source, in source order ([`plan_surface`] on the
     /// surface's capabilities).
     pub fn plan(

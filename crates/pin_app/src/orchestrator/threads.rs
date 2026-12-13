@@ -187,6 +187,10 @@ pub struct RenderConfig {
     /// (`wgpu::Device::destroy`) and handles the loss exactly like a real
     /// one (counted, logged, rebuilt). Read only on the render thread.
     pub force_device_loss: Option<Arc<AtomicBool>>,
+    /// Test-only: destroy without polling, and defer the first callback
+    /// observation by one iteration. Counts iterations held at the gate.
+    #[cfg(feature = "gpu-tests")]
+    pub force_loss_unpolled: Option<Arc<AtomicU8>>,
     /// Test hook (default `None`, #242): a fault-injection cell for a
     /// panic inside the render thread's unwind-guarded frame. Just before
     /// the playfield present path runs, the render thread swaps the cell
@@ -301,6 +305,8 @@ impl Default for RenderConfig {
             menu: None,
             camera_select: None,
             force_device_loss: None,
+            #[cfg(feature = "gpu-tests")]
+            force_loss_unpolled: None,
             inject_present_panic: None,
         }
     }
@@ -1532,8 +1538,20 @@ const FORCED_LOSS_POLLS: u32 = 64;
 /// loss and a real one take the same callback path. Should the callback
 /// still be missing, the render loop keeps polling and skips the frame
 /// ([`frame_blocked`]).
-fn force_device_loss(ctx: &GpuContext) {
-    force_device_loss_with(ctx, wait_for_device);
+fn force_device_loss(p: &Presenter, unpolled: bool) {
+    let destroy = || {
+        if unpolled {
+            p.ctx().device().destroy();
+        } else {
+            force_device_loss_with(p.ctx(), wait_for_device);
+        }
+    };
+    // Never race destruction against a secondary window's submission.
+    // The caller holds no GPU lock, including after unwinding a frame.
+    match p {
+        Presenter::Table(_, surfaces) => surfaces.with_gpu_lock(destroy),
+        Presenter::Debug(..) => destroy(),
+    }
 }
 
 /// [`force_device_loss`] with the blocking wait as a parameter (the test
@@ -1593,9 +1611,15 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> Option<&str> {
 /// removal (#242, pure): its text contains `Lost` (wgpu-core's
 /// `Result::unwrap()` on `Err(Lost)`, [`DEVICE_REMOVED_PANIC`]), or the
 /// presenter's device reported lost (`device_lost`, read after the unwind).
-/// Anything else is not: the render thread re-raises it.
-fn is_device_removal_panic(payload: &(dyn std::any::Any + Send), device_lost: bool) -> bool {
-    device_lost || panic_text(payload).is_some_and(|t| t.contains("Lost"))
+/// A device we destroyed ourselves can also panic before its callback
+/// with an invalid buffer diagnostic. Unrelated panics still propagate
+/// on a live device.
+fn is_device_removal_panic(
+    payload: &(dyn std::any::Any + Send),
+    device_lost: bool,
+    destroyed_by_us: bool,
+) -> bool {
+    destroyed_by_us || device_lost || panic_text(payload).is_some_and(|t| t.contains("Lost"))
 }
 
 /// Runs one render-loop frame (the work that can reach `Queue::submit` and
@@ -2083,6 +2107,8 @@ fn render_thread(
         menu,
         camera_select,
         force_device_loss: force_loss,
+        #[cfg(feature = "gpu-tests")]
+        force_loss_unpolled,
         inject_present_panic,
     } = cfg;
     let mut camera_select = camera_select.map(CameraSelection::new);
@@ -2212,25 +2238,45 @@ fn render_thread(
     let mut panic_loss: Option<String> = None;
     let inject = inject_present_panic.as_deref();
     while !shutdown.load(Ordering::Acquire) {
-        // Test hook: destroy the current device (then handled as a loss).
-        if let (Some(flag), Some(p)) = (force_loss.as_ref(), presenter.as_ref())
+        // Destroy without polling only in the deterministic callback-delay
+        // test. Some backends report loss synchronously during destroy.
+        let defer_callback = if let (Some(flag), Some(p)) =
+            (force_loss.as_ref(), presenter.as_ref())
             && flag.swap(false, Ordering::AcqRel)
         {
-            force_device_loss(p.ctx());
+            #[cfg(feature = "gpu-tests")]
+            let defer = force_loss_unpolled.is_some();
+            #[cfg(not(feature = "gpu-tests"))]
+            let defer = false;
+            force_device_loss(p, defer);
             forced_loss_pending = true;
+            defer
+        } else {
+            false
+        };
+        if forced_loss_pending
+            && !defer_callback
+            && let Some(p) = presenter.as_ref()
+            && !p.ctx().device_lost()
+        {
+            let _ = p.ctx().device().poll(wgpu::PollType::Poll);
         }
-        // Keep polling a force-destroyed device until wgpu delivers the
-        // callback; the loss is still detected only through it (#239).
-        if forced_loss_pending {
-            match presenter.as_ref() {
-                Some(p) if !p.ctx().device_lost() => {
-                    let _ = p.ctx().device().poll(wgpu::PollType::Poll);
-                }
-                _ => forced_loss_pending = false,
+        // One observation controls both the gate and detection. Re-reading
+        // after detection could unblock the old device if the callback
+        // arrived between those two reads (#405). Gate *before* window
+        // events and menu changes, which can also create GPU resources.
+        let lost = !defer_callback && presenter.as_ref().is_some_and(|p| p.ctx().device_lost());
+        if frame_blocked(forced_loss_pending, lost) {
+            #[cfg(feature = "gpu-tests")]
+            if defer_callback && let Some(held) = &force_loss_unpolled {
+                held.fetch_add(1, Ordering::Release);
             }
+            stats.render_iterations.fetch_add(1, Ordering::Relaxed);
+            std::thread::park_timeout(idle_period);
+            continue;
         }
-        // Detection: a lost device is never drawn on.
-        if let Some(p) = presenter.take_if(|p| p.ctx().device_lost()) {
+        if lost && let Some(p) = presenter.take() {
+            forced_loss_pending = false;
             let reason = p.ctx().device_lost_reason().unwrap_or_default();
             if rebuild.lost() {
                 stats.device_losses.fetch_add(1, Ordering::Relaxed);
@@ -2382,18 +2428,7 @@ fn render_thread(
         // at `Surface::present` or `Queue::submit`. Such a panic is handled
         // as a device loss; any other panic is re-raised and still ends the
         // render thread.
-        //
-        // A forced loss whose callback is still outstanding skips the frame
-        // (the device is destroyed): the iteration is still counted and
-        // still parks below (`paced` is false).
-        let blocked = frame_blocked(
-            forced_loss_pending,
-            presenter.as_ref().is_some_and(|p| p.ctx().device_lost()),
-        );
         let frame = guarded_frame(|| {
-            if blocked {
-                return (false, false);
-            }
             let mut paced = false;
             let mut presented = false;
             match presenter.as_mut() {
@@ -2535,7 +2570,7 @@ fn render_thread(
             }
             Err(payload) => {
                 let lost = presenter.as_ref().is_some_and(|p| p.ctx().device_lost());
-                if !is_device_removal_panic(&*payload, lost) {
+                if !is_device_removal_panic(&*payload, lost, forced_loss_pending) {
                     std::panic::resume_unwind(payload);
                 }
                 let text = panic_text(&*payload).unwrap_or("non-string panic payload");
@@ -2548,7 +2583,7 @@ fn render_thread(
                         // destroy, bounded wait, then per-iteration polls.
                         if let Some(p) = presenter.as_ref() {
                             if !p.ctx().device_lost() {
-                                force_device_loss(p.ctx());
+                                force_device_loss(p, false);
                             }
                             forced_loss_pending = true;
                             panic_loss = Some(text.to_owned());
@@ -3339,24 +3374,27 @@ mod tests {
     /// reports lost after the unwind.
     #[test]
     fn device_removal_panic_classifier() {
+        let quad = "Buffer with 'display quad globals' label is invalid";
+        assert!(!is_device_removal_panic(&quad, false, false));
+        assert!(is_device_removal_panic(&quad, false, true));
         let s: Box<dyn std::any::Any + Send> = Box::new(DEVICE_REMOVED_PANIC);
-        assert!(is_device_removal_panic(&*s, false));
+        assert!(is_device_removal_panic(&*s, false, false));
         assert_eq!(panic_text(&*s), Some(DEVICE_REMOVED_PANIC));
         let owned: Box<dyn std::any::Any + Send> = Box::new(String::from(
             "called `Result::unwrap()` on an `Err` value: Lost",
         ));
-        assert!(is_device_removal_panic(&*owned, false));
+        assert!(is_device_removal_panic(&*owned, false, false));
         let other: Box<dyn std::any::Any + Send> = Box::new(UNRELATED_PANIC);
-        assert!(!is_device_removal_panic(&*other, false));
+        assert!(!is_device_removal_panic(&*other, false, false));
         let other_owned: Box<dyn std::any::Any + Send> =
             Box::new(String::from("index out of bounds"));
-        assert!(!is_device_removal_panic(&*other_owned, false));
+        assert!(!is_device_removal_panic(&*other_owned, false, false));
         let non_string: Box<dyn std::any::Any + Send> = Box::new(42_u32);
         assert_eq!(panic_text(&*non_string), None);
-        assert!(!is_device_removal_panic(&*non_string, false));
+        assert!(!is_device_removal_panic(&*non_string, false, false));
         // A lost device makes any payload a device removal.
-        assert!(is_device_removal_panic(&*other, true));
-        assert!(is_device_removal_panic(&*non_string, true));
+        assert!(is_device_removal_panic(&*other, true, false));
+        assert!(is_device_removal_panic(&*non_string, true, false));
     }
 
     /// #242: the guarded frame returns the frame's value, and turns a
@@ -3370,7 +3408,7 @@ mod tests {
         let cell = AtomicU8::new(RenderConfig::INJECT_PANIC_DEVICE_REMOVED);
         let err = guarded_frame(|| inject_frame_panic(Some(&cell))).unwrap_err();
         assert_eq!(panic_text(&*err), Some(DEVICE_REMOVED_PANIC));
-        assert!(is_device_removal_panic(&*err, false));
+        assert!(is_device_removal_panic(&*err, false, false));
         assert_eq!(
             cell.load(Ordering::Acquire),
             RenderConfig::INJECT_PANIC_NONE
@@ -3380,7 +3418,7 @@ mod tests {
         cell.store(RenderConfig::INJECT_PANIC_OTHER, Ordering::Release);
         let err = guarded_frame(|| inject_frame_panic(Some(&cell))).unwrap_err();
         assert_eq!(panic_text(&*err), Some(UNRELATED_PANIC));
-        assert!(!is_device_removal_panic(&*err, false));
+        assert!(!is_device_removal_panic(&*err, false, false));
         assert_eq!(
             cell.load(Ordering::Acquire),
             RenderConfig::INJECT_PANIC_NONE
@@ -3401,7 +3439,7 @@ mod tests {
         let joined = std::thread::spawn(|| {
             let cell = AtomicU8::new(RenderConfig::INJECT_PANIC_OTHER);
             if let Err(p) = guarded_frame(|| inject_frame_panic(Some(&cell)))
-                && !is_device_removal_panic(&*p, false)
+                && !is_device_removal_panic(&*p, false, false)
             {
                 std::panic::resume_unwind(p);
             }

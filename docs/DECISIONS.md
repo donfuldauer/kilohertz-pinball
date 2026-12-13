@@ -17563,3 +17563,9 @@ contract revision. The app-side filter keeps existing replay formats.
 **Rationale** The loop is reached on the reverse plunge even before the first bat shot. The shooter switch starts the timer when the ball leaves the lane. Hundreds is the lowest changing digit in the shot awards. A saved ball preserves the current bonus. The second completion of the bank motivates use of the upper bat in multiball. Manifest bindings are required for the new assets and key indices. The rules tests now exercise these rewards, the existing layered mode suite, and replay and random-traffic parity.
 
 **Alternatives** Opening a fixed timer at serve would penalize waiting to plunge. A second mode button would need additional input bindings across platforms.
+
+## #405 KP-173 — Amendment to #239, forced loss waits for the queue
+
+**Decision:** Keep the bounded wait and polling policy. Use one callback observation for both the pending-loss gate and presenter removal, before dispatching window changes or rendering. A force-destroyed table device takes the presenter GPU lock through destruction and the bounded wait (scope extended to `present.rs`). The #242 panic budget covers invalid-resource diagnostics after self-destruction. A GPU-test hook omits the wait and defers observation one iteration on each forced loss.
+**Rationale:** The previous late gate checked the callback again after detection. If it arrived between the checks, that gate let a destroyed device encode a frame. Window and quality changes could also upload resources before the gate. A callback remains the only signal that counts a loss and starts a rebuild.
+**Alternatives:** Classifying all invalid buffers as removal could hide unrelated errors. Waiting longer cannot close the race between two reads.
