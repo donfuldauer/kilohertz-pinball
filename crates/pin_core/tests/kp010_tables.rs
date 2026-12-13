@@ -269,7 +269,10 @@ fn req_build_005_appendix_fixtures_unchanged() {
 /// opt into styling while keeping their authored collision materials.
 #[test]
 fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
-    for (i, motif, height, bulbs, bats) in [(2, "dots", 122.0, 7, 3), (3, "atomic", 112.0, 6, 0)] {
+    for (i, motif, height, wall_height, bulbs, bats) in [
+        (2, "dots", 122.0, 35.0, 7, 3),
+        (3, "atomic", 112.0, 29.0, 6, 0),
+    ] {
         let (name, _, _) = TABLES[i];
         let (t, l) = load(i);
         assert_eq!(
@@ -283,8 +286,16 @@ fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
         assert!(t.theme.is_some());
         assert_eq!(t.effective_theme().motif, motif);
         assert_eq!(t.effective_theme().title, t.meta.name);
-        assert_eq!(l.playfield.wall_height, 35.0);
-        let parts = check_layout_elements(name, &t, &l, &[(0, height)], false);
+        assert_eq!(l.playfield.wall_height, wall_height);
+        // The lab's 29 mm guides clear a transferred ball. The wall style
+        // raises rolling barriers to 35 mm, with a glass-height orbit guard
+        // and cabinet. Posts and lanes still inherit the layout default.
+        let mut styled = vec![(0, height)];
+        if name == "feature_lab" {
+            styled.extend((1..22).map(|index| (index, 35.0)));
+            styled.push((22, height));
+        }
+        let parts = check_layout_elements(name, &t, &l, &styled, false);
         let n = l.walls.len()
             + l.posts.len()
             + l.lanes.len()
