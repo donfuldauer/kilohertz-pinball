@@ -17951,3 +17951,11 @@ drop target. Its role as the A1 calibration reference does not require printing 
 **Rationale.** Inspection of the generated VUK in a player view exposed a second problem. The continuous art quad hid the correctly positioned cup interior. The same problem affected scoops. The visual mesh now reveals the existing cup wall and base, including at oblique angles. No mutation of colliders, physics state, serialized geometry or custom art is needed.
 
 **Alternatives.** A painted dark disk would hide the sinking ball and could not reproduce the change in visible depth as the camera moves.
+
+## REQ-TBL-001 — Sky Deck acrylic and bridge supports
+
+**Decision.** Keep the runway and ball path open. Tint the two clear panels, laminate the perimeter with a thin bright lip over a darker structural channel, and ground the existing supports with recessed feet on the divider. Use six facets for narrow stock up to 2.5 mm in radius and ten for larger hubs. Authored textures and explicit acrylic overrides keep their material.
+
+**Rationale.** In the close and oblique player views the lower markings were nearly indistinguishable from the upper targets. A gentle cool tint separates the levels while the exposed foot, edge highlights and underframe shadow reveal the height. The same six material batches and 8000 triangle limit remain in force.
+
+**Alternatives.** Opaque wing panels or additional legs in the lower loop would obstruct the rolling ball.

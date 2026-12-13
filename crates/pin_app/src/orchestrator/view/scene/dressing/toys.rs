@@ -94,7 +94,39 @@ impl Kit {
     fn bridge(&mut self) {
         // The load-bearing feet are on the shooter divider. Across
         // the lower loop use a suspended truss with 43 mm headroom.
+        // Machined fascia on the suspended acrylic. The channel and
+        // return sit below the ball surface. A continuous narrow lip
+        // catches the key and shorter diffusers mark the runway ends.
+        for (x, y, length) in [(251., 840., 140.), (464., 904., 268.), (151., 964., 76.)] {
+            self.block(BLACK, [x, y, 54.], [8., length, 7.]);
+            self.block(PAINT, [x, y, 61.], [7., length, 5.]);
+            self.rod(
+                STEEL,
+                1.4,
+                [x, y - length * 0.5, 64.],
+                [x, y + length * 0.5, 64.],
+            );
+            for side in [-1., 1.] {
+                self.block(
+                    IVORY,
+                    [x, y + side * (length * 0.5 - 12.), 65.4],
+                    [5., 18., 0.5],
+                );
+            }
+        }
+        // Laminated bridge lip and two recessed, illuminated end stops.
+        for y in [912., 1000.] {
+            self.block(BLACK, [221., y, 56.], [65., 6., 7.]);
+            self.block(IVORY, [221., y, 63.], [65., 3., 2.]);
+            self.block(LENS, [221., y, 65.], [45., 2., 1.]);
+        }
         for y in [775., 1035.] {
+            // The flange mounts to the divider instead of projecting
+            // into the shooter. The black gasket grounds the chrome foot.
+            self.rod(BLACK, 10., [466., y, 0.2], [466., y, 2.]);
+            self.rod(STEEL, 9., [466., y, 2.], [466., y, 5.]);
+            self.rod(PAINT, 7., [466., y, 5.], [466., y, 9.]);
+            self.rod(STEEL, 8., [466., y, 54.], [466., y, 63.]);
             self.rod(STEEL, 5., [466., y, 0.], [466., y, 64.]);
             self.rod(PAINT, 6., [466., y, 37.], [466., y, 52.]);
             let start = if y < 800. { 251. } else { 271. };

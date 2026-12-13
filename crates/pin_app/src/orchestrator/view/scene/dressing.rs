@@ -51,7 +51,26 @@ pub(super) fn append(
     kit.orbit(model);
     match model {
         Model::Circuit => kit.car(),
-        Model::Deck => kit.jet(),
+        Model::Deck => {
+            // Both elevated acrylic panels are clear enough to follow
+            // play below, with a cool tint separating them from the
+            // print at z = 0. Leave authored finishes and images alone.
+            let authored = table.materials.iter().any(|mat| mat.id == "acrylic");
+            for mesh in out.iter_mut().filter(|m| {
+                matches!(m.name.as_str(), "decks[1]" | "decks[2]")
+                    && m.transparent
+                    && !m.is_textured()
+                    && !authored
+            }) {
+                let m = &mut mesh.material;
+                m.base_color = [0.07, 0.41, 0.72, 0.30];
+                m.transmission = 0.72;
+                m.clearcoat = 0.38;
+                m.clearcoat_roughness = 0.23;
+                m.roughness = 0.21;
+            }
+            kit.jet();
+        }
         Model::Lab => kit.robot(),
     }
     if model != Model::Lab {
@@ -150,6 +169,16 @@ impl Kit {
         );
     }
     fn rod(&mut self, c: usize, r: f32, a: Point, b: Point) {
+        // The truss uses narrow hexagonal stock. Reserve more facets
+        // for the larger round feet and hubs.
+        if r <= 2.5 {
+            self.prism::<6>(c, r, a, b);
+        } else {
+            self.prism::<10>(c, r, a, b);
+        }
+    }
+
+    fn prism<const N: usize>(&mut self, c: usize, r: f32, a: Point, b: Point) {
         let dir = normalize(sub(b, a));
         let axis = if dir[2].abs() > 0.95 {
             [1., 0., 0.]
@@ -158,16 +187,16 @@ impl Kit {
         };
         let u = normalize(cross(dir, axis));
         let v = cross(dir, u);
-        let ring = |p: Point| -> [Point; 10] {
+        let ring = |p: Point| -> [Point; N] {
             std::array::from_fn(|i| {
-                let (s, t) = (i as f32 * std::f32::consts::TAU / 10.).sin_cos();
+                let (s, t) = (i as f32 * std::f32::consts::TAU / N as f32).sin_cos();
                 std::array::from_fn(|k| p[k] + r * (u[k] * t + v[k] * s))
             })
         };
         let mut l = ring(a);
         let h = ring(b);
-        for i in 0..10 {
-            let j = (i + 1) % 10;
+        for i in 0..N {
+            let j = (i + 1) % N;
             self.face(c, &[l[i], l[j], h[j], h[i]]);
         }
         self.face(c, &h);
