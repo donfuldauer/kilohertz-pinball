@@ -586,6 +586,31 @@ Each subphase lists target, dependencies, deliverables and verification, as the 
   4. Routing to PiP regions or dedicated windows.
 * **Verification:** `gpu-tests` goldens for DMD text, score formatting and lamp-mask blending.
 
+**REQ-MEDIA-001** Tables can sequence original or licensed video, sound, light response and
+live score on a shared simulation timeline. Existing scene and sound calls in Lua and Wasm must
+work from initialization, attract, start, active play, mode changes, arbitrary switch edges,
+timers, awards and game over. Unextended v1 scenes and direct effects retain their behavior.
+Authors can set relative timing, layer order and opacity, repeat or replace scenes, mix or stop
+tracks independently, choose priority, interruption, fade and cross-scene music, and select
+mechanical chimes with incandescent response, limited sampled mono with stepped display refresh,
+or full-rate stereo with LCD animation. These are behavioral models. No game ROM is required.
+
+The authoring tool converts ordinary movie input offline into bounded indexed frames and a
+synchronized track, with portable and HD settings, a manifest fragment and both rule bindings.
+The display supports at least two simultaneous video layers and a live score on DMD and LCD.
+Playback follows the triggering tick through frame skips, scene retriggers, resize, hidden-tab
+pause and resume. Changing tables clears old cues. Presentation cannot feed back into the solver
+or allocate in the simulation step. Never launch an external decoder for a player bundle.
+Apply per-frame, file, cache, audio and web limits before expensive work. Reject malformed assets
+or report their omission without losing the playable score view.
+
+Verify a known clip and tone on native and web, including the WebGL fallback. Prove the frame
+index, visible changing pixels, live score, PCM onset, priority, repeat, stop, lamp response and
+voice limits before judging the result in the game window. Exercise at least one imported
+custom scene and the original reference media. Record device, clip dimensions, frame rate,
+memory and missed frames. A pre-decoded short clip does not establish sustained HD throughput.
+Keep replay and command parity, budget and failure-path tests in force.
+
 #### Subphase 5.4: Hardware Ray-Query Reflections *(restored)*
 * **Target:** `pin_render/raytrace/` · **Dependencies:** 5.2
 * **Deliverables:**
@@ -854,7 +879,7 @@ Appendix F the table-design and visual rules these requirements point to.
   | 5 | Top-Down | static | whole playfield seen along the playfield normal; backbox out of frame |
   | 6 | Close Playfield (first landscape game) | static | whole playfield filling the window height; backbox out of frame |
   | 7 | Flipper Zone | ball-following | flippers, slings and inlanes always; follows the ball up the table |
-  | 8 | Follow Close | ball-following | the ball and a 300 mm radius around it; backbox out of frame |
+  | 8 | Follow Close | ball-following | the ball and a 300 mm radius around it. Exclude the backbox unless the active ball is above the cabinet and its 300 mm neighbourhood reaches an elevated backbox game |
   | 9 | Follow Wide | ball-following | the ball and half the playfield; backbox enters when the ball is in the top third |
   | 10 | Left Three-Quarter | static | whole playfield and the left cabinet side art |
   | 11 | Right Three-Quarter | static | whole playfield and the right cabinet side art |

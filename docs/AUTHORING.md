@@ -285,3 +285,139 @@ pixels. Standard tables show 150 × 60 mm cards between 41 and 101 mm from
 the front edge, at a height of 44 mm, inclined with the playfield. Leave
 the area behind the lower flippers clear. Small floors shrink the mounts
 proportionally. The assembly has no physics or switch geometry.
+
+## Sound and video scenes
+
+Use a short movie, an audio recording or a generated chime you have the rights to use.
+The engine plays packaged frames and samples. FFmpeg is an offline authoring dependency only.
+
+### Add a movie to a switch
+
+Install Python 3.11 or later and put FFmpeg and ffprobe on your PATH. From the repository root run
+
+```sh
+python3 tools/media/import_media.py prize.mov --name prize --out target/prize \
+    --event switch:ramp_made --hardware modern --bus callout --track 2 --priority 5
+```
+
+1. Copy **the contents** of `target/prize/bundle/` into the table bundle in your build step.
+   It contains `display/prize.toml`, `display/prize.kpv` and, if the movie has audio,
+   `audio/prize.wav`. A silent movie is valid. Use `--mute` to omit the soundtrack.
+2. Merge `target/prize/table.inc.toml` into the source `table.toml` by ID. Update existing
+   entries instead of duplicating them. Keep names stable when replacing media.
+3. Read `target/prize/triggers.txt` and place the calls inside the existing rule callbacks.
+   For this switch, use the Lua condition below in `on_switch(id, closed)`. Use the Rust
+   equivalent in `on_switch_edge(sw, closed)` in the Wasm guest. Rebuild the guest and the
+   bundle. Confirm both rulesets issue the same commands in the same order.
+4. Start the game, make the shot and check the first frame, the soundtrack, the score and
+   the return to normal play. Use a new output directory for each import. The tool never
+   edits the table, guesses which switch should fire or overwrites an existing export.
+
+```lua
+if closed and id == pinball.sw["ramp_made"] then
+  pinball.show_scene(pinball.scene.scene_prize)
+end
+```
+
+```rust
+use pin_guest_sdk as pin;
+if closed && pin::sw("ramp_made") == Some(sw) {
+    if let Some(scene) = pin::id_of(pin::Kind::Scene, "scene_prize") {
+        pin::show_scene(scene);
+    }
+}
+```
+
+For frequent calls, cache the resolved IDs on initialization, as the reference tables do.
+A separate effect can play at any time with `pinball.play_sound(pinball.sound.sound_prize, 0.7)`
+or `pin::play_sound(sound_id, 0.7)`, without switching the display. Avoid double-triggering
+a recording already on the scene timeline.
+
+### Choose when to play
+
+| `--event` | Placement in rules |
+| --- | --- |
+| `attract` | On initialization and each return to attract. Add `--repeat` for an ongoing show. |
+| `play` | Once on game or ball start. Keep the live score strip during play. |
+| `mode` | When the rules enter the mode. Use the registered scene ID in the mode declaration. |
+| `switch:ramp_made` | On the closing edge of the named switch. |
+| `timer:2500` | At simulation tick 2500 in `on_tick`. For relative time, store the entry tick and compare against it. |
+| `game_over` | Once at the transition into game over. |
+| `custom` | Any rule action, for example crossing a score threshold or finishing a combo. |
+
+Showing a scene again starts it at zero. Trigger on an edge, never on every tick while a
+condition stays true. Layers draw in file order, with coordinates expressed as fractions
+of the selected score display. The generated dark strip and live `{score}` text follow the
+movie. Use `--no-score` for full-bleed video or edit the scene to add an inset clip with
+`x`, `y`, `w`, `h`, `alpha`, `start_ms` and `end_ms`. Video holds its final frame.
+A positive `duration_ms` returns to the score view at expiry or wraps if `repeat = true`.
+Zero duration keeps the scene until replaced. Changing a scene does not change the physical
+panel chosen in `backglass.toml`.
+
+### Hardware behavior
+
+| `--hardware` | Timed audio | Scene presentation | Default import |
+| --- | --- | --- | --- |
+| `em` | One decaying chime and one mono mechanical sample | Incandescent attack and decay, 60 and 100 ms | 320×180 at 12 fps |
+| `dmd` | Four mono voices, 12 kHz hold and 8-bit style quantization | 60 Hz animation cadence with live score | 128×32 at 24 fps |
+| `modern` | Eight tracks at mixer rate in stereo | Full presentation cadence | 320×180 at 24 fps |
+
+These choices affect authored layers and tracks. They do not emulate a CPU or require
+proprietary firmware. Match the output to a real panel with `--size 192x64`, or try
+`--desktop --size 1280x720 --fps 30000/1001` for an LCD. The converter fits the picture
+without stretching. Trim the source or reduce size and rate if a device skips frames.
+
+```sh
+python3 tools/media/import_media.py --hardware em --name bell --chime-hz 660 \
+    --out target/bell --event switch:score01
+python3 tools/media/import_media.py theme.ogg --name theme --bed --track 0 \
+    --gain 0.45 --fade-ms 250 --out target/theme --event play
+python3 tools/media/import_media.py --name curtain --stop --track 0 \
+    --fade-ms 300 --out target/curtain --event game_over
+```
+
+An audio-only import still selects a scene. To add music to a movie already in use,
+merge the generated `[[audio]]` cues into that scene and show it once. For example, a
+second callout 750 ms into the scene can play over the music. Register the sound on
+the callout bus in `table.toml` to take advantage of ducking.
+
+```toml
+[[audio]]
+action = "play"
+sound = "sound_prize"
+track = 2
+start_ms = 750
+gain = 0.8
+priority = 5
+interrupt = true
+fade_ms = 20
+```
+
+Order up to 16 cues by nondecreasing `start_ms`, within the scene. Ties follow file order.
+Tracks are numbered 0–7. Defaults are track 0, time 0, gain 1 (range 0–1), priority 0
+(range 0–255), interruption enabled, no fade (maximum 10,000 ms), no loop and no persistence.
+A new play can displace a busy track at equal or higher priority. Use `--no-interrupt` to
+leave a busy track playing. `action = "stop"` takes no source. For EM, use `chime_hz` from
+110 through 1760 in place of a sound for a 1.5 second chime. Chimes cannot loop.
+`--bed` sets `looped = true` and `persistent = true` to keep music across short scenes.
+Stop or replace the track at game over. `--delay-ms` shifts both picture and soundtrack.
+
+### File and playback limits
+
+KPV1 contains the four ASCII bytes `KPV1` and five little-endian unsigned 32-bit integers
+for width, height, rate numerator, rate denominator and frame count. Each frame is a
+little-endian unsigned 32-bit byte length followed by one complete JPEG or PNG of the
+declared size. There is no trailing data. The importer emits independent JPEG frames and
+a separate 48 kHz 16-bit PCM WAV. It pads or trims the audio at the integer scene boundary.
+At elapsed layer time `t` in milliseconds, frame selection is the integer floor of
+`t × numerator / (1000 × denominator)`, clamped to the last frame.
+
+- Each clip supports 1–3600 frames, 1–60 fps, up to 1920×1080 and 8 MiB per encoded frame.
+  Limit a scene to two video layers. Use relative bundle paths.
+- Budget the whole table for 64 video files and 64 MiB of compressed clips natively,
+  24 MiB on the web. The 32 MiB decoded preload is shared. Larger clips use bounded
+  streaming or on-demand decoding. Check frame cadence on the intended device.
+- Timeline tracks are resident so the mixer can seek or loop them. At 48 kHz a stereo
+  track consumes 384,000 decoded bytes per second. Allow for other effects within the
+  web 64 MiB audio budget. The web archive limits in “Rules modules” still apply.
+  A browser may wait for the first user gesture before starting sound.
