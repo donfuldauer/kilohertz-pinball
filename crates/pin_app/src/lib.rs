@@ -6,8 +6,21 @@
 //! pre-stubbed by Subphase 1.1 (PLAN.md §2.1, D3); each module names the
 //! subphase that owns it.
 
+#[cfg(not(target_arch = "wasm32"))]
 pub mod dof;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod platform;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod profiler;
+#[cfg(not(target_arch = "wasm32"))]
 pub mod ui;
+
+/// The desktop table presentation modules without the native event loop.
+#[cfg(target_arch = "wasm32")]
+pub mod orchestrator {
+    pub mod hud;
+    pub mod table;
+    pub mod view;
+}

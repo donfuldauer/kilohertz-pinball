@@ -10,8 +10,6 @@ license.workspace = true
 [dependencies]
 pin_core.workspace = true
 pin_render = { path = "../pin_render" }
-pin_input = { path = "../pin_input" }
-sdl3.workspace = true
 arrayvec.workspace = true
 # Menu UI state machine, table scan and config.toml (4.4).
 egui.workspace = true
@@ -23,8 +21,15 @@ image.workspace = true
 # the load path, and the audio thread's SSF / telemetry consumers (no SDL
 # output stream: the audio sink is a null sink until the output is wired).
 # pin_audio moved here from [dev-dependencies] (3.5 DOF fixtures still use it).
-pin_sim = { path = "../pin_sim" }
 pin_tablegen = { path = "../pin_tablegen" }
+pin_sim = { path = "../pin_sim", default-features = false }
+
+# Browser builds share the validated table, camera and scene renderer.
+# Native threads, script defaults, SDL and the filesystem UI stay native.
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pin_sim = { path = "../pin_sim" }
+pin_input = { path = "../pin_input" }
+sdl3.workspace = true
 pin_audio = { path = "../pin_audio", default-features = false }
 # Platform-independent atan2/hypot in the Feature Lab bundle builder (PR #68).
 libm.workspace = true

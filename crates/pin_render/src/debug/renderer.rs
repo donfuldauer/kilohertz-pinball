@@ -11,6 +11,10 @@
 use super::{Camera, DebugLine, DebugLines};
 use crate::gpu::{GpuContext, GpuError};
 
+pub(crate) fn shader_source() -> String {
+    format!("const JOINT_POINT_MAX_PX: f32 = {JOINT_POINT_MAX_PX:?};\n{SHADER}")
+}
+
 const SHADER: &str = r#"
 struct Camera {
     view_proj: mat4x4<f32>,
@@ -103,7 +107,7 @@ fn line_buffer(device: &wgpu::Device, lines: usize) -> wgpu::Buffer {
 impl DebugRenderer {
     /// A renderer drawing into targets of `target_format`.
     pub fn new(device: &wgpu::Device, target_format: wgpu::TextureFormat) -> Self {
-        let source = format!("const JOINT_POINT_MAX_PX: f32 = {JOINT_POINT_MAX_PX:?};\n{SHADER}");
+        let source = shader_source();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("debug lines"),
             source: wgpu::ShaderSource::Wgsl(source.into()),

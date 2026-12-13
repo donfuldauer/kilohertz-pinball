@@ -56,7 +56,7 @@ use pin_audio::ssf::{CHANNELS, SsfConfig};
 use pin_core::haptics::HapticEvent;
 use pin_core::input::HapticsTelemetryEvent;
 use pin_core::spsc::SpscConsumer;
-use pin_core::{FrameStateSnapshot, InputEvent, ProfileId, SimStep, TripleBuffer, TripleReader};
+use pin_core::{FrameStateSnapshot, InputEvent, SimStep, TripleBuffer, TripleReader};
 use pin_input::haptics::HapticsConsumer;
 use pin_render::debug::{Camera, DebugLine, DebugLines, snapshot_lines};
 use pin_render::gpu::{
@@ -78,14 +78,7 @@ pub fn monotonic_now_ns() -> u64 {
     u64::try_from(base.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// Radius of a built-in ball profile (index into
-/// `pin_core::profiles::BUILTIN_PROFILE_NAMES`), or the standard 27 mm ball's
-/// radius for unknown ids.
-pub fn default_ball_radius(id: ProfileId) -> f32 {
-    pin_core::profiles::builtin_profiles()
-        .nth(id.index())
-        .map_or(0.0135, |p| p.radius_m())
-}
+pub use super::view::{FLIPPER_LINE_COLOR, default_ball_radius};
 
 /// What a window's `CloseRequested` does (DECISIONS "1.4 — close policy").
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -224,9 +217,6 @@ impl RenderConfig {
 /// How often the render thread refreshes the profiler HUD text (250 ms:
 /// four layouts per second; the snapshot is cheap, the text layout is not).
 pub const HUD_REFRESH_NS: u64 = 250_000_000;
-
-/// Colour of flipper bats in the debug view.
-pub const FLIPPER_LINE_COLOR: [f32; 4] = [0.95, 0.95, 0.3, 1.0];
 
 /// Audio thread configuration.
 pub struct AudioConfig {

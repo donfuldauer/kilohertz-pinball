@@ -162,6 +162,16 @@ pub(crate) const FORWARD_SOURCE: &str = concat!(
     "\n",
     include_str!("shaders/reflection.wgsl"),
     "\n",
+    include_str!("shaders/clustered.wgsl"),
+    include_str!("shaders/forward.wgsl")
+);
+
+pub(crate) const FORWARD_GL_SOURCE: &str = concat!(
+    include_str!("shaders/brdf.wgsl"),
+    "\n",
+    include_str!("shaders/reflection.wgsl"),
+    "\n",
+    include_str!("shaders/all_lights.wgsl"),
     include_str!("shaders/forward.wgsl")
 );
 

@@ -856,3 +856,21 @@ mod debug_frame_gpu {
         }
     }
 }
+
+/// REQ-WEB-013. A device with fewer than two fragment storage bindings
+/// cannot address the clustered tables. Keep the actual display resolution.
+#[test]
+fn req_web_013_downlevel_limits_preserve_resolution() {
+    for storage in [0, 1, 2] {
+        let mut adapter = wgpu::Limits::downlevel_defaults();
+        adapter.max_storage_buffers_per_shader_stage = storage;
+        adapter.max_texture_dimension_2d = 8192;
+        let request = device_request(wgpu::Features::empty(), &adapter, wgpu::Features::empty());
+        let base = if storage < 2 {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        } else {
+            wgpu::Limits::downlevel_defaults()
+        };
+        assert_eq!(request.limits, base.using_resolution(adapter));
+    }
+}

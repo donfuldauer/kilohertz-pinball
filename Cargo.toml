@@ -25,7 +25,7 @@ sdl3-sys = "=0.7.3"
 raw-window-handle = "=0.6.2"
 
 # Graphics.
-wgpu = "=30.0.1"
+wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl"] }
 pollster = "=1.0.1"
 
 # Physics.
@@ -49,7 +49,7 @@ notify = "=8.2.2"
 # Default features off (4.1): `import` reads the real filesystem; bundles go through pin_assets' VFS.
 gltf = { version = "=1.4.1", default-features = false, features = ["names", "extras", "utils"] }
 egui = { version = "=0.37.0", features = ["default_fonts"] }  # 4.4 review B1: menu text needs the bundled fonts
-egui-wgpu = "=0.37.0"
+egui-wgpu = { version = "=0.37.0", default-features = false }
 libm = "=0.2.16"
 
 # Wave 3 additions (Orchestrator; DECISIONS.md "Orchestrator — Wave 3 brief decisions").
@@ -66,7 +66,7 @@ wat = "=1.263.0"           # 4.5: WAT → binary before the module pre-scan (sam
 ogg = "=0.8.0"            # 3.3: packet reader for the vendored lewton
 
 # Wave 4 additions (5.1)
-naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out", "msl-out", "hlsl-out"] }  # 5.1: the version wgpu 30.0.1 uses; shader validation tests
+naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out", "msl-out", "hlsl-out", "glsl-out"] }  # 5.1: the version wgpu 30.0.1 uses; shader validation tests
 
 # #164 KP-070 additions (web engine: pin_script backend features; also in versions.toml [crates]).
 wasmi = { version = "=2.0.3", default-features = false, features = ["std", "validate", "auto-dispatch", "deterministic"] }  # the web Wasm backend (D10)

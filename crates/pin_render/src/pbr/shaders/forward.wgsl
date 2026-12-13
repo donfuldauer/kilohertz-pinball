@@ -54,9 +54,6 @@ struct Draw {
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<uniform> lights: Lights;
-@group(0) @binding(2) var<storage, read> cluster_ranges: array<vec2<u32>>;
-@group(0) @binding(3) var<storage, read> cluster_indices: array<u32>;
-
 // Shadows (#96 KP-016, REQ-VIS-004): the room key light (a directional
 // light through the same BRDF as the point lights), its orthographic
 // shadow map with box PCF, and the analytic ball contact shadows. Mirrors
@@ -409,11 +406,10 @@ fn shade_surface(
     brdf.wrap = wrap;
 
     var color = vec3<f32>(0.0);
-    let ci = cluster_index(frag_xy, in.view_depth);
-    let range = cluster_ranges[ci];
+    let range = light_range(frag_xy, in.view_depth);
     let count = min(range.y, MAX_LIGHTS);
     for (var k = 0u; k < count; k = k + 1u) {
-        let li = cluster_indices[range.x + k];
+        let li = light_index(range.x + k);
         if (li >= min(frame.cluster_dims.w, MAX_LIGHTS)) {
             continue;
         }

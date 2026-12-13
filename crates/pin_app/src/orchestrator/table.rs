@@ -10,35 +10,53 @@
 //! thread's rumble driver, and each tick's cabinet state to the UDP
 //! telemetry encoder (KP-006).
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::audio::{
     RegisteredSound, TableAudio, TelemetryFeed, TelemetryMap, TelemetrySources, table_audio,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use super::trace::FlipperBindings;
+#[cfg(not(target_arch = "wasm32"))]
 use super::view::TableVisuals;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::ui::{TableEntry, scan_tables};
 use pin_assets::{GltfScene, LoadedTable, load_gltf, load_table};
+#[cfg(not(target_arch = "wasm32"))]
 use pin_audio::mixer::{
     DecodeBudget, MixerConfig, SoundReceiver, SoundSender, SoundTrigger, StreamedTrack,
     trigger_ring,
 };
+use pin_core::SceneId;
+#[cfg(not(target_arch = "wasm32"))]
 use pin_core::haptics::HapticEvent;
+#[cfg(not(target_arch = "wasm32"))]
 use pin_core::input::HapticsTelemetryEvent;
+#[cfg(not(target_arch = "wasm32"))]
 use pin_core::schema::table::TableManifest;
-use pin_core::{CoilId, FlipperId, FrameStateSnapshot, InputEvent, SceneId, SimStep, SoundId};
+#[cfg(not(target_arch = "wasm32"))]
+use pin_core::{CoilId, FlipperId, FrameStateSnapshot, InputEvent, SimStep, SoundId};
+#[cfg(not(target_arch = "wasm32"))]
 use pin_input::haptics::{
     DEFAULT_HAPTICS_RING_CAPACITY, HapticsConsumer, HapticsProducer, haptics_ring,
 };
 use pin_render::debug::DebugLine;
 use pin_sim::load::BundleSnapshot;
+#[cfg(not(target_arch = "wasm32"))]
 use pin_sim::{SimConfig, Simulation};
 use pin_tablegen::clearance::{
     ClearanceError, load_backbox_colliders, validate_clearance_with_backbox,
 };
+#[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
+#[cfg(not(target_arch = "wasm32"))]
 use std::path::{Path, PathBuf};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::Arc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+#[cfg(not(target_arch = "wasm32"))]
 use std::sync::mpsc;
+#[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
 /// A bundle that passed [`validate_table`].
@@ -231,6 +249,7 @@ fn clearance_line(e: &ClearanceError) -> String {
 /// A message naming the bundle and every problem: manifest errors as
 /// `file: path: message`, clearance errors as `<feature> <name> (<profile>
 /// ball): <file>: <path>: <message>`.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn validate_table(bundle: &Path) -> Result<ValidatedTable, String> {
     let name = bundle.display().to_string();
     let snapshot = BundleSnapshot::capture(bundle).map_err(|e| format!("table {name}: {e}"))?;
@@ -274,6 +293,7 @@ pub fn validate_snapshot(name: &str, snapshot: BundleSnapshot) -> Result<Validat
 ///
 /// # Errors
 /// The [`pin_sim::SimError`] text.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_checked(checked: &ValidatedTable, cfg: SimConfig) -> Result<Simulation, String> {
     Simulation::load_snapshot(&checked.snapshot, cfg)
         .map_err(|e| format!("table {:?}: {e}", checked.table.manifest.meta.name.as_str()))
@@ -286,6 +306,7 @@ pub fn load_checked(checked: &ValidatedTable, cfg: SimConfig) -> Result<Simulati
 ///
 /// # Errors
 /// [`validate_table`]'s errors, or the [`pin_sim::SimError`] text.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_validated(bundle: &Path, cfg: SimConfig) -> Result<Simulation, String> {
     let checked = validate_table(bundle)?;
     for w in &checked.warnings {
@@ -312,9 +333,11 @@ pub enum DisplayCommand {
 
 /// Default capacity of the display command ring (a burst of scene and
 /// score updates per frame is a handful; overflow drops and counts).
+#[cfg(not(target_arch = "wasm32"))]
 pub const DISPLAY_RING_CAPACITY: usize = 256;
 
 /// Default capacity of the sound trigger ring.
+#[cfg(not(target_arch = "wasm32"))]
 pub const SOUND_RING_CAPACITY: usize = 256;
 
 /// The table [`SimStep`]: steps the [`Simulation`] and pushes each tick's
@@ -323,6 +346,7 @@ pub const SOUND_RING_CAPACITY: usize = 256;
 /// rumble ring ([`set_rumble`](Self::set_rumble)) and its cabinet state
 /// into the telemetry encoder ([`set_telemetry`](Self::set_telemetry)) (all
 /// wait-free, no allocation; a full ring drops the newest and counts it).
+#[cfg(not(target_arch = "wasm32"))]
 pub struct TableSim {
     sim: Simulation,
     haptics: Option<HapticsProducer<HapticsTelemetryEvent>>,
@@ -335,10 +359,12 @@ pub struct TableSim {
 }
 
 /// Coils (by `CoilId`) the telemetry state tracks from host commands.
+#[cfg(not(target_arch = "wasm32"))]
 const TRACKED_COILS: usize = 256;
 
 /// The telemetry feed and the coil and magnet state it is derived from
 /// (allocated once in [`TableSim::set_telemetry`]).
+#[cfg(not(target_arch = "wasm32"))]
 struct TelemetryTap {
     feed: TelemetryFeed,
     sources: TelemetrySources,
@@ -349,6 +375,7 @@ struct TelemetryTap {
     pulse_until: [u64; TRACKED_COILS],
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl TelemetryTap {
     /// Applies the host commands of the tick `tick` (pulses, holds, magnet
     /// powers) to the tracked state. Never allocates.
@@ -412,6 +439,7 @@ impl TelemetryTap {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl TableSim {
     /// Wraps `sim`; `haptics` receives every haptic impulse.
     pub fn new(sim: Simulation, haptics: Option<HapticsProducer<HapticsTelemetryEvent>>) -> Self {
@@ -528,6 +556,7 @@ impl TableSim {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SimStep for TableSim {
     fn step_1ms(&mut self, tick: u64, inputs: &[InputEvent], out: &mut FrameStateSnapshot) {
         self.sim.step_1ms(tick, inputs, out);
@@ -556,12 +585,14 @@ impl SimStep for TableSim {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn push_sounds(sim: &Simulation, out: &mut SoundSender) {
     for &(sound, gain) in sim.sound_commands() {
         out.send(SoundTrigger { sound, gain });
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 fn push_displays(sim: &Simulation, out: &mut HapticsProducer<DisplayCommand>) {
     for &(player, score) in sim.score_reports() {
         out.push(DisplayCommand::Score { player, score });
@@ -766,6 +797,7 @@ pub fn table_lines(scene: &GltfScene, max: usize) -> Vec<DebugLine> {
 /// needs `pin_script::wasm::MIN_HOST_STACK_BYTES`, and the simulation
 /// (about 70 KiB by value) is moved through several frames while it is
 /// built and wrapped, which overflows a 1 MiB main-thread stack (Windows).
+#[cfg(not(target_arch = "wasm32"))]
 pub const SIM_STACK_BYTES: usize = pin_sim::cli::SIM_THREAD_STACK_BYTES;
 
 /// Runs `f` on a new thread with a [`SIM_STACK_BYTES`] stack and returns
@@ -773,6 +805,7 @@ pub const SIM_STACK_BYTES: usize = pin_sim::cli::SIM_THREAD_STACK_BYTES;
 ///
 /// # Errors
 /// The thread could not be spawned.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn on_sim_stack<R: Send + 'static>(
     name: &str,
     f: impl FnOnce() -> R + Send + 'static,
@@ -793,6 +826,7 @@ pub fn on_sim_stack<R: Send + 'static>(
 ///
 /// # Errors
 /// Load errors ([`load_validated`]) and non-monotonic snapshots.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn run_headless_table(bundle: &Path, ticks: u64) -> Result<(u64, u64), String> {
     let bundle = bundle.to_path_buf();
     on_sim_stack("headless-table", move || {
@@ -803,11 +837,13 @@ pub fn run_headless_table(bundle: &Path, ticks: u64) -> Result<(u64, u64), Strin
 }
 
 /// Most table lines drawn in the debug view of an app table.
+#[cfg(not(target_arch = "wasm32"))]
 const MAX_TABLE_LINES: usize = 8192;
 
 /// A table loaded for the app (`pin_app --table <path>`, or picked in the
 /// table browser): validated and simulated from one in-memory bundle
 /// snapshot, with what the render and audio threads need.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct LoadedApp {
     /// The simulation, wrapped with its haptics, sound and display rings.
     pub sim: Box<TableSim>,
@@ -855,6 +891,7 @@ pub struct LoadedApp {
 /// # Errors
 /// The validation or load error text, or a failed thread spawn. A panic in
 /// the load is resumed on the caller.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_app_table(path: &Path, mixer: MixerConfig) -> Result<LoadedApp, String> {
     load_app_table_with_budget(path, mixer, DecodeBudget::DEFAULT_BYTES)
 }
@@ -868,6 +905,7 @@ pub fn load_app_table(path: &Path, mixer: MixerConfig) -> Result<LoadedApp, Stri
 ///
 /// # Errors
 /// As [`load_app_table`].
+#[cfg(not(target_arch = "wasm32"))]
 pub fn load_app_table_with_budget(
     path: &Path,
     mixer: MixerConfig,
@@ -937,6 +975,7 @@ pub fn load_app_table_with_budget(
 
 /// A request to the app's [`IoWorker`].
 #[derive(Clone, Debug, PartialEq, Eq)]
+#[cfg(not(target_arch = "wasm32"))]
 pub enum IoRequest {
     /// Scan this folder for table bundles ([`scan_tables`]).
     Scan(PathBuf),
@@ -951,6 +990,7 @@ pub enum IoRequest {
 }
 
 /// A reply of the [`IoWorker`], one per request, in request order.
+#[cfg(not(target_arch = "wasm32"))]
 pub enum IoReply {
     /// A [`IoRequest::Scan`] finished (a missing or unreadable folder gives
     /// an empty list).
@@ -981,6 +1021,7 @@ pub enum IoReply {
     },
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl std::fmt::Debug for IoReply {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
@@ -1005,6 +1046,7 @@ impl std::fmt::Debug for IoReply {
 }
 
 /// The text of a caught panic payload.
+#[cfg(not(target_arch = "wasm32"))]
 fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
     let text = payload
         .downcast_ref::<&str>()
@@ -1016,6 +1058,7 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> String {
 
 /// Serves one request; never panics. A load reads the decoded-audio budget
 /// from `budget` when it starts.
+#[cfg(not(target_arch = "wasm32"))]
 fn serve(req: IoRequest, mixer: MixerConfig, budget: &AtomicU64) -> IoReply {
     use std::panic::{AssertUnwindSafe, catch_unwind};
     match req {
@@ -1074,6 +1117,7 @@ fn serve(req: IoRequest, mixer: MixerConfig, budget: &AtomicU64) -> IoReply {
 /// Dropping the worker stops it: the request in flight completes, requests
 /// still queued are skipped (never handed to the handler), and the thread is
 /// joined.
+#[cfg(not(target_arch = "wasm32"))]
 pub struct IoWorker {
     /// Requests, each with whether it is a coalesced scan
     /// ([`request_scan`](Self::request_scan)); `None` when the thread never
@@ -1092,10 +1136,13 @@ pub struct IoWorker {
 }
 
 /// What a request submission error says when the worker never started.
+#[cfg(not(target_arch = "wasm32"))]
 pub const IO_WORKER_NOT_RUNNING: &str = "the I/O worker is not running";
 /// What a request submission error says when the worker has stopped.
+#[cfg(not(target_arch = "wasm32"))]
 pub const IO_WORKER_STOPPED: &str = "the I/O worker has stopped";
 
+#[cfg(not(target_arch = "wasm32"))]
 impl IoWorker {
     /// Starts the worker; loads decode sounds at `mixer.sample_rate`. If the
     /// thread cannot be spawned, a line is printed on stderr and the worker
@@ -1290,6 +1337,7 @@ impl IoWorker {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl Drop for IoWorker {
     fn drop(&mut self) {
         self.stop.store(true, Ordering::Release);

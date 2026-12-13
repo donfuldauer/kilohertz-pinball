@@ -458,7 +458,7 @@ impl PostChain {
             prev_camera: None,
         };
         // Pipelines and targets are created above, inside the scope.
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(e) = crate::gpu::pop_scope(scope, "post") {
             return Err(GpuError::InvalidArgument(format!(
                 "post chain shaders/pipelines: {e}"
             )));

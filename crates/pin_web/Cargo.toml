@@ -18,6 +18,8 @@ crate-type = ["cdylib", "rlib"]
 # fails with an error naming the missing backend.
 [features]
 default = ["lua", "wasmi"]
+webgpu = ["lua", "wasmi", "dep:egui", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgpu", "dep:wasm-bindgen-futures"]
+webgl = ["lua", "wasmi", "dep:egui", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgl", "dep:wasm-bindgen-futures"]
 # The vendored Lua 5.4 (KHZ 1-38). On wasm32 it needs KHZ_WASI_SYSROOT (wasi-sdk 32).
 lua = ["pin_script/lua"]
 # The wasmi rules backend running the load-time instrumented module (D10),
@@ -47,7 +49,12 @@ wat = { workspace = true, optional = true }
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen.workspace = true
 js-sys.workspace = true
-web-sys = { workspace = true, features = ["console"] }
+web-sys = { workspace = true, features = ["console", "HtmlCanvasElement", "WebGl2RenderingContext"] }
+pin_app = { path = "../pin_app", optional = true }
+pin_render = { path = "../pin_render", optional = true }
+egui = { workspace = true, optional = true }
+wasm-bindgen-futures = { workspace = true, optional = true }
+pin_audio = { path = "../pin_audio", default-features = false, optional = true }
 
 # Native only: the fixture builder (`pin_web::fixtures`, `pin_web_fixtures`):
 # table bundles from `tables/<name>/` the way their `build.sh` does, and the

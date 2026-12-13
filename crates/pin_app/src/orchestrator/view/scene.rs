@@ -25,11 +25,11 @@ use super::mechs::{
     BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, rest_height_m,
     transform,
 };
+use super::{FLIPPER_LINE_COLOR, default_ball_radius};
 use crate::orchestrator::hud::HudOverlay;
 use crate::orchestrator::table::{
     DisplayCommand, FlipperOutline, ValidatedTable, load_cabinet, table_lines,
 };
-use crate::orchestrator::threads::{FLIPPER_LINE_COLOR, default_ball_radius};
 use cabinet::{CabinetMotion, CabinetPart, LIT_BUTTON_EMISSIVE, part_of, translated};
 use pin_assets::{IdKind, ImageData};
 use pin_core::LampId;
@@ -2067,12 +2067,81 @@ impl TableRenderer {
     ///
     /// # Errors
     /// Readback failures.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_to_image(
         &mut self,
         ctx: &GpuContext,
         routes: &[DisplayRoute],
         snap: &FrameStateSnapshot,
     ) -> Result<RgbaImage, GpuError> {
+        let tex = self.render_to_texture(ctx, routes, snap);
+        read_rgba8(ctx, &tex, self.format)
+    }
+
+    /// Browser counterpart of the native readback. Mapping yields to the event loop.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn render_to_image_async(
+        &mut self,
+        ctx: &GpuContext,
+        routes: &[DisplayRoute],
+        snap: &FrameStateSnapshot,
+    ) -> Result<RgbaImage, GpuError> {
+        let tex = self.render_to_texture(ctx, routes, snap);
+        let (buffer, padded) = copy_for_readback(ctx, &tex);
+        let bytes = pin_render::gpu::read_buffer_async(ctx.device(), &buffer).await?;
+        unpack_rgba8(&tex, self.format, padded, &bytes)
+    }
+
+    /// D30 / REQ-WEB-015 comparison frame. Identical, unscripted state on all
+    /// backends, rendered by the regular camera and scene paths. This never
+    /// executes player scripts and does not depend on the frame clock.
+    pub fn comparison_frame(
+        ctx: &GpuContext,
+        checked: &ValidatedTable,
+    ) -> Result<(Self, FrameStateSnapshot), GpuError> {
+        let visuals = TableVisuals::of(checked);
+        let mut opts = TableRenderOptions::default();
+        opts.post.aa = pin_render::post::AaMode::Off;
+        let mut renderer = Self::new(
+            ctx,
+            wgpu::TextureFormat::Rgba8Unorm,
+            (640, 360),
+            &visuals,
+            opts,
+        )?;
+        let plan = visuals.plan_bounds();
+        let cabinet = visuals
+            .cabinet_geometry
+            .as_ref()
+            .ok_or_else(|| GpuError::InvalidArgument("missing cabinet".into()))?;
+        let frame = super::MachineFrame::from_table(plan, visuals.pitch_deg, cabinet);
+        renderer.set_camera(super::CameraRig::static_camera(
+            &frame,
+            super::CameraPreset::Standard,
+            640. / 360.,
+        ));
+        let mut snap = FrameStateSnapshot {
+            tick: 1000,
+            ball_count: 1,
+            ..Default::default()
+        };
+        snap.balls[0].position_m = [
+            (plan.0[0] + plan.1[0]) * 0.5,
+            plan.0[1] + (plan.1[1] - plan.0[1]) * 0.28,
+            0.0135,
+        ];
+        for (i, lamp) in snap.lamps.iter_mut().enumerate() {
+            *lamp = if i % 3 == 0 { 0.6 } else { 0.0 }
+        }
+        Ok((renderer, snap))
+    }
+
+    fn render_to_texture(
+        &mut self,
+        ctx: &GpuContext,
+        routes: &[DisplayRoute],
+        snap: &FrameStateSnapshot,
+    ) -> wgpu::Texture {
         let (w, h) = self.size;
         let layers = offscreen_layer_target(self.format, self.layer_format);
         let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
@@ -2112,7 +2181,7 @@ impl TableRenderer {
             snap,
         );
         ctx.queue().submit([enc.finish()]);
-        read_rgba8(ctx, &tex, self.format)
+        tex
     }
 }
 
@@ -2132,12 +2201,8 @@ fn scene_frame<'a>(
     frame
 }
 
-/// Reads an 8-bit RGBA / BGRA texture back as RGBA (bounded wait).
-fn read_rgba8(
-    ctx: &GpuContext,
-    tex: &wgpu::Texture,
-    format: wgpu::TextureFormat,
-) -> Result<RgbaImage, GpuError> {
+/// Submit the same copy on every backend, then map on its own schedule.
+fn copy_for_readback(ctx: &GpuContext, tex: &wgpu::Texture) -> (wgpu::Buffer, usize) {
     let device = ctx.device();
     let (w, h) = (tex.width(), tex.height());
     let row = w as usize * 4;
@@ -2174,6 +2239,18 @@ fn read_rgba8(
         },
     );
     ctx.queue().submit([enc.finish()]);
+    (buffer, padded)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Reads an 8-bit RGBA / BGRA texture back as RGBA (bounded wait).
+fn read_rgba8(
+    ctx: &GpuContext,
+    tex: &wgpu::Texture,
+    format: wgpu::TextureFormat,
+) -> Result<RgbaImage, GpuError> {
+    let device = ctx.device();
+    let (buffer, padded) = copy_for_readback(ctx, tex);
     let (tx, rx) = std::sync::mpsc::channel();
     buffer.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
@@ -2183,26 +2260,38 @@ fn read_rgba8(
     rx.recv_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| GpuError::Readback(format!("map: {e}")))?
         .map_err(|e| GpuError::Readback(format!("map: {e:?}")))?;
+    let image = {
+        let mapped = buffer
+            .get_mapped_range(..)
+            .map_err(|e| GpuError::Readback(format!("get_mapped_range: {e:?}")))?;
+        unpack_rgba8(tex, format, padded, &mapped)
+    };
+    buffer.unmap();
+    image
+}
+
+fn unpack_rgba8(
+    tex: &wgpu::Texture,
+    format: wgpu::TextureFormat,
+    padded: usize,
+    mapped: &[u8],
+) -> Result<RgbaImage, GpuError> {
+    let (w, h) = (tex.width(), tex.height());
+    let row = w as usize * 4;
     let bgra = matches!(
         format,
         wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
     );
     let mut out = Vec::with_capacity(row * h as usize);
-    {
-        let mapped = buffer
-            .get_mapped_range(..)
-            .map_err(|e| GpuError::Readback(format!("get_mapped_range: {e:?}")))?;
-        for y in 0..h as usize {
-            for p in mapped[y * padded..y * padded + row].chunks_exact(4) {
-                if bgra {
-                    out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
-                } else {
-                    out.extend_from_slice(p);
-                }
+    for y in 0..h as usize {
+        for p in mapped[y * padded..y * padded + row].chunks_exact(4) {
+            if bgra {
+                out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+            } else {
+                out.extend_from_slice(p);
             }
         }
     }
-    buffer.unmap();
     RgbaImage::from_rgba(w, h, out).ok_or_else(|| GpuError::Readback("image size".into()))
 }
 

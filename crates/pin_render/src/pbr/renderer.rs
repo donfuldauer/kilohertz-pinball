@@ -603,14 +603,18 @@ fn reflection_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// The "no probes" reflection bind group: a black 1×1×1 array texture.
+fn clustered(device: &wgpu::Device) -> bool {
+    device.limits().max_storage_buffers_per_shader_stage >= 2
+}
+
+/// GL treats single-layer D2 arrays as ordinary D2 textures.
 fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
         label: Some("pbr no probes"),
         size: wgpu::Extent3d {
             width: 1,
             height: 1,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: if clustered(device) { 1 } else { 2 },
         },
         mip_level_count: 1,
         sample_count: 1,
@@ -1046,7 +1050,16 @@ fn check_size(device: &wgpu::Device, width: u32, height: u32) -> Result<(), GpuE
 impl PbrRenderer {
     /// A renderer with `width`×`height` HDR and depth targets.
     pub fn new(ctx: &GpuContext, width: u32, height: u32) -> Result<PbrRenderer, GpuError> {
-        Self::build(ctx, width, height, FORWARD_SOURCE)
+        Self::build(
+            ctx,
+            width,
+            height,
+            if clustered(ctx.device()) {
+                FORWARD_SOURCE
+            } else {
+                super::FORWARD_GL_SOURCE
+            },
+        )
     }
 
     /// Like [`PbrRenderer::new`] but with `forward_source` as the forward
@@ -1102,41 +1115,45 @@ impl PbrRenderer {
             count: None,
         };
         let light_bytes = (MAX_LIGHTS * core::mem::size_of::<PointLight>()) as u64;
+        let mut entries = arrayvec::ArrayVec::from([
+            uniform(0, core::mem::size_of::<FrameUniform>() as u64),
+            uniform(1, light_bytes),
+            storage(2, 8),
+            storage(3, 4),
+            // Shadows (#96 KP-016): uniform, map, comparison sampler.
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(SHADOW_UNIFORM_BYTES),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+        ]);
+        if !clustered(device) {
+            entries.retain(|e| !matches!(e.binding, 2 | 3));
+        }
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pbr frame"),
-            entries: &[
-                uniform(0, core::mem::size_of::<FrameUniform>() as u64),
-                uniform(1, light_bytes),
-                storage(2, 8),
-                storage(3, 4),
-                // Shadows (#96 KP-016): uniform, map, comparison sampler.
-                wgpu::BindGroupLayoutEntry {
-                    binding: 4,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Buffer {
-                        ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
-                        min_binding_size: wgpu::BufferSize::new(SHADOW_UNIFORM_BYTES),
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 5,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Texture {
-                        sample_type: wgpu::TextureSampleType::Depth,
-                        view_dimension: wgpu::TextureViewDimension::D2,
-                        multisampled: false,
-                    },
-                    count: None,
-                },
-                wgpu::BindGroupLayoutEntry {
-                    binding: 6,
-                    visibility: wgpu::ShaderStages::FRAGMENT,
-                    ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
-                    count: None,
-                },
-            ],
+            entries: &entries,
         });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pbr draw"),
@@ -1178,8 +1195,16 @@ impl PbrRenderer {
             mapped_at_creation: false,
         });
         let clusters = DEFAULT_CLUSTER_DIMS.iter().product::<u32>() as u64;
-        let ranges_buffer = storage_buffer(device, "pbr cluster ranges", clusters * 8);
-        let indices_buffer = storage_buffer(device, "pbr cluster indices", clusters * 4 * 8);
+        // In the GL layout neither handle is bound or written. Reuse existing
+        // handles instead of creating unsupported storage buffers.
+        let (ranges_buffer, indices_buffer) = if clustered(device) {
+            (
+                storage_buffer(device, "pbr cluster ranges", clusters * 8),
+                storage_buffer(device, "pbr cluster indices", clusters * 4 * 8),
+            )
+        } else {
+            (frame_buffer.clone(), light_buffer.clone())
+        };
         let shadows = ShadowResources::new(device);
         let frame_bind = Self::frame_bind_group(
             device,
@@ -1240,39 +1265,43 @@ impl PbrRenderer {
         indices: &wgpu::Buffer,
         shadows: &ShadowResources,
     ) -> wgpu::BindGroup {
+        let mut entries = arrayvec::ArrayVec::from([
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: lights.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: ranges.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: indices.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: shadows.buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(shadows.bound_view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::Sampler(&shadows.sampler),
+            },
+        ]);
+        if !clustered(device) {
+            entries.retain(|e| !matches!(e.binding, 2 | 3));
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pbr frame"),
             layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: lights.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: ranges.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: indices.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 4,
-                    resource: shadows.buffer.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 5,
-                    resource: wgpu::BindingResource::TextureView(shadows.bound_view()),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 6,
-                    resource: wgpu::BindingResource::Sampler(&shadows.sampler),
-                },
-            ],
+            entries: &entries,
         })
     }
 
@@ -1923,16 +1952,22 @@ impl PbrRenderer {
             self.grid = Some(ClusterGrid::for_camera(camera));
         }
         let grid = self.grid.as_ref().expect("grid");
-        assign_lights(
-            grid,
-            &camera.view,
-            self.light_list.as_slice(),
-            &mut self.assignment,
-        );
+        if clustered(&self.device) {
+            assign_lights(
+                grid,
+                &camera.view,
+                self.light_list.as_slice(),
+                &mut self.assignment,
+            );
+        }
         let dims = grid.dims();
         let cluster_params = [grid.near(), grid.far(), grid.slice_scale(), 0.0];
-        self.stats.max_cluster_lights = self.assignment.max_count();
-        self.upload_clusters();
+        if clustered(&self.device) {
+            self.stats.max_cluster_lights = self.assignment.max_count();
+            self.upload_clusters();
+        } else {
+            self.stats.max_cluster_lights = self.stats.frame_lights;
+        }
 
         let env = frame.environment;
         let v4 = |c: [f32; 3]| {

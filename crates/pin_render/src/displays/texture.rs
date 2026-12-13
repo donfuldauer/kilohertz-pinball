@@ -167,7 +167,7 @@ fn check_backglass_images(desc: &BackglassDesc, max: u32) -> Result<(), GpuError
 /// (every intermediate stays below `2.5 * D`, within `u32` for sides up to
 /// 32 768). All arithmetic on bytes is integer, so the result is the same
 /// on every adapter.
-const MIP_WGSL: &str = r#"
+pub(crate) const MIP_WGSL: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 
 @vertex
@@ -238,7 +238,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 /// hardware and is averaged as stored. Each axis is normalised by its own
 /// divisor before the two are combined, so no sum grows beyond the
 /// texel range.
-const MIP_LINEAR_WGSL: &str = r#"
+pub(crate) const MIP_LINEAR_WGSL: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 
 @vertex

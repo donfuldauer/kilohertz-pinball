@@ -68,6 +68,7 @@ mod routing;
 mod scene;
 mod score;
 mod texture;
+pub(crate) use texture::{MIP_LINEAR_WGSL, MIP_WGSL};
 
 #[cfg(test)]
 mod tests;

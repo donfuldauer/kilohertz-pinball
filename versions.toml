@@ -62,7 +62,8 @@ sdl3 = ["build-from-source-static", "raw-window-handle"]
 mlua = ["lua54", "vendored"]
 serde = ["derive"]
 wasmi = ["std", "validate", "auto-dispatch", "deterministic"]  # with default-features = false
-# wgpu: default features (dx12, metal, vulkan, gles, wgsl, ...); DX12 shader compiler Auto falls back to FXC.
+# Native features. wasm32 selects webgpu or webgl with std and wgsl (D43).
+wgpu = ["std", "wgsl", "dx12", "metal", "vulkan", "gles", "parking_lot"]
 
 [notes]
 sdl3_build = """

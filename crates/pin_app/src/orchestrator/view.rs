@@ -103,3 +103,15 @@ pub use scene::{
 
 /// Column-major 4×4 (`m[column][row]`), as `pin_render::pbr::math`.
 pub type Mat4 = [[f32; 4]; 4];
+
+/// Radius of a built-in ball profile (index into
+/// `pin_core::profiles::BUILTIN_PROFILE_NAMES`), or the standard 27 mm ball's
+/// radius for unknown ids.
+pub fn default_ball_radius(id: pin_core::ProfileId) -> f32 {
+    pin_core::profiles::builtin_profiles()
+        .nth(id.index())
+        .map_or(0.0135, |p| p.radius_m())
+}
+
+/// Colour of flipper bats in the debug view.
+pub const FLIPPER_LINE_COLOR: [f32; 4] = [0.95, 0.95, 0.3, 1.0];

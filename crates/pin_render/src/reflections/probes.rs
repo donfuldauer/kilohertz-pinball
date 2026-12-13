@@ -151,7 +151,13 @@ impl OctahedralProbes {
         let face_size = wgpu::Extent3d {
             width: CUBE_FACE_RESOLUTION,
             height: CUBE_FACE_RESOLUTION,
-            depth_or_array_layers: 6,
+            // GL infers Cube for six square layers, but remap samples a
+            // D2Array. The spare layer is never captured or sampled.
+            depth_or_array_layers: if ctx.adapter_info().backend == wgpu::Backend::Gl {
+                7
+            } else {
+                6
+            },
         };
         let faces = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("probe faces"),
@@ -293,7 +299,7 @@ impl OctahedralProbes {
             multiview_mask: None,
             cache: None,
         });
-        if let Some(e) = pollster::block_on(scope.pop()) {
+        if let Some(e) = crate::gpu::pop_scope(scope, "reflections") {
             return Err(GpuError::InvalidArgument(format!(
                 "probe shaders/pipelines: {e}"
             )));
@@ -483,7 +489,11 @@ impl EnvironmentReflections {
             size: wgpu::Extent3d {
                 width: 1,
                 height: 1,
-                depth_or_array_layers: 1,
+                depth_or_array_layers: if ctx.adapter_info().backend == wgpu::Backend::Gl {
+                    2
+                } else {
+                    1
+                },
             },
             mip_level_count: 1,
             sample_count: 1,

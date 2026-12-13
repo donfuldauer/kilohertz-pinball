@@ -319,7 +319,7 @@ impl Scopes {
         let [v, o, i] = self.0.take().expect("scopes popped once");
         let mut first = None;
         for g in [i, o, v] {
-            if let Some(e) = pollster::block_on(g.pop()) {
+            if let Some(e) = crate::gpu::pop_scope(g, "raytrace") {
                 first.get_or_insert_with(|| e.to_string());
             }
         }
