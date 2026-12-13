@@ -56,6 +56,37 @@ impl Finishes {
             return;
         }
         let name = m.name.as_str();
+        // The generated VUK annulus is wound in inner/outer pairs.
+        // Roll its shading normals across the 3 mm strip so moving the
+        // camera catches a narrow chrome glint on either edge. Do not
+        // alter the capture radius, the silhouette or the flush height.
+        if material == "chrome"
+            && name.starts_with("visual:mech:")
+            && name.ends_with("#rim")
+            && m.positions.len().is_multiple_of(2)
+            && m.positions.chunks_exact(2).all(|pair| {
+                let [a, b] = [pair[0], pair[1]];
+                a[2] == b[2] && ((b[0] - a[0]).hypot(b[1] - a[1]) - 0.003).abs() < 1e-5
+            })
+        {
+            for (pair, normals) in m
+                .positions
+                .chunks_exact(2)
+                .zip(m.normals.chunks_exact_mut(2))
+            {
+                let [a, b] = [pair[0], pair[1]];
+                let dx = b[0] - a[0];
+                let dy = b[1] - a[1];
+                let k = 0.6 / dx.hypot(dy);
+                normals[0] = [-k * dx, -k * dy, 0.8];
+                normals[1] = [k * dx, k * dy, 0.8];
+            }
+            p.base_color = [0.89, 0.92, 0.99, 1.0];
+            p.metallic = 0.64;
+            p.roughness = 0.19;
+            p.clearcoat = 0.36;
+            return;
+        }
         let print = match material {
             "plastic_translucent" if name.starts_with("visual:mech:") && name.ends_with("#cap") => {
                 Print::Bumper
