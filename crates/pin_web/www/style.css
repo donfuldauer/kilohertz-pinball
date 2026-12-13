@@ -56,7 +56,8 @@ summary{cursor:pointer;min-height:36px}
 #mappings{display:grid;gap:6px}
 .dialog-footer{margin-top:12px}
 .dialog-footer button{flex:1}
-@media(max-width:850px),(max-height:550px),(pointer:coarse){
+@media(max-width:850px),(max-height:550px),(pointer:coarse),
+ (orientation:landscape) and (max-width:1280px){
  :root{--x:max(14px,env(safe-area-inset-left),env(safe-area-inset-right));--y:max(12px,env(safe-area-inset-top));--bottom:max(14px,env(safe-area-inset-bottom))}
  .controls button{padding:0;width:44px}
  .controls span,#pads kbd,#play kbd,h1 span,.label{display:none}
@@ -93,6 +94,8 @@ summary{cursor:pointer;min-height:36px}
 /* The Close Playfield view brings the flippers to the bottom centre.
    Keep the plunger on the right, below the backglass inset. */
 @media(orientation:landscape){
+ #start{left:var(--x);width:min(25vw,220px);transform:none}
+ #play{width:100%;padding:0 8px;font-size:clamp(.88rem,2.4vw,1.13rem);gap:12px}
  #pads [data-pad=launch]{position:absolute;right:0;bottom:56px}
 }
 @media(orientation:landscape) and (max-height:379px) and (min-width:480px){

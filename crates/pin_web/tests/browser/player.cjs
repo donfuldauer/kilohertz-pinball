@@ -36,6 +36,11 @@ async function enter(page,url,mode) {
   assert.equal(ready.mode,mode);
   assert.ok(ready.frame>0,ready.lastError);
   console.log(mode,'first present',ready.loadMs,'ms',ready.memory,'bytes');
+  const {width,height}=page.viewportSize();
+  if(width>=height){
+    const play=await page.locator('#play').boundingBox();
+    assert.ok(play.x+play.width<=width*.35,'Start game clears the playfield');
+  }
 }
 
 async function replay(page,mode) {
