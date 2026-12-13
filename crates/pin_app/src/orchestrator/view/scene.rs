@@ -1003,6 +1003,20 @@ fn cabinet_draws(
         };
         let (part, axis, _) = part_of(&m.name);
         let mut material = m.material;
+        // The stock stainless hand rest is polished brighter than the
+        // side channels. Preserve custom tints, wood and authored GLBs.
+        if m.name == "cabinet.lockdown_bar"
+            && visuals.parts.generated_cabinet
+            && m.base_color_image.is_none()
+            && material.metallic > 0.75
+            && visuals
+                .cabinet_geometry
+                .as_ref()
+                .is_some_and(|g| g.trim.rail_colour == "#c0c0c0")
+            && !dressing::period::active(&visuals.cabinet_meshes)
+        {
+            material.base_color[..3].copy_from_slice(&[0.76, 0.82, 0.89]);
+        }
         if matches!(part, CabinetPart::StartButton | CabinetPart::ActionButton) {
             material.lamp_emissive = LIT_BUTTON_EMISSIVE;
         }
