@@ -40,6 +40,12 @@ impl Band {
     fn music(&mut self, show: Show, sample: usize, intro: bool) -> [f32; 2] {
         // Different tempi, progressions, pulse shapes and accent maps.
         let (stride, roots, riff, accent) = match show {
+            Show::Dive => (
+                3600,
+                [29, 36, 34, 32, 29, 32, 36, 39],
+                [19, 15, 7, 12, 22, 19, 14, 7],
+                0b0100_0001_0001_0101,
+            ),
             Show::Post => (
                 3000,
                 [31, 34, 36, 38, 31, 29, 34, 33],
@@ -94,6 +100,7 @@ impl Band {
         let bell = wave(p + 0.22 * (1. - local(2)) * wave(p * 2.01));
         let lead = match show {
             Show::Circuit => 0.65 * wave(p) + 0.25 * wave(p * 3.) + 0.1 * wave(p * 5.),
+            Show::Dive => 0.71 * wave(p) + 0.29 * wave(p * 2.003 + wave(p * 0.007)),
             Show::Flight => 0.7 * bell + 0.3 * wave(p * 2.),
             _ => bell,
         };
@@ -133,11 +140,25 @@ impl Band {
         let hiss = self.hiss();
         let wave = |p| self.tone(p);
         let freq = match show {
+            Show::Dive => 349.228,
             Show::Flight => 293.665,
             Show::Circuit => 220.,
             _ => 261.626,
         };
         match name {
+            "sfx_pass" if show == Show::Dive => {
+                let sonar = |t: f32| {
+                    if t < 0. {
+                        return 0.;
+                    }
+                    let d = libm::expf(-9. * t);
+                    0.41 * d * wave(t * 1032. - 1.8 * d)
+                };
+                [
+                    sonar(t) + 0.37 * sonar(t - 0.28),
+                    0.64 * sonar(t) + 0.63 * sonar(t - 0.24),
+                ]
+            }
             "sfx_click" => {
                 let d = (1. - x) * (1. - x);
                 [(0.43 * hiss + 0.28 * wave(t * 270.) + 0.21 * wave(t * 818.)) * d * d * d; 2]
@@ -200,6 +221,7 @@ pub(super) fn render(show: Show, name: &str) -> Result<Vec<u8>, hound::Error> {
         "music_theme" => {
             128 * match show {
                 Show::Circuit => 2400,
+                Show::Dive => 3600,
                 Show::Flight => 3000,
                 _ => 2880,
             }
@@ -214,7 +236,7 @@ pub(super) fn render(show: Show, name: &str) -> Result<Vec<u8>, hound::Error> {
         "music_post" => 128 * 3000,
         _ => RATE * 4 / 5,
     };
-    let stereo = show == Show::Flight;
+    let stereo = matches!(show, Show::Flight | Show::Dive);
     let spec = hound::WavSpec {
         channels: if stereo { 2 } else { 1 },
         sample_rate: RATE as u32,

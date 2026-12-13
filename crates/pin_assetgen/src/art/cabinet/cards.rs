@@ -68,6 +68,15 @@ fn edition(title: &str, motif: &str) -> Option<Card> {
             ],
             rules: ["SHOOT IN ORDER", "DEPOT LINE POST", "DELIVER THE MAIL"],
         },
+        ("DEEP CURRENT", "deep_current") => Card {
+            spot: [12, 88, 102],
+            awards: [
+                ("TOWER", "1K - 4K"),
+                ("CORAL BELL", "2,500"),
+                ("ALL THREE", "+25,000"),
+            ],
+            rules: ["ACTION OPENS GATE", "SHOOT CENTRE", "FLIP IN THE DEEP"],
+        },
         ("GREY BOX", "geometric") => Card {
             spot: [150, 35, 62],
             awards: [("RAMP", "10,000"), ("VUK", "2,500"), ("DROP TARGET", "750")],
@@ -162,7 +171,28 @@ pub(super) fn proof(img: &mut Image, title: &str, motif: &str, score: bool, p: P
     for y in [33, 92] {
         img.fill_rect(7, y, w - 7, y + 1, INK, 255);
     }
-    let heading = if score { "FREE PLAY" } else { title };
+    // Reproduce the printed tariff. Credits are not consumed in free play.
+    let heading = if !score {
+        title
+    } else {
+        match motif {
+            "penny_fair" => "1 CENT",
+            "bell_garden" => "10 CENTS",
+            "solar_relay" => "25 CENTS",
+            "night_post" => "50 CENTS",
+            _ => "FREE PLAY",
+        }
+    };
+    if matches!(motif, "penny_fair" | "bell_garden") {
+        for (margin, ink) in [(2, [157, 109, 44]), (4, spot)] {
+            for y in [margin, h - margin - 1] {
+                img.fill_rect(margin, y, w - margin, y + 1, ink, 255);
+            }
+            for x in [margin, w - margin - 1] {
+                img.fill_rect(x, margin, x + 1, h - margin, ink, 255);
+            }
+        }
+    }
     type_line(img, heading, 12, 11, PAPER);
     let tag = if score { "3 BALLS" } else { "RULES" };
     let right = |t: &str| w - 12 - width(t);
@@ -198,6 +228,11 @@ mod tests {
             ("APEX CIRCUIT", "circuit"),
             ("SKY DECK", "dots"),
             ("FEATURE LAB", "atomic"),
+            ("DEEP CURRENT", "deep_current"),
+            ("PENNY FAIR", "penny_fair"),
+            ("SOLAR RELAY", "solar_relay"),
+            ("NIGHT POST", "night_post"),
+            ("BELL GARDEN", "bell_garden"),
             ("GREY BOX", "geometric"),
         ] {
             let card = edition(title, motif).unwrap();

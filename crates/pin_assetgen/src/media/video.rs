@@ -9,7 +9,7 @@ use std::io;
 type Color = [u8; 3];
 
 pub(super) fn render(show: Show, name: &str) -> io::Result<Vec<u8>> {
-    let lcd = show == Show::Flight;
+    let lcd = matches!(show, Show::Flight | Show::Dive);
     let (w, h, fps) = if lcd {
         (320u32, 180u32, 15u32)
     } else {
@@ -29,6 +29,7 @@ pub(super) fn render(show: Show, name: &str) -> io::Result<Vec<u8>> {
         let mut image = Image::new(w, h, if lcd { ColorType::Rgb } else { ColorType::Gray });
         let phase = frame as f32 / count as f32;
         match show {
+            Show::Dive => dive(&mut image, name, phase),
             Show::Flight => flight(&mut image, name, phase),
             Show::Circuit => race(&mut image, name, phase),
             Show::Lab => robot(&mut image, name, phase),
@@ -357,5 +358,84 @@ fn robot(img: &mut Image, name: &str, t: f32) {
         let z = sin(t * k + u as f32 / 19.);
         img.blend(u, 3 + (z * 1.7) as i64, [106; 3], 255);
         img.blend(u, 29 - (z * 1.7) as i64, [106; 3], 255);
+    }
+}
+
+// Searchlight traversing a parallax reef. The sonar beam and fish wrap on
+// exact periods, so the persistent score glass has a seamless orbit.
+fn dive(img: &mut Image, name: &str, t: f32) {
+    let gold = [255, 202, 94];
+    let sea = [45, 232, 219];
+    let ink = [5, 15, 43];
+    let red = [255, 92, 48];
+    let accent = match name {
+        "mode" => red,
+        "award" => gold,
+        _ => sea,
+    };
+    for y in 0..180 {
+        let f = ((180 - y) * 88 / 180) as u8;
+        fill(img, (0, y), (187, y), [3, 15 + f, 44 + f]);
+    }
+    for i in 0..11 {
+        let x = i * 21 + (14. * sin(t + i as f32 * 0.02)) as i64;
+        triangle(img, [(x, 0), (x + 3, 0), (x - 33, 121)], [5, 64, 93]);
+    }
+    for i in 0..19 {
+        let x = (i * 71 + (230. * t) as i64) % 230 - 20;
+        let y = 22 + i * 19 % 108 + (4. * sin(2. * t + i as f32)) as i64;
+        triangle(
+            img,
+            [(x - 9, y - 3), (x + 3, y), (x - 9, y + 3)],
+            [4, 30, 60],
+        );
+        triangle(img, [(x - 5, y), (x, y - 3), (x + 7, y)], [35, 126, 138]);
+    }
+    let x = 82 + (22. * sin(t)) as i64;
+    let y = 88 + (17. * sin(2. * t)) as i64;
+    let aim = (y as f32 + 38. * sin(t + 0.21)) as i64;
+    triangle(
+        img,
+        [(x + 28, y), (188, aim - 19), (188, aim + 18)],
+        [71, 142, 140],
+    );
+    for i in 0..26 {
+        let u = (t * 2. + i as f32 / 26.).fract();
+        let px = x - 35 - (62. * u) as i64;
+        let py = y - (75. * u * u) as i64 + i % 6;
+        img.circle(px, py, 1 + i % 4, 1, sea, 180);
+    }
+    for i in 0..3 {
+        let r = 15 + ((3. * t + i as f32).rem_euclid(3.) * 26.) as i64;
+        img.circle(x + 24, y, r, 1, accent, 130);
+    }
+    fill(img, (x - 9, y - 27), (x + 4, y - 15), ink);
+    fill(img, (x - 5, y - 32), (x - 3, y - 26), gold);
+    fill(img, (x - 5, y - 33), (x + 3, y - 31), accent);
+    triangle(img, [(x - 43, y - 18), (x - 14, y), (x - 43, y + 18)], ink);
+    for (r, c) in [(20, ink), (17, red), (14, gold)] {
+        for i in -14..15 {
+            img.circle(x + i, y, r, 0, c, 255);
+        }
+    }
+    fill(img, (x - 27, y + 7), (x + 27, y + 12), red);
+    for h in [-14, 0, 14] {
+        img.circle(x + h, y, 7, 0, ink, 255);
+        img.circle(x + h, y, 4, 0, sea, 255);
+        img.circle(x + h + 1, y - 2, 2, 0, [255; 3], 255);
+    }
+    for i in 0..22 {
+        let px = (i * 49 - (t * 220.) as i64).rem_euclid(220) - 14;
+        let py = 146 + i * 11 % 32;
+        triangle(img, [(px - 19, 180), (px, py), (px + 26, 180)], ink);
+        line(img, (px - 8, py + 12), (px, py), accent);
+    }
+    fill(img, (185, 0), (319, 179), ink);
+    for x in [4, 182, 188, 316] {
+        line(img, (x, 4), (x, 175), accent);
+    }
+    for y in [4, 175] {
+        line(img, (4, y), (182, y), accent);
+        line(img, (188, y), (316, y), accent);
     }
 }

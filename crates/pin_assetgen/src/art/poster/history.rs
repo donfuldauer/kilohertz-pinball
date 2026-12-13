@@ -306,6 +306,70 @@ impl Plate {
         self.rect(p.dark, 143, 338, 226, 35);
         self.rect(p.spot, 153, 344, 206, 8);
     }
+    fn reef(&mut self) {
+        let p = self.pal;
+        // Curved bathymetry contours, brass sonar fittings and striped fish.
+        for side in [-1, 1] {
+            let x = |u: i64| 246 + side * u;
+            for i in 0..11 {
+                let mut path = Vec::new();
+                for v in 0..57 {
+                    let d = libm::sin(v as f64 * 0.17 + i as f64 * 0.18);
+                    path.push((x(86 + 6 * i + (d * 13.) as i64), 247 + v * 10));
+                }
+                self.line(
+                    if i % 3 == 1 {
+                        mix(p.key, p.dark, 165)
+                    } else {
+                        p.shade
+                    },
+                    1,
+                    &path,
+                );
+            }
+            for i in 0..25 {
+                let y = 492 + (i * 47) % 281;
+                let px = x(55 + (i * 67) % 81);
+                self.img.circle(px, y, 3 + i % 7, 1, p.key, 135);
+            }
+            for i in 0..4 {
+                let y = 790 + i * 15;
+                self.line(
+                    if i % 2 == 0 { p.key } else { p.spot },
+                    4,
+                    &[(x(47), y), (x(90), y - 21), (x(124), y - 17)],
+                );
+            }
+            for i in 0..3 {
+                let y = 704 + i * 25;
+                let u = 69 + i * 18;
+                self.poly(
+                    p.spot,
+                    &[(x(u + 19), y), (x(u + 36), y - 12), (x(u + 36), y + 10)],
+                );
+                self.ellipse(p.light, x(u), y, 23, 10);
+                for j in [-3, 8] {
+                    self.line(p.spot, 5, &[(x(u + j), y - 8), (x(u + j + 3), y + 8)]);
+                }
+                self.disc(p.dark, x(u - 13), y, 3);
+            }
+        }
+        for (x, y) in [(154, 636), (246, 558), (338, 636)] {
+            for i in 0..24 {
+                let t = i as f64 / 24.;
+                self.line(
+                    if i % 3 == 0 { p.spot } else { p.key },
+                    3,
+                    &[radial(x, y, 45, t), radial(x, y, 55, t)],
+                );
+            }
+            self.emblem(x, y, 44);
+        }
+        self.caption("BONUS", 246, 636, 2, p.light, p.dark);
+        self.caption("25K", 246, 657, 2, p.key, p.dark);
+        self.emblem(246, 280, 46);
+    }
+
     pub(super) fn vignette(&mut self, era: Era) {
         match era {
             Era::Fair => self.fairground(),
@@ -470,6 +534,7 @@ impl Plate {
                         [70, 30, 346, 199],
                         255,
                     );
+                    self.reef();
                     for s in [-1, 1] {
                         let x = 235 + s * 185;
                         for i in 0..13 {

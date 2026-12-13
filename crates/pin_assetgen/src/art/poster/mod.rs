@@ -206,6 +206,19 @@ impl Print {
         p.rect(p.pal.dark, 0, 0, 512, 104);
         p.wordmark(self, title);
         let h = bottom - top;
+        if matches!(self, Self::Historical(Era::Ocean)) {
+            // The centre of the submerged playfield remains visible between
+            // the funnel walls, even at a shallow playing angle.
+            let x = w * 128 / 512;
+            let width = w * 236 / 512;
+            let y = i64::from(img.height) * 465 / 1070;
+            let h = width * 100 / 512;
+            stamp(img, &p.img, [0, 6, 512, 100], [x, y, width, h], 255);
+            for r in [y, y + h - 2] {
+                img.fill_rect(x, r, x + width, r + 2, p.pal.key, 255);
+            }
+            return;
+        }
         stamp(
             img,
             &p.img,

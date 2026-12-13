@@ -1,0 +1,103 @@
+# Deep Current. Millimetres from the front left edge.
+schema_version = 1
+
+[playfield]
+width = 514.0
+length = 1070.0
+wall_height = 36.0
+
+# Arched head and 44 mm shooter lane. Keep at least a ball clear of the turn.
+
+[[walls]]
+points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+material = "wood"
+closed = true
+
+[[walls]]
+points = [[470.0, 0.0], [470.0, 883.0]]
+material = "wood"
+
+[[walls]]
+points = [[0.0, 906.0], [28.0, 970.0], [81.0, 1025.0], [155.0, 1055.0], [235.0, 1070.0], [339.0, 1055.0], [423.0, 1025.0], [480.0, 976.0], [514.0, 902.0]]
+material = "wood"
+
+# Return wing takes the plunge away from the left rail into the scoring field.
+
+[[walls]]
+points = [[0.0, 895.0], [72.0, 811.0]]
+material = "wood"
+
+# The lower guides stop at the pivot shoulders. The apron rails lead
+# the centre drain into the trough beneath the bats.
+
+[[walls]]
+points = [[0.0, 388.0], [155.0, 172.0]]
+material = "wood"
+
+[[walls]]
+points = [[470.0, 388.0], [315.0, 172.0]]
+material = "wood"
+
+[[walls]]
+points = [[160.0, 150.0], [175.0, 10.0]]
+material = "wood"
+
+[[walls]]
+points = [[310.0, 150.0], [295.0, 10.0]]
+material = "wood"
+
+# Three-sided diving bell. Wall 8 is the solenoid-operated entrance.
+[[walls]]
+points = [[213.0, 287.0], [279.0, 287.0]]
+material = "steel"
+
+[[walls]]
+points = [[213.0, 287.0], [213.0, 353.0], [279.0, 353.0], [279.0, 287.0]]
+material = "steel"
+
+# The far end of the lower floor is 95.2 mm below its near edge.
+[[decks]]
+layer = 1
+z = -44.0
+slope_y = -0.17
+window = true
+outline = [[82.0, 270.0], [410.0, 270.0], [410.0, 830.0], [82.0, 830.0]]
+material = "wood"
+
+[[posts]]
+position = [56.0, 630.0]
+radius = 9.0
+rubber = true
+
+[[posts]]
+position = [414.0, 630.0]
+radius = 9.0
+rubber = true
+
+[[posts]]
+position = [56.0, 765.0]
+radius = 9.0
+rubber = true
+
+[[posts]]
+position = [416.0, 765.0]
+radius = 9.0
+rubber = true
+
+[[inserts]]
+lamp = "dive"
+position = [246.0, 242.0]
+shape = "circle"
+size = 23.0
+
+[[inserts]]
+lamp = "port"
+position = [63.0, 526.0]
+shape = "circle"
+size = 23.0
+
+[[inserts]]
+lamp = "starboard"
+position = [427.0, 526.0]
+shape = "circle"
+size = 23.0

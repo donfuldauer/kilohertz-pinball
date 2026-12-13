@@ -20,6 +20,7 @@ enum Show {
     Post,
     Circuit,
     Flight,
+    Dive,
     Lab,
 }
 
@@ -31,6 +32,7 @@ impl Show {
             Self::Solar => "media/solar_relay",
             Self::Post => "media/night_post",
             Self::Circuit => "media/apex_circuit",
+            Self::Dive => "media/deep_current",
             Self::Flight => "media/sky_deck",
             Self::Lab => "media/feature_lab",
         }
@@ -63,7 +65,7 @@ fn synthesize(show: Show) -> io::Result<Reel> {
         files.push((track, data));
     }
     // Physical tally, reels and segment displays have no video controller.
-    if matches!(show, Show::Flight | Show::Circuit | Show::Lab) {
+    if matches!(show, Show::Dive | Show::Flight | Show::Circuit | Show::Lab) {
         for name in ["intro", "mode", "award"] {
             files.push((name, video::render(show, name)?));
         }
@@ -75,9 +77,9 @@ fn synthesize(show: Show) -> io::Result<Reel> {
 /// This is also available to legacy builders using `generate_kit` without
 /// a layout. No paths from the manifest are used for writing files.
 pub fn write_scene_media(table: &TableManifest, out: &Path) -> io::Result<()> {
-    // Rendering is CPU-only and deterministic. Keep at most seven finished
+    // Rendering is CPU-only and deterministic. Keep at most eight finished
     // reels so repeated bundle builds in one process don't re-encode video.
-    static REELS: [OnceLock<Reel>; 7] = [const { OnceLock::new() }; 7];
+    static REELS: [OnceLock<Reel>; 8] = [const { OnceLock::new() }; 8];
     for (i, show) in [
         Show::Fair,
         Show::Relay,
@@ -85,6 +87,7 @@ pub fn write_scene_media(table: &TableManifest, out: &Path) -> io::Result<()> {
         Show::Post,
         Show::Circuit,
         Show::Flight,
+        Show::Dive,
         Show::Lab,
     ]
     .into_iter()

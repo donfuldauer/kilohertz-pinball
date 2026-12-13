@@ -1113,6 +1113,7 @@ jobs:
               --test captive_ball_publish
               --test coil_energised_snapshot
               --test collider_material_extra
+              --test deep_current
               --test feel_mechs
               --test generations
               --test glass_height

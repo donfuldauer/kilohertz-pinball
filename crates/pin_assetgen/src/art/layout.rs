@@ -921,6 +921,8 @@ pub fn playfield_from_layout(
             _ => ["", "", ""],
         };
         let caption = match (ins.lamp.as_str(), labels[0].is_empty()) {
+            ("starboard", _) if motif == "deep_current" => "R",
+            ("port", _) if motif == "deep_current" => "L",
             ("lamp01", false) => labels[0],
             ("lamp02", false) => labels[1],
             ("lamp03", false) => labels[2],

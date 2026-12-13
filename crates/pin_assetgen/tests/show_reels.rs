@@ -52,12 +52,17 @@ fn check_audio(path: &Path, lcd: bool) {
 fn every_scene_resolves_and_has_changing_frames_and_audible_pcm() {
     let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("reel-{}", std::process::id()));
     let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
-    for name in ["apex_circuit", "feature_lab", "sky_deck"] {
+    for name in [
+        "apex_circuit",
+        "feature_lab",
+        "sky_deck",
+        "generations/deep_current",
+    ] {
         let src = tables.join(name);
         let mut table =
             TableManifest::from_toml_str(&fs::read_to_string(src.join("table.toml")).unwrap())
                 .unwrap();
-        let lcd = name == "sky_deck";
+        let lcd = matches!(name, "sky_deck" | "generations/deep_current");
         write_scene_media(&table, &dir).unwrap();
         let mut sounds = BTreeSet::new();
         let mut clips = BTreeSet::new();
