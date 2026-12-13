@@ -623,7 +623,11 @@ impl Plate {
                         // in the layout pass, including Depot below the skyline.
                         for (x, code) in [100, 235, 370].into_iter().zip(["1X", "3X", "5X"]) {
                             self.emblem(x, 301, 57);
-                            self.caption(code, x, 301, 2, p.light, p.dark);
+                            // The caps project up the table across each dial.
+                            // Hang the multiplier plaque below its rubber foot.
+                            self.img.fill_rect(x - 22, 354, x + 22, 382, p.key, 255);
+                            self.img.fill_rect(x - 20, 356, x + 20, 380, p.dark, 255);
+                            self.caption(code, x, 368, 3, p.light, p.dark);
                         }
                     }
                     if era == Era::Post {
