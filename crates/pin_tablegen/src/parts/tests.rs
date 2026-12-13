@@ -768,7 +768,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
         (
             "sky_deck",
             (182_528, 0x409e_bcfd_5007_4519),
-            Some((20_231, 0xc4a8_b50f_2a45_c626)),
+            Some((20_362, 0x387b_2184_b186_22df)),
         ),
         // The bundle's table.toml also has the backbox's entries.
         ("feature_lab", (66_324, 0xf542_ab00_03fc_22e3), None),

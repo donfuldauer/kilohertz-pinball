@@ -22,6 +22,11 @@ with a 514 × 1070 mm main playfield.
   opposite directions meet on the rail or bridge. Balls on the main deck
   can pass underneath independently. The left guide bends in by 2 mm
   just above the entry to steer descending shots towards the left bat.
+  The chrome runner pair uses 2.5 mm diameter rods on 13 mm centres.
+  The `wire_rails` drawing follows both physical rail curves of
+  `ramp_wire`. Its 1.25 mm radius keeps a descending ball visibly seated
+  without excessive overlap at the landing. The contact curves, gauge
+  and ball dynamics are independent of this visual setting.
 
 The outer guard turns parallel to the right return 41 mm above its entrance.
 The return runs single file between the back of the sling and the

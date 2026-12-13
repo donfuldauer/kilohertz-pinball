@@ -288,7 +288,7 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 20231 c4a8b50f2a45c626
+sky_deck table.toml 20362 387b2184b18622df
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] dbdeb3804366ee25
 sky_deck node 2 decks[1] 6263a7881dd9e7d4

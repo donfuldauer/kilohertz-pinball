@@ -357,7 +357,16 @@ fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
             + l.ramps.len()
             + l.decks.len()
             + l.inserts.len();
-        assert_eq!(parts.len(), n + bulbs + bats + 2, "{name}");
+        let rods = usize::from(name == "sky_deck");
+        if rods == 1 {
+            let ramp = parts
+                .iter()
+                .find(|p| p.bind.as_deref() == Some("splines:ramp_wire"))
+                .unwrap();
+            assert_eq!(ramp.kind, PartKind::Wireform);
+            assert_eq!(ramp.fields.tube_radius, Some(1.25));
+        }
+        assert_eq!(parts.len(), n + bulbs + bats + 2 + rods, "{name}");
         for (kind, count) in [
             (PartKind::GiBulb, bulbs),
             (PartKind::FlipperBat, bats),

@@ -1117,3 +1117,13 @@ bus = "sfx"
 id = "sfx_final"
 file = "media/sky_deck/sfx_final.wav"
 bus = "sfx"
+
+# Draw 2.5 mm polished rods around the zero-thickness wire contacts. At
+# the landing, a falling ball can compress into the contact by 0.6 mm
+# before the solver lifts it back onto the rail (Standard game 15).
+[[parts]]
+id = "wire_rails"
+kind = "wireform"
+style = "wireform"
+bind = "splines:ramp_wire"
+overrides = { tube_radius = 1.25 }

@@ -78,7 +78,10 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
                         .as_deref()
                         .is_some_and(|b| b.strip_prefix("splines:").unwrap_or(b) == def.id)
             });
-            let sides = WireStyle::of(&def.id, wire).unwrap().tube_sides;
+            let style = WireStyle::of(&def.id, wire).unwrap();
+            let sides = style.tube_sides;
+            let radius = style.tube_radius;
+            assert!(radius <= 1.5e-3);
             assert_eq!(
                 m.positions.len() % (2 * sides),
                 0,
@@ -100,7 +103,23 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
                             / sides as f64
                     })
                     .collect();
+                // Check the reverse direction too. Every sampled physical
+                // contact must lie inside the tube, even on its polygon's
+                // flat side and between consecutive rings.
+                let apothem = radius * (std::f64::consts::PI / sides as f64).cos();
+                for &contact in line {
+                    let d = polyline_distance(&centres, contact);
+                    assert!(d < apothem, "{name}: {node} exposed contact on rail {rail}");
+                    worst = max_f64(worst, d);
+                }
                 for (i, c) in centres.iter().enumerate() {
+                    let start = (rail * rings + i) * sides;
+                    for &p in &m.positions[start..start + sides] {
+                        assert!(
+                            (pt(p).distance(*c) - radius).abs() < 1.0e-6,
+                            "{name}: {node} rail {rail}, ring {i} violates tube radius"
+                        );
+                    }
                     worst = max_f64(worst, polyline_distance(line, *c));
                     if i + 1 < centres.len() {
                         worst =
@@ -120,14 +139,15 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
                 .sum();
             eprintln!(
                 "{name}: `{node}` max centre-line deviation {:.4} mm, max vertex distance {:.4} mm \
-                 (tube 1.5 mm), {} vertices ({} rings × 2 rails × {sides} sides), layer {}",
+                 (tube {:.2} mm), {} vertices ({} rings × 2 rails × {sides} sides), layer {}",
                 worst * 1.0e3,
                 far * 1.0e3,
+                radius * 1.0e3,
                 m.positions.len(),
                 rings,
                 m.extras.collision_layer.unwrap_or(0)
             );
-            if worst > 0.5e-3 || far > 1.5e-3 + 0.5e-3 || owned > MAX_PART_VERTICES {
+            if worst > 0.5e-3 || far > radius + 0.5e-3 || owned > MAX_PART_VERTICES {
                 bad.push(format!("{name}: `{node}` {worst} {far} {owned}"));
             }
             if m.extras.collider || m.extras.collision_layer != Some(def.layer) {
