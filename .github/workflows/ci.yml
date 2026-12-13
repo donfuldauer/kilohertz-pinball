@@ -1099,6 +1099,7 @@ jobs:
               --test captive_ball_publish
               --test coil_energised_snapshot
               --test collider_material_extra
+              --test feel_mechs
               --test glass_height
               --test glass_lid
               --test kp032_attitude_gravity
