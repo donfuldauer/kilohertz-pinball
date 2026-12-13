@@ -18198,3 +18198,20 @@ ball back onto the tip and launches it through the shooter switch.
 **Alternatives.** A lane gate at the launch opening would block ordinary
 returns while leaving the lofts near the plunger possible. Extending
 the trough inside the shooter could collect a playable ball.
+
+### #277 KP-128 — Repeat the exit rig with the revised bot and deck discharge
+
+**Decision.** Keep the bumper and sling settings after rechecking the
+new approach to the moving flipper face and the lower discharge guide.
+
+**Rationale.** The earlier 100-game measurements predate those changes.
+Repeating `feel_mechs` with the revised Standard bot, seed 1 and the same
+ten-tick sampling rule recorded 8,279 bumper exits at median 2.47144 m/s
+and 3,006 sling exits at median 2.83285 m/s over 100 Grey Box games.
+Both remain inside 2.2–3.3 m/s. The independent flipper scenario also
+reproduced all 42 impacts per run over ten runs. The allocation guards
+passed for the flipper tick and 60,000 ticks each of Lua and Wasm.
+
+**Alternatives.** Reusing the earlier sample would miss the change in
+how the bot delivers the ball to these mechanisms. Retuning either
+mechanism would disturb already compliant speeds.
