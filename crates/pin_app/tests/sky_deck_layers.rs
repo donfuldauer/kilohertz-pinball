@@ -452,3 +452,54 @@ fn airborne_glo_ball_cannot_land_behind_either_orbit_rail() {
         }
     });
 }
+
+/// Expert 684, tick 163330. A Glo-Ball rolls back onto the bridge while
+/// steel is crossing in the other direction. The collision sends it around
+/// the lower edge of the bridge. A narrow return zone used to leave it on
+/// layer 2 above the layer-1 deck, and it fell through the floor in 216 ms.
+#[test]
+fn bridge_collision_keeps_the_returning_ball_on_the_deck() {
+    on_big_stack(|| {
+        let mut s = load();
+        let steel = s
+            .spawn_ball_on_layer(
+                "standard_steel",
+                2,
+                [0.2479743, 0.93177587, 0.078499995],
+                [0.0148655865, -0.0033870742, -6.6564315e-10],
+            )
+            .unwrap();
+        let mut ball = s.ball(steel).unwrap();
+        ball.angular_velocity_rad_s = [0.25089607, 1.1011544, -0.40163836];
+        assert!(s.set_ball_state(steel, &ball));
+        let glo = s
+            .spawn_ball_on_layer(
+                "uv_globall",
+                1,
+                [0.2908002, 0.9423933, 0.078499995],
+                [-3.3412898, -1.1432898, -1.430891e-10],
+            )
+            .unwrap();
+        let mut ball = s.ball(glo).unwrap();
+        ball.angular_velocity_rad_s = [-4.283486, -16.800318, -113.47508];
+        assert!(s.set_ball_state(glo, &ball));
+
+        let mut crossed = false;
+        let mut returned = false;
+        for _ in 0..4000 {
+            s.advance(1);
+            let b = s.ball(glo).expect("Glo-Ball lost at the bridge");
+            let [x, y, z] = b.position_m;
+            crossed |= b.layer == 2;
+            returned |= crossed && b.layer == 1 && x > 0.274;
+            if b.layer == 0 {
+                assert!(returned, "bypassed the upper deck: {b:?}");
+                assert!(y < 0.770, "fell through the deck: {b:?}");
+                healthy(&s);
+                return;
+            }
+            assert!(z > DECK_Z_MM * 0.001, "fell below the deck: {b:?}");
+        }
+        panic!("ball did not leave through the upper deck return");
+    });
+}
