@@ -17839,3 +17839,11 @@ instead of assuming peak torque throughout. A separate unloaded
 angular momentum check verifies that torque to 0.00001 N·m during
 both halves of the stroke. All 20 cradle pairs pass with worst
 error/tolerance 0.89, including the unchanged gravity and 2 m/s checks.
+
+## #442 KP-188 — Generate the entrance before playfield parts
+
+**Decision.** Prepare the backbox before main-table generation. Include its layer-zero entrance VUK in the ordinary parts pass and restore the authored transitions on merge.
+
+**Rationale.** The rim and cup now share the capture geometry and material kit of every other playfield VUK. Compare retained meshes individually because the additional parts necessarily change the binary. The integrated fixture refresh is coordinated with other generator changes.
+
+**Alternatives.** An app-only overlay would duplicate the geometry and leave exported bundles incomplete.

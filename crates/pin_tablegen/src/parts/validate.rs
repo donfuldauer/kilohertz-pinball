@@ -569,7 +569,7 @@ impl<'a> Ctx<'a> {
         let defaults = MechDefaults::default();
         let manifest = &self.table.manifest;
         for (i, def) in manifest.mechs.iter().enumerate() {
-            if def.id.starts_with(BACKBOX_PREFIX) {
+            if !super::mechs::on_playfield(def) {
                 continue;
             }
             let owner = format!("{MECH_PREFIX}{}", def.id);

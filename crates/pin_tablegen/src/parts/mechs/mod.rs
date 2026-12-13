@@ -1155,7 +1155,16 @@ pub fn magnet_visual(def: &MagnetDef) -> Result<MechNode, PartsError> {
     })
 }
 
-/// Every mech (`[[mechs]]` order, `tablegen:backbox.*` skipped), then
+/// Generated backbox hardware lives in backbox.glb except for the
+/// entrance cup. Its id names the destination, its capture is on layer 0.
+pub(super) fn on_playfield(def: &MechDef) -> bool {
+    !def.id.starts_with(BACKBOX_PREFIX)
+        || (def.id == "tablegen:backbox.vuk"
+            && def.kind == MechKind::Vuk
+            && def.layer.unwrap_or(0) == 0)
+}
+
+/// Every playfield mech (`[[mechs]]` order, including the entrance cup), then
 /// every magnet (`[[magnets]]` order) of `table` as visual nodes
 /// ([`mech_visual`], [`magnet_visual`]), then every kit-III node (#107:
 /// wireforms, lamps, plastics, apron, trough cover;
@@ -1190,7 +1199,7 @@ pub fn table_visuals_with_layout(
 ) -> Result<Vec<MechNode>, MechGenError> {
     let mut out = Vec::new();
     for (i, def) in table.mechs.iter().enumerate() {
-        if def.id.starts_with(BACKBOX_PREFIX) {
+        if !on_playfield(def) {
             continue;
         }
         let nodes = mech_visual(def, defaults, parts, bound).map_err(|error| MechGenError {

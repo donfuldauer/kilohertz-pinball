@@ -10,10 +10,8 @@
 //!   against the source `tables/<name>/table.toml`) has at least one node
 //!   `mech:<id>.<part>`, `visual:mech:<id>` or `visual:mech:<id>#<detail>`
 //!   in the generated `playfield.glb`, read through `pin_assets::load_gltf`.
-//!   Mechs whose id starts `tablegen:backbox.` belong to the backbox and
-//!   are skipped, as the parts kit and its validator skip them
-//!   (docs/DECISIONS.md "#106 — Mech node names beyond the contract" and
-//!   "#108 KP-027 (tester) — Backbox mechs in the node check").
+//!   Include the backbox entrance VUK, which captures on layer zero.
+//!   Hardware inside the backbox belongs to its own scene.
 //! * Every flipper (not `tablegen:backbox.*`) has its bat node, and every
 //!   moving part is bound to a mech (a `mech:<id>.<part>` node whose `<id>`
 //!   is no `[[mechs]]` id would be drawn nowhere).
@@ -86,7 +84,7 @@ fn req_vis_001_every_mech_has_a_drawn_node() {
         assert!(!bundle_ids.is_empty(), "{}: no mechs", t.dir_name());
         let mut undrawn = Vec::new();
         for id in &bundle_ids {
-            if id.starts_with(BACKBOX_PREFIX) {
+            if id.starts_with(BACKBOX_PREFIX) && *id != "tablegen:backbox.vuk" {
                 continue;
             }
             let moving = format!("mech:{id}.");
@@ -139,7 +137,7 @@ fn req_vis_002_bats_and_moving_parts_are_bound() {
             }
         }
         for m in &g.mechs {
-            if m.id.starts_with(BACKBOX_PREFIX) {
+            if m.id.starts_with(BACKBOX_PREFIX) && m.id != "tablegen:backbox.vuk" {
                 continue;
             }
             let moving = matches!(

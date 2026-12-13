@@ -27,7 +27,7 @@
 //!
 //! ## Mechs (#106)
 //!
-//! Every `[[mechs]]` entry (not `tablegen:backbox.*`), in `[[mechs]]`
+//! Every playfield `[[mechs]]` entry (including `tablegen:backbox.vuk`), in `[[mechs]]`
 //! order, then every `[[magnets]]` entry, after all the nodes above
 //! ([`table_mech_visuals`], [`mech_visual`], [`magnet_visual`]). The owner
 //! is `mech:<id>` (`magnet:<id>` for a magnet). A **moving part** is a
@@ -98,7 +98,7 @@
 //!   post detail reaches more than that beyond the post's radius in plan;
 //!   a wall or guide detail lies more than that off the collider; a flipper
 //!   detail lies more than that outside the physics bat.
-//! * Mechs (#106): every `[[mechs]]` entry (not `tablegen:backbox.*`) must
+//! * Mechs (#106): every playfield mech (including the backbox entrance) must
 //!   be drawn (a node `mech:<id>.<part>`, `visual:mech:<id>` or
 //!   `visual:mech:<id>#<detail>`), else [`VisualRule::UndrawnCollider`]
 //!   naming `mech:<id>`, file `table.toml`, path `mechs[i]`.
