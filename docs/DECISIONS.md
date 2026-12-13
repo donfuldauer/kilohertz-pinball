@@ -18179,14 +18179,14 @@ totals measure relative load and do not predict wall time.
 first one, which would carry 4,415 of the observed 6,281 test-seconds.
 Raising the cap or removing the long games would change existing gates.
 
-## Sky Deck shooter divider and inner orbit
+## #120 — Sky Deck shooter divider and inner orbit
 
 **Decision.** Use the same 100 mm painted wood screen style for the
 shooter divider and inner orbit filler. Leave the 64 mm opening at
 the far end of the launch lane, the plunger stroke and both under-apron
 pickups unchanged.
 
-**Evidence.** In the b4f64261 hosted run, the second ball vaulted the
+**Rationale.** In the b4f64261 hosted run, the second ball vaulted the
 divider late in Expert 435, Standard 345 and Novice 600. The ball landed
 behind the tip, where a later pull forced it through the cabinet. Earlier
 ordinary returns through the top of the lane could be plunged again.
