@@ -30,8 +30,10 @@
 //!   any other plane (a vertical backbox flipper) also requires the ball to
 //!   be within [`FlipperModel::slab_half_m`] of its plane. A ball on the
 //!   flipper's layer whose ballistic path (current position and velocity,
-//!   in-plane gravity) enters that sector within
-//!   [`BotConfig::lead_ms`] is a *predicted crossing*. A ball moving
+//!   in-plane gravity) reaches the striking face halfway through the
+//!   sweep within [`BotConfig::lead_ms`] is a *predicted crossing*.
+//!   The historical [`ReactionDraw::Late`] bot still predicts first entry
+//!   into the entire sector for reproducible legacy soaks. A ball moving
 //!   against the in-plane gravity faster than 0.3 m/s was just hit and is
 //!   left alone. The bot then skips
 //!   the flip with the skill's miss rate, or plans a press a PCG-drawn
@@ -93,6 +95,10 @@ pub const DEFAULT_SWEEP_RAD: f32 = 0.872_664_6;
 /// After a cradle the bot flips a slow ball on the bat once it is this
 /// fraction of the reach out from the pivot.
 pub const CRADLE_FLIP_REACH: f32 = 0.55;
+
+/// Let an inlane feed roll past the pivot before striking. At the
+/// same angular speed the inner 40% has too little leverage for a shot.
+const SHOT_REACH: f32 = 0.40;
 
 /// Prediction time step, s.
 const PREDICT_STEP_S: f32 = 0.002;
@@ -171,11 +177,11 @@ impl SkillLevel {
 pub enum ReactionDraw {
     /// Uniform in `-j..=+j` ms around the planned time, clamped so the press
     /// is never before the decision tick. A steadier player hits nearer the
-    /// planned time, both early and late.
+    /// planned time, both early and late. Aims for mid-stroke contact.
     Centred,
     /// Uniform in `0..=j` ms after the planned time (the original 2.9 bot:
-    /// a reaction can only be late). Kept so pinned historical soaks can be
-    /// replayed.
+    /// a reaction can only be late). Keeps the full-sector crossing so
+    /// pinned historical soaks can be replayed.
     Late,
 }
 
@@ -243,8 +249,10 @@ pub struct BotConfig {
     /// and send it elsewhere. Shared by every skill, so the skills still
     /// differ only by reaction error and miss rate: a steady player lands
     /// the planned shot, a shaky one often lands a different one.
-    /// Calibrated over the grey box, Apex Circuit and Feature Lab
-    /// (`docs/decisions/2026-11-18-fix-2.9-bot-timing.md`).
+    /// With centred reactions a ball first seen closer than the lead time
+    /// advances the plan by that shortfall, down to an immediate press.
+    /// The 10–25 ms range varies contact around the middle of the
+    /// 21 ms stroke, giving both straight and cross-table shots.
     pub flip_delay_ms: (u32, u32),
     /// How the skill's reaction error is drawn around the planned press.
     pub reaction: ReactionDraw,
@@ -283,7 +291,7 @@ impl Default for BotConfig {
     fn default() -> Self {
         Self {
             lead_ms: 30,
-            flip_delay_ms: (0, 35),
+            flip_delay_ms: (10, 25),
             reaction: ReactionDraw::Centred,
             flip_hold_ms: (100, 180),
             cooldown_ms: 80,
@@ -543,6 +551,30 @@ impl FlipperModel {
         let s = if self.sweep_rad >= 0.0 { ang } else { -ang };
         let touch = libm::asinf(min_f32((self.radius_m + BALL_RADIUS_M) / r, 1.0));
         (-0.05..=self.sweep_rad.abs() + touch).contains(&s)
+    }
+
+    /// Contact with the swinging face at mid-stroke. A crossing of the
+    /// fully raised sector alone is often much too early for a slow feed.
+    /// Project in the bat's plane so mirrored and vertical bats share the
+    /// same timing. Skip balls that cannot reach even the tip in time.
+    fn midstroke_contact(&self, p: Vec2, v: Vec2, g: Vec2, horizon: f32) -> Option<f32> {
+        let travel = horizon * (v.length() + 0.5 * horizon * g.length());
+        if p.length() > self.reach() + travel {
+            return None;
+        }
+        let bat = rotate(self.rest_dir, self.sweep_rad * 0.5);
+        let radius = BALL_RADIUS_M + self.radius_m;
+        let steps = max_f32(horizon / PREDICT_STEP_S, 0.0) as u32;
+        (0..=steps).find_map(|k| {
+            let t = k as f32 * PREDICT_STEP_S;
+            let q = p + v * t + g * (0.5 * t * t);
+            let along = bat.dot(q);
+            if along < SHOT_REACH * self.length_m || bat.perp_dot(q) * self.sweep_rad < 0.0 {
+                return None;
+            }
+            let closest = bat * min_f32(along, self.length_m);
+            (q.distance_squared(closest) <= radius * radius).then_some(t)
+        })
     }
 
     /// The first time (s, in steps of 2 ms up to `horizon_s`) at which a
@@ -900,6 +932,7 @@ impl Bot {
             }
             if brain.state == FlipState::Idle && now >= brain.ignore_until {
                 let mut decision = None;
+                let mut contact = None;
                 for b in balls
                     .iter()
                     .filter(|b| b.layer == m.layer && m.near_plane(pivot3, b.p))
@@ -920,7 +953,14 @@ impl Bot {
                         }
                         continue;
                     }
-                    if m.predict_entry(pivot, bp, bv, g, horizon).is_some() {
+                    let crossing = match self.cfg.reaction {
+                        ReactionDraw::Late => m.predict_entry(pivot, bp, bv, g, horizon),
+                        ReactionDraw::Centred => {
+                            contact = m.midstroke_contact(bp - pivot, bv, g, horizon);
+                            contact
+                        }
+                    };
+                    if crossing.is_some() {
                         decision = Some(Action::Flip);
                         break;
                     }
@@ -933,6 +973,14 @@ impl Bot {
                             brain.ignore_until = now + MISS_LOCKOUT_TICKS;
                         } else {
                             let planned = self.planned_flip_delay();
+                            // The calibrated 21 ms stroke reaches the middle
+                            // after about 15 ms. Advance the plan for a ball
+                            // first observed inside the prediction horizon.
+                            let planned = contact.map_or(planned, |t| {
+                                planned.saturating_sub(
+                                    self.cfg.lead_ms.saturating_sub((t * 1000.0).round() as u32),
+                                )
+                            });
                             let at = now + self.reaction_delay(planned);
                             brain.state = FlipState::Pending {
                                 at,
@@ -1195,6 +1243,40 @@ mod tests {
     }
 
     #[test]
+    fn midstroke_waits_for_slow_feeds_and_meets_fast_balls_on_both_sides() {
+        let left = left();
+        let right = FlipperModel {
+            rest_dir: Vec2::new(-left.rest_dir.x, left.rest_dir.y),
+            sweep_rad: -left.sweep_rad,
+            ..left
+        };
+        // 60 mm from the pivot and 60 mm uphill. At 1 m/s the ball
+        // reaches the raised sector well before it could strike a level
+        // bat. A return at 3 m/s already needs a press this tick.
+        let g = Vec2::new(0.0, -1.1);
+        for (bat, x) in [(left, 0.060), (right, -0.060)] {
+            let p = Vec2::new(x, 0.060);
+            let v = -Vec2::Y;
+            assert!(bat.predict_entry(Vec2::ZERO, p, v, g, 0.030).is_some());
+            assert_eq!(bat.midstroke_contact(p, v, g, 0.030), None);
+            let slow = bat.midstroke_contact(p, v, g, 0.060).unwrap();
+            let fast = bat.midstroke_contact(p, v * 3.0, g, 0.030).unwrap();
+            assert!((0.038..=0.042).contains(&slow), "{slow}");
+            assert!((0.012..=0.016).contains(&fast), "{fast}");
+            assert_eq!(bat.midstroke_contact(p * 2.0, v, g, 0.030), None);
+            assert_eq!(bat.midstroke_contact(-p, v, g, 0.030), None);
+            // A feed over the pivot should continue to roll out. Pressing
+            // here knocks it back toward a sling with little bat speed.
+            let feed = Vec2::new(x / 3.0, 0.020);
+            assert_eq!(bat.midstroke_contact(feed, v, g, 0.030), None);
+            assert!(
+                bat.midstroke_contact(feed, Vec2::new(x * 10.0, 0.0), g, 0.030)
+                    .is_some()
+            );
+        }
+    }
+
+    #[test]
     fn prediction_finds_falling_ball() {
         let m = left();
         let g = Vec2::new(0.0, -1.1);
@@ -1403,7 +1485,7 @@ mod tests {
     #[test]
     fn default_flip_timing_is_the_calibrated_window() {
         let c = BotConfig::default();
-        assert_eq!(c.flip_delay_ms, (0, 35));
+        assert_eq!(c.flip_delay_ms, (10, 25));
         assert_eq!(c.reaction, ReactionDraw::Centred);
         assert_eq!(c.lead_ms, 30);
     }
