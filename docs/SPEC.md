@@ -1344,9 +1344,6 @@ entry_width = 60.0
 
 [[decks]]
 layer = 1
-# Optional window = true opts into a rectangular deck below the main surface.
-# In that case z is negative at the lowest y and slope_y is dz/dy (mm/mm).
-# The default is window = false and slope_y = 0.0, a level raised deck.
 z = 65.0
 outline = [[260.0, 700.0], [514.0, 700.0], [514.0, 1070.0], [260.0, 1070.0]]
 material = "acrylic"
@@ -1358,6 +1355,10 @@ shape = "circle"               # circle | arrow | triangle | rect
 size = 18.0
 ```
 
+A raised deck is level by default (`window = false`, `slope_y = 0.0`). For a rectangular
+deck below the main surface, set `window = true`. Its `z` is negative at the smallest
+`y` coordinate of the outline, and `slope_y` gives the change in height per millimetre
+along the positive y axis (dz/dy).
 
 Part styles, looks and placement of these elements, and visual-only parts, come from `table.toml` `[[parts]]` (A.5); `layout.toml` itself has no style keys.
 
