@@ -88,7 +88,7 @@ class Gate:
         if gpu:
             cmd.extend(["--features", "gpu-tests"])
         if xvfb:
-            cmd = ["xvfb-run", "-a", "-s", "-screen 0 1920x1920x24", *cmd]
+            cmd = ["xvfb-run", "-a", "-s", "-screen 0 1920x1920x24 -noreset", *cmd]
         text = self.run(label, [*cmd, "--", "--nocapture", *args])
         require(re.search(r"test result: ok\. [1-9]\d* passed; 0 failed", text), f"{label}: no passing tests")
 

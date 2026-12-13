@@ -2,6 +2,7 @@
 //! texture that is presented, before presentation hands it to the compositor.
 #![cfg(all(feature = "gpu-tests", target_os = "linux"))]
 mod metrics;
+mod readability;
 #[allow(unused_imports)]
 #[path = "../spec_kp115_support/mod.rs"]
 mod regions;
@@ -168,6 +169,17 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
     let report = pin_tablegen::parts::validate_visuals(&checked.table, &checked.scene);
     assert!(report.is_ok(), "{:?}", report.errors);
     let visuals = TableVisuals::of(&checked);
+    if width > height {
+        readability::prints(
+            &visuals,
+            &out.parent()
+                .unwrap()
+                .parent()
+                .unwrap()
+                .join("cards")
+                .join(path.file_name().unwrap()),
+        );
+    }
     let frame = MachineFrame::from_table(
         visuals.plan_bounds(),
         visuals.pitch_deg,
@@ -182,7 +194,7 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         &visuals,
         TableRenderOptions {
             shadows: quality.shadows,
-            post: quality.post,
+            quality: Some(RenderQuality::Medium),
             ..Default::default()
         },
     )
@@ -220,7 +232,7 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         let image = present(&ctx, &surface, &mut renderer, &snap);
         let label = format!("{:02}-{width}x{height}", i + 1);
         eprintln!(
-            "{} {label} {} tick {} ball {:?}",
+            "{} {label} {} Medium tick {} ball {:?}",
             path.display(),
             preset.name(),
             snap.tick,
@@ -230,6 +242,14 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
             .unwrap()
             .save(out.join(format!("{label}.png")))
             .unwrap();
+        readability::machine_details(
+            &visuals,
+            &frame,
+            &image,
+            &cam,
+            preset,
+            path.ends_with("sky_deck"),
+        );
         metrics::check(
             &image, &before, &texture, &frame, &cabinet, &cam, preset, &ball, clear,
         );

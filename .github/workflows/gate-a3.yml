@@ -55,4 +55,5 @@ jobs:
             target/gate_a3/*.log
             target/gate_a3/windowed
             target/gate_a3/screenshots
+            target/gate_a3/cards
             target/gate_a3/a2/gate_a2*.txt

@@ -454,7 +454,15 @@ fn shade_surface(
                 amb_occ = amb_occ + sphere_ambient_occlusion(p, n_geo, sph);
             }
             key_vis = 1.0 - strength * key_occ;
-            contact_ambient = 1.0 - strength * clamp(amb_occ, 0.0, 1.0);
+            // The room's broad fill and the cluster of playfield bulbs
+            // see less of the receiver next to a ball. Reuse the projected
+            // solid angle for the cluster rather than tracing every light.
+            // Weight the indirect fill more strongly in the tight crevice.
+            // Both terms disappear smoothly at the contact cutoff. Emission
+            // and the explicitly shadowed key are added independently below.
+            let visible = 1.0 - clamp(amb_occ, 0.0, 1.0);
+            color *= mix(1.0, visible, strength);
+            contact_ambient = mix(1.0, visible * visible * visible, strength);
         }
         if (key_on) {
             // Map and analytic visibility combine with min, not a product.

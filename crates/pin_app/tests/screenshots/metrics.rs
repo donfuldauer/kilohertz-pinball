@@ -13,7 +13,7 @@ fn linear(image: &RgbaImage, (x, y): Pixel) -> f64 {
     let p = image.pixel(x, y);
     regions::luma_lin(std::array::from_fn(|i| regions::srgb_to_linear(p[i])))
 }
-fn deviation(image: &RgbaImage, points: impl Iterator<Item = Pixel>) -> f64 {
+pub(super) fn deviation(image: &RgbaImage, points: impl Iterator<Item = Pixel>) -> f64 {
     let (mut sum, mut squares, mut n) = (0., 0., 0.);
     for p in points {
         let y = luma(image, p);
@@ -83,6 +83,10 @@ fn displays(
     }
     if translite.count() >= 32 {
         let sd = deviation(image, translite.pixels());
+        eprintln!(
+            "translite {} pixels, SD {sd:.2} (minimum >3)",
+            translite.count()
+        );
         assert!(sd > 3.0, "flat translite {sd}");
     }
     if quad.count() >= 32
@@ -104,7 +108,9 @@ fn displays(
             .zip(normalize(reference))
             .map(|(a, b)| (a - b).abs())
             .fold(0.0, pin_core::fmath::max_f64);
-        eprintln!("display {scene:?} texture {reference:?} chromaticity error {error:.3}");
+        eprintln!(
+            "display {scene:?} texture {reference:?} chromaticity error {error:.3} (maximum 0.18)"
+        );
         assert!(error <= 0.18, "display colour mismatch");
     }
     let body = raster.any().erode(1);
@@ -148,6 +154,7 @@ pub(super) fn check(
     };
     let (lo, hi) = (frame.plan.0.map(f64::from), frame.plan.1.map(f64::from));
     let mut field = Vec::new();
+    let mut center_field = Vec::new();
     for row in 1..100 {
         for col in 1..50 {
             let p = [
@@ -157,26 +164,58 @@ pub(super) fn check(
             ];
             if let Some(xy) = project(p).and_then(clip) {
                 field.push(xy);
+                if (13..=37).contains(&col) && (25..=75).contains(&row) {
+                    center_field.push(xy);
+                }
             }
         }
     }
     covered(image, field.iter().copied(), clear);
+    // A wide clipped white reflection can coexist with high global contrast.
+    // Measure only the middle half in both axes so lamps at the rails,
+    // apron prints and the illuminated backbox do not hide a washed-out field.
+    if matches!(
+        preset,
+        CameraPreset::Standard | CameraPreset::ClosePlayfield
+    ) {
+        assert!(center_field.len() >= 128, "centre outside view");
+        let white = center_field
+            .iter()
+            .filter(|&&p| luma(image, p) >= 245.)
+            .count();
+        let center_sd = deviation(image, center_field.iter().copied());
+        eprintln!(
+            "middle half of each axis, {white}/{} samples with luma >=245 (limit <10%), SD {center_sd:.1} (minimum >5)",
+            center_field.len()
+        );
+        assert!(
+            white * 10 < center_field.len(),
+            "central glare: {white}/{} samples near white",
+            center_field.len()
+        );
+        assert!(center_sd > 5., "flat centre of playfield");
+    }
     let sd = deviation(image, field.iter().copied());
     assert!(sd > 10., "flat playfield {sd}");
 
     // The contact patch is the visible part of the receiver within
-    // 1.45 radii of the contact point. Compare the same texels with and
+    // 1.65 radii of the contact point. Compare the same texels with and
     // without the live ball, excluding the ball's projected silhouette.
     let [x, y, z] = ball.position_m.map(f64::from);
     let center = project([x, y, z]).expect("ball behind camera");
     assert!(clip(center).is_some(), "ball outside preset");
     let radius = f64::from(pin_app::orchestrator::default_ball_radius(ball.profile));
+    // A partly covered MSAA edge pixel contains reflected light from
+    // the ball. Expand the silhouette by a pixel on the receiver.
+    let edge = project([x + radius, y, z]).unwrap();
+    let pixels = (edge[0] - center[0]).hypot(edge[1] - center[1]);
+    let exclude = radius * (1.0 + 1.0 / pixels);
     let mut ring = std::collections::BTreeSet::new();
     let eye = cam.eye.map(f64::from);
     let world = regions::apply_point(&frame.room_from_table, [x, y, z]);
     for i in 0..360 {
         let angle = f64::from(i).to_radians();
-        for j in 1..=29 {
+        for j in 1..=33 {
             let r = radius * f64::from(j) / 20.;
             let p = [x + angle.cos() * r, y + angle.sin() * r, 0.];
             let Some(q) = project(p).and_then(clip) else {
@@ -187,7 +226,7 @@ pub(super) fn check(
             let offset: [f64; 3] = std::array::from_fn(|k| world[k] - eye[k]);
             let dot = |a: [f64; 3], b: [f64; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
             let d2 = dot(offset, offset) - dot(offset, ray).powi(2) / dot(ray, ray);
-            if d2 > (radius * 1.05).powi(2) {
+            if d2 > exclude.powi(2) {
                 ring.insert(q);
             }
         }
@@ -196,7 +235,7 @@ pub(super) fn check(
     let sum = |im| ring.iter().map(|&p| linear(im, p)).sum::<f64>();
     let ratio = sum(image) / sum(before);
     eprintln!(
-        "field SD {sd:.2}, {} pixels in contact patch, linear luma ratio {ratio:.3}",
+        "field SD {sd:.2} (minimum >10), {} pixels in 1.65R patch near {center:?}, linear luma ratio {ratio:.3} (maximum 0.80)",
         ring.len()
     );
     assert!(ratio <= 0.8, "contact shadow below 20% contrast");
