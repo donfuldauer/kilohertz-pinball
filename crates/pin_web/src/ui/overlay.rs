@@ -191,6 +191,7 @@ impl Menu {
                             ("apex_circuit", "Apex Circuit", "Dot matrix"),
                             ("sky_deck", "Sky Deck", "Raised deck"),
                             ("feature_lab", "Feature Lab", "Backbox game"),
+                            ("deep_current", "Deep Current", "Lower deck"),
                             ("penny_fair", "Penny Fair", "Pre-flipper"),
                             ("bell_garden", "Bell Garden", "Electromechanical"),
                             ("solar_relay", "Solar Relay", "Early solid state"),

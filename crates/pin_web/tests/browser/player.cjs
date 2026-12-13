@@ -187,7 +187,7 @@ async function catalog(page,mode) {
   const entries=[
     ['penny_fair','Penny Fair'],['bell_garden','Bell Garden'],
     ['solar_relay','Solar Relay'],['night_post','Night Post'],
-    ['greybox','Grey Box'],
+    ['greybox','Grey Box'],['deep_current','Deep Current'],
   ];
   for(const [name,title] of entries) {
     await page.click('#menu');
@@ -201,6 +201,7 @@ async function catalog(page,mode) {
     const label=await page.locator('[data-pad="left_flipper"]').getAttribute('aria-label');
     assert.equal(label,name==='penny_fair'?'Nudge left':'Left flipper');
     await page.keyboard.down('Space');
+    if(name==='deep_current')await page.click('[data-pad="action"]');
     await poll(page,s=>s.tick>=started.tick+300,name+' charge');
     await page.keyboard.up('Space');
     const launched=await poll(page,s=>s.tick>started.tick+600,name+' launch');
@@ -214,14 +215,14 @@ async function catalog(page,mode) {
         const bytes=await read(vm==='lua'?'tables/'+name+'.pinbundle':base+'.zip');
         const want=await (await fetch(base+'.txt')).text();
         const got=await pinball.replay(bytes,await read(base+'.khzrec'),1);
-        return got===want&&got.startsWith('0 ')&&got.trimEnd().split('\n').length===5001;
+        return got===want&&got.startsWith('0 ')&&got.trimEnd().split('\n').length===(name==='deep_current'?10001:5001);
       },{name,vm});
       assert.ok(result,mode+' '+name+' '+vm+' per-tick replay');
     }
     console.log(mode,title,'catalog + launch + replay verified');
   }
   await page.reload();
-  await poll(page,s=>s.frame>0&&s.title==='Grey Box','persisted fixture table');
+  await poll(page,s=>s.frame>0&&s.title==='Deep Current','persisted lower-deck table');
 }
 
 async function files(page) {

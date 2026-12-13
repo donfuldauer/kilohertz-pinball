@@ -40,7 +40,7 @@ D33_RE = re.compile(r"(?<![A-Za-z0-9])D33(?![0-9])")
 GATE_RE = re.compile(r"\b[Gg]ate A[0-9]+\b|\b[Ww]ave [0-9]+ gate\b")
 SEPARATOR_RE = re.compile(r"^\|(\s*:?-+:?\s*\|)+\s*$")
 
-GENERATIONS = ("penny_fair", "bell_garden", "solar_relay", "night_post")
+GENERATIONS = ("penny_fair", "bell_garden", "solar_relay", "night_post", "deep_current")
 TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab") + GENERATIONS
 
 def read_lines(path):
@@ -247,6 +247,8 @@ def render(repo, commit=None, issues=None):
             out.append("  - [ ] penny_fair: plunger strength, peg rebounds, scoring channels and mechanical tally")
         else:
             out.append(f"  - [ ] {name}: flipper feel, ball speed, catches, nudge")
+        if name == "deep_current":
+            out.append("  - [ ] deep_current: press Action and watch the ball descend, roll below the window and return by powered lift.")
         out.append(f"  - [ ] {name}: inspect the playfield, cabinet, backbox and moving parts from both sides.")
     out += [
         "  - [ ] Any tuning is data-only (`physics_defaults.toml` / table TOML); CI rerun; Gates A1 and A2 revalidate",

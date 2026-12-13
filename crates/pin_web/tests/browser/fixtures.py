@@ -69,6 +69,8 @@ runpy.run_path("crates/pin_web/tests/browser/media.py")["make"](apex, out)
 shipping = Path("target/web/dist/tables")
 for name in (*runpy.run_path("scripts/package.py")["GENERATIONS"], "greybox"):
     release = shipping / f"{name}.pinbundle"
+    command = "--record-dive" if name == "deep_current" else "--record-release"
+    ticks = 10000 if name == "deep_current" else 5000
     lua_digests = None
     for vm in (["lua"] if name == "greybox" else ["lua", "wasm"]):
         stem = f"{name}_{vm}"
@@ -78,10 +80,10 @@ for name in (*runpy.run_path("scripts/package.py")["GENERATIONS"], "greybox"):
             with ZipFile(release) as z:
                 rewrite(release, bundle, "rules.wasm", z.read("rules.wasm"))
         recording = out / f"{stem}.khzrec"
-        subprocess.run([bin_dir / "pin_web_fixtures", "--record-release", bundle, recording],
+        subprocess.run([bin_dir / "pin_web_fixtures", command, bundle, recording],
                        check=True)
         text = reference(stem, bundle, recording, "input")
-        if len(text.splitlines()) != 5001 or not text.splitlines()[-1].startswith("5000 "):
+        if len(text.splitlines()) != ticks + 1 or not text.splitlines()[-1].startswith(f"{ticks} "):
             raise ValueError(f"{stem}: incomplete native launch replay")
         if vm == "lua":
             lua_digests = text

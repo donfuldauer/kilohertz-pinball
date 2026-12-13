@@ -15,10 +15,12 @@ fn run(args: &[String]) -> Result<String, String> {
     match args {
         // REQ-TBL-004 / REQ-WEB-002. Record the release archive itself, using
         // cabinet input only (Start at 20 ms, Launch at 2 s, then flippers).
-        [flag, bundle, output] if flag == "--record-release" => {
+        [flag, bundle, output] if matches!(flag.as_str(),"--record-release" | "--record-dive") => {
             let bytes = std::fs::read(bundle).map_err(|e| format!("{bundle}: {e}"))?;
-            let hash = fixtures::table_hash(&bytes)?;
-            let rec = fixtures::pattern_recording(fixtures::BOT_SEED, hash, 5000, true);
+            let rec=if flag=="--record-dive" {dive(bytes)?}else{
+                let hash = fixtures::table_hash(&bytes)?;
+                fixtures::pattern_recording(fixtures::BOT_SEED, hash, 5000, true)
+            };
             std::fs::write(output, rec.to_bytes()).map_err(|e| format!("{output}: {e}"))?;
             Ok(format!("Recorded {bundle} in {output}"))
         }
@@ -41,7 +43,7 @@ fn run(args: &[String]) -> Result<String, String> {
             let cases = fixtures::write_node_fixtures(std::path::Path::new(dir))?;
             Ok(format!("{} cases in {dir}", cases.len()))
         }
-        _ => Err("usage: pin_web_fixtures <out_dir> | --regenerate <dir> | --record-release <bundle> <file>".into()),
+        _ => Err("usage: pin_web_fixtures <out_dir> | --regenerate <dir> | --record-release/--record-dive <bundle> <file>".into()),
     }
 }
 
@@ -69,3 +71,66 @@ fn main() {
 /// The binary is native only; on wasm32 it does nothing.
 #[cfg(target_arch = "wasm32")]
 fn main() {}
+
+// REQ-TBL-005. Confirm that real switch input sends the only ball below
+// the main field, scores, closes the lift switch and returns to the top.
+// Run on the packaged bytes, so the browser digest also covers the motors.
+#[cfg(not(target_arch = "wasm32"))]
+fn dive(bytes: Vec<u8>) -> Result<pin_sim::replay::Recording, String> {
+    use pin_core::input::{CabinetInput, InputEvent};
+    use pin_core::sim::{SimStep, TICK_NS};
+    let mut engine = pin_web::loader::load_bundle_with(
+        bytes,
+        pin_sim::SimConfig {
+            seed: 1,
+            ..Default::default()
+        },
+    )
+    .map_err(|e| e.to_string())?;
+    let sim = engine.sim_mut();
+    let mut rec = pin_sim::replay::Recording::new(1, sim.table_hash());
+    rec.ticks = 10000;
+    let buttons = [
+        (1, CabinetInput::Start),
+        (500, CabinetInput::Launch),
+        (650, CabinetInput::Action),
+        (2650, CabinetInput::RightFlipper),
+    ];
+    let mut frame = pin_core::FrameStateSnapshot::default();
+    let mut entry = None;
+    let mut cup = None;
+    let mut exit = None;
+    for t in 1..=rec.ticks {
+        let input = buttons.iter().find_map(|&(start, key)| {
+            (t == start || t == start + 65)
+                .then(|| InputEvent::button((t - 1) * TICK_NS, key, t == start))
+        });
+        if let Some(event) = input {
+            rec.events.push((t, event));
+        }
+        sim.step_1ms(t, input.as_slice(), &mut frame);
+        if let [ball] = frame.balls() {
+            if ball.layer != 0 && ball.position_m[2] < 0.0 {
+                entry.get_or_insert(t);
+                if sim.switch_closed("cup") == Some(true) {
+                    cup.get_or_insert(t);
+                }
+            }
+            if cup.is_some() && ball.layer == 0 && ball.position_m[2] > 0.0 {
+                exit.get_or_insert(t);
+            }
+        }
+    }
+    let score = sim.score(0).unwrap_or(0);
+    let summary = format!("entry {entry:?} cup {cup:?} return {exit:?} score {score}");
+    if !matches!((entry,cup,exit), (Some(a),Some(b),Some(c)) if a<b && b<c)
+        || score == 0
+        || sim.script_fault_count() != 0
+    {
+        return Err(format!(
+            "Missing a clean powered lower-deck return: {summary}"
+        ));
+    }
+    println!("{summary}");
+    Ok(rec)
+}

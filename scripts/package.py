@@ -101,7 +101,7 @@ MACOS = "universal-apple-darwin"
 MACOS_ARCHES = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
 # The four shipped tables, in packaging order, and the ones with a Wasm port (6.3).
-GENERATIONS = ("penny_fair", "bell_garden", "solar_relay", "night_post")
+GENERATIONS = ("penny_fair", "bell_garden", "solar_relay", "night_post", "deep_current")
 TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab") + GENERATIONS
 PORTED = frozenset(TABLES) - {"greybox"}
 REQUIRED_BUNDLE_FILES = ("table.toml", "rules.lua")
