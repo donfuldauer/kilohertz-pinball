@@ -41,10 +41,8 @@ if [ -f "$src/rules.lua" ]; then
     cp "$src/rules.lua" "$src/rules.wasm" "$out/"
 else
     cat "$src/game.lua" "$kit/common/rules.lua" > "$out/rules.lua"
-    target=${CARGO_TARGET_DIR:-"$kit/rules-wasm/target"}
-    cargo build --locked --offline --release --target wasm32-unknown-unknown \
-        --manifest-path "$kit/rules-wasm/Cargo.toml" --target-dir "$target"
-    cp "$target/wasm32-unknown-unknown/release/generation_rules.wasm" "$out/rules.wasm"
+    # CI rebuilds the shared guest twice and compares both against this file.
+    cp "$kit/rules.wasm" "$out/rules.wasm"
 fi
 assets --title "$title" --palette "$palette" --out "$out" --layout "$src/layout.toml" --table "$table"
 generate validate "$out"

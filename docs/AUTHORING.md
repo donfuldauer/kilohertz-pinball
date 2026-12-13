@@ -446,8 +446,11 @@ the same actions are available through **Start game**, **Launch** and the two
 flipper pads. With a gamepad, use the left stick to pull the plunger and the
 right stick to nudge. The apron cards give the local rules and price.
 
-Build and play a source example from the repository root with the Rust
-`wasm32-unknown-unknown` target installed and dependencies fetched.
+Build and play a source example from the repository root with dependencies
+fetched. The builder copies the committed guest into each game. After editing
+the shared Rust rules, install the `wasm32-unknown-unknown` Rust target, run
+`tables/generations/rules-wasm/rebuild.sh` and commit `tables/generations/rules.wasm`.
+Pass a destination filename to rebuild into a scratch location for comparison.
 
 ```sh
 tables/generations/bell_garden/build.sh target/eras/bell_garden

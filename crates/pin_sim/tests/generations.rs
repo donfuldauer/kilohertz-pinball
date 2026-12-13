@@ -156,6 +156,9 @@ fn generations_launch_drain_restart_and_award_with_identical_wasm_play() {
         .spawn(move || {
             for id in ["penny_fair", "bell_garden", "solar_relay", "night_post"] {
                 let lua = root.join(id);
+                let shipped = fs::read(lua.join("rules.wasm")).unwrap();
+                let shared = include_bytes!("../../../tables/generations/rules.wasm");
+                assert!(shipped == shared.as_slice(), "{id}: bundled guest is stale");
                 let wasm =
                     std::env::temp_dir().join(format!("generations-{}-{id}", std::process::id()));
                 copy_bundle(&lua, &wasm);
