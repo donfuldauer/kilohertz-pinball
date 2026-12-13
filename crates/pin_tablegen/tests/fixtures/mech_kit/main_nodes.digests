@@ -312,11 +312,11 @@ sky_deck node 19 walls[15] 7730053973c21c36
 sky_deck node 20 walls[16] 53ff8571bd2b899e
 sky_deck node 21 walls[17] cbd1335959f633ef
 sky_deck node 22 walls[18] f21fc92bd9d7e5a4
-sky_deck node 23 walls[19] d6521a0137fbbbc3
+sky_deck node 23 walls[19] 9ffe48157dfa1391
 sky_deck node 24 walls[20] ffb9b6e2fd8513fe
 sky_deck node 25 posts[0] f3f72fab156377bd
 sky_deck node 26 posts[1] 21a5caaf19d1b153
-sky_deck node 27 posts[2] 6dc3ecbb1031d260
+sky_deck node 27 posts[2] e0984432b84db3d7
 sky_deck node 28 tablegen:lanes[0].left 969c8b3d968bd0ef
 sky_deck node 29 tablegen:lanes[0].right 30cef56bd908ede8
 sky_deck node 30 ramps[0] 0eaabd8fff54fa83
@@ -346,7 +346,7 @@ sky_deck node 53 visual:walls[15] 51dd0a2862dc01c8
 sky_deck node 54 visual:walls[16] 843597d97eea45d7
 sky_deck node 55 visual:walls[17] abe4dd08378df070
 sky_deck node 56 visual:walls[18] 122e3f2ecd871781
-sky_deck node 57 visual:walls[19] 628cf6b6bf838864
+sky_deck node 57 visual:walls[19] 54baead3c01122ee
 sky_deck node 58 visual:walls[20] f66fd4c9c9cde858
 sky_deck node 59 visual:posts[0] eb6c88e0a900f2e9
 sky_deck node 60 visual:posts[0]#ring 091564f2e1b68403
@@ -354,9 +354,9 @@ sky_deck node 61 visual:posts[0]#cap fc5509fb3139d82f
 sky_deck node 62 visual:posts[1] e6a4a6b0ac735683
 sky_deck node 63 visual:posts[1]#ring 2c2c00686519522a
 sky_deck node 64 visual:posts[1]#cap 7eebb804bbd3d81c
-sky_deck node 65 visual:posts[2] 0152104dc1213356
-sky_deck node 66 visual:posts[2]#ring 283a448d8d874131
-sky_deck node 67 visual:posts[2]#cap 6bb206774ed64410
+sky_deck node 65 visual:posts[2] a6be923ab978751f
+sky_deck node 66 visual:posts[2]#ring a6178cef2f1b54ff
+sky_deck node 67 visual:posts[2]#cap 27c99e6f806f5fc9
 sky_deck node 68 visual:ramp_side_left 7b6fdda3ed851ee1
 sky_deck node 69 visual:ramp_side_right 442ee201b8deaa64
 sky_deck node 70 visual:landing_left 5a9ca1e0ef52baf4
