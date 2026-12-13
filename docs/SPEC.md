@@ -1371,6 +1371,50 @@ height = 112.0                 # mm
 - Constraint: finite and > 0; the simulator also requires it to be at least the geometry's maximum z.
 - The file is optional. When it is absent, the simulator derives the glass from the table geometry (geometry max z + 50 mm).
 
+### A.3b `motors.toml` (optional bundle file, CR-021 and CR-022)
+
+Version 1 admits up to eight motor bodies in a 64 KiB manifest. Each has a unique
+`id`, a declared `coil`, a `position` in mm (absolute coordinate limit 5000 mm) and
+an optional collision `layer` (0–7, default 0). Use the existing coil pulse and hold
+commands. A missing file adds no bodies, switches or slots. The two arrays are optional.
+
+```toml
+schema_version = 1
+
+[[discs]]
+id = "current"
+coil = "disk_on"
+position = [147.0, 905.0, 0.0]
+radius = 45.0
+rpm = -120.0
+spin_up_ms = 350
+
+[[indexed_targets]]
+id = "tower"
+coil = "advance"
+position = [346.0, 905.0, 0.0]
+width = 55.0
+height = 45.0
+angle_deg = -90.0
+step_ms = 300
+switches = ["face1", "face2", "face3", "face4"]
+```
+
+The disc centre lies on the playing surface. Radius is 10–125 mm, speed magnitude
+1–360 rpm about +Z, and spin-up and run-down take 10–10,000 ms. The target pivots
+around its base centre. Its square is 12–150 mm wide and 10–200 mm tall. The live
+face points at `angle_deg` in −360..360, measured counter-clockwise from +X. A rising
+coil edge at rest starts a 90° positive rotation lasting 80–5000 ms. Only the
+presented face scores at a detent. The four declared target switches are distinct,
+listed in activation order. A player cannot skip a detent by holding the coil on.
+Both mechanisms require clearance for their entire swept volumes.
+
+Dynamic snapshot slots after ordinary mechs hold discs, then targets, in declaration
+order. Reject a manifest if these slots exceed the existing snapshot capacity.
+Each position is the absolute pivot in metres and its quaternion rotates local +X
+around +Z. The target's first face is local +X, the next is local −Y. The initial
+angle is included in the published target orientation.
+
 ### A.4 `cabinet.toml` (optional bundle file)
 
 ```toml

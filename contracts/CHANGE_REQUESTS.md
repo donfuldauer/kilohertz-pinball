@@ -292,6 +292,22 @@ unchanged):
 - **Callers** Physics, simulation, desktop, web and their trajectory fixtures use the same profile. Existing recordings requiring exact former trajectories need the prior engine build.
 - **Verification** Independent desktop and browser self-tests measured the same new 10,000-tick state hash. The table illustration change in `pin_core/tests/kp010_tables.rs` only updates artwork assertions and leaves the schema intact.
 
+### CR-021 — Optional driven playfield discs (#461)
+
+- **Status** Staged for the owner-authorized combined delivery in #458, isolated contract commit.
+- **Kind** Additive. Optional `motors.toml` (SPEC A.3b) adds a schema without changing existing manifests or snapshot layouts.
+- **Items** `pin_core::schema::motors::{MOTORS_FILE, MotorManifest, Disc}`. Coil-controlled angular speed and spin-up time. File lengths are mm. Runtime length, angle and speed use SI.
+- **Callers** Asset validation resolves coil names, the solver presents powered contact surfaces, and the renderer reads poses from unused dynamic mesh slots after ordinary mechs. Absence adds no slots.
+- **Verification** Round-trip v1, invalid count, bounds and free-slot limits. Verify opposite rotation, stopped and airborne contacts and unchanged legacy replay.
+
+### CR-022 — Four-sided indexing target (#461)
+
+- **Status** Staged for the owner-authorized combined delivery in #458, isolated contract commit.
+- **Kind** Additive. A second optional array in CR-021 specifies the square body, its drive and one switch per face.
+- **Items** `pin_core::schema::motors::IndexedTarget`, SPEC A.3b. The coil advances by one quarter turn on a rising edge. No new host import or event type.
+- **Callers** Asset validation, kinematic collision, script switch edges and rendering share manifest order. Target poses follow the discs in the same slot budget.
+- **Verification** Check width, height, timing, single ownership of switches, visible and physical angle agreement, detent order and wraparound.
+
 ### CR-023 — Recessed playfield and longitudinal slope
 
 - **Requested by** #461 / KP-198 for REQ-TBL-005. Open for combined integration.

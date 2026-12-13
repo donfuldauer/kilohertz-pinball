@@ -14,6 +14,7 @@ pub mod backglass;
 pub mod cabinet;
 pub mod glass;
 pub mod layout;
+pub mod motors;
 pub mod parts;
 pub mod physics;
 pub mod table;
