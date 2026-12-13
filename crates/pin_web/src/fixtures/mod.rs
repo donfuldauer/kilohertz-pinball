@@ -4,8 +4,8 @@
 //! Node parity check reads).
 //!
 //! * Bundles are built from `tables/<name>/` the way each table's
-//!   `build.sh` does (Apex Circuit and Sky Deck: `pin_tablegen::generate`
-//!   and `write_bundle`, the copied files, the placeholder kit; Feature
+//!   `build.sh` does (Apex Circuit and Sky Deck: `pin_tablegen::generate_with_art`
+//!   and `write_bundle`, the copied files and layout-aware art; Feature
 //!   Lab: `pin_tablegen::backbox::build_from`), plus the committed
 //!   `rules.wasm`; the Wasm variant rewrites `table.toml`'s
 //!   `script_entry` to `rules.wasm`. They are zipped (stored, sorted
@@ -98,16 +98,6 @@ pub fn scratch(tag: &str) -> Result<PathBuf, String> {
     Ok(p)
 }
 
-fn parse_hex(c: &str) -> Result<[u8; 3], String> {
-    let h = c.trim_start_matches('#');
-    let b = |i: usize| {
-        h.get(i..i + 2)
-            .and_then(|s| u8::from_str_radix(s, 16).ok())
-            .ok_or_else(|| format!("bad palette colour {c:?}"))
-    };
-    Ok([b(0)?, b(2)?, b(4)?])
-}
-
 fn copy(from: &Path, to: &Path) -> Result<(), String> {
     if let Some(p) = to.parent() {
         std::fs::create_dir_all(p).map_err(|e| format!("{}: {e}", p.display()))?;
@@ -135,11 +125,17 @@ pub fn build_table_dir(table: Table, out: &Path) -> Result<(), String> {
                 .map_err(|e| format!("layout.toml: {e}"))?;
             let base = pin_core::schema::table::TableManifest::from_toml_str(&read("table.toml")?)
                 .map_err(|e| format!("table.toml: {e}"))?;
-            let generated =
-                pin_tablegen::generate(&layout, &base).map_err(|e| format!("pin_tablegen: {e}"))?;
+            let generated = pin_tablegen::generate_with_art(&layout, &base)
+                .map_err(|e| format!("pin_tablegen: {e}"))?;
             pin_tablegen::write_bundle(&generated, out)
                 .map_err(|e| format!("write bundle: {e}"))?;
-            for f in ["rules.lua", "backglass.toml", "layout.toml", "glass.toml"] {
+            for f in [
+                "rules.lua",
+                "backglass.toml",
+                "layout.toml",
+                "glass.toml",
+                "cabinet.toml",
+            ] {
                 copy(&src.join(f), &out.join(f))?;
             }
             let mut scenes: Vec<PathBuf> = std::fs::read_dir(src.join("display"))
@@ -153,18 +149,14 @@ pub fn build_table_dir(table: Table, out: &Path) -> Result<(), String> {
                 let name = p.file_name().ok_or("display entry")?;
                 copy(&p, &out.join("display").join(name))?;
             }
-            let palette = base
-                .meta
-                .palette
-                .iter()
-                .map(|c| parse_hex(c))
-                .collect::<Result<Vec<_>, _>>()?;
+            let theme = base.effective_theme();
             let meta = pin_assetgen::TableMeta {
-                title: base.meta.name.clone(),
-                palette,
+                title: theme.title,
+                palette: theme.palette,
                 seed: 0,
             };
-            pin_assetgen::generate_kit(&meta, out).map_err(|e| format!("placeholder kit: {e}"))?;
+            pin_assetgen::generate_kit_for_layout(&meta, &layout, &base, out)
+                .map_err(|e| format!("layout art: {e}"))?;
         }
     }
     copy(&src.join("rules.wasm"), &out.join("rules.wasm"))
@@ -656,8 +648,9 @@ mod tests {
         assert!(g.starts_with("ticks=1\nlast=1 b\nfnv="), "{g}");
         assert_eq!(kind_of_fixture("x_bot60"), crate::RecordingKind::Game);
         assert_eq!(kind_of_fixture("x_mb8"), crate::RecordingKind::Input);
-        assert!(parse_hex("#zz0000").is_err());
-        assert_eq!(parse_hex("#0a0b0c").unwrap(), [10, 11, 12]);
+        use pin_core::schema::parts::parse_color;
+        assert!(parse_color("#zz0000").is_none());
+        assert_eq!(parse_color("#0a0b0c").unwrap(), [10, 11, 12]);
     }
 
     #[test]

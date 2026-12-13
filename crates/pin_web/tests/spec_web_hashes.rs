@@ -18,6 +18,31 @@ mod support;
 use pin_web::headless::{RecordingKind, TickDigest, replay};
 use support::*;
 
+/// REQ-WEB-002. Equal replay hashes alone cannot detect missing textures,
+/// cabinet metadata or artwork generated without the playfield layout.
+/// Compare the browser fixtures with the shipping build.sh output.
+#[test]
+fn req_web_002_browser_bundles_match_release_files() {
+    big_stack(|| {
+        for table in pin_web::fixtures::Table::ALL {
+            let dir = scratch("fixture_art");
+            pin_web::fixtures::build_table_dir(table, &dir).expect("fixture build");
+            let shipped = bundle(table.name(), Rules::Lua);
+            let expected = files_under(&shipped.dir);
+            let actual = files_under(&dir);
+            assert_eq!(expected.len(), actual.len(), "file count for {table:?}");
+            for ((name, release), (path, fixture)) in expected.iter().zip(&actual) {
+                assert_eq!(name, path, "file name for {table:?}");
+                assert!(
+                    std::fs::read(release).unwrap() == std::fs::read(fixture).unwrap(),
+                    "different bytes for {table:?}/{name}"
+                );
+            }
+            std::fs::remove_dir_all(dir).unwrap();
+        }
+    });
+}
+
 /// Replays `rec` with `pin_web` and with the oracle and asserts equality
 /// entry by entry (length = last tick + 1, tick 0 after the load).
 fn assert_matches_oracle(what: &str, zip: &[u8], rec: &[u8], kind: Kind) -> Vec<Digest> {
