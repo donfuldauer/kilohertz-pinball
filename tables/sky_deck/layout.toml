@@ -3,18 +3,12 @@
 # Units mm, x across (0 = left), y up the table (0 = bottom).
 schema_version = 1
 
-# Standard-body playfield (514 x 1070 mm). Walls and posts are 100 mm tall
-# under the playfield glass at 122 mm (glass.toml): 122 - 100 = 22 mm, less
-# than one ball diameter (27 mm), so every wall seals against the glass
-# (docs/decisions/2026-11-18-6.2.md "6.2-geometry"). The clear-acrylic upper
-# deck is at z 65 mm: a resting deck ball's top is at 92 mm, 20 mm under the
-# glass, and a layer-0 ball (27 mm) passes under it with 38 mm to spare.
-# wall_height is also the height of every guide spline (deck rails, ramp
-# side rails; DECISIONS "2.5 — guide wall height").
+# Modern standard. Internal guides clear the elevated playfield by 30 mm,
+# leaving 3 mm above a rolling ball. Only walls[0] reaches the glass.
 [playfield]
 width = 514.0
 length = 1070.0
-wall_height = 100.0
+wall_height = 35.0
 
 # Cabinet: closed outer wall.
 [[walls]]
@@ -44,41 +38,28 @@ material = "wood"
 
 # --- Lower playfield: inlanes, outlanes, drain ---------------------------------
 
-# Inlane slopes onto the flipper pivots (the grey-box lines, ending on the
-# back of the 11 mm pivot caps). Each starts at its inlane/outlane
-# separator, so a 30 mm outlane runs outside it. #328: the ends follow the
-# pivots 3 mm inwards (x 170 and 344, table.toml), keeping their offset
-# from each pivot.
+# The inlane guides meet the rubber posts and run to the flipper pivots.
+# A 31 mm outlane passes outside each post.
 [[walls]]
-points = [[30.0, 298.8], [165.0, 161.6]]
+points = [[36.0, 292.7], [161.0, 165.7]]
 material = "wood"
 
 [[walls]]
-points = [[440.0, 286.1], [349.0, 157.4]]
-material = "wood"
-
-# Inlane/outlane separators (x 30 and x 440): the outlanes are the 30 mm
-# channels between them and the cabinet / shooter-lane wall. The right one
-# reaches up to y 455 (the left one to 385), so fewer balls crossing the
-# table from the left drop over its top into the right outlane (a2 fix: at
-# y 430 the right outlane took 72-86 % of drains).
-[[walls]]
-points = [[30.0, 298.8], [30.0, 385.0]]
+points = [[434.0, 277.6], [353.0, 163.1]]
 material = "wood"
 
 [[walls]]
-points = [[440.0, 286.1], [440.0, 455.0]]
+points = [[36.0, 292.7], [30.0, 385.0]]
 material = "wood"
 
-# Left outlane guard: a ball rolling down along the cabinet wall is turned
-# inwards over the separator onto the inlane. The outlane mouth is the 36 mm
-# gap between the guard's lower end and the separator's top, open to a ball
-# crossing towards the wall. The right outlane has no guard: a ball rolling
-# down along the shooter-lane wall (a loop shot's return, the expert's long
-# rallies) drops straight into it (docs/decisions/2026-11-18-6.2.md
-# "6.2-tuning").
 [[walls]]
-points = [[0.0, 488.0], [44.0, 418.0]]
+points = [[434.0, 277.6], [440.0, 455.0]]
+material = "wood"
+
+# The guards turn returns along the rails into the inlanes. Sideways
+# rebounds off the slings still have a route to the outlanes.
+[[walls]]
+points = [[0.0, 488.0], [50.0, 418.0]]
 material = "wood"
 
 # Outlane floors and drain funnel: from each outlane down under its flipper
@@ -200,4 +181,66 @@ material = "wood"
 # — orbit top dead spot"): no flat ledge where a slow ball can stop.
 [[walls]]
 points = [[221.73027, 1024.4989], [262.0, 1034.0]]
+material = "wood"
+
+# Right guard below the orbit exit.
+[[walls]]
+points = [[470.0, 580.0], [435.0, 502.0]]
+material = "wood"
+
+[[posts]]
+position = [36.0, 292.7]
+radius = 5.0
+rubber = true
+
+[[posts]]
+position = [434.0, 277.6]
+radius = 5.0
+rubber = true
+
+[[inserts]]
+lamp = "bridge_lamp"
+position = [175.0, 464.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "overdrive_lamp"
+position = [257.0, 285.0]
+shape = "circle"
+size = 16.0
+
+[[inserts]]
+lamp = "arrow_loop"
+position = [102.0, 580.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "arrow_vuk"
+position = [257.0, 588.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "arrow_core"
+position = [327.0, 356.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "arrow_drops"
+position = [405.0, 887.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "skill_loop"
+position = [115.0, 1010.0]
+shape = "circle"
+size = 16.0
+
+# Close the narrow space behind the orbit's outer rail.
+[[walls]]
+points = [[300.0, 1070.0], [258.67, 1065.96]]
 material = "wood"

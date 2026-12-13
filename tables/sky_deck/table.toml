@@ -18,7 +18,13 @@ script_entry = "rules.lua"
 playfield_mesh = "playfield.glb"
 pitch_deg = 6.5
 players_max = 1
-palette = ["#0b1d3a", "#3fa7d6", "#b388ff"]
+palette = ["#091532", "#203973", "#58e7ff", "#ae8cff", "#ffcc66"]
+
+[theme]
+title = "Sky Deck"
+palette = ["#091532", "#203973", "#58e7ff", "#ae8cff", "#ffcc66"]
+motif = "dots"
+fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
 
 [balls]
 profiles = ["standard_steel", "uv_globall"]
@@ -242,22 +248,14 @@ response = "led"
 
 # --- Flippers ----------------------------------------------------------------
 
-# Lower flippers: 76 mm StraightCapsule bats like the grey-box pair, pivots
-# 174 mm apart (x 170 and 344), resting 30 degrees below horizontal and
-# sweeping 50 degrees up to +20 degrees, the rest angle and sweep of every
-# other table's lower pair: about 29 mm clear between the resting tips (a
-# ball just fits through), 18 mm between the raised tips (a ball rests on
-# two raised bats instead of wedging). #328 (Gate A2 A2.3b, docs/DECISIONS.md
-# "#328 KP-146"): with the earlier flatter bats (-25 / 45 degrees, pivots
-# 167 / 347, the same tip gap; "6.2-tuning") a press at the autoplay bot's
-# planned time met the ball near the pivot, a weak shot wide of the ramp,
-# so the steadier the play, the lower the score.
+# 76 mm bats, 182 mm between pivots. Resting clearance is 37.36 mm.
+# The wider centre rewards a controlled pass from either inlane.
 [[flippers]]
 id = "lower_left"
 coil = "left_flipper_coil"
 eos_switch = "lower_left_eos"
 collision_layer = 0
-base_position = [170.0, 150.0, 0.0]
+base_position = [166.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
 rest_angle_deg = -30.0
 sweep_angle_deg = 50.0
@@ -270,7 +268,7 @@ id = "lower_right"
 coil = "right_flipper_coil"
 eos_switch = "lower_right_eos"
 collision_layer = 0
-base_position = [344.0, 150.0, 0.0]
+base_position = [348.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
 rest_angle_deg = 210.0
 sweep_angle_deg = -50.0
@@ -502,13 +500,22 @@ from_layer = 1
 to_layer = 0
 zone = { min = [240.0, 690.0, -50.0], max = [475.0, 769.0, 200.0] }
 
-# Safety exits on the railed edges (a ball can only get there over a rail
-# or out of the Sky Bridge's opening).
+# A reverse trip through the bridge opening must land on the bridge.
+# Without this catch an upper-flipper shot leaves the deck in midair and
+# flies over the main playfield's guides. Keep 4 mm between the zones so
+# a stationary ball cannot bounce between layers.
+[[layer_transitions]]
+id = "bridge_return"
+from_layer = 1
+to_layer = 2
+zone = { min = [190.0, 915.0, 55.0], max = [249.0, 1002.0, 140.0] }
+
+# Safety exits on the railed edges.
 [[layer_transitions]]
 id = "deck_exit_left"
 from_layer = 1
 to_layer = 0
-zone = { min = [190.0, 771.0, -50.0], max = [248.0, 1100.0, 200.0] }
+zone = { min = [190.0, 771.0, -50.0], max = [248.0, 914.9, 200.0] }
 
 [[layer_transitions]]
 id = "deck_exit_right"
@@ -563,7 +570,8 @@ position = [375.0, 290.0, 0.0]
 angle_deg = 145.0
 
 # Centre VUK at the apex of the V pocket (layout.toml), 15 mm clear of its
-# walls; capture radius 18 mm. Ejects onto the upper deck (layer 1) at
+# walls; capture radius 18 mm. The held ball sinks out of sight in the
+# pocket, hidden during the subway trip. It reappears on layer 1 at
 # (450, 960), beside the right rail just above deck_opto, the ball centre
 # 1.5 mm above its rest height on the deck (65 + 13.5 mm), kicked gently
 # down the deck towards the upper_right flipper.
@@ -751,3 +759,216 @@ file = "display/scene_night_overdrive.toml"
 
 [persist]
 keys = ["games_played", "high_score", "ball", "game_state", "mode:night_overdrive", "bridge_open", "overdrive_ready"]
+
+[[lamps]]
+id = "arrow_loop"
+number = 43
+kind = "insert"
+color = "#58e7ff"
+response = "led"
+
+[[lamps]]
+id = "arrow_vuk"
+number = 44
+kind = "insert"
+color = "#ffcc66"
+response = "led"
+
+[[lamps]]
+id = "arrow_core"
+number = 45
+kind = "insert"
+color = "#ae8cff"
+response = "led"
+
+[[lamps]]
+id = "arrow_drops"
+number = 46
+kind = "insert"
+color = "#ffcc66"
+response = "led"
+
+[[lamps]]
+id = "skill_loop"
+number = 47
+kind = "insert"
+color = "#58e7ff"
+response = "led"
+
+[[lamps]]
+id = "gi_port"
+number = 48
+kind = "gi"
+color = "#d2f6ff"
+position = [75.0, 306.0, 10.0]
+
+[[parts]]
+id = "bulb_port"
+kind = "gi_bulb"
+bind = "lamps:gi_port"
+
+[[lamps]]
+id = "gi_starboard"
+number = 49
+kind = "gi"
+color = "#d2f6ff"
+position = [400.0, 306.0, 10.0]
+
+[[parts]]
+id = "bulb_starboard"
+kind = "gi_bulb"
+bind = "lamps:gi_starboard"
+
+[[lamps]]
+id = "gi_left"
+number = 50
+kind = "gi"
+color = "#d2f6ff"
+position = [38.0, 60.0, 10.0]
+
+[[parts]]
+id = "bulb_left"
+kind = "gi_bulb"
+bind = "lamps:gi_left"
+
+[[lamps]]
+id = "gi_right"
+number = 51
+kind = "gi"
+color = "#d2f6ff"
+position = [432.0, 60.0, 10.0]
+
+[[parts]]
+id = "bulb_right"
+kind = "gi_bulb"
+bind = "lamps:gi_right"
+
+[[lamps]]
+id = "gi_loop"
+number = 52
+kind = "gi"
+color = "#d2f6ff"
+position = [95.0, 710.0, 10.0]
+
+[[parts]]
+id = "bulb_loop"
+kind = "gi_bulb"
+bind = "lamps:gi_loop"
+
+[[lamps]]
+id = "gi_bow"
+number = 53
+kind = "gi"
+color = "#d2f6ff"
+position = [22.0, 1010.0, 10.0]
+
+[[parts]]
+id = "bulb_bow"
+kind = "gi_bulb"
+bind = "lamps:gi_bow"
+
+[[lamps]]
+id = "gi_bridge"
+number = 54
+kind = "gi"
+color = "#d2f6ff"
+position = [479.0, 1036.0, 10.0]
+
+[[parts]]
+id = "bulb_bridge"
+kind = "gi_bulb"
+bind = "lamps:gi_bridge"
+
+# An indigo cabinet with cyan slings and gold targets. Only the perimeter
+# is as high as the glass, including in the collision model.
+[[part_styles]]
+id = "wall"
+kind = "wall"
+material = "wood_painted"
+height = 35.0
+color = "#203973"
+
+[[part_styles]]
+id = "sky_perimeter"
+kind = "wall"
+material = "wood_painted"
+height = 122.0
+color = "#091532"
+
+[[parts]]
+id = "cabinet_wall"
+kind = "wall"
+style = "sky_perimeter"
+bind = "walls[0]"
+
+[[part_styles]]
+id = "post"
+kind = "post"
+material = "rubber_white"
+
+[[part_styles]]
+id = "lane_guide"
+kind = "lane_guide"
+material = "chrome"
+
+[[part_styles]]
+id = "slingshot"
+kind = "slingshot"
+material = "rubber_white"
+trim_material = "plastic_white"
+color = "#58e7ff"
+
+[[part_styles]]
+id = "drop_target"
+kind = "drop_target"
+color = "#ffcc66"
+
+[[part_styles]]
+id = "wireform"
+kind = "wireform"
+material = "chrome"
+
+[[part_styles]]
+id = "sky_bat"
+kind = "flipper_bat"
+material = "plastic_white"
+color = "#ae8cff"
+
+[[part_styles]]
+id = "sky_wing"
+kind = "plastic"
+material = "plastic_translucent"
+color = "#58e7ff"
+thickness = 3.0
+
+[[parts]]
+id = "port_wing"
+kind = "plastic"
+style = "sky_wing"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[122.1, 244.5], [64.8, 326.4], [46.7, 313.8], [104.1, 231.8]] }
+
+[[parts]]
+id = "starboard_wing"
+kind = "plastic"
+style = "sky_wing"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[410.2, 326.4], [352.9, 244.5], [370.9, 231.8], [428.3, 313.8]] }
+
+[[parts]]
+id = "lower_left_bat"
+kind = "flipper_bat"
+style = "sky_bat"
+bind = "flippers:lower_left"
+
+[[parts]]
+id = "lower_right_bat"
+kind = "flipper_bat"
+style = "sky_bat"
+bind = "flippers:lower_right"
+
+[[parts]]
+id = "upper_right_bat"
+kind = "flipper_bat"
+style = "sky_bat"
+bind = "flippers:upper_right"

@@ -36,14 +36,23 @@ fn vuk_lifts_the_ball_onto_the_upper_deck() {
         assert_eq!(s.switch_closed("vuk_sw"), Some(true), "captured");
         assert_eq!(s.switch_hits("vuk_sw").unwrap(), vuk0 + 1);
         // Held for the rules' hold time, then ejected onto the deck.
+        // REQ-VIS-007. The drawer hides the ball after 50 ms at rest in
+        // the pocket (spec_kp027_balls_gpu). Keep it at the inlet right
+        // through the tick before ejection. No intermediate pose can
+        // draw a streak from the centre scoop across the field.
+        let inlet = s.ball(h).unwrap().position_m;
         let mut lifted_at = None;
         for t in 0..(VUK_HOLD_TICKS as u32 + 3000) {
             s.advance(1);
             let b = s.ball(h).expect("ball on the table");
             if b.layer == 1 {
+                assert!((b.position_m[0] - 0.450).abs() < 0.001);
+                assert!((b.position_m[1] - 0.960).abs() < 0.001);
                 lifted_at = Some(t);
                 break;
             }
+            assert_eq!(b.layer, 0);
+            assert_eq!(b.position_m, inlet, "moving before release at {t}");
         }
         assert!(
             lifted_at.is_some_and(|t| u64::from(t) + 100 > VUK_HOLD_TICKS),

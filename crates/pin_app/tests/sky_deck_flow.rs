@@ -1,0 +1,175 @@
+//! REQ-TBL-001, Appendix F.1. Follow the ball that made each shot, including
+//! during Night Overdrive, where the other ball may drain at any time.
+mod sky_deck_support;
+use pin_core::ids::FlipperId;
+use pin_sim::autoplay::{Bot, SkillLevel, SoakConfig, TableInfo, bot_seed, game_seed};
+use pin_sim::{BallHandle, Simulation};
+use sky_deck_support::{on_big_stack, sky_deck_bundle};
+use std::path::Path;
+
+const R: f32 = 0.0135;
+
+// Capsule test in the bat's plane, with the same 1.5 mm tick tolerance as
+// the Apex Circuit flow test. The caller checks the layer.
+fn touches_flipper(s: &Simulation, f: (&str, f32, f32, f32), p: [f32; 3]) -> bool {
+    let id: FlipperId = s.ids().flipper(f.0).unwrap();
+    let fs = s.flipper_set();
+    let (Some(pivot), Some(dir)) = (fs.pivot_m(id), fs.bat_direction(id)) else {
+        return false;
+    };
+    let len = f.1 * 1.0e-3;
+    let (dx, dy) = (p[0] - pivot.x, p[1] - pivot.y);
+    let t = ((dx * dir.x + dy * dir.y) / len).clamp(0.0, 1.0);
+    let (cx, cy) = (pivot.x + dir.x * len * t, pivot.y + dir.y * len * t);
+    let d = ((p[0] - cx).powi(2) + (p[1] - cy).powi(2)).sqrt();
+    let radius = (f.2 + (f.3 - f.2) * t) * 1.0e-3;
+    d <= radius + R + 1.5e-3
+}
+
+#[derive(Default, Clone, Copy)]
+struct Track {
+    handle: Option<BallHandle>,
+    last_touch: Option<u64>,
+    shot_start: [Option<u64>; 3],
+    pending: [u32; 2],
+}
+
+// Switch centre in plan (mm). Attribute a rising edge to its nearest ball.
+const SENSORS: [(&str, f32, f32); 6] = [
+    ("loop_entry", 38., 700.),
+    ("loop_top", 170., 1040.),
+    ("ramp_entry", 175., 525.),
+    ("ramp_made", 175., 885.),
+    ("vuk_sw", 257., 692.),
+    ("deck_opto", 449., 945.),
+];
+
+#[derive(Default, Debug)]
+struct Counts {
+    shots: [u32; 3],
+    exits: [u32; 2],
+    missed: [u32; 2],
+}
+
+fn observe(bundle: &Path, games: u32) -> Counts {
+    let cfg = SoakConfig {
+        skill: SkillLevel::Expert,
+        seed: 1,
+        games,
+        ..Default::default()
+    };
+    let info = TableInfo::load(bundle).unwrap();
+    let mut counts = Counts::default();
+    for game in 0..games {
+        let seed = game_seed(cfg.seed, game);
+        let mut sim = Simulation::load(bundle, pin_sim::SimConfig { seed, ..cfg.sim }).unwrap();
+        let mut bot = Bot::new(bot_seed(seed), cfg.skill)
+            .with_table(&info)
+            .with_config(cfg.bot);
+        let mut tracks = [Track::default(); pin_core::snapshot::MAX_BALLS];
+        let mut hits = [0; 6];
+        let mut idle = 0;
+        while sim.tick() < cfg.max_game_ticks {
+            bot.tick(&mut sim);
+            sim.advance(1);
+            let tick = sim.tick();
+            let balls = sim.ball_handles();
+            for &h in &balls {
+                let t = &mut tracks[usize::from(h.slot())];
+                if t.handle != Some(h) {
+                    *t = Track {
+                        handle: Some(h),
+                        ..Default::default()
+                    };
+                }
+                let b = sim.ball(h).unwrap();
+                let p = b.position_m;
+                let touch = match b.layer {
+                    0 => {
+                        touches_flipper(&sim, ("lower_left", 76., 11., 6.5), p)
+                            || touches_flipper(&sim, ("lower_right", 76., 11., 6.5), p)
+                    }
+                    1 => touches_flipper(&sim, ("upper_right", 52., 9., 5.5), p),
+                    _ => false,
+                };
+                if touch {
+                    t.last_touch = Some(tick);
+                }
+                // Just below the sling guards, inside the two inlane guides.
+                let lane = b.layer == 0
+                    && (0.241..0.265).contains(&p[1])
+                    && ((0.064..0.119).contains(&p[0]) || (0.366..0.421).contains(&p[0]));
+                if touch || lane {
+                    t.pending = [0; 2];
+                }
+            }
+            for (i, &(name, x, y)) in SENSORS.iter().enumerate() {
+                let n = sim.switch_hits(name).unwrap();
+                if n == hits[i] {
+                    continue;
+                }
+                hits[i] = n;
+                let h = balls
+                    .iter()
+                    .min_by_key(|&&h| {
+                        let p = sim.ball(h).unwrap().position_m;
+                        ((p[0] * 1000. - x).powi(2) + (p[1] * 1000. - y).powi(2)).to_bits()
+                    })
+                    .expect("ball at shot sensor");
+                let t = &mut tracks[usize::from(h.slot())];
+                let k = i / 2;
+                if i % 2 == 0 {
+                    t.shot_start[k] = t
+                        .last_touch
+                        .filter(|&last| tick - last <= 3000)
+                        .map(|_| tick);
+                } else {
+                    if t.shot_start[k]
+                        .take()
+                        .is_some_and(|start| tick - start <= [3000, 3000, 9000][k])
+                    {
+                        counts.shots[k] += 1;
+                    }
+                    if k < 2 {
+                        counts.exits[k] += 1;
+                        t.pending[k] += 1;
+                    }
+                }
+            }
+            for t in &mut tracks {
+                if t.handle.is_some_and(|h| sim.ball(h).is_none()) {
+                    if t.pending != [0; 2] {
+                        eprintln!("game {game} tick {tick} missed {:?}", t.pending);
+                    }
+                    for k in 0..2 {
+                        counts.missed[k] += t.pending[k];
+                    }
+                    *t = Track::default();
+                }
+            }
+            if balls.is_empty() {
+                idle += 1;
+            } else {
+                idle = 0;
+            }
+            if bot.seen_ball() && idle >= cfg.idle_end_ticks {
+                break;
+            }
+        }
+        for t in tracks {
+            for k in 0..2 {
+                counts.missed[k] += t.pending[k];
+            }
+        }
+        assert!(!sim.script_faulted());
+    }
+    counts
+}
+
+#[test]
+fn req_tbl_001_expert_shots_and_returns() {
+    let result = on_big_stack(|| observe(sky_deck_bundle(), 100));
+    eprintln!("{result:?}");
+    assert!(result.shots.iter().all(|&n| n > 0), "{result:?}");
+    assert_eq!(result.missed, [0; 2], "{result:?}");
+}

@@ -17378,3 +17378,25 @@ checks REQ-WEB-024 with the native ARM JIT.
 
 **Alternatives:** Running the ARM binary through qemu-user would add an unpinned sysroot and
 increase runtime by a factor of 13–20 (see #365 KP-157, JavaScriptCore interpreter tiers).
+
+## #120 KP-039 — Sky Deck, two-way bridge and hidden transfer
+
+**Decision.** Use the modern standard body, a 1920 × 1080 LCD, a midnight blue
+dot pattern, cyan and gold lane lights, and 35 mm internal guides. The outer
+wall alone reaches the 122 mm glass. The VUK holds the ball in the existing
+sinking-ball renderer's capture zone until the upper deck exit tick. The
+bridge now accepts reverse shots from the upper flipper on its own layer.
+A 4 mm gap separates the two direction changes.
+
+**Rationale.** A reverse shot used to change straight to layer 0 while
+still in the air at bridge height. Lowering the walls exposed a stuck ball
+behind the orbit. Returning to layer 2 lets the bridge rails and diverter
+handle the rebound. A wider drain gap and rubber inlane posts leave room for
+the ball behind the slings. The two modified helper files outside the listed
+paths, glass.toml (geometry comments) and sky_deck_support/mod.rs (copy
+cabinet.toml), keep the descriptions and in-process bundle in sync.
+
+**Alternatives.** Taller interior walls blocked the view and intersected
+the bridge. A visible subway would need a new elevated track across shots.
+The existing hidden hold and instantaneous exit already implement the hidden
+path allowed by REQ-VIS-007.
