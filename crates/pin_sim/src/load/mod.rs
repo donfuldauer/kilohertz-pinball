@@ -994,6 +994,46 @@ impl Simulation {
                 }
             }
         }
+        if let Some(motors) = pin_assets::validate::load_motors(vfs, &table).map_err(build_err)? {
+            for name in motors.indexed_targets.iter().flat_map(|t| &t.switches) {
+                if scene
+                    .meshes
+                    .iter()
+                    .any(|m| m.extras.switch.as_ref() == Some(name))
+                {
+                    return Err(build_err(format!(
+                        "motors.toml switch {name} also bound to a static sensor"
+                    )));
+                }
+            }
+            for (layer, position, height, radius) in motors
+                .discs
+                .iter()
+                .map(|d| (d.layer, d.position, 0.3, d.radius))
+                .chain(motors.indexed_targets.iter().map(|t| {
+                    (
+                        t.layer,
+                        t.position,
+                        t.height,
+                        t.width * core::f32::consts::FRAC_1_SQRT_2,
+                    )
+                }))
+            {
+                reject_backbox_overlap(backbox_mask, layers::layer_bit(layer), || {
+                    "motor assembly".to_owned()
+                })?;
+                let pivot = Vec3::from_array(position);
+                bounds.add((pivot - Vec3::new(radius, radius, 0.)) * 0.001);
+                bounds.add((pivot + Vec3::new(radius, radius, height)) * 0.001);
+            }
+            mechs
+                .install_motors(
+                    &motors,
+                    |name| table.ids.coil(name),
+                    |name| table.ids.switch(name),
+                )
+                .map_err(build_err)?;
+        }
         // Eject scatter: one Pcg32 per mech derived from the sim seed (only
         // VUKs draw; the sim's own generator is untouched).
         mechs.set_scatter_seed(cfg.seed);

@@ -396,7 +396,7 @@ impl Simulation {
 
     /// Step 6: the frame snapshot: the tick, the balls, the flippers, the
     /// lamps and GI, and one dynamic mesh slot per `[[mechs]]` entry in
-    /// `table.toml` order (`dynamic_mesh_count = min(mechs, 64)`; SPEC
+    /// `table.toml` order, followed by optional motor slots (64 total at most, SPEC
     /// Appendix A "Dynamic mesh slot convention", REQ-VIS-002). Each slot
     /// is rewritten every tick from the load-time slot plan:
     ///
@@ -480,6 +480,12 @@ impl Simulation {
             self.snapshot.dynamic_meshes[i] = t;
         }
         self.snapshot.dynamic_mesh_count = n as u8;
+        for (pivot, yaw) in self.mechs.motor_poses() {
+            self.snapshot.push_dynamic_mesh(MeshTransform {
+                position_m: pivot.to_array(),
+                orientation: axis_angle_quat(Vec3::Z, yaw),
+            });
+        }
         self.counters.captive_balls_unpublished = self
             .counters
             .captive_balls_unpublished

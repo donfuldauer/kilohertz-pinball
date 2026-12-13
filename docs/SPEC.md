@@ -1254,8 +1254,9 @@ transform in world axes (metres, radians) applied to the rest pose of the moving
 `[[mechs]]` entry in `table.toml` order; per kind below, its translation is either an absolute
 position (a pivot or hinge, or a full transform) or an offset from the rest or home pose, and the
 per-kind rule wins. The simulation publishes the slots (KP-023, #103).
-`dynamic_mesh_count` is the number of mechs published, at most 64; a table with more than 64
-mechs has its extra mechs unpublished (drawn at rest). Every mech has exactly one slot, so there
+`dynamic_mesh_count` counts ordinary mechs plus optional motor bodies (A.3b), at most 64.
+For legacy tables without motors, any mechs after the first 64 are drawn at rest.
+Every published mech has exactly one slot, so there
 are no gaps. Slot data is in world axes, SI (metres, radians), quaternion `[x, y, z, w]`. Meaning
 per kind:
 

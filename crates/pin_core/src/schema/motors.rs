@@ -123,6 +123,13 @@ impl Manifest for MotorManifest {
 
 manifest_io!(MotorManifest);
 
+impl MotorManifest {
+    /// Check a programmatically constructed mechanism assembly.
+    pub fn check(&self) -> Result<(), SchemaError> {
+        super::check(self)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
