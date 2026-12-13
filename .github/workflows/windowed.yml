@@ -179,14 +179,15 @@ jobs:
           for t in device_loss_window presenter_thread_window; do
             log="target/vk-validation/$t.log"
             echo "::group::$t"
-            xvfb-run -a cargo test -p pin_app --features gpu-tests --test "$t" 2>&1 | tee "$log"
-            run=$?
+            # Actions enables errexit. Collect both failures before exiting.
+            run=0
+            xvfb-run -a cargo test -p pin_app --features gpu-tests --test "$t" 2>&1 | tee "$log" || run=$?
             echo "::endgroup::"
             if [ "$run" -ne 0 ]; then
               echo "::error::$t failed (exit $run)"; status=1
             fi
-            bash scripts/validation/vk_validation_check.sh "$log"
-            check=$?
+            check=0
+            bash scripts/validation/vk_validation_check.sh "$log" || check=$?
             if [ "$check" -ne 0 ]; then
               echo "::error::$t: validation check exit $check (1 error, 2 missing log, 3 layer not loaded)"
               status=1

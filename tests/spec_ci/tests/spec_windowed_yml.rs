@@ -438,6 +438,22 @@ fn validation_job_fails_on_the_scanner_exit() {
     }
 }
 
+/// #451 KP-192, SPEC §4 Subphase 1.4 deliverable 1, D19: Actions invokes
+/// bash with errexit. Collect both exits on every iteration, then fail once.
+#[test]
+fn validation_job_guards_each_failure_under_errexit() {
+    let script = validation_run_script();
+    let (_, targets) = script
+        .split_once("for t in device_loss_window presenter_thread_window; do")
+        .expect("validation loop over both targets");
+    let (body, tail) = targets.rsplit_once("done").expect("loop end");
+    assert!(body.contains("run=0"));
+    assert!(body.contains(r#"| tee "$log" || run=$?"#));
+    assert!(body.contains("check=0"));
+    assert!(body.contains(r#"vk_validation_check.sh "$log" || check=$?"#));
+    assert_eq!(tail.trim(), r#"exit "$status""#);
+}
+
 /// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the logs are
 /// uploaded whatever the outcome.
 #[test]
