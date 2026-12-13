@@ -637,15 +637,26 @@ impl Presenter {
     /// the surface itself, before its window guard).
     fn stop_and_take_surface(&mut self) -> Option<wgpu::Surface<'static>> {
         self.tx = None;
-        let h = self.handle.take()?;
-        if join_with_timeout(&h, PRESENTER_JOIN_TIMEOUT) {
-            let _ = h.join();
+        if self.join(PRESENTER_JOIN_TIMEOUT) {
             self.handback.take()
         } else {
-            eprintln!(
-                "pin_render: presenter thread did not stop within {PRESENTER_JOIN_TIMEOUT:?}; detaching it"
-            );
             None
+        }
+    }
+
+    /// Consumes the handle once. Leave the hand-back slot intact until
+    /// all other presenters have stopped too.
+    fn join(&mut self, timeout: std::time::Duration) -> bool {
+        let Some(h) = self.handle.take() else {
+            return false;
+        };
+        if join_with_timeout(&h, timeout) {
+            let _ = h.join();
+            true
+        } else {
+            // The detached thread owns its surface and window guard.
+            eprintln!("pin_render: presenter thread did not stop within {timeout:?}; detaching it");
+            false
         }
     }
 }
@@ -664,20 +675,8 @@ pub const PRESENTER_JOIN_TIMEOUT: std::time::Duration = std::time::Duration::fro
 
 impl Drop for Presenter {
     fn drop(&mut self) {
-        self.tx = None; // ends the presenter loop after the current job
-        if let Some(h) = self.handle.take() {
-            if join_with_timeout(&h, PRESENTER_JOIN_TIMEOUT) {
-                let _ = h.join();
-            } else {
-                // A stalled swap chain: detach rather than hang shutdown. The
-                // thread still owns the surface, and its `WindowGuard` keeps
-                // the window alive until it exits (DECISIONS "6.0 — window
-                // lifetime", issue #9a).
-                eprintln!(
-                    "pin_render: presenter thread did not stop within {PRESENTER_JOIN_TIMEOUT:?}; detaching it"
-                );
-            }
-        }
+        self.tx = None;
+        self.join(PRESENTER_JOIN_TIMEOUT);
     }
 }
 
@@ -743,6 +742,34 @@ pub struct SurfaceSet {
     /// for the device to go idle and fails if another thread submits
     /// meanwhile.
     gpu_lock: Arc<Mutex<()>>,
+}
+
+fn threaded(slot: &mut Slot) -> Option<&mut Presenter> {
+    match &mut slot.present {
+        Present::Thread(p) => Some(p),
+        Present::Direct { .. } => None,
+    }
+}
+
+/// A direct surface's destruction may wait for device idle. Close all
+/// hand-offs first so joins cannot depend on a later slot being closed.
+/// Keep every slot and hand-back surface alive throughout both passes.
+fn retire_presenters<T>(slots: &mut [T], get: fn(&mut T) -> Option<&mut Presenter>) -> bool {
+    for p in slots.iter_mut().filter_map(get) {
+        p.tx = None;
+    }
+    let mut joined = true;
+    for p in slots.iter_mut().filter_map(get) {
+        // Always try the remaining handles even if one was detached.
+        joined &= p.join(PRESENTER_JOIN_TIMEOUT);
+    }
+    joined
+}
+
+impl Drop for SurfaceSet {
+    fn drop(&mut self) {
+        retire_presenters(&mut self.slots, threaded);
+    }
 }
 
 /// Failed (re)configurations of one surface (1.4 review N-a): every failed
@@ -1161,11 +1188,16 @@ impl SurfaceSet {
     /// presenter thread, the frames it presented over its life (#313),
     /// read once the thread was stopped, so a per-window present count
     /// kept across a device-loss rebuild loses none of its frames.
-    pub fn dissolve(self) -> DissolvedSet {
+    pub fn dissolve(mut self) -> DissolvedSet {
+        // No surface is released here: each goes into the recovery vector.
+        // Close all the hand-offs before waiting on any presenter.
+        for p in self.slots.iter_mut().filter_map(threaded) {
+            p.tx = None;
+        }
         let mut back = Vec::with_capacity(self.slots.len());
         let mut lost = Vec::new();
         let mut presenter_frames = Vec::new();
-        for slot in self.slots {
+        for slot in std::mem::take(&mut self.slots) {
             let Slot {
                 window,
                 role,
@@ -2179,5 +2211,88 @@ mod handback_tests {
         .join()
         .unwrap();
         assert_eq!(drops.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod retire_tests {
+    use super::*;
+
+    fn presenter(tx: SyncSender<PresentJob>, handle: JoinHandle<()>) -> Presenter {
+        Presenter {
+            tx: Some(tx),
+            busy: Arc::new(AtomicBool::new(false)),
+            retry: Arc::new(AtomicBool::new(false)),
+            presented: Arc::new(AtomicU64::new(0)),
+            handle: Some(handle),
+            source: None,
+            handback: HandBack::new(),
+        }
+    }
+
+    #[test]
+    fn surface_set_closes_all_then_joins_before_any_slot_drops() {
+        struct SlotProbe {
+            presenter: Option<Presenter>,
+            stopped: Arc<AtomicU64>,
+        }
+        impl Drop for SlotProbe {
+            fn drop(&mut self) {
+                assert_eq!(self.stopped.load(Ordering::Acquire), 2);
+            }
+        }
+        let stopped = Arc::new(AtomicU64::new(0));
+        let (tx1, rx1) = sync_channel::<PresentJob>(1);
+        let (tx2, rx2) = sync_channel::<PresentJob>(1);
+        let (done, wait) = sync_channel(1);
+        let n = stopped.clone();
+        let first = std::thread::spawn(move || {
+            assert!(rx1.recv().is_err());
+            // Joining the first presenter before closing the second
+            // would time out and detach this thread.
+            wait.recv().unwrap();
+            n.fetch_add(1, Ordering::Release);
+        });
+        let n = stopped.clone();
+        let second = std::thread::spawn(move || {
+            assert!(rx2.recv().is_err());
+            n.fetch_add(1, Ordering::Release);
+            done.send(()).unwrap();
+        });
+        let mut slots = [
+            None,
+            Some(presenter(tx1, first)),
+            Some(presenter(tx2, second)),
+        ]
+        .map(|presenter| SlotProbe {
+            presenter,
+            stopped: stopped.clone(),
+        });
+        assert!(retire_presenters(&mut slots, |s| s.presenter.as_mut()));
+        for p in slots.iter().filter_map(|s| s.presenter.as_ref()) {
+            assert!(p.tx.is_none() && p.handle.is_none());
+        }
+        drop(slots);
+    }
+
+    #[test]
+    fn timed_out_presenter_is_detached_only_once() {
+        let (tx, rx) = sync_channel::<PresentJob>(1);
+        let (finish, wait) = sync_channel(1);
+        let (done, finished) = sync_channel(1);
+        let mut p = presenter(
+            tx,
+            std::thread::spawn(move || {
+                assert!(rx.recv().is_err());
+                wait.recv().unwrap();
+                done.send(()).unwrap();
+            }),
+        );
+        p.tx = None;
+        assert!(!p.join(std::time::Duration::ZERO));
+        assert!(p.handle.is_none());
+        drop(p);
+        finish.send(()).unwrap();
+        finished.recv().unwrap();
     }
 }
