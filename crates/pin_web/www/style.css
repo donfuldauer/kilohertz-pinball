@@ -78,3 +78,14 @@ summary{cursor:pointer;min-height:36px}
 #prints canvas{display:block;width:100%;height:auto;border-radius:5px}
 #prints figure{margin:0}
 #prints figcaption{color:#a9b7c9;font-size:.9rem;margin:0 0 9px}
+
+@media(orientation:landscape) and (max-height:550px){
+ #readout{left:var(--x);top:calc(var(--y) + 52px);max-width:26vw;padding:0}
+ #table{max-width:25vw}
+ #score{font-size:clamp(14px,3vw,20px)}
+ #pads button{min-width:20%}
+}
+@media(orientation:landscape) and (max-height:260px){
+ h1,#table{display:none}
+ #readout{top:var(--y)}
+}

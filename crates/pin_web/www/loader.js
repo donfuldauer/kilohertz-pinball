@@ -47,7 +47,17 @@ export function preferences(storage, buttons, mobile) {
     const button=index(s?.pad?.[key],64,-1);
     if(button>=0) pad[key]=button;
   }
-  return {camera:index(s?.camera,cameras.length),quality:index(s?.quality,3,mobile?0:1),
+  // Earlier versions saved only camera. Preserve that explicit choice,
+  // including Standard (zero), when the adaptive option is first installed.
+  const camera=index(s?.camera,cameras.length,-1);
+  return {camera:Math.max(0,camera),autoCamera:camera<0||s?.autoCamera===true,quality:index(s?.quality,3,mobile?0:1),
     profile:index(s?.profile,2), touch:typeof s?.touch==='boolean'?s.touch:true,
     muted:s?.muted===true,pip:s?.pip===true,table:tables.includes(s?.table)?s.table:tables[0],pad};
+}
+
+// The attract view introduces the whole machine. Start brings a landscape
+// player's eyes closer to the field, keeping the persistent score at left.
+export function viewIndex(config,active,width,height) {
+  if(!config.autoCamera)return config.camera;
+  return active&&width>height?cameras.indexOf('Close Playfield'):0;
 }

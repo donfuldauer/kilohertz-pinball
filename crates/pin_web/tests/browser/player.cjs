@@ -88,6 +88,7 @@ async function press(page,side,touch) {
 
 async function desktop(page,mode) {
   await page.click('#play');
+  await poll(page,s=>s.camera===5,'automatic landscape view');
   await press(page,'left',false);
   await press(page,'right',false);
   await poll(page,s=>s.audio==='worklet','audio unlock');
@@ -190,6 +191,7 @@ async function mobile(browser,url,device,landscape) {
   try {
     await enter(page,url,'webgpu');
     await page.tap('#play');
+    await poll(page,s=>s.camera===(landscape?5:0),'automatic mobile view');
     await page.tap('#menu');
     await page.check('#pip');
     await page.tap('#resume');

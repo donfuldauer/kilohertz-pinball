@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LIMIT,backend,playerBytes,preferences} from '../../www/loader.js';
+import {LIMIT,backend,playerBytes,preferences,viewIndex} from '../../www/loader.js';
 
 test('REQ-WEB-013 adapter and float-target support select the artifact',async()=>{
   const fail=()=>{throw Error('blocked');};
@@ -27,4 +27,17 @@ test('REQ-WEB-008 player paths and unrecognised storage values are ignored',()=>
   assert.equal(saved.quality,2);
   assert.equal(saved.title,undefined);
   assert.equal(preferences(()=>{throw Error('private browsing');},{},true).quality,0);
+});
+
+test('Automatic zooms during landscape play and honours every saved preset',()=>{
+  const load=object=>preferences(()=>({getItem:()=>JSON.stringify(object)}),{},false);
+  const first=load(null);
+  assert.equal(viewIndex(first,false,1280,720),0);
+  assert.equal(viewIndex(first,true,1280,720),5);
+  assert.equal(viewIndex(first,true,390,844),0);
+  assert.equal(viewIndex(load(first),true,844,390),5);
+  for(let camera=0;camera<12;camera++){
+    assert.equal(viewIndex(load({camera}),true,844,390),camera);
+    assert.equal(viewIndex(load({camera,autoCamera:false}),true,390,844),camera);
+  }
 });

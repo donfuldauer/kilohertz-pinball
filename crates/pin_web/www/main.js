@@ -1,4 +1,4 @@
-import {backend, supportsGL, playerBytes, preferences, tables, cameras, qualities} from './loader.js';
+import {backend, supportsGL, playerBytes, preferences, viewIndex, tables, cameras, qualities} from './loader.js';
 import {inputs, standardPad} from './input.js';
 import {audio} from './sound.js';
 
@@ -22,12 +22,13 @@ function message(text){
   $('banner').hidden=!text;
 }
 function paused(){return loading||recovering||playback||document.hidden||dialog.open||reader.open||overlay||fault;}
+function selectedCamera(){return viewIndex(config,active,width,height);}
 function update(){
   $('start').hidden=loading||active||overlay||!game||fault;
   $('pads').hidden=!active||paused()||!config.touch;
   $('sound').setAttribute('aria-pressed',String(!config.muted));
-  $('camera-label').textContent=cameras[config.camera];
-  $('preset').selectedIndex=config.camera;
+  $('camera-label').textContent=cameras[selectedCamera()];
+  $('preset').selectedIndex=config.autoCamera?cameras.length:config.camera;
   $('profile').selectedIndex=config.profile;
   $('quality').selectedIndex=config.quality;
   $('pip').checked=config.pip;
@@ -42,12 +43,17 @@ function save(){
   update();
   resize();
 }
-function camera(step){config.camera=(config.camera+step+cameras.length)%cameras.length;save();}
+function camera(step){
+  config.camera=(selectedCamera()+step+cameras.length)%cameras.length;
+  config.autoCamera=false;
+  save();
+}
 function resize(){
   const w=canvas.clientWidth||1,h=canvas.clientHeight||1;
   scale=Math.min(window.devicePixelRatio||1,[1,1.5,2][config.quality],4096/Math.max(w,h));
   width=Math.max(1,Math.round(w*scale));
   height=Math.max(1,Math.round(h*scale));
+  $('camera-label').textContent=cameras[selectedCamera()];
   if(canvas.width!==width) canvas.width=width;
   if(canvas.height!==height) canvas.height=height;
 }
@@ -135,8 +141,8 @@ function animate(time){
       warned=slow;
       sound.play(game);
     }
-    if(overlay)menuCommand(game.menu(width,height,scale,config.camera,config.quality,config.pip));
-    if(!loading && game.draw(width,height,config.camera,config.quality,config.pip)){
+    if(overlay)menuCommand(game.menu(width,height,scale,selectedCamera(),config.quality,config.pip));
+    if(!loading && game.draw(width,height,selectedCamera(),config.quality,config.pip)){
       frame++;
       const score=game.score().padStart(8,'0');
       if($('score').textContent!==score)$('score').textContent=score;
@@ -317,7 +323,14 @@ $('sound').onclick=e=>{
   save();
 };
 for(const b of document.querySelectorAll('[data-table]'))b.onclick=()=>choose(b.dataset.table);
-for(const [id,key] of [['preset','camera'],['quality','quality'],['profile','profile']])
+$('preset').add(new Option('Automatic'));
+$('preset').onchange=e=>{
+  const index=e.target.selectedIndex;
+  config.autoCamera=index===cameras.length;
+  if(!config.autoCamera)config.camera=index;
+  save();
+};
+for(const [id,key] of [['quality','quality'],['profile','profile']])
   $(id).onchange=e=>{config[key]=e.target.selectedIndex;save();};
 for(const key of ['touch','pip'])$(key).onchange=e=>{config[key]=e.target.checked;save();};
 document.addEventListener('visibilitychange',sync);
@@ -334,7 +347,7 @@ $('install').hidden=!/iPhone/.test(navigator.userAgent)||!!navigator.standalone;
 update();
 if(params.get('test')==='1'){
   window.pinball={
-    state:()=>({mode,generation,frame,sequence,loadMs,active,loading,lastError,quality:config.quality,camera:config.camera,
+    state:()=>({mode,generation,frame,sequence,loadMs,active,loading,lastError,quality:config.quality,camera:selectedCamera(),
       memory:memory?.buffer.byteLength,tick:playback?null:game?.tick(),angles:playback?[]:game?.angles(),
       audio:sound.mode,playing:!paused(),pip:config.pip}),
     async replay(bytes,rec,kind){
