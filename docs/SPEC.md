@@ -818,11 +818,17 @@ Appendix F the table-design and visual rules these requirements point to.
 - **REQ-VIEW-003** Multi-monitor cabinet mode (Subphase 1.3) keeps dedicated windows for the
   backglass and the score display; the playfield window uses the Cabinet camera (REQ-CAM-004) and
   draws no backbox.
-- **REQ-VIEW-004** The machine stands in a simple room (floor, back wall, soft ambient light and
-  one key light) so no camera shows an empty black void around it.
+- **REQ-VIEW-004** The machine stands on a floor in a room with a back wall, ambient fill and
+  a directional key. Visible room lights and their reflections agree in position and colour.
+  Check floor contact at each visible foot and shadows under the cabinet in Full Machine and
+  both three-quarter views. No camera shows an empty black void. In Standard and Close Playfield,
+  glass reflections leave the ball, lane markings and shot cues legible down the centre (F.4).
 - **REQ-VIEW-006** The in-game menu of Subphase 4.4 (`Esc` or the controller Menu button) and its
   `config.toml` are live in the app: the overlay opens over the running game, and settings
-  (display, camera, quality, input) apply and persist.
+  (display, camera, quality, input) apply and persist. From the menu on desktop and web, a
+  player can inspect the current table's apron prints at reading size, then return to the same
+  game and camera. Use the actual table images, including custom replacements. Support either
+  card independently and table changes. A table without prints remains playable.
 - **REQ-VIEW-005** Moving cabinet parts follow the inputs: the flipper buttons press in with the
   flipper switches, the plunger rod pulls back and releases with the launch input or analog
   plunger, and the start and action buttons light and press.
@@ -1015,7 +1021,15 @@ Appendix F the table-design and visual rules these requirements point to.
 - **REQ-TBL-001** Apex Circuit, Sky Deck and Feature Lab are redesigned to the table-design rules
   of Appendix F and look like finished machines under REQ-VIEW, REQ-CAB and REQ-VIS. Each keeps
   the features its §4 subphase (6.1, 6.2, 6.4) requires. The grey box keeps its geometry (it is
-  the Gate A1 reference) and gets the cabinet.
+  the Gate A1 reference) and gets the cabinet and both printed cards (F.3).
+- **REQ-TBL-004** Sky Deck's upper acrylic playfield (§4, 6.2) is visibly raised inside the
+  cabinet under the glass. In Standard and both three-quarter views the player can trace the
+  elevated rim and locate the upper flipper relative to the lower lanes. Side views show the
+  separation through supports, edge thickness and the lower surface visible beneath. Validate
+  the projected deck against its physical height and play a transfer to the upper flipper and
+  a return to the lower layer. Check continuity, clearance and that balls on different layers
+  never collide. Feature Lab's vertical game (§4, 6.4) remains in its backbox with its own feed.
+  A display graphic cannot stand in for either playable assembly.
 - **REQ-TBL-002** A magnet is a visible, deliberate feature: it sits under a marked insert or a
   visible magnet cap, fires only when the rules arm it for a feature the player can see lit, and
   never acts on the plunge path. Powerball detection uses the eddy sensor and opto pair alone.
@@ -1617,9 +1631,20 @@ flippers (bat, rubber, shaft).
 3. Every scoring switch has a sound and a lamp or display response.
 
 **F.3 Art**
-1. Playfield art: a theme background, outlined shot lanes, insert shapes with labels, the table
-   logo, and apron cards with the rules summary and scoring.
-2. Cabinet, backbox and translite art share the playfield's theme (title, palette, motif).
+1. Each themed reference table has an original illustrated focal point, outlined lanes, labelled
+   inserts and its logo. Align shot cues to real entrances and rules. Preserve visible gaps and
+   the ball path through mechanical assemblies. In Close Playfield distinguish rubber from bat,
+   metal rails and posts from printed plastics, and raised caps from the flat artwork.
+2. Cabinet, backbox and translite share the playfield's title, palette and motif. A custom table
+   can choose its own art and part finishes. Check two bundles with the same geometry and
+   different art and finish selections in the same view. The selected surfaces visibly change
+   without importing a reference table's identity or changing the ball path for cosmetic edits.
+3. Apex Circuit, Sky Deck, Feature Lab and the grey box each have two distinct printed cards
+   on the front apron under the glass. Include a table-specific objective, scoring or operating
+   instructions and the actual credit terms or free-play status. The grey box describes its
+   calibration controls. Check text against the running table. Keep the shooter lane, return
+   and live play area clear. The same two optional image slots are available to custom tables
+   (REQ-VIEW-006).
 
 **F.4 Screenshot set and checks** (REQ-GATE-001 item 4)
 - Set: for each shipped table, every desktop preset at 1920×1080, plus Standard at 1080×1920
@@ -1635,3 +1660,24 @@ flippers (bat, rubber, shaft).
   where in frame); every mechanism is drawn; the playfield has art; no z-fighting, missing faces,
   geometry poking through the glass or cabinet, or stretched textures; display text is readable
   in Standard at 1080p.
+- Additional analytic checks for the reference set (D30a). Confirm that both apron meshes
+  resolve to distinct prints with contrasting ink and background. Check the central playfield
+  for a broad, low-contrast white reflection in Standard and Close Playfield. Check Sky Deck's
+  projected upper surface in Standard and both three-quarter views (REQ-TBL-004). Record the
+  sampled regions, measurements and thresholds with the gate so a failed image is reproducible.
+- In the same views inspect the cues in F.3 and REQ-VIEW-004 (D30c). At desktop resolution
+  read the objective and credit terms in the close-up, close it and confirm that the game and
+  camera resume. Verify an image replacement on a custom table. A high global luminance
+  variance alone cannot establish visibility of a shot, a moving ball or a line of text.
+
+**F.5 Play and review loop** (REQ-GATE-001, REQ-GATE-002)
+
+For a reported visual or play defect, capture the table revision, preset, resolution, quality
+and replay tick or input sequence. Reproduce it under the same conditions after the change.
+For example, follow a plunge, flipper shot, ramp or deck transfer and return through the
+affected area. Compare the visible ball and switch response to the simulated path, speed,
+height and collision layer. For a flight or contact issue retain the trajectory and contact
+evidence alongside the images. Add a regression assertion when the defect can be measured.
+Record the observation, change and remaining limitations with the gate evidence. A static
+image cannot establish shot reachability or realistic motion. Retain the clearance checks,
+deterministic replay, A1 and A2 checks, frame-time and latency budgets and final player review.

@@ -17797,3 +17797,17 @@ comparison remain in place.
 **Decision:** Decode the two DMD sheets from the validated snapshot once per table and share them with the score model and LCD renderer. Send the simulation's indexed persist writes before each tick's scenes. Retain the latest value and tick for each of the 64 display keys, replaying them before the last scene when the renderer is rebuilt. The scope extends to the view exports and the browser renderer and frame loop, which mirror the same commands.
 **Rationale:** No file access or new storage is needed on the native simulation thread. A browser frame can advance through multiple simulation ticks, so retaining each key's last write prevents an intervening bonus or jackpot from disappearing. A new table starts with empty state.
 **Alternatives:** Substituting the current score for an award would conflate the two values. Reading only the last tick would miss earlier writes in the same frame.
+
+### M1 — Make player feedback part of visual and play acceptance
+
+The first Standard view framed the machine but white reflections crossed the centre lanes.
+The illustrated versions gave the tables a distinct identity, yet a small raised surface could
+still read as flat print, and the two front cards were too small to read from that distance.
+The player also asked which table had the raised deck. Sky Deck has a playable upper layer
+inside the cabinet. Feature Lab has a separate vertical game in the backbox.
+
+We added local inspection and analytic checks in SPEC §7 and Appendix F alongside the existing
+full-frame checks. Reviewers follow the ball through the affected shot and compare a matched
+replay before and after a fix. The card reader uses the same images as the physical apron so
+a custom print or corrected price appears in both places. The grey box keeps its calibration
+geometry. These changes retain the collision, flight, visibility, timing and replay checks.
