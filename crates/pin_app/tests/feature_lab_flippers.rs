@@ -132,9 +132,12 @@ fn a_banana_flip_makes_the_banana_shot() {
     on_big_stack(|| {
         let window = banana_window_ticks();
         let mut made = Vec::new();
-        for k in 0..12 {
-            let f = 0.3 + 0.05 * k as f32;
-            let (mut s, _) = flip(RIGHT, f, 0);
+        // Match the mode test’s three flip timings. A rolling ball meets
+        // a different section of the curled rubber after each 20 ms.
+        for k in 0..36 {
+            let f = 0.3 + 0.05 * (k % 12) as f32;
+            let delay = 20 * (k / 12) as u64;
+            let (mut s, _) = flip(RIGHT, f, delay);
             // New hits only, sampled from the first flip tick.
             let lane0 = s.switch_hits("vuk_lane").unwrap();
             let scoop0 = s.switch_hits("bb_vuk_sw").unwrap();
@@ -165,10 +168,10 @@ fn a_banana_flip_makes_the_banana_shot() {
                 && l < c
                 && c - l <= window
             {
-                made.push(f);
+                made.push((f, delay, l, c));
             }
         }
-        println!("Banana shot made from offsets {made:?}");
+        println!("Banana shots (fraction, delay ms, lane tick, scoop tick) {made:?}");
         assert!(!made.is_empty(), "some Banana flip makes the shot");
     });
 }
