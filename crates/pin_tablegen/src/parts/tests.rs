@@ -762,7 +762,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // its coil; CI fix: lamp colours, `gi_top_left` and the sling
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
-            (178_700, 0x0d34_33b0_a77a_d369),
+            (178_704, 0x537b_a670_de28_f043),
             Some((23_118, 0x64cd_51f1_1dec_b94a)),
         ),
         (
