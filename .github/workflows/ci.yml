@@ -409,6 +409,7 @@ jobs:
       - name: Install Linux packages (lavapipe, Xvfb, SDL3 build headers)
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
@@ -662,6 +663,7 @@ jobs:
       - name: Install Linux packages (SDL3 build headers)
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake \
@@ -761,10 +763,15 @@ jobs:
       - name: cargo fmt --check (tests/spec_ci)
         run: cargo fmt --manifest-path tests/spec_ci/Cargo.toml --all --check
 
+      - name: Verify hosted Linux apt source selection
+        if: runner.os == 'Linux'
+        run: python3 -I -m unittest discover -s scripts/ci -p "prepare_apt_test.py"
+
       # KP-059: shellcheck every tracked *.sh except vendored third_party/ (target/ is untracked).
       - name: shellcheck
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
           shellcheck --version
           git ls-files -z '*.sh' | grep -zv '^third_party/' | xargs -0 shellcheck
@@ -878,6 +885,7 @@ jobs:
 
       - name: Install qemu-user and the aarch64 cross toolchain
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-user gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross
@@ -948,6 +956,7 @@ jobs:
           node --version
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
 
       - name: cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
@@ -1058,6 +1067,7 @@ jobs:
 
       - name: Install Linux packages (SDL3 build headers for pin_app)
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \

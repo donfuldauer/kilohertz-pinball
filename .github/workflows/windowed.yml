@@ -64,6 +64,7 @@ jobs:
 
       - name: Install Linux packages (lavapipe, Xvfb, XTest tools, SDL3 build headers)
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
@@ -157,6 +158,7 @@ jobs:
 
       - name: Install Linux packages (lavapipe, validation layer, Xvfb, SDL3 build headers)
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 vulkan-validationlayers xvfb xauth cmake \
@@ -239,6 +241,7 @@ jobs:
           tool: nextest@0.9.152
       - name: Install SDL headers and software Vulkan
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \

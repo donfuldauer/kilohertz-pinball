@@ -39,6 +39,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install native dependencies for the readiness tests
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends cmake \
             libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
@@ -82,6 +83,7 @@ jobs:
           save-if: ${{ github.ref == 'refs/heads/main' }}
       - name: Install SDL, Vulkan software renderer and window capture tools
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \

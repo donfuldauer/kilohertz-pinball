@@ -395,6 +395,7 @@ jobs:
           PIN_FORCE_FALLBACK_ADAPTER: "1"
           WGPU_BACKEND: vulkan
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 cmake \
@@ -536,6 +537,7 @@ jobs:
         working-directory: crates/pin_web/tests/browser
         run: |
           npm ci --ignore-scripts --no-audit --no-fund
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           ./node_modules/.bin/playwright install --with-deps --only-shell chromium
       - name: Cabinet switches, touch and loader tests
         run: node --test crates/pin_web/tests/browser/*.test.mjs
