@@ -119,8 +119,11 @@ pub(super) fn machine_details(
             .collect();
         if !is_print {
             // REQ-TBL-001. Locate the upper right playfield, not the narrow transfer bridge.
-            if !table.iter().all(|p| p[2] >= 0.060 && p[0] >= 0.24)
-                || !table.iter().any(|p| p[1] < 0.8)
+            // Its rear edge extends left over the bridge. The front lip
+            // still spans the right side above the lower playfield.
+            if !table.iter().all(|p| p[2] >= 0.060)
+                || !table.iter().any(|p| p[1] < 0.8 && p[0] >= 0.44)
+                || !table.iter().any(|p| p[1] < 0.8 && p[0] <= 0.27)
                 || !table.iter().any(|p| p[1] > 1.)
             {
                 continue;
