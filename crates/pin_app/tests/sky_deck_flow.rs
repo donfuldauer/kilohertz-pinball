@@ -173,3 +173,42 @@ fn req_tbl_001_expert_shots_and_returns() {
     assert!(result.shots.iter().all(|&n| n > 0), "{result:?}");
     assert_eq!(result.missed, [0; 2], "{result:?}");
 }
+
+// Expert 68 at tick 190710, immediately before the orbit exit guard.
+// Before the return channel, the ball rolled across the top of the captive Newton
+// ball and fell straight between the bats. With the bats at rest here,
+// even a lucky rebound from the centre post must not count as a return.
+#[test]
+fn forward_orbit_clears_the_newton_ball() {
+    on_big_stack(|| {
+        let mut sim = Simulation::load(sky_deck_bundle(), Default::default()).unwrap();
+        let h = sim
+            .spawn_ball(
+                "standard_steel",
+                [0.41436508, 0.56242114, 0.0135],
+                [-0.029587388, -0.8934324, 0.0],
+            )
+            .unwrap();
+        let mut b = sim.ball(h).unwrap();
+        b.angular_velocity_rad_s = [66.180176, -2.1916583, 36.242474];
+        assert!(sim.set_ball_state(h, &b));
+        let mut inlane = false;
+        for _ in 0..3000 {
+            sim.advance(1);
+            let p = sim
+                .ball(h)
+                .expect("drained before reaching a flipper")
+                .position_m;
+            assert!(
+                p[1] > 0.120,
+                "ball entered the centre drain before either bat at {p:?}"
+            );
+            inlane |= (0.241..0.265).contains(&p[1]) && (0.366..0.421).contains(&p[0]);
+            if touches_flipper(&sim, ("lower_right", 76., 11., 6.5), p) {
+                assert!(inlane, "return bypassed the right inlane");
+                return;
+            }
+        }
+        panic!("orbit return did not reach the right bat");
+    });
+}

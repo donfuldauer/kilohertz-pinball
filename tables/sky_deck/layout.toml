@@ -185,9 +185,10 @@ material = "acrylic"
 points = [[221.73027, 1024.4989], [262.0, 1034.0]]
 material = "wood"
 
-# Right guard below the orbit exit.
+# End the orbit guard directly above the outlane divider. Keep a 32 mm
+# opening for the outlane and a 32 mm lane leading down to the right bat.
 [[walls]]
-points = [[470.0, 580.0], [411.0, 502.0]]
+points = [[470.0, 580.0], [439.0, 522.0]]
 material = "wood"
 
 [[posts]]
@@ -259,7 +260,7 @@ material = "wood"
 # into the right inlane. The approach clears the Newton ball and remains
 # open between the outer guard and this rail.
 [[walls]]
-points = [[409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
+points = [[401.0, 566.0], [407.0, 523.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"
 
 # Acrylic lip behind the orbit's outer steel guide. The rail still carries
