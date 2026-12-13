@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import shutil
 import struct
 import subprocess
 import sys
@@ -45,6 +46,52 @@ def check_latency(folder):
     require(match, "missing real-time measurement")
     ticks, dropped = map(int, match.groups())
     require(ticks > 0 and dropped * 1000 <= ticks + dropped, "CI dropped more than 0.1% of ticks")
+
+
+# A2 always distinguishes an incomplete table set from a passing gate.
+# Each matrix row must be incomplete solely because of the other two tables.
+# Reassemble the original reports and run the unmodified A2 verdict over all
+# three. Neither a partial job nor its local verdict can mark A3 as passed.
+SOAK_TABLES = tuple(sorted(TABLES[1:]))
+FULL = dict(DRY="0", GAMES="1000", REPLAYS="20", READINESS="1", SEED="1", PATTERN_TICKS="60000")
+
+
+def verify_partial(path, table, revision):
+    missing = ", ".join(t for t in SOAK_TABLES if t != table)
+    verdict = (path / "gate_a2_verdict.txt").read_text().splitlines()
+    require(verdict and verdict[-1] == "GATE A2 INCOMPLETE: tables not run: " + missing
+            and not any(line.startswith("FAIL\t") for line in verdict), f"{table}: soak failed")
+    require((path / "revision").read_text().strip() == revision, f"{table}: wrong revision")
+    expected = {key.lower(): value for key, value in FULL.items()}
+    expected.update(tables=table, threads="3", replay_threads="1")
+    actual = dict(row.split("=", 1) for row in (path / "gate_a2_run.txt").read_text().splitlines())
+    require(actual == expected, f"{table}: wrong soak parameters")
+
+
+def shard(table):
+    require(table in SOAK_TABLES, "unknown A2 table")
+    revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+    out = ROOT / "target" / "gate_a3_partial"
+    out.mkdir(parents=True)
+    env = dict(os.environ, **FULL, OUT=str(out), TABLES=table, THREADS="3")
+    child = subprocess.run(["bash", "scripts/gate_a2.sh"], cwd=ROOT, env=env)
+    require(child.returncode == 1, "expected an incomplete A2 run")
+    (out / "revision").write_text(revision + "\n")
+    verify_partial(out, table, revision)
+    print(f"Collected {table}. The combined A2 verdict is still required.")
+
+
+def collect(folder, out, revision):
+    out.mkdir()
+    for table in SOAK_TABLES:
+        path = folder / ("gate-a3-soak-" + table)
+        verify_partial(path, table, revision)
+        shutil.copytree(path / table, out / table)
+        if table == "sky_deck":
+            shutil.copyfile(path / "readiness.tsv", out / "readiness.tsv")
+    settings = {key.lower(): value for key, value in FULL.items()}
+    settings.update(tables=" ".join(SOAK_TABLES), threads="3", replay_threads="1")
+    (out / "gate_a2_run.txt").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
 
 
 class Gate:
@@ -92,7 +139,7 @@ class Gate:
         text = self.run(label, [*cmd, "--", "--nocapture", *args])
         require(re.search(r"test result: ok\. [1-9]\d* passed; 0 failed", text), f"{label}: no passing tests")
 
-    def execute(self):
+    def execute(self, from_matrix=False):
         self.status["commit"] = self.run("revision", ["git", "rev-parse", "HEAD"]).strip()
         config = self.out / "data/kilohertz/pinball/config.toml"
         config.parent.mkdir(parents=True)
@@ -118,8 +165,12 @@ class Gate:
         self.status["images"] = check_set(self.out / "screenshots")
 
         soak = self.out / "a2"
-        self.run("soak", ["bash", "scripts/gate_a2.sh"], OUT=str(soak), TABLES=" ".join(TABLES[1:]),
-                 DRY="0", GAMES="1000", REPLAYS="20", READINESS="1", SEED="1", PATTERN_TICKS="60000")
+        if from_matrix:
+            collect(ROOT / "target/gate_a3_shards", soak, self.status["commit"])
+            self.run("soak", ["bash", "scripts/gate_a2.sh", "--verdict-only", str(soak)])
+        else:
+            self.run("soak", ["bash", "scripts/gate_a2.sh"], OUT=str(soak),
+                     TABLES=" ".join(SOAK_TABLES), **FULL)
         require((soak / "gate_a2_verdict.txt").read_text().splitlines()[-1] == "GATE A2: PASS",
                 "no complete Gate A2 verdict")
         require(self.run("final-revision", ["git", "rev-parse", "HEAD"]).strip() == self.status["commit"],
@@ -128,6 +179,11 @@ class Gate:
 
 
 def main():
+    if len(sys.argv) == 3 and sys.argv[1] == "--soak-table":
+        shard(sys.argv[2])
+        return 0
+    if sys.argv[1:] not in ([], ["--from-matrix"]):
+        raise SystemExit("usage: scripts/gate_a3.sh [--from-matrix]")
     # The evidence path is fixed, never supplied by a caller. Keep old
     # outputs out of this run, even if a build fails before any capture.
     parent = ROOT / "target"
@@ -141,7 +197,7 @@ def main():
     out.mkdir()
     gate = Gate(out)
     try:
-        gate.execute()
+        gate.execute(from_matrix=bool(sys.argv[1:]))
     except (OSError, ValueError, IndexError) as exc:
         gate.status["error"] = str(exc)
         print(f"Gate A3: {exc}", file=sys.stderr)

@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-from run import Gate, ROOT, TABLES, check_latency, check_set
+from run import Gate, ROOT, TABLES, SOAK_TABLES, check_latency, check_set, collect, verify_partial
 
 
 class Evidence(unittest.TestCase):
@@ -47,9 +47,39 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             check_latency(self.out)
 
+    def test_matrix_rejects_wrong_revision_short_runs_and_failed_shards(self):
+        for table in SOAK_TABLES:
+            path = self.out / ("gate-a3-soak-" + table)
+            (path / table).mkdir(parents=True)
+            (path / table / "build.rc").write_text("0\n")
+            (path / "revision").write_text("sha")
+            (path / "readiness.tsv").write_text(table)
+            missing = ", ".join(t for t in SOAK_TABLES if t != table)
+            partial = "GATE A2 INCOMPLETE: tables not run: " + missing
+            (path / "gate_a2_verdict.txt").write_text(partial)
+            run = ("dry=0\ngames=1000\nreplays=20\nseed=1\nthreads=3\nreplay_threads=1\n"
+                   "pattern_ticks=60000\nreadiness=1\ntables=" + table + "\n")
+            (path / "gate_a2_run.txt").write_text(run)
+        out = self.out / "assembled"
+        collect(self.out, out, "sha")
+        self.assertEqual((out / "readiness.tsv").read_text(), "sky_deck")
+        self.assertIn("tables=apex_circuit feature_lab sky_deck", (out / "gate_a2_run.txt").read_text())
+        with self.assertRaisesRegex(ValueError, "wrong revision"):
+            verify_partial(path, table, "stale")
+        (path / "gate_a2_run.txt").write_text(run.replace("games=1000", "games=1"))
+        with self.assertRaisesRegex(ValueError, "wrong soak parameters"):
+            verify_partial(path, table, "sha")
+        (path / "gate_a2_verdict.txt").write_text(partial + "; 1 criteria failed")
+        with self.assertRaisesRegex(ValueError, "soak failed"):
+            verify_partial(path, table, "sha")
+        with self.assertRaises(FileNotFoundError):
+            verify_partial(self.out / "missing", table, "sha")
+
     def test_workflow(self):
         workflow = (ROOT / ".github/workflows/gate-a3.yml").read_text()
-        for needle in ("push:\n    branches: [main]", "workflow_dispatch:", "run: scripts/gate_a3.sh",
+        for needle in ("push:\n    branches: [main]", "workflow_dispatch:", "run: scripts/gate_a3.sh --from-matrix",
+                       "types: [ready_for_review, labeled]", "github.event.label.name == 'gate-a3'",
+                       "table: [apex_circuit, feature_lab, sky_deck]", "needs: soak",
                        "if: always()", "target/gate_a3/verdict.json", "target/gate_a3/screenshots",
                        "if-no-files-found: error"):
             self.assertIn(needle, workflow)
