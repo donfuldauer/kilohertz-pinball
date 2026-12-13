@@ -619,8 +619,18 @@ impl TableVisuals {
             &mut warnings,
         );
         let flippers = FlipperOutline::of(table);
-        let parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
+        let mut parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
         apertures::open_cups(&mut meshes, &parts.holes);
+        match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
+            Ok(Some(motors)) => dressing::motors::attach(
+                &motors,
+                table.manifest.mechs.len(),
+                &mut parts,
+                &mut meshes,
+            ),
+            Ok(None) => {}
+            Err(error) => warnings.push(format!("motors: {error}")),
+        }
         TableVisuals {
             parts,
             cabinet_geometry: source.geometry,

@@ -7,6 +7,7 @@ use pin_core::{TableManifest, schema::parts::PartKind};
 pub(super) mod apron;
 mod cards;
 mod hardware;
+pub(in super::super) mod motors;
 mod rails;
 mod toys;
 
