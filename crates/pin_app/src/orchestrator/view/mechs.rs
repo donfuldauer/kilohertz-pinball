@@ -374,6 +374,9 @@ pub struct BackboxAssets {
 /// The moving and hidden parts of a table (GPU-free; see the module docs).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableParts {
+    /// Stock cabinet geometry can receive studio trim on upload.
+    /// User-supplied cabinet.glb meshes always keep their authored form.
+    pub generated_cabinet: bool,
     /// Distinguish live and captive balls for camera tracking.
     pub camera_feed: CameraFeed,
     /// Table meshes that move or are hidden (every other mesh is static),
@@ -406,6 +409,10 @@ impl TableParts {
             backbox_assets(scene, bb, table, flippers, pitch_deg, warnings)
         });
         TableParts {
+            generated_cabinet: !checked
+                .snapshot
+                .vfs()
+                .exists(pin_tablegen::cabinet::CABINET_GLB_FILE),
             camera_feed: CameraFeed::new(&table.manifest.mechs),
             bindings: part_bindings(table, meshes),
             generated: generated_bats(table, meshes, warnings),

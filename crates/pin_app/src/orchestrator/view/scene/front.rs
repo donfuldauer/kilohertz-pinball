@@ -17,6 +17,12 @@ pub(super) fn finish(
     g: &CabinetGeometry,
     visuals: &TableVisuals,
 ) -> Option<VisualMesh> {
+    match m.name.as_str() {
+        "cabinet.body.rear" => return rear(m, g, false),
+        "cabinet.backbox.hinge" => return rear(m, g, true),
+        "cabinet.coin_door" => return coin_door(m, g, visuals),
+        _ => {}
+    }
     if m.name != "cabinet.body.front"
         || g.art.contains_key("img_cabinet_front")
         || g.art.contains_key("img_cabinet_side_left")
@@ -124,4 +130,217 @@ impl Plate<'_> {
                 .extend([n, n + 1 + i, n + 1 + (i + 1) % SEGMENTS]);
         }
     }
+}
+
+/// A pressed rectangular boss. Faces point towards the player. Successive
+/// profiles form a rolled rim or a recessed lip. Dimensions are mm.
+fn bezel(mesh: &mut VisualMesh, [x, y, z]: [f32; 3], profile: &[[f32; 3]], ink: [f32; 2]) {
+    let layer = |[w, h, d]: [f32; 3]| {
+        [[-1., -1.], [1., -1.], [1., 1.], [-1., 1.]].map(|[u, v]| {
+            [
+                (x + u * w * 0.5) * 0.001,
+                (y - d) * 0.001,
+                (z + v * h * 0.5) * 0.001,
+            ]
+        })
+    };
+    for pair in profile.windows(2) {
+        let [a, b] = [layer(pair[0]), layer(pair[1])];
+        for i in 0..4 {
+            let j = (i + 1) % 4;
+            super::legs::quad(mesh, [a[i], a[j], b[j], b[i]]);
+        }
+    }
+    if mesh.base_color_image.is_some() {
+        mesh.uvs.resize(mesh.positions.len(), ink);
+    }
+}
+
+/// Use the stock print as a palette only. The slot surrounds stand proud
+/// of a dark plate and the coin returns sit inside projecting hoods.
+fn coin_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> Option<VisualMesh> {
+    let door = &g.controls.coin_door;
+    if g.art.contains_key("img_cabinet_coin_door")
+        || !m.is_textured()
+        || door.width != 300.
+        || door.height != 330.
+        || !matches!(
+            sheet(visuals, m.base_color_image?)?,
+            0x2d5e_9760_fb41_84a7
+                | 0x518a_b7b8_0947_4904
+                | 0xa6c5_e57c_15a7_8c91
+                | 0xb44a_b2d9_ea74_d641
+        )
+    {
+        return None;
+    }
+    let [x, y, h] = door.centre;
+    let z = g.floor_height_mm(0., f64::from(y), f64::from(h)) as f32;
+    let mut out = m.clone();
+    let dark = [0.45, 0.212];
+    let steel = [0.50, 0.694];
+    let chrome = [0.316, 0.214];
+    let amber = [0.296, 0.164];
+    out.uvs.fill(dark);
+    out.material.metallic = 0.42;
+    out.material.roughness = 0.39;
+    bezel(
+        &mut out,
+        [x, y, z],
+        &[
+            [296., 326., 4.],
+            [288., 318., 10.],
+            [274., 304., 10.],
+            [268., 298., 4.],
+        ],
+        steel,
+    );
+    for sign in [-1., 1.] {
+        let at = [x + sign * 64., y, z + 73.];
+        bezel(
+            &mut out,
+            at,
+            &[
+                [80., 106., 4.],
+                [74., 100., 16.],
+                [64., 90., 18.],
+                [60., 86., 5.],
+            ],
+            steel,
+        );
+        bezel(
+            &mut out,
+            at,
+            &[
+                [57., 83., 4.],
+                [57., 83., 14.],
+                [52., 78., 17.],
+                [15., 54., 17.],
+            ],
+            amber,
+        );
+        bezel(&mut out, at, &[[15., 54., 17.], [12., 52., 4.]], dark);
+        bezel(
+            &mut out,
+            [at[0], y, at[2] + 33.],
+            &[[35., 9., 17.], [31., 7., 19.], [1., 1., 19.]],
+            chrome,
+        );
+        bezel(
+            &mut out,
+            [at[0], y, z - 66.],
+            &[
+                [92., 86., 4.],
+                [84., 78., 24.],
+                [74., 66., 24.],
+                [69., 59., 4.],
+            ],
+            steel,
+        );
+        bezel(
+            &mut out,
+            [at[0], y, z - 89.],
+            &[
+                [66., 12., 4.],
+                [62., 10., 16.],
+                [60., 8., 18.],
+                [1., 1., 18.],
+            ],
+            dark,
+        );
+        for offset in [-139., 139.] {
+            super::legs::spindle(
+                &mut out,
+                [(x + sign * 128.) * 0.001, y * 0.001, (z + offset) * 0.001],
+                -1.,
+                &[(0.004, 0.005), (0.006, 0.005), (0.008, 0.0001)],
+                8,
+            );
+            out.uvs.resize(out.positions.len(), steel);
+        }
+    }
+    super::legs::spindle(
+        &mut out,
+        [x * 0.001, y * 0.001, z * 0.001],
+        -1.,
+        &[
+            (0.004, 0.016),
+            (0.009, 0.016),
+            (0.012, 0.013),
+            (0.012, 0.002),
+        ],
+        16,
+    );
+    out.uvs.resize(out.positions.len(), chrome);
+    Some(out)
+}
+
+/// Recessed charcoal louvers on the inner rear wall. Nothing extends
+/// farther forward than the last 10 mm behind the end of the glass.
+fn rear(m: &VisualMesh, g: &CabinetGeometry, bright: bool) -> Option<VisualMesh> {
+    let b = &g.body;
+    let y = b.length - b.wall_thickness;
+    let width = b.width - 2. * b.wall_thickness;
+    if m.is_textured()
+        || width < 400.
+        || y < g.mount.inset + g.glass_panel.length + 21.
+        || b.rear_height < 300.
+    {
+        return None;
+    }
+    let top = g.floor_height_mm(0., f64::from(b.length), f64::from(b.rear_height)) as f32;
+    let mut out = m.clone();
+    if !bright {
+        out.material.base_color = [0.006, 0.009, 0.014, 1.];
+        out.material.metallic = 0.55;
+        out.material.roughness = 0.47;
+    }
+    for sign in [-1., 1.] {
+        let x = sign * width * 0.235;
+        let w = width * 0.39;
+        if bright {
+            // Folded edges catch the room key under the glass.
+            for offset in [-1., 1.] {
+                let x = x + offset * (w + 10.) * 0.5;
+                for h in [28., 176.] {
+                    super::legs::spindle(
+                        &mut out,
+                        [x * 0.001, y * 0.001, (top - h) * 0.001],
+                        -1.,
+                        &[(0., 0.005), (0.006, 0.005), (0.008, 0.0001)],
+                        8,
+                    );
+                }
+            }
+            for n in 0..8 {
+                bezel(
+                    &mut out,
+                    [x, y, top - 42. - 17. * n as f32],
+                    &[[w - 13., 4., 9.], [w - 16., 2., 11.], [w - 18., 1., 11.]],
+                    [0.; 2],
+                );
+            }
+            continue;
+        }
+        bezel(
+            &mut out,
+            [x, y, top - 102.],
+            &[
+                [w + 16., 160., 0.],
+                [w + 10., 154., 5.],
+                [w + 4., 148., 5.],
+                [w, 144., 0.],
+            ],
+            [0.; 2],
+        );
+        for n in 0..8 {
+            bezel(
+                &mut out,
+                [x, y, top - 42. - 17. * n as f32],
+                &[[w - 8., 11., 0.], [w - 12., 5., 9.], [w - 15., 1., 9.]],
+                [0.; 2],
+            );
+        }
+    }
+    Some(out)
 }

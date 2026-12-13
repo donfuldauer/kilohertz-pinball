@@ -63,6 +63,8 @@ mod apertures;
 mod cabinet;
 mod dressing;
 mod finishes;
+mod front;
+mod legs;
 mod room;
 
 /// One mesh of the table.
@@ -948,9 +950,17 @@ fn cabinet_draws(
     room_from_cabinet: &Mat4,
     images: &[ImageData],
     cache: &mut TextureCache,
+    studio: bool,
 ) -> Vec<CabinetDraw> {
     let mut out = Vec::with_capacity(visuals.cabinet_meshes.len());
     for m in &visuals.cabinet_meshes {
+        // At upload only. Keep the authored mesh and replay data intact.
+        let detail = visuals
+            .cabinet_geometry
+            .as_ref()
+            .filter(|_| studio)
+            .and_then(|g| legs::finish(m, g).or_else(|| front::finish(m, g, visuals)));
+        let m = detail.as_ref().unwrap_or(m);
         let (mesh, uv) = match upload_visual_mesh(pbr, m, true) {
             Ok(x) => x,
             Err(e) => {
@@ -1242,6 +1252,7 @@ impl TableRenderer {
                 &room_from_cabinet,
                 &images,
                 &mut texture_cache,
+                studio && visuals.parts.generated_cabinet,
             ),
             None => Vec::new(),
         };
