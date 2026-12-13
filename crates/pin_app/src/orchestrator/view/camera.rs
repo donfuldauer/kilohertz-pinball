@@ -2291,6 +2291,8 @@ pub struct CameraRig {
     cabinet: CabinetCameraParams,
     last_tick: Option<u64>,
     follow: Follow,
+    /// Next target if the current lowest ball drains during multiball.
+    handoff: Option<V3>,
     /// The (speed-capped) eye of the current following preset.
     follow_eye: V3,
     /// Movement the in-frame guarantee made beyond the per-tick allowance,
@@ -2329,6 +2331,7 @@ impl CameraRig {
                 target: rest,
                 ball: None,
             },
+            handoff: None,
             follow_eye: [0.0; 3],
             move_debt: 0.0,
             blend: None,
@@ -2430,6 +2433,15 @@ impl CameraRig {
                 self.follow.ball = None;
             }
         }
+        self.handoff = if balls.len() > 1 {
+            balls
+                .iter()
+                .map(|b| v64(b.position_m))
+                .filter(|p| Some(*p) != self.follow.ball && p.iter().all(|v| v.is_finite()))
+                .min_by(|a, b| a[1].total_cmp(&b[1]))
+        } else {
+            None
+        };
         let dt = match self.last_tick {
             Some(t) if tick > t => tick - t,
             _ => 0,
@@ -2503,7 +2515,21 @@ impl CameraRig {
     fn desired_follow_eye(&self) -> V3 {
         match self.preset.def() {
             Some(def) if self.preset.is_following() => {
-                desktop_eye(&self.frame, def, self.aspect, &self.follow.at())
+                let eye = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+                // Leave Follow Close's backbox exclusion intact. For the wider
+                // views, ease back along the optical axis while two balls are
+                // live. This preserves the primary aim and the fitted keep set.
+                // No extra movement allowance is spent on the secondary ball.
+                let Some(next) = self.handoff.filter(|_| def.keep != KeepSet::FollowRing) else {
+                    return eye;
+                };
+                let b = preset_basis(&self.frame, def);
+                let q = v_sub(self.frame.room(next), eye);
+                let extent = v_dot(q, b.u)
+                    .abs()
+                    .max(v_dot(q, b.r).abs() / f64::from(self.aspect));
+                let required = extent / (0.89 * libm::tan(0.5 * def.fov_deg.to_radians()));
+                v_sub(eye, v_scale(b.f, (required - v_dot(q, b.f)).max(0.)))
             }
             _ => [0.0; 3],
         }
@@ -2672,7 +2698,7 @@ impl CameraRig {
     /// the guarantee; it is `guaranteed_eye(ec)` when no part of the step
     /// fits.
     fn budget_step(&self, def: &PresetDef, e0: V3, ec: V3, cap_t: f64) -> V3 {
-        let desired = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+        let desired = self.desired_follow_eye();
         let b = preset_basis(&self.frame, def);
         let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
         let aspect = f64::from(self.aspect);
@@ -2723,7 +2749,7 @@ impl CameraRig {
         let Some(def) = self.preset.def() else {
             return;
         };
-        let desired = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+        let desired = self.desired_follow_eye();
         let e0 = self.follow_eye;
         let step = v_sub(desired, e0);
         if v_dot(step, step) <= 1e-24 {
@@ -3723,6 +3749,33 @@ mod rig_tests {
         }
         assert!(extremes > 0, "no tick exercised the over-allowance branch");
         assert!(split > 0, "no tick exercised the budget split");
+    }
+
+    /// A drain at the foot of the table can hand off to another ball on
+    /// a raised deck. The handoff should need no emergency correction.
+    #[test]
+    fn req_cam_005_wide_multiball_handoff_stays_in_budget() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let low = BallState {
+            position_m: [0.30, 0.05, 0.0135],
+            ..BallState::default()
+        };
+        let high = BallState {
+            position_m: [0.42, 0.84, 0.079],
+            layer: 1,
+            ..BallState::default()
+        };
+        for preset in [CameraPreset::FlipperZone, CameraPreset::FollowWide] {
+            let mut rig = CameraRig::new(f, preset, 16. / 9.);
+            rig.update(0, &[low, high]);
+            rig.update(1500, &[high, low]);
+            assert_eq!(rig.tracked_ball(), Some(low.position_m));
+            let before = rig.follow_eye;
+            rig.update(1517, &[high]);
+            assert_eq!(rig.tracked_ball(), Some(high.position_m));
+            assert!(rig.eye_shift(preset.def().unwrap(), before, rig.follow_eye) <= 0.03);
+            assert_eq!(rig.move_debt, 0.);
+        }
     }
 
     /// REQ-CAM-005 (#456): the movement debt is bounded, repaid and cleared.
