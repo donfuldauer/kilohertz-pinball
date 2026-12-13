@@ -873,6 +873,7 @@ fn whole_game_checkpoints_round_trip_and_require_real_drains() {
     report.game_list.truncate(1);
     report.game_list[0].end = GameEnd::GameOver;
     report.game_list[0].ticks = 805_000;
+    report.timing.ticks_measured = 805_000;
     report.game_list[0].balls = 3;
     report.findings.clear();
     report.counters = CounterTotals {
@@ -934,6 +935,12 @@ fn whole_game_checkpoints_round_trip_and_require_real_drains() {
         assert!(!report.continuations_valid(), "{:?}", report.continuations);
     }
     report.continuations = vec![row];
+    report.game_list[0].balls += 1;
+    assert!(!report.continuations_valid());
+    report.game_list[0].balls -= 1;
+    report.timing.ticks_measured -= 1;
+    assert!(!report.continuations_valid());
+    report.timing.ticks_measured += 1;
     report.ball_time_censored = 1;
     assert!(!report.continuations_valid());
     report.ball_time_censored = 0;
@@ -943,7 +950,67 @@ fn whole_game_checkpoints_round_trip_and_require_real_drains() {
     report.continuations[0].prior_drains = 3;
     for (tick, ok) in [(605_000, true), (605_001, false)] {
         report.game_list[0].ticks = tick;
+        report.timing.ticks_measured = tick;
         report.continuations[0].end_tick = tick;
         assert_eq!(report.continuations_valid(), ok);
+    }
+}
+
+#[test]
+fn long_ball_evidence_uses_the_last_live_tick_and_the_selected_limit() {
+    use pin_sim::autoplay::monitor::DEFAULT_ENDLESS_BALL_TICKS;
+    let mut report = sample();
+    report.max_game_ticks = 1_200_000;
+    report.timing = Timing::default();
+    report.game_list[0].end = GameEnd::GameOver;
+    report.game_list[1].end = GameEnd::GameOver;
+    report.game_list[1].ticks = 610_000;
+    report.game_list[1].balls = 4;
+    report.ball_time_censored = 0;
+    report.counters = CounterTotals {
+        balls_drained: 5,
+        ..Default::default()
+    };
+    report.continuations = vec![Continuation {
+        game: 1,
+        checkpoint_tick: 600_000,
+        checkpoint_hash: 0x1234,
+        prior_drains: 3,
+        max_ball_ms: 1,
+        end_tick: 610_000,
+        end_hash: 0xbeef,
+    }];
+    let limit = DEFAULT_ENDLESS_BALL_TICKS;
+    report.ball_time_ms = Distribution::of(&[1, 100_000, 100_000, 105_000, limit as i64 + 2]);
+    report.findings = vec![finding(
+        FindingKind::LongBall,
+        "test",
+        1,
+        limit + 10,
+        "late drain",
+    )];
+    assert!(
+        !report.continuations_valid(),
+        "one millisecond is inside the distribution, but contradicts the finding"
+    );
+    for threshold in [limit, limit - 10_000] {
+        report.ball_time_ms.max = threshold as i64 + 2;
+        report.continuations[0].max_ball_ms = threshold + 2;
+        assert!(report.continuations_valid_with_limit(threshold));
+        report.findings[0].game = 0;
+        assert!(!report.continuations_valid_with_limit(threshold));
+        report.findings.clear();
+        assert!(!report.continuations_valid_with_limit(threshold));
+        report.ball_time_ms.max = threshold as i64 + 1;
+        report.continuations[0].max_ball_ms = threshold + 1;
+        assert!(report.continuations_valid_with_limit(threshold));
+        report.findings.push(finding(
+            FindingKind::LongBall,
+            "test",
+            1,
+            threshold + 10,
+            "late drain",
+        ));
+        assert!(!report.continuations_valid_with_limit(threshold));
     }
 }

@@ -620,11 +620,26 @@ impl SoakReport {
     /// sample, including those from games spanning the checkpoint.
     #[must_use]
     pub fn continuations_valid(&self) -> bool {
+        self.continuations_valid_with_limit(super::monitor::DEFAULT_ENDLESS_BALL_TICKS)
+    }
+
+    /// Apply the same checks to a soak with a non-default
+    /// [`endless_ball_ticks`](super::SoakConfig::endless_ball_ticks).
+    #[must_use]
+    pub fn continuations_valid_with_limit(&self, endless_ball_ticks: u64) -> bool {
+        let measured_ticks = if self.timing.measured {
+            self.game_list
+                .iter()
+                .try_fold(0_u64, |sum, g| sum.checked_add(g.ticks))
+        } else {
+            Some(0)
+        };
         self.game_list.len() == self.games as usize
+            && measured_ticks == Some(self.timing.ticks_measured)
             && self.game_list.iter().enumerate().all(|(i, g)| {
                 g.game as usize == i
                     && g.end == GameEnd::GameOver
-                    && g.ticks <= self.max_game_ticks
+                    && (1..=self.max_game_ticks).contains(&g.ticks)
                     && g.balls > 0
             })
             && self.ball_time_censored == 0
@@ -637,11 +652,19 @@ impl SoakReport {
                     .map(|g| u64::from(g.balls))
                     .sum::<u64>()
             && (1..CHECKPOINT_TICK as i64).contains(&self.ball_time_ms.max)
-            && self
-                .continuations
-                .iter()
-                .all(|c| c.max_ball_ms <= self.ball_time_ms.max as u64)
             && continuations_valid(&self.game_list, &self.continuations)
+            && self.continuations.iter().all(|c| {
+                // The lifetime includes the drain tick. At that observation
+                // the handle has already vanished, so the last age checked
+                // by GameMonitor::observe_endless was one tick shorter.
+                let exceeded = c.max_ball_ms.saturating_sub(1) > endless_ball_ticks;
+                let reported = self
+                    .findings
+                    .iter()
+                    .any(|f| f.kind == FindingKind::LongBall && f.game == c.game);
+                (self.ball_time_ms.min..=self.ball_time_ms.max).contains(&(c.max_ball_ms as i64))
+                    && exceeded == reported
+            })
     }
 
     /// Findings that fail the soak by their kind.
