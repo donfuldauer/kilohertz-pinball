@@ -51,7 +51,7 @@ use pin_core::schema::table::{MechDef, MechKind};
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::snapshot::{BallState, MAX_BALLS, MAX_DYNAMIC_MESHES, MeshTransform};
 use pin_render::backbox::{
-    BackboxMesh, BackboxRenderer, BackboxScene, BackboxView, DEFAULT_PLANE_DEPTH,
+    BackboxLighting, BackboxMesh, BackboxRenderer, BackboxScene, BackboxView, DEFAULT_PLANE_DEPTH,
 };
 use pin_render::gpu::{GpuContext, wgpu};
 use pin_render::pbr::math::{IDENTITY, mul};
@@ -676,7 +676,7 @@ fn backbox_assets(
     pitch_deg: f32,
     warnings: &mut Vec<String>,
 ) -> Option<BackboxAssets> {
-    let scene = match scene {
+    let mut scene = match scene {
         Ok(s) => sanitize_backbox(&s),
         Err(e) => {
             warnings.push(format!(
@@ -686,6 +686,14 @@ fn backbox_assets(
             return None;
         }
     };
+    // The kit's luminous trim sits in front of the illustrated
+    // translite. A white core in the edge diffuser keeps the moving
+    // hardware distinct from the painted graphics behind it.
+    for mesh in &mut scene.meshes {
+        if mesh.name == "backbox.trim.edge" {
+            mesh.color = [0.58, 1.0, 0.98, 1.0];
+        }
+    }
     if scene.meshes.is_empty() {
         warnings.push(format!(
             "backbox: scene {} has no drawable mesh; it is not drawn",
@@ -1269,14 +1277,29 @@ impl BackboxDraw {
         assets: &BackboxAssets,
     ) -> Option<BackboxDraw> {
         match BackboxRenderer::new(ctx, format, &assets.scene, assets.view) {
-            Ok(renderer) => Some(BackboxDraw {
-                renderer,
-                behind: assets.behind,
-                layer: assets.layer,
-                bats: assets.bats.clone(),
-                placement: assets.placement,
-                balls: Vec::with_capacity(MAX_BALLS),
-            }),
+            Ok(mut renderer) => {
+                if assets
+                    .scene
+                    .indices_of("backbox.trim.edge")
+                    .next()
+                    .is_some()
+                {
+                    // A frontal strip inside the trim illuminates the
+                    // flipper without flattening the side walls.
+                    renderer.set_lighting(BackboxLighting {
+                        key_dir: [-0.08, -1.0, 0.13],
+                        ambient: 0.45,
+                    });
+                }
+                Some(BackboxDraw {
+                    renderer,
+                    behind: assets.behind,
+                    layer: assets.layer,
+                    bats: assets.bats.clone(),
+                    placement: assets.placement,
+                    balls: Vec::with_capacity(MAX_BALLS),
+                })
+            }
             Err(e) => {
                 eprintln!("pin_app: backbox scene: {e}; it is not drawn");
                 None
