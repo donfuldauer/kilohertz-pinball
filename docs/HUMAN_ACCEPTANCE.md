@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1252
-- Run-log rows: 1421
+- Decision entries: 1255
+- Run-log rows: 1430
 
 ## 2. Blocked and open items
 
@@ -1306,6 +1306,9 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #265: Run the full WARP suite within the cross-platform job budget (docs/DECISIONS.md)
 - #120: Sky Deck shooter divider and inner orbit (docs/DECISIONS.md)
 - #277 KP-128: Repeat the exit rig with the revised bot and deck discharge (docs/DECISIONS.md)
+- #185: Count browser pixel differences as measured in S3 (docs/DECISIONS.md)
+- 2026-12-13: Table generations and playfield mechanisms (#459, #460, #461) (docs/DECISIONS.md)
+- #176: Match visible surfaces across browser depth conventions (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
