@@ -532,6 +532,8 @@ pub struct AppSurfaces {
 struct PlayfieldCamera {
     rig: CameraRig,
     buttons: Option<super::threads::CabinetButtons>,
+    /// Consumed only when the first frame of the new view actually draws.
+    cut: bool,
     /// The renderer size the rig's aspect was last set for.
     size: (u32, u32),
 }
@@ -549,7 +551,11 @@ impl PlayfieldCamera {
             self.size = size;
         }
         self.rig.update(snap.tick, renderer.camera_balls(snap));
-        renderer.set_camera(self.rig.camera());
+        if std::mem::take(&mut self.cut) {
+            renderer.set_camera(self.rig.camera());
+        } else {
+            renderer.advance_camera(self.rig.camera());
+        }
         if let Some(buttons) = &self.buttons {
             let (start, action) = buttons.read();
             renderer.set_cabinet_buttons(start, action);
@@ -1452,6 +1458,7 @@ impl AppSurfaces {
         self.camera = Some(Box::new(PlayfieldCamera {
             rig,
             size,
+            cut: true,
             buttons: None,
         }));
     }
@@ -1470,6 +1477,8 @@ impl AppSurfaces {
 
     pub(super) fn set_custom_camera(&mut self, custom: super::view::CustomCameraParams) {
         if let Some(camera) = &mut self.camera {
+            camera.cut |=
+                camera.rig.preset() == CameraPreset::Custom && camera.rig.custom() != custom;
             camera.rig.set_custom(custom);
         }
     }
@@ -1479,6 +1488,7 @@ impl AppSurfaces {
     pub fn select_camera(&mut self, preset: CameraPreset) -> bool {
         match &mut self.camera {
             Some(c) => {
+                c.cut |= c.rig.preset() != preset;
                 c.rig.set_preset(preset);
                 true
             }

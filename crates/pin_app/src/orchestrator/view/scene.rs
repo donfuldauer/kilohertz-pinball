@@ -1457,7 +1457,14 @@ impl TableRenderer {
     /// [`camera`](Self::camera) returns it in the table frame. From now on
     /// [`resize`](Self::resize) keeps it as set (re-set it for a new
     /// aspect).
+    /// A direct replacement is a cut. The live rig advances continuous
+    /// motion with the previous view retained between adjacent frames.
     pub fn set_camera(&mut self, camera: PbrCamera) {
+        self.post.reset_camera_history();
+        self.advance_camera(camera);
+    }
+
+    pub(in crate::orchestrator) fn advance_camera(&mut self, camera: PbrCamera) {
         self.camera_set = true;
         self.room_camera = camera;
         self.update_cameras();
@@ -2295,6 +2302,9 @@ impl TableRenderer {
             ctx.queue().submit([cb]);
         });
         let mut comp = LayerCompositor::new(layers);
+        // An isolated still has no preceding camera. Do not let this
+        // readback become a previous view for a later frame either.
+        self.post.reset_camera_history();
         self.encode_composited(
             ctx.device(),
             ctx.queue(),
@@ -2307,6 +2317,7 @@ impl TableRenderer {
             routes,
             snap,
         );
+        self.post.reset_camera_history();
         ctx.queue().submit([enc.finish()]);
         tex
     }
