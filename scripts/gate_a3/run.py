@@ -108,11 +108,34 @@ def shard(table):
 def check_readiness(path):
     rows = (path / "readiness.tsv").read_text().splitlines()
     keys = ("r6c", "c6a", "c6c_recorded", "c6c_sampled")
-    require([row.split("\t", 2)[:2] for row in rows] == [[k, "PASS"] for k in keys],
-            "missing, duplicate or failed readiness check")
+    actual = [row.split("\t", 2)[:2] for row in rows]
+    failures = []
+    # The readiness subprocess exits successfully once it has collected
+    # evidence. Its stdout goes to a file, so surface failed test output
+    # here, even when the full artifact is too large to download.
     for key in keys:
-        log = (path / "logs" / f"readiness_{key}.log").read_text(errors="replace")
-        require("test result: ok. 1 passed; 0 failed" in log, f"missing {key} test result")
+        entries = [entry for entry in actual if entry[0] == key]
+        try:
+            log = (path / "logs" / f"readiness_{key}.log").read_text(errors="replace")
+            passed = "test result: ok. 1 passed; 0 failed" in log
+        except OSError as exc:
+            log, passed = str(exc), False
+        if not entries:
+            status = "missing"
+        elif len(entries) > 1:
+            status = "duplicate"
+        elif entries[0] != [key, "PASS"]:
+            status = entries[0][1][:80] if len(entries[0]) == 2 else "invalid"
+        elif not passed:
+            status = "missing test result"
+        else:
+            continue
+        failures.append(f"{key}: {status}")
+        for line in log[-8192:].splitlines()[-25:]:
+            print(f"[readiness {key}] {line}", file=sys.stderr)
+    require(not failures, "readiness check failed: " + "; ".join(failures))
+    require(actual == [[k, "PASS"] for k in keys],
+            f"unexpected readiness rows or order: expected {keys}, got {actual!r}"[:512])
 
 
 def complete_sky(path, readiness, revision):

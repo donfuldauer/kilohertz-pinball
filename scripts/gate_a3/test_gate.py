@@ -1,4 +1,5 @@
 """REQ-GATE-001. Fail-closed evidence checks independent of a GPU or a long soak."""
+from io import StringIO
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from run import (Gate, PNG, ROOT, TABLES, SOAK_TABLES, check_latency, check_set,
-                 collect, complete_sky, soak_parameters, table_builder, verify_partial)
+                 check_readiness, collect, complete_sky, soak_parameters, table_builder, verify_partial)
 
 
 class Evidence(unittest.TestCase):
@@ -18,6 +19,40 @@ class Evidence(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.out = Path(temp.name)
+
+    def test_readiness_surfaces_failed_test_tails_without_dumping_passes(self):
+        logs = self.out / "logs"
+        logs.mkdir()
+        keys = ("r6c", "c6a", "c6c_recorded", "c6c_sampled")
+        rows = self.out / "readiness.tsv"
+        passed = "test result: ok. 1 passed; 0 failed"
+        for key in keys:
+            (logs / f"readiness_{key}.log").write_text(passed)
+        rows.write_text("".join(f"{key}\tPASS\tok\n" for key in keys).replace("r6c\tPASS", "r6c\tFAIL"))
+        (logs / "readiness_r6c.log").write_text("old output\n" * 50 + "X" * 9000 + "\nExpert game 156 hit the cap")
+        (logs / "readiness_c6c_sampled.log").write_text("missing replay hash")
+        with patch("sys.stderr", new_callable=StringIO) as stderr:
+            with self.assertRaisesRegex(ValueError, "r6c: FAIL; c6c_sampled: missing test result"):
+                check_readiness(self.out)
+        output = stderr.getvalue()
+        self.assertIn("[readiness r6c] Expert game 156 hit the cap", output)
+        self.assertIn("[readiness c6c_sampled] missing replay hash", output)
+        self.assertNotIn("old output", output)
+        self.assertNotIn(passed, output)
+        self.assertLess(len(output), 8500)
+
+    def test_readiness_requires_exact_rows_and_log_evidence(self):
+        logs = self.out / "logs"
+        logs.mkdir()
+        keys = ["r6c", "c6a", "c6c_recorded", "c6c_sampled"]
+        for key in keys:
+            (logs / f"readiness_{key}.log").write_text("test result: ok. 1 passed; 0 failed")
+        for items, error in [(keys[1:], "r6c: missing"), (keys + keys[:1], "r6c: duplicate"),
+                             (keys[::-1], "order"), (keys + ["unexpected"], "unexpected")]:
+            with self.subTest(items=items), patch("sys.stderr", new_callable=StringIO):
+                (self.out / "readiness.tsv").write_text("".join(f"{key}\tPASS\n" for key in items))
+                with self.assertRaisesRegex(ValueError, error):
+                    check_readiness(self.out)
 
     def test_failed_child_cannot_leave_a_pass(self):
         gate = Gate(self.out)
