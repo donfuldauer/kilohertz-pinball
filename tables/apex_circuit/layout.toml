@@ -45,7 +45,10 @@ points = [
     [23.0, 903.0], [34.0, 941.0], [48.0, 978.0], [57.0, 996.0],
     [69.0, 1014.0], [83.0, 1030.0], [100.0, 1044.0], [119.0, 1054.0],
     [139.0, 1060.0], [159.0, 1064.0], [200.0, 1070.0],
-    [514.0, 1070.0], [514.0, 0.0],
+    # Carry the cabinet behind the launch deflector. Even a loft
+    # over walls[2] meets this parallel face only 4.24 mm beyond it,
+    # leaving no cavity for a ball to fall behind the guide.
+    [406.0, 1070.0], [514.0, 962.0], [514.0, 0.0],
 ]
 closed = true
 material = "wood"
