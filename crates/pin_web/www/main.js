@@ -1,4 +1,4 @@
-import {backend, supportsGL, playerBytes, preferences, viewIndex, tables, cameras, qualities} from './loader.js';
+import {backend, supportsGL, playerBytes, preferences, viewIndex, showDisplays, tables, cameras, qualities} from './loader.js';
 import {inputs, standardPad} from './input.js';
 import {audio} from './sound.js';
 
@@ -22,6 +22,7 @@ function message(text){
   $('banner').hidden=!text;
 }
 function paused(){return loading||recovering||playback||document.hidden||dialog.open||reader.open||overlay||fault;}
+function selectedPip(){return showDisplays(config,active,width,height);}
 function selectedCamera(){return viewIndex(config,active,width,height);}
 function update(){
   $('start').hidden=loading||active||overlay||!game||fault;
@@ -31,7 +32,7 @@ function update(){
   $('preset').selectedIndex=config.autoCamera?cameras.length:config.camera;
   $('profile').selectedIndex=config.profile;
   $('quality').selectedIndex=config.quality;
-  $('pip').checked=config.pip;
+  $('pip').checked=selectedPip();
   $('touch').checked=config.touch;
   $('keys').textContent=(config.profile?'C / 5 flip · Left Alt acts · S tilts':'Shift flips · Ctrl controls upper flippers · A acts · T tilts')+
     ' · Space launches · 1 starts · V / B change the camera · M opens the quick menu';
@@ -54,6 +55,7 @@ function resize(){
   width=Math.max(1,Math.round(w*scale));
   height=Math.max(1,Math.round(h*scale));
   $('camera-label').textContent=cameras[selectedCamera()];
+  $('pip').checked=selectedPip();
   if(canvas.width!==width) canvas.width=width;
   if(canvas.height!==height) canvas.height=height;
 }
@@ -122,7 +124,7 @@ function ui(kind,e,down){
 function menuCommand(command){
   if(!command) return;
   if(command==='next'||command==='previous')return camera(command==='next'?1:-1);
-  if(command==='pip'){config.pip=!config.pip;save();return;}
+  if(command==='pip'){config.pip=!selectedPip();config.autoPip=false;save();return;}
   if(qualities.includes(command)){config.quality=qualities.indexOf(command);save();return;}
   toggleOverlay();
   if(command==='settings')openMenu();
@@ -141,8 +143,8 @@ function animate(time){
       warned=slow;
       sound.play(game);
     }
-    if(overlay)menuCommand(game.menu(width,height,scale,selectedCamera(),config.quality,config.pip));
-    if(!loading && game.draw(width,height,selectedCamera(),config.quality,config.pip)){
+    if(overlay)menuCommand(game.menu(width,height,scale,selectedCamera(),config.quality,selectedPip()));
+    if(!loading && game.draw(width,height,selectedCamera(),config.quality,selectedPip())){
       frame++;
       const score=game.score().padStart(8,'0');
       if($('score').textContent!==score)$('score').textContent=score;
@@ -332,7 +334,8 @@ $('preset').onchange=e=>{
 };
 for(const [id,key] of [['quality','quality'],['profile','profile']])
   $(id).onchange=e=>{config[key]=e.target.selectedIndex;save();};
-for(const key of ['touch','pip'])$(key).onchange=e=>{config[key]=e.target.checked;save();};
+$('touch').onchange=e=>{config.touch=e.target.checked;save();};
+$('pip').onchange=e=>{config.pip=e.target.checked;config.autoPip=false;save();};
 document.addEventListener('visibilitychange',sync);
 for(const event of ['pointerdown','keydown','touchend'])document.addEventListener(event,unlock,true);
 window.addEventListener('resize',resize);
@@ -349,7 +352,7 @@ if(params.get('test')==='1'){
   window.pinball={
     state:()=>({mode,generation,frame,sequence,loadMs,active,loading,lastError,quality:config.quality,camera:selectedCamera(),
       memory:memory?.buffer.byteLength,tick:playback?null:game?.tick(),angles:playback?[]:game?.angles(),
-      audio:sound.mode,playing:!paused(),pip:config.pip}),
+      audio:sound.mode,playing:!paused(),pip:selectedPip()}),
     async replay(bytes,rec,kind){
       playback=true;
       sync();

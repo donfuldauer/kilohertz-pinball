@@ -89,7 +89,7 @@ async function press(page,side,touch) {
 
 async function desktop(page,mode) {
   await page.click('#play');
-  await poll(page,s=>s.camera===5,'automatic landscape view');
+  await poll(page,s=>s.camera===5&&s.pip,'automatic landscape view');
   await press(page,'left',false);
   await press(page,'right',false);
   await poll(page,s=>s.audio==='worklet','audio unlock');

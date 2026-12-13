@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {LIMIT,backend,playerBytes,preferences,viewIndex} from '../../www/loader.js';
+import {LIMIT,backend,playerBytes,preferences,viewIndex,showDisplays} from '../../www/loader.js';
 
 test('REQ-WEB-013 adapter and float-target support select the artifact',async()=>{
   const fail=()=>{throw Error('blocked');};
@@ -39,5 +39,18 @@ test('Automatic zooms during landscape play and honours every saved preset',()=>
   for(let camera=0;camera<12;camera++){
     assert.equal(viewIndex(load({camera}),true,844,390),camera);
     assert.equal(viewIndex(load({camera,autoCamera:false}),true,390,844),camera);
+  }
+});
+
+test('REQ-VIEW-001 Automatic keeps both live displays in landscape without overriding a saved preference',()=>{
+  const load=object=>preferences(()=>({getItem:()=>JSON.stringify(object)}),{},false);
+  const first=load(null);
+  assert.equal(showDisplays(first,false,960,540),false);
+  assert.equal(showDisplays(first,true,960,540),true);
+  assert.equal(showDisplays(first,true,390,844),false);
+  assert.equal(showDisplays(load(first),true,640,390),true);
+  for(const pip of [true,false]){
+    assert.equal(showDisplays(load({pip}),true,960,540),pip);
+    assert.equal(showDisplays(load({camera:0,pip}),true,390,844),pip);
   }
 });

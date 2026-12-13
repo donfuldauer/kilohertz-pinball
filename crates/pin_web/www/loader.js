@@ -52,7 +52,8 @@ export function preferences(storage, buttons, mobile) {
   const camera=index(s?.camera,cameras.length,-1);
   return {camera:Math.max(0,camera),autoCamera:camera<0||s?.autoCamera===true,quality:index(s?.quality,3,mobile?0:1),
     profile:index(s?.profile,2), touch:typeof s?.touch==='boolean'?s.touch:true,
-    muted:s?.muted===true,pip:s?.pip===true,table:tables.includes(s?.table)?s.table:tables[0],pad};
+    muted:s?.muted===true,pip:s?.pip===true,autoPip:typeof s?.pip!=='boolean'||s?.autoPip===true,
+    table:tables.includes(s?.table)?s.table:tables[0],pad};
 }
 
 // The attract view introduces the whole machine. Start brings a landscape
@@ -60,4 +61,10 @@ export function preferences(storage, buttons, mobile) {
 export function viewIndex(config,active,width,height) {
   if(!config.autoCamera)return config.camera;
   return active&&width>height?cameras.indexOf('Close Playfield'):0;
+}
+
+// The Close Playfield camera hides the physical backbox. In automatic
+// landscape mode, show both live displays unless the player opted out.
+export function showDisplays(config,active,width,height) {
+  return config.autoPip ? config.autoCamera&&active&&width>height : config.pip;
 }
