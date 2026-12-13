@@ -225,16 +225,26 @@ fn macos_runner_is_apple_silicon() {
     }
 }
 
-/// SPEC §8: every ci.yml job has a cap of at most 45 minutes, except the main-only
-/// `gpu-tests-cross` job, which issue #433 (KP-185) raised to 60 for its cold-cache path
-/// (DECISIONS.md "#433 KP-185"). The exemption names that one job only.
+/// Keep both exceptional budgets tied to the exact jobs that require them.
+/// Gate A1 runs three complete soaks and must remain manual.
 #[test]
-fn every_job_has_a_timeout_of_at_most_45_minutes() {
+fn every_job_has_a_bounded_timeout_and_only_manual_a1_gets_135_minutes() {
     for j in ci().jobs() {
         let t = j
             .timeout_minutes()
             .unwrap_or_else(|| panic!("job `{}` lacks integer timeout-minutes", j.id));
-        let max = if j.id == "gpu-tests-cross" { 60 } else { 45 };
+        let max = match j.id.as_str() {
+            "gpu-tests-cross" => 60,
+            "gate-a1" => {
+                assert_eq!(
+                    j.condition().as_deref(),
+                    Some("github.event_name == 'workflow_dispatch'")
+                );
+                assert_eq!(t, 135, "manual Gate A1 must budget all three full soaks");
+                135
+            }
+            _ => 45,
+        };
         assert!(
             (1..=max).contains(&t),
             "job `{}` timeout-minutes = {t} (cap {max})",

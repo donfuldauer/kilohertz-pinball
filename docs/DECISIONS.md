@@ -18299,3 +18299,16 @@ runs remain the gate.
 **Alternatives**. A scripted score or a replacement ball would not test momentum through the
 return. Increasing the Apex game clock or ignoring an undrained ball would have hidden the
 playability issue.
+
+## Manual Gate A1 wall-clock budget (#277)
+
+Hosted run 49142372692, job 151170049692 completed Novice and Standard but
+hit the 45-minute cap during Expert. The old 12-minute estimate for all three
+skills no longer describes the measured workload. A conservative allowance of
+200 million Expert ticks at 22.5 µs per tick adds 75 minutes. Allowing 15 more
+minutes for cold builds, runner variation and report upload gives 135 minutes
+for this dispatch-only job. The percentile is a planning bound for a typical
+run. Game counts, seeds, script checks, per-tick thresholds,
+and failure conditions stay unchanged. The A3 matrix already allows 350 minutes
+per table and another 350 minutes for play. Routine core and GPU jobs keep their
+existing budgets.

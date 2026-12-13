@@ -628,7 +628,7 @@ gate.
   (analytic checks, feel windows, 1,000-game soak at three skill levels, tick time). Environment:
   `OUT` (default `target/gate_a1`), `GAMES` (default 1000), `SEED` (default 1); the criteria and
   the test targets behind them are in the script header. CI: `ci.yml` job `gate-a1`
-  (`workflow_dispatch`).
+  (`workflow_dispatch`, 135-minute limit for all three serial soaks).
 - **Gate A2** (SPEC §4 Phase 6): `scripts/gate_a2.sh`, verdict computed by
   `scripts/gate_a2_verdict.py` into `$OUT/gate_a2_verdict.txt`. Every table with a `build.sh`
   except the grey box, 1,000 games at each skill level, sampled replays. Environment: `OUT`,
