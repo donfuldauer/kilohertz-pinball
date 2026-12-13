@@ -24,7 +24,7 @@ SPEC, so only the IDs it traces are reported (and, with `--tests`, checked in te
 draft and, with `--tests`, in tests.
 
 What `--tests` counts (only test code, never production source); with no roots it scans
-`crates`, `tests` and `scripts/tests`:
+`crates`, `tests` and `scripts`, including browser and server tests:
   a. a file with a path component named tests, test, spec, e2e or __tests__, or whose name
      matches *_test.*, *.test.*, *.spec.*, test_*.py or *Tests.cs, counts in full;
   b. any other .rs file counts only its inline test modules: from each `#[cfg(test)]` line to
@@ -51,10 +51,11 @@ REPO = "donfuldauer/kilohertz-pinball"
 PER_PAGE = 100
 SEARCH_CAP = 1000  # the search API returns at most this many results per query
 TEST_SUFFIXES = {".rs", ".cs", ".c", ".h", ".cpp", ".py", ".sh", ".lua", ".wat",
+                 ".js", ".mjs", ".cjs",
                  ".json", ".toml", ".yaml", ".yml"}
 TEST_DIRS = {"tests", "test", "spec", "e2e", "__tests__"}
 TEST_NAMES = ("*_test.*", "*.test.*", "*.spec.*", "test_*.py", "*Tests.cs")
-DEFAULT_TEST_ROOTS = ["crates", "tests", "scripts/tests"]
+DEFAULT_TEST_ROOTS = ["crates", "tests", "scripts"]
 CFG_TEST = re.compile(r"^\s*#\[cfg\(test\)\]")
 # The Plan ID line: `> **Plan ID:** KP-001 · **Phase:** … · **Milestone:** <title> (tracking issue #79) · …`
 MILESTONE_FIELD = re.compile(r"\*\*Milestone:\*\*\s*([^·\n]*)")
@@ -280,6 +281,8 @@ def cfg_test_text(text: str) -> str:
 
 def ids_in_test_code(p: pathlib.Path) -> set:
     """REQ IDs in `p` that count as test coverage under the module-docstring rules."""
+    if any(name in p.parts for name in ("target", "node_modules", ".venv", "__pycache__")):
+        return set()
     if p.suffix in TEST_SUFFIXES and is_test_path(p):
         return ids_in(p)
     if p.suffix == ".rs":
@@ -297,7 +300,7 @@ def ids_in_tree(roots) -> set:
         if not root.is_dir():
             continue
         for p in sorted(root.rglob("*")):
-            if p.is_file() and "target" not in p.parts:
+            if p.is_file():
                 found |= ids_in_test_code(p)
     return found
 
@@ -365,7 +368,7 @@ def main(argv=None) -> int:
     ap.add_argument("--plan-file", default=None, help="check a local draft file instead of issues")
     ap.add_argument("--allow", nargs="*", default=[], help="IDs deliberately deferred by a recorded decision")
     ap.add_argument("--tests", nargs="*", default=None,
-                    help="test roots that must mention every ID (default roots: crates tests scripts/tests)")
+                    help="test roots that must mention every ID (default roots: crates tests scripts)")
     args = ap.parse_args(argv)
     try:
         return run(args)

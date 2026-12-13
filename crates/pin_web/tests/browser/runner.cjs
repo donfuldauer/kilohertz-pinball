@@ -75,7 +75,7 @@ async function ios(url) {
 }
 
 async function run() {
-  for(const file of ['probe.html','probe.js']) fs.copyFileSync(path.join(__dirname,file),path.join(root,file));
+  for(const file of ['probe.html','probe.js','floors.mjs']) fs.copyFileSync(path.join(__dirname,file),path.join(root,file));
   const {server,url}=await start({root,port:0,host:'127.0.0.1',results,maxBody:16384});
   try {
     if(process.argv[2]==='macos') {

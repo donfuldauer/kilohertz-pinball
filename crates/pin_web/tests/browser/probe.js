@@ -31,14 +31,13 @@ async function mix(forceFallback) {
 }
 
 async function test() {
-  const [pattern, gl, gpu] = {
-    safari:[/Version\/(\d+\.\d+)/,16.4,26],
-    ios:[/Version\/(\d+\.\d+)/,16.4,26],
-    firefox:[/Firefox\/(\d+)/,100,145],
-    chromium:[/Chrome\/(\d+)/,96,113],
-  }[name];
-  const version = Number(report.ua.match(pattern)?.[1]);
-  check(version >= gl && version >= gpu, 'release below browser floor');
+  // REQ-WEB-014: record the actual engine version and both supported floors
+  // on the hosted runner. Older WebGL-only releases cannot establish U3.
+  const {floors} = await import('./floors.mjs');
+  report.floors = floors(report.ua);
+  const expected = name==='ios'?['ios','safari']:[name];
+  check(expected.includes(report.floors.family), 'unexpected browser engine');
+  check(report.floors.webgl && report.floors.webgpu, 'release below browser floor');
   const api = await import('./webgpu/pin_web.js');
   await api.default();
   const start = performance.now();

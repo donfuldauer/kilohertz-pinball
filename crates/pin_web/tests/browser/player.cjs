@@ -53,6 +53,7 @@ async function replay(page,mode) {
   }
 }
 
+// REQ-WEB-020: sample both keys and both touch pads against presented frames.
 async function press(page,side,touch) {
   const index=side==='left'?0:1;
   const event=touch?'pointerdown':'keydown';
@@ -176,14 +177,19 @@ async function files(page) {
   }
   await picker.setInputFiles(path.join(root,'bundles/apex_circuit_lua.zip'));
   await poll(page,s=>s.playing&&s.tick>10,'load after tilt');
-  // (module (func (export "t") unreachable)). Exercise the unhandled trap path.
+  // REQ-WEB-004: a panic-abort terminates the instance with a Wasm trap.
+  // Use an unreachable instruction, then require a fresh glue generation
+  // that can step and respond to input with the same bundle.
+  const beforeTrap=await page.evaluate(()=>document.querySelector('#title').textContent);
   await page.evaluate(async()=>{
     const {instance}=await WebAssembly.instantiate(Uint8Array.of(0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,7,5,1,1,116,0,0,10,5,1,3,0,0,11));
     setTimeout(()=>instance.exports.t(),0);
   });
-  await poll(page,s=>s.generation===2&&s.playing&&s.tick>10&&s.lastError.includes('restarted'),'fresh instance');
+  const restored=await poll(page,s=>s.generation===2&&s.playing&&s.tick>10&&s.lastError.includes('restarted'),'fresh instance');
+  assert.equal(restored.title,beforeTrap);
 }
 
+// REQ-WEB-023: no scrolling or score/controls overlap in either orientation.
 async function mobile(browser,url,device,landscape) {
   const config=devices[device];
   const {width,height}=config.viewport;

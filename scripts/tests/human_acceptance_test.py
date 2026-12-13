@@ -232,6 +232,15 @@ class HumanAcceptanceTest(unittest.TestCase):
                      "sounds, music, callouts and art by asset ID"):
             self.assertIn(item, s6)
 
+    def test_hardware_review_remains_pending(self):
+        # REQ-GATE-002: the owner records the results after hands-on trials.
+        lines = self.section(self.render(), 6).splitlines()
+        for label in ("all twelve camera presets", "flipper response on both sides",
+                      "Low, Medium and High quality presets", "frame pacing and legibility"):
+            self.assertTrue(any(label in s and s.startswith("  - [ ] ") for s in lines), label)
+        for table in ("greybox", "apex_circuit", "sky_deck", "feature_lab"):
+            self.assertIn(f"  - [ ] {table}: inspect the playfield, cabinet, backbox and moving parts from both sides.", lines)
+
     def test_unchecked_device_trials(self):
         body = self.section(self.render(), 6).split("### Gate A4")[1]
         self.assertNotIn("[x]", body.lower())
