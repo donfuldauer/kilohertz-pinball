@@ -617,15 +617,13 @@ impl Plate {
                         for row in 0..6 {
                             self.line(p.shade, 4, &[(55, 822 + row * 16), (408, 822 + row * 16)]);
                         }
-                    }
-                    let codes = if era == Era::Post {
-                        ["DEPOT", "LINE", "POST"]
-                    } else {
-                        ["1X", "3X", "5X"]
-                    };
-                    for (x, code) in [100, 235, 370].into_iter().zip(codes) {
-                        self.emblem(x, 301, 57);
-                        self.caption(code, x, 301, 2, p.light, p.dark);
+                        // Only Solar Relay has a separate multiplier bank. Night
+                        // Post prints its route names at the three physical lamps
+                        // in the layout pass, including Depot below the skyline.
+                        for (x, code) in [100, 235, 370].into_iter().zip(["1X", "3X", "5X"]) {
+                            self.emblem(x, 301, 57);
+                            self.caption(code, x, 301, 2, p.light, p.dark);
+                        }
                     }
                     self.caption(
                         if era == Era::Post {

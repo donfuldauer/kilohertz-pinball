@@ -219,6 +219,14 @@ impl Print {
             }
             return;
         }
+        // Leave the centre bell and the Line rollover visible. Register
+        // each title in the clear space above those lamps on its plate.
+        let top = match self {
+            Self::Historical(Era::Garden) => i64::from(img.height) * 234 / 1070,
+            Self::Historical(Era::Post) => i64::from(img.height) * 324 / 1070,
+            _ => top,
+        };
+        let bottom = top + h;
         stamp(
             img,
             &p.img,
@@ -312,6 +320,51 @@ mod tests {
                 poster.data,
                 translite(style, &changed, name, ColorType::Rgb).data
             );
+        }
+    }
+
+    #[test]
+    fn era_titles_leave_lamp_surrounds_and_captions_clear() {
+        macro_rules! board {
+            ($era:ident, $id:literal) => {
+                (
+                    Era::$era,
+                    include_str!(concat!(
+                        "../../../../../tables/generations/",
+                        $id,
+                        "/layout.toml"
+                    )),
+                )
+            };
+        }
+        for (era, source) in [
+            board!(Fair, "penny_fair"),
+            board!(Garden, "bell_garden"),
+            board!(Solar, "solar_relay"),
+            board!(Post, "night_post"),
+        ] {
+            let layout = LayoutManifest::from_toml_str(source).unwrap();
+            let band = crate::art::title_band_mm(&layout);
+            let mut mask = Image::new(514, 1070, ColorType::Rgb);
+            let meta = TableMeta {
+                title: "Title".into(),
+                palette: vec![],
+                seed: 0,
+            };
+            Print::Historical(era).mark(
+                &mut mask,
+                &meta,
+                &meta.title,
+                [(1070. - band[3]) as i64, (1070. - band[1]) as i64],
+            );
+            assert!(mask.data.iter().any(|&v| v != 0));
+            for lamp in layout.inserts {
+                // The plates are printed at one pixel per mm. Reserve the
+                // bezel above and the label below each circular insert.
+                let row = 1070 - lamp.position[1] as usize;
+                let area = &mask.data[(row - 22) * 514 * 3..(row + 38) * 514 * 3];
+                assert!(area.iter().all(|&v| v == 0), "title obscures {}", lamp.lamp);
+            }
         }
     }
 
