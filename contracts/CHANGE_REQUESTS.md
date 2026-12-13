@@ -267,3 +267,17 @@ unchanged):
 - **Reason** REQ-BUILD-002 now specifies the mean plane even with four independent, non-coplanar levelers. A y-only function cannot locate controls or cabinet corners on it.
 - **Callers** `pin_core`, `pin_tablegen`, `pin_app` and their dimensional checks migrate together. No schema field, units, serialized data or attitude calculation changes.
 - **Workaround meanwhile** Existing code remains correct for unrolled presets.
+
+### CR-019 — opt-in telemetry session identity (#12)
+
+- Requested by the telemetry reconnect investigation for #12.
+- Status pending, in the contract-only commit preceding the app changes.
+- Kind additive APIs with a separately versioned, incompatible v2 datagram.
+- Items include pin_core/src/telemetry.rs and docs/TELEMETRY_PROTOCOL.md §9.
+- V1 remains the default with its original header, codec, limits and validation.
+  V2 extends the header by an ordered little-endian u64 session id.
+- A real v1 encoder emitted identical bytes for a delayed old full-state
+  lamp chunk and a restart at tick zero. After tick 1000 this causes a
+  stale lamp rollback. The listener needs an explicit generation.
+- Consumers include pin_audio, pin_app and tools/dof_bridge.
+- Existing installations keep v1 until the listener supports v2.
