@@ -437,3 +437,81 @@ fn airborne_cross_shot_returns_from_the_upper_corner() {
         healthy(&sim);
     });
 }
+
+/// A loft across the shooter divider could land behind the plunger tip.
+/// Reproduce Expert 435, Standard 345 and Novice 600 during multiball.
+#[test]
+fn lofted_multiball_cannot_land_behind_the_shooter_tip() {
+    on_big_stack(|| {
+        for (start, v) in [
+            ([0.44048, 0.09744, 0.08658], [1.744, -1., -0.48]),
+            ([0.44272, 0.22747, 0.07698], [0.552, -1.04, -0.52]),
+            ([0.44072, 0.21463, 0.07229], [0.532, -0.94, -0.78]),
+        ] {
+            let mut sim = load();
+            sim.advance(10);
+            start_game(&mut sim);
+            let h = sim.spawn_ball("uv_globall", start, v).unwrap();
+            for _ in 0..500 {
+                sim.advance(1);
+                let Some(b) = sim.ball(h) else { break };
+                assert!(b.position_m[0] < 0.470, "crossed shooter divider: {b:?}");
+            }
+            healthy(&sim);
+        }
+    });
+}
+
+/// A slow return through the launch opening must reach the tip and
+/// relaunch normally without ever touching either under-apron pickup.
+#[test]
+fn returning_ball_can_be_plunged_again() {
+    on_big_stack(|| {
+        let mut sim = load();
+        sim.advance(10);
+        start_game(&mut sim);
+        let h = only_ball(&sim);
+        let mut ball = sim.ball(h).unwrap();
+        ball.position_m = mm(492., 915.);
+        ball.velocity_m_s = [0., -0.5, 0.];
+        assert!(sim.set_ball_state(h, &ball));
+        sim.advance(4000);
+        assert_eq!(sim.switch_closed("plunger_tip"), Some(true));
+        let before = sim.switch_hits("shooter_lane").unwrap();
+        press(&mut sim, "launch", 400);
+        sim.advance(600);
+        assert!(sim.switch_hits("shooter_lane").unwrap() > before);
+        assert!(sim.ball(h).unwrap().position_m[1] > 0.5);
+        assert_eq!(sim.counters().balls_drained, 0);
+        healthy(&sim);
+    });
+}
+
+/// Two lofts onto the outside of the orbit's inner rail used to drop
+/// behind its filler into a closed pocket at (74.63, 687.12) mm.
+#[test]
+fn airborne_orbit_approaches_clear_the_inner_filler() {
+    on_big_stack(|| {
+        for (p, v, spin) in [
+            (
+                [0.043212645, 0.57267356, 0.1046761],
+                [0.32183054, 0.99199075, -0.11142762],
+                [-1.8012924, -57.400845, 80.891525],
+            ),
+            (
+                [0.063694924, 0.6037332, 0.055687226],
+                [0.31360427, 0.70520675, -0.8444103],
+                [-5.604784, -52.189705, 65.2179],
+            ),
+        ] {
+            let mut sim = load();
+            let h = sim.spawn_ball("uv_globall", p, v).unwrap();
+            let mut ball = sim.ball(h).unwrap();
+            ball.angular_velocity_rad_s = spin;
+            assert!(sim.set_ball_state(h, &ball));
+            sim.advance(1000);
+            assert!(sim.ball(h).unwrap().position_m[1] < 0.615);
+            healthy(&sim);
+        }
+    });
+}

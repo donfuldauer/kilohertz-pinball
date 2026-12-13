@@ -288,13 +288,13 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 19770 1f3889f9c0cf2a2e
+sky_deck table.toml 19947 e9f438b83e647f7e
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] 0e529ee9012cc3d6
 sky_deck node 2 decks[1] 1361ce29301c789f
 sky_deck node 3 decks[2] bb94ce61b24be657
 sky_deck node 4 walls[0] 8f40c8897c55af63
-sky_deck node 5 walls[1] 6d15b1604d8b75f0
+sky_deck node 5 walls[1] 3aafa7e8d1138e28
 sky_deck node 6 walls[2] c8011f320bbec3b9
 sky_deck node 7 walls[3] 904bff853aa47022
 sky_deck node 8 walls[4] af07cef2b5f17cd5
@@ -307,7 +307,7 @@ sky_deck node 14 walls[10] 4012dc6b0f84c998
 sky_deck node 15 walls[11] c70d7e24a331908b
 sky_deck node 16 walls[12] 10fab2351d72320a
 sky_deck node 17 walls[13] cbddcc885c29e455
-sky_deck node 18 walls[14] 96be858298c73556
+sky_deck node 18 walls[14] 2342577718185d1e
 sky_deck node 19 walls[15] ab278a1648b05f45
 sky_deck node 20 walls[16] 53ff8571bd2b899e
 sky_deck node 21 walls[17] 203597b990d95f8f
@@ -328,7 +328,7 @@ sky_deck node 35 inserts[4] a76ad4cd2eed6873
 sky_deck node 36 inserts[5] 76f3e65f584579ab
 sky_deck node 37 inserts[6] ccf29fdd7ad5f70e
 sky_deck node 38 visual:walls[0] ad2a5260ca6822ac
-sky_deck node 39 visual:walls[1] 2898a515af5472fd
+sky_deck node 39 visual:walls[1] c7c494e6260b32d5
 sky_deck node 40 visual:walls[2] 6325f85982068e4e
 sky_deck node 41 visual:walls[3] ffb0af8c691ec213
 sky_deck node 42 visual:walls[4] 17c144157eae551a
@@ -341,7 +341,7 @@ sky_deck node 48 visual:walls[10] e0df709203f2b52d
 sky_deck node 49 visual:walls[11] d3a7bdaef67e5fcc
 sky_deck node 50 visual:walls[12] 2636709a22812893
 sky_deck node 51 visual:walls[13] f19c12374bc563da
-sky_deck node 52 visual:walls[14] 5f9e8ff4118a8bbf
+sky_deck node 52 visual:walls[14] 4805c7be7ef51a57
 sky_deck node 53 visual:walls[15] d9b59d065859be72
 sky_deck node 54 visual:walls[16] 843597d97eea45d7
 sky_deck node 55 visual:walls[17] 8f791810671290c0

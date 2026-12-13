@@ -18178,3 +18178,23 @@ totals measure relative load and do not predict wall time.
 **Alternatives.** With two partitions all four longest tests land in the
 first one, which would carry 4,415 of the observed 6,281 test-seconds.
 Raising the cap or removing the long games would change existing gates.
+
+## Sky Deck shooter divider and inner orbit
+
+**Decision.** Use the same 100 mm painted wood screen style for the
+shooter divider and inner orbit filler. Leave the 64 mm opening at
+the far end of the launch lane, the plunger stroke and both under-apron
+pickups unchanged.
+
+**Evidence.** In the b4f64261 hosted run, the second ball vaulted the
+divider late in Expert 435, Standard 345 and Novice 600. The ball landed
+behind the tip, where a later pull forced it through the cabinet. Earlier
+ordinary returns through the top of the lane could be plunged again.
+Expert 162 and 626 dropped into the triangular pocket behind the inner
+rail at (74.63, 687.12) mm. Isolated reproductions of both problems fail
+before the screens and pass with them. A separate regression rolls a
+ball back onto the tip and launches it through the shooter switch.
+
+**Alternatives.** A lane gate at the launch opening would block ordinary
+returns while leaving the lofts near the plunger possible. Extending
+the trough inside the shooter could collect a playable ball.

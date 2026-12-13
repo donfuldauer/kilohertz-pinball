@@ -226,7 +226,7 @@ pub fn balls_of(s: &Simulation, profile: &str) -> Vec<BallHandle> {
         .collect()
 }
 
-/// Moves ball `h` to the drain (layer 0, at rest over both trough zones);
+/// Moves ball `h` to the drain (layer 0, at rest over the right trough zone);
 /// it drains in the next tick.
 pub fn drain(s: &mut Simulation, h: BallHandle) {
     let mut b = s.ball(h).expect("ball to drain");

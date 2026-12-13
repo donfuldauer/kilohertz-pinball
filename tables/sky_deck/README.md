@@ -28,7 +28,7 @@ committed.
 | File | What |
 | --- | --- |
 | `layout.toml` | `pin_tablegen` layout: walls, loop lane, ramp, landing, upper deck |
-| `glass.toml` | playfield glass underside, 122 mm, with 35 mm interior guides and 100 mm corner screens |
+| `glass.toml` | playfield glass underside, 122 mm, with 35 mm interior guides and 100 mm shooter and orbit screens |
 | `cabinet.toml` | body, mount and playfield preset |
 | `rules-wasm/`, `rules.wasm` | matching WebAssembly rules and rebuild script |
 | `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, ramp and rail splines, layer transitions, dispensers, shots, mode, sounds, scenes, persist keys |

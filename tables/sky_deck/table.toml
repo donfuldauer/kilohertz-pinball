@@ -1047,8 +1047,8 @@ kind = "plastic"
 material = "plastic_white"
 color = "#725adc"
 
-# The glass is 122 mm above the floor. The 22 mm slot above these two
-# end screens is lower than the 27 mm ball diameter.
+# The glass is 122 mm above the floor. The 22 mm slot above these
+# guards is lower than the 27 mm ball diameter.
 [[part_styles]]
 id = "orbit_screen"
 kind = "wall"
@@ -1072,3 +1072,20 @@ id = "launch_lip"
 kind = "wall"
 style = "launch_screen"
 bind = "walls[2]"
+
+# A second ball can clear a normal guide and land behind the plunger
+# tip. Protect the divider but leave its top end open for a weak plunge
+# to roll back onto the face of the plunger.
+[[parts]]
+id = "launcher_divider"
+kind = "wall"
+style = "launch_screen"
+bind = "walls[1]"
+
+# Close the triangular space between the orbit filler and the inside
+# of the rolling rail against lofted cross shots.
+[[parts]]
+id = "orbit_back"
+kind = "wall"
+style = "launch_screen"
+bind = "walls[14]"
