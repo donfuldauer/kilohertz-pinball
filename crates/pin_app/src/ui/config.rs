@@ -732,6 +732,8 @@ pub struct AppConfig {
     pub audio: AudioConfig,
     /// UDP telemetry settings (`[telemetry]`).
     pub telemetry: TelemetryConfig,
+    /// Opt into version 2 session-aware datagrams. The receiver must support v2.
+    pub telemetry_v2: bool,
     /// DOF bridge settings (`[dof]`).
     pub dof: DofConfig,
     /// Folder scanned for table bundles; `None` = `tables/` next to the
@@ -816,6 +818,7 @@ impl Default for AppConfig {
             ui_scale: DEFAULT_UI_SCALE,
             audio: AudioConfig::default(),
             telemetry: TelemetryConfig::default(),
+            telemetry_v2: false,
             dof: DofConfig::default(),
             tables_dir: None,
             last_table: None,
@@ -905,6 +908,7 @@ const TOP_KEYS: &[&str] = &[
     "ui_scale",
     "audio",
     "telemetry",
+    "telemetry_v2",
     "dof",
     "tables_dir",
     "last_table",

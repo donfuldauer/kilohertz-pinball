@@ -1247,6 +1247,7 @@ struct Cabinet {
     /// The resolved telemetry destination; `None` when disabled in
     /// `config.toml` or when the endpoint did not resolve.
     telemetry: Option<SocketAddr>,
+    next_session: Option<u64>,
     /// `[dof] enabled`.
     dof_enabled: bool,
     link: Option<TelemetryLink>,
@@ -1274,6 +1275,7 @@ impl Cabinet {
         };
         Cabinet {
             telemetry,
+            next_session: config.telemetry_v2.then_some(0),
             dof_enabled: config.dof.enabled,
             link: None,
             feed: None,
@@ -1293,7 +1295,25 @@ impl Cabinet {
         if let Some(addr) = self.telemetry {
             match open_telemetry(&addr.to_string()) {
                 Ok((tx, link)) => {
-                    let feed = TelemetryFeed::new(tx, app.telemetry_map.clone());
+                    let map = app.telemetry_map.clone();
+                    let feed = match self.next_session.as_mut() {
+                        None => TelemetryFeed::new(tx, map),
+                        Some(next) => {
+                            // Source identity belongs to the main thread. Wall
+                            // time never affects simulation or replay state.
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_nanos() as u64;
+                            let id = now.max(*next);
+                            *next = id.wrapping_add(1);
+                            TelemetryFeed::with_encoder(
+                                tx,
+                                map,
+                                pin_audio::telemetry::TelemetryEncoder::with_session_id(id),
+                            )
+                        }
+                    };
                     self.feed = Some(feed.stats());
                     app.sim.set_telemetry(feed);
                     self.link = Some(link);

@@ -693,9 +693,14 @@ impl TelemetryFeed {
     /// first tick sends the full state (protocol §4 rule 4, "on table
     /// load").
     pub fn new(tx: TelemetryTx, map: TelemetryMap) -> TelemetryFeed {
+        Self::with_encoder(tx, map, TelemetryEncoder::new())
+    }
+
+    /// Select the encoder once before the simulation starts.
+    pub fn with_encoder(tx: TelemetryTx, map: TelemetryMap, encoder: TelemetryEncoder) -> Self {
         TelemetryFeed {
             buf: Box::new(FeedBuffers {
-                encoder: TelemetryEncoder::new(),
+                encoder,
                 batch: DatagramBatch::new(),
                 state: TelemetryState::new(),
             }),

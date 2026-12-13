@@ -17684,3 +17684,26 @@ rejects Idle and Waiting at line 1112. In src/instance.rs Surface::configure
 now fires collected callbacks at line 1075 before returning either result.
 The original configuration failure trigger has been addressed upstream.
 Keep the defensive disconnected-channel handling and its stress tests.
+
+### #12 — a sender generation for telemetry restarts
+
+**Decision.** The v1 datagram stays the default. A separately versioned
+header carries an ordered session id when `telemetry_v2 = true` in the
+global config. The session generation is sampled once on the main thread
+at attach. It travels through the same bounded ring as the rest of the
+telemetry. The bridge accepts a new generation on a full state and
+discards stale generations, including delayed full states.
+
+**Rationale.** The first regression in telemetry_sessions.rs delivers
+an old full-state lamp packet after a later one. With v1 its bytes match
+a fresh encoder's initial packet exactly. The v1 listener guidance rolls
+the lit lamp back to its old level. No gap threshold can reliably
+distinguish these cases. The wire contract lands separately in CR-019.
+The scope includes the application switch and the bridge implementation
+so both sender and receiver can use the same protocol.
+
+**Alternatives.** A random session nonce would distinguish generations
+without ordering them. A delayed full packet from a previously unseen
+session could still roll the state back. The ordered scheme assumes one
+sender per endpoint and a forward-moving clock at process launch. See
+TELEMETRY_PROTOCOL.md §9 for listener reset guidance.
