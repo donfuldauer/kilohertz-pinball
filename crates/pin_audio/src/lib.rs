@@ -8,6 +8,7 @@
 //!   output stream only with the default cargo feature `sdl`).
 
 pub mod mixer;
+pub mod scene;
 pub mod ssf;
 pub mod telemetry;
 

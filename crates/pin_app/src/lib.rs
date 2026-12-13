@@ -14,6 +14,7 @@ pub mod orchestrator;
 pub mod platform;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod profiler;
+pub mod scene_audio;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod ui;
 

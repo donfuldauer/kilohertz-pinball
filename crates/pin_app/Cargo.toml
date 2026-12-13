@@ -10,6 +10,7 @@ license.workspace = true
 [dependencies]
 pin_core.workspace = true
 pin_render = { path = "../pin_render" }
+pin_audio = { path = "../pin_audio", default-features = false }
 arrayvec.workspace = true
 # Menu UI state machine, table scan and config.toml (4.4).
 egui.workspace = true
@@ -31,7 +32,6 @@ pin_sim = { path = "../pin_sim", default-features = false }
 pin_sim = { path = "../pin_sim" }
 pin_input = { path = "../pin_input" }
 sdl3.workspace = true
-pin_audio = { path = "../pin_audio", default-features = false }
 
 [features]
 # Tests that need a GPU and a native window (the CI `gpu-tests` job):
