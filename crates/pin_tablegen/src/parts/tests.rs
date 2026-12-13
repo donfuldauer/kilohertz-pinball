@@ -771,7 +771,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             Some((19_409, 0x95de_37d6_3fb3_51f3)),
         ),
         // The bundle's table.toml also has the backbox's entries.
-        ("feature_lab", (65_428, 0xc07a_46b7_2ba4_a079), None),
+        ("feature_lab", (66_200, 0xe680_8a57_5951_003d), None),
     ];
     for (name, glb, toml) in shipped {
         let dir = tables.join(name);

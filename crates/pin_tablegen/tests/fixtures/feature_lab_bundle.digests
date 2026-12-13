@@ -65,8 +65,8 @@ display/scene_xl_ball.toml 527 df9fd84ddbb73513
 fonts/dmd_5x7.png 735 15fcb68e4c707b60
 fonts/dmd_8x16.png 987 1e77f76ecfae6f2b
 glass.toml 170 1c56c107e7e92d5c
-layout.toml 8315 fa78167cf2989760
-playfield.glb 369080 f3bdc3d764e3ad5c
+layout.toml 8675 ce323eeba40b74ca
+playfield.glb 370656 32d4370c56a7f5bc
 rules.lua 24112 e3e03cb049e96e11
 rules.wasm 21909 a885f7d85d0651de
 table.toml 16332 adb17f64f5abe0ab

@@ -1594,7 +1594,7 @@ mod art_tests {
         ),
         (
             "feature_lab",
-            "322fee9a88dab4ea8ebfae9936670c556660616e570de2ceefd36d319a9fba81",
+            "2dcbf9ade9c353bac1bf3fb998856c61960ea70e05872de7a9ec5c73f25ee5d3",
             "8b67ca1da8792e69f70aacdf74371ec38eea912d83772347284de6f2ea7a0082",
         ),
     ];
