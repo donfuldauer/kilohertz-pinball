@@ -18316,3 +18316,19 @@ per table and another 350 minutes for play. Routine core and GPU jobs keep their
 existing budgets.
 
 **Alternatives**. Removing games would reduce coverage. Increasing all runner timeouts would affect unrelated workflows.
+
+## Linux GPU test partitions (amends D40)
+
+**Decision**. Use three disjoint nextest hash partitions for lavapipe on
+every event that runs the GPU suite. Keep the 45-minute cap per runner.
+
+**Rationale**. Linux job 151170091769 ran out of time at 1,561 of 3,610 tests.
+A single Apex Circuit gameplay check took 94.7 seconds. Two equal partitions
+would still contain 1,805 tests each. Three average about 1,203, leaving
+room for variation, though test durations and cold builds vary. Each runner
+keeps a separate Xvfb server and serial GPU group. All partitions must
+pass. The profile, features, adapter requirements and test thresholds stay
+unchanged.
+
+**Alternatives**. A larger single timeout delays feedback. Running more GPU
+tests simultaneously on one display risks test interference.

@@ -1722,8 +1722,10 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
         (r#"shard: "1/1""#, r#"shard: "1/2""#),
         (r#"shard: "1/3""#, r#"shard: "1/3 --skip x""#),
     ] {
+        let m = format!("{head}{}", tail.replacen(from, to, 1));
+        assert_ne!(m, text, "cross partition mutation applied");
         assert!(
-            gpu_tests_cross_headroom_violation(&text.replacen(from, to, 1)).is_some(),
+            gpu_tests_cross_headroom_violation(&m).is_some(),
             "partition mutation {from} -> {to}"
         );
     }

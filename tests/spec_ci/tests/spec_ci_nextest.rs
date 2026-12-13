@@ -292,6 +292,13 @@ fn every_linux_test_step_is_nextest_or_doc_and_main_runs_the_full_profile() {
                         "default"
                     };
                     assert_eq!(profile, want, "{id} ({event}): {l}");
+                    // Only the exhaustive, separately checked GPU matrix may partition.
+                    let l = if id == "gpu-tests" {
+                        l.strip_suffix(" --partition hash:${{ matrix.shard }}")
+                            .expect("Linux GPU run must use the complete matrix")
+                    } else {
+                        l
+                    };
                     for banned in [
                         "-E",
                         "--filterset",
@@ -337,6 +344,43 @@ fn core_tests_keeps_a_gpu_free_doctest_step_on_every_event() {
     assert!(core.contains("\n      SDL_VIDEO_DRIVER: dummy\n"));
 }
 
+/// Every Linux test belongs to exactly one hash partition. A missing,
+/// duplicated or incompatible runner must never give a passing rollup.
+fn complete_lavapipe_matrix(text: &str) -> bool {
+    let docs = yaml_rust2::YamlLoader::load_from_str(text).unwrap();
+    let strategy = &docs[0]["jobs"]["gpu-tests"]["strategy"];
+    let matrix = &strategy["matrix"];
+    if strategy["fail-fast"].as_bool() != Some(false) || matrix.as_hash().unwrap().len() != 1 {
+        return false;
+    }
+    let mut shards = Vec::new();
+    for leg in matrix["include"].as_vec().unwrap() {
+        if leg["os"].as_str() != Some("ubuntu-latest")
+            || leg["target"].as_str() != Some("x86_64-unknown-linux-gnu")
+            || leg["adapter"].as_str() != Some("lavapipe")
+            || leg["wgpu_backend"].as_str() != Some("vulkan")
+        {
+            return false;
+        }
+        shards.push(leg["shard"].as_str().unwrap_or_default());
+    }
+    shards.sort_unstable();
+    shards == ["1/3", "2/3", "3/3"]
+}
+
+#[test]
+fn linux_gpu_hash_partitions_cover_the_full_set_exactly_once() {
+    let ci = workflow_text("ci.yml");
+    assert!(complete_lavapipe_matrix(&ci));
+    let (head, tail) = ci.split_once("\n  gpu-tests-cross:").unwrap();
+    for invalid in ["1/3", "2/4", "", "2/3 --skip x"] {
+        let mutation = head.replacen(r#"shard: "2/3""#, &format!(r#"shard: "{invalid}""#), 1);
+        assert!(!complete_lavapipe_matrix(&format!(
+            "{mutation}\n  gpu-tests-cross:{tail}"
+        )));
+    }
+}
+
 /// D40 amendment, deliverable 1: gpu-tests (lavapipe) runs nextest under Xvfb over the same
 /// packages and feature, with `PIN_REQUIRE_GPU=1` and `WGPU_BACKEND` from the matrix (vulkan).
 #[test]
@@ -348,7 +392,9 @@ fn gpu_tests_runs_nextest_under_xvfb_with_the_gpu_set() {
     assert_eq!(cond.as_deref(), Some("runner.os == 'Linux'"));
     assert_eq!(
         line,
-        &format!("xvfb-run -a cargo nextest run --profile default {GPU_SET}")
+        &format!(
+            "xvfb-run -a cargo nextest run --profile default {GPU_SET} --partition hash:${{{{ matrix.shard }}}}"
+        )
     );
     let text = workflow_text("ci.yml");
     let gpu =
