@@ -79,11 +79,7 @@ fn present(
 
 /// The same deterministic one-ball replay for all views. An injection
 /// isolates the shot from differences in the three games' start sequences.
-fn replay(
-    path: &Path,
-    renderer: &mut TableRenderer,
-    frame: &MachineFrame,
-) -> (FrameStateSnapshot, usize) {
+fn replay(path: &Path, renderer: &mut TableRenderer) -> (FrameStateSnapshot, usize) {
     let checked = validate_table(path).unwrap();
     let mut sim = load_checked(
         &checked,
@@ -94,17 +90,16 @@ fn replay(
     )
     .unwrap();
     assert_eq!(sim.balls_in_play(), 0);
-    let (lo, hi) = frame.plan;
+    // Table-space metres. Start in the lane between the two lower pops,
+    // independent of the different widths of the cabinets. Sky Deck has
+    // its V-shaped transfer at this spot, so approach beside that guide.
+    let lane = if path.ends_with("sky_deck") {
+        0.334
+    } else {
+        0.257
+    };
     let ball = sim
-        .spawn_ball(
-            "standard_steel",
-            [
-                lo[0] + (hi[0] - lo[0]) * 0.48,
-                lo[1] + (hi[1] - lo[1]) * 0.715,
-                0.0135,
-            ],
-            [0.0, 0.45, 0.0],
-        )
+        .spawn_ball("standard_steel", [lane, 0.715, 0.0135], [0.0, 0.45, 0.0])
         .unwrap();
     let mut snap = *sim.snapshot();
     for tick in 1..=16 {
@@ -199,7 +194,7 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         },
     )
     .unwrap();
-    let (snap, live) = replay(path, &mut renderer, &frame);
+    let (snap, live) = replay(path, &mut renderer);
     let texture = score_texture(&ctx, &renderer, snap.tick);
     let mut empty = snap;
     let count = empty.balls().len();
