@@ -18076,3 +18076,19 @@ observed 1,676,855 ticks, 9,211 impulses, 5,899 bounces and 2,420
 flipper contacts with both estimators. Flipper misses fell from 43
 (max 1.839 mm) to zero (max 0.140 mm, p99 0.047 mm). Both still flagged
 the original wall overlap in game 20, handled separately above.
+
+## #185 — Preserve the web menu character set within both module limits
+
+**Decision.** Embed Ubuntu Light derivative Kilohertz in the WebGPU and
+WebGL2 menus. The face retains all 1,194 Unicode mappings, 1,261 glyphs,
+advances and outlines of the pinned Ubuntu Light. The optional rebuild
+script strips TrueType hint instructions and legacy device metrics. The
+UFL 1.0 notice is embedded in the face and shipped with the browser page.
+
+**Rationale.** On 5d47da75 the WebGL2 module exceeded REQ-WEB-012 by
+17,917 bytes. The font alone compresses from 140,297 to 56,712 bytes
+at the gate settings. Both artifacts use the same bytes and local font
+loading. Player-provided names still use the browser's system font stack.
+
+**Alternatives.** Removing non-ASCII glyphs would reduce coverage. An
+external font request would complicate offline loading.
