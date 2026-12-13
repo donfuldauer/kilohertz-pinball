@@ -436,6 +436,15 @@ behavioral models of display, sound and lamp response. They do not run board ROM
 | Solar Relay | Complete the drop bank to reset it and raise the multiplier to a maximum of 5×. | Red `seven_segment`, `dmd` and beeps |
 | Night Post | Follow the three stops in order for a 25,000 point delivery. A broken route starts again at the depot. | Amber `alphanumeric`, `dmd` and short samples |
 
+For a period cabinet, keep the stock generated standard cabinet and its
+320 × 80 mm score opening, leave cabinet art overrides empty, and set the
+backglass score display to LCD. The first instrument layer in `scene_score`
+selects the trim. The renderer fits a 320 × 180 mm meter, warms the indirect
+lighting and omits the Action button. Tally and reel games have wooden rails
+and painted side panels. Tally also omits the metal legs and flipper buttons.
+A custom `cabinet.glb` retains its authored appearance. Design your own meter
+surround when you change the stock dimensions or supply cabinet art overrides.
+
 For later generations, open `tables/apex_circuit` or `tables/feature_lab` for a
 dot-matrix score display, or `tables/sky_deck` for a full-color LCD. Grey Box is
 the separate calibration fixture.
