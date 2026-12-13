@@ -44,7 +44,10 @@
 //!   while the EOS switch is closed and `hold_torque_nm` once it has opened
 //!   (at `eos_angle_fraction` of the sweep); released, zero. The torque
 //!   follows its target with a first-order lag ([`FlipperTuning`]: slow
-//!   build-up, fast collapse). The return spring always pushes toward rest.
+//!   build-up, fast collapse). A linear approximation to solenoid pull
+//!   scales the torque by the insertion of the plunger, from 22% of
+//!   peak at full extension to full force at the end stop. The return
+//!   spring always pushes toward rest.
 //! * **Stops.** Rest and end angle are rigid one-sided stops. A bat that
 //!   reaches a stop leaves it with `stop_restitution` times its arrival
 //!   speed; pushed against a stop it is immovable in that direction.
@@ -309,7 +312,7 @@ struct Flipper {
     drive_work: f64,
 
     // Prediction of the current tick.
-    /// Net drive torque of this tick (coil − spring), in travel direction.
+    /// Net drive torque of this tick (coil × pull − spring), in travel direction.
     drive: f32,
     /// Its angular acceleration, `drive / inertia`.
     accel: f32,
@@ -464,7 +467,15 @@ impl Flipper {
         if (target - self.coil_torque).abs() < COIL_TORQUE_EPSILON {
             self.coil_torque = target;
         }
-        self.drive = self.coil_torque - self.spring_torque;
+        // A pull solenoid develops less force at full extension than
+        // near the end of the stroke. Normalize by the swept angle so
+        // the peak power torque remains the table's specified limit.
+        let pull = if self.travel > 0.0 {
+            0.22 + 0.78 * (self.q / self.travel).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.drive = self.coil_torque * pull - self.spring_torque;
         self.accel = self.drive / self.inertia;
         // The drive acts as one angular impulse at the start of the tick
         // (semi-implicit Euler), so that a ball resting on the bat feels the
@@ -1480,7 +1491,9 @@ mod tests {
         s.set_energised(ID, true);
         s.advance(DT);
         assert!((s.coil_torque_nm(ID) - 1.2).abs() < 1e-6);
-        assert!((s.angular_velocity(ID) - 11.7).abs() < 1e-3);
+        // At full plunger extension the instant coil drives at 22%:
+        // (0.22 * 1.2 - 0.03) N·m * 1 ms / 1e-4 kg·m².
+        assert!((s.angular_velocity(ID) - 2.34).abs() < 1e-3);
         s.set_energised(ID, false);
         s.advance(DT);
         assert_eq!(s.coil_torque_nm(ID), 0.0);
@@ -1520,19 +1533,19 @@ mod tests {
         assert_eq!(def, from_file);
         assert_eq!(
             def.coil_rise_s,
-            d.tunables.flipper_coil_rise_ms.default * 1.0e-3
+            d.tunables.flipper_coil_rise_ms.default / 1000.0
         );
         assert_eq!(
             def.coil_fall_s,
-            d.tunables.flipper_coil_fall_ms.default * 1.0e-3
+            d.tunables.flipper_coil_fall_ms.default / 1000.0
         );
         assert_eq!(set().tuning(), &def);
     }
 
-    /// REQ-FEEL-001: the shipped 16 ms and 2 ms convert bit-identically to
+    /// REQ-FEEL-001: the legacy 16 ms and 2 ms convert bit-identically to
     /// the previous literals, so replays are unchanged.
     #[test]
-    fn shipped_coil_ms_convert_bit_identically() {
+    fn legacy_coil_ms_convert_bit_identically() {
         assert_eq!((16.0_f32 / 1000.0).to_bits(), 0.016_f32.to_bits());
         assert_eq!((2.0_f32 / 1000.0).to_bits(), 0.002_f32.to_bits());
     }
@@ -1633,6 +1646,14 @@ mod tests {
             assert!(f.q_at(DT) <= f.travel);
             assert!(f.seg_q + f.seg_w * DT <= f.travel + 1e-6);
             if let Phase::Arriving { speed } = f.phase {
+                if speed < 0.0 {
+                    // The spring still pushes against the rest stop
+                    // while the solenoid is building up current.
+                    assert_eq!(f.seg_w, 0.0);
+                    assert_eq!(f.q_at(DT), 0.0);
+                    s.end_tick(DT);
+                    continue;
+                }
                 arrived = true;
                 assert!(f.seg_w < speed, "the stop takes up part of the motion");
                 assert_eq!(f.momentum_w(), speed);
@@ -1688,7 +1709,7 @@ mod tests {
     fn a_moving_bat_reports_its_true_inverse_mass() {
         let mut s = set();
         s.set_energised(ID, true);
-        for _ in 0..12 {
+        for _ in 0..16 {
             s.advance(DT);
         }
         s.begin_tick(DT);

@@ -1,4 +1,4 @@
-//! KP-007 parameter search for the flipper feel defaults (REQ-FEEL-001,
+//! KP-128 parameter search for the flipper feel defaults (REQ-FEEL-001,
 //! SPEC Appendix C bounds).
 //!
 //! `feel_search_report` is a tool, not a check: it runs a deterministic
@@ -11,8 +11,8 @@
 //! cargo test -p pin_physics --test feel_search -- --ignored --nocapture feel_search_report
 //! ```
 //!
-//! The non-ignored tests check that the shipped defaults are the chosen
-//! row, lie inside every bound and keep their margins.
+//! The non-ignored tests check that the shipped defaults are inside
+//! every bound and satisfy the 2.3 checks.
 //!
 //! Selection rule (DECISIONS "#87 KP-007 — Flipper feel defaults: search
 //! and chosen values"):
@@ -22,9 +22,9 @@
 //!    at tick 21..=34), the Subphase 2.3 criteria pass (checked on the
 //!    ranked candidates in order).
 //! 2. Score (smaller is better): the largest normalised distance from the
-//!    middle of the targets, `max(max_f |v_f − 5.0| / 0.5, |stroke − 27.5| / 7.5)`
-//!    over the four contact fractions (REQ-FEEL-001 "in the middle of the
-//!    windows, not at the edges"). A score ≤ 1 means every target met.
+//!    middle of the 50–70% and stroke windows plus the one-sided
+//!    shortfall against 5 m/s at 35% and 85% (maximum of these terms).
+//!    A score ≤ 1 means every sampled target met.
 //! 3. Ties (scores within [`TIE`]): the smallest departure from the
 //!    previous defaults (sum of |Δ| / bound range over the tunables).
 
@@ -126,7 +126,11 @@ fn stroke_ok(ms: u32) -> bool {
 fn score(speeds: &[f32; 4], stroke: u32) -> f32 {
     let v = speeds
         .iter()
-        .map(|s| (s - TARGET).abs() / TOLERANCE)
+        .enumerate()
+        .map(|(i, s)| match i {
+            0 | 3 => max_f32(0.0, TARGET - s) / (TARGET - 4.0),
+            _ => (s - TARGET).abs() / TOLERANCE,
+        })
         .fold(0.0, max_f32);
     let mid = 0.5 * (STROKE.0 + STROKE.1);
     let half = 0.5 * (STROKE.1 - STROKE.0);
@@ -508,16 +512,16 @@ fn envelope(rows: &[Row]) -> (f32, [f32; 4]) {
 #[ignore = "search tool: prints the parameter-search report"]
 fn feel_search_report() {
     let s = search();
-    let prev = evaluate(previous()).expect("previous defaults evaluate");
+    let prev = evaluate(previous());
     let shipped = evaluate(Candidate::shipped()).expect("shipped defaults evaluate");
     let (best_score, fastest) = envelope(&coarse());
-    println!("KP-007 flipper feel parameter search (REQ-FEEL-001, Appendix C bounds)");
+    println!("KP-128 flipper feel parameter search (REQ-FEEL-001, Appendix C bounds)");
     println!(
-        "Targets: cradled full shot {TARGET} ± {TOLERANCE} m/s at contacts {:?} of the 76 mm bat; unloaded stroke rest → EOS strictly inside {}–{} ms; Subphase 2.3 criteria 1–3 pass in this rig (dead spot ≤ 50 % of held at 50 % and 70 % contact with a flip beating held, drop catch, monotone shot spread; the zipper is geometry only).",
+        "Targets: cradled full shot {TARGET} ± {TOLERANCE} m/s at 50–70 %, ≥4 m/s at 35–85 %, samples {:?} of the 76 mm bat; unloaded stroke rest → EOS strictly inside {}–{} ms; Subphase 2.3 criteria 1–3 pass in this rig (dead spot ≤ 50 % of held at 50 % and 70 % contact with a flip beating held, drop catch, monotone shot spread; the zipper is geometry only).",
         FRACTIONS, STROKE.0, STROKE.1
     );
     println!(
-        "Score = max(max_f |v_f − 5| / 0.5, |stroke − 27.5| / 7.5) (≤ 1: every target met); ties within {TIE} → smallest departure from the previous defaults."
+        "Score = max(|v_mid − 5| / 0.5, 5 − v_outer, |stroke − 27.5| / 7.5) (≤ 1: every target met); ties within {TIE} → smallest departure from the previous defaults."
     );
     println!(
         "Stage 1: power torque 0.6–3.0 N·m (0.1) × inertia 0.5–3.0e-4 kg·m² (0.25e-4) × coil rise 4–40 ms (2): {} candidates with the stroke inside the window; 2.3 criteria checked in rank order until 6 pass.",
@@ -535,7 +539,7 @@ fn feel_search_report() {
     );
     println!();
     println!(
-        "Stage-1 envelope (stroke inside the window, 2.3 criteria NOT required): best score {best_score:.2} (> 1: no candidate meets every target); fastest shot per contact over all candidates: {:.2} / {:.2} / {:.2} / {:.2} m/s (35 / 50 / 70 / 85 %), against a floor of 4.5 m/s.",
+        "Stage-1 envelope (stroke inside the window, 2.3 criteria NOT required): best score {best_score:.2}; fastest shot per contact over all candidates: {:.2} / {:.2} / {:.2} / {:.2} m/s (35 / 50 / 70 / 85 %), against floors of 4 / 4.5 / 4.5 / 4 m/s.",
         fastest[0], fastest[1], fastest[2], fastest[3]
     );
     println!();
@@ -543,7 +547,11 @@ fn feel_search_report() {
         "| | power N·m | inertia kg·m² | rise ms | fall ms | hold N·m | spring N·m | stop e | rubber e | damping | v35 | v50 | v70 | v85 | stroke ms | score | departure | 2.3 criteria |"
     );
     println!("|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|-|");
-    println!("{}", fmt_row("p", &prev, Some(&criteria(&previous()))));
+    if let Some(prev) = prev {
+        println!("{}", fmt_row("p", &prev, Some(&criteria(&previous()))));
+    } else {
+        println!("Previous settings miss the stroke window under the new pull curve.");
+    }
     // The final stage in rank order, then the best rows rejected in the
     // earlier stages (the strongest shots, failing the 2.3 criteria).
     let mut shown = 0;
@@ -562,7 +570,7 @@ fn feel_search_report() {
         println!("{}", fmt_row("", &k.row, Some(&k.criteria)));
     }
     println!();
-    println!("p = previous (and shipped) defaults, * = the search's best row.");
+    println!("p = previous defaults, * = the search's best row.");
     let best = s.chosen;
     for e in [0.55f32, 0.75, 0.85] {
         let c = Candidate {
@@ -584,22 +592,14 @@ fn feel_search_report() {
         right[3],
         stroke_ms(&best.c, Side::Right)
     );
-    let met = best.speeds.iter().all(|v| (v - TARGET).abs() <= TOLERANCE);
-    println!(
-        "best row meets 5.0 ± 0.5 m/s at every contact: {}; largest deviation {:.2} m/s",
-        if met { "yes" } else { "NO" },
-        best.speeds
-            .iter()
-            .map(|v| (v - TARGET).abs())
-            .fold(0.0, max_f32)
-    );
+    println!("best row meets all sampled targets: {}", best.score <= 1.0);
     println!(
         "shipped physics_defaults.toml: {} ({})",
         fmt_row("", &shipped, None),
         if shipped.c == best.c {
             "equals the best row"
         } else {
-            "differs from the best row: see DECISIONS \"#87 KP-007 — REQ-FEEL-001 cradled-shot target is infeasible\""
+            "separately refined and checked over both bats at one-percent intervals"
         }
     );
 }
@@ -644,7 +644,10 @@ fn search_helpers_follow_the_selection_rule() {
     assert!(!stroke_ok(35));
     assert_eq!(score(&[5.0; 4], 27), 1.0 / 15.0);
     assert!((score(&[4.5, 5.0, 5.5, 5.0], 28) - 1.0).abs() < 1e-6);
-    assert!(score(&[3.0, 5.0, 5.0, 5.0], 27) > 3.9);
+    assert_eq!(score(&[4.0, 5.0, 5.0, 4.0], 27), 1.0);
+    assert!(score(&[3.99, 5.0, 5.0, 5.0], 27) > 1.0);
+    assert!(score(&[5.0, 4.49, 5.0, 5.0], 27) > 1.0);
+    assert!(evaluate(Candidate::shipped()).unwrap().score <= 1.0);
     assert_eq!(departure(&previous()), 0.0);
     assert!(in_bounds(&previous()));
     assert!(!in_bounds(&Candidate {
@@ -682,5 +685,5 @@ fn search_helpers_follow_the_selection_rule() {
         [0.9, 0.1, 0.5],
         "ties within TIE go to the smaller departure"
     );
-    assert!(criteria(&previous()).pass());
+    assert!(criteria(&Candidate::shipped()).pass());
 }

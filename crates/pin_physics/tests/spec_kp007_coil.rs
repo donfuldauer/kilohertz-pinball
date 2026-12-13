@@ -23,7 +23,7 @@ use proptest::test_runner::{Config, RngAlgorithm, TestRng, TestRunner};
 use support::{left_cfg, left_stroke_ms, shipped, unloaded_stroke, with_coil};
 
 /// CR-014 documented values (brief, Appendix C addition).
-const RISE_DEFAULT: f32 = 16.0;
+const RISE_DEFAULT: f32 = 10.2;
 const RISE_MIN: f32 = 4.0;
 const RISE_MAX: f32 = 40.0;
 const FALL_DEFAULT: f32 = 2.0;
@@ -92,7 +92,7 @@ fn assert_coil(p: &PhysicsParams, rise: f32, fall: f32, what: &str) {
 // --- 1a: the tunables and their bounds ----------------------------------
 
 /// REQ-FEEL-001 (CR-014): `builtin()` exposes `flipper_coil_rise_ms`
-/// 16 ms (4–40) and `flipper_coil_fall_ms` 2 ms (0.5–8), min ≤ default ≤ max.
+/// 10.2 ms (4–40) and `flipper_coil_fall_ms` 2 ms (0.5–8), min ≤ default ≤ max.
 #[test]
 fn req_feel_001_builtin_has_coil_tunables_with_bounds() {
     let t = PhysicsDefaults::builtin().tunables;
@@ -131,7 +131,7 @@ fn req_feel_001_old_file_without_coil_keys_parses_to_defaults() {
     assert!(!old.contains("\nflipper_coil_rise_ms"));
     let d = PhysicsDefaults::from_toml_str(&old)
         .unwrap_or_else(|e| panic!("file without coil keys: {e:?}"));
-    assert_coil(&d.resolve(None), RISE_DEFAULT, FALL_DEFAULT, "old file");
+    assert_coil(&d.resolve(None), 16.0, FALL_DEFAULT, "old file");
     let t = d.tunables;
     assert_eq!(
         (

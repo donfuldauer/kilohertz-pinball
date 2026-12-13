@@ -229,7 +229,7 @@ fn all() -> &'static All {
         let rise4 = variant("rise4", "flipper_coil_rise_ms = 4.0");
         let explicit = variant(
             "explicit",
-            "flipper_coil_rise_ms = 16.0\nflipper_coil_fall_ms = 2.0",
+            "flipper_coil_rise_ms = 10.2\nflipper_coil_fall_ms = 2.0",
         );
         let two = |p: &PathBuf| [measure(p.clone()), measure(p.clone())];
         All {
