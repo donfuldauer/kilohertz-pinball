@@ -507,3 +507,42 @@ Test from both sides. Check the plate changes a rolling shot and leaves an
 airborne shot alone. Verify the tower advances through all four panels and
 returns to the first. A second ball must be able to hit the moving body without
 collecting an award mid-turn. Keep the entrance to any lower deck clear.
+
+## Building a playfield below the main deck
+
+Use a separate collision layer for the lower game. In `layout.toml`, place an
+axis-aligned rectangular outline strictly inside the playfield. This example
+matches the diving chamber of Deep Current.
+
+```toml
+[[decks]]
+layer = 1
+window = true
+z = -44.0
+slope_y = -0.17
+outline = [[82.0, 270.0], [410.0, 270.0], [410.0, 830.0], [82.0, 830.0]]
+material = "wood"
+```
+
+The clear main surface still carries balls on layer 0. The lower surface starts
+at `z` at the smallest Y coordinate and changes height by `slope_y` millimetres
+per millimetre of Y. Choose a front height from −200 to −30 mm. Keep the rear
+height at or above −200 mm and allow at least 20 mm for backing below the floor
+inside the cabinet. For the ball to roll toward the rear, use a slope more
+negative than `-tan(pitch)`. At 6.5° this requires a value below about −0.114.
+
+Place lower hardware using `z + slope_y * (y - min_y)`. At Y = 700 mm, the
+example gives −117.1 mm. For a bat there, set `collision_layer = 1`, put its
+base at that height, and use the normalized vector `[0, -slope_y, 1]` for
+`surface_normal`, here `[0.0, 0.167595, 0.985855]`. Aim its stroke toward
+the front of the machine. Assign the switches, guides, targets and return cup
+to layer 1, allowing clearance over the entire bat sweep and ball path.
+
+Use a gated passage into a `[[layer_transitions]]` zone. Place the zone inside
+the gate so a ball rolling across the window cannot change floors. Hand off GI
+and objective lamps at the descent switch. A lower `vuk` with `exit_layer = 0`
+and an `exit_offset` reaching above the window returns the captured ball when
+its coil pulses. Restore the upper lights on return. Check from player and side
+views that the ball clears the gate, drops onto the lower floor, responds to
+both bats and returns through the lift. Track the same ball handle through
+each transfer and verify simultaneous upper and lower shots remain isolated.
