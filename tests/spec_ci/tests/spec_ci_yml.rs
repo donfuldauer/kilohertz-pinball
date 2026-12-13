@@ -322,8 +322,25 @@ fn core_tests_job_runs_every_gpu_free_crate(j: &Job) {
         j.id
     );
 
+    // KP-082: this one target translates shader source with Naga, without
+    // an adapter, SDL or the gpu-tests feature. Require it on every Linux
+    // event, and keep the workspace commands and cross jobs unchanged.
+    const WEBGL: &str =
+        "cargo test --locked --manifest-path crates/pin_render/Cargo.toml --test glsl_es300";
+    if j.id == "core-tests" {
+        let checks: Vec<_> = j
+            .step_infos()
+            .into_iter()
+            .filter(|s| s.run == WEBGL)
+            .collect();
+        assert_eq!(checks.len(), 1, "one exact GLSL ES 3.00 translation step");
+        assert_eq!(checks[0].condition, None, "GLSL must run on every event");
+    }
     let mut covered: Vec<String> = Vec::new();
     for l in &lines {
+        if j.id == "core-tests" && *l == WEBGL {
+            continue;
+        }
         if l.contains("--manifest-path") {
             // A standalone package outside the root workspace (e.g. this spec crate).
             assert!(

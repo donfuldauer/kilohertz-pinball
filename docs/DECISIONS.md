@@ -17499,3 +17499,24 @@ The Linux parity job supplies the same table bytes and per-tick native reference
 - U1 stays open pending hosted Safari, iOS Simulator and Firefox results. A failing engine self-test disables local player bundles. Report the failure with browser version, isolation state and C-stack verdict. A shell result cannot replace that browser.
 - U3 stays open pending hosted SwiftShader results. Automatic selection falls back to WebGL2 with floating-point color buffers if no WebGPU adapter is available. CI still requires an actual WebGPU render and the separate WebGL2 replay.
 - U6 stays open pending the hosted audio checks. A worklet that cannot instantiate Wasm uses the same mixer on the main thread, sending blocks to a JS processor. The report records the chosen path. Silence or failure of both paths fails the smoke check.
+
+## KP-081 and KP-082 (#175, #176) — Browser render paths
+
+**Decision.** The browser and desktop share the table loader, scene, camera and
+post-processing implementation through the pin_app library. Browser builds exclude
+the native presenter and SDL dependencies. A WebGL2 adapter uses the same forward
+lighting code with an all-lights iterator in place of the cluster storage buffers.
+The headless comparison uses an identical fixed camera and snapshot on all three
+adapters, before the browser HUD is composited. Browser tests compare RGB output
+at 640 × 360 against a fresh lavapipe capture and compare WebGL2 against WebGPU
+using the S3 thresholds. A central luminance check rejects blank captures.
+
+**Rationale.** Sharing scene construction keeps authored and generated assets in
+sync as tables evolve. Hardware limits prevent the clustered shader from running
+on WebGL2. The separate storage-free shader fragment confines this difference to
+light selection. The core job translates the GL shader set with Naga without
+requiring a GPU or enabling native window support.
+
+**Alternatives.** A browser-only table renderer would duplicate loading, materials
+and camera behavior. Browser screenshots include compositor color conversion,
+scaling and UI, which obscure differences between the renderers.

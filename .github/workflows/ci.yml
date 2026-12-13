@@ -194,7 +194,7 @@ jobs:
       # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
       # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
       # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
-      # (a dev-dependency of its window smoke test); none of them is built here.
+      # (only with its gpu-tests feature). None is enabled here.
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -239,6 +239,9 @@ jobs:
       # nextest does not run doctests: the same crate set's doctests, on every event.
       - name: cargo test --doc (GPU-free crates)
         run: cargo test --doc --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+
+      - name: Translate browser shaders to GLSL ES 3.00 (REQ-WEB-013)
+        run: cargo test --locked --manifest-path crates/pin_render/Cargo.toml --test glsl_es300
 
       - name: Disk report after workspace tests (#347)
         if: always()
@@ -307,7 +310,7 @@ jobs:
       # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
       # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
       # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
-      # (a dev-dependency of its window smoke test); none of them is built here.
+      # (only with its gpu-tests feature). None is enabled here.
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
