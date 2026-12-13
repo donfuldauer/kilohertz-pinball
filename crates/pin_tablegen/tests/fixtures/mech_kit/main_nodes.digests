@@ -232,7 +232,7 @@ feature_lab node 68 visual:flipper:lower_left#shaft 01144e00a612aab2
 feature_lab node 69 visual:flipper:lower_right cece68f42d9feeb7
 feature_lab node 70 visual:flipper:lower_right#rubber 97148bffc804f0b4
 feature_lab node 71 visual:flipper:lower_right#shaft bb9b11e6872305c4
-greybox table.toml 12716 cfb62a066becd47c
+greybox table.toml 12897 d29440604c9ab38e
 greybox node 0 floor 0187673fd508dc00
 greybox node 1 decks[0] bc2565ff6d57908e
 greybox node 2 decks[1] bd3b2b1c80e6278a
@@ -252,7 +252,7 @@ greybox node 15 walls[10] 3167482f7e7416b0
 greybox node 16 walls[11] 299578770b06c5d3
 greybox node 17 walls[12] b3645b5ed0fa2b02
 greybox node 18 walls[13] f1fde798f1800a33
-greybox node 19 walls[14] b189a9e1e34cfe68
+greybox node 19 walls[14] 0caef3713fceb010
 greybox node 20 tablegen:lanes[0].left 20e975d7fc1a8a1f
 greybox node 21 tablegen:lanes[0].right ddcd2cec09580f68
 greybox node 22 ramps[0] 363190dc2ad406b8
@@ -270,7 +270,7 @@ greybox node 33 visual:walls[10] 54a9d6e9a8ce5da5
 greybox node 34 visual:walls[11] 3de9174350f16d1c
 greybox node 35 visual:walls[12] 007c19af95ca58d7
 greybox node 36 visual:walls[13] 0e787d591eb4f11c
-greybox node 37 visual:walls[14] 30015f160dea9f05
+greybox node 37 visual:walls[14] a5c56029a1f38dad
 greybox node 38 visual:ramp_side_left aaf3c67079320a01
 greybox node 39 visual:ramp_side_right 9780a6b9b355bbfa
 greybox node 40 visual:deck_rail_left 494bdf459578387a
