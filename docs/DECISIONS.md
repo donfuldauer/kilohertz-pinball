@@ -17269,3 +17269,24 @@ Making req-coverage required: rejected above.
 **Rationale.** Apex Circuit's rules have no multiball. Sky Deck's multiball needs the Newton ball struck, all three drop targets down and an ACTION press within one ball, which scripted play rarely reaches. Feature Lab's glo-ball mode reaches two or three balls on every run. The re-target code under test is table-independent.
 
 **Alternatives.** Sky Deck (rejected: its multiball is unreliable under scripted play). A test-only ball injection in the windowed app (rejected: it would need product code, and it would not be a real two-ball game).
+
+## #118 KP-037 — KP-010 legacy-table tests exclude the redesigned Apex Circuit
+
+**Decision:** In `crates/pin_core/tests/kp010_tables.rs` the "no new keys", "title and palette
+from `meta`" and "resolves to the generator's values, no extra parts" checks run over the three
+tables that still have no new keys (greybox, sky_deck, feature_lab), each assertion unchanged.
+Apex Circuit gets its own tests (REQ-BUILD-005, SPEC Appendix A.5, REQ-TBL-001): it round-trips
+equal, its effective theme is its `[theme]` (title, palette, motif `circuit`), every layout
+element resolves to one `walls[k]`-style part with the generator rule's physical material
+(its cabinet wall at the 90 mm glass height from its part style, all else 35 mm), and the
+extra parts are pinned at exactly 18 (6 mech-bound flipper parts, 6 GI bulbs, 2 flasher domes,
+4 plastics), all mech-bound or visual-only.
+
+**Rationale:** #118 deliberately gives Apex a theme, part styles and visual-only parts, so the
+KP-010 claim "today's four tables use no new keys" is no longer true for it; REQ-BUILD-005 is
+about legacy tables, which are the other three. Splitting keeps every legacy assertion as
+strict as before and asserts the new truth for Apex instead of loosening anything (R10).
+
+**Alternatives:** Relaxing the shared loop to tolerate new keys (weakens the legacy check);
+deleting Apex from the shared table list (other KP-010 tests use it); an exact-parts-list
+snapshot for Apex (brittle; a count plus kind breakdown notices changes just as well).
