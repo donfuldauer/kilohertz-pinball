@@ -372,23 +372,53 @@ fn opposing_multiball_returns_cannot_bridge_the_right_inlane() {
         for h in [steel, glo] {
             assert!(s.ball(h).unwrap().position_m[1] > 0.32);
         }
-        // Track each ball separately through the shoulder of the sling,
-        // before either can disappear into the trough.
-        let mut passed = [false; 2];
-        for _ in 0..2000 {
-            s.advance(1);
-            for (i, h) in [steel, glo].into_iter().enumerate() {
-                if !passed[i] {
-                    passed[i] = s.ball(h).unwrap().position_m[1] < 0.32;
-                }
-            }
-            if passed == [true; 2] {
-                break;
+        assert_both_pass_the_sling(&mut s, [steel, glo]);
+    });
+}
+
+/// Standard 6, tick 66100. These balls are moving in the same direction.
+/// The steel ball drops from the upper deck while the Glo-Ball rolls
+/// beside it. A tapered throat used to let them bridge the two guards
+/// side by side, at (415, 563) and (440, 553) mm.
+#[test]
+fn simultaneous_deck_and_orbit_returns_clear_the_right_guards() {
+    on_big_stack(|| {
+        let mut s = load();
+        let steel = launch_with_spin(
+            &mut s,
+            "standard_steel",
+            [0.3968776, 0.70713603, 0.04203667],
+            [0.10942146, -0.77614486, -0.8382378],
+            [14.093233, 11.667402, 7.1484895],
+        );
+        let glo = launch_with_spin(
+            &mut s,
+            "uv_globall",
+            [0.4533992, 0.6643413, 0.0135376565],
+            [-0.039139796, -0.49863684, 0.04279346],
+            [36.93606, -2.899244, 7.496331],
+        );
+        assert_both_pass_the_sling(&mut s, [steel, glo]);
+    });
+}
+
+fn assert_both_pass_the_sling(s: &mut Simulation, balls: [pin_sim::BallHandle; 2]) {
+    // Track each ball separately through the shoulder of the sling,
+    // before either can disappear into the trough.
+    let mut passed = [false; 2];
+    for _ in 0..2000 {
+        s.advance(1);
+        for (i, h) in balls.into_iter().enumerate() {
+            if !passed[i] {
+                passed[i] = s.ball(h).unwrap().position_m[1] < 0.32;
             }
         }
-        healthy(&s);
-        assert_eq!(passed, [true; 2], "both balls must clear the divider");
-    });
+        if passed == [true; 2] {
+            break;
+        }
+    }
+    healthy(s);
+    assert_eq!(passed, [true; 2], "both balls must clear the divider");
 }
 
 #[test]
