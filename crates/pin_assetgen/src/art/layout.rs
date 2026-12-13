@@ -732,8 +732,10 @@ fn label(
     bottom_mm: f64,
     stroke: [u8; 3],
     placed: &mut Vec<[i64; 4]>,
-    illustrated: bool,
+    illustration: Option<InsertShape>,
 ) {
+    let illustrated = illustration.is_some();
+    let right_edge = illustration == Some(InsertShape::Triangle);
     // The printed lens already conveys whether it is an arrow or lamp.
     // Keep the shot name and remove redundant device tags on illustrated boards.
     let caption = if illustrated {
@@ -767,7 +769,9 @@ fn label(
         1
     };
     let tw = f64::from(FONT_5X7.text_width(&t) * scale);
-    let x = libm::round(top[0] - 0.5 * tw);
+    // The triangle points to the shot from one side. Hang its tag
+    // to the left of that centreline to clear the following arrow.
+    let x = libm::round(top[0] - if right_edge { tw } else { 0.5 * tw });
     let to_i = |v: f64| -> Option<i64> { (v.is_finite() && v.abs() < 1.0e15).then_some(v as i64) };
     if let (Some(x), Some(mut y)) = (to_i(x), to_i(y)) {
         let (w, h) = (
@@ -884,7 +888,13 @@ pub fn playfield_from_layout(
     });
     if print.is_some() {
         for (ins, c, size) in shapes.clone() {
-            bezel(&mut img, f, c, size, lamp_rgb(table, &ins.lamp));
+            // A triangular insert is specified at its centroid. Its visible
+            // bounding box is higher by one sixth of its full height.
+            let mut socket = c;
+            if ins.shape == InsertShape::Triangle {
+                socket[1] += size * libm::sqrt(0.75) / 6.;
+            }
+            bezel(&mut img, f, socket, size, lamp_rgb(table, &ins.lamp));
         }
     }
     for l in &layout.lanes {
@@ -898,16 +908,17 @@ pub fn playfield_from_layout(
     for (ins, c, size) in shapes {
         let rgb = lamp_rgb(table, &ins.lamp);
         let bottom = insert_min_y(ins.shape, c, size) - INSERT_STROKE_MM;
+        let side_tag = print.is_some() && ins.shape == InsertShape::Triangle;
         label(
             &mut img,
             f,
             meta,
             &ins.lamp,
             c[0],
-            bottom,
+            if side_tag { bottom - 7.0 } else { bottom },
             rgb,
             &mut placed,
-            print.is_some(),
+            print.map(|_| ins.shape),
         );
     }
     let band = title_band_mm(layout);
