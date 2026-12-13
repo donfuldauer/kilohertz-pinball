@@ -27,7 +27,8 @@ pub struct RenderedFrame {
     /// The display image (after the post chain).
     pub ldr: LdrImage,
     /// The PBR output with reflections, before post (linear RGB).
-    /// During motion blur alpha carries visibility metadata. Raw: specular
+    /// Motion visibility metadata stays internal to the post pass. The
+    /// readback of a motion frame has opaque alpha. Raw: specular
     /// peaks are not firefly-clamped here (a roughness-0.06 chrome
     /// highlight reaches ~1.5·10⁴), only the f16 range is. The clamp
     /// ([`BloomConfig::firefly_clamp`](super::BloomConfig::firefly_clamp))
@@ -199,7 +200,15 @@ impl FrameRenderer {
     ) -> Result<RenderedFrame, GpuError> {
         let probes = self.step(ctx, frame, balls)?;
         let ldr = self.post.read_ldr(ctx)?;
-        let hdr = super::readback::read_hdr_layer(ctx, self.pbr.hdr_texture(), 0)?;
+        let mut hdr = super::readback::read_hdr_layer(ctx, self.pbr.hdr_texture(), 0)?;
+        if !self.pbr.motion_draws().is_empty() {
+            // The post shader consumes signed ball tags and occluder
+            // depths in the attachment's alpha lane. The scene is opaque
+            // after composition. Restore its alpha on the host copy only.
+            for pixel in &mut hdr.pixels {
+                pixel[3] = 1.0;
+            }
+        }
         Ok(RenderedFrame { ldr, hdr, probes })
     }
 }
