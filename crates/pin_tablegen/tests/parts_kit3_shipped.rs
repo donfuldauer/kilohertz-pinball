@@ -106,7 +106,7 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
                 // Check the reverse direction too. Every sampled physical
                 // contact must lie inside the tube, even on its polygon's
                 // flat side and between consecutive rings.
-                let apothem = radius * (std::f64::consts::PI / sides as f64).cos();
+                let apothem = radius * libm::cos(std::f64::consts::PI / sides as f64);
                 for &contact in line {
                     let d = polyline_distance(&centres, contact);
                     assert!(d < apothem, "{name}: {node} exposed contact on rail {rail}");
