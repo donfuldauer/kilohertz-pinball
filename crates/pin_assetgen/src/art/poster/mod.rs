@@ -219,23 +219,39 @@ impl Print {
             }
             return;
         }
-        // Leave the centre bell and the Line rollover visible. Register
-        // each title in the clear space above those lamps on its plate.
-        let top = match self {
-            Self::Historical(Era::Garden) => i64::from(img.height) * 234 / 1070,
-            Self::Historical(Era::Post) => i64::from(img.height) * 324 / 1070,
-            _ => top,
+        // Put the Garden logo above the centre bell. The mail route
+        // has tall guides through the middle, so centre its logo in
+        // the open field between the return rails below the skyline.
+        let (top, left, right, width, height) = match self {
+            Self::Historical(Era::Post) => {
+                let left = w * 85 / 514;
+                let right = w * 385 / 514;
+                (
+                    i64::from(img.height) * 737 / 1070,
+                    left,
+                    right,
+                    right - left,
+                    h * 3 / 4,
+                )
+            }
+            _ => {
+                let row = if matches!(self, Self::Historical(Era::Garden)) {
+                    i64::from(img.height) * 234 / 1070
+                } else {
+                    top
+                };
+                (row, w / 12, w * 53 / 60, w * 4 / 5, h)
+            }
         };
-        let bottom = top + h;
         stamp(
             img,
             &p.img,
             [0, 6, 512, 100],
-            [w / 12, top, w * 4 / 5, h],
+            [left, top, width, height],
             255,
         );
-        for y in [top, bottom - 2] {
-            img.fill_rect(w / 12, y, w * 53 / 60, y + 2, p.pal.key, 255);
+        for y in [top, top + height - 2] {
+            img.fill_rect(left, y, right, y + 2, p.pal.key, 255);
         }
     }
 

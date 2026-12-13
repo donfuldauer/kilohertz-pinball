@@ -625,18 +625,11 @@ impl Plate {
                             self.caption(code, x, 301, 2, p.light, p.dark);
                         }
                     }
-                    self.caption(
-                        if era == Era::Post {
-                            "NIGHT MAIL"
-                        } else {
-                            "SOLAR BONUS"
-                        },
-                        235,
-                        760,
-                        3,
-                        p.light,
-                        p.dark,
-                    );
+                    if era == Era::Post {
+                        self.caption("NIGHT MAIL", 235, 83, 3, p.light, p.dark);
+                    } else {
+                        self.caption("SOLAR BONUS", 235, 760, 3, p.light, p.dark);
+                    }
                 }
             }
         }
