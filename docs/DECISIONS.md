@@ -17881,3 +17881,14 @@ original settings. The samples are the single ball's speed ten 1 ms
 ticks after closure unless superseded by another closure or a drain.
 Run with GREYBOX_BUNDLE pointing at a built Grey Box bundle and
 `cargo test -p pin_sim --test feel_mechs -- --ignored --nocapture`.
+
+### #185 — Browser menu font payload
+
+The WebGPU artifact exceeded REQ-WEB-012 by 86,016 bytes. The browser
+menu uses proportional text. Its egui context registers the same Ubuntu
+Light face and icon fallback for both families, omitting the unused
+309,408-byte Hack font (126,351 bytes when separately compressed with
+Brotli quality 11 and window 24). Native menus and the profiler retain
+egui's complete default font set. Both web builds use the existing
+epaint_default_fonts 0.37.0 package directly, with no new package,
+external request, font modification or change to either size limit.

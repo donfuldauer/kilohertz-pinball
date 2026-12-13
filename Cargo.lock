@@ -2172,6 +2172,7 @@ dependencies = [
  "arrayvec",
  "crc32fast",
  "egui",
+ "epaint_default_fonts",
  "glam",
  "js-sys",
  "libm",

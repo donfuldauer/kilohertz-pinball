@@ -38,11 +38,36 @@ impl SoundBank {
     }
 }
 
-#[derive(Default)]
 pub(crate) struct Menu {
     pub(crate) ctx: egui::Context,
     events: Vec<Event>,
     focused: bool,
+}
+
+impl Default for Menu {
+    fn default() -> Self {
+        // The browser menu uses proportional labels only. Reuse that face
+        // for both families so neither artifact embeds the unused Hack TTF.
+        let ctx = egui::Context::default();
+        let mut fonts = egui::FontDefinitions::empty();
+        for (name, bytes) in [
+            ("Ubuntu-Light", epaint_default_fonts::UBUNTU_LIGHT),
+            ("egui-icons", epaint_default_fonts::EGUI_ICONS),
+        ] {
+            fonts
+                .font_data
+                .insert(name.into(), egui::FontData::from_static(bytes).into());
+            for family in fonts.families.values_mut() {
+                family.push(name.into());
+            }
+        }
+        ctx.set_fonts(fonts);
+        Self {
+            ctx,
+            events: Vec::new(),
+            focused: false,
+        }
+    }
 }
 
 impl Menu {

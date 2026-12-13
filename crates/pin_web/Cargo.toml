@@ -18,8 +18,8 @@ crate-type = ["cdylib", "rlib"]
 # fails with an error naming the missing backend.
 [features]
 default = ["lua", "wasmi"]
-webgpu = ["lua", "wasmi", "dep:egui", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgpu", "dep:wasm-bindgen-futures"]
-webgl = ["lua", "wasmi", "dep:egui", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgl", "dep:wasm-bindgen-futures"]
+webgpu = ["lua", "wasmi", "dep:egui", "dep:epaint_default_fonts", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgpu", "dep:wasm-bindgen-futures"]
+webgl = ["lua", "wasmi", "dep:egui", "dep:epaint_default_fonts", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgl", "dep:wasm-bindgen-futures"]
 # The vendored Lua 5.4 (KHZ 1-38). On wasm32 it needs KHZ_WASI_SYSROOT (wasi-sdk 32).
 lua = ["pin_script/lua"]
 # The wasmi rules backend running the load-time instrumented module (D10),
@@ -52,6 +52,7 @@ js-sys.workspace = true
 web-sys = { workspace = true, features = ["console", "HtmlCanvasElement", "WebGl2RenderingContext"] }
 pin_app = { path = "../pin_app", optional = true }
 pin_render = { path = "../pin_render", optional = true }
+epaint_default_fonts = { workspace = true, optional = true }
 egui = { workspace = true, optional = true }
 wasm-bindgen-futures = { workspace = true, optional = true }
 pin_audio = { path = "../pin_audio", default-features = false, optional = true }
