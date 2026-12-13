@@ -18375,3 +18375,46 @@ test. Both needed geometry changes. The repaired geometry ended them at 254784 a
 **Alternatives**. Moving a divider to shorten a particular successful rally would tune the
 field to a seed. Ignoring all events after five minutes would mask a genuine recurring trap.
 Keep the reported tail visible alongside the game and ball medians.
+
+## 2026-12-13 — Preserve the diagnostic rig and provide a physical outside drain (#153, #277)
+
+**Decision.** The owner asked for the requirements to reflect measured play, including
+problems outside the original checks. Amend REQ-TBL-001's geometry freeze only for the
+right return and the trough feed below it. The Grey Box rig keeps its field, devices,
+launch, primary shot paths, flipper tuning and inlane slope. A 31 mm outside channel now
+leads to the trough. The visible return guide steps down beneath the card tray. Keep
+historic reproductions and replay fixtures that intentionally exercise the old rig intact.
+
+**Rationale.** A1 job 151189814496 ran the rig after the flipper retune. Both side returns
+fed a bat and 163 Expert games still had balls on the field at ten minutes. Those balls
+were moving through nine or more switches. The test uncovered a missing physical drain.
+With the new channel all 3,000 games on the same seeds ended normally with 9,000 natural
+drains and all 22 switches reached at each skill. Median ball times were 11.719, 18.816 and
+25.689 seconds, and the three median scores rose from 66,630 to 126,380 to 199,850.
+The timing check is separate. These concurrent local runs missed the 350 microsecond
+99.9th percentile budget and cannot establish real-time performance. Use the serial A1 job.
+
+**Alternatives.** The left-hand opening caught the launch return before a player had a
+chance to flip. Its 5.102 second pilot median was too short. Changing bot accuracy or the
+600 second cutoff would have left the missing lane untouched. The adopted geometry keeps
+the steel and ceramic inlane releases playable and drains outside releases in 792–805 ms.
+
+## 2026-12-13 — Test the path through a join under load (#120, #153)
+
+**Decision.** Exercise adjacent trajectories, arrivals from both directions, different
+ball materials, and staggered two-ball contacts at connected surfaces. Compare actual
+centre separation and movement in one simulation step with the physical ball diameters
+and velocities. Keep true stacked playfields independent. Verify the closed diverter by
+observing where a ball can travel. A layer identifier alone cannot establish that.
+
+**Rationale.** A Sky Deck Expert replay had an off-centre spill from the bridge in game
+684. Extending only the transfer rectangle let a ball return but allowed two coplanar
+balls to approach to 2.64 mm. One moved 24.6 mm in a millisecond at roughly 3 m/s. A
+second candidate reduced the excess movement to 0.138 mm on that pair, yet a changed
+approach could still make the balls overlap. A camera or terminal-state check would miss
+a discontinuity this short. The in-play probes are in addition to the fixed F.4 views.
+
+**Alternatives.** A collision rule ignoring layer boundaries would make a
+ball rolling beneath the deck strike one resting above it. Limiting the tests to the one
+recorded pair would have missed the opposing approach. Preserve the distinct layers
+where physical separation exists and arrange continuous collisions at the junction.
