@@ -257,7 +257,9 @@ fn premul(c: [u8; 4]) -> [f32; 4] {
 
 /// Draws [`LcdDrawList`]s.
 pub struct LcdRenderer {
-    quads: QuadRenderer,
+    // Keep ScoreRenderer compact on DX12, where the quad pipeline has
+    // larger native handles. Allocate once at display creation.
+    quads: Box<QuadRenderer>,
     spec: LcdSpec,
     images: BTreeMap<String, usize>,
     list: Option<LcdDrawList>,
@@ -268,7 +270,7 @@ impl LcdRenderer {
     /// A renderer of a `spec` canvas for targets of `format`.
     pub fn new(ctx: &GpuContext, format: wgpu::TextureFormat, spec: LcdSpec) -> LcdRenderer {
         LcdRenderer {
-            quads: QuadRenderer::new(ctx, format),
+            quads: Box::new(QuadRenderer::new(ctx, format)),
             spec,
             images: BTreeMap::new(),
             list: None,
