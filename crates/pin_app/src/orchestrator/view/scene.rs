@@ -59,6 +59,7 @@ use pin_render::reflections::{
 };
 use pin_render::topology::SurfaceRole;
 
+mod apertures;
 mod cabinet;
 mod dressing;
 mod finishes;
@@ -591,6 +592,7 @@ impl TableVisuals {
         );
         let flippers = FlipperOutline::of(table);
         let parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
+        apertures::open_cups(&mut meshes, &parts.holes);
         TableVisuals {
             parts,
             cabinet_geometry: source.geometry,

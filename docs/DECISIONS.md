@@ -17943,3 +17943,11 @@ hardware from ink and how the outline of the slings guides the eye to each inlan
 the player's viewpoint and from the side and inspect close details before accepting a change.
 Grey box cards name the left loop, ramp and Powerball and show scoring for the ramp, VUK and
 drop target. Its role as the A1 calibration reference does not require printing debug controls.
+
+## #442 KP-188 — Open the printed floor above the cup
+
+**Decision.** Cut the generated rectangular floor at load using the matching layer-zero cup's existing top vertices. Triangulate the filled spans between horizontal rows and reconstruct the exact affine UV mapping. A different floor layout, mismatched lip, transformed geometry or excessive input retains the authored surface. The bounded pass handles at most 32 holes and 2048 rows.
+
+**Rationale.** Inspection of the generated VUK in a player view exposed a second problem. The continuous art quad hid the correctly positioned cup interior. The same problem affected scoops. The visual mesh now reveals the existing cup wall and base, including at oblique angles. No mutation of colliders, physics state, serialized geometry or custom art is needed.
+
+**Alternatives.** A painted dark disk would hide the sinking ball and could not reproduce the change in visible depth as the camera moves.

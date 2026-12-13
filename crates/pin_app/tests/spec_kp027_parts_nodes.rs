@@ -164,3 +164,41 @@ fn req_vis_002_bats_and_moving_parts_are_bound() {
         }
     }
 }
+
+/// REQ-VIS-007: the floor triangles must stop at the capture opening.
+/// A drawn cup below an intact playfield would remain hidden at all angles.
+#[test]
+fn req_vis_007_generated_floor_exposes_scoop_and_vuk_interiors() {
+    for table in [Shipped::Apex, Shipped::SkyDeck, Shipped::FeatureLab] {
+        let v = on_big_stack(move || TableVisuals::of(&TableGeom::of(table).checked));
+        let floor = v.meshes.iter().find(|m| m.name == "floor").unwrap();
+        let mut count = 0;
+        for hole in v
+            .parts
+            .holes
+            .iter()
+            .filter(|h| h.layer == 0 && h.floor_m[2] == 0.)
+        {
+            count += 1;
+            let [x, y, _] = hole.floor_m;
+            let mut nearest = f32::INFINITY;
+            for t in floor.indices.chunks_exact(3) {
+                let mut outside = false;
+                for (i, j) in [(0, 1), (1, 2), (2, 0)] {
+                    let [a, b, _] = floor.positions[t[i] as usize];
+                    let [c, d, _] = floor.positions[t[j] as usize];
+                    let (dx, dy) = (c - a, d - b);
+                    outside |= dx * (y - b) - dy * (x - a) < 0.;
+                    let f = (((x - a) * dx + (y - b) * dy) / (dx * dx + dy * dy)).clamp(0., 1.);
+                    nearest = nearest.min((x - a - f * dx).hypot(y - b - f * dy));
+                }
+                assert!(outside, "{table:?} floor covers {hole:?}");
+            }
+            assert!(
+                (nearest - hole.radius_m).abs() < 0.0005,
+                "{table:?} nearest={nearest} {hole:?}"
+            );
+        }
+        assert!(count > 0);
+    }
+}
