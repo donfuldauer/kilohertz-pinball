@@ -21,10 +21,14 @@ def rebuild(folder):
     source = folder / "Ubuntu-Light.ttf"
     if sha256(source.read_bytes()).hexdigest() != SOURCE:
         raise ValueError("expected Ubuntu Light from epaint_default_fonts 0.37.0")
-    # Keep every glyph and the complete shaping rules. Only the grid-fitting
-    # programs and legacy device metrics are unnecessary for the browser menu.
+    # The egui quick menu contains fixed labels plus camera numbers.
+    # Player titles use the DOM. Cabinet text uses the table's own fonts.
+    # Keep Latin-1, punctuation, currency, arrows and mathematical symbols.
+    ranges = ((0x20, 0xFF), (0x2000, 0x206F), (0x20A0, 0x20CF),
+              (0x2190, 0x22FF), (0xFFFD, 0xFFFD))
+    unicodes = ",".join(f"U+{start:04X}-{end:04X}" for start, end in ranges)
     subset.main([
-        str(source), "--glyphs=*", "--retain-gids", "--glyph-names",
+        str(source), "--unicodes=" + unicodes, "--glyph-names",
         "--notdef-outline", "--layout-features=*", "--no-hinting", "--name-IDs=*",
         "--output-file=" + str(OUTPUT),
     ])
@@ -42,10 +46,16 @@ def rebuild(folder):
 
     original = TTFont(source)
     result = TTFont(OUTPUT)
-    assert result.getBestCmap() == original.getBestCmap()
-    assert result.getGlyphOrder() == original.getGlyphOrder()
-    assert result["hmtx"].metrics == original["hmtx"].metrics
-    for glyph in original.getGlyphOrder():
+    expected = {code: glyph for code, glyph in original.getBestCmap().items()
+                if any(start <= code <= end for start, end in ranges)}
+    assert result.getBestCmap() == expected
+    # Include all string literals, even if a new label uses another script.
+    import re
+    overlay = (HERE.parent / "overlay.rs").read_text(encoding="utf-8")
+    labels = "".join(re.findall(r'"([^"\n]*)"', overlay))
+    assert set(map(ord, labels)) <= expected.keys(), "extend the quick menu font ranges"
+    for glyph in result.getGlyphOrder():
+        assert original["hmtx"].metrics[glyph] == result["hmtx"].metrics[glyph]
         def outline(face):
             table = face["glyf"]
             return table[glyph].getCoordinates(table)[:2]

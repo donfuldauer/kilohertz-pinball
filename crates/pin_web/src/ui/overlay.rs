@@ -63,8 +63,8 @@ impl Default for Menu {
         // for both families so neither artifact embeds the unused Hack TTF.
         let ctx = egui::Context::default();
         let mut fonts = egui::FontDefinitions::empty();
-        // Same outlines, advances and glyph coverage, without the embedded
-        // TrueType hint programs. See fonts/rebuild.py and the bundled UFL.
+        // Fixed menu labels and numeric controls use a Latin subset with
+        // original advances and outlines. See fonts/rebuild.py and the UFL.
         const MENU_FACE: &[u8] = include_bytes!("fonts/UbuntuLight-derivative-Kilohertz.ttf");
         for (name, bytes) in [
             ("Ubuntu Light derivative Kilohertz", MENU_FACE),
