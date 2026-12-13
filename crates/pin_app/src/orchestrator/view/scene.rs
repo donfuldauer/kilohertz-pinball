@@ -1618,6 +1618,7 @@ impl TableRenderer {
         };
         match cmd {
             DisplayCommand::Scene(id) => model.scenes_mut().show(id, now_ms),
+            DisplayCommand::SceneAt { id, tick } => model.scenes_mut().show(id, tick),
             DisplayCommand::Persist { key, value } => {
                 model.persist_mut().set(key.0, value);
             }

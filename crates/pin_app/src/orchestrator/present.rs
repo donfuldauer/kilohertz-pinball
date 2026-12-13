@@ -599,6 +599,7 @@ impl DisplayMemory {
     pub fn record(&mut self, cmd: DisplayCommand, now_ms: u64) {
         match cmd {
             DisplayCommand::Scene(_) => self.scene = Some((cmd, now_ms)),
+            DisplayCommand::SceneAt { tick, .. } => self.scene = Some((cmd, tick)),
             DisplayCommand::Persist { key, value } => {
                 if let Some(slot) = self.persist.get_mut(usize::from(key.0)) {
                     *slot = Some((value, now_ms));
@@ -2408,6 +2409,23 @@ mod tests {
 
     /// REQ-LAT-003: the present-time hook runs after the present and
     /// before a suboptimal surface's reconfigure.
+    #[test]
+    fn display_rebuild_preserves_author_tick_after_skipped_frames() {
+        let mut memory = DisplayMemory::default();
+        let cmd = DisplayCommand::SceneAt {
+            id: pin_core::SceneId(7),
+            tick: 23,
+        };
+        memory.record(cmd, 200);
+        assert_eq!(memory.replay().collect::<Vec<_>>(), [(cmd, 23)]);
+        let restart = DisplayCommand::SceneAt {
+            id: pin_core::SceneId(7),
+            tick: 234,
+        };
+        memory.record(restart, 285);
+        assert_eq!(memory.replay().collect::<Vec<_>>(), [(restart, 234)]);
+    }
+
     #[test]
     fn req_lat_003_hook_runs_after_present_before_reconfigure() {
         for (suboptimal, want) in [
