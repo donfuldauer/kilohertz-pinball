@@ -26,7 +26,7 @@
 //! * [`selftest`]: the startup self-test (REQ-WEB-009): the embedded CI
 //!   fixture replay, the glam operation digests, Lua's deepest legal C
 //!   recursion and the no-JIT detection.
-//! * [`web`], [`input`], [`ui`]: stubs for later web units.
+//! * [`web`], [`input`], [`ui`]: browser lifecycle, input and presentation.
 //!
 //! # Features
 //!
@@ -39,7 +39,7 @@
 //!
 //! Denied crate-wide. The only exemptions are the wasm32 global allocator
 //! (`engine::alloc`, a `GlobalAlloc` implementation) and the wasm-bindgen
-//! export glue (`engine::exports`), both wasm32-only.
+//! export glue (`engine::exports` and `web`), both wasm32-only.
 #![deny(unsafe_code)]
 
 pub mod engine;
@@ -58,3 +58,6 @@ pub use frame::{FrameError, FrameLoop, FrameReport};
 pub use headless::{HeadlessError, RecordingKind, TickDigest, format_digests, replay};
 pub use loader::{LoadError, MAX_FILE_SIZE, WEB_ZIP_LIMITS, check_file_size, load_bundle};
 pub use selftest::{Check, JitVerdict, SelfTestReport};
+
+#[cfg(all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl")))]
+mod renderer;

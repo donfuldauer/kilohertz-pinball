@@ -1,12 +1,5 @@
-//! Stub, owned by W23: the web page bindings and the bundle picker / drop loader. No behaviour in #177 KP-083; the module exists so
-//! later web units add their code here without touching `lib.rs` (D3, R1).
-#![forbid(unsafe_code)]
+//! Browser player bindings for the rendered WebGPU and WebGL2 artifacts.
+//! The existing Node surface remains available without GPU initialisation.
 
-#[cfg(test)]
-mod tests {
-    /// D3: the stub module compiles and is reachable from the crate root.
-    #[test]
-    fn stub_compiles() {
-        assert_eq!(module_path!(), "pin_web::web::tests");
-    }
-}
+#[cfg(all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl")))]
+mod player;

@@ -282,6 +282,17 @@ if [ "$tables" = 1 ]; then
   )
 fi
 
+# The player and AudioWorklet are part of both distributions. The worklet
+# is a separate cdylib with a small C ABI and no wasm-bindgen glue.
+mkdir -p "$out/audio"
+cp "$KHZ_WEB_REPO"/crates/pin_web/www/* "$out/"
+cp "$KHZ_WEB_REPO"/crates/pin_web_audio/www/*.js "$out/audio/"
+# shellcheck disable=SC2086  # unset_args is a list of env -u arguments
+(cd "$KHZ_WEB_REPO" && env $unset_args cargo build --locked --release \
+  --target wasm32-unknown-unknown -p pin_web_audio) >> "$log" 2>&1 ||
+  { tail -n 20 "$log" >&2; khz_die "cargo build failed for pin_web_audio (log $log)"; }
+cp "$tdir/wasm32-unknown-unknown/release/pin_web_audio.wasm" "$out/audio/"
+
 # SHA256SUMS: every file of <out> (the .khz-web-dist marker excepted), sorted by path.
 (cd "$out" && find . -type f ! -name SHA256SUMS ! -name .khz-web-dist) | sed 's|^\./||' | LC_ALL=C sort > "$work/files.txt"
 : > "$work/SHA256SUMS"
