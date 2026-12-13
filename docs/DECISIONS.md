@@ -17409,7 +17409,7 @@ to its rollback exit or the deck return. Share the edge of the two acrylic
 surfaces at x 205, z 65 mm. Leave layer 0 independent below them. The blade
 still controls which route a ball takes when it reaches the landing.
 
-**Evidence.** In Expert game 684 two balls approached the old threshold on
+**Rationale.** In Expert game 684 two balls approached the old threshold on
 different layers. They reached 2.64 mm centre separation before contact,
 then moved as much as 24.59 mm in a single millisecond. One fell through
 the deck. Widening the catch zone retained the overlap. Moving the threshold
@@ -17437,6 +17437,8 @@ a 27 mm ball. Moving just the outer rail still allowed a jam under a
 tested crossed below y 320 mm within 2450 ticks. No changes to the bot,
 switch criteria, layer separation or time limits.
 
+**Alternatives.** A larger transfer rectangle caught some falling balls but allowed overlap before handoff. Moving the seam left another exposed approach. A continuous elevated surface permits a normal collision as soon as the centres meet.
+
 ## #120 — Measure ball delivery at the contact
 
 **Decision.** Keep the Sky Deck Appendix F.1 test at 100 Expert games and
@@ -17444,7 +17446,7 @@ zero missed deliveries. Separate a verified strike between samples from
 interference by another ball. Count both explicitly by shot. Leave the
 live simulation running without any changes to its state or inputs.
 
-**Rapid bat strike.** In Expert 48 the lower left bat launched the ball
+**Rationale.** In Expert 48 the lower left bat launched the ball
 at tick 17581. Its vertical speed in plan changed from −1.277 to +2.622 m/s,
 but gaps to the bat at the tick boundaries were 1.544 and 1.700 mm.
 Intersecting the incoming and outgoing paths locates the impulse 0.284 ms
@@ -17469,6 +17471,8 @@ An independent replay of the recorded commands matched state hash
 ball then produced a lower-left strike at tick 104910 with 0.236 mm
 clearance and a velocity reversal. The original collision, drain and
 elapsed time remain in the full game evidence.
+
+**Alternatives.** Expanding the distance tolerance would count the 4 mm offset control as a hit. Ignoring all multiball misses would hide bad returns. Replay only a proven collision and require a separate demonstration of delivery without the obstruction.
 
 ## #122 KP-041 — Feature Lab widebody layout and bundle
 
@@ -18490,7 +18494,7 @@ where physical separation exists and arrange continuous collisions at the juncti
 
 ## 2026-12-13 — Distinguish a productive rally from a trapped ball (#120, #124)
 
-**Observation.** On d98cbc78, Sky Deck Expert seed 1, game 318, the two most
+**Rationale.** On d98cbc78, Sky Deck Expert seed 1, game 318, the two most
 frequent switches had 46 of 83 hits in the monitor buckets ending at tick 439145.
 The opto and upper bat end switch reflected repeated visits to the elevated
 playfield. The ball naturally drained at 462062 after 322.918 seconds. The game
