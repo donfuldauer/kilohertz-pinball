@@ -722,7 +722,7 @@ Player bundles load through one `File` path for the picker and for drop, and are
 
 #### 4. Rendering
 
-- **REQ-WEB-015** The web build presents the desktop single-window scene (§7.1–7.4) with the presets of REQ-VIS-005; in the browser job each table's frame passes the D30 analytic checks, and WebGL2 differs from WebGPU on at most 4 pixels per frame.
+- **REQ-WEB-015** The web build presents the desktop single-window scene (§7.1–7.4) with the presets of REQ-VIS-005; in the browser job each table's frame passes the D30 analytic checks, and WebGL2 differs from WebGPU on at most 4 pixels per frame. Use S3 §5.2's `px_gt_2` metric (maximum absolute RGB channel difference >2 on a 0–255 scale), with a peak difference of at most 26. Report the count of all non-identical RGB pixels as a diagnostic too.
 - **REQ-WEB-016** Every app-path WGSL module translates to GLSL ES 3.00 in a GPU-free test.
 
 #### 5. Loop, input, audio and mobile

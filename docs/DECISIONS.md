@@ -18215,3 +18215,21 @@ passed for the flipper tick and 60,000 ticks each of Lua and Wasm.
 **Alternatives.** Reusing the earlier sample would miss the change in
 how the bot delivers the ball to these mechanisms. Retuning either
 mechanism would disturb already compliant speeds.
+
+## #185 — Count browser pixel differences as measured in S3
+
+**Decision.** REQ-WEB-015 uses the maximum absolute difference across
+the three 8-bit colour channels per pixel. Count a pixel once when this
+value exceeds 2. At most four pixels may exceed 2, and no pixel may
+exceed 26. Log every nonzero change in a separate count.
+
+**Rationale.** The S3 baseline at 58acdfb, `docs/spikes/web/S3/RESULTS.md`
+§5.2 and `scripts/compare.py`, reports 4, 3 and 0 pixels in the
+`px_gt_2` column for Apex Circuit, Sky Deck and Feature Lab. The peak
+differences were 26, 19 and 1. The four-pixel requirement derives from
+that measurement. This clarification keeps the native mean and
+greater-than-eight checks independent.
+
+**Alternatives.** Using the count of any nonzero difference as the
+four-pixel limit would change the metric used for the baseline.
+Comparing only mean differences could hide isolated large errors.

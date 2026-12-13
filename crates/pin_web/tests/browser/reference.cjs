@@ -25,7 +25,7 @@ function checkScene(label, pixels) {
 }
 
 function compare(a, b) {
-  let sum = 0, peak = 0, changed = 0, aboveEight = 0;
+  let sum = 0, peak = 0, changed = 0, aboveTwo = 0, aboveEight = 0;
   for (let i = 0; i < a.length; i += 4) {
     let max = 0;
     for (let c = 0; c < 3; ++c) {
@@ -35,9 +35,15 @@ function compare(a, b) {
     }
     peak = Math.max(peak, max);
     changed += Number(max > 0);
+    // S3 §5.2 reports px_gt_2. Keep every changed pixel visible too.
+    aboveTwo += Number(max > 2);
     aboveEight += Number(max > 8);
   }
-  return {mean: sum / (width * height * 3), aboveEight, peak, changed};
+  return {mean: sum / (width * height * 3), aboveTwo, aboveEight, peak, changed};
+}
+
+function matchesS3(pair) {
+  return pair.aboveTwo <= 4 && pair.peak <= 26;
 }
 
 module.exports = async function reference(page, mode) {
@@ -77,7 +83,10 @@ module.exports = async function reference(page, mode) {
       assert.ok(webgpu.has(name), 'WebGPU reference required before WebGL2');
       const pair = compare(frame, webgpu.get(name));
       console.log({name, mode, vsWebGPU: pair});
-      assert.ok(pair.changed <= 4 && pair.peak <= 26, name + ' WebGL2 diverged from WebGPU');
+      assert.ok(matchesS3(pair), name + ' WebGL2 diverged from WebGPU');
     }
   }
 };
+
+module.exports.compare = compare;
+module.exports.matchesS3 = matchesS3;
