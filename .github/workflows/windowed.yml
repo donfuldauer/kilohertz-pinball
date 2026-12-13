@@ -44,7 +44,6 @@ env:
   # keeps a core (docs/DEVELOPMENT.md "Windowed latency harness").
   LP_NUM_THREADS: "2"
   WGPU_BACKEND: vulkan
-  SDL_VIDEODRIVER: x11
 
 jobs:
   windowed:
@@ -52,6 +51,8 @@ jobs:
     name: windowed latency (linux, lavapipe)
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    env:
+      SDL_VIDEODRIVER: x11
     steps:
       - uses: actions/checkout@v5
 
@@ -143,6 +144,8 @@ jobs:
     # this check measures; bump it deliberately, not with ubuntu-latest.
     runs-on: ubuntu-26.04
     timeout-minutes: 40
+    env:
+      SDL_VIDEODRIVER: x11
     steps:
       - uses: actions/checkout@v5
 
@@ -212,6 +215,8 @@ jobs:
             target/vk-validation/presenter_thread_window.log
           if-no-files-found: warn
 
+  # Xvfb supplies DISPLAY for real windows. Leave both SDL video driver
+  # variables unset so --headless can select dummy via its SDL3 hint.
   presentation-coverage:
     name: Presentation line coverage (P5, lavapipe)
     if: github.event_name == 'workflow_dispatch' && inputs.presentation_coverage

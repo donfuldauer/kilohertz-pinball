@@ -340,6 +340,36 @@ fn jobs_are_windowed_validation_and_manual_coverage() {
     }
 }
 
+/// #153. An inherited X11 driver outranks SDL's normal-priority dummy
+/// hint. Coverage mixes headless processes and real windows on one Xvfb.
+#[test]
+fn only_windowed_and_validation_force_x11() {
+    let root = root_yaml();
+    for id in ["windowed", "vulkan-validation"] {
+        assert_eq!(
+            root["jobs"][id]["env"]["SDL_VIDEODRIVER"].as_str(),
+            Some("x11"),
+            "{id} must use the X11 display"
+        );
+    }
+    let coverage = &root["jobs"]["presentation-coverage"];
+    for driver in ["SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER"] {
+        for scope in [&root, coverage]
+            .into_iter()
+            .chain(coverage["steps"].as_vec().unwrap())
+        {
+            assert!(
+                scope["env"][driver].is_badvalue(),
+                "coverage inherits {driver}"
+            );
+            assert!(
+                !scope["run"].as_str().unwrap_or_default().contains(driver),
+                "coverage must let SDL choose the video driver per process"
+            );
+        }
+    }
+}
+
 /// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: pinned Ubuntu 26.04
 /// runner (the layer version is part of the measurement) and a bounded timeout.
 #[test]
