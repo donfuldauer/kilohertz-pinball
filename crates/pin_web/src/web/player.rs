@@ -3,7 +3,7 @@
 #![allow(unsafe_code)] // wasm-bindgen expansion, no handwritten unsafe code.
 
 use crate::engine::Engine;
-use crate::frame::{FrameLoop, RULES_TOO_SLOW_MESSAGE};
+use crate::frame::FrameLoop;
 use crate::headless::{self, ParsedRecording, Player, RecordingKind, TickDigest};
 use crate::renderer::BrowserRenderer;
 use crate::ui::{Menu, SoundBank};
@@ -142,9 +142,9 @@ impl BrowserGame {
         Ok(())
     }
 
-    pub fn step(&mut self, time: f64) -> Result<(), JsValue> {
+    pub fn step(&mut self, time: f64) -> Result<bool, JsValue> {
         let Some(t) = &mut self.table else {
-            return Ok(());
+            return Ok(false);
         };
         let mut ticks = Ticks {
             sim: t.engine.sim_mut(),
@@ -163,13 +163,10 @@ impl BrowserGame {
         for (sound, gain) in ticks.sounds {
             self.cues.extend([f32::from(sound.get()), gain]);
         }
-        if report.too_slow {
-            return Err(err(RULES_TOO_SLOW_MESSAGE));
-        }
         if let Some(e) = ticks.sim.script_error() {
             return Err(err(format!("Tilt — {e}")));
         }
-        Ok(())
+        Ok(report.too_slow)
     }
 
     pub fn draw(

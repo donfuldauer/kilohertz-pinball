@@ -71,6 +71,15 @@ jobs:
           # The web path list (one glob per line; `dir/**` = everything below dir/).
           WEB_PATHS: |
             crates/pin_web/**
+            crates/pin_web_audio/**
+            crates/pin_audio/**
+            crates/pin_render/**
+            crates/pin_app/**
+            crates/pin_assetgen/**
+            crates/pin_tablegen/**
+            third_party/lewton/**
+            scripts/package.py
+            physics_defaults.toml
             crates/pin_core/**
             crates/pin_physics/**
             crates/pin_input/**
@@ -381,6 +390,34 @@ jobs:
             echo "web-parity $a: parity 20/20 (goldens and native), probes, self-test" >> "$GITHUB_STEP_SUMMARY"
           done
 
+      - name: Build and capture native table references on software Vulkan
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+          WGPU_BACKEND: vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+          cargo build --locked --release -p pin_app --example web_reference
+          dir=target/pin_web_node_fixtures/bundles
+          for table in apex_circuit sky_deck feature_lab; do
+            target/release/examples/web_reference "$dir/${table}_lua.zip" "$dir/$table.rgba"
+          done
+
+      - name: Linux per-tick references and browser fixtures
+        run: python3 -I crates/pin_web/tests/browser/fixtures.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-browser-fixtures
+          path: target/pin_web_node_fixtures/
+          if-no-files-found: error
+          retention-days: 2
+
   web-engines:
     name: web-engines (${{ matrix.arch }})
     needs: [changes, web-build]
@@ -463,5 +500,96 @@ jobs:
           path: |
             target/web-engines/summary.md
             target/web-engines/log
+          if-no-files-found: warn
+          retention-days: 14
+
+  web-browser:
+    name: web-browser
+    needs: [changes, web-build, web-parity]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist-linux
+          path: target/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-browser-fixtures
+          path: target/web/dist/test
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-1.65.2-${{ runner.os }}-${{ hashFiles('crates/pin_web/tests/browser/package-lock.json') }}
+      - name: Install locked Playwright and SwiftShader
+        working-directory: crates/pin_web/tests/browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Cabinet switches, touch and loader tests
+        run: node --test crates/pin_web/tests/browser/*.test.mjs
+
+      - name: Browser checks
+        run: node crates/pin_web/tests/browser/runner.cjs chromium
+      - name: Browser verdicts and presented canvases
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-browser-evidence
+          path: |
+            target/browser.jsonl
+            target/*.png
+          if-no-files-found: warn
+          retention-days: 14
+
+  web-safari-firefox:
+    name: web-safari-firefox
+    needs: [changes, web-build, web-parity]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist-linux
+          path: target/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-browser-fixtures
+          path: target/web/dist/test
+
+      - name: Enable real Safari, iOS Simulator and Firefox release
+        run: |
+          sudo safaridriver --enable
+          xcrun simctl list devices available
+          test -x /Applications/Firefox.app/Contents/MacOS/firefox || brew install --cask firefox
+          command -v geckodriver || brew install geckodriver
+
+      - name: Browser checks
+        run: node crates/pin_web/tests/browser/runner.cjs macos
+      - name: Browser verdicts and presented canvases
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-safari-firefox-evidence
+          path: |
+            target/browser.jsonl
+            target/*.png
           if-no-files-found: warn
           retention-days: 14

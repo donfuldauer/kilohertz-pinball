@@ -17491,3 +17491,11 @@ untouched.
 **Rationale** The 182 mm pivot trial drained a returning ball in the existing closed-diverter test. With the 174 mm spacing the same injected shot is back on the main deck and the open route still reaches the upper layer.
 
 **Alternatives** Moving the test sample earlier would have hidden the failed return. Changing the launch would have lost the reference trajectory.
+
+## #185 KP-091 — Browser evidence and fallback conditions
+
+The Linux parity job supplies the same table bytes and per-tick native references to both browser jobs. The browser fixtures and probe pages are staged only under the downloaded test copy. Release builds ship neither. The web filter includes the renderer, shared app, audio, generators, decoder, package writer and physics defaults used by the player. This extends the workflow and test scope of #185 to those dependency paths.
+
+- U1 stays open pending hosted Safari, iOS Simulator and Firefox results. A failing engine self-test disables local player bundles. Report the failure with browser version, isolation state and C-stack verdict. A shell result cannot replace that browser.
+- U3 stays open pending hosted SwiftShader results. Automatic selection falls back to WebGL2 with floating-point color buffers if no WebGPU adapter is available. CI still requires an actual WebGPU render and the separate WebGL2 replay.
+- U6 stays open pending the hosted audio checks. A worklet that cannot instantiate Wasm uses the same mixer on the main thread, sending blocks to a JS processor. The report records the chosen path. Silence or failure of both paths fails the smoke check.

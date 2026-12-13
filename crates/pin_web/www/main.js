@@ -8,7 +8,7 @@ const mobile=matchMedia('(pointer:coarse)').matches;
 const config=preferences(()=>localStorage,standardPad,mobile);
 const dialog=$('settings');
 let canvas=$('view'), game, memory, bundle, glue, frame=0, sequence=0, active=false;
-let generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
+let warned=false, generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
 let width=1,height=1, scale=1, unlocked=false, loading=true, mode, loadMs=0, lastError='';
 const started=performance.now();
 const sound=audio(e=>message('Audio unavailable. '+String(e)));
@@ -130,7 +130,9 @@ function animate(time){
   safe(()=>{
     controls.poll(time);
     if (!paused()) {
-      game.step(time);
+      const slow=game.step(time);
+      if(slow&&!warned&&!lastError)message("rules too slow: this table's rules cannot keep up on this device");
+      warned=slow;
       sound.play(game);
     }
     if(overlay)menuCommand(game.menu(width,height,scale,config.camera,config.quality,config.pip));
@@ -153,6 +155,7 @@ function load(data){
   if(data.id)config.table=data.id;
   active=false;
   fault=false;
+  warned=false;
   $('title').textContent=title;
   document.title=title+' · Kilohertz Pinball';
   save();
@@ -298,7 +301,7 @@ $('install').hidden=!/iPhone/.test(navigator.userAgent)||!!navigator.standalone;
 update();
 if(params.get('test')==='1'){
   window.pinball={
-    state:()=>({mode,generation,frame,loadMs,active,loading,lastError,quality:config.quality,camera:config.camera,
+    state:()=>({mode,generation,frame,sequence,loadMs,active,loading,lastError,quality:config.quality,camera:config.camera,
       memory:memory?.buffer.byteLength,tick:playback?null:game?.tick(),angles:playback?[]:game?.angles(),
       audio:sound.mode,playing:!paused(),pip:config.pip}),
     async replay(bytes,rec,kind){
@@ -309,7 +312,7 @@ if(params.get('test')==='1'){
       } finally {playback=false;sync();}
     },
     zipCheck:bytes=>glue.zip_check(bytes),
-    recover:()=>recover(new WebAssembly.RuntimeError('recovery test')),
+    sizeCheck:size=>glue.file_size_check(size),
   };
 }
 requestAnimationFrame(animate);

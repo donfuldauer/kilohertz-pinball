@@ -1,0 +1,241 @@
+// Real presented frames under the shipping CSP. The tests count successful submissions,
+// not animation callbacks, and retain screenshots for the windowed evidence.
+const {chromium,devices}=require('playwright');
+const assert=require('node:assert/strict');
+const fs=require('node:fs');
+const path=require('node:path');
+const {setTimeout:delay}=require('node:timers/promises');
+const root=path.resolve('target/web/dist/test');
+const args=['--enable-unsafe-webgpu','--enable-features=Vulkan','--use-angle=vulkan','--ignore-gpu-blocklist'];
+function swiftshader() {
+  if(process.env.PIN_CHROMIUM) return path.join(path.dirname(fs.realpathSync(process.env.PIN_CHROMIUM)),'vk_swiftshader_icd.json');
+  const dir=path.join(require('node:os').homedir(),'.cache','ms-playwright');
+  const file=fs.readdirSync(dir,{recursive:true}).find(p=>p.includes('headless_shell')&&p.endsWith('vk_swiftshader_icd.json'));
+  assert.ok(file,'Missing Chromium headless shell SwiftShader driver');
+  return path.join(dir,file);
+}
+
+async function poll(page,predicate,label) {
+  const deadline=Date.now()+90000;
+  let state;
+  do {
+    state=await page.evaluate(()=>{
+      if(!window.pinball) return null;
+      const s=pinball.state();
+      return {...s,angles:Array.from(s.angles||[]),title:document.querySelector('#title').textContent};
+    });
+    if(state&&predicate(state))return state;
+    await delay(25);
+  } while(Date.now()<deadline);
+  throw Error(label+' timed out '+JSON.stringify(state));
+}
+
+async function enter(page,url,mode) {
+  await page.goto(url+'?test=1');
+  const ready=await poll(page,s=>s.frame>0||(!s.loading&&s.lastError),'first present');
+  assert.equal(ready.mode,mode);
+  assert.ok(ready.frame>0,ready.lastError);
+  console.log(mode,'first present',ready.loadMs,'ms',ready.memory,'bytes');
+}
+
+async function replay(page,mode) {
+  for(const name of ['apex_circuit','sky_deck','feature_lab']) {
+    const verdict=await page.evaluate(async name=>{
+      const bytes=async path=>new Uint8Array(await (await fetch('test/'+path)).arrayBuffer());
+      const want=await (await fetch('test/'+name+'.txt')).text();
+      const got=await pinball.replay(await bytes('bundles/'+name+'_lua.zip'),await bytes('recordings/'+name+'_bot60.khzrec'),0);
+      if(got===want && got.startsWith('0 '))return 'ok';
+      const lines=want.split('\n');
+      return got.split('\n').find((l,i)=>lines[i]!==l)||'truncated';
+    },name);
+    assert.equal(verdict,'ok',mode+' '+name+' rendered replay');
+    console.log(mode,name,'per-tick parity');
+  }
+}
+
+async function press(page,side,touch) {
+  const index=side==='left'?0:1;
+  const event=touch?'pointerdown':'keydown';
+  const key=index?'ShiftRight':'ShiftLeft';
+  const pad=await page.locator('[data-pad="'+side+'_flipper"]').boundingBox();
+  const session=touch?await page.context().newCDPSession(page):null;
+  await page.evaluate(({event,index})=>{
+    window.latency=null;
+    window.addEventListener(event,()=>{
+      const base=pinball.state();
+      function check() {
+        const s=pinball.state();
+        if(Math.abs(s.angles[index]-base.angles[index])>=Math.PI/180||s.frame-base.frame>2) {
+          window.latency={frames:s.frame-base.frame,delta:Math.abs(s.angles[index]-base.angles[index])};
+        } else requestAnimationFrame(check);
+      }
+      requestAnimationFrame(check);
+    },{once:true,capture:true});
+  },{event,index});
+  if(touch) await session.send('Input.dispatchTouchEvent',{type:'touchStart',touchPoints:[{x:pad.x+pad.width/2,y:pad.y+pad.height/2}]});
+  else await page.keyboard.down(key);
+  const held=await poll(page,s=>Math.abs(s.angles[index])>0.4,side+' raised');
+  const latency=await page.evaluate(()=>window.latency);
+  assert.ok(latency&&latency.frames>=1&&latency.frames<=2&&latency.delta>=Math.PI/180,JSON.stringify(latency));
+  assert.ok(Math.abs(held.angles[1-index])<0.03,'other flipper moved');
+  if(touch) {
+    await session.send('Input.dispatchTouchEvent',{type:'touchCancel',touchPoints:[]});
+    await session.detach();
+  } else await page.keyboard.up(key);
+  await poll(page,s=>Math.abs(s.angles[index])<0.03,side+' released');
+  console.log(side,event,latency.frames,'frames');
+}
+
+async function desktop(page,mode) {
+  await page.click('#play');
+  await press(page,'left',false);
+  await press(page,'right',false);
+  await poll(page,s=>s.audio==='worklet','audio unlock');
+  await page.screenshot({path:'target/'+mode+'.png'});
+  await page.click('#menu');
+  await page.selectOption('#quality',{index:0});
+  await page.selectOption('#preset',{index:2});
+  await page.check('#pip');
+  await page.click('#resume');
+  await page.reload();
+  await poll(page,s=>s.pip&&s.camera===2&&s.quality===0&&s.frame>0,'persisted settings');
+}
+
+async function files(page) {
+  const picker=page.locator('#file');
+  assert.equal(await picker.getAttribute('accept'),null);
+  await picker.setInputFiles(path.join(root,'bundles/sky_deck_lua.zip'));
+  await poll(page,s=>!s.loading&&/sky deck/i.test(s.title),'picker');
+  const before=await page.evaluate(()=>pinball.state().memory);
+  await page.evaluate(()=>{
+    const dt=new DataTransfer();
+    dt.items.add(new File([new Uint8Array(33*1024*1024)],'too-big.zip'));
+    window.dispatchEvent(new DragEvent('drop',{dataTransfer:dt}));
+  });
+  const refused=await poll(page,s=>s.lastError.includes('too large'),'oversize drop');
+  assert.equal(refused.memory,before);
+  const lines=fs.readFileSync(path.join(root,'corpus.txt'),'utf8').trimEnd().split('\n');
+  assert.equal(lines.length,33);
+  for(const row of lines) {
+    const file=row.split(' ')[0];
+    const got=await page.evaluate(async file=>{
+      const bytes=new Uint8Array(await (await fetch('test/corpus/'+file)).arrayBuffer());
+      return pinball.sizeCheck(bytes.length)||pinball.zipCheck(bytes);
+    },file);
+    assert.equal(file+' '+got,row);
+  }
+  await page.evaluate(async()=>{
+    const dt=new DataTransfer();
+    dt.items.add(new File([await (await fetch('test/bundles/apex_circuit_wasm.zip')).blob()],'player.zip'));
+    window.dispatchEvent(new DragEvent('drop',{dataTransfer:dt}));
+  });
+  await poll(page,s=>!s.loading&&/apex/i.test(s.title),'drop after invalid bundles');
+  assert.ok(!await page.evaluate(()=>localStorage.getItem('kilohertz').includes('player.zip')));
+  for(const name of ['error','budget','fuel']) {
+    const seq=await page.evaluate(()=>pinball.state().sequence);
+    await picker.setInputFiles(path.join(root,name+'.zip'));
+    const s=await poll(page,s=>s.sequence>seq&&!s.loading&&s.lastError,'script fault '+name);
+    assert.match(s.lastError,/Tilt/);
+    assert.match(s.lastError,name==='error'?/test failure/:/budget|fuel/i);
+  }
+  await picker.setInputFiles(path.join(root,'bundles/apex_circuit_lua.zip'));
+  await poll(page,s=>s.playing&&s.tick>10,'load after tilt');
+  // (module (func (export "t") unreachable)). Exercise the unhandled trap path.
+  await page.evaluate(async()=>{
+    const {instance}=await WebAssembly.instantiate(Uint8Array.of(0,97,115,109,1,0,0,0,1,4,1,96,0,0,3,2,1,0,7,5,1,1,116,0,0,10,5,1,3,0,0,11));
+    setTimeout(()=>instance.exports.t(),0);
+  });
+  await poll(page,s=>s.generation===2&&s.playing&&s.tick>10&&s.lastError.includes('restarted'),'fresh instance');
+}
+
+async function mobile(browser,url,device,landscape) {
+  const config=devices[device];
+  const {width,height}=config.viewport;
+  const page=await browser.newPage({...config,viewport:landscape?{width:height,height:width}:config.viewport});
+  try {
+    await enter(page,url,'webgpu');
+    await page.tap('#play');
+    await page.tap('#menu');
+    await page.check('#pip');
+    await page.tap('#resume');
+    await poll(page,s=>s.frame>1&&s.pip&&s.playing,'mobile PiP');
+    const layout=await page.evaluate(()=>{
+      const el=document.documentElement;
+      return el.scrollWidth<=innerWidth && el.scrollHeight<=innerHeight &&
+        getComputedStyle(document.querySelector('canvas')).touchAction==='none' &&
+        document.querySelector('#readout').getBoundingClientRect().bottom<document.querySelector('#pads').getBoundingClientRect().top;
+    });
+    assert.ok(layout,device+' layout');
+    await press(page,'left',true);
+    await press(page,'right',true);
+    await page.tap('[data-pad="launch"]');
+    await page.screenshot({path:'target/'+device.replaceAll(' ','-')+(landscape?'-wide':'')+'.png'});
+  } finally {await page.close();}
+}
+
+async function guard(page) {
+  // Use the actual FrameLoop, with a controlled monotonic clock. Every tick costs 9 ms.
+  await page.evaluate(()=>{
+    const real=performance.now.bind(performance);
+    let clock=real();
+    performance.now=()=>clock+=9;
+  });
+  const s=await poll(page,s=>s.lastError.includes('rules too slow'),'frame guard');
+  await page.evaluate(()=>{delete performance.now;});
+  await poll(page,a=>a.tick>s.tick,'frame guard release');
+}
+
+async function negativeCsp(browser,url) {
+  const page=await browser.newPage();
+  await page.route(url+'?test=1',async route=>{
+    const response=await route.fetch();
+    const headers=response.headers();
+    headers['content-security-policy']=headers['content-security-policy'].replace("'wasm-unsafe-eval'",'');
+    await route.fulfill({response,headers});
+  });
+  await page.goto(url+'?test=1');
+  const s=await poll(page,s=>!s.loading&&s.lastError,'CSP rejection');
+  assert.match(s.lastError,/wasm|content security|compile/i);
+  assert.equal(s.frame,0);
+  await page.close();
+}
+
+module.exports=async (url,waitForReport)=>{
+  const driver=swiftshader();
+  assert.ok(fs.existsSync(driver),driver);
+  const browser=await chromium.launch({args,executablePath:process.env.PIN_CHROMIUM,
+    env:{...process.env,VK_DRIVER_FILES:driver,VK_ICD_FILENAMES:driver}});
+  try {
+    const probe=await browser.newPage();
+    await probe.goto(url+'probe.html?name=chromium');
+    await waitForReport('chromium');
+    await probe.close();
+    for(const mode of ['webgpu','webgl']) {
+      const page=await browser.newPage({viewport:{width:800,height:540}});
+      const errors=[];
+      page.on('pageerror',e=>errors.push(String(e)));
+      page.on('console',m=>{
+        if(m.type()==='error'||/validation error|shader compilation failed/i.test(m.text()))errors.push(m.text());
+      });
+      if(mode==='webgl') await page.addInitScript(()=>Object.defineProperty(navigator,'gpu',{value:undefined}));
+      try {
+        await enter(page,url,mode);
+        await require('./reference.cjs')(page,mode);
+        await replay(page,mode);
+        await desktop(page,mode);
+        if(mode==='webgpu') {
+          await files(page);
+          await guard(page);
+        }
+        assert.deepEqual(errors,[]);
+      } catch(error) {
+        console.error(mode,errors);
+        throw error;
+      } finally {await page.close();}
+    }
+    for(const device of ['Pixel 7','iPhone 14']) {
+      for(const wide of [false,true]) await mobile(browser,url,device,wide);
+    }
+    await negativeCsp(browser,url);
+  } finally {await browser.close();}
+};
