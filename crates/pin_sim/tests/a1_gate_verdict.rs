@@ -27,6 +27,7 @@ fn good(skill: SkillLevel) -> SoakReport {
         counters: CounterTotals::default(),
         bot: BotStats::default(),
         game_list: vec![],
+        continuations: vec![],
         timing: Timing {
             threads: 1,
             measured: true,

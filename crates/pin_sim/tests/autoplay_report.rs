@@ -8,9 +8,9 @@ mod support;
 
 use pin_sim::autoplay::report::SOAK_WIDE;
 use pin_sim::autoplay::{
-    BotConfig, BotStats, CounterTotals, Distribution, Finding, FindingKind, GameEnd, GameSummary,
-    ModeCount, NudgeConfig, ReactionDraw, ShotCount, SkillLevel, SoakConfig, SoakReport,
-    SwitchCount, Timing, run_soak,
+    BotConfig, BotStats, Continuation, CounterTotals, Distribution, Finding, FindingKind, GameEnd,
+    GameSummary, ModeCount, NudgeConfig, ReactionDraw, ShotCount, SkillLevel, SoakConfig,
+    SoakReport, SwitchCount, Timing, run_soak,
 };
 use pin_sim::cli::{CliError, SOAK_JSON, SOAK_MARKDOWN, main_with_args, parse_soak_args};
 use proptest::prelude::*;
@@ -119,6 +119,7 @@ fn sample() -> SoakReport {
             nudges: 4,
             starts: 5,
         },
+        continuations: vec![],
         game_list: vec![
             GameSummary {
                 game: 0,
@@ -255,6 +256,21 @@ fn from_json(text: &str, timing: Timing) -> SoakReport {
             nudges: n(b, "nudges"),
             starts: n(b, "starts"),
         },
+        continuations: v.get("continuations").map_or_else(Vec::new, |rows| {
+            rows.as_array()
+                .unwrap()
+                .iter()
+                .map(|c| Continuation {
+                    game: n(c, "game") as u32,
+                    checkpoint_tick: n(c, "checkpoint_tick"),
+                    checkpoint_hash: hex(&c["checkpoint_hash"]),
+                    prior_drains: n(c, "prior_drains"),
+                    max_ball_ms: n(c, "max_ball_ms"),
+                    end_tick: n(c, "end_tick"),
+                    end_hash: hex(&c["end_hash"]),
+                })
+                .collect()
+        }),
         game_list: v["games"]
             .as_array()
             .unwrap()
@@ -845,4 +861,89 @@ fn long_ball_is_a_reported_kind() {
         "{}",
         v.lines()
     );
+}
+
+#[test]
+fn whole_game_checkpoints_round_trip_and_require_real_drains() {
+    let mut report = sample();
+    assert!(!report.to_json().contains("continuations"));
+    assert_eq!(SoakConfig::default().max_game_ticks, 600_000);
+    report.games = 1;
+    report.max_game_ticks = 1_200_000;
+    report.game_list.truncate(1);
+    report.game_list[0].end = GameEnd::GameOver;
+    report.game_list[0].ticks = 805_000;
+    report.game_list[0].balls = 3;
+    report.findings.clear();
+    report.counters = CounterTotals {
+        balls_drained: 3,
+        ..Default::default()
+    };
+    report.ball_time_ms = Distribution::of(&[290_000, 255_000, 250_000]);
+    report.ball_time_censored = 0;
+    let row = Continuation {
+        game: 0,
+        checkpoint_tick: 600_000,
+        checkpoint_hash: 0x1234,
+        prior_drains: 2,
+        max_ball_ms: 290_000,
+        end_tick: 805_000,
+        end_hash: 0xfeed,
+    };
+    report.continuations.push(row);
+    assert!(report.continuations_valid());
+    let text = report.to_json_deterministic();
+    let json: Value = serde_json::from_str(&text).unwrap();
+    assert_eq!(
+        json["continuations"][0]["checkpoint_hash"],
+        "0000000000001234"
+    );
+    assert_eq!(json["continuations"][0]["end_hash"], "000000000000feed");
+    assert_eq!(from_json(&text, report.timing.clone()), report);
+    assert!(report.to_markdown().contains("0000000000001234"));
+    for bad in [
+        vec![],
+        vec![row, row],
+        vec![Continuation { game: 1, ..row }],
+        vec![Continuation {
+            checkpoint_tick: 599_999,
+            ..row
+        }],
+        vec![Continuation {
+            prior_drains: 0,
+            ..row
+        }],
+        vec![Continuation {
+            prior_drains: 3,
+            ..row
+        }],
+        vec![Continuation {
+            max_ball_ms: 600_000,
+            ..row
+        }],
+        vec![Continuation {
+            end_tick: 805_001,
+            ..row
+        }],
+        vec![Continuation {
+            end_hash: 0xfeed + 1,
+            ..row
+        }],
+    ] {
+        report.continuations = bad;
+        assert!(!report.continuations_valid(), "{:?}", report.continuations);
+    }
+    report.continuations = vec![row];
+    report.ball_time_censored = 1;
+    assert!(!report.continuations_valid());
+    report.ball_time_censored = 0;
+    report.game_list[0].end = GameEnd::MaxTicks;
+    assert!(!report.continuations_valid());
+    report.game_list[0].end = GameEnd::GameOver;
+    report.continuations[0].prior_drains = 3;
+    for (tick, ok) in [(605_000, true), (605_001, false)] {
+        report.game_list[0].ticks = tick;
+        report.continuations[0].end_tick = tick;
+        assert_eq!(report.continuations_valid(), ok);
+    }
 }

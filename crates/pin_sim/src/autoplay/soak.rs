@@ -36,8 +36,9 @@ use std::time::Instant;
 use super::bot::{Bot, BotConfig, BotStats, SkillLevel};
 use super::monitor::{DEFAULT_ENDLESS_BALL_TICKS, DEFAULT_STUCK_TICKS, GameMonitor, GameOutcome};
 use super::report::{
-    CounterTotals, Distribution, Finding, FindingKind, GameEnd, GameSummary, ModeCount, SOAK_WIDE,
-    ShotCount, SoakReport, SwitchCount, Timing,
+    CHECKPOINT_TICK, Continuation, CounterTotals, DEFAULT_IDLE_TICKS, Distribution, Finding,
+    FindingKind, GameEnd, GameSummary, ModeCount, SOAK_WIDE, ShotCount, SoakReport, SwitchCount,
+    Timing,
 };
 use super::table::{MODE_PERSIST_PREFIX, TableInfo};
 use crate::cli::SIM_THREAD_STACK_BYTES;
@@ -102,8 +103,8 @@ impl Default for SoakConfig {
             seed: DEFAULT_SEED,
             skill: SkillLevel::Standard,
             threads: 1,
-            max_game_ticks: 600_000,
-            idle_end_ticks: 5_000,
+            max_game_ticks: CHECKPOINT_TICK,
+            idle_end_ticks: DEFAULT_IDLE_TICKS,
             start_timeout_ticks: 10_000,
             stuck_ticks: DEFAULT_STUCK_TICKS,
             endless_ball_ticks: DEFAULT_ENDLESS_BALL_TICKS,
@@ -245,6 +246,7 @@ pub fn tick_budget_finding(hist: &TickHistogram, budget_ms: f64) -> Option<Findi
 #[derive(Clone, Debug)]
 struct GameResult {
     summary: GameSummary,
+    continuation: Option<Continuation>,
     outcome: GameOutcome,
     bot: BotStats,
     table_hash: u64,
@@ -299,6 +301,7 @@ fn play_game<S: GameOpSink>(
     let mut idle = 0u64;
     let before = progress(&sim);
     let mut end = GameEnd::MaxTicks;
+    let mut checkpoint = None;
     while sim.tick() < cfg.max_game_ticks {
         bot.tick_recorded(&mut sim, sink);
         if cfg.measure_timing {
@@ -309,6 +312,9 @@ fn play_game<S: GameOpSink>(
             sim.advance(1);
         }
         mon.observe(&sim);
+        if cfg.max_game_ticks > CHECKPOINT_TICK && sim.tick() == CHECKPOINT_TICK {
+            checkpoint = Some((sim.state_hash(), u64::from(sim.counters().balls_drained)));
+        }
         if sim.balls_in_play() == 0 {
             idle += 1;
         } else {
@@ -342,13 +348,32 @@ fn play_game<S: GameOpSink>(
         }
     }
     let outcome = mon.finish(&sim);
+    let state_hash = sim.state_hash();
+    let continuation = checkpoint.filter(|_| sim.tick() > CHECKPOINT_TICK).map(
+        |(checkpoint_hash, prior_drains)| Continuation {
+            game,
+            checkpoint_tick: CHECKPOINT_TICK,
+            checkpoint_hash,
+            prior_drains,
+            max_ball_ms: outcome
+                .ball_times_ms
+                .iter()
+                .chain(&outcome.censored_ball_times_ms)
+                .copied()
+                .max()
+                .unwrap_or(0) as u64,
+            end_tick: sim.tick(),
+            end_hash: state_hash,
+        },
+    );
     Ok(GameResult {
+        continuation,
         summary: GameSummary {
             game,
             seed,
             ticks: sim.tick(),
             end,
-            state_hash: sim.state_hash(),
+            state_hash,
             score: sim.score(0),
             balls: outcome.ball_times_ms.len() as u32,
         },
@@ -612,6 +637,7 @@ fn merge(
     let mut counters = CounterTotals::default();
     let mut bot = BotStats::default();
     let mut game_list = Vec::with_capacity(played.len());
+    let mut continuations = Vec::new();
     let mut table_hash = 0;
     for g in played {
         for (a, b) in switch_hits.iter_mut().zip(&g.outcome.switch_hits) {
@@ -631,6 +657,7 @@ fn merge(
         counters.add(&g.outcome.counters);
         bot.add(&g.bot);
         table_hash = g.table_hash;
+        continuations.extend(g.continuation);
         game_list.push(g.summary);
     }
     let games = game_list.len();
@@ -763,6 +790,7 @@ fn merge(
         counters,
         bot,
         game_list,
+        continuations,
         timing,
     }
 }
