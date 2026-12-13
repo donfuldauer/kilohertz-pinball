@@ -89,3 +89,13 @@ summary{cursor:pointer;min-height:36px}
  h1,#table{display:none}
  #readout{top:var(--y)}
 }
+
+/* The Close Playfield view brings the flippers to the bottom centre.
+   Keep the plunger on the right, below the backglass inset. */
+@media(orientation:landscape){
+ #pads [data-pad=launch]{position:absolute;right:0;bottom:56px}
+}
+@media(orientation:landscape) and (max-height:379px) and (min-width:480px){
+ #pads button{min-width:0;padding:0 6px}
+ #pads [data-pad=launch]{position:static;margin-left:auto}
+}

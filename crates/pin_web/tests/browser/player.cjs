@@ -87,9 +87,22 @@ async function press(page,side,touch) {
   console.log(side,event,latency.frames,'frames');
 }
 
+// REQ-WEB-023. In Close Playfield the centre-bottom lane contains the
+// flippers. Keep the plunger clear of that lane and the 22% backglass.
+async function landscapeControls(page) {
+  const {width,height}=page.viewportSize();
+  const launch=await page.locator('[data-pad="launch"]').boundingBox();
+  const right=await page.locator('[data-pad="right_flipper"]').boundingBox();
+  const insetBottom=height/2+Math.min(width*.22*.75,height*.34)/2;
+  assert.ok(launch.x>width*.625&&launch.y>=insetBottom,'plunger clears flippers and PiP');
+  assert.ok(launch.y+launch.height<=right.y||launch.x+launch.width<=right.x,'separate pads');
+  assert.ok(launch.width>=44&&launch.height>=44,'touch target');
+}
+
 async function desktop(page,mode) {
   await page.click('#play');
   await poll(page,s=>s.camera===5&&s.pip,'automatic landscape view');
+  await landscapeControls(page);
   await press(page,'left',false);
   await press(page,'right',false);
   await poll(page,s=>s.audio==='worklet','audio unlock');
@@ -209,6 +222,7 @@ async function mobile(browser,url,device,landscape) {
         document.querySelector('#readout').getBoundingClientRect().bottom<document.querySelector('#pads').getBoundingClientRect().top;
     });
     assert.ok(layout,device+' layout');
+    if(landscape)await landscapeControls(page);
     await press(page,'left',true);
     await press(page,'right',true);
     await page.tap('[data-pad="launch"]');
