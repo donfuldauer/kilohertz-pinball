@@ -970,13 +970,23 @@ mod tests {
         a.glo_on = true;
         a.lane_ball = true;
         a.cmp_phase = CMP_GAP;
+        a.save_end = 8500;
+        a.saved = true;
+        a.outlane = true;
+        a.orbits = 4;
+        a.extra = true;
+        a.bonus = 1000;
+        a.record = true;
+        a.player_id = 3;
+        a.replays = 2;
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, FeatureLab::SAVED_BYTES);
-        // 25 scalars (24 plus `lane_ball`) plus four arrays of five (the Lua s1..s5, n1..n5,
+        // 34 scalars, including the nine game progression fields added in KP-042,
+        // plus four arrays of five (the Lua s1..s5, n1..n5,
         // q1..q5, t1..t5).
         // Plus the layout fingerprint slot.
-        assert_eq!(n, (1 + 25 + 4 * 5) * 8);
+        assert_eq!(n, (1 + 34 + 4 * 5) * 8);
         assert_eq!(buf[..8], FeatureLab::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = FeatureLab::INITIAL;
         assert!(b.decode_state(&buf[..n]));
@@ -986,6 +996,9 @@ mod tests {
         assert_eq!((b.score, b.mode_sel, b.cmp_phase), (42_000, 3, CMP_GAP));
         assert!(b.glo_on && !b.xl_on);
         assert!(b.lane_ball);
+        assert_eq!((b.save_end, b.orbits, b.bonus), (8500, 4, 1000));
+        assert_eq!((b.player_id, b.replays), (3, 2));
+        assert!(b.saved && b.outlane && b.extra && b.record);
     }
 
     #[test]
