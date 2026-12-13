@@ -664,11 +664,16 @@ fn setting_control(
             out.push(MenuInput::FocusRow(r));
             out.push(MenuInput::Set(ch));
         }
-    } else if row == SettingRow::Wireframe {
-        let mut on = cfg.wireframe;
+    } else if matches!(row, SettingRow::Wireframe | SettingRow::ShowPip) {
+        let pip = row == SettingRow::ShowPip;
+        let mut on = if pip { cfg.show_pip } else { cfg.wireframe };
         if ui.checkbox(&mut on, text).changed() {
             out.push(MenuInput::FocusRow(r));
-            out.push(MenuInput::Set(SettingChange::Wireframe(on)));
+            out.push(MenuInput::Set(if pip {
+                SettingChange::ShowPip(on)
+            } else {
+                SettingChange::Wireframe(on)
+            }));
         }
     } else {
         ui.horizontal(|ui| {
