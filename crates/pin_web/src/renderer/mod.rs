@@ -180,8 +180,7 @@ impl BrowserRenderer {
         if t.camera.aspect() != aspect {
             t.camera.set_aspect(aspect)
         }
-        t.camera
-            .update(snap.tick, &snap.balls[..usize::from(snap.ball_count)]);
+        t.camera.update(snap.tick, t.renderer.camera_balls(snap));
         t.renderer.set_camera(t.camera.camera());
         let frame = match self.target.surface.get_current_texture() {
             Acquire::Success(frame) | Acquire::Suboptimal(frame) => frame,

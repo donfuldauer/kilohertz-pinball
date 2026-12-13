@@ -1012,7 +1012,8 @@ pub struct TableRenderer {
 }
 
 impl TableRenderer {
-    pub(in crate::orchestrator) fn camera_balls<'a>(
+    /// Live balls for the camera, excluding inactive slots and stored balls.
+    pub fn camera_balls<'a>(
         &self,
         snapshot: &'a FrameStateSnapshot,
     ) -> &'a [pin_core::snapshot::BallState] {
