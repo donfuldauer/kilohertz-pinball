@@ -201,11 +201,12 @@ position = [434.0, 277.6]
 radius = 5.0
 rubber = true
 
-# The centre post can save a straight rebound. A ball still clears
-# either side even with the corresponding flipper at rest.
+# A straight centre rebound can still strike the rubber post. The post
+# is one ball diameter below the resting tips (y 112) so a glancing
+# drain clears the bats instead of repeatedly returning to them.
 [[posts]]
 # Offset 1 mm to deflect a straight centre drain instead of balancing it.
-position = [258.0, 100.0]
+position = [258.0, 85.0]
 radius = 5.0
 rubber = true
 
@@ -256,11 +257,11 @@ size = 16.0
 points = [[300.0, 1070.0], [258.67, 1065.96]]
 material = "wood"
 
-# Protect the back of the right sling and lead the return from the orbit
-# into the right inlane. The approach clears the Newton ball and remains
-# open between the outer guard and this rail.
+# The right sling rail ends opposite the orbit guard. Keep its tip below
+# the wider funnel so two balls approaching together cannot bridge the
+# converging guides. A forward orbit feeds the right inlane.
 [[walls]]
-points = [[401.0, 566.0], [407.0, 523.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
+points = [[400.0, 535.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"
 
 # Acrylic lip behind the orbit's outer steel guide. The rail still carries
