@@ -547,8 +547,7 @@ impl PlayfieldCamera {
             self.rig.set_aspect(size.0 as f32 / size.1 as f32);
             self.size = size;
         }
-        let n = usize::from(snap.ball_count).min(snap.balls.len());
-        self.rig.update(snap.tick, &snap.balls[..n]);
+        self.rig.update(snap.tick, renderer.camera_balls(snap));
         renderer.set_camera(self.rig.camera());
     }
 }

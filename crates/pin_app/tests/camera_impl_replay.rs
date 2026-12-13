@@ -451,12 +451,12 @@ fn recording_of(name: &str, dir: &Path) -> (Recording, Vec<u64>) {
 /// The replay checks of one table: `max_exempt` bounds the exempt frames
 /// of every preset and aspect (see the per-table constants).
 fn check_table(name: &'static str, dir: PathBuf, max_exempt: u32) {
-    let (plan, pitch) = {
+    let (plan, pitch, feed) = {
         let d = dir.clone();
         support::on_big_stack(move || {
             let checked = validate_table(&d).unwrap();
             let v = TableVisuals::of(&checked);
-            (v.plan_bounds(), v.pitch_deg)
+            (v.plan_bounds(), v.pitch_deg, v.parts.camera_feed)
         })
     };
     let samples = {
@@ -472,6 +472,13 @@ fn check_table(name: &'static str, dir: PathBuf, max_exempt: u32) {
         .iter()
         .map(|s| (s.tick, live_balls(s, &paths)))
         .collect();
+    for (sample, (tick, expected)) in samples.iter().zip(&live) {
+        assert_eq!(
+            feed.live(sample),
+            expected,
+            "{name}: camera input at tick {tick}"
+        );
+    }
     let captive_seen: usize = samples
         .iter()
         .zip(&live)

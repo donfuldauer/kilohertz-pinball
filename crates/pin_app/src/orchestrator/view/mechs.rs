@@ -38,6 +38,9 @@
 //!   saucer, VUK) is drawn sinking into the hole and is hidden once below
 //!   the playfield, until it leaves the hole.
 
+mod camera_feed;
+use camera_feed::CameraFeed;
+
 use super::Mat4;
 use super::materials::{TableMaterials, override_factors};
 use super::scene::{VisualMesh, vertex_normals};
@@ -371,6 +374,8 @@ pub struct BackboxAssets {
 /// The moving and hidden parts of a table (GPU-free; see the module docs).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableParts {
+    /// Distinguish live and captive balls for camera tracking.
+    pub camera_feed: CameraFeed,
     /// Table meshes that move or are hidden (every other mesh is static),
     /// in mesh order.
     pub bindings: Vec<PartBinding>,
@@ -401,6 +406,7 @@ impl TableParts {
             backbox_assets(scene, bb, table, flippers, pitch_deg, warnings)
         });
         TableParts {
+            camera_feed: CameraFeed::new(&table.manifest.mechs),
             bindings: part_bindings(table, meshes),
             generated: generated_bats(table, meshes, warnings),
             holes: holes_of(&table.manifest.mechs),
@@ -1100,6 +1106,7 @@ pub(super) struct PartDraw {
 /// without allocating.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PartDraws {
+    pub camera_feed: CameraFeed,
     /// Moving mech nodes.
     pub mechs: Vec<PartDraw>,
     /// Bat rubbers and shafts.

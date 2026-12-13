@@ -1010,6 +1010,13 @@ pub struct TableRenderer {
 }
 
 impl TableRenderer {
+    pub(in crate::orchestrator) fn camera_balls<'a>(
+        &self,
+        snapshot: &'a FrameStateSnapshot,
+    ) -> &'a [pin_core::snapshot::BallState] {
+        self.parts.camera_feed.live(snapshot)
+    }
+
     /// Uploads `visuals` for `width`×`height` targets of `format` (8-bit
     /// RGBA / BGRA, sRGB or not); the displays are drawn in `format` too.
     ///
@@ -1206,6 +1213,7 @@ impl TableRenderer {
                 rest_height_m(&g.mesh),
             );
         }
+        parts.camera_feed = visuals.parts.camera_feed.clone();
         parts.finish(&visuals.parts.holes);
         // The displays on the backbox quads (#115 KP-034, REQ-VIEW-002):
         // their materials are created after every other one, so earlier

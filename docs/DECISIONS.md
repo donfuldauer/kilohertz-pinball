@@ -17536,3 +17536,22 @@ scaling and UI, which obscure differences between the renderers.
 **Rationale** The selector RNG sequence must stay reproducible. Matching against the terminal tick leaves the selector's draws unchanged. The save is deliberately restricted to early outlane losses, so the central and XL trough, tilt and multiball keep their existing drain semantics. The action input selects a mode in play and enters the two-digit ID during record display. The headless award test forces an exact match tick. Scope includes the manifest, scene count, build digest, Wasm binary and table guide for the new bundle.
 
 **Alternatives** A second RNG draw would perturb recorded inputs. Entry via a keyboard-only text control excludes physical cabinets. A save on every trough can keep multiball going indefinitely.
+
+### #396 KP-170 — live camera input
+
+**Decision.** Cache Newton paths when preparing table visuals. Feed the
+camera only the slice preceding the captive suffix identified from these
+paths. Keep the full published snapshot for drawing.
+
+**Rationale.** The sim publishes free balls first, then Newton chains in
+manifest order until the snapshot fills. Each current chain has one ball.
+A captive centre lies on its directed segment at steel-ball height, on the
+configured layer, with no spin and no motion across the path. Matching
+this suffix avoids removing a live ball rolling across a path and handles
+snapshots truncated at MAX_BALLS. Matching and slicing allocate nothing.
+
+**Alternatives.** Subtracting the number of mechs could hide a free ball
+from a full snapshot. A published free-ball count would remove the
+remaining ambiguity if a full snapshot ends on a non-spinning live ball
+exactly matching the captive state. That would require a snapshot
+contract revision. The app-side filter keeps existing replay formats.
