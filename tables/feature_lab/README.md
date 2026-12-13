@@ -38,8 +38,8 @@ placeholder art and sounds are build output and are not committed.
 | `table.toml` | base manifest: switches, coils, flippers (Banana), magnet, dispensers, mechs, ball profiles and the XL restriction, shots, modes, scenes, persist keys |
 | `rules.lua` | rules (integer only): attract, 3-ball game, mode selector and the five modes, game over |
 | `backglass.toml` | placeholder translite, a 128 x 32 DMD and the `[backbox]` scene and camera |
-| `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm walls) |
-| `display/*.toml` | display scenes (5.3 placeholders): attract, score, game over, one per mode |
+| `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm orbit rails) |
+| `display/*.toml` | 13 scenes for attract, scoring, modes, awards and record entry |
 | `build.sh` | the one-command build |
 
 ## Build
@@ -85,7 +85,7 @@ tilt.
   on the playfield cannot drop back into the lane.
 * **Shooter-lane gate** (`layout.toml` walls[16], mech `walls[16]` of kind
   `gate` on coil `lane_gate_coil`, number 11): closes the 70 mm gap
-  between the lane wall's top (470, 930) and the corner wall at (470,
+  between the lane wall's top (540, 930) and the corner wall at (540,
   1000). It is closed (solid) by default and open while its coil is on; the
   rules pulse it for 1.5 s with every plunger pulse, so a plunged ball
   leaves the lane through it (plunges cross it at y 964..981 well within
@@ -95,7 +95,7 @@ tilt.
 * **Flippers**: a straight lower-left flipper and the Banana lower right.
   The Banana's curl sends its shots up the right of the table (mirrored
   cradle headings 96..118 degrees against 77..110 for the straight bat),
-  at the VUK lane; there is therefore only one slingshot, on the left.
+  at the VUK lane. The right sling is offset outward to clear this shot.
 * **Pop bumpers** as on the grey-box.
 * **VUK lane** (x 405..445, right of centre): a ball rolling up it reaches
   the VUK scoop at (425, 622); the rules eject it 0.4 s later into the
@@ -182,7 +182,7 @@ time, ms; 0 until measured).
 
 * START begins a 3-ball game; each ball is served into the shooter lane and
   launched with the launch button (the plunger's auto-plunger coil). The
-  button fires the plunger only while a ball rests on the plunger tip
+  button fires the plunger for a new serve or a ball on the plunger tip
   (`plunger_tip` closed); a press with no ball there does nothing, so it
   cannot open the lane gate for balls kicked up the right side (Gate A2,
   #271: a ball held on the magnet kept the bot pressing launch, the open
@@ -193,8 +193,13 @@ time, ms; 0 until measured).
   shooter-lane gate opens for the plunged ball and is closed the rest of
   the time, so no ball re-enters the lane from the top.
 * A ball ends when the last ball in play has drained through a trough
-  switch (`trough_1`, `trough_2`, `xl_trough`); after the third the game is
-  over and the attract scene returns 4 s later.
+  switch (centre, outlane or XL). The first outlane loss within 5 s of
+  launch saves the ball. Two full orbits earn one extra ball per game.
+* Each scoring award banks 10 bonus points per whole 100. After the final
+  drain the score's tens digit is matched against the clock's last digit.
+  A match increments `replays`. A record enables ACTION to set a two-digit
+  `player_id` during the four seconds before attract resumes. The last
+  bonus is stored as `last_bonus`.
 * Points: bumper 10 (20 in `glo_ball`), sling 10, orbit entry 100, orbit
   top 5 000 when the orbit is made from the bottom (else 500, e.g. every
   plunge), a flipper shot (orbit entry, VUK lane, magnet opto or a bumper
@@ -204,7 +209,7 @@ time, ms; 0 until measured).
   flip that qualify an orbit or a flipper shot count only within the same
   player's ball.
 
-## Autoplay soak self-check
+## Historical autoplay soak self-check (v1)
 
 Release `pin_sim`, `pin_sim soak <bundle> --games 100 --seed 1 --skill
 <skill> --threads 2` (no `--gate`), on the bundle `build.sh` writes:

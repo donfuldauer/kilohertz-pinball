@@ -17528,3 +17528,11 @@ scaling and UI, which obscure differences between the renderers.
 **Rationale** In the windowed game the cabinet originally showed no miniature at all. A centered title then covered the bat. The revised framing reserves the title band. The GPU test checks both moving footprints on the actual PBR cabinet and the redraw count. A fall at (80,918,85) mm cleared a 35 mm rail and rolled behind the orbit at (14,893) mm. The 90 mm height restores the original safe drop sweep. Moving the right sling lets the Banana reach the VUK funnel under physical shot injection. The scripted shot helper now rescues misses before the higher outlane drains. Scope includes the display texture, binding and generator changes needed for the actual cabinet view.
 
 **Alternatives** A separate picture-in-picture would leave the display inside the machine incorrect. Drawing the rear wall over the mural hides its subject. Lowering all the rails also trapped an autoplay ball in the closed strip.
+
+## #123 KP-042 — Feature Lab awards and lighting
+
+**Decision** Mirror every rule command in Lua and Rust/Wasm. Track a five-second outlane save, one extra for two orbits, a per-award bonus, deterministic score match, high-score entry by numeric player ID, and replay audit. Pulse the mode arrow, illuminate the skill shot on serve and chase in attract. Use the shipped sounds, including award callouts. The table manifest includes the final widebody sling placement, bindings for the new scenes and audio, and persistent keys.
+
+**Rationale** The selector RNG sequence must stay reproducible. Matching against the terminal tick leaves the selector's draws unchanged. The save is deliberately restricted to early outlane losses, so the central and XL trough, tilt and multiball keep their existing drain semantics. The action input selects a mode in play and enters the two-digit ID during record display. The headless award test forces an exact match tick. Scope includes the manifest, scene count, build digest, Wasm binary and table guide for the new bundle.
+
+**Alternatives** A second RNG draw would perturb recorded inputs. Entry via a keyboard-only text control excludes physical cabinets. A save on every trough can keep multiball going indefinitely.

@@ -1,0 +1,20 @@
+# Feature Lab • end-of-ball readout
+schema_version = 1
+duration_ms = 4000
+background = "#050a19"
+
+[[layers]]
+kind = "text"
+text = "NEW RECORD"
+x = 0.5
+y = 0.29
+size = 0.40
+color = "#fff6cf"
+
+[[layers]]
+kind = "text"
+text = "ACTION ID {persist:player_id}"
+x = 0.5
+y = 0.76
+size = 0.27
+color = "#ffbd40"

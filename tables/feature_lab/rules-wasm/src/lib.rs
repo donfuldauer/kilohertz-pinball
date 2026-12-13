@@ -94,6 +94,30 @@ struct Ids {
     b2: Option<u16>,
     b3: Option<u16>,
     sl: Option<u16>,
+    arrows: [Option<u16>; 5],
+    gi: [Option<u16>; 6],
+    sr: Option<u16>,
+    out_l: Option<u16>,
+    out_r: Option<u16>,
+    coil_sr: Option<u16>,
+    logo: Option<u16>,
+    scene_saved: Option<u16>,
+    scene_extra: Option<u16>,
+    scene_bonus: Option<u16>,
+    scene_high: Option<u16>,
+    scene_match: Option<u16>,
+    snd_shot: Option<u16>,
+    snd_launch: Option<u16>,
+    snd_saved: Option<u16>,
+    snd_extra: Option<u16>,
+    snd_mode: Option<u16>,
+    snd_match: Option<u16>,
+    snd_high: Option<u16>,
+    snd_drain: Option<u16>,
+    key_bonus: Option<u16>,
+    key_player: Option<u16>,
+    key_replays: Option<u16>,
+
     orbit_entry: Option<u16>,
     orbit_top: Option<u16>,
     vuk_lane: Option<u16>,
@@ -153,6 +177,30 @@ impl Ids {
         b2: None,
         b3: None,
         sl: None,
+        arrows: [None; 5],
+        gi: [None; 6],
+        sr: None,
+        out_l: None,
+        out_r: None,
+        coil_sr: None,
+        logo: None,
+        scene_saved: None,
+        scene_extra: None,
+        scene_bonus: None,
+        scene_high: None,
+        scene_match: None,
+        snd_shot: None,
+        snd_launch: None,
+        snd_saved: None,
+        snd_extra: None,
+        snd_mode: None,
+        snd_match: None,
+        snd_high: None,
+        snd_drain: None,
+        key_bonus: None,
+        key_player: None,
+        key_replays: None,
+
         orbit_entry: None,
         orbit_top: None,
         vuk_lane: None,
@@ -234,6 +282,16 @@ struct FeatureLab {
     cmp_off: i64,
     /// Lua `lane_ball`: the served ball has not been plunged yet.
     lane_ball: bool,
+    save_end: i64,
+    saved: bool,
+    outlane: bool,
+    orbits: i64,
+    extra: bool,
+    bonus: i64,
+    record: bool,
+    player_id: i64,
+    replays: i64,
+
     ids: Ids,
     /// `save_state` output buffer.
     blob: [u8; BLOB_LEN],
@@ -245,10 +303,11 @@ saved_fields!(FeatureLab;
     shot_start, banana_on, backbox_on, xl_on, glo_on, xl_end, glo_end,
     glo_launch, cmp_phase, cmp_which, cmp_deadline, cmp_hold_until, cmp_off,
     lane_ball,
+    save_end, saved, outlane, orbits, extra, bonus, record, player_id, replays,
 );
 
 /// Length of the `save_state` output buffer, bytes.
-const BLOB_LEN: usize = 512;
+const BLOB_LEN: usize = 640;
 
 // The state blob (fingerprint slot included) must fit the buffer.
 const _: () = assert!(FeatureLab::SAVED_BYTES <= BLOB_LEN);
@@ -286,6 +345,16 @@ impl FeatureLab {
         cmp_hold_until: -1,
         cmp_off: -1,
         lane_ball: false,
+        save_end: -1,
+        saved: false,
+        outlane: false,
+        orbits: 0,
+        extra: false,
+        bonus: 0,
+        record: false,
+        player_id: 0,
+        replays: 0,
+
         ids: Ids::NONE,
         blob: [0; BLOB_LEN],
     };
@@ -369,6 +438,38 @@ impl FeatureLab {
         i.lamp_mode = pin::lamp("mode_lamp");
         let p = pin::persist_key;
         i.k_games = p("games_played");
+        i.arrows = ["orbit", "vuk", "pops", "magnet", "skill"].map(pin::lamp);
+        i.gi = [
+            "gi_sling_left",
+            "gi_sling_right",
+            "gi_apron_left",
+            "gi_apron_right",
+            "gi_orbit",
+            "gi_vuk",
+        ]
+        .map(pin::lamp);
+        i.sr = s("sling_right_sw");
+        i.out_l = s("outlane_left");
+        i.out_r = s("outlane_right");
+        i.coil_sr = c("sling_right_coil");
+        i.logo = pin::lamp("backglass_logo");
+        i.scene_saved = sc("scene_saved");
+        i.scene_extra = sc("scene_extra");
+        i.scene_bonus = sc("scene_bonus");
+        i.scene_high = sc("scene_high");
+        i.scene_match = sc("scene_match");
+        i.snd_shot = pin::sound("sfx_spinner");
+        i.snd_launch = pin::sound("sfx_launch");
+        i.snd_saved = pin::sound("callout_ball_saved");
+        i.snd_extra = pin::sound("callout_extra_ball");
+        i.snd_mode = pin::sound("callout_mode_start");
+        i.snd_match = pin::sound("callout_replay");
+        i.snd_high = pin::sound("callout_high_score");
+        i.snd_drain = pin::sound("sfx_drain");
+        i.key_bonus = p("last_bonus");
+        i.key_player = p("player_id");
+        i.key_replays = p("replays");
+
         i.k_high = p("high_score");
         i.k_ball = p("ball");
         i.k_state = p("game_state");
@@ -387,6 +488,7 @@ impl FeatureLab {
     /// Lua `add`.
     fn add(&mut self, points: i64) {
         self.score += points;
+        self.bonus += (points / 100) * 10;
         self.dirty = true;
     }
 
@@ -426,6 +528,10 @@ impl FeatureLab {
 
     /// Lua `serve_ball`.
     fn serve_ball(&mut self) {
+        self.save_end = -1;
+        self.saved = false;
+        self.outlane = false;
+        self.bonus = 0;
         self.set_sel(self.mode_sel + 1);
         pin::persist_set(id(self.ids.k_ball), self.ball);
         self.spawn(self.ids.disp_feed, self.ids.prof_steel);
@@ -437,6 +543,10 @@ impl FeatureLab {
         self.state = GAME;
         self.score = 0;
         self.ball = 1;
+        self.orbits = 0;
+        self.extra = false;
+        self.record = false;
+        pin::play_sound(id(self.ids.snd_launch), 1.0);
         self.attract_at = -1;
         self.dirty = true;
         self.end_modes();
@@ -447,7 +557,29 @@ impl FeatureLab {
 
     /// Lua `end_ball`.
     fn end_ball(&mut self) {
+        let i = self.ids;
+        if self.outlane && !self.saved && self.ticks <= self.save_end {
+            self.saved = true;
+            self.outlane = false;
+            self.lane_ball = true;
+            pin::show_scene(id(i.scene_saved));
+            pin::play_sound(id(i.snd_saved), 1.0);
+            self.spawn(i.disp_feed, i.prof_steel);
+            return;
+        }
         self.end_modes();
+        self.score += self.bonus;
+        self.dirty = true;
+        pin::persist_set(id(i.key_bonus), self.bonus);
+        pin::show_scene(id(i.scene_bonus));
+        pin::play_sound(id(i.snd_drain), 1.0);
+        if self.orbits >= 2 && !self.extra {
+            self.extra = true;
+            pin::show_scene(id(i.scene_extra));
+            pin::play_sound(id(i.snd_extra), 1.0);
+            self.serve_ball();
+            return;
+        }
         if self.ball < BALLS_PER_GAME {
             self.ball += 1;
             self.serve_ball();
@@ -456,7 +588,8 @@ impl FeatureLab {
         self.state = OVER;
         self.ball = 0;
         self.games += 1;
-        if self.score > self.high {
+        self.record = self.score > self.high;
+        if self.record {
             self.high = self.score;
         }
         let i = self.ids;
@@ -465,6 +598,16 @@ impl FeatureLab {
         pin::persist_set(id(i.k_ball), 0);
         pin::persist_set(id(i.k_state), OVER);
         pin::show_scene(id(i.scene_over));
+        if (self.score / 10) % 10 == self.ticks % 10 {
+            self.replays += 1;
+            pin::persist_set(id(i.key_replays), self.replays);
+            pin::show_scene(id(i.scene_match));
+            pin::play_sound(id(i.snd_match), 1.0);
+        }
+        if self.record {
+            pin::show_scene(id(i.scene_high));
+            pin::play_sound(id(i.snd_high), 1.0);
+        }
         self.attract_at = self.ticks + GAME_OVER_TICKS;
     }
 
@@ -499,6 +642,7 @@ impl FeatureLab {
         self.starts[k] += 1;
         pin::persist_set(id(self.ids.mode_key[k]), self.starts[k]);
         pin::show_scene(id(self.ids.mode_scene[k]));
+        pin::play_sound(id(self.ids.snd_mode), 1.0);
         pin::set_lamp(id(self.ids.lamp_mode), 1.0);
         self.add(MODE_START_POINTS);
         if i == 1 {
@@ -556,6 +700,12 @@ impl Rules for FeatureLab {
         let i = self.ids;
         self.ticks = pin::tick();
         self.games = pin::persist_get(id(i.k_games));
+        self.player_id = pin::persist_get(id(i.key_player));
+        self.replays = pin::persist_get(id(i.key_replays));
+        for lamp in i.gi {
+            pin::set_lamp(id(lamp), 1.0);
+        }
+        pin::set_lamp(id(i.logo), 1.0);
         self.high = pin::persist_get(id(i.k_high));
         self.mode_sel = pin::random(0, MODES - 1);
         for k in 0..N {
@@ -608,12 +758,33 @@ impl Rules for FeatureLab {
             self.xl_on = false;
             self.xl_end = -1;
         }
+        if self.state == OVER && self.record && is(s.action) {
+            self.player_id = (self.player_id + 1).rem_euclid(100);
+            pin::persist_set(id(s.key_player), self.player_id);
+        }
         if self.state != GAME {
             return;
+        }
+        if is(s.out_l) || is(s.out_r) {
+            self.outlane = true;
+        }
+        if is(s.trough_1) || is(s.trough_2) {
+            self.outlane = false;
         }
         if is(s.action) {
             self.set_sel(self.mode_sel + 1);
             return;
+        }
+        if is(s.orbit_entry)
+            || is(s.orbit_top)
+            || is(s.vuk_lane)
+            || is(s.bb_vuk)
+            || is(s.bb_drain)
+            || is(s.magnet)
+            || is(s.xl_lane)
+            || (is(s.bb_eos) && self.backbox_on)
+        {
+            pin::play_sound(id(s.snd_shot), 1.0);
         }
         self.shot_edge(sw);
         if (is(s.orbit_entry) || is(s.vuk_lane) || is(s.magnet) || is(s.b1) || is(s.b2) || is(s.b3))
@@ -628,7 +799,11 @@ impl Rules for FeatureLab {
             // not yet plunged) fires the plunger and opens the lane gate
             // (rules.lua; Gate A2, #271).
             if self.lane_ball || pin::switch(id(s.plunger_tip)) {
+                if self.lane_ball {
+                    self.save_end = self.ticks + 5000;
+                }
                 self.lane_ball = false;
+                pin::play_sound(id(s.snd_launch), 1.0);
                 pin::pulse_coil(id(s.coil_gate), 1500);
                 pin::pulse_coil(id(s.coil_plunger), 300);
             }
@@ -646,8 +821,8 @@ impl Rules for FeatureLab {
             } else {
                 self.add(10);
             }
-        } else if is(s.sl) {
-            pin::pulse_coil(id(s.coil_sl), 25);
+        } else if is(s.sl) || is(s.sr) {
+            pin::pulse_coil(id(if is(s.sl) { s.coil_sl } else { s.coil_sr }), 25);
             pin::play_sound(id(s.snd_sling), 1.0);
             self.add(10);
         } else if is(s.orbit_entry) {
@@ -655,6 +830,8 @@ impl Rules for FeatureLab {
             self.add(100);
         } else if is(s.orbit_top) {
             if self.ticks - self.last_entry <= ORBIT_TICKS {
+                self.orbits += 1;
+                self.last_entry = NEVER;
                 self.add(ORBIT_POINTS);
             } else {
                 self.add(500);
@@ -724,6 +901,24 @@ impl Rules for FeatureLab {
                 self.state = ATTRACT;
                 pin::persist_set(id(s.k_state), ATTRACT);
                 pin::show_scene(id(s.scene_attract));
+            }
+        }
+        if self.ticks % 160 == 0 {
+            let phase = self.ticks / 160;
+            let target = match self.mode_sel {
+                0 | 1 => 2,
+                3 => 4,
+                _ => 3,
+            };
+            for i in 1..=5 {
+                let lit = if self.state == GAME {
+                    (i == target && phase % 2 == 0)
+                        || (i == 5 && self.lane_ball)
+                        || (i == 1 && !self.extra && self.orbits < 2)
+                } else {
+                    i == phase % 5 + 1
+                };
+                pin::set_lamp(id(s.arrows[ix(i)]), if lit { 1.0 } else { 0.25 });
             }
         }
         if self.dirty {

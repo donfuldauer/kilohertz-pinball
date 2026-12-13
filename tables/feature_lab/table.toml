@@ -612,6 +612,7 @@ keys = [
   "games_played", "high_score", "ball", "game_state", "mode_sel",
   "mode:banana_shots", "mode:backbox_play", "mode:xl_ball", "mode:magnet_compare", "mode:glo_ball",
   "cmp_release_ms_standard", "cmp_release_ms_low_rem",
+  "last_bonus", "player_id", "replays",
 ]
 
 
@@ -631,7 +632,7 @@ id = "sling_right"
 kind = "sling"
 coil = "sling_right_coil"
 switch = "sling_right_sw"
-position = [392.38, 310.80, 0.0]
+position = [418.38, 310.80, 0.0]
 angle_deg = 145.0
 
 [[switches]]
@@ -702,7 +703,7 @@ id = "gi_sling_right"
 number = 48
 kind = "gi"
 color = "#d8fbff"
-position = [412.0, 309.0, 10.0]
+position = [438.0, 309.0, 10.0]
 
 [[parts]]
 id = "gi_sling_right_bulb"
@@ -817,4 +818,64 @@ id = "plastic_sling_right"
 kind = "plastic"
 style = "lab_plastic"
 position = [0.0, 0.0, 36.0]
-overrides = { shape = "polygon", outline = [[427.6, 347.2], [370.3, 265.3], [388.3, 252.6], [445.7, 334.6]] }
+overrides = { shape = "polygon", outline = [[453.6, 347.2], [396.3, 265.3], [414.3, 252.6], [471.7, 334.6]] }
+
+[[sounds]]
+id = "sfx_spinner"
+file = "audio/sfx_spinner.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_launch"
+file = "audio/sfx_launch.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "callout_ball_saved"
+file = "audio/callout_ball_saved.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_extra_ball"
+file = "audio/callout_extra_ball.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_mode_start"
+file = "audio/callout_mode_start.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_replay"
+file = "audio/callout_replay.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_high_score"
+file = "audio/callout_high_score.wav"
+bus = "callout"
+
+[[sounds]]
+id = "sfx_drain"
+file = "audio/sfx_drain.wav"
+bus = "sfx"
+
+[[scenes]]
+id = "scene_saved"
+file = "display/scene_saved.toml"
+
+[[scenes]]
+id = "scene_extra"
+file = "display/scene_extra.toml"
+
+[[scenes]]
+id = "scene_bonus"
+file = "display/scene_bonus.toml"
+
+[[scenes]]
+id = "scene_high"
+file = "display/scene_high.toml"
+
+[[scenes]]
+id = "scene_match"
+file = "display/scene_match.toml"

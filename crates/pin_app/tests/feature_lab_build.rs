@@ -48,7 +48,7 @@ fn sources_hold_no_build_output() {
         assert!(!src.join(f).exists(), "{f} is build output");
     }
     let scenes = std::fs::read_dir(src.join("display")).unwrap().count();
-    assert_eq!(scenes, 8, "attract, score, game over and five mode scenes");
+    assert_eq!(scenes, 13, "base, mode and end-of-ball scenes");
 }
 
 #[test]
@@ -482,7 +482,7 @@ fn widebody_with_both_returns_and_backbox() {
     let field = &layout["playfield"];
     assert_eq!(field["width"].as_float(), Some(584.0));
     assert_eq!(field["length"].as_float(), Some(1070.0));
-    assert_eq!(field["wall_height"].as_float(), Some(35.0));
+    assert_eq!(field["wall_height"].as_float(), Some(90.0));
     let table = read("table.toml");
     assert_eq!(table["theme"]["title"].as_str(), Some("Feature Lab"));
     let posts = layout["posts"].as_array().unwrap();
