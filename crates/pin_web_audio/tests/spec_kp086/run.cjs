@@ -40,6 +40,8 @@ function serve() {
   const server = http.createServer((req, res) => {
     const h = { 'Content-Security-Policy': CSP, 'Cache-Control': 'no-store' };
     const url = decodeURIComponent(req.url.split('?')[0]);
+    // Full Chromium requests this automatically. No tab icon for the fixture.
+    if (url === "/favicon.ico") return res.writeHead(204, h).end();
     let file = null;
     // `/www_noworklet/` serves `www/` without worklet.js (404), so the
     // helper's worklet cannot load and it must fall back.

@@ -34,6 +34,8 @@ function serve(roots) {
   const server = http.createServer((req, res) => {
     const headers = { 'Content-Security-Policy': CSP, 'Cache-Control': 'no-store' };
     const url = decodeURIComponent((req.url || '/').split('?')[0]);
+    // Full Chromium requests this automatically. No tab icon for the fixture.
+    if (url === "/favicon.ico") return res.writeHead(204, headers).end();
     const m = /^\/([a-z]+)\/(.*)$/.exec(url);
     const root = m && roots[m[1]];
     if (!root) {
