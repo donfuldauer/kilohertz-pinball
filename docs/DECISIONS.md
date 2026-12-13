@@ -17474,6 +17474,45 @@ elapsed time remain in the full game evidence.
 
 **Alternatives.** Expanding the distance tolerance would count the 4 mm offset control as a hit. Ignoring all multiball misses would hide bad returns. Replay only a proven collision and require a separate demonstration of delivery without the obstruction.
 
+## #120 — Put the Sky Deck entry opto on the wire
+
+**Decision.** Put the 16 mm radius entry opto on layer 1 at (175, 643,
+2.4) mm. Its leading edge coincides with the start of wire support at
+y 627 mm. Count each real crossing, including a rollback after clearing
+the beam. Keep the exit sensor, payout per crossing, physics and delivery
+checks unchanged. Attribute the new entry switch to the nearest ball
+at its new coordinates.
+
+**Rationale.** The earlier opto at y 525 mm awarded 1,000 points to a
+ball passing under the wire on layer 0. A ball starting at (175, 710)
+mm travelling downfield at 0.65 m/s reproduced this. Three approaches
+from y 490 mm at 0.32, 0.40 and 0.45 m/s earned 2,000 each even though
+the highest positions were y 553, 589 and 615 mm. All four now earn zero.
+A shot peaking at y 636 mm earns 1,000. One peaking at 664 mm crosses
+twice for 2,000. A complete 2.2 m/s ramp shot still earns 27,000.
+All eight controlled trajectories, including a 1 m/s rollback, must
+reach the resting left bat regardless of awards.
+
+In seed 1 games 0–5 at each skill, 181 of the 416 old switch closures
+were upfield. Of those, six ball centres turned back below the mouth
+at y 515 mm, 23 never reached the elevated layer and 41 never got as
+far as y 627 mm. These are overlapping counts. For Expert game 207 the
+old switch closed 96 times, 44 upfield and 52 downfield. During the
+60 seconds before the age check there were 12 upfield and 11 downfield
+hits. The attempts at ticks 414626 and 420257 peaked at y 537 and
+530 mm respectively. The revised sensor recorded 20 crossings during
+that minute. The two busiest switches accounted for 39 of 79 events
+across ten switches, previously 42 of 82. The ball drained at tick
+434003 after 303.373 s. The game finished at 439002 as before, with
+all six ball times unchanged and 18 fewer entry awards. The existing
+monitor reports the long ball and retains both time limits.
+
+**Alternatives.** A sensor on layer 0 cannot distinguish the underpass.
+Placing its centre on the first contact would still score approaches
+up to 16 mm short. A timed debounce could suppress genuine return
+crossings. The scoring issue needs no changes to monitoring thresholds
+or the physical lane.
+
 ## #122 KP-041 — Feature Lab widebody layout and bundle
 
 **Decision** Use the full 584 mm classic widebody playfield. Move the shooter lane and its gate 70 mm right, keep the XL bay and the backbox holes registered to their existing safety zones, and fit a mirrored sling plus two outlane drains above the lower bays. Give the outer wall the glass height and the rolling guides a 35 mm height. The shared backbox bundle builder now carries the optional cabinet file through its regular-file checks. Scope includes the glass comment, builder, Feature Lab support helpers and bundle fixture since the old build example has been replaced.

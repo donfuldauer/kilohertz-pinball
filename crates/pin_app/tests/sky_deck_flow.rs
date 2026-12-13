@@ -40,7 +40,7 @@ struct Track {
 const SENSORS: [(&str, f32, f32); 6] = [
     ("loop_entry", 38., 700.),
     ("loop_top", 170., 1040.),
-    ("ramp_entry", 175., 525.),
+    ("ramp_entry", 175., 643.),
     ("ramp_made", 175., 885.),
     ("vuk_sw", 257., 692.),
     ("deck_opto", 449., 945.),
@@ -309,5 +309,58 @@ fn forward_orbit_clears_the_newton_ball() {
             }
         }
         panic!("orbit return did not reach the right bat");
+    });
+}
+
+// Exercise the full return without using the award switch to decide
+// which balls must reach the flipper. Includes a genuine pass underneath
+// the ramp, three weak approaches and shots reaching or crossing the wire.
+#[test]
+fn wire_entry_requires_the_incline_and_every_tested_rollback_reaches_the_bat() {
+    on_big_stack(|| {
+        for (y, speed, entries, award) in [
+            (710., -0.65, 0, 0),
+            (490., 0.32, 0, 0),
+            (490., 0.40, 0, 0),
+            (490., 0.45, 0, 0),
+            (490., 0.50, 1, 1000),
+            (490., 0.60, 2, 2000),
+            (490., 1.00, 2, 2000),
+            (490., 2.20, 2, 27000),
+        ] {
+            let mut sim = sky_deck_support::load();
+            sim.advance(10);
+            sky_deck_support::start_game(&mut sim);
+            let h = sky_deck_support::only_ball(&sim);
+            let mut ball = sim.ball(h).unwrap();
+            ball.position_m = sky_deck_support::mm(175., y);
+            ball.velocity_m_s = [0., speed, 0.];
+            ball.angular_velocity_rad_s = [-speed / R, 0., 0.];
+            assert!(sim.set_ball_state(h, &ball));
+            let mut reached_wire = false;
+            let mut passed_under = false;
+            let mut peak = 0_f32;
+            let mut touched = false;
+            for _ in 0..3500 {
+                sim.advance(1);
+                let b = sim.ball(h).expect("lost return");
+                let p = b.position_m;
+                peak = peak.max(p[1]);
+                reached_wire |= b.layer == 1 && p[1] >= 0.627;
+                passed_under |= b.layer == 0 && (0.627..0.659).contains(&p[1]);
+                assert!(p[1] > 0.120, "missed the bat at {speed} m/s");
+                if b.layer == 0 && touches_flipper(&sim, ("lower_left", 76., 11., 6.5), p) {
+                    touched = true;
+                    break;
+                }
+            }
+            assert!(touched, "no physical return at {speed} m/s");
+            assert_eq!(passed_under, speed < 0.);
+            assert!(peak > 0.541, "approach did not cross the old opto");
+            assert_eq!(reached_wire, entries != 0);
+            assert_eq!(sim.switch_hits("ramp_entry"), Some(entries), "{speed} m/s");
+            assert_eq!(sim.score(0), Some(award), "{speed} m/s");
+            sky_deck_support::healthy(&sim);
+        }
     });
 }
