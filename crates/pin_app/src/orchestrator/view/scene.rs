@@ -620,7 +620,7 @@ impl TableVisuals {
         );
         let flippers = FlipperOutline::of(table);
         let mut parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
-        apertures::open_cups(&mut meshes, &parts.holes);
+        dressing::well::install(checked, &mut meshes, &parts.holes, &mut warnings);
         match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
             Ok(Some(motors)) => dressing::motors::attach(
                 &motors,

@@ -10,6 +10,7 @@ mod hardware;
 pub(in super::super) mod motors;
 mod rails;
 mod toys;
+pub(in super::super) mod well;
 
 type Point = [f32; 3];
 const STEEL: usize = 0;
