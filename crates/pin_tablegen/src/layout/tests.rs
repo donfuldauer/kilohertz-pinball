@@ -725,7 +725,7 @@ fn lower_playfield_triangle_normals_match_the_staged_flipper_axis() {
     for ([_, y, z], n) in m.positions.into_iter().zip(m.normals) {
         assert!((z - (-0.044 - 0.17 * (y - 0.27))).abs() < 1e-6);
         assert!((n[1] - 0.1675955).abs() < 1e-6);
-        assert!((n[2] - 0.98585585).abs() < 1e-6);
+        assert!((n[2] - 0.985_855_9).abs() < 1e-6);
     }
 }
 

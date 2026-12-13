@@ -250,7 +250,7 @@ material = "wood"
                 assert_eq!((u.layer, l.layer), (0, 1));
                 assert!(u.velocity_m_s[1] < 0.0 && l.velocity_m_s[1] > 0.0);
                 assert!((u.position_m[2] - 0.0135).abs() < 1e-4);
-                let normal_distance = (z + 0.044 + 0.17 * (y - 0.270)) * 0.98585585;
+                let normal_distance = (z + 0.044 + 0.17 * (y - 0.270)) * 0.985_855_9;
                 assert!((normal_distance - 0.0135).abs() < 1e-4, "{l:?}");
             }
             assert!(s.ball(lower).unwrap().position_m[1] > 0.58);
