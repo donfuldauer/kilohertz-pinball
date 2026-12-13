@@ -242,9 +242,9 @@ greybox node 5 walls[0] 7b8c7c0744093d33
 greybox node 6 walls[1] b77d6c5db67cda48
 greybox node 7 walls[2] 99992d99f7ba25b7
 greybox node 8 walls[3] d63667e89f19b4da
-greybox node 9 walls[4] 3dd6ad3a52b68181
+greybox node 9 walls[4] 77045760b474f4db
 greybox node 10 walls[5] 25db9631069eb61c
-greybox node 11 walls[6] 29f4ecfc4505f7df
+greybox node 11 walls[6] 302443b39b105ce3
 greybox node 12 walls[7] 084836171a5f1474
 greybox node 13 walls[8] a653e15795602eb7
 greybox node 14 walls[9] ba0d89b370082634
@@ -260,9 +260,9 @@ greybox node 23 visual:walls[0] f45a484b88ad7974
 greybox node 24 visual:walls[1] 27ca7f42e281c495
 greybox node 25 visual:walls[2] e53b39b710a65120
 greybox node 26 visual:walls[3] bf61b672ec995897
-greybox node 27 visual:walls[4] b5686f28ef70f45a
+greybox node 27 visual:walls[4] 03cab1cbd2bdd734
 greybox node 28 visual:walls[5] 741b814b2dacb339
-greybox node 29 visual:walls[6] 8910de6ff3447a60
+greybox node 29 visual:walls[6] 22968cc5acbc049c
 greybox node 30 visual:walls[7] c5899fb0b32a91d1
 greybox node 31 visual:walls[8] 03a2ca2218271240
 greybox node 32 visual:walls[9] 424d27500624a069

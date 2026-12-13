@@ -752,7 +752,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     let shipped: [(&str, Digest, Option<Digest>); 4] = [
         (
             "greybox",
-            (143_652, 0x619e_ff46_8804_c562),
+            (143_772, 0x0a16_e6e8_d58f_f134),
             Some((13_032, 0x1714_428c_24cc_fc0a)),
         ),
         (

@@ -1683,7 +1683,7 @@ mod art_tests {
         ),
         (
             "greybox",
-            "771a46c33f82810251a88de8f3ef4b8fff09c8484006dd668ec99108d72474d5",
+            "3b5c4beaa5e563b6b17cf653b21cdd18cdd536ddf36ce1bac301fcd2a71d672e",
             "50d5e272ffc0922d31b114f46b18db0c0a7e809252e947523d8859cd736c4d0d",
         ),
         (
