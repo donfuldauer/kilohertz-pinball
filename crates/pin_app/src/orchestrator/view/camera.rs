@@ -867,7 +867,7 @@ const PRESET_DEFS: [PresetDef; 12] = [
         Align::Centre,
         Some(20.5),
     ),
-    room_def(0.0, 16.0, 36.0, KeepSet::Machine, Align::Centre, None),
+    room_def(22.0, 18.0, 36.0, KeepSet::Machine, Align::Centre, None),
     room_def(0.0, 66.0, 38.0, KeepSet::Playfield, Align::Top, Some(7.5)),
     PresetDef {
         view: ViewDir::PlayfieldNormal,
@@ -1520,8 +1520,20 @@ fn desktop_eye(frame: &MachineFrame, def: &PresetDef, aspect: f32, at: &FollowAt
     let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
     let lens = Lens {
         tan_half,
-        aspect: f64::from(aspect),
-        margin: f64::from(CameraRig::MARGIN),
+        // Reserve extra width in portrait for the feet which extend
+        // 64 mm beyond the body on each side. This changes fit only,
+        // never the projection's true aspect.
+        aspect: if def.keep == KeepSet::Machine {
+            f64::from(aspect) * 0.82
+        } else {
+            f64::from(aspect)
+        },
+        // Keep some floor around the feet and their contact shadows.
+        margin: if def.keep == KeepSet::Machine {
+            0.09
+        } else {
+            f64::from(CameraRig::MARGIN)
+        },
     };
     let eye = fit_eye(
         pts.as_slice(),

@@ -688,3 +688,65 @@ fn r11_cabinet_toml_survives_random_bytes() {
     }
     let _ = CabinetManifest::from_toml_str("");
 }
+
+#[test]
+fn studio_steel_legs_are_grounded_and_framed_in_full_machine() {
+    use crate::orchestrator::view::{CameraPreset, CameraRig};
+    for id in preset_ids() {
+        let mut g = preset(id);
+        let m = room_from_cabinet(&g);
+        let frame = MachineFrame::from_table(
+            glass_plan(&g),
+            playfield_attitude(&g).pitch_deg() as f32,
+            &g,
+        );
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let details: Vec<_> = meshes
+            .iter()
+            .filter_map(|v| super::super::legs::finish(v, &g))
+            .collect();
+        assert_eq!(details.len(), 12, "three original draw slots per leg");
+        assert!(details.iter().map(|v| v.indices.len() / 3).sum::<usize>() < 4000);
+        for v in &details {
+            assert_eq!(v.positions.len(), v.normals.len());
+            assert!(
+                v.normals
+                    .iter()
+                    .all(|n| (n.iter().map(|x| x * x).sum::<f32>() - 1.).abs() < 0.001)
+            );
+            assert!(v.indices.iter().all(|&i| (i as usize) < v.positions.len()));
+        }
+        for (name, _) in g.legs.all() {
+            let shaft = format!("cabinet.leg.{name}");
+            let (lo, hi) = room_box(&details, &m, |n| n == shaft);
+            assert!(
+                lo[2].abs() < 1e-5 && hi[2] > 0.5,
+                "{id} {name} {lo:?} {hi:?}"
+            );
+        }
+        for aspect in [0.3, 9. / 16., 1., 16. / 9., 4.] {
+            let camera = CameraRig::static_camera(&frame, CameraPreset::FullMachine, aspect);
+            let vp = pin_render::pbr::math::mul(&camera.view_proj(), &m);
+            for p in details.iter().flat_map(|v| &v.positions) {
+                let clip =
+                    |r: usize| vp[0][r] * p[0] + vp[1][r] * p[1] + vp[2][r] * p[2] + vp[3][r];
+                assert!(
+                    clip(0).abs().max(clip(1).abs()) <= 0.98 * clip(3),
+                    "{id} {aspect} {p:?}"
+                );
+            }
+        }
+        g.legs.front_left.section.top = 80.;
+        let custom = meshes
+            .iter()
+            .find(|v| v.name == "cabinet.leg.front_left")
+            .unwrap();
+        assert!(super::super::legs::finish(custom, &g).is_none());
+    }
+}
