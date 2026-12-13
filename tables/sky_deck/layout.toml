@@ -78,9 +78,11 @@ material = "wood"
 
 # Guard 2 mm behind the back of sling_left (grey-box Gate A1 fix
 # "a1-endless-table — loop 3"): a ball rolling down the left inlane never
-# touches the sling's back.
+# touches the sling's back. A short bevel rises toward the sling tip
+# to guide a slow ball off the exposed end into the lane. Keep the
+# long straight face on its original line.
 [[walls]]
-points = [[63.87, 329.40], [124.67, 242.57]]
+points = [[65.85, 329.65], [63.87, 329.40], [124.67, 242.57]]
 material = "wood"
 
 # --- Centre VUK pocket ------------------------------------------------------------
