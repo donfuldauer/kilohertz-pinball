@@ -288,7 +288,7 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 20429 9d1ae9a0b62d8a0a
+sky_deck table.toml 20515 0cfeab0a8cf07bc9
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] 0e529ee9012cc3d6
 sky_deck node 2 decks[1] 1361ce29301c789f
@@ -307,12 +307,12 @@ sky_deck node 14 walls[10] 4012dc6b0f84c998
 sky_deck node 15 walls[11] c70d7e24a331908b
 sky_deck node 16 walls[12] 10fab2351d72320a
 sky_deck node 17 walls[13] cbddcc885c29e455
-sky_deck node 18 walls[14] 2342577718185d1e
-sky_deck node 19 walls[15] ab278a1648b05f45
+sky_deck node 18 walls[14] 79a26484266cf2e4
+sky_deck node 19 walls[15] 7730053973c21c36
 sky_deck node 20 walls[16] 53ff8571bd2b899e
 sky_deck node 21 walls[17] 203597b990d95f8f
 sky_deck node 22 walls[18] f21fc92bd9d7e5a4
-sky_deck node 23 walls[19] e09f091c905f8bbb
+sky_deck node 23 walls[19] e2fa2ad3deae3dbf
 sky_deck node 24 walls[20] ffb9b6e2fd8513fe
 sky_deck node 25 posts[0] f3f72fab156377bd
 sky_deck node 26 posts[1] 21a5caaf19d1b153
@@ -341,12 +341,12 @@ sky_deck node 48 visual:walls[10] e0df709203f2b52d
 sky_deck node 49 visual:walls[11] d3a7bdaef67e5fcc
 sky_deck node 50 visual:walls[12] 2636709a22812893
 sky_deck node 51 visual:walls[13] f19c12374bc563da
-sky_deck node 52 visual:walls[14] 4805c7be7ef51a57
-sky_deck node 53 visual:walls[15] d9b59d065859be72
+sky_deck node 52 visual:walls[14] 51348a5d66349429
+sky_deck node 53 visual:walls[15] 51dd0a2862dc01c8
 sky_deck node 54 visual:walls[16] 843597d97eea45d7
 sky_deck node 55 visual:walls[17] 8f791810671290c0
 sky_deck node 56 visual:walls[18] 122e3f2ecd871781
-sky_deck node 57 visual:walls[19] daff2f7ce8e42c5c
+sky_deck node 57 visual:walls[19] 017944b3c9020f78
 sky_deck node 58 visual:walls[20] f66fd4c9c9cde858
 sky_deck node 59 visual:posts[0] eb6c88e0a900f2e9
 sky_deck node 60 visual:posts[0]#ring 091564f2e1b68403

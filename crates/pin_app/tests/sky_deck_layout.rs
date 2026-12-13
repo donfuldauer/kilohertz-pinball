@@ -142,7 +142,7 @@ fn req_vis_006_real_wall_heights() {
             assert!((top - glass).abs() < 0.01, "outer wall to the glass: {top}");
         } else if matches!(
             name.as_str(),
-            "walls[1]" | "walls[2]" | "walls[14]" | "walls[20]"
+            "walls[1]" | "walls[2]" | "walls[14]" | "walls[15]" | "walls[20]"
         ) {
             assert!((*top - 100.).abs() < 0.01, "{name}: {top} mm");
             assert!(glass > *top && glass - top < D, "{name}: top clearance");
