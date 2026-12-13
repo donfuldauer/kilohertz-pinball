@@ -1,6 +1,6 @@
 # Kilohertz Pinball
 
-A cross-platform pinball simulation engine for Windows, Linux and macOS, written in Rust. The name comes from its 1,000 Hz fixed-timestep simulation loop.
+A cross-platform pinball simulation engine for Windows, Linux, macOS and local browsers, written in Rust. The name comes from its 1,000 Hz fixed-timestep simulation loop.
 
 **Status:** the v5 build (Waves 0 to 9: subphases 0.1 to 7.2, Gates A1 and A2, the three production tables and the release pipeline) is implemented and merged. The owner's first final-acceptance session found the play experience not yet acceptable; that work is the plan's current milestone, [M1 — Play experience (#79)](https://github.com/donfuldauer/kilohertz-pinball/issues/79). See [Implemented](#implemented) and [Plan and open work](#plan-and-open-work).
 
@@ -80,6 +80,55 @@ The plan is the set of GitHub issues labelled `work-unit`, one issue per pull re
 - [**M2 — Backlog (#80)**](https://github.com/donfuldauer/kilohertz-pinball/issues/80): deferred work carried over from the old human queue.
 
 Each issue lists its dependencies, SPEC requirements, deliverables, acceptance criteria and owned paths. Items only a person can do (repository settings, hardware checks, real assets, publishing a release, licensing, SPEC edits) are the open `P8` lines in [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md).
+
+## Browser version
+
+### How to run locally
+
+With a release archive, extract `kilohertz-web-<version>.zip` and run
+`node serve.cjs dist 8790` in the extracted directory on any OS with Node 22.
+Open [the local player](http://127.0.0.1:8790/) and press **Start game**.
+Use **Shift** on either side to flip, **Space** to launch, **V/B** to switch
+camera and **M** for the quick menu. The main menu offers Apex Circuit,
+Sky Deck, Feature Lab, display settings and **Load bundle**. You can also
+drop a local [custom table](docs/AUTHORING.md) onto the page. Pick a ZIP
+bundle up to 32 MiB. Only settings and the last built-in table selection
+persist on the device.
+
+To build from source, use Linux x86_64 (including WSL2 on Windows) or
+macOS 15+ on Apple silicon or Intel. Install rustup, Python 3, curl, Node
+22 (22.23.5 tested) and a native linker. On macOS run
+`xcode-select --install` for the Command Line Tools. From the checkout run
+
+```sh
+rustup toolchain install 1.97.0 --profile minimal --target wasm32-unknown-unknown
+rustup override set 1.97.0
+sh scripts/web/fetch_tools.sh
+sh scripts/web/build_web.sh
+node scripts/web/serve.cjs target/web/dist 8790
+```
+
+The first script verifies pinned downloads against [tools.lock](scripts/web/tools.lock)
+and installs the WASI SDK, Binaryen, wasm-bindgen CLI and wasm-tools in
+`target/web-tools`. Use `--node` to fetch Node too. Rebuild with the final
+two commands. The build produces both browser modules, three bundles and
+`SHA256SUMS`. Use the supplied server so WebAssembly gets the right MIME
+type and security policy.
+
+The player tries WebGPU first on Chrome/Edge 113+, Firefox 141+ on Windows
+or 145+ on macOS, Safari/iOS 26+, and Chrome 121+ on Android 12+. The WebGL2
+fallback requires `EXT_color_buffer_float` on Chrome 96+, Firefox 100+ or
+Safari 16.4+. Adapter and driver support also matter.
+
+- On Android, connect via USB and run `adb reverse tcp:8790 tcp:8790`.
+  Open `http://localhost:8790/` in Chrome.
+- On iPhone, use HTTPS on a trusted private network. Supply a certificate
+  trusted by the phone for the computer’s local hostname and keep the key
+  outside the served directory. Run
+  `node scripts/web/serve.cjs target/web/dist 8790 --host 0.0.0.0 --tls cert.pem key.pem`.
+  Open `https://<hostname>:8790/` in Safari and choose **Add to Home Screen**.
+  Stop the server when finished. Plain HTTP on a LAN address lacks secure
+  context features such as WebGPU and AudioWorklet.
 
 ## Building and testing
 

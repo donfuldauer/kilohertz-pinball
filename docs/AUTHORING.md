@@ -83,14 +83,20 @@ loader) before shipping.
 Rules run under the sandbox and budgets below. Each rule names the
 `docs/DECISIONS.md` section it comes from.
 
-- **Iterate `pairs()` only over tables whose keys are integers or strings.**
-  Iteration order over tables whose keys are tables, functions or other
-  reference values is not guaranteed to match across processes, because those
-  keys hash by address; a script whose commands depend on that order breaks
-  determinism (R3). Use integer or string keys for anything whose iteration
-  order affects commands. String and integer keys are deterministic, thanks to
-  the fixed hash seed.
-  (DECISIONS.md "Orchestrator — 4.2 pointer-keyed `pairs` order")
+- **Use an explicit order.** Never depend on `pairs` order, even for string or
+  integer keys. Iterate a dense array in index order or sort keys first.
+  For example, applying awards in a different order changes the command
+  queue and may change a replay.
+- **Keep rules portable.** The sandbox omits `collectgarbage`. Allocate
+  persistent state at setup, reuse tables and let the engine schedule
+  collection. Stay within 100 nested C calls, including calls introduced
+  by protected calls and metamethods. Transcendental math goes through
+  `libm` to keep results consistent across native and browser builds.
+- **Share the tick budget.** Lua and Wasm each have a 200 000-unit limit
+  per simulation tick across all switch-edge callbacks and `on_tick`.
+  The per-callback caps also apply. Test simultaneous edges during
+  multiball. If one edge consumes most of a callback budget, defer
+  expensive display and scoring work across ticks.
 - **Engine budgets.** A rules script runs under `LuaConfig::engine()`: 100 000
   instructions per callback and a 2 MiB memory cap. `LuaConfig::default()`
   stays at 1 M instructions and 16 MiB.
@@ -126,6 +132,12 @@ Rules run under the sandbox and budgets below. Each rule names the
   (DECISIONS.md "2.5 — allocation guard and the Lua arena")
 
 ## Rules modules (Wasm)
+
+Both WAT text (`.wat`) and binary rules (`.wasm`) run on the web under
+wasmi and on desktop under wasmtime. For browser play, package the table
+as a single zip of at most 32 MiB. Include the manifest at its root.
+The web loader allows 64 MiB total uncompressed, 32 MiB per entry, a
+maximum compression ratio of 100 and up to 10 000 entries.
 
 A `.wasm` or `.wat` module named by `meta.script_entry` is checked before it
 is compiled; a module over any limit is a load error naming the limit.

@@ -222,7 +222,7 @@ class HumanAcceptanceTest(unittest.TestCase):
     def test_checklist(self):
         s6 = self.section(self.render(), 6)
         top = [l for l in s6.splitlines() if l.startswith("- [ ] ")]
-        self.assertEqual(len(top), 5)
+        self.assertEqual(len(top), 8)
         for word in ("Review the run", "Play each table", "Check hardware", "Check visuals", "Replace placeholders"):
             self.assertTrue(any(word in l for l in top), word)
         for table in ("greybox", "apex_circuit", "sky_deck", "feature_lab"):
@@ -231,6 +231,14 @@ class HumanAcceptanceTest(unittest.TestCase):
                      "physics_defaults.toml", "Gates A1 and A2", "bloom", "DMD", "backglass", "Ray-query",
                      "sounds, music, callouts and art by asset ID"):
             self.assertIn(item, s6)
+
+    def test_unchecked_device_trials(self):
+        body = self.section(self.render(), 6).split("### Gate A4")[1]
+        self.assertNotIn("[x]", body.lower())
+        for requirement in ("iOS 26", "Snapdragon", "Android 12+", "Chrome 121+", "Files picker", "Add to Home Screen"):
+            self.assertIn(requirement, body)
+        for check in ("keyboard, gamepad and touch", "multi-touch", "audio loopback latency", "peak memory"):
+            self.assertEqual(body.count(check), 2)
 
     def test_idempotent(self):
         first = self.render()

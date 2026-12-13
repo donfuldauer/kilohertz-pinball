@@ -1437,3 +1437,19 @@ Mentions of D33 in the run log, queue and decisions:
   - [ ] Reflections, bloom, DMD and backglass on a real display
   - [ ] Ray-query reflections on a capable GPU, then decide whether to enable them by default (D33)
 - [ ] **5. Replace placeholders.** Swap in real sounds, music, callouts and art by asset ID.
+
+### Gate A4 · Browser hardware trials (REQ-WEB-024 item 9)
+
+Run both trials on physical devices. Record browser and OS versions, hardware, table, backend, quality and measurements in the acceptance report. These checks remain pending until played.
+
+- [ ] **iPhone with iOS 26 and Safari**
+  - [ ] Play all three tables. Compare keyboard, gamepad and touch feel and flipper latency.
+  - [ ] Test multi-touch with both flippers held while launching. Rotate with picture in picture enabled.
+  - [ ] Check sound cues and measure audio loopback latency. Hide the page, return and check for stale cues.
+  - [ ] Record peak memory after repeated table changes. Load a local bundle and recover from an invalid one.
+- [ ] **Snapdragon phone with Android 12+ and Chrome 121+**
+  - [ ] Play all three tables. Compare keyboard, gamepad and touch feel and flipper latency.
+  - [ ] Test multi-touch with both flippers held while launching. Rotate with picture in picture enabled.
+  - [ ] Check sound cues and measure audio loopback latency. Hide the page, return and check for stale cues.
+  - [ ] Record peak memory after repeated table changes. Load a local bundle and recover from an invalid one.
+- [ ] On iOS use the Files picker, then Add to Home Screen and launch in standalone mode.

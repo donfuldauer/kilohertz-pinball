@@ -262,6 +262,23 @@ def render(repo, commit=None, issues=None):
         "  - [ ] Ray-query reflections on a capable GPU, then decide whether to enable them by default (D33)",
         "- [ ] **5. Replace placeholders.** Swap in real sounds, music, callouts and art by asset ID.",
     ]
+    out += [
+        "",
+        "### Gate A4 · Browser hardware trials (REQ-WEB-024 item 9)",
+        "",
+        "Run both trials on physical devices. Record browser and OS versions, hardware, table, "
+        "backend, quality and measurements in the acceptance report. These checks remain pending until played.",
+        "",
+    ]
+    for device in ("iPhone with iOS 26 and Safari", "Snapdragon phone with Android 12+ and Chrome 121+"):
+        out += [
+            f"- [ ] **{device}**",
+            "  - [ ] Play all three tables. Compare keyboard, gamepad and touch feel and flipper latency.",
+            "  - [ ] Test multi-touch with both flippers held while launching. Rotate with picture in picture enabled.",
+            "  - [ ] Check sound cues and measure audio loopback latency. Hide the page, return and check for stale cues.",
+            "  - [ ] Record peak memory after repeated table changes. Load a local bundle and recover from an invalid one.",
+        ]
+    out.append("- [ ] On iOS use the Files picker, then Add to Home Screen and launch in standalone mode.")
     return "\n".join(out).rstrip("\n") + "\n"
 
 
