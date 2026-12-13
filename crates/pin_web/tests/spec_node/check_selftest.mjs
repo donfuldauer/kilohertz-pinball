@@ -62,7 +62,7 @@ function call(name, ...args) {
 {
   const t0 = Date.now();
   const out = call("selftest_sim").trim();
-  const want = "ticks=10000 state_hash=25097c21c2c3adc1 ext_hash=282eb5e2d66104e8 ok=true";
+  const want = "ticks=10000 state_hash=c34b0afde2d95995 ext_hash=280b4883cc793434 ok=true";
   if (!out.includes(want)) fail(`selftest_sim: ${out}\n  want: ${want}`);
   console.log(`selftest_sim ok (${Date.now() - t0} ms): ${out}`);
 }

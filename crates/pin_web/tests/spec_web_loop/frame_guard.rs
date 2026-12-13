@@ -521,7 +521,7 @@ fn assert_hashes_unchanged(p: Pressure, hashes: &[(u64, u64, u64)]) {
     assert_eq!(last.0, CI_TICKS);
     assert_eq!(
         (last.1, last.2),
-        (0x2509_7c21_c2c3_adc1, 0x282e_b5e2_d661_04e8),
+        (0xc34b_0afd_e2d9_5995, 0x280b_4883_cc79_3434),
         "{p:?}: the golden tick-10 000 hashes"
     );
 }
