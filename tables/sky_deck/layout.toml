@@ -41,11 +41,11 @@ material = "wood"
 # The inlane guides meet the rubber posts and run to the flipper pivots.
 # A 31 mm outlane passes outside each post.
 [[walls]]
-points = [[36.0, 292.7], [161.0, 165.7]]
+points = [[36.0, 292.7], [165.0, 161.6]]
 material = "wood"
 
 [[walls]]
-points = [[434.0, 277.6], [353.0, 163.1]]
+points = [[434.0, 277.6], [349.0, 157.4]]
 material = "wood"
 
 [[walls]]

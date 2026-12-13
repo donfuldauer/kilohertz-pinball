@@ -17483,3 +17483,11 @@ untouched.
 **Decision:** The Display menu offers Automatic (Low on software, Medium otherwise), Low, Medium and High. Save an explicit preference in `render_quality`. Rebuild the renderers together on a live change and replay display state. The scope includes startup, UI, presentation, scene uploads, backbox textures and timing. The studio uses six batched finishes after the upholstery pass.
 **Rationale:** On the same stationary scene and adapter as #415, the fifth timestamped GPU frame after launch took 868.444 ms at Low, 4223.475 ms at Medium and 4636.421 ms at High. Low was 5.34 times faster than High. These are single samples under CPU contention, useful for checking the software fallback. They do not establish a hardware frame budget. Low shades at half width and height and retains native UI resolution. Medium and High keep full resolution, bloom, motion blur and reflections. High also uses 4× MSAA and 5×5 shadow filtering.
 **Alternatives:** Resizing the window would sacrifice UI legibility. Applying only post settings live would leave stale sample counts, probe budgets and material textures until a restart.
+
+## #120 KP-039 — Restoring the Sky Bridge return
+
+**Decision** Return the lower pivots to 170 and 344 mm, moving the two return guide endpoints with them. This supersedes the wider spacing in the first layout pass.
+
+**Rationale** The 182 mm pivot trial drained a returning ball in the existing closed-diverter test. With the 174 mm spacing the same injected shot is back on the main deck and the open route still reaches the upper layer.
+
+**Alternatives** Moving the test sample earlier would have hidden the failed return. Changing the launch would have lost the reference trajectory.

@@ -225,7 +225,7 @@ fn f1_arrow_insert_in_front_of_every_shot() {
     ];
     let shots: Vec<&str> = t.shots.iter().map(|s| s.id.as_str()).collect();
     assert_eq!(shots.len(), entrances.len());
-    let pivots = [[166.0f32, 150.0], [348.0, 150.0]];
+    let pivots = [[170.0f32, 150.0], [344.0, 150.0]];
     for (shot, lamp, e) in entrances {
         assert!(shots.contains(&shot), "{shot}");
         let ins = l.inserts.iter().find(|i| i.lamp == lamp).expect(lamp);

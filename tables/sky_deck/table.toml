@@ -248,14 +248,14 @@ response = "led"
 
 # --- Flippers ----------------------------------------------------------------
 
-# 76 mm bats, 182 mm between pivots. Resting clearance is 37.36 mm.
-# The wider centre rewards a controlled pass from either inlane.
+# 76 mm bats, 174 mm between pivots. Resting clearance is 29.36 mm.
+# This retains the tuned bat angles and the shot from each inlane.
 [[flippers]]
 id = "lower_left"
 coil = "left_flipper_coil"
 eos_switch = "lower_left_eos"
 collision_layer = 0
-base_position = [166.0, 150.0, 0.0]
+base_position = [170.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
 rest_angle_deg = -30.0
 sweep_angle_deg = 50.0
@@ -268,7 +268,7 @@ id = "lower_right"
 coil = "right_flipper_coil"
 eos_switch = "lower_right_eos"
 collision_layer = 0
-base_position = [348.0, 150.0, 0.0]
+base_position = [344.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
 rest_angle_deg = 210.0
 sweep_angle_deg = -50.0
