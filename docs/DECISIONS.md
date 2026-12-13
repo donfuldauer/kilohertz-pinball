@@ -18694,7 +18694,7 @@ reached the same score of 1,097,400 at the checkpoint with hash `e3db54b696cb976
 The seventh and last drain occurred at 805,703, game over at 805,704 and the idle
 debounce ended at 810,702 with score 1,401,600 and hash `bba6dbbf830a375a`.
 
-**Acceptance.** The old total watchdog conflated successive balls with one endless
+**Rationale.** The old total watchdog conflated successive balls with one endless
 ball. One additional interval bounds work without selecting a limit around this
 score or seed. The gate now rejects any ball reaching 600,000 ms and every censored
 or aborted game. Require a prior natural drain by the checkpoint, continuous
