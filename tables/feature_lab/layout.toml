@@ -235,3 +235,11 @@ material = "wood"
 [[walls]]
 points = [[14.0, 780.0], [15.5, 824.0], [19.8, 864.0], [27.4, 903.0], [38.0, 941.0], [52.3, 978.0], [61.5, 996.0], [72.4, 1012.0], [85.8, 1027.0], [101.8, 1039.5], [120.0, 1049.0], [139.0, 1055.0], [160.0, 1060.0]]
 material = "wood"
+
+# walls[23]: close the narrowing gap behind the orbit at its outer rail
+# vertex. With two balls travelling up the left edge, the trailing ball
+# could force the first into the 27 mm pinch at y = 659 mm. The sloped
+# face directs those rebounds back into play before the gap narrows.
+[[walls]]
+points = [[0.0, 635.0], [33.358295, 647.3514]]
+material = "wood"

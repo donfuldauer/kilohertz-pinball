@@ -179,3 +179,39 @@ fn two_ball_release_sweep_865_cases() {
         );
     });
 }
+
+/// Gate A2 Expert 174, tick 55,600. A second ball drove the leading
+/// ball into the 27 mm gap between the left cabinet and the outside
+/// of the orbit. It then rested at (13.5, 658.648) mm for ten seconds
+/// even after its partner had rolled away. Recreate the approach
+/// without depending on bot decisions or the order of earlier shots.
+#[test]
+fn paired_rebound_cannot_enter_the_pinch_behind_the_orbit() {
+    let dir = bundle().to_path_buf();
+    on_big_stack(move || {
+        let mut s = Simulation::load(&dir, SimConfig::default()).unwrap();
+        let pair = [
+            ([0.025147015, 0.5882286, R], [-0.25442982, 0.45849153, 0.0]),
+            ([0.018947009, 0.61496186, R], [0.1506863, 0.6341609, 0.0]),
+        ]
+        .map(|(p, v)| s.spawn_ball("standard_steel", p, v).unwrap());
+        let mut clear = [false; 2];
+        for tick in 1..=1800 {
+            s.advance(1);
+            for (i, h) in pair.iter().enumerate() {
+                if clear[i] {
+                    continue;
+                }
+                let [x, y, _] = s.ball(*h).expect("ball remains on the table").position_m;
+                // No centre should reach the narrowing part of the
+                // pocket above the deflector. The orbit itself stays open.
+                assert!(x >= 0.04 || y < 0.64, "{tick}: ball {i} at {x}, {y}");
+                clear[i] = y < 0.58 || x > 0.06;
+            }
+            if clear == [true; 2] {
+                return;
+            }
+        }
+        panic!("both balls must leave the guide, cleared = {clear:?}");
+    });
+}
