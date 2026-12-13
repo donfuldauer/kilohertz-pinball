@@ -2,11 +2,13 @@
 import json
 import os
 from pathlib import Path
+import struct
 import sys
 import tempfile
 import unittest
 
-from run import Gate, ROOT, TABLES, SOAK_TABLES, check_latency, check_set, collect, verify_partial
+from run import (Gate, PNG, ROOT, TABLES, SOAK_TABLES, check_latency, check_set,
+                 collect, table_builder, verify_partial)
 
 
 class Evidence(unittest.TestCase):
@@ -22,6 +24,30 @@ class Evidence(unittest.TestCase):
         status = json.loads((self.out / "verdict.json").read_text())
         self.assertEqual(status["verdict"], "FAIL")
         self.assertEqual(status["steps"][-1]["exit"], 37)
+
+    def test_all_shipped_views_and_independent_soak_roster(self):
+        self.assertEqual(SOAK_TABLES, ("apex_circuit", "feature_lab", "sky_deck"))
+        self.assertCountEqual(TABLES, ("greybox", *SOAK_TABLES, "penny_fair", "bell_garden",
+                                      "solar_relay", "night_post", "deep_current"))
+        for table in TABLES:
+            self.assertTrue((ROOT / table_builder(table)).is_file(), table)
+            folder = self.out / table
+            folder.mkdir()
+            # Synthetic IHDR/IEND markers for the manifest check. Rendered
+            # content and analytic criteria are tested by pin_app on the GPU.
+            for width, height, count in ((1920, 1080, 12), (1080, 1920, 1)):
+                header = PNG + struct.pack(">I4sII", 13, b"IHDR", width, height)
+                for preset in range(1, count + 1):
+                    (folder / f"{preset:02}-{width}x{height}.png").write_bytes(
+                        header + bytes(4) + b"IEND" + bytes(4))
+        self.assertEqual(check_set(self.out), 117)
+        extra = self.out / "extra.png"
+        extra.touch()
+        with self.assertRaisesRegex(ValueError, "unexpected screenshot set"):
+            check_set(self.out)
+        (self.out / "deep_current/01-1080x1920.png").unlink()
+        with self.assertRaises(FileNotFoundError):
+            check_set(self.out)  # 117 files, but one wrong path.
 
     def test_missing_and_truncated_screenshots(self):
         with self.assertRaises(FileNotFoundError):

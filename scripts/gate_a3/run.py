@@ -3,6 +3,7 @@ import json
 import os
 from pathlib import Path
 import re
+import runpy
 import shutil
 import struct
 import subprocess
@@ -11,7 +12,11 @@ import tempfile
 import time
 
 ROOT = Path(__file__).resolve().parents[2]
-TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab")
+# Share the release manifest and builder paths, including tables/generations.
+# The runner uses Python isolated mode, so load only this explicit repo path.
+_release = runpy.run_path(str(ROOT / "scripts/package.py"))
+TABLES = _release["TABLES"]
+table_builder = _release["table_builder"]
 PNG = b"\x89PNG\r\n\x1a\n"
 
 
@@ -52,7 +57,8 @@ def check_latency(folder):
 # Each matrix row must be incomplete solely because of the other two tables.
 # Reassemble the original reports and run the unmodified A2 verdict over all
 # three. Neither a partial job nor its local verdict can mark A3 as passed.
-SOAK_TABLES = tuple(sorted(TABLES[1:]))
+# A2 qualifies the three long-play tables independently of the F.4 roster.
+SOAK_TABLES = ("apex_circuit", "feature_lab", "sky_deck")
 FULL = dict(DRY="0", GAMES="1000", REPLAYS="20", READINESS="1", SEED="1", PATTERN_TICKS="60000")
 
 
@@ -159,7 +165,7 @@ class Gate:
         for table in TABLES:
             bundle = str(self.out / "bundles" / table)
             if table != "greybox":
-                self.run("build-"+table, ["bash", f"tables/{table}/build.sh", bundle])
+                self.run("build-"+table, ["bash", str(table_builder(table)), bundle])
             # The validator runs the visual/collider comparison and the pass-through rule.
             self.run("validate-"+table, ["cargo", "run", "--locked", "-p", "pin_tablegen", "--", "validate", bundle])
         self.test("negative-collider", "pin_tablegen", "parts_kit_validator",

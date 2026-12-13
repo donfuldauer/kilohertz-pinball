@@ -635,8 +635,11 @@ gate.
   `GAMES`, `SEED`, `THREADS`, `TABLES`, `REPLAYS`, `PATTERN_TICKS`, `DRY=1` (smoke run, never a
   pass), `READINESS=0`; `scripts/gate_a2.sh --verdict-only OUT` recomputes the verdict. Only a run
   with `GAMES>=1000`, `REPLAYS>=20` and no `DRY` prints `GATE A2: PASS`.
-- **Gate A3** (SPEC §7.7, REQ-GATE-001): to come with KP-043 (#124): `scripts/gate_a3.sh`, a
-  workflow on `main` and on demand, the SPEC Appendix F.4 screenshot set as an artifact. Its
+- **Gate A3** (SPEC §7.7, REQ-GATE-001): run `scripts/gate_a3.sh` on Linux or dispatch
+  `gate-a3.yml`. The gate validates each shipped bundle from the release manifest and checks
+  117 screenshots under `target/gate_a3/screenshots/<table>/` (12 landscape presets and
+  portrait Standard per table, SPEC Appendix F.4). A2 still runs the full soak for Apex
+  Circuit, Feature Lab and Sky Deck. The workflow uploads the images and verdict. Its
   latency part reuses the windowed harness (`windowed.yml`, `scripts/windowed/run.sh` and the
   `--latency-trace` file; see "Windowed latency harness").
 - **Windowed latency harness** (KP-002, SPEC §7.5): `scripts/windowed/run.sh [<out_dir>]`, run

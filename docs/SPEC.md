@@ -1754,6 +1754,8 @@ flippers (bat, rubber, shaft).
 **F.4 Screenshot set and checks** (REQ-GATE-001 item 4)
 - Set: for each shipped table, every desktop preset at 1920×1080, plus Standard at 1080×1920
   (9:16), rendered on CI (lavapipe) from a fixed replay frame with one ball in play.
+  This gives 117 images across Grey Box, Apex Circuit, Sky Deck, Feature Lab, Penny Fair,
+  Bell Garden, Solar Relay, Night Post and Deep Current (13 views each).
 - Analytic assertions (D30a) per image: the playfield region is not flat (luminance standard
   deviation above a threshold set by the gate work unit); the ball's contact-shadow region is at
   least 20 % darker than the surrounding playfield; in presets with the backbox in frame the
