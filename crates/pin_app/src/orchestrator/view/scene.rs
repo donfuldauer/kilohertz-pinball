@@ -1895,10 +1895,23 @@ impl TableRenderer {
         snap: &FrameStateSnapshot,
         submit: &mut dyn FnMut(wgpu::CommandBuffer),
     ) {
-        if let Err(e) = self.prepare_with_submit(ctx, snap, submit)
-            && !std::mem::replace(&mut self.probe_error_logged, true)
-        {
-            eprintln!("pin_app: ball reflection probes: {e}; using room environment");
+        self.prepare_live(
+            |r| r.prepare_with_submit(ctx, snap, submit),
+            |e| eprintln!("pin_app: ball reflection probes: {e}; using room environment"),
+        );
+    }
+
+    fn prepare_live(
+        &mut self,
+        capture: impl FnOnce(&mut Self) -> Result<(), GpuError>,
+        warn: impl FnOnce(GpuError),
+    ) {
+        if let Err(error) = capture(self) {
+            // Even a partially completed capture must not be sampled.
+            self.prepared = None;
+            if !std::mem::replace(&mut self.probe_error_logged, true) {
+                warn(error);
+            }
         }
     }
 
@@ -2967,6 +2980,21 @@ mod tests {
             assert_eq!(r.probe_slot(0), Some(0));
             assert!(r.prepared.is_none());
             assert_eq!(r.frame_textured_draws(), 1);
+            // A failed live capture retries each frame but never reuses
+            // stale probe data, even when the simulation tick is unchanged.
+            let (mut attempts, mut warnings) = (0, 0);
+            for _ in 0..2 {
+                r.prepared = Some((100, 1));
+                r.prepare_live(
+                    |_| {
+                        attempts += 1;
+                        Err(GpuError::InvalidArgument("capture failed".into()))
+                    },
+                    |_| warnings += 1,
+                );
+                assert!(r.prepared.is_none());
+            }
+            assert_eq!((attempts, warnings), (2, 1));
             r.probes = None;
             let env = paint(&mut r);
             let red = |img: &RgbaImage| {
