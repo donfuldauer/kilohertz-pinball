@@ -142,6 +142,29 @@ impl Well {
         }
     }
 
+    fn sleeves(&self, kit: &mut Kit, cups: &[Ring]) {
+        // Ribbed kicker sleeve. Leave a full ball diameter below the
+        // sleeve for the incoming lower lane and the cup's capture zone.
+        for ring in cups {
+            let top = ring[0];
+            let bottom = ring[ring.len() / 2];
+            let x = top[0];
+            let y = (top[1] + bottom[1]) * 0.5;
+            let low = self.height(y) + 36.;
+            if low >= -12. {
+                continue;
+            }
+            for (i, &[u, v]) in ring.iter().enumerate() {
+                let [a, b] = ring[(i + 1) % ring.len()];
+                kit.rod(STEEL, 1.4, [u, v, low], [a, b, low]);
+                if i % 10 == 0 {
+                    kit.rod(STEEL, 1.4, [u, v, low], [u, v, -4.]);
+                }
+            }
+            kit.rod(AMBER, 1.7, [x, bottom[1], low], [x, bottom[1], -5.]);
+        }
+    }
+
     fn dress(&self, kit: &mut Kit, ports: &[Ring]) {
         let [x0, y0, x1, y1] = self.bounds;
         let corners = [[x0, y0], [x1, y0], [x1, y1], [x0, y1]];
@@ -249,26 +272,7 @@ pub(in super::super) fn install(
         let mut kit = Kit::new([0.026, 0.093, 0.13]);
         well.dress(&mut kit, &ports);
         well.trim_guides(&mut kit, meshes, &checked.table.splines);
-        // Ribbed kicker sleeve. Leave a full ball diameter below the
-        // sleeve for the incoming lower lane and the cup's capture zone.
-        for ring in &cups {
-            let top = ring[0];
-            let bottom = ring[ring.len() / 2];
-            let x = top[0];
-            let y = (top[1] + bottom[1]) * 0.5;
-            let low = well.height(y) + 36.;
-            if low >= -12. {
-                continue;
-            }
-            for (i, &[u, v]) in ring.iter().enumerate() {
-                let [a, b] = ring[(i + 1) % ring.len()];
-                kit.rod(STEEL, 1.4, [u, v, low], [a, b, low]);
-                if i % 10 == 0 {
-                    kit.rod(STEEL, 1.4, [u, v, low], [u, v, -4.]);
-                }
-            }
-            kit.rod(AMBER, 1.7, [x, bottom[1], low], [x, bottom[1], -5.]);
-        }
+        well.sleeves(&mut kit, &cups);
         let mut pane = kit.parts[PAINT].clone();
         pane.name = format!("window:{}:acrylic", well.layer);
         pane.material = MaterialKind::ClearAcrylic.params();
@@ -389,27 +393,7 @@ mod tests {
         assert!(!covers(&deck, &di, [246., 790.]));
         let mut kit = Kit::new([0.1; 3]);
         well.dress(&mut kit, &ports);
-        well.trim_guides(&mut kit, meshes, &checked.table.splines);
-        // Ribbed kicker sleeve. Leave a full ball diameter below the
-        // sleeve for the incoming lower lane and the cup's capture zone.
-        for ring in &cups {
-            let top = ring[0];
-            let bottom = ring[ring.len() / 2];
-            let x = top[0];
-            let y = (top[1] + bottom[1]) * 0.5;
-            let low = well.height(y) + 36.;
-            if low >= -12. {
-                continue;
-            }
-            for (i, &[u, v]) in ring.iter().enumerate() {
-                let [a, b] = ring[(i + 1) % ring.len()];
-                kit.rod(STEEL, 1.4, [u, v, low], [a, b, low]);
-                if i % 10 == 0 {
-                    kit.rod(STEEL, 1.4, [u, v, low], [u, v, -4.]);
-                }
-            }
-            kit.rod(AMBER, 1.7, [x, bottom[1], low], [x, bottom[1], -5.]);
-        }
+        well.sleeves(&mut kit, &cups);
         assert!(kit.parts[STEEL].positions.iter().any(|p| p[2] < -0.115));
         assert!(
             kit.parts
