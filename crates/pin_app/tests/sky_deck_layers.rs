@@ -747,20 +747,28 @@ fn landing_material_faces_meet_the_bridge_at_collision_height() {
         ("landing_right", "bridge_rail_lower", 927.),
         ("landing_top", "bridge_rail_upper", 1000.),
     ] {
-        let contact = [205., y, DECK_Z_MM];
+        // Guides can meet before the acrylic seam. Verify both the joint
+        // and the point where the rail crosses between the two surfaces.
+        let guide = |id: &str| table.splines.iter().find(|rail| rail.id == id).unwrap();
+        let contact = *guide(end).points.last().unwrap();
+        assert_eq!(guide(start).points.first(), Some(&contact));
+        assert_eq!(contact[2], DECK_Z_MM);
         for id in [end, start] {
-            let rail = table.splines.iter().find(|rail| rail.id == id).unwrap();
-            let tip = if id == end {
-                rail.points.last()
-            } else {
-                rail.points.first()
-            };
-            assert_eq!(tip, Some(&contact));
             faces(
                 &format!("visual:{id}"),
                 "chrome",
                 false,
-                [contact, [205., y, 100.]],
+                [contact, [contact[0], contact[1], 100.]],
+            );
+        }
+        let seam = [205., y, DECK_Z_MM];
+        assert!(guide(start).points.contains(&seam));
+        if contact != seam {
+            faces(
+                &format!("visual:{start}"),
+                "chrome",
+                false,
+                [seam, [205., y, 100.]],
             );
         }
     }
