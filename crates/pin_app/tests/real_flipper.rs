@@ -16,16 +16,22 @@ struct Frame {
     p: [f32; 3],
     v: [f32; 3],
     angle: f32,
+    right: f32,
+    right_omega: f32,
     omega: f32,
     layer: u8,
 }
 
-fn sample(s: &Simulation, side: &str) -> Frame {
+fn sample(s: &Simulation) -> Frame {
     let b = s.ball(only_ball(s)).unwrap();
-    let id = s.ids().flipper(side).unwrap();
+    let id = s.ids().flipper("lower_left").unwrap();
+    let right_id = s.ids().flipper("lower_right").unwrap();
     let bats = s.flipper_set();
     let dir = bats.bat_direction(id).unwrap();
+    let right = bats.bat_direction(right_id).unwrap();
     Frame {
+        right: right.y.atan2(right.x),
+        right_omega: bats.angular_velocity(right_id),
         p: b.position_m.map(|u| u * 1000.),
         v: b.velocity_m_s,
         angle: dir.y.atan2(dir.x),
@@ -45,7 +51,8 @@ fn edge(s: &mut Simulation, button: CabinetInput, pressed: bool) {
 fn gap_mm(a: &Frame, pivot_x: f32) -> f32 {
     let [x, y, _] = a.p;
     let (dx, dy) = (x - pivot_x, y - 150.);
-    let (sin, cos) = a.angle.sin_cos();
+    let angle = if pivot_x > 257. { a.right } else { a.angle };
+    let (sin, cos) = angle.sin_cos();
     let u = (dx * cos + dy * sin).clamp(0., 76.);
     (dx - u * cos).hypot(dy - u * sin) - (24.5 - u * 4.5 / 76.)
 }
@@ -74,7 +81,7 @@ fn launch_dead_bounce() {
             let h = only_ball(&s);
             let mut right = None;
             let mut left = None;
-            let mut last = sample(&s, "lower_right");
+            let mut last = sample(&s);
             assert!(last.v[1] < -0.6 && last.v[0] > 0.1, "{last:?}");
             for t in 5960..=6480 {
                 if t == 5960 && flip {
@@ -82,14 +89,7 @@ fn launch_dead_bounce() {
                 } else {
                     s.advance(1)
                 }
-                let next = sample(
-                    &s,
-                    if t < 6200 {
-                        "lower_right"
-                    } else {
-                        "lower_left"
-                    },
-                );
+                let next = sample(&s);
                 assert_eq!(only_ball(&s), h);
                 if flip {
                     if t == 6100 {
@@ -97,7 +97,10 @@ fn launch_dead_bounce() {
                         break;
                     }
                 } else {
-                    assert!(next.omega.abs() < 0.01, "bat moving t={t}: {next:?}");
+                    assert!(
+                        next.omega.abs() < 0.01 && next.right_omega.abs() < 0.01,
+                        "bat moving t={t}: {next:?}"
+                    );
                     if t < 6200 && dead_contact(&last, &next, 363.) {
                         assert!(next.v[0] < -0.25 && next.v[1] < 0.5, "{next:?}");
                         right = Some(t);
@@ -129,13 +132,19 @@ struct Run {
 
 // Button times are relative to the controlled arrival. Zero omits an edge.
 fn rolling(x: f32, speed: f32, down: usize, up: usize, end: usize) -> Run {
-    play(x, speed, down, up, 0, end)
+    play(x, speed, false, &[down, up], end)
 }
 
-fn play(x: f32, speed: f32, down: usize, up: usize, again: usize, end: usize) -> Run {
+// Each listed button edge toggles the current level. For a drop catch
+// power up the real bat before presenting the incoming ball.
+fn play(x: f32, speed: f32, mut held: bool, edges: &[usize], end: usize) -> Run {
     let mut s = load_seeded(SEED);
     s.advance(10);
     start_game(&mut s);
+    if held {
+        edge(&mut s, CabinetInput::LeftFlipper, true);
+        s.advance(100);
+    }
     let h = only_ball(&s);
     let mut b = s.ball(h).unwrap();
     assert_eq!(b.profile, profile_id("standard_steel"));
@@ -143,20 +152,25 @@ fn play(x: f32, speed: f32, down: usize, up: usize, again: usize, end: usize) ->
     b.velocity_m_s = [0., -speed, 0.];
     b.angular_velocity_rad_s = [speed / 0.0135, 0., 0.];
     assert!(s.set_ball_state(h, &b));
-    let mut frames = vec![sample(&s, "lower_left")];
+    let mut frames = vec![sample(&s)];
     let mut entered = false;
     for t in 1..=end {
-        if t == down || t == up || t == again {
-            edge(&mut s, CabinetInput::LeftFlipper, t != up)
+        if edges.contains(&t) {
+            held = !held;
+            edge(&mut s, CabinetInput::LeftFlipper, held)
         } else {
             s.advance(1)
         }
-        assert_eq!(only_ball(&s), h, "x={x} speed={speed} down={down} t={t}");
-        frames.push(sample(&s, "lower_left"));
+        assert_eq!(
+            only_ball(&s),
+            h,
+            "x={x} speed={speed} edges={edges:?} t={t}"
+        );
+        frames.push(sample(&s));
         if s.switch_hits("ramp_made").unwrap() > 0 {
             assert!(
                 entered,
-                "ramp completion without an earlier entry: {speed} m/s {down} ms tick {t}"
+                "ramp completion without an earlier entry: {speed} m/s {edges:?} ms tick {t}"
             );
         }
         entered |= s.switch_hits("ramp_entry").unwrap() > 0;
@@ -337,7 +351,7 @@ fn ramp_aim_window() {
 fn trap_roll_and_reflip() {
     on_big_stack(|| {
         const UP: usize = 1350;
-        let control = play(175., 1.2, 24, UP, 0, UP + 950);
+        let control = play(175., 1.2, false, &[24, UP], UP + 950);
         let f = &control.frames;
         assert!(caught(&f[..=1000]));
         assert!(
@@ -359,7 +373,7 @@ fn trap_roll_and_reflip() {
         let mut xs = Vec::new();
         for delay in [729, 730, 731, 745, 760, 761, 762] {
             let press = UP + delay;
-            let run = play(175., 1.2, 24, UP, press, press + 230);
+            let run = play(175., 1.2, false, &[24, UP, press], press + 230);
             assert_eq!(run.frames[press - 1].p, f[press - 1].p);
             assert_eq!(run.frames[press - 1].v, f[press - 1].v);
             let shot = &run.frames[press..];
@@ -375,5 +389,76 @@ fn trap_roll_and_reflip() {
             assert_eq!((run.vuk, in_cup), (u32::from(hit), hit));
         }
         assert!(xs.windows(2).all(|x| x[1] > x[0]), "{xs:?}");
+    });
+}
+
+// From the same cradle, vary pulse length alone. A successful tap is a
+// playable bounce off the receiving bat. A skim underneath its nose or a
+// ricochet from the inlane guide does not count.
+#[test]
+fn tap_pass() {
+    on_big_stack(|| {
+        const TAP: usize = 1350 + 700;
+        let mut heights = Vec::new();
+        let mut received = Vec::new();
+        for width in 7..=11 {
+            let run = play(175., 1.2, false, &[24, 1350, TAP, TAP + width], TAP + 530);
+            let shot = &run.frames[TAP..];
+            assert!(
+                shot.iter()
+                    .all(|p| p.angle < 0. && (p.right.to_degrees() + 150.).abs() < 0.01)
+            );
+            let y = shot.iter().find(|p| p.p[0] >= 257.).unwrap().p[1];
+            heights.push(y);
+            let rebound = shot
+                .windows(2)
+                .position(|w| dead_contact(&w[0], &w[1], 363.))
+                .map(|i| i + 1);
+            eprintln!("tap {width} ms: y(x=257)={y} right rebound={rebound:?}");
+            if let Some(t) = rebound {
+                assert!((300..500).contains(&t) && shot[t].p[0] > 280. && shot[t].p[0] < 340.);
+                received.push(width);
+            }
+        }
+        assert_eq!(received, [8, 9, 10]);
+        assert!(heights.windows(2).all(|y| y[1] > y[0] + 5.), "{heights:?}");
+    });
+}
+
+// Release an already raised bat to absorb the arrival. The ball must be
+// carried down, still controllable on the resting blade after 150 ms.
+// Compare leaving the coil on and releasing too early on the same feed.
+#[test]
+fn drop_catch() {
+    on_big_stack(|| {
+        let at = |release| play(193., 1.2, true, &[release], 200).frames;
+        let held = at(0);
+        let early = at(5);
+        assert!(held[150].p[1] > 250. && held[150].v[1] > 0.7);
+        assert!(early[200].p[1] < 120. && early[200].p[0] > 230.);
+        let mut supported = Vec::new();
+        for release in 27..=32 {
+            let f = at(release);
+            let hit = f
+                .windows(2)
+                .position(|p| p[1].v[1] - p[0].v[1] > 0.2)
+                .unwrap()
+                + 1;
+            let a = &f[hit];
+            eprintln!(
+                "release +{release} ms: contact t={hit} {a:?}, at 150 ms {:?}",
+                f[150]
+            );
+            assert!(hit > release && a.angle > 0. && a.omega < 0. && gap_mm(a, 151.).abs() < 1.5);
+            assert!(f[hit..150].iter().all(|p| p.v[1] < 0.1));
+            if f[150..=180].iter().all(|p| {
+                p.angle < -0.5 && p.v[0].hypot(p.v[1]) < 0.3 && gap_mm(p, 151.).abs() < 1.5
+            }) {
+                supported.push(release);
+            }
+        }
+        // The later controls also slow down, but rebound clear of the
+        // rubber. Speed on its own would misclassify them as controllable.
+        assert_eq!(supported, [27, 28, 29]);
     });
 }
