@@ -11,6 +11,8 @@
 
 mod guide_lint;
 mod ids;
+mod motors;
+pub use motors::load_motors;
 mod rules;
 
 pub use ids::{IdKind, TableIds};
@@ -326,7 +328,15 @@ pub fn load_table(vfs: &Vfs) -> Result<LoadedTable, AssetError> {
     sort(&mut warnings);
     match (table, backglass, result) {
         (Some(manifest), Some(backglass), Some(parts)) if errors.is_empty() => {
-            Ok(parts.finish(manifest, backglass, warnings))
+            let loaded = parts.finish(manifest, backglass, warnings);
+            load_motors(vfs, &loaded).map_err(|e| {
+                AssetError::Invalid(vec![ValidationError::new(
+                    pin_core::schema::motors::MOTORS_FILE,
+                    "",
+                    e,
+                )])
+            })?;
+            Ok(loaded)
         }
         _ => Err(AssetError::Invalid(errors)),
     }
