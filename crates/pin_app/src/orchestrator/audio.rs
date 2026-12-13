@@ -1154,6 +1154,57 @@ mod tests {
         assert!(app.samples.iter().all(|(i, _, _)| *i != id));
     }
 
+    #[test]
+    fn scene_audio_on_init_is_seekable_budgeted_and_plays_once() {
+        use super::super::table::load_app_table_with_budget;
+        let dir = greybox_bundle_with("scene_bed", MUSIC_SOUND);
+        let path = dir.join("display/scene_attract.toml");
+        let original = std::fs::read_to_string(&path).unwrap();
+        let edit = |sound: &str| {
+            std::fs::write(
+                &path,
+                format!("{original}\n[[audio]]\nsound = \"{sound}\"\nlooped = true\ntrack = 4\n"),
+            )
+            .unwrap()
+        };
+        let load = |budget| load_app_table_with_budget(&dir, MixerConfig::default(), budget);
+        let mut legacy = load(DecodeBudget::DEFAULT_BYTES).unwrap();
+        assert!(legacy.sounds.pop_track().is_none());
+        assert_eq!(legacy.streams.len(), 1);
+        drop(legacy);
+        edit("music_main");
+        let app = load(DecodeBudget::DEFAULT_BYTES).unwrap();
+        assert!(app.streams.is_empty());
+        let (id, music, _) = app
+            .samples
+            .iter()
+            .find(|(_, _, b)| *b == Bus::Music)
+            .unwrap();
+        let mut m = Mixer::new(MixerConfig::default(), app.sounds);
+        m.register(*id, Arc::clone(music), Bus::Music);
+        let mut out = [0.; 960];
+        m.render(&mut out);
+        assert_eq!(m.active_voices(Bus::Music), 1);
+        assert!(out.iter().any(|x| *x != 0.));
+        for (i, frame) in out.chunks_exact(2).enumerate() {
+            let (l, r) = music.frame(i);
+            assert_eq!(frame, [l, r]);
+        }
+        let mut reloaded = load(DecodeBudget::DEFAULT_BYTES).unwrap();
+        let cmd = reloaded.sounds.pop_track().unwrap();
+        assert_eq!((cmd.tick, cmd.track, cmd.sound), (0, 4, Some(*id)));
+        assert!(reloaded.sounds.pop_track().is_none());
+        let empty = load(0).unwrap();
+        assert!(empty.samples.is_empty() && empty.streams.is_empty());
+        edit("undeclared");
+        assert!(
+            load(DecodeBudget::DEFAULT_BYTES)
+                .err()
+                .unwrap()
+                .contains("unknown sound")
+        );
+    }
+
     /// SPEC §4 3.3, D25 (#236): a budget below the whole-decode cost of the
     /// music track but covering its ring plus the resident sounds still
     /// loads the music as a stream (charged by ring bytes).
