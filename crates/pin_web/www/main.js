@@ -8,6 +8,8 @@ const mobile=matchMedia('(pointer:coarse)').matches;
 const config=preferences(()=>localStorage,standardPad,mobile);
 const dialog=$('settings'),reader=$('reader');
 let canvas=$('view'), game, memory, bundle, glue, frame=0, sequence=0, active=false;
+const diagnostics=params.get('test')==='1';
+let presentedAngles=[];
 let hasBats=true,releaseStartAt=null;
 let warned=false, generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
 let width=1,height=1, scale=1, unlocked=false, loading=true, mode, loadMs=0, lastError='';
@@ -158,6 +160,9 @@ function animate(time){
     }
     if(overlay)menuCommand(game.menu(width,height,scale,selectedCamera(),config.quality,selectedPip()));
     if(!loading && game.draw(width,height,selectedCamera(),config.quality,selectedPip())){
+      // Under GPU backpressure simulation can advance without a new image.
+      // Pair diagnostic angles with the exact snapshot drawn for this frame.
+      if(diagnostics)presentedAngles=game.angles();
       frame++;
       const score=game.score().padStart(8,'0');
       if($('score').textContent!==score)$('score').textContent=score;
@@ -337,7 +342,12 @@ window.addEventListener('keydown',e=>{
 });
 $('play').onclick=play;
 $('menu').onclick=$('table').onclick=openMenu;
-$('close').onclick=$('resume').onclick=()=>dialog.close();
+$('close').onclick=$('resume').onclick=()=>{
+  dialog.close();
+  // The close event runs in a later task. Restore the touch controls as soon
+  // as gameplay resumes so a first press cannot fall through to the canvas.
+  update();
+};
 dialog.onclose=()=>{document.activeElement?.blur();sync();};
 $('dismiss').onclick=()=>message('');
 $('newgame').onclick=()=>{dialog.close();if(bundle){load(bundle);sync();}};
@@ -372,10 +382,10 @@ window.addEventListener('drop',e=>{
 });
 $('install').hidden=!/iPhone/.test(navigator.userAgent)||!!navigator.standalone;
 update();
-if(params.get('test')==='1'){
+if(diagnostics){
   window.pinball={
     state:()=>({mode,generation,frame,sequence,loadMs,active,loading,lastError,quality:config.quality,camera:selectedCamera(),
-      memory:memory?.buffer.byteLength,tick:playback?null:game?.tick(),angles:playback?[]:game?.angles(),
+      memory:memory?.buffer.byteLength,tick:playback?null:game?.tick(),angles:playback?[]:presentedAngles,
       audio:sound.mode,playing:!paused(),pip:selectedPip()}),
     async replay(bytes,rec,kind){
       playback=true;
