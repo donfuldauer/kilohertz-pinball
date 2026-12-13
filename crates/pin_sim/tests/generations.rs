@@ -207,6 +207,11 @@ action = 5
 start = 6
 launch = 7
 tilt = 8
+[[layer_transitions]]
+id = "intake"
+from_layer = 0
+to_layer = 1
+zone = { min = [145.0, 304.0, 0.0], max = [188.0, 336.0, 35.0] }
 "#,
             )
             .unwrap();
@@ -258,6 +263,34 @@ material = "wood"
             }
             assert!(s.ball(lower).unwrap().position_m[1] > 0.58);
             assert!(s.ball(upper).unwrap().position_m[1] < 0.35);
+            // A rising ball strikes the bottom of the glazing, while
+            // another can physically fall through its transfer opening.
+            let mut s = Simulation::load(&dir, SimConfig::default()).unwrap();
+            let rise = s
+                .spawn_ball_on_layer("standard_steel", 1, [0.310, 0.610, -0.070], [0., 0., 2.])
+                .unwrap();
+            let drop = s
+                .spawn_ball("standard_steel", [0.167, 0.320, 0.0135], [0.; 3])
+                .unwrap();
+            for _ in 0..120 {
+                s.advance(1);
+                let b = s.ball(rise).unwrap();
+                assert!(b.position_m[2] < -0.015, "window overflight {b:?}");
+            }
+            let b = s.ball(drop).unwrap();
+            assert_eq!(b.layer, 1);
+            assert!(b.position_m[2] < -0.025, "opening obstructed {b:?}");
+            for mount in ["height = 20.0", "pitch_deg = 11.0"] {
+                fs::write(
+                    dir.join("cabinet.toml"),
+                    format!(
+                        "schema_version = 1\npreset = \"classic_standard\"\n[mount]\n{mount}\n"
+                    ),
+                )
+                .unwrap();
+                let err = Simulation::load(&dir, SimConfig::default()).err().unwrap();
+                assert!(err.to_string().contains("window"), "{err}");
+            }
             fs::remove_dir_all(dir).unwrap();
         })
         .unwrap()
