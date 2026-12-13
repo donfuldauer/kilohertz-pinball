@@ -25,10 +25,49 @@ fn block(mesh: &mut MeshGeometry, center: [f32; 3], size: [f32; 3]) {
     }
 }
 
+/// A piped cushion channel. Project a four-by-four grid on each face
+/// onto the rounded box formed by sweeping a 19 mm sphere over its core.
+fn cushion(mesh: &mut MeshGeometry, center: [f32; 3], size: [f32; 3]) {
+    const EDGE: f32 = 0.019;
+    let half = size.map(|n| n * 0.5);
+    let inner = half.map(|r| r - EDGE);
+    for axis in 0..3 {
+        let u = (axis + 1) % 3;
+        let v = (axis + 2) % 3;
+        let corners = |i: usize| [-half[i], -inner[i], inner[i], half[i]];
+        for sign in [-1.0, 1.0] {
+            let first = mesh.positions.len() as u32;
+            for b in corners(v) {
+                for a in corners(u) {
+                    let mut p = [0.; 3];
+                    p[axis] = sign * half[axis];
+                    p[u] = a * sign;
+                    p[v] = b;
+                    let core: [f32; 3] = std::array::from_fn(|i| p[i].clamp(-inner[i], inner[i]));
+                    let d: [f32; 3] = std::array::from_fn(|i| p[i] - core[i]);
+                    let norm = d.iter().map(|x| x * x).sum::<f32>().sqrt();
+                    let normal = d.map(|x| x / norm);
+                    mesh.positions.push(std::array::from_fn(|i| {
+                        center[i] + core[i] + EDGE * normal[i]
+                    }));
+                    mesh.normals.push(normal);
+                }
+            }
+            for j in 0..3 {
+                for i in 0..3 {
+                    let at = first + j * 4 + i;
+                    mesh.indices.extend([0, 1, 5, 0, 5, 4].map(|k| at + k));
+                }
+            }
+        }
+    }
+}
+
 #[derive(Default)]
 struct Joinery {
     walnut: MeshGeometry,
     dark: MeshGeometry,
+    leather: MeshGeometry,
     brass: MeshGeometry,
     amber: MeshGeometry,
     cyan: MeshGeometry,
@@ -82,9 +121,18 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
         for z in [0.252, 0.303, 1.35, 1.407] {
             block(&mut room.brass, [x, wall - 0.255, z], [0.095, 0.105, 0.023]);
         }
-        for z in [0.34, 1.04] {
+        // Sample the length of the diffuser. The bottom extends into
+        // the skirting via a dim recessed foot light.
+        for (z, power) in [
+            (0.115, 0.08),
+            (0.285, 0.19),
+            (0.47, 0.27),
+            (0.70, 0.31),
+            (0.98, 0.31),
+            (1.27, 0.28),
+        ] {
             room.lamps
-                .push(PointLight::new([x, wall - 0.42, z], color, 0.48, 1.78));
+                .push(PointLight::new([x, wall - 0.31, z], color, power, 1.9));
         }
         // Alternating recessed acoustic battens behind the lamp.
         for i in 0..16 {
@@ -111,11 +159,18 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
         );
         for i in 0..4 {
             let y = wall - 0.55 - i as f32 * 0.70;
-            block(&mut room.dark, [x, y, 0.47], [0.66, 0.686, 0.10]);
+            cushion(&mut room.leather, [x, y, 0.47], [0.66, 0.693, 0.10]);
+            for k in 0..5 {
+                cushion(
+                    &mut room.leather,
+                    [x + side * 0.25, y + (k as f32 - 2.) * 0.139, 0.714],
+                    [0.14, 0.138, 0.38],
+                );
+            }
             block(
-                &mut room.dark,
-                [x + side * 0.25, y, 0.714],
-                [0.14, 0.686, 0.38],
+                &mut room.brass,
+                [x - side * 0.33, y, 0.45],
+                [0.004, 0.648, 0.004],
             );
         }
     }
@@ -133,6 +188,7 @@ pub(super) fn furnish(
     lights.extend(f.lamps);
     for (mesh, base_color, roughness, metallic, emissive) in [
         (f.walnut, [0.095, 0.038, 0.025, 1.], 0.48, 0., [0.; 3]),
+        (f.leather, [0.027, 0.047, 0.082, 1.], 0.43, 0., [0.; 3]),
         (f.dark, [0.019, 0.024, 0.042, 1.], 0.65, 0., [0.; 3]),
         (f.brass, [0.52, 0.3, 0.12, 1.], 0.36, 0.82, [0.; 3]),
         (
@@ -177,7 +233,7 @@ mod tests {
         let f = fixtures(0., 2.);
         let again = fixtures(0., 2.);
         assert_eq!(f.dark, again.dark);
-        for mesh in [&f.dark, &f.brass, &f.walnut, &f.cyan, &f.amber] {
+        for mesh in [&f.dark, &f.leather, &f.brass, &f.walnut, &f.cyan, &f.amber] {
             assert!(
                 mesh.positions
                     .iter()
@@ -189,7 +245,7 @@ mod tests {
                     .all(|&i| (i as usize) < mesh.positions.len())
             );
         }
-        assert_eq!(f.lamps.len(), 4);
+        assert_eq!(f.lamps.len(), 12);
         for p in f.lamps {
             assert!(p.position[0].hypot(p.position[1]) > p.range);
         }
