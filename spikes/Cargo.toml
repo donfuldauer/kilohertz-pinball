@@ -23,7 +23,7 @@ license = "MIT OR Apache-2.0"
 # Versions mirror ../versions.toml exactly (checked by dep_smoke/tests/versions.rs).
 [workspace.dependencies]
 sdl3 = { version = "=0.22.1", features = ["build-from-source-static", "raw-window-handle"] }
-wgpu = "=30.0.1"
+wgpu = { version = "=31.0.0", default-features = false, features = ["std", "wgsl", "dx12", "metal", "vulkan", "gles"] }
 pollster = "=1.0.1"
 mlua = { version = "=0.12.2", features = ["lua54", "vendored"] }
 wasmtime = "=50.0.1"
@@ -37,7 +37,7 @@ proptest = "=1.12.0"
 notify = "=8.2.2"
 gltf = "=1.4.1"
 egui = "=0.37.0"
-egui-wgpu = "=0.37.0"
+egui-wgpu = { version = "=0.37.0", default-features = false }
 libm = "=0.2.16"
 
 # #164 KP-070 additions (web engine pins).
@@ -50,3 +50,7 @@ wasm-bindgen = "=0.2.130"
 js-sys = "=0.3.107"
 web-sys = "=0.3.107"
 wasm-bindgen-futures = "=0.4.80"
+
+# Use the same wgpu 31 compatibility patch as the application (#265).
+[patch.crates-io]
+egui-wgpu = { path = "../third_party/egui-wgpu" }
