@@ -17669,3 +17669,9 @@ Both published egui-wgpu 0.37 and 0.38 require wgpu 30. A small local
 compatibility patch to the existing binding keeps a single GPU type graph
 and leaves egui itself unchanged. Upstream source, licenses, changes and
 the removal condition are recorded in third_party/egui-wgpu/KHZ_PATCHES.md.
+
+## #217 KP-103 — Mean cabinet plane and migration (CR-018)
+
+**Decision:** Use the Appendix A.4 mean-plane rule. Preserve the original longitudinal calculation and add the lateral gradient about the four-leg x centroid. Body-relative containment checks use the local plane at each playfield and glass corner. Generated body meshes and controls apply the gradient once after centreline construction, with the inverse transpose for normals. Legs and levelers retain their own lengths. Camera bounds include both edges and the score display and lockdown rim follow the gradient. This contract commit migrates the callers and dimensional tests in `pin_tablegen` and `pin_app` with the `pin_core` signature change.
+**Rationale:** The plane must remain defined when four independently adjusted leg tops are non-coplanar. Its slopes agree with the existing attitude rule. The zero-roll path preserves the old arithmetic and generated geometry.
+**Alternatives:** Rejecting unequal legs would rule out valid independent leveler settings. Applying a second tilt at draw time would also tilt the leveler feet off the floor.

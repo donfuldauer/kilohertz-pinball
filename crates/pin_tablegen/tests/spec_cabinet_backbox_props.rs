@@ -315,7 +315,7 @@ proptest! {
         let s = check_ok_output(&cab)?;
         let bb = &g.backbox;
         let y0 = f64::from(bb.front_y);
-        let zb = g.floor_height_mm(y0, f64::from(bb.bottom_z));
+        let zb = g.floor_height_mm(0.0, y0, f64::from(bb.bottom_z));
         let mut lo = [f64::INFINITY; 3];
         let mut hi = [f64::NEG_INFINITY; 3];
         for name in BOUNDS_SET {

@@ -185,7 +185,7 @@ fn surrounds(g: &CabinetGeometry, f: &Face, bright: &mut MeshMm) {
 /// Mount on the casing behind the playfield, out of the path of balls.
 fn neck(g: &CabinetGeometry, f: &Face, dark: &mut MeshMm, bright: &mut MeshMm) {
     let hw = 0.5 * f64::from(g.body.width) - f64::from(g.body.side_rail.width) - 2.0;
-    let rear_top = g.floor_height_mm(f64::from(g.body.length), f64::from(g.body.rear_height));
+    let rear_top = g.floor_height_mm(0.0, f64::from(g.body.length), f64::from(g.body.rear_height));
     let back = min_f64(f.rear(), f64::from(g.body.length)) - 8.0;
     let front = f.y0 + 10.0;
     if hw < 100.0 || f.zb - rear_top < 55.0 || back - front < 60.0 || f.w * 0.5 < hw {
@@ -259,6 +259,7 @@ fn rail_caps(g: &CabinetGeometry, dark: &mut MeshMm) {
     }
     let height = |y: f64| {
         g.floor_height_mm(
+            0.0,
             y,
             f64::from(g.body.front_height)
                 + y / length * f64::from(g.body.rear_height - g.body.front_height),

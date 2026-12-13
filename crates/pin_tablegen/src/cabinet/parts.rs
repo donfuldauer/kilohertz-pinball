@@ -84,14 +84,14 @@ struct Frame<'a> {
 impl Frame<'_> {
     /// Body bottom above the floor at `y`.
     fn bottom(&self, y: f64) -> f64 {
-        self.g.body_bottom_height_mm(y)
+        self.g.body_bottom_height_mm(0.0, y)
     }
 
     /// Side wall top above the floor at `y`.
     fn wall_top(&self, y: f64) -> f64 {
         let fh = f64::from(self.g.body.front_height);
         let rh = f64::from(self.g.body.rear_height);
-        self.g.floor_height_mm(y, fh + (rh - fh) * y / self.l)
+        self.g.floor_height_mm(0.0, y, fh + (rh - fh) * y / self.l)
     }
 
     /// Glass channel: (bottom, top) above the floor at `y`, one channel
@@ -109,7 +109,7 @@ impl Frame<'_> {
         [
             f64::from(p[0]),
             y,
-            self.g.floor_height_mm(y, f64::from(p[2])),
+            self.g.floor_height_mm(0.0, y, f64::from(p[2])),
         ]
     }
 }
@@ -159,8 +159,8 @@ pub(crate) fn body(g: &CabinetGeometry) -> [Part; 5] {
     };
     let side_left = side(-hw, -hw + t);
     let side_right = side(hw, hw - t);
-    let front_top = g.floor_height_mm(0.0, f64::from(g.body.front_height));
-    let rear_top = g.floor_height_mm(l, f64::from(g.body.rear_height));
+    let front_top = g.floor_height_mm(0.0, 0.0, f64::from(g.body.front_height));
+    let rear_top = g.floor_height_mm(0.0, l, f64::from(g.body.rear_height));
     let mut front = MeshMm::default();
     slab(&mut front, -hw + t, hw - t, 0.0, t, &bot, &|_| front_top);
     let mut rear = MeshMm::default();
@@ -227,7 +227,7 @@ pub(crate) fn lockdown_bar(g: &CabinetGeometry) -> Part {
     let f = frame(g);
     let lb = &g.body.lockdown_bar;
     let top = g.lockdown_bar_top_height_mm();
-    let base = g.floor_height_mm(0.0, f64::from(g.body.front_height))
+    let base = g.floor_height_mm(0.0, 0.0, f64::from(g.body.front_height))
         - f64::from(g.body.glass_channel.width);
     let d = f64::from(lb.depth);
     let mut profile = vec![[0.0, base], [d, base]];

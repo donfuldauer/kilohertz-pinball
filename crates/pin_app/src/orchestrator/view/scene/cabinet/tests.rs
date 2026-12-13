@@ -221,7 +221,7 @@ fn req_view_001_cabinet_transform_matches_the_machine_frame() {
             [
                 g.mount.offset_x * 1e-3,
                 g.mount.inset * 1e-3,
-                (g.floor_height_mm(f64::from(g.mount.inset), f64::from(g.mount.height)) * 1e-3)
+                (g.floor_height_mm(0.0, f64::from(g.mount.inset), f64::from(g.mount.height)) * 1e-3)
                     as f32,
             ],
         );

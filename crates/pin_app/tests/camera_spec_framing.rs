@@ -567,7 +567,11 @@ const RIM_RULE: [CameraPreset; 10] = [
 fn rim_yz(cab: &pin_core::schema::cabinet::CabinetGeometry) -> [f64; 2] {
     let mm = 0.001;
     let inset = f64::from(cab.mount.inset);
-    let front_edge = cab.floor_height_mm(inset, f64::from(cab.mount.height));
+    let front_edge = cab.floor_height_mm(
+        f64::from(cab.mount.offset_x),
+        inset,
+        f64::from(cab.mount.height),
+    );
     [
         (f64::from(cab.body.lockdown_bar.depth) - inset) * mm,
         0.80 + (cab.lockdown_bar_top_height_mm() - front_edge) * mm,

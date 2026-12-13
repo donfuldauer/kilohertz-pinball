@@ -1050,6 +1050,9 @@ pub struct TableEnvelope {
 /// (REQ-CAB-005).
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct PlayfieldCorner {
+    /// Lateral offsets from the playfield origin, mm.
+    x: f64,
+    glass_x: f64,
     /// Cabinet-frame `y` of the corner, mm.
     y: f64,
     /// Cabinet-frame `y` of the glass sheet top above this corner (along the playfield
@@ -1099,7 +1102,10 @@ fn playfield_corners(
     let rear_y = inset + length * cp;
     let corner = |y: f64, rise: f64, edge, side| {
         let surface_z = height + rise;
+        let x = if side == "right" { width * cr } else { 0.0 };
         PlayfieldCorner {
+            x,
+            glass_x: x - glass * sr,
             y,
             glass_y: y - glass_fwd,
             surface_z,
@@ -1487,36 +1493,54 @@ impl CabinetGeometry {
         Ok(())
     }
 
-    /// Height above the floor of the body bottom at cabinet-frame `y` (mm), from the
-    /// front and rear leg pairs' mean effective lengths (linear between the leg
-    /// centrelines) less `body.leg_overlap`.
-    pub fn body_bottom_height_mm(&self, y: f64) -> f64 {
+    /// Height above the floor at cabinet-frame `(x, y)`, in mm (REQ-BUILD-002).
+    /// The plane passes through the mean of the four leg-top centres less
+    /// the overlap, even when those centres are not coplanar. Its two
+    /// gradients are the slopes used for the body attitude (REQ-CAB-008).
+    pub fn body_bottom_height_mm(&self, x: f64, y: f64) -> f64 {
         let l = &self.legs;
-        let front =
-            (l.front_left.effective_length_mm() + l.front_right.effective_length_mm()) * 0.5;
-        let rear = (l.rear_left.effective_length_mm() + l.rear_right.effective_length_mm()) * 0.5;
-        let (_, sy) = leg_spacing(self);
-        let (_, fly) = leg_xy(&self.body, &l.front_left, false, false);
-        let (_, fry) = leg_xy(&self.body, &l.front_right, true, false);
+        let fl = l.front_left.effective_length_mm();
+        let fr = l.front_right.effective_length_mm();
+        let rl = l.rear_left.effective_length_mm();
+        let rr = l.rear_right.effective_length_mm();
+        let front = (fl + fr) * 0.5;
+        let rear = (rl + rr) * 0.5;
+        let left = (fl + rl) * 0.5;
+        let right = (fr + rr) * 0.5;
+        let (sx, sy) = leg_spacing(self);
+        let (flx, fly) = leg_xy(&self.body, &l.front_left, false, false);
+        let (frx, fry) = leg_xy(&self.body, &l.front_right, true, false);
         let y_front = (fly + fry) * 0.5;
+        // Interpolate from the front pair as before, preserving every
+        // unrolled preset bit for bit. At the y centroid this gives
+        // (front + rear) / 2, the mean of all four effective lengths.
         let at = if sy > 0.0 {
             front + (rear - front) * (y - y_front) / sy
         } else {
             front
         };
-        at - f64::from(self.body.leg_overlap)
+        let base = at - f64::from(self.body.leg_overlap);
+        if sx > 0.0 && right != left {
+            let (rlx, _) = leg_xy(&self.body, &l.rear_left, false, true);
+            let (rrx, _) = leg_xy(&self.body, &l.rear_right, true, true);
+            let x_mean = (flx + frx + rlx + rrx) * 0.25;
+            base + (right - left) * (x - x_mean) / sx
+        } else {
+            base
+        }
     }
 
-    /// Height above the floor (mm) of a body-fixed point at cabinet-frame `y` with `z`
-    /// above the body bottom.
-    pub fn floor_height_mm(&self, y: f64, z: f64) -> f64 {
-        self.body_bottom_height_mm(y) + z
+    /// Height above the floor (mm) of a body-fixed point at cabinet
+    /// `(x, y)` with `z` above the local body bottom.
+    pub fn floor_height_mm(&self, x: f64, y: f64, z: f64) -> f64 {
+        self.body_bottom_height_mm(x, y) + z
     }
 
     /// Floor to the top of the lockdown bar, mm.
     pub fn lockdown_bar_top_height_mm(&self) -> f64 {
         let b = &self.body;
         self.floor_height_mm(
+            0.0,
             0.0,
             f64::from(b.front_height) + f64::from(b.lockdown_bar.height),
         )
@@ -1526,6 +1550,7 @@ impl CabinetGeometry {
     pub fn backbox_top_height_mm(&self) -> f64 {
         let bb = &self.backbox;
         self.floor_height_mm(
+            0.0,
             f64::from(bb.front_y),
             f64::from(bb.bottom_z) + f64::from(bb.height),
         )
@@ -1642,30 +1667,47 @@ impl CabinetGeometry {
         for c in &corners {
             let (z, edge, side) = (c.glass_z, c.edge, c.side);
             let low = c.surface_z;
-            require(low >= 0.0 && z >= 0.0, || {
-                let bad = if low < 0.0 { low } else { z };
-                format!(
-                    "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
+            let x = ox - pw * 0.5 + c.x;
+            let glass_x = ox - pw * 0.5 + c.glass_x;
+            let bottom = self.body_bottom_height_mm(x, c.y);
+            let glass_bottom = self.body_bottom_height_mm(glass_x, c.glass_y);
+            // Compare at each point's own base. Keep the local checks as
+            // well so cancellation cannot hide a tiny negative clearance.
+            let surface = bottom + low;
+            let glass_top = glass_bottom + z;
+            require(
+                low >= 0.0 && z >= 0.0 && surface >= bottom && glass_top >= glass_bottom,
+                || {
+                    let bad = if low < 0.0 { low } else { z };
+                    format!(
+                        "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
                      ({bad:.1} mm above the body bottom) is below the body bottom"
-                )
-            })?;
+                    )
+                },
+            )?;
             let surface_wall = self.wall_top(c.y);
-            require(low <= surface_wall, || {
-                format!(
-                    "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
+            require(
+                low <= surface_wall && surface <= bottom + surface_wall,
+                || {
+                    format!(
+                        "`mount.height` {h}: the playfield's {edge} edge, {side} corner \
                      ({low:.1} mm above the body bottom) is above the side wall top \
                      ({surface_wall:.1} mm)"
-                )
-            })?;
+                    )
+                },
+            )?;
             // The glass top at its own y, clamped to the body's extent (nearest wall end).
             let glass_wall = self.wall_top(min_f64(max_f64(c.glass_y, 0.0), body_len));
-            require(z <= glass_wall, || {
-                format!(
-                    "`mount.height` {h}: the glass top at the playfield's {edge} edge, {side} \
+            require(
+                z <= glass_wall && glass_top <= glass_bottom + glass_wall,
+                || {
+                    format!(
+                        "`mount.height` {h}: the glass top at the playfield's {edge} edge, {side} \
                      corner ({z:.1} mm above the body bottom) is above the side wall top \
                      ({glass_wall:.1} mm)"
-                )
-            })?;
+                    )
+                },
+            )?;
         }
 
         // 4. Backbox clear of the playfield.
@@ -2011,7 +2053,7 @@ mod tests {
         g.legs.front_right.corner_inset[1] = g.body.length;
         g.legs.rear_left.corner_inset[1] = 0.0;
         g.legs.rear_right.corner_inset[1] = 0.0;
-        assert!(g.body_bottom_height_mm(100.0).is_finite());
+        assert!(g.body_bottom_height_mm(0.0, 100.0).is_finite());
         let a = playfield_attitude(&g);
         assert!(a.pitch_rad.is_finite() && a.roll_rad.is_finite());
     }

@@ -12,7 +12,7 @@
 //! (the generator already places every vertex at its height above the
 //! floor, so the body's tilt on its legs is in the vertices): it puts the
 //! playfield's front-edge centre of the cabinet (`(mount.offset_x,
-//! mount.inset, floor_height(mount.inset, mount.height))`) on the room
+//! mount.inset, floor_height(mount.offset_x, mount.inset, mount.height))`) on the room
 //! point where the renderer puts the playfield's front-edge centre
 //! (`(0, 0, 0.80)`), exactly as [`MachineFrame`](super::super::MachineFrame)
 //! places the cabinet's front (docs/DECISIONS.md "#114 KP-033 — Cabinet
@@ -182,14 +182,15 @@ pub(crate) fn art_file<'a>(
 
 /// The rigid cabinet-frame → room transform of `geometry` (see the module
 /// docs): a translation by `(−mount.offset_x, −mount.inset,
-/// 0.80 − floor_height(mount.inset, mount.height))` metres. Non-finite
+/// 0.80 − floor_height(mount.offset_x, mount.inset, mount.height))` metres. Non-finite
 /// values count as 0 (no input produces a NaN).
 pub fn room_from_cabinet(geometry: &CabinetGeometry) -> Mat4 {
     let mm = 0.001f64;
     let fin = |v: f64| if v.is_finite() { v } else { 0.0 };
     let offset_x = fin(f64::from(geometry.mount.offset_x));
     let inset = fin(f64::from(geometry.mount.inset));
-    let front = fin(geometry.floor_height_mm(inset, fin(f64::from(geometry.mount.height))));
+    let front =
+        fin(geometry.floor_height_mm(offset_x, inset, fin(f64::from(geometry.mount.height))));
     let t = [
         -offset_x * mm,
         -inset * mm,
@@ -207,7 +208,7 @@ pub fn room_from_cabinet(geometry: &CabinetGeometry) -> Mat4 {
 /// point at or above the body bottom moves rigidly with the body: a vertex
 /// at height `z` (cabinet frame, m) moves to `z − lift · (1 − min(z / zb,
 /// 1))`, `zb` the body bottom's height above the floor at the vertex's
-/// `y`. Only meshes whose `model` has no rotation or scale are changed.
+/// `(x, y)`. Only meshes whose `model` has no rotation or scale are changed.
 pub(crate) fn stretch_leg(m: &mut VisualMesh, geometry: &CabinetGeometry, lift: f32) {
     let linear_is_identity = (0..3).all(|c| (0..3).all(|r| m.model[c][r] == IDENTITY[c][r]));
     if !linear_is_identity || lift == 0.0 || !lift.is_finite() {
@@ -216,7 +217,9 @@ pub(crate) fn stretch_leg(m: &mut VisualMesh, geometry: &CabinetGeometry, lift: 
     let t = m.model[3];
     for p in &mut m.positions {
         let (y, z) = (p[1] + t[1], p[2] + t[2]);
-        let zb = (geometry.body_bottom_height_mm(f64::from(y) * 1000.0) * 1e-3) as f32;
+        let zb = (geometry
+            .body_bottom_height_mm(f64::from(p[0] + t[0]) * 1000.0, f64::from(y) * 1000.0)
+            * 1e-3) as f32;
         if !(zb.is_finite() && zb > 1e-3 && z.is_finite()) {
             continue;
         }

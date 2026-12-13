@@ -148,7 +148,8 @@ fn buttons_and_plunger_rod_are_moving_nodes() {
                     let want = [
                         f64::from(p[0]) / 1000.0,
                         f64::from(p[1]) / 1000.0,
-                        g.floor_height_mm(f64::from(p[1]), f64::from(p[2])) / 1000.0,
+                        g.floor_height_mm(f64::from(p[0]), f64::from(p[1]), f64::from(p[2]))
+                            / 1000.0,
                     ];
                     for (k, w) in want.into_iter().enumerate() {
                         close(m.transform[3][k], w, 1e-5, &m.name);

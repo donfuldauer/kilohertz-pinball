@@ -257,3 +257,13 @@ unchanged):
 - **Why:** REQ-VIS-001 lists stand-up targets among the mechanisms that have a collider and a visual, but the schema has no collider owner for one (a `[[switches]]` of kind `target` is a sensor with no collider; DECISIONS "#106 — Stand-up targets are not drawn"). A new `MechKind` is the smallest owner (DECISIONS "#282 — standup_target is a mech kind reusing the drop_target size defaults").
 - **Affected crates:** pin_core (`schema/table.rs`, `schema/parts.rs` and its kind-table test), pin_physics (`src/mech/spec.rs` `resolve`), pin_tablegen (`src/parts/mechs/mod.rs` `moving_parts`, `static_details`, `contact_parts`, `resolve_mech`; the test helper `tests/mech_kit_common.rs` `kind_parts`). `cargo check --workspace --all-targets` is otherwise clean (pin_sim's `load/mod.rs` match has a catch-all arm and needs no change; pin_app lists kinds in an array, no exhaustive match; its SDL3 build script cannot configure in the agent environment, checked by grep).
 - **Workaround meanwhile:** none; the change lands first in its own commit.
+
+### CR-018 — Height of a cabinet point with body roll
+- **Requested by** #217 / KP-103 (task executor).
+- **Status** Pending integration in the isolated contract commit for #217 with its affected callers.
+- **Kind** Breaking. Both public functions gain a leading cabinet-frame x coordinate in millimetres.
+- **Items** `CabinetGeometry::body_bottom_height_mm(x, y)` and `CabinetGeometry::floor_height_mm(x, y, z)` in `pin_core::schema::cabinet`.
+- **Change** Evaluate the body-bottom plane through the mean leg contact point with the longitudinal and lateral slopes from REQ-CAB-008. Keep the old longitudinal arithmetic when roll is zero.
+- **Reason** REQ-BUILD-002 now specifies the mean plane even with four independent, non-coplanar levelers. A y-only function cannot locate controls or cabinet corners on it.
+- **Callers** `pin_core`, `pin_tablegen`, `pin_app` and their dimensional checks migrate together. No schema field, units, serialized data or attitude calculation changes.
+- **Workaround meanwhile** Existing code remains correct for unrolled presets.

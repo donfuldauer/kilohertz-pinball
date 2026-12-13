@@ -459,7 +459,7 @@ impl MachineFrame {
         // above the body bottom; the default body bottom (490 mm) when the
         // legs give no finite value.
         let floor = |y: f64, z: f64| -> f64 {
-            let h = c.floor_height_mm(y, z);
+            let h = c.floor_height_mm(0.0, y, z);
             let h = if h.is_finite() && h.abs() < 1e5 {
                 h
             } else {
@@ -467,7 +467,11 @@ impl MachineFrame {
             };
             h * mm
         };
-        let pf_front = floor(inset, mount_h);
+        // All former profiles give heights at cabinet x=0. Enclose both
+        // raised and lowered edges, pivoting about the playfield centre.
+        let slope = (c.body_bottom_height_mm(1000., 0.) - c.body_bottom_height_mm(0., 0.)) * mm;
+        let slope = if slope.is_finite() { slope } else { 0. };
+        let pf_front = floor(inset, mount_h) + slope * offset_x;
         let delta = f64::from(PLAYFIELD_FRONT_HEIGHT_M) - pf_front;
         let rear_nom_y = (inset + glass_l * libm::cos(mount_pitch)) * mm;
         let rear_nom_z = pf_front + glass_l * mm * libm::sin(mount_pitch);
@@ -481,8 +485,12 @@ impl MachineFrame {
         let (bb_y0, bb_z0) = at_rear(bb_front_y, floor(bb_front_y, bb_bottom));
         let bb_x0 = -0.5 * bb_w - offset_x;
         let backbox_box = (
-            [bb_x0, bb_y0, bb_z0],
-            [bb_x0 + bb_w, bb_y0 + bb_d, bb_z0 + bb_h],
+            [bb_x0, bb_y0, bb_z0 - 0.5 * bb_w * slope.abs()],
+            [
+                bb_x0 + bb_w,
+                bb_y0 + bb_d,
+                bb_z0 + bb_h + 0.5 * bb_w * slope.abs(),
+            ],
         );
         let body_front_y = -inset * mm;
         let front_top = floor(0.0, front_h + bar_h) + delta;
@@ -496,26 +504,41 @@ impl MachineFrame {
         let x1 = fold(f64::max, 0, 0.5 * body_w - offset_x);
         let y0 = fold(f64::min, 1, body_front_y);
         let y1 = fold(f64::max, 1, body_rear_y);
-        let z1 = fold(f64::max, 2, front_top.max(rear_top) - 0.02) + 0.02;
+        let z1 = fold(
+            f64::max,
+            2,
+            front_top.max(rear_top) + 0.5 * body_w * slope.abs() - 0.02,
+        ) + 0.02;
         let z1 = z1.max(0.05);
         let cabinet_box = ([x0, y0, 0.0], [x1, y1, z1]);
-        let side_z0 = front_bottom.min(rear_bottom).clamp(0.0, z1);
+        let side_z0 = (front_bottom.min(rear_bottom) - 0.5 * body_w * slope.abs()).clamp(0.0, z1);
         let left_side = ([x0, y0, side_z0], [x0 + wall, y1, z1]);
         let right_side = ([x1 - wall, y0, side_z0], [x1, y1, z1]);
         let sd_x0 = bb_x0 + 0.5 * bb_w - 0.5 * sd_w;
         let sd_z0 = bb_z0 + sd_cv - 0.5 * sd_h;
-        let score_display = [
+        let mut score_display = [
             [sd_x0, bb_y0, sd_z0],
             [sd_x0 + sd_w, bb_y0, sd_z0],
             [sd_x0 + sd_w, bb_y0, sd_z0 + sd_h],
             [sd_x0, bb_y0, sd_z0 + sd_h],
         ];
+        for corner in &mut score_display {
+            corner[2] += slope * (corner[0] + offset_x);
+        }
         // The bar's rear top edge, across the body (the bar spans the
         // interior; the body width is a superset), never behind the body.
         let rim_y = (body_front_y + bar_d).min(body_rear_y);
         let front_rim = [
-            [-0.5 * body_w - offset_x, rim_y, front_top],
-            [0.5 * body_w - offset_x, rim_y, front_top],
+            [
+                -0.5 * body_w - offset_x,
+                rim_y,
+                front_top - 0.5 * body_w * slope,
+            ],
+            [
+                0.5 * body_w - offset_x,
+                rim_y,
+                front_top + 0.5 * body_w * slope,
+            ],
         ];
         let clean = |v: f64| if v.is_finite() { v as f32 } else { 0.0 };
         let b32 = |b: (V3, V3)| (b.0.map(clean), b.1.map(clean));
@@ -3820,7 +3843,11 @@ mod rim_tests {
             let y = (f64::from(c.body.lockdown_bar.depth) - inset) * mm;
             let z = 0.80
                 + (c.lockdown_bar_top_height_mm()
-                    - c.floor_height_mm(inset, f64::from(c.mount.height)))
+                    - c.floor_height_mm(
+                        f64::from(c.mount.offset_x),
+                        inset,
+                        f64::from(c.mount.height),
+                    ))
                     * mm;
             let hw = 0.5 * f64::from(c.body.width) * mm;
             let ox = f64::from(c.mount.offset_x) * mm;

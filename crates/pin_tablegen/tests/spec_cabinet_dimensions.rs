@@ -176,12 +176,12 @@ fn check_geometry(g: &CabinetGeometry, label: &str) -> GltfScene {
     let front = node_bounds(&s, "cabinet.body.front").1[2];
     near(
         front,
-        g.floor_height_mm(0.0, f64::from(b.front_height)) * MM,
+        g.floor_height_mm(0.0, 0.0, f64::from(b.front_height)) * MM,
         TOL,
         "front top",
     );
     let rear = node_bounds(&s, "cabinet.body.rear").1[2];
-    let rear_want = g.floor_height_mm(f64::from(b.length), f64::from(b.rear_height));
+    let rear_want = g.floor_height_mm(0.0, f64::from(b.length), f64::from(b.rear_height));
     near(rear, rear_want * MM, TOL, &format!("{label} rear top"));
 
     // Lockdown bar and glass.
@@ -306,7 +306,11 @@ fn check_geometry(g: &CabinetGeometry, label: &str) -> GltfScene {
         2.0 * MM,
         "coin door height",
     );
-    let cz = g.floor_height_mm(f64::from(cd.centre[1]), f64::from(cd.centre[2]));
+    let cz = g.floor_height_mm(
+        f64::from(cd.centre[0]),
+        f64::from(cd.centre[1]),
+        f64::from(cd.centre[2]),
+    );
     near((lo[2] + hi[2]) * 0.5, cz * MM, 2.0 * MM, "coin door z");
 
     // Moving nodes: pure translation to the control position; local geometry.
@@ -321,7 +325,7 @@ fn check_geometry(g: &CabinetGeometry, label: &str) -> GltfScene {
         let want = [
             f64::from(p[0]) * MM,
             f64::from(p[1]) * MM,
-            g.floor_height_mm(f64::from(p[1]), f64::from(p[2])) * MM,
+            g.floor_height_mm(f64::from(p[0]), f64::from(p[1]), f64::from(p[2])) * MM,
         ];
         for a in 0..3 {
             near(

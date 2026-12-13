@@ -923,7 +923,7 @@ fn appendix_e_preset_values_req_cab_004() {
         assert_eq!(g.lockdown_bar_top_height_mm(), e.lockdown, "{id}");
         let c = &g.controls;
         for btn in [c.left_flipper_button, c.right_flipper_button] {
-            let h = g.floor_height_mm(f64::from(btn[1]), f64::from(btn[2]));
+            let h = g.floor_height_mm(f64::from(btn[0]), f64::from(btn[1]), f64::from(btn[2]));
             assert_eq!(h, e.button, "{id}");
         }
         let bb = &g.backbox;
@@ -996,4 +996,38 @@ fn appendix_a4_fixture_is_the_spec_example_and_validates() {
     assert!(a.roll_rad.abs() < 1e-12);
     assert_eq!(g.validate(&envelope(0, Some(a.pitch_deg() as f32))), Ok(()));
     assert!(g.validate(&envelope(0, Some(6.5))).is_err());
+}
+
+#[test]
+fn req_build_002_mean_bottom_plane_and_zero_roll_identity() {
+    for (i, id) in PRESETS.into_iter().enumerate() {
+        let mut g = preset(id);
+        let front_y = f64::from(g.legs.front_left.corner_inset[1]);
+        let front = g.legs.front_left.effective_length_mm();
+        let rear = g.legs.rear_left.effective_length_mm();
+        let overlap = f64::from(g.body.leg_overlap);
+        let x = sx(&g) * 0.5;
+        for y in [0.0, front_y, 350.125, f64::from(g.body.length)] {
+            let old = front + (rear - front) * (y - front_y) / sy(&g) - overlap;
+            for px in [-x, 0.0, x] {
+                assert_eq!(g.body_bottom_height_mm(px, y).to_bits(), old.to_bits());
+            }
+        }
+        g.legs.front_right.leveler.extension += 10.0;
+        g.legs.rear_right.leveler.extension += 10.0;
+        for y in [0.0, front_y, 350.125, f64::from(g.body.length)] {
+            let left = g.floor_height_mm(-x, y, 125.0);
+            for (px, rise) in [(-x, 0.), (0., 5.), (x, 10.)] {
+                assert!((g.floor_height_mm(px, y, 125.) - left - rise).abs() < 1e-9);
+            }
+        }
+        g.validate(&envelope(i, None)).unwrap();
+        // One leg high: a mean plane, even though three legs are unadjusted.
+        g.legs.front_right.leveler.extension -= 10.0;
+        let y = front_y + sy(&g) * 0.5;
+        let mid = g.body_bottom_height_mm(0., y);
+        assert!((mid - ((front + rear) * 0.5 + 2.5 - overlap)).abs() < 1e-9);
+        assert!((g.body_bottom_height_mm(x, y) - mid - 2.5).abs() < 1e-9);
+        assert!((g.body_bottom_height_mm(0., y + sy(&g)) - mid - (rear - front + 5.)).abs() < 1e-9);
+    }
 }
