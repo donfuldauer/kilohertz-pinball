@@ -131,6 +131,7 @@ jobs:
           n=$(find "$pkg/tables" -name '*.pinbundle' | wc -l)
           if [ "$n" -ne 8 ]; then echo "::error::expected 8 .pinbundle files, found $n"; exit 1; fi
           export GENERATION_BUNDLES="$RUNNER_TEMP/generation-bundles"
+          mkdir -p "$GENERATION_BUNDLES"
           for id in penny_fair bell_garden solar_relay night_post; do
             unzip -q "$pkg/tables/$id.pinbundle" -d "$GENERATION_BUNDLES/$id"
           done

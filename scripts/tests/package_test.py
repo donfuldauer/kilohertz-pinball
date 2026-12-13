@@ -1077,6 +1077,11 @@ class WorkflowTextTest(unittest.TestCase):
         self.assertIn("::warning", jobs["dry-run"])
         self.assertIn("--target x86_64-unknown-linux-gnu", jobs["dry-run"])
         self.assertIn("--dry-run", jobs["dry-run"])
+        # unzip -d creates the leaf only. The parent is absent on a clean runner.
+        dry = jobs["dry-run"]
+        self.assertLess(dry.index('mkdir -p "$GENERATION_BUNDLES"'),
+                        dry.index('unzip -q "$pkg/tables/$id.pinbundle"'))
+        self.assertIn('cargo test --locked -p pin_sim --test generations -- --ignored --nocapture', dry)
         self.assertNotIn("upload-artifact", jobs["dry-run"])
         self.assertNotIn("windows-latest", jobs["dry-run"])
         v = jobs["verify"]
