@@ -6,6 +6,7 @@ use super::{IDENTITY, MaterialKind, VisualMesh, cross, lamp_parse_color, normali
 use pin_core::{TableManifest, schema::parts::PartKind};
 pub(super) mod apron;
 mod cards;
+mod hardware;
 mod rails;
 mod toys;
 
@@ -46,6 +47,7 @@ pub(super) fn append(
     };
     let mut kit = Kit::new(paint);
     kit.apron(model);
+    kit.hardware(table);
     kit.orbit(model);
     match model {
         Model::Circuit => kit.car(),
