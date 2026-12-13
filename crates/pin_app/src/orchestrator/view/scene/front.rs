@@ -40,6 +40,11 @@ pub(super) fn finish(
         (0x42cf_9914_ce7a_9048, 0x5d54_3774_9557_1a6e) // Sky Deck
         | (0xc20c_cb67_96b7_5103, 0xf78b_c1e4_4aea_e547) // Apex Circuit
         | (0x12a8_55cc_d037_0a8f, 0x512d_5771_7b0d_37cf) // Feature Lab
+        | (0x96ae_7cab_54ff_c741, 0x6ae2_79e5_8b25_957a) // Penny Fair
+        | (0xbdb5_7165_98d5_27b4, 0xf9c6_0b38_7599_fe02) // Bell Garden
+        | (0x50cf_f476_39fa_14ea, 0xb2d2_0c83_2f1f_2eab) // Solar Relay
+        | (0x0425_6df0_3777_8bd9, 0x2da6_b044_a070_bdf0) // Night Post
+        | (0x392f_298f_0411_38d3, 0x1157_3fda_4385_1958) // Deep Current
     ) {
         return None;
     }
