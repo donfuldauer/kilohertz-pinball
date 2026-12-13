@@ -14,7 +14,7 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1232
+- Decision entries: 1238
 - Run-log rows: 1405
 
 ## 2. Blocked and open items
@@ -1269,6 +1269,8 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #408 KP-174: Room key and moving ball contacts (docs/DECISIONS.md)
 - #119 KP-038: Apex Circuit game flow, return scoring and evidence (docs/DECISIONS.md)
 - #408 KP-174: Studio lighting and cabinet surroundings (docs/DECISIONS.md)
+- #122: Presentation cabinet fittings (docs/DECISIONS.md)
+- #120: Reference art and styled table coverage (#118, #120, #122) (docs/DECISIONS.md)
 - #415 KP-177: Windowed ball reflections (docs/DECISIONS.md)
 - #116 KP-035: Render quality and GPU timestamps (docs/DECISIONS.md)
 - #120 KP-039: Restoring the Sky Bridge return (docs/DECISIONS.md)
@@ -1278,13 +1280,17 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #123 KP-042: Feature Lab awards and lighting (docs/DECISIONS.md)
 - #121 KP-040: Flight scoring, pilot entry and the LCD (docs/DECISIONS.md)
 - #405 KP-173: Amendment to #239, forced loss waits for the queue (docs/DECISIONS.md)
+- #120: Reference table scenic assemblies (docs/DECISIONS.md)
 - #428 KP-182: Held cabinet buttons (docs/DECISIONS.md)
 - #443 KP-189: Feature Lab transfer through the orbit (docs/DECISIONS.md)
 - #14: Draw visibility for motion blur (docs/DECISIONS.md)
+- #408: Raked sign and rail illumination (docs/DECISIONS.md)
 - #265 KP-123: wgpu 31 and the DX12 compiler cache (docs/DECISIONS.md)
 - #217 KP-103: Mean cabinet plane and migration (CR-018) (docs/DECISIONS.md)
 - #420 KP-179: Loaded typography and rule values (docs/DECISIONS.md)
 - #442 KP-188: Generate the entrance before playfield parts (docs/DECISIONS.md)
+- #124: Physical apron information for every table (docs/DECISIONS.md)
+- #123: Integrated reference table fixtures after #120–123 and #442 (docs/DECISIONS.md)
 - #408 #415: Cabinet lighting for the player view (docs/DECISIONS.md)
 
 ## 4. D33 flags

@@ -17433,7 +17433,7 @@ path allowed by REQ-VIS-007.
 **Rationale:** Four centred points produced a distracting stripe of highlights down the playfield glass, obscuring shots and labels. Side fill makes edge details legible while preserving the decals and the room key shadow. Geometry gives perspective and parallax across the camera presets.
 **Alternatives:** A screen-space backdrop would not move with the room. Removing specular lighting from the glass would lose the cues that distinguish it from the playfield.
 
-## Presentation cabinet fittings
+## #122 — Presentation cabinet fittings
 
 **Decision** Keep the standard 37-node cabinet as the interchange model. For a live generated cabinet, batch fixed polished parts into the hinge mesh and dark fittings into the grille mesh. Keep asset-supplied cabinets, animated parts, side art, the glass and display surfaces intact. The native and browser cabinet loaders share the generated model.
 
@@ -17441,7 +17441,7 @@ path allowed by REQ-VIS-007.
 
 **Alternatives** Per-fastener nodes add draw and scene setup costs. Baking highlights into speaker art would require every illustration to match a single preset and would not respond to the camera.
 
-## Reference art and styled table coverage (#118, #120, #122)
+## #120 — Reference art and styled table coverage (#118, #120, #122)
 
 **Decision** Use the authored circuit, dots and atomic motifs for the racing, flight and laboratory illustrations. Generate original artwork for the translite, title mask, playfield and side panels from the palette during kit generation. Keep the upper title clear of the backbox game. The playfield uses a separate tall composition, preserves registered lane and lamp outlines, and omits redundant device tags from illustrated shot labels. The generator owns the registration of the three translite layers. Scope includes its render dispatch and the shared KP-010 table assertions after the two new table redesigns.
 
@@ -17494,7 +17494,11 @@ untouched.
 
 ## #185 KP-091 — Browser evidence and fallback conditions
 
-The Linux parity job supplies the same table bytes and per-tick native references to both browser jobs. The browser fixtures and probe pages are staged only under the downloaded test copy. Release builds ship neither. The web filter includes the renderer, shared app, audio, generators, decoder, package writer and physics defaults used by the player. This extends the workflow and test scope of #185 to those dependency paths.
+**Decision** The Linux parity job supplies the same table bytes and per-tick native references to both browser jobs. The browser fixtures and probe pages are staged only under the downloaded test copy. Release builds ship neither. The web filter includes the renderer, shared app, audio, generators, decoder, package writer and physics defaults used by the player. This extends the workflow and test scope of #185 to those dependency paths.
+
+**Rationale** Rendering, input and worklet scheduling depend on browser and device behavior. Sharing the inputs isolates differences in the runtime.
+
+**Alternatives** A shell-only run would miss platform restrictions. The following fallbacks keep the player usable when a browser lacks a feature.
 
 - U1 stays open pending hosted Safari, iOS Simulator and Firefox results. A failing engine self-test disables local player bundles. Report the failure with browser version, isolation state and C-stack verdict. A shell result cannot replace that browser.
 - U3 stays open pending hosted SwiftShader results. Automatic selection falls back to WebGL2 with floating-point color buffers if no WebGPU adapter is available. CI still requires an actual WebGPU render and the separate WebGL2 replay.
@@ -17570,7 +17574,7 @@ contract revision. The app-side filter keeps existing replay formats.
 **Rationale:** The previous late gate checked the callback again after detection. If it arrived between the checks, that gate let a destroyed device encode a frame. Window and quality changes could also upload resources before the gate. A callback remains the only signal that counts a loss and starts a rebuild.
 **Alternatives:** Classifying all invalid buffers as removal could hide unrelated errors. Waiting longer cannot close the race between two reads.
 
-## Reference table scenic assemblies
+## #120 — Reference table scenic assemblies
 
 **Decision** Each reference manifest opts in to its fitted scenery with a named plastic style and an accent colour. The scene loader adds a miniature racing car, jet or robot on a cantilever, a loop marquee, shot guides and printed apron cards. Sky Deck also gets a suspended truss, cyan edge, rails and a marked landing strip on the actual 65 mm deck. The lower loop remains visible through the clear wing panels. Scope includes the single style entry on each reference table, the scene registration and geometry tests.
 
@@ -17623,7 +17627,7 @@ The cup changed layers with ordinary travel. At y 914 the inner orbit rail runs 
 
 ## #14 — Draw visibility for motion blur
 
-The playfield and FrameRenderer pair each ball draw with the corresponding
+**Decision** The playfield and FrameRenderer pair each ball draw with the corresponding
 motion sample before the main pass. The orientation mark shares the sphere's
 tag. When motion blur is active, the HDR intermediate stores that tag in alpha
 for visible ball fragments and positive view depth for opaque surroundings.
@@ -17632,17 +17636,17 @@ Post samples a ball only at an exact tag match. This conservatively excludes
 mixed silhouettes and glass from the moving image. The post pass restores
 opaque alpha. Probe captures and independent PBR uses keep their RGBA path.
 
-Shutter samples cannot paint a trail over a nearer surface. When reconstructing
+**Rationale** Shutter samples cannot paint a trail over a nearer surface. When reconstructing
 the background they also ignore a disc exit on foreground geometry. Without
 this last check a green panel beside a red ball tinted the visible half of the
 ball despite the panel itself remaining sharp.
 
-A separate depth buffer and a separate coverage pass would add memory and
+**Alternatives** A separate depth buffer and a separate coverage pass would add memory and
 resolve work on WebGL2. The intermediate's existing half-float alpha holds
 the small negative integer tags exactly on all backends. Unmasked synthetic
 inputs still support the original analytic projected-disc model.
 
-## Raked sign and rail illumination
+## #408 — Raked sign and rail illumination
 
 **Decision** Support the marquee above the rear loop and drive its warm lens material and side diffusers from the table's existing rear GI circuit. Add dark channels and bright steel collars below the raised runway rails. The circuit names are resolved via the same lamp id map as glTF geometry.
 
@@ -17652,20 +17656,20 @@ inputs still support the original analytic projected-disc model.
 
 ## #265 KP-123 — wgpu 31 and the DX12 compiler cache
 
-Pin wgpu and Naga to 31.0.0. The released wgpu-hal 31.0.0 source and the
+**Decision** Pin wgpu and Naga to 31.0.0. The released wgpu-hal 31.0.0 source and the
 locked 31.0.1 patch both define DX12 CompiledShader as an Arc of bytes
 (`src/dx12/mod.rs`, lines 1051–1058). The cache owns a copy of compiler
 output. No FXC blob reference count is shared between cache users
 (gfx-rs/wgpu#10805).
 
-Keep the #257 profiler test serialisation pending evidence from both
+**Rationale** Keep the #257 profiler test serialisation pending evidence from both
 diagnostic targets in contended and normal modes on WARP. Existing test
 assertions and GPU image thresholds remain in force. The renderer keeps
 the default texture view dimension, no custom hit group or new instance
 flags for inline ray queries, and the same native backend selection.
 The parking_lot feature is no longer exposed by wgpu.
 
-Both published egui-wgpu 0.37 and 0.38 require wgpu 30. A small local
+**Alternatives** Both published egui-wgpu 0.37 and 0.38 require wgpu 30. A small local
 compatibility patch to the existing binding keeps a single GPU type graph
 and leaves egui itself unchanged. Upstream source, licenses, changes and
 the removal condition are recorded in third_party/egui-wgpu/KHZ_PATCHES.md.
@@ -17848,7 +17852,7 @@ error/tolerance 0.89, including the unchanged gravity and 2 m/s checks.
 
 **Alternatives.** An app-only overlay would duplicate the geometry and leave exported bundles incomplete.
 
-## Physical apron information for every table
+## #124 — Physical apron information for every table
 
 **Decision.** Per the user's front-glass instruction and price request, bind
 both optional apron images from the validated snapshot on the table plane.
@@ -17899,7 +17903,7 @@ a load error, now reported directly by the parser on wasm32. Core text
 modules, binary validation, native parser features, the sandbox rejection
 tests and the adversarial corpus are unchanged.
 
-## Integrated reference table fixtures after #120–123 and #442
+## #123 — Integrated reference table fixtures after #120–123 and #442
 
 **Decision.** Retain the original pre-art, collider-only, per-node and complete
 bundle comparisons. Recompute their shipped inputs from the new layouts and
