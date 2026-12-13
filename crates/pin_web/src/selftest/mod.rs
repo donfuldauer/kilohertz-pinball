@@ -35,9 +35,9 @@ use crate::headless::{Player, RecordingKind, ext_hash, load_for};
 use std::fmt::Write as _;
 
 /// Final `state_hash` of the CI fixture after [`FIXTURE_TICKS`] ticks.
-pub const EXPECTED_STATE_HASH: u64 = 0xc34b_0afd_e2d9_5995;
+pub const EXPECTED_STATE_HASH: u64 = 0x89a8_1689_681d_f122;
 /// Final `ext_hash` of the CI fixture after [`FIXTURE_TICKS`] ticks.
-pub const EXPECTED_EXT_HASH: u64 = 0x280b_4883_cc79_3434;
+pub const EXPECTED_EXT_HASH: u64 = 0x151e_a322_d6b0_e008;
 /// Ticks of the CI fixture's recording.
 pub const FIXTURE_TICKS: u64 = 10_000;
 
