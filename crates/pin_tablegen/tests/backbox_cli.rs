@@ -533,11 +533,11 @@ fn build_source_reads_are_bounded() {
     // A bad palette colour is named.
     let t = std::fs::read_to_string(feature_lab_src().join("table.toml"))
         .unwrap()
-        .replacen("\"#1b263b\"", "\"#1b263\"", 1);
+        .replacen("\"#0b1635\"", "\"#0b163\"", 1);
     copy_tree(&feature_lab_src(), &src);
     std::fs::write(src.join("table.toml"), t).unwrap();
     let e = build_from(&src, &scratch("palette_out")).unwrap_err();
-    assert!(e.contains("#1b263"), "{e}");
+    assert!(e.contains("#0b163"), "{e}");
 }
 
 /// R11 / unit gate 5: random bytes as the `--backbox` file never panic the

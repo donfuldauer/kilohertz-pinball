@@ -17972,3 +17972,21 @@ original cases and bounds. The XL test additionally checks side
 against the instantaneous bat direction every tick within the bat
 length. Peak tip speed measured 24.2 m/s, maximum penetration 0.090 mm.
 Both suites passed, including the 375-case size/torque/tip grid.
+
+## Illustrated lens registration and Feature Lab integration checks
+
+**Decision.** Shade the printed dial and tick marks around the inserts so
+the luminous outline carries the exact lamp colour. Keep the existing 1 mm
+registration limit. Use the Feature Lab widebody gate position and current
+palette in the shared tablegen tests. Include playing instructions and the
+Rules & pricing shortcut in the three table guides.
+
+**Rationale.** A label covers part of a dial. A dial printed in the exact
+lamp colour shifted the apparent centre of the combo lamp by 3.5 mm in the
+independent overhead image. The palette corruption test was passing an
+unchanged file to the parser. The gate test was sampling the former standard
+body location 70 mm left of the working gate.
+
+**Alternatives.** Enlarging the alignment tolerance would accept genuine
+registration errors. Changing the original 470 mm test fixture would lose
+its coverage of a standard body next to the 540 mm widebody case.

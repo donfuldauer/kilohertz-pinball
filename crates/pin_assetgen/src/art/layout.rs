@@ -706,6 +706,9 @@ fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
     }
     let (x, y, r) = (x as i64, y as i64, libm::ceil(radius) as i64);
     let edge = mix(ink, WHITE, 112);
+    // The shaded metal dial and tick marks sit behind the lens. Reserve
+    // the full lamp colour for its luminous outline, even under a label.
+    let ink = mix(ink, BLACK, 72);
     for (off, color) in [(11, BLACK), (9, edge), (7, BLACK), (4, ink), (3, BLACK)] {
         img.circle(x, y, r + off, 0, color, 255);
     }
