@@ -65,7 +65,7 @@ color = "#ffffff"
         );
 
         // The digit 1 is a solid block in this kit, unlike the built-in.
-        let mut sheet = font_sheet(&FONT_5X7);
+        let mut sheet = font_sheet(FONT_5X7);
         let i = u32::from('1') - 32;
         for y in 0..7 {
             for x in 0..5 {
