@@ -182,13 +182,19 @@ def judge_soundness(v, t, skill, r):
 # The whole-game observation may span a second interval. A ball never may.
 CHECKPOINT = 600_000
 GAME_LIMIT = 2 * CHECKPOINT
+# A2's CLI uses the production 300 s detector. observe_balls removes drains
+# before observe_endless checks the remaining balls for age > 300000.
+# A drain at age 300001 never had a live observation beyond that threshold.
+FIRST_LONG_DRAIN = 300_002
 
 
 def duration_error(report):
     """Cross-check the continuous simulation's proof against the game and drain totals."""
     games = report["games"]
-    if (type(report["config"]["max_game_ticks"]) is not int or report["config"]["max_game_ticks"] != GAME_LIMIT
-            or report["config"]["games"] != len(games) or report["summary"]["games"] != len(games)):
+    cfg, summary = report["config"], report["summary"]
+    if (any(type(n) is not int for n in (cfg["max_game_ticks"], cfg["games"], summary["games"],
+                                         summary["ticks"], summary["balls"]))
+            or cfg["max_game_ticks"] != GAME_LIMIT or cfg["games"] != len(games) or summary["games"] != len(games)):
         return "unexpected game count or whole-game limit"
     dist = report["distributions"]
     if type(dist["ball_time_censored"]) is not int or dist["ball_time_censored"] != 0:
@@ -206,13 +212,23 @@ def duration_error(report):
         if type(i) is not int or i in proofs:
             return "invalid or duplicate checkpoint for game %s" % i
         proofs[i] = row
-    long_games = {f["game"] for f in report["findings"] if f["kind"] == "LongBall"}
-    drained = 0
+    long_games = set()
+    for finding in report["findings"]:
+        if finding["kind"] == "LongBall":
+            i, tick = finding["game"], finding["tick"]
+            if (type(i) is not int or not 0 <= i < len(games) or type(tick) is not int
+                    or not FIRST_LONG_DRAIN - 1 <= tick < games[i]["ticks"]):
+                return "invalid LongBall game or tick"
+            long_games.add(i)
+    if (longest >= FIRST_LONG_DRAIN) != bool(long_games):
+        return "longest ball inconsistent with LongBall findings"
+    drained = ticks = 0
     for i, g in enumerate(games):
         if (type(g["game"]) is not int or g["game"] != i or g["end"] != "game_over"
                 or type(g["ticks"]) is not int or not 0 < g["ticks"] <= GAME_LIMIT
                 or type(g["balls"]) is not int or g["balls"] < 1):
             return "invalid or incomplete game %d" % i
+        ticks += g["ticks"]
         drained += g["balls"]
         if g["ticks"] <= CHECKPOINT:
             continue
@@ -225,13 +241,15 @@ def duration_error(report):
                 or not 1 <= row["prior_drains"] <= g["balls"]
                 or (row["prior_drains"] == g["balls"] and g["ticks"] > CHECKPOINT + 5_000)
                 or not 0 < row["max_ball_ms"] <= longest
-                or (row["max_ball_ms"] > 300_000 and i not in long_games)
+                or (row["max_ball_ms"] >= FIRST_LONG_DRAIN) != (i in long_games)
                 or row["end_tick"] != g["ticks"] or row["end_hash"] != g["state_hash"]
                 or not re.fullmatch("[0-9a-f]{16}", row["end_hash"])):
             return "game %d invalid checkpoint, lifetime or terminal evidence" % i
     if proofs:
         return "checkpoint without extended game: %d" % min(proofs)
-    if drained != report["counters"]["balls_drained"] or drained != dist["ball_time_ms"]["count"]:
+    if ticks != summary["ticks"] or drained != summary["balls"]:
+        return "summary ticks or balls disagree with game totals"
+    if any(type(n) is not int or drained != n for n in (report["counters"]["balls_drained"], dist["ball_time_ms"]["count"])):
         return "drains and completed ball samples disagree"
     return None
 

@@ -30,7 +30,8 @@ def report(skill, games=1000, ticks=120_000):
         "schema": 1,
         "table": {"id": "t", "hash": "0000000000000001"},
         "config": {"games": games, "seed": 1, "skill": skill, "max_game_ticks": 1_200_000},
-        "summary": {"passed": True, "coverage_complete": True, "games": games},
+        "summary": {"passed": True, "coverage_complete": True, "games": games,
+                    "ticks": games * ticks, "balls": 3 * games},
         "findings": [],
         "coverage": {
             "never_hit": [],
@@ -370,7 +371,11 @@ class VerdictTest(unittest.TestCase):
     # fix-a2-longball: LongBall is reported, never failing; the ball kinds
     # still fail A2.1a.
     def test_long_ball_is_reported_not_failing(self):
-        self.out.reports[("apex_circuit", "expert")]["findings"].append(
+        r = self.out.reports[("apex_circuit", "expert")]
+        r["games"][450]["ticks"] = 360000
+        r["summary"]["ticks"] += 240000
+        r["distributions"]["ball_time_ms"]["max"] = 310000
+        r["findings"].append(
             {"kind": "LongBall", "subject": "newton_sw", "game": 450, "tick": 300075, "detail": "d"})
         rc, lines, vlines, rows = self.out.run()
         self.assertEqual(lines[-1], "GATE A2: PASS", "\n".join(lines))
@@ -394,8 +399,12 @@ class VerdictTest(unittest.TestCase):
             self.assertEqual(len([r for r in rows if r[1] == t and r[2].startswith("A2.1a long balls")]), 3)
 
     def test_endless_ball_still_fails_with_a_long_ball(self):
-        f = self.out.reports[("apex_circuit", "expert")]["findings"]
-        f.append({"kind": "LongBall", "subject": "x", "game": 1, "tick": 9, "detail": "d"})
+        r = self.out.reports[("apex_circuit", "expert")]
+        r["games"][1]["ticks"] = 360000
+        r["summary"]["ticks"] += 240000
+        r["distributions"]["ball_time_ms"]["max"] = 310000
+        f = r["findings"]
+        f.append({"kind": "LongBall", "subject": "x", "game": 1, "tick": 300075, "detail": "d"})
         f.append({"kind": "EndlessBall", "subject": "y", "game": 2, "tick": 9, "detail": "d"})
         rows = self.check_fail("apex_circuit", "A2.1a zero stuck/endless/escaped/non-finite balls [expert]")
         fail = [r for r in rows if r[0] == "FAIL"][0]
@@ -453,17 +462,20 @@ class VerdictTest(unittest.TestCase):
     def test_median_59s(self):
         for g in self.out.reports[("apex_circuit", "standard")]["games"]:
             g["ticks"] = 59_000
+        self.out.reports[("apex_circuit", "standard")]["summary"]["ticks"] = 1000 * 59_000
         self.check_fail("apex_circuit", "A2.3a")
 
     def test_median_361s(self):
         for g in self.out.reports[("apex_circuit", "standard")]["games"]:
             g["ticks"] = 361_000
+        self.out.reports[("apex_circuit", "standard")]["summary"]["ticks"] = 1000 * 361_000
         self.check_fail("apex_circuit", "A2.3a")
 
     def test_median_bounds_inclusive(self):
         for t, ticks in (("apex_circuit", 60_000), ("feature_lab", 360_000)):
             for g in self.out.reports[(t, "standard")]["games"]:
                 g["ticks"] = ticks
+            self.out.reports[(t, "standard")]["summary"]["ticks"] = 1000 * ticks
         rc, lines, _, _ = self.out.run()
         self.assertEqual((rc, lines[-1]), (0, "GATE A2: PASS"))
 
@@ -472,6 +484,7 @@ class VerdictTest(unittest.TestCase):
         # (an averaged median would be 60 s and pass).
         for g in self.out.reports[("sky_deck", "standard")]["games"]:
             g["ticks"] = 59_000 if g["game"] % 2 else 61_000
+        self.out.reports[("sky_deck", "standard")]["summary"]["ticks"] = 1000 * 60_000
         rows = self.check_fail("sky_deck", "A2.3a")
         self.assertTrue(any(r[3].startswith("59.0 s") for r in rows if r[0] == "FAIL"))
 
@@ -485,6 +498,7 @@ class VerdictTest(unittest.TestCase):
             r = self.out.reports[("sky_deck", run)]
             g = r["games"][1]
             g["ticks"] = 620000
+            r["summary"]["ticks"] += 500000
             r["distributions"]["ball_time_ms"]["max"] = 250000
             r["continuations"] = [dict(game=1, checkpoint_tick=600000, checkpoint_hash="1"*16,
                                         prior_drains=2, max_ball_ms=250000, end_tick=g["ticks"],
@@ -515,6 +529,7 @@ class VerdictTest(unittest.TestCase):
         r = self.out.reports[("sky_deck", "standard")]
         r["games"] = r["games"][:999]
         r["config"]["games"] = r["summary"]["games"] = 999
+        r["summary"].update(ticks=999 * 120000, balls=2997)
         r["counters"]["balls_drained"] = r["distributions"]["ball_time_ms"]["count"] = 2997
         # Recordings consistent with the 999-game soak (spread over 999).
         self.out.replay_games["sky_deck"] = replay_rows(r, 20)
@@ -615,8 +630,9 @@ class ContinuationTest(unittest.TestCase):
         self.mod = load_verdict_module()
         self.r = report("expert", games=2)
         self.r["games"][1]["ticks"] = 810702
+        self.r["summary"]["ticks"] = 930702
         self.r["distributions"]["ball_time_ms"]["max"] = 475291
-        self.r["findings"] = [{"kind": "LongBall", "game": 1}]
+        self.r["findings"] = [{"kind": "LongBall", "game": 1, "tick": 300106}]
         self.proof = {
             "game": 1, "checkpoint_tick": 600000, "checkpoint_hash": "05e61fc7b0dad79a",
             "prior_drains": 2, "max_ball_ms": 475291, "end_tick": 810702,
@@ -657,20 +673,36 @@ class ContinuationTest(unittest.TestCase):
         self.proof["prior_drains"] = 3
         for ticks, status in ((605000, "PASS"), (605001, "FAIL")):
             self.proof["end_tick"] = self.r["games"][1]["ticks"] = ticks
+            self.r["summary"]["ticks"] = 120000 + ticks
             self.check(status)
 
     def test_ball_and_game_limits(self):
         for ticks, status in ((1200000, "PASS"), (1200001, "FAIL")):
             self.proof["end_tick"] = self.r["games"][1]["ticks"] = ticks
+            self.r["summary"]["ticks"] = 120000 + ticks
             self.check(status)
         del self.r["continuations"]
         self.r["games"][1]["ticks"] = 600000
+        self.r["summary"]["ticks"] = 720000
         self.check("PASS")
         self.r["distributions"]["ball_time_ms"]["max"] = 600000
         self.check("FAIL")
 
+    def test_long_ball_requires_one_live_tick_beyond_the_threshold(self):
+        for age, status in ((1, "FAIL"), (300000, "FAIL"), (300001, "FAIL"), (300002, "PASS")):
+            self.proof["max_ball_ms"] = age
+            self.check(status)
+        self.r["findings"] = []
+        for age, status in ((300000, "PASS"), (300001, "PASS"), (300002, "FAIL")):
+            self.r["distributions"]["ball_time_ms"]["max"] = self.proof["max_ball_ms"] = age
+            self.check(status)
+
     def test_every_ball_drained_and_classified(self):
         for record, key, value in (
+                (self.r["summary"], "ticks", 930703),
+                (self.r["summary"], "balls", 5),
+                (self.r["findings"][0], "tick", 300000),
+                (self.r["findings"][0], "tick", 810702),
                 (self.r["config"], "max_game_ticks", 1800000),
                 (self.r["games"][0], "end", "start_timeout"),
                 (self.r["games"][1], "end", "max_ticks"),
