@@ -5,6 +5,7 @@
 use super::{IDENTITY, MaterialKind, VisualMesh, cross, lamp_parse_color, normalize, sub};
 use pin_core::{TableManifest, schema::parts::PartKind};
 mod cards;
+mod rails;
 mod toys;
 
 type Point = [f32; 3];
@@ -22,7 +23,11 @@ enum Model {
     Lab,
 }
 
-pub(super) fn append(table: &TableManifest, out: &mut Vec<VisualMesh>) {
+pub(super) fn append(
+    table: &TableManifest,
+    out: &mut Vec<VisualMesh>,
+    lookup: impl Fn(&str) -> Option<usize>,
+) {
     let (model, id) = match table.meta.id.as_str() {
         "apex_circuit" => (Model::Circuit, "scenery_apex_circuit"),
         "sky_deck" => (Model::Deck, "scenery_sky_deck"),
@@ -51,6 +56,8 @@ pub(super) fn append(table: &TableManifest, out: &mut Vec<VisualMesh>) {
     } else {
         kit.elevator();
     }
+    let rear = kit.rails(model);
+    kit.parts[AMBER].lamp = lookup(rear);
     out.extend(kit.parts);
 }
 
@@ -65,7 +72,7 @@ impl Kit {
             [0.94, 0.91, 0.79],
             paint,
             [0.04, 0.7, 1.0],
-            [1.0, 0.43, 0.022],
+            [1.0, 0.73, 0.38],
         ];
         Self {
             parts: std::array::from_fn(|i| {
@@ -82,7 +89,7 @@ impl Kit {
                     _ => 0.26,
                 };
                 if i == LENS || i == AMBER {
-                    material.emissive = colors[i].map(|v| v * 0.85);
+                    material.emissive = colors[i].map(|v| v * if i == AMBER { 1.85 } else { 0.85 });
                 }
                 VisualMesh {
                     name: format!("scenery_{i}"),
@@ -148,16 +155,16 @@ impl Kit {
         };
         let u = normalize(cross(dir, axis));
         let v = cross(dir, u);
-        let ring = |p: Point| -> [Point; 12] {
+        let ring = |p: Point| -> [Point; 10] {
             std::array::from_fn(|i| {
-                let (s, t) = (i as f32 * std::f32::consts::TAU / 12.).sin_cos();
+                let (s, t) = (i as f32 * std::f32::consts::TAU / 10.).sin_cos();
                 std::array::from_fn(|k| p[k] + r * (u[k] * t + v[k] * s))
             })
         };
         let mut l = ring(a);
         let h = ring(b);
-        for i in 0..12 {
-            let j = (i + 1) % 12;
+        for i in 0..10 {
+            let j = (i + 1) % 10;
             self.face(c, &[l[i], l[j], h[j], h[i]]);
         }
         self.face(c, &h);
@@ -284,11 +291,26 @@ impl Kit {
             let x = x + sign * 20.;
             for w in rails.windows(2) {
                 let (a, b) = (w[0], w[1]);
+                // Black channel under the rolled lip, with a narrow edge
+                // glint and a cast base at each support. Keep the glass
+                // between the rails open so the ball remains in view.
+                self.face(
+                    BLACK,
+                    &[
+                        [x - 3.5, a.0, a.1 - 9.],
+                        [x + 3.5, a.0, a.1 - 9.],
+                        [x + 3.5, b.0, b.1 - 9.],
+                        [x - 3.5, b.0, b.1 - 9.],
+                    ],
+                );
                 self.rod(STEEL, 2.4, [x, a.0, a.1], [x, b.0, b.1]);
                 self.rod(PAINT, 3., [x, a.0, a.1 - 7.], [x, b.0, b.1 - 7.]);
             }
             for &(y, z) in rails {
-                self.rod(STEEL, 2.8, [x, y, (z - 18.).max(30.)], [x, y, z + 2.]);
+                let foot = (z - 18.).max(30.);
+                self.block(BLACK, [x, y, foot - 1.], [9., 12., 2.]);
+                self.block(STEEL, [x, y, foot + 1.], [7., 10., 1.]);
+                self.rod(STEEL, 2.8, [x, y, foot], [x, y, z + 2.]);
                 self.rod(AMBER, 3., [x, y, z + 2.], [x, y, z + 5.]);
             }
         }
@@ -325,7 +347,14 @@ mod tests {
             (manifest!("feature_lab"), 0.584, 0.112),
         ] {
             let mut m = Vec::new();
-            append(&table, &mut m);
+            append(&table, &mut m, |name| {
+                table.lamps.iter().position(|l| l.id == name)
+            });
+            let lamp = m[AMBER].lamp.expect("marquee follows the existing GI lamp");
+            assert_eq!(
+                table.lamps[lamp].kind,
+                pin_core::schema::table::LampKind::Gi
+            );
             assert_eq!(m.len(), 6);
             let tris = m.iter().map(|v| v.indices.len() / 3).sum::<usize>();
             eprintln!("{}: {tris} scenic triangles", table.meta.id);
@@ -353,7 +382,11 @@ mod tests {
                         table.meta.id
                     );
                     // Keep the entire lower flipper sweep and the shooter free.
-                    assert!(x < width - 0.037);
+                    assert!(
+                        x < width - 0.037
+                            || (x >= width - 0.006 && z >= 0.036)
+                            || (y > 1.032 && z > 0.045)
+                    );
                     assert!(!(0.104..0.235).contains(&y));
                     if y < 0.100 {
                         assert!(z > 0.030);
@@ -371,10 +404,10 @@ mod tests {
             let mut custom = table.clone();
             custom.meta.id = "custom".into();
             let mut none = Vec::new();
-            append(&custom, &mut none);
+            append(&custom, &mut none, |_| None);
             assert!(none.is_empty());
             table.part_styles.retain(|s| !s.id.starts_with("scenery_"));
-            append(&table, &mut none);
+            append(&table, &mut none, |_| None);
             assert!(none.is_empty());
         }
     }

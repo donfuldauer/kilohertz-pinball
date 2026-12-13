@@ -17641,3 +17641,11 @@ A separate depth buffer and a separate coverage pass would add memory and
 resolve work on WebGL2. The intermediate's existing half-float alpha holds
 the small negative integer tags exactly on all backends. Unmasked synthetic
 inputs still support the original analytic projected-disc model.
+
+## Raked sign and rail illumination
+
+**Decision** Support the marquee above the rear loop and drive its warm lens material and side diffusers from the table's existing rear GI circuit. Add dark channels and bright steel collars below the raised runway rails. The circuit names are resolved via the same lamp id map as glTF geometry.
+
+**Rationale** At player height the bare gap below the speakers separated the artwork from the playfield, and the narrow ramp could disappear against the artwork. The new sign face leans towards the camera and stays above the loop. Tests check the physical GI binding, keep rail trim outside the shooter ball envelope and retain the six original batches. With ten-sided stock for the small round hardware, final counts are 4,860, 7,500 and 3,266 triangles respectively for Apex, Sky Deck and Feature Lab.
+
+**Alternatives** A new lamp id would require new rule, replay and kit bindings. A baked highlight alone would remain bright when the GI switches off.

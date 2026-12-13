@@ -58,8 +58,8 @@ use pin_render::reflections::{
 };
 use pin_render::topology::SurfaceRole;
 
-mod dressing;
 mod cabinet;
+mod dressing;
 mod finishes;
 mod room;
 
@@ -450,7 +450,9 @@ impl TableVisuals {
             }
             meshes.push(visual);
         }
-        dressing::append(&table.manifest, &mut meshes);
+        dressing::append(&table.manifest, &mut meshes, |id| {
+            lamp_of(id).map(|&(_, index)| usize::from(index))
+        });
         for f in &table.flippers {
             let p = f.base_position_mm.map(|v| v * 1.0e-3);
             for k in 0..3 {
