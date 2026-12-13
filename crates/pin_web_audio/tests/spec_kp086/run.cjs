@@ -102,7 +102,7 @@ async function digestMode(browser, origin) {
   out('module', shape);
   check(shape.imports === 0, 'wasm has no imports', shape.imports);
   const want = ['memory:memory'].concat(
-    ['cmd_buffer', 'free', 'new', 'register', 'render', 'stage', 'stat', 'submit', 'trigger'].map(
+    ['cmd_buffer', 'free', 'new', 'register', 'render', 'stage', 'stat', 'submit', 'tracks', 'trigger'].map(
       (n) => 'pwa_' + n + ':function',
     ),
   );
