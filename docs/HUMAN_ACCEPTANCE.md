@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1224
-- Run-log rows: 1386
+- Decision entries: 1232
+- Run-log rows: 1405
 
 ## 2. Blocked and open items
 
@@ -1278,6 +1278,14 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #123 KP-042: Feature Lab awards and lighting (docs/DECISIONS.md)
 - #121 KP-040: Flight scoring, pilot entry and the LCD (docs/DECISIONS.md)
 - #405 KP-173: Amendment to #239, forced loss waits for the queue (docs/DECISIONS.md)
+- #428 KP-182: Held cabinet buttons (docs/DECISIONS.md)
+- #443 KP-189: Feature Lab transfer through the orbit (docs/DECISIONS.md)
+- #14: Draw visibility for motion blur (docs/DECISIONS.md)
+- #265 KP-123: wgpu 31 and the DX12 compiler cache (docs/DECISIONS.md)
+- #217 KP-103: Mean cabinet plane and migration (CR-018) (docs/DECISIONS.md)
+- #420 KP-179: Loaded typography and rule values (docs/DECISIONS.md)
+- #442 KP-188: Generate the entrance before playfield parts (docs/DECISIONS.md)
+- #408 #415: Cabinet lighting for the player view (docs/DECISIONS.md)
 
 ## 4. D33 flags
 

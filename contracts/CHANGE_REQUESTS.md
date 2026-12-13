@@ -281,3 +281,13 @@ unchanged):
   stale lamp rollback. The listener needs an explicit generation.
 - Consumers include pin_audio, pin_app and tools/dof_bridge.
 - Existing installations keep v1 until the listener supports v2.
+
+### CR-020 — Flipper calibration on the reference physics profile
+
+- **Requested by** #277 / KP-128 for REQ-FEEL-001.
+- **Status** Open for the combined integration in #458. The owner authorized one PR covering the remaining work. CR-018 and CR-019 are integrated in 396c860c and 862a2a05 with callers on the same branch.
+- **Kind** Breaking for trajectory fixtures. All previous TOML keys, limits, units and schema versions remain valid. Explicit parameter values are preserved.
+- **Items** `physics_defaults.toml` and the corresponding `pin_core` default-value checks. Inertia becomes 0.000102 kg·m², power 3.0 N·m, return 0.05 N·m and rise time 10.2 ms.
+- **Rationale** The stroke and cradle measurements in DECISIONS.md for #277 depend on the calibrated profile and the position-dependent pull. Either change alone would require a separate set of short-lived replay baselines.
+- **Callers** Physics, simulation, desktop, web and their trajectory fixtures use the same profile. Existing recordings requiring exact former trajectories need the prior engine build.
+- **Verification** Independent desktop and browser self-tests measured the same new 10,000-tick state hash. The table illustration change in `pin_core/tests/kp010_tables.rs` only updates artwork assertions and leaves the schema intact.
