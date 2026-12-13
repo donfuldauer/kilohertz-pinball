@@ -316,3 +316,17 @@ unchanged):
 - **Rationale** A transparent aperture reveals the same physical ball on a surface pitched in the opposite direction. Orienting geometry rather than reversing gravity preserves normal play on every other surface.
 - **Consumers** Table generator and clearance, renderer, layer validation, native and web table loaders. Keep legacy decks level, above the main playfield, with the existing validation limits. The generator checks the window and travel envelope.
 - **Verification** Round-trip a legacy deck with no new keys and an opted-in sloped deck. Exercise surface heights, clearance and rolling direction on generated geometry.
+
+### Integration record for CR-018 through CR-023
+
+The owner authorized combined delivery through #458. The contract changes and dependent
+callers are isolated in commits within this branch. The final merge and checks govern
+acceptance of these requests.
+
+| Request | Contract evidence |
+|---|---|
+| CR-018 | 396c860c, cabinet point with body roll |
+| CR-019 | 862a2a05, optional session identity for telemetry |
+| CR-020 | c29e00c4 and baf5f9e7, measured flipper defaults and corresponding expectation |
+| CR-021 and CR-022 | a8369501, optional motor schema. ca30fb09 includes the public `MotorManifest::check()` validation wrapper and the physics and simulation consumers. |
+| CR-023 | d3bad1b6, signed deck pitch and window, with 579b2011 for direct Rust literals |

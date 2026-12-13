@@ -18317,7 +18317,7 @@ existing budgets.
 
 **Alternatives**. Removing games would reduce coverage. Increasing all runner timeouts would affect unrelated workflows.
 
-## Linux GPU test partitions (amends D40)
+## #458 — Linux GPU test partitions (amends D40)
 
 **Decision**. Use three disjoint nextest hash partitions for lavapipe on
 every event that runs the GPU suite. Keep the 45-minute cap per runner.
