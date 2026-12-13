@@ -402,6 +402,35 @@ fn simultaneous_deck_and_orbit_returns_clear_the_right_guards() {
     });
 }
 
+/// Standard 885 at tick 43200. A falling Glo-Ball strikes rolling steel
+/// before the guard. They wedged on the guide tip and the opposing bevel
+/// at (409.2, 544.9) and (436.2, 545.4) mm with both velocities zero.
+#[test]
+fn glancing_deck_drop_cannot_bridge_the_sling_guide() {
+    on_big_stack(|| {
+        // Earlier deflection alone still jammed with a small shift of
+        // the falling ball and 10 mm/s less horizontal steel speed.
+        for (dx, dy, dv) in [(0., 0., 0.), (-0.002, 0.001, -0.010)] {
+            let mut s = load();
+            let steel = launch_with_spin(
+                &mut s,
+                "standard_steel",
+                [0.37749052, 0.6388731, 0.0135],
+                [0.20085676 + dv, 0.008512025, 0.0],
+                [-0.63052034, 14.878278, -37.390606],
+            );
+            let glo = launch_with_spin(
+                &mut s,
+                "uv_globall",
+                [0.38884044 + dx, 0.7255121 + dy, 0.07235623],
+                [0.07431402, -1.2599139, -0.34132102],
+                [9.333613, 8.583342, 3.1657002],
+            );
+            assert_both_pass_the_sling(&mut s, [steel, glo]);
+        }
+    });
+}
+
 fn assert_both_pass_the_sling(s: &mut Simulation, balls: [pin_sim::BallHandle; 2]) {
     // Track each ball separately through the shoulder of the sling,
     // before either can disappear into the trough.
