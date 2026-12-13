@@ -345,6 +345,17 @@ pub fn vertex_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> 
 pub const MAX_OVERLAY_TABLE_LINES: usize = 8192;
 
 impl TableVisuals {
+    /// Actual apron prints, left (score) then right (instructions).
+    /// Both readers follow the table's selected image, including overrides.
+    #[must_use]
+    pub fn apron_cards(&self) -> [Option<&ImageData>; 2] {
+        ["img_apron_score", "img_apron_instructions"].map(|name| {
+            let mesh = self.meshes.iter().find(|mesh| mesh.name == name)?;
+            self.images.get(mesh.base_color_image?)
+        })
+    }
+
+
     /// Builds the visuals of `checked` (meshes from its glTF, displays from
     /// its snapshot).
     pub fn of(checked: &ValidatedTable) -> TableVisuals {
