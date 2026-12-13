@@ -1051,15 +1051,22 @@ Appendix F the table-design and visual rules these requirements point to.
 
 - **REQ-TBL-001** Apex Circuit, Sky Deck and Feature Lab are redesigned to the table-design rules
   of Appendix F and look like finished machines under REQ-VIEW, REQ-CAB and REQ-VIS. Each keeps
-  the features its §4 subphase (6.1, 6.2, 6.4) requires. The grey box keeps its geometry (it is
-  the Gate A1 reference) and gets the cabinet and both printed cards (F.3).
+  the features its §4 subphase (6.1, 6.2, 6.4) requires. The grey box keeps its Gate A1 reference
+  geometry except for a single 31 mm right outlane and its continuous feed to the trough.
+  It gets the cabinet and both printed cards (F.3).
   **Sky Deck elevation.** Sky Deck's upper acrylic playfield (§4, 6.2) is visibly raised inside the
   cabinet under the glass. In Standard and both three-quarter views the player can trace the
   elevated rim and locate the upper flipper relative to the lower lanes. Side views show the
   separation through supports, edge thickness and the lower surface visible beneath. Validate
   the projected deck against its physical height and play a transfer to the upper flipper and
   a return to the lower layer. Check continuity, clearance and that balls on different layers
-  never collide. Feature Lab's vertical game (§4, 6.4) remains in its backbox with its own feed.
+  never collide. At each bridge seam, drawn material faces must agree with the physical
+  rolling surface and rails. Verify both directions with single balls and simultaneous
+  contacts, including opposing and staggered same-direction approaches. On a continuous
+  surface, centres must stay at least one ball diameter apart within 1 mm. Each 1 ms step
+  may travel at most the greater endpoint speed times the step duration plus 1 mm for
+  contact correction. Confirm recovery onto the intended surface after impact.
+  Feature Lab's vertical game (§4, 6.4) remains in its backbox with its own feed.
   A display graphic cannot stand in for either playable assembly.
 - **REQ-TBL-002** A magnet is a visible, deliberate feature: it sits under a marked insert or a
   visible magnet cap, fires only when the rules arm it for a feature the player can see lit, and
