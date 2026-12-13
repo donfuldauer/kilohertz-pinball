@@ -242,11 +242,10 @@ fn f1_flippers_lanes_and_entrances() {
         470.0 - (rp.position[0] + rp.radius) >= D + 1.0,
         "right outlane"
     );
-    let guard_top = [63.87f32, 329.40];
-    let gap = ((guard_top[0] - lp.position[0]).powi(2) + (guard_top[1] - lp.position[1]).powi(2))
-        .sqrt()
-        - lp.radius;
-    assert!(gap >= D + 1.0, "left inlane mouth {gap}");
+    // Follow the entire authored guard, including the tip that deflects
+    // slow returns. The closest point can lie between its vertices.
+    let gap = distance(lp.position, 10) - lp.radius;
+    assert!(gap.is_finite() && gap >= D + 1.0, "left inlane mouth {gap}");
     // Entrances: the orbit lane, the ramp lane, the VUK mouth.
     assert!(l.lanes[0].width >= 40.0);
     assert!(l.ramps[0].entry_width >= 40.0);
