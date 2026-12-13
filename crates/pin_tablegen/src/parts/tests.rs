@@ -763,12 +763,12 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
             (177_136, 0x00ef_41ae_0aea_fc8e),
-            Some((22_612, 0x117a_c1c9_966a_d474)),
+            Some((23_118, 0x64cd_51f1_1dec_b94a)),
         ),
         (
             "sky_deck",
             (180_728, 0xcfbd_7cfd_4845_4d91),
-            Some((19_947, 0xe9f4_38b8_3e64_7f7e)),
+            Some((20_429, 0x9d1a_e9a0_b62d_8a0a)),
         ),
         // The bundle's table.toml also has the backbox's entries.
         ("feature_lab", (66_200, 0xe680_8a57_5951_003d), None),

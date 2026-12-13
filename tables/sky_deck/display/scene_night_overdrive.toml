@@ -1,50 +1,83 @@
-# 16:9 LCD. Skyline stripe and a single large score or instruction.
 schema_version = 1
+hardware = "modern"
 duration_ms = 3000
-repeat = false
-background = "#091532"
+background = "#050b24"
 
 [[layers]]
-kind = "rect"
+kind = "video"
+file = "media/sky_deck/mode.kpv"
 x = 0.0
 y = 0.0
 w = 1.0
-h = 0.045
-color = "#ae8cff"
-
-[[layers]]
-kind = "rect"
-x = 0.0
-y = 1.0
-valign = "bottom"
-w = 1.0
-h = 0.018
-color = "#ae8cff"
+h = 1.0
 
 [[layers]]
 kind = "text"
 text = "NIGHT OVERDRIVE"
-x = 0.5
-y = 0.19
-size = 0.14
-color = "#ae8cff"
-fade_in_ms = 140
+x = 0.785
+w = 0.386
+y = 0.238
+size = 0.046
+color = "#68efff"
+fade_in_ms = 110
 
 [[layers]]
 kind = "text"
 text = "2X DECK"
-x = 0.5
-y = 0.48
-size = 0.25
+x = 0.785
+w = 0.386
+y = 0.457
+size = 0.098
 color = "#ffffff"
-from = [0.5, 0.57]
-move_ms = 220
+from = [0.785, 0.526]
+move_ms = 190
 
 [[layers]]
 kind = "text"
-text = "CLEAR BANK FOR EXTRA BALL"
-x = 0.5
-y = 0.81
-size = 0.105
-color = "#ffcc66"
-start_ms = 230
+text = "CLEAR BANK"
+x = 0.785
+w = 0.386
+y = 0.608
+size = 0.069
+color = "#ffcf73"
+start_ms = 200
+
+[[layers]]
+kind = "text"
+text = "FOR EXTRA BALL"
+x = 0.785
+w = 0.386
+y = 0.701
+size = 0.049
+color = "#ffcf73"
+start_ms = 280
+
+[[layers]]
+kind = "text"
+text = "{score}"
+x = 0.785
+w = 0.386
+y = 0.794
+size = 0.059
+color = "#ffffff"
+start_ms = 360
+
+[[audio]]
+sound = "sfx_mode"
+track = 1
+gain = 0.64
+priority = 4
+
+[[audio]]
+sound = "sfx_pass"
+track = 2
+gain = 0.47
+start_ms = 360
+priority = 3
+
+[[audio]]
+sound = "sfx_award"
+track = 1
+gain = 0.45
+start_ms = 1460
+priority = 5

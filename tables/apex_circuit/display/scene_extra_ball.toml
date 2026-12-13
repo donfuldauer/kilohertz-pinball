@@ -1,24 +1,38 @@
 schema_version = 1
+hardware = "dmd"
 duration_ms = 2000
-background = "#091224"
+background = "#000000"
+
+[[layers]]
+kind = "video"
+file = "media/apex_circuit/award.kpv"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 1.0
 
 [[layers]]
 kind = "text"
 text = "EXTRA BALL"
-x = 0.5
-y = 0.34
-size = 0.44
-color = "#ffd040"
-from = [-0.6, 0.34]
-move_ms = 220
+x = 0.655
+y = 0.33
+size = 0.24
+color = "#ffffff"
+start_ms = 0
+fade_in_ms = 120
 
 [[layers]]
 kind = "text"
 text = "SHOOT AGAIN"
-x = 0.5
-y = 0.95
-valign = "bottom"
-size = 0.26
-color = "#ffffff"
-start_ms = 240
-blink_ms = 280
+x = 0.655
+y = 0.6799999999999999
+size = 0.24
+color = "#ffba67"
+start_ms = 145
+fade_in_ms = 120
+
+[[audio]]
+sound = "sfx_award"
+track = 1
+gain = 0.55
+priority = 2

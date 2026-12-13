@@ -1580,12 +1580,12 @@ mod art_tests {
         (
             "apex_circuit",
             "8afa1bdc19cb790fb3029c8757435258ed2804024cb2ef6efa1415946db8e518",
-            "93d69e22f7e39f9b7c6fb660a5eec496cbb2ec226bc3d8bc6205f9dfe4826e36",
+            "6d1b13f8492bec7668616d29e9551f519a6f0d719386085b4067a990a9b8a351",
         ),
         (
             "sky_deck",
             "7bb84c4400abcee72852d6287bdf73f2e02d6007ab4438caf79792737a5a9e3e",
-            "5bc8d21c1f48eb7882c78026a6ce4c825dc13cb1758cb12574069144eb6ef905",
+            "023cfce9580abccf5fa12a9d03cf3f9b748fae758a34fc5b4d4936bfefeb72bb",
         ),
         (
             "greybox",
@@ -1595,7 +1595,7 @@ mod art_tests {
         (
             "feature_lab",
             "2dcbf9ade9c353bac1bf3fb998856c61960ea70e05872de7a9ec5c73f25ee5d3",
-            "8b67ca1da8792e69f70aacdf74371ec38eea912d83772347284de6f2ea7a0082",
+            "472feb91b7a52b7937ef7faec14fb59feeb76c22a4f8a4750d6dc002f3be9cca",
         ),
     ];
 

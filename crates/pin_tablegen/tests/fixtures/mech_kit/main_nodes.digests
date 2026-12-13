@@ -58,7 +58,7 @@ mech_kit node 32 visual:flipper:lower_left#shaft 274d1cdba0a16a14
 mech_kit node 33 visual:flipper:lower_right a15ab9ff85c39ef7
 mech_kit node 34 visual:flipper:lower_right#rubber 45dc4c006758deac
 mech_kit node 35 visual:flipper:lower_right#shaft 3077d65cb9bee1b0
-apex_circuit table.toml 22612 117ac1c9966ad474
+apex_circuit table.toml 23118 64cd51f11decb94a
 apex_circuit node 0 floor 0187673fd508dc00
 apex_circuit node 1 decks[0] 0f71c30d151b8aae
 apex_circuit node 2 decks[1] 004083a97ce28cb2
@@ -159,7 +159,7 @@ apex_circuit node 96 visual:flipper:right_flipper#shaft b15e4bc7e29e61bf
 apex_circuit node 97 visual:flipper:left_upper f951179fa8f09027
 apex_circuit node 98 visual:flipper:left_upper#rubber c6b07b39aa427ab5
 apex_circuit node 99 visual:flipper:left_upper#shaft 8bdfc4097ed41e9b
-feature_lab table.toml 15192 d854857b270565d9
+feature_lab table.toml 15692 912c4e27bb4195b9
 feature_lab node 0 floor 98a9a0eceeb81b94
 feature_lab node 1 walls[0] 3b2d5f248fad212b
 feature_lab node 2 walls[1] 6a2bf67eb37efb34
@@ -288,7 +288,7 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 19947 e9f438b83e647f7e
+sky_deck table.toml 20429 9d1ae9a0b62d8a0a
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] 0e529ee9012cc3d6
 sky_deck node 2 decks[1] 1361ce29301c789f

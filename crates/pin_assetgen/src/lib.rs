@@ -44,6 +44,7 @@
 pub mod art;
 pub mod cli;
 pub mod fonts;
+pub mod media;
 pub mod rng;
 mod sha256;
 pub mod sounds;
@@ -463,14 +464,17 @@ pub fn generate_kit(meta: &TableMeta, out_dir: &Path) -> std::io::Result<KitMani
 /// maps onto its floor (REQ-VIS-003), and the cabinet art
 /// ([`art::CABINET_ART`]) is drawn with `table.effective_theme()` (its title
 /// and motif; [`generate_kit`] uses `meta.title` and the default motif).
-/// [`stable_ids`] are unchanged.
+/// [`stable_ids`] are unchanged. Explicitly opted-in scene reels are
+/// emitted separately by [`media::write_scene_media`].
 pub fn generate_kit_for_layout(
     meta: &TableMeta,
     layout: &pin_core::schema::LayoutManifest,
     table: &pin_core::schema::table::TableManifest,
     out_dir: &Path,
 ) -> std::io::Result<KitManifest> {
-    write_kit(meta, out_dir, Some((layout, table)))
+    let kit = write_kit(meta, out_dir, Some((layout, table)))?;
+    media::write_scene_media(table, out_dir)?;
+    Ok(kit)
 }
 
 fn write_kit(

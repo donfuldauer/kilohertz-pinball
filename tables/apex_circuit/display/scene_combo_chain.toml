@@ -1,24 +1,45 @@
-# Start scene of the "combo_chain" mode (the combo multiplier reached 2x on a ball).
 schema_version = 1
+hardware = "dmd"
 duration_ms = 2500
 background = "#000000"
 
 [[layers]]
+kind = "video"
+file = "media/apex_circuit/mode.kpv"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 1.0
+
+[[layers]]
 kind = "text"
 text = "COMBO CHAIN"
-x = 0.5
-y = 0.36
-size = 0.42
-color = "#40ff80"
-fade_in_ms = 200
+x = 0.655
+y = 0.33
+size = 0.24
+color = "#ffffff"
+start_ms = 0
+fade_in_ms = 120
 
 [[layers]]
 kind = "text"
 text = "2X SCORING"
-x = 0.5
-y = 0.97
-valign = "bottom"
-size = 0.25
-color = "#ffffff"
-start_ms = 300
-blink_ms = 250
+x = 0.655
+y = 0.6799999999999999
+size = 0.24
+color = "#ffba67"
+start_ms = 145
+fade_in_ms = 120
+
+[[audio]]
+sound = "sfx_mode"
+track = 1
+gain = 0.64
+priority = 4
+
+[[audio]]
+sound = "sfx_pass"
+track = 2
+gain = 0.47
+start_ms = 360
+priority = 3

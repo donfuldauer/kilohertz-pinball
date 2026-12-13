@@ -1,20 +1,38 @@
-# Feature Lab • end-of-ball readout
 schema_version = 1
+hardware = "dmd"
 duration_ms = 4000
-background = "#050a19"
+background = "#000000"
+
+[[layers]]
+kind = "video"
+file = "media/feature_lab/award.kpv"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 1.0
 
 [[layers]]
 kind = "text"
 text = "NEW RECORD"
-x = 0.5
-y = 0.29
-size = 0.40
-color = "#fff6cf"
+x = 0.655
+y = 0.33
+size = 0.24
+color = "#ffffff"
+start_ms = 0
+fade_in_ms = 120
 
 [[layers]]
 kind = "text"
-text = "ACTION ID {persist:player_id}"
-x = 0.5
-y = 0.76
-size = 0.27
-color = "#ffbd40"
+text = "ID {persist:player_id}"
+x = 0.655
+y = 0.6799999999999999
+size = 0.24
+color = "#ffba67"
+start_ms = 145
+fade_in_ms = 120
+
+[[audio]]
+sound = "sfx_award"
+track = 1
+gain = 0.55
+priority = 2

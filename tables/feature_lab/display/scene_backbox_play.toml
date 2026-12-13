@@ -1,43 +1,45 @@
 schema_version = 1
+hardware = "dmd"
 duration_ms = 3000
 background = "#000000"
 
 [[layers]]
-kind = "rect"
+kind = "video"
+file = "media/feature_lab/mode.kpv"
 x = 0.0
 y = 0.0
 w = 1.0
-h = 0.07
-color = "#40c0ff"
-blink_ms = 100
-
-[[layers]]
-kind = "rect"
-x = 0.0
-y = 1.0
-valign = "bottom"
-w = 1.0
-h = 0.07
-color = "#40c0ff"
-blink_ms = 100
+h = 1.0
 
 [[layers]]
 kind = "text"
 text = "BACKBOX"
-x = 0.5
-y = 0.34
-size = 0.45
+x = 0.655
+y = 0.33
+size = 0.24
 color = "#ffffff"
-from = [1.6, 0.34]
-move_ms = 400
+start_ms = 0
+fade_in_ms = 120
 
 [[layers]]
 kind = "text"
 text = "DRAIN +5K"
-x = 0.5
-y = 0.76
-size = 0.27
-color = "#40c0ff"
-start_ms = 400
-blink_ms = 450
-fade_out_ms = 400
+x = 0.655
+y = 0.6799999999999999
+size = 0.24
+color = "#ffba67"
+start_ms = 145
+fade_in_ms = 120
+
+[[audio]]
+sound = "sfx_mode"
+track = 1
+gain = 0.64
+priority = 4
+
+[[audio]]
+sound = "sfx_pass"
+track = 2
+gain = 0.47
+start_ms = 360
+priority = 3

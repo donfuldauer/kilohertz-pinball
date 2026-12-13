@@ -1,50 +1,59 @@
-# 16:9 LCD. Skyline stripe and a single large score or instruction.
 schema_version = 1
+hardware = "modern"
 duration_ms = 2700
-repeat = false
-background = "#091532"
+background = "#050b24"
 
 [[layers]]
-kind = "rect"
+kind = "video"
+file = "media/sky_deck/award.kpv"
 x = 0.0
 y = 0.0
 w = 1.0
-h = 0.045
-color = "#ffcc66"
-
-[[layers]]
-kind = "rect"
-x = 0.0
-y = 1.0
-valign = "bottom"
-w = 1.0
-h = 0.018
-color = "#ffcc66"
+h = 1.0
 
 [[layers]]
 kind = "text"
 text = "NEW HIGH SCORE"
-x = 0.5
-y = 0.19
-size = 0.14
-color = "#ffcc66"
-fade_in_ms = 140
+x = 0.785
+w = 0.386
+y = 0.238
+size = 0.049
+color = "#68efff"
+fade_in_ms = 110
 
 [[layers]]
 kind = "text"
 text = "{score}"
-x = 0.5
-y = 0.48
-size = 0.25
+x = 0.785
+w = 0.386
+y = 0.457
+size = 0.09
 color = "#ffffff"
-from = [0.5, 0.57]
-move_ms = 220
+from = [0.785, 0.526]
+move_ms = 190
 
 [[layers]]
 kind = "text"
-text = "ACTION  /  PILOT {persist:pilot}"
-x = 0.5
-y = 0.81
-size = 0.105
-color = "#ffcc66"
-start_ms = 230
+text = "PILOT {persist:pilot}"
+x = 0.785
+w = 0.386
+y = 0.649
+size = 0.059
+color = "#ffcf73"
+start_ms = 200
+
+[[layers]]
+kind = "text"
+text = "PRESS ACTION"
+x = 0.785
+w = 0.386
+y = 0.742
+size = 0.057
+color = "#ffcf73"
+start_ms = 280
+
+[[audio]]
+sound = "sfx_award"
+track = 1
+gain = 0.55
+priority = 2

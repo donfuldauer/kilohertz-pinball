@@ -124,6 +124,7 @@ pub fn build_bundle(
         seed: 0,
     };
     generate_kit(&meta, out_dir).expect("placeholder kit");
+    pin_assetgen::media::write_scene_media(&base, out_dir).expect("display media");
 }
 
 /// The `[[lamps]]` entry with `id` (panics when absent).

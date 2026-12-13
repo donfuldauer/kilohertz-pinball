@@ -1,24 +1,43 @@
-# Final score.
 schema_version = 1
+hardware = "dmd"
 duration_ms = 4000
 background = "#000000"
 
 [[layers]]
+kind = "video"
+file = "media/feature_lab/award.kpv"
+x = 0.0
+y = 0.0
+w = 1.0
+h = 1.0
+
+[[layers]]
 kind = "text"
 text = "GAME OVER"
-x = 0.5
-y = 0.38
-size = 0.43
-color = "#ff4040"
-fade_in_ms = 300
-fade_out_ms = 500
+x = 0.655
+y = 0.33
+size = 0.24
+color = "#ffffff"
+start_ms = 0
+fade_in_ms = 120
 
 [[layers]]
 kind = "text"
 text = "{score}"
-x = 0.5
-y = 0.97
-valign = "bottom"
-size = 0.25
-color = "#ffffff"
-start_ms = 600
+x = 0.655
+y = 0.6799999999999999
+size = 0.24
+color = "#ffba67"
+start_ms = 145
+fade_in_ms = 120
+
+[[audio]]
+action = "stop"
+track = 0
+fade_ms = 300
+
+[[audio]]
+sound = "sfx_final"
+track = 1
+gain = 0.64
+priority = 6
