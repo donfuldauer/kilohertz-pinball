@@ -28,6 +28,7 @@ on:
       - "scripts/human_acceptance.py"
       - "scripts/tests/**"
       - "scripts/real_shots/**"
+      - "scripts/windows_gpu/**"
       - "tables/**"
       - "tools/dof_bridge/**"
       - "crates/pin_app/**"
