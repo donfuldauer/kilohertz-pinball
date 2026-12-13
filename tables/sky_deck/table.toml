@@ -2,7 +2,7 @@
 # A two-level table on a standard-body playfield (514 x 1070 mm): the main
 # deck (layer 0, z 0), a clear-acrylic upper deck (layer 1, z 65 mm) with
 # its own flipper and a 3-bank of drop targets, a centre VUK that lifts the
-# ball onto the upper deck, a left wireform ramp (layer 2) ending in the Sky
+# ball onto the upper deck, a left wireform ramp (layer 1) ending in the Sky
 # Bridge (a diverter that sends the ball onto the upper deck), a captive
 # Newton ball ("Reactor Core" guard) and an upper-left wrap-around loop.
 # Lengths mm, angles degrees. Build: tables/sky_deck/build.sh <out_dir>
@@ -153,14 +153,14 @@ layer = 0
 position = [175.0, 525.0, 0.0]
 radius = 16.0
 
-# On the wire (layer 2) near its top, before the landing (common to both
+# On the wire (layer 1) near its top, before the landing (common to both
 # diverter positions): z is the ball-centre height there (rails ~63.7 mm +
 # 11.8 mm) minus the 13.5 mm the loader adds.
 [[switches]]
 id = "ramp_made"
 number = 26
 kind = "opto"
-layer = 2
+layer = 1
 position = [175.0, 885.0, 62.0]
 radius = 10.0
 
@@ -296,40 +296,41 @@ eos_angle_fraction = 0.92
 shape = { type = "StraightCapsule", length = 52.0, base_radius = 9.0, tip_radius = 5.5 }
 staging = { type = "DedicatedButton", input = "right_upper" }
 
-# --- Left wireform ramp (layer 2) ----------------------------------------------
+# --- Left wireform ramp (layer 1) ----------------------------------------------
 
 # Climbs straight up the left of centre (x = 175) from the entry lane
 # (layout.toml) to the landing at the deck height. Point heights are the
 # rails' height: with the 13 mm gauge a 27 mm ball rides 11.8 mm above them
 # (contact 29 degrees from vertical). The rails start 6 mm below the
-# playfield and rise through the layer-2 floor of the entry lane (they reach
+# playfield and rise through the layer-1 floor of the entry lane (they reach
 # a floor-rolling ball's contact height, 1.8 mm, at y ~627). The last two
 # points (66.3, 66.7 mm), level over the landing, put the ball centre at the
 # landing's rest height (65 + 13.5 mm).
 [[splines]]
 id = "ramp_wire"
 kind = "wireform"
-layer = 2
+layer = 1
 gauge = 13.0
 points = [[175.0, 560.0, -6.0], [175.0, 615.0, 0.0], [175.0, 670.0, 8.0], [175.0, 725.0, 20.0], [175.0, 780.0, 36.0], [175.0, 835.0, 51.0], [175.0, 870.0, 61.0], [175.0, 900.0, 66.3], [175.0, 925.0, 66.7]]
 
-# Side rails of the wire (layer 2, wall_height walls whose bottom edge runs
+# Side rails of the wire (layer 1, wall_height walls whose bottom edge runs
 # 6 mm below the rails), 0.5 mm inside the entry lane's walls (x 155.5 and
 # 194.5; #279, REQ-VIS-006: on the walls' line they passed over them in
-# plan).
+# plan). Just above the entry, bring the left rail in by 2 mm at y 655
+# and 680 to centre descending shots before they reach the left sling.
 [[splines]]
 id = "ramp_side_left"
 kind = "guide"
-layer = 2
-points = [[155.5, 530.0, -12.0], [155.5, 555.0, -12.0], [155.5, 580.0, -9.8], [155.5, 605.0, -7.1], [155.5, 630.0, -3.8], [155.5, 655.0, -0.2], [155.5, 680.0, 4.2], [155.5, 705.0, 9.6], [155.5, 730.0, 15.5], [155.5, 755.0, 22.7], [155.5, 780.0, 30.0], [155.5, 805.0, 36.8], [155.5, 830.0, 43.6], [155.5, 855.0, 50.7], [155.5, 880.0, 56.8], [155.5, 905.0, 60.4]]
+layer = 1
+points = [[155.5, 530.0, -12.0], [155.5, 555.0, -12.0], [155.5, 580.0, -9.8], [155.5, 605.0, -7.1], [155.5, 630.0, -3.8], [157.5, 655.0, -0.2], [157.5, 680.0, 4.2], [155.5, 705.0, 9.6], [155.5, 730.0, 15.5], [155.5, 755.0, 22.7], [155.5, 780.0, 30.0], [155.5, 805.0, 36.8], [155.5, 830.0, 43.6], [155.5, 855.0, 50.7], [155.5, 880.0, 56.8], [155.5, 905.0, 60.4]]
 
 [[splines]]
 id = "ramp_side_right"
 kind = "guide"
-layer = 2
+layer = 1
 points = [[194.5, 530.0, -12.0], [194.5, 555.0, -12.0], [194.5, 580.0, -9.8], [194.5, 605.0, -7.1], [194.5, 630.0, -3.8], [194.5, 655.0, -0.2], [194.5, 680.0, 4.2], [194.5, 705.0, 9.6], [194.5, 730.0, 15.5], [194.5, 755.0, 22.7], [194.5, 780.0, 30.0], [194.5, 805.0, 36.8], [194.5, 830.0, 43.6], [194.5, 855.0, 50.7], [194.5, 880.0, 56.8], [194.5, 905.0, 60.4]]
 
-# Landing rails (layer 2, on the landing surface at z 65). Left side and
+# Landing rails (layer 1, on the landing surface at z 65). Left side and
 # top closed; the right side opens onto the Sky Bridge above y 930. #279
 # (Gate A2): the wire's rail ends (y 925, z 66.7, 1.7 mm above the
 # landing) can stop a slow ball coming back down the landing with its
@@ -343,34 +344,34 @@ points = [[194.5, 530.0, -12.0], [194.5, 555.0, -12.0], [194.5, 580.0, -9.8], [1
 [[splines]]
 id = "landing_left"
 kind = "guide"
-layer = 2
+layer = 1
 points = [[155.0, 905.0, 65.0], [157.0, 925.0, 65.0], [157.0, 975.0, 65.0]]
 
 [[splines]]
 id = "landing_top"
 kind = "guide"
-layer = 2
-points = [[158.0, 1000.0, 65.0], [181.0, 1000.0, 65.0], [204.0, 1000.0, 65.0]]
+layer = 1
+points = [[158.0, 1000.0, 65.0], [181.5, 1000.0, 65.0], [205.0, 1000.0, 65.0]]
 
 [[splines]]
 id = "landing_right"
 kind = "guide"
-layer = 2
+layer = 1
 points = [[195.0, 905.0, 65.0], [195.0, 917.5, 65.0], [195.0, 930.0, 65.0]]
 
-# Sky Bridge rails: the lower one falls 18 mm towards the deck, so a slow
+# Sky Bridge rails: the lower one falls 15 mm towards the deck, so a slow
 # ball on the bridge rolls on onto the deck instead of resting on it.
 [[splines]]
 id = "bridge_rail_lower"
 kind = "guide"
-layer = 2
-points = [[195.0, 930.0, 65.0], [234.5, 921.0, 65.0], [274.0, 912.0, 65.0]]
+layer = 1
+points = [[195.0, 930.0, 65.0], [205.0, 927.0, 65.0], [227.5, 921.0, 65.0], [250.0, 915.0, 65.0]]
 
 [[splines]]
 id = "bridge_rail_upper"
 kind = "guide"
-layer = 2
-points = [[204.0, 1000.0, 65.0], [239.0, 1000.0, 65.0], [274.0, 1000.0, 65.0]]
+layer = 1
+points = [[205.0, 1000.0, 65.0], [227.5, 1000.0, 65.0], [250.0, 1000.0, 65.0]]
 
 # --- Upper-deck rails (layer 1, on the deck surface at z = 65) ---------------
 
@@ -410,7 +411,7 @@ kind = "guide"
 layer = 1
 points = [[465.0, 860.0, 65.0], [456.0, 836.0, 65.0], [447.0, 812.0, 65.0]]
 
-# Deck funnel: from the left rail down to the right, ending 38 mm (more than
+# Deck funnel: from the left rail down to the right, ending 43 mm (more than
 # a ball) left of the resting flipper's tip. A ball that passes the flipper
 # goes through that gap to the deck's lower edge: the acrylic return funnel
 # (transition `deck_return`).
@@ -418,80 +419,78 @@ points = [[465.0, 860.0, 65.0], [456.0, 836.0, 65.0], [447.0, 812.0, 65.0]]
 id = "deck_funnel"
 kind = "guide"
 layer = 1
-points = [[250.0, 880.0, 65.0], [302.5, 838.5, 65.0], [355.0, 797.0, 65.0]]
+points = [[250.0, 880.0, 65.0], [299.5, 841.0, 65.0], [349.0, 802.0, 65.0]]
 
 # --- Layer transitions -------------------------------------------------------------
 
-# Sky Bridge onto the upper deck (2 -> 1), inside the deck's outline.
-[[layer_transitions]]
-id = "bridge_exit"
-from_layer = 2
-to_layer = 1
-zone = { min = [253.0, 905.0, 55.0], max = [274.0, 1005.0, 140.0] }
+# The generated ramp entry lifts a rolling ball into layer 1. The wire,
+# landing, bridge and upper playfield remain on that layer throughout.
+# Opposing balls can meet anywhere along the path, including at either
+# end of the bridge. There is no change of layer under a contact.
 
-# A layer-2 ball rolling back down the wire past the entry zone returns to
+# A layer-1 ball rolling back down the wire past the entry zone returns to
 # layer 0 in the entry lane (below the generated entry zone y 560..600).
 [[layer_transitions]]
 id = "ramp_fallback"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [140.0, 340.0, -50.0], max = [210.0, 539.0, 150.0] }
 
 # Catch zones beside the wire (from the entry lane to the side rails' end):
-# a layer-2 ball outside the side rails returns to layer 0 at once.
+# a layer-1 ball outside the side rails returns to layer 0 at once.
 [[layer_transitions]]
 id = "ramp_catch_left"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [90.0, 540.0, -50.0], max = [153.0, 880.0, 200.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_right"
-from_layer = 2
+from_layer = 1
 to_layer = 0
-zone = { min = [197.0, 540.0, -50.0], max = [260.0, 880.0, 200.0] }
+zone = { min = [197.0, 540.0, -50.0], max = [239.9, 880.0, 200.0] }
 
 # Below the floor and the wire (x 153..197, y 540..880, z under 9 mm), in
 # parts around the generated entry zone (x 155..195, y 560..~600, z -6..20),
 # which a 2 -> 0 zone may not overlap: 1 mm clear of it on every side.
 [[layer_transitions]]
 id = "ramp_catch_below_mouth"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 540.0, -50.0], max = [197.0, 559.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 601.0, -50.0], max = [197.0, 880.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_side_left"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 540.0, -50.0], max = [154.0, 880.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_side_right"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [196.0, 540.0, -50.0], max = [197.0, 880.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_under"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 540.0, -50.0], max = [197.0, 880.0, -7.0] }
 
-# Below the top of the wire, the landing and the bridge: a layer-2 ball that
+# Below the top of the wire and its landing: a layer-1 ball that
 # falls off them (ball centre under 40 mm; on the wire there it is above
 # 68 mm) returns to layer 0.
 [[layer_transitions]]
 id = "landing_catch"
-from_layer = 2
+from_layer = 1
 to_layer = 0
-zone = { min = [120.0, 881.0, -50.0], max = [280.0, 1030.0, 40.0] }
+zone = { min = [120.0, 881.0, -50.0], max = [189.9, 1030.0, 40.0] }
 
 # The acrylic return funnel: over the upper deck's lower edge (y 770) back to
 # the main deck. Every ball that leaves the deck flipper's area through the
@@ -501,16 +500,6 @@ id = "deck_return"
 from_layer = 1
 to_layer = 0
 zone = { min = [240.0, 690.0, -50.0], max = [475.0, 769.0, 200.0] }
-
-# A reverse trip through the bridge opening must land on the bridge.
-# Without this catch an upper-flipper shot leaves the deck in midair and
-# flies over the main playfield's guides. Keep 4 mm between the zones so
-# a stationary ball cannot bounce between layers.
-[[layer_transitions]]
-id = "bridge_return"
-from_layer = 1
-to_layer = 2
-zone = { min = [190.0, 915.0, 55.0], max = [249.0, 1002.0, 140.0] }
 
 # Safety exits on the railed edges.
 [[layer_transitions]]
@@ -673,7 +662,7 @@ kind = "guide"
 layer = 1
 points = [[374.0, 1002.3, 65.0], [364.0, 1021.15, 65.0], [354.0, 1040.0, 65.0]]
 
-# Sky Bridge Diverter (on the landing, layer 2). The engine binds a
+# Sky Bridge Diverter (on the landing, layer 1). The engine binds a
 # diverter's colliders by glTF node name (`bridge_diverter` /
 # `bridge_diverter.on` / `.off`), which pin_tablegen cannot name; the
 # physical blade is the kickback `bridge_blade` on the same coil
@@ -684,10 +673,10 @@ id = "bridge_diverter"
 kind = "diverter"
 coil = "bridge_coil"
 position = [175.0, 950.0, 65.0]
-layer = 2
+layer = 1
 
 # The Sky Bridge Diverter's blade: a 50 mm x 12 mm rubber blade on the
-# landing (layer 2, z 65) that slides 50 mm along 315 degrees. Retracted
+# landing (layer 1, z 65) that slides 50 mm along 315 degrees. Retracted
 # (coil off) it sits up and left of the ball's path up the landing (x
 # 161.5..188.5); held out (coil on) its face crosses the path at 45 degrees
 # and turns a ball coming up the landing to the right, onto the Sky Bridge.
@@ -699,7 +688,7 @@ kind = "kickback"
 coil = "bridge_coil"
 position = [132.4, 1004.6, 65.0]
 angle_deg = 315.0
-layer = 2
+layer = 1
 length = 50.0
 thickness = 12.0
 height = 25.0

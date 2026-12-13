@@ -204,11 +204,17 @@ fn sky_bridge_opens_for_exactly_8000_ticks_and_ignores_presses() {
     });
 }
 
-/// Shoots the served ball up the left ramp's entry lane at `speed` m/s;
-/// returns the layers it visited (bit per layer) before it drained or the
-/// run ended, and whether it ended on layer 1 at some point after the
-/// landing.
-fn ramp_shot(s: &mut Simulation, speed: f32) -> u8 {
+// All elevated surfaces share a collision layer. Track the actual route
+// at deck height, including the return down the wire after a closed shot.
+#[derive(Default, Debug)]
+struct Route {
+    landing: Option<u64>,
+    bridge: Option<u64>,
+    deck: Option<u64>,
+    rollback: Option<u64>,
+}
+
+fn ramp_shot(s: &mut Simulation, speed: f32) -> Route {
     let h = only_ball(s);
     let mut b = s.ball(h).unwrap();
     b.position_m = sky_deck_support::mm(175.0, 480.0);
@@ -216,29 +222,54 @@ fn ramp_shot(s: &mut Simulation, speed: f32) -> u8 {
     b.angular_velocity_rad_s = [-speed / 0.0135, 0.0, 0.0];
     b.layer = 0;
     assert!(s.set_ball_state(h, &b));
-    let mut seen = 0u8;
-    for _ in 0..3000 {
+    let mut route = Route::default();
+    for t in 1..=3000 {
         s.advance(1);
-        match s.ball(h) {
-            Some(b) => seen |= 1 << b.layer,
-            None => break,
+        let Some(b) = s.ball(h) else { break };
+        if b.layer == 0 {
+            if route.landing.is_some() {
+                break;
+            }
+            continue;
+        }
+        assert_eq!(b.layer, 1);
+        let [x, y, z] = b.position_m;
+        if y >= 0.926 && z >= 0.065 {
+            if x < 0.205 {
+                route.landing.get_or_insert(t);
+            } else if x < 0.250 {
+                route.bridge.get_or_insert(t);
+            } else {
+                route.deck.get_or_insert(t);
+            }
+        }
+        if route.landing.is_some()
+            && y < 0.880
+            && (0.155..0.195).contains(&x)
+            && b.velocity_m_s[1] < 0.0
+        {
+            route.rollback.get_or_insert(t);
         }
     }
-    seen
+    route
 }
 
 #[test]
 fn sky_bridge_routes_ramp_balls_by_diverter_position() {
     on_big_stack(|| {
         for speed in [2.2f32, 2.6, 3.0] {
-            // Closed: up the ramp (layer 2), back down to the main deck,
+            // Closed: up the ramp, back down to the main deck,
             // never on the upper deck.
             let mut s = load();
             s.advance(10);
             start_game(&mut s);
             let made = s.switch_hits("ramp_made").unwrap();
-            let seen = ramp_shot(&mut s, speed);
-            assert_eq!(seen & 0b110, 0b100, "closed, {speed} m/s: layers {seen:b}");
+            let r = ramp_shot(&mut s, speed);
+            assert!(
+                matches!((r.landing, r.rollback, r.bridge, r.deck),
+                (Some(a), Some(b), None, None) if a < b),
+                "closed, {speed} m/s: {r:?}"
+            );
             assert!(s.switch_hits("ramp_made").unwrap() > made, "ramp made");
             assert_eq!(layers(&s), [0], "back on the main deck");
             // Open: over the Sky Bridge onto the upper deck.
@@ -249,8 +280,12 @@ fn sky_bridge_routes_ramp_balls_by_diverter_position() {
             s.advance(100);
             assert_eq!(s.persist(key::BRIDGE), 1);
             let made = s.switch_hits("ramp_made").unwrap();
-            let seen = ramp_shot(&mut s, speed);
-            assert_eq!(seen & 0b110, 0b110, "open, {speed} m/s: layers {seen:b}");
+            let r = ramp_shot(&mut s, speed);
+            assert!(
+                matches!((r.landing, r.bridge, r.deck),
+                (Some(a), Some(b), Some(c)) if a < b && b < c),
+                "open, {speed} m/s: {r:?}"
+            );
             assert!(s.switch_hits("ramp_made").unwrap() > made, "ramp made");
             healthy(&s);
         }

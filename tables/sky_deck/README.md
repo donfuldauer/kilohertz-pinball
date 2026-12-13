@@ -13,13 +13,18 @@ with a 514 × 1070 mm main playfield.
   rails, and the acrylic return funnel (the gap beside the flipper's tip
   and the transition over the deck's lower edge) that puts every deck ball
   back on the main deck.
-* **Left ramp** (wireform, layer 2) up to a landing at the deck height with
+* **Left ramp** (wireform, layer 1) up to a landing at the deck height with
   the **Sky Bridge Diverter**: open, its blade turns the ball onto the Sky
   Bridge and the upper deck; closed, the ball stops at the landing's top
   rail and rolls back down the ramp to the main deck. Every switch of the
-  ramp (`ramp_entry`, `ramp_made`) is before the fork.
+  ramp (`ramp_entry`, `ramp_made`) is before the fork. The ramp, landing,
+  bridge and upper deck share a collision layer so balls approaching from
+  opposite directions meet on the rail or bridge. Balls on the main deck
+  can pass underneath independently. The left guide bends in by 2 mm
+  just above the entry to steer descending shots towards the left bat.
 
-The right return runs single file between the back of the sling and the
+The outer guard turns parallel to the right return 41 mm above its entrance.
+The return runs single file between the back of the sling and the
 outlane divider. The channel widens from 30 to 32 mm as it feeds the bat,
 so two balls cannot form an arch in a narrowing throat. At the left orbit,
 the inner and outer screens follow the backs of the rolling rails. Each

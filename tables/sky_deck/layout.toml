@@ -92,7 +92,7 @@ material = "wood"
 points = [[202.0, 640.0], [257.0, 725.0], [312.0, 640.0]]
 material = "wood"
 
-# --- Left ramp (wireform `ramp_wire`, layer 2) -------------------------------
+# --- Left ramp (wireform `ramp_wire`, layer 1) -------------------------------
 
 # Entry lane x 155..195 (the wire on its axis, x 175). The right wall
 # carries a funnel that turns balls coming up-left from the right flipper
@@ -114,31 +114,31 @@ material = "wood"
 points = [[230.0, 460.0], [195.0, 515.0], [195.0, 620.0]]
 material = "wood"
 
-# Layer-2 floor of the entry lane (z 0.1 mm, the playfield height): a ball
+# Layer-1 floor of the entry lane (z 0.1 mm, the playfield height): a ball
 # promoted in the entry zone rolls on it until the rails rise to its
 # contact height (y ~627). It lies between the side rails (x 155.5..194.5),
 # inside the lane walls (#279: it reached x 153..197, over them).
 [[decks]]
-layer = 2
+layer = 1
 z = 0.1
 outline = [[155.5, 525.0], [194.5, 525.0], [194.5, 657.5], [155.5, 657.5]]
 material = "wood"
 
-# The ramp's landing and the Sky Bridge (layer 2, z 65 mm, the deck
+# The ramp's landing and the Sky Bridge (layer 1, z 65 mm, the deck
 # height). The landing starts 1 mm past the wire's level end (y 925), so no
 # rail end sticks up through it (a ball resting against one would stay
 # there); a ball rolling back down rides the rails from their end on, and
 # one beside them drops off the landing's lower edge to the main deck
-# (`landing_catch`). The bridge
-# runs right from it to the upper deck's left edge (x 250), where the
-# transition `bridge_exit` hands the ball to layer 1. The Sky Bridge
+# (`landing_catch`). At x 205 the landing meets the left extension of the
+# upper deck. The two acrylic surfaces share an edge at z 65 and one
+# collision layer across the entire bridge. The Sky Bridge
 # Diverter's blade (mech `bridge_blade`) turns a ball coming up the landing
 # onto the bridge; without it the ball stops at the landing's top rail and
 # rolls back down the wire to the main deck (table.toml).
 [[decks]]
-layer = 2
+layer = 1
 z = 65.0
-outline = [[150.0, 926.0], [186.0, 926.0], [186.0, 910.0], [274.0, 910.0], [274.0, 1002.0], [150.0, 1002.0]]
+outline = [[150.0, 926.0], [186.0, 926.0], [186.0, 910.0], [205.0, 910.0], [205.0, 1002.0], [150.0, 1002.0]]
 material = "acrylic"
 
 # --- Upper deck (layer 1, z 65 mm, clear acrylic) ------------------------------
@@ -152,7 +152,7 @@ material = "acrylic"
 [[decks]]
 layer = 1
 z = 65.0
-outline = [[250.0, 770.0], [465.0, 770.0], [465.0, 1040.0], [268.0, 1040.0], [250.0, 1002.0]]
+outline = [[250.0, 770.0], [465.0, 770.0], [465.0, 1040.0], [268.0, 1040.0], [250.0, 1002.0], [205.0, 1002.0], [205.0, 910.0], [250.0, 910.0]]
 material = "acrylic"
 
 # --- Upper-left loop (wrap-around orbit) -----------------------------------------
@@ -188,7 +188,7 @@ material = "wood"
 # End the orbit guard directly above the outlane divider. Keep a 32 mm
 # opening for the outlane and a 32 mm lane leading down to the right bat.
 [[walls]]
-points = [[470.0, 580.0], [439.0, 522.0]]
+points = [[470.0, 634.0], [439.0, 576.0], [439.0, 522.0]]
 material = "wood"
 
 [[posts]]
@@ -261,7 +261,7 @@ material = "wood"
 # the wider funnel so two balls approaching together cannot bridge the
 # converging guides. A forward orbit feeds the right inlane.
 [[walls]]
-points = [[400.0, 535.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
+points = [[409.0, 535.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"
 
 # Acrylic lip behind the orbit's outer steel guide. The rail still carries
