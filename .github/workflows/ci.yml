@@ -113,7 +113,7 @@ jobs:
                 # DOF bridge: its own tree.
                 case "$f" in
                   crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
-                  crates/pin_tablegen/* | crates/pin_assetgen/* | tables/*) gpu=true ;;
+                  crates/pin_tablegen/* | crates/pin_assetgen/* | scripts/real_shots/* | tables/*) gpu=true ;;
                 esac
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;
@@ -343,6 +343,12 @@ jobs:
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.gpu == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # Each Linux partition sets only its own output. The aggregate checks
+    # that exactly one partition ran the real_flipper::single_stroke exporter.
+    outputs:
+      trace1: ${{ steps.trace.outputs.trace1 }}
+      trace2: ${{ steps.trace.outputs.trace2 }}
+      trace3: ${{ steps.trace.outputs.trace3 }}
     strategy:
       fail-fast: false
       matrix:
@@ -451,25 +457,33 @@ jobs:
           if [ "$nextest" != "$NEXTEST_VERSION" ]; then
             echo "::error::cargo-nextest $nextest, expected exactly $NEXTEST_VERSION"; exit 1
           fi
+          export BAT_TRACE="$RUNNER_TEMP/single-stroke.tsv"
+          test ! -e "$BAT_TRACE"
           xvfb-run -a cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}
 
-      # The unfiltered job above retains every partition. Reuse its binaries
-      # on one Linux leg to verify the Rust exporter against the Python reader.
       - name: Check the real-shot trace contract
-        if: runner.os == 'Linux' && matrix.shard == '1/3'
+        id: trace
+        if: runner.os == 'Linux'
         shell: bash
+        env:
+          PARTITION: ${{ matrix.shard }}
         run: |
-          export BAT_TRACE="$RUNNER_TEMP/single-stroke.tsv"
-          cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app -E 'binary_id(=pin_app::real_flipper) & test(=single_stroke)'
           python3 -I - <<'PYTHON'
           import os
           import runpy
           from pathlib import Path
-          reader = runpy.run_path("scripts/real_shots/compare.py")["read_sim"]
-          trace, heights = reader(Path(os.environ["BAT_TRACE"]))
-          if list(trace) != list(range(161)) or abs(trace[0] - complex(195, 240)) > 0.01:
-              raise SystemExit("unexpected single-stroke tick range or initial position in mm")
-          print("Read 161 production samples, height range in mm", heights)
+          path = Path(os.environ["RUNNER_TEMP"]) / "single-stroke.tsv"
+          status = "absent"
+          if path.exists():
+              reader = runpy.run_path("scripts/real_shots/compare.py")["read_sim"]
+              trace, heights = reader(path)
+              if list(trace) != list(range(161)) or abs(trace[0] - complex(195, 240)) > 0.01:
+                  raise SystemExit("unexpected single-stroke tick range or initial position in mm")
+              print("Read 161 production samples, height range in mm", heights)
+              status = "valid"
+          shard = os.environ["PARTITION"].split("/")[0]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"trace{shard}={status}", file=output)
           PYTHON
 
       - name: Disk report after tests (#387)
@@ -1314,5 +1328,12 @@ jobs:
           bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
           if [ -n "$bad" ]; then
             echo "::error::failed or cancelled: $bad"
+            exit 1
+          fi
+          if ! jq -e '
+            .["gpu-tests"] | .result == "skipped" or
+            ([.outputs.trace1, .outputs.trace2, .outputs.trace3] | sort == ["absent", "absent", "valid"])
+          ' <<< "$NEEDS"; then
+            echo "::error::expected one validated single-stroke trace across the three Linux partitions"
             exit 1
           fi

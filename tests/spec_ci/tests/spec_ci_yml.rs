@@ -1396,9 +1396,23 @@ fn pr_checks_script_requires_changes_to_succeed() {
 
 /// Run the extracted script with a NEEDS fixture; the exit code.
 fn run_pr_checks(results: [(&str, &str); 9]) -> Option<i32> {
+    run_pr_checks_with_trace(
+        results,
+        r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
+    )
+}
+
+fn run_pr_checks_with_trace(results: [(&str, &str); 9], traces: &str) -> Option<i32> {
     let body: Vec<String> = results
         .iter()
-        .map(|(k, v)| format!("\"{k}\": {{\"result\": \"{v}\", \"outputs\": {{}}}}"))
+        .map(|&(k, v)| {
+            let outputs = if k == "gpu-tests" && v == "success" {
+                traces
+            } else {
+                "{}"
+            };
+            format!(r#""{k}": {{"result": "{v}", "outputs": {outputs}}}"#)
+        })
         .collect();
     let needs = format!("{{{}}}", body.join(","));
     std::process::Command::new("bash")
@@ -1421,6 +1435,27 @@ fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str
         out[i] = (id, Box::leak(r.to_owned().into_boxed_str()));
     }
     out
+}
+
+#[test]
+fn real_shot_trace_must_come_from_exactly_one_linux_shard() {
+    let success = fixture(&[], "success");
+    for outputs in [
+        r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"valid","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"absent","trace3":"valid"}"#,
+    ] {
+        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(0));
+    }
+    for outputs in [
+        "{}",
+        r#"{"trace1":"valid","trace2":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"absent","trace3":"absent"}"#,
+        r#"{"trace1":"valid","trace2":"valid","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"invalid","trace3":"valid"}"#,
+    ] {
+        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(1));
+    }
 }
 
 #[test]

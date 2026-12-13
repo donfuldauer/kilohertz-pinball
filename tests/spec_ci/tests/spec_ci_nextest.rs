@@ -381,6 +381,34 @@ fn linux_gpu_hash_partitions_cover_the_full_set_exactly_once() {
     }
 }
 
+#[test]
+fn linux_gpu_trace_uses_the_single_partitioned_run() {
+    let gpu = job("gpu-tests");
+    let steps = gpu.raw_run_scripts();
+    let run = steps
+        .iter()
+        .position(|s| s.contains("xvfb-run -a cargo nextest run"))
+        .unwrap();
+    let (before, _) = steps[run].split_once("xvfb-run -a").unwrap();
+    assert!(before.contains(r#"export BAT_TRACE="$RUNNER_TEMP/single-stroke.tsv""#));
+    assert!(before.contains(r#"test ! -e "$BAT_TRACE""#));
+    let check = &steps[run + 1];
+    assert!(check.contains(r#"Path(os.environ["RUNNER_TEMP"]) / "single-stroke.tsv""#));
+    assert!(check.contains(r#"runpy.run_path("scripts/real_shots/compare.py")["read_sim"]"#));
+    assert!(check.contains("list(range(161))"));
+    assert!(check.contains("complex(195, 240)"));
+    assert!(check.contains("trace{shard}={status}"));
+    assert_eq!(
+        gpu.step_env("trace{shard}", "PARTITION").as_deref(),
+        Some("${{ matrix.shard }}")
+    );
+    let ci = workflow_text("ci.yml");
+    for key in ["trace1", "trace2", "trace3"] {
+        assert!(ci.contains(&format!("{key}: ${{{{ steps.trace.outputs.{key} }}}}")));
+    }
+    assert!(job("changes").script().contains("scripts/real_shots/*"));
+}
+
 /// D40 amendment, deliverable 1: gpu-tests (lavapipe) runs nextest under Xvfb over the same
 /// packages and feature, with `PIN_REQUIRE_GPU=1` and `WGPU_BACKEND` from the matrix (vulkan).
 #[test]
