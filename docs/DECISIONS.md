@@ -18418,3 +18418,50 @@ a discontinuity this short. The in-play probes are in addition to the fixed F.4 
 ball rolling beneath the deck strike one resting above it. Limiting the tests to the one
 recorded pair would have missed the opposing approach. Preserve the distinct layers
 where physical separation exists and arrange continuous collisions at the junction.
+
+## 2026-12-13 — Distinguish a productive rally from a trapped ball (#120, #124)
+
+**Observation.** On d98cbc78, Sky Deck Expert seed 1, game 318, the two most
+frequent switches had 46 of 83 hits in the monitor buckets ending at tick 439145.
+The opto and upper bat end switch reflected repeated visits to the elevated
+playfield. The ball naturally drained at 462062 after 322.918 seconds. The game
+ended at 467061 with score 869700 and state hash 957856dfec278beb.
+
+**Decision.** Retain the automated concentration warning and failure. Investigate
+such a result with the original hash, a time-resolved path through the last minute
+at the alert and before the drain, and the order of completed shots. In the exact
+60 seconds before the alert the ball travelled at least 25.52 m over a width of
+425 mm and a length of 898 mm. It earned 86,600 points, including a ramp completion
+and a loop, and entered the VUK five times. Travel uses five-millisecond chords
+omitting steps over 50 mm to exclude hidden returns. In the final minute it
+travelled 26.83 m and earned 15,900. The flight demonstrates active play despite
+the false alarm. Require a fresh automated pass on the shipping layout. Balls
+still active at the cap and genuine escapes or traps remain failures.
+
+**Alternatives.** Allowing every scoring rally would miss a real Sky Deck trap
+from the earlier Standard game 704. That ball travelled roughly 46 mm in ten
+seconds within one diameter of its starting point while the Newton switch added
+300 points. Counting only distance would also mistake a repeating closed loop
+for varied play. Check different entrances and exits, score progression,
+physical separation of paths and a natural drain together.
+
+## 2026-12-13 — Test player influence and second games on period cabinets (#460)
+
+**Decision.** Use identical launches as controls and change one input time per trial.
+Include repeated games and off-axis nudges in the release checks. The automated
+Night Post regression now nudges a plunge into the former gap between the return
+wing and the Depot guide.
+
+**Rationale.** At seed 73 with Start at tick 71, all four machines stayed idle
+without a launch. Repeated identical launches gave identical paths, contacts,
+drains and hashes. Penny Fair launches at 571 and 1471 reached lanes three and
+two for 50 and 25. A left flip at 4055 raised Bell Garden from 400 to 1900.
+Solar Relay's right flip at 3659 raised 1000 to 2000. On Night Post the right
+flip at 2432 raised 5000 to 15000. A 70 ms later swing missed. Fifty additional
+first-ball trials drained. Night Post had previously stalled for more than
+30 seconds near (55.47, 851.03) mm following an off-axis launch. Six varied
+games now completed naturally after joining the two guide segments.
+
+**Alternatives.** Repeating only a known scoring tape can establish determinism
+but misses a second-game jam and cannot establish player control. Enforcing a
+positive score on every plunge would mask legitimate misses.

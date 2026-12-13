@@ -14,7 +14,7 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1262
+- Decision entries: 1264
 - Run-log rows: 1471
 
 ## 2. Blocked and open items
@@ -1316,6 +1316,8 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #120: Apply the natural drain rule to Sky Deck (docs/DECISIONS.md)
 - 2026-12-13: Preserve the diagnostic rig and provide a physical outside drain (#153, #277) (docs/DECISIONS.md)
 - 2026-12-13: Test the path through a join under load (#120, #153) (docs/DECISIONS.md)
+- 2026-12-13: Distinguish a productive rally from a trapped ball (#120, #124) (docs/DECISIONS.md)
+- 2026-12-13: Test player influence and second games on period cabinets (#460) (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
