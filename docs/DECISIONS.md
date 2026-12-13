@@ -18123,7 +18123,7 @@ a ball going behind the bat and a slow feed rolling out from the pivot.
 **Alternatives.** A fixed-angle shot at the first entry into the entire sweep ignores
 this difference. Repeating favourable seeds would hide it.
 
-## Sky Deck hidden apron drains
+## #120 — Sky Deck hidden apron drains
 
 **Decision.** Move the two trough centres from y=20 to y=8 mm and extend the
 radii from 36 to 48 mm. The pickup still ends at y=56 mm, under the apron.

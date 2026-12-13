@@ -14,7 +14,7 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1244
+- Decision entries: 1248
 - Run-log rows: 1411
 
 ## 2. Blocked and open items
@@ -1298,6 +1298,10 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #119: Apex callback stack correction and exact fuel checks (docs/DECISIONS.md)
 - #120: Return lanes after the #277 flipper changes (docs/DECISIONS.md)
 - #108 / #279: Grey Box deck discharge (docs/DECISIONS.md)
+- #108 / #277: Resolve the bat at the impulse instant (docs/DECISIONS.md)
+- #185: Preserve the web menu character set within both module limits (docs/DECISIONS.md)
+- #277: Time autoplay shots against the moving flipper face (docs/DECISIONS.md)
+- #120: Sky Deck hidden apron drains (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
