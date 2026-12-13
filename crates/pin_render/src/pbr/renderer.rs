@@ -1849,8 +1849,23 @@ impl PbrRenderer {
         frame: &FrameDesc<'_>,
         materials: &[Option<MaterialTexturesId>],
     ) -> Result<(), GpuError> {
+        self.encode_textured_reflected(encoder, frame, materials, None)
+    }
+
+    /// Records a textured scene with an optional ball reflection atlas.
+    /// Materials and probe layers both use indices into the same draw list.
+    ///
+    /// # Errors
+    /// As for [`Self::encode_textured`]. No commands are recorded on error.
+    pub fn encode_textured_reflected(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        materials: &[Option<MaterialTexturesId>],
+        reflections: Option<&ReflectionBinding<'_>>,
+    ) -> Result<(), GpuError> {
         self.check_materials(frame, materials)?;
-        self.encode_impl(encoder, frame, None, Some(materials), Dest::Main);
+        self.encode_impl(encoder, frame, reflections, Some(materials), Dest::Main);
         Ok(())
     }
 

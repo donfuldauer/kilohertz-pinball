@@ -2483,7 +2483,7 @@ fn render_thread(
                     ));
                     presented = st.contains(&pin_render::gpu::SurfaceStatus::Presented);
                 }
-                Some(Presenter::Table(_, s)) => {
+                Some(Presenter::Table(ctx, s)) => {
                     if let Some(lines) = refresh_hud(hud.as_mut(), &mut fps, stats) {
                         s.set_hud_lines(&lines);
                     }
@@ -2500,10 +2500,12 @@ fn render_thread(
                     // path, inside the unwind guard.
                     inject_frame_panic(inject);
                     let st = match latency_trace.as_ref() {
-                        Some(t) => s.render_latched(&mut latch, &mut |status| {
-                            t.stamp_playfield(&mut stamp, status);
-                        }),
-                        None => s.render_latched(&mut latch, &mut |_| {}),
+                        Some(t) => {
+                            s.render_latched_with_probes(Some(ctx), &mut latch, &mut |status| {
+                                t.stamp_playfield(&mut stamp, status);
+                            })
+                        }
+                        None => s.render_latched_with_probes(Some(ctx), &mut latch, &mut |_| {}),
                     };
                     record_latch(stats, &mut latch);
                     paced = s.frame_paced(&st);

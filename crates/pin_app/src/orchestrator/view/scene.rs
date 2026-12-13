@@ -844,6 +844,7 @@ pub struct TableRenderer {
     /// for by [`prepare_reflections`](Self::prepare_reflections), until the
     /// next playfield frame consumes it.
     prepared: Option<(u64, usize)>,
+    probe_error_logged: bool,
     /// Room-frame table draws (`model` already composed with
     /// `room_from_table`).
     table_draws: Vec<(DrawItem, Option<usize>)>,
@@ -1164,6 +1165,7 @@ impl TableRenderer {
             environment,
             balls: Vec::with_capacity(pin_core::snapshot::MAX_BALLS),
             prepared: None,
+            probe_error_logged: false,
             table_draws,
             table_textures,
             cabinet_draws,
@@ -1677,6 +1679,20 @@ impl TableRenderer {
         Ok(())
     }
 
+    /// An error invalidates the prepared binding before encoding. Retry
+    /// on the next frame, reporting only the first failure per renderer.
+    pub(in crate::orchestrator) fn prepare_frame_reflections(
+        &mut self,
+        ctx: &GpuContext,
+        snap: &FrameStateSnapshot,
+    ) {
+        if let Err(e) = self.prepare_reflections(ctx, snap)
+            && !std::mem::replace(&mut self.probe_error_logged, true)
+        {
+            eprintln!("pin_app: ball reflection probes: {e}; using room environment");
+        }
+    }
+
     /// The name of the reflection source the next prepared frame binds:
     /// `"octahedral-probes"`, or `"environment"` when the probes could not
     /// be created.
@@ -1800,15 +1816,15 @@ impl TableRenderer {
             Some(p) if prepared == Some((snap.tick, self.balls.len())) => p.binding(),
             _ => self.environment.binding(),
         };
-        // Textured draws (REQ-VIS-003, REQ-CAB-002) go through
-        // `encode_textured`, which binds no reflection probes (the balls
-        // then mirror the room environment); a frame without textures is
-        // encoded exactly as before.
+        // A textured playfield, cabinet or backbox must not disconnect
+        // the balls from their reflection atlas (REQ-VIS-004).
         let textured = self.frame_textures.iter().any(Option::is_some)
-            && match self
-                .pbr
-                .encode_textured(encoder, &frame, &self.frame_textures)
-            {
+            && match self.pbr.encode_textured_reflected(
+                encoder,
+                &frame,
+                &self.frame_textures,
+                Some(&binding),
+            ) {
                 Ok(()) => true,
                 Err(e) => {
                     eprintln!("pin_app: textured frame: {e}; drawn untextured");
@@ -1965,9 +1981,7 @@ impl TableRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("table frame"),
             });
-        if let Err(e) = self.prepare_reflections(ctx, snap) {
-            eprintln!("pin_app: ball reflection probes: {e}");
-        }
+        self.prepare_frame_reflections(ctx, snap);
         let mut comp = LayerCompositor::new(layers);
         self.encode_composited(
             ctx.device(),
@@ -2564,6 +2578,91 @@ mod tests {
             let shaded = render(&mut r, ctx);
             assert!(r.pbr.contact_spheres().is_empty());
             assert!(mean(&shaded, W / 2, H / 2) < mean(&bare, W / 2, H / 2));
+        }
+
+        /// REQ-VIS-004. A texture anywhere in the scene used to drop the
+        /// probe binding. The ball should still mirror the red insert.
+        #[test]
+        fn req_vis_004_textured_scene_binds_prepared_probes() {
+            let Some(ctx) = ctx() else { return };
+            let mut v = visuals(false);
+            let wood = &mut v.meshes[0];
+            let mut insert = wood.clone();
+            wood.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            wood.base_color_image = Some(0);
+            v.images.push(ImageData {
+                width: 1,
+                height: 1,
+                rgba8: vec![255; 4],
+            });
+            insert.positions = vec![
+                [0.21, 0.52, 0.001],
+                [0.24, 0.52, 0.001],
+                [0.24, 0.55, 0.001],
+                [0.21, 0.55, 0.001],
+            ];
+            insert.material = MaterialKind::LightInsert.params();
+            insert.material.base_color = [0.15, 0., 0., 1.];
+            insert.lamp = Some(0);
+            v.meshes.push(insert);
+            v.lamp_sources.push(LampSource {
+                lamp: 0,
+                kind: LampKind::Insert,
+                position: [0.225, 0.535, 0.004],
+                color: [1., 0., 0.],
+                radius_m: None,
+                incandescent: false,
+            });
+            let mut r = renderer(ctx, &v, false);
+            let m = r.room_from_table();
+            let at = [0.26, 0.535, 0.0135];
+            r.set_camera(PbrCamera::look_at(
+                transform_point(&m, [0.17, 0.465, 0.1135]),
+                transform_point(&m, at),
+                [0., 0., 1.],
+                30f32.to_radians(),
+                W as f32 / H as f32,
+                0.01,
+                10.,
+            ));
+            let mut snap = FrameStateSnapshot::default();
+            snap.push_ball(pin_core::snapshot::BallState {
+                position_m: at,
+                ..Default::default()
+            });
+            snap.lamps[0] = 1.;
+            let mut paint = |r: &mut TableRenderer| {
+                snap.tick += 100;
+                r.render_to_image(ctx, &[], &snap).unwrap()
+            };
+            let _ = paint(&mut r);
+            let lit = paint(&mut r);
+            assert_eq!(r.reflection_stats().frames, 2);
+            assert_eq!(r.probe_slot(0), Some(0));
+            assert!(r.prepared.is_none());
+            assert_eq!(r.frame_textured_draws(), 1);
+            r.probes = None;
+            let env = paint(&mut r);
+            let red = |img: &RgbaImage| {
+                let mut n = 0;
+                // Ball radius ~21 pixels. Stay inside the silhouette.
+                for j in -19_i32..=19 {
+                    for i in -19_i32..=19 {
+                        if i * i + j * j > 19 * 19 {
+                            continue;
+                        }
+                        let p = pixel(img, (W as i32 / 2 + i) as u32, (H as i32 / 2 + j) as u32);
+                        n += usize::from(p[0].saturating_sub(p[1].max(p[2])) > 60);
+                    }
+                }
+                n
+            };
+            assert!(
+                red(&lit) > red(&env) + 4,
+                "probe {} environment {}",
+                red(&lit),
+                red(&env)
+            );
         }
 
         /// REQ-VIEW-004: with nothing but the room in view (an oblique

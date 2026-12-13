@@ -1442,6 +1442,17 @@ impl AppSurfaces {
         latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
         on_playfield: &mut dyn FnMut(SurfaceStatus),
     ) -> Vec<SurfaceStatus> {
+        self.render_latched_with_probes(None, latch, on_playfield)
+    }
+
+    /// The live engine lends the original context for captures. Wait until
+    /// the playfield has a frame, camera and late latch before using it.
+    pub(super) fn render_latched_with_probes(
+        &mut self,
+        ctx: Option<&GpuContext>,
+        latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
+        on_playfield: &mut dyn FnMut(SurfaceStatus),
+    ) -> Vec<SurfaceStatus> {
         let (queue, gpu_lock) = (&self.queue, &self.gpu_lock);
         let mut submit = |cb: wgpu::CommandBuffer| {
             let _g = lock_gpu(gpu_lock);
@@ -1464,6 +1475,7 @@ impl AppSurfaces {
                     None
                 };
                 let status = Self::render_slot(
+                    ctx,
                     &self.device,
                     &self.queue,
                     &self.gpu_lock,
@@ -1482,6 +1494,7 @@ impl AppSurfaces {
                 status
             } else {
                 Self::render_slot(
+                    None,
                     &self.device,
                     &self.queue,
                     &self.gpu_lock,
@@ -1518,6 +1531,7 @@ impl AppSurfaces {
     /// reconfigure); it is not called on any other path.
     #[allow(clippy::too_many_arguments)]
     fn render_slot(
+        ctx: Option<&GpuContext>,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         gpu_lock: &Mutex<()>,
@@ -1536,6 +1550,7 @@ impl AppSurfaces {
             return SurfaceStatus::Hidden;
         }
         let target = FrameTarget {
+            ctx,
             role: s.role,
             window: s.window,
             routes: &s.routes,
@@ -1624,6 +1639,7 @@ fn retire_presenters<'a, T: 'a, C: JoinClock>(
 /// What a frame is drawn for (disjoint from the slot's renderer and kind).
 #[derive(Copy, Clone)]
 struct FrameTarget<'a> {
+    ctx: Option<&'a GpuContext>,
     role: SurfaceRole,
     window: usize,
     routes: &'a [DisplayRoute],
@@ -1649,12 +1665,17 @@ fn encode_frame(
     snap: &FrameStateSnapshot,
 ) {
     let playfield = target.role == SurfaceRole::Playfield;
-    if playfield && renderer.backbox_shows_displays() != (false, false) {
-        // The backbox display textures redraw with their own submit (#115
-        // KP-034): under the lock that serialises submits with the
-        // presenter threads' configures, before this frame is recorded.
+    if playfield {
+        // Both paths (direct and threaded) converge here after latching.
+        // Probe faces and backbox displays submit their own work. As with
+        // the main submit, serialise them with presenter configures (D19).
         let _g = lock_gpu(gpu_lock);
-        renderer.update_backbox_displays(snap);
+        if let Some(ctx) = target.ctx {
+            renderer.prepare_frame_reflections(ctx, snap);
+        }
+        if renderer.backbox_shows_displays() != (false, false) {
+            renderer.update_backbox_displays(snap);
+        }
     }
     if !playfield {
         // Backglass / score window: clear, then its displays.
