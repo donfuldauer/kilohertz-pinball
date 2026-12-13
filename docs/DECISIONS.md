@@ -17213,3 +17213,59 @@ choices above are the smallest ones that are consistent with the existing derive
 more complex to specify. A validation error for non-coplanar legs: rejected, because REQ-CAB-007
 makes independent levelers a feature. Keeping the 35–85 % ± 0.5 target: infeasible (KP-007).
 Making req-coverage required: rejected above.
+
+## #118 KP-037 — F.4 (iii) and (v) asserted on the GPU render (fix round 5)
+
+**Decision:** Visual checklist items (iii) and (v) are analytic assertions in
+`crates/pin_app/tests/apex_view_gpu.rs`; neither is deferred.
+
+- **(iii) display and translite**, test `full_machine_display_and_translite_analytic_then_image`.
+  - The Full Machine preset at 960x540 renders through the #115 neutral post chain. The
+    `cabinet.backbox.display` and `cabinet.backbox.translite` regions are the CPU raster of the
+    cabinet nodes, made with the #115 helpers (`spec_kp115_support`, reused through `#[path]`).
+  - Display: the lit/off DMD luma ratio must be within 10 % of the texture's ratio (the #115
+    tolerance). The lit region's linear chromaticity must be within 0.05 of the texture's on
+    every channel. Measured: ratio 6.1 % off, chromaticity 0.0022 off.
+  - Translite: the luma standard deviation must be above 12, the threshold of (i). Measured: 42.0.
+  - Neither region may be the clear colour.
+- **(v) art under each insert**, test `top_down_art_under_each_insert_within_1_mm`.
+  - Each of the 12 inserts gets its own top-down close-up: straight down the playfield normal,
+    8 px/mm. The 1920x1080 Top Down preset gives about 1 px/mm, which is too coarse to resolve
+    1 mm.
+  - Each close-up is rendered three times: with the shipped art, an all-white art image and an
+    all-black one. The art's albedo per pixel is (art − black) / (white − black), in linear light.
+  - The insert's outline colour (its lamp colour) is matched within 12 per sRGB byte, inside the
+    mesh box grown by 4.5 mm. The centre of the bounding box of the matched pixels is compared with
+    the insert mesh's box centre, as in the #109 check.
+  - Measured: every insert is at 0.000 mm, except `magnet_lamp` at 0.312 mm. Each insert matches
+    7,241 to 9,764 px, with 0 clipped.
+  - Control: the same art shifted 2 mm is measured at 1.75 to 1.94 mm and fails, so the check sees
+    a misplaced art.
+  - In the close-ups only, every part other than the floor and the inserts is collapsed below the
+    playfield, the floor is matte, and the cabinet (glass) is hidden.
+
+**Rationale:**
+- (v): The albedo division needs unclipped, linear pixels. In the real view, the room lights'
+  reflections in the glossy floor and the glass clip the all-white frame next to `lane_1_lamp`
+  and `arrow_drops` (5,580 and 6,480 clipped px). A plastic over `overdrive_lamp` also hid part of
+  its outline. The #109 top-down check likewise draws only the textured floor. Hiding parts and
+  highlights changes neither where the art is nor where the insert is, and the shift control shows
+  the measurement still resolves 1 mm.
+- (iii): The #115 helpers already rasterise the backbox nodes exactly. Reusing them means the
+  regions and tolerances are the ones the backbox work proved.
+
+**Alternatives:**
+- Measure (v) on the 1920x1080 Top Down frame: about 1 px/mm, so 1 mm is not resolvable.
+- Match the lamp colour on the lit frame without the white/black division: the lighting, insert
+  emission and highlights change the colour.
+- Skip inserts whose lamp colour is also a palette colour, as #109 does: that would skip 9 of 12.
+  The 4.5 mm window keeps the palette lanes out.
+- Record measured values only: the render API allows the assertion.
+
+## #118 KP-037 — #456 two-ball drain evidence produced on Feature Lab
+
+**Decision.** #456's "Windowed-app evidence of a two-ball drain (R12)" is produced on Feature Lab, not on Apex Circuit or Sky Deck. Run: release `pin_app`, Xvfb 1280x720, lavapipe, preset `follow_wide`, scripted XTest input, 4001 frames presented, no validation errors. The live ball count went 2 → 1 at tick 82922 and again at tick 107856, read from a replay of the run's input trace that matches the app's switch telemetry tick for tick (2,561 transitions).
+
+**Rationale.** Apex Circuit's rules have no multiball. Sky Deck's multiball needs the Newton ball struck, all three drop targets down and an ACTION press within one ball, which scripted play rarely reaches. Feature Lab's glo-ball mode reaches two or three balls on every run. The re-target code under test is table-independent.
+
+**Alternatives.** Sky Deck (rejected: its multiball is unreliable under scripted play). A test-only ball injection in the windowed app (rejected: it would need product code, and it would not be a real two-ball game).
