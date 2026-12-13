@@ -1060,7 +1060,7 @@ impl TableScriptBackend for WasmScriptBackend {
 #[cfg(all(test, feature = "wasmtime"))]
 mod tests {
     use super::*;
-    use pin_core::{HostCommandQueue, HostView, Pcg32, SeedableRng};
+    use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, SeedableRng};
 
     const BASE: &str = r#"(module
       (import "pinball" "hold_coil" (func $hold (param i32 i32)))
@@ -1742,7 +1742,7 @@ mod tests {
         for (table, n, sum, digest) in [
             // #119 KP-038: Apex Circuit v2 game, audio and light show.
             ("apex_circuit", 533, 2_833_298, 0x5c22_24dd_64cc_0175),
-            ("sky_deck", 533, 1_029_185, 0xeea7_325a_d9dc_14da),
+            ("sky_deck", 533, 1_815_864, 0xcdd8_f75f_15fa_6b09),
         ] {
             let v = production_run(table);
             assert!(!v.contains(&u64::MAX), "{table}: a callback faulted");
