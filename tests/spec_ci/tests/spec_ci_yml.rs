@@ -1696,16 +1696,12 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
 
 /// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the clippy job (whose Linux leg
 /// installs the SDL3 build prerequisites) builds the rustdoc with warnings denied, twice, on
-/// Linux only. The workspace command excludes only `pin_app` until #292 (KP-135) fixes its five
-/// rustdoc warnings in files held by other units.
+/// Linux only. KP-135 (#292) requires the entire workspace, including pin_app.
 #[test]
 fn clippy_job_builds_rustdoc_with_warnings_denied_on_linux_only() {
     let j = job("clippy");
     for (cmd, name) in [
-        (
-            "cargo doc --workspace --exclude pin_app --no-deps",
-            "workspace",
-        ),
+        ("cargo doc --workspace --no-deps", "workspace"),
         (
             "cargo doc -p pin_audio --no-deps --no-default-features",
             "pin_audio no default features",
@@ -1723,10 +1719,9 @@ fn clippy_job_builds_rustdoc_with_warnings_denied_on_linux_only() {
             "`{cmd}` must be Linux-only"
         );
     }
-    assert_eq!(
-        j.script().matches("--exclude").count(),
-        1,
-        "only pin_app may be excluded from the rustdoc build"
+    assert!(
+        !j.script().contains("--exclude"),
+        "the rustdoc build must cover the entire workspace"
     );
     assert!(
         !j.script().contains("--document-private-items"),

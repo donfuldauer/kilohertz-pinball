@@ -451,10 +451,9 @@ impl EventForwarder {
         }
     }
 
-    /// Puts the in-game menu between the router and the input ring (see
-    /// the [module docs](self)): `Esc` / the controller menu button toggle
-    /// it, and while it is open cabinet events drive it and never reach
-    /// the simulation.
+    /// Puts the in-game menu between the router and the input ring.
+    /// `Esc` and the controller menu button toggle the menu. While it is
+    /// open, cabinet events drive the menu and never reach the simulation.
     pub fn set_menu(&mut self, menu: MenuController) {
         self.menu = Some(menu);
     }

@@ -808,8 +808,7 @@ fn cabinet_draws(
     out
 }
 
-/// Draws a table frame into any colour target (see the [module
-/// docs](super)).
+/// Draws a table frame into any colour target.
 pub struct TableRenderer {
     format: wgpu::TextureFormat,
     layer_format: wgpu::TextureFormat,
@@ -1455,8 +1454,7 @@ impl TableRenderer {
     /// the displays drawn.
     ///
     /// # Panics
-    /// If `layers`' target formats are not this renderer's
-    /// ([`compositor_matches`]): a wiring error, never a runtime condition.
+    /// If the target formats of `layers` differ from this renderer's formats.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_composited(
         &mut self,
@@ -1893,11 +1891,9 @@ impl TableRenderer {
 
     /// Renders one frame of `snap` offscreen (playfield + the displays of
     /// `routes` on window 0) and reads it back: RGBA8 (the stored bytes),
-    /// row 0 at the top. The displays go through
-    /// [`encode_composited`](Self::encode_composited) with
-    /// [`offscreen_layer_target`]: when the layer format differs from the
-    /// target format, a twin-format scratch texture
-    /// ([`LayerTarget::Intermediate`]).
+    /// row 0 at the top. [`encode_composited`](Self::encode_composited) draws
+    /// displays into a twin-format scratch texture ([`LayerTarget::Intermediate`])
+    /// when the layer format differs from the target format.
     ///
     /// # Errors
     /// Readback failures.

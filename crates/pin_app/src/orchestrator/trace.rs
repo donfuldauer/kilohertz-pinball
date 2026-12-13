@@ -1223,8 +1223,7 @@ pub fn frames_to_photon(frames: &[FrameRecord], t_ns: u64, frame: u64) -> u64 {
 /// For each of `inputs` (in delivery order), the `apply_tick` of the next
 /// release of the same input after it (`None` when there is none). The
 /// join ([`join_trace`]) bounds a press's frames by it: inclusively, or
-/// exclusively when the same input is pressed again in that release's tick
-/// ([`ReleaseBound`]).
+/// exclusively when the same input is pressed again in that release's tick.
 pub fn release_ticks(inputs: &[InputRecord]) -> Vec<Option<u64>> {
     release_bounds(inputs)
         .into_iter()

@@ -658,12 +658,11 @@ jobs:
 
       # KP-059: rustdoc with warnings denied. Lives in the Linux clippy leg because a
       # default-feature `--workspace` doc build compiles sdl3 (SDL build headers above).
-      # pin_app is excluded until #292 (KP-135) fixes its five rustdoc warnings in files other units hold.
       - name: cargo doc -D warnings (workspace)
         if: runner.os == 'Linux'
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --exclude pin_app --no-deps
+        run: cargo doc --workspace --no-deps
 
       - name: cargo doc -D warnings (pin_audio, no default features)
         if: runner.os == 'Linux'
