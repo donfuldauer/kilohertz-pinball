@@ -24,3 +24,13 @@ test('REQ-WEB-015 counts pixels by maximum absolute RGB difference as in S3', ()
   b[20] = 27;
   assert.ok(!reference.matchesS3(reference.compare(a, b)));
 });
+
+test('REQ-WEB-015 compares every release bundle and rejects a truncated catalog', () => {
+  const names = ['apex_circuit', 'bell_garden', 'deep_current', 'feature_lab', 'greybox',
+    'night_post', 'penny_fair', 'sky_deck', 'solar_relay'];
+  const files = names.map(name => name + '.pinbundle');
+  assert.deepEqual(reference.shippingTables(files), names);
+  assert.throws(() => reference.shippingTables(files.slice(1)), /full shipping catalog/);
+  assert.deepEqual(reference.shippingTables([...files, 'extra.pinbundle', 'notes.txt']),
+    [...names, 'extra'].sort());
+});

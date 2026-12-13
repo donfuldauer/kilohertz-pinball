@@ -1,6 +1,7 @@
 // D30, REQ-WEB-015/016. Run WebGPU first and WebGL2 second in one Node
 // process. The two artifacts may use separate pages or browser contexts.
 const assert = require('node:assert/strict');
+const {readdirSync} = require('node:fs');
 const webgpu = new Map();
 const width = 640;
 const height = 360;
@@ -46,14 +47,21 @@ function matchesS3(pair) {
   return pair.aboveTwo <= 4 && pair.peak <= 26;
 }
 
+function shippingTables(files) {
+  const tables = files.filter(file => file.endsWith('.pinbundle'))
+    .map(file => file.slice(0, -'.pinbundle'.length)).sort();
+  assert.ok(tables.length >= 9, 'expected the full shipping catalog');
+  return tables;
+}
+
 module.exports = async function reference(page, mode) {
   assert.ok(mode === 'webgpu' || mode === 'webgl');
-  for (const name of ['apex_circuit', 'sky_deck', 'feature_lab']) {
+  for (const name of shippingTables(readdirSync('target/web/dist/tables'))) {
     const capture = await page.evaluate(async ({mode, name}) => {
       const module = await import('./' + mode + '/pin_web.js?instance=1');
-      async function bytes(suffix) {
-        const response = await fetch('/test/bundles/' + name + suffix);
-        if (!response.ok) throw Error('missing ' + name + suffix + ': ' + response.status);
+      async function bytes(path) {
+        const response = await fetch(path);
+        if (!response.ok) throw Error('missing ' + path + ': ' + response.status);
         return new Uint8Array(await response.arrayBuffer());
       }
       function base64(data) {
@@ -66,8 +74,8 @@ module.exports = async function reference(page, mode) {
       const canvas = document.createElement('canvas');
       canvas.width = 640;
       canvas.height = 360;
-      const pixels = await module.render_reference(canvas, await bytes('_lua.zip'));
-      return {frame: base64(pixels), native: base64(await bytes('.rgba'))};
+      const pixels = await module.render_reference(canvas, await bytes('/tables/' + name + '.pinbundle'));
+      return {frame: base64(pixels), native: base64(await bytes('/test/bundles/' + name + '.rgba'))};
     }, {mode, name});
     const frame = Buffer.from(capture.frame, 'base64');
     const native = Buffer.from(capture.native, 'base64');
@@ -90,3 +98,4 @@ module.exports = async function reference(page, mode) {
 
 module.exports.compare = compare;
 module.exports.matchesS3 = matchesS3;
+module.exports.shippingTables = shippingTables;

@@ -404,8 +404,10 @@ jobs:
             libasound2-dev libpulse-dev
           cargo build --locked --release -p pin_app --example web_reference
           dir=target/pin_web_node_fixtures/bundles
-          for table in apex_circuit sky_deck feature_lab; do
-            target/release/examples/web_reference "$dir/${table}_lua.zip" "$dir/$table.rgba"
+          # Render the very same shipping archives the browser will open.
+          for bundle in target/web/dist/tables/*.pinbundle; do
+            table=$(basename "$bundle" .pinbundle)
+            target/release/examples/web_reference "$bundle" "$dir/$table.rgba"
           done
 
       - name: Linux per-tick references and browser fixtures

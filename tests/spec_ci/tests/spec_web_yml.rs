@@ -1886,3 +1886,16 @@ fn browser_gates_use_the_same_linux_build_and_references() {
         );
     }
 }
+
+/// REQ-WEB-015. A new release table must get a native reference without
+/// updating a second list in the browser job.
+#[test]
+fn browser_references_render_the_shipping_archives() {
+    let root = root_of(&text());
+    assert!(steps_of(&root, "web-parity").iter().any(|step| {
+        let cmd = step["run"].as_str().unwrap_or_default();
+        cmd.contains("for bundle in target/web/dist/tables/*.pinbundle; do")
+            && cmd.contains(r#"table=$(basename "$bundle" .pinbundle)"#)
+            && cmd.contains(r#"target/release/examples/web_reference "$bundle" "$dir/$table.rgba""#)
+    }));
+}
