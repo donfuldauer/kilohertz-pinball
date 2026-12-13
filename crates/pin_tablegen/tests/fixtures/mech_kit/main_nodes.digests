@@ -17,6 +17,8 @@
 # sources (97 pre-existing nodes, was 70); no other case changed. Fix round 2: the apex_circuit
 # lines re-baselined the same way after the closed top (roof, right-orbit gate, lip; 100
 # pre-existing nodes); no other case changed.
+# CI fix round: the apex_circuit table.toml line re-baselined the same way after the lamp
+# colours, `gi_top_left` and the sling plastics moved (nodes unchanged); no other case changed.
 mech_kit table.toml 4763 feb12471452fc3db
 mech_kit node 0 floor 0187673fd508dc00
 mech_kit node 1 walls[0] 7b4a4eb3314b51dd
@@ -54,7 +56,7 @@ mech_kit node 32 visual:flipper:lower_left#shaft 274d1cdba0a16a14
 mech_kit node 33 visual:flipper:lower_right a15ab9ff85c39ef7
 mech_kit node 34 visual:flipper:lower_right#rubber 45dc4c006758deac
 mech_kit node 35 visual:flipper:lower_right#shaft 3077d65cb9bee1b0
-apex_circuit table.toml 21170 bd2f23c20433a57a
+apex_circuit table.toml 21313 a64dfbf514d30c24
 apex_circuit node 0 floor 0187673fd508dc00
 apex_circuit node 1 decks[0] 0f71c30d151b8aae
 apex_circuit node 2 decks[1] 004083a97ce28cb2

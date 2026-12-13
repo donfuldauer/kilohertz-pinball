@@ -759,9 +759,11 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             "apex_circuit",
             // #118 KP-037: the Apex Circuit v2 sources (layout, parts,
             // cabinet; fix round 2: the closed top, the right-orbit gate and
-            // its coil), re-recorded from the unchanged generator.
+            // its coil; CI fix: lamp colours, `gi_top_left` and the sling
+            // plastics in table.toml), re-recorded from the unchanged
+            // generator.
             (177_136, 0x00ef_41ae_0aea_fc8e),
-            Some((21_170, 0xbd2f_23c2_0433_a57a)),
+            Some((21_313, 0xa64d_fbf5_14d3_0c24)),
         ),
         (
             "sky_deck",

@@ -430,49 +430,57 @@ response = "led"
 id = "gi_sling_left"
 number = 53
 kind = "gi"
+color = "#ffe0b0"
 position = [72.0, 345.0, 10.0]
 
 [[lamps]]
 id = "gi_sling_right"
 number = 54
 kind = "gi"
+color = "#ffe0b0"
 position = [412.0, 345.0, 10.0]
 
 [[lamps]]
 id = "gi_apron_left"
 number = 55
 kind = "gi"
+color = "#ffe0b0"
 position = [40.0, 60.0, 10.0]
 
 [[lamps]]
 id = "gi_apron_right"
 number = 56
 kind = "gi"
+color = "#ffe0b0"
 position = [430.0, 60.0, 10.0]
 
 [[lamps]]
 id = "gi_orbit_left"
 number = 57
 kind = "gi"
+color = "#ffe0b0"
 position = [14.0, 560.0, 10.0]
 
 [[lamps]]
 id = "gi_top_left"
 number = 58
 kind = "gi"
-position = [14.0, 1056.0, 10.0]
+color = "#ffe0b0"
+position = [14.0, 990.0, 10.0]
 
 # Flasher domes in the dead corners at the top (the ramp's and the orbit's).
 [[lamps]]
 id = "flash_ramp"
 number = 59
 kind = "flasher"
+color = "#ffd040"
 position = [496.0, 1050.0, 0.0]
 
 [[lamps]]
 id = "flash_orbit"
 number = 60
 kind = "flasher"
+color = "#40c0ff"
 position = [22.0, 1046.0, 0.0]
 
 # --- Magnet ------------------------------------------------------------------
@@ -1154,14 +1162,14 @@ id = "plastic_sling_left"
 kind = "plastic"
 style = "apex_plastic"
 position = [0.0, 0.0, 36.0]
-overrides = { shape = "polygon", outline = [[64.0, 333.0], [128.0, 246.0], [150.0, 250.0], [80.0, 345.0]] }
+overrides = { shape = "polygon", outline = [[122.1, 244.5], [64.8, 326.4], [46.7, 313.8], [104.1, 231.8]] }
 
 [[parts]]
 id = "plastic_sling_right"
 kind = "plastic"
 style = "apex_plastic"
 position = [0.0, 0.0, 36.0]
-overrides = { shape = "polygon", outline = [[405.0, 340.0], [345.0, 252.0], [330.0, 262.0], [392.0, 352.0]] }
+overrides = { shape = "polygon", outline = [[410.2, 326.4], [352.9, 244.5], [370.9, 231.8], [428.3, 313.8]] }
 
 [[parts]]
 id = "plastic_orbit_fill"

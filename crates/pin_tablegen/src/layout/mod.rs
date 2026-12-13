@@ -1576,11 +1576,12 @@ mod art_tests {
     /// (A later edit of a table's sources re-records its line.)
     const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
         // #118 KP-037: re-recorded for the Apex Circuit v2 sources (fix
-        // round 2: the closed top, the right-orbit gate and its coil).
+        // round 2: the closed top, the right-orbit gate and its coil; CI
+        // fix: lamp colours, `gi_top_left` and the sling plastics moved).
         (
             "apex_circuit",
-            "5eb19227bb71a86101777959e7b1ea7f123e697c4a3819d2dcec504084342592",
-            "6e9215c1c6476a0f954b027fda2466b74850590ea3c4986cfaca3ebcf9010e51",
+            "b41dea4b937fa0267b959281c8b4018b5718ddc6e70fd0aef4675697fb39cab6",
+            "efc8d155e39ec86f68715d8392fec8ea91c0b522447dbedc7a112b3aacad5167",
         ),
         (
             "sky_deck",

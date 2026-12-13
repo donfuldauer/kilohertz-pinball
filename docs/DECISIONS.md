@@ -17290,3 +17290,50 @@ strict as before and asserts the new truth for Apex instead of loosening anythin
 **Alternatives:** Relaxing the shared loop to tolerate new keys (weakens the legacy check);
 deleting Apex from the shared table list (other KP-010 tests use it); an exact-parts-list
 snapshot for Apex (brittle; a count plus kind breakdown notices changes just as well).
+
+## #118 KP-037 — CI fix: flasher/GI white-out, sling plastics, snapshot re-bless
+
+**Decision:** Table data only, in `tables/apex_circuit/table.toml` (layout.toml, rules.lua and
+rules.wasm unchanged; physics unchanged: the 10 000-tick seed-1 `pin_sim` state hash is
+`fcdc5760a253ef99` on the bundle before and after).
+- `flash_ramp` (496, 1050, 0) gets `color = "#ffd040"` and `flash_orbit` (22, 1046, 0) gets
+  `color = "#40c0ff"`, both from the `[theme]` palette (the default flasher colour is a cool
+  white, so the white `lamp_lens` domes and the wall lobe beside each clipped).
+- `gi_top_left` moves from (14, 1056, 10) to (14, 990, 10): 56.6 mm from the `flash_orbit`
+  centre (the dome is 19 mm in radius, the bulb 5 mm), in the dead space between the cabinet
+  wall and the left orbit's outer rail (the orbit centreline is at x 86 at y 990, 40 mm wide),
+  off the shot paths and under no ramp, deck or insert. GI still frames the playfield.
+- All six GI lamps get the warm `color = "#ffe0b0"`.
+- The sling plastics move behind the slings (v from -8 to -30 mm behind the kick face, +-50 mm
+  along it), so the rubber face and its whole stroke are visible from above (REQ-VIS-002, R12):
+  `plastic_sling_left` `[[122.1, 244.5], [64.8, 326.4], [46.7, 313.8], [104.1, 231.8]]`,
+  `plastic_sling_right` `[[410.2, 326.4], [352.9, 244.5], [370.9, 231.8], [428.3, 313.8]]`
+  (still 36 mm up; validator "clearance ok (0 warnings)").
+- Measured (local llvmpipe, LLVM 20.1.2; the as-committed table read 54 452 here and 54 431 in
+  CI): `req_vis_004_checklist_images` white-out at 1080x1920 54 452 -> 40 874 px (limit
+  41 472, 1.97 %); 1280x720 7 629 -> 5 738 px (limit 18 432). In the app (ACES, top-down,
+  1080x1920, both flashers forced on in a scratch bundle) the clipped pixels (all channels
+  >= 232) in the two top-corner cells fell from 6 661 / 6 140 to 153 / 41.
+- `req_vis_002_slots_move_each_mech_kind` Apex `sling_left`: posed-only region 586 px, 0 % ->
+  100 % changed. The two Apex snapshots (`held_apex_circuit`,
+  `table_apex_circuit_all_slots_moved`) were re-blessed with `KP027_BLESS=1` after their
+  analytic checks passed; every other `.pgm` was restored.
+- Re-baselined from the generator: the Apex `PRE_ART_DIGESTS` line, the Apex table.toml entry
+  of `req_vis_001_shipped_tables_keep_their_colliders` (colliders glb unchanged), the Apex
+  table.toml line of `main_nodes.digests` (nodes unchanged), and the three Apex `pin_web`
+  recordings (the bundle hash in their header; the seven Apex goldens re-blessed
+  byte-identical).
+
+**Rationale:** The white-out came from white flasher domes and a GI bulb inside one of them,
+which is also what a player sees as blown-out white corners; colouring them from the theme fixes
+the test and the look without touching the 2 % bound (R10). The sling plastics covered the
+rubber and its stroke, so neither the test nor a player could see a sling fire; behind the
+sling, a plastic 36 mm up shifts at most 9.6 mm under the test's 15 degree camera and stays
+clear of the posed footprint (5 to 15 mm in front of the face).
+
+**Alternatives:** Moving `gi_orbit_left` off the wall, a darker magnet-cap material, or lower
+flasher intensity or dome emissive (not needed: the first three levers brought the count under
+the bound with 598 px margin, about 28 times the local-to-CI difference measured on the
+as-committed table; kept as the next levers). Relaxing the bound or editing the test (R10, not
+allowed). Keeping the plastics over the slings and masking them in the test (would hide the
+sling from players too).
