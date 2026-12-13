@@ -17426,3 +17426,9 @@ path allowed by REQ-VIS-007.
 **Scope**: The Apex manifest, README, scene-copy lists and derived Apex-only fixtures in pin_tablegen, pin_script and pin_web are included to ship the new sounds and scenes and preserve the existing exact checks. The generated manifest is 22,503 bytes. The 17-function Wasm module is 28,036 bytes, 36,653 bytes after the fuel-only rewrite at 5877cef8, and 37,214 bytes after production instrumentation. The 533-callback fuel trace is 2,833,298 units. Only the three offsets for the truncated or extended Apex module change in the shared malformed-module fixture.
 
 **Measurement**: The same 20-game-per-skill smoke run now gives 201,330, 234,290 and 308,030, with complete coverage and zero soak findings in each run. This is the score-order check only. Full A2 and timing require a release run. A concurrent software-rendered Xvfb session showed the attract screen and presented 31 frames, with no trace overflows. CPU contention caused dropped simulation ticks in this run.
+
+## #408 KP-174 — Studio lighting and cabinet surroundings
+
+**Decision:** With a cabinet and shadows enabled, the app uses a single warm directional key, indirect side fills outside the playfield centreline and a dark, timber-floored room. The sconces, baseboards, panel trim, benches and acoustic battens are modelled in metres and grouped into five static draws by finish in `view/scene/room.rs`. Off and standalone renderer paths keep their existing lighting.
+**Rationale:** Four centred points produced a distracting stripe of highlights down the playfield glass, obscuring shots and labels. Side fill makes edge details legible while preserving the decals and the room key shadow. Geometry gives perspective and parallax across the camera presets.
+**Alternatives:** A screen-space backdrop would not move with the room. Removing specular lighting from the glass would lose the cues that distinguish it from the playfield.

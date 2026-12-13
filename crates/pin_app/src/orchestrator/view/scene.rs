@@ -59,6 +59,7 @@ use pin_render::reflections::{
 use pin_render::topology::SurfaceRole;
 
 mod cabinet;
+mod room;
 
 /// One mesh of the table.
 #[derive(Clone, Debug, PartialEq)]
@@ -706,6 +707,57 @@ struct CabinetDraw {
     uv: bool,
 }
 
+/// Walnut floorboards or blue acoustic wall panels, tiled in room space.
+/// The fixed grain follows the plank. Stagger the end joints so the
+/// floor reads at both the full-machine and close camera distances.
+fn room_finish(
+    pbr: &mut PbrRenderer,
+    g: &MeshGeometry,
+    floor: bool,
+) -> Result<(MeshId, MaterialTexturesId), GpuError> {
+    const SIDE: u32 = 512;
+    let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let board = x / 64;
+            let joint = (y + board * 179) % SIDE;
+            let seed = (board * 37 + 19) % 31;
+            let grain = (x * 7289 + seed * 17 + (y / 32) * 5) % 29;
+            let v = if floor {
+                if x % 64 < 2 || joint < 2 {
+                    93
+                } else {
+                    158 + seed + grain
+                }
+            } else if x % 128 < 3 || y < 2 {
+                96
+            } else {
+                185 + grain / 4
+            };
+            pixels.extend_from_slice(&[v as u8, v as u8, v as u8, 255]);
+        }
+    }
+    let id = pbr.create_material_textures(
+        Some(TextureImage {
+            width: SIDE,
+            height: SIDE,
+            rgba8: &pixels,
+            wrap: TextureWrap::Repeat,
+        }),
+        None,
+        1.0,
+    )?;
+    let uv = g
+        .positions
+        .iter()
+        .map(|p| [p[0] / 1.6, if floor { p[1] / 1.6 } else { p[2] / 1.6 }])
+        .collect::<Vec<_>>();
+    Ok((
+        pbr.upload_mesh_data_uv(&g.positions, &g.normals, &uv, &g.indices)?,
+        id,
+    ))
+}
+
 /// Material textures created so far, by `(base colour, emissive)` image
 /// pair (`None`: creation failed).
 type TextureCache = Vec<((Option<usize>, Option<usize>), Option<MaterialTexturesId>)>;
@@ -868,6 +920,7 @@ pub struct TableRenderer {
     ambient: Environment,
     /// The floor and back wall (room frame).
     room_draws: Vec<DrawItem>,
+    room_textures: [Option<MaterialTexturesId>; 2],
     ball_mesh: MeshId,
     /// The balls' marks (REQ-VIS-002: rotation shows).
     mark_mesh: MeshId,
@@ -953,7 +1006,7 @@ impl TableRenderer {
             pbr.set_key_light(Some(KeyLight {
                 direction: [0.55, 0.35, -1.0],
                 color: [1.0, 0.94, 0.86],
-                irradiance: 0.65,
+                irradiance: 1.15,
                 center,
                 radius: (max[1] - min[1]).max(max[0] - min[0]).max(1.5),
             }));
@@ -1000,6 +1053,8 @@ impl TableRenderer {
         // machine, #114 KP-033); without one the room is as before.
         let has_cabinet =
             visuals.room_from_cabinet().is_some() && !visuals.cabinet_meshes.is_empty();
+        let studio = has_cabinet && opts.shadows.enabled;
+        let mut room_textures = [None; 2];
         for (i, g) in [&room.floor, &room.wall].into_iter().enumerate() {
             let mut material = room_material();
             if has_cabinet && i == 0 {
@@ -1010,8 +1065,23 @@ impl TableRenderer {
                     1.0,
                 ];
             }
+            let mesh = if studio {
+                material.base_color = if i == 0 {
+                    [0.125, 0.075, 0.061, 1.0]
+                } else {
+                    [0.044, 0.076, 0.14, 1.0]
+                };
+                if i == 0 {
+                    material.roughness = 0.45;
+                }
+                let (mesh, texture) = room_finish(&mut pbr, g, i == 0)?;
+                room_textures[i] = Some(texture);
+                mesh
+            } else {
+                pbr.upload_mesh(g)?
+            };
             room_draws.push(DrawItem {
-                mesh: pbr.upload_mesh(g)?,
+                mesh,
                 model: IDENTITY,
                 material,
                 transparent: false,
@@ -1098,7 +1168,35 @@ impl TableRenderer {
                 l
             })
             .collect();
-        lights.push(room_key_light());
+        if studio {
+            // The old four centreline lights reflected as a row of white
+            // discs down the glass. Move the fill outside the side rails,
+            // using the warm directional key for the central playfield.
+            let center = transform_point(
+                &room_from_table,
+                [
+                    (plan.0[0] + plan.1[0]) * 0.5,
+                    (plan.0[1] + plan.1[1]) * 0.5,
+                    0.0,
+                ],
+            );
+            for (i, l) in lights.iter_mut().enumerate() {
+                let left = i % 2 == 0;
+                l.position[0] = center[0] + if left { -0.96 } else { 0.96 };
+                l.position[2] = center[2] + 0.52;
+                l.intensity = 0.48;
+                l.color = if left {
+                    [1., 0.72, 0.48]
+                } else {
+                    [0.48, 0.72, 1.]
+                };
+            }
+        } else {
+            lights.push(room_key_light());
+        }
+        if studio {
+            room::furnish(&mut pbr, &room.wall, &mut room_draws, &mut lights)?;
+        }
         let lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
         let probes = match OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()) {
             Ok(p) => Some(p),
@@ -1174,12 +1272,19 @@ impl TableRenderer {
             cabinet_buttons: (false, false),
             cabinet_motion: CabinetMotion::default(),
             frame_textures: Vec::new(),
-            ambient: if has_cabinet {
+            ambient: if studio {
+                Environment {
+                    sky: [0.09, 0.11, 0.18],
+                    horizon: [0.45, 0.53, 0.68],
+                    ground: [0.13, 0.09, 0.07],
+                }
+            } else if has_cabinet {
                 CABINET_ROOM_ENVIRONMENT
             } else {
                 ROOM_ENVIRONMENT
             },
             room_draws,
+            room_textures,
             ball_mesh,
             mark_mesh,
             parts,
@@ -1544,9 +1649,8 @@ impl TableRenderer {
             self.frame_textures.push(*t);
         }
         self.draws.extend_from_slice(&self.room_draws);
-        for _ in &self.room_draws {
-            self.frame_textures.push(None);
-        }
+        self.frame_textures.extend_from_slice(&self.room_textures);
+        self.frame_textures.resize(self.draws.len(), None);
         // The cabinet (#114 KP-033): its moving nodes from this snapshot,
         // computed in the same call as the bats below (REQ-VIEW-005).
         let (start, action) = self.cabinet_buttons;
