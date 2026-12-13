@@ -482,7 +482,7 @@ fn widebody_with_both_returns_and_backbox() {
     let field = &layout["playfield"];
     assert_eq!(field["width"].as_float(), Some(584.0));
     assert_eq!(field["length"].as_float(), Some(1070.0));
-    assert_eq!(field["wall_height"].as_float(), Some(90.0));
+    assert_eq!(field["wall_height"].as_float(), Some(29.0));
     let table = read("table.toml");
     assert_eq!(table["theme"]["title"].as_str(), Some("Feature Lab"));
     let posts = layout["posts"].as_array().unwrap();

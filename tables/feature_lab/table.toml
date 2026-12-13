@@ -886,3 +886,9 @@ id = "scenery_feature_lab"
 kind = "plastic"
 material = "plastic_white"
 color = "#15cbb5"
+
+[[parts]]
+id = "orbit_guard"
+kind = "wall"
+style = "lab_perimeter"
+bind = "walls[22]"

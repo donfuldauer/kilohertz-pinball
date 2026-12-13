@@ -10,13 +10,14 @@
 # the left sling, no flat dead spots on rails.
 schema_version = 1
 
-# Orbit rails reach 90 mm to keep falling layer-4 balls on the inside.
+# A ball transferred at z=44 mm clears the 29 mm inner orbit rail.
+# A taller guard outside the lane retains any rebounds.
 # Rolling guides use the 35 mm wall style. Only walls[0] reaches the glass,
 # with its height set by the cabinet_wall part (table.toml).
 [playfield]
 width = 584.0
 length = 1070.0
-wall_height = 90.0
+wall_height = 29.0
 
 # walls[0]: cabinet, closed outer wall.
 [[walls]]
@@ -226,4 +227,11 @@ material = "wood"
 
 [[walls]]
 points = [[540.0, 404.0], [488.0, 390.0]]
+material = "wood"
+
+# walls[22]: the upper outer safety fence sits just outside the orbit.
+# Extend it into the narrow strip at both ends so balls returning from
+# layer 4 cannot land between the playfield edge and the running rail.
+[[walls]]
+points = [[14.0, 780.0], [15.5, 824.0], [19.8, 864.0], [27.4, 903.0], [38.0, 941.0], [52.3, 978.0], [61.5, 996.0], [72.4, 1012.0], [85.8, 1027.0], [101.8, 1039.5], [120.0, 1049.0], [139.0, 1055.0], [160.0, 1060.0]]
 material = "wood"

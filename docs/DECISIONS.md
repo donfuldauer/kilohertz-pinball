@@ -17602,3 +17602,21 @@ the native SDL test read pixels from the actual playfield slot.
 **Alternatives.** A separate mailbox could pair a new preset with stale
 parameters. Rendering controls for inactive presets adds five distracting
 rows without showing the result of editing them.
+
+## #443 KP-189 — Feature Lab transfer through the orbit
+
+**Investigation** Replayed Standard bot games 0–29 on the original pre-KP-041 table with the KP-027 default soak seed. Kept the simulation's BallHandle slot and generation constant and compared each pair of published positions against the larger endpoint speed times 1 ms plus the same 2 mm CCD allowance. This reproduced 11 free-ball jumps. In game 0 (seed 6365440673955234352, slot 0 generation 3) the observations in table mm were
+
+| tick | layer | x | y | z |
+| --- | --- | --- | --- | --- |
+| 21946 | 4 | 74.111 | 913.991 | 47.453 |
+| 21947 | 0 | 73.783 | 913.796 | 45.843 |
+| 21948 | 0 | 86.666 | 909.887 | 44.286 |
+
+The cup changed layers with ordinary travel. At y 914 the inner orbit rail runs through x 74. The next collision step resolved an overlap of nearly one ball radius against that tall rail. The displacement was 13.55 mm at about 1.65 m/s. The snapshot and the underlying simulation agreed.
+
+**Decision** Set the orbit running rails to 29 mm. The returning sphere's underside is above them at the handoff. Add a full-height outer fence beyond the curved guide to retain high rebounds. Keep the original cup, nudge tests and drop coordinates. The drop at x 80, vy 0.4 now drains like every other point in the 42-case sweep. Pin the reported velocity and position in the free-ball regression.
+
+**Rationale** Thirty games on the widebody with these rails produced zero free jumps. The 252 remaining threshold crossings were all at the VUK capture centre or its hidden eject. All 8 CR1 regressions passed. These are measurements before the separate KP-128 physics retune.
+
+**Alternatives** Lowering both rails without an exterior fence admitted a rebound into the closed pocket. Smoothing animation alone would still publish a discontinuous position and leave the overlap in the solver.

@@ -38,7 +38,7 @@ placeholder art and sounds are build output and are not committed.
 | `table.toml` | base manifest: switches, coils, flippers (Banana), magnet, dispensers, mechs, ball profiles and the XL restriction, shots, modes, scenes, persist keys |
 | `rules.lua` | rules (integer only): attract, 3-ball game, mode selector and the five modes, game over |
 | `backglass.toml` | placeholder translite, a 128 x 32 DMD and the `[backbox]` scene and camera |
-| `glass.toml` | playfield glass underside, 112 mm (22 mm over the 90 mm orbit rails) |
+| `glass.toml` | playfield glass underside, 112 mm (29 mm running rails with a high outer safety fence) |
 | `display/*.toml` | 13 scenes for attract, scoring, modes, awards and record entry |
 | `build.sh` | the one-command build |
 
