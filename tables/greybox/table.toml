@@ -638,3 +638,12 @@ id = "lower_guide"
 kind = "wall"
 style = "deck_discharge"
 bind = "walls[14]"
+
+# Smooth the thin wire tube at the wood entry without changing either
+# the rail diameter or the spline used for physical contact.
+[[parts]]
+id = "ramp_tubes"
+kind = "wireform"
+style = "wireform_chrome"
+bind = "splines:ramp_wire"
+overrides = { tube_sides = 16 }

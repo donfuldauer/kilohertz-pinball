@@ -21,19 +21,19 @@ fn load(i: usize) -> (TableManifest, LayoutManifest) {
     (t, l)
 }
 
-/// The original Greybox source precedes its one appended style and binding.
+/// The original Greybox source precedes its appended style and bindings.
 /// Keep the unstyled parser and generator acceptance cases exercised as well
-/// as testing the shipped table with the discharge guide.
+/// as testing the shipped table with its discharge guide and wireform mesh.
 fn legacy_source(i: usize) -> &'static str {
     TABLES[i].1.split_once("[[part_styles]]").unwrap().0
 }
 
 #[test]
-fn req_build_005_greybox_changes_only_the_deck_discharge_guide() {
+fn req_build_005_greybox_changes_only_the_discharge_guide_and_wire_visual() {
     let (t, l) = load(0);
     assert!(t.theme.is_none() && t.materials.is_empty());
     assert_eq!(t.part_styles.len(), 1);
-    assert_eq!(t.parts.len(), 1);
+    assert_eq!(t.parts.len(), 2);
     assert_eq!(
         TableManifest::from_toml_str(&t.to_toml_string().unwrap()).unwrap(),
         t
@@ -43,9 +43,15 @@ fn req_build_005_greybox_changes_only_the_deck_discharge_guide() {
         .unwrap()
         .all_parts(&l)
         .unwrap();
-    assert_eq!(parts.len(), legacy.len());
+    assert_eq!(parts.len(), legacy.len() + 1);
     for part in parts {
-        if part.name == "walls[14]" {
+        if part.name == "ramp_tubes" {
+            assert_eq!(part.bind.as_deref(), Some("splines:ramp_wire"));
+            assert_eq!(part.kind, PartKind::Wireform);
+            assert_eq!(part.style, "wireform_chrome");
+            assert_eq!(part.fields.tube_radius, Some(1.5));
+            assert_eq!(part.fields.tube_sides, Some(16));
+        } else if part.name == "walls[14]" {
             assert_eq!(part.material.unwrap().def.id, "wood_painted");
         } else {
             let old = legacy.iter().find(|p| p.name == part.name).unwrap();
