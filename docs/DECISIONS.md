@@ -17675,3 +17675,12 @@ the removal condition are recorded in third_party/egui-wgpu/KHZ_PATCHES.md.
 **Decision:** Use the Appendix A.4 mean-plane rule. Preserve the original longitudinal calculation and add the lateral gradient about the four-leg x centroid. Body-relative containment checks use the local plane at each playfield and glass corner. Generated body meshes and controls apply the gradient once after centreline construction, with the inverse transpose for normals. Legs and levelers retain their own lengths. Camera bounds include both edges and the score display and lockdown rim follow the gradient. This contract commit migrates the callers and dimensional tests in `pin_tablegen` and `pin_app` with the `pin_core` signature change.
 **Rationale:** The plane must remain defined when four independently adjusted leg tops are non-coplanar. Its slopes agree with the existing attitude rule. The zero-roll path preserves the old arithmetic and generated geometry.
 **Alternatives:** Rejecting unequal legs would rule out valid independent leveler settings. Applying a second tilt at draw time would also tilt the leveler feet off the floor.
+
+### #265 — #319 readback invariant rechecked on wgpu-core 31.0.1
+
+In src/resource.rs the successful mapping becomes BufferMapState::Active
+before the callback and status are returned (lines 1153–1172). The getter
+rejects Idle and Waiting at line 1112. In src/instance.rs Surface::configure
+now fires collected callbacks at line 1075 before returning either result.
+The original configuration failure trigger has been addressed upstream.
+Keep the defensive disconnected-channel handling and its stress tests.

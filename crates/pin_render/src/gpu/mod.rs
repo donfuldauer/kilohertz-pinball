@@ -444,14 +444,11 @@ pub(crate) type MapReceiver = std::sync::mpsc::Receiver<Result<(), wgpu::BufferA
 ///
 /// A callback dropped without a result (#319) is resolved from the
 /// buffer's real map state, checked after the device wait
-/// ([`buffer_is_mapped`], see [`recv_map`]): wgpu-core 30.0.1's
-/// `Device::configure_surface` runs `maintain`, which collects the finished
-/// buffer-mapping callbacks of every thread on the device and drops them
-/// uncalled when the configure then fails, while the buffers are already
-/// mapped. This recovery depends on wgpu-core 30's ordering (the pending
-/// mapping is applied to the buffer before its callback is queued) and MUST
-/// be re-checked on every wgpu update (DECISIONS "#319 KP-145 — Dropped
-/// map_async callbacks resolved from the buffer's map state").
+/// ([`buffer_is_mapped`], see [`recv_map`]). A failed surface configure
+/// could drop collected callbacks in wgpu-core 30.0.1. Version 31.0.1 fires
+/// them on both success and failure. The defensive recovery still depends
+/// on the mapping becoming active before its callback is queued. Recheck
+/// this ordering on every wgpu update (DECISIONS #319 and #265).
 #[cfg(target_arch = "wasm32")]
 pub(crate) fn finish_map(
     _device: &wgpu::Device,
@@ -487,7 +484,7 @@ pub(crate) fn finish_map(
 /// still-pending buffer gives `false` (wgpu returns an error, it does not
 /// raise a validation error). Used to resolve a `map_async` callback that
 /// was dropped without a result (#319, see `finish_map`); the
-/// mapped state it reads relies on wgpu-core 30's ordering and must be
+/// mapped state it reads relies on wgpu-core 31's ordering and must be
 /// re-checked on every wgpu update.
 #[must_use]
 pub fn buffer_is_mapped(buffer: &wgpu::Buffer) -> bool {
@@ -505,10 +502,8 @@ pub fn buffer_is_mapped(buffer: &wgpu::Buffer) -> bool {
 ///   mapped) gives `Ok(())`; `false` gives [`GpuError::Readback`] saying the
 ///   callback was dropped and the buffer is not mapped. Nothing is retried.
 ///
-/// The dropped-callback recovery depends on wgpu-core 30's ordering (the
-/// pending mapping is applied to the buffer before its callback is queued,
-/// and `configure_surface` drops the queued callbacks on failure) and MUST
-/// be re-checked on every wgpu update (see [`finish_map`]).
+/// Recovery depends on the map-state ordering documented in [`finish_map`].
+/// Recheck it on every wgpu update.
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn recv_map(
     rx: &MapReceiver,
