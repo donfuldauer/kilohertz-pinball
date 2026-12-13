@@ -419,3 +419,48 @@ fn menu_reset_clears_both_axes_and_strokes_allocate_nothing() {
     assert_eq!((lp.sim().x, lp.sim().y), (0., 0.));
     let _ = std::fs::remove_dir_all(dir);
 }
+
+#[test]
+fn late_press_at_dual_expiry_gets_every_tick_even_at_the_buffer_boundary() {
+    // A late opposite press must follow both expiring axes. Two scheduled
+    // releases consume two slots, so move that press across the last free
+    // slot and check every executed tick, including the deferred case.
+    let epoch = 7_000 * TICK_NS;
+    for ahead in INPUT_BUFFER_CAPACITY - 3..=INPUT_BUFFER_CAPACITY {
+        let (mut f, mut lp) = paired(Meter::new());
+        lp.set_epoch_ns(epoch);
+        f.forward(&key(true, Scancode::Right, epoch + 1, false));
+        f.forward(&key(true, Scancode::Up, epoch + 2, false));
+        for _ in 1..=60 {
+            lp.run_ticks(1);
+            assert_eq!((lp.sim().x, lp.sim().y), (0.04, 0.04));
+        }
+        for i in 0..ahead {
+            f.forward(&key(
+                i % 2 == 0,
+                Scancode::LShift,
+                epoch + 60 * TICK_NS + 1,
+                false,
+            ));
+        }
+        f.forward(&key(true, Scancode::Left, epoch + 10 * TICK_NS, false));
+        let deferred = ahead >= INPUT_BUFFER_CAPACITY - 2;
+        let start = 61 + u64::from(deferred);
+        for tick in 61..=start + 60 {
+            lp.run_ticks(1);
+            let expected = if (start..start + 60).contains(&tick) {
+                -0.04
+            } else {
+                0.0
+            };
+            assert_eq!(
+                (lp.sim().x, lp.sim().y),
+                (expected, 0.),
+                "tick {tick}, ahead {ahead}"
+            );
+        }
+        assert_eq!(lp.input_overflow_ticks(), u64::from(deferred));
+        assert_eq!(lp.inputs_delivered(), ahead as u64 + 3);
+        assert_eq!(f.stats().input_dropped, 0);
+    }
+}

@@ -18657,3 +18657,20 @@ startup fault and suppress legitimate contact. Fitting a video to both start and
 events would remove the timing error we need to measure. Use one alignment event and
 reserve another as an independent check. A calibrated shot bounds the comparison for
 that geometry and capture precision only.
+
+## #277 — Clock digital impulses from the first executed sample
+
+**Decision.** Measure a button pulse in executed simulation ticks. An isolated tap
+holds its axis for ticks k through k + 59 inclusive. Release at k + 60 before
+applying a new stroke. An analog update or reset can supersede the pulse. The
+standalone input router still supplies a preview for configuration and diagnostics.
+
+**Rationale.** Polling the keyboard every 16 ms could extend a nominal 60 ms pulse to
+64 ms. A stalled host could keep a single press active long enough to trigger a tilt.
+Use a paired check at both axis expirations with a nonzero clock origin and a late
+opposite press. Vary preceding events across the final two buffer slots. Check every
+sample from the first press through the second release, event counts and deferral.
+This distinguishes a missing or duplicated first tick from a correct final axis value.
+
+**Alternatives.** Weakening every input to compensate for delayed releases would change
+analog hardware response and leave the maximum impulse dependent on host scheduling.

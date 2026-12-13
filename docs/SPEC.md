@@ -1026,8 +1026,13 @@ Appendix F the table-design and visual rules these requirements point to.
     settling. On the standard cabinet, one digital tap from rest must affect the ball
     without tilting. Compare a timed save against the same draining arrival with no input,
     the wrong direction and a late tap. Show that repeated impulses can contact the ring.
-    Record the actual axis pulse and switch edges. Preserve the separate analog and
-    accelerometer paths and exercise the original full-strength escape regressions.
+    Record the actual axis pulse and switch edges. An isolated digital press applies
+    0.04 signed axis magnitude for exactly 60 executed 1 ms ticks from its application,
+    independent of host polling or presentation stalls. At expiry, process the release
+    before any newly admitted stroke on that tick. A deferred press starts its duration
+    when applied. Check independent axes, late delivery at the input buffer limit,
+    cancellation and analog takeover. Preserve the separate analog and accelerometer
+    paths and exercise the original full-strength escape regressions.
   * Independently check oblique rebound and spin on both sides of the sliding/sticking
     transition, angular as well as linear response, and uphill deceleration through
     reversal and downhill recovery. Derive predictions from boundary conditions, mass,
