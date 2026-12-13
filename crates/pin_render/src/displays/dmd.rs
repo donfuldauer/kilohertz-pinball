@@ -592,16 +592,22 @@ pub(super) fn dmd_shader_source() -> String {
 /// goes through that context's queue (kept here), never a caller's (#163
 /// round 12, finding 21).
 pub struct DmdRenderer {
+    // Keep ScoreRenderer compact even where wgpu handles are large.
+    // Allocate once at display creation, just like the LCD quad renderer.
+    gpu: Box<DmdResources>,
+    spec: DmdSpec,
+    frame: Option<DmdFrame>,
+    dirty: bool,
+    srgb: bool,
+}
+
+struct DmdResources {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    spec: DmdSpec,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     dots: wgpu::Texture,
     dots_view: wgpu::TextureView,
-    frame: Option<DmdFrame>,
-    dirty: bool,
-    srgb: bool,
     /// Per-viewport uniform slots (persistent, DECISIONS "#132 —
     /// Persistent display buffers").
     uniforms: UniformPool<48>,
@@ -685,18 +691,20 @@ impl DmdRenderer {
             uniforms.generation(),
         );
         DmdRenderer {
-            device: device.clone(),
-            queue: ctx.queue().clone(),
+            gpu: Box::new(DmdResources {
+                device: device.clone(),
+                queue: ctx.queue().clone(),
+                pipeline,
+                layout,
+                dots,
+                dots_view,
+                uniforms,
+                group,
+            }),
             spec,
-            pipeline,
-            layout,
-            dots,
-            dots_view,
             frame: None,
             dirty: true,
             srgb: format.has_srgb_suffix(),
-            uniforms,
-            group,
         }
     }
 
@@ -726,7 +734,7 @@ impl DmdRenderer {
     /// was last replaced); for tests of the persistent buffers.
     #[doc(hidden)]
     pub fn uniform_slots_in_use(&self) -> usize {
-        self.uniforms.len()
+        self.gpu.uniforms.len()
     }
 
     /// The display spec.
@@ -764,7 +772,7 @@ impl DmdRenderer {
                 data[o + 3] = 255;
             }
         }
-        write_rgba8(&self.queue, &self.dots, &data);
+        write_rgba8(&self.gpu.queue, &self.gpu.dots, &data);
         self.frame = Some(frame.clone());
         true
     }
@@ -797,17 +805,18 @@ impl DmdRenderer {
             tint[2],
             1.0,
         ];
-        let offset = self.uniforms.slot(bytemuck::cast(uniform));
-        if self.group.1 != self.uniforms.generation() {
-            self.group = (
-                Self::bind_group(&self.device, &self.layout, &self.uniforms, &self.dots_view),
-                self.uniforms.generation(),
+        let gpu = &mut *self.gpu;
+        let offset = gpu.uniforms.slot(bytemuck::cast(uniform));
+        if gpu.group.1 != gpu.uniforms.generation() {
+            gpu.group = (
+                Self::bind_group(&gpu.device, &gpu.layout, &gpu.uniforms, &gpu.dots_view),
+                gpu.uniforms.generation(),
             );
         }
         let mut pass = load_pass(encoder, view, "dmd");
         pass.set_scissor_rect(sx, sy, sw, sh);
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &self.group.0, &[offset]);
+        pass.set_pipeline(&gpu.pipeline);
+        pass.set_bind_group(0, &gpu.group.0, &[offset]);
         pass.draw(0..3, 0..1);
     }
 }
