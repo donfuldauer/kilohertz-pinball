@@ -29,7 +29,7 @@ def report(skill, games=1000, ticks=120_000):
     return {
         "schema": 1,
         "table": {"id": "t", "hash": "0000000000000001"},
-        "config": {"games": games, "seed": 1, "skill": skill, "max_game_ticks": 1_800_000},
+        "config": {"games": games, "seed": 1, "skill": skill, "max_game_ticks": 1_200_000},
         "summary": {"passed": True, "coverage_complete": True, "games": games},
         "findings": [],
         "coverage": {
@@ -40,12 +40,12 @@ def report(skill, games=1000, ticks=120_000):
             "modes": [{"id": "multiball", "starts": 3, "observable": True}],
         },
         "distributions": {
-            "ball_time_ms": {"count": 3, "min": 1, "median": 30000, "p90": 1, "p99": 1, "max": 1},
+            "ball_time_ms": {"count": games * 3, "min": 1, "median": 30000, "p90": 1, "p99": 1, "max": 1},
             "ball_time_censored": 0,
             "game_score": {"count": games, "min": 0, "median": SCORES[skill], "p90": 0, "p99": 0, "max": 0},
         },
         "counters": {"edges_dropped": 0, "haptics_dropped": 0, "inputs_dropped": 0, "spawns_failed": 0,
-                     "ball_events_dropped": 0, "balls_drained": 3, "balls_escaped": 0,
+                     "ball_events_dropped": 0, "balls_drained": games * 3, "balls_escaped": 0,
                      "script_queue_overflows": 0, "script_faults": 0},
         "games": [{"game": i, "seed": 1000 + i, "ticks": ticks, "end": "game_over",
                    "state_hash": "%016x" % (0xABC000 + i), "score": SCORES[skill], "balls": 3}
@@ -475,11 +475,30 @@ class VerdictTest(unittest.TestCase):
         rows = self.check_fail("sky_deck", "A2.3a")
         self.assertTrue(any(r[3].startswith("59.0 s") for r in rows if r[0] == "FAIL"))
 
-    def test_capped_games_reported(self):
+    def test_repeat_cannot_hide_a_trap_behind_equal_hashes(self):
+        self.out.reports[("sky_deck", "replay")]["findings"].append(
+            {"kind": "EndlessBall", "game": 0, "tick": 120000})
+        self.check_fail("sky_deck", "A2.4a (supplemental)")
+
+    def test_repeat_must_match_the_checkpoint_too(self):
+        for run in ("standard", "replay"):
+            r = self.out.reports[("sky_deck", run)]
+            g = r["games"][1]
+            g["ticks"] = 620000
+            r["distributions"]["ball_time_ms"]["max"] = 250000
+            r["continuations"] = [dict(game=1, checkpoint_tick=600000, checkpoint_hash="1"*16,
+                                        prior_drains=2, max_ball_ms=250000, end_tick=g["ticks"],
+                                        end_hash=g["state_hash"])]
+        self.assertEqual(self.out.run()[0], 0)
+        self.out.reports[("sky_deck", "replay")]["continuations"][0]["checkpoint_hash"] = "2"*16
+        self.check_fail("sky_deck", "A2.4a (supplemental)")
+
+    def test_capped_games_fail_and_are_reported(self):
         for g in self.out.reports[("sky_deck", "standard")]["games"][:4]:
             g["end"] = "max_ticks"
         rc, lines, _, rows = self.out.run()
-        self.assertEqual(rc, 0)
+        self.assertEqual(rc, 1)
+        self.assertIn("FAIL", status_of(rows, "sky_deck", "A2.1d"))
         r = [x for x in rows if x[1] == "sky_deck" and x[2] == "A2.3 game length [standard]"]
         self.assertEqual(r[0][0], "REPORT")
         self.assertIn("max_ticks=4", r[0][3])
@@ -495,7 +514,8 @@ class VerdictTest(unittest.TestCase):
     def test_games_999(self):
         r = self.out.reports[("sky_deck", "standard")]
         r["games"] = r["games"][:999]
-        r["config"]["games"] = 999
+        r["config"]["games"] = r["summary"]["games"] = 999
+        r["counters"]["balls_drained"] = r["distributions"]["ball_time_ms"]["count"] = 2997
         # Recordings consistent with the 999-game soak (spread over 999).
         self.out.replay_games["sky_deck"] = replay_rows(r, 20)
         self.check_fail("sky_deck", "A2.0 games >= 1000 [standard]")
@@ -586,6 +606,81 @@ def load_verdict_module():
     mod = importlib.util.module_from_spec(spec)
     spec.loader.exec_module(mod)
     return mod
+
+
+class ContinuationTest(unittest.TestCase):
+    """Gate artifacts may extend observation once and only with complete evidence."""
+
+    def setUp(self):
+        self.mod = load_verdict_module()
+        self.r = report("expert", games=2)
+        self.r["games"][1]["ticks"] = 810702
+        self.r["distributions"]["ball_time_ms"]["max"] = 475291
+        self.r["findings"] = [{"kind": "LongBall", "game": 1}]
+        self.proof = {
+            "game": 1, "checkpoint_tick": 600000, "checkpoint_hash": "05e61fc7b0dad79a",
+            "prior_drains": 2, "max_ball_ms": 475291, "end_tick": 810702,
+            "end_hash": self.r["games"][1]["state_hash"],
+        }
+        self.r["continuations"] = [self.proof]
+
+    def check(self, expected):
+        v = self.mod.Verdict(False)
+        self.mod.judge_duration(v, "sky_deck", "expert", self.r)
+        self.assertEqual([row[0] for row in v.rows], [expected], v.rows)
+
+    def test_deleted_duplicate_or_unexpected_checkpoint(self):
+        self.check("PASS")
+        del self.r["continuations"]
+        self.check("FAIL")
+        for rows in ([], None, {}, [None], [self.proof] * 2,
+                     [self.proof, dict(self.proof, game=0)]):
+            self.r["continuations"] = rows
+            self.check("FAIL")
+
+    def test_proof_fields_bound_to_game(self):
+        for key, bad in {
+                "game": (True, 0, 2), "checkpoint_tick": (599999, 600001),
+                "checkpoint_hash": ("", "G" * 16, 42), "prior_drains": (0, 4, True),
+                "max_ball_ms": (0, 475292, 600000), "end_tick": (810701, 810703),
+                "end_hash": ("", "0" * 16)}.items():
+            with self.subTest(field=key):
+                row = self.proof.copy()
+                del row[key]
+                self.r["continuations"] = [row]
+                self.check("FAIL")
+                for value in bad:
+                    row[key] = value
+                    self.check("FAIL")
+
+    def test_last_drain_before_checkpoint_leaves_only_idle_ticks(self):
+        self.proof["prior_drains"] = 3
+        for ticks, status in ((605000, "PASS"), (605001, "FAIL")):
+            self.proof["end_tick"] = self.r["games"][1]["ticks"] = ticks
+            self.check(status)
+
+    def test_ball_and_game_limits(self):
+        for ticks, status in ((1200000, "PASS"), (1200001, "FAIL")):
+            self.proof["end_tick"] = self.r["games"][1]["ticks"] = ticks
+            self.check(status)
+        del self.r["continuations"]
+        self.r["games"][1]["ticks"] = 600000
+        self.check("PASS")
+        self.r["distributions"]["ball_time_ms"]["max"] = 600000
+        self.check("FAIL")
+
+    def test_every_ball_drained_and_classified(self):
+        for record, key, value in (
+                (self.r["config"], "max_game_ticks", 1800000),
+                (self.r["games"][0], "end", "start_timeout"),
+                (self.r["games"][1], "end", "max_ticks"),
+                (self.r["distributions"], "ball_time_censored", 1),
+                (self.r["distributions"]["ball_time_ms"], "count", 5),
+                (self.r["counters"], "balls_drained", 5), (self.r, "findings", [])):
+            original = record[key]
+            record[key] = value
+            self.check("FAIL")
+            record[key] = original
 
 
 class DirFsyncTest(unittest.TestCase):

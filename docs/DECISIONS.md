@@ -18674,3 +18674,37 @@ This distinguishes a missing or duplicated first tick from a correct final axis 
 
 **Alternatives.** Weakening every input to compensate for delayed releases would change
 analog hardware response and leave the maximum impulse dependent on host scheduling.
+
+## 2026-12-13 — Observe complete games while bounding each rally (#124, #120)
+
+**Decision.** A2, its standard repeat and Sky Deck's 200-game-per-skill readiness
+run may observe a second 600,000-tick interval of the same game. A3 uses the same
+A2 verdict. This supersedes the whole-game limit in “Apply the natural drain rule
+to Sky Deck” only for these runs. Use the existing explicit simulation budget.
+Keep the normal CLI default, A1, smoke samples, explicit watchdog tests, bot,
+physics, scoring, stuck checks and 300 s long-ball test unchanged.
+
+**Evidence.** At revision 1b895e25, Sky Deck Expert game 119 (seed 1, zero-based
+index) was the only one of 1,000 to reach tick 600,000. The state hash there was
+`05e61fc7b0dad79a`. Three balls had drained. The live ball was only 32,490 ms old.
+The longest rally met the pre-existing 300 s check with 14 switches and the two
+most frequent accounting for 49 of 113 hits. It drained at tick 475,396 after
+475,291 ms. A continuous replay following the tilt initialization correction
+reached the same score of 1,097,400 at the checkpoint with hash `e3db54b696cb9761`.
+The seventh and last drain occurred at 805,703, game over at 805,704 and the idle
+debounce ended at 810,702 with score 1,401,600 and hash `bba6dbbf830a375a`.
+
+**Acceptance.** The old total watchdog conflated successive balls with one endless
+ball. One additional interval bounds work without selecting a limit around this
+score or seed. The gate now rejects any ball reaching 600,000 ms and every censored
+or aborted game. Require a prior natural drain by the checkpoint, continuous
+monitoring and natural completion by 1,200,000 ticks. When no later drains occur,
+allow at most the existing 5,000 idle ticks. The optional `continuations` array in
+`soak_report.json` must bind each extended game exactly once to the checkpoint
+tick, state hash, drain count, longest ball, final tick and final hash. Require
+agreement on repeated games across thread counts. Retain all findings and full
+lengths in the distributions. A failed gate stays failed pending fresh evidence.
+
+**Alternatives.** Dropping the last ball would bias duration and score statistics.
+Restarting the monitor would discard trap history. Shortening the layout for this
+seed would change play to accommodate a diagnostic cutoff.

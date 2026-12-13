@@ -61,6 +61,7 @@ class Evidence(unittest.TestCase):
             expert = out / "soak_expert"
             expert.mkdir(parents=True)
             report = {"summary": {"passed": False}, "distributions": {"game_score": {"median": 500}},
+                      "continuations": [{"game": 119, "checkpoint_tick": 600000}],
                       "findings": [{"kind": "LongBall"}] * 7 +
                       [{"kind": "StuckBall", "game": 42, "tick": 12345, "detail": "right rail"}]}
             (expert / "soak_report.json").write_text(json.dumps(report))
@@ -78,6 +79,7 @@ class Evidence(unittest.TestCase):
         self.assertIn("combined A2 verdict is still required", text)
         self.assertIn('[sky_deck expert] summary {"passed": false}', text)
         self.assertIn('"median": 500', text)
+        self.assertIn('continuations [{"game": 119, "checkpoint_tick": 600000}]', text)
         self.assertIn("2 more 'LongBall'", text)
         self.assertIn('"game": 42, "tick": 12345, "detail": "right rail"', text)
         self.assertEqual(text.count("raw report unavailable"), 2)

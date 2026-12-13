@@ -95,6 +95,8 @@ def show_soak_reports(path):
             report = json.loads((path / f"soak_{skill}" / "soak_report.json").read_text())
             print(label, "summary", json.dumps(report["summary"])[:1500])
             print(label, "distributions", json.dumps(report["distributions"])[:1500])
+            if "continuations" in report:
+                print(label, "continuations", json.dumps(report["continuations"])[:1500])
             # A repeated event must not obscure a rarer failure kind.
             counts = {}
             for finding in report["findings"]:

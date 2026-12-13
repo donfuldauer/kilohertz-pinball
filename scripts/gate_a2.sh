@@ -264,7 +264,7 @@ for t in $TABLES; do
     if [ "$skill" = "standard" ] && [ "$RECORD_GAMES" = "1" ]; then
       rec_args=(--record-games "spread:$REPLAYS")
     fi
-    "$PIN_SIM" soak "$tdir/bundle" --games "$GAMES" --seed "$SEED" --skill "$skill" \
+    "$PIN_SIM" soak "$tdir/bundle" --max-ticks 1200000 --games "$GAMES" --seed "$SEED" --skill "$skill" \
       --threads "$THREADS" ${rec_args[@]+"${rec_args[@]}"} --out "$tdir/soak_$skill" >"$log" 2>&1 || rc=$?
     echo "$rc" >"$tdir/soak_$skill.rc"
     grep -E '^soak ' "$log" || tail -n 3 "$log" || true
@@ -310,7 +310,7 @@ for t in $TABLES; do
 
   echo "== [$t] A2.4a (supplemental): standard soak re-run for $REPLAYS games with $REPLAY_THREADS threads"
   rc=0
-  "$PIN_SIM" soak "$tdir/bundle" --games "$REPLAYS" --seed "$SEED" --skill standard \
+  "$PIN_SIM" soak "$tdir/bundle" --max-ticks 1200000 --games "$REPLAYS" --seed "$SEED" --skill standard \
     --threads "$REPLAY_THREADS" --out "$tdir/replay_soak" >"$tlogs/replay_soak.log" 2>&1 || rc=$?
   echo "$rc" >"$tdir/replay_soak.rc"
 

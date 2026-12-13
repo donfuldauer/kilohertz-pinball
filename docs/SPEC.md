@@ -674,6 +674,18 @@ Keep replay and command parity, budget and failure-path tests in force.
 3. Median game length at the middle skill level between 1 and 6 minutes; scores increase with skill level.
 4. Deterministic replay of 20 sampled games per table.
 
+**Whole-game observation (A2.1d).** Use the same game, inputs and continuous detectors
+throughout A2, its standard repeat, the Sky Deck 200-game-per-skill readiness run and
+A3's A2 rerun. Require natural game over, zero censored balls, one completed sample
+per natural drain and every ball strictly below 600,000 ms. Keep the 300 s detector
+and its broad-play and natural-drain requirements. At tick 600,000 a game can continue
+only with at least one prior natural drain. Preserve that tick's state hash and drain
+count, the longest ball lifetime, final tick and final state hash for each continuation.
+Allow only the remaining idle debounce when all drains already occurred. Stop by
+1,200,000 ticks total. Missing, duplicate, inconsistent or unfinished evidence fails
+the gate. Count the entire game in all metrics. The normal 600,000-tick simulator
+limit, explicit limits and short readiness samples retain their existing behavior.
+
 Rules are frozen after A2. Later tuning is data-only (`physics_defaults.toml` and table TOML), and the Lua/Wasm parity test stays in CI so any later rule change is caught. For the reference tables the freeze is lifted until Gate A3 passes (§7, REQ-TBL-003).
 
 #### Subphase 6.3: Wasm Ports of Table Rules *(restored)*
