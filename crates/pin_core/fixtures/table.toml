@@ -94,7 +94,7 @@ contents = ["standard_steel", "standard_steel", "standard_steel", "standard_stee
 
 [[mechs]]
 id = "bumper_1"
-kind = "bumper"      # bumper | sling | drop_target | spinner | vuk | plunger | kickback | diverter | newton_ball | gate
+kind = "bumper"      # bumper | sling | drop_target | standup_target | spinner | vuk | plunger | kickback | diverter | newton_ball | gate
 coil = "bumper_1_coil"
 switch = "bumper_1_ring"
 position = [260.0, 820.0, 0.0]
