@@ -58,3 +58,5 @@ if len(zips) != 33:
     raise ValueError(f"unexpected zip corpus size {len(zips)}")
 with (out / "corpus.txt").open("wb") as f:
     subprocess.run([bin_dir / "pin_web_probes", "zip_check", *zips], stdout=f, check=True)
+
+runpy.run_path("crates/pin_web/tests/browser/media.py")["make"](apex, out)

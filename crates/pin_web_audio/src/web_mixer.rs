@@ -222,6 +222,27 @@ impl WebMixer {
         }
     }
 
+    /// Apply resolved scene commands before the next render quantum, in
+    /// wire order. Partial batches have no effect. No allocation or decoding
+    /// of audio occurs here.
+    pub fn submit_tracks(&mut self, n_bytes: u32) -> u32 {
+        use pin_audio::web_track::{TRACK_BYTES, decode};
+        let n = n_bytes as usize;
+        if n > CMD_BUFFER_BYTES || !n.is_multiple_of(TRACK_BYTES) {
+            self.sched.reject();
+            return 0;
+        }
+        let mut accepted = 0;
+        for record in self.cmd[..n].chunks_exact(TRACK_BYTES) {
+            if let Some(command) = decode(record) {
+                accepted += u32::from(self.mixer.track(command));
+            } else {
+                self.sched.reject();
+            }
+        }
+        accepted
+    }
+
     /// The command staging buffer (`CMD_BUFFER_BYTES` bytes).
     pub fn cmd_buffer(&mut self) -> &mut [u8; CMD_BUFFER_BYTES] {
         &mut self.cmd

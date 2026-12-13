@@ -114,6 +114,17 @@ pub unsafe extern "C" fn pwa_cmd_buffer(e: *mut Engine) -> *mut u8 {
     }
 }
 
+/// REQ-MEDIA-001. Submit a batch of 40-byte scene track records from
+/// the same staging area as ordinary triggers. Returns the accepted count.
+///
+/// # Safety
+/// `e` is null or a live pointer from [`pwa_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pwa_tracks(e: *mut Engine, n_bytes: u32) -> u32 {
+    // SAFETY: caller contract.
+    unsafe { engine(e) }.map_or(0, |m| m.submit_tracks(n_bytes))
+}
+
 /// Parses `n_bytes` (clamped to 4096) of the command buffer as 16-byte
 /// records; returns how many entered the pending list.
 ///

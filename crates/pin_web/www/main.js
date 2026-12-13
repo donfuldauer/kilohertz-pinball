@@ -72,7 +72,7 @@ async function keepAwake(){
 function sync(){
   if(paused()) controls.clear(performance.now());
   if(game&&!playback) safe(()=>game.visible(!paused(),performance.now()));
-  sound.visibility();
+  sound.visibility(paused());
   update();
   keepAwake();
 }
@@ -169,6 +169,8 @@ function load(data){
   document.title=title+' · Kilohertz Pinball';
   save();
   if(unlocked)sound.load(game);
+  const warning=game.media_warning();
+  if(warning)message(warning);
 }
 async function included(id){
   if(!tables.includes(id))throw Error('Unknown table');

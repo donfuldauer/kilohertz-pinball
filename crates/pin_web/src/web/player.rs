@@ -2,6 +2,7 @@
 //! local values before replacing the last playable table.
 #![allow(unsafe_code)] // wasm-bindgen expansion, no handwritten unsafe code.
 
+use super::tracks::Tracks;
 use crate::engine::Engine;
 use crate::frame::FrameLoop;
 use crate::headless::{self, ParsedRecording, Player, RecordingKind, TickDigest};
@@ -27,15 +28,18 @@ fn err(e: impl std::fmt::Display) -> JsValue {
 // Preserve the per-tick sound commands even when many ticks precede one draw.
 struct Ticks<'a> {
     sim: &'a mut Simulation,
+    tracks: &'a mut Tracks,
     sounds: ArrayVec<(SoundId, f32), 1024>,
     scores: ArrayVec<(u8, i64, u64), 256>,
     persist: [Option<(i64, u64)>; pin_render::displays::MAX_PERSIST_KEYS],
-    scenes: ArrayVec<(pin_core::SceneId, u64), 256>,
+    scenes: ArrayVec<(pin_core::SceneId, u64), 400>,
 }
 
 impl SimStep for Ticks<'_> {
     fn step_1ms(&mut self, tick: u64, inputs: &[InputEvent], out: &mut FrameStateSnapshot) {
         self.sim.step_1ms(tick, inputs, out);
+        let tick = self.sim.tick();
+        self.tracks.tick(tick, self.sim.display_scenes());
         for &(player, score) in self.sim.score_reports() {
             let _ = self.scores.try_push((player, score, tick));
         }
@@ -57,6 +61,8 @@ impl SimStep for Ticks<'_> {
 
 struct Table {
     engine: Engine,
+    tracks: Tracks,
+    initial: Vec<f32>,
     timing: FrameLoop,
     vfs: Vfs,
 }
@@ -125,11 +131,21 @@ impl BrowserGame {
             .manifest
             .meta
             .name;
-        self.renderer.load(&vfs).map_err(err)?;
-        display_tick(&mut self.renderer, engine.sim());
+        let timing = FrameLoop::new(now()).map_err(err)?;
+        let mut tracks = Tracks::new(self.renderer.load(&vfs).map_err(err)?);
+        let sim = engine.sim();
+        tracks.tick(sim.tick(), sim.display_scenes());
+        let initial = sim
+            .sound_commands()
+            .iter()
+            .flat_map(|(id, gain)| [f32::from(id.get()), *gain])
+            .collect();
+        display_tick(&mut self.renderer, sim);
         self.table = Some(Table {
             engine,
-            timing: FrameLoop::new(now()).map_err(err)?,
+            tracks,
+            initial,
+            timing,
             vfs,
         });
         self.audio = SoundBank::default();
@@ -176,7 +192,9 @@ impl BrowserGame {
         let Some(t) = &mut self.table else {
             return Ok(false);
         };
+        t.tracks.begin_frame();
         let mut ticks = Ticks {
+            tracks: &mut t.tracks,
             sim: t.engine.sim_mut(),
             sounds: ArrayVec::new(),
             scores: ArrayVec::new(),
@@ -229,6 +247,21 @@ impl BrowserGame {
             .map_err(err)
     }
 
+    /// Unsupported authored layers degrade independently of the playable table.
+    pub fn media_warning(&self) -> String {
+        self.renderer
+            .visuals()
+            .and_then(|v| {
+                v.warnings.iter().find(|w| {
+                    w.starts_with("display video ")
+                        || w.starts_with("display scenes:")
+                        || w.starts_with("display: at most 64 distinct video files")
+                })
+            })
+            .cloned()
+            .unwrap_or_default()
+    }
+
     pub fn score(&self) -> String {
         self.table
             .as_ref()
@@ -254,13 +287,31 @@ impl BrowserGame {
     }
 
     pub fn decode(&mut self, rate: u32) -> Result<usize, JsValue> {
-        let Some(t) = &self.table else { return Ok(0) };
-        self.audio = SoundBank::load(&t.vfs, rate).map_err(err)?;
+        let Some(t) = &mut self.table else {
+            return Ok(0);
+        };
+        self.audio = SoundBank::load(&t.vfs, rate, &mut t.tracks.timeline).map_err(err)?;
         Ok(self.audio.len())
     }
     pub fn sound(&mut self, index: usize) -> Vec<f32> {
         self.audio.take(index)
     }
+    /// Ordinary on_init triggers play exactly once, after gesture unlock.
+    pub fn initial_cues(&mut self) -> Vec<f32> {
+        self.table
+            .as_mut()
+            .map(|t| std::mem::take(&mut t.initial))
+            .unwrap_or_default()
+    }
+
+    /// Resume rebuilds the active tracks after PCM registration, not on draw.
+    pub fn tracks(&self, resume: bool) -> Vec<u8> {
+        self.table
+            .as_ref()
+            .map(|t| t.tracks.packet(t.engine.sim().tick(), resume))
+            .unwrap_or_default()
+    }
+
     pub fn cues(&self) -> Vec<f32> {
         self.cues.clone()
     }
@@ -309,32 +360,36 @@ impl BrowserGame {
         }
         let vfs = crate::loader::open_zip(bytes).map_err(err)?;
         let mut engine = Engine::from_vfs(&vfs, rec.config()).map_err(err)?;
-        self.renderer.load(&vfs).map_err(err)?;
-        let sim = engine.sim_mut();
-        let mut scratch = Vec::with_capacity(4096);
-        let mut out = vec![TickDigest::of(sim, &mut scratch)];
-        let mut player = Player::new(&rec);
-        while !player.done(sim) {
-            player.advance(sim).map_err(err)?;
+        let live = self.renderer.swap_table(None);
+        let result = async {
+            self.renderer.load(&vfs).map_err(err)?;
+            let sim = engine.sim_mut();
             display_tick(&mut self.renderer, sim);
-            out.push(TickDigest::of(sim, &mut scratch));
-            if sim.tick().is_multiple_of(250) || player.done(sim) {
-                loop {
-                    let submitted = self
-                        .renderer
-                        .draw(sim.snapshot(), 640, 360, 0, 0, false)
-                        .map_err(err)?;
-                    let promise = next.call0(&JsValue::NULL)?;
-                    JsFuture::from(js_sys::Promise::resolve(&promise)).await?;
-                    if submitted {
-                        break;
+            let mut scratch = Vec::with_capacity(4096);
+            let mut out = vec![TickDigest::of(sim, &mut scratch)];
+            let mut player = Player::new(&rec);
+            while !player.done(sim) {
+                player.advance(sim).map_err(err)?;
+                display_tick(&mut self.renderer, sim);
+                out.push(TickDigest::of(sim, &mut scratch));
+                if sim.tick().is_multiple_of(250) || player.done(sim) {
+                    loop {
+                        let submitted = self
+                            .renderer
+                            .draw(sim.snapshot(), 640, 360, 0, 0, false)
+                            .map_err(err)?;
+                        let promise = next.call0(&JsValue::NULL)?;
+                        JsFuture::from(js_sys::Promise::resolve(&promise)).await?;
+                        if submitted {
+                            break;
+                        }
                     }
                 }
             }
+            Ok(headless::format_digests(&out))
         }
-        if let Some(t) = &self.table {
-            self.renderer.load(&t.vfs).map_err(err)?;
-        }
-        Ok(headless::format_digests(&out))
+        .await;
+        self.renderer.swap_table(live);
+        result
     }
 }

@@ -3,3 +3,6 @@
 
 #[cfg(all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl")))]
 mod player;
+
+#[cfg(all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl")))]
+mod tracks;

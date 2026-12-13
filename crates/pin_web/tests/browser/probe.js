@@ -8,7 +8,7 @@ async function bytes(path) {
   return new Uint8Array(await response.arrayBuffer());
 }
 
-async function mix(forceFallback) {
+async function mix(forceFallback, timeline=false) {
   const {createWebAudio} = await import('./audio/audio.js');
   const ctx = new OfflineAudioContext(2, 1024, 48000);
   const audio = await createWebAudio(ctx, {
@@ -16,7 +16,22 @@ async function mix(forceFallback) {
   });
   try {
     check(await audio.register(1, 2, 1, new Float32Array(768).fill(0.5)) === 0, 'register');
-    audio.trigger(1, 0.8, 0);
+    if (timeline) {
+      // REQ-MEDIA-001. A looping modern sample, sought 17 ms into the
+      // timeline, followed by a conditional release from a previous owner.
+      // Wrong ownership, ignored loop or a dropped packet leaves silence.
+      const packet = new Uint8Array(80);
+      const view = new DataView(packet.buffer);
+      packet.set([1, 8, 2, 3]); // track 1, priority 8, Modern, loop + interrupt
+      view.setUint32(4, 1, true);
+      view.setFloat32(12, .8, true);
+      view.setUint32(16, 17, true);
+      view.setUint32(36, 3, true);
+      packet.set([1, 0, 2, 4], 40);
+      view.setUint32(44, 65536, true); // no sample: conditional stop
+      view.setUint32(76, 2, true);
+      audio.tracks(packet);
+    } else audio.trigger(1, 0.8, 0);
     await audio.prerender(8);
     await audio.stats(); // message barrier before starting offline rendering
     audio.node.connect(ctx.destination);
@@ -25,6 +40,7 @@ async function mix(forceFallback) {
     buffer.copyFromChannel(data.subarray(0,1024), 0);
     buffer.copyFromChannel(data.subarray(1024), 1);
     check(data.every(Number.isFinite) && data.some(x => x !== 0), 'invalid or silent output');
+    if (timeline) check(data[1023] !== 0 && data[2047] !== 0, 'scene loop ended early');
     const hash = new Uint8Array(await crypto.subtle.digest('SHA-256', data));
     return {mode:audio.mode, digest:Array.from(hash).map(x=>x.toString(16).padStart(2,'0')).join('')};
   } finally { audio.close(); }
@@ -58,8 +74,12 @@ async function test() {
     check(got.startsWith('0 ') && got===expected, table+' per-tick replay');
   }
   report.audio = await mix(false);
+  report.timeline = await mix(false,true);
   if (name==='chromium') {
     const fallback = await mix(true);
+    const tracks = await mix(true,true);
+    check(report.timeline.mode==='worklet' && tracks.mode==='fallback' &&
+          report.timeline.digest===tracks.digest, 'scene worklet/fallback digest');
     check(report.audio.mode==='worklet' && fallback.mode==='fallback' &&
           report.audio.digest===fallback.digest, 'audio worklet/fallback digest');
   }

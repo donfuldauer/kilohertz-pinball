@@ -10,7 +10,14 @@ pub(crate) struct SoundBank(Vec<Vec<f32>>);
 impl SoundBank {
     // Each sample is moved to JS exactly once, prefixed with the worklet
     // metadata (id, bus, channels). Ids are u16, represented exactly by f32.
-    pub(crate) fn load(vfs: &pin_assets::Vfs, rate: u32) -> Result<Self, String> {
+    pub(crate) fn load(
+        vfs: &pin_assets::Vfs,
+        rate: u32,
+        timeline: &mut pin_audio::scene::Scheduler,
+    ) -> Result<Self, String> {
+        if !(8000..=384000).contains(&rate) {
+            return Err("unsupported browser sample rate".into());
+        }
         let table = pin_assets::load_table(vfs).map_err(|e| e.to_string())?;
         let budget = DecodeBudget::new(DecodeBudget::WEB_BYTES);
         let mut bank = Vec::new();
@@ -18,6 +25,12 @@ impl SoundBank {
             let id = table.ids.sound(&def.id).ok_or("unknown sound")?;
             let bytes = vfs.read(&def.file).map_err(|e| e.to_string())?;
             let sample = decode_with_budget(&bytes, rate, &budget).map_err(|e| e.to_string())?;
+            // The scheduling projection needs natural end times while
+            // registration is pending or a user temporarily mutes audio.
+            timeline.set_duration(
+                id,
+                (sample.frames() as u64 * 1000).div_ceil(u64::from(rate)),
+            );
             let bus = match def.bus {
                 SoundBus::Music => 0.,
                 SoundBus::Callout => 1.,

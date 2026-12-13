@@ -11,6 +11,7 @@ pub mod mixer;
 pub mod scene;
 pub mod ssf;
 pub mod telemetry;
+pub mod web_track;
 
 #[cfg(feature = "sdl")]
 pub use mixer::SdlOutput;

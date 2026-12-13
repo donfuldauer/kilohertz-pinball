@@ -307,6 +307,7 @@ module.exports=async (url,waitForReport)=>{
     await waitForReport('chromium');
     await probe.close();
     for(const mode of ['webgpu','webgl']) {
+      await require('./media.cjs')(browser,url,mode);
       const page=await browser.newPage({viewport:{width:800,height:540}});
       const errors=[];
       page.on('pageerror',e=>errors.push(String(e)));

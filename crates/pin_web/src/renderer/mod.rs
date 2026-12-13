@@ -16,7 +16,7 @@ use std::sync::{
     atomic::{AtomicBool, Ordering},
 };
 
-struct Table {
+pub(crate) struct Table {
     visuals: TableVisuals,
     camera: CameraRig,
     renderer: TableRenderer,
@@ -57,11 +57,25 @@ impl BrowserRenderer {
         })
     }
 
-    pub(crate) fn load(&mut self, vfs: &pin_assets::Vfs) -> Result<(), String> {
+    // Keep the live display texture, score and original scene start tick
+    // intact while a replay uses a different table.
+    pub(crate) fn swap_table(&mut self, table: Option<Table>) -> Option<Table> {
+        std::mem::replace(&mut self.table, table)
+    }
+
+    pub(crate) fn load(
+        &mut self,
+        vfs: &pin_assets::Vfs,
+    ) -> Result<pin_audio::scene::Scheduler, String> {
         let snapshot = BundleSnapshot::from_vfs_with_limits(vfs, &crate::loader::WEB_ZIP_LIMITS)
             .map_err(|e| e.to_string())?;
         let checked = validate_snapshot("web", snapshot)?;
         let visuals = TableVisuals::of(&checked);
+        let timeline = if let Some(displays) = &visuals.displays {
+            pin_app::scene_audio::compile(&checked.table, &displays.scenes)?
+        } else {
+            pin_audio::scene::Scheduler::default()
+        };
         let geometry = visuals
             .cabinet_geometry
             .as_ref()
@@ -89,7 +103,7 @@ impl BrowserRenderer {
             scores: Default::default(),
             scene: None,
         });
-        Ok(())
+        Ok(timeline)
     }
 
     /// The active table's validated assets for close-up menu views.

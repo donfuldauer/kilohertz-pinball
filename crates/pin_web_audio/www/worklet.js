@@ -13,6 +13,7 @@
 //   {type:'register', id, bus, channels, frames, pcm: ArrayBuffer}
 //       -> {type:'registered', id, code}   (the pwa_register code; -5 when
 //          the staging area cannot hold the PCM: pwa_stage returned null)
+//   {type:'tracks', buffer: ArrayBuffer}   40-byte scene actions -> pwa_tracks
 //   {type:'cmds', buffer: ArrayBuffer}     16-byte records -> pwa_submit
 //   {type:'stats'} -> {type:'stats', stats:[stat0..stat8],
 //                      quantumFrames:{min, max}, processCalls}
@@ -98,6 +99,12 @@ class PinWebAudioProcessor extends AudioWorkletProcessor {
         code = x.pwa_register(this.e, m.id >>> 0, m.bus >>> 0, m.channels >>> 0, m.frames >>> 0);
       }
       this.port.postMessage({ type: 'registered', id: m.id, code });
+    } else if (m.type === 'tracks') {
+      if (!(m.buffer instanceof ArrayBuffer) || m.buffer.byteLength > CMD_BYTES ||
+          m.buffer.byteLength % 40 !== 0) return;
+      const p = x.pwa_cmd_buffer(this.e) >>> 0;
+      new Uint8Array(x.memory.buffer, p, m.buffer.byteLength).set(new Uint8Array(m.buffer));
+      x.pwa_tracks(this.e, m.buffer.byteLength);
     } else if (m.type === 'cmds') {
       if (!(m.buffer instanceof ArrayBuffer)) return;
       const src = new Uint8Array(m.buffer);
