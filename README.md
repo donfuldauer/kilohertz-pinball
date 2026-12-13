@@ -130,7 +130,12 @@ Safari 16.4+. Adapter and driver support also matter.
   Stop the server when finished. Plain HTTP on a LAN address lacks secure
   context features such as WebGPU and AudioWorklet.
 
-### Reading the apron in the native app
+### Native playfield and apron controls
+
+On a new landscape installation the game opens in **Close Playfield** with the score
+and backglass beside the table. **F1** shows the whole backbox in **Standard** and
+**F6** returns to the closer player view. The Display menu controls picture-in-picture.
+Existing configuration files keep their camera choices.
 
 With a table loaded, press **Esc** to open the menu, then **I** for **Rules & pricing**.
 The enlarged prints match the cards under the glass, including custom table artwork.

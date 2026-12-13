@@ -805,7 +805,7 @@ Appendix F the table-design and visual rules these requirements point to.
 
 ### 7.1 The machine in 3D (`VIEW`)
 
-- **REQ-VIEW-001** In single-window mode the default presentation is one perspective 3D scene of
+- **REQ-VIEW-001** In single-window mode Standard presents one perspective 3D scene of
   the whole pinball machine, seen from the player's position: the cabinet on its legs, the
   playfield inside the cabinet at the attitude its legs give it (REQ-CAB-008) under the glass, and
   the backbox standing on the rear of the cabinet with the backglass (translite) in its upper part
@@ -813,8 +813,12 @@ Appendix F the table-design and visual rules these requirements point to.
   shape come from the table's cabinet geometry (REQ-CAB-003).
 - **REQ-VIEW-002** The backglass and the score display are drawn on the 3D backbox from the
   output of the Subphase 5.3 renderers, as textures sampled in the scene (emissive, behind
-  glass). The picture-in-picture layout of Subphase 1.3 stays available as an option and is off
-  by default.
+  glass). Picture-in-picture (Subphase 1.3) stays available and defaults off in the Standard
+  configuration. On a fresh single-window landscape launch, Close Playfield uses the side space
+  for the live score and backglass, with both displays inside the window and clear of the
+  playable area. Check a narrow landscape window as well as 16:9. The desktop Display menu
+  controls these overlays. Preserve existing settings, per-table overrides, portrait and
+  multi-monitor defaults.
 - **REQ-VIEW-003** Multi-monitor cabinet mode (Subphase 1.3) keeps dedicated windows for the
   backglass and the score display; the playfield window uses the Cabinet camera (REQ-CAM-004) and
   draws no backbox.
@@ -843,12 +847,12 @@ Appendix F the table-design and visual rules these requirements point to.
 
   | # | Preset | Kind | Must keep in frame |
   |---|---|---|---|
-  | 1 | Standard (default) | static | whole playfield, whole backbox |
+  | 1 | Standard (showcase and configuration default) | static | whole playfield, whole backbox |
   | 2 | Standard Low | static | whole playfield, score display; translite may be cropped |
   | 3 | Full Machine | static | the whole machine including legs and floor contact |
   | 4 | High Overhead | static | whole playfield; backbox out of frame |
   | 5 | Top-Down | static | whole playfield seen along the playfield normal; backbox out of frame |
-  | 6 | Close Playfield | static | whole playfield filling the window height; backbox out of frame |
+  | 6 | Close Playfield (first landscape game) | static | whole playfield filling the window height; backbox out of frame |
   | 7 | Flipper Zone | ball-following | flippers, slings and inlanes always; follows the ball up the table |
   | 8 | Follow Close | ball-following | the ball and a 300 mm radius around it; backbox out of frame |
   | 9 | Follow Wide | ball-following | the ball and half the playfield; backbox enters when the ball is in the top third |
@@ -1642,7 +1646,7 @@ flippers (bat, rubber, shaft).
 3. Apex Circuit, Sky Deck, Feature Lab and the grey box each have two distinct printed cards
    on the front apron under the glass. Include a table-specific objective, scoring or operating
    instructions and the actual credit terms or free-play status. The grey box describes its
-   calibration controls. Check text against the running table. Keep the shooter lane, return
+   shots and scoring. Check text against the running table. Keep the shooter lane, return
    and live play area clear. The same two optional image slots are available to custom tables
    (REQ-VIEW-006).
 
@@ -1671,6 +1675,13 @@ flippers (bat, rubber, shaft).
   variance alone cannot establish visibility of a shot, a moving ball or a line of text.
 
 **F.5 Play and review loop** (REQ-GATE-001, REQ-GATE-002)
+
+Compare the rendered machine with photographs of real pinball machines from comparable
+player-eye, side and close views. Record which photographs and views were used. Trace a
+shot and its return lane in each relevant pair. Inspect the depth of the ramp, supports and
+fasteners, contact shadows and how glass, polished metal, rubber and printed plastic respond
+to the light. Note which parts look flat or unsupported and whether glare hides the route.
+Use these observations to adjust the design and repeat the comparison with original artwork.
 
 For a reported visual or play defect, capture the table revision, preset, resolution, quality
 and replay tick or input sequence. Reproduce it under the same conditions after the change.

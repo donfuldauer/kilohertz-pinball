@@ -418,6 +418,60 @@ impl MenuController {
         &self.path
     }
 
+    /// First window on a fresh desktop install. At landscape aspect the
+    /// physical backbox shrinks the playable area, so show the score and
+    /// translite in the right gutter beside the full-height player view.
+    /// Leave every saved configuration (including explicit Standard)
+    /// untouched. The initial choice alone causes no file write.
+    #[must_use]
+    pub fn first_playfield_plan(
+        &mut self,
+        displays: &[pin_render::topology::DisplayInfo],
+    ) -> Option<pin_render::topology::TopologyPlan> {
+        use pin_render::topology::{SurfaceRole, plan_topology};
+        if !matches!(self.path.try_exists(), Ok(false))
+            || self.config().display_mode != super::DisplayMode::Single
+        {
+            return None;
+        }
+        let mut c = self.config().clone();
+        let screen = displays
+            .iter()
+            .find(|d| d.index == c.playfield_display as usize)?
+            .bounds;
+        if screen.w <= screen.h || screen.h < 64 {
+            return None;
+        }
+        // Reserve a centred strip 0.78 window-heights wide for the
+        // machine (the wide body's width plus perspective and margins).
+        // Cap the displays in ultra-wide windows so the stack still fits.
+        let w = screen.w as f32;
+        let h = screen.h as f32;
+        let pad = (screen.h / 48).max(1) as i32;
+        let width = ((w - 0.78 * h) * 0.5 - pad as f32)
+            .min(0.22 * w)
+            .min(0.6 * h);
+        if width < 8. || width / w < super::config::MIN_PIP_WIDTH {
+            return None;
+        }
+        c.camera_preset = super::CameraPreset::ClosePlayfield;
+        c.show_pip = true;
+        c.score_pip.width_fraction = width / w;
+        c.backglass_pip.width_fraction = width / w;
+        let mut plan = plan_topology(displays, &c.topology_mode()).ok()?;
+        for (role, r) in &mut plan.windows[0].viewports {
+            match role {
+                SurfaceRole::Playfield => continue,
+                SurfaceRole::Backglass => r.y += pad,
+                SurfaceRole::Score => r.y -= pad,
+            }
+            r.x -= pad;
+        }
+        self.menu.set_config(c);
+        self.saved = self.config().clone();
+        Some(plan)
+    }
+
     /// The menu state (read-only: painting and tests).
     #[must_use]
     pub fn menu(&self) -> &MenuState {
@@ -823,6 +877,41 @@ mod tests {
                 .unwrap()
                 .contains("no keyboard")
         );
+    }
+
+    #[test]
+    fn first_playfield_plan_keeps_huds_clear_and_respects_saved_presets() {
+        use crate::ui::CameraPreset;
+        use pin_render::topology::{DisplayInfo, Rect, SurfaceRole};
+        let path = dir("first_playfield").join("config.toml");
+        let display = |w, h| DisplayInfo {
+            index: 0,
+            bounds: Rect::new(0, 0, w, h),
+            refresh_hz: 60.,
+            content_scale: 1.,
+        };
+        for (w, h) in [(801, 800), (1024, 768), (1920, 1080), (3840, 1080)] {
+            let mut menu = MenuController::load(&path).0;
+            let plan = menu.first_playfield_plan(&[display(w, h)]).unwrap();
+            assert_eq!(menu.effective_camera(), CameraPreset::ClosePlayfield);
+            assert!(menu.config().show_pip && !path.exists());
+            let (_, bg) = plan.find(SurfaceRole::Backglass).unwrap();
+            let (_, score) = plan.find(SurfaceRole::Score).unwrap();
+            assert!(bg.bottom() < i64::from(score.y));
+            for r in [bg, score] {
+                assert!(r.x as f32 >= 0.5 * w as f32 + 0.38 * h as f32);
+                assert!(r.right() < i64::from(w) && r.y > 0 && r.bottom() < i64::from(h));
+            }
+        }
+        let mut menu = MenuController::load(&path).0;
+        assert!(menu.first_playfield_plan(&[display(720, 1280)]).is_none());
+        for preset in ["standard", "standard_low", "cabinet", "custom"] {
+            std::fs::write(&path, format!("camera_preset = '{preset}'")).unwrap();
+            let mut menu = MenuController::load(&path).0;
+            let before = menu.config().clone();
+            assert!(menu.first_playfield_plan(&[display(1920, 1080)]).is_none());
+            assert_eq!(*menu.config(), before);
+        }
     }
 
     #[test]

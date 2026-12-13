@@ -1691,8 +1691,14 @@ fn run_app(args: &[String]) -> Result<(), String> {
 
     let mut platform = Platform::init(PlatformConfig { headless }).map_err(|e| e.to_string())?;
     let manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
-    let plan = manager
-        .plan(&applied.topology_mode())
+    let first_plan = if headless {
+        None
+    } else {
+        menu.first_playfield_plan(manager.displays())
+    };
+    applied = menu.config().clone();
+    let plan = first_plan
+        .map_or_else(|| manager.plan(&applied.topology_mode()), Ok)
         .or_else(|e| {
             eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
             manager.plan(&TopologyMode::SingleMonitor {

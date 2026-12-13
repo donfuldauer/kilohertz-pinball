@@ -17924,3 +17924,18 @@ orientation, materials and serialized rule changes.
 **Rationale.** Previously a generated bulb could illuminate nearby surfaces without its own lens responding. The chrome also reflected a featureless sky. An angular approximation of the studio lighting for polished metal and a receiver-plane gather over the existing shadow depth texture give the mechanism edges and feet contrast, including at Low quality. Captured ball reflections continue to use their live probes.
 
 **Alternatives.** Uniform exposure would also brighten the glass, room and displays. A second scene-depth pass for ambient occlusion would increase the cost on mobile adapters. The new cabinet terms use the current light list and shadow map.
+
+### First-run landscape gameplay and the photographed machine
+
+A landscape Standard view fit the entire backbox but left roughly one sixth of the window
+width for play. The same table in Close Playfield kept both ends of the playfield in frame
+and brought the apron and shot entrances closer. A new single-window landscape installation
+starts there with the displays inset in the right margin. F1 still selects the showcase.
+Existing config files, portrait and cabinet mode keep their prior choices. Selecting the
+initial view alone writes no settings. The browser and desktop retain the same preset order.
+
+Reference photographs showed how chrome edges and visible supports distinguish the raised
+hardware from ink and how the outline of the slings guides the eye to each inlane. Compare at
+the player's viewpoint and from the side and inspect close details before accepting a change.
+Grey box cards name the left loop, ramp and Powerball and show scoring for the ramp, VUK and
+drop target. Its role as the A1 calibration reference does not require printing debug controls.
