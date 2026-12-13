@@ -21,6 +21,12 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      presentation_coverage:
+        description: Measure presentation coverage only (P5)
+        type: boolean
+        required: false
+        default: false
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name }}
@@ -42,6 +48,7 @@ env:
 
 jobs:
   windowed:
+    if: github.event_name != 'workflow_dispatch' || !inputs.presentation_coverage
     name: windowed latency (linux, lavapipe)
     runs-on: ubuntu-latest
     timeout-minutes: 40
@@ -130,6 +137,7 @@ jobs:
   # message still fails. DECISIONS "#312 KP-141 — Allow-list
   # VUID-StandaloneSpirv-None-10684 in the validation-log scanner".
   vulkan-validation:
+    if: github.event_name != 'workflow_dispatch' || !inputs.presentation_coverage
     name: windowed targets under the Vulkan validation layer (linux, lavapipe)
     # Pinned: the validation layer version (26.04: 1.4.341) is part of what
     # this check measures; bump it deliberately, not with ubuntu-latest.
@@ -203,3 +211,54 @@ jobs:
             target/vk-validation/device_loss_window.log
             target/vk-validation/presenter_thread_window.log
           if-no-files-found: warn
+
+  presentation-coverage:
+    name: Presentation line coverage (P5, lavapipe)
+    if: github.event_name == 'workflow_dispatch' && inputs.presentation_coverage
+    runs-on: ubuntu-latest
+    timeout-minutes: 150
+    env:
+      CARGO_INCREMENTAL: "0"
+      CARGO_PROFILE_DEV_DEBUG: line-tables-only
+      CARGO_PROFILE_TEST_DEBUG: line-tables-only
+      PIN_REQUIRE_GPU: "1"
+      SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS: "1"
+    steps:
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@1.97.0
+        with:
+          components: llvm-tools-preview
+      - uses: taiki-e/install-action@cargo-llvm-cov
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: nextest@0.9.152
+      - name: Install SDL headers and software Vulkan
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+      - name: Instrument and run all five host suites
+        id: tests
+        run: |
+          df -h /
+          xvfb-run -a cargo llvm-cov nextest --no-report --locked \
+            -p pin_render -p pin_audio -p pin_app -p pin_web -p pin_web_audio \
+            --features pin_render/gpu-tests
+      - name: Record line coverage and check each floor
+        if: always() && steps.tests.outcome != 'skipped'
+        shell: bash
+        run: |
+          set -eo pipefail
+          cargo llvm-cov report --json --summary-only --output-path "$RUNNER_TEMP/lines.json"
+          python3 -I scripts/windowed/coverage.py "$RUNNER_TEMP/lines.json" | tee -a "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: presentation-lines
+          path: ${{ runner.temp }}/lines.json
+          retention-days: 7
+          if-no-files-found: error

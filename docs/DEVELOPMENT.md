@@ -944,6 +944,19 @@ current run: older ones are removed when a run starts (a failed removal leaves a
 `windowed setup: cleanup` summary), and a failed run still writes `pin_app_stderr.log` and a
 failure `summary.txt`.
 
+### Presentation coverage (P5)
+
+Manually dispatch `windowed.yml` with the boolean input
+`presentation_coverage=true` for one Linux coverage run. The default
+dispatch, push and PR paths still run the latency and validation jobs.
+The coverage run uses Xvfb, lavapipe and nextest's full default profile
+with the GPU tests enabled. It reports `src/` line totals by crate and
+module in the job summary and uploads `presentation-lines` for seven
+days. A missing or below-60% crate fails the job. This measures the
+host builds of `pin_render`, `pin_audio`, `pin_app`, `pin_web` and
+`pin_web_audio`. The browser workflow separately exercises Wasm and
+JavaScript on actual browser engines.
+
 ## Owned paths and shared files
 
 Each issue lists its owned paths (PROCESS.md R1); change nothing outside them. A gate-review fix brief may own paths outside the gate issue's owned paths; the Orchestrator records them as `fix paths` in the gate's `docs/RUN_LOG.md` round rows, and the owned-path check of the gate's verifier runs allows them (P5 unit gate item 8). The shared
