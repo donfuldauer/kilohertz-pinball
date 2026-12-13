@@ -1037,6 +1037,7 @@ pub struct PbrRenderer {
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
     motion_draws: Vec<(usize, f32)>,
+    cabinet_lighting: bool,
     blend_order: Vec<(f32, u32)>,
     stats: PbrStats,
     /// Key light, shadow map and contact spheres (#96 KP-016).
@@ -1257,6 +1258,7 @@ impl PbrRenderer {
             light_list: LightList::new(),
             draw_data: Vec::new(),
             motion_draws: Vec::new(),
+            cabinet_lighting: false,
             blend_order: Vec::new(),
             stats: PbrStats::default(),
             shadows,
@@ -1324,6 +1326,12 @@ impl PbrRenderer {
             &self.indices_buffer,
             &self.shadows,
         );
+    }
+
+    /// Include elongated room light reflections on metal and the diffuse
+    /// spill of nearby bulbs. Disabled by default for neutral scenes.
+    pub fn set_cabinet_lighting(&mut self, enabled: bool) {
+        self.cabinet_lighting = enabled;
     }
 
     /// Sets the shadow quality knobs and the off switch (REQ-VIS-004,
@@ -1996,7 +2004,11 @@ impl PbrRenderer {
             proj: camera.proj,
             view_proj: camera.view_proj(),
             camera_pos: [camera.eye[0], camera.eye[1], camera.eye[2], 1.0],
-            env_sky: v4(env.sky),
+            env_sky: {
+                let mut sky = v4(env.sky);
+                sky[3] = f32::from(self.cabinet_lighting);
+                sky
+            },
             env_horizon: v4(env.horizon),
             env_ground: v4(env.ground),
             gi: frame.gi.map(sanitize_non_negative),

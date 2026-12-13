@@ -17916,3 +17916,11 @@ and lettering. Neither its file set nor the two backbox binaries changed.
 **Alternatives.** Preserving obsolete geometry in the installed tables would
 undo the new returns. Comparing only counts would lose detection of movement,
 orientation, materials and serialized rule changes.
+
+## #408 #415 — Cabinet lighting for the player view
+
+**Decision.** Enable room reflections and diffuser spill on the cabinet renderer with shadows enabled. Give the general illumination rail fixtures individual housings and a finite pool of light. Respect the live GI colour and blackout. Reserve the clustered light budget for all table lamps first. Bind generated bulb nodes by their visual owner when an explicit glTF lamp tag is absent.
+
+**Rationale.** Previously a generated bulb could illuminate nearby surfaces without its own lens responding. The chrome also reflected a featureless sky. An angular approximation of the studio lighting for polished metal and a receiver-plane gather over the existing shadow depth texture give the mechanism edges and feet contrast, including at Low quality. Captured ball reflections continue to use their live probes.
+
+**Alternatives.** Uniform exposure would also brighten the glass, room and displays. A second scene-depth pass for ambient occlusion would increase the cost on mobile adapters. The new cabinet terms use the current light list and shadow map.

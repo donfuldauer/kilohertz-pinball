@@ -177,6 +177,61 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
     room
 }
 
+/// Dark housing and frosted lens of each recessed rail light. The
+/// diffuser faces the point source and receives its live colour, so
+/// cutting GI extinguishes both the pool and the lens.
+pub(super) fn rail_fixtures(
+    pbr: &mut PbrRenderer,
+    draws: &mut Vec<DrawItem>,
+    lamps: &mut LampLighting,
+    plan: ([f32; 2], [f32; 2]),
+    model: Mat4,
+) -> Result<(), GpuError> {
+    let mut housings = MeshGeometry::default();
+    let mut lenses = MeshGeometry::default();
+    lamps.fit_rails(plan, &model, |[x, y, z], inward| {
+        block(
+            &mut housings,
+            [x - inward * 0.010, y, z],
+            [0.009, 0.042, 0.015],
+        );
+        for side in [-1., 1.] {
+            block(
+                &mut housings,
+                [x - inward * 0.007, y + side * 0.019, z],
+                [0.010, 0.004, 0.015],
+            );
+        }
+        block(
+            &mut lenses,
+            [x - inward * 0.005, y, z],
+            [0.006, 0.033, 0.012],
+        );
+    });
+    if housings.positions.is_empty() {
+        return Ok(());
+    }
+    for (mesh, base_color, metallic) in [
+        (housings, [0.058, 0.066, 0.092, 1.], 0.76),
+        (lenses, [0.58, 0.64, 0.72, 1.], 0.0),
+    ] {
+        draws.push(DrawItem {
+            mesh: pbr.upload_mesh(&mesh)?,
+            model,
+            material: MaterialParams {
+                base_color,
+                metallic,
+                roughness: 0.28,
+                ..room_material()
+            },
+            emission: 0.,
+            transparent: false,
+            double_sided: false,
+        });
+    }
+    Ok(())
+}
+
 pub(super) fn furnish(
     pbr: &mut PbrRenderer,
     wall: &MeshGeometry,

@@ -454,6 +454,8 @@ pub fn lamp_light(source: &LampSource, room_from_table: &Mat4) -> Option<LampLig
 #[derive(Clone, Debug)]
 pub struct LampLighting {
     lamps: Vec<LampLight>,
+    rails: Vec<PointLight>,
+    gi: [bool; pin_core::snapshot::MAX_LAMPS],
     bank: LampBank,
     lamp_lights: LightList,
     lights: LightList,
@@ -470,8 +472,10 @@ impl LampLighting {
     /// for equal indices).
     pub fn new(sources: &[LampSource], room_from_table: &Mat4) -> LampLighting {
         let mut kinds = [pin_render::pbr::LampKind::Led; pin_core::snapshot::MAX_LAMPS];
+        let mut gi = [false; pin_core::snapshot::MAX_LAMPS];
         for s in sources {
             if let Some(k) = kinds.get_mut(s.lamp) {
+                gi[s.lamp] = s.kind == LampKind::Gi;
                 *k = if s.incandescent {
                     pin_render::pbr::LampKind::Incandescent
                 } else {
@@ -486,11 +490,53 @@ impl LampLighting {
         lamps.sort_by_key(|l| l.lamp);
         LampLighting {
             lamps,
+            rails: Vec::new(),
+            gi,
             bank: Self::bank_of(&kinds),
             lamp_lights: LightList::new(),
             lights: LightList::new(),
             last: None,
             kinds,
+        }
+    }
+
+    /// Recessed washes below the glass along both inside rails. The
+    /// front pair illuminates the flippers. Use a warmer light at the
+    /// slings and a cool return over the upper lanes. All dimensions in m.
+    pub(super) fn fit_rails(
+        &mut self,
+        (min, max): ([f32; 2], [f32; 2]),
+        room_from_table: &Mat4,
+        mut socket: impl FnMut([f32; 3], f32),
+    ) {
+        self.rails.clear();
+        let width = max[0] - min[0];
+        let length = max[1] - min[1];
+        // The last 42 mm lens needs 21 mm clear to the rear edge.
+        if width < 0.15 || length < 0.70 {
+            return;
+        }
+        let warm = [1.0, 0.22, 0.045];
+        let ice = [0.06, 0.47, 1.0];
+        let pearl = [0.80, 0.92, 1.0];
+        for (y, left, right) in [
+            (0.175, ice, warm),
+            (0.295, warm, ice),
+            (0.495, ice, warm),
+            (0.705, warm, ice),
+            (0.90, ice, warm),
+            (0.97, pearl, pearl),
+        ] {
+            for (x, color, inward) in [(min[0], left, 1.), (max[0], right, -1.)] {
+                let pos = [x + 0.013 * inward, min[1] + y * length, 0.054];
+                socket(pos, inward);
+                self.rails.push(PointLight::new(
+                    transform_point(room_from_table, pos),
+                    color,
+                    0.018,
+                    0.275,
+                ));
+            }
         }
     }
 
@@ -537,15 +583,46 @@ impl LampLighting {
         self.bank.level(lamp)
     }
 
+    /// Match the bulb to its light, including a GI blackout. Fold the
+    /// per-channel tint into emission, leaving the unlit lens colour intact.
+    pub(super) fn illuminate(
+        &self,
+        lamp: usize,
+        gi: [f32; 4],
+        draw: &mut pin_render::pbr::DrawItem,
+    ) {
+        draw.emission = self.level(lamp);
+        if self.gi.get(lamp).copied().unwrap_or(false) {
+            let m = &mut draw.material;
+            let power = m.lamp_emissive * draw.emission * gi[3];
+            for ((channel, base), tint) in m.emissive.iter_mut().zip(m.base_color).zip(gi) {
+                *channel += base * tint * power;
+            }
+            m.lamp_emissive = 0.0;
+        }
+    }
+
     /// Rebuilds the frame's light list: `fixed` first (the key lights),
     /// then each lamp light at its warmed-up level (lamps below
     /// [`LIGHT_OFF_LEVEL`](pin_render::pbr::LIGHT_OFF_LEVEL) skipped), GI
-    /// strings tinted by `gi` (`rgb · a`).
+    /// strings tinted by `gi` (`rgb · a`). Rail washes use any free slots.
     pub fn build(&mut self, fixed: &[PointLight], gi: [f32; 4]) {
         build_light_list(&self.lamps, &self.bank, gi, &mut self.lamp_lights);
         self.lights.clear();
         for l in fixed.iter().chain(self.lamp_lights.as_slice()) {
             self.lights.push(*l);
+        }
+        // Scripted lights have priority over decorative rail lighting.
+        for mut light in self.rails.iter().copied() {
+            if self.lights.is_full() {
+                break;
+            }
+            for (v, c) in light.color.iter_mut().zip(gi) {
+                *v *= c * gi[3];
+            }
+            if light.is_active() {
+                self.lights.push(light);
+            }
         }
     }
 
@@ -749,6 +826,31 @@ mod tests {
         assert_eq!(l.level(3), 0.25);
         assert_eq!(l.level(MAX_LAMPS), 0.0);
         assert_eq!(l.level(usize::MAX), 0.0);
+    }
+
+    #[test]
+    fn req_vis_004_cabinet_rails_follow_gi_after_scripted_lamps() {
+        let mut lights = LampLighting::new(&[source(3, LampKind::Insert, [0.; 3])], &IDENTITY);
+        lights.fit_rails(([0., 0.], [0.5, 1.]), &IDENTITY, |_, _| {});
+        lights.update(&snap_at(0, &[]));
+        lights.update(&snap_at(50, &[(3, 1.)]));
+        lights.build(&[], [0.; 4]);
+        assert_eq!(lights.lights().len(), 1);
+        let insert = lights.lights()[0];
+        lights.build(&[], [0., 0., 1., 0.5]);
+        assert_eq!(lights.lights()[0], insert);
+        let rails = &lights.lights()[1..];
+        assert_eq!(rails.len(), 12);
+        for light in rails {
+            assert_eq!(&light.color[..2], &[0.; 2]);
+            assert!(light.color[2] > 0. && light.color[2] <= 0.5);
+            let [x, y, z] = light.position;
+            assert!((0.0..0.5).contains(&x) && (0.0..1.0).contains(&y));
+            assert!((0.0..0.09).contains(&z));
+        }
+        lights.build(&[insert; pin_render::pbr::MAX_LIGHTS - 1], [1.; 4]);
+        assert_eq!(lights.lights().last(), Some(&insert));
+        assert_eq!(lights.rejected(), 0);
     }
 
     /// REQ-VIS-004: the frame's lights are the fixed lights, then the lit

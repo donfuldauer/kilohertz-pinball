@@ -435,12 +435,29 @@ impl TableVisuals {
             } else {
                 vertex_normals(&m.positions, &m.indices)
             };
+            // Generated GI bulbs and flasher domes carry the visual owner
+            // in their node name. An explicit glTF lamp binding wins.
+            let bulb = m.name.strip_prefix("visual:lamp:");
             let lamp = m
                 .extras
                 .lamp
                 .as_deref()
+                .or(bulb)
                 .and_then(lamp_of)
                 .map(|&(_, i)| usize::from(i));
+            if authored.is_none()
+                && m.extras.lamp.is_none()
+                && let Some(id) = bulb
+                && let Some(def) = table.manifest.lamps.iter().find(|def| def.id == id)
+            {
+                let color = def
+                    .color
+                    .as_deref()
+                    .and_then(lamp_parse_color)
+                    .unwrap_or_else(|| lamp_default_color(def.kind));
+                material.base_color[..3].copy_from_slice(&color);
+                material.lamp_emissive = 5.0;
+            }
             let double_sided = mat.is_some_and(|g| g.double_sided);
             let mut visual = VisualMesh {
                 name: m.name.clone(),
@@ -1118,7 +1135,7 @@ impl TableRenderer {
             pbr.set_key_light(Some(KeyLight {
                 direction: [0.55, 0.35, -1.0],
                 color: [1.0, 0.94, 0.86],
-                irradiance: 1.15,
+                irradiance: 2.65,
                 center,
                 radius: (max[1] - min[1]).max(max[0] - min[0]).max(1.5),
             }));
@@ -1317,7 +1334,7 @@ impl TableRenderer {
                 let left = i % 2 == 0;
                 l.position[0] = center[0] + if left { -0.96 } else { 0.96 };
                 l.position[2] = center[2] + 0.52;
-                l.intensity = 0.48;
+                l.intensity = 0.85;
                 l.color = if left {
                     [1., 0.72, 0.48]
                 } else {
@@ -1330,7 +1347,11 @@ impl TableRenderer {
         if studio {
             room::furnish(&mut pbr, &room.wall, &mut room_draws, &mut lights)?;
         }
-        let lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
+        let mut lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
+        if studio {
+            pbr.set_cabinet_lighting(true);
+            room::rail_fixtures(&mut pbr, &mut room_draws, &mut lamps, plan, room_from_table)?;
+        }
         let probes = if quality.is_some_and(|q| !q.probe_captures) {
             None
         } else {
@@ -1797,7 +1818,7 @@ impl TableRenderer {
         for ((d, lamp), t) in self.table_draws.iter().zip(&self.table_textures) {
             let mut d = *d;
             if let Some(l) = lamp {
-                d.emission = self.lamps.level(*l);
+                self.lamps.illuminate(*l, snap.gi, &mut d);
             }
             self.draws.push(d);
             self.frame_textures.push(*t);
