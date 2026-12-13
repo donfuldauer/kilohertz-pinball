@@ -42,11 +42,13 @@ pin_physics = { path = "../pin_physics" }
 glam.workspace = true
 libm.workspace = true
 arrayvec.workspace = true
-wat = { workspace = true, optional = true }
 
 # wasm32 only: the wasm-bindgen exports, the panic hook through
 # `console.error` (exact workspace pins, #164 KP-070 additions).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+# The rules ABI accepts core modules only (#185). Reject WAT components
+# during parsing instead of bundling the encoder for unsupported components.
+wat = { workspace = true, optional = true }
 wasm-bindgen.workspace = true
 js-sys.workspace = true
 web-sys = { workspace = true, features = ["console", "HtmlCanvasElement", "WebGl2RenderingContext"] }
@@ -61,6 +63,7 @@ pin_audio = { path = "../pin_audio", default-features = false, optional = true }
 # table bundles from `tables/<name>/` the way their `build.sh` does, and the
 # recordings (autoplay bot games). Internal crates, no new external pin.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+wat = { workspace = true, optional = true, features = ["component-model"] }
 pin_tablegen = { path = "../pin_tablegen" }
 pin_assetgen = { path = "../pin_assetgen" }
 crc32fast.workspace = true

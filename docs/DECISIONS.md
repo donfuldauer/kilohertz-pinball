@@ -17892,3 +17892,9 @@ Brotli quality 11 and window 24). Native menus and the profiler retain
 egui's complete default font set. Both web builds use the existing
 epaint_default_fonts 0.37.0 package directly, with no new package,
 external request, font modification or change to either size limit.
+
+The browser also omits wat's optional component-model parser and encoder.
+The scripting ABI accepts core modules only. A text component is still
+a load error, now reported directly by the parser on wasm32. Core text
+modules, binary validation, native parser features, the sandbox rejection
+tests and the adversarial corpus are unchanged.
