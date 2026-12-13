@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1264
-- Run-log rows: 1471
+- Decision entries: 1265
+- Run-log rows: 1476
 
 ## 2. Blocked and open items
 
@@ -1265,6 +1265,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #431 KP-184: SpiderMonkey 160.0.1 on Linux ARM64 (docs/DECISIONS.md)
 - #431 KP-184: SpiderMonkey 153.7.0esr on Linux ARM64 (docs/DECISIONS.md)
 - #120 KP-039: Sky Deck, two-way bridge and hidden transfer (docs/DECISIONS.md)
+- #120: Sky Deck continuous ramp, bridge and upper playfield (docs/DECISIONS.md)
 - #122 KP-041: Feature Lab widebody layout and bundle (docs/DECISIONS.md)
 - #408 KP-174: Room key and moving ball contacts (docs/DECISIONS.md)
 - #119 KP-038: Apex Circuit game flow, return scoring and evidence (docs/DECISIONS.md)
