@@ -3,6 +3,7 @@ import runpy
 import subprocess
 import sys
 from pathlib import Path
+from zipfile import ZipFile
 
 bin_dir = Path("target/release")
 out = Path("target/pin_web_node_fixtures")
@@ -60,3 +61,29 @@ with (out / "corpus.txt").open("wb") as f:
     subprocess.run([bin_dir / "pin_web_probes", "zip_check", *zips], stdout=f, check=True)
 
 runpy.run_path("crates/pin_web/tests/browser/media.py")["make"](apex, out)
+
+# REQ-TBL-004 / REQ-WEB-002. Use the shipping bundles. Generate new input
+# recordings for these specific table identities. Switch only the script
+# entry for a second pass through the alternate rules VM.
+
+shipping = Path("target/web/dist/tables")
+for name in (*runpy.run_path("scripts/package.py")["GENERATIONS"], "greybox"):
+    release = shipping / f"{name}.pinbundle"
+    lua_digests = None
+    for vm in (["lua"] if name == "greybox" else ["lua", "wasm"]):
+        stem = f"{name}_{vm}"
+        bundle = release
+        if vm == "wasm":
+            bundle = out / f"{stem}.zip"
+            with ZipFile(release) as z:
+                rewrite(release, bundle, "rules.wasm", z.read("rules.wasm"))
+        recording = out / f"{stem}.khzrec"
+        subprocess.run([bin_dir / "pin_web_fixtures", "--record-release", bundle, recording],
+                       check=True)
+        text = reference(stem, bundle, recording, "input")
+        if len(text.splitlines()) != 5001 or not text.splitlines()[-1].startswith("5000 "):
+            raise ValueError(f"{stem}: incomplete native launch replay")
+        if vm == "lua":
+            lua_digests = text
+        elif text != lua_digests:
+            raise ValueError(f"{name}: shipping Lua and Wasm disagree on the launch replay")

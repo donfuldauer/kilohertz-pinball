@@ -33,7 +33,7 @@ export async function playerBytes(file, allowed) {
   return bytes;
 }
 
-export const tables = ['apex_circuit','sky_deck','feature_lab'];
+export const tables = ['apex_circuit', 'sky_deck', 'feature_lab', 'penny_fair', 'bell_garden', 'solar_relay', 'night_post', 'greybox'];
 export const cameras = ['Standard','Standard Low','Full Machine','High Overhead','Top-Down',
   'Close Playfield','Flipper Zone','Follow Close','Follow Wide','Left Three-Quarter',
   'Right Three-Quarter','Backbox Showcase'];

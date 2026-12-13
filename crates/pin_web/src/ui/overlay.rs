@@ -186,17 +186,25 @@ impl Menu {
                 .max_height((size.y - 80.).max(100.))
                 .show(ctx, |ui| {
                     ui.spacing_mut().interact_size.y = 34.;
-                    ui.label("Tables");
-                    for (id, label) in [
-                        ("apex_circuit", "Apex Circuit"),
-                        ("sky_deck", "Sky Deck"),
-                        ("feature_lab", "Feature Lab"),
-                        ("open", "Load bundle…"),
-                    ] {
-                        if ui.button(label).clicked() {
-                            command = id.to_owned();
+                    egui::Grid::new("catalog").show(ui, |ui| {
+                        for (id, label, kind) in [
+                            ("apex_circuit", "Apex Circuit", "Dot matrix"),
+                            ("sky_deck", "Sky Deck", "Raised deck"),
+                            ("feature_lab", "Feature Lab", "Backbox game"),
+                            ("penny_fair", "Penny Fair", "Pre-flipper"),
+                            ("bell_garden", "Bell Garden", "Electromechanical"),
+                            ("solar_relay", "Solar Relay", "Early solid state"),
+                            ("night_post", "Night Post", "Alphanumeric"),
+                            ("greybox", "Grey Box", "Test fixture"),
+                            ("open", "Load bundle…", "Local file"),
+                        ] {
+                            if ui.button(label).clicked() {
+                                command = id.to_owned();
+                            }
+                            ui.label(kind);
+                            ui.end_row();
                         }
-                    }
+                    });
                     ui.separator();
                     ui.horizontal(|ui| {
                         ui.label("Camera");

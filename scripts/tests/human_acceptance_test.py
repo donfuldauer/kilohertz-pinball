@@ -225,7 +225,9 @@ class HumanAcceptanceTest(unittest.TestCase):
         self.assertEqual(len(top), 8)
         for word in ("Review the run", "Play each table", "Check hardware", "Check visuals", "Replace placeholders"):
             self.assertTrue(any(word in l for l in top), word)
-        for table in ("greybox", "apex_circuit", "sky_deck", "feature_lab"):
+        self.assertIn("penny_fair: plunger strength, peg rebounds, scoring channels and mechanical tally", s6)
+        for table in ("greybox", "apex_circuit", "sky_deck", "feature_lab",
+                      "bell_garden", "solar_relay", "night_post"):
             self.assertIn(f"  - [ ] {table}: flipper feel, ball speed, catches, nudge", s6)
         for item in ("X-Arcade", "plunger", "Accelerometer nudge", "Rumble", "SSF", "Multi-monitor", "DOF devices",
                      "physics_defaults.toml", "Gates A1 and A2", "bloom", "DMD", "backglass", "Ray-query",

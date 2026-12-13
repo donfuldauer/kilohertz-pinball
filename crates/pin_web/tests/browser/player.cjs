@@ -144,6 +144,7 @@ async function desktop(page,mode) {
   await press(page,'left',false);
   await press(page,'right',false);
   await poll(page,s=>s.audio==='worklet','audio unlock');
+  await poll(page,s=>s.tick>1400&&s.frame>12,'settled close playfield');
   await checkPresentedTable(page,mode,await page.screenshot({path:'target/'+mode+'.png'}),'playfield');
   await page.click('#menu');
   await page.click('#cards');
@@ -171,6 +172,48 @@ async function desktop(page,mode) {
   await page.click('#resume');
   await page.reload();
   await poll(page,s=>s.pip&&s.camera===2&&s.quality===0&&s.frame>0,'persisted settings');
+}
+
+// REQ-TBL-004, REQ-WEB-001..003. Open the release catalog, serve and
+// launch on the actual controls, replay through both rules VMs and check
+// every tick against the native build. Grey Box ships only Lua.
+async function catalog(page,mode) {
+  const entries=[
+    ['penny_fair','Penny Fair'],['bell_garden','Bell Garden'],
+    ['solar_relay','Solar Relay'],['night_post','Night Post'],
+    ['greybox','Grey Box'],
+  ];
+  for(const [name,title] of entries) {
+    await page.click('#menu');
+    const button=page.locator('[data-table="'+name+'"]');
+    assert.ok((await button.textContent()).startsWith(title),name);
+    await button.click();
+    await poll(page,s=>!s.loading&&s.title===title&&!s.active&&s.tick>0,name+' load');
+    assert.equal(await button.getAttribute('aria-pressed'),'true');
+    await page.click('#play');
+    const started=await poll(page,s=>s.active&&s.playing,name+' start');
+    await page.keyboard.down('Space');
+    await poll(page,s=>s.tick>=started.tick+300,name+' charge');
+    await page.keyboard.up('Space');
+    const launched=await poll(page,s=>s.tick>started.tick+600,name+' launch');
+    assert.equal(launched.title,title);
+    assert.equal(launched.lastError,'');
+    await page.screenshot({path:'target/'+mode+'-'+name+'.png'});
+    for(const vm of name==='greybox'?['lua']:['lua','wasm']) {
+      const result=await page.evaluate(async ({name,vm})=>{
+        const read=async path=>new Uint8Array(await (await fetch(path)).arrayBuffer());
+        const base='test/'+name+'_'+vm;
+        const bytes=await read(vm==='lua'?'tables/'+name+'.pinbundle':base+'.zip');
+        const want=await (await fetch(base+'.txt')).text();
+        const got=await pinball.replay(bytes,await read(base+'.khzrec'),1);
+        return got===want&&got.startsWith('0 ')&&got.trimEnd().split('\n').length===5001;
+      },{name,vm});
+      assert.ok(result,mode+' '+name+' '+vm+' per-tick replay');
+    }
+    console.log(mode,title,'catalog + launch + replay verified');
+  }
+  await page.reload();
+  await poll(page,s=>s.frame>0&&s.title==='Grey Box','persisted fixture table');
 }
 
 async function files(page) {
@@ -320,6 +363,7 @@ module.exports=async (url,waitForReport)=>{
         await require('./reference.cjs')(page,mode);
         await replay(page,mode);
         await desktop(page,mode);
+        await catalog(page,mode);
         if(mode==='webgpu') {
           await files(page);
           await guard(page);

@@ -1,6 +1,6 @@
 #!/bin/sh
 # #178 KP-084 AC1 (REQ-WEB-026, D43, REQ-WEB-011, REQ-WEB-012) and AC9's Node checks: build_web.sh
-# builds both artifacts (webgpu, webgl) and the four table bundles from a clean checkout of the
+# builds both artifacts (webgpu, webgl) and all eight table bundles from a clean checkout of the
 # current tree (no target/, a fresh target directory) and records SHA256SUMS that verifies against
 # the files of target/web/dist/ (re-hashed through lib.sh; every file listed exactly once).
 # check_module.sh passes on both optimised modules; the raw and brotli sizes are reported against
@@ -47,7 +47,9 @@ fi
 # Layout: both artifacts and the four bundles.
 miss=""
 for f in webgpu/pin_web.js webgpu/pin_web_bg.wasm webgl/pin_web.js webgl/pin_web_bg.wasm \
-  tables/greybox.pinbundle tables/apex_circuit.pinbundle tables/sky_deck.pinbundle tables/feature_lab.pinbundle; do
+  tables/greybox.pinbundle tables/apex_circuit.pinbundle tables/sky_deck.pinbundle tables/feature_lab.pinbundle \
+  tables/penny_fair.pinbundle tables/bell_garden.pinbundle tables/solar_relay.pinbundle \
+  tables/night_post.pinbundle; do
   [ -s "$DIST/$f" ] || miss="$miss $f"
 done
 if [ -z "$miss" ]; then t_row "$N" "dist has webgpu/ and webgl/ (pin_web.js, pin_web_bg.wasm) and the 4 table bundles" PASS ""; else t_row "$N" "dist layout" FAIL "missing:$miss"; fi

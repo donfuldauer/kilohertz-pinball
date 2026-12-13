@@ -34,8 +34,9 @@ WORKFLOW = REPO / ".github" / "workflows" / "release.yml"
 WIN = "x86_64-pc-windows-msvc"
 LINUX = "x86_64-unknown-linux-gnu"
 MAC = "universal-apple-darwin"
-TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab")
-PORTED = ("apex_circuit", "sky_deck", "feature_lab")
+GENERATIONS = ("penny_fair", "bell_garden", "solar_relay", "night_post")
+TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab") + GENERATIONS
+PORTED = ("apex_circuit", "sky_deck", "feature_lab") + GENERATIONS
 APP = "Kilohertz Pinball.app"
 
 
@@ -955,7 +956,8 @@ class BuildCommandTest(PackageCase):
         lines = self.log_lines()
         self.assertIn(f"cargo build --release -p pin_app --target {LINUX}", lines)
         for t in TABLES:
-            self.assertTrue(any(l.startswith(f"sh tables/{t}/build.sh ") for l in lines), lines)
+            base = "tables/generations" if t in GENERATIONS else "tables"
+            self.assertTrue(any(l.startswith(f"sh {base}/{t}/build.sh ") for l in lines), lines)
         self.assertEqual(set(self.tools_called()), {"cargo", "sh"})
         self.assertEqual((self.pkgdir(LINUX) / "kilohertz-pinball").read_bytes(), f"exe {LINUX}".encode())
 

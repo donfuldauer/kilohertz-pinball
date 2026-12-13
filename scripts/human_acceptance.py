@@ -40,7 +40,8 @@ D33_RE = re.compile(r"(?<![A-Za-z0-9])D33(?![0-9])")
 GATE_RE = re.compile(r"\b[Gg]ate A[0-9]+\b|\b[Ww]ave [0-9]+ gate\b")
 SEPARATOR_RE = re.compile(r"^\|(\s*:?-+:?\s*\|)+\s*$")
 
-TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab")
+GENERATIONS = ("penny_fair", "bell_garden", "solar_relay", "night_post")
+TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab") + GENERATIONS
 
 def read_lines(path):
     """Lines of a UTF-8 file with CRLF/CR normalised and trailing blanks
@@ -242,7 +243,10 @@ def render(repo, commit=None, issues=None):
         "(`physics_defaults.toml` or the table TOML), rerun CI, and confirm Gates A1 and A2 revalidate.",
     ]
     for name in TABLES:
-        out.append(f"  - [ ] {name}: flipper feel, ball speed, catches, nudge")
+        if name == "penny_fair":
+            out.append("  - [ ] penny_fair: plunger strength, peg rebounds, scoring channels and mechanical tally")
+        else:
+            out.append(f"  - [ ] {name}: flipper feel, ball speed, catches, nudge")
         out.append(f"  - [ ] {name}: inspect the playfield, cabinet, backbox and moving parts from both sides.")
     out += [
         "  - [ ] Any tuning is data-only (`physics_defaults.toml` / table TOML); CI rerun; Gates A1 and A2 revalidate",

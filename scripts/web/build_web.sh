@@ -99,8 +99,9 @@ fi
 # --- prerequisites ----------------------------------------------------------------------------
 [ -n "$repo" ] || repo=$here/../..
 KHZ_WEB_REPO=$(khz_abs_dir "$repo") || khz_die "no such directory: $repo"
-[ -f "$KHZ_WEB_REPO/Cargo.toml" ] && [ -f "$KHZ_WEB_REPO/crates/pin_web/Cargo.toml" ] ||
+if [ ! -f "$KHZ_WEB_REPO/Cargo.toml" ] || [ ! -f "$KHZ_WEB_REPO/crates/pin_web/Cargo.toml" ]; then
   khz_die "$KHZ_WEB_REPO is not the Kilohertz Pinball workspace"
+fi
 [ -n "$tools" ] || tools=$KHZ_WEB_REPO/target/web-tools
 [ -n "$out" ] || out=$KHZ_WEB_REPO/target/web/dist
 [ -f "$tools/tools.env" ] || khz_die "no $tools/tools.env: run sh scripts/web/fetch_tools.sh first"
@@ -122,8 +123,9 @@ case $nv in v22.*) ;; *) khz_die "Node $nv found, Node 22 required" ;; esac
 [ "$tables" = 0 ] || command -v python3 >/dev/null 2>&1 || khz_die "python3 not found (table bundles)"
 wb_want=$(awk '/^name = "wasm-bindgen"$/ { getline; gsub(/^version = "|"$/, ""); print; exit }' "$KHZ_WEB_REPO/Cargo.lock")
 wb_have=$(wasm-bindgen --version 2>/dev/null | awk '{print $2}') || wb_have=""
-[ -n "$wb_want" ] && [ "$wb_have" = "$wb_want" ] ||
+if [ -z "$wb_want" ] || [ "$wb_have" != "$wb_want" ]; then
   khz_die "wasm-bindgen ${wb_have:-not found}, Cargo.lock pins ${wb_want:-?}: run fetch_tools.sh"
+fi
 command -v wasm-tools >/dev/null 2>&1 || khz_die "wasm-tools not found: run fetch_tools.sh"
 WO=${KHZ_BINARYEN:-}/bin/wasm-opt
 [ -x "$WO" ] || khz_die "missing $WO: run fetch_tools.sh"
@@ -178,11 +180,18 @@ tdir=${CARGO_TARGET_DIR:-$KHZ_WEB_REPO/target}
 build_tables() {
   rm -rf "$work/tables"
   mkdir -p "$work/tables" "$out/tables"
-  for script in "$KHZ_WEB_REPO"/tables/*/build.sh; do
-    [ -f "$script" ] || continue
+  python3 -I -c '
+import runpy, sys
+package = runpy.run_path(sys.argv[1])
+for table in package["TABLES"]:
+    print(package["table_builder"](table).as_posix())
+' "$KHZ_WEB_REPO/scripts/package.py" > "$work/table-builders" || khz_die "cannot enumerate table builders"
+  while IFS= read -r relative; do
+    script="$KHZ_WEB_REPO/$relative"
+    [ -f "$script" ] || khz_die "missing table builder: $relative"
     name=$(basename -- "$(dirname -- "$script")")
     echo "== table $name" >> "$log"
-    (cd "$KHZ_WEB_REPO" && sh "$script" "$work/tables/$name") >> "$log" 2>&1 ||
+    (cd "$KHZ_WEB_REPO" && sh "$script" "$work/tables/$name") </dev/null >> "$log" 2>&1 ||
       { tail -n 20 "$log" >&2; khz_die "table build failed: $script (log $log)"; }
     # shellcheck disable=SC2016  # Python, not shell
     python3 -I -c '
@@ -201,7 +210,7 @@ except m.PackagingError as e:
     size=$(khz_size "$out/tables/$name.pinbundle")
     [ "$size" -le 33554432 ] || khz_die "$name.pinbundle is $size bytes, above the web limit of 32 MiB"
     echo "table bundle $name.pinbundle: $size bytes" | tee -a "$log"
-  done
+  done < "$work/table-builders"
 }
 
 . "$here/wasm_env.sh"
@@ -232,7 +241,7 @@ if [ "$dry" = 1 ]; then
     echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
   done
   echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz, check_module.sh -> $out"
-  [ "$tables" = 1 ] && echo "== then tables/*/build.sh + scripts/package.py -> $out/tables"
+  [ "$tables" = 1 ] && echo "== then table builders + scripts/package.py -> $out/tables"
   exit 0
 fi
 

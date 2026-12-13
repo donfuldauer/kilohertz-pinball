@@ -46,7 +46,9 @@ h2{font-size:1.45rem;letter-spacing:-.03em;margin:0}
 fieldset{margin:20px 0 0;padding:14px 0 12px;border:0;border-top:1px solid var(--line);min-width:0;display:grid;gap:8px;font-size:.91rem}
 legend{padding-right:12px}
 #tables{grid-template-columns:1fr 1fr}
-#tables button{padding:0 5px}
+#tables button{padding:8px 3px;flex-direction:column;gap:3px;white-space:normal;line-height:1.15}
+#tables button span{font-size:.76rem;font-weight:400;color:var(--soft)}
+#tables button:hover span{color:inherit}
 #tables button[aria-pressed=true]{color:var(--sun);border-color:var(--sun)}
 small{color:var(--soft);display:block;grid-column:1/-1;font-size:.8rem}
 select{max-width:66%;padding:0 8px}

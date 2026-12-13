@@ -13,6 +13,15 @@
 fn run(args: &[String]) -> Result<String, String> {
     use pin_web::fixtures;
     match args {
+        // REQ-TBL-004 / REQ-WEB-002. Record the release archive itself, using
+        // cabinet input only (Start at 20 ms, Launch at 2 s, then flippers).
+        [flag, bundle, output] if flag == "--record-release" => {
+            let bytes = std::fs::read(bundle).map_err(|e| format!("{bundle}: {e}"))?;
+            let hash = fixtures::table_hash(&bytes)?;
+            let rec = fixtures::pattern_recording(fixtures::BOT_SEED, hash, 5000, true);
+            std::fs::write(output, rec.to_bytes()).map_err(|e| format!("{output}: {e}"))?;
+            Ok(format!("Recorded {bundle} in {output}"))
+        }
         [flag, dir] if flag == "--regenerate" => {
             let dir = std::path::Path::new(dir);
             std::fs::create_dir_all(dir).map_err(|e| e.to_string())?;
@@ -32,7 +41,7 @@ fn run(args: &[String]) -> Result<String, String> {
             let cases = fixtures::write_node_fixtures(std::path::Path::new(dir))?;
             Ok(format!("{} cases in {dir}", cases.len()))
         }
-        _ => Err("usage: pin_web_fixtures <out_dir> | --regenerate <dir>".into()),
+        _ => Err("usage: pin_web_fixtures <out_dir> | --regenerate <dir> | --record-release <bundle> <file>".into()),
     }
 }
 
