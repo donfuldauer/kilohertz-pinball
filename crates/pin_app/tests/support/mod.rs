@@ -142,3 +142,23 @@ pub fn greybox_inserts_bundle() -> &'static Path {
         d
     })
 }
+
+/// The grey box appends the separately mounted score and instruction
+/// cards to the source GLB primitives. Keep the exact count and order of
+/// both groups under test when comparing library material mappings.
+pub fn check_greybox_apron(visuals: &pin_app::orchestrator::TableVisuals, source_count: usize) {
+    let extras = &visuals.meshes[source_count..];
+    assert_eq!(
+        extras.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+        [
+            "apron_clips",
+            "apron_bezel",
+            "img_apron_score",
+            "img_apron_instructions"
+        ]
+    );
+    for (i, mesh) in extras.iter().enumerate() {
+        assert!(!mesh.positions.is_empty() && mesh.indices.len() >= 3);
+        assert_eq!(mesh.is_textured(), i >= 2);
+    }
+}
