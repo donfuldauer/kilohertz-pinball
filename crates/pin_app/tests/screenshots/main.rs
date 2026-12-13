@@ -1,4 +1,4 @@
-//! Gate A3, Appendix F.4. The screenshot is copied from the SDL swapchain
+//! REQ-GATE-001, Appendix F.4. The screenshot is copied from the SDL swapchain
 //! texture that is presented, before presentation hands it to the compositor.
 #![cfg(all(feature = "gpu-tests", target_os = "linux"))]
 mod metrics;

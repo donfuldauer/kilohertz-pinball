@@ -1,4 +1,4 @@
-"""Fail-closed evidence checks independent of a GPU or a long soak."""
+"""REQ-GATE-001. Fail-closed evidence checks independent of a GPU or a long soak."""
 import json
 import os
 from pathlib import Path

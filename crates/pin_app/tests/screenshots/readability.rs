@@ -76,7 +76,7 @@ pub(super) fn machine_details(
             .map(|p| regions::apply_point(&m.model, p.map(f64::from)))
             .collect();
         if !is_print {
-            // Locate the upper right playfield, not the narrow transfer bridge.
+            // REQ-TBL-004. Locate the upper right playfield, not the narrow transfer bridge.
             if !table.iter().all(|p| p[2] >= 0.060 && p[0] >= 0.24)
                 || !table.iter().any(|p| p[1] < 0.8)
                 || !table.iter().any(|p| p[1] > 1.)
