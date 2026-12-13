@@ -8,7 +8,7 @@ use pin_app::orchestrator::view::{
 use pin_core::{FrameStateSnapshot, SceneId};
 use pin_render::gpu::{CanvasSurface, take_deferred_scope_errors, wgpu};
 use pin_render::post::RenderQuality;
-use pin_render::topology::{DEFAULT_BACKGLASS_PIP, DEFAULT_SCORE_PIP, Rect, SurfaceRole, pip_rect};
+use pin_render::topology::{Rect, SurfaceRole};
 use pin_render::ui::{OverlayFrame, OverlayPainter};
 use pin_sim::load::BundleSnapshot;
 use std::sync::{
@@ -216,12 +216,12 @@ impl BrowserRenderer {
             e => return Err(format!("canvas acquisition: {e:?}")),
         };
         let mut viewports = vec![(SurfaceRole::Playfield, Rect::new(0, 0, width, height))];
-        for (role, placement) in [
-            (SurfaceRole::Backglass, DEFAULT_BACKGLASS_PIP),
-            (SurfaceRole::Score, DEFAULT_SCORE_PIP),
-        ] {
-            if let Ok(rect) = pip_rect(role, &placement, width, height) {
-                viewports.push((role, rect))
+        for (role, inset) in [SurfaceRole::Backglass, SurfaceRole::Score]
+            .into_iter()
+            .zip(crate::ui::insets::displays(width, height))
+        {
+            if let Some(r) = inset {
+                viewports.push((role, Rect::new(r.x as i32, r.y as i32, r.w, r.h)));
             }
         }
         let routes = filter_pip_routes(
