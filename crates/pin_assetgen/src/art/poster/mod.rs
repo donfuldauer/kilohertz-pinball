@@ -219,29 +219,22 @@ impl Print {
             }
             return;
         }
-        // Put the Garden logo above the centre bell. The mail route
-        // has tall guides through the middle, so centre its logo in
-        // the open field between the return rails below the skyline.
+        // Fit both logos inside the return rails. Garden has clear
+        // space above its centre bell, Post below the lower skyline.
         let (top, left, right, width, height) = match self {
-            Self::Historical(Era::Post) => {
+            Self::Historical(era @ (Era::Post | Era::Garden)) => {
+                let row = if era == Era::Garden { 234 } else { 737 };
                 let left = w * 85 / 514;
                 let right = w * 385 / 514;
                 (
-                    i64::from(img.height) * 737 / 1070,
+                    i64::from(img.height) * row / 1070,
                     left,
                     right,
                     right - left,
                     h * 3 / 4,
                 )
             }
-            _ => {
-                let row = if matches!(self, Self::Historical(Era::Garden)) {
-                    i64::from(img.height) * 234 / 1070
-                } else {
-                    top
-                };
-                (row, w / 12, w * 53 / 60, w * 4 / 5, h)
-            }
+            _ => (top, w / 12, w * 53 / 60, w * 4 / 5, h),
         };
         stamp(
             img,
