@@ -1026,7 +1026,7 @@ Appendix F the table-design and visual rules these requirements point to.
   of Appendix F and look like finished machines under REQ-VIEW, REQ-CAB and REQ-VIS. Each keeps
   the features its §4 subphase (6.1, 6.2, 6.4) requires. The grey box keeps its geometry (it is
   the Gate A1 reference) and gets the cabinet and both printed cards (F.3).
-- **REQ-TBL-004** Sky Deck's upper acrylic playfield (§4, 6.2) is visibly raised inside the
+  **Sky Deck elevation.** Sky Deck's upper acrylic playfield (§4, 6.2) is visibly raised inside the
   cabinet under the glass. In Standard and both three-quarter views the player can trace the
   elevated rim and locate the upper flipper relative to the lower lanes. Side views show the
   separation through supports, edge thickness and the lower surface visible beneath. Validate
@@ -1667,7 +1667,7 @@ flippers (bat, rubber, shaft).
 - Additional analytic checks for the reference set (D30a). Confirm that both apron meshes
   resolve to distinct prints with contrasting ink and background. Check the central playfield
   for a broad, low-contrast white reflection in Standard and Close Playfield. Check Sky Deck's
-  projected upper surface in Standard and both three-quarter views (REQ-TBL-004). Record the
+  projected upper surface in Standard and both three-quarter views (REQ-TBL-001). Record the
   sampled regions, measurements and thresholds with the gate so a failed image is reproducible.
 - In the same views inspect the cues in F.3 and REQ-VIEW-004 (D30c). At desktop resolution
   read the objective and credit terms in the close-up, close it and confirm that the game and
