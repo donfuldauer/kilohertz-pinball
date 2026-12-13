@@ -173,7 +173,26 @@ async function desktop(page,mode) {
   await page.click('#leave-reader');
   await page.click('#menu');
   await page.selectOption('#quality',{index:0});
+  const paused=await poll(page,s=>!s.playing&&s.quality===0,'quality change');
+  await page.locator('#preset').evaluate(select=>select.addEventListener('change',()=>{
+    window.previousPreview=pinball.state().frame;
+  },{once:true}));
   await page.selectOption('#preset',{index:2});
+  const before=await page.evaluate(()=>window.previousPreview);
+  const preview=await poll(page,s=>s.camera===2&&s.frame>before,'settings preview');
+  assert.equal(preview.tick,paused.tick);
+  // The scene is frozen behind the settings dialog. Confirm that one
+  // preview arrives and no more work is submitted for an unchanged image.
+  const still=await page.evaluate(async()=>{
+    for(let i=0;i<8;i++)await new Promise(requestAnimationFrame);
+    return pinball.state().frame;
+  });
+  assert.equal(still,preview.frame);
+  const viewport=page.viewportSize();
+  await page.setViewportSize({width:480,height:320});
+  const resized=await poll(page,s=>s.frame>still,'resize behind settings');
+  assert.equal(resized.tick,paused.tick);
+  await page.setViewportSize(viewport);
   await page.check('#pip');
   await page.click('#resume');
   await page.reload();

@@ -9,7 +9,7 @@ const config=preferences(()=>localStorage,standardPad,mobile);
 const dialog=$('settings'),reader=$('reader');
 let canvas=$('view'), game, memory, bundle, glue, frame=0, sequence=0, active=false;
 const diagnostics=params.get('test')==='1';
-let presentedAngles=[];
+let presentedAngles=[],dialogPainted=false;
 let hasBats=true,releaseStartAt=null;
 let warned=false, generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
 let width=1,height=1, scale=1, unlocked=false, loading=true, mode, loadMs=0, lastError='';
@@ -60,6 +60,7 @@ function camera(step){
   save();
 }
 function resize(){
+  dialogPainted=false;
   const w=canvas.clientWidth||1,h=canvas.clientHeight||1;
   scale=Math.min(window.devicePixelRatio||1,[1,1.5,2][config.quality],4096/Math.max(w,h));
   width=Math.max(1,Math.round(w*scale));
@@ -80,6 +81,7 @@ async function keepAwake(){
   }
 }
 function sync(){
+  dialogPainted=false;
   if(paused()) controls.clear(performance.now());
   if(game&&!playback) safe(()=>game.visible(!paused(),performance.now()));
   sound.visibility(paused());
@@ -159,7 +161,13 @@ function animate(time){
       sound.play(game);
     }
     if(overlay)menuCommand(game.menu(width,height,scale,selectedCamera(),config.quality,selectedPip()));
+    // DOM dialogs freeze the table. Keep polling controls, but let the
+    // compositor hold the last image until a setting or viewport changes.
+    // The in-canvas menu still needs a paint for each interaction.
+    const modal=dialog.open||reader.open;
+    if(modal&&dialogPainted)return;
     if(!loading && game.draw(width,height,selectedCamera(),config.quality,selectedPip())){
+      dialogPainted=modal;
       // Under GPU backpressure simulation can advance without a new image.
       // Pair diagnostic angles with the exact snapshot drawn for this frame.
       if(diagnostics)presentedAngles=game.angles();
