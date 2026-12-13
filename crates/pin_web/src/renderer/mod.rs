@@ -234,7 +234,7 @@ impl BrowserRenderer {
         self.busy.store(true, Ordering::Release);
         let busy = Arc::clone(&self.busy);
         queue.on_submitted_work_done(move || busy.store(false, Ordering::Release));
-        frame.present();
+        queue.present(frame);
         Ok(true)
     }
 }
