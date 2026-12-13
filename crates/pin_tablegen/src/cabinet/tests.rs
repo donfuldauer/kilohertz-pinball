@@ -698,3 +698,67 @@ fn first_28_nodes_and_17_materials_are_unchanged() {
         assert_eq!(fnv(&glb), want, "{id}");
     }
 }
+
+/// Display-only fittings never alter the interchange contract or add
+/// another draw to the scene. Every triangle uses outward winding.
+#[test]
+fn display_fittings_are_bounded_and_keep_the_clear_openings() {
+    for name in ["classic_standard", "classic_widebody", "modern_standard"] {
+        let g = preset(name);
+        let base = generate_cabinet(&g).unwrap();
+        let output = generate_display_cabinet(&g).unwrap();
+        assert_eq!(output, generate_display_cabinet(&g).unwrap());
+        assert_eq!(base.nodes, output.nodes);
+        assert!(output.glb.len() <= base.glb.len() + 300_000, "{name}");
+        let (mut nodes, mut materials) = build(&g).unwrap();
+        let before = nodes.clone();
+        detail::finish(&g, &mut nodes, &mut materials);
+        let f = backbox::Face::new(&g);
+        let display = &g.backbox.score_display;
+        let opening = &g.backbox.translite_opening;
+        for (old, new) in before.iter().zip(&nodes) {
+            if !matches!(
+                new.name,
+                "cabinet.backbox.hinge" | "cabinet.backbox.grilles"
+            ) {
+                assert_eq!(old.mesh, new.mesh);
+                continue;
+            }
+            let m = new.mesh.as_ref().unwrap();
+            assert!(new.all_finite());
+            for p in &m.positions {
+                let q = p.map(|v| f64::from(v) * 1000.0);
+                let (u, v) = f.uv_of(q);
+                if q[1] <= f.y0 + 0.5 && q[2] > f.zb {
+                    assert!(
+                        u.abs() >= f64::from(display.width) * 0.5
+                            || (v - f64::from(display.centre_v)).abs()
+                                >= f64::from(display.height) * 0.5
+                    );
+                    assert!(
+                        u.abs() >= f64::from(opening.width) * 0.5
+                            || v <= f64::from(opening.bottom)
+                            || v >= f64::from(opening.bottom + opening.height)
+                    );
+                }
+            }
+            for tri in m.indices.chunks_exact(3) {
+                let point = |k: usize| m.positions[tri[k] as usize];
+                let diff = |p: [f32; 3], q: [f32; 3]| -> [f32; 3] {
+                    core::array::from_fn(|i| p[i] - q[i])
+                };
+                let a = diff(point(1), point(0));
+                let b = diff(point(2), point(0));
+                let n = m.normals[tri[0] as usize];
+                let dot = (0..3)
+                    .map(|i| {
+                        let j = (i + 1) % 3;
+                        let k = (i + 2) % 3;
+                        (a[j] * b[k] - a[k] * b[j]) * n[i]
+                    })
+                    .sum::<f32>();
+                assert!(dot > 0.0, "{name} {} {tri:?}", new.name);
+            }
+        }
+    }
+}

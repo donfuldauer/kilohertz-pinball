@@ -17432,3 +17432,11 @@ path allowed by REQ-VIS-007.
 **Decision:** With a cabinet and shadows enabled, the app uses a single warm directional key, indirect side fills outside the playfield centreline and a dark, timber-floored room. The sconces, baseboards, panel trim, benches and acoustic battens are modelled in metres and grouped into five static draws by finish in `view/scene/room.rs`. Off and standalone renderer paths keep their existing lighting.
 **Rationale:** Four centred points produced a distracting stripe of highlights down the playfield glass, obscuring shots and labels. Side fill makes edge details legible while preserving the decals and the room key shadow. Geometry gives perspective and parallax across the camera presets.
 **Alternatives:** A screen-space backdrop would not move with the room. Removing specular lighting from the glass would lose the cues that distinguish it from the playfield.
+
+## Presentation cabinet fittings
+
+**Decision** Keep the standard 37-node cabinet as the interchange model. For a live generated cabinet, batch fixed polished parts into the hinge mesh and dark fittings into the grille mesh. Keep asset-supplied cabinets, animated parts, side art, the glass and display surfaces intact. The native and browser cabinet loaders share the generated model.
+
+**Rationale** The machine can show the speaker grille, rolled trim, ventilation, rails and grip hardware from the player's seat without per-screw draw calls or simulation changes. Across the three presets this adds 288,256–288,260 bytes to the in-memory GLB and zero additional nodes. No extra data ships in table bundles. The display-only mesh groups therefore extend beyond the physical hinge and grille bounds.
+
+**Alternatives** Per-fastener nodes add draw and scene setup costs. Baking highlights into speaker art would require every illustration to match a single preset and would not respond to the camera.

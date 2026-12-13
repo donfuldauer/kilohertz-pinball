@@ -139,6 +139,7 @@
 //! rear) and the blades (`mount.inset`, `mount.height`, `mount.pitch_deg`).
 
 mod backbox;
+mod detail;
 mod glb;
 mod mesh;
 mod parts;
@@ -539,6 +540,24 @@ fn check_nodes(nodes: &[glb::Node]) -> Result<(), GenError> {
 /// panics.
 pub fn generate_cabinet(geom: &CabinetGeometry) -> Result<GeneratedCabinet, GenError> {
     let (nodes, mats) = build(geom)?;
+    Ok(GeneratedCabinet {
+        glb: glb::write("cabinet", &nodes, &mats),
+        nodes: NODE_NAMES.iter().map(|s| (*s).to_owned()).collect(),
+    })
+}
+
+/// Draw-ready model with joinery, speaker hardware, trim and metal
+/// finishes. Uses the same node list, dimensions, moving parts and UVs as
+/// [`generate_cabinet`]. Batches static details by material. Authored
+/// cabinet assets take precedence over this generated fallback.
+///
+/// # Errors
+///
+/// The same geometry and colour validation as [`generate_cabinet`].
+pub fn generate_display_cabinet(geom: &CabinetGeometry) -> Result<GeneratedCabinet, GenError> {
+    let (mut nodes, mut mats) = build(geom)?;
+    detail::finish(geom, &mut nodes, &mut mats);
+    check_nodes(&nodes)?;
     Ok(GeneratedCabinet {
         glb: glb::write("cabinet", &nodes, &mats),
         nodes: NODE_NAMES.iter().map(|s| (*s).to_owned()).collect(),
