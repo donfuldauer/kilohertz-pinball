@@ -1,0 +1,67 @@
+schema_version = 1
+hardware = "dmd"
+duration_ms = 3400
+background = "#140e0f"
+
+[[layers]]
+kind = "rect"
+x = 0.023
+y = 0.043
+w = 0.954
+h = 0.014
+color = "#612d1a"
+
+[[layers]]
+kind = "rect"
+x = 0.023
+y = 0.943
+w = 0.954
+h = 0.014
+color = "#612d1a"
+
+[[layers]]
+kind = "rect"
+x = 0.022
+y = 0.043
+w = 0.008
+h = 0.914
+color = "#612d1a"
+
+[[layers]]
+kind = "rect"
+x = 0.97
+y = 0.043
+w = 0.008
+h = 0.914
+color = "#612d1a"
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.06
+y = 0.17
+w = 0.88
+h = 0.235
+digits = 12
+text = "GAME OVER"
+color = "#ffad46"
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.06
+y = 0.55
+w = 0.88
+h = 0.235
+digits = 12
+text = "{score}"
+color = "#ffad46"
+
+[[audio]]
+action = "stop"
+track = 0
+fade_ms = 220
+
+[[audio]]
+sound = "sfx_route"
+track = 1
+gain = 0.67
+priority = 4

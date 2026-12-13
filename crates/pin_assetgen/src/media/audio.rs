@@ -40,6 +40,12 @@ impl Band {
     fn music(&mut self, show: Show, sample: usize, intro: bool) -> [f32; 2] {
         // Different tempi, progressions, pulse shapes and accent maps.
         let (stride, roots, riff, accent) = match show {
+            Show::Post => (
+                3000,
+                [31, 34, 36, 38, 31, 29, 34, 33],
+                [0, 3, 7, 10, 12, 15, 7, 5],
+                0b0011_0010_1010_1001,
+            ),
             Show::Circuit => (
                 2400,
                 [33, 33, 29, 31, 33, 36, 38, 31],
@@ -132,6 +138,21 @@ impl Band {
             _ => 261.626,
         };
         match name {
+            "sfx_click" => {
+                let d = (1. - x) * (1. - x);
+                [(0.43 * hiss + 0.28 * wave(t * 270.) + 0.21 * wave(t * 818.)) * d * d * d; 2]
+            }
+            "sfx_beep" => {
+                // Divided square-wave oscillators and a simple decay gate.
+                let f = [523., 659., 784., 1046.][pos / 2400];
+                let env = 1. - (pos % 2400) as f32 / 2400.;
+                [wave(f * t).signum() * env * 0.34; 2]
+            }
+            "sfx_route" => {
+                let f = [392., 523., 659., 784., 1046., 784.][pos / 2400];
+                let env = 1. - (pos % 2400) as f32 / 2400.;
+                [(wave(f * t) + 0.32 * wave(2. * f * t)) * env * 0.44; 2]
+            }
             "sfx_reel" => {
                 let hit = (pos % 2280) as f32 / 2280.;
                 let pulse = (1. - hit) * (1. - hit);
@@ -187,6 +208,10 @@ pub(super) fn render(show: Show, name: &str) -> Result<Vec<u8>, hound::Error> {
         "sfx_mode" => RATE,
         "sfx_pass" => RATE * 3 / 4,
         "sfx_reel" => 6840,
+        "sfx_click" => 2800,
+        "sfx_beep" => 9600,
+        "sfx_route" => 14400,
+        "music_post" => 128 * 3000,
         _ => RATE * 4 / 5,
     };
     let stereo = show == Show::Flight;

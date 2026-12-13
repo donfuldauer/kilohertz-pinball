@@ -1,0 +1,134 @@
+schema_version = 1
+hardware = "dmd"
+duration_ms = 4000
+background = "#140e0f"
+repeat = true
+
+[[layers]]
+kind = "rect"
+x = 0.023
+y = 0.043
+w = 0.954
+h = 0.014
+color = "#612d1a"
+
+[[layers]]
+kind = "rect"
+x = 0.023
+y = 0.943
+w = 0.954
+h = 0.014
+color = "#612d1a"
+
+[[layers]]
+kind = "rect"
+x = 0.022
+y = 0.043
+w = 0.008
+h = 0.914
+color = "#612d1a"
+
+[[layers]]
+kind = "rect"
+x = 0.97
+y = 0.043
+w = 0.008
+h = 0.914
+color = "#612d1a"
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.06
+y = 0.17
+w = 0.88
+h = 0.235
+digits = 12
+text = "NIGHT POST"
+color = "#ffad46"
+
+[[layers]]
+kind = "alphanumeric"
+x = 0.06
+y = 0.55
+w = 0.88
+h = 0.235
+digits = 12
+text = "PRESS START"
+color = "#ffad46"
+
+[[layers]]
+kind = "rect"
+x = 0.125
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 0
+
+[[layers]]
+kind = "rect"
+x = 0.225
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 350
+
+[[layers]]
+kind = "rect"
+x = 0.325
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 700
+
+[[layers]]
+kind = "rect"
+x = 0.42500000000000004
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 1050
+
+[[layers]]
+kind = "rect"
+x = 0.525
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 1400
+
+[[layers]]
+kind = "rect"
+x = 0.625
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 1750
+
+[[layers]]
+kind = "rect"
+x = 0.7250000000000001
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 2100
+
+[[layers]]
+kind = "rect"
+x = 0.8250000000000001
+y = 0.895
+w = 0.055
+h = 0.016
+color = "#ffad46"
+start_ms = 2450
+
+[[audio]]
+action = "stop"
+track = 0
+fade_ms = 220

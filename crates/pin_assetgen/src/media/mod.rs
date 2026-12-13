@@ -14,7 +14,10 @@ use std::sync::OnceLock;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum Show {
+    Fair,
     Relay,
+    Solar,
+    Post,
     Circuit,
     Flight,
     Lab,
@@ -23,7 +26,10 @@ enum Show {
 impl Show {
     fn directory(self) -> &'static str {
         match self {
-            Self::Relay => "media/greybox",
+            Self::Fair => "media/penny_fair",
+            Self::Relay => "media/bell_garden",
+            Self::Solar => "media/solar_relay",
+            Self::Post => "media/night_post",
             Self::Circuit => "media/apex_circuit",
             Self::Flight => "media/sky_deck",
             Self::Lab => "media/feature_lab",
@@ -31,17 +37,19 @@ impl Show {
     }
 
     fn tracks(self) -> &'static [&'static str] {
-        if self == Self::Relay {
-            &["sfx_reel"]
-        } else {
-            &[
+        match self {
+            Self::Fair => &["sfx_click"],
+            Self::Relay => &["sfx_reel"],
+            Self::Solar => &["sfx_beep"],
+            Self::Post => &["sfx_route", "music_post"],
+            _ => &[
                 "music_theme",
                 "music_intro",
                 "sfx_mode",
                 "sfx_award",
                 "sfx_pass",
                 "sfx_final",
-            ]
+            ],
         }
     }
 }
@@ -54,8 +62,11 @@ fn synthesize(show: Show) -> io::Result<Reel> {
         let data = audio::render(show, track).map_err(io::Error::other)?;
         files.push((track, data));
     }
-    for name in ["intro", "mode", "award"] {
-        files.push((name, video::render(show, name)?));
+    // Physical tally, reels and segment displays have no video controller.
+    if matches!(show, Show::Flight | Show::Circuit | Show::Lab) {
+        for name in ["intro", "mode", "award"] {
+            files.push((name, video::render(show, name)?));
+        }
     }
     Ok(files)
 }
@@ -64,12 +75,20 @@ fn synthesize(show: Show) -> io::Result<Reel> {
 /// This is also available to legacy builders using `generate_kit` without
 /// a layout. No paths from the manifest are used for writing files.
 pub fn write_scene_media(table: &TableManifest, out: &Path) -> io::Result<()> {
-    // Rendering is CPU-only and deterministic. Keep at most four finished
+    // Rendering is CPU-only and deterministic. Keep at most seven finished
     // reels so repeated bundle builds in one process don't re-encode video.
-    static REELS: [OnceLock<Reel>; 4] = [const { OnceLock::new() }; 4];
-    for (i, show) in [Show::Relay, Show::Circuit, Show::Flight, Show::Lab]
-        .into_iter()
-        .enumerate()
+    static REELS: [OnceLock<Reel>; 7] = [const { OnceLock::new() }; 7];
+    for (i, show) in [
+        Show::Fair,
+        Show::Relay,
+        Show::Solar,
+        Show::Post,
+        Show::Circuit,
+        Show::Flight,
+        Show::Lab,
+    ]
+    .into_iter()
+    .enumerate()
     {
         let dir = show.directory();
         let marker = show.tracks()[0];

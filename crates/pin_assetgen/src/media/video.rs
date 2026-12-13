@@ -32,7 +32,7 @@ pub(super) fn render(show: Show, name: &str) -> io::Result<Vec<u8>> {
             Show::Flight => flight(&mut image, name, phase),
             Show::Circuit => race(&mut image, name, phase),
             Show::Lab => robot(&mut image, name, phase),
-            Show::Relay => lamps(&mut image, name, phase),
+            _ => return Err(io::Error::other("hardware has no video panel")),
         }
         let png = image
             .to_png()
@@ -357,44 +357,5 @@ fn robot(img: &mut Image, name: &str, t: f32) {
         let z = sin(t * k + u as f32 / 19.);
         img.blend(u, 3 + (z * 1.7) as i64, [106; 3], 255);
         img.blend(u, 29 - (z * 1.7) as i64, [106; 3], 255);
-    }
-}
-
-fn lamps(img: &mut Image, name: &str, t: f32) {
-    for side in [0, 1] {
-        for i in 0..16 {
-            let x = 4 + i * 8;
-            let y = 2 + side * 27;
-            let chase = ((t * 16.) as i64 - i + side * 8).rem_euclid(16);
-            let level = if name == "award" || chase < 4 {
-                255
-            } else {
-                55
-            };
-            img.circle(x, y, 2, 0, [level; 3], 255);
-        }
-    }
-    for d in 0..3 {
-        let x = 3 + d * 12;
-        fill(img, (x, 7), (x + 10, 24), [159; 3]);
-        fill(img, (x, 8), (x + 9, 23), [250; 3]);
-        let digit = ((t * (d + 1) as f32 * 10.) as i64) % 10;
-        let seg = [63, 6, 91, 79, 102, 109, 125, 7, 127, 111][digit as usize];
-        for (i, (a, b)) in [
-            ((2, 10), (7, 10)),
-            ((7, 10), (7, 15)),
-            ((7, 16), (7, 21)),
-            ((2, 21), (7, 21)),
-            ((2, 16), (2, 21)),
-            ((2, 10), (2, 15)),
-            ((2, 15), (7, 15)),
-        ]
-        .into_iter()
-        .enumerate()
-        {
-            if seg & (1 << i) != 0 {
-                line(img, (x + a.0, a.1), (x + b.0, b.1), [12; 3]);
-            }
-        }
     }
 }

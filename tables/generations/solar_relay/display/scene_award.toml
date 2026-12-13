@@ -1,0 +1,92 @@
+schema_version = 1
+hardware = "dmd"
+duration_ms = 2200
+background = "#140f1d"
+
+[[layers]]
+kind = "rect"
+x = 0.023
+y = 0.043
+w = 0.954
+h = 0.014
+color = "#701b25"
+
+[[layers]]
+kind = "rect"
+x = 0.023
+y = 0.943
+w = 0.954
+h = 0.014
+color = "#701b25"
+
+[[layers]]
+kind = "rect"
+x = 0.022
+y = 0.043
+w = 0.008
+h = 0.914
+color = "#701b25"
+
+[[layers]]
+kind = "rect"
+x = 0.97
+y = 0.043
+w = 0.008
+h = 0.914
+color = "#701b25"
+
+[[layers]]
+kind = "text"
+text = "BANK COMPLETE"
+x = 0.5
+y = 0.175
+size = 0.123
+color = "#ff4021"
+w = 0.92
+
+[[layers]]
+kind = "rect"
+x = 0.09
+y = 0.315
+w = 0.82
+h = 0.39
+color = "#701b25"
+
+[[layers]]
+kind = "rect"
+x = 0.096
+y = 0.327
+w = 0.808
+h = 0.366
+color = "#0b0a0a"
+
+[[layers]]
+kind = "seven_segment"
+x = 0.116
+y = 0.345
+w = 0.768
+h = 0.33
+digits = 6
+color = "#ff4021"
+
+[[layers]]
+kind = "text"
+text = "+{persist:award}"
+x = 0.5
+y = 0.825
+size = 0.099
+color = "#ff4021"
+w = 0.92
+
+[[audio]]
+sound = "sfx_beep"
+track = 1
+gain = 0.75
+priority = 3
+
+[[audio]]
+sound = "sfx_beep"
+track = 1
+gain = 0.51
+start_ms = 520
+priority = 4
