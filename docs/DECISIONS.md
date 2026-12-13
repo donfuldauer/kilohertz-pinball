@@ -17520,3 +17520,11 @@ requiring a GPU or enabling native window support.
 **Alternatives.** A browser-only table renderer would duplicate loading, materials
 and camera behavior. Browser screenshots include compositor color conversion,
 scaling and UI, which obscure differences between the renderers.
+
+## #122 KP-041 — Live cabinet mini-playfield and shot clearance
+
+**Decision** Render the backbox scene into the cabinet's own mipmapped translite texture with its format-specific pipeline. Cache layer-4 balls and bat angles so idle frames and other balls do not redraw it. Use the atomic motif's illustrated translite as the rectangular box's backing behind enamel rails, signal strips and an amber bat. Retain its physical rear panel. Keep orbital rails 90 mm high and move the new right sling 26 mm outward with its GI lamp and plastic cover.
+
+**Rationale** In the windowed game the cabinet originally showed no miniature at all. A centered title then covered the bat. The revised framing reserves the title band. The GPU test checks both moving footprints on the actual PBR cabinet and the redraw count. A fall at (80,918,85) mm cleared a 35 mm rail and rolled behind the orbit at (14,893) mm. The 90 mm height restores the original safe drop sweep. Moving the right sling lets the Banana reach the VUK funnel under physical shot injection. The scripted shot helper now rescues misses before the higher outlane drains. Scope includes the display texture, binding and generator changes needed for the actual cabinet view.
+
+**Alternatives** A separate picture-in-picture would leave the display inside the machine incorrect. Drawing the rear wall over the mural hides its subject. Lowering all the rails also trapped an autoplay ball in the closed strip.

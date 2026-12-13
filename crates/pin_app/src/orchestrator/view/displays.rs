@@ -3,7 +3,9 @@
 //! key names (#132), the display routes of a window and the format rules of
 //! the display layers (unchanged by KP-019).
 
+use super::mechs::BackboxDraw;
 use pin_core::schema::cabinet::CabinetGeometry;
+use pin_core::snapshot::FrameStateSnapshot;
 use pin_render::displays::{
     BackglassDesc, BackglassTexture, DisplayContent, DisplayFonts, DisplayRoute, RgbaImage,
     SceneLibrary, ScoreDisplayConfig, ScoreTexture,
@@ -192,6 +194,11 @@ pub(crate) struct BackboxQuad<T> {
 /// their content changes) bound as emission on the backbox quads.
 #[derive(Default)]
 pub(crate) struct BackboxDisplays {
+    /// The cabinet samples a fixed-format texture. Dedicated displays may
+    /// use another format, so their pipeline cannot be reused here.
+    scene: Option<BackboxDraw>,
+    last_balls: Vec<[f32; 3]>,
+    last_angles: Vec<Option<f32>>,
     /// The translite on [`BACKBOX_TRANSLITE_NODE`].
     pub(crate) translite: Option<BackboxQuad<BackglassTexture>>,
     /// The score display on [`BACKBOX_DISPLAY_NODE`].
@@ -199,6 +206,14 @@ pub(crate) struct BackboxDisplays {
 }
 
 impl BackboxDisplays {
+    pub(super) fn bind_scene(&mut self, scene: Option<BackboxDraw>) {
+        if let Some(scene) = scene {
+            self.last_balls = Vec::with_capacity(pin_core::snapshot::MAX_BALLS);
+            self.last_angles = vec![None; scene.bats.len()];
+            self.scene = Some(scene);
+        }
+    }
+
     /// Builds the textures of `assets` for the backbox quads of `geometry`.
     /// `node(name)` finds a cabinet node's draw: its index among the
     /// cabinet draws and whether its mesh has the UV vertex layout (a quad
@@ -327,12 +342,33 @@ impl BackboxDisplays {
     pub(crate) fn update(
         &mut self,
         content: Option<&DisplayContent>,
-        lamps: &[f32],
+        snap: &FrameStateSnapshot,
     ) -> (bool, bool) {
-        let t = self
-            .translite
-            .as_mut()
-            .is_some_and(|q| q.texture.update_on_owner(lamps));
+        let t = match (&mut self.translite, &mut self.scene) {
+            (Some(q), Some(scene)) => {
+                scene.update(snap);
+                // A change of tick alone must not redraw a static backbox.
+                // Retain only the mini-playfield's inputs, excluding main
+                // playfield motion and unrelated switches.
+                let mut moved = self.last_balls != scene.balls;
+                if moved {
+                    self.last_balls.clone_from(&scene.balls);
+                }
+                for (bat, previous) in scene.bats.iter().zip(&mut self.last_angles) {
+                    let angle = snap
+                        .flippers()
+                        .iter()
+                        .find(|f| usize::from(f.id.0) == bat.flipper)
+                        .map(|f| f.angle_rad);
+                    moved |= *previous != angle;
+                    *previous = angle;
+                }
+                q.texture
+                    .update_with_backbox(&snap.lamps, &mut scene.renderer, scene.behind, moved)
+            }
+            (Some(q), None) => q.texture.update_on_owner(&snap.lamps),
+            _ => false,
+        };
         let s = match (self.score.as_mut(), content) {
             (Some(q), Some(c)) => q.texture.update_on_owner(c),
             _ => false,

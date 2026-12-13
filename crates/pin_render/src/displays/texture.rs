@@ -755,6 +755,33 @@ impl BackglassTexture {
         true
     }
 
+    /// Composites a mini-playfield between the translite layers, then
+    /// regenerates the complete mip chain for sampling by the cabinet.
+    /// Construct `scene` on the same device for [`DISPLAY_TEXTURE_FORMAT`].
+    /// The caller tracks moving parts and passes `moved` when they change.
+    /// If allocating the 3D target fails, keep the ordinary translite.
+    pub fn update_with_backbox(
+        &mut self,
+        lamps: &[f32],
+        scene: &mut crate::backbox::BackboxRenderer,
+        behind: usize,
+        moved: bool,
+    ) -> bool {
+        if !moved && !self.renderer.needs_redraw(lamps) {
+            return false;
+        }
+        let renderer = &mut self.renderer;
+        self.target.redraw(|encoder, view, size, viewport| {
+            if let Err(e) = crate::backbox::encode_backglass_with_backbox(
+                encoder, view, size, viewport, lamps, renderer, behind, scene,
+            ) {
+                eprintln!("backbox texture: {e}");
+                renderer.encode(encoder, view, size, viewport, lamps);
+            }
+        });
+        true
+    }
+
     /// Makes the next [`update`](Self::update) redraw.
     pub fn mark_dirty(&mut self) {
         self.renderer.mark_dirty();

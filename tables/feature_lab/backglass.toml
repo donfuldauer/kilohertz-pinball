@@ -2,7 +2,7 @@
 # into the bundle by pin_assetgen), a DMD score display and the backbox
 # mini-playfield scene (backbox.glb, generated from backbox_layout.toml by
 # the build example). The camera is in the backbox frame, mm: x across, y
-# into the box from the glass, z up; it looks at the middle of the 400 x
+# into the box from the glass, z up; the raised framing leaves the logo above the 400 x
 # 300 mm box from 600 mm in front of the glass.
 schema_version = 1
 
@@ -24,5 +24,5 @@ lcd = { width = 1920, height = 1080 }
 
 [backbox]
 scene = "backbox.glb"
-camera = { position = [0.0, -600.0, 150.0], look_at = [0.0, 0.0, 150.0], fov_deg = 35.0 }
+camera = { position = [0.0, -600.0, 199.0], look_at = [0.0, 0.0, 199.0], fov_deg = 41.5 }
 collision_layer = 4

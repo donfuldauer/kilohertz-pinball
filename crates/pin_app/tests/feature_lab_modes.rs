@@ -273,7 +273,11 @@ fn make_shot(s: &mut Simulation, i: usize) -> Vec<u16> {
             // A missed shot coming back down: rescue it before it drains
             // (it would end the ball and move the selector).
             let b = s.ball(h).expect("the shot ball stays in play");
-            if b.position_m[0] < 0.54 && b.position_m[1] < 0.14 && b.velocity_m_s[1] < 0.0 {
+            let [x, y, _] = b.position_m;
+            // The widebody has two additional troughs at 343 and 324 mm.
+            let returning = x < 0.54 && y < 0.14;
+            let outlane = (x < 0.04 && y < 0.39) || ((0.50..0.54).contains(&x) && y < 0.37);
+            if (returning || outlane) && b.velocity_m_s[1] < 0.0 {
                 break;
             }
         }

@@ -1214,7 +1214,7 @@ impl TableRenderer {
             (Some(assets), Some(geometry))
                 if opts.backbox_displays && !cabinet_draws.is_empty() =>
             {
-                let b = BackboxDisplays::new(
+                let mut b = BackboxDisplays::new(
                     ctx,
                     &mut pbr,
                     assets,
@@ -1227,6 +1227,15 @@ impl TableRenderer {
                             .map(|i| (i, cabinet_draws[i].uv))
                     },
                 );
+                if b.translite.is_some()
+                    && let Some(scene) = &visuals.parts.backbox
+                {
+                    b.bind_scene(BackboxDraw::new(
+                        ctx,
+                        pin_render::displays::DISPLAY_TEXTURE_FORMAT,
+                        scene,
+                    ));
+                }
                 let bound = [
                     b.translite.as_ref().map(|q| (q.draw, q.material)),
                     b.score.as_ref().map(|q| (q.draw, q.material)),
@@ -1608,7 +1617,7 @@ impl TableRenderer {
             }
             _ => None,
         };
-        self.backbox_displays.update(content, &snap.lamps)
+        self.backbox_displays.update(content, snap)
     }
 
     /// Redraws of the backbox display textures since construction

@@ -10,12 +10,13 @@
 # the left sling, no flat dead spots on rails.
 schema_version = 1
 
-# Inside guides are 35 mm high. Only walls[0] reaches the glass,
+# Orbit rails reach 90 mm to keep falling layer-4 balls on the inside.
+# Rolling guides use the 35 mm wall style. Only walls[0] reaches the glass,
 # with its height set by the cabinet_wall part (table.toml).
 [playfield]
 width = 584.0
 length = 1070.0
-wall_height = 35.0
+wall_height = 90.0
 
 # walls[0]: cabinet, closed outer wall.
 [[walls]]
@@ -168,7 +169,7 @@ material = "wood"
 
 # walls[19]: keep the ball off the back of the right sling.
 [[walls]]
-points = [[428.51, 350.20], [367.71, 263.37]]
+points = [[447.51, 340.20], [393.71, 263.37]]
 material = "wood"
 
 [[posts]]
