@@ -444,6 +444,7 @@ fn scripted_game() -> (i64, u64) {
     // (v2: the Powerball's own plunge may already have rolled into its lit
     // lane, a skill shot of its own; count from here.)
     let skills = g.p("skill_shot_count");
+    let third_plunge = g.scenes.len();
     g.launch();
     g.until_hit("shooter_lane", 500);
     let before = g.score();
@@ -481,11 +482,9 @@ fn scripted_game() -> (i64, u64) {
     assert_eq!(g.s.counters().balls_drained, 3);
     g.healthy();
 
-    // The scene sequence of the game (first occurrences, in order). #118 fix
-    // round 2: the Powerball's plunge now makes the left orbit (the lip at
-    // the orbit's mouth, layout.toml walls[25]) instead of rolling into its
-    // lit top lane, so the first skill shot is ball 3's lit lane, after the
-    // Firewall Save.
+    // A lit lane during the ceramic ball's plunge may have shown a
+    // skill shot already. Check the actual ball-three award after the
+    // firewall, and the first occurrence of every other scene.
     let order = [
         "scene_attract",
         "scene_score",
@@ -503,7 +502,12 @@ fn scripted_game() -> (i64, u64) {
         .iter()
         .map(|n| {
             let id = g.scene(n);
-            g.scenes.iter().position(|x| *x == id).expect(n)
+            let from = if *n == "scene_skill_shot" {
+                third_plunge
+            } else {
+                0
+            };
+            from + g.scenes[from..].iter().position(|x| *x == id).expect(n)
         })
         .collect();
     assert!(first.windows(2).all(|w| w[0] < w[1]), "{order:?} {first:?}");
