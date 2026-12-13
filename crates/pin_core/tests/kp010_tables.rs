@@ -328,7 +328,10 @@ fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
         // and cabinet. Posts and lanes still inherit the layout default.
         let mut styled = vec![(0, height)];
         if name == "feature_lab" {
-            styled.extend((1..22).map(|index| (index, 35.0)));
+            styled.extend((1..22).map(|index| {
+                let screen = matches!(index, 1 | 7..=9);
+                (index, if screen { 92.0 } else { 35.0 })
+            }));
             styled.push((22, height));
             styled.push((23, 35.0));
         } else {

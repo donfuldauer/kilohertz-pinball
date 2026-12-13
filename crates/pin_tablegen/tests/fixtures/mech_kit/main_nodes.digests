@@ -159,18 +159,18 @@ apex_circuit node 96 visual:flipper:right_flipper#shaft b15e4bc7e29e61bf
 apex_circuit node 97 visual:flipper:left_upper f951179fa8f09027
 apex_circuit node 98 visual:flipper:left_upper#rubber c6b07b39aa427ab5
 apex_circuit node 99 visual:flipper:left_upper#shaft 8bdfc4097ed41e9b
-feature_lab table.toml 15692 912c4e27bb4195b9
+feature_lab table.toml 16134 ccc8de1668f185f2
 feature_lab node 0 floor 98a9a0eceeb81b94
 feature_lab node 1 walls[0] 3b2d5f248fad212b
-feature_lab node 2 walls[1] 6a2bf67eb37efb34
+feature_lab node 2 walls[1] 79cff0f019ac4f04
 feature_lab node 3 walls[2] b10b20d222b85f6b
 feature_lab node 4 walls[3] 0659b783f1f97ada
 feature_lab node 5 walls[4] 74ecce3820e4f659
 feature_lab node 6 walls[5] e565c8aebb940524
 feature_lab node 7 walls[6] 605c84a74b7c7a03
-feature_lab node 8 walls[7] e9118f0a38ff4ed2
-feature_lab node 9 walls[8] 209469793301b871
-feature_lab node 10 walls[9] 707e47c5240283c4
+feature_lab node 8 walls[7] 7c72920ee12b3fda
+feature_lab node 9 walls[8] a53496ebd70f1a15
+feature_lab node 10 walls[9] cc3ee25c394503b8
 feature_lab node 11 walls[10] 1ce326708f67d6d4
 feature_lab node 12 walls[11] 22d792aac74ef4bf
 feature_lab node 13 walls[12] 9c3b517563d72f82
@@ -196,15 +196,15 @@ feature_lab node 32 inserts[3] e056c4ae7421af95
 feature_lab node 33 inserts[4] 8dbe092b75c5125d
 feature_lab node 34 inserts[5] 226cf0e3ee22e06b
 feature_lab node 35 visual:walls[0] bc933ff213c8e5c4
-feature_lab node 36 visual:walls[1] f08b98efe8691c29
+feature_lab node 36 visual:walls[1] 2630f4c8601aaf09
 feature_lab node 37 visual:walls[2] 888f936cbee4ae74
 feature_lab node 38 visual:walls[3] e89bddd06d5a84db
 feature_lab node 39 visual:walls[4] 7967b88842eed086
 feature_lab node 40 visual:walls[5] 9b8f26543d2852f1
 feature_lab node 41 visual:walls[6] c8cbf6091af474f4
-feature_lab node 42 visual:walls[7] ff0523e719cba92b
-feature_lab node 43 visual:walls[8] 2d47808926052a46
-feature_lab node 44 visual:walls[9] 363a43b9faada4b9
+feature_lab node 42 visual:walls[7] 70b22d10752bf7c3
+feature_lab node 43 visual:walls[8] 87faafd64359abd2
+feature_lab node 44 visual:walls[9] 368bc6df519a3495
 feature_lab node 45 visual:walls[10] 680b8757da669fd1
 feature_lab node 46 visual:walls[11] e26078aac940d1e8
 feature_lab node 47 visual:walls[12] 5900b4c98934dc5b

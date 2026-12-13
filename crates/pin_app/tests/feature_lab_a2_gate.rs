@@ -212,3 +212,53 @@ fn expert_soak_150_games_no_ball_over_300_s() {
         assert!(long.is_empty(), "balls over 300 s:\n{}", long.join("\n"));
     });
 }
+
+/// REQ-TBL-001. Airborne multiball can clear the funnel guides (Standard
+/// games 26, 292, 674). Check the full pickup including the gap between
+/// zones. A ball resting over the plunger must remain in its own lane.
+#[test]
+fn apron_collects_either_side_of_the_guides_and_spares_the_shooter() {
+    on_big_stack(|| {
+        let mut s = load();
+        let shooter = s
+            .spawn_ball("standard_steel", mm(562., 90.), [0.; 3])
+            .unwrap();
+        for x in [14., 116., 181., 257., 270., 277., 354., 372., 526.] {
+            let before = main_drains(&s);
+            let h = s.spawn_ball("standard_steel", mm(x, 14.), [0.; 3]).unwrap();
+            s.advance(3);
+            assert!(s.ball(h).is_none(), "apron x={x}");
+            assert!(main_drains(&s) > before, "apron switch x={x}");
+            assert!(s.ball(shooter).is_some());
+        }
+    });
+}
+
+/// Standard game 629, tick 53500. A bouncing backbox return used to
+/// vault the VUK roof and stop behind the right wall at (527,422).
+#[test]
+fn airborne_return_cannot_enter_the_blind_side_of_the_vuk() {
+    on_big_stack(|| {
+        let mut s = load();
+        let h = s
+            .spawn_ball(
+                "standard_steel",
+                [0.391584, 0.686042, 0.062278],
+                [0.93128616, -0.76312137, -0.22954547],
+            )
+            .unwrap();
+        for _ in 0..3000 {
+            s.advance(1);
+            let Some(b) = s.ball(h) else { break };
+            let [x, y, _] = b.position_m;
+            assert!(
+                !(0.445..0.54).contains(&x)
+                    || !(0.404..0.652).contains(&y)
+                    || y < 0.404 + (0.540 - x) * 26. / 95.,
+                "entered VUK pocket at {:?}",
+                b.position_m
+            );
+        }
+        healthy(&s);
+    });
+}

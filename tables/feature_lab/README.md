@@ -90,7 +90,12 @@ start the selected mode. During record entry, **A** changes your player ID.
 
 * **Shooter lane and orbit** (grey-box geometry): the plunger serves every
   ball round the orbit top; the shooter-lane wall runs up to y 930, so a ball
-  on the playfield cannot drop back into the lane.
+  on the playfield cannot drop back into the lane. The divider, VUK roof
+  and the two sides enclosing its blind pocket stand 92 mm tall. Their
+  20 mm gap to the glass stops a 27 mm ball bouncing off the backbox return.
+* **Apron pickup** spans the full floor behind the drain guides. A multiball
+  rebound over either guide still reaches the trough. The pickup stops short
+  of the plunger channel and the XL chamber has its own raised trough.
 * **Shooter-lane gate** (`layout.toml` walls[16], mech `walls[16]` of kind
   `gate` on coil `lane_gate_coil`, number 11): closes the 70 mm gap
   between the lane wall's top (540, 930) and the corner wall at (540,
