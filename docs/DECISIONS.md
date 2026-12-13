@@ -17437,6 +17437,39 @@ a 27 mm ball. Moving just the outer rail still allowed a jam under a
 tested crossed below y 320 mm within 2450 ticks. No changes to the bot,
 switch criteria, layer separation or time limits.
 
+## #120 — Measure ball delivery at the contact
+
+**Decision.** Keep the Sky Deck Appendix F.1 test at 100 Expert games and
+zero missed deliveries. Separate a verified strike between samples from
+interference by another ball. Count both explicitly by shot. Leave the
+live simulation running without any changes to its state or inputs.
+
+**Rapid bat strike.** In Expert 48 the lower left bat launched the ball
+at tick 17581. Its vertical speed in plan changed from −1.277 to +2.622 m/s,
+but gaps to the bat at the tick boundaries were 1.544 and 1.700 mm.
+Intersecting the incoming and outgoing paths locates the impulse 0.284 ms
+into the tick. Rewinding the post-impact angular motion puts the ball
+within 0.05 mm of the bat. Keep the original 1.5 mm tolerance. Check
+for an outward impulse, reject discontinuities, and test a 4 mm offset
+near miss that had a 0.15 mm end gap but no strike.
+
+**Interference.** Expert 44 registered two ramp sensor exits for one
+Glo-Ball, up and back. At tick 104894 the other ball, launched from the
+lower left flipper, knocked it sideways at y 198 mm. The Glo-Ball
+subsequently drained. It had reached neither an inlane nor a bat.
+Require approaching and separating centres at contact distance, with
+opposing outward velocity changes. In a fresh simulation on the same
+table replay the descending ball alone from its full pre-impact state,
+including spin and profile. Require its first substantial impulse within
+200 ms to be at a resting bat. The real return passed. A centre-directed
+control failed as intended. This check grants no extra shots or points.
+
+An independent replay of the recorded commands matched state hash
+`de7ad9d7faf7c991` at tick 104893. Removing only the interfering steel
+ball then produced a lower-left strike at tick 104910 with 0.236 mm
+clearance and a velocity reversal. The original collision, drain and
+elapsed time remain in the full game evidence.
+
 ## #122 KP-041 — Feature Lab widebody layout and bundle
 
 **Decision** Use the full 584 mm classic widebody playfield. Move the shooter lane and its gate 70 mm right, keep the XL bay and the backbox holes registered to their existing safety zones, and fit a mirrored sling plus two outlane drains above the lower bays. Give the outer wall the glass height and the rolling guides a 35 mm height. The shared backbox bundle builder now carries the optional cabinet file through its regular-file checks. Scope includes the glass comment, builder, Feature Lab support helpers and bundle fixture since the old build example has been replaced.

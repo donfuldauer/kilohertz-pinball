@@ -1729,6 +1729,15 @@ flippers (bat, rubber, shaft).
 2. Every shot (orbit, ramp, scoop, target bank, spinner lane, top lanes) is in view from the
    Standard camera and makeable from at least one flipper. Every ramp and orbit returns the ball
    to an inlane or a flipper; no shot drops the ball straight down the centre.
+   Measure delivery for the ball that took the shot. A flipper strike between ticks can
+   be established by the measured impulse and contact geometry at the time of impact,
+   with the same contact tolerance. Report such strikes separately.
+   If another ball deflects a return on its final approach, first verify the impact
+   from both trajectories. Report the deflection and test the exact pre-impact ball
+   state in isolation on the same table. Require physical contact with a resting bat
+   within 200 ms without player input or a detour. A direct miss, a centre drain in the
+   isolated check, or merely having two balls in play cannot establish delivery.
+   Count all actual drains and findings in the original game for Gate A2.
 3. Shot entrances are at least 40 mm wide for the 27 mm ball (wider where a profile needs it,
    Subphase 2.8).
 4. The plunge feeds a skill shot (top lanes or a lit target) and never passes an armed magnet

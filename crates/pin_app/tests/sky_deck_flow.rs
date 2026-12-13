@@ -1,5 +1,7 @@
 //! REQ-TBL-001, Appendix F.1. Follow the ball that made each shot, including
 //! during Night Overdrive, where the other ball may drain at any time.
+#[path = "sky_deck_support/delivery.rs"]
+mod delivery;
 mod sky_deck_support;
 use pin_core::ids::FlipperId;
 use pin_sim::autoplay::{Bot, SkillLevel, SoakConfig, TableInfo, bot_seed, game_seed};
@@ -49,6 +51,8 @@ struct Counts {
     shots: [u32; 3],
     exits: [u32; 2],
     missed: [u32; 2],
+    redirects: [u32; 2],
+    subtick: [u32; 2],
 }
 
 fn observe(bundle: &Path, games: u32) -> Counts {
@@ -67,6 +71,8 @@ fn observe(bundle: &Path, games: u32) -> Counts {
             .with_table(&info)
             .with_config(cfg.bot);
         let mut tracks = [Track::default(); pin_core::snapshot::MAX_BALLS];
+        let lower = ["lower_left", "lower_right"].map(|name| sim.ids().flipper(name).unwrap());
+        let mut prior = [None; pin_core::snapshot::MAX_BALLS];
         let mut hits = [0; 6];
         let mut idle = 0;
         while sim.tick() < cfg.max_game_ticks {
@@ -74,6 +80,7 @@ fn observe(bundle: &Path, games: u32) -> Counts {
             sim.advance(1);
             let tick = sim.tick();
             let balls = sim.ball_handles();
+            let mut current = [None; pin_core::snapshot::MAX_BALLS];
             for &h in &balls {
                 let t = &mut tracks[usize::from(h.slot())];
                 if t.handle != Some(h) {
@@ -83,8 +90,10 @@ fn observe(bundle: &Path, games: u32) -> Counts {
                     };
                 }
                 let b = sim.ball(h).unwrap();
+                let slot = usize::from(h.slot());
+                current[slot] = Some((h, b));
                 let p = b.position_m;
-                let touch = match b.layer {
+                let mut touch = match b.layer {
                     0 => {
                         touches_flipper(&sim, ("lower_left", 76., 11., 6.5), p)
                             || touches_flipper(&sim, ("lower_right", 76., 11., 6.5), p)
@@ -92,6 +101,55 @@ fn observe(bundle: &Path, games: u32) -> Counts {
                     1 => touches_flipper(&sim, ("upper_right", 52., 9., 5.5), p),
                     _ => false,
                 };
+                if !touch
+                    && t.pending != [0; 2]
+                    && b.layer == 0
+                    && p[1] < 0.270
+                    && let Some((old_handle, a)) = prior[slot]
+                    && old_handle == h
+                {
+                    for id in lower {
+                        let bats = sim.flipper_set();
+                        let pivot = bats.pivot_m(id).unwrap();
+                        let dir = bats.bat_direction(id).unwrap();
+                        if delivery::bat_impulse(
+                            a,
+                            b,
+                            [dir.x, dir.y],
+                            bats.angular_velocity(id),
+                            [pivot.x, pivot.y],
+                        ) {
+                            eprintln!(
+                                "game {game} tick {tick} sub-tick bat impulse {h:?} {:?}",
+                                t.pending
+                            );
+                            for k in 0..2 {
+                                counts.subtick[k] += t.pending[k];
+                            }
+                            touch = true;
+                            break;
+                        }
+                    }
+                    if !touch
+                        && balls.iter().any(|&other| {
+                            other != h
+                                && prior[usize::from(other.slot())].is_some_and(|(old, c)| {
+                                    old == other
+                                        && delivery::redirect(a, b, c, sim.ball(other).unwrap())
+                                })
+                        })
+                        && delivery::reaches_resting_bat(bundle, a)
+                    {
+                        eprintln!(
+                            "game {game} tick {tick} ball-ball redirect, isolated bat contact {h:?} {:?}",
+                            t.pending
+                        );
+                        for k in 0..2 {
+                            counts.redirects[k] += t.pending[k];
+                        }
+                        t.pending = [0; 2];
+                    }
+                }
                 if touch {
                     t.last_touch = Some(tick);
                 }
@@ -103,6 +161,7 @@ fn observe(bundle: &Path, games: u32) -> Counts {
                     t.pending = [0; 2];
                 }
             }
+            prior = current;
             for (i, &(name, x, y)) in SENSORS.iter().enumerate() {
                 let n = sim.switch_hits(name).unwrap();
                 if n == hits[i] {
