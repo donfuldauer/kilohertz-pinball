@@ -3,6 +3,7 @@
 import argparse
 import csv
 import datetime
+import hashlib
 import json
 import math
 import os
@@ -12,6 +13,7 @@ import struct
 import subprocess
 import sys
 import zipfile
+import zlib
 
 ROOT = Path(__file__).resolve().parents[2]
 PRESETS = {"Low": 0.5, "Medium": 1, "High": 1}
@@ -62,6 +64,26 @@ def trace(path, count, warm, hz, start_tick, refresh, probes):
                 gpu_ms=distribution(gpu), probe_ms=distribution(reflection), budgets_hz=budgets)
 
 
+def capture_digest(path, size):
+    png = path.read_bytes()
+    require(png.startswith(b"\x89PNG\r\n\x1a\n") and png[12:16] == b"IHDR"
+            and struct.unpack(">II", png[16:24]) == size, f"{path}: invalid PNG header")
+    offset = 8
+    image = False
+    while offset + 12 <= len(png):
+        length, tag = struct.unpack_from(">I4s", png, offset)
+        end = offset + length + 8
+        require(end + 4 <= len(png) and zlib.crc32(png[offset+4:end]) ==
+                struct.unpack_from(">I", png, end)[0], f"{path}: corrupt PNG chunk")
+        offset = end + 4
+        if tag == b"IDAT" and length:
+            image = True
+        if tag == b"IEND":
+            require(image and length == 0 and offset == len(png), f"{path}: invalid PNG end")
+            return hashlib.sha256(png).hexdigest()
+    raise ValueError(f"{path}: incomplete capture")
+
+
 def summarize(folder, args, drivers):
     with (folder / "device.tsv").open(encoding="utf8", newline="") as f:
         meta = dict(csv.reader(f, delimiter="\t", quoting=csv.QUOTE_NONE))
@@ -85,18 +107,18 @@ def summarize(folder, args, drivers):
                     for d in drivers), "cannot identify the selected display driver")
         require(60 <= hz <= 1000 and abs(hz - refresh) <= 0.5
                 and (warm, samples) == (2 * hz, 20 * hz), "missing refresh or short clip")
-    results = {}
+    results, captures = {}, {}
     for preset, scale in PRESETS.items():
         require(float(meta[preset]) == scale, f"unexpected {preset} scene scale")
-        png = (folder / f"{preset}.png").read_bytes()
-        require(png.startswith(b"\x89PNG\r\n\x1a\n") and struct.unpack(">II", png[16:24]) == size
-                and png.endswith(b"IEND\xaeB\x60\x82"), f"missing or incomplete {preset} capture")
+        digest = capture_digest(folder / f"{preset}.png", size)
+        require(digest not in captures.values(), f"{preset}: duplicate capture")
+        captures[preset] = digest
         results[preset] = [trace(folder / f"{preset}-{i}.csv", samples, warm, hz,
                                   16900 if args.smoke else 14000, refresh or hz, preset != "Low")
                            for i in range(1, args.repeats + 1)]
     ratios = [hi["gpu_ms"]["p50"] / lo["gpu_ms"]["p50"]
               for hi, lo in zip(results["High"], results["Low"])]
-    return dict(device=meta, repeats=results, high_over_low_gpu_p50=ratios)
+    return dict(device=meta, repeats=results, high_over_low_gpu_p50=ratios, capture_sha256=captures)
 
 
 def main():

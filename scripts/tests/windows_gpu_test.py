@@ -15,11 +15,11 @@ SCRIPT = Path(__file__).resolve().parents[1] / "windows_gpu" / "run.py"
 bench = runpy.run_path(str(SCRIPT))
 
 
-def capture():
+def capture(green=255):
     def chunk(tag, data):
         return struct.pack(">I", len(data)) + tag + data + struct.pack(">I", zlib.crc32(tag + data))
     header = struct.pack(">IIBBBBB", 64, 64, 8, 2, 0, 0, 0)
-    pixels = (b"\x00" + b"\x00\xff\x00" * 64) * 64
+    pixels = (b"\x00" + bytes([0, green, 0]) * 64) * 64
     return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", header) + chunk(b"IDAT", zlib.compress(pixels))
             + chunk(b"IEND", b""))
 
@@ -36,7 +36,7 @@ class Benchmark(unittest.TestCase):
                            latency=1, format="Bgra8Unorm", refresh_hz=59.94, scale=1, period_ns=1,
                            state_hash="abc", capture_tick=16900, **bench["PRESETS"])
         for preset in bench["PRESETS"]:
-            (self.path / f"{preset}.png").write_bytes(capture())
+            (self.path / f"{preset}.png").write_bytes(capture(len(preset)))
             records = [bench["COLUMNS"]]
             for i in range(1200):
                 previous = (i + 1) * 20000000
@@ -92,3 +92,11 @@ class Benchmark(unittest.TestCase):
         (self.path / "High.png").write_bytes(capture()[:-12])
         with self.assertRaises(ValueError):
             self.summary()
+
+    def test_rejects_corrupt_or_duplicate_images(self):
+        corrupt = bytearray(capture())
+        corrupt[len(corrupt)//2] ^= 0xff
+        for png in (corrupt, (self.path / "Low.png").read_bytes()):
+            (self.path / "High.png").write_bytes(png)
+            with self.assertRaises(ValueError):
+                self.summary()
