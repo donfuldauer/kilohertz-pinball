@@ -379,10 +379,10 @@ fn flipper_def_converts_to_runtime_config() {
         c.staging,
         FlipperStagingMode::DedicatedButton(CabinetInput::LeftFlipper)
     );
-    assert_eq!(c.inertia_kg_m2, 1.0e-4);
-    assert_eq!(c.power_torque_nm, 1.2);
+    assert_eq!(c.inertia_kg_m2, 1.02e-4);
+    assert_eq!(c.power_torque_nm, 3.0);
     assert_eq!(c.hold_torque_nm, 0.15);
-    assert_eq!(c.return_spring_torque_nm, 0.03);
+    assert_eq!(c.return_spring_torque_nm, 0.05);
     assert_eq!(c.stop_restitution, 0.15);
     assert_eq!(c.rubber_restitution, 0.65);
     assert_eq!(c.rubber_damping, 0.35);
