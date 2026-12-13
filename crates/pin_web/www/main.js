@@ -9,9 +9,10 @@ const config=preferences(()=>localStorage,standardPad,mobile);
 const dialog=$('settings'),reader=$('reader');
 let canvas=$('view'), game, memory, bundle, glue, frame=0, sequence=0, active=false;
 const diagnostics=params.get('test')==='1';
-let presentedAngles=[],dialogPainted=false;
+let presentedAngles=[],dialogPainted=false,firstPaintPending=false;
 let hasBats=true,releaseStartAt=null;
-let warned=false, generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
+const slowNotice="rules too slow: this table's rules cannot keep up on this device";
+let healthySince=null,warned=false, generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
 let width=1,height=1, scale=1, unlocked=false, loading=true, mode, loadMs=0, lastError='';
 const started=performance.now();
 const sound=audio(e=>message('Audio unavailable. '+String(e)));
@@ -24,11 +25,12 @@ function message(text){
   $('banner').querySelector('span').textContent=text;
   $('banner').hidden=!text;
 }
-function paused(){return loading||recovering||playback||document.hidden||dialog.open||reader.open||overlay||fault;}
+function paused(){return firstPaintPending||loading||recovering||playback||document.hidden||dialog.open||reader.open||overlay||fault;}
 function selectedPip(){return showDisplays(config,active,width,height);}
 function selectedCamera(){return viewIndex(config,active,width,height);}
 function update(){
-  $('start').hidden=loading||active||overlay||!game||fault;
+  $('loading').hidden=!(firstPaintPending||loading||recovering);
+  $('start').hidden=firstPaintPending||loading||active||overlay||!game||fault;
   $('pads').hidden=!active||paused()||!config.touch;
   $('sound').setAttribute('aria-pressed',String(!config.muted));
   $('camera-label').textContent=cameras[selectedCamera()];
@@ -115,6 +117,7 @@ function trap(error){
 }
 function failure(error){
   if(trap(error)) {recover(error);return;}
+  firstPaintPending=false;
   if(!fault){fault=true;message(String(error));sync();}
 }
 function toggleOverlay(){
@@ -156,7 +159,14 @@ function animate(time){
         releaseStartAt=null;
         game.input('start',false,time);
       }
-      if(slow&&!warned&&!lastError)message("rules too slow: this table's rules cannot keep up on this device");
+      if(slow&&!warned&&!lastError)message(slowNotice);
+      // Count actual simulation progress rather than wall time: neither a
+      // pause nor a long dropped frame can dismiss this notice.
+      if(slow||lastError!==slowNotice)healthySince=null;
+      else {
+        healthySince??=game.tick();
+        if(game.tick()-healthySince>=2000)message('');
+      }
       warned=slow;
       sound.play(game);
     }
@@ -168,6 +178,12 @@ function animate(time){
     if(modal&&dialogPainted)return;
     if(!loading && game.draw(width,height,selectedCamera(),config.quality,selectedPip())){
       dialogPainted=modal;
+      // Shader compilation and table setup aren't time spent playing. Start
+      // the table clock at its first submitted image, from the tick-0 scene.
+      if(firstPaintPending){
+        firstPaintPending=false;
+        sync();
+      }
       // Under GPU backpressure simulation can advance without a new image.
       // Pair diagnostic angles with the exact snapshot drawn for this frame.
       if(diagnostics)presentedAngles=game.angles();
@@ -184,6 +200,7 @@ function animate(time){
 }
 function load(data){
   const title=game.load(data.bytes,!data.id);
+  firstPaintPending=true;
   controls.clear(performance.now());
   releaseStartAt=null;
   hasBats=game.angles().length>0;
@@ -199,6 +216,7 @@ function load(data){
   active=false;
   fault=false;
   warned=false;
+  healthySince=null;
   $('cards').hidden=!game.card_sizes().some(Boolean);
   $('title').textContent=title;
   document.title=title+' · Kilohertz Pinball';
@@ -222,7 +240,6 @@ async function choose(id,file){
   overlay=false;
   message('');
   sync();
-  $('loading').hidden=false;
   try{
     const data=file?{bytes:await playerBytes(file,game.allowed())}:await included(id);
     if(ticket===sequence)load(data);
@@ -234,7 +251,6 @@ async function choose(id,file){
   } finally {
     if(ticket===sequence){
       loading=false;
-      $('loading').hidden=true;
       sync();
     }
   }
@@ -257,14 +273,13 @@ async function boot(){
   load(bundle || await included(tables.includes(initial)?initial:config.table));
   loading=false;
   recovering=false;
-  $('loading').hidden=true;
   sync();
 }
 function fatal(e){
+  firstPaintPending=false;
   loading=false;
   recovering=false;
   game=null;
-  $('loading').hidden=true;
   message(String(e));
   update();
 }
@@ -392,10 +407,13 @@ $('install').hidden=!/iPhone/.test(navigator.userAgent)||!!navigator.standalone;
 update();
 if(diagnostics){
   window.pinball={
-    state:()=>({mode,generation,frame,sequence,loadMs,active,loading,lastError,quality:config.quality,camera:selectedCamera(),
+    state:()=>({mode,generation,frame,sequence,loadMs,active,loading:loading||firstPaintPending,lastError,quality:config.quality,camera:selectedCamera(),
       memory:memory?.buffer.byteLength,tick:playback?null:game?.tick(),angles:playback?[]:presentedAngles,
       audio:sound.mode,playing:!paused(),pip:selectedPip()}),
     async replay(bytes,rec,kind){
+      // Pause before the async replay takes the exclusive Wasm borrow.
+      // sync() cannot call visible() again until the replay returns.
+      game.visible(false,performance.now());
       playback=true;
       sync();
       try {

@@ -212,8 +212,20 @@ async function catalog(page,mode) {
     await page.click('#menu');
     const button=page.locator('[data-table="'+name+'"]');
     assert.ok((await button.textContent()).startsWith(title),name);
+    // The first rendered scene must precede any playing time. Observe
+    // every animation turn, including while Playwright waits for click().
+    await page.evaluate(()=>{
+      const previous=pinball.state().sequence;
+      window.firstTableTick=null;
+      requestAnimationFrame(function observe(){
+        const s=pinball.state();
+        if(s.sequence>previous&&!s.loading)window.firstTableTick=s.tick;
+        else requestAnimationFrame(observe);
+      });
+    });
     await button.click();
     await poll(page,s=>!s.loading&&s.title===title&&!s.active&&s.tick>0,name+' load');
+    assert.equal(await page.evaluate(()=>window.firstTableTick),0,name+' initial scene');
     assert.equal(await button.getAttribute('aria-pressed'),'true');
     await page.click('#play');
     const started=await poll(page,s=>s.active&&s.playing,name+' start');
@@ -350,8 +362,14 @@ async function guard(page) {
     performance.now=()=>clock+=9;
   });
   const s=await poll(page,s=>s.lastError.includes('rules too slow'),'frame guard');
+  assert.ok(await page.locator('#banner').isVisible());
+  assert.equal(await page.locator('#banner span').textContent(),s.lastError);
   await page.evaluate(()=>{delete performance.now;});
-  await poll(page,a=>a.tick>s.tick,'frame guard release');
+  const resumed=await poll(page,a=>a.tick>s.tick,'frame guard release');
+  assert.equal(resumed.lastError,s.lastError,'a single healthy frame cannot clear the warning');
+  const recovered=await poll(page,a=>!a.lastError&&a.frame>s.frame,'sustained recovery');
+  assert.ok(recovered.tick>=s.tick+2000,'at least 2s of healthy simulated time');
+  assert.ok(await page.locator('#banner').isHidden());
 }
 
 async function negativeCsp(browser,url) {
