@@ -1634,14 +1634,7 @@ impl TableRenderer {
             DisplayCommand::Persist { key, value } => {
                 model.persist_mut().set(key.0, value);
             }
-            DisplayCommand::Score { player, score } => {
-                let p = usize::from(player);
-                let s = model.scores_mut();
-                if p < s.scores.len() {
-                    s.scores[p] = score;
-                    s.players = s.players.max(player + 1);
-                }
-            }
+            DisplayCommand::Score { player, score } => model.set_score_at(player, score, now_ms),
         }
     }
 

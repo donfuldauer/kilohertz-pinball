@@ -93,6 +93,15 @@ pub enum LcdItem {
         /// Tint and opacity.
         color: [u8; 4],
     },
+    /// One driven cell in a historical score panel.
+    Instrument {
+        /// Number wheel, dial or segment state.
+        cell: super::InstrumentCell,
+        /// Cell rectangle.
+        rect: [f32; 4],
+        /// Paper or emitter tint and opacity.
+        color: [u8; 4],
+    },
     /// One line of vector text.
     Text {
         /// Text.
@@ -185,6 +194,18 @@ impl LcdDrawList {
         images: &ImageSet,
         persist: &PersistValues,
     ) -> LcdDrawList {
+        Self::compose_rolling(spec, scene, elapsed_ms, scores, images, persist, None)
+    }
+
+    pub(super) fn compose_rolling(
+        spec: &LcdSpec,
+        scene: &Scene,
+        elapsed_ms: u64,
+        scores: &ScoreState,
+        images: &ImageSet,
+        persist: &PersistValues,
+        advance: Option<(i64, u64)>,
+    ) -> Self {
         let (fw, fh) = (spec.width as f32, spec.height as f32);
         let mut items = Vec::new();
         let mut video_count = 0;
@@ -247,6 +268,19 @@ impl LcdDrawList {
                         color,
                     });
                 }
+                LayerKind::Instrument { kind, digits, text } => super::instrument::draw_cells(
+                    &mut items,
+                    *kind,
+                    *digits,
+                    text.as_deref(),
+                    super::instrument::Readout {
+                        scores,
+                        persist,
+                        advance,
+                    },
+                    bx(layer.w * fw, layer.h * fh),
+                    color,
+                ),
                 LayerKind::Score => {
                     let b = bx(layer.w * fw, layer.h * fh);
                     let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
@@ -468,6 +502,27 @@ impl LcdRenderer {
                                 params: [1.0, 0.0, 0.0, 0.0],
                             },
                             tex: (tex, WHITE),
+                            blend: super::quad::Blend::Over,
+                        });
+                    }
+                    LcdItem::Instrument { cell, rect, color } => {
+                        let rect = map(*rect);
+                        let uv = if cell.kind == super::Instrument::Tally {
+                            let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
+                            let side = w.min(h).max(0.01);
+                            let (x, y) = (0.5 * w / side, 0.5 * h / side);
+                            [0.5 - x, 0.5 - y, 0.5 + x, 0.5 + y]
+                        } else {
+                            [0.0, 0.0, 1.0, 1.0]
+                        };
+                        draws.push(QuadDraw {
+                            inst: QuadInstance {
+                                rect,
+                                uv,
+                                color: premul(*color),
+                                params: cell.params(rect[3] - rect[1]),
+                            },
+                            tex: (WHITE, WHITE),
                             blend: super::quad::Blend::Over,
                         });
                     }

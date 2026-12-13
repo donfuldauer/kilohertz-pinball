@@ -62,6 +62,8 @@
 mod backglass;
 mod dmd;
 mod fonts;
+mod instrument;
+pub use instrument::{Instrument, InstrumentCell};
 mod lcd;
 mod media;
 pub use media::{MediaHardware, SceneAudioAction, SceneAudioCue};

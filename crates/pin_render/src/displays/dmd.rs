@@ -500,7 +500,9 @@ impl DmdFrame {
                         }
                     }
                 }
-                LayerKind::Score => {
+                // Physical instruments live on LCD canvases. Keep the
+                // live score legible if a host substitutes a dot panel.
+                LayerKind::Score | LayerKind::Instrument { .. } => {
                     // The layout box is the layer box ∩ the display, so a huge or
                     // off-screen box cannot blow up text sizes (D25).
                     let b = box_px(layer.w * fw, layer.h * fh);

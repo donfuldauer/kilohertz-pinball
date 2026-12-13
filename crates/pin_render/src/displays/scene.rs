@@ -24,6 +24,7 @@
 //! blink_ms = 120              # on/off half period
 //! ```
 
+use super::Instrument;
 use super::media::{MediaHardware, SceneAudioCue, validate_audio};
 use pin_core::SceneId;
 use pin_core::schema::table::SceneDef;
@@ -201,6 +202,15 @@ pub enum LayerKind {
     Image(String),
     /// Indexed KPV1 clip (bundle path).
     Video(String),
+    /// A technology-specific readout on the score panel.
+    Instrument {
+        /// Dial, reel, seven-segment or alphanumeric.
+        kind: Instrument,
+        /// Number of visible cells (1..24).
+        digits: u8,
+        /// An alphanumeric message, numeric persist placeholder or live score.
+        text: Option<String>,
+    },
     /// The score view ([`super::score_view_layout`]) inside the layer box.
     Score,
 }
@@ -276,7 +286,7 @@ impl SceneLayer {
         } else {
             u64::MAX
         };
-        if elapsed >= end {
+        if end != u64::MAX && elapsed >= end {
             return None;
         }
         let t = elapsed - self.start_ms;
@@ -349,6 +359,10 @@ enum RawKind {
     Rect,
     Image,
     Video,
+    Tally,
+    Reels,
+    SevenSegment,
+    Alphanumeric,
     Score,
 }
 
@@ -356,6 +370,7 @@ enum RawKind {
 #[serde(deny_unknown_fields)]
 struct RawLayer {
     kind: RawKind,
+    digits: Option<u8>,
     text: Option<String>,
     file: Option<String>,
     x: Option<f32>,
@@ -474,13 +489,54 @@ impl Scene {
 }
 
 fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
-    if l.text.is_some() && l.kind != RawKind::Text {
-        return Err(invalid(i, "`text` is only for kind = \"text\""));
+    if let Some(text) = l.text.as_deref() {
+        match l.kind {
+            RawKind::Text | RawKind::Alphanumeric => {}
+            RawKind::Reels | RawKind::Tally | RawKind::SevenSegment
+                if text == "{score}" || super::instrument::numeric_key(text).is_some() => {}
+            _ => {
+                return Err(invalid(
+                    i,
+                    "text requires a text layer or a supported instrument field",
+                ));
+            }
+        }
     }
     if l.file.is_some() && !matches!(l.kind, RawKind::Image | RawKind::Video) {
         return Err(invalid(i, "`file` is only for images and videos"));
     }
+    if l.digits.is_some()
+        && !matches!(
+            l.kind,
+            RawKind::Tally | RawKind::Reels | RawKind::SevenSegment | RawKind::Alphanumeric
+        )
+    {
+        return Err(invalid(i, "digits requires a score instrument"));
+    }
     let kind = match l.kind {
+        RawKind::Tally | RawKind::Reels | RawKind::SevenSegment | RawKind::Alphanumeric => {
+            let kind = match l.kind {
+                RawKind::Tally => Instrument::Tally,
+                RawKind::Reels => Instrument::Reels,
+                RawKind::SevenSegment => Instrument::SevenSegment,
+                _ => Instrument::Alphanumeric,
+            };
+            let digits = l.digits.unwrap_or(6);
+            if !(1..=24).contains(&digits) {
+                return Err(invalid(i, "digits must be 1..24"));
+            }
+            if l.text
+                .as_ref()
+                .is_some_and(|t| t.chars().count() > MAX_TEXT_CHARS)
+            {
+                return Err(invalid(i, format!("text longer than {MAX_TEXT_CHARS}")));
+            }
+            LayerKind::Instrument {
+                kind,
+                digits,
+                text: l.text,
+            }
+        }
         RawKind::Text => {
             let text = l
                 .text
@@ -579,7 +635,10 @@ fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
         }
     }
     let color = match l.color.as_deref() {
-        None => [255, 255, 255],
+        None => match &kind {
+            LayerKind::Instrument { kind, .. } => kind.tint(),
+            _ => [255, 255, 255],
+        },
         Some(s) => {
             parse_color(s).ok_or_else(|| invalid(i, format!("color {s:?} is not #rrggbb")))?
         }
