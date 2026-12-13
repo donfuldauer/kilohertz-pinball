@@ -397,7 +397,9 @@ fn gpu_cross_runs_gpu_crates_under_nextest() {
     );
     // (ii) build and test commands; no cargo test at all.
     let build = format!("cargo nextest run --no-run {GPU_SET}");
-    let test = format!("cargo nextest run --profile default {GPU_SET}");
+    let test = format!(
+        "cargo nextest run --profile default {GPU_SET} --partition hash:${{{{ matrix.shard }}}}"
+    );
     let at = |cmd: &str| {
         let hits: Vec<usize> = steps
             .iter()

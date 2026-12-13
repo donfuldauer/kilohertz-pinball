@@ -18158,3 +18158,23 @@ the apron, including the limit of the shooter lane.
 **Alternatives.** Extra funnel walls would create new closed pockets for
 lofted balls. Raising the entire orbit would obscure the upper deck. The
 screen follows the outer edge so the original rail still guides rolling balls.
+
+## #265 — Run the full WARP suite within the cross-platform job budget
+
+**Decision.** Use all three hash partitions of nextest's default profile
+on independent Windows runners. Metal keeps the complete set in one job.
+Each machine keeps the 60-minute cap, 32-minute build ceiling, cache-save
+reserve, required adapter and GPU serialisation. The workflow tests check
+the exact matrix and reject missing, repeated or altered partitions.
+
+**Rationale.** Job 151142150185 exhausted its 31-minute test budget at
+2,959 of 3,534 tests. Four reference-game cases took 636, 618, 575 and
+360 seconds. Nextest 0.9.152 uses XXH64 of the test name with seed zero.
+The five longest completed cases map to partitions 2, 2, 3, 3 and 3.
+The observed 2,959 names divide into 983, 1,008 and 968 tests, totalling
+1,353, 2,615 and 2,313 test-seconds. Concurrent tests overlap, so these
+totals measure relative load and do not predict wall time.
+
+**Alternatives.** With two partitions all four longest tests land in the
+first one, which would carry 4,415 of the observed 6,281 test-seconds.
+Raising the cap or removing the long games would change existing gates.

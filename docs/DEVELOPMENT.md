@@ -554,6 +554,10 @@ pin_web's shared bundle cache), no retries (a flaky or nondeterministic test fai
 The `harness = false` targets of pin_app, pin_render and pin_audio list themselves through
 `crates/pin_testmain`, which prints libtest's exact terse list under `--list --format terse`, so
 nextest lists them directly (no list wrapper).
+The WARP matrix runs three disjoint partitions of the full default profile.
+Append `--partition hash:1/3`, `--partition hash:2/3` or `--partition hash:3/3`
+to the GPU nextest command to reproduce one leg. Metal uses `hash:1/1`.
+The GPU group still serialises adapter tests on each runner.
 nextest does not run doctests, so `core-tests` also runs `cargo test --doc` for the same crate
 set (the GPU crates have no runnable doctests). On pull requests `core-tests` runs the `pr`
 profile, which leaves out the **slow tier**: a short list of long tests in `.config/nextest.toml`,

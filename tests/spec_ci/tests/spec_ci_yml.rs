@@ -1602,6 +1602,45 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
             "job timeout-minutes is {cap}, must be 60 (issue #433)"
         ));
     }
+    // Each binary runs on every OS. Nextest hashes the test name, so
+    // checking the entire set of partition indices proves no gaps or overlap.
+    let matrix = &j["strategy"]["matrix"];
+    if matrix.as_hash().map(|m| m.len()) != Some(1) {
+        return Some("unexpected GPU matrix selector".into());
+    }
+    let mut partitions = Vec::new();
+    for leg in matrix["include"].as_vec().into_iter().flatten() {
+        let platform = (
+            leg["os"].as_str(),
+            leg["target"].as_str(),
+            leg["adapter"].as_str(),
+            leg["wgpu_backend"].as_str(),
+        );
+        let system = match platform {
+            (
+                Some("windows-latest"),
+                Some("x86_64-pc-windows-msvc"),
+                Some("WARP"),
+                Some("dx12"),
+            ) => "windows",
+            (Some("macos-latest"), Some("aarch64-apple-darwin"), Some("Metal"), Some("metal")) => {
+                "macos"
+            }
+            _ => return Some("unexpected GPU platform".into()),
+        };
+        partitions.push((system, leg["shard"].as_str().unwrap_or_default()));
+    }
+    partitions.sort_unstable();
+    if partitions
+        != [
+            ("macos", "1/1"),
+            ("windows", "1/3"),
+            ("windows", "2/3"),
+            ("windows", "3/3"),
+        ]
+    {
+        return Some(format!("incomplete GPU test partitions: {partitions:?}"));
+    }
     let steps = j["steps"].as_vec()?;
     for name in ["Build-step budget", "Test-step budget"] {
         let step = steps.iter().find(|s| s["name"].as_str() == Some(name))?;
@@ -1611,7 +1650,7 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
             ));
         }
     }
-    let test_cmd = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    let test_cmd = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}";
     let build_cmd =
         "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app"
             .to_owned();
@@ -1667,6 +1706,17 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     );
     let at = text.find("\n  gpu-tests-cross:").expect("job present");
     let (head, tail) = text.split_at(at);
+    for (from, to) in [
+        (r#"shard: "2/3""#, r#"shard: "1/3""#),
+        (r#"shard: "3/3""#, ""),
+        (r#"shard: "1/1""#, r#"shard: "1/2""#),
+        (r#"shard: "1/3""#, r#"shard: "1/3 --skip x""#),
+    ] {
+        assert!(
+            gpu_tests_cross_headroom_violation(&text.replacen(from, to, 1)).is_some(),
+            "partition mutation {from} -> {to}"
+        );
+    }
     // Issue #433: lowering the cap back to 45 or raising it to 90 is caught, and so is a
     // JOB_TIMEOUT_MIN of 45 in either budget step alone.
     for (from, to) in [
@@ -1700,8 +1750,8 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     let m = format!(
         "{head}{}",
         tail.replacen(
-            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app\n",
-            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --skip x\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }} --skip x\n",
             1,
         )
     );
