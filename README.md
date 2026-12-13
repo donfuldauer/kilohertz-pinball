@@ -173,6 +173,10 @@ $env:PIN_REQUIRE_GPU = '1'
 cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
 ```
 
+For the [Windows GPU benchmark](scripts/windows_gpu/README.md), run
+`py -3 scripts/windows_gpu/run.py` in PowerShell on a GeForce RTX 4070.
+It records GPU timings, frame pacing and separate captures at all three quality presets.
+
 The DOF bridge is tested on Windows with .NET 8 (`dotnet build` / `dotnet test` under `tools/dof_bridge`). CI also runs a replay-hash job on all three OSes (record a fixture with `pin_sim`, replay it 10 times), a non-gating `cargo llvm-cov` coverage summary, and a manual `gate-a1` job.
 
 Binaries that exist in the workspace:

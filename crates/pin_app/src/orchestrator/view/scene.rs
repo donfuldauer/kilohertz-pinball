@@ -2037,6 +2037,17 @@ impl TableRenderer {
         })
     }
 
+    /// Bracket each probe submission separately for diagnostic GPU timestamps.
+    #[cfg(feature = "gpu-tests")]
+    pub fn benchmark_reflections(
+        &mut self,
+        ctx: &GpuContext,
+        snap: &FrameStateSnapshot,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        self.prepare_with_submit(ctx, snap, submit)
+    }
+
     fn prepare_with_submit(
         &mut self,
         ctx: &GpuContext,
