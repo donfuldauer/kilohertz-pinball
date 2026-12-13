@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1208
-- Run-log rows: 1360
+- Decision entries: 1224
+- Run-log rows: 1386
 
 ## 2. Blocked and open items
 
@@ -1261,7 +1261,23 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #118 KP-037: #456 two-ball drain evidence produced on Feature Lab (docs/DECISIONS.md)
 - #118 KP-037: KP-010 legacy-table tests exclude the redesigned Apex Circuit (docs/DECISIONS.md)
 - #118 KP-037: CI fix: flasher/GI white-out, sling plastics, snapshot re-bless (docs/DECISIONS.md)
+- #454 KP-194: Pin the web rules interpreter and its support crates to 2.0.3 (docs/DECISIONS.md)
+- #431 KP-184: SpiderMonkey 160.0.1 on Linux ARM64 (docs/DECISIONS.md)
+- #431 KP-184: SpiderMonkey 153.7.0esr on Linux ARM64 (docs/DECISIONS.md)
+- #120 KP-039: Sky Deck, two-way bridge and hidden transfer (docs/DECISIONS.md)
+- #122 KP-041: Feature Lab widebody layout and bundle (docs/DECISIONS.md)
+- #408 KP-174: Room key and moving ball contacts (docs/DECISIONS.md)
+- #119 KP-038: Apex Circuit game flow, return scoring and evidence (docs/DECISIONS.md)
+- #408 KP-174: Studio lighting and cabinet surroundings (docs/DECISIONS.md)
+- #415 KP-177: Windowed ball reflections (docs/DECISIONS.md)
+- #116 KP-035: Render quality and GPU timestamps (docs/DECISIONS.md)
+- #120 KP-039: Restoring the Sky Bridge return (docs/DECISIONS.md)
 - #185 KP-091: Browser evidence and fallback conditions (docs/DECISIONS.md)
+- KP-081 and KP-082 (#175, #176): Browser render paths (docs/DECISIONS.md)
+- #122 KP-041: Live cabinet mini-playfield and shot clearance (docs/DECISIONS.md)
+- #123 KP-042: Feature Lab awards and lighting (docs/DECISIONS.md)
+- #121 KP-040: Flight scoring, pilot entry and the LCD (docs/DECISIONS.md)
+- #405 KP-173: Amendment to #239, forced loss waits for the queue (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
