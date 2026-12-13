@@ -320,6 +320,13 @@ pub fn load_validated(bundle: &Path, cfg: SimConfig) -> Result<Simulation, Strin
 /// display and the backglass): one per scene shown and per score report.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum DisplayCommand {
+    /// Last written value of a rule key used by scene text.
+    Persist {
+        /// Manifest index, identical to the rules' key.
+        key: pin_core::PersistKey,
+        /// Signed value from the command stream.
+        value: i64,
+    },
     /// The rules showed scene `SceneId` (`HostCommandQueue::display_scenes`).
     Scene(SceneId),
     /// The rules reported `score` for `player` (0-based).
@@ -596,6 +603,9 @@ fn push_sounds(sim: &Simulation, out: &mut SoundSender) {
 fn push_displays(sim: &Simulation, out: &mut HapticsProducer<DisplayCommand>) {
     for &(player, score) in sim.score_reports() {
         out.push(DisplayCommand::Score { player, score });
+    }
+    for &(key, value) in &sim.last_commands().persist_writes {
+        out.push(DisplayCommand::Persist { key, value });
     }
     for &id in sim.display_scenes() {
         out.push(DisplayCommand::Scene(id));

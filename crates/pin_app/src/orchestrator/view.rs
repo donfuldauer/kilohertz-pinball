@@ -75,10 +75,6 @@ pub use camera::{
     MachineFrame, ScreenRotation, table_camera,
 };
 pub use displays::{DisplayAssets, filter_pip_routes, load_scene_images, routes_for_window};
-// #132: the bundle fonts and persist key names for the display seam; unused
-// until `view/scene.rs` and `orchestrator/mod.rs` wire them (DECISIONS
-// "#132 KP-051 — App wiring deferred").
-#[allow(unused_imports)]
 pub use displays::{load_display_fonts, persist_key_names};
 pub use materials::material_kind;
 pub use materials::{

@@ -17,6 +17,10 @@ use pin_render::topology::{Rect, SurfaceRole};
 /// The backglass and score display content of a table.
 #[derive(Clone, Debug)]
 pub struct DisplayAssets {
+    /// Fonts resolved through the validated bundle snapshot.
+    pub fonts: DisplayFonts,
+    /// Names of the indexed rule values referenced by display layers.
+    pub persist_names: Vec<String>,
     /// DMD or LCD, from `backglass.toml` `[score_display]`.
     pub score: ScoreDisplayConfig,
     /// The `[[scenes]]` (missing files fall back to placeholders).
@@ -79,9 +83,6 @@ pub fn load_scene_images(
 /// the built-in one (the other font is unaffected). Never panics.
 /// (The work is [`DisplayFonts::from_bundle`]: `pin_assetgen` is a
 /// `pin_render` dependency.)
-// Unused until the #132 seam is wired (DECISIONS "#132 KP-051 — App
-// wiring deferred").
-#[allow(dead_code)]
 pub fn load_display_fonts(
     read: impl FnMut(&str) -> Result<Vec<u8>, String>,
     warnings: &mut Vec<String>,
@@ -94,9 +95,6 @@ pub fn load_display_fonts(
 /// without a `[persist]` section. For
 /// `ScoreDisplayModel::set_persist_names` (the `{persist:<key>}` scene text
 /// placeholder).
-// Unused until the #132 seam is wired (DECISIONS "#132 KP-051 — App
-// wiring deferred").
-#[allow(dead_code)]
 pub fn persist_key_names(manifest: &pin_core::schema::table::TableManifest) -> Vec<String> {
     manifest
         .persist

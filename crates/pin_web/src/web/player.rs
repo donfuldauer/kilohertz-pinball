@@ -29,6 +29,7 @@ struct Ticks<'a> {
     sim: &'a mut Simulation,
     sounds: ArrayVec<(SoundId, f32), 1024>,
     scores: ArrayVec<(u8, i64, u64), 256>,
+    persist: [Option<(i64, u64)>; pin_render::displays::MAX_PERSIST_KEYS],
     scenes: ArrayVec<(pin_core::SceneId, u64), 256>,
 }
 
@@ -37,6 +38,11 @@ impl SimStep for Ticks<'_> {
         self.sim.step_1ms(tick, inputs, out);
         for &(player, score) in self.sim.score_reports() {
             let _ = self.scores.try_push((player, score, tick));
+        }
+        for &(key, value) in &self.sim.last_commands().persist_writes {
+            if let Some(slot) = self.persist.get_mut(usize::from(key.0)) {
+                *slot = Some((value, tick));
+            }
         }
         for &scene in self.sim.display_scenes() {
             let _ = self.scenes.try_push((scene, tick));
@@ -58,6 +64,9 @@ struct Table {
 fn display_tick(renderer: &mut BrowserRenderer, sim: &Simulation) {
     for &(player, score) in sim.score_reports() {
         renderer.score(player, score, sim.tick());
+    }
+    for &(key, value) in &sim.last_commands().persist_writes {
+        renderer.persist(key, value, sim.tick());
     }
     for &scene in sim.display_scenes() {
         renderer.scene(scene, sim.tick());
@@ -171,12 +180,19 @@ impl BrowserGame {
             sim: t.engine.sim_mut(),
             sounds: ArrayVec::new(),
             scores: ArrayVec::new(),
+            persist: [None; pin_render::displays::MAX_PERSIST_KEYS],
             scenes: ArrayVec::new(),
         };
         let report = t.timing.frame(&mut ticks, time, &mut now).map_err(err)?;
         self.cues.clear();
         for (player, score, tick) in ticks.scores {
             self.renderer.score(player, score, tick);
+        }
+        for (i, item) in ticks.persist.iter().enumerate() {
+            if let Some((value, tick)) = *item {
+                self.renderer
+                    .persist(pin_core::PersistKey(i as u16), value, tick);
+            }
         }
         for (scene, tick) in ticks.scenes {
             self.renderer.scene(scene, tick);

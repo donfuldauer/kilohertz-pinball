@@ -71,6 +71,8 @@ fn visuals() -> TableVisuals {
         flippers: Vec::new(),
         bounds: ([0.0; 3], [0.52, 1.07, 0.0]),
         displays: Some(DisplayAssets {
+            fonts: Default::default(),
+            persist_names: Vec::new(),
             score: ScoreDisplayConfig::Dmd(DMD_128X32),
             scenes: SceneLibrary::new(),
             scene_images: Vec::new(),

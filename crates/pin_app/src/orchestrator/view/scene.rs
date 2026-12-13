@@ -14,7 +14,8 @@ pub use super::displays::{
 };
 use super::displays::{
     BackboxDisplays, DisplayAssets, backbox_display_material, compositor_matches, decode_image,
-    layer_format_allowed, load_scene_images, offscreen_layer_target,
+    layer_format_allowed, load_display_fonts, load_scene_images, offscreen_layer_target,
+    persist_key_names,
 };
 use super::materials::{
     LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, TableMaterials, ball_material,
@@ -529,6 +530,11 @@ impl TableVisuals {
                     }
                 };
                 Some(DisplayAssets {
+                    fonts: load_display_fonts(
+                        |f| snap.read(f).map_err(|e| e.to_string()),
+                        &mut warnings,
+                    ),
+                    persist_names: persist_key_names(&table.manifest),
                     score,
                     scenes,
                     scene_images,
@@ -1340,6 +1346,11 @@ impl TableRenderer {
                 displays.backglass = Some(BackglassRenderer::new(ctx, layer_format, b)?);
             }
             let mut model = ScoreDisplayModel::new(d.score, d.scenes.clone());
+            model.set_fonts(d.fonts.clone());
+            model.set_persist_names(&d.persist_names);
+            if let Some(ScoreRenderer::Lcd(lcd)) = &mut displays.score {
+                lcd.set_fonts(ctx, &d.fonts);
+            }
             for (file, img) in &d.scene_images {
                 model.images_mut().insert(file, img.clone());
                 if let Some(ScoreRenderer::Lcd(lcd)) = &mut displays.score
@@ -1544,6 +1555,9 @@ impl TableRenderer {
         };
         match cmd {
             DisplayCommand::Scene(id) => model.scenes_mut().show(id, now_ms),
+            DisplayCommand::Persist { key, value } => {
+                model.persist_mut().set(key.0, value);
+            }
             DisplayCommand::Score { player, score } => {
                 let p = usize::from(player);
                 let s = model.scores_mut();

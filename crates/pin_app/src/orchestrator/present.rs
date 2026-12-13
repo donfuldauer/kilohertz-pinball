@@ -90,7 +90,7 @@ use crate::ui::{MenuOverlay, MenuState};
 use arrayvec::ArrayVec;
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::triple_buffer::TripleReader;
-use pin_render::displays::{DisplayRoute, MAX_PLAYERS};
+use pin_render::displays::{DisplayRoute, MAX_PERSIST_KEYS, MAX_PLAYERS};
 use pin_render::gpu::{
     GpuContext, LayerCompositor, LayerTarget, PRESENTER_JOIN_TIMEOUT, SurfaceOptions,
     SurfaceSource, SurfaceStatus, WindowGuard, choose_present_mode, frame_latency_for,
@@ -572,15 +572,26 @@ struct SlotError {
 
 /// The display state the sim's [`DisplayCommand`]s built, in the least
 /// commands that rebuild it: the last scene shown (with its start time)
-/// and every player's latest score. Replaying it into a fresh renderer
+/// and the latest player scores and rule values. Replaying it into a fresh renderer
 /// reproduces the scene and score state of one that applied every command
-/// (a renderer keeps only the last scene and the latest score per player,
+/// (a renderer keeps the last scene, latest value per key and score per player,
 /// for players below [`MAX_PLAYERS`]). Pure; carried across a device-loss
 /// rebuild (#133).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisplayMemory {
     scene: Option<(DisplayCommand, u64)>,
     scores: [Option<(i64, u64)>; MAX_PLAYERS],
+    persist: [Option<(i64, u64)>; MAX_PERSIST_KEYS],
+}
+
+impl Default for DisplayMemory {
+    fn default() -> Self {
+        Self {
+            scene: None,
+            scores: [None; MAX_PLAYERS],
+            persist: [None; MAX_PERSIST_KEYS],
+        }
+    }
 }
 
 impl DisplayMemory {
@@ -588,6 +599,11 @@ impl DisplayMemory {
     pub fn record(&mut self, cmd: DisplayCommand, now_ms: u64) {
         match cmd {
             DisplayCommand::Scene(_) => self.scene = Some((cmd, now_ms)),
+            DisplayCommand::Persist { key, value } => {
+                if let Some(slot) = self.persist.get_mut(usize::from(key.0)) {
+                    *slot = Some((value, now_ms));
+                }
+            }
             DisplayCommand::Score { player, score } => {
                 if let Some(slot) = self.scores.get_mut(usize::from(player)) {
                     *slot = Some((score, now_ms));
@@ -598,11 +614,13 @@ impl DisplayMemory {
 
     /// `true` when nothing was recorded.
     pub fn is_empty(&self) -> bool {
-        self.scene.is_none() && self.scores.iter().all(Option::is_none)
+        self.scene.is_none()
+            && self.scores.iter().all(Option::is_none)
+            && self.persist.iter().all(Option::is_none)
     }
 
     /// The commands that rebuild the state, in order: every recorded
-    /// player's score (player order), then the last scene.
+    /// player's score, then rule values in key order, then the last scene.
     pub fn replay(&self) -> impl Iterator<Item = (DisplayCommand, u64)> + '_ {
         let scores = self.scores.iter().enumerate().filter_map(|(p, s)| {
             s.map(|(score, t)| {
@@ -615,7 +633,18 @@ impl DisplayMemory {
                 )
             })
         });
-        scores.chain(self.scene)
+        let persist = self.persist.iter().enumerate().filter_map(|(key, entry)| {
+            entry.map(|(value, t)| {
+                (
+                    DisplayCommand::Persist {
+                        key: pin_core::PersistKey(key as u16),
+                        value,
+                    },
+                    t,
+                )
+            })
+        });
+        scores.chain(persist).chain(self.scene)
     }
 }
 
@@ -2878,6 +2907,27 @@ mod tests {
     // -----------------------------------------------------------------
 
     use pin_core::SceneId;
+
+    #[test]
+    fn kp179_display_memory_restores_latest_values_before_scene() {
+        let write = |key, value| DisplayCommand::Persist {
+            key: pin_core::PersistKey(key),
+            value,
+        };
+        let scene = DisplayCommand::Scene(pin_core::SceneId(4));
+        let mut memory = DisplayMemory::default();
+        memory.record(write(64, -1), 0);
+        assert!(memory.is_empty());
+        memory.record(write(63, 33), 1);
+        assert!(!memory.is_empty());
+        memory.record(scene, 2);
+        memory.record(write(0, 4500), 3);
+        memory.record(write(63, -32), 4);
+        assert_eq!(
+            memory.replay().collect::<Vec<_>>(),
+            [(write(0, 4500), 3), (write(63, -32), 4), (scene, 2)]
+        );
+    }
 
     /// SPEC §4 Subphase 6.0 / #133: replaying the memory reproduces the
     /// last scene (with its start time) and each player's latest score;

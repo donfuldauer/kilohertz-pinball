@@ -21,6 +21,7 @@ struct Table {
     camera: CameraRig,
     renderer: TableRenderer,
     quality: RenderQuality,
+    persist: [Option<(i64, u64)>; pin_render::displays::MAX_PERSIST_KEYS],
     scores: std::collections::BTreeMap<u8, (i64, u64)>,
     scene: Option<(SceneId, u64)>,
 }
@@ -84,6 +85,7 @@ impl BrowserRenderer {
             camera,
             renderer,
             quality,
+            persist: [None; pin_render::displays::MAX_PERSIST_KEYS],
             scores: Default::default(),
             scene: None,
         });
@@ -100,6 +102,16 @@ impl BrowserRenderer {
             t.scores.insert(player, (score, tick));
             t.renderer
                 .apply_display_command(DisplayCommand::Score { player, score }, tick);
+        }
+    }
+
+    pub(crate) fn persist(&mut self, key: pin_core::PersistKey, value: i64, tick: u64) {
+        if let Some(t) = &mut self.table
+            && let Some(slot) = t.persist.get_mut(usize::from(key.0))
+        {
+            *slot = Some((value, tick));
+            t.renderer
+                .apply_display_command(DisplayCommand::Persist { key, value }, tick);
         }
     }
 
@@ -164,6 +176,17 @@ impl BrowserRenderer {
             .map_err(|e| e.to_string())?;
             for (&player, &(score, tick)) in &t.scores {
                 renderer.apply_display_command(DisplayCommand::Score { player, score }, tick)
+            }
+            for (i, item) in t.persist.iter().enumerate() {
+                if let Some((value, tick)) = *item {
+                    renderer.apply_display_command(
+                        DisplayCommand::Persist {
+                            key: pin_core::PersistKey(i as u16),
+                            value,
+                        },
+                        tick,
+                    );
+                }
             }
             if let Some((scene, tick)) = t.scene {
                 renderer.apply_display_command(DisplayCommand::Scene(scene), tick)

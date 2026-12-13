@@ -17791,3 +17791,9 @@ and 8.6b + 0.011 m/s. The 2 m radius shot differs by 2.7852° and
 order remains 1.03. At 512–8192 m the largest errors are 0.0665° and
 0.01008 m/s. All sampled radii, the order test and the limiting capsule
 comparison remain in place.
+
+## #420 KP-179 — Loaded typography and rule values
+
+**Decision:** Decode the two DMD sheets from the validated snapshot once per table and share them with the score model and LCD renderer. Send the simulation's indexed persist writes before each tick's scenes. Retain the latest value and tick for each of the 64 display keys, replaying them before the last scene when the renderer is rebuilt. The scope extends to the view exports and the browser renderer and frame loop, which mirror the same commands.
+**Rationale:** No file access or new storage is needed on the native simulation thread. A browser frame can advance through multiple simulation ticks, so retaining each key's last write prevents an intervening bonus or jackpot from disappearing. A new table starts with empty state.
+**Alternatives:** Substituting the current score for an award would conflate the two values. Reading only the last tick would miss earlier writes in the same frame.
