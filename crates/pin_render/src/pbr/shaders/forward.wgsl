@@ -521,6 +521,17 @@ fn shade_surface(
             let visible = 1.0 - clamp(amb_occ, 0.0, 1.0);
             color *= mix(1.0, visible, strength);
             contact_ambient *= mix(1.0, visible * visible * visible, strength);
+            if (cabinet) {
+                // The cabinet's broad strip lights illuminate both the
+                // lacquer and the adjacent field it reflects. Approximate
+                // the loss of this local fill by the visibility of both
+                // legs of the bounce. For the key, bound the penumbra
+                // instead of multiplying overlapping shadow terms.
+                let fill = mix(1.0, visible * visible, strength);
+                color *= fill;
+                contact_ambient *= fill;
+                key_vis = min(key_vis, fill);
+            }
         }
         if (key_on) {
             // Map and analytic visibility combine with min, not a product.
