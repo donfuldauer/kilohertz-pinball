@@ -4,6 +4,7 @@
 
 use super::{IDENTITY, MaterialKind, VisualMesh, cross, lamp_parse_color, normalize, sub};
 use pin_core::{TableManifest, schema::parts::PartKind};
+pub(super) mod apron;
 mod cards;
 mod rails;
 mod toys;
@@ -191,20 +192,6 @@ impl Kit {
                 for u in [x0 + 8., x1 - 8.] {
                     self.stud(u, y, 41.);
                 }
-            }
-            if w > 100. {
-                self.block(STEEL, [x, 63., 40.], [w - 30., 61., 1.]);
-                self.block(IVORY, [x, 63., 41.], [w - 34., 57., 1.]);
-                let words = match (model, x < 257.) {
-                    (Model::Circuit, true) => ["PIT STOP", "LOCK SCOOP"],
-                    (Model::Circuit, false) => ["SKILL", "TOP LANES"],
-                    (Model::Deck, true) => ["SKY LOOP", "SKILL 5K"],
-                    (Model::Deck, false) => ["RAMP", "25K"],
-                    (Model::Lab, _) => ["ORBIT", "5K"],
-                };
-                self.block(BLACK, [x, 77., 42.], [w - 35., 26., 0.5]);
-                self.caption(x, 77., w - 42., words[0], IVORY);
-                self.caption(x, 51., w - 42., words[1], BLACK);
             }
         }
         self.block(BLACK, [257., 30., 35.], [122., 56., 5.]);

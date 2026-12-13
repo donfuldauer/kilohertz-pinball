@@ -564,6 +564,14 @@ impl TableVisuals {
             ),
             _ => Vec::new(),
         };
+        dressing::apron::mount(
+            checked,
+            source.geometry.as_ref(),
+            (min, max),
+            &mut meshes,
+            &mut images,
+            &mut warnings,
+        );
         let flippers = FlipperOutline::of(table);
         let parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
         TableVisuals {

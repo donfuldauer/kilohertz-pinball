@@ -907,7 +907,24 @@ mod tests {
             assert_eq!(bytes, std::fs::read(b.join(&e.path)).unwrap(), "{}", e.id);
             let same = bytes == std::fs::read(plain.join(&e.path)).unwrap();
             let cabinet = art::CABINET_ART.iter().any(|(id, _)| *id == e.id);
-            assert_eq!(same, e.id != "img_playfield" && !cabinet, "{}", e.id);
+            let poster = e.path.starts_with("backglass/");
+            assert_eq!(
+                same,
+                e.id != "img_playfield" && !cabinet && !poster,
+                "{}",
+                e.id
+            );
+            if poster {
+                let layer = match e.id.as_str() {
+                    "img_backglass_base" => art::ColorType::Rgb,
+                    "img_backglass_logo" => art::ColorType::Rgba,
+                    "img_backglass_logo_mask" => art::ColorType::Gray,
+                    _ => panic!("unexpected layer"),
+                };
+                let expected =
+                    art::poster::translite(art::poster::Print::Race, &meta, &theme.title, layer);
+                assert_eq!(bytes, expected.to_png().unwrap());
+            }
             if cabinet {
                 let want = art::cabinet_art(&meta, &theme, &cab, &e.id)
                     .unwrap()

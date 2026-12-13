@@ -17847,3 +17847,24 @@ error/tolerance 0.89, including the unchanged gravity and 2 m/s checks.
 **Rationale.** The rim and cup now share the capture geometry and material kit of every other playfield VUK. Compare retained meshes individually because the additional parts necessarily change the binary. The integrated fixture refresh is coordinated with other generator changes.
 
 **Alternatives.** An app-only overlay would duplicate the geometry and leave exported bundles incomplete.
+
+## Physical apron information for every table
+
+**Decision.** Per the user's front-glass instruction and price request, bind
+both optional apron images from the validated snapshot on the table plane.
+Use the cabinet art IDs in AUTHORING.md, with explicit paths taking precedence.
+The reference kits and Grey Box print their own three-ball free play, score
+and rules cards. The scorer and game flow are unchanged.
+
+**Rationale.** Shared native and browser visuals keep the close-up and physical
+stock identical. The original 1 px/mm generated cabinet kit remains compatible
+and authors can supply higher resolution stock. A recessed dark bezel, slim
+metal clips and rough paper avoid mirror glare. Window inspection showed the
+lockdown bar obscured the bottom line at low angles, so the print starts
+41 mm from the front and stays behind the lower flippers. The XL return
+gets a wider left margin. The deterministic kit test now compares the actual
+themed translite bytes for the illustrated edition.
+
+**Alternatives.** Text baked into the playfield would sit behind hardware.
+Fixed scenery lettering excluded author overrides and repeated a tiny subset
+of the printed instructions. Neither would supply the same image to the reader.

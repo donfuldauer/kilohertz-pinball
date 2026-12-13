@@ -1,4 +1,4 @@
-//! Small matrix type on the two physical instruction cards.
+//! Small matrix type on the rear marquee.
 //! Three-bit rows, most significant bit at left.
 use super::Kit;
 impl Kit {

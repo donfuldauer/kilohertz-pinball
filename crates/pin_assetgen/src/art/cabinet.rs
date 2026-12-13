@@ -53,6 +53,7 @@ use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16};
 use crate::rng::Pcg32;
 use pin_core::fmath::{max_f64, min_f64};
+mod cards;
 use pin_core::schema::{CabinetGeometry, Theme};
 
 /// (stable id, bundle path) of every cabinet art surface, in manifest order.
@@ -296,6 +297,14 @@ pub fn cabinet_art(
         Surface::SpeakerPanel => speaker_panel(&mut img, &mut rng, p),
         Surface::CoinDoor => coin_door(&mut img, &mut rng, p),
         Surface::Blade(side) => blade(&mut img, &mut rng, p, side),
+        Surface::ApronScore | Surface::ApronInstructions
+            if cards::proof(
+                &mut img,
+                &title,
+                &theme.motif,
+                matches!(surf, Surface::ApronScore),
+                p,
+            ) => {}
         Surface::ApronScore => apron_card(
             &mut img,
             &mut rng,
@@ -792,6 +801,36 @@ mod tests {
             title: "Apex Circuit".into(),
             palette: vec![[0x0b, 0x13, 0x2b], [0x1c, 0x25, 0x41], [0xff, 0x6b, 0x35]],
             seed: 0,
+        }
+    }
+
+    #[test]
+    fn reference_aprons_have_distinct_deterministic_prints() {
+        let cab = CabinetGeometry::preset("classic_standard").unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for (title, motif) in [
+            ("Sky Deck", "dots"),
+            ("Grey Box", "geometric"),
+            ("Feature Lab", "atomic"),
+            ("Apex Circuit", "circuit"),
+        ] {
+            for id in ["img_apron_score", "img_apron_instructions"] {
+                let print = || {
+                    cabinet_art(&apex(), &theme(title, motif), &cab, id)
+                        .unwrap()
+                        .data
+                };
+                let stock = print();
+                assert_eq!(stock, print());
+                assert!(
+                    stock
+                        .chunks_exact(3)
+                        .filter(|rgb| *rgb == [252, 244, 220])
+                        .count()
+                        > 8000
+                );
+                assert!(seen.insert(stock));
+            }
         }
     }
 

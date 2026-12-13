@@ -249,3 +249,39 @@ is compiled; a module over any limit is a load error naming the limit.
   off -Z) use a fixed frame instead of the shortest-rotation one. Use exactly -Z
   rather than a nearly -Z normal.
   (DECISIONS.md "Orchestrator — 2.6 review B1 is a 2.3 defect; fixed under 2.6")
+
+## Front apron cards
+
+The left window holds pricing and scores. The right window holds instructions.
+A table can use either window or both. Include the corresponding PNG in your
+bundle and the table reader will also show it at close range.
+
+| Window | Cabinet art ID | Default image |
+| --- | --- | --- |
+| Left | `img_apron_score` | `art/apron/score.png` |
+| Right | `img_apron_instructions` | `art/apron/instructions.png` |
+
+To replace one card, copy your image into the bundle and set its path in
+`cabinet.toml`. For example, a board with a custom price sheet and the kit's
+standard instruction card can use this file.
+
+```toml
+schema_version = 1
+preset = "classic_standard"
+
+[art]
+img_apron_score = "art/local-price.png"
+```
+
+The path is relative to the bundle root. Omit a slot's entry and its default
+file to leave that slot empty. An invalid override produces a cabinet art
+warning and leaves the slot empty. The card is printed information only.
+Changes to its price or scoring text have no effect on game rules.
+
+Draw upright from the player's perspective, top row toward the backbox.
+Use a 5:2 landscape image, for example 1000 × 400 pixels, with contrasting
+ink and a small margin on all sides. The classic kit generates 261 × 100
+pixels. Standard tables show 150 × 60 mm cards between 41 and 101 mm from
+the front edge, at a height of 44 mm, inclined with the playfield. Leave
+the area behind the lower flippers clear. Small floors shrink the mounts
+proportionally. The assembly has no physics or switch geometry.
