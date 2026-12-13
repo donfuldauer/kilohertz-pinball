@@ -104,6 +104,32 @@ async function landscapeControls(page) {
   assert.ok(launch.width>=44&&launch.height>=44,'touch target');
 }
 
+// REQ-WEB-015/016. A successful submission can still display only the PiP.
+// Sample the presented middle of the playfield, clear of the HUD and pads.
+async function checkPresentedTable(page,mode,png) {
+  const deviation=await page.evaluate(async encoded=>{
+    const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
+    const frame=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
+    const canvas=document.createElement('canvas');
+    canvas.width=96;
+    canvas.height=180;
+    const ctx=canvas.getContext('2d');
+    ctx.drawImage(frame,frame.width*.44,frame.height*.25,frame.width*.12,frame.height*.5,
+      0,0,canvas.width,canvas.height);
+    frame.close();
+    const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
+    let sum=0,squares=0;
+    for(let i=0;i<pixels.length;i+=4) {
+      const y=.299*pixels[i]+.587*pixels[i+1]+.114*pixels[i+2];
+      sum+=y;
+      squares+=y*y;
+    }
+    const n=pixels.length/4;
+    return Math.sqrt(Math.max(0,squares/n-(sum/n)**2));
+  },png.toString('base64'));
+  assert.ok(deviation>10,mode+' missing presented playfield detail, luma SD '+deviation);
+}
+
 async function desktop(page,mode) {
   await page.click('#play');
   await poll(page,s=>s.camera===5&&s.pip,'automatic landscape view');
@@ -111,7 +137,7 @@ async function desktop(page,mode) {
   await press(page,'left',false);
   await press(page,'right',false);
   await poll(page,s=>s.audio==='worklet','audio unlock');
-  await page.screenshot({path:'target/'+mode+'.png'});
+  await checkPresentedTable(page,mode,await page.screenshot({path:'target/'+mode+'.png'}));
   await page.click('#menu');
   await page.click('#cards');
   const cards=await page.locator('#prints canvas').evaluateAll(nodes=>nodes.map(canvas=>{
