@@ -329,6 +329,13 @@ pub enum DisplayCommand {
     },
     /// The rules showed scene `SceneId` (`HostCommandQueue::display_scenes`).
     Scene(SceneId),
+    /// Timeline anchored to the originating simulation tick, independent of display latency.
+    SceneAt {
+        /// Scene requested by the rules.
+        id: SceneId,
+        /// Absolute simulation time in milliseconds.
+        tick: u64,
+    },
     /// The rules reported `score` for `player` (0-based).
     Score {
         /// Player, 0-based.
@@ -608,7 +615,10 @@ fn push_displays(sim: &Simulation, out: &mut HapticsProducer<DisplayCommand>) {
         out.push(DisplayCommand::Persist { key, value });
     }
     for &id in sim.display_scenes() {
-        out.push(DisplayCommand::Scene(id));
+        out.push(DisplayCommand::SceneAt {
+            id,
+            tick: sim.tick(),
+        });
     }
 }
 

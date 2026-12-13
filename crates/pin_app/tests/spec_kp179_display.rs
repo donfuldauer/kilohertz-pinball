@@ -106,7 +106,7 @@ color = "#ffffff"
             .unwrap();
         let scene = commands
             .iter()
-            .position(|cmd| matches!(cmd, DisplayCommand::Scene(_)))
+            .position(|cmd| matches!(cmd, DisplayCommand::SceneAt { tick: 0, .. }))
             .unwrap();
         assert!(value < scene);
         let model = renderer.score_model().unwrap();
