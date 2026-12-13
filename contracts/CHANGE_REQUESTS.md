@@ -291,3 +291,12 @@ unchanged):
 - **Rationale** The stroke and cradle measurements in DECISIONS.md for #277 depend on the calibrated profile and the position-dependent pull. Either change alone would require a separate set of short-lived replay baselines.
 - **Callers** Physics, simulation, desktop, web and their trajectory fixtures use the same profile. Existing recordings requiring exact former trajectories need the prior engine build.
 - **Verification** Independent desktop and browser self-tests measured the same new 10,000-tick state hash. The table illustration change in `pin_core/tests/kp010_tables.rs` only updates artwork assertions and leaves the schema intact.
+
+### CR-023 — Recessed playfield and longitudinal slope
+
+- **Requested by** #461 / KP-198 for REQ-TBL-005. Open for combined integration.
+- **Classification** Additive optional on-disk keys in Appendix A.3. Existing v1 files parse and serialize identically. The Rust struct literal change is source-breaking for direct constructors. This contract batch updates each such caller with the legacy defaults.
+- **Items** `pin_core::schema::layout::Deck` gains `slope_y` (vertical mm per longitudinal mm, default 0) and `window` (default false). Both defaults are omitted on serialization. An explicit window identifies a rectangular lower deck on its own collision layer. Its `z` is the surface elevation in mm at the outline's smallest y. Height at y is `z + slope_y * (y - min_y)`.
+- **Rationale** A transparent aperture reveals the same physical ball on a surface pitched in the opposite direction. Orienting geometry rather than reversing gravity preserves normal play on every other surface.
+- **Consumers** Table generator and clearance, renderer, layer validation, native and web table loaders. Keep legacy decks level, above the main playfield, with the existing validation limits. The generator checks the window and travel envelope.
+- **Verification** Round-trip a legacy deck with no new keys and an opted-in sloped deck. Exercise surface heights, clearance and rolling direction on generated geometry.
