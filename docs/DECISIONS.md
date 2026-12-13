@@ -17401,6 +17401,42 @@ the bridge. A visible subway would need a new elevated track across shots.
 The existing hidden hold and instantaneous exit already implement the hidden
 path allowed by REQ-VIS-007.
 
+## #120 — Sky Deck continuous ramp, bridge and upper playfield
+
+**Decision.** Supersede the bridge seam in the earlier two-way bridge decision.
+Keep the entire elevated run on collision layer 1 from the ramp's entrance
+to its rollback exit or the deck return. Share the edge of the two acrylic
+surfaces at x 205, z 65 mm. Leave layer 0 independent below them. The blade
+still controls which route a ball takes when it reaches the landing.
+
+**Evidence.** In Expert game 684 two balls approached the old threshold on
+different layers. They reached 2.64 mm centre separation before contact,
+then moved as much as 24.59 mm in a single millisecond. One fell through
+the deck. Widening the catch zone retained the overlap. Moving the threshold
+transferred it to a different pair of approaches. With both balls on the
+continuous surface, replaying the same steel and Glo-Ball states at tick
+163330 gives a minimum separation of 27.23 mm, peak steps of 1.20 and
+3.53 mm and peak speeds of 1.20 and 3.53 m/s over the next 300 ticks.
+A separate sweep varied the two ball profiles, both directions, approach
+positions, speeds from 0.5 to 6 m/s and headings from −40 to +40 degrees.
+No ball escaped across 640 runs of up to 650 ticks each. Maximum step
+distance above the larger of the two adjacent speed estimates was 0.101 mm.
+The layer tests cover opposing pairs, staggered arrivals and clear shots
+both ways. The diverter test follows actual coordinates on each route.
+
+**Return paths.** Expert game 318 cycled between the upper bat and opto
+through repeated VUK feeds. Move the upper funnel tip 6 mm left so weaker
+shots can drop beside the bat. On the wire return, bend the left guide
+inwards 2 mm at y 655–680 to steady the angled rebound that sent Expert 65
+into the sling and down the middle. Extending the mouth at playfield
+level tended to feed too many weak shots repeatedly back up the ramp. Standard game 885 stranded two balls
+between the sloped outer rail and the right sling guard. Turn the outer
+rail parallel to the guard 41 mm above its tip, with a 30 mm throat for
+a 27 mm ball. Moving just the outer rail still allowed a jam under a
+2 mm shift in approach. With both sides aligned, all 405 perturbed pairs
+tested crossed below y 320 mm within 2450 ticks. No changes to the bot,
+switch criteria, layer separation or time limits.
+
 ## #122 KP-041 — Feature Lab widebody layout and bundle
 
 **Decision** Use the full 584 mm classic widebody playfield. Move the shooter lane and its gate 70 mm right, keep the XL bay and the backbox holes registered to their existing safety zones, and fit a mirrored sling plus two outlane drains above the lower bays. Give the outer wall the glass height and the rolling guides a 35 mm height. The shared backbox bundle builder now carries the optional cabinet file through its regular-file checks. Scope includes the glass comment, builder, Feature Lab support helpers and bundle fixture since the old build example has been replaced.
