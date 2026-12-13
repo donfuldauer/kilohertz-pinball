@@ -75,6 +75,10 @@ def verify_partial(path, table, revision):
     verdict = (path / "gate_a2_verdict.txt").read_text().splitlines()
     require(verdict and verdict[-1] == "GATE A2 INCOMPLETE: tables not run: " + missing
             and not any(line.startswith("FAIL\t") for line in verdict), f"{table}: soak failed")
+    verify_identity(path, table, revision)
+
+
+def verify_identity(path, table, revision):
     require((path / "revision").read_text().strip() == revision, f"{table}: wrong revision")
     expected = soak_parameters(table)
     rows = (path / "gate_a2_run.txt").read_text().splitlines()
@@ -88,11 +92,36 @@ def shard(table):
     out = ROOT / "target" / "gate_a3_partial"
     out.mkdir(parents=True)
     env = dict(os.environ, **FULL, OUT=str(out), TABLES=table, THREADS="3")
-    child = subprocess.run(["bash", "scripts/gate_a2.sh"], cwd=ROOT, env=env)
-    require(child.returncode == 1, "expected an incomplete A2 run")
+    sky = table == "sky_deck"
+    args = ["--a3-sky-soak"] if sky else []
+    child = subprocess.run(["bash", "scripts/gate_a2.sh", *args], cwd=ROOT, env=env)
+    require(child.returncode == (3 if sky else 1), "expected an incomplete A2 run")
     (out / "revision").write_text(revision + "\n")
-    verify_partial(out, table, revision)
+    if sky:
+        # The normal partial verdict runs after the readiness rows arrive.
+        verify_identity(out, table, revision)
+    else:
+        verify_partial(out, table, revision)
     print(f"Collected {table}. The combined A2 verdict is still required.")
+
+
+def check_readiness(path):
+    rows = (path / "readiness.tsv").read_text().splitlines()
+    keys = ("r6c", "c6a", "c6c_recorded", "c6c_sampled")
+    require([row.split("\t", 2)[:2] for row in rows] == [[k, "PASS"] for k in keys],
+            "missing, duplicate or failed readiness check")
+    for key in keys:
+        log = (path / "logs" / f"readiness_{key}.log").read_text(errors="replace")
+        require("test result: ok. 1 passed; 0 failed" in log, f"missing {key} test result")
+
+
+def complete_sky(path, readiness, revision):
+    verify_identity(path, "sky_deck", revision)
+    check_readiness(readiness)
+    shutil.copyfile(readiness / "readiness.tsv", path / "readiness.tsv")
+    child = subprocess.run(["bash", "scripts/gate_a2.sh", "--verdict-only", str(path)], cwd=ROOT)
+    require(child.returncode == 1, "expected incomplete Sky Deck verdict")
+    verify_partial(path, "sky_deck", revision)
 
 
 def collect(folder, out, revision):
@@ -152,7 +181,7 @@ class Gate:
         text = self.run(label, [*cmd, "--", "--nocapture", *args])
         require(re.search(r"test result: ok\. [1-9]\d* passed; 0 failed", text), f"{label}: no passing tests")
 
-    def execute(self, from_matrix=False):
+    def capture(self):
         self.status["commit"] = self.run("revision", ["git", "rev-parse", "HEAD"]).strip()
         config = self.out / "data/kilohertz/pinball/config.toml"
         config.parent.mkdir(parents=True)
@@ -177,9 +206,42 @@ class Gate:
         self.test("capture", "pin_app", "screenshots", "--ignored", "--exact", "appendix_f4", gpu=True, xvfb=True)
         self.status["images"] = check_set(self.out / "screenshots")
 
+    def readiness(self):
+        ready = self.out / "readiness"
+        self.run("readiness", ["bash", "scripts/gate_a2.sh", "--a3-readiness"],
+                 OUT=str(ready), TABLES="sky_deck", THREADS="3", SDL_VIDEODRIVER="dummy", **FULL)
+        check_readiness(ready)
+        require(self.run("capture-revision", ["git", "rev-parse", "HEAD"]).strip() == self.status["commit"],
+                "revision changed during capture")
+        # This marker is only written after all child commands and checks.
+        (self.out / "capture.json").write_text(json.dumps(self.status, indent=2) + "\n")
+
+    def resume(self, revision):
+        status = json.loads((self.out / "capture.json").read_text())
+        require(status["gate"] == "A3" and status["commit"] == revision and "error" not in status,
+                "wrong revision or failed capture")
+        require(status["images"] == check_set(self.out / "screenshots"), "wrong capture count")
+        check_latency(self.out / "windowed")
+        check_readiness(self.out / "readiness")
+        names = ["revision", "latency", "negative-latency"]
+        for table in TABLES:
+            if table != "greybox":
+                names.append("build-" + table)
+            names.append("validate-" + table)
+        names.extend(["negative-collider", "feel_cradle_shot", "feel_regress", "framing",
+                      "negative-camera", "capture", "readiness", "capture-revision"])
+        require([step["name"] for step in status["steps"]] == names
+                and all(step["exit"] == 0 for step in status["steps"]), "incomplete play evidence")
+        self.status["steps"] = status["steps"]
+        self.status.update(commit=revision, images=status["images"])
+        self.save()
+
+    def finish(self, from_matrix):
         soak = self.out / "a2"
         if from_matrix:
-            collect(ROOT / "target/gate_a3_shards", soak, self.status["commit"])
+            folder = ROOT / "target/gate_a3_shards"
+            complete_sky(folder / "gate-a3-soak-sky_deck", self.out / "readiness", self.status["commit"])
+            collect(folder, soak, self.status["commit"])
             self.run("soak", ["bash", "scripts/gate_a2.sh", "--verdict-only", str(soak)])
         else:
             self.run("soak", ["bash", "scripts/gate_a2.sh"], OUT=str(soak),
@@ -195,23 +257,37 @@ def main():
     if len(sys.argv) == 3 and sys.argv[1] == "--soak-table":
         shard(sys.argv[2])
         return 0
-    if sys.argv[1:] not in ([], ["--from-matrix"]):
+    capture_only = sys.argv[1:] == ["--capture"]
+    from_matrix = sys.argv[1:] == ["--from-matrix"]
+    if sys.argv[1:] and not (capture_only or from_matrix):
         raise SystemExit("usage: scripts/gate_a3.sh [--from-matrix]")
     # The evidence path is fixed, never supplied by a caller. Keep old
     # outputs out of this run, even if a build fails before any capture.
     parent = ROOT / "target"
     parent.mkdir(exist_ok=True)
     out = parent / "gate_a3"
-    if out.exists() or out.is_symlink():
+    if from_matrix:
+        # Only operate on the independent, same-run presentation artifact.
+        require(not out.is_symlink() and (out / "capture.json").is_file(), "no completed capture")
+    elif out.exists() or out.is_symlink():
         if out.is_symlink() or not (out / "verdict.json").is_file():
             raise SystemExit(f"refusing to replace unrelated path {out}")
         with tempfile.TemporaryDirectory(dir=parent) as tmp:
             out.rename(Path(tmp) / "previous")
-    out.mkdir()
+    out.mkdir(exist_ok=from_matrix)
     gate = Gate(out)
     try:
-        gate.execute(from_matrix=bool(sys.argv[1:]))
-    except (OSError, ValueError, IndexError) as exc:
+        if from_matrix:
+            revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
+            gate.resume(revision)
+        else:
+            gate.capture()
+        if capture_only:
+            gate.readiness()
+            print("Play evidence collected. Combined A2 and A3 verdicts still required.")
+            return 0
+        gate.finish(from_matrix)
+    except (OSError, ValueError, IndexError, KeyError, TypeError) as exc:
         gate.status["error"] = str(exc)
         print(f"Gate A3: {exc}", file=sys.stderr)
     finally:

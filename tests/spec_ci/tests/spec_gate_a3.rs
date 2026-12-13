@@ -18,7 +18,30 @@ fn gate_a3_collects_three_soaks_and_all_117_presented_views() {
         ["apex_circuit", "feature_lab", "sky_deck"]
     );
     let play = &jobs["play"];
-    assert_eq!(play["needs"].as_str(), Some("soak"));
+    assert!(play["needs"].is_badvalue());
+    assert_eq!(play["if"], jobs["soak"]["if"]);
+    let verdict = &jobs["verdict"];
+    let needs = verdict["needs"].as_vec().unwrap();
+    assert_eq!(
+        needs
+            .iter()
+            .map(|s| s.as_str().unwrap())
+            .collect::<Vec<_>>(),
+        ["soak", "play"]
+    );
+    let finish = verdict["steps"].as_vec().unwrap();
+    assert_eq!(finish[1]["with"]["path"].as_str(), Some("target/gate_a3"));
+    assert_eq!(
+        finish[2]["with"]["path"].as_str(),
+        Some("target/gate_a3_shards")
+    );
+    assert_eq!(
+        finish[3]["run"].as_str(),
+        Some("scripts/gate_a3.sh --from-matrix")
+    );
+    assert!(finish[3]["continue-on-error"].is_badvalue());
+    assert_eq!(finish[4]["if"].as_str(), Some("always()"));
+    assert_eq!(finish[4]["with"]["path"].as_str(), Some("target/gate_a3"));
     let steps = play["steps"].as_vec().unwrap();
     let step = |command: &str| {
         steps
@@ -27,7 +50,7 @@ fn gate_a3_collects_three_soaks_and_all_117_presented_views() {
             .unwrap()
     };
     let test = step("unittest discover -s scripts/gate_a3");
-    let capture = step("scripts/gate_a3.sh --from-matrix");
+    let capture = step("python3 -I scripts/gate_a3/run.py --capture");
     let count =
         step(r#"test "$(find target/gate_a3/screenshots -type f -name '*.png' | wc -l)" -eq 117"#);
     let upload = steps
@@ -47,7 +70,13 @@ fn gate_a3_collects_three_soaks_and_all_117_presented_views() {
     let options = &steps[upload]["with"];
     assert_eq!(options["if-no-files-found"].as_str(), Some("error"));
     let paths = options["path"].as_str().unwrap();
-    for required in ["target/gate_a3/screenshots", "target/gate_a3/verdict.json"] {
+    for required in [
+        "target/gate_a3/screenshots",
+        "target/gate_a3/verdict.json",
+        "target/gate_a3/capture.json",
+        "target/gate_a3/readiness",
+        "target/gate_a3/windowed",
+    ] {
         assert!(paths.lines().any(|line| line == required));
     }
 }

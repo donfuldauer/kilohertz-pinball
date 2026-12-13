@@ -639,7 +639,11 @@ gate.
   `gate-a3.yml`. The gate validates each shipped bundle from the release manifest and checks
   117 screenshots under `target/gate_a3/screenshots/<table>/` (12 landscape presets and
   portrait Standard per table, SPEC Appendix F.4). A2 still runs the full soak for Apex
-  Circuit, Feature Lab and Sky Deck. The workflow uploads the images and verdict. Its
+  Circuit, Feature Lab and Sky Deck. The workflow runs the three soaks in parallel with
+  presentation checks and the four Sky Deck readiness tests. The final job verifies all
+  revisions, views, latency and readiness results, recomputes the Sky Deck partial verdict
+  and judges the combined A2 reports. Only the complete `gate-a3-<sha>` artifact contains
+  the final verdict. A play artifact alone cannot pass A3. Its
   latency part reuses the windowed harness (`windowed.yml`, `scripts/windowed/run.sh` and the
   `--latency-trace` file; see "Windowed latency harness").
 - **Windowed latency harness** (KP-002, SPEC §7.5): `scripts/windowed/run.sh [<out_dir>]`, run
@@ -1007,7 +1011,7 @@ are work-unit issues.
 | Soak workflow | `.github/workflows/soak.yml` | 7.1 |
 | Final acceptance generator | `scripts/human_acceptance.py` | 7.2; new layout KP-044 (#125) |
 | Gate A2 runner and verdict | `scripts/gate_a2.sh`, `scripts/gate_a2_verdict.py` | Gate A2 runner (PR #61) |
-| Gate A3 runner | `scripts/gate_a3.sh` (to come) | KP-043 (#124) |
+| Gate A3 runner | `scripts/gate_a3.sh`, `scripts/gate_a3/run.py` | KP-043 (#124) |
 | Plan traceability check | `scripts/req_coverage.py` | process migration; advisory CI job `req-coverage` (KP-045, #126) |
 
 ## Cache and fixture paths

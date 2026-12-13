@@ -2,13 +2,15 @@
 import json
 import os
 from pathlib import Path
+import runpy
 import struct
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from run import (Gate, PNG, ROOT, TABLES, SOAK_TABLES, check_latency, check_set,
-                 collect, table_builder, verify_partial)
+                 collect, complete_sky, soak_parameters, table_builder, verify_partial)
 
 
 class Evidence(unittest.TestCase):
@@ -29,17 +31,7 @@ class Evidence(unittest.TestCase):
         self.assertEqual(SOAK_TABLES, ("apex_circuit", "feature_lab", "sky_deck"))
         self.assertCountEqual(TABLES, ("greybox", *SOAK_TABLES, "penny_fair", "bell_garden",
                                       "solar_relay", "night_post", "deep_current"))
-        for table in TABLES:
-            self.assertTrue((ROOT / table_builder(table)).is_file(), table)
-            folder = self.out / table
-            folder.mkdir()
-            # Synthetic IHDR/IEND markers for the manifest check. Rendered
-            # content and analytic criteria are tested by pin_app on the GPU.
-            for width, height, count in ((1920, 1080, 12), (1080, 1920, 1)):
-                header = PNG + struct.pack(">I4sII", 13, b"IHDR", width, height)
-                for preset in range(1, count + 1):
-                    (folder / f"{preset:02}-{width}x{height}.png").write_bytes(
-                        header + bytes(4) + b"IEND" + bytes(4))
+        self.write_views(self.out)
         self.assertEqual(check_set(self.out), 117)
         extra = self.out / "extra.png"
         extra.touch()
@@ -48,6 +40,63 @@ class Evidence(unittest.TestCase):
         (self.out / "deep_current/01-1080x1920.png").unlink()
         with self.assertRaises(FileNotFoundError):
             check_set(self.out)  # 117 files, but one wrong path.
+
+    def write_views(self, out):
+        for table in TABLES:
+            self.assertTrue((ROOT / table_builder(table)).is_file(), table)
+            folder = out / table
+            folder.mkdir()
+            # Synthetic IHDR/IEND markers for the manifest check. Rendered
+            # content and analytic criteria are tested by pin_app on the GPU.
+            for width, height, count in ((1920, 1080, 12), (1080, 1920, 1)):
+                header = PNG + struct.pack(">I4sII", 13, b"IHDR", width, height)
+                for preset in range(1, count + 1):
+                    (folder / f"{preset:02}-{width}x{height}.png").write_bytes(
+                        header + bytes(4) + b"IEND" + bytes(4))
+
+    def test_split_capture_revalidates_checks_and_revision(self):
+        gate = Gate(self.out)
+        shots = self.out / "screenshots"
+        shots.mkdir()
+        self.write_views(shots)
+        win = self.out / "windowed"
+        win.mkdir()
+        for name in ("latency_trace.csv", "pin_app_stderr.log"):
+            (win / name).write_text("data")
+        (win / "summary.txt").write_text("| sim ticks / dropped | 60000 / 0 |\nverdict: PASS")
+        ready = self.out / "readiness"
+        (ready / "logs").mkdir(parents=True)
+        keys = ("r6c", "c6a", "c6c_recorded", "c6c_sampled")
+        rows = "".join(f"{key}\tPASS\t1 passed\n" for key in keys)
+        (ready / "readiness.tsv").write_text(rows)
+        result = "test result: ok. 1 passed; 0 failed"
+        for key in keys:
+            (ready / "logs" / f"readiness_{key}.log").write_text(result)
+        # Exercise the actual command sequence, stubbing only the external processes.
+        def stub(command, stdout, **kwargs):
+            stdout.write(("sha" if command[0] == "git" else result).encode())
+            return type("Child", (), {"returncode": 0})
+        with patch("run.subprocess.run", side_effect=stub):
+            gate.capture()
+            gate.readiness()
+        resumed = Gate(self.out)
+        resumed.resume("sha")
+        self.assertEqual(resumed.status["verdict"], "FAIL")  # pending combined verdict
+        with self.assertRaisesRegex(ValueError, "wrong revision"):
+            resumed.resume("old")
+        (ready / "readiness.tsv").write_text(rows.replace("PASS", "FAIL", 1))
+        with self.assertRaisesRegex(ValueError, "readiness"):
+            resumed.resume("sha")
+        (ready / "readiness.tsv").write_text(rows)
+        marker = self.out / "capture.json"
+        bad = json.loads(marker.read_text())
+        bad["steps"].pop()
+        marker.write_text(json.dumps(bad))
+        with self.assertRaisesRegex(ValueError, "incomplete play"):
+            resumed.resume("sha")
+        (shots / "sky_deck/01-1080x1920.png").unlink()
+        with self.assertRaises(FileNotFoundError):
+            resumed.resume("sha")
 
     def test_missing_and_truncated_screenshots(self):
         with self.assertRaises(FileNotFoundError):
@@ -86,6 +135,13 @@ class Evidence(unittest.TestCase):
             run = ("dry=0\ngames=1000\nreplays=20\nseed=1\nthreads=3\nreplay_threads=1\n"
                    "pattern_ticks=60000\nreadiness=1\ntables=" + table + "\nrecord_games=1\n")
             (path / "gate_a2_run.txt").write_text(run)
+        ready = self.out / "readiness"
+        (ready / "logs").mkdir(parents=True)
+        (ready / "readiness.tsv").write_text("r6c\tFAIL\tstuck\n")
+        with self.assertRaisesRegex(ValueError, "readiness"):
+            complete_sky(path, ready, "sha")
+        with self.assertRaisesRegex(ValueError, "wrong revision"):
+            complete_sky(path, ready, "old")
         out = self.out / "assembled"
         collect(self.out, out, "sha")
         self.assertEqual((out / "readiness.tsv").read_text(), "sky_deck")
@@ -106,11 +162,32 @@ class Evidence(unittest.TestCase):
         with self.assertRaises(FileNotFoundError):
             verify_partial(self.out / "missing", table, "sha")
 
+    def test_sky_rejoin_recomputes_replays_with_actual_a2_verdict(self):
+        helpers = runpy.run_path(str(ROOT / "scripts/tests/gate_a2_verdict_test.py"))
+        case = helpers["Out"](tables=["sky_deck"])
+        self.addCleanup(case.close)
+        shard = Path(case.dir)
+        (shard / "revision").write_text("sha")
+        (shard / "gate_a2_run.txt").write_text("".join(
+            f"{k}={v}\n" for k, v in soak_parameters("sky_deck").items()))
+        (shard / "readiness.tsv").rename(self.out / "readiness.tsv")
+        (self.out / "logs").mkdir()
+        for key in helpers["READY"]:
+            (self.out / "logs" / f"readiness_{key}.log").write_text("test result: ok. 1 passed; 0 failed")
+        for skill in helpers["SKILLS"]:
+            case.reports[("sky_deck", skill)]["timing"]["threads"] = 3
+        case.flush()
+        complete_sky(shard, self.out, "sha")
+        case.replay_games["sky_deck"][0][2] = "0000000000000000"
+        case.flush()
+        with self.assertRaisesRegex(ValueError, "soak failed"):
+            complete_sky(shard, self.out, "sha")
+
     def test_workflow(self):
         workflow = (ROOT / ".github/workflows/gate-a3.yml").read_text()
         for needle in ("push:\n    branches: [main]", "workflow_dispatch:", "run: scripts/gate_a3.sh --from-matrix",
                        "types: [ready_for_review, labeled]", "github.event.label.name == 'gate-a3'",
-                       "table: [apex_circuit, feature_lab, sky_deck]", "needs: soak",
+                       "table: [apex_circuit, feature_lab, sky_deck]", "needs: [soak, play]",
                        "if: always()", "target/gate_a3/verdict.json", "target/gate_a3/screenshots",
                        "if-no-files-found: error"):
             self.assertIn(needle, workflow)
