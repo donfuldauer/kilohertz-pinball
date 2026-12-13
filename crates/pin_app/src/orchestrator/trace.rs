@@ -150,7 +150,8 @@
 //!    * `buffer_deferred`: `1` when `first_eligible_tick < apply_tick` and
 //!      every executed tick from `first_eligible_tick` to `apply_tick - 1`
 //!      delivered exactly `INPUT_BUFFER_CAPACITY` (256) events (buttons and
-//!      axes): the per-tick input buffer was full, so the event waited its
+//!      axes, including sim-clock expirations): the per-tick input buffer
+//!      was full, so the event waited its
 //!      turn in the ring (the trace's record of an input overflow); else
 //!      `0`;
 //!    * `coil_tick` (#148, REQ-LAT-005, appended after `buffer_deferred`):
@@ -829,6 +830,11 @@ impl SimTraceWriter {
             self.stall = None;
         }
         self.base = angles(before);
+    }
+
+    /// Sim-clock expirations consume buffer space but have no SDL stamps.
+    pub(super) fn scheduled_axes(&mut self, count: usize) {
+        self.delivered_now += count;
     }
 
     /// The current tick (`tick`) delivers `ev` (raw SDL stamp) to the step.

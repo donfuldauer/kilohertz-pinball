@@ -481,6 +481,8 @@ pub struct ThreadsConfig {
     pub sim: Box<dyn SimStep>,
     /// Input events from the main thread.
     pub input: SpscConsumer<InputEvent>,
+    /// Optional sim-clock digital presses paired with the input FIFO.
+    pub timed_nudges: Option<super::TimedNudges>,
     /// Clock of the input timestamps (SDL's ns clock in the app).
     pub now_ns: fn() -> u64,
     /// Sim thread wait strategy.
@@ -519,6 +521,7 @@ impl ThreadsConfig {
         Self {
             sim,
             input,
+            timed_nudges: None,
             now_ns: monotonic_now_ns,
             timer: HybridTimer::default(),
             render: RenderConfig::default(),
@@ -975,6 +978,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         audio,
         loop_profiler,
         latency_trace,
+        timed_nudges,
     } = cfg;
 
     let spawn = |threads: &mut Threads, name: &'static str, f: Box<dyn FnOnce() + Send>| {
@@ -994,6 +998,9 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
     };
 
     let mut sim_loop = SimLoop::new(sim, input, writer);
+    if let Some(n) = timed_nudges {
+        sim_loop.set_timed_nudges(n);
+    }
     let traced = latency_trace.is_some();
     if let Some(t) = latency_trace {
         sim_loop.set_latency_trace(t);

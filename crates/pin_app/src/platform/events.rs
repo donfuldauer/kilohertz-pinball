@@ -256,6 +256,9 @@ struct InputPath {
     retained: ArrayVec<InputEvent, MAX_RETAINED_RELEASES>,
     /// The receipt stamps (`None`: stamping disabled, the default).
     stamper: Option<Stamper>,
+    // Exactly one marker per accepted event. Never guess digital origin
+    // from an axis value (an analog device can report the same number).
+    presses: Option<SpscProducer<Option<pin_input::NudgeDirection>>>,
 }
 
 impl InputPath {
@@ -264,6 +267,7 @@ impl InputPath {
             ring,
             retained: ArrayVec::new(),
             stamper: None,
+            presses: None,
         }
     }
 
@@ -272,19 +276,25 @@ impl InputPath {
     /// input ring has room, and after the event push the publish stamp (the
     /// clock read again) goes into the publish ring (module docs). `false`
     /// when the ring took nothing.
-    fn send(&mut self, ev: InputEvent) -> bool {
-        let Some(st) = self.stamper.as_mut() else {
-            return self.ring.push(ev).is_ok();
-        };
+    fn send(&mut self, ev: InputEvent, press: Option<pin_input::NudgeDirection>) -> bool {
         // `is_full` can only err towards "full" (the consumer may be
         // popping), never towards room: this producer is the ring's only
         // writer, so with room here the event push below cannot fail.
-        if self.ring.is_full() || st.ring.push((st.clock)()).is_err() {
+        if self.ring.is_full()
+            || self.presses.as_ref().is_some_and(SpscProducer::is_full)
+            || self
+                .stamper
+                .as_mut()
+                .is_some_and(|st| st.ring.push((st.clock)()).is_err())
+        {
             return false;
+        }
+        if let Some(tags) = &mut self.presses {
+            let _ = tags.push(press);
         }
         let pushed = self.ring.push(ev).is_ok();
         debug_assert!(pushed, "input ring had room for the stamped event");
-        if pushed {
+        if pushed && let Some(st) = &mut self.stamper {
             // The publish stamp (#374): read after the event is visible, so
             // it bounds the event's publication from above. Never block: a
             // full publish ring drops it (the trace writer treats a missing
@@ -300,7 +310,7 @@ impl InputPath {
         let mut sent = 0;
         for i in 0..self.retained.len() {
             let ev = self.retained[i];
-            if !self.send(ev) {
+            if !self.send(ev, None) {
                 break;
             }
             stats.input_forwarded += 1;
@@ -325,9 +335,14 @@ impl InputPath {
     /// cannot go yet is retained, anything else that cannot go is dropped.
     /// `true` when this call enqueued `ev` into the ring (`false`: retained
     /// or dropped).
-    fn push(&mut self, stats: &mut ForwardStats, ev: InputEvent) -> bool {
+    fn push(
+        &mut self,
+        stats: &mut ForwardStats,
+        ev: InputEvent,
+        press: Option<pin_input::NudgeDirection>,
+    ) -> bool {
         let clear = self.retry(stats);
-        if clear && self.send(ev) {
+        if clear && self.send(ev, press) {
             stats.input_forwarded += 1;
             return true;
         }
@@ -449,6 +464,16 @@ impl EventForwarder {
         if let Some(clock) = self.stamp_clock {
             self.install_stamp_ring(clock);
         }
+    }
+
+    /// Pair a fresh input FIFO with the sim clock. Install the returned
+    /// scheduler on its SimLoop before pumping events, also after a swap.
+    /// A tag is published before its event and popped immediately after it,
+    /// so one extra slot covers the consumer between those two pops.
+    pub fn clock_nudges(&mut self) -> crate::orchestrator::TimedNudges {
+        let (tx, rx) = pin_core::spsc::channel(self.input.ring.capacity() + 1);
+        self.input.presses = Some(tx);
+        crate::orchestrator::TimedNudges::new(rx)
     }
 
     /// Puts the in-game menu between the router and the input ring.
@@ -619,7 +644,7 @@ impl EventForwarder {
     /// Pushes `ev` into the input ring behind any retained releases (see
     /// the [module docs](self)). `true` when `ev` was enqueued.
     fn push_input(input: &mut InputPath, stats: &mut ForwardStats, ev: InputEvent) -> bool {
-        input.push(stats, ev)
+        input.push(stats, ev, None)
     }
 
     /// Releases and axis resets the input ring rejected that are still
@@ -637,8 +662,9 @@ impl EventForwarder {
     }
 
     /// Time-driven input at `now_ns` (SDL ns clock): retries releases the
-    /// input ring rejected (with their original timestamps), then ends
-    /// digital nudges. Called by [`Platform::pump`](super::Platform::pump)
+    /// input ring rejected (with their original timestamps), then handles
+    /// pending inputs and standalone nudge previews. In the app the sim
+    /// clock handles pulse expiry even between polls. Called by [`Platform::pump`](super::Platform::pump)
     /// every iteration.
     pub fn poll(&mut self, now_ns: u64) {
         let Self {
@@ -650,9 +676,17 @@ impl EventForwarder {
         } = self;
         input.retry(stats);
         if let Some(r) = router.as_mut() {
-            r.poll(now_ns, &mut |ev| {
-                Self::deliver(input, stats, menu.as_mut(), ev);
-            });
+            // During play the sim owns digital expirations. Poll the
+            // wall-clock preview only while the menu consumes it.
+            if input.presses.is_some() && !menu.as_ref().is_some_and(|m| m.menu().is_open()) {
+                r.flush_pending(now_ns, &mut |ev| {
+                    Self::deliver(input, stats, menu.as_mut(), ev)
+                });
+            } else {
+                r.poll(now_ns, &mut |ev| {
+                    Self::deliver(input, stats, menu.as_mut(), ev)
+                });
+            }
         }
     }
 
@@ -693,7 +727,8 @@ impl EventForwarder {
         if let Some(router) = self.router.as_mut() {
             let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
             let mut last = None;
-            let handled = router.route(event, &mut |ev| match menu.as_mut() {
+            let clocked = input.presses.is_some();
+            let mut route = |ev| match menu.as_mut() {
                 Some(m) => m.route(ev, &mut |e| {
                     if Self::push_input(input, stats, e) {
                         last = Some(e);
@@ -704,7 +739,25 @@ impl EventForwarder {
                         last = Some(ev);
                     }
                 }
-            });
+            };
+            let handled = if clocked {
+                let (handled, press) = router.route_clocked(event, &mut route);
+                if let Some((ev, dir)) = press {
+                    let mut push = |e| {
+                        if input.push(stats, e, Some(dir)) {
+                            last = Some(e);
+                        }
+                    };
+                    if let Some(m) = menu.as_mut() {
+                        m.route(ev, &mut push);
+                    } else {
+                        push(ev);
+                    }
+                }
+                handled
+            } else {
+                router.route(event, &mut route)
+            };
             // Camera keys and buttons the router consumed (REQ-CAM-002).
             while let Some(action) = router.take_camera_action() {
                 if let Some(m) = menu.as_mut() {

@@ -11,8 +11,10 @@
 //! * The plunger axis passes through a [`PlungerFilter`] (rest tracking,
 //!   deadzone) before it reaches the sim; profile nudge buttons drive a
 //!   [`DigitalNudge`] whose vector is emitted as `NudgeX`/`NudgeY` axis
-//!   events whenever it changes ([`InputRouter::poll`] ends a nudge when no
-//!   other event arrives). Analog axes (triggers, thumbstick nudge) pass
+//!   events whenever it changes. Standalone routers use [`InputRouter::poll`]
+//!   for expiry. The app forwards each press with its digital origin and
+//!   resolves the pulse on the simulation clock, so a delayed SDL pump cannot
+//!   turn a tap into a sustained shove. Analog axes (triggers, thumbstick nudge) pass
 //!   through the profile's axis mapping.
 //! * A disconnected gamepad releases everything it held (and only that).
 //! * Camera keys and buttons (SPEC §7.2 REQ-CAM-002: `F1`–`F12`, `V`, `B`,
@@ -139,6 +141,10 @@ pub struct InputRouter {
     pads: ArrayVec<Pad, MAX_ROUTED_GAMEPADS>,
     held: HeldInputs,
     plunger: PlungerFilter,
+    // While routing into the sim-clock path, a single SDL event can fire
+    // at most one digital nudge, after any ordinary inputs it generated.
+    clocked: bool,
+    press: Option<NudgeDirection>,
     nudge: DigitalNudge,
     nudge_out: [f32; 2],
     pending: ArrayVec<Pending, MAX_PENDING>,
@@ -167,6 +173,8 @@ impl InputRouter {
             pads: ArrayVec::new(),
             held: HeldInputs::new(),
             plunger: PlungerFilter::new(PlungerConfig::default()),
+            clocked: false,
+            press: None,
             nudge: DigitalNudge::new(DIGITAL_NUDGE_STRENGTH, DIGITAL_NUDGE_MS),
             nudge_out: [0.0; 2],
             pending: ArrayVec::new(),
@@ -277,7 +285,7 @@ impl InputRouter {
         }
     }
 
-    fn flush_pending(&mut self, ts_ns: u64, out: &mut impl FnMut(InputEvent)) {
+    pub(super) fn flush_pending(&mut self, ts_ns: u64, out: &mut impl FnMut(InputEvent)) {
         for p in std::mem::take(&mut self.pending) {
             match p {
                 Pending::Button(input) => {
@@ -380,7 +388,32 @@ impl InputRouter {
 
     fn nudge_press(&mut self, ts_ns: u64, dir: NudgeDirection, out: &mut impl FnMut(InputEvent)) {
         self.nudge.press(dir, ts_ns / NS_PER_MS);
-        self.poll(ts_ns, out);
+        if self.clocked {
+            self.press = Some(dir);
+        } else {
+            self.poll(ts_ns, out);
+        }
+    }
+
+    pub(super) fn route_clocked(
+        &mut self,
+        event: &Event,
+        out: &mut impl FnMut(InputEvent),
+    ) -> (bool, Option<(InputEvent, NudgeDirection)>) {
+        self.clocked = true;
+        let handled = self.route(event, out);
+        self.clocked = false;
+        let press = self.press.take().map(|dir| {
+            let (index, axis, value) = match dir {
+                NudgeDirection::Left => (0, CabinetAxis::NudgeX, -DIGITAL_NUDGE_STRENGTH),
+                NudgeDirection::Right => (0, CabinetAxis::NudgeX, DIGITAL_NUDGE_STRENGTH),
+                NudgeDirection::Forward => (1, CabinetAxis::NudgeY, DIGITAL_NUDGE_STRENGTH),
+            };
+            self.stats.axes += 1;
+            self.nudge_out[index] = value;
+            (InputEvent::axis(event.get_timestamp(), axis, value), dir)
+        });
+        (handled, press)
     }
 
     /// Emits `NudgeX`/`NudgeY` events where the digital nudge vector at

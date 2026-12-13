@@ -1574,6 +1574,7 @@ fn swap_table(
         forwarder.menu().and_then(|m| m.config().render_quality),
         cx.options,
     );
+    cfg.timed_nudges = Some(forwarder.clock_nudges());
     attach_receipt_stamps(&mut cfg, forwarder);
     Ok(Swap::Started(spawn_threads(cfg)?, engine))
 }
@@ -1833,6 +1834,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
         applied.render_quality,
         &options,
     );
+    cfg.timed_nudges = Some(forwarder.clock_nudges());
     attach_receipt_stamps(&mut cfg, &mut forwarder);
     let mut threads = Some(spawn_threads(cfg)?);
 
