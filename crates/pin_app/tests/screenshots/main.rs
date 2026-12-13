@@ -11,7 +11,7 @@ use pin_app::orchestrator::{
     CameraPreset, CameraRig, DisplayCommand, MachineFrame, TableRenderOptions, TableRenderer,
     TableVisuals, load_checked, validate_table,
 };
-use pin_core::{FrameStateSnapshot, SimStep};
+use pin_core::{CabinetInput, FrameStateSnapshot, InputEvent, SimStep, TICK_NS};
 use pin_render::displays::{
     DisplayContent, RgbaImage, ScoreDisplayConfig, render_dmd_to_image, render_lcd_to_image,
 };
@@ -77,43 +77,84 @@ fn present(
     RgbaImage::from_rgba(width, height, rgba).unwrap()
 }
 
-/// The same deterministic one-ball replay for all views. An injection
-/// isolates the shot from differences in the three games' start sequences.
+const GENERATIONS: [&str; 5] = [
+    "penny_fair",
+    "bell_garden",
+    "solar_relay",
+    "night_post",
+    "deep_current",
+];
+
+/// The same deterministic one-ball replay for all views. Preserve the
+/// original four injected fixtures. The generation machines have a common
+/// feed and plunger: use real cabinet events, including on the pin board
+/// which predates flippers. Sample the return before the scoring bank.
 fn replay(path: &Path, renderer: &mut TableRenderer) -> (FrameStateSnapshot, usize) {
     let checked = validate_table(path).unwrap();
+    let launch = GENERATIONS.iter().any(|id| path.ends_with(id));
+    let dive = path.ends_with("deep_current");
     let mut sim = load_checked(
         &checked,
         SimConfig {
-            seed: 79,
+            seed: if launch { 1 } else { 79 },
             ..Default::default()
         },
     )
     .unwrap();
     assert_eq!(sim.balls_in_play(), 0);
-    // Table-space metres. Start in the lane between the two lower pops,
-    // independent of the different widths of the cabinets. Sky Deck has
-    // its V-shaped transfer at this spot, so approach beside that guide.
-    let lane = if path.ends_with("sky_deck") {
-        0.334
+    let (end_tick, injected) = if dive {
+        // Sample the crown of the orbit over opaque wood. On the return
+        // the ball rolls across a transparent window, with no contact
+        // shadow receiver on the main floor for the 1.65R measurement.
+        (1217, None)
+    } else if launch {
+        (1650, None)
     } else {
-        0.257
+        // Sky Deck has a V-shaped transfer, so approach beside the guide.
+        let lane = if path.ends_with("sky_deck") {
+            0.334
+        } else {
+            0.257
+        };
+        let ball = sim
+            .spawn_ball("standard_steel", [lane, 0.715, 0.0135], [0., 0.45, 0.])
+            .unwrap();
+        (16, Some(ball))
     };
-    let ball = sim
-        .spawn_ball("standard_steel", [lane, 0.715, 0.0135], [0.0, 0.45, 0.0])
-        .unwrap();
     let mut snap = *sim.snapshot();
-    for tick in 1..=16 {
-        sim.step_1ms(tick, &[], &mut snap);
+    for tick in 1..=end_tick {
+        let edge = [
+            (1, CabinetInput::Start),
+            (500, CabinetInput::Launch),
+            (650, CabinetInput::Action),
+        ]
+        .into_iter()
+        .find_map(|(at, key)| {
+            (launch && (key != CabinetInput::Action || dive) && (tick == at || tick == at + 65))
+                .then(|| InputEvent::button((tick - 1) * TICK_NS, key, tick == at))
+        });
+        sim.step_1ms(tick, edge.as_slice(), &mut snap);
         assert!(sim.script_error().is_none());
         for &(player, score) in sim.score_reports() {
             renderer.apply_display_command(DisplayCommand::Score { player, score }, tick);
+        }
+        for &(key, value) in &sim.last_commands().persist_writes {
+            renderer.apply_display_command(DisplayCommand::Persist { key, value }, tick);
         }
         for &id in sim.display_scenes() {
             renderer.apply_display_command(DisplayCommand::Scene(id), tick);
         }
     }
     assert_eq!(sim.balls_in_play(), 1);
+    let ball = injected.unwrap_or_else(|| sim.ball_handles()[0]);
     let position = sim.ball(ball).unwrap().position_m;
+    if launch {
+        assert!(
+            position[1] > 0.65 && position[0] < 0.47,
+            "ball never left shooter lane"
+        );
+        assert_eq!(snap.flippers().is_empty(), path.ends_with("penny_fair"));
+    }
     let live = snap
         .balls()
         .iter()
@@ -256,7 +297,10 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
 fn appendix_f4() {
     let root = std::env::var_os("PIN_A3").expect("run scripts/gate_a3.sh");
     let root = Path::new(&root);
-    for table in ["greybox", "apex_circuit", "sky_deck", "feature_lab"] {
+    for table in ["greybox", "apex_circuit", "sky_deck", "feature_lab"]
+        .into_iter()
+        .chain(GENERATIONS)
+    {
         let out = root.join("screenshots").join(table);
         std::fs::create_dir_all(&out).unwrap();
         let path = root.join("bundles").join(table);
