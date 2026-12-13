@@ -39,16 +39,35 @@ color = "#701b25"
 [[layers]]
 kind = "text"
 text = "SOLAR RELAY"
-x = 0.5
-y = 0.175
-size = 0.123
+x = 0.382
+y = 0.176
+w = 0.61
+size = 0.102
 color = "#ff4021"
-w = 0.92
+
+[[layers]]
+kind = "text"
+text = "BALL"
+x = 0.748
+y = 0.176
+w = 0.144
+size = 0.067
+color = "#ff4021"
+
+[[layers]]
+kind = "seven_segment"
+x = 0.84
+y = 0.083
+w = 0.074
+h = 0.182
+digits = 1
+text = "{persist:ball}"
+color = "#ff4021"
 
 [[layers]]
 kind = "rect"
 x = 0.09
-y = 0.315
+y = 0.295
 w = 0.82
 h = 0.39
 color = "#701b25"
@@ -56,7 +75,7 @@ color = "#701b25"
 [[layers]]
 kind = "rect"
 x = 0.096
-y = 0.327
+y = 0.307
 w = 0.808
 h = 0.366
 color = "#0b0a0a"
@@ -64,89 +83,89 @@ color = "#0b0a0a"
 [[layers]]
 kind = "seven_segment"
 x = 0.116
-y = 0.345
+y = 0.325
 w = 0.768
 h = 0.33
 digits = 6
 color = "#ff4021"
 
 [[layers]]
+kind = "rect"
+x = 0.062
+y = 0.729
+w = 0.282
+h = 0.153
+color = "#701b25"
+
+[[layers]]
+kind = "rect"
+x = 0.068
+y = 0.74
+w = 0.27
+h = 0.131
+color = "#ff4021"
+alpha = 0.93
+
+[[layers]]
 kind = "text"
-text = "PRESS START"
+text = "START"
+x = 0.203
+y = 0.806
+w = 0.26
+size = 0.066
+color = "#16100e"
+alpha = 1.0
+
+[[layers]]
+kind = "rect"
+x = 0.359
+y = 0.729
+w = 0.282
+h = 0.153
+color = "#701b25"
+
+[[layers]]
+kind = "rect"
+x = 0.365
+y = 0.74
+w = 0.27
+h = 0.131
+color = "#130d0a"
+alpha = 1.0
+
+[[layers]]
+kind = "text"
+text = "RELAY"
 x = 0.5
-y = 0.825
-size = 0.099
+y = 0.806
+w = 0.26
+size = 0.066
 color = "#ff4021"
-w = 0.92
+alpha = 0.5
 
 [[layers]]
 kind = "rect"
-x = 0.125
-y = 0.895
-w = 0.055
-h = 0.016
-color = "#ff4021"
-start_ms = 0
+x = 0.656
+y = 0.729
+w = 0.282
+h = 0.153
+color = "#701b25"
 
 [[layers]]
 kind = "rect"
-x = 0.225
-y = 0.895
-w = 0.055
-h = 0.016
-color = "#ff4021"
-start_ms = 350
+x = 0.662
+y = 0.74
+w = 0.27
+h = 0.131
+color = "#130d0a"
+alpha = 1.0
 
 [[layers]]
-kind = "rect"
-x = 0.325
-y = 0.895
-w = 0.055
-h = 0.016
+kind = "text"
+text = "GAME OVER"
+x = 0.797
+y = 0.806
+w = 0.26
+size = 0.066
 color = "#ff4021"
-start_ms = 700
-
-[[layers]]
-kind = "rect"
-x = 0.42500000000000004
-y = 0.895
-w = 0.055
-h = 0.016
-color = "#ff4021"
-start_ms = 1050
-
-[[layers]]
-kind = "rect"
-x = 0.525
-y = 0.895
-w = 0.055
-h = 0.016
-color = "#ff4021"
-start_ms = 1400
-
-[[layers]]
-kind = "rect"
-x = 0.625
-y = 0.895
-w = 0.055
-h = 0.016
-color = "#ff4021"
-start_ms = 1750
-
-[[layers]]
-kind = "rect"
-x = 0.7250000000000001
-y = 0.895
-w = 0.055
-h = 0.016
-color = "#ff4021"
-start_ms = 2100
-
-[[layers]]
-kind = "rect"
-x = 0.8250000000000001
-y = 0.895
-w = 0.055
-h = 0.016
-color = "#ff4021"
-start_ms = 2450
+alpha = 0.5

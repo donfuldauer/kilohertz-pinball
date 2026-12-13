@@ -113,3 +113,51 @@ fn every_scene_resolves_and_has_changing_frames_and_audible_pcm() {
     }
     fs::remove_dir_all(dir).unwrap();
 }
+
+#[test]
+fn early_machines_have_distinct_pcm_and_fixed_legends() {
+    let dir = Path::new(env!("CARGO_TARGET_TMPDIR")).join(format!("period-{}", std::process::id()));
+    let mut samples = BTreeSet::new();
+    for (name, fx) in [
+        ("penny_fair", "sfx_click"),
+        ("bell_garden", "sfx_reel"),
+        ("solar_relay", "sfx_beep"),
+        ("night_post", "sfx_route"),
+    ] {
+        let src = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tables/generations")
+            .join(name);
+        // Opt-in is the sound declaration, even on another layout.
+        let mut table =
+            TableManifest::from_toml_str(include_str!("../../../tables/sky_deck/table.toml"))
+                .unwrap();
+        table.sounds.truncate(1);
+        table.sounds[0].id = fx.into();
+        table.sounds[0].file = format!("media/{name}/{fx}.wav");
+        write_scene_media(&table, &dir).unwrap();
+        let path = dir.join(&table.sounds[0].file);
+        check_audio(&path, false);
+        assert!(samples.insert(fs::read(path).unwrap()));
+        if name == "night_post" {
+            check_audio(&dir.join("media/night_post/music_post.wav"), false);
+            continue;
+        }
+        let mut captions = BTreeSet::new();
+        for scene in ["attract", "score", "award", "game_over"] {
+            let spec = fs::read_to_string(src.join(format!("display/scene_{scene}.toml"))).unwrap();
+            let printed: Vec<_> = spec
+                .lines()
+                .filter(|s| s.starts_with("text = "))
+                .map(str::to_owned)
+                .collect();
+            assert!(printed.iter().any(|s| s.contains("{persist:ball}")));
+            captions.insert(printed);
+        }
+        assert_eq!(
+            captions.len(),
+            1,
+            "{name}: fixed legends changed during play"
+        );
+    }
+    fs::remove_dir_all(dir).unwrap();
+}

@@ -880,7 +880,7 @@ pub fn playfield_from_layout(
             palette: theme.palette.clone(),
             ..meta.clone()
         };
-        print.playfield(&mut img, &ink);
+        print.playfield(&mut img, &ink, layout);
     }
     let mut bufs = LaneBufs::default();
     let lane_colors = (palette_color(meta, 1), palette_color(meta, 2));
@@ -913,12 +913,25 @@ pub fn playfield_from_layout(
     for (ins, c, size) in shapes {
         let rgb = lamp_rgb(table, &ins.lamp);
         let bottom = insert_min_y(ins.shape, c, size) - INSERT_STROKE_MM;
+        let labels = match motif.as_str() {
+            "penny_fair" => ["10", "25", "50"],
+            "bell_garden" => ["BELL 1", "BELL 2", "BELL 3"],
+            "solar_relay" => ["A", "B", "C"],
+            "night_post" => ["DEPOT", "LINE", "POST"],
+            _ => ["", "", ""],
+        };
+        let caption = match (ins.lamp.as_str(), labels[0].is_empty()) {
+            ("lamp01", false) => labels[0],
+            ("lamp02", false) => labels[1],
+            ("lamp03", false) => labels[2],
+            _ => &ins.lamp,
+        };
         let side_tag = print.is_some() && ins.shape == InsertShape::Triangle;
         label(
             &mut img,
             f,
             meta,
-            &ins.lamp,
+            caption,
             c[0],
             if side_tag { bottom - 7.0 } else { bottom },
             rgb,

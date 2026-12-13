@@ -3,11 +3,28 @@
 use super::*;
 
 impl Print {
-    pub(crate) fn playfield(self, img: &mut Image, meta: &TableMeta) {
+    pub(crate) fn playfield(
+        self,
+        img: &mut Image,
+        meta: &TableMeta,
+        layout: &pin_core::LayoutManifest,
+    ) {
         let mut p = Plate {
             img: Image::new(512, 1070, ColorType::Rgb),
             pal: self.inks(meta),
         };
+        if let Print::Historical(era) = self {
+            p.historical_field(era, layout);
+            p.soften();
+            stamp(
+                img,
+                &p.img,
+                [0, 0, 512, 1070],
+                [0, 0, img.width.into(), img.height.into()],
+                255,
+            );
+            return;
+        }
         let Palette {
             dark,
             key,
@@ -51,6 +68,7 @@ impl Print {
             Print::Race => p.track(),
             Print::Flight => p.runway(),
             Print::Lab => p.reactor(),
+            Print::Historical(_) => return,
         }
         p.instruments(self);
         // Backlit pips along the shooter guide and flipper well.

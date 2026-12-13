@@ -40,6 +40,34 @@ fn edition(title: &str, motif: &str) -> Option<Card> {
             ],
             rules: ["ACTION PICKS MODE", "SHOOT LIT ARROW", "VUK TO THE BACKBOX"],
         },
+        ("PENNY FAIR", "penny_fair") => Card {
+            spot: [144, 44, 24],
+            awards: [("LEFT", "10"), ("CENTER", "25"), ("RIGHT", "50")],
+            rules: ["PULL TO PLUNGE", "LET THE PINS GUIDE", "AIM FOR THE RIGHT"],
+        },
+        ("BELL GARDEN", "bell_garden") => Card {
+            spot: [162, 31, 73],
+            awards: [
+                ("EACH BELL", "100"),
+                ("ALL THREE", "+500"),
+                ("BANK", "RESETS"),
+            ],
+            rules: ["RING ALL 3 BELLS", "LIGHT EACH FLOWER", "COLLECT THE BONUS"],
+        },
+        ("SOLAR RELAY", "solar_relay") => Card {
+            spot: [129, 37, 69],
+            awards: [("RELAY", "1K X MULT"), ("BANK", "+5,000"), ("LIMIT", "5X")],
+            rules: ["HIT RELAY TARGETS", "COMPLETE THE BANK", "RAISE MULTIPLIER"],
+        },
+        ("NIGHT POST", "night_post") => Card {
+            spot: [25, 68, 110],
+            awards: [
+                ("ROUTE LEG", "5,000"),
+                ("DELIVERY", "+25,000"),
+                ("LEGS", "3"),
+            ],
+            rules: ["SHOOT IN ORDER", "DEPOT LINE POST", "DELIVER THE MAIL"],
+        },
         ("GREY BOX", "geometric") => Card {
             spot: [150, 35, 62],
             awards: [("RAMP", "10,000"), ("VUK", "2,500"), ("DROP TARGET", "750")],

@@ -183,7 +183,7 @@ impl Plate {
                     );
                     self.disc(light, cx, cy, 7);
                 }
-                Print::Lab => {
+                Print::Lab | Print::Historical(_) => {
                     self.poly(
                         light,
                         &[

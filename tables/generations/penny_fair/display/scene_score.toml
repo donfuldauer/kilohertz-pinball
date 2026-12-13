@@ -37,17 +37,36 @@ color = "#b78343"
 
 [[layers]]
 kind = "text"
-text = "BALL {persist:ball}"
-x = 0.5
-y = 0.175
-size = 0.123
+text = "PENNY FAIR"
+x = 0.382
+y = 0.176
+w = 0.61
+size = 0.102
 color = "#feebae"
-w = 0.92
+
+[[layers]]
+kind = "text"
+text = "BALL"
+x = 0.748
+y = 0.176
+w = 0.144
+size = 0.067
+color = "#feebae"
+
+[[layers]]
+kind = "tally"
+x = 0.826
+y = 0.083
+w = 0.102
+h = 0.182
+digits = 1
+text = "{persist:ball}"
+color = "#feebae"
 
 [[layers]]
 kind = "rect"
 x = 0.09
-y = 0.315
+y = 0.295
 w = 0.82
 h = 0.39
 color = "#b78343"
@@ -55,7 +74,7 @@ color = "#b78343"
 [[layers]]
 kind = "rect"
 x = 0.096
-y = 0.327
+y = 0.307
 w = 0.808
 h = 0.366
 color = "#0b0a0a"
@@ -63,20 +82,92 @@ color = "#0b0a0a"
 [[layers]]
 kind = "tally"
 x = 0.116
-y = 0.345
+y = 0.325
 w = 0.768
 h = 0.33
 digits = 4
 color = "#feebae"
 
 [[layers]]
+kind = "rect"
+x = 0.062
+y = 0.729
+w = 0.282
+h = 0.153
+color = "#b78343"
+
+[[layers]]
+kind = "rect"
+x = 0.068
+y = 0.74
+w = 0.27
+h = 0.131
+color = "#130d0a"
+alpha = 1.0
+
+[[layers]]
 kind = "text"
-text = "PULL TO PLUNGE"
-x = 0.5
-y = 0.825
-size = 0.099
+text = "START"
+x = 0.203
+y = 0.806
+w = 0.26
+size = 0.066
 color = "#feebae"
-w = 0.92
+alpha = 0.5
+
+[[layers]]
+kind = "rect"
+x = 0.359
+y = 0.729
+w = 0.282
+h = 0.153
+color = "#b78343"
+
+[[layers]]
+kind = "rect"
+x = 0.365
+y = 0.74
+w = 0.27
+h = 0.131
+color = "#130d0a"
+alpha = 1.0
+
+[[layers]]
+kind = "text"
+text = "CHANNEL"
+x = 0.5
+y = 0.806
+w = 0.26
+size = 0.066
+color = "#feebae"
+alpha = 0.5
+
+[[layers]]
+kind = "rect"
+x = 0.656
+y = 0.729
+w = 0.282
+h = 0.153
+color = "#b78343"
+
+[[layers]]
+kind = "rect"
+x = 0.662
+y = 0.74
+w = 0.27
+h = 0.131
+color = "#130d0a"
+alpha = 1.0
+
+[[layers]]
+kind = "text"
+text = "GAME OVER"
+x = 0.797
+y = 0.806
+w = 0.26
+size = 0.066
+color = "#feebae"
+alpha = 0.5
 
 [[audio]]
 sound = "sfx_click"

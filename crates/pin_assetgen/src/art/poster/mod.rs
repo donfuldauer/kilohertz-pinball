@@ -3,6 +3,8 @@
 //! as the translite. The logo, light mask and smaller cabinet impressions
 //! come from the same drawing as the playfield.
 mod engraving;
+mod history;
+use history::Era;
 mod field;
 mod lettering;
 pub(super) use lettering::paths;
@@ -19,6 +21,7 @@ pub(crate) enum Print {
     Race,
     Flight,
     Lab,
+    Historical(Era),
 }
 
 impl Print {
@@ -27,6 +30,11 @@ impl Print {
             "circuit" => Some(Self::Race),
             "dots" => Some(Self::Flight),
             "atomic" => Some(Self::Lab),
+            "penny_fair" => Some(Self::Historical(Era::Fair)),
+            "bell_garden" => Some(Self::Historical(Era::Garden)),
+            "solar_relay" => Some(Self::Historical(Era::Solar)),
+            "night_post" => Some(Self::Historical(Era::Post)),
+            "deep_current" => Some(Self::Historical(Era::Ocean)),
             _ => None,
         }
     }
@@ -35,6 +43,7 @@ impl Print {
         let (shade, key, spot, light) = match self {
             Self::Race | Self::Flight => (c(1), c(2), c(3), c(4)),
             Self::Lab => (c(3), c(1), c(2), c(4)),
+            Self::Historical(era) => return era.inks(),
         };
         Palette {
             dark: mix(c(0), BLACK, 116),
@@ -144,6 +153,7 @@ impl Plate {
             Print::Race => self.race(),
             Print::Flight => self.flight(),
             Print::Lab => self.lab(),
+            Print::Historical(era) => self.vignette(era),
         }
         self.soften();
     }
@@ -168,7 +178,7 @@ pub(crate) fn translite(print: Print, meta: &TableMeta, title: &str, layer: Colo
             );
         }
     }
-    p.wordmark(title);
+    p.wordmark(print, title);
     p.img
 }
 
@@ -194,7 +204,7 @@ impl Print {
         let [top, bottom] = band;
         let w = i64::from(img.width);
         p.rect(p.pal.dark, 0, 0, 512, 104);
-        p.wordmark(title);
+        p.wordmark(self, title);
         let h = bottom - top;
         stamp(
             img,
@@ -233,7 +243,7 @@ impl Print {
             }
         }
         p.rect(dark, 0, 0, 512, 105);
-        p.wordmark(title);
+        p.wordmark(self, title);
         stamp(
             img,
             &p.img,

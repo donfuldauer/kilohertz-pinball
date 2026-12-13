@@ -48,7 +48,7 @@ pub(in super::super) fn paths(c: char) -> &'static str {
 }
 
 impl Plate {
-    pub(super) fn wordmark(&mut self, title: &str) {
+    pub(super) fn wordmark(&mut self, print: Print, title: &str) {
         let title = super::super::display_text(title);
         let n = title.chars().count() as i64;
         if n == 0 {
@@ -74,6 +74,10 @@ impl Plate {
         }
         let w = (462 / n).min(65);
         let h = (w * 5 / 4).min(64);
+        let upright = matches!(
+            print,
+            Print::Historical(Era::Garden | Era::Fair | Era::Solar)
+        );
         let mut strokes = Vec::new();
         for (i, c) in title.chars().enumerate() {
             for path in paths(c).split_whitespace() {
@@ -86,14 +90,25 @@ impl Plate {
                     let x = (512 - w * n) / 2
                         + w * i as i64
                         + (w * pair[0]) / 15
-                        + ((14 - pair[1]) * h) / 64;
-                    let y = 22 + pair[1] * h / 14;
+                        + if upright {
+                            4
+                        } else {
+                            ((14 - pair[1]) * h) / 64
+                        };
+                    let dx = (x - 256).abs();
+                    let y = 22
+                        + pair[1] * h / 14
+                        + match print {
+                            Print::Historical(Era::Fair) => dx * dx / 4000 - 6,
+                            Print::Historical(Era::Garden) => dx / 20 - 4,
+                            _ => 0,
+                        };
                     pts.push((x, y));
                 }
                 strokes.push(pts);
             }
         }
-        let weight = (w / 5).max(3);
+        let weight = (w / if upright { 6 } else { 5 }).max(3);
         if self.img.color == ColorType::Rgb {
             for (ink, offset, extra) in [
                 (self.pal.dark, 7, 10),
