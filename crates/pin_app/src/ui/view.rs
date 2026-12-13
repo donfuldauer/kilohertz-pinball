@@ -982,12 +982,16 @@ mod tests {
         let mut f = Frames::new();
         let mut m = open(Vec::new());
         m.apply(MenuInput::Apron);
-        let labels = texts(&f.run(&mut m));
+        let mut frame = f.run(&mut m);
+        let labels = texts(&frame);
+        frame.textures_delta.clear();
         assert!(labels.iter().any(|t| t.contains("no printed apron cards")));
         m.apply(MenuInput::Right);
         assert_eq!(m.panel(), Panel::Tables);
         m.apply(MenuInput::Apron);
-        assert!(texts(&f.run(&mut m)).iter().any(|t| t == "Tables"));
+        let mut frame = f.run(&mut m);
+        frame.textures_delta.clear();
+        assert!(texts(&frame).iter().any(|t| t == "Tables"));
     }
 
     #[test]
@@ -1009,7 +1013,8 @@ mod tests {
         let second = card_texture(&f.ctx, &image).unwrap();
         let ids = [first.id(), second.id()];
         f.view.cards = Some(vec![first, second]);
-        let out = f.run(&mut m);
+        let mut out = f.run(&mut m);
+        out.textures_delta.clear();
         let mut rects = Vec::new();
         for shape in out.shapes {
             if let egui::Shape::Mesh(mesh) = shape.shape
@@ -1023,13 +1028,14 @@ mod tests {
         }
         assert_eq!(rects.len(), 2);
         assert!(rects[0].bottom() < rects[1].top());
+        let mut next = f.run(&mut m);
         assert!(
-            f.run(&mut m)
-                .textures_delta
+            next.textures_delta
                 .set
                 .iter()
                 .all(|(id, _)| !ids.contains(id))
         );
+        next.textures_delta.clear();
         image.rgba8.pop();
         assert!(card_texture(&f.ctx, &image).is_none());
     }
