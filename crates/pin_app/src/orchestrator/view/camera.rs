@@ -2039,6 +2039,30 @@ const CAP_PER_TICK: f64 = CAP_FRAME_HEIGHTS_PER_S * 0.001;
 /// 2 % margin).
 const BALL_GUARANTEE_NDC: f64 = 0.975;
 
+/// The debt a tick leaves when the move `c` the in-frame guarantee forced
+/// exceeds its `allowance` (frame heights; `CameraRig::follow_tick`): the
+/// excess `c − allowance`, at most [`MAX_MOVE_DEBT`], repaid by the next
+/// ticks. A move larger than one 60 Hz frame's cap by itself
+/// (`c > MAX_MOVE_DEBT`, or non-finite) is not owed: only a change of
+/// tracked ball or a ball faster than the cap causes it, any frame that
+/// contains it is the recorded extreme case, and the spring resumes at
+/// once as it did before #456 (repaying it would only stall the camera
+/// and, measured on the recorded re-targets, make that frame's jump
+/// larger).
+fn owed_debt(c: f64, allowance: f64) -> f64 {
+    if c.is_finite() && c <= MAX_MOVE_DEBT {
+        (c - allowance).clamp(0.0, MAX_MOVE_DEBT)
+    } else {
+        0.0
+    }
+}
+
+/// The largest movement debt (frame heights) of the per-tick budget
+/// (`CameraRig::follow_tick`): one 60 Hz frame's cap. A correction larger
+/// than the allowance plus this (an extreme re-target) is forgiven beyond
+/// it, so the spring step pauses at most about one frame after it.
+const MAX_MOVE_DEBT: f64 = CAP_FRAME_HEIGHTS_PER_S / 60.0;
+
 /// Updates longer than this many ticks advance the follow spring in closed
 /// form for the excess and settle the following camera on its fit.
 const MAX_STEPPED_TICKS: u64 = 4_000;
@@ -2219,6 +2243,10 @@ pub struct CameraRig {
     follow: Follow,
     /// The (speed-capped) eye of the current following preset.
     follow_eye: V3,
+    /// Movement the in-frame guarantee made beyond the per-tick allowance,
+    /// still to be repaid (frame heights, `0..=MAX_MOVE_DEBT`;
+    /// [`follow_tick`](Self::follow_tick)).
+    move_debt: f64,
     blend: Option<Blend>,
     /// `exp(−ω · 1 ms)`.
     decay_1ms: f64,
@@ -2252,6 +2280,7 @@ impl CameraRig {
                 ball: None,
             },
             follow_eye: [0.0; 3],
+            move_debt: 0.0,
             blend: None,
             decay_1ms: libm::exp(-FOLLOW_OMEGA * 0.001),
         };
@@ -2286,6 +2315,7 @@ impl CameraRig {
         if p.is_following() {
             self.follow_eye = self.desired_follow_eye();
         }
+        self.move_debt = 0.0;
         self.blend = Some(Blend {
             from,
             elapsed_ms: 0,
@@ -2297,6 +2327,7 @@ impl CameraRig {
     pub fn set_aspect(&mut self, aspect: f32) {
         self.aspect = sanitize_aspect(aspect);
         self.follow_eye = self.desired_follow_eye();
+        self.move_debt = 0.0;
     }
 
     /// Sets the Custom preset's parameters ([`CustomCameraParams::clamped`]);
@@ -2329,9 +2360,15 @@ impl CameraRig {
     /// with no ball the follow point eases toward the rest point. The
     /// follow spring and the following camera's speed cap advance in 1 ms
     /// steps, so splitting an interval into more or fewer updates with the
-    /// same balls gives the same camera. After each 1 ms tick (or, for a
-    /// `dt = 0` update, once for its balls) a following preset keeps the tracked ball inside the frame (hard
-    /// guarantee). Does not allocate.
+    /// same balls gives the same camera. In each 1 ms tick a following
+    /// preset keeps the tracked ball inside the frame (hard guarantee), and
+    /// the spring step and the guarantee's correction together move the
+    /// camera by at most the cap (2.8 % of the frame height per 1/60 s),
+    /// except on an extreme tick where the correction alone exceeds the
+    /// cap (a ball faster than the cap, or a change of tracked ball to a
+    /// ball outside the kept area): then only that minimal correction is
+    /// made (see `follow_tick`). A `dt = 0` update applies the guarantee
+    /// once for its balls. Does not allocate.
     pub fn update(&mut self, tick: u64, balls: &[BallState]) {
         match lowest_ball(balls) {
             Some(b) => {
@@ -2354,8 +2391,16 @@ impl CameraRig {
         } else {
             // No tick elapsed but the balls may be new: apply the guarantee
             // here. (Repeating it after a tick's own pan is not a no-op in
-            // floating point, so it is skipped then: bit-equal splits.)
+            // floating point, so it is skipped then: bit-equal splits.) The
+            // correction is owed to the next ticks' budget.
+            let e0 = self.follow_eye;
             self.keep_ball_in_frame();
+            if self.follow_eye != e0
+                && let Some(def) = self.preset.def()
+            {
+                let c = self.eye_shift(def, e0, self.follow_eye);
+                self.move_debt = (self.move_debt + c).clamp(0.0, MAX_MOVE_DEBT);
+            }
         }
         if let Some(b) = &mut self.blend {
             b.elapsed_ms = b.elapsed_ms.saturating_add(dt);
@@ -2439,8 +2484,12 @@ impl CameraRig {
         }
     }
 
-    /// Advances the follow spring and the capped following eye by `dt` ms,
-    /// applying the in-frame guarantee after every 1 ms step.
+    /// Advances the follow spring and the capped following eye by `dt` ms:
+    /// per 1 ms step the spring, then (following presets) one
+    /// [`follow_tick`](Self::follow_tick), in which the spring step and the
+    /// in-frame correction share the per-tick cap budget. An excess beyond
+    /// [`MAX_STEPPED_TICKS`] is advanced in closed form, and the eye
+    /// settles on its fit with the guarantee applied (uncapped).
     fn advance(&mut self, dt: u64) {
         let following = self.preset.is_following();
         let (excess, steps) = if dt > MAX_STEPPED_TICKS {
@@ -2454,23 +2503,159 @@ impl CameraRig {
             if following {
                 self.follow_eye = self.desired_follow_eye();
                 self.keep_ball_in_frame();
+                self.move_debt = 0.0;
             }
         }
         for _ in 0..steps {
             self.follow.step(0.001, self.decay_1ms);
             if following {
-                self.cap_step();
-                // The hard guarantee per tick (not per update), so the
-                // result does not depend on how an interval is split
-                // (REQ-CAM-005).
-                self.keep_ball_in_frame();
+                // The capped step and the hard guarantee per tick (not per
+                // update), so the result does not depend on how an interval
+                // is split (REQ-CAM-005).
+                self.follow_tick();
             }
         }
     }
 
+    /// One 1 ms tick of the following eye (REQ-CAM-005, #456). The capped
+    /// spring step and the in-frame guarantee's correction share one
+    /// movement budget, measured as the screen displacement
+    /// ([`screen_shift`]) from the eye at the start of the tick (`e0`) to
+    /// the eye at its end.
+    ///
+    /// The budget is a leaky bucket in frame heights. Every tick adds
+    /// [`CAP_PER_TICK`] and the tick's move is paid from it. A correction the
+    /// allowance cannot pay leaves a debt (at most [`MAX_MOVE_DEBT`]) that
+    /// the following ticks repay before the spring may move the eye again.
+    /// The allowance of a tick is `A = CAP_PER_TICK − debt`:
+    ///
+    /// 1. `A > 0`: the spring step capped at `A` ([`cap_step`](Self::cap_step))
+    ///    and then the guarantee ([`guaranteed_eye`](Self::guaranteed_eye)).
+    ///    If the guarantee leaves the eye alone, or the two together still
+    ///    move at most `A`, that is the tick (the common case; with no debt it
+    ///    is the pre-#456 behaviour exactly).
+    /// 2. Otherwise the correction alone from `e0`
+    ///    (`ec = guaranteed_eye(e0)`, size `c`) is measured. If `c <= A`, the
+    ///    correction is spent first and the spring step gets what is left
+    ///    ([`budget_step`](Self::budget_step)): the tick moves at most `A`.
+    /// 3. If `c > A` (also every tick with `A <= 0` that needs a
+    ///    correction), the hard guarantee wins: the eye takes the smaller
+    ///    move `m` of the minimal correction `ec` and (when `A > 0`) the
+    ///    step of 1, the spring otherwise waits, and `m − A` becomes debt
+    ///    ([`owed_debt`]; a move larger than one frame's cap by itself is the
+    ///    extreme case and is not owed).
+    ///
+    /// So over any run of `n` ticks without such an extreme correction the
+    /// eye moves at most `n · CAP_PER_TICK + debt_end − debt_start` (each
+    /// tick moves at most `CAP_PER_TICK − debt_k + debt_(k+1)`; the debt cap
+    /// only forgives more): a 60 Hz frame (16 or 17 ticks) moves at most
+    /// 2.86 % of the frame height unless its corrections exceed the frame's
+    /// budget, i.e. the ball itself moved on screen faster than the cap or
+    /// the tracked ball changed to a ball outside the kept area, the extreme
+    /// case of "Follow windows: the compromise". This holds whatever the
+    /// update interval: a ball that moved for 17 ms but is seen at one tick
+    /// is corrected at that tick and paid for over the next ticks. Every
+    /// branch ends on an eye the guarantee holds for. Does not allocate.
+    fn follow_tick(&mut self) {
+        let Some(def) = self.preset.def() else {
+            return;
+        };
+        let e0 = self.follow_eye;
+        let allowance = CAP_PER_TICK - self.move_debt;
+        // The spring step with the guarantee after it, and its move.
+        let mut stepped: Option<(V3, f64)> = None;
+        if allowance > 0.0 {
+            self.cap_step(allowance);
+            let e1 = self.guaranteed_eye(self.follow_eye);
+            if e1 == self.follow_eye {
+                self.move_debt = 0.0;
+                return;
+            }
+            let m1 = self.eye_shift(def, e0, e1);
+            if m1 <= allowance {
+                self.follow_eye = e1;
+                self.move_debt = 0.0;
+                return;
+            }
+            stepped = Some((e1, m1));
+            self.follow_eye = e0;
+        }
+        let ec = self.guaranteed_eye(e0);
+        if ec == e0 {
+            // No correction and no allowance: the eye waits, the debt is
+            // repaid.
+            self.move_debt = (-allowance).max(0.0);
+            return;
+        }
+        let c = self.eye_shift(def, e0, ec);
+        if c > allowance {
+            // The hard guarantee overrides the cap: the smaller of the
+            // minimal pan and the guaranteed spring step; the excess is
+            // owed to the next ticks.
+            let (eye, m) = match stepped {
+                Some((e1, m1)) if m1 < c => (e1, m1),
+                _ => (ec, c),
+            };
+            self.follow_eye = eye;
+            self.move_debt = owed_debt(m, allowance);
+            return;
+        }
+        self.follow_eye = self.budget_step(def, e0, ec, allowance);
+        self.move_debt = 0.0;
+    }
+
+    /// The screen displacement (frame heights, [`screen_shift`]) of moving
+    /// the following eye of preset `def` from `a` to `b`.
+    fn eye_shift(&self, def: &PresetDef, a: V3, b: V3) -> f64 {
+        let basis = preset_basis(&self.frame, def);
+        let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
+        screen_shift(&self.frame, &basis, tan_half, f64::from(self.aspect), a, b)
+    }
+
+    /// The tick's eye when the correction `ec` (the guarantee applied at
+    /// the tick's start eye `e0`, within the allowance `cap_t`) is spent
+    /// first: the largest part of the spring step from `ec` toward the fit
+    /// such that, with the guarantee re-applied after it, the whole move
+    /// from `e0` stays within `cap_t` (found by [`cap_fraction`]; Follow
+    /// Close spends the remainder first on the pan and then on the dolly,
+    /// as [`cap_step`](Self::cap_step) does). The result always satisfies
+    /// the guarantee; it is `guaranteed_eye(ec)` when no part of the step
+    /// fits.
+    fn budget_step(&self, def: &PresetDef, e0: V3, ec: V3, cap_t: f64) -> V3 {
+        let desired = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+        let b = preset_basis(&self.frame, def);
+        let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
+        let aspect = f64::from(self.aspect);
+        let g = |v: V3| self.guaranteed_eye(v_add(ec, v));
+        let shift = |v: V3| screen_shift(&self.frame, &b, tan_half, aspect, e0, g(v));
+        let zero = [0.0; 3];
+        let s0 = shift(zero);
+        if s0.is_nan() || s0 > cap_t {
+            return g(zero);
+        }
+        let step = v_sub(desired, ec);
+        let v = if def.keep == KeepSet::FollowRing {
+            let n = self.frame.normal();
+            let dolly = v_scale(n, v_dot(step, n));
+            let pan = v_sub(step, dolly);
+            let kp = cap_fraction(&shift, zero, pan, cap_t);
+            let base = v_scale(pan, kp);
+            let kd = if kp < 1.0 {
+                0.0
+            } else {
+                cap_fraction(&shift, base, dolly, cap_t)
+            };
+            v_add(base, v_scale(dolly, kd))
+        } else {
+            v_scale(step, cap_fraction(&shift, zero, step, cap_t))
+        };
+        g(v)
+    }
+
     /// One 1 ms step of the following eye toward its fit, limited so that
-    /// no playfield point moves on screen by more than [`CAP_PER_TICK`]
-    /// frame heights.
+    /// no playfield point moves on screen by more than `cap_t` frame
+    /// heights (the tick's allowance, [`CAP_PER_TICK`] when there is no
+    /// movement debt).
     ///
     /// When the whole step does not fit under the cap, the eye moves along
     /// the straight line toward its fit; except for Follow Close, which
@@ -2479,7 +2664,12 @@ impl CameraRig {
     /// part along the playfield normal (the dolly in that keeps the backbox
     /// out of frame near the top of the table). For a translation along the
     /// table, the part along the normal is zero and both rules agree.
-    fn cap_step(&mut self) {
+    ///
+    /// This is the first candidate of a tick: [`follow_tick`](Self::follow_tick)
+    /// accepts it with the guarantee only while the two together stay within
+    /// the allowance; otherwise the correction is spent first and the
+    /// spring step gets the remaining budget ([`budget_step`](Self::budget_step)).
+    fn cap_step(&mut self, cap_t: f64) {
         let Some(def) = self.preset.def() else {
             return;
         };
@@ -2495,7 +2685,6 @@ impl CameraRig {
         let aspect = f64::from(self.aspect);
         // Screen displacement of moving the eye by `v` from `e0`.
         let shift = |v: V3| screen_shift(&self.frame, &b, tan_half, aspect, e0, v_add(e0, v));
-        let cap_t = CAP_PER_TICK;
         if shift(step) <= cap_t {
             self.follow_eye = desired;
             return;
@@ -2526,36 +2715,50 @@ impl CameraRig {
         self.follow_eye = v_add(e0, v_scale(step, k));
     }
 
-    /// The hard guarantee (REQ-CAM-005): when the tracked ball is outside
-    /// NDC ±[`BALL_GUARANTEE_NDC`] of the following camera, pan the eye
-    /// (along the camera's right and up axes, which keeps the ball's depth)
-    /// by exactly the amount that brings it back to that bound.
+    /// The hard guarantee (REQ-CAM-005) applied to the current eye with no
+    /// cap: [`guaranteed_eye`](Self::guaranteed_eye). Used outside the
+    /// per-tick budget only: for a `dt = 0` update (new balls, no tick) and
+    /// after the closed-form settle of a long gap. Within a tick the
+    /// correction shares the cap budget with the spring step
+    /// ([`follow_tick`](Self::follow_tick)).
     fn keep_ball_in_frame(&mut self) {
+        self.follow_eye = self.guaranteed_eye(self.follow_eye);
+    }
+
+    /// `eye` moved by the hard guarantee (REQ-CAM-005): when the tracked
+    /// ball is outside NDC ±[`BALL_GUARANTEE_NDC`] of the following camera
+    /// at `eye`, the eye panned (along the camera's right and up axes,
+    /// which keeps the ball's depth) by exactly the amount that brings it
+    /// back to that bound, the smallest such pan; `eye` unchanged when the
+    /// ball is inside, there is no ball or the preset does not follow; the
+    /// fit (which contains the ball) when the ball is behind or at the eye.
+    fn guaranteed_eye(&self, eye: V3) -> V3 {
         let (Some(def), Some(ball)) = (self.preset.def(), self.follow.ball) else {
-            return;
+            return eye;
         };
         if !self.preset.is_following() {
-            return;
+            return eye;
         }
+        let mut out = eye;
         let b = preset_basis(&self.frame, def);
         let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
         let aspect = f64::from(self.aspect);
         let ball = self.frame.room(ball);
-        let q = v_sub(ball, self.follow_eye);
+        let q = v_sub(ball, eye);
         let depth = v_dot(q, b.f);
         if depth.is_nan() || depth <= MIN_FIT_DEPTH_M {
             // Behind or at the eye: settle on the fit, which contains it.
-            self.follow_eye = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
-            return;
+            return desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
         }
         let lim = BALL_GUARANTEE_NDC;
         for (axis, half) in [(b.r, depth * tan_half * aspect), (b.u, depth * tan_half)] {
             let ndc = v_dot(q, axis) / half;
             if ndc.abs() > lim {
                 let excess = (ndc - lim * ndc.signum()) * half;
-                self.follow_eye = v_add(self.follow_eye, v_scale(axis, excess));
+                out = v_add(out, v_scale(axis, excess));
             }
         }
+        out
     }
 }
 
@@ -3150,7 +3353,7 @@ mod rig_tests {
             for _ in 0..3000 {
                 rig.follow.step(0.001, rig.decay_1ms);
                 let e0 = rig.follow_eye;
-                rig.cap_step();
+                rig.cap_step(CAP_PER_TICK);
                 let d = screen_shift(&f, &b, t, f64::from(aspect), e0, rig.follow_eye);
                 assert!(
                     d <= CAP_PER_TICK * (1.0 + 1e-9),
@@ -3260,6 +3463,286 @@ mod rig_tests {
                 a.update(k, &[ball(to)]);
             }
             prop_assert_eq!(a.follow_eye, b.follow_eye);
+        }
+    }
+
+    /// The outcome of one checked [`CameraRig::follow_tick`].
+    #[derive(Clone, Copy, Debug)]
+    struct TickOutcome {
+        /// The guarantee overrode the allowance (minimal correction).
+        extreme: bool,
+        /// The old order (spring step then correction) would have exceeded
+        /// the allowance, but the budget split kept the tick within it.
+        split: bool,
+        /// The tick's move (frame heights).
+        moved: f64,
+    }
+
+    /// Checks one [`CameraRig::follow_tick`] of `rig` (spring already
+    /// stepped) against the budget rule (REQ-CAM-005, #456):
+    /// - the tracked ball ends inside NDC ±[`BALL_GUARANTEE_NDC`];
+    /// - with allowance `A = CAP_PER_TICK − debt`, either the tick moves at
+    ///   most `A` and the debt becomes `max(0, −A)`, or the tick is the
+    ///   minimal correction `ec` (size `c > A`) or the guaranteed spring
+    ///   step, whichever moves less (`m <= c`), and the debt becomes
+    ///   `min(m − A, MAX_MOVE_DEBT)`, or zero when `m > MAX_MOVE_DEBT`
+    ///   (`owed_debt`);
+    /// - the potential bound: the move is at most
+    ///   `CAP_PER_TICK − debt_before + debt_after` unless the debt was capped
+    ///   or forgiven.
+    fn check_follow_tick(rig: &mut CameraRig, what: &str) -> TickOutcome {
+        let def = rig.preset.def().unwrap();
+        let b = preset_basis(&rig.frame, def);
+        let t = libm::tan(0.5 * def.fov_deg.to_radians());
+        let aspect = f64::from(rig.aspect);
+        let e0 = rig.follow_eye;
+        let debt0 = rig.move_debt;
+        let allowance = CAP_PER_TICK - debt0;
+        let ec = rig.guaranteed_eye(e0);
+        let c = rig.eye_shift(def, e0, ec);
+        let plain = {
+            let mut p = rig.clone();
+            if allowance > 0.0 {
+                p.cap_step(allowance);
+            }
+            p.guaranteed_eye(p.follow_eye)
+        };
+        rig.follow_tick();
+        let e1 = rig.follow_eye;
+        let ball = rig.frame.room(rig.follow.ball.unwrap());
+        let n = ndc(&b, t, aspect, e1, ball);
+        assert!(
+            n[0].abs() <= BALL_GUARANTEE_NDC + 1e-9 && n[1].abs() <= BALL_GUARANTEE_NDC + 1e-9,
+            "{what}: ball at NDC {n:?} after the tick"
+        );
+        let d = screen_shift(&rig.frame, &b, t, aspect, e0, e1);
+        let tol = 1e-9 * CAP_PER_TICK;
+        let debt1 = rig.move_debt;
+        assert!(
+            (0.0..=MAX_MOVE_DEBT).contains(&debt1),
+            "{what}: debt {debt1}"
+        );
+        let extreme = d.is_nan() || d > allowance + tol;
+        if extreme {
+            assert!(
+                e1 == ec || (allowance > 0.0 && e1 == plain),
+                "{what}: an over-allowance tick is the minimal correction or the guaranteed step"
+            );
+            assert!(c > allowance && d <= c, "{what}: moved {d}, correction {c}");
+            let want = if d <= MAX_MOVE_DEBT {
+                (d - allowance).clamp(0.0, MAX_MOVE_DEBT)
+            } else {
+                0.0
+            };
+            assert!(
+                (debt1 - want).abs() <= 1e-15,
+                "{what}: debt {debt1}, want {want}"
+            );
+        } else {
+            let want = (-allowance).max(0.0);
+            assert!(
+                (debt1 - want).abs() <= 1e-15,
+                "{what}: debt {debt1}, want {want}"
+            );
+        }
+        if debt1 < MAX_MOVE_DEBT && d <= MAX_MOVE_DEBT {
+            assert!(
+                d <= CAP_PER_TICK - debt0 + debt1 + tol + 1e-15,
+                "{what}: moved {d} with debt {debt0} -> {debt1}"
+            );
+        }
+        let split = !extreme && allowance > 0.0 && rig.eye_shift(def, e0, plain) > allowance;
+        TickOutcome {
+            extreme,
+            split,
+            moved: d,
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig { cases: 48, ..ProptestConfig::default() })]
+
+        /// REQ-CAM-005 / #456 property of the per-tick budget
+        /// (`follow_tick`, `budget_step`, `guaranteed_eye`, the movement
+        /// debt): a ball settled at a random point, then a random
+        /// re-target (a jump anywhere in the plan, like a drain to a far
+        /// ball) followed by a random drift seen every `every` ticks (as a
+        /// 1 ms to 33 ms update interval would see it), on every following
+        /// preset and at 16:9 and 9:16. Every tick satisfies
+        /// `check_follow_tick` (ball inside NDC ±0.975, the allowance or the
+        /// minimal correction, the potential bound).
+        #[test]
+        fn req_cam_005_tick_budget_property(
+            from in prop::array::uniform2(0.05f64..0.95),
+            to in prop::array::uniform2(0.05f64..0.95),
+            vel in prop::array::uniform2(-1.0f64..1.0),
+            every in 1u32..34,
+            preset in 0usize..3,
+            portrait in any::<bool>(),
+        ) {
+            let f = frame(DEFAULT_PLAN, 6.5);
+            let p = [CameraPreset::FlipperZone, CameraPreset::FollowClose, CameraPreset::FollowWide][preset];
+            let aspect = if portrait { 9.0 / 16.0 } else { 16.0 / 9.0 };
+            let at = |q: [f64; 2]| [q[0] * 0.52, q[1] * 1.07, 0.0135];
+            let mut rig = CameraRig::new(f, p, aspect);
+            let a = BallState { position_m: v32(at(from)), ..BallState::default() };
+            rig.update(0, &[a]);
+            rig.update(3_000, &[a]);
+            let mut ball = at(to);
+            let mut seen = ball;
+            for k in 0..400u32 {
+                if k % every == 0 {
+                    seen = ball;
+                }
+                rig.follow.target = seen;
+                rig.follow.ball = Some(seen);
+                rig.follow.step(0.001, rig.decay_1ms);
+                check_follow_tick(&mut rig, &format!("{} {aspect} tick {k}", p.name()));
+                ball[0] = (ball[0] + vel[0] * 0.001).clamp(0.02, 0.50);
+                ball[1] = (ball[1] + vel[1] * 0.001).clamp(0.02, 1.05);
+            }
+        }
+    }
+
+    /// REQ-CAM-005 / #456: a drain re-target from a ball at the flippers to
+    /// a ball near the top, which then drifts (up at 1 m/s, or diagonally)
+    /// and is seen every 17 ms (so each frame's travel arrives at one
+    /// tick), every 5 ms or every tick. On every following preset at 16:9
+    /// and 9:16: every tick satisfies `check_follow_tick`; after the first
+    /// two frames every
+    /// 17-tick frame moves in total at most
+    /// `17 · CAP_PER_TICK + debt_end − debt_start` (2.86 % of the frame
+    /// height plus the change of debt); and the budget split and the
+    /// over-allowance branch are both exercised.
+    #[test]
+    fn req_cam_005_drain_retarget_ticks() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let (mut extremes, mut split) = (0usize, 0usize);
+        for p in [
+            CameraPreset::FlipperZone,
+            CameraPreset::FollowClose,
+            CameraPreset::FollowWide,
+        ] {
+            for aspect in [16.0f32 / 9.0, 9.0 / 16.0] {
+                let low = BallState {
+                    position_m: [0.22, 0.10, 0.0135],
+                    ..BallState::default()
+                };
+                let mut rig = CameraRig::new(f, p, aspect);
+                rig.update(0, &[low]);
+                rig.update(3_000, &[low]);
+                for (every, drift) in [
+                    (17u32, [0.0, 1.0]),
+                    (1, [0.0, 1.0]),
+                    (1, [0.6, 0.3]),
+                    (5, [-0.6, 0.6]),
+                ] {
+                    let mut rig = rig.clone();
+                    let mut ball: V3 = [0.05, 0.80, 0.0135];
+                    let mut seen = ball;
+                    let (mut frame_moved, mut debt_start) = (0.0f64, rig.move_debt);
+                    for k in 0..1700u32 {
+                        if k % every == 0 {
+                            seen = ball;
+                        }
+                        if k % 17 == 0 {
+                            if k >= 34 {
+                                let bound = 17.0 * CAP_PER_TICK + rig.move_debt - debt_start;
+                                assert!(
+                                    frame_moved <= bound * (1.0 + 1e-9),
+                                    "{} {aspect} frame ending at tick {k}: moved {frame_moved} > {bound}",
+                                    p.name()
+                                );
+                            }
+                            frame_moved = 0.0;
+                            debt_start = rig.move_debt;
+                        }
+                        rig.follow.target = seen;
+                        rig.follow.ball = Some(seen);
+                        rig.follow.step(0.001, rig.decay_1ms);
+                        let what = format!("{} {aspect} tick {k}", p.name());
+                        let o = check_follow_tick(&mut rig, &what);
+                        frame_moved += o.moved;
+                        extremes += usize::from(o.extreme);
+                        split += usize::from(o.split);
+                        ball[0] = (ball[0] + drift[0] * 0.001).clamp(0.02, 0.50);
+                        ball[1] = (ball[1] + drift[1] * 0.001).clamp(0.02, 1.05);
+                    }
+                }
+            }
+        }
+        assert!(extremes > 0, "no tick exercised the over-allowance branch");
+        assert!(split > 0, "no tick exercised the budget split");
+    }
+
+    /// REQ-CAM-005 (#456): the movement debt is bounded, repaid and cleared.
+    /// An extreme re-target (a move larger than one frame's cap) is not
+    /// owed; a debt of one frame's cap is repaid within
+    /// `MAX_MOVE_DEBT / CAP_PER_TICK` ticks (one 60 Hz frame) with the ball
+    /// held still; a preset or aspect change clears it.
+    #[test]
+    fn req_cam_005_move_debt_bounded_and_repaid() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let low = BallState {
+            position_m: [0.22, 0.10, 0.0135],
+            ..BallState::default()
+        };
+        let high = BallState {
+            position_m: [0.05, 1.0, 0.0135],
+            ..BallState::default()
+        };
+        let mut rig = CameraRig::new(f, CameraPreset::FlipperZone, 16.0 / 9.0);
+        rig.update(0, &[low]);
+        rig.update(3_000, &[low]);
+        let e0 = rig.follow_eye;
+        rig.update(3_001, &[high]);
+        let def = CameraPreset::FlipperZone.def().unwrap();
+        assert!(rig.eye_shift(def, e0, rig.follow_eye) > MAX_MOVE_DEBT);
+        assert_eq!(rig.move_debt, 0.0, "an extreme re-target is not owed");
+        rig.update(4_000, &[high]);
+        rig.move_debt = MAX_MOVE_DEBT;
+        let e0 = rig.follow_eye;
+        let ticks = (MAX_MOVE_DEBT / CAP_PER_TICK).ceil() as u64;
+        rig.update(4_000 + ticks - 1, &[high]);
+        assert!(rig.move_debt > 0.0);
+        assert_eq!(rig.follow_eye, e0, "the eye waits while in debt");
+        rig.update(4_000 + ticks, &[high]);
+        assert_eq!(rig.move_debt, 0.0);
+        rig.move_debt = 0.5 * MAX_MOVE_DEBT;
+        rig.set_aspect(9.0 / 16.0);
+        assert_eq!(rig.move_debt, 0.0);
+        rig.move_debt = 0.5 * MAX_MOVE_DEBT;
+        rig.set_preset(CameraPreset::FollowWide);
+        assert_eq!(rig.move_debt, 0.0);
+    }
+
+    proptest! {
+        /// REQ-CAM-005 (#456) sweep of `owed_debt`: in `0..=MAX_MOVE_DEBT`;
+        /// the excess over the allowance when the move fits one frame's cap,
+        /// zero for a larger or non-finite move and for a move within the
+        /// allowance; monotone in the move up to the frame cap.
+        #[test]
+        fn req_cam_005_owed_debt_sweep(
+            c in 0.0f64..0.1,
+            c2 in 0.0f64..0.1,
+            debt in 0.0f64..=MAX_MOVE_DEBT,
+        ) {
+            let a = CAP_PER_TICK - debt;
+            let d = owed_debt(c, a);
+            prop_assert!((0.0..=MAX_MOVE_DEBT).contains(&d));
+            if c > MAX_MOVE_DEBT {
+                prop_assert_eq!(d, 0.0);
+            } else {
+                prop_assert_eq!(d, (c - a).clamp(0.0, MAX_MOVE_DEBT));
+                if c2 <= MAX_MOVE_DEBT && c2 >= c {
+                    prop_assert!(owed_debt(c2, a) >= d);
+                }
+            }
+            if c <= a {
+                prop_assert_eq!(d, 0.0);
+            }
+            prop_assert_eq!(owed_debt(f64::NAN, a), 0.0);
+            prop_assert_eq!(owed_debt(f64::INFINITY, a), 0.0);
         }
     }
 

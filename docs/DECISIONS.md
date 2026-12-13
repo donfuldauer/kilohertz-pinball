@@ -17099,3 +17099,57 @@ Greybox, Sky Deck and Feature Lab have no exempt frame, so their checks are as s
 - Skipping the Apex recording or filtering out its second ball. Rejected: it hides the case.
 - Exempting a window of frames after an identity change, which would cover ticks 10642 and 10659. Rejected: it is not the recorded rule and the brief forbids it.
 - Changing the rig's product code. Rejected: it is outside the owned paths, and follow-up #456 (KP-195, M2 backlog) covers easing the re-target in `CameraRig`.
+
+## #118 KP-037 — Camera rig re-target absorbed from #456
+
+**Decision:** #118 absorbs follow-up #456 (KP-195). The fix is in the product code of `CameraRig` (`crates/pin_app/src/orchestrator/view/camera.rs`), not in the test rule. For this, the owned paths of #118 are extended to `camera.rs` and `crates/pin_app/tests/camera_spec_follow.rs`. This PR closes #456. This entry supersedes the "Open finding (fix round 3, reported, not covered)" paragraph of "#118 KP-037 — Camera replay test applies the recorded REQ-CAM-005 extreme-case rule"; the rest of that entry stands.
+
+The rig now gives the spring step and the in-frame correction one shared movement budget per 1 ms tick (`CameraRig::follow_tick`). Before, it applied the correction (`keep_ball_in_frame`) after a full capped spring step, with no cap of its own. The public API is unchanged.
+
+- **What is bounded.** A tick's move is the screen displacement (`screen_shift`, frame heights) from the eye at the start of the tick to the eye at its end. The bound is a leaky bucket. Each tick adds `CAP_PER_TICK` (0.028 × 60 per s × 1 ms). The tick's move is paid from it. A move the guarantee forces beyond the allowance becomes a movement debt (`move_debt`, at most `MAX_MOVE_DEBT`, one 60 Hz frame's cap, 0.028). The next ticks repay that debt before the spring may move the eye again. A tick's allowance is `A = CAP_PER_TICK − debt`.
+- **How the correction and the spring step share it.**
+  1. If `A > 0`: the spring step capped at `A`, then the guarantee. That is the tick if the guarantee leaves the eye alone or the two together stay within `A`. With no debt, this is the pre-#456 behaviour bit for bit.
+  2. Otherwise the correction alone (`ec`, the guarantee applied at the tick's start) is measured. If it fits `A`, it is spent first and the spring step gets what is left (`budget_step`: the largest part of the step, with the guarantee re-applied, whose total move fits `A`; Follow Close spends it on the pan first, then the dolly, as `cap_step` does).
+  3. Otherwise the guarantee wins. The eye takes the smaller move of `ec` and the guaranteed spring step, and the excess becomes debt.
+- **The bound this gives.** Over `n` ticks the eye moves at most `n · CAP_PER_TICK + debt_end − debt_start`. A 60 Hz frame (16 or 17 ticks) therefore moves at most 2.86 % unless its corrections exceed the frame's budget, whatever the update interval. A ball that travelled for 17 ms but is seen at one tick (a 60 Hz feed) is corrected at that tick and paid for over the frame's other ticks. That was the failure at ticks 10642 and 10659: the correction stacked on a full capped step.
+- **When the guarantee overrides the cap.** Only when the frame's corrections exceed its budget. That happens only when the new tracked point is outside the kept area (NDC ±0.975) and either the tracked ball changed or the ball moved on screen faster than the cap. This is the extreme case of "Follow windows: the compromise", the same cases the replay classifier exempts.
+- **Re-target rule on a change of tracked ball (#456).** The follow point keeps its critically damped spring, which eases the target change over about 0.24 s. On the first tick after the change, the eye takes the minimal correction that puts the new ball on the kept-area edge, or the guaranteed spring step if that moves less. When that move is larger than one frame's cap by itself, it is not owed (`owed_debt`). Any frame containing it is extreme anyway, and repaying it would stall the camera; measured, a trial that carried that debt and always took the pure pan made the jump frame larger (0.2223 against 0.2047 at tick 34501 Flipper Zone 16:9). The spring then resumes, capped per tick, and every later frame is under the cap.
+- **No eased blend of the jump.** A REQ-CAM-006 style blend over up to 300 ms would let the new ball sit outside the frame for several frames, which violates "never let the tracked ball leave the frame". So the jump frame is bounded, not eased. It moves at most the minimal correction plus one frame's cap: `camera_spec_follow` checks "minimal pan + 3 %" against `frame_shift`.
+- A `dt = 0` update still applies the guarantee once (uncapped) and adds its move to the debt. A preset change, an aspect change and the closed-form settle of a gap longer than 4 000 ticks clear the debt.
+- **Exempt maxima of `camera_impl_replay`.** `MAX_EXEMPT_APEX_CIRCUIT` is tightened from 4 to 3, the measured per-view maximum with no margin. The exempt frames per view are unchanged: Flipper Zone 16:9 and Follow Wide 16:9 have 3 (Identity: ticks 10626, 34501, 54021), Follow Close 16:9 has 1 (54021) and Follow Close 9:16 has 1 (40227). The greybox, Sky Deck and Feature Lab maxima stay 0. The exemption path stays because the Identity jumps at 34501, 54021 and 10626 on Flipper Zone and Follow Wide at 16:9 still need it: there the guarantee legitimately wins.
+
+**Rationale:** REQ-CAM-005 asks for two things at once: "never let the tracked ball leave the frame" and "never move by more than 3 % of the frame height per frame at 60 Hz". Charging the correction to the same budget as the spring step honours both on every frame that is not an extreme case, and the guarantee is never softened. The debt carries a correction that arrives at one tick (because the feed is 60 Hz) across the frame's other ticks, so the frame-level bound holds per tick and does not depend on the update interval.
+
+Measured on the replays (shift in frame heights; before is HEAD 955103a, after is this change):
+
+| frame | before | after |
+|---|---|---|
+| Apex Follow Wide 16:9, tick 10642 (non-exempt) | 0.0321 (fail) | 0.0252 |
+| Apex Flipper Zone 16:9, tick 10659 (non-exempt) | 0.0335 (fail) | 0.0248 |
+| Apex Flipper Zone 16:9, tick 34501 (Identity) | 0.2047 | 0.2047 |
+| Apex Follow Wide 16:9, tick 34501 (Identity) | 0.0756 | 0.0756 |
+| Apex Follow Close 16:9, tick 54021 (Identity) | 0.0478 | 0.0279 |
+| Apex Follow Close 9:16, tick 40227 (Identity) | 0.0323 | 0.0266 |
+| Apex Follow Wide 16:9, tick 10626 (Identity) | 0.0187 | 0.0225 |
+
+Worst non-exempt shift per view:
+- Apex Flipper Zone 16:9: 0.0335 (10659) before, 0.0285 (32175) after.
+- Apex Follow Wide 16:9: 0.0321 (10642) before, 0.0285 (50919) after.
+- Every other view of every table is unchanged, at 0.0285 or below.
+
+Exempt frames are unchanged in number (Apex 3/1/3 at 16:9 and 0/1/0 at 9:16; 0 on the other tables). 100 % in frame and central 50 % ≥ 95 % hold on every view. The 0.2047 jump at tick 34501 is the same as before because it is the minimal move that keeps the new ball in frame. The re-target is still smoother than before: the frames after it are now bounded by 2.86 % (they reached 3.35 %), and two Follow Close re-targets drop below the 3 % limit.
+
+Frame-rate independence:
+- `req_cam_005_frame_rate_independent`, `req_cam_005_prop_random_step_splits` and the new `req_cam_005_retarget_frame_rate_independent` (1 ms against 16/17 ms updates over a drain, within 1e-4) pass.
+- The lib tests `req_cam_005_rig_split_invariant` and `req_cam_005_teleport_one_vs_two_ms_updates_bit_equal` (bit-equal) pass.
+
+The synthetic sweep `req_cam_005_retarget_slow_outward_drift_at_edge` fails on the pre-#456 rig: non-extreme Flipper Zone 16:9 frames reached 0.0355. It passes now.
+
+**Alternatives:**
+- Widening the test rule to exempt the frames right after a re-target. Rejected: round 3 and the Orchestrator chose to fix the product code, and the frames are not extreme.
+- Raising the 0.03 limit. Rejected: it is the SPEC number.
+- Softening the in-frame guarantee (a capped correction that lets the ball leave the frame for a few frames). Rejected: REQ-CAM-005 says never.
+- An eased REQ-CAM-006 style blend of the follow point after an identity change. Rejected: the ball would be out of frame during the blend, and the spring already eases the follow point.
+- A per-tick budget without debt (the correction first, then the spring with what is left, within `CAP_PER_TICK`). Tried first and rejected: a 60 Hz feed delivers 17 ms of ball travel at one tick, so that tick's correction exceeded the per-tick cap and was uncapped, and frames still reached 0.034 on the synthetic sweep.
+- Carrying the debt of a jump larger than a frame's cap, and always taking the pure pan on such a tick. Rejected: it stalls the spring, and that trial measured a larger jump frame (0.2223 against 0.2047 at tick 34501; not owing it but still always taking the pure pan gave 0.2061, hence the choice of the smaller move).
+- A per-update budget (`dt × CAP_PER_TICK`). Rejected: it breaks the bit-equal split invariance that REQ-CAM-005's "result does not depend on frame rate" tests assert.

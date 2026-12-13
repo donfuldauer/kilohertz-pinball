@@ -22,7 +22,9 @@
 //! [`classify_frame`] from the snapshots alone, counted, bounded per table
 //! and never allowed to follow each other for more than
 //! [`MAX_EXEMPT_RUN`] frames (DECISIONS.md "#118 KP-037 — Camera replay
-//! test applies the recorded REQ-CAM-005 extreme-case rule").
+//! test applies the recorded REQ-CAM-005 extreme-case rule"; the rig's
+//! per-tick budget that keeps every other frame under the cap is
+//! "#118 KP-037 — Camera rig re-target absorbed from #456").
 
 #[path = "profiler_support/mod.rs"]
 mod profiler_support;
@@ -660,14 +662,17 @@ fn check_preset(
 /// 0 exempt frames on every view).
 const MAX_EXEMPT_GREYBOX: u32 = 0;
 
-/// Most exempt frames per preset and aspect on Apex Circuit: 4, the
-/// number of distinct tracked-ball identity changes that put the new
-/// lowest ball outside the kept area of at least one view in the
-/// (deterministic, R3) recording: ticks 10626, 34501, 40227 and 54021,
-/// all with two balls on the table after a scheduled injection or a
-/// relaunch. A single view saw at most 3 of them (Flipper Zone and Follow
-/// Wide at 16:9); the bound lets one view see every one, and no more.
-const MAX_EXEMPT_APEX_CIRCUIT: u32 = 4;
+/// Most exempt frames per preset and aspect on Apex Circuit: 3, the
+/// measured count of the views that see the most (Flipper Zone and Follow
+/// Wide at 16:9: the Identity re-targets at ticks 10626, 34501 and 54021;
+/// Follow Close sees one, 54021 at 16:9 and 40227 at 9:16; Flipper Zone
+/// and Follow Wide at 9:16 none) in the deterministic (R3) recording, with
+/// no margin. Tightened from 4 (one view seeing all four distinct
+/// re-targets) after the rig's per-tick budget (#456) and re-measured
+/// (DECISIONS.md "#118 KP-037 — Camera rig re-target absorbed from
+/// #456"). The Identity frames stay exempt where the hard guarantee wins:
+/// the new lowest ball is outside the previous camera's kept area.
+const MAX_EXEMPT_APEX_CIRCUIT: u32 = 3;
 
 /// Most exempt frames per preset and aspect on Sky Deck: 0 (measured: 0
 /// on every view).

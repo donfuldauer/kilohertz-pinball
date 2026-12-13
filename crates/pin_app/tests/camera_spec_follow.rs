@@ -676,3 +676,332 @@ proptest! {
         prop_assert!(d <= 1e-4, "{:?} dt {} steps {:?}: {}", p, dt, steps, d);
     }
 }
+
+// ------------------------------------------- re-target (#456, REQ-CAM-005)
+
+/// REQ-CAM-005: the per-frame limit (3 % of the frame height at 60 Hz).
+const RETARGET_SHIFT_LIMIT: f64 = 0.03;
+
+/// REQ-CAM-005 kept area of the rig's hard guarantee (NDC; mirrors
+/// `BALL_GUARANTEE_NDC` of `crates/pin_app/src/orchestrator/view/camera.rs`).
+const RETARGET_KEPT_NDC: f64 = 0.975;
+
+/// The rig's design cap (frame heights per second; mirrors
+/// `CAP_FRAME_HEIGHTS_PER_S` = 0.028 × 60 of `camera.rs`).
+const RETARGET_CAP_PER_S: f64 = 0.028 * 60.0;
+
+/// Tolerance of the f32 camera on NDC bounds.
+const NDC_TOL: f64 = 1e-4;
+
+/// Following presets × the two aspects of the #456 deliverable.
+const RETARGET_ASPECTS: [(&str, f32); 2] = [("16:9", 16.0 / 9.0), ("9:16", 9.0 / 16.0)];
+
+/// Largest screen displacement (fraction of the frame height) of the
+/// playfield-plane points of a 61 × 61 grid over the plan grown by 0.6 m
+/// that are in frame in both cameras: the `frame_shift` of
+/// `camera_impl_replay.rs` (half the largest NDC displacement, in
+/// frame-height units).
+fn frame_shift(f: &MachineFrame, a: &PbrCamera, b: &PbrCamera) -> f64 {
+    let aspect = f64::from(a.aspect);
+    let (lo, hi) = (f.plan.0.map(f64::from), f.plan.1.map(f64::from));
+    let mut worst = 0.0f64;
+    for i in 0..=60 {
+        for j in 0..=60 {
+            let x = lo[0] - 0.6 + (hi[0] - lo[0] + 1.2) * f64::from(i) / 60.0;
+            let y = lo[1] - 0.6 + (hi[1] - lo[1] + 1.2) * f64::from(j) / 60.0;
+            let p = room(f, [x, y, 0.0]);
+            let inf = |n: &[f64; 2]| n[0].abs() <= 1.0 && n[1].abs() <= 1.0;
+            if let (Some(na), Some(nb)) = (ndc(a, p), ndc(b, p))
+                && inf(&na)
+                && inf(&nb)
+            {
+                let dx = (nb[0] - na[0]) * aspect;
+                let dy = nb[1] - na[1];
+                worst = worst.max(0.5 * (dx * dx + dy * dy).sqrt());
+            }
+        }
+    }
+    worst
+}
+
+/// `cam` panned parallel to its image plane by the smallest amount that
+/// brings room point `p` inside NDC ±[`RETARGET_KEPT_NDC`] (the minimal
+/// correction of the hard guarantee), or `None` when `p` is behind the eye.
+fn minimal_pan(cam: &PbrCamera, p: [f64; 3]) -> Option<PbrCamera> {
+    let v = apply(&cam.view, p);
+    let w = -v[2];
+    if w <= 1e-6 {
+        return None;
+    }
+    let n = ndc(cam, p)?;
+    let mut out = *cam;
+    for (k, scale) in [
+        (0usize, f64::from(cam.proj[0][0])),
+        (1, f64::from(cam.proj[1][1])),
+    ] {
+        if n[k].abs() > RETARGET_KEPT_NDC {
+            let excess = (n[k] - RETARGET_KEPT_NDC * n[k].signum()) * w / scale;
+            out.view[3][k] = (f64::from(out.view[3][k]) - excess) as f32;
+        }
+    }
+    Some(out)
+}
+
+/// max(|NDC x|, |NDC y|) of `p` under `cam` (infinite when behind).
+fn ndc_max(cam: &PbrCamera, p: [f64; 3]) -> f64 {
+    ndc(cam, p).map_or(f64::INFINITY, |n| n[0].abs().max(n[1].abs()))
+}
+
+/// A re-target scenario: the far ball's start (fractions of the plan width
+/// and length) and its drift after the drain (m/s).
+#[derive(Clone, Copy, Debug)]
+struct Scenario {
+    far: [f32; 2],
+    drift: [f32; 2],
+}
+
+/// The drain to a static ball near the top.
+const DRAIN: Scenario = Scenario {
+    far: [0.55, 0.85],
+    drift: [0.0, 0.0],
+};
+
+/// The balls of the re-target scenario `sc` at `tick` (`t0` is the drain):
+/// a ball at the flippers and the far ball before, the far ball alone after;
+/// it drifts at `sc.drift` m/s from `t0` on (clamped 2 cm inside the plan).
+fn retarget_balls(f: &MachineFrame, tick: u64, t0: u64, sc: Scenario) -> Vec<BallState> {
+    let drift = sc.drift;
+    let (lo, hi) = f.plan;
+    let (w, l) = (hi[0] - lo[0], hi[1] - lo[1]);
+    let flippers = ball_at(lo[0] + 0.45 * w, lo[1] + 0.08 * l);
+    let s = tick.saturating_sub(t0) as f32 * 0.001;
+    let far = ball_at(
+        (lo[0] + sc.far[0] * w + drift[0] * s).clamp(lo[0] + 0.02, hi[0] - 0.02),
+        (lo[1] + sc.far[1] * l + drift[1] * s).clamp(lo[1] + 0.02, hi[1] - 0.02),
+    );
+    if tick < t0 {
+        vec![flippers, far]
+    } else {
+        vec![far]
+    }
+}
+
+/// Per-frame result of the re-target check.
+struct RetargetStats {
+    extreme: u32,
+    /// Non-extreme frames whose new tracked point was outside the previous
+    /// camera's kept area: the guarantee had to move the eye within the
+    /// cap.
+    edge: u32,
+    worst_nonextreme: f64,
+    worst_extreme: f64,
+}
+
+/// Runs the re-target scenario on `preset` at `aspect`: settled with both
+/// balls (tracking the one at the flippers) for 3 s, the flipper ball
+/// drains at `t0 = 3000`, then 1.5 s of 60 Hz frames (alternating 16 and
+/// 17 ms). Asserts, per frame (REQ-CAM-005, #456):
+/// - the tracked (lowest) ball is inside NDC ±0.975 (the hard guarantee);
+/// - a frame is extreme only when the new tracked point is outside the
+///   previous camera's kept area AND it is a change of tracked ball (moved
+///   more than 0.1 m) or faster than the cap (screen travel under the
+///   previous camera above 0.028 × 60 × interval);
+/// - every other frame moves at most 3 %;
+/// - an extreme frame moves at most the minimal correction plus 3 % (the
+///   bound recorded in DECISIONS.md "#118 KP-037 — Camera rig re-target
+///   absorbed from #456"); the only change of tracked ball is the drain
+///   frame, so any later extreme frame must be a fast one.
+fn retarget_check(
+    f: &MachineFrame,
+    preset: CameraPreset,
+    aspect: f32,
+    sc: Scenario,
+    what: &str,
+) -> RetargetStats {
+    let t0 = 3000u64;
+    let mut rig = CameraRig::new(copy_frame(f), preset, aspect);
+    rig.update(0, &retarget_balls(f, 0, t0, sc));
+    let mut t = 0u64;
+    while t < t0 - 16 {
+        t += 16;
+        rig.update(t, &retarget_balls(f, t, t0, sc));
+    }
+    let mut prev_cam = rig.camera();
+    let mut prev_ball = p64(lowest(&retarget_balls(f, t, t0, sc)).position_m);
+    let mut stats = RetargetStats {
+        extreme: 0,
+        edge: 0,
+        worst_nonextreme: 0.0,
+        worst_extreme: 0.0,
+    };
+    let mut k = 0u32;
+    while t < t0 + 1500 {
+        let dt = if k.is_multiple_of(2) { 16 } else { 17 };
+        let next = t + dt;
+        let balls = retarget_balls(f, next.max(t0), t0, sc);
+        let next = next.max(t0);
+        rig.update(next, &balls);
+        let cam = rig.camera();
+        let ball = p64(lowest(&balls).position_m);
+        let br = room(f, ball);
+        let interval = (next - t) as f64 * 0.001;
+        // Hard guarantee on every frame.
+        let m = ndc_max(&cam, br);
+        assert!(
+            m <= RETARGET_KEPT_NDC + NDC_TOL,
+            "{what} t {next}: tracked ball at NDC max {m} (> {RETARGET_KEPT_NDC})"
+        );
+        let shift = frame_shift(f, &prev_cam, &cam);
+        let outside = ndc_max(&prev_cam, br) > RETARGET_KEPT_NDC;
+        let identity = dist(prev_ball, ball) > 0.1;
+        let travel = match (ndc(&prev_cam, room(f, prev_ball)), ndc(&prev_cam, br)) {
+            (Some(a), Some(b)) => {
+                let dx = (b[0] - a[0]) * f64::from(aspect);
+                0.5 * (dx * dx + (b[1] - a[1]).powi(2)).sqrt()
+            }
+            _ => f64::INFINITY,
+        };
+        let fast = travel > RETARGET_CAP_PER_S * interval;
+        if outside && (identity || fast) {
+            stats.extreme += 1;
+            stats.worst_extreme = stats.worst_extreme.max(shift);
+            let pan =
+                minimal_pan(&prev_cam, br).map_or(f64::INFINITY, |c| frame_shift(f, &prev_cam, &c));
+            assert!(
+                shift <= pan + RETARGET_SHIFT_LIMIT,
+                "{what} t {next}: extreme frame moved {shift}, more than the minimal correction {pan} + 3 %"
+            );
+            assert!(
+                fast || next <= t0 + 17,
+                "{what} t {next}: a change of tracked ball other than the drain"
+            );
+        } else {
+            stats.edge += u32::from(outside);
+            stats.worst_nonextreme = stats.worst_nonextreme.max(shift);
+            assert!(
+                shift <= RETARGET_SHIFT_LIMIT,
+                "{what} t {next}: non-extreme frame moved {shift} (> 3 %); ball NDC under the previous camera {:?}, travel {travel}",
+                ndc(&prev_cam, br)
+            );
+        }
+        prev_cam = cam;
+        prev_ball = ball;
+        t = next;
+        k += 1;
+    }
+    println!(
+        "RETARGET {what}: extreme={} edge={} worst_extreme={:.4} worst_nonextreme={:.4}",
+        stats.extreme, stats.edge, stats.worst_extreme, stats.worst_nonextreme
+    );
+    stats
+}
+
+/// REQ-CAM-005, #456 (KP-195): the tracked ball at the flippers drains and
+/// the other ball, near the top, becomes the lowest. On every table, every
+/// following preset and at 16:9 and 9:16: the new tracked ball is inside
+/// NDC ±0.975 on every frame; no non-extreme frame moves more than 3 %;
+/// the drain frame, when the far ball is outside the kept area, moves at
+/// most the minimal correction plus 3 %; and some case exercises that
+/// extreme frame.
+#[test]
+fn req_cam_005_retarget_drain_to_far_ball() {
+    let mut extremes = 0;
+    for name in TABLES {
+        let f = table_frame(name);
+        for p in FOLLOWING {
+            for (an, a) in RETARGET_ASPECTS {
+                let s = retarget_check(&f, p, a, DRAIN, &format!("{name} {p:?} {an} drain"));
+                extremes += s.extreme;
+            }
+        }
+    }
+    assert!(extremes > 0, "no case exercised the extreme re-target");
+}
+
+/// REQ-CAM-005, #456: after the drain re-target leaves the far ball at or
+/// near the edge of the kept area, the ball drifts outward (up the table,
+/// and up and to either side, 0.25 to 1 m/s), the case of the recorded
+/// frames that moved 3.2 % and 3.35 % before #456 (the in-frame correction
+/// stacked on a full capped spring step; with the pre-#456 rig this sweep
+/// has non-extreme Flipper Zone 16:9 frames of up to 3.54 %). Frames where
+/// the ball outran the cap on screen are extreme (fast) by the recorded
+/// rule. On the grey box and Apex Circuit, every following preset and at
+/// 16:9 and 9:16, the in-frame
+/// correction and the spring step share the cap: every non-extreme frame
+/// moves at most 3 % and the ball stays inside NDC ±0.975. The sweep
+/// exercises the guarantee on non-extreme frames (the ball outside the
+/// previous camera's kept area without being a new or a fast ball).
+#[test]
+fn req_cam_005_retarget_slow_outward_drift_at_edge() {
+    let mut edge = 0;
+    for name in ["greybox", "apex_circuit"] {
+        let f = table_frame(name);
+        for p in FOLLOWING {
+            for (an, a) in RETARGET_ASPECTS {
+                for far in [
+                    [0.55f32, 0.85],
+                    [0.1, 0.85],
+                    [0.9, 0.85],
+                    [0.3, 0.7],
+                    [0.5, 0.55],
+                ] {
+                    for drift in [
+                        [0.15f32, 0.2],
+                        [0.0, 0.5],
+                        [0.0, 1.0],
+                        [0.4, 0.9],
+                        [-0.4, 0.9],
+                    ] {
+                        let sc = Scenario { far, drift };
+                        let s = retarget_check(&f, p, a, sc, &format!("{name} {p:?} {an} {sc:?}"));
+                        edge += s.edge;
+                    }
+                }
+            }
+        }
+    }
+    assert!(
+        edge > 0,
+        "no frame exercised the guarantee without an extreme"
+    );
+}
+
+/// REQ-CAM-005 frame-rate independence over the #456 re-target: the same
+/// held balls (both, then the far ball alone after the drain) fed at 1 ms
+/// steps and at 60 Hz (alternating 16 and 17 ms) give the same camera at
+/// every 60 Hz sample within 1e-4 (the tolerance of
+/// `req_cam_005_frame_rate_independent`), for every following preset at
+/// 16:9 and 9:16, on the grey box and Apex Circuit.
+#[test]
+fn req_cam_005_retarget_frame_rate_independent() {
+    for name in ["greybox", "apex_circuit"] {
+        let f = table_frame(name);
+        let t0 = 3000u64;
+        for p in FOLLOWING {
+            for (an, a) in RETARGET_ASPECTS {
+                let mut fine = CameraRig::new(copy_frame(&f), p, a);
+                fine.update(0, &retarget_balls(&f, 0, t0, DRAIN));
+                advance(&mut fine, 0, t0 - 1, 1, &retarget_balls(&f, 0, t0, DRAIN));
+                let mut coarse = fine.clone();
+                let after = retarget_balls(&f, t0, t0, DRAIN);
+                let (mut tf, mut tc) = (t0 - 1, t0 - 1);
+                let mut k = 0u32;
+                while tc < t0 + 1000 {
+                    let next = tc + if k.is_multiple_of(2) { 16 } else { 17 };
+                    coarse.update(next, &after);
+                    while tf < next {
+                        tf += 1;
+                        fine.update(tf, &after);
+                    }
+                    let d = cam_diff(&fine.camera(), &coarse.camera());
+                    assert!(
+                        d <= 1e-4,
+                        "{name} {p:?} {an} t {next}: 60 Hz vs 1 ms updates differ by {d}"
+                    );
+                    tc = next;
+                    k += 1;
+                }
+            }
+        }
+    }
+}
