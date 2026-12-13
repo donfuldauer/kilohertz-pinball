@@ -2253,7 +2253,8 @@ fn render_thread(
     if menu.is_some() {
         match presenter.as_mut() {
             Some(Presenter::Table(ctx, s)) => {
-                if let Some(o) = crate::ui::menu_overlay_for(ctx, s.playfield_format()) {
+                if let Some(mut o) = crate::ui::menu_overlay_for(ctx, s.playfield_format()) {
+                    o.attach_table(table.clone());
                     s.set_menu_overlay(o);
                 }
             }
@@ -2359,9 +2360,10 @@ fn render_thread(
                     match &mut np {
                         Presenter::Table(ctx, s) => {
                             if menu.is_some()
-                                && let Some(o) =
+                                && let Some(mut o) =
                                     crate::ui::menu_overlay_for(ctx, s.playfield_format())
                             {
+                                o.attach_table(table.clone());
                                 s.set_menu_overlay(o);
                             }
                             if let Some(state) = last_menu.clone() {

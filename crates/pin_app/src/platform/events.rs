@@ -527,15 +527,28 @@ impl EventForwarder {
         true
     }
 
-    /// With an open menu: handles the rescan key / button (a non-repeat
+    /// With an open menu, I toggles the apron reader. For rescan a non-repeat
     /// press applies [`MenuInput::Rescan`]; releases and repeats are
-    /// swallowed). `true` when `event` was such an event and the menu is
+    /// swallowed. `true` when `event` was such an event and the menu is
     /// open; with the menu closed (or no menu) nothing is consumed.
-    fn menu_rescan(&mut self, event: &Event) -> bool {
+    fn menu_shortcut(&mut self, event: &Event) -> bool {
         let Some(menu) = self.menu.as_mut().filter(|m| m.is_open()) else {
             return false;
         };
+        let mut action = MenuInput::Rescan;
         let press = match *event {
+            Event::KeyDown {
+                scancode: Some(sdl3::keyboard::Scancode::I),
+                repeat,
+                ..
+            } => {
+                action = MenuInput::Apron;
+                !repeat
+            }
+            Event::KeyUp {
+                scancode: Some(sdl3::keyboard::Scancode::I),
+                ..
+            } => false,
             Event::KeyDown {
                 scancode: Some(sc),
                 repeat,
@@ -558,7 +571,7 @@ impl EventForwarder {
         };
         if press {
             let (input, stats) = (&mut self.input, &mut self.stats);
-            menu.apply(MenuInput::Rescan, event.get_timestamp(), &mut |e| {
+            menu.apply(action, event.get_timestamp(), &mut |e| {
                 Self::push_input(input, stats, e);
             });
         }
@@ -673,7 +686,7 @@ impl EventForwarder {
     /// ring rejected them: dropped, or a release retained for a retry).
     pub fn forward(&mut self, event: &Event) -> Translated {
         self.input.retry(&mut self.stats);
-        if self.menu_toggle(event) || self.menu_rescan(event) {
+        if self.menu_toggle(event) || self.menu_shortcut(event) {
             return Translated::Ignored;
         }
         let t = translate(event);
@@ -1877,6 +1890,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn apron_reader_is_modal_and_esc_resumes_without_camera_change() {
+        let dir = scratch("apron_reader");
+        let (itx, mut irx) = channel(16);
+        let (wtx, _wrx) = channel(4);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.set_menu(MenuController::load(dir.join("config.toml")).0);
+        let camera = f.menu().unwrap().effective_camera();
+        for (ts, sc) in [(1, Scancode::Escape), (3, Scancode::I)] {
+            f.forward(&key(true, sc, ts, false));
+            f.forward(&key(true, sc, ts, true));
+            f.forward(&key(false, sc, ts + 1, false));
+        }
+        assert!(f.menu().unwrap().menu().reading_apron);
+        f.forward(&key(true, Scancode::Escape, 5, false));
+        let menu = f.menu().unwrap();
+        assert!(!menu.is_open());
+        assert!(!menu.menu().reading_apron);
+        assert_eq!(menu.effective_camera(), camera);
+        assert!(irx.pop().is_none());
     }
 
     /// SPEC §4 4.4 (table browser), REQ-LAT-003, #246 / PR #197 thread

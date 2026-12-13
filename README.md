@@ -130,6 +130,12 @@ Safari 16.4+. Adapter and driver support also matter.
   Stop the server when finished. Plain HTTP on a LAN address lacks secure
   context features such as WebGPU and AudioWorklet.
 
+### Reading the apron in the native app
+
+With a table loaded, press **Esc** to open the menu, then **I** for **Rules & pricing**.
+The enlarged prints match the cards under the glass, including custom table artwork.
+Press **I** again for the menu or **Esc** to return to the game with the same camera.
+
 ## Building and testing
 
 Prerequisites: Rust 1.97.0 (the version CI pins; see `versions.toml`; the workspace `rust-version` is 1.97), CMake and a C toolchain (SDL3 is built from source). On Linux install the SDL3 build headers and, for GPU tests, a Vulkan software driver and Xvfb:

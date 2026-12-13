@@ -549,6 +549,8 @@ impl SettingChange {
 pub enum MenuInput {
     /// `Esc` / controller menu button: open or close.
     Toggle,
+    /// Show the printed cards from the current table, or return to the menu.
+    Apron,
     /// Focus up.
     Up,
     /// Focus down.
@@ -710,6 +712,7 @@ pub fn default_profile_choices() -> Vec<String> {
 #[derive(Clone, Debug)]
 pub struct MenuState {
     open: bool,
+    pub(crate) reading_apron: bool,
     panel: Panel,
     /// Focused row per panel (0 = tab bar).
     focus: [usize; 3],
@@ -764,6 +767,7 @@ impl MenuState {
         config.sanitize(&mut Vec::new());
         MenuState {
             open: false,
+            reading_apron: false,
             panel: Panel::Tables,
             focus: [0; 3],
             tables: Vec::new(),
@@ -1024,6 +1028,7 @@ impl MenuState {
     pub fn close(&mut self) {
         if self.open {
             self.open = false;
+            self.reading_apron = false;
             self.commands.push(UiCommand::MenuClosed);
         }
     }
@@ -1190,8 +1195,18 @@ impl MenuState {
         if !self.open {
             return;
         }
+        if self.reading_apron {
+            if matches!(
+                input,
+                MenuInput::Back | MenuInput::Apron | MenuInput::Select
+            ) {
+                self.reading_apron = false;
+            }
+            return;
+        }
         self.acknowledge_load();
         match input {
+            MenuInput::Apron => self.reading_apron = true,
             MenuInput::Toggle => {}
             MenuInput::Up => self.move_focus(-1),
             MenuInput::Down => self.move_focus(1),
