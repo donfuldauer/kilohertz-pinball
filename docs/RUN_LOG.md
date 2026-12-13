@@ -1423,3 +1423,15 @@ Subphase (PLAN.md, now `docs/SPEC.md`).
 | 33-web-ci | #185 KP-091 | Implementer | Codex | 1 | in progress | 41 workflow assertions passed | Browser jobs include comparison with native reference images. Hosted runs pending. |
 | 15-acceptance | #125 KP-044 | Implementer | Codex | 1 | in progress | 18 generator tests passed | Regenerate at the final decision log and queue revision. |
 | 33-web-ci | #187 KP-093 | Implementer | Codex | 1 | in progress | 23 documentation and release checks passed | Local play, portable rules and device acceptance documented. |
+| 14-tables | #118, #456 | Orchestrator | Codex | 1 | merged | PR #457 merged at e0559f7c | P6 runner hold on main 49126436301 for an unacquired macOS core runner. Re-run requested. |
+| 20-backlog | #277 KP-128 | Implementer | Codex | 1 | in progress | 21 ms stroke, 102/102 contacts, 100 mechanism games, replay ×10 | Native 10k replay moved from 25097c21c2c3adc1 to c34b0afde2d95995. Rigs now measure torque through the stroke. |
+| 20-backlog | #443 KP-189 | Investigator | Codex | 1 | in progress | Feature Lab return and orbit reproducers | Increased clearance for paired balls. Long-run tests continue with #277. |
+| 14-tables | #123 KP-042 | Fixer | Codex | 2 | tested | 12 Wasm tests passed | CI 49133030584 surfaced nine missing save fields in the round-trip test. |
+| 20-backlog | #265 KP-123 | Implementer | Codex | 1 | in progress | WARP profiler build passed, both browser backends passed wasm clippy | Runs 49132310153 and 49132314651 for WARP. Spike workspace lock mismatch under repair. |
+| 20-backlog | #217 KP-103 | Implementer | Codex | 1 | in progress | CR-018, independent leg-setting bounds | Carry pitch and roll into cabinet floor placement. |
+| 20-backlog | #410, #416, #428, #444 | Implementer | Codex | 1 | in progress | Custom framing, cut history, held buttons and PiP selection | Corrected the custom-camera decimal writer after exercising live configuration. |
+| 20-backlog | #420 KP-179 | Implementer | Codex | 1 | in progress | Integrated bundle fonts and persisted rule values | Reapply on renderer changes. |
+| Wave 5 | #12 | Implementer | Codex | 1 | tested | CR-019, bridge and protocol checks | Version 2 session boundaries are opt-in, with version 1 the default. |
+| Wave 5 | #14 | Implementer | Codex | 1 | in progress | Depth-tested shutter coverage | Verify occlusion on native and browser paths. |
+| 15-acceptance | #124 KP-043 | Implementer | Codex | 1 | in progress | Greybox contact attenuation 28.5%, 34.9%, 30.3% in three views on lavapipe | Also measure apron print contrast, deck projection and glare. |
+| 15-acceptance | #153 KP-064 | Fixer | Codex | 1 | tested | Clean spec_ci suite 211/211 | Coverage partition for feel_mechs and GPU serialization for camera and display tests. |
