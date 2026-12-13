@@ -655,6 +655,7 @@ fn apex_bundle_dir() -> std::path::PathBuf {
         seed: 0,
     };
     pin_assetgen::generate_kit(&meta, &dir).expect("apex placeholder kit");
+    pin_assetgen::media::write_scene_media(&base, &dir).expect("apex display media");
     dir
 }
 
