@@ -93,6 +93,25 @@ async function desktop(page,mode) {
   await poll(page,s=>s.audio==='worklet','audio unlock');
   await page.screenshot({path:'target/'+mode+'.png'});
   await page.click('#menu');
+  await page.click('#cards');
+  const cards=await page.locator('#prints canvas').evaluateAll(nodes=>nodes.map(canvas=>{
+    const {width,height}=canvas;
+    const data=canvas.getContext('2d').getImageData(0,0,width,height).data;
+    let darkest=255,lightest=0;
+    for(let i=0;i<data.length;i+=4) {
+      darkest=Math.min(darkest,data[i]);
+      lightest=Math.max(lightest,data[i]);
+    }
+    return width>1&&height>1&&lightest-darkest>32;
+  }));
+  assert.deepEqual(cards,[true,true],'both physical apron prints are readable in the menu');
+  assert.equal(await page.evaluate(()=>pinball.state().playing),false);
+  await page.screenshot({path:'target/'+mode+'-cards.png'});
+  await page.keyboard.press('Escape');
+  await poll(page,s=>s.playing,'return from cards');
+  await page.keyboard.press('i');
+  await page.click('#leave-reader');
+  await page.click('#menu');
   await page.selectOption('#quality',{index:0});
   await page.selectOption('#preset',{index:2});
   await page.check('#pip');

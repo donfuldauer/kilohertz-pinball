@@ -128,6 +128,27 @@ impl BrowserGame {
         Ok(title)
     }
 
+    /// Width and height of each physical apron print. Absent art has size zero.
+    pub fn card_sizes(&self) -> Vec<u32> {
+        let Some(visuals) = self.renderer.visuals() else {
+            return vec![0; 4];
+        };
+        visuals
+            .apron_cards()
+            .into_iter()
+            .flat_map(|image| image.map_or([0, 0], |im| [im.width, im.height]))
+            .collect()
+    }
+
+    /// Already decoded art. No archive paths or URLs cross the JS boundary.
+    pub fn card_rgba(&self, index: usize) -> Vec<u8> {
+        self.renderer
+            .visuals()
+            .and_then(|v| v.apron_cards().get(index).copied().flatten())
+            .map(|im| im.rgba8.to_vec())
+            .unwrap_or_default()
+    }
+
     pub fn visible(&mut self, visible: bool, time: f64) {
         if let Some(t) = &mut self.table {
             t.timing.set_visible(visible, time);

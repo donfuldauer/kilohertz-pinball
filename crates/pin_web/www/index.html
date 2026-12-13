@@ -57,6 +57,7 @@
       <button id="open">Load bundle…</button>
       <small>Choose or drop a local table file up to 32 MiB. It stays on this device.</small>
     </fieldset>
+    <button id="cards" aria-haspopup="dialog" hidden>Read apron cards <kbd>I</kbd></button>
     <fieldset><legend>Display</legend>
       <label>Camera <select id="preset"></select></label>
       <label>Quality <select id="quality"><option>Low</option><option>Medium</option><option>High</option></select></label>
@@ -69,6 +70,13 @@
       <small id="keys"></small>
     </fieldset>
     <div class="dialog-footer"><button id="newgame">Restart table</button><button id="resume">Resume</button></div>
+  </dialog>
+  <dialog id="reader" aria-labelledby="cards-title">
+    <div class="dialog-header">
+      <h2 id="cards-title">Apron cards</h2>
+      <button id="leave-reader" autofocus>Back to game</button>
+    </div>
+    <div id="prints"></div>
   </dialog>
 </body>
 </html>

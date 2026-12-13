@@ -6,7 +6,7 @@ const $=id=>document.getElementById(id);
 const params=new URLSearchParams(location.search);
 const mobile=matchMedia('(pointer:coarse)').matches;
 const config=preferences(()=>localStorage,standardPad,mobile);
-const dialog=$('settings');
+const dialog=$('settings'),reader=$('reader');
 let canvas=$('view'), game, memory, bundle, glue, frame=0, sequence=0, active=false;
 let warned=false, generation=0, recovering=false, overlay=false, playback=false, wake, fault=false;
 let width=1,height=1, scale=1, unlocked=false, loading=true, mode, loadMs=0, lastError='';
@@ -21,7 +21,7 @@ function message(text){
   $('banner').querySelector('span').textContent=text;
   $('banner').hidden=!text;
 }
-function paused(){return loading||recovering||playback||document.hidden||dialog.open||overlay||fault;}
+function paused(){return loading||recovering||playback||document.hidden||dialog.open||reader.open||overlay||fault;}
 function update(){
   $('start').hidden=loading||active||overlay||!game||fault;
   $('pads').hidden=!active||paused()||!config.touch;
@@ -97,7 +97,7 @@ function failure(error){
   if(!fault){fault=true;message(String(error));sync();}
 }
 function toggleOverlay(){
-  if(!game||playback||dialog.open) return;
+  if(!game||playback||dialog.open||reader.open) return;
   overlay=!overlay;
   if(overlay) game.event('focus','',true,0,0,0,false);
   sync();
@@ -156,6 +156,7 @@ function load(data){
   active=false;
   fault=false;
   warned=false;
+  $('cards').hidden=!game.card_sizes().some(Boolean);
   $('title').textContent=title;
   document.title=title+' · Kilohertz Pinball';
   save();
@@ -170,6 +171,7 @@ async function included(id){
 async function choose(id,file){
   if(!game||playback||recovering)return;
   if(dialog.open)dialog.close();
+  if(reader.open)reader.close();
   const ticket=++sequence;
   loading=true;
   overlay=false;
@@ -270,6 +272,37 @@ for(const [name,defaultButton] of Object.entries(standardPad)){
 }
 $('open').onclick=()=>{dialog.close();$('file').click();};
 $('file').onchange=e=>{const f=e.target.files[0];e.target.value='';if(f)choose(null,f);};
+function readCards() {
+  if(!game||playback||loading||recovering||overlay||reader.open||$('cards').hidden)return;
+  const sizes=game.card_sizes();
+  const prints=$('prints');
+  prints.replaceChildren();
+  for(const [i,label] of ['Scoring and credits','Instructions'].entries()){
+    const w=sizes[2*i],h=sizes[2*i+1];
+    if(!w||!h)continue;
+    const figure=document.createElement('figure');
+    const caption=document.createElement('figcaption');
+    caption.textContent=label;
+    const print=document.createElement('canvas');
+    print.width=w;print.height=h;
+    print.setAttribute('role','img');
+    print.setAttribute('aria-label',label+' card from '+$('title').textContent);
+    const pixels=new Uint8ClampedArray(game.card_rgba(i).buffer);
+    print.getContext('2d').putImageData(new ImageData(pixels,w,h),0,0);
+    figure.append(caption,print);
+    prints.append(figure);
+  }
+  if(dialog.open)dialog.close();
+  reader.showModal();
+  sync();
+}
+$('cards').onclick=readCards;
+$('leave-reader').onclick=()=>reader.close();
+reader.onclose=()=>{$('prints').replaceChildren();sync();};
+window.addEventListener('keydown',e=>{
+  if(e.code==='KeyI'&&!e.repeat&&!e.ctrlKey&&!e.altKey&&!e.metaKey&&!e.isComposing&&
+      !e.target.closest('input,textarea,select,[contenteditable]'))readCards();
+});
 $('play').onclick=play;
 $('menu').onclick=$('table').onclick=openMenu;
 $('close').onclick=$('resume').onclick=()=>dialog.close();
