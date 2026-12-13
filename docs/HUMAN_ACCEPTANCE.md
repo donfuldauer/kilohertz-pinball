@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1241
-- Run-log rows: 1408
+- Decision entries: 1244
+- Run-log rows: 1411
 
 ## 2. Blocked and open items
 
@@ -1294,7 +1294,10 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #408 #415: Cabinet lighting for the player view (docs/DECISIONS.md)
 - #442 KP-188: Open the printed floor above the cup (docs/DECISIONS.md)
 - REQ-TBL-001: Sky Deck acrylic and bridge supports (docs/DECISIONS.md)
+- #122: Illustrated lens registration and Feature Lab integration checks (docs/DECISIONS.md)
 - #119: Apex callback stack correction and exact fuel checks (docs/DECISIONS.md)
+- #120: Return lanes after the #277 flipper changes (docs/DECISIONS.md)
+- #108 / #279: Grey Box deck discharge (docs/DECISIONS.md)
 
 ## 4. D33 flags
 

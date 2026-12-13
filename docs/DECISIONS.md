@@ -17973,7 +17973,7 @@ against the instantaneous bat direction every tick within the bat
 length. Peak tip speed measured 24.2 m/s, maximum penetration 0.090 mm.
 Both suites passed, including the 375-case size/torque/tip grid.
 
-## Illustrated lens registration and Feature Lab integration checks
+## #122 — Illustrated lens registration and Feature Lab integration checks
 
 **Decision.** Shade the printed dial and tick marks around the inserts so
 the luminous outline carries the exact lamp colour. Keep the existing 1 mm
@@ -18009,7 +18009,7 @@ exactly. Sky Deck's production recording was unchanged.
 **Alternatives.** Replacing the entire corpus with a new recording
 would overwrite the historical stack and externref comparisons.
 
-## #120 return lanes after the #277 flipper changes
+## #120 — Return lanes after the #277 flipper changes
 
 **Decision.** Route the right return behind a guard, give both dividers a
 30 mm approach and move the two 76 mm bats to 151 and 363 mm. Add a rubber
@@ -18033,7 +18033,7 @@ spacings. No game or ball timeout was changed.
 
 ## #108 / #279 — Grey Box deck discharge
 
-The upper deck ends at z = 50 mm. Standard bot game 20 exposed a
+**Rationale.** The upper deck ends at z = 50 mm. Standard bot game 20 exposed a
 layer-change overlap in the original Grey Box. At tick 55287 the ball
 was on layer 1 at (443.657, 858.373, 63.460) mm. It crossed to layer 0
 at (443.875, 857.860, 63.427) on tick 55288, already less than a radius
@@ -18041,7 +18041,7 @@ from the end of the 90 mm high guide at (448, 847.5). The next solve
 pushed it to (442.402, 860.116, 63.509), reversing its downhill motion
 without an observable approach to contact on layer 0.
 
-The internal guide now ends at z = 38 mm, 12 mm below the lip and
+**Decision.** The internal guide now ends at z = 38 mm, 12 mm below the lip and
 11 mm above a rolling standard ball's top. Its drawn mesh and collider
 keep their shared footprint and height. Cabinet and ramp safety rails
 remain full height. The A1 ramp regression injects the observed incoming
@@ -18049,3 +18049,6 @@ state immediately before the transition, checks every step through the
 drop, then verifies a lower-level ball still rebounds off the same face.
 All four ramp tests passed, including the 45 approach shots with no
 escapes and real cradled shots making the ramp at 25.64 and 30.22 degrees.
+
+**Alternatives.** Removing the guide would open the lower path. Extending the
+upper deck would change the release point and the timing of the drop.
