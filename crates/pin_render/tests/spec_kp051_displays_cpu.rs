@@ -710,6 +710,8 @@ fn spec_5_3_apex_persist_keys_end_with_last_jackpot_after_last_bonus() {
         "mode:combo_chain",
         "combo_level",
         "overdrive_ready",
+        "match_digit",
+        "replays",
         "last_bonus",
     ];
     assert_eq!(&a.keys[..old.len()], &old);
