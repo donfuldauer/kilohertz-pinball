@@ -316,6 +316,15 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         .map(|c| parse_hex(c))
         .collect::<Result<Vec<_>, _>>()?;
     let mut copied: Vec<String> = COPIED.iter().map(|s| (*s).to_owned()).collect();
+    // Older bundles without a cabinet use the engine default. Keep the
+    // regular-file check below for an explicitly supplied preset.
+    if src
+        .join("cabinet.toml")
+        .try_exists()
+        .map_err(|e| format!("cabinet.toml: {e}"))?
+    {
+        copied.push("cabinet.toml".to_owned());
+    }
     copied.extend(scene_files(src)?);
 
     write_bundle_with_backbox(&playfield, &backbox, &text, out_dir)

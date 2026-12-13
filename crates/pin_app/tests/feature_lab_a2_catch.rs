@@ -76,7 +76,7 @@ fn drop_layer_4(dir: &Path, p: [f32; 3], v: [f32; 3]) -> Drop {
         }
     }
     d.alive_on_0 = s.ball(h).is_some_and(|b| b.layer == 0);
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     d.drained = troughs >= 1 && s.ball(h).is_none();
     d.escaped = s.counters().balls_escaped;
     d
@@ -279,7 +279,7 @@ fn run_layer_4(
         }
     }
     r.alive_on_0 = s.ball(h).is_some_and(|b| b.layer == 0);
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     r.drained = troughs >= 1 && s.ball(h).is_none();
     r.escaped = s.counters().balls_escaped;
     r
@@ -344,5 +344,37 @@ fn layer_4_ball_after_a_keyboard_forward_nudge_does_not_escape() {
         );
         assert!(nudged, "the router sent the forward nudge");
         assert!(r.ok(), "{r:?}");
+    });
+}
+
+/// KP-041, Gate A2. The autoplay bot only nudges sideways. Sweep a full
+/// front/back pulse across the falling ball's flight as well, both at the
+/// edges of the entry and below the sloped return to the drain.
+#[test]
+fn layer_4_drop_sweep_with_front_and_back_nudges() {
+    on_big_stack(|| {
+        for x in [70.0, 87.0, 102.0, 128.0, 137.0, 387.0] {
+            for speed in [-0.3, 0.0, 0.3] {
+                for start in [1, 20, 41] {
+                    for axis in [-0.75, 0.6] {
+                        let r = run_layer_4(
+                            bundle(),
+                            [x, 917.5, 150.0],
+                            [speed, 0.0, -1.9],
+                            |k, ns, inputs| {
+                                if k == start || k == start + 60 {
+                                    inputs.push(InputEvent::axis(
+                                        ns,
+                                        CabinetAxis::NudgeY,
+                                        if k == start { axis } else { 0.0 },
+                                    ));
+                                }
+                            },
+                        );
+                        assert!(r.ok(), "x={x} vx={speed} start={start} axis={axis}: {r:?}");
+                    }
+                }
+            }
+        }
     });
 }

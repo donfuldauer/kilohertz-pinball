@@ -257,7 +257,7 @@ fn make_shot(s: &mut Simulation, i: usize) -> Vec<u16> {
     };
     for t in &tries {
         // Back on the plunger at rest between tries.
-        put(s, h, [492.0, 70.0], [0.0, 0.0]);
+        put(s, h, [562.0, 70.0], [0.0, 0.0]);
         for _ in 0..50 {
             w.step(s);
         }
@@ -273,7 +273,7 @@ fn make_shot(s: &mut Simulation, i: usize) -> Vec<u16> {
             // A missed shot coming back down: rescue it before it drains
             // (it would end the ball and move the selector).
             let b = s.ball(h).expect("the shot ball stays in play");
-            if b.position_m[0] < 0.47 && b.position_m[1] < 0.14 && b.velocity_m_s[1] < 0.0 {
+            if b.position_m[0] < 0.54 && b.position_m[1] < 0.14 && b.velocity_m_s[1] < 0.0 {
                 break;
             }
         }

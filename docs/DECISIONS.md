@@ -17400,3 +17400,11 @@ cabinet.toml), keep the descriptions and in-process bundle in sync.
 the bridge. A visible subway would need a new elevated track across shots.
 The existing hidden hold and instantaneous exit already implement the hidden
 path allowed by REQ-VIS-007.
+
+## #122 KP-041 — Feature Lab widebody layout and bundle
+
+**Decision** Use the full 584 mm classic widebody playfield. Move the shooter lane and its gate 70 mm right, keep the XL bay and the backbox holes registered to their existing safety zones, and fit a mirrored sling plus two outlane drains above the lower bays. Give the outer wall the glass height and the rolling guides a 35 mm height. The shared backbox bundle builder now carries the optional cabinet file through its regular-file checks. Scope includes the glass comment, builder, Feature Lab support helpers and bundle fixture since the old build example has been replaced.
+
+**Rationale** Keeping the layer-4 geometry fixed preserves the nudge reproductions. Widening the VUK roof at its old endpoint height left the divider sticking through it. In 100 Expert games 21 balls stopped on that joint. Extending the original slope eliminates the exposed tip. Lowering the orbit lip by 6 mm admits the new plunge, and the outer guides feed both returns. Tests use the relocated lane and count the new outlane drains separately from the XL trough.
+
+**Alternatives** Scaling all x coordinates also changes the XL area, Banana shot and backbox drops. A shell-only cabinet copy would leave test, replay and CLI bundles on different presets.

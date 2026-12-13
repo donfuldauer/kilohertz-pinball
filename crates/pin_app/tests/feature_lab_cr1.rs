@@ -275,7 +275,7 @@ fn drop_layer_4(dir: &Path, p: [f32; 3], v: [f32; 3]) -> Fall {
             returned_at.get_or_insert(final_at);
         }
     }
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     Fall {
         on_0,
         returned_at,
@@ -352,7 +352,7 @@ const CATCHES: [&str; 8] = [
 ];
 
 /// The catch zones stay clear of the generated transitions and inside the
-/// cabinet (514 x 1070 mm).
+/// cabinet (584 x 1070 mm).
 ///
 /// * `bb_catch` and `bb_catch_back` lie below the generated entry (0 -> 4)
 ///   and drain (4 -> 0) zones and end before the orbit top (y < 1000).
@@ -388,9 +388,9 @@ fn bb_catch_stays_clear_of_the_generated_transitions() {
                 zmin[2]
             );
         }
-        // Inside the cabinet (514 x 1070 mm), clear of the orbit top (y 1040).
+        // Inside the cabinet (584 x 1070 mm), clear of the orbit top (y 1040).
         assert!(
-            min[0] >= 0.0 && max[0] <= 514.0 && min[1] >= 0.0,
+            min[0] >= 0.0 && max[0] <= 584.0 && min[1] >= 0.0,
             "{id}: {min:?} {max:?}"
         );
         assert!(max[1] < 1000.0, "{id}: {max:?}");
@@ -414,7 +414,7 @@ fn bb_catch_stays_clear_of_the_generated_transitions() {
             );
         }
         assert!(
-            b.0[0] >= 0.0 && b.1[0] <= 514.0 && b.0[1] >= 0.0 && b.1[1] <= 1070.0,
+            b.0[0] >= 0.0 && b.1[0] <= 584.0 && b.0[1] >= 0.0 && b.1[1] <= 1070.0,
             "{} inside the cabinet: {b:?}",
             z.id
         );

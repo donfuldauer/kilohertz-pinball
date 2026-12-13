@@ -1,13 +1,13 @@
 //! 6.4-a2fix Fix 2 (Gate A2 run 1, classes C+D EndlessBall): the
 //! shooter-lane gate. Bumper kicks sent balls up the right through the
-//! 70 mm gap between the lane wall's top (470, 930) and the corner wall at
-//! (470, 1000); they rolled down to the plunger and the bot relaunched the
+//! 70 mm gap between the lane wall's top (540, 930) and the corner wall at
+//! (540, 1000); they rolled down to the plunger and the bot relaunched the
 //! same ball 9..24 times. layout.toml walls[16] closes the gap as the gate
 //! mech "walls[16]" on lane_gate_coil (11), opened for 1.5 s with every
 //! plunger pulse (rules.lua).
 //!
-//! * (a) a ball at (454, 973) mm moving (+0.24, -0.42) m/s (and a sweep
-//!   around it) never crosses x > 470 mm with no plunge; with the gate held
+//! * (a) a ball at (524, 973) mm moving (+0.24, -0.42) m/s (and a sweep
+//!   around it) never crosses x > 540 mm with no plunge; with the gate held
 //!   open the reported ball does cross (control);
 //! * (b) a plunge still takes the ball round to `orbit_top`;
 //! * (c) the Glo-Ball's own plunge (glo_ball mode) opens the gate too: the
@@ -23,7 +23,7 @@ use pin_sim::{BallHandle, SimConfig, Simulation};
 use std::path::Path;
 
 /// The shooter-lane wall line (layout.toml walls[1] and walls[16]), m.
-const LANE_X: f32 = 0.470;
+const LANE_X: f32 = 0.540;
 
 /// A ball at `p` (mm, layer 0) with velocity `v` (m/s) in a sim of `dir`
 /// in attract mode (no game, no plunge); returns the largest x (m) the
@@ -46,7 +46,7 @@ fn max_x(dir: &Path, p: [f32; 2], v: [f32; 2]) -> f32 {
 #[test]
 fn a_kicked_ball_cannot_re_enter_the_shooter_lane_from_the_top() {
     on_big_stack(|| {
-        let reported = max_x(bundle(), [454.0, 973.0], [0.24, -0.42]);
+        let reported = max_x(bundle(), [524.0, 973.0], [0.24, -0.42]);
         assert!(
             reported <= LANE_X,
             "reported ball crossed into the lane: max x {reported}"
@@ -54,7 +54,7 @@ fn a_kicked_ball_cannot_re_enter_the_shooter_lane_from_the_top() {
         for y in [940.0f32, 955.0, 973.0, 990.0] {
             for vx in [0.1f32, 0.24, 0.5, 0.8] {
                 for vy in [-0.42f32, 0.0, 0.3] {
-                    let x = max_x(bundle(), [454.0, y], [vx, vy]);
+                    let x = max_x(bundle(), [524.0, y], [vx, vy]);
                     assert!(x <= LANE_X, "y {y} v ({vx}, {vy}): max x {x}");
                 }
             }
@@ -67,7 +67,7 @@ fn a_kicked_ball_cannot_re_enter_the_shooter_lane_from_the_top() {
             "function on_init()\n  pinball.hold_coil(pinball.coil.lane_gate_coil, true)\nend\nfunction on_tick() end\n",
         )
         .unwrap();
-        let x = max_x(&open, [454.0, 973.0], [0.24, -0.42]);
+        let x = max_x(&open, [524.0, 973.0], [0.24, -0.42]);
         assert!(x > LANE_X, "open gate: the ball crosses, max x {x}");
     });
 }

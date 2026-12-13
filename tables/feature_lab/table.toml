@@ -12,12 +12,18 @@ schema_version = 1
 id = "feature_lab"
 name = "Feature Lab"
 author = "Kilohertz Pinball"
-version = "1.0.0"
+version = "2.0.0"
 script_entry = "rules.lua"
 playfield_mesh = "playfield.glb"
 pitch_deg = 6.5
 players_max = 1
-palette = ["#1b263b", "#e0e1dd", "#ffb703"]
+palette = ["#0b1635", "#30edd5", "#ffb703", "#a885ff", "#f3fbff"]
+
+[theme]
+title = "Feature Lab"
+palette = ["#0b1635", "#30edd5", "#ffb703", "#a885ff", "#f3fbff"]
+motif = "atomic"
+fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
 
 # Every ball the table serves. The XL ball may only be in the XL area: the
 # chamber under the left inlane (layout.toml walls[3], walls[14],
@@ -145,7 +151,7 @@ id = "shooter_lane"
 number = 25
 kind = "opto"
 layer = 0
-position = [492.0, 300.0, 0.0]
+position = [562.0, 300.0, 0.0]
 radius = 15.0
 
 # The plunger mech's switch: closed while a ball touches the plunger tip.
@@ -404,7 +410,7 @@ zone = { min = [45.0, 895.0, 25.0], max = [59.0, 935.0, 96.0] }
 [[dispensers]]
 id = "feed"
 number = 1
-exit_position = [492.0, 160.0, 13.5]
+exit_position = [562.0, 160.0, 13.5]
 exit_velocity = [0.0, -0.2, 0.0]
 contents = ["standard_steel"]
 
@@ -433,7 +439,7 @@ contents = ["jumbo_xl_resin"]
 [[dispensers]]
 id = "glo_feed"
 number = 4
-exit_position = [492.0, 160.0, 13.5]
+exit_position = [562.0, 160.0, 13.5]
 exit_velocity = [0.0, -0.2, 0.0]
 contents = ["uv_globall"]
 
@@ -479,12 +485,12 @@ id = "plunger"
 kind = "plunger"
 coil = "plunger_coil"
 switch = "plunger_tip"
-position = [492.0, 50.0, 0.0]
+position = [562.0, 50.0, 0.0]
 angle_deg = 90.0
 auto_pull = 0.9
 
 # The shooter-lane gate: layout.toml walls[16], across the gap between the
-# lane wall's top (470, 930) and the corner wall (470, 1000). Closed (solid)
+# lane wall's top (540, 930) and the corner wall (540, 1000). Closed (solid)
 # by default; open while lane_gate_coil is energised. The rules pulse the
 # coil for 1.5 s with each plunger pulse, so the plunged ball passes (it
 # crosses y 964..981 within 1.5 s); a ball kicked up the right side by the
@@ -495,7 +501,7 @@ auto_pull = 0.9
 id = "walls[16]"
 kind = "gate"
 coil = "lane_gate_coil"
-position = [470.0, 965.0, 0.0]
+position = [540.0, 965.0, 0.0]
 
 # --- Coverage declarations (2.9 soak harness) ----------------------------------
 
@@ -607,3 +613,208 @@ keys = [
   "mode:banana_shots", "mode:backbox_play", "mode:xl_ball", "mode:magnet_compare", "mode:glo_ball",
   "cmp_release_ms_standard", "cmp_release_ms_low_rem",
 ]
+
+
+# Right sling mirrors the straight bat's side across the flipper centreline.
+[[switches]]
+id = "sling_right_sw"
+number = 16
+kind = "leaf"
+
+[[coils]]
+id = "sling_right_coil"
+number = 5
+kind = "sling"
+
+[[mechs]]
+id = "sling_right"
+kind = "sling"
+coil = "sling_right_coil"
+switch = "sling_right_sw"
+position = [392.38, 310.80, 0.0]
+angle_deg = 145.0
+
+[[switches]]
+id = "outlane_left"
+number = 34
+kind = "trough"
+layer = 0
+position = [19.0, 343.0, 0.0]
+radius = 18.0
+
+[[switches]]
+id = "outlane_right"
+number = 35
+kind = "trough"
+layer = 0
+position = [520.0, 324.0, 0.0]
+radius = 18.0
+
+[[lamps]]
+id = "orbit"
+number = 42
+kind = "insert"
+color = "#30edd5"
+response = "led"
+
+[[lamps]]
+id = "vuk"
+number = 43
+kind = "insert"
+color = "#ffb703"
+response = "led"
+
+[[lamps]]
+id = "pops"
+number = 44
+kind = "insert"
+color = "#a885ff"
+response = "led"
+
+[[lamps]]
+id = "magnet"
+number = 45
+kind = "insert"
+color = "#ffb703"
+response = "led"
+
+[[lamps]]
+id = "skill"
+number = 46
+kind = "insert"
+color = "#f3fbff"
+response = "led"
+
+[[lamps]]
+id = "gi_sling_left"
+number = 47
+kind = "gi"
+color = "#d8fbff"
+position = [102.0, 309.0, 10.0]
+
+[[parts]]
+id = "gi_sling_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_sling_left"
+
+[[lamps]]
+id = "gi_sling_right"
+number = 48
+kind = "gi"
+color = "#d8fbff"
+position = [412.0, 309.0, 10.0]
+
+[[parts]]
+id = "gi_sling_right_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_sling_right"
+
+[[lamps]]
+id = "gi_apron_left"
+number = 49
+kind = "gi"
+color = "#d8fbff"
+position = [42.0, 27.0, 10.0]
+
+[[parts]]
+id = "gi_apron_left_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_apron_left"
+
+[[lamps]]
+id = "gi_apron_right"
+number = 50
+kind = "gi"
+color = "#d8fbff"
+position = [477.0, 64.0, 10.0]
+
+[[parts]]
+id = "gi_apron_right_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_apron_right"
+
+[[lamps]]
+id = "gi_orbit"
+number = 51
+kind = "gi"
+color = "#d8fbff"
+position = [34.0, 996.0, 10.0]
+
+[[parts]]
+id = "gi_orbit_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_orbit"
+
+[[lamps]]
+id = "gi_vuk"
+number = 52
+kind = "gi"
+color = "#d8fbff"
+position = [476.0, 568.0, 10.0]
+
+[[parts]]
+id = "gi_vuk_bulb"
+kind = "gi_bulb"
+bind = "lamps:gi_vuk"
+
+# The rolling guides clear 1.2 steel ball diameters. The outer wall
+# seals the cabinet up to the underside of the glass (glass.toml).
+[[part_styles]]
+id = "wall"
+kind = "wall"
+material = "wood_painted"
+color = "#223e67"
+height = 35.0
+
+[[part_styles]]
+id = "lab_perimeter"
+kind = "wall"
+material = "wood_painted"
+color = "#0b1635"
+height = 112.0
+
+[[parts]]
+id = "cabinet_wall"
+kind = "wall"
+style = "lab_perimeter"
+bind = "walls[0]"
+
+[[part_styles]]
+id = "post"
+kind = "post"
+material = "rubber_white"
+
+[[part_styles]]
+id = "pop_bumper"
+kind = "pop_bumper"
+material = "plastic_white"
+trim_material = "plastic_translucent"
+color = "#ffb703"
+
+[[part_styles]]
+id = "slingshot"
+kind = "slingshot"
+material = "rubber_white"
+trim_material = "plastic_white"
+color = "#30edd5"
+
+[[part_styles]]
+id = "lab_plastic"
+kind = "plastic"
+material = "plastic_translucent"
+color = "#a885ff"
+thickness = 3.0
+
+[[parts]]
+id = "plastic_sling_left"
+kind = "plastic"
+style = "lab_plastic"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[143.7, 265.3], [86.4, 347.2], [68.3, 334.6], [125.7, 252.6]] }
+
+[[parts]]
+id = "plastic_sling_right"
+kind = "plastic"
+style = "lab_plastic"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[427.6, 347.2], [370.3, 265.3], [388.3, 252.6], [445.7, 334.6]] }

@@ -1,42 +1,41 @@
-# Feature Lab (Subphase 6.4): pin_tablegen layout of the main playfield.
+# Feature Lab v2 (KP-041): pin_tablegen layout of the main playfield.
 # Build the bundle with tables/feature_lab/build.sh (see README.md); the
 # backbox mini-playfield is in backbox_layout.toml.
 # Units mm, x across (0 = left), y up the table (0 = bottom).
 #
 # The lower half, the shooter lane and the orbit follow the grey-box
-# (tables/greybox/layout.toml), whose Gate A1 lessons apply here too: walls
-# sealed to the glass, inlane walls ending on the back of the flipper pivot
+# (tables/greybox/layout.toml), whose Gate A1 lessons apply here too:
+# inlane walls ending on the back of the flipper pivot
 # caps, trough zones covering the whole drain funnel bottom, a guard behind
 # the left sling, no flat dead spots on rails.
 schema_version = 1
 
-# Walls and posts 90 mm tall under the glass at 112 mm (glass.toml): the
-# 22 mm gap is under one standard ball diameter, so no ball in the air
-# crosses a wall (the grey-box seal rule).
+# Inside guides are 35 mm high. Only walls[0] reaches the glass,
+# with its height set by the cabinet_wall part (table.toml).
 [playfield]
-width = 514.0
+width = 584.0
 length = 1070.0
-wall_height = 90.0
+wall_height = 35.0
 
 # walls[0]: cabinet, closed outer wall.
 [[walls]]
-points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+points = [[0.0, 0.0], [0.0, 1070.0], [584.0, 1070.0], [584.0, 0.0]]
 closed = true
 material = "wood"
 
-# walls[1]: shooter lane wall (lane x = 470..514), up to y 930: the plunged
+# walls[1]: shooter lane wall (lane x = 540..584), up to y 930: the plunged
 # ball leaves the lane through the 70 mm gap between its top and the
-# corner wall (walls[2], at x 470: y 1000). Below that a ball on the
+# corner wall (walls[2], at x 540: y 1000). Below that a ball on the
 # playfield cannot drop back into the lane (a 30-game novice soak found
 # balls rolling into the lane over a wall ending at y 800 and re-plunged
 # for ever: EndlessBall).
 [[walls]]
-points = [[470.0, 0.0], [470.0, 930.0]]
+points = [[540.0, 0.0], [540.0, 930.0]]
 material = "wood"
 
 # walls[2]: top-right corner, turns the plunged ball into the orbit.
 [[walls]]
-points = [[400.0, 1070.0], [514.0, 956.0]]
+points = [[470.0, 1070.0], [584.0, 956.0]]
 material = "wood"
 
 # walls[3], walls[4]: inlane slopes onto the flipper pivots. Each ends on
@@ -47,7 +46,7 @@ points = [[0.0, 330.0], [152.0, 172.0]]
 material = "wood"
 
 [[walls]]
-points = [[470.0, 330.0], [362.0, 172.0]]
+points = [[540.0, 330.0], [362.0, 172.0]]
 material = "wood"
 
 # walls[5], walls[6]: drain funnel below the flippers into the trough
@@ -75,7 +74,7 @@ width = 40.0
 # the left from the shooter-lane wall, so a ball that misses the scoop
 # rolls back down the lane.
 [[walls]]
-points = [[370.0, 485.0], [405.0, 545.0], [405.0, 640.0], [470.0, 660.0]]
+points = [[370.0, 485.0], [405.0, 545.0], [405.0, 640.0], [540.0, 681.54]]
 material = "wood"
 
 # walls[8]: VUK lane, right wall.
@@ -86,7 +85,7 @@ material = "wood"
 # walls[9]: closes the alcove between the VUK lane's right wall and the
 # shooter-lane wall (grey-box Gate A1 fix).
 [[walls]]
-points = [[470.0, 395.0], [445.0, 430.0]]
+points = [[540.0, 404.0], [445.0, 430.0]]
 material = "wood"
 
 # walls[10]: guide on the upper right, from the shooter-lane side down to
@@ -94,7 +93,7 @@ material = "wood"
 # coming down the right side rolls down it onto bumper_2 instead of
 # straight down the right inlane (grey-box play-length fix).
 [[walls]]
-points = [[468.0, 860.0], [372.0, 800.0]]
+points = [[538.0, 860.0], [372.0, 800.0]]
 material = "wood"
 
 # walls[11]: fill outside the orbit's right rail (grey-box endless-ball
@@ -118,7 +117,7 @@ material = "wood"
 # walls[13]: ramp on the orbit's lower rail at its right end (grey-box
 # "orbit top dead spot"): no flat end for a slow ball to stop on.
 [[walls]]
-points = [[221.73027, 1024.4989], [262.0, 1034.0]]
+points = [[221.73027, 1024.4989], [262.0, 1028.0]]
 material = "wood"
 
 # --- XL area (the open lower area cleared for the 79.4 mm XL ball) --------
@@ -128,7 +127,7 @@ material = "wood"
 # `[balls] restrict` (table.toml) declares `jumbo_xl_resin` on layer 0
 # inside exactly this outline: [[0, 0], [0, 330], [130, 194.9], [130, 0]].
 # Nothing smaller than the XL ball is inside it, and no other ball can get
-# in (the walls are sealed to the glass). The XL ball is served at
+# in (the chamber has no raised entrances). The XL ball is served at
 # (55, 210) (dispenser xl_feed) and rolls down to the only rest point, the
 # V between walls[14] and walls[15], centre (90.3, 96.5), where xl_trough
 # drains it.
@@ -146,7 +145,7 @@ points = [[0.0, 100.0], [130.0, 30.0]]
 material = "wood"
 
 # walls[16]: the shooter-lane gate (6.4-a2fix), closing the 70 mm gap
-# between walls[1]'s top (470, 930) and walls[2] at x 470 (y 1000). It is
+# between walls[1]'s top (540, 930) and walls[2] at x 540 (y 1000). It is
 # the collider of the gate mech "walls[16]" on lane_gate_coil (table.toml):
 # solid by default, open while the rules pulse the coil (1.5 s with every
 # plunger pulse), so a plunged ball still leaves the lane through the gap,
@@ -154,5 +153,76 @@ material = "wood"
 # lane from the top and be plunged again (Gate A2 run 1: EndlessBall).
 # Appended last so walls[0..15] keep their indices.
 [[walls]]
-points = [[470.0, 930.0], [470.0, 1000.0]]
+points = [[540.0, 930.0], [540.0, 1000.0]]
+material = "wood"
+
+# walls[17..18]: outlanes to separate drains above the XL bay and the
+# right return. Posts divide each return from its outer drain channel.
+[[walls]]
+points = [[38.0, 290.5], [38.0, 386.0]]
+material = "wood"
+
+[[walls]]
+points = [[500.0, 294.5], [500.0, 350.0]]
+material = "wood"
+
+# walls[19]: keep the ball off the back of the right sling.
+[[walls]]
+points = [[428.51, 350.20], [367.71, 263.37]]
+material = "wood"
+
+[[posts]]
+position = [38.0, 386.0]
+radius = 5.0
+rubber = true
+
+[[posts]]
+position = [500.0, 350.0]
+radius = 5.0
+rubber = true
+
+[[inserts]]
+lamp = "orbit"
+position = [128.0, 608.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "vuk"
+position = [425.0, 456.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "pops"
+position = [257.0, 612.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "magnet"
+position = [370.0, 378.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "skill"
+position = [169.0, 1004.0]
+shape = "arrow"
+size = 22.0
+
+[[inserts]]
+lamp = "mode_lamp"
+position = [257.0, 320.0]
+shape = "circle"
+size = 22.0
+
+# Return lips peel balls rolling along the sides into the inlanes.
+# A rebound can still enter each outlane from the centre.
+[[walls]]
+points = [[0.0, 522.0], [52.0, 424.0]]
+material = "wood"
+
+[[walls]]
+points = [[540.0, 404.0], [488.0, 390.0]]
 material = "wood"
