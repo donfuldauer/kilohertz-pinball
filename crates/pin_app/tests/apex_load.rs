@@ -141,9 +141,21 @@ fn mechanisms_switches_and_coils() {
         sw(spinner.switch.as_deref().unwrap()).kind,
         SwitchKind::Spinner
     );
+    // #118 fix round 2: the right orbit's one-way gate, bound to the layout
+    // wall across the corridor's top and driven by its own coil.
+    assert_eq!(kinds(MechKind::Gate), 1);
+    let gate = m.mechs.iter().find(|x| x.kind == MechKind::Gate).unwrap();
+    assert_eq!(gate.id, "walls[24]");
+    assert_eq!(gate.coil.as_deref(), Some("orbit_gate_coil"));
+    assert!(gate.switch.is_none(), "the gate adds no switch");
     // Every mech has its switch and its coil (the spinner and the Newton
-    // ball are passive).
+    // ball are passive; the gate has a coil and no switch).
     for mech in &m.mechs {
+        if mech.kind == MechKind::Gate {
+            let c = mech.coil.as_deref().unwrap();
+            assert!(m.coils.iter().any(|k| k.id == c), "{}: {c}", mech.id);
+            continue;
+        }
         let s = mech
             .switch
             .as_deref()

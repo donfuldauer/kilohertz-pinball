@@ -43,8 +43,8 @@ apex_circuit #40 t=17 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=117964
 apex_circuit #41 t=18 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #42 t=19 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #43 t=20 Switch(38, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #44 t=20 Switch(33, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #45 t=20 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #44 t=20 Switch(33, true)=ok q=f50b3e52e5709ef4 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #45 t=20 Tick=ok q=8344b6516f808160 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #46 t=21 Switch(13, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #47 t=21 Switch(116, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #48 t=21 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
@@ -128,8 +128,8 @@ apex_circuit #125 t=52 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=11796
 apex_circuit #126 t=53 Switch(191, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #127 t=53 Switch(23, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #128 t=53 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #129 t=54 Switch(33, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #130 t=54 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #129 t=54 Switch(33, true)=ok q=f50b3e52e5709ef4 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #130 t=54 Tick=ok q=8344b6516f808160 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #131 t=55 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #132 t=56 Switch(36, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #133 t=56 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
@@ -214,7 +214,7 @@ apex_circuit #211 t=88 Switch(37, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d1
 apex_circuit #212 t=88 Switch(11, false)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #213 t=88 Switch(19, true)=ok q=b29e32924a1c3247 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #214 t=88 Tick=ok q=5cbef3201da492bb rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #215 t=89 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #215 t=89 Tick=ok q=f2344563d36f63ab rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #216 t=90 Switch(199, false)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #217 t=90 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #218 t=91 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
@@ -379,8 +379,8 @@ apex_circuit #376 t=149 Switch(3, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d1
 apex_circuit #377 t=149 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #378 t=150 Switch(77, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #379 t=150 Switch(1, false)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #380 t=150 Switch(33, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #381 t=150 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #380 t=150 Switch(33, true)=ok q=f50b3e52e5709ef4 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #381 t=150 Tick=ok q=8344b6516f808160 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #382 t=151 Switch(36, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #383 t=151 Switch(28, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #384 t=151 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
@@ -493,8 +493,8 @@ apex_circuit #490 t=186 Switch(11, false)=ok q=ea85384df5f9dd35 rng=9e74b5f90063
 apex_circuit #491 t=186 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #492 t=187 Switch(31, false)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #493 t=187 Switch(38, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #494 t=187 Switch(33, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-apex_circuit #495 t=187 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #494 t=187 Switch(33, true)=ok q=f50b3e52e5709ef4 rng=9e74b5f90063d179 mem=1179648 scores=[]
+apex_circuit #495 t=187 Tick=ok q=8344b6516f808160 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #496 t=188 Switch(229, false)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #497 t=188 Switch(180, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #498 t=188 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
@@ -533,6 +533,6 @@ apex_circuit #530 t=200 Switch(71, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d
 apex_circuit #531 t=200 Switch(22, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit #532 t=200 Tick=ok q=0fb4ad70f44f5469 rng=9e74b5f90063d179 mem=1179648 scores=[]
 apex_circuit record p=0 F=1
-apex_circuit record p=1 F=5116
+apex_circuit record p=1 F=5161
 apex_circuit no_init record p=0 F=1
-apex_circuit no_init record p=1 F=4064
+apex_circuit no_init record p=1 F=4109

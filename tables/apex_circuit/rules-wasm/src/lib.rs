@@ -58,6 +58,10 @@ const GAME_OVER_TICKS: i64 = 4000;
 const SCOOP_HOLD: i64 = 1000;
 const DROP_RESET_DELAY: i64 = 1000;
 const NEVER: i64 = -1000000;
+// Lua GATE_OPEN, GATE_AFTER: the right-orbit gate's hold limit and its close
+// delay after the detector opto.
+const GATE_OPEN: i64 = 1500;
+const GATE_AFTER: i64 = 30;
 
 // Points per switch (multiplied).
 const P_BUMPER: i64 = 100;
@@ -159,6 +163,7 @@ struct Ids {
     coil_scoop: Option<u16>,
     coil_plunger: Option<u16>,
     coil_drop: Option<u16>,
+    coil_gate: Option<u16>,
     scene_attract: Option<u16>,
     scene_score: Option<u16>,
     scene_over: Option<u16>,
@@ -236,6 +241,7 @@ impl Ids {
         coil_scoop: None,
         coil_plunger: None,
         coil_drop: None,
+        coil_gate: None,
         scene_attract: None,
         scene_score: None,
         scene_over: None,
@@ -333,6 +339,7 @@ struct Apex {
     magnet_off_at: i64,
     scoop_at: i64,
     drop_at: i64,
+    gate_close_at: i64,
     zipper_off_at: i64,
     end_at: i64,
     over_at: i64,
@@ -363,6 +370,7 @@ saved_fields!(Apex;
     opto_tick, eddy_tick, opto_pending, magnet_off_at, scoop_at, drop_at,
     zipper_off_at, end_at, over_at, attract_at, pb_starts, chain_starts,
     fw_count, jp_count, skill_count, plunge_req, plunge_at, tip_closed, tip_at,
+    gate_close_at,
 );
 
 /// Length of the `save_state` output buffer, bytes.
@@ -408,6 +416,7 @@ impl Apex {
         magnet_off_at: -1,
         scoop_at: -1,
         drop_at: -1,
+        gate_close_at: -1,
         zipper_off_at: -1,
         end_at: -1,
         over_at: -1,
@@ -470,6 +479,7 @@ impl Apex {
         i.coil_scoop = c("lock_scoop_coil");
         i.coil_plunger = c("plunger_coil");
         i.coil_drop = c("drop_reset_coil");
+        i.coil_gate = c("orbit_gate_coil");
         let sc = |n| pin::id_of(Kind::Scene, n);
         i.scene_attract = sc("scene_attract");
         i.scene_score = sc("scene_score");
@@ -926,6 +936,14 @@ impl Rules for Apex {
             self.opto_tick = self.ticks;
             self.opto_pending = true;
             self.add(P_MAGNET);
+            // The ball is past the right-orbit gate: close it behind the ball.
+            if self.gate_close_at >= 0 && self.gate_close_at > self.ticks + GATE_AFTER {
+                self.gate_close_at = self.ticks + GATE_AFTER;
+            }
+        } else if is(s.ro_entry) {
+            // A ball in the right orbit: open the gate at its top for it.
+            pin::hold_coil(id(s.coil_gate), true);
+            self.gate_close_at = self.ticks + GATE_OPEN;
         }
         if self.state != GAME || !self.ball_live {
             return;
@@ -1004,6 +1022,10 @@ impl Rules for Apex {
         {
             self.plunge_req = false;
             pin::pulse_coil(id(s.coil_plunger), PLUNGE_PULSE);
+        }
+        if self.gate_close_at >= 0 && self.ticks >= self.gate_close_at {
+            self.gate_close_at = -1;
+            pin::hold_coil(id(s.coil_gate), false);
         }
         if self.magnet_off_at >= 0 && self.ticks >= self.magnet_off_at {
             self.magnet_off_at = -1;
@@ -1106,11 +1128,13 @@ mod tests {
         a.d3 = true;
         a.skill_count = -7;
         a.opto_pending = true;
+        a.gate_close_at = 1_234;
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, Apex::SAVED_BYTES);
-        // The layout fingerprint slot plus 46 saved slots.
-        assert_eq!(n, (1 + 46) * 8);
+        // The layout fingerprint slot plus 47 saved slots (#118 fix round 2
+        // added the right-orbit gate's `gate_close_at`).
+        assert_eq!(n, (1 + 47) * 8);
         assert_eq!(buf[..8], Apex::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = Apex::INITIAL;
         assert!(b.decode_state(&buf[..n]));
@@ -1118,8 +1142,8 @@ mod tests {
         assert_eq!(b.encode_state(&mut again), n);
         assert_eq!(buf[..n], again[..n]);
         assert_eq!(
-            (b.score, b.ball, b.combo, b.skill_count),
-            (123_456, 2, 4, -7)
+            (b.score, b.ball, b.combo, b.skill_count, b.gate_close_at),
+            (123_456, 2, 4, -7, 1_234)
         );
         assert!(b.pb_mode && b.d3 && b.opto_pending && !b.d1);
     }

@@ -15,8 +15,13 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 * a 3-bumper cluster;
 * a left orbit with a spinner (`left_spinner`) and `orbit_top`;
 * a right orbit corridor (`right_orbit_entry`) up beside the ramp to the top,
-  where it meets the plunge path through the Powerball detector
-  (`magnet_eddy` + `magnet_opto`) and both turn into the left orbit;
+  through a one-way gate (mech `walls[24]`, coil `orbit_gate_coil`), where it
+  meets the plunge path through the Powerball detector (`magnet_eddy` +
+  `magnet_opto`) and both turn into the left orbit;
+* a closed top: a roof over the top lanes, the closed gate and the
+  enclosure's top form one floor sloping down to the shooter lane, so a ball
+  that stalls on the top strip (a weak right orbit, a slow left-orbit loop)
+  rolls into the shooter lane and is relaunched round the left orbit;
 * an upper-right cross-shot jackpot ramp (wireform, layer 0 → 2 → upper deck
   on layer 1, `ramp_entry` / `ramp_made`) inside a walled enclosure: the ball
   stops on the deck and rolls back down the wire, out of the ramp's mouth
@@ -26,7 +31,8 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 * a 3-bank of drop targets (`drop_1..3`, one reset coil);
 * a centre lock scoop (VUK `lock_scoop`, approach opto `lock_lane`) that
   ejects back into play;
-* three skill-shot top lanes (`lane_1..3`) and two inlane rollovers;
+* three skill-shot top lanes (`lane_1..3`, under the roof, entered from
+  below) and two inlane rollovers;
 * lit arrow inserts in front of every shot, GI bulbs and flasher domes,
   plastics and the theme's part styles (`[theme]`, `[[part_styles]]`,
   `[[parts]]` in `table.toml`);
@@ -99,8 +105,10 @@ at 10.
   is served from `feed` into the shooter lane and launched with LAUNCH: once
   the ball rests on the plunger tip the auto-plunger coil is pulsed for 60 ms,
   so the rod strikes it once at full speed (the old 300 ms pulse struck it
-  twice). The plunge rides the corner wall along the top, past the top lanes
-  and into the left orbit, out to the upper-left flipper. Ball 2 is the
+  twice). The plunge rides the corner wall along the top, over the roof of the
+  top lanes and into the left orbit, out to the upper-left flipper. A ball in
+  the shooter lane (a stalled orbit that rolled down the closed top) is
+  launched the same way. Ball 2 is the
   ceramic Powerball; balls 1 and 3 are
   steel. A ball ends when it drains into `trough_1` / `trough_2`. After the
   bonus (2 s) the next ball is served. After ball 3 the game is over.
@@ -128,6 +136,10 @@ at 10.
   sensors and never starts it. The detector is at the top right where the
   plunge and the right orbit turn along the top, so every plunge of ball 2
   passes it.
+* **Right-orbit gate.** `right_orbit_entry` holds `orbit_gate_coil` (the gate
+  at the corridor's top opens); 30 ms after `magnet_opto` closes (the ball is
+  above the gate), or 1.5 s after the entry at the latest, it is released and
+  the gate closes. These timers work in every state.
 * **Apex Magnet.** Armed only while Overdrive Ready is lit, and then shown by
   its insert `magnet_lamp` (with the lock-scoop arrow): a ball closing the
   lock-lane opto gets a 40 ms pulse that pulls it into the lock scoop. It is

@@ -288,8 +288,10 @@ fn scripted_game() -> (i64, u64) {
     assert_eq!(g.score() - before, points(&a, &b), "ramp points");
 
     // A steel ball through the magnet pair closes eddy and opto: no Mania.
+    // (#118 fix round 2: up the right orbit's corridor, through
+    // `right_orbit_entry`, which opens the gate at the corridor's top.)
     let a = hits(&g.s);
-    g.put(mm(405.0, 950.0), [0.0, 1.0, 0.0]);
+    g.put(mm(405.0, 760.0), [0.0, 1.6, 0.0]);
     g.until_hit("magnet_opto", 300);
     g.step(100);
     let b = hits(&g.s);
@@ -479,19 +481,21 @@ fn scripted_game() -> (i64, u64) {
     assert_eq!(g.s.counters().balls_drained, 3);
     g.healthy();
 
-    // The scene sequence of the game (first occurrences, in order). v2: the
-    // Powerball's plunge rolls into its lit top lane, so the first skill
-    // shot comes on ball 2, right after Powerball Mania starts.
+    // The scene sequence of the game (first occurrences, in order). #118 fix
+    // round 2: the Powerball's plunge now makes the left orbit (the lip at
+    // the orbit's mouth, layout.toml walls[25]) instead of rolling into its
+    // lit top lane, so the first skill shot is ball 3's lit lane, after the
+    // Firewall Save.
     let order = [
         "scene_attract",
         "scene_score",
         "scene_bonus",
         "scene_powerball_mania",
-        "scene_skill_shot",
         "scene_combo_chain",
         "scene_overdrive",
         "scene_apex_jackpot",
         "scene_firewall_save",
+        "scene_skill_shot",
         "scene_high_score",
         "scene_game_over",
     ];

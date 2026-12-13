@@ -1575,11 +1575,12 @@ mod art_tests {
     /// recorded from origin/main 18d6ef8 before #109 changed the writer.
     /// (A later edit of a table's sources re-records its line.)
     const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
-        // #118 KP-037: re-recorded for the Apex Circuit v2 sources.
+        // #118 KP-037: re-recorded for the Apex Circuit v2 sources (fix
+        // round 2: the closed top, the right-orbit gate and its coil).
         (
             "apex_circuit",
-            "66eca12469f3bad1fe27c558643eeb616060258bdb2bc175c46c5936260230e3",
-            "470e6f9ef20c0a694363b7617fbae4b1b3437a923b92cc2e6dafb85a2e6dccfe",
+            "5eb19227bb71a86101777959e7b1ea7f123e697c4a3819d2dcec504084342592",
+            "6e9215c1c6476a0f954b027fda2466b74850590ea3c4986cfaca3ebcf9010e51",
         ),
         (
             "sky_deck",

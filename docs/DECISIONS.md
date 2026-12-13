@@ -16905,3 +16905,139 @@ The causes are structural: weak orbit and plunge returns feed the top lanes over
 **Rationale:** R10: each assertion keeps or strengthens what it checks and follows SPEC; every value comes from the generator, the bless mode or a measurement, never a hand edit.
 
 **Alternatives:** Deleting or skipping the stale assertions (forbidden by R10).
+
+## #118 KP-037 — Upper-playfield redesign for 100 % exits (fix round 2)
+
+**Decision:** The top of Apex Circuit is closed. A ball that stalls on the top strip (a weak right orbit, a slow left-orbit loop) rolls down a sloping floor into the shooter lane. It is relaunched round the left orbit to the upper-left flipper and does not drop into the top lanes and the bumpers. Changes (`tables/apex_circuit`):
+- **Roof.** `walls[19]` (the ramp on the orbit's lower rail) runs on from (262, 1034) down to (380, 967), over the top lanes, under the plunge path.
+- **One-way gate.** New `walls[24]`, (380, 967) to (425, 955), across the right orbit's corridor top. It is a `gate` mech (`walls[24]`, new coil `orbit_gate_coil` 12, placed after the plunger so no dynamic-mesh slot moves; no new switch, still 30). The rules (Lua and the Wasm port) hold it open from `right_orbit_entry`. They release it 30 ms after `magnet_opto` (the ball is then above it), or 1.5 s after the entry at the latest.
+- **Enclosure top.** `walls[11]` now slopes down to the right, (425, 955) to (465, 945), into the shooter lane (it sloped into the corridor). `walls[9]` rises to 955 and `walls[10]` ends at 945 to meet it. The `plastic_ramp_top` outline follows.
+- **Lane 3.** `walls[16]` (lane 3's right divider) ends at y 930, so lane 3 opens at its top into the corridor below the gate. A ball kicked up lane 3 has a way out besides back onto bumper_2 (round 1's EndlessBall loop).
+- **Lip.** New `walls[25]`, (300, 1070) to (258.67, 1065.96), from the top wall to the orbit lane's outer-rail end. The ceramic Powerball's plunge struck that rail end and fell back into the top lanes; now it makes the orbit.
+- **Ramp return.** `walls[22]` runs on to (441, 330). The return leaves it heading down the right inlane's mouth, about 20 mm clear of the right sling's top corner (a sling kick from that corner had sent a slow return over the post into the outlane).
+
+Bumpers, slings, posts, flippers, magnet, detector, shots, inserts and the 30 switches are unchanged. The validator and clearance are clean, and `spec_kp027_bounces` passes unmodified.
+
+Exit outcomes on the 100-game Expert soaks (`apex_flow`; `observe_games` in `crates/pin_app/tests/apex_support/flow.rs`):
+
+| Seed | Before: bad exits | After: bad exits |
+| --- | --- | --- |
+| 1 | right_orbit game 4 to outlane; game 56 "other" | none |
+| 2 | right_orbit game 38 to outlane; game 81 "other"; left_orbit game 42 "other" | none |
+| 3 | right_orbit games 49 and 59 to outlane | none |
+
+After the change, by exit kind (flipper / upper flipper / inlane; nothing else occurs):
+
+| Seed | deck_exit | left_orbit | ramp | right_orbit |
+| --- | --- | --- | --- | --- |
+| 1 | 2 / 0 / 12 | 0 / 423 / 0 | 2 / 0 / 13 | 0 / 75 / 0 |
+| 2 | 1 / 0 / 11 | 0 / 407 / 0 | 1 / 0 / 12 | 0 / 65 / 0 |
+| 3 | 5 / 0 / 16 | 0 / 425 / 0 | 6 / 0 / 18 | 0 / 79 / 0 |
+
+The release `pin_sim soak` (`--threads 1`) gives 0 findings and 30 of 30 switches on all three seeds. Median ball times are 19.4 s, 24.8 s and 23.6 s.
+
+Every shot is made from a flipper on every seed (made / from a flipper):
+
+| Seed | left_orbit | right_orbit | cross_ramp | drop_bank | lock_scoop |
+| --- | --- | --- | --- | --- | --- |
+| 1 | 25 / 25 | 75 / 72 | 15 / 14 | 38 / 36 | 557 / 520 |
+| 2 | 26 / 26 | 65 / 63 | 13 / 13 | 41 / 39 | 594 / 547 |
+| 3 | 28 / 27 | 79 / 77 | 24 / 24 | 43 / 42 | 620 / 571 |
+
+Known cost: the ramp is made less often (13 to 24 a seed, was 35 to 51). Measured: 43 to 48 a seed with the orbit-rail funnel alone, and 23 to 24 once `walls[22]` was lengthened; the longer guide meets balls that run up the right side into the ramp's mouth. The magnet stays off the plunge path, and no layer-0 ball goes under the ramp.
+
+**Rationale:**
+- Round 1 found the failures structural: weak returns fed the top lanes over bumper_2, saddles on the post tops, and the ramp return ending on the sling corner.
+- Trajectory sweeps and the three soaks found two more causes:
+  - Right-orbit and plunged balls moving left along the top struck the end of the orbit lane's lower rail and outer rail and fell back. More than half of the right-orbit exits measured at HEAD did not reach `orbit_top`.
+  - A ball falling back down the right orbit has no guided path: it leaves the corridor's mouth towards the Newton ball and the sling, in the ramp's shot path, so no wall can steer it without blocking the ramp.
+- A passive geometry cannot let a ball up the corridor and stop one falling back; the corridor's top is the only way up. A one-way gate at the orbit top (the brief's own example; a coil-held `gate` mech, as on Feature Lab's shooter lane) can.
+- With the gate and the roof every part of the top drains to the shooter lane. Every failure mode that drained in a soak (weak right orbits, slow loops, the Powerball's plunge) now ends at the upper-left flipper via a relaunch, which the bot and a player trigger with LAUNCH.
+- Each change was tried on all three seeds at once. Only the combination that passed all three was kept.
+
+**Alternatives** (each measured on seeds 1 to 3 unless noted):
+- Round 1's families: a roof over the lanes (EndlessBall), bumper_2 moves (`spec_kp027_bounces` or bad ramp returns), a longer `walls[22]` to (435, 380).
+- A funnel on the orbit's lower rail alone, (262, 1034) to (345, 1018). Bad exits fell to 1, 1 and 2 (from 2, 3 and 2), but a plunge rising at 26° grazed its end.
+- The funnel ending at (330, 1012), `walls[22]` to (441.5, 370) and the lip (no gate). 1, 0 and 4 bad exits.
+- A cap wall on the right sling's top, from (355, 400) to (404, 337), sending corridor returns into the inlane. 60 of 60 in a trajectory sweep and 0, 1 and 0 bad exits, but it stood in the ramp's shot path: 1 to 4 ramps a seed.
+- A cap from (390, 372) to (404, 337) with a steeper `walls[9]` foot. 2, 0 and 0 bad exits (on seed 1 a slow corridor return touched the sling's top and was kicked over the post), and 5 to 15 ramps a seed; with the lip added, 1, 0 and 4.
+- A quarter-circle turn at the corridor top (not built). The plunge path and the left-orbit loop both cross it, so loops would have run down the right orbit.
+- Moving the detector or `orbit_top` so that weak shots never count as exits (rejected): it redefines the measurement instead of returning the ball.
+- The shooter lane as the stalled-ball route is the one exception to "return to an inlane or a flipper directly". It applies only to balls that failed to complete an orbit. Made orbits go straight to the upper flipper, ramps to the right inlane.
+
+## #118 KP-037 — Exit measurement on three seeds (fix round 2)
+
+**Decision:**
+- The exit and shot classification moves from `apex_flow.rs` into `crates/pin_app/tests/apex_support/flow.rs`: `observe_game` and `observe_games`, up to two threads, any `SoakConfig`.
+- `apex_flow` keeps the seed-1 tests: `expert_soak_is_clean_and_makes_every_shot` and `expert_games_observed`, with 100 % equality per kind, an empty list of offending exits and no exit down the centre.
+- It adds `expert_seed_2_exits` and `expert_seed_3_exits`. Each runs its own soak with one worker thread (no finding of any kind, 100 games) and the same observed checks on those games, hashes included.
+- It adds `exit_table_counts_good_outcomes`, a unit check of the exit-table arithmetic.
+- The binary takes about 6 minutes in a debug build with `--test-threads 2`. `.config/nextest.toml` is unchanged; its rule decides the tier, and `pin_app` runs in CI's gpu-tests job with the default profile.
+
+**Rationale:** Orchestrator decision 1: seeds 2 and 3 are asserted with the same equality, and the runtime stays bounded (at most 2 threads per soak).
+
+**Alternatives:**
+- An `APEX_FLOW_SEED` environment variable. Rejected: CI would only ever run seed 1.
+- One test that loops over all three seeds. Rejected: it serialises about 4 minutes of work, and a failure names only the first seed.
+
+## #118 KP-037 — Test expectations changed by the closed top (fix round 2)
+
+**Decision:** R10 updates, each to the new truth:
+- `apex_load::mechanisms_switches_and_coils`: the table has one `gate` mech (`walls[24]`, coil `orbit_gate_coil`, no switch). The every-mech-has-a-switch rule exempts it and checks its coil.
+- `apex_game::scripted_three_ball_game`: the steel-through-the-detector step starts at (405, 760) mm at 1.6 m/s up the corridor, so it passes `right_orbit_entry` and the gate opens. It was (405, 950) at 1.0 m/s, now under the closed gate. The scene order puts `scene_skill_shot` after `scene_firewall_save`: the Powerball's plunge now makes the left orbit instead of rolling into its lit lane, so the first skill shot is ball 3's scripted lane.
+- `apex_mechanisms::magnet_pair_tells_steel_from_the_powerball`: the same start, (405, 760) at 1.6 m/s, 350 ticks.
+- `rules-wasm` `state_blob_round_trips_every_saved_local`: 47 saved slots (was 46; `gate_close_at`).
+- `pin_tablegen`, `pin_script` and `pin_web` Apex digests, goldens and recordings are regenerated as in "#118 KP-037 — Apex expectations re-baselined in pin_app, pin_tablegen, pin_assetgen, pin_script and pin_web". New values:
+  - `PRE_ART_DIGESTS` apex glb `5eb19227…2592`, table.toml `6e9215c1…0e51`.
+  - Colliders glb (177 136, 0x00ef41ae0aeafc8e), table.toml (21 170, 0xbd2f23c20433a57a).
+  - `main_nodes.digests` apex block 100 nodes, table.toml 21 170 bd2f23c20433a57a.
+  - Fuel (533, 2 390 671, 0xe1391b4a6ca391e0).
+  - Fuel-only bound 31 002: instrumented 31 531 minus the unchanged 529-byte depth addition of 16 functions; the module is 24 009 bytes.
+  - `golden.txt`: the three Apex-derived lines only.
+  - `wasm_golden.txt` copied from it.
+  - The three Apex recordings and seven Apex goldens.
+- Every other table's lines and files are byte-identical.
+
+**Rationale:** R10: the redesign adds a gate and changes where the Powerball's plunge goes; every value comes from the generator, the bless mode or a measurement.
+
+**Alternatives:** Keeping the old injection points with a pre-opened gate (rejected: they would test a state the rules never produce).
+
+## #118 KP-037 — Skill shot under the closed top (fix round 2)
+
+**Decision:**
+- The top lanes keep their rollovers, lamps and rules: a plunge opens a 6 s window, and the lit lane scores 10,000 × ball. They now lie under the roof and are entered from below. The plunge reaches them through the upper-left flipper it feeds, and through the bumpers and the lock scoop's eject.
+- Before, only a weak plunge (in practice only the ceramic Powerball's) fell into a lane. A steel plunge never did, so a steel skill shot already had to come from the upper flipper.
+- SPEC Appendix F.1 item 4 ("the plunge feeds a skill shot") is read as: the plunge opens the skill shot and feeds the flipper that makes it.
+- The rules, the lane switches and the 30-switch count are unchanged. All three lanes are hit in every soak (30 of 30 switches, Gate A2 A2.2a).
+
+**Rationale:**
+- Leaving the lanes open from above is what let weak right orbits and slow loops drain through the bumpers; that is the round-1 failure.
+- Covering only part of the lanes leaves the same drop for balls that stall over lane 3.
+
+**Alternatives:**
+- Moving the lanes onto the plunge path. Rejected: the top strip is 44 mm tall, too low for dividers.
+- Moving them under the left orbit's loop. Rejected: they would be fed only from the bumpers, the round-1 EndlessBall shape.
+- Removing them. Rejected: the skill shot is a Subphase 6.1 feature.
+
+## #118 KP-037 — Camera replay jump on the Apex recording after the closed top (fix round 2)
+
+**Decision:** `camera_impl_replay::req_cam_005_replay_follow_apex_circuit` now fails, and is left failing and reported. Its limit (0.03) and its measurement are not changed. Worst frame-to-frame shifts on the Apex replay:
+
+| Preset and aspect | Worst shift | Tick |
+| --- | --- | --- |
+| Flipper Zone 16:9 | 0.2047 | 34501 |
+| Follow Wide 16:9 | 0.0756 | 34501 |
+| Follow Close 16:9 | 0.0478 | 54021 |
+| Follow Close 9:16 | 0.0323 | 40227 |
+
+The other presets on Apex, and all presets on the other three tables, stay at or below 0.0285.
+
+At each jump the recording (the 7.1 scripted player with its scheduled ball injections, so two balls are in play) loses its lowest ball to the drain while the other ball is at the top of the table. For example, at tick 34501 the tracked ball at (368, 57) mm drains and the other is at (204, 976) mm. `CameraRig::update` then tracks the remaining ball, and its hard in-frame guarantee (`keep_ball_in_frame`) moves the eye in one frame, past the 2.8 % follow cap. At tick 40227 the lowest ball is a relaunched plunge rising at 3.7 m/s. The new geometry changes where the second ball happens to be, not the rig's behaviour: the same two snapshots give the same jump on any table.
+
+A fix belongs in `crates/pin_app/src/orchestrator/view/camera.rs`, outside this issue's owned paths: ease the re-target when the tracked ball changes, or bound the in-frame correction per frame. It is filed as a request.
+
+**Rationale:** R10 forbids widening the limit or excluding drain frames. Moving table geometry until this one recording passes would be fitting the table to a recording, as seed shopping is.
+
+**Alternatives:**
+- Raising the 0.03 limit, or filtering frames where the tracked ball disappears. Rejected: it weakens a REQ-CAM-005 check.
+- Changing the recording or its injections. Rejected: the test is not the Apex entry's to change.

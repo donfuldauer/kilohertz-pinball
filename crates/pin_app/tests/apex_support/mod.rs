@@ -1,7 +1,10 @@
 //! Shared helpers of the 6.1 Apex Circuit tests (`apex_*.rs`): building the
 //! bundle from `tables/apex_circuit` (the logic of `tests/support/mod.rs`
-//! for the grey box), name lookups and a big-stack runner.
+//! for the grey box), name lookups, a big-stack runner and the exit
+//! measurement of the Expert soaks ([`flow`]).
 #![allow(dead_code)]
+
+pub mod flow;
 
 use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;

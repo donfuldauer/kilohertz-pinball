@@ -321,6 +321,13 @@ id = "drop_reset_coil"
 number = 11
 kind = "drop_reset"
 
+# The right orbit's one-way gate (mech `walls[24]`): held by the rules while
+# a right-orbit ball runs up through it (#118 fix round 2).
+[[coils]]
+id = "orbit_gate_coil"
+number = 12
+kind = "kicker"
+
 # --- Lamps -------------------------------------------------------------------
 
 [[lamps]]
@@ -817,6 +824,21 @@ position = [492.0, 50.0, 0.0]
 angle_deg = 90.0
 auto_pull = 0.9
 
+# The right orbit's one-way gate (#118 fix round 2; layout.toml walls[24],
+# across the corridor's top below the Powerball detector). Closed (solid) by
+# default; open while orbit_gate_coil is held. The rules hold it from
+# `right_orbit_entry` until GATE_AFTER ms after the detector opto closes
+# (the ball is then above it), at most GATE_OPEN ms, so a ball that falls
+# back from the top lands on it and rolls on, over the enclosure's top, into
+# the shooter lane, where it is relaunched round the left orbit (docs/
+# DECISIONS.md "#118 KP-037 — Upper-playfield redesign for 100 % exits (fix
+# round 2)").
+[[mechs]]
+id = "walls[24]"
+kind = "gate"
+coil = "orbit_gate_coil"
+position = [402.5, 961.0, 0.0]
+
 # --- Coverage declarations (2.9 soak harness, Gate A2) ---------------------------
 
 # Up the left orbit through the spinner and round the top.
@@ -1153,4 +1175,4 @@ id = "plastic_ramp_top"
 kind = "plastic"
 style = "apex_plastic"
 position = [0.0, 0.0, 66.0]
-overrides = { shape = "polygon", outline = [[425.0, 945.0], [465.0, 955.0], [465.0, 965.0], [425.0, 955.0]], color = "#ffd040" }
+overrides = { shape = "polygon", outline = [[425.0, 955.0], [465.0, 945.0], [465.0, 955.0], [425.0, 965.0]], color = "#ffd040" }

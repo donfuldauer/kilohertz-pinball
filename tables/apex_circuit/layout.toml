@@ -12,7 +12,16 @@
 # that holds the whole wire and the upper deck (no layer-0 ball ever passes
 # under them), the right orbit running up beside it to the top, the top
 # lanes 20 mm left, lit arrow inserts in front of every shot and the magnet
-# off the plunge path in front of the lock scoop.
+# off the plunge path in front of the lock scoop. Fix round 2
+# (docs/DECISIONS.md "#118 KP-037 — Upper-playfield redesign for 100 %
+# exits (fix round 2)"): a closed top. A roof over the top lanes (walls[19]),
+# the right orbit's one-way gate (walls[24], table.toml `walls[24]`) and the
+# enclosure's top (walls[11]) form one floor sloping down from the left
+# orbit's mouth to the shooter lane, so a ball that stalls at the top (a
+# weak right orbit, a slow left-orbit loop) rolls into the shooter lane and
+# is relaunched round the left orbit instead of dropping into the top lanes;
+# a lip (walls[25]) leads the plunge into the left orbit; the ramp return
+# guide (walls[22]) runs down to the right inlane's mouth.
 schema_version = 1
 
 # Walls, posts and lane guides are 35 mm tall (REQ-VIS-006: at least 1.2
@@ -96,21 +105,25 @@ width = 40.0
 spline = "ramp_wire"
 entry_width = 40.0
 
-# walls[9] Ramp lane, left wall (the right orbit's right side).
+# walls[9] Ramp lane, left wall (the right orbit's right side), up to the
+# enclosure's top (walls[11]).
 [[walls]]
-points = [[390.0, 485.0], [425.0, 545.0], [425.0, 945.0]]
+points = [[390.0, 485.0], [425.0, 545.0], [425.0, 955.0]]
 material = "wood"
 
 # walls[10] Ramp lane, right wall; the 5 mm slot to the shooter-lane wall is
-# closed at its foot.
+# closed at its foot. It ends at the low end of the enclosure's top
+# (walls[11]), where a ball rolling off the top drops into the shooter lane.
 [[walls]]
-points = [[470.0, 425.0], [465.0, 430.0], [465.0, 955.0]]
+points = [[470.0, 425.0], [465.0, 430.0], [465.0, 945.0]]
 material = "wood"
 
 # walls[11] The enclosure's top, above the upper deck, sloping down to the
-# left: a ball landing on it from above rolls off into the right orbit.
+# right (fix round 2; it sloped into the right orbit): the last part of the
+# closed top's floor (walls[19], walls[24]); a ball rolling down it drops
+# into the shooter lane.
 [[walls]]
-points = [[465.0, 955.0], [425.0, 945.0]]
+points = [[425.0, 955.0], [465.0, 945.0]]
 material = "wood"
 
 # decks[0] The ramp entry's layer-2 floor (the generated 0 -> 2 entry zone
@@ -157,9 +170,12 @@ points = [[318.0, 642.0], [345.0, 690.0], [372.0, 740.0], [380.0, 800.0], [380.0
 material = "wood"
 
 # walls[13..16] Skill-shot top lanes (rollovers `lane_1..3` at x 280, 320,
-# 360; v2: 20 mm left, beside the right orbit): four dividers below the top
-# wall, where a plunge or right-orbit shot runs along the top into the left
-# orbit.
+# 360; v2: 20 mm left, beside the right orbit): four dividers under the
+# roof of the closed top (walls[19]), entered from below; a plunge or
+# right-orbit shot runs along the top above the roof into the left orbit.
+# Fix round 2: the right divider (walls[16]) ends at y 930, so lane 3 opens
+# at its top into the right orbit's corridor below the gate (a ball kicked
+# up lane 3 has a way out besides back down onto the bumpers).
 [[walls]]
 points = [[260.0, 905.0], [260.0, 955.0]]
 material = "wood"
@@ -173,7 +189,7 @@ points = [[340.0, 905.0], [340.0, 955.0]]
 material = "wood"
 
 [[walls]]
-points = [[380.0, 905.0], [380.0, 955.0]]
+points = [[380.0, 905.0], [380.0, 930.0]]
 material = "wood"
 
 # walls[17] Fill on the playfield side of the orbit's right rail (grey box
@@ -190,9 +206,15 @@ points = [[63.87, 329.40], [124.67, 242.57]]
 material = "wood"
 
 # walls[19] Ramp on the orbit's lower rail at its right end (grey box
-# "a1-endless-table — orbit top dead spot"): no flat rest spot there.
+# "a1-endless-table — orbit top dead spot"): no flat rest spot there. Fix
+# round 2: it runs on down to the right as the roof over the top lanes, to
+# the gate (walls[24]) at the right orbit's top: a ball that stalls on the
+# top strip short of the left orbit rolls down it, over the closed gate and
+# the enclosure's top (walls[11]), into the shooter lane, instead of
+# dropping into the top lanes (the weak right-orbit returns that drained in
+# fix round 1). It lies under the plunge path.
 [[walls]]
-points = [[221.73027, 1024.4989], [262.0, 1034.0]]
+points = [[221.73027, 1024.4989], [262.0, 1034.0], [380.0, 967.0]]
 material = "wood"
 
 # walls[20], walls[21] Outlane lips: a ball rolling down a side wall is
@@ -210,9 +232,13 @@ material = "wood"
 # walls[22] Ramp return guide in the ramp mouth's lower right corner: a
 # ball rolling back down the ramp (every made ramp, off the upper deck) is
 # turned left past the right post into the right inlane. Shots into the ramp
-# come in from the lower left and pass it.
+# come in from the lower left and pass it. Fix round 2: it runs on down to
+# (441, 330), so the return leaves it heading down the inlane mouth between
+# the right sling's top corner (about 20 mm clear) and the post, instead of
+# onto the sling's corner (a sling kick from there sent a slow return over
+# the post into the outlane).
 [[walls]]
-points = [[450.0, 430.0], [465.0, 480.0]]
+points = [[441.0, 330.0], [465.0, 480.0]]
 material = "wood"
 
 # walls[23] Fill between bumper_2 and the right-orbit corridor's wall at its
@@ -221,6 +247,26 @@ material = "wood"
 # ping-pong place.
 [[walls]]
 points = [[372.0, 740.0], [352.0, 728.0]]
+material = "wood"
+
+# walls[24] The right orbit's one-way gate (table.toml mech `walls[24]`,
+# coil `orbit_gate_coil`), across the corridor's top between the lane
+# divider and the enclosure, sloping down to the right. Closed (solid) by
+# default; the rules hold it open from `right_orbit_entry` until the ball
+# has passed the Powerball detector above it (rules.lua, GATE_OPEN and
+# GATE_AFTER), so a right-orbit ball runs up through it and a ball that
+# falls back from the top lands on it and rolls on into the shooter lane
+# (part of the closed top's floor with walls[19] and walls[11]).
+[[walls]]
+points = [[380.0, 967.0], [425.0, 955.0]]
+material = "wood"
+
+# walls[25] Lip at the left orbit's mouth: from the top wall down to the end
+# of the orbit lane's outer rail, so a plunge rising along the top slides
+# into the lane instead of striking the rail's end (the ceramic Powerball's
+# plunge struck it and fell back into the top lanes).
+[[walls]]
+points = [[300.0, 1070.0], [258.67, 1065.96]]
 material = "wood"
 
 # posts[0], posts[1] Rubber posts between each inlane and its outlane, on

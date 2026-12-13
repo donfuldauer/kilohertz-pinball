@@ -92,6 +92,11 @@ local GAME_OVER_TICKS = 4000
 local SCOOP_HOLD = 1000
 local DROP_RESET_DELAY = 1000
 local NEVER = -1000000
+-- The right-orbit gate (table.toml `orbit_gate`): held open from
+-- `right_orbit_entry` for at most GATE_OPEN ms, and closed GATE_AFTER ms
+-- after the detector opto closes (the ball is then above it).
+local GATE_OPEN = 1500
+local GATE_AFTER = 30
 
 -- Points per switch (multiplied).
 local P_BUMPER, P_SLING, P_SPINNER = 100, 10, 50
@@ -122,6 +127,7 @@ local d1, d2, d3 = false, false, false
 -- Detector and timers.
 local opto_tick, eddy_tick, opto_pending = NEVER, NEVER, false
 local magnet_off_at, scoop_at, drop_at = -1, -1, -1
+local gate_close_at = -1
 local zipper_off_at, end_at, over_at, attract_at = -1, -1, -1, -1
 -- Totals (persisted).
 local pb_starts, chain_starts = 0, 0
@@ -155,6 +161,7 @@ local function bind_ids()
   coil.b1, coil.b2, coil.b3 = c.bumper_1_coil, c.bumper_2_coil, c.bumper_3_coil
   coil.sl, coil.sr = c.sling_left_coil, c.sling_right_coil
   coil.scoop, coil.plunger, coil.drop = c.lock_scoop_coil, c.plunger_coil, c.drop_reset_coil
+  coil.gate = c.orbit_gate_coil
   local sc = pinball.scene
   scene.attract, scene.score, scene.over = sc.scene_attract, sc.scene_score, sc.scene_game_over
   scene.pb, scene.chain, scene.od = sc.scene_powerball_mania, sc.scene_combo_chain, sc.scene_overdrive
@@ -236,7 +243,7 @@ function on_save_state()
     attract_at = attract_at, pb_starts = pb_starts, chain_starts = chain_starts,
     fw_count = fw_count, jp_count = jp_count, skill_count = skill_count,
     plunge_req = plunge_req, plunge_at = plunge_at, tip_closed = tip_closed,
-    tip_at = tip_at,
+    tip_at = tip_at, gate_close_at = gate_close_at,
   }
 end
 
@@ -258,6 +265,7 @@ function on_restore_state(v)
   fw_count, jp_count, skill_count = v.fw_count, v.jp_count, v.skill_count
   plunge_req, plunge_at, tip_closed = v.plunge_req, v.plunge_at, v.tip_closed
   tip_at = v.tip_at
+  gate_close_at = v.gate_close_at or -1
   dirty = true
 end
 
@@ -554,6 +562,14 @@ function on_switch(id, closed)
     opto_tick = ticks
     opto_pending = true
     add(P_MAGNET)
+    -- The ball is past the right-orbit gate: close it behind the ball.
+    if gate_close_at >= 0 and gate_close_at > ticks + GATE_AFTER then
+      gate_close_at = ticks + GATE_AFTER
+    end
+  elseif id == sw.ro_entry then
+    -- A ball in the right orbit: open the gate at its top for it.
+    pinball.hold_coil(coil.gate, true)
+    gate_close_at = ticks + GATE_OPEN
   end
   if state ~= GAME or not ball_live then return end
   if id == sw.trough_1 or id == sw.trough_2 then
@@ -615,6 +631,10 @@ function on_tick()
       or ticks - plunge_at >= PLUNGE_MAX) then
     plunge_req = false
     pinball.pulse_coil(coil.plunger, PLUNGE_PULSE)
+  end
+  if gate_close_at >= 0 and ticks >= gate_close_at then
+    gate_close_at = -1
+    pinball.hold_coil(coil.gate, false)
   end
   if magnet_off_at >= 0 and ticks >= magnet_off_at then
     magnet_off_at = -1

@@ -263,14 +263,17 @@ fn lock_scoop_captures_and_ejects_back_into_play() {
 
 #[test]
 fn magnet_pair_tells_steel_from_the_powerball() {
+    // #118 fix round 2: each ball runs up the right orbit's corridor through
+    // `right_orbit_entry`, which opens the gate at the corridor's top below
+    // the detector.
     on_big_stack(|| {
         let mut s = load_in_game();
         let (a, b) = trial(
             &mut s,
             "standard_steel",
-            (405.0, 950.0),
-            [0.0, 1.0, 0.0],
-            150,
+            (405.0, 760.0),
+            [0.0, 1.6, 0.0],
+            350,
         );
         assert_eq!(
             (delta(&a, &b, "magnet_eddy"), delta(&a, &b, "magnet_opto")),
@@ -279,9 +282,9 @@ fn magnet_pair_tells_steel_from_the_powerball() {
         let (a, b) = trial(
             &mut s,
             "ceramic_powerball",
-            (405.0, 950.0),
-            [0.0, 1.0, 0.0],
-            150,
+            (405.0, 760.0),
+            [0.0, 1.6, 0.0],
+            350,
         );
         assert_eq!(
             (delta(&a, &b, "magnet_eddy"), delta(&a, &b, "magnet_opto")),

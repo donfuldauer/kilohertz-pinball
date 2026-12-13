@@ -39,7 +39,10 @@ fn defined_functions(bin: &[u8]) -> usize {
 /// growth (+3 620; the depth additions depend on the function count only,
 /// and #132's measurement found the two growths equal, +292 each), the #171
 /// rewriter not being in the tree (docs/DECISIONS.md "#118 KP-037 — Apex
-/// expectations re-baselined in pin_script and pin_web"). The bound
+/// expectations re-baselined in pin_script and pin_web"). #118 fix round 2
+/// rebuilt it again (the right-orbit gate; still 16 defined functions):
+/// 24 009 / 31 002 / 31 531 bytes, fuel only derived the same way (31 531
+/// less the unchanged 529-byte depth addition of 16 functions). The bound
 /// is the fuel-only size plus 40 bytes per function and 128; one weight per
 /// defined function; the same input gives the same bytes (R3).
 #[test]
@@ -56,7 +59,7 @@ fn production_modules_instrument_req_web_006() {
             out.bytes.len()
         );
         let fuel_only = match table {
-            "apex_circuit" => 30_514,
+            "apex_circuit" => 31_002,
             "sky_deck" => 16_133,
             _ => 21_067,
         };
