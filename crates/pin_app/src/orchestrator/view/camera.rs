@@ -867,7 +867,9 @@ const PRESET_DEFS: [PresetDef; 12] = [
         Align::Centre,
         Some(20.5),
     ),
-    room_def(22.0, 18.0, 36.0, KeepSet::Machine, Align::Centre, None),
+    // Look from the plunger side to keep the returning ball clear of
+    // the central VUK guide in the low, whole-machine view.
+    room_def(-22.0, 18.0, 36.0, KeepSet::Machine, Align::Centre, None),
     room_def(0.0, 66.0, 38.0, KeepSet::Playfield, Align::Top, Some(7.5)),
     PresetDef {
         view: ViewDir::PlayfieldNormal,
