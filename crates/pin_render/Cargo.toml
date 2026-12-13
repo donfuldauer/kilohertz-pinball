@@ -38,7 +38,7 @@ pin_assets = { path = "../pin_assets" }
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
 # Only the real-window GPU harnesses need SDL. The GLSL ES check is headless.
 sdl3 = { workspace = true, optional = true }
-wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gles", "parking_lot"] }
+wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gles"] }
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures.workspace = true

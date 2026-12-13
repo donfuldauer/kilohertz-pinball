@@ -365,6 +365,7 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
     let msaa_view = (samples > 1).then(|| {
         device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("pbr hdr msaa"),
                 size,
                 mip_level_count: 1,
@@ -377,6 +378,7 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
             .create_view(&wgpu::TextureViewDescriptor::default())
     });
     let hdr = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("pbr hdr"),
         size,
         mip_level_count: 1,
@@ -389,6 +391,7 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
         view_formats: &[],
     });
     let depth = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("pbr depth"),
         size,
         mip_level_count: 1,
@@ -610,6 +613,7 @@ fn clustered(device: &wgpu::Device) -> bool {
 /// GL treats single-layer D2 arrays as ordinary D2 textures.
 fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("pbr no probes"),
         size: wgpu::Extent3d {
             width: 1,
@@ -759,6 +763,7 @@ fn create_mipped_texture(
 ) -> wgpu::TextureView {
     let (width, height) = levels.first().map_or((1, 1), |l| (l.width, l.height));
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width,

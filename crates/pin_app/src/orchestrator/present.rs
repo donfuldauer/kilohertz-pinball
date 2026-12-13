@@ -2700,7 +2700,7 @@ mod tests {
                     assert_eq!(lt, LayerTarget::for_target(f, d, u), "{ctx}");
                     assert_eq!(lt.target_format(), f, "{ctx}");
                     assert_eq!(usage, U::RENDER_ATTACHMENT | lt.extra_usages(), "{ctx}");
-                    if f.is_srgb() {
+                    if f.has_srgb_suffix() {
                         let want = if d.contains(D::SURFACE_VIEW_FORMATS) {
                             LayerTarget::TwinView { target: f, twin }
                         } else if u.contains(COPY) {
@@ -2711,7 +2711,7 @@ mod tests {
                         };
                         if want != LayerTarget::Direct(f) {
                             assert_eq!(lt.layer_format(), twin, "{ctx}");
-                            assert!(!lt.layer_format().is_srgb(), "{ctx}");
+                            assert!(!lt.layer_format().has_srgb_suffix(), "{ctx}");
                         }
                         assert_eq!(lt, want, "{ctx}");
                         match want {
@@ -2757,7 +2757,7 @@ mod tests {
         for formats in FORMAT_SETS {
             if let Some(f) = pick_format(formats) {
                 let o = offscreen_format(f);
-                assert!(!o.is_srgb(), "{f:?}");
+                assert!(!o.has_srgb_suffix(), "{f:?}");
                 assert_eq!(o.remove_srgb_suffix(), f.remove_srgb_suffix());
             }
         }

@@ -102,6 +102,7 @@ impl OctahedralProbes {
         // the guard on an early return pops the scope.
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("probe atlas"),
             size: wgpu::Extent3d {
                 width: PROBE_RESOLUTION,
@@ -160,6 +161,7 @@ impl OctahedralProbes {
             },
         };
         let faces = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("probe faces"),
             size: face_size,
             mip_level_count: 1,
@@ -176,6 +178,7 @@ impl OctahedralProbes {
         });
         let face_depth = device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("probe face depth"),
                 size: wgpu::Extent3d {
                     depth_or_array_layers: 1,
@@ -505,6 +508,7 @@ impl EnvironmentReflections {
     pub fn new(ctx: &GpuContext, pbr: &PbrRenderer) -> EnvironmentReflections {
         let device = ctx.device();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("no probes"),
             size: wgpu::Extent3d {
                 width: 1,

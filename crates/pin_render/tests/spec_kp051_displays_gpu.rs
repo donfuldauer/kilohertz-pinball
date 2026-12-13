@@ -38,6 +38,7 @@ struct Target {
 
 fn target(ctx: &GpuContext, w: u32, h: u32) -> Target {
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("kp051 target"),
         size: wgpu::Extent3d {
             width: w,

@@ -121,6 +121,7 @@ impl HdrInput {
             )));
         }
         let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("post hdr input"),
             size: wgpu::Extent3d {
                 width: w,
@@ -169,6 +170,7 @@ struct Level {
 
 fn level(device: &wgpu::Device, label: &str, w: u32, h: u32, format: wgpu::TextureFormat) -> Level {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: w.max(1),

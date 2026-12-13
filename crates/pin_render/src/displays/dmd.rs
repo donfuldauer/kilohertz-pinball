@@ -694,7 +694,7 @@ impl DmdRenderer {
             dots_view,
             frame: None,
             dirty: true,
-            srgb: format.is_srgb(),
+            srgb: format.has_srgb_suffix(),
             uniforms,
             group,
         }

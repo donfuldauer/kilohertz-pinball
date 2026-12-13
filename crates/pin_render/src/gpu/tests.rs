@@ -290,6 +290,7 @@ fn blit_copies_source_pixels_exactly() {
         depth_or_array_layers: 1,
     };
     let src = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("blit src"),
         size,
         mip_level_count: 1,
@@ -320,6 +321,7 @@ fn blit_copies_source_pixels_exactly() {
         wgpu::TextureFormat::Bgra8Unorm,
     ] {
         let dst = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("blit dst"),
             size,
             mip_level_count: 1,
@@ -651,6 +653,7 @@ mod debug_frame_gpu {
 
     fn target(ctx: &GpuContext) -> wgpu::Texture {
         ctx.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("debug frame"),
             size: wgpu::Extent3d {
                 width: SIZE.0,

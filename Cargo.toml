@@ -25,7 +25,7 @@ sdl3-sys = "=0.7.3"
 raw-window-handle = "=0.6.2"
 
 # Graphics.
-wgpu = { version = "=30.0.1", default-features = false, features = ["std", "wgsl"] }
+wgpu = { version = "=31.0.0", default-features = false, features = ["std", "wgsl"] }
 pollster = "=1.0.1"
 
 # Physics.
@@ -66,7 +66,7 @@ wat = "=1.263.0"           # 4.5: WAT → binary before the module pre-scan (sam
 ogg = "=0.8.0"            # 3.3: packet reader for the vendored lewton
 
 # Wave 4 additions (5.1)
-naga = { version = "=30.0.1", features = ["wgsl-in", "spv-out", "msl-out", "hlsl-out", "glsl-out"] }  # 5.1: the version wgpu 30.0.1 uses; shader validation tests
+naga = { version = "=31.0.0", features = ["wgsl-in", "spv-out", "msl-out", "hlsl-out", "glsl-out"] }  # 5.1: the version wgpu 31.0.0 uses; shader validation tests
 
 # #164 KP-070 additions (web engine: pin_script backend features; also in versions.toml [crates]).
 wasmi = { version = "=2.0.3", default-features = false, features = ["std", "validate", "auto-dispatch", "deterministic"] }  # the web Wasm backend (D10)
@@ -102,6 +102,7 @@ debug-assertions = false
 # Lua 5.4 is built from a patched copy of lua-src (third_party/lua-src/KHZ_PATCHES.md).
 # sdl3-sys links SDL3 from checkout paths with spaces (third_party/sdl3-sys/KHZ_PATCHES.md).
 [patch.crates-io]
+egui-wgpu = { path = "third_party/egui-wgpu" } # #265: match wgpu 31 pending upstream support
 lua-src = { path = "third_party/lua-src" }
 lewton = { path = "third_party/lewton" }
 sdl3-sys = { path = "third_party/sdl3-sys" }

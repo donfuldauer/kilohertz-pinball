@@ -313,6 +313,7 @@ pub fn render_offscreen(
         depth_or_array_layers: 1,
     };
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("debug offscreen"),
         size,
         mip_level_count: 1,

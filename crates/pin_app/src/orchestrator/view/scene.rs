@@ -2288,6 +2288,7 @@ impl TableRenderer {
         let (w, h) = self.size;
         let layers = offscreen_layer_target(self.format, self.layer_format);
         let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("table frame"),
             size: wgpu::Extent3d {
                 width: w,
@@ -3163,6 +3164,7 @@ mod tests {
             let frame = scene_frame(&r.room_camera, &r.lights, &r.draws, snap.gi, r.ambient);
             let (w, h) = r.size;
             let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("legacy frame"),
                 size: wgpu::Extent3d {
                     width: w,

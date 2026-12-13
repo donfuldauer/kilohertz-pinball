@@ -342,6 +342,7 @@ fn external_targets_and_reflection_bindings() {
     // A binding whose layers are all NO_PROBE renders exactly like none.
     let device = ctx.device();
     let tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: 4,
@@ -408,6 +409,7 @@ fn external_targets_and_reflection_bindings() {
     // External target: same image as the main target at the same size.
     let mk = |format, usage| {
         device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: None,
             size: wgpu::Extent3d {
                 width: N,

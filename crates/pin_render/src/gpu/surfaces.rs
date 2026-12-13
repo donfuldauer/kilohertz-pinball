@@ -1565,6 +1565,7 @@ impl SurfaceSet {
                     .is_none_or(|t| (t.width(), t.height()) != (pw, ph));
                 if stale {
                     p.source = Some(device.create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: Some("presenter source"),
                         size: wgpu::Extent3d {
                             width: pw,
@@ -1972,7 +1973,7 @@ mod layer_target_tests {
                 assert_eq!((t.target_format(), t.layer_format()), (f, twin));
                 assert_eq!(t.view_formats(), vec![twin]);
                 assert!(t.extra_usages().is_empty());
-                assert!(!t.layer_format().is_srgb());
+                assert!(!t.layer_format().has_srgb_suffix());
             }
             let t = LayerTarget::for_target(f, D::VIEW_FORMATS, U::RENDER_ATTACHMENT | COPY);
             assert_eq!(t, LayerTarget::Intermediate { target: f, twin });

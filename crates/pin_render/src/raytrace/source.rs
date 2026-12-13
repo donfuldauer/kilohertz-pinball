@@ -363,6 +363,7 @@ impl RayQueryReflections {
         let probes = OctahedralProbes::new(ctx, pbr, config.probes).map_err(RayQueryError::Gpu)?;
         let scopes = Scopes::push(device);
         let atlas = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("raytrace atlas"),
             size: wgpu::Extent3d {
                 width: config.map_resolution,
@@ -861,6 +862,8 @@ impl RayQueryReflections {
                     tlas_transform(&d.model),
                     k as u32,
                     mask,
+                    0, // inline ray queries use no shader binding table
+                    wgpu::AccelerationStructureInstanceFlags::empty(),
                 ));
                 k += 1;
             }

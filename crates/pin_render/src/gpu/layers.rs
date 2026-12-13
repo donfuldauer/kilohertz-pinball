@@ -57,7 +57,7 @@ impl LayerTarget {
         usages: wgpu::TextureUsages,
     ) -> LayerTarget {
         let twin = format.remove_srgb_suffix();
-        if !format.is_srgb() || twin == format {
+        if !format.has_srgb_suffix() || twin == format {
             return LayerTarget::Direct(format);
         }
         if downlevel.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS) {
@@ -175,6 +175,7 @@ impl LayerCompositor {
                 let stale = self.scratch.as_ref().is_none_or(|t| t.size() != size);
                 if stale {
                     self.scratch = Some(device.create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: Some("display layers (scratch)"),
                         size,
                         mip_level_count: 1,

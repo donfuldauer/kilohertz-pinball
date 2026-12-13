@@ -449,6 +449,7 @@ fn kit_backglass_lights_only_inside_mask() {
     assert_eq!(r.aspect(), (512, 384));
     assert!(r.needs_redraw(&[0.0, 0.0]));
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: 64,
@@ -684,6 +685,7 @@ fn display_set_draws_into_pip_viewports_only() {
         })
     ));
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: 640,
@@ -871,6 +873,7 @@ fn offscreen(
     draw: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
 ) -> RgbaImage {
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: w,
@@ -973,6 +976,7 @@ fn offscreen_many(
         .iter()
         .map(|&(w, h)| {
             ctx.device().create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: wgpu::Extent3d {
                     width: w,

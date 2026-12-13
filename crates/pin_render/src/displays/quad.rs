@@ -600,6 +600,7 @@ pub(super) fn upload_rgba8(
     data: &[u8],
 ) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: w,
@@ -689,6 +690,7 @@ pub(super) fn render_offscreen(
         )));
     }
     let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("display offscreen"),
         size: wgpu::Extent3d {
             width,
@@ -917,7 +919,7 @@ impl QuadRenderer {
             font_view,
             textures: vec![white.create_view(&Default::default())],
             groups: BTreeMap::new(),
-            srgb: format.is_srgb(),
+            srgb: format.has_srgb_suffix(),
             globals,
             globals_group,
             instances: InstanceRing::new(device),

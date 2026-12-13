@@ -484,7 +484,9 @@ pub(crate) fn layer_format_allowed(
     layer: wgpu::TextureFormat,
 ) -> bool {
     layer == target
-        || (target.is_srgb() && !layer.is_srgb() && layer == target.remove_srgb_suffix())
+        || (target.has_srgb_suffix()
+            && !layer.has_srgb_suffix()
+            && layer == target.remove_srgb_suffix())
 }
 
 /// Whether a compositor for `compositor` suits a renderer built for

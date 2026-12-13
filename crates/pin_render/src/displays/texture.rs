@@ -428,6 +428,7 @@ impl MipTexture {
             &[]
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some(label),
             size: wgpu::Extent3d {
                 width,

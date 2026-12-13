@@ -596,7 +596,7 @@ fn wgsl_layouts_match_rust() {
 
 #[test]
 fn survey_constants() {
-    assert_eq!(WGPU_VERSION, "30.0.1");
+    assert_eq!(WGPU_VERSION, "31.0.0");
     assert_eq!(RAY_QUERY_FEATURE, wgpu::Features::EXPERIMENTAL_RAY_QUERY);
     let c = RayQueryConfig::default();
     assert_eq!(c.probes, crate::reflections::ProbeConfig::default());

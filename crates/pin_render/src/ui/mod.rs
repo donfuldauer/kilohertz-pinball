@@ -391,6 +391,7 @@ pub fn paint_offscreen_with(
         )));
     }
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("menu overlay offscreen"),
         size: wgpu::Extent3d {
             width,

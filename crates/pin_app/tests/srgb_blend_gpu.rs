@@ -264,6 +264,7 @@ fn presenter_frames_reach_an_srgb_image_without_a_second_encode() {
         assert_display_encoded(&format!("{twin:?} offscreen"), &src_px);
         for path in [CopyPath::CopyDst, CopyPath::Blit] {
             let dst = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("stand-in sRGB swap-chain image"),
                 size: src.size(),
                 mip_level_count: 1,

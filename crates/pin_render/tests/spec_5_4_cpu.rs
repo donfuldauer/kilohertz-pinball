@@ -7,7 +7,7 @@
 //!   `FromStr` / `Display` as `"off" | "balls" | "balls_and_clearcoat"`;
 //! * `RayQueryConfig::default().ray_roughness_cutoff == 0.3`;
 //! * the `raytrace` module rustdoc carries the backend survey: it names
-//!   `EXPERIMENTAL_RAY_QUERY` and the pinned wgpu version `30.0.1`.
+//!   `EXPERIMENTAL_RAY_QUERY` and the pinned wgpu version `31.0.0`.
 //!
 //! The roughness cutoff is not exposed as a pure function by the contract, so its
 //! behaviour (ray result below the cutoff, probe result above it) is tested on the GPU
@@ -131,8 +131,8 @@ fn raytrace_rustdoc_carries_the_backend_survey() {
         "the raytrace module rustdoc must name Features::EXPERIMENTAL_RAY_QUERY"
     );
     assert!(
-        doc.contains("30.0.1"),
-        "the raytrace module rustdoc must name the pinned wgpu version 30.0.1"
+        doc.contains("31.0.0"),
+        "the raytrace module rustdoc must name the pinned wgpu version 31.0.0"
     );
     // A survey names backends: Vulkan (lavapipe reports the bit, DECISIONS Q3) and at
     // least one other backend.

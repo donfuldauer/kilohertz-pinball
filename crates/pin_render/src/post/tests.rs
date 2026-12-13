@@ -314,6 +314,7 @@ fn req_cam_005_chain_camera_history() {
     let (w, h) = (64u32, 64u32);
     let mut chain = PostChain::new(ctx, w, h, wgpu::TextureFormat::Rgba8Unorm).unwrap();
     let input = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("test hdr"),
         size: wgpu::Extent3d {
             width: w,

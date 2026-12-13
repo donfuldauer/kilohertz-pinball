@@ -1,4 +1,4 @@
-//! 5.4 shader validation (GPU-free): naga 30.0.1 parses and validates every
+//! 5.4 shader validation (GPU-free): naga 31.0.0 parses and validates every
 //! ray-query WGSL module with the ray-query capability and translates it to
 //! SPIR-V (the back end wgpu uses for ray queries on the tested setup). MSL
 //! and HLSL are also tried and asserted: both translate (MSL at 2.4), and the
@@ -78,7 +78,7 @@ fn raytrace_every_module_translates_to_spirv() {
     }
 }
 
-/// naga 30.0.1 translates every module to HLSL and to MSL 2.4; the default MSL
+/// naga 31.0.0 translates every module to HLSL and to MSL 2.4; the default MSL
 /// version rejects ray tracing. wgpu is not claimed to use these back ends for
 /// ray queries; the outcome is printed as well.
 #[test]
@@ -105,7 +105,7 @@ fn raytrace_msl_2_4_and_hlsl_translate_and_default_msl_is_rejected() {
         .map(|_| ())
         .map_err(|e| e.to_string());
         println!(
-            "[{name}] naga 30.0.1 MSL (default): {msl:?}; MSL 2.4: {msl_2_4:?}; HLSL: {hlsl:?}"
+            "[{name}] naga 31.0.0 MSL (default): {msl:?}; MSL 2.4: {msl_2_4:?}; HLSL: {hlsl:?}"
         );
         assert_eq!(msl_2_4, Ok(()), "{name}: MSL 2.4");
         assert_eq!(hlsl, Ok(()), "{name}: HLSL");

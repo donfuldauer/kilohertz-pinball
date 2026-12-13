@@ -11,7 +11,7 @@
 //!
 //! # Backend survey (wgpu 30.0.1)
 //!
-//! Which adapters report `Features::EXPERIMENTAL_RAY_QUERY` on the pinned
+//! Current pin: wgpu 31.0.0. The original `Features::EXPERIMENTAL_RAY_QUERY` survey used
 //! wgpu 30.0.1 (`tests/raytrace_survey.rs` enumerates the adapters of every
 //! backend and prints the bit; DECISIONS "5.4 — ray-query support on wgpu
 //! 30.0.1"):
@@ -119,8 +119,8 @@ use crate::reflections::ProbeConfig;
 /// The device feature the ray path needs.
 pub const RAY_QUERY_FEATURE: wgpu::Features = wgpu::Features::EXPERIMENTAL_RAY_QUERY;
 
-/// The wgpu version the backend survey was taken on.
-pub const WGPU_VERSION: &str = "30.0.1";
+/// The wgpu version used when running the current backend survey.
+pub const WGPU_VERSION: &str = "31.0.0";
 
 /// `true` when `adapter` reports [`RAY_QUERY_FEATURE`].
 pub fn adapter_supports_ray_query(adapter: &wgpu::Adapter) -> bool {

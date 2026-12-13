@@ -75,6 +75,7 @@ fn scene_px(bb: &BackboxRenderer, c: [f32; 3]) -> [f32; 2] {
 
 fn dest(ctx: &GpuContext, size: (u32, u32)) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("submit-order dest"),
         size: wgpu::Extent3d {
             width: size.0,

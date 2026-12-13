@@ -17649,3 +17649,23 @@ inputs still support the original analytic projected-disc model.
 **Rationale** At player height the bare gap below the speakers separated the artwork from the playfield, and the narrow ramp could disappear against the artwork. The new sign face leans towards the camera and stays above the loop. Tests check the physical GI binding, keep rail trim outside the shooter ball envelope and retain the six original batches. With ten-sided stock for the small round hardware, final counts are 4,860, 7,500 and 3,266 triangles respectively for Apex, Sky Deck and Feature Lab.
 
 **Alternatives** A new lamp id would require new rule, replay and kit bindings. A baked highlight alone would remain bright when the GI switches off.
+
+## #265 KP-123 — wgpu 31 and the DX12 compiler cache
+
+Pin wgpu and Naga to 31.0.0. The released wgpu-hal 31.0.0 source and the
+locked 31.0.1 patch both define DX12 CompiledShader as an Arc of bytes
+(`src/dx12/mod.rs`, lines 1051–1058). The cache owns a copy of compiler
+output. No FXC blob reference count is shared between cache users
+(gfx-rs/wgpu#10805).
+
+Keep the #257 profiler test serialisation pending evidence from both
+diagnostic targets in contended and normal modes on WARP. Existing test
+assertions and GPU image thresholds remain in force. The renderer keeps
+the default texture view dimension, no custom hit group or new instance
+flags for inline ray queries, and the same native backend selection.
+The parking_lot feature is no longer exposed by wgpu.
+
+Both published egui-wgpu 0.37 and 0.38 require wgpu 30. A small local
+compatibility patch to the existing binding keeps a single GPU type graph
+and leaves egui itself unchanged. Upstream source, licenses, changes and
+the removal condition are recorded in third_party/egui-wgpu/KHZ_PATCHES.md.

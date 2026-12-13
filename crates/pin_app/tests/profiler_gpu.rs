@@ -127,6 +127,7 @@ fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
     let mut r = renderer(ctx, size, false);
     let snap = FrameStateSnapshot::default();
     let target = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("timed frame"),
         size: wgpu::Extent3d {
             width: size.0,

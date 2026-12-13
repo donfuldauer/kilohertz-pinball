@@ -157,6 +157,7 @@ pub fn offscreen_frame_texture(
     (width, height): (u32, u32),
 ) -> wgpu::Texture {
     device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("presenter frame"),
         size: wgpu::Extent3d {
             width: width.max(1),
@@ -220,7 +221,7 @@ fn fs_decode(v: VsOut) -> @location(0) vec4<f32> {
 /// display-encoded bytes, and an `*Srgb` target would encode them a second
 /// time. Same-encoding pairs blit unchanged (`fs`).
 pub(crate) fn blit_decodes(src: wgpu::TextureFormat, dst: wgpu::TextureFormat) -> bool {
-    dst.is_srgb() && !src.is_srgb()
+    dst.has_srgb_suffix() && !src.has_srgb_suffix()
 }
 
 /// Whether `src`/`dst` form a supported pair on either path: equal
@@ -232,7 +233,8 @@ pub(crate) fn blit_decodes(src: wgpu::TextureFormat, dst: wgpu::TextureFormat) -
 /// disagree; rejecting the pair on both keeps `FrameCopy`'s result
 /// independent of the path.
 fn same_or_srgb_twin(src: wgpu::TextureFormat, dst: wgpu::TextureFormat) -> bool {
-    src == dst || (dst.is_srgb() && !src.is_srgb() && src == dst.remove_srgb_suffix())
+    src == dst
+        || (dst.has_srgb_suffix() && !src.has_srgb_suffix() && src == dst.remove_srgb_suffix())
 }
 
 /// Whether the blit pipeline can use `src` (sampled as a filterable float
