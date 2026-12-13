@@ -124,9 +124,14 @@ impl Plate {
         let stride = self.img.width as usize * 3;
         let src = &self.img.data;
         let mut dst = src.clone();
-        for i in stride..src.len() - stride {
+        for (i, pixel) in dst
+            .iter_mut()
+            .enumerate()
+            .take(src.len() - stride)
+            .skip(stride)
+        {
             let a = |j: usize| u16::from(src[j]);
-            dst[i] =
+            *pixel =
                 ((8 * a(i) + a(i - 3) + a(i + 3) + a(i - stride) + a(i + stride) + 6) / 12) as u8;
         }
         self.img.data = dst;
