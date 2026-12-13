@@ -739,11 +739,11 @@ fn atomic_finish(nodes: &mut Vec<Node>, mats: &mut Vec<FlatMaterial>, layer: u8)
     let [mut x, mut y, mut z] = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
     for &p in &rear.mesh.positions {
-        x = x.min(p[0]);
-        y = y.min(p[1]);
-        z = z.min(p[2]);
+        x = min_f32(x, p[0]);
+        y = min_f32(y, p[1]);
+        z = min_f32(z, p[2]);
         for j in 0..3 {
-            hi[j] = hi[j].max(p[j]);
+            hi[j] = max_f32(hi[j], p[j]);
         }
     }
     let w = hi[0] - x;
