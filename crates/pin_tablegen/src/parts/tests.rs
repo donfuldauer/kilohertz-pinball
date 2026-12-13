@@ -1066,6 +1066,8 @@ fn crossing(tag: &str, z: f32, deck_z: Option<f32>) -> Loaded {
     let mut layout = kit_layout();
     if let Some(dz) = deck_z {
         layout.decks.push(pin_core::schema::layout::Deck {
+            slope_y: 0.0,
+            window: false,
             layer: 1,
             z: dz,
             outline: vec![

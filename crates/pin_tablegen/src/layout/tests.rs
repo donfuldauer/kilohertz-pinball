@@ -179,6 +179,8 @@ fn post_and_insert_errors() {
 #[test]
 fn deck_errors() {
     let deck = |layer: u8, outline: Vec<[f32; 2]>| Deck {
+        slope_y: 0.0,
+        window: false,
         layer,
         z: 50.0,
         outline,
