@@ -889,6 +889,11 @@ pub fn playfield_from_layout(
         let size = f64::from(ins.size);
         (size.is_finite() && size > 0.0).then_some((ins, c, size))
     });
+    // Route stripes terminate behind the dial. A stripe sharing the
+    // lamp colour must never visually extend the arrow into its lane.
+    for l in &layout.lanes {
+        lane(&mut img, f, &l.points, l.width, lane_colors, &mut bufs);
+    }
     if print.is_some() {
         for (ins, c, size) in shapes.clone() {
             // A triangular insert is specified at its centroid. Its visible
@@ -899,9 +904,6 @@ pub fn playfield_from_layout(
             }
             bezel(&mut img, f, socket, size, lamp_rgb(table, &ins.lamp));
         }
-    }
-    for l in &layout.lanes {
-        lane(&mut img, f, &l.points, l.width, lane_colors, &mut bufs);
     }
     for (ins, c, size) in shapes.clone() {
         let rgb = lamp_rgb(table, &ins.lamp);
