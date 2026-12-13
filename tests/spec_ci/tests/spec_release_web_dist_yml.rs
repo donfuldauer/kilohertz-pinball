@@ -563,12 +563,13 @@ fn mutation_pins_and_env_version_are_detected_issue_186() {
         )
         .is_err()
     );
-    assert!(
-        check_zip_and_pins(
-            &mutate(&t, "          targets: wasm32-unknown-unknown\n", ""),
-            &web
-        )
-        .is_err()
+    // Dry-run and native package jobs also install this target for
+    // generation rules. Exercise the web-dist check on its own toolchain.
+    let (prefix, job) = t.split_once("\n  web-dist:\n").unwrap();
+    let job = mutate(job, "          targets: wasm32-unknown-unknown\n", "");
+    assert_eq!(
+        check_zip_and_pins(&format!("{prefix}\n  web-dist:\n{job}"), &web),
+        Err("toolchain step lacks targets: wasm32-unknown-unknown".into())
     );
     assert!(
         check_zip_and_pins(
