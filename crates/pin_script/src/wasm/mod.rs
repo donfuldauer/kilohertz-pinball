@@ -1741,7 +1741,7 @@ mod tests {
     fn production_fuel_per_callback_is_unchanged_req_web_006() {
         for (table, n, sum, digest) in [
             // #119 KP-038: Apex Circuit v2 game, audio and light show.
-            ("apex_circuit", 533, 2_833_298, 0x5c22_24dd_64cc_0175),
+            ("apex_circuit", 533, 2_790_065, 0xb8de_9028_f9df_f772),
             ("sky_deck", 533, 1_815_864, 0xcdd8_f75f_15fa_6b09),
         ] {
             let v = production_run(table);

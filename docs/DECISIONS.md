@@ -17990,3 +17990,21 @@ body location 70 mm left of the working gate.
 **Alternatives.** Enlarging the alignment tolerance would accept genuine
 registration errors. Changing the original 470 mm test fixture would lose
 its coverage of a standard body next to the 540 mm widebody case.
+
+## #119 — Apex callback stack correction and exact fuel checks
+
+**Decision.** Measure Apex again after moving switch callback state off
+the guest stack. Keep the sandbox limits, the 82-case comparison and
+the per-callback equality checks. Update the two changed malformed
+module offsets in both copies of the corpus.
+
+**Rationale.** The 17-function binary is 27,764 bytes, 36,444 bytes with
+the fuel-only rewriter at 5877cef8, and 37,005 bytes with depth tracking.
+All 533 recorded outcomes, queues, memory sizes, scores and RNG states
+were byte-identical. Only the no-init fuel records at positions 5 and
+142 changed, to 5,158 and 5,197. The complete trace uses 2,790,065
+units. Three seeded 20,000-tick runs matched native Wasmtime fuel
+exactly. Sky Deck's production recording was unchanged.
+
+**Alternatives.** Replacing the entire corpus with a new recording
+would overwrite the historical stack and externref comparisons.

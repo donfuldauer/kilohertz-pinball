@@ -43,7 +43,7 @@ fn defined_functions(bin: &[u8]) -> usize {
 /// rebuilt it again (the right-orbit gate; still 16 defined functions):
 /// 24 009 / 31 002 / 31 531 bytes, fuel only derived the same way (31 531
 /// less the unchanged 529-byte depth addition of 16 functions). #119 KP-038
-/// brings Apex to 17 functions, 28 036 / 36 653 / 37 214 bytes (fuel only
+/// brings Apex to 17 functions, 27 764 / 36 444 / 37 005 bytes (fuel only
 /// measured with the #171 rewriter at 5877cef8). #121 and #123 bring Sky
 /// Deck and Feature Lab to 25 091 and 29 340 fuel-only bytes, respectively,
 /// remeasured with that same rewriter. The bound
@@ -63,7 +63,7 @@ fn production_modules_instrument_req_web_006() {
             out.bytes.len()
         );
         let fuel_only = match table {
-            "apex_circuit" => 36_653,
+            "apex_circuit" => 36_444,
             "sky_deck" => 25_091,
             _ => 29_340,
         };
