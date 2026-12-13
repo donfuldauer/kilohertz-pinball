@@ -18138,7 +18138,7 @@ The 471-tick multiball script still reaches its second ball at tick 13,949.
 guide beneath it would form another narrowing passage. The existing pair
 of switches can collect both pockets while keeping their playfield limit.
 
-## Sky Deck airborne return paths
+## #120 — Sky Deck airborne return paths
 
 **Decision.** Extend the two hidden trough zones across the full apron
 width. Each is a circular segment inside the cabinet, centred at x=117.5
