@@ -17898,3 +17898,21 @@ The scripting ABI accepts core modules only. A text component is still
 a load error, now reported directly by the parser on wasm32. Core text
 modules, binary validation, native parser features, the sandbox rejection
 tests and the adversarial corpus are unchanged.
+
+## Integrated reference table fixtures after #120–123 and #442
+
+**Decision.** Retain the original pre-art, collider-only, per-node and complete
+bundle comparisons. Recompute their shipped inputs from the new layouts and
+authored table data. Measure production Wasm against the fuel-only #171
+rewriter from 5877cef8 and compare Sky Deck's 533 callbacks individually.
+
+**Rationale.** The pre-art Sky Deck has 86 non-kit primitives, Feature Lab 70.
+The Apex change is confined to serialized table data. The control table,
+Grey Box, reproduced its SHA-256, FNV and per-node digests without edits. Both
+independent and implementation per-node tests were run against the new lines.
+The 72-file Feature Lab manifest includes the 144° sling, VUK entrance, plate
+and lettering. Neither its file set nor the two backbox binaries changed.
+
+**Alternatives.** Preserving obsolete geometry in the installed tables would
+undo the new returns. Comparing only counts would lose detection of movement,
+orientation, materials and serialized rule changes.

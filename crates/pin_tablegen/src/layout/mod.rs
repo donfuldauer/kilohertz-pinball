@@ -1580,12 +1580,12 @@ mod art_tests {
         (
             "apex_circuit",
             "b41dea4b937fa0267b959281c8b4018b5718ddc6e70fd0aef4675697fb39cab6",
-            "76ed44fb1c06cfe704588eb967e5ad8a0b840109417ba8f75c66942269184204",
+            "f8275f829e23cddaf9224781b0534410d4b2e422554b72354d1834bc8dcd9af0",
         ),
         (
             "sky_deck",
-            "66f87eb73931ee08378d3b1c51df02fe322c6424d570248bbbaa3600a166ee11",
-            "43e90fb9a23caf311660ae3a5da36bb6197a5f207275b1bee02a3fe9bb2fe732",
+            "0c3a0cb9975ea28dd7769a4d348bb372be5700e379fd031b5baf3017f4eaeff0",
+            "8f37edb3fd9f97799bcfd30f4dd2062ffc76da175ede39a4d5cb9e294ad67370",
         ),
         (
             "greybox",
@@ -1594,8 +1594,8 @@ mod art_tests {
         ),
         (
             "feature_lab",
-            "b583c9fb2a4c0c7df787dcac594516fd1dada435d63ce1a9257ccc7f566625f0",
-            "75ca5653efc661c0edf7f0130d96234ed1028c82acac8594b16e056eb2bd011d",
+            "322fee9a88dab4ea8ebfae9936670c556660616e570de2ceefd36d319a9fba81",
+            "8b67ca1da8792e69f70aacdf74371ec38eea912d83772347284de6f2ea7a0082",
         ),
     ];
 

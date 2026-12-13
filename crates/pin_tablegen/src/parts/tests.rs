@@ -763,15 +763,15 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
             (177_136, 0x00ef_41ae_0aea_fc8e),
-            Some((22_503, 0xebae_6c37_6f94_84c8)),
+            Some((22_610, 0xa425_f123_beca_4f38)),
         ),
         (
             "sky_deck",
-            (152_532, 0x5286_a43e_60e5_43c0),
-            Some((14_340, 0x52fe_c977_887d_0158)),
+            (173_452, 0x42a6_5e7b_4103_eca8),
+            Some((19_409, 0x95de_37d6_3fb3_51f3)),
         ),
         // The bundle's table.toml also has the backbox's entries.
-        ("feature_lab", (42_500, 0x6f34_4d13_bed6_f16d), None),
+        ("feature_lab", (65_428, 0xc07a_46b7_2ba4_a079), None),
     ];
     for (name, glb, toml) in shipped {
         let dir = tables.join(name);
