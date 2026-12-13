@@ -332,3 +332,93 @@ fn a_ball_on_the_deck_passes_over_a_ball_below() {
         healthy(&s);
     });
 }
+
+/// Recreate the flight just before impact. Retain the measured spin because
+/// friction at the rail changes which side of the guide a loft lands on.
+fn launch_with_spin(
+    s: &mut Simulation,
+    profile: &str,
+    position: [f32; 3],
+    velocity: [f32; 3],
+    spin: [f32; 3],
+) -> pin_sim::BallHandle {
+    let h = s.spawn_ball(profile, position, velocity).unwrap();
+    let mut ball = s.ball(h).unwrap();
+    ball.angular_velocity_rad_s = spin;
+    assert!(s.set_ball_state(h, &ball));
+    h
+}
+
+#[test]
+fn opposing_multiball_returns_cannot_bridge_the_right_inlane() {
+    // Seed 1, Standard 109, tick 71240. The descending steel ball and
+    // ascending Glo-Ball formed a stationary arch at y=424 and 420 mm.
+    on_big_stack(|| {
+        let mut s = load();
+        let steel = launch_with_spin(
+            &mut s,
+            "standard_steel",
+            [0.39172083, 0.46800482, 0.0135],
+            [0.056544915, -0.3630261, 0.0],
+            [26.890821, 4.188512, 5.1149263],
+        );
+        let glo = launch_with_spin(
+            &mut s,
+            "uv_globall",
+            [0.42154583, 0.3853808, 0.0135],
+            [0.0013771827, 0.39199442, 1.5521984e-10],
+            [-29.036621, 0.10201352, 34.24543],
+        );
+        for h in [steel, glo] {
+            assert!(s.ball(h).unwrap().position_m[1] > 0.32);
+        }
+        // Track each ball separately through the shoulder of the sling,
+        // before either can disappear into the trough.
+        let mut passed = [false; 2];
+        for _ in 0..2000 {
+            s.advance(1);
+            for (i, h) in [steel, glo].into_iter().enumerate() {
+                if !passed[i] {
+                    passed[i] = s.ball(h).unwrap().position_m[1] < 0.32;
+                }
+            }
+            if passed == [true; 2] {
+                break;
+            }
+        }
+        healthy(&s);
+        assert_eq!(passed, [true; 2], "both balls must clear the divider");
+    });
+}
+
+#[test]
+fn airborne_glo_ball_cannot_land_behind_either_orbit_rail() {
+    // Seed 1. Standard 704 at tick 75085 entered the inner triangle.
+    // Expert 873 at tick 134480 fell behind the outer rail by the cabinet.
+    on_big_stack(|| {
+        for (p, v, spin) in [
+            (
+                [0.05911113, 0.66348165, 0.06290389],
+                [1.1579007, 1.1054692, 0.24023373],
+                [-19.14891, 91.81203, 129.09602],
+            ),
+            (
+                [0.05289035, 0.66325104, 0.08055276],
+                [-0.61519814, -0.6144583, -0.6517351],
+                [-8.895583, -26.420189, 60.124596],
+            ),
+        ] {
+            let mut s = load();
+            let h = launch_with_spin(&mut s, "uv_globall", p, v, spin);
+            for _ in 0..2000 {
+                s.advance(1);
+                if s.ball(h).unwrap().position_m[1] < 0.55 {
+                    break;
+                }
+            }
+            let end = s.ball(h).unwrap();
+            assert!(end.position_m[1] < 0.55, "loft from {p:?}: {end:?}");
+            healthy(&s);
+        }
+    });
+}
