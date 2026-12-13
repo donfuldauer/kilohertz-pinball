@@ -161,11 +161,11 @@ material = "wood"
 # walls[17..18]: outlanes to separate drains above the XL bay and the
 # right return. Posts divide each return from its outer drain channel.
 [[walls]]
-points = [[38.0, 290.5], [38.0, 386.0]]
+points = [[38.0, 290.5], [38.0, 304.0]]
 material = "wood"
 
 [[walls]]
-points = [[500.0, 294.5], [500.0, 350.0]]
+points = [[500.0, 294.5], [500.0, 308.0]]
 material = "wood"
 
 # walls[19]: keep the ball off the back of the right sling.
@@ -174,12 +174,12 @@ points = [[447.51, 340.20], [393.71, 263.37]]
 material = "wood"
 
 [[posts]]
-position = [38.0, 386.0]
+position = [38.0, 304.0]
 radius = 5.0
 rubber = true
 
 [[posts]]
-position = [500.0, 350.0]
+position = [500.0, 308.0]
 radius = 5.0
 rubber = true
 
@@ -222,7 +222,7 @@ size = 22.0
 # Return lips peel balls rolling along the sides into the inlanes.
 # A rebound can still enter each outlane from the centre.
 [[walls]]
-points = [[0.0, 522.0], [52.0, 424.0]]
+points = [[0.0, 500.0], [40.0, 455.0]]
 material = "wood"
 
 [[walls]]

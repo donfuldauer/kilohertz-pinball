@@ -17707,3 +17707,16 @@ without ordering them. A delayed full packet from a previously unseen
 session could still roll the state back. The ordered scheme assumes one
 sender per endpoint and a forward-moving clock at process launch. See
 TELEMETRY_PROTOCOL.md §9 for listener reset guidance.
+
+### #122 — Feature Lab returns and the A2 release sweep
+
+The new left outlane divider and high lip trapped the two-ball release
+near the sling guard in 10/865 cases. On an Expert game the pair stopped
+near (76,359) and (52,372) mm. Lowering the divider posts to y = 304
+and 308 mm and moving both trough sensors with them opened up the return,
+but still left six jams. A shorter, steeper left lip from (0,500) to
+(40,455) mm now steers rolling balls clear of the mouth. With the original
+guard, sling and test bounds the full sweep leaves two lone tip rests
+at (86.41,363.67) mm, zero two-ball arches and five of 60 tip rests
+in the single-ball probe. The free end can still balance a slow ball
+within about one millimetre of dead centre.

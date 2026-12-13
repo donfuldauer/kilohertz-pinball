@@ -458,7 +458,7 @@ fn falling_through_the_entry_does_not_teleport_a_free_ball() {
             let d = norm(std::array::from_fn(|i| {
                 prev.position_m[i] - next.position_m[i]
             }));
-            let speed = norm(prev.velocity_m_s).max(norm(next.velocity_m_s));
+            let speed = pin_core::fmath::max_f32(norm(prev.velocity_m_s), norm(next.velocity_m_s));
             assert!(
                 d * 1000.0 <= speed + 2.0,
                 "tick {tick}: {} mm at {speed} m/s",
