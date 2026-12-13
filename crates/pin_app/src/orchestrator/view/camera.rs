@@ -643,8 +643,10 @@ pub const FOLLOW_CLOSE_RADIUS_M: f32 = 0.300;
 /// [`FOLLOW_CLOSE_RADIUS_M`] keep ring).
 const FOLLOW_WINDOW_CLOSE_M: f64 = 0.55;
 
-/// Radius of the follow window of Flipper Zone (m).
-const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = 0.5;
+/// Give Flipper Zone the same longitudinal travel allowance as Follow
+/// Close. A half-length launch needs room for the ball and the spring lag
+/// while the lower flippers stay in view (REQ-CAM-005).
+const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = FOLLOW_WINDOW_CLOSE_M;
 
 /// Minimum radius of the follow window of Follow Wide (m).
 const FOLLOW_WINDOW_WIDE_M: f64 = 0.6;

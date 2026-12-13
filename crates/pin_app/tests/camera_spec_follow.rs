@@ -289,8 +289,12 @@ fn req_cam_005_no_balls_is_finite_and_rests() {
 
 // ------------------------------------------------------- recorded replay
 
-/// Ticks of the recorded grey-box game.
-const PLAYED_TICKS: u64 = 40_000;
+/// Keep the full 40 s sample and finish the game in progress. Start
+/// again on the first tick after game over, just as the cabinet allows.
+const MIN_PLAYED_TICKS: u64 = 40_000;
+const MAX_PLAYED_TICKS: u64 = 120_000;
+/// Grey Box persistence slot for completed games, as in greybox_game.rs.
+const GAMES_PLAYED: u16 = 0;
 
 /// Shooter lane of the grey box (`tables/greybox/layout.toml`: lane x =
 /// 470..514 mm): a ball resting there waits for a launch.
@@ -299,14 +303,14 @@ const SHOOTER_LANE_X: f32 = 0.470;
 /// The inputs of tick `t` of the recorded game: start, a launch 50 ms after
 /// a ball comes to rest in the shooter lane (`launch_at`), flippers in a
 /// fixed rhythm (the shape of `apex_replay.rs`).
-fn played_inputs(t: u64, launch_at: Option<u64>, out: &mut Vec<InputEvent>) {
+fn played_inputs(t: u64, start_at: u64, launch_at: Option<u64>, out: &mut Vec<InputEvent>) {
     out.clear();
     let ts = t * TICK_NS;
     let mut b = |i: CabinetInput, p: bool| out.push(InputEvent::button(ts, i, p));
-    match t {
-        10 => b(CabinetInput::Start, true),
-        40 => b(CabinetInput::Start, false),
-        _ => {}
+    if t == start_at {
+        b(CabinetInput::Start, true);
+    } else if t == start_at + 30 {
+        b(CabinetInput::Start, false);
     }
     if let Some(l) = launch_at {
         if t == l {
@@ -407,9 +411,20 @@ fn recorded_frames() -> &'static [Frame] {
                 "the grey box has a newton_ball mech"
             );
             let mut captive_seen = 0usize;
-            for t in 1..=PLAYED_TICKS {
-                played_inputs(t, launch_at, &mut buf);
+            let mut start_at = 10;
+            let mut games = 0;
+            for t in 1..=MAX_PLAYED_TICKS {
+                played_inputs(t, start_at, launch_at, &mut buf);
                 rec.step(&buf);
+                let completed = rec.sim().persist(GAMES_PLAYED);
+                if completed > games {
+                    games = completed;
+                    if t >= MIN_PLAYED_TICKS && games >= 2 {
+                        println!("Recorded {games} complete Grey Box games over {t} ticks");
+                        break;
+                    }
+                    start_at = t + 1;
+                }
                 if launch_at.is_none_or(|l| t > l + 30) {
                     let s = rec.sim().snapshot();
                     let n = usize::from(s.ball_count).min(s.balls.len());
@@ -432,6 +447,10 @@ fn recorded_frames() -> &'static [Frame] {
                 }
             }
             let (sim, _recording) = rec.finish();
+            assert!(
+                games >= 2 && sim.balls_in_play() == 0,
+                "incomplete Grey Box session"
+            );
             assert!(!sim.script_faulted(), "{:?}", sim.script_error());
             assert!(
                 captive_seen > 0,
