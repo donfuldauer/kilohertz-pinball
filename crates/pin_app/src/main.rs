@@ -1085,6 +1085,8 @@ struct EngineOptions {
     /// (SPEC §7.1 REQ-VIEW-003).
     backbox_displays: bool,
     shadows: bool,
+    /// Only the automatically fitted landscape gutter may change per table.
+    fresh_gutter: bool,
 }
 
 /// The main thread's readers of one engine.
@@ -1140,6 +1142,45 @@ fn render_gpu(
             force_presenter_thread: false,
         },
     }))
+}
+
+/// Fit the score to its native LCD aspect within the fresh landscape
+/// gutter. The default plan is DMD-shaped. Apply this only to a copy on
+/// engine startup so returning to a DMD table restores the original slot.
+fn fit_fresh_score(
+    viewports: &mut [(
+        pin_render::topology::SurfaceRole,
+        pin_render::topology::Rect,
+    )],
+    score: pin_render::displays::ScoreDisplayConfig,
+) {
+    use pin_render::topology::SurfaceRole;
+    let pin_render::displays::ScoreDisplayConfig::Lcd(spec) = score else {
+        return;
+    };
+    let Some((_, bg)) = viewports
+        .iter()
+        .find(|(role, _)| *role == SurfaceRole::Backglass)
+    else {
+        return;
+    };
+    let top = bg.bottom() + i64::from(bg.y.max(1));
+    let Some((_, rect)) = viewports
+        .iter_mut()
+        .find(|(role, _)| *role == SurfaceRole::Score)
+    else {
+        return;
+    };
+    // Preserve the bottom and right margins, leaving the centre strip
+    // clear. Tall custom canvases are aspect-fitted inside the free space.
+    let bottom = rect.bottom();
+    let room = bottom - top;
+    if room > 0 {
+        let width = i64::from(spec.width);
+        let h = (i64::from(rect.w) * i64::from(spec.height) + width / 2) / width;
+        rect.h = h.clamp(1, room) as u32;
+        rect.y = (bottom - i64::from(rect.h)) as i32;
+    }
 }
 
 /// The thread configuration for `table` (the profiled table simulation with
@@ -1206,6 +1247,14 @@ fn engine_config(
             };
             render.table_lines = t.table_lines;
             render.flippers = t.flippers;
+            if o.fresh_gutter
+                && let Some(assets) = &t.visuals.displays
+                && let Some(gpu) = &mut render.gpu
+            {
+                for source in &mut gpu.surfaces {
+                    fit_fresh_score(&mut source.viewports, assets.score);
+                }
+            }
             render.table = Some(Arc::new(t.visuals));
             render.displays = Some(t.displays);
             cfg
@@ -1648,7 +1697,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // is (or holds) the trace destination; read at shutdown after the
     // worker was joined ([`finish_trace`]).
     let trace_blocked = Arc::new(AtomicBool::new(false));
-    let options = EngineOptions {
+    let mut options = EngineOptions {
         vrr: args.iter().any(|a| a == "--vrr"),
         debug_overlay: args.iter().any(|a| a == "--debug-overlay"),
         profiler_hud: args.iter().any(|a| a == "--profiler-hud"),
@@ -1657,6 +1706,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
         // The display mode applies at the next start (it is fixed for the
         // run): multi-monitor cabinet mode keeps its dedicated windows.
         shadows: applied.shadows,
+        fresh_gutter: false,
         backbox_displays: applied.display_mode != pin_app::ui::DisplayMode::Multi,
     };
     // Load the table before opening windows: a bad table fails fast.
@@ -1697,6 +1747,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
         menu.first_playfield_plan(manager.displays())
     };
     applied = menu.config().clone();
+    options.fresh_gutter = first_plan.is_some();
     let plan = first_plan
         .map_or_else(|| manager.plan(&applied.topology_mode()), Ok)
         .or_else(|e| {
@@ -2066,6 +2117,64 @@ mod tests {
     use super::{commit_trace, merge_failure, open_latency_trace, teardown_exit_code};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn fresh_score_tracks_lcd_aspect_without_changing_dmd_or_saved_layouts() {
+        use pin_app::ui::MenuController;
+        use pin_render::displays::{LcdSpec, ScoreDisplayConfig};
+        use pin_render::topology::{DisplayInfo, Rect, SurfaceRole};
+        let path = fresh_dir("score_layout").join("config.toml");
+        for (w, h) in [(801, 800), (1024, 768), (1920, 1080), (3840, 1080)] {
+            let display = DisplayInfo {
+                index: 0,
+                bounds: Rect::new(0, 0, w, h),
+                refresh_hz: 60.,
+                content_scale: 1.,
+            };
+            let mut menu = MenuController::load(&path).0;
+            let plan = menu.first_playfield_plan(&[display]).unwrap();
+            let original = &plan.windows[0].viewports;
+            let mut copy = original.clone();
+            super::fit_fresh_score(
+                &mut copy,
+                ScoreDisplayConfig::Dmd(pin_render::displays::DMD_128X32),
+            );
+            assert_eq!(&copy, original);
+            for spec in [
+                LcdSpec::default(),
+                LcdSpec::new(320, 180).unwrap(),
+                LcdSpec::new(16, 8192).unwrap(),
+            ] {
+                let mut window = plan.clone();
+                super::fit_fresh_score(
+                    &mut window.windows[0].viewports,
+                    ScoreDisplayConfig::Lcd(spec),
+                );
+                let (_, before) = plan.find(SurfaceRole::Score).unwrap();
+                let (_, after) = window.find(SurfaceRole::Score).unwrap();
+                assert_eq!(
+                    (before.w, before.x, before.bottom()),
+                    (after.w, after.x, after.bottom())
+                );
+                let (_, bg) = window.find(SurfaceRole::Backglass).unwrap();
+                assert!(bg.bottom() < i64::from(after.y));
+                if spec.width > spec.height {
+                    assert_eq!(after.h, (after.w * 9 + 8) / 16);
+                }
+            }
+        }
+        std::fs::write(&path, "[score_pip]\nwidth_fraction = 0.23\n").unwrap();
+        let mut menu = MenuController::load(&path).0;
+        assert!(
+            menu.first_playfield_plan(&[DisplayInfo {
+                index: 0,
+                bounds: Rect::new(0, 0, 1920, 1080),
+                refresh_hz: 60.,
+                content_scale: 1.
+            }])
+            .is_none()
+        );
+    }
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()
