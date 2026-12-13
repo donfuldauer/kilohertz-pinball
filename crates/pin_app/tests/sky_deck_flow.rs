@@ -166,7 +166,8 @@ fn observe(bundle: &Path, games: u32) -> Counts {
     counts
 }
 
-// Expert 65, rolling down the wire just before the ramp fallback.
+// Expert 65, tick 93800. Start above the wireform guide contact so that
+// the simulation determines the full descent and lateral velocity.
 // A glancing blow on the left sling used to send this return down
 // the centre. Exercise nearby discharges with both bats at rest.
 #[test]
@@ -179,12 +180,12 @@ fn descending_wire_returns_to_the_lower_left_bat() {
                     .spawn_ball_on_layer(
                         "standard_steel",
                         1,
-                        [0.18080594 + dx, 0.6045939, 0.014198258],
-                        [-0.17869076 + dv, -1.456869, 0.03185339],
+                        [0.17663889 + dx, 0.7022039, 0.03366725],
+                        [-0.050527614 + dv, -1.64214, -1.1907084],
                     )
                     .unwrap();
                 let mut b = sim.ball(h).unwrap();
-                b.angular_velocity_rad_s = [22.345833, 2.9821692, -24.830133];
+                b.angular_velocity_rad_s = [-30.571602, 2.7915936, -28.555426];
                 assert!(sim.set_ball_state(h, &b));
                 let mut touched = false;
                 for _ in 0..1000 {
