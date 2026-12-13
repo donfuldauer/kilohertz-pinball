@@ -698,7 +698,9 @@ Rules are frozen after A2. Later tuning is data-only (`physics_defaults.toml` an
 * **Target:** `scripts/package.*`, `.github/workflows/release.yml` · **Dependencies:** 6.3, 7.1
 * **Deliverables:**
   1. Release builds for Windows, Linux and macOS (universal `.app`, adding `x86_64-apple-darwin`).
-  2. `greybox`, `apex_circuit`, `sky_deck` and `feature_lab` as `.pinbundle` archives beside the executable, each with `rules.lua` and, where ported, `rules.wasm`.
+  2. `greybox`, `apex_circuit`, `sky_deck`, `feature_lab` and the additional reference
+     machines in REQ-TBL-004 and REQ-TBL-005 as `.pinbundle` archives beside the
+     executable, each with `rules.lua` and, where ported, `rules.wasm`.
   3. The DOF bridge included in the Windows package only.
   4. `docs/HUMAN_ACCEPTANCE.md`, generated from the run log: the Phase 8 checklist with this run's blocked items, logged decisions, D33 flags and gate reports filled in.
 * **Verification:** Clean `cargo build --release --workspace` and `cargo test --release --workspace` with zero warnings on every target.
@@ -1067,6 +1069,32 @@ Appendix F the table-design and visual rules these requirements point to.
   feature a player can see or use.)
 - **REQ-TBL-003** The rule freeze of Gate A2 is lifted for these tables until Gate A3 passes; then
   it applies again. Every rules change ships its Wasm port (Subphase 6.3) in the same PR.
+
+- **REQ-TBL-004** Ship playable original machines illustrating six generations on desktop
+  and web. Penny Fair uses a pre-flipper pin field and scoring channels, Bell Garden uses
+  short bats, chimes and rolling electromechanical score reels, Solar Relay demonstrates
+  early electronic tones and seven-segment scoring, and Night Post displays alphanumeric
+  instructions and awards. Apex Circuit demonstrates DMD play and Sky Deck demonstrates
+  a modern LCD. Keep Feature Lab and the Grey Box fixture available. Each era must be
+  recognizable from its layout, physical controls, scoring, display, sound, cabinet, glass
+  and instruction and price cards. Verify real launch, player influence, scoring, natural
+  drain, game over and restart from each packaged table. For a pre-flipper machine test
+  plunge and nudge choices instead of flipper shots. Retain A1, A2 and A3 for their
+  existing tables and check the additional machines in release validation.
+- **REQ-TBL-005** Demonstrate a playable basement beneath the main deck through a clear
+  window. A gated entrance transfers the same ball to a physically oppositely sloped
+  lower playfield with independently operable flippers, lit objectives, scoring and a
+  visible powered return. Hand off GI and lamp cues when the active field changes.
+  Verify upper and lower contacts cannot cross the sealed window. Record repeated
+  entry, lower-bat contact, target hits, return to main play and eventual drain with
+  actual input. Check the trajectory, ball identity and projected positions from
+  player and side views. Also demonstrate a powered rotating disc that transfers
+  tangential motion on contact and a four-face indexing target whose colliding pose
+  and scoring switch follow the displayed face. Verify stopped, reversing, airborne
+  and different-layer disc cases and all four detents including wraparound. Audit
+  ceramic ball detection, magnetic response and physical locks against the shipped
+  examples. Preserve clearance, deterministic replays, resource limits and legacy
+  behavior for tables without these mechanisms.
 
 ### 7.7 Gate A3: play experience (`GATE`)
 
