@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1255
-- Run-log rows: 1433
+- Decision entries: 1256
+- Run-log rows: 1444
 
 ## 2. Blocked and open items
 
@@ -1309,6 +1309,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #185: Count browser pixel differences as measured in S3 (docs/DECISIONS.md)
 - 2026-12-13: Table generations and playfield mechanisms (#459, #460, #461) (docs/DECISIONS.md)
 - #176: Match visible surfaces across browser depth conventions (docs/DECISIONS.md)
+- 2026-12-13: Measure a playable return and a natural drain (#119, #461) (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
@@ -1476,6 +1477,9 @@ Mentions of D33 in the run log, queue and decisions:
   - [ ] solar_relay: inspect the playfield, cabinet, backbox and moving parts from both sides.
   - [ ] night_post: flipper feel, ball speed, catches, nudge
   - [ ] night_post: inspect the playfield, cabinet, backbox and moving parts from both sides.
+  - [ ] deep_current: flipper feel, ball speed, catches, nudge
+  - [ ] deep_current: press Action and watch the ball descend, roll below the window and return by powered lift.
+  - [ ] deep_current: inspect the playfield, cabinet, backbox and moving parts from both sides.
   - [ ] Any tuning is data-only (`physics_defaults.toml` / table TOML); CI rerun; Gates A1 and A2 revalidate
 - [ ] **3. Check hardware.**
   - [ ] On the owner’s hardware, test flipper response on both sides at launch and after prolonged play.
