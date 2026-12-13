@@ -138,6 +138,8 @@ pub enum SettingRow {
     /// [`AppConfig::show_pip`]: "Picture-in-picture" on/off (#115 KP-034;
     /// applied live).
     ShowPip,
+    /// Scene quality preset or adapter default.
+    RenderQuality,
     /// [`AppConfig::backglass_pip`] corner.
     BackglassPipCorner,
     /// [`AppConfig::backglass_pip`] width.
@@ -204,7 +206,7 @@ pub struct NumericRange {
 
 impl SettingRow {
     /// Rows of the display panel, in order (menu rows `1..`).
-    pub const DISPLAY: [SettingRow; 14] = [
+    pub const DISPLAY: [SettingRow; 15] = [
         SettingRow::DisplayMode,
         SettingRow::PlayfieldDisplay,
         SettingRow::BackglassDisplay,
@@ -215,6 +217,7 @@ impl SettingRow {
         SettingRow::ScorePipCorner,
         SettingRow::ScorePipWidth,
         SettingRow::CameraPreset,
+        SettingRow::RenderQuality,
         SettingRow::ScoreDisplay,
         SettingRow::UiScale,
         SettingRow::DecodedAudioBudget,
@@ -247,6 +250,7 @@ impl SettingRow {
             SettingRow::BackglassDisplay => "Backglass monitor",
             SettingRow::ScoreDisplayMonitor => "Score display monitor",
             SettingRow::ShowPip => "Picture-in-picture",
+            SettingRow::RenderQuality => "Render quality",
             SettingRow::BackglassPipCorner => "Backglass PiP corner",
             SettingRow::BackglassPipWidth => "Backglass PiP width",
             SettingRow::ScorePipCorner => "Score PiP corner",
@@ -359,6 +363,9 @@ impl SettingRow {
             SettingRow::InputProfile => c.input_profile.clone(),
             SettingRow::StagingMode => c.staging_mode.label().to_owned(),
             SettingRow::Wireframe => if c.wireframe { "On" } else { "Off" }.to_owned(),
+            SettingRow::RenderQuality => c
+                .render_quality
+                .map_or_else(|| "Automatic".to_owned(), |q| format!("{q:?}")),
             SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
             SettingRow::PlungerReleaseWindow => {
                 format!("{}", c.calibration.plunger.release_window_ms)
@@ -390,6 +397,8 @@ pub enum SettingChange {
     ScoreDisplayMonitor(Option<u32>),
     /// Picture-in-picture on/off ([`AppConfig::show_pip`]).
     ShowPip(bool),
+    /// Apply a render preset or return to automatic selection.
+    RenderQuality(Option<pin_render::post::RenderQuality>),
     /// Backglass PiP corner.
     BackglassPipCorner(PipCorner),
     /// Backglass PiP width fraction.
@@ -1283,6 +1292,14 @@ impl MenuState {
                         dir,
                     ))),
                     SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
+                    SettingRow::RenderQuality => {
+                        let [low, medium, high] = pin_render::post::RenderQuality::ALL.map(Some);
+                        Some(SettingChange::RenderQuality(cycle(
+                            &[None, low, medium, high],
+                            c.render_quality,
+                            dir,
+                        )))
+                    }
                     SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
                     _ => None,
                 }
@@ -1393,6 +1410,7 @@ impl MenuState {
             }
             SettingChange::NudgeMax(v) => c.calibration.nudge.max = clamp(v, SettingRow::NudgeMax),
             SettingChange::Wireframe(on) => c.wireframe = on,
+            SettingChange::RenderQuality(q) => c.render_quality = q,
             SettingChange::ShowPip(on) => c.show_pip = on,
             SettingChange::DecodedAudioBudget(mib) => {
                 c.audio.decoded_budget_mib =
@@ -1437,7 +1455,11 @@ mod tests {
     fn spec_4_4_ui_scale_row_placement() {
         let d = SettingRow::DISPLAY;
         let at = |r| d.iter().position(|x| *x == r).unwrap();
-        assert_eq!(d.len(), 14);
+        assert_eq!(d.len(), 15);
+        assert_eq!(
+            at(SettingRow::RenderQuality),
+            at(SettingRow::CameraPreset) + 1
+        );
         assert_eq!(at(SettingRow::UiScale), at(SettingRow::ScoreDisplay) + 1);
         assert_eq!(
             at(SettingRow::DecodedAudioBudget),
@@ -1659,6 +1681,23 @@ mod tests {
                 assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
             }
         }
+    }
+
+    #[test]
+    fn req_vis_005_quality_row_cycles_and_round_trips() {
+        let mut m = MenuState::new(AppConfig::default());
+        let row = SettingRow::RenderQuality;
+        assert_eq!(m.setting_text(row), "Automatic");
+        for preset in pin_render::post::RenderQuality::ALL {
+            m.step(row, 1);
+            assert_eq!(m.setting_text(row), format!("{preset:?}"));
+            let saved = toml::to_string(m.config()).unwrap();
+            let result = AppConfig::from_toml_str(&saved);
+            assert!(result.warnings.is_empty());
+            assert_eq!(result.config.render_quality, Some(preset));
+        }
+        m.step(row, 1);
+        assert!(m.config().render_quality.is_none());
     }
 
     /// #115 KP-034, REQ-VIEW-002: the "Picture-in-picture" row sits right

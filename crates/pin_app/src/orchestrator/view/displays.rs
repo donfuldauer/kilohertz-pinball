@@ -212,9 +212,14 @@ impl BackboxDisplays {
         pbr: &mut PbrRenderer,
         assets: &DisplayAssets,
         geometry: &CabinetGeometry,
+        display_cap: u32,
         node: impl Fn(&str) -> Option<(usize, bool)>,
     ) -> BackboxDisplays {
-        let max = ctx.device().limits().max_texture_dimension_2d;
+        let max = ctx
+            .device()
+            .limits()
+            .max_texture_dimension_2d
+            .min(display_cap);
         let bb = &geometry.backbox;
         let mut out = BackboxDisplays::default();
         let quad = |name: &str| -> Option<(usize, (u32, u32))> {

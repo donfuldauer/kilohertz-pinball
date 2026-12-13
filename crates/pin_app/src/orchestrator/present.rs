@@ -96,6 +96,7 @@ use pin_render::gpu::{
     SurfaceSource, SurfaceStatus, WindowGuard, choose_present_mode, frame_latency_for,
     lean_quality_for, wgpu,
 };
+use pin_render::post::RenderQuality;
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -208,6 +209,7 @@ fn render_options_for_adapter(
 ) -> TableRenderOptions {
     match lean_quality_for(info, warn) {
         Some(q) => TableRenderOptions {
+            quality: Some(RenderQuality::Low),
             post: q.apply_to_post(render.post),
             ..render
         },
@@ -507,6 +509,8 @@ pub struct AppSurfaces {
     skipped: usize,
     /// GPU frame timing (7.1 hook 3), when the device supports it.
     timer: Option<GpuFrameTimer>,
+    adapter_quality: RenderQuality,
+    quality: RenderQuality,
     /// The in-game menu, painted over the playfield (issue #84).
     menu: Option<Box<MenuOverlay>>,
     /// Sources [`slot_decision`] skipped (no 8-bit format): kept, never
@@ -752,10 +756,30 @@ impl AppSurfaces {
         render: TableRenderOptions,
     ) -> Result<AppSurfaces, Box<AppSurfacesError>> {
         // REQ-LAT-006: one warning per call; a software adapter starts lean.
-        let render = render_options_for_adapter(&ctx.adapter_info(), render, &mut |m| {
-            eprintln!("pin_app: warning: {m}")
-        });
+        // Keep automatic selection independent of an explicit preference
+        // so switching back to Automatic restores the adapter budget.
+        let automatic = render_options_for_adapter(
+            &ctx.adapter_info(),
+            TableRenderOptions {
+                quality: None,
+                ..render
+            },
+            &mut |m| match render.quality {
+                Some(q) => eprintln!(
+                    "pin_app: warning: software graphics adapter, using configured {q:?} quality (Automatic selects Low)"
+                ),
+                None => eprintln!("pin_app: warning: {m}"),
+            },
+        );
+        let adapter_quality = automatic.quality.unwrap_or_default();
+        let quality = render.quality.unwrap_or(adapter_quality);
+        let render = TableRenderOptions {
+            quality: Some(quality),
+            ..render
+        };
         let mut out = AppSurfaces {
+            adapter_quality,
+            quality,
             device: ctx.device().clone(),
             queue: ctx.queue().clone(),
             gpu_lock: Arc::new(Mutex::new(())),
@@ -1299,6 +1323,52 @@ impl AppSurfaces {
         }
     }
 
+    /// Rebuild only the renderers when a preset changes. Keep the windows,
+    /// presenter threads, camera rig, display commands and simulation live.
+    /// Stage all replacements before switching so a failed upload keeps
+    /// the previous quality on every monitor.
+    pub(super) fn apply_quality(
+        &mut self,
+        ctx: &GpuContext,
+        visuals: &TableVisuals,
+        options: TableRenderOptions,
+        preference: Option<RenderQuality>,
+    ) {
+        let quality = preference.unwrap_or(self.adapter_quality);
+        if quality == self.quality {
+            return;
+        }
+        let _guard = lock_gpu(&self.gpu_lock);
+        let mut replacements = Vec::with_capacity(self.slots.len());
+        for s in &self.slots {
+            let mut r = match TableRenderer::with_layer_format(
+                ctx,
+                s.renderer.format(),
+                s.renderer.layer_format(),
+                s.renderer.size(),
+                visuals,
+                TableRenderOptions {
+                    quality: Some(quality),
+                    ..options
+                },
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("pin_app: could not apply {quality:?} render quality: {e}");
+                    return;
+                }
+            };
+            for (cmd, t) in self.displays.replay() {
+                r.apply_display_command(cmd, t);
+            }
+            replacements.push(r);
+        }
+        for (s, r) in self.slots.iter_mut().zip(replacements) {
+            s.renderer = r;
+        }
+        self.quality = quality;
+    }
+
     /// Draws the picture-in-picture rectangles of displays that are shown
     /// on the 3D backbox (`show_pip`, #115 KP-034, REQ-VIEW-002) or not
     /// (the default): re-filters the routes of every window at once
@@ -1461,6 +1531,7 @@ impl AppSurfaces {
         if let Some(t) = &mut self.timer {
             t.collect();
             t.begin_frame();
+            t.tag_quality(self.quality);
         }
         let mut out = Vec::with_capacity(self.slots.len());
         let mut playfield_latched = false;
@@ -1653,6 +1724,7 @@ struct FrameTarget<'a> {
 /// caller's submit).
 #[allow(clippy::too_many_arguments)]
 fn encode_frame(
+    mut timer: Option<&mut GpuFrameTimer>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
@@ -1671,7 +1743,12 @@ fn encode_frame(
         // the main submit, serialise them with presenter configures (D19).
         let _g = lock_gpu(gpu_lock);
         if let Some(ctx) = target.ctx {
-            renderer.prepare_frame_reflections(ctx, snap);
+            renderer.prepare_frame_reflections(ctx, snap, &mut |cb| {
+                if let Some(t) = timer.as_deref_mut() {
+                    t.mark_probe_submit();
+                }
+                queue.submit(frame_command_buffers(timer.as_deref_mut(), cb));
+            });
         }
         if renderer.backbox_shows_displays() != (false, false) {
             renderer.update_backbox_displays(snap);
@@ -2064,7 +2141,7 @@ fn render_direct(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
-    timer: Option<&mut GpuFrameTimer>,
+    mut timer: Option<&mut GpuFrameTimer>,
     d: &mut Direct,
     renderer: &mut TableRenderer,
     target: FrameTarget<'_>,
@@ -2103,6 +2180,7 @@ fn render_direct(
         label: Some("table frame"),
     });
     encode_frame(
+        timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
@@ -2145,7 +2223,7 @@ fn render_threaded(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
-    timer: Option<&mut GpuFrameTimer>,
+    mut timer: Option<&mut GpuFrameTimer>,
     t: &mut Threaded,
     renderer: &mut TableRenderer,
     target: FrameTarget<'_>,
@@ -2181,6 +2259,7 @@ fn render_threaded(
         label: Some("presenter-thread frame"),
     });
     encode_frame(
+        timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
@@ -2696,6 +2775,7 @@ mod tests {
         let out =
             render_options_for_adapter(&test_info(wgpu::DeviceType::Cpu), input, &mut |_| n += 1);
         assert_eq!(n, 1);
+        assert_eq!(out.quality, Some(RenderQuality::Low));
         assert_eq!(out.post.aa, pin_render::post::AaMode::Off);
         assert!(!out.post.bloom.enabled && !out.post.motion_blur.enabled);
         assert!(out.debug_overlay && out.profiler_hud);

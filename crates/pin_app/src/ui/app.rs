@@ -95,6 +95,8 @@ pub enum AppSetting {
     /// (`show_pip`, #115 KP-034): the render thread re-filters every
     /// window's display routes live.
     ShowPip,
+    /// Scene quality preset (REQ-VIS-005).
+    RenderQuality,
     /// DMD vs. LCD score display (`score_display`).
     ScoreDisplay,
     /// Input profile (`input_profile`).
@@ -137,7 +139,7 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 8] = [
+    pub const ALL: [AppSetting; 9] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
         AppSetting::ShowPip,
@@ -146,6 +148,7 @@ impl AppSetting {
         AppSetting::StagingMode,
         AppSetting::Wireframe,
         AppSetting::CameraPreset,
+        AppSetting::RenderQuality,
     ];
 
     /// Name used on stderr.
@@ -155,6 +158,7 @@ impl AppSetting {
             AppSetting::DisplayMode => "display mode",
             AppSetting::PipPlacement => "PiP placement",
             AppSetting::ShowPip => "picture-in-picture",
+            AppSetting::RenderQuality => "render quality",
             AppSetting::ScoreDisplay => "score display",
             AppSetting::InputProfile => "input profile",
             AppSetting::StagingMode => "staging mode",
@@ -168,9 +172,10 @@ impl AppSetting {
     pub const fn timing(self) -> ApplyTiming {
         match self {
             AppSetting::DisplayMode | AppSetting::PipPlacement => ApplyTiming::NextStart,
-            AppSetting::InputProfile | AppSetting::CameraPreset | AppSetting::ShowPip => {
-                ApplyTiming::Live
-            }
+            AppSetting::InputProfile
+            | AppSetting::CameraPreset
+            | AppSetting::ShowPip
+            | AppSetting::RenderQuality => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -189,6 +194,7 @@ impl AppSetting {
             AppSetting::PipPlacement => {
                 old.backglass_pip != new.backglass_pip || old.score_pip != new.score_pip
             }
+            AppSetting::RenderQuality => old.render_quality != new.render_quality,
             AppSetting::ShowPip => old.show_pip != new.show_pip,
             AppSetting::ScoreDisplay => old.score_display != new.score_display,
             AppSetting::InputProfile => old.input_profile != new.input_profile,
@@ -747,6 +753,7 @@ mod tests {
                 Live,
                 NoConsumer,
                 NextTableLoad,
+                Live,
                 Live
             ]
         );
@@ -764,6 +771,7 @@ mod tests {
         b.display_mode = crate::ui::DisplayMode::Multi;
         b.score_pip.width_fraction = 0.5;
         b.show_pip = true;
+        b.render_quality = Some(pin_render::post::RenderQuality::High);
         b.score_display = crate::ui::ScoreDisplayKind::Lcd;
         b.input_profile = "generic_keyboard".into();
         b.staging_mode = crate::ui::StagingMode::Dedicated;

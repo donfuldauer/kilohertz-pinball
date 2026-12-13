@@ -17471,3 +17471,15 @@ these finishes. Mesh motion uses the existing transforms.
 next table. New meshes for each printed face would cost extra draws. The
 shared patterns leave the simulation, generated bundles and replay data
 untouched.
+
+## #415 KP-177 — Windowed ball reflections
+
+**Decision:** The presenter prepares probes once on the latched playfield path, before plain or composited encoding, with a one-use binding. On error it reports once per renderer and uses the room environment. The integration extends to `present.rs`, `view/scene.rs` and the textured PBR path so both kinds of draws sample the same atlas. Probe submissions run through the GPU timer via `reflections/probes.rs` and `gpu_timer.rs`.
+**Rationale:** On Vulkan llvmpipe (LLVM 19.1.7, 256 bits), sample 5 of a windowed 1920×1080 Standard view with one chrome ball and a red insert spent 417.329 ms in probe submissions at Medium and 332.070 ms at High on a shared CPU. Software defaults to Low, which skips those submissions entirely. The existing two-probe budget caps work at the other settings.
+**Alternatives:** Capturing on the simulation thread would add latency and require GPU synchronization. Capturing separately for each monitor would repeat work that only the playfield uses.
+
+## #116 KP-035 — Render quality and GPU timestamps
+
+**Decision:** The Display menu offers Automatic (Low on software, Medium otherwise), Low, Medium and High. Save an explicit preference in `render_quality`. Rebuild the renderers together on a live change and replay display state. The scope includes startup, UI, presentation, scene uploads, backbox textures and timing. The studio uses six batched finishes after the upholstery pass.
+**Rationale:** On the same stationary scene and adapter as #415, the fifth timestamped GPU frame after launch took 868.444 ms at Low, 4223.475 ms at Medium and 4636.421 ms at High. Low was 5.34 times faster than High. These are single samples under CPU contention, useful for checking the software fallback. They do not establish a hardware frame budget. Low shades at half width and height and retains native UI resolution. Medium and High keep full resolution, bloom, motion blur and reflections. High also uses 4× MSAA and 5×5 shadow filtering.
+**Alternatives:** Resizing the window would sacrifice UI legibility. Applying only post settings live would leave stale sample counts, probe budgets and material textures until a restart.

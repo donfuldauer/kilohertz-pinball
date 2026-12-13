@@ -21,7 +21,7 @@ struct Post {
     bloom: vec4<f32>,
     // bloom radius, encode sRGB (0/1), output HDR (0/1), bloom on (0/1).
     flags: vec4<f32>,
-    // image width, height (px), unused, unused.
+    // scene width and height, inverse output size when upscaling.
     image: vec4<f32>,
     balls: array<BlurBall, 16>,
 };
@@ -310,7 +310,12 @@ fn srgb_encode(x: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(floor(frag.xy));
-    let scene = load_a(p);
+    var scene = load_a(p);
+    // Low disables bloom and shades at half resolution. Filter the
+    // linear scene at output pixel centres before tone mapping.
+    if (post.image.z > 0.0) {
+        scene = textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb;
+    }
     var c = scene;
     if (post.flags.w > 0.5) {
         let k = clamp(post.bloom.w, 0.0, 1.0);

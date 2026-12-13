@@ -51,7 +51,7 @@ use pin_render::pbr::{
     MaterialTexturesId, MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight, ShadowSettings,
     ShadowSphere, TextureImage, TextureWrap,
 };
-use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame};
+use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame, RenderQuality};
 use pin_render::reflections::{
     EnvironmentReflections, OctahedralProbes, ProbeConfig, ProbeStats, ReflectionSource,
     ReflectiveBall,
@@ -595,6 +595,8 @@ pub struct TableRenderOptions {
     /// Room key light and contact shadows. The app enables these unless
     /// config.toml opts out. The bare renderer keeps its unlit-key baseline.
     pub shadows: ShadowSettings,
+    /// App preset. None preserves manually configured offscreen options.
+    pub quality: Option<RenderQuality>,
     /// Draw the 1.4 debug lines (collider outlines, balls, flippers) over
     /// the PBR image. Default off.
     pub debug_overlay: bool,
@@ -619,10 +621,18 @@ impl Default for TableRenderOptions {
         TableRenderOptions {
             post: PostConfig::default(),
             shadows: ShadowSettings::OFF,
+            quality: None,
             debug_overlay: false,
             profiler_hud: false,
             backbox_displays: true,
         }
+    }
+}
+
+fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
+    match quality {
+        Some(RenderQuality::Low) => (width.div_ceil(2), height.div_ceil(2)),
+        _ => (width, height),
     }
 }
 
@@ -774,6 +784,44 @@ fn room_finish(
 /// pair (`None`: creation failed).
 type TextureCache = Vec<((Option<usize>, Option<usize>), Option<MaterialTexturesId>)>;
 
+/// Bound GPU memory at upload time, without modifying the decoded
+/// bundle. The next quality change can reuse its full resolution.
+fn capped_images(images: &[ImageData], cap: u32) -> std::borrow::Cow<'_, [ImageData]> {
+    if images.iter().all(|img| img.width.max(img.height) <= cap) {
+        return std::borrow::Cow::Borrowed(images);
+    }
+    std::borrow::Cow::Owned(
+        images
+            .iter()
+            .map(|img| {
+                let long = img.width.max(img.height);
+                if long <= cap {
+                    return img.clone();
+                }
+                let Some(rgba) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+                    img.width,
+                    img.height,
+                    img.rgba8.as_slice(),
+                ) else {
+                    return img.clone();
+                };
+                let side = |n| (u64::from(n) * u64::from(cap) / u64::from(long)).max(1) as u32;
+                let small = image::imageops::resize(
+                    &rgba,
+                    side(img.width),
+                    side(img.height),
+                    image::imageops::FilterType::Triangle,
+                );
+                ImageData {
+                    width: small.width(),
+                    height: small.height(),
+                    rgba8: small.into_raw(),
+                }
+            })
+            .collect(),
+    )
+}
+
 /// The material textures of `m` (created once per distinct image pair in
 /// `cache`); `None` for an untextured mesh or when they cannot be created
 /// (one stderr line: the mesh is drawn untextured).
@@ -837,6 +885,7 @@ fn cabinet_draws(
     pbr: &mut PbrRenderer,
     visuals: &TableVisuals,
     room_from_cabinet: &Mat4,
+    images: &[ImageData],
     cache: &mut TextureCache,
 ) -> Vec<CabinetDraw> {
     let mut out = Vec::with_capacity(visuals.cabinet_meshes.len());
@@ -849,7 +898,7 @@ fn cabinet_draws(
             }
         };
         let texture = if uv {
-            mesh_textures(pbr, m, &visuals.images, cache)
+            mesh_textures(pbr, m, images, cache)
         } else {
             None
         };
@@ -883,6 +932,7 @@ pub struct TableRenderer {
     layer_format: wgpu::TextureFormat,
     size: (u32, u32),
     pbr: PbrRenderer,
+    quality: Option<RenderQuality>,
     post: PostChain,
     /// The camera as set (room frame).
     room_camera: PbrCamera,
@@ -1001,10 +1051,24 @@ impl TableRenderer {
                  (equal formats, or an *Srgb target with its non-sRGB twin)"
             )));
         }
-        let mut pbr = PbrRenderer::new(ctx, width, height)?;
+        let mut opts = opts;
+        let quality = opts.quality.map(RenderQuality::settings);
+        if let Some(q) = quality {
+            opts.post = PostConfig {
+                exposure: opts.post.exposure,
+                tone_map: opts.post.tone_map,
+                ..q.post
+            };
+            if opts.shadows.enabled {
+                opts.shadows = q.shadows;
+            }
+        }
+        let (rw, rh) = scene_size(opts.quality, width, height);
+        let mut pbr = PbrRenderer::new(ctx, rw, rh)?;
         pbr.set_msaa_samples(opts.post.aa.samples())?;
-        let mut post = PostChain::new(ctx, width, height, format)?;
+        let mut post = PostChain::new(ctx, rw, rh, format)?;
         post.set_config(opts.post);
+        let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
         if opts.shadows.enabled {
@@ -1037,7 +1101,7 @@ impl TableRenderer {
             }
             let (id, uv) = upload_visual_mesh(&mut pbr, m, false)?;
             let texture = if uv {
-                mesh_textures(&mut pbr, m, &visuals.images, &mut texture_cache)
+                mesh_textures(&mut pbr, m, &images, &mut texture_cache)
             } else {
                 None
             };
@@ -1103,9 +1167,13 @@ impl TableRenderer {
         }
         // The cabinet is uploaded last: every earlier mesh keeps its id.
         let mut cabinet_draws = match visuals.room_from_cabinet() {
-            Some(room_from_cabinet) => {
-                cabinet_draws(&mut pbr, visuals, &room_from_cabinet, &mut texture_cache)
-            }
+            Some(room_from_cabinet) => cabinet_draws(
+                &mut pbr,
+                visuals,
+                &room_from_cabinet,
+                &images,
+                &mut texture_cache,
+            ),
             None => Vec::new(),
         };
         // Bats generated for flippers without a bat node, after the
@@ -1146,12 +1214,19 @@ impl TableRenderer {
             (Some(assets), Some(geometry))
                 if opts.backbox_displays && !cabinet_draws.is_empty() =>
             {
-                let b = BackboxDisplays::new(ctx, &mut pbr, assets, geometry, |name| {
-                    cabinet_draws
-                        .iter()
-                        .position(|c| c.name == name)
-                        .map(|i| (i, cabinet_draws[i].uv))
-                });
+                let b = BackboxDisplays::new(
+                    ctx,
+                    &mut pbr,
+                    assets,
+                    geometry,
+                    quality.map_or(u32::MAX, |q| q.display_cap),
+                    |name| {
+                        cabinet_draws
+                            .iter()
+                            .position(|c| c.name == name)
+                            .map(|i| (i, cabinet_draws[i].uv))
+                    },
+                );
                 let bound = [
                     b.translite.as_ref().map(|q| (q.draw, q.material)),
                     b.score.as_ref().map(|q| (q.draw, q.material)),
@@ -1210,13 +1285,17 @@ impl TableRenderer {
             room::furnish(&mut pbr, &room.wall, &mut room_draws, &mut lights)?;
         }
         let lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
-        let probes = match OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                eprintln!(
-                    "pin_app: ball reflection probes unavailable ({e}); balls reflect the environment only"
-                );
-                None
+        let probes = if quality.is_some_and(|q| !q.probe_captures) {
+            None
+        } else {
+            match OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    eprintln!(
+                        "pin_app: ball reflection probes unavailable ({e}); balls reflect the environment only"
+                    );
+                    None
+                }
             }
         };
         let environment = EnvironmentReflections::new(ctx, &pbr);
@@ -1267,6 +1346,7 @@ impl TableRenderer {
             camera_set: false,
             room_from_table,
             pbr,
+            quality: opts.quality,
             post,
             plan,
             lights,
@@ -1392,8 +1472,9 @@ impl TableRenderer {
         if (width, height) == self.size {
             return Ok(());
         }
-        self.pbr.resize(width, height)?;
-        self.post.resize(width, height)?;
+        let (rw, rh) = scene_size(self.quality, width, height);
+        self.pbr.resize(rw, rh)?;
+        self.post.resize(rw, rh)?;
         self.size = (width, height);
         if !self.camera_set {
             self.room_camera = default_room_camera(
@@ -1778,6 +1859,17 @@ impl TableRenderer {
         ctx: &GpuContext,
         snap: &FrameStateSnapshot,
     ) -> Result<(), GpuError> {
+        self.prepare_with_submit(ctx, snap, &mut |cb| {
+            ctx.queue().submit([cb]);
+        })
+    }
+
+    fn prepare_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        snap: &FrameStateSnapshot,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
         self.prepared = None;
         self.build_frame(snap);
         let Some(probes) = &mut self.probes else {
@@ -1790,7 +1882,7 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
-        probes.prepare(ctx, &mut self.pbr, &frame, &self.balls)?;
+        probes.prepare_with_submit(ctx, &mut self.pbr, &frame, &self.balls, submit)?;
         self.prepared = Some((snap.tick, self.balls.len()));
         Ok(())
     }
@@ -1801,8 +1893,9 @@ impl TableRenderer {
         &mut self,
         ctx: &GpuContext,
         snap: &FrameStateSnapshot,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
     ) {
-        if let Err(e) = self.prepare_reflections(ctx, snap)
+        if let Err(e) = self.prepare_with_submit(ctx, snap, submit)
             && !std::mem::replace(&mut self.probe_error_logged, true)
         {
             eprintln!("pin_app: ball reflection probes: {e}; using room environment");
@@ -2166,7 +2259,9 @@ impl TableRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("table frame"),
             });
-        self.prepare_frame_reflections(ctx, snap);
+        self.prepare_frame_reflections(ctx, snap, &mut |cb| {
+            ctx.queue().submit([cb]);
+        });
         let mut comp = LayerCompositor::new(layers);
         self.encode_composited(
             ctx.device(),
@@ -2538,6 +2633,32 @@ mod tests {
         }
     }
 
+    proptest::proptest! {
+        #[test]
+        fn req_vis_005_low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
+            let (a,b)=scene_size(Some(RenderQuality::Low),w,h);
+            proptest::prop_assert_eq!(a,w/2+w%2);
+            proptest::prop_assert_eq!(b,h/2+h%2);
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h),(w,h));
+        }
+    }
+
+    #[test]
+    fn req_vis_005_texture_cap_preserves_aspect() {
+        let images = [ImageData {
+            width: 8,
+            height: 2,
+            rgba8: vec![255; 64],
+        }];
+        assert!(matches!(
+            capped_images(&images, 8),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let capped = capped_images(&images, 4);
+        assert_eq!((capped[0].width, capped[0].height), (4, 1));
+        assert_eq!(capped[0].rgba8, vec![255; 16]);
+    }
+
     /// GPU tests of the room frame (feature `gpu-tests`).
     #[cfg(feature = "gpu-tests")]
     mod gpu {
@@ -2868,6 +2989,56 @@ mod tests {
                 red(&lit),
                 red(&env)
             );
+        }
+
+        /// REQ-VIS-005. Scene resolution can differ from the window. The
+        /// floor and both horizontal edges must survive the final upscale.
+        #[test]
+        fn req_vis_005_every_preset_renders_and_resizes() {
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            for quality in RenderQuality::ALL {
+                let settings = quality.settings();
+                let mut r = TableRenderer::new(
+                    ctx,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    (W, H),
+                    &v,
+                    TableRenderOptions {
+                        quality: Some(quality),
+                        shadows: settings.shadows,
+                        ..TableRenderOptions::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(r.post.config(), &settings.post);
+                assert_eq!(r.pbr.shadow_settings(), settings.shadows);
+                assert_eq!(r.probes.is_some(), settings.probe_captures);
+                for (w, h) in [(W, H), (H + 1, W + 1)] {
+                    r.resize(w, h).unwrap();
+                    let size = scene_size(Some(quality), w, h);
+                    assert_eq!(r.post.size(), size);
+                    assert_eq!(r.pbr.size(), size);
+                    let img = render(&mut r, ctx);
+                    assert_eq!((img.width, img.height), (w, h));
+                    for x in [0, w - 1] {
+                        for y in [0, h - 1] {
+                            assert!(luma(pixel(&img, x, y)) >= 16.);
+                        }
+                    }
+                    if quality == RenderQuality::Low {
+                        // Sampling the small source with full-size pixel
+                        // coordinates would clamp the lower right quarter.
+                        let mut values = std::collections::BTreeSet::new();
+                        for y in h / 2..h {
+                            for x in w / 2..w {
+                                values.insert(pixel(&img, x, y)[0]);
+                            }
+                        }
+                        assert!(values.len() > 4, "upscaled quadrant is flat");
+                    }
+                }
+            }
         }
 
         /// REQ-VIEW-004: with nothing but the room in view (an oblique

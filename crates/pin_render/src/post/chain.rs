@@ -692,7 +692,16 @@ impl PostChain {
         output: Option<&wgpu::TextureView>,
         hdr_out: bool,
     ) {
-        let uniform = self.uniform_for(frame, hdr_out);
+        let mut uniform = self.uniform_for(frame, hdr_out);
+        // The final pass can resolve a half-size scene directly to the
+        // full surface. Keep every intermediate pass at scene resolution.
+        if let Some(view) = output {
+            let size = view.texture().size();
+            if (size.width, size.height) != self.size() {
+                uniform.image[2] = 1.0 / size.width as f32;
+                uniform.image[3] = 1.0 / size.height as f32;
+            }
+        }
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
         self.stats.frames += 1;

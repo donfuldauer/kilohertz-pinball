@@ -1156,6 +1156,7 @@ fn engine_config(
     menu: MenuShare,
     camera: CameraShare,
     wireframe: bool,
+    quality: Option<pin_render::post::RenderQuality>,
     o: &EngineOptions,
 ) -> (ThreadsConfig, Engine) {
     let mut render = RenderConfig {
@@ -1165,6 +1166,7 @@ fn engine_config(
         table_render: TableRenderOptions {
             debug_overlay: o.debug_overlay || wireframe,
             backbox_displays: o.backbox_displays,
+            quality,
             shadows: pin_render::pbr::ShadowSettings {
                 enabled: o.shadows,
                 ..pin_render::pbr::ShadowSettings::OFF
@@ -1494,6 +1496,7 @@ fn swap_table(
         cx.menu_share.clone(),
         cx.camera_share.clone(),
         wireframe,
+        forwarder.menu().and_then(|m| m.config().render_quality),
         cx.options,
     );
     attach_receipt_stamps(&mut cfg, forwarder);
@@ -1741,6 +1744,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
         menu_share.clone(),
         camera_share.clone(),
         applied.wireframe,
+        applied.render_quality,
         &options,
     );
     attach_receipt_stamps(&mut cfg, &mut forwarder);

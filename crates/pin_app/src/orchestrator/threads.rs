@@ -1203,7 +1203,7 @@ enum Presenter {
     /// The table renderer, drawn on the render thread and presented from it
     /// or from per-surface presenter threads ([`AppSurfaces`]: per-surface
     /// plans).
-    Table(GpuContext, AppSurfaces),
+    Table(GpuContext, Box<AppSurfaces>),
 }
 
 impl Presenter {
@@ -1773,7 +1773,7 @@ fn rebuild_presenter(
     match AppSurfaces::try_new(&ctx, sources, inputs.surface_options, visuals, table_render) {
         Ok(mut s) => {
             s.restore_state(&pending.recovery.state);
-            Ok(Presenter::Table(ctx, s))
+            Ok(Presenter::Table(ctx, Box::new(s)))
         }
         Err(e) => {
             let SurfaceRecovery {
@@ -1894,7 +1894,7 @@ fn build_presenter(
     match (table, choose_presenter(table.is_some(), &plans)) {
         (Some(visuals), PresenterKind::Table) => {
             AppSurfaces::new(&ctx, surfaces, surface_options, visuals, table_render)
-                .map(|s| Presenter::Table(ctx, s))
+                .map(|s| Presenter::Table(ctx, Box::new(s)))
         }
         (other, _) => {
             if other.is_some() {
@@ -2272,6 +2272,14 @@ fn render_thread(
                                 s.set_menu_overlay(o);
                             }
                             if let Some(state) = last_menu.clone() {
+                                if let Some(v) = table.as_deref() {
+                                    s.apply_quality(
+                                        ctx,
+                                        v,
+                                        table_render,
+                                        state.config().render_quality,
+                                    );
+                                }
                                 s.set_menu_state(state);
                             }
                             resume_table_timing(ctx, s, &mut present_profiler);
@@ -2329,7 +2337,7 @@ fn render_thread(
         if let Some(rx) = displays.as_mut() {
             match (presenter.as_mut(), pending.as_mut()) {
                 (Some(Presenter::Table(_, s)), _) => {
-                    drain_display_commands(rx, Some(s), last_tick);
+                    drain_display_commands(rx, Some(s.as_mut()), last_tick);
                 }
                 // While a rebuild is pending, the commands are remembered
                 // for the rebuilt presenter.
@@ -2347,7 +2355,12 @@ fn render_thread(
                 last_menu = Some(state.clone());
             }
             match presenter.as_mut() {
-                Some(Presenter::Table(_, s)) => s.set_menu_state(state),
+                Some(Presenter::Table(ctx, s)) => {
+                    if let Some(v) = table.as_deref() {
+                        s.apply_quality(ctx, v, table_render, state.config().render_quality);
+                    }
+                    s.set_menu_state(state);
+                }
                 _ => {
                     if let Some(m) = debug_menu.as_mut() {
                         m.set_state(state);
@@ -2359,7 +2372,7 @@ fn render_thread(
         // only; the debug view keeps its camera.
         if let Some(sel) = camera_select.as_mut() {
             let surfaces = match presenter.as_mut() {
-                Some(Presenter::Table(_, s)) => Some(s),
+                Some(Presenter::Table(_, s)) => Some(s.as_mut()),
                 _ => None,
             };
             apply_camera_selection(sel, table.as_deref(), surfaces);

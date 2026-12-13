@@ -707,6 +707,8 @@ pub struct AppConfig {
     pub calibration: CalibrationConfig,
     /// Room key light, shadow map and ball contact shadows. Applied at startup.
     pub shadows: bool,
+    /// None selects the adapter default. A menu choice is saved explicitly.
+    pub render_quality: Option<pin_render::post::RenderQuality>,
     /// Debug wireframe overlay on the playfield.
     pub wireframe: bool,
     /// Menu scale factor, [`MIN_UI_SCALE`]..=[`MAX_UI_SCALE`] (default
@@ -793,6 +795,7 @@ impl Default for AppConfig {
             staging_mode: StagingMode::Table,
             calibration: CalibrationConfig::default(),
             shadows: true,
+            render_quality: None,
             wireframe: false,
             ui_scale: DEFAULT_UI_SCALE,
             audio: AudioConfig::default(),
@@ -876,6 +879,7 @@ const TOP_KEYS: &[&str] = &[
     "staging_mode",
     "calibration",
     "shadows",
+    "render_quality",
     "wireframe",
     "ui_scale",
     "audio",

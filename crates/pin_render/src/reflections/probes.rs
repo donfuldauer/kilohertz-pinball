@@ -349,6 +349,54 @@ impl OctahedralProbes {
         crate::post::readback::read_hdr_layer(ctx, &self.atlas, slot as u32)
     }
 
+    /// Like [`ReflectionSource::prepare`], with a hook for timing each face.
+    /// The caller must submit each buffer immediately, on `ctx`'s queue,
+    /// before the next face updates the shared uniforms.
+    ///
+    /// # Errors
+    /// A failed probe capture, as for [`ReflectionSource::prepare`].
+    pub fn prepare_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        frame: &FrameDesc<'_>,
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        self.positions.clear();
+        self.positions.extend(balls.iter().map(|b| b.position));
+        let mut updates = [usize::MAX; PROBE_BUDGET as usize];
+        let scheduled = self.scheduler.schedule(&self.positions);
+        for (u, &s) in updates.iter_mut().zip(scheduled) {
+            *u = s;
+        }
+        if updates[0] != usize::MAX {
+            let env = |c: [f32; 3]| {
+                let c = c.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
+                [c[0], c[1], c[2], 0.0]
+            };
+            self.basis.env_sky = env(frame.environment.sky);
+            self.basis.env_horizon = env(frame.environment.horizon);
+            self.basis.env_ground = env(frame.environment.ground);
+            ctx.queue()
+                .write_buffer(&self.basis_buffer, 0, bytemuck::bytes_of(&self.basis));
+        }
+        for &i in updates.iter().filter(|&&i| i != usize::MAX) {
+            self.capture(ctx, pbr, frame, &balls[i], i, submit);
+        }
+        self.draw_layers.clear();
+        self.draw_layers.resize(frame.draws.len(), NO_PROBE);
+        for (i, b) in balls.iter().enumerate() {
+            if let (Some(slot), Some(layer)) = (
+                self.scheduler.probe_for_ball(i),
+                self.draw_layers.get_mut(b.draw),
+            ) {
+                *layer = slot as u32;
+            }
+        }
+        Ok(())
+    }
+
     /// Captures the probe of `ball` into atlas layer `slot`.
     fn capture(
         &self,
@@ -357,6 +405,7 @@ impl OctahedralProbes {
         frame: &FrameDesc<'_>,
         ball: &ReflectiveBall,
         slot: usize,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
     ) {
         let radius = if ball.radius.is_finite() {
             ball.radius.abs()
@@ -410,7 +459,7 @@ impl OctahedralProbes {
                 pass.set_bind_group(0, &self.remap_bind, &[]);
                 pass.draw(0..3, 0..1);
             }
-            ctx.queue().submit([encoder.finish()]);
+            submit(encoder.finish());
         }
     }
 }
@@ -427,38 +476,9 @@ impl ReflectionSource for OctahedralProbes {
         frame: &FrameDesc<'_>,
         balls: &[ReflectiveBall],
     ) -> Result<(), GpuError> {
-        self.positions.clear();
-        self.positions.extend(balls.iter().map(|b| b.position));
-        let mut updates = [usize::MAX; PROBE_BUDGET as usize];
-        let scheduled = self.scheduler.schedule(&self.positions);
-        for (u, &s) in updates.iter_mut().zip(scheduled) {
-            *u = s;
-        }
-        if updates[0] != usize::MAX {
-            let env = |c: [f32; 3]| {
-                let c = c.map(|v| if v.is_finite() { v.max(0.0) } else { 0.0 });
-                [c[0], c[1], c[2], 0.0]
-            };
-            self.basis.env_sky = env(frame.environment.sky);
-            self.basis.env_horizon = env(frame.environment.horizon);
-            self.basis.env_ground = env(frame.environment.ground);
-            ctx.queue()
-                .write_buffer(&self.basis_buffer, 0, bytemuck::bytes_of(&self.basis));
-        }
-        for &i in updates.iter().filter(|&&i| i != usize::MAX) {
-            self.capture(ctx, pbr, frame, &balls[i], i);
-        }
-        self.draw_layers.clear();
-        self.draw_layers.resize(frame.draws.len(), NO_PROBE);
-        for (i, b) in balls.iter().enumerate() {
-            if let (Some(slot), Some(layer)) = (
-                self.scheduler.probe_for_ball(i),
-                self.draw_layers.get_mut(b.draw),
-            ) {
-                *layer = slot as u32;
-            }
-        }
-        Ok(())
+        self.prepare_with_submit(ctx, pbr, frame, balls, &mut |cb| {
+            ctx.queue().submit([cb]);
+        })
     }
 
     fn binding(&self) -> ReflectionBinding<'_> {

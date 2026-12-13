@@ -32,6 +32,8 @@
 //!   [`bloom_prefilter`], [`luminance`], [`screen_motion`], [`screen_motion_between`], [`LdrImage`].
 //! * GPU: [`PostChain`], [`HdrInput`], [`FrameRenderer`].
 
+mod quality;
+pub use quality::{QualitySettings, RenderQuality};
 mod chain;
 mod frame;
 pub(crate) mod readback;
