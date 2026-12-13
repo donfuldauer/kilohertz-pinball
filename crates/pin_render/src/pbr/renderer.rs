@@ -610,15 +610,16 @@ fn clustered(device: &wgpu::Device) -> bool {
     device.limits().max_storage_buffers_per_shader_stage >= 2
 }
 
-/// GL treats single-layer D2 arrays as ordinary D2 textures.
+/// The placeholder is sampled as a D2 array. Even a storage-capable GL
+/// adapter treats a single layer as D2, so reserve a second 1×1 layer.
 fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
-        texture_binding_view_dimension: None,
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
         label: Some("pbr no probes"),
         size: wgpu::Extent3d {
             width: 1,
             height: 1,
-            depth_or_array_layers: if clustered(device) { 1 } else { 2 },
+            depth_or_array_layers: 2,
         },
         mip_level_count: 1,
         sample_count: 1,

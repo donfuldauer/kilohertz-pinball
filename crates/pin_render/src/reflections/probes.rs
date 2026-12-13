@@ -508,16 +508,13 @@ impl EnvironmentReflections {
     pub fn new(ctx: &GpuContext, pbr: &PbrRenderer) -> EnvironmentReflections {
         let device = ctx.device();
         let texture = device.create_texture(&wgpu::TextureDescriptor {
-            texture_binding_view_dimension: None,
+            texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
             label: Some("no probes"),
             size: wgpu::Extent3d {
                 width: 1,
                 height: 1,
-                depth_or_array_layers: if ctx.adapter_info().backend == wgpu::Backend::Gl {
-                    2
-                } else {
-                    1
-                },
+                // Match the PBR fallback even on GL adapters with storage buffers.
+                depth_or_array_layers: 2,
             },
             mip_level_count: 1,
             sample_count: 1,
