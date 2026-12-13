@@ -6,6 +6,7 @@ use super::tracks::Tracks;
 use crate::engine::Engine;
 use crate::frame::FrameLoop;
 use crate::headless::{self, ParsedRecording, Player, RecordingKind, TickDigest};
+use crate::input::pulse::Nudges;
 use crate::renderer::BrowserRenderer;
 use crate::ui::{Menu, SoundBank};
 use arrayvec::ArrayVec;
@@ -28,6 +29,7 @@ fn err(e: impl std::fmt::Display) -> JsValue {
 // Preserve the per-tick sound commands even when many ticks precede one draw.
 struct Ticks<'a> {
     sim: &'a mut Simulation,
+    nudges: &'a mut Nudges,
     tracks: &'a mut Tracks,
     sounds: ArrayVec<(SoundId, f32), 1024>,
     scores: ArrayVec<(u8, i64, u64), 256>,
@@ -37,7 +39,8 @@ struct Ticks<'a> {
 
 impl SimStep for Ticks<'_> {
     fn step_1ms(&mut self, tick: u64, inputs: &[InputEvent], out: &mut FrameStateSnapshot) {
-        self.sim.step_1ms(tick, inputs, out);
+        self.sim
+            .step_1ms(tick, self.nudges.route(tick, inputs), out);
         let tick = self.sim.tick();
         self.tracks.tick(tick, self.sim.display_scenes());
         for &(player, score) in self.sim.score_reports() {
@@ -64,6 +67,7 @@ struct Table {
     tracks: Tracks,
     initial: Vec<f32>,
     timing: FrameLoop,
+    nudges: Nudges,
     vfs: Vfs,
 }
 
@@ -131,7 +135,7 @@ impl BrowserGame {
             .manifest
             .meta
             .name;
-        let timing = FrameLoop::new(now()).map_err(err)?;
+        let timing = FrameLoop::live_cabinet(now()).map_err(err)?;
         let mut tracks = Tracks::new(self.renderer.load(&vfs).map_err(err)?);
         let sim = engine.sim();
         tracks.tick(sim.tick(), sim.display_scenes());
@@ -146,6 +150,7 @@ impl BrowserGame {
             tracks,
             initial,
             timing,
+            nudges: Nudges::new(),
             vfs,
         });
         self.audio = SoundBank::default();
@@ -176,6 +181,9 @@ impl BrowserGame {
 
     pub fn visible(&mut self, visible: bool, time: f64) {
         if let Some(t) = &mut self.table {
+            if !visible {
+                t.nudges.cancel();
+            }
             t.timing.set_visible(visible, time);
         }
     }
@@ -196,6 +204,7 @@ impl BrowserGame {
         let mut ticks = Ticks {
             tracks: &mut t.tracks,
             sim: t.engine.sim_mut(),
+            nudges: &mut t.nudges,
             sounds: ArrayVec::new(),
             scores: ArrayVec::new(),
             persist: [None; pin_render::displays::MAX_PERSIST_KEYS],

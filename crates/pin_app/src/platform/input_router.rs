@@ -52,14 +52,7 @@ pub const KEYBOARD_DEVICE: u32 = 0;
 /// disconnects.
 pub const MAX_ROUTED_GAMEPADS: usize = 16;
 
-/// Nudge vector component of one digital nudge press (`-1..=1` axis units).
-/// At 0.03 m/s per full-scale tick the 60 ms pulse imparts 0.072 m/s.
-/// A single tap swings the standard bob inside its ring, while closely
-/// spaced taps can combine to reach the ring.
-pub const DIGITAL_NUDGE_STRENGTH: f32 = 0.04;
-
-/// How long one digital nudge press pushes, ms.
-pub const DIGITAL_NUDGE_MS: u32 = 60;
+pub use pin_input::{DIGITAL_NUDGE_MS, DIGITAL_NUDGE_STRENGTH};
 
 const NS_PER_MS: u64 = 1_000_000;
 

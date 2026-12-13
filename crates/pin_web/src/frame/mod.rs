@@ -225,6 +225,7 @@ pub struct FrameLoop {
     tick: u64,
     visible: bool,
     queue: InputQueue,
+    delivery_limit: usize,
     delivered: ArrayVec<InputEvent, MAX_INPUTS_PER_TICK>,
     snapshot: Box<FrameStateSnapshot>,
     dropped_total: u64,
@@ -251,6 +252,19 @@ impl fmt::Debug for FrameLoop {
 }
 
 impl FrameLoop {
+    // The page synthesizes up to two additional axis changes on each
+    // simulation tick, even in the absence of any new button edges.
+    // Defer overflow to the next tick instead of losing the release.
+    #[cfg(any(
+        test,
+        all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl"))
+    ))]
+    pub(crate) fn live_cabinet(start_ms: f64) -> Result<Self, FrameError> {
+        let mut timing = Self::new(start_ms)?;
+        timing.delivery_limit = MAX_INPUTS_PER_TICK - 2;
+        Ok(timing)
+    }
+
     /// A visible loop at tick 0 whose epoch is `start_ms` (tick `k` ends at
     /// `start_ms + k` ms), with an empty input queue. All buffers are
     /// allocated here.
@@ -263,6 +277,7 @@ impl FrameLoop {
             tick: 0,
             visible: true,
             queue: InputQueue::new(),
+            delivery_limit: MAX_INPUTS_PER_TICK,
             delivered: ArrayVec::new(),
             snapshot: Box::default(),
             dropped_total: 0,
@@ -431,7 +446,7 @@ impl FrameLoop {
         self.tick += 1;
         let end = tick_end_ns(self.epoch_ns, self.tick);
         self.delivered.clear();
-        while !self.delivered.is_full() {
+        while self.delivered.len() < self.delivery_limit {
             match self.queue.peek() {
                 Some(ev) if ev.timestamp_ns <= end => {
                     self.queue.pop();

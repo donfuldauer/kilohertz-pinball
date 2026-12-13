@@ -46,6 +46,7 @@ arrayvec.workspace = true
 # wasm32 only: the wasm-bindgen exports, the panic hook through
 # `console.error` (exact workspace pins, #164 KP-070 additions).
 [target.'cfg(target_arch = "wasm32")'.dependencies]
+pin_input = { path = "../pin_input" }
 # The rules ABI accepts core modules only (#185). Reject WAT components
 # during parsing instead of bundling the encoder for unsupported components.
 wat = { workspace = true, optional = true }
