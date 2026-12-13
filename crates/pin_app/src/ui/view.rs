@@ -619,6 +619,14 @@ fn settings(
                             ui.label(egui::RichText::new("This table").strong().weak());
                             ui.end_row();
                         }
+                        if *row == SettingRow::CameraDistance {
+                            ui.label(
+                                egui::RichText::new("Custom camera · global")
+                                    .strong()
+                                    .weak(),
+                            );
+                            ui.end_row();
+                        }
                         let mut label = egui::RichText::new(row.label());
                         if focus == r {
                             label = label.background_color(FOCUS_FILL).strong();

@@ -3581,7 +3581,12 @@ mod tests {
                     for y in [lo[1], hi[1]] {
                         for z in [lo[2], hi[2]] {
                             let clip = |i: usize| m[0][i] * x + m[1][i] * y + m[2][i] * z + m[3][i];
-                            assert!(clip(0).abs().max(clip(1).abs()) <= 0.961 * clip(3));
+                            // The rig defines its margin in NDC units.
+                            let limit = (1.0 - CameraRig::MARGIN) + 1e-5;
+                            assert!(
+                                clip(3) > 0.0
+                                    && clip(0).abs().max(clip(1).abs()) <= limit * clip(3)
+                            );
                         }
                     }
                 }
