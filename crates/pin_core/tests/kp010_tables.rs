@@ -9,7 +9,7 @@ use pin_core::schema::physics::DEFAULT_PHYSICS_TOML;
 use pin_core::schema::table::SplineKind;
 use pin_core::{LayoutManifest, Material, PhysicsDefaults, TableManifest};
 
-/// Indices into `TABLES` of the tables that still use no new key.
+/// Greybox retains the legacy palette and appends a discharge guide style.
 const LEGACY: [usize; 1] = [0];
 /// Index into `TABLES` of the redesigned Apex Circuit.
 const APEX: usize = 1;
@@ -21,13 +21,48 @@ fn load(i: usize) -> (TableManifest, LayoutManifest) {
     (t, l)
 }
 
+/// The original Greybox source precedes its one appended style and binding.
+/// Keep the unstyled parser and generator acceptance cases exercised as well
+/// as testing the shipped table with the discharge guide.
+fn legacy_source(i: usize) -> &'static str {
+    TABLES[i].1.split_once("[[part_styles]]").unwrap().0
+}
+
+#[test]
+fn req_build_005_greybox_changes_only_the_deck_discharge_guide() {
+    let (t, l) = load(0);
+    assert!(t.theme.is_none() && t.materials.is_empty());
+    assert_eq!(t.part_styles.len(), 1);
+    assert_eq!(t.parts.len(), 1);
+    assert_eq!(
+        TableManifest::from_toml_str(&t.to_toml_string().unwrap()).unwrap(),
+        t
+    );
+    let parts = check_layout_elements("greybox", &t, &l, &[(14, 38.0)], false);
+    let legacy = TableManifest::from_toml_str(legacy_source(0))
+        .unwrap()
+        .all_parts(&l)
+        .unwrap();
+    assert_eq!(parts.len(), legacy.len());
+    for part in parts {
+        if part.name == "walls[14]" {
+            assert_eq!(part.material.unwrap().def.id, "wood_painted");
+        } else {
+            let old = legacy.iter().find(|p| p.name == part.name).unwrap();
+            assert_eq!(&part, old);
+        }
+    }
+}
+
 /// REQ-BUILD-005: the legacy tables parse, round-trip equal, and none of the new keys is
 /// present.
 #[test]
 fn req_build_005_legacy_tables_parse_and_round_trip_without_new_keys() {
     for i in LEGACY {
-        let (name, t_src, l_src) = &TABLES[i];
-        let (t, l) = load(i);
+        let (name, _, l_src) = &TABLES[i];
+        let t_src = legacy_source(i);
+        let t = TableManifest::from_toml_str(t_src).unwrap();
+        let l = LayoutManifest::from_toml_str(l_src).unwrap();
         assert!(t.theme.is_none(), "{name}");
         assert!(t.materials.is_empty(), "{name}");
         assert!(t.part_styles.is_empty(), "{name}");
@@ -162,7 +197,8 @@ fn check_layout_elements(
 fn req_build_005_legacy_tables_resolve_to_generator_values() {
     for i in LEGACY {
         let (name, _, _) = TABLES[i];
-        let (t, l) = load(i);
+        let t = TableManifest::from_toml_str(legacy_source(i)).unwrap();
+        let l = LayoutManifest::from_toml_str(TABLES[i].2).unwrap();
         let parts = check_layout_elements(name, &t, &l, &[], true);
         let n = l.walls.len()
             + l.posts.len()
