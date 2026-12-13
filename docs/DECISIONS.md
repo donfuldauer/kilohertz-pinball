@@ -18233,3 +18233,28 @@ greater-than-eight checks independent.
 **Alternatives.** Using the count of any nonzero difference as the
 four-pixel limit would change the metric used for the baseline.
 Comparing only mean differences could hide isolated large errors.
+
+## 2026-12-13 — Table generations and playfield mechanisms (#459, #460, #461)
+
+**Decision**. Use authored cues with distinct display and sound behavior for each generation.
+Keep mechanical impacts audible through the score effects. Let a temporary award give the
+display back to the score and permit rules to coordinate illumination with playback. For
+multilevel games, keep the lower game physically inside the cabinet with its own lights,
+controls and return path. Test motorized devices by the effect of their moving surfaces
+on the ball.
+
+**Rationale**. These observations set behavior targets. The timings are examples from short
+windows in recordings, with no claim to know the board clocks or the unprocessed mix.
+
+| Observation | Check for authors and testers |
+|---|---|
+| [Williams Space Odyssey](https://archive.org/details/youtube-o97IzweG-18) 01:49–01:58. Distinct chime tails overlap hard clicks, with rolling sounds in the gaps. | Strike again while a chime is ringing and listen for the decay behind other mechanisms. |
+| [Williams Taxi](https://archive.org/details/youtube-Nm6iRgxrOU4) 04:32–04:41. Amber digits give way to a short message and value, then revert while the tune and impacts continue. | Cue an award and recover the live score without restarting the music. |
+| [Stern LCD gameplay](https://archive.org/details/youtube-QHmfMjdHqm8) 02:52–03:01. The playfield dims during a narrated bonus count. Rows accumulate and the field relights as the image changes. | Play a transition across several rules events, with sound priority and a legible tally. |
+| [Gottlieb Haunted House](https://www.ipdb.org/machine.cgi?id=1133) images 59168–69, 59179 and 59181–82. The lower field lights up through a window. Flippers are at the far end. Channels and a trap door feed the level. [Black Hole](https://en.wikipedia.org/wiki/Black_Hole_(pinball)) uses an opposing slope and a powered return tube. | Check that a ball rolls across the window and can separately play beneath it, with appropriate light, visibility, switch and layer isolation. |
+| [Whirlwind](https://en.wikipedia.org/wiki/Whirlwind_(pinball)) uses counter-rotating playfield discs. [Theatre of Magic](https://en.wikipedia.org/wiki/Theatre_of_Magic) presents different sides of a rotating toy. [Twilight Zone](https://en.wikipedia.org/wiki/Twilight_Zone_(pinball)) mixes ceramic and steel balls. | Compare both motor directions and stopped behavior, test the reachable target face, and distinguish ball profiles at magnetic devices. |
+
+**Alternatives**. A single sound queue would cut off decays and a single score screen would
+lose the temporary message. A video of an underground game would lose direct flipper and
+ball control. Reference recordings and photos remain external. Ship original table data,
+illustrations and sounds.
