@@ -17959,3 +17959,16 @@ drop target. Its role as the A1 calibration reference does not require printing 
 **Rationale.** In the close and oblique player views the lower markings were nearly indistinguishable from the upper targets. A gentle cool tint separates the levels while the exposed foot, edge highlights and underframe shadow reveal the height. The same six material batches and 8000 triangle limit remain in force.
 
 **Alternatives.** Opaque wing panels or additional legs in the lower loop would obstruct the rolling ball.
+
+### #277 KP-128 — Late contact under heavy load
+
+Two Subphase 2.8 tests ended at 80 ms before weak drives finished
+pushing the largest balls. At 1.2 N·m, fraction 0.95, gaps 0.5/5 mm
+and 445 g, the bat was still at −11.42°/−4.06° when the test compared
+the ball against its +20° end angle. The 79.4 mm scaled steel ball
+(about 2 kg) at 1 N·m, fraction 0.95, gap 0.5 mm reached only
+0.09967 m/s by then. Both tests now observe 120 ms, retaining all
+original cases and bounds. The XL test additionally checks side
+against the instantaneous bat direction every tick within the bat
+length. Peak tip speed measured 24.2 m/s, maximum penetration 0.090 mm.
+Both suites passed, including the 375-case size/torque/tip grid.
