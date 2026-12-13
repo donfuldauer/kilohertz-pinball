@@ -1128,7 +1128,10 @@ fn model_lcd_score_view_shows_formatted_scores_and_status() {
                     "{text:?} at {origin:?} cell {cell} leaves the canvas"
                 );
             }
-            LcdItem::Rect { rect, .. } | LcdItem::Image { rect, .. } => {
+            LcdItem::Rect { rect, .. }
+            | LcdItem::Image { rect, .. }
+            | LcdItem::Video { rect, .. }
+            | LcdItem::Instrument { rect, .. } => {
                 assert!(rect.iter().all(|v| v.is_finite()));
                 assert!(rect[0] <= rect[2] && rect[1] <= rect[3]);
             }
