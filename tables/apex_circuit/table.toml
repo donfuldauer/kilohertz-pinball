@@ -445,14 +445,14 @@ id = "gi_apron_left"
 number = 55
 kind = "gi"
 color = "#ffe0b0"
-position = [40.0, 60.0, 10.0]
+position = [40.0, 170.0, 10.0]
 
 [[lamps]]
 id = "gi_apron_right"
 number = 56
 kind = "gi"
 color = "#ffe0b0"
-position = [430.0, 60.0, 10.0]
+position = [430.0, 170.0, 10.0]
 
 [[lamps]]
 id = "gi_orbit_left"
