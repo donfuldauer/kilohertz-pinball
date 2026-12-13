@@ -109,6 +109,53 @@ pub(super) fn validate_audio(
     Ok(())
 }
 
+impl super::Scene {
+    // Return both the illuminated state and the content sample time. A bulb
+    // fading after switch-off holds the content from its last powered tick.
+    pub(super) fn presentation(
+        &self,
+        layer: &super::SceneLayer,
+        elapsed: u64,
+    ) -> Option<(super::LayerState, u64)> {
+        let time = if self.hardware == MediaHardware::Dmd {
+            let refresh = u128::from(elapsed) * 60 / 1000;
+            (refresh * 1000).div_ceil(60) as u64
+        } else {
+            elapsed
+        };
+        let age = time.checked_sub(layer.start_ms)?;
+        if self.hardware != MediaHardware::Em {
+            return Some((layer.state_at(time, self.duration_ms)?, age));
+        }
+        if self.duration_ms != 0 && time >= self.duration_ms {
+            return None;
+        }
+        let powered = if layer.end_ms == 0 {
+            time
+        } else {
+            time.min(layer.end_ms.checked_sub(1)?)
+        };
+        let mut age = powered.checked_sub(layer.start_ms)?;
+        let mut on_age = age;
+        if layer.blink_ms > 0 {
+            on_age = age % (2 * layer.blink_ms);
+            if on_age >= layer.blink_ms {
+                age -= on_age - layer.blink_ms + 1;
+                on_age = layer.blink_ms - 1;
+            }
+        }
+        let sample = layer.start_ms + age;
+        let mut state = layer.state_at(sample, self.duration_ms)?;
+        let release = time - sample;
+        if release > 100 {
+            return None;
+        }
+        state.opacity *=
+            (on_age.min(60) as f32 / 60.0) * (1.0 - release.saturating_sub(1) as f32 / 100.0);
+        (state.opacity > 0.0).then_some((state, age))
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

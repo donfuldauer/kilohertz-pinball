@@ -141,8 +141,11 @@ impl ScoreDisplayModel {
             persist: PersistValues::default(),
             fonts: DisplayFonts::builtin(),
             player: ScenePlayer::new(),
+            images: ImageSet {
+                videos: library.videos.clone(),
+                ..ImageSet::default()
+            },
             library,
-            images: ImageSet::new(),
             score_scene,
         }
     }

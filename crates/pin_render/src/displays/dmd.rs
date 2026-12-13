@@ -415,8 +415,11 @@ impl DmdFrame {
             clip: [0, 0, i64::from(w), i64::from(h)],
         };
         let full = c.full();
+        let mut video_count = 0;
         for layer in &scene.layers {
-            let Some(st) = layer.state_at(elapsed_ms, scene.duration_ms) else {
+            let slot = video_count;
+            video_count += usize::from(matches!(layer.kind, LayerKind::Video(_)));
+            let Some((st, age)) = scene.presentation(layer, elapsed_ms) else {
                 continue;
             };
             let col = rgb01(layer.color);
@@ -438,7 +441,7 @@ impl DmdFrame {
                         layer.font,
                         col,
                         a,
-                        w,
+                        (fw * layer.w.min(1.0)).round() as u32,
                         fonts,
                     );
                 }
@@ -450,8 +453,15 @@ impl DmdFrame {
                         }
                     }
                 }
-                LayerKind::Image(file) => {
-                    let Some(img) = images.get(file).filter(|i| i.is_valid()) else {
+                LayerKind::Image(file) | LayerKind::Video(file) => {
+                    let frame;
+                    let source = if matches!(layer.kind, LayerKind::Video(_)) {
+                        frame = images.videos.sample(slot, file, age);
+                        frame.as_ref().map(super::VideoFrame::image)
+                    } else {
+                        images.get(file)
+                    };
+                    let Some(img) = source.filter(|i| i.is_valid()) else {
                         continue;
                     };
                     let bw = layer.w * fw;

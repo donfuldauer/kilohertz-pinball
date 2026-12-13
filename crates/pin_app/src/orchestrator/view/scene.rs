@@ -508,7 +508,7 @@ impl TableVisuals {
         let displays = match ScoreDisplayConfig::from_manifest(&table.backglass.score_display) {
             Ok(score) => {
                 let snap = &checked.snapshot;
-                let scenes = match SceneLibrary::load(&table.manifest.scenes, |f| {
+                let mut scenes = match SceneLibrary::load(&table.manifest.scenes, |f| {
                     snap.read(f).map_err(|e| e.to_string())
                 }) {
                     Ok(l) => l,
@@ -517,6 +517,18 @@ impl TableVisuals {
                         SceneLibrary::new()
                     }
                 };
+                scenes.load_videos(
+                    |file, remaining| {
+                        let size = snap.vfs().file_size(file).map_err(|e| e.to_string())?;
+                        if size > remaining as u64 {
+                            return Err(format!(
+                                "{size} bytes exceeds remaining video budget {remaining}"
+                            ));
+                        }
+                        snap.read(file).map_err(|e| e.to_string())
+                    },
+                    &mut warnings,
+                );
                 let scene_images = load_scene_images(
                     &scenes,
                     table.manifest.scenes.len(),
@@ -1074,7 +1086,7 @@ pub struct TableRenderer {
     /// The tick and lamps the backbox textures were last brought up to date
     /// for (`None` after a display command or an override change): a
     /// second update for the same snapshot composes nothing.
-    backbox_key: Option<(u64, [f32; pin_core::snapshot::MAX_LAMPS])>,
+    backbox_key: Option<(u64, u32, [f32; pin_core::snapshot::MAX_LAMPS])>,
     overlay: Option<(DebugRenderer, DebugLines, Vec<DebugLine>, Camera)>,
     hud: Option<HudOverlay>,
     display_commands: u64,
@@ -1708,15 +1720,15 @@ impl TableRenderer {
     /// submissions (the app's presenter threads) calls it first under its
     /// lock, which leaves the frame's own call nothing to do.
     pub fn update_backbox_displays(&mut self, snap: &FrameStateSnapshot) -> (bool, bool) {
+        let revision = self.score.as_ref().map_or(0, |m| m.video_revision());
         if self.backbox_displays.shown() == (false, false)
-            || self
-                .backbox_key
-                .as_ref()
-                .is_some_and(|(tick, lamps)| *tick == snap.tick && *lamps == snap.lamps)
+            || self.backbox_key.as_ref().is_some_and(|(tick, rev, lamps)| {
+                *tick == snap.tick && *rev == revision && *lamps == snap.lamps
+            })
         {
             return (false, false);
         }
-        self.backbox_key = Some((snap.tick, snap.lamps));
+        self.backbox_key = Some((snap.tick, revision, snap.lamps));
         let composed;
         let content = match (&self.content_override, &self.score) {
             (Some(c), _) => Some(c),

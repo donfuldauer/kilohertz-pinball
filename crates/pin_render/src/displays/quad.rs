@@ -1025,6 +1025,21 @@ impl QuadRenderer {
         Ok(())
     }
 
+    /// Keep both texture and bind groups across same-size video samples.
+    pub(super) fn update_video(&mut self, index: usize, image: &RgbaImage) -> Result<(), GpuError> {
+        let tex = self.textures[index].texture();
+        if (tex.width(), tex.height()) != (image.width, image.height) {
+            return self.replace_image(index, image);
+        }
+        self.check_image(image)?;
+        if image.pixels.chunks_exact(4).all(|p| p[3] == 255) {
+            write_rgba8(&self.queue, tex, &image.pixels);
+        } else {
+            write_rgba8(&self.queue, tex, &image.premultiplied());
+        }
+        Ok(())
+    }
+
     /// Number of textures held (the built-in white one included).
     pub(super) fn texture_count(&self) -> usize {
         self.textures.len()

@@ -30,6 +30,8 @@ egui-wgpu.workspace = true
 pin_assetgen = { path = "../pin_assetgen" }
 serde.workspace = true
 toml.workspace = true
+# KPV1 display frames (PNG and JPEG only) and PBR regression snapshots.
+image.workspace = true
 # Wave 6 additions (5.5): the backbox scene is built from the runtime glTF
 # loader's output (`BackboxScene::from_gltf(&pin_assets::GltfScene)`).
 # Internal crate; no new external pin.
@@ -50,8 +52,6 @@ wasm-bindgen.workspace = true
 proptest.workspace = true
 # WGSL validation and SPIR-V / MSL / HLSL translation of the PBR shaders (5.1).
 naga.workspace = true
-# PNG regression snapshots of the PBR golden images (5.1).
-image.workspace = true
 # Wave 6 additions (5.5): the backbox GPU tests render the generated
 # mini-playfield (`pin_tablegen::backbox`). Internal crate.
 pin_tablegen = { path = "../pin_tablegen" }

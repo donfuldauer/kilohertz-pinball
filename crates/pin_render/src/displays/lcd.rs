@@ -82,6 +82,17 @@ pub enum LcdItem {
         /// Tint and opacity.
         color: [u8; 4],
     },
+    /// A video sample in a reusable GPU slot.
+    Video {
+        /// Zero-based video layer index.
+        slot: usize,
+        /// Shared decoded pixels.
+        frame: super::VideoFrame,
+        /// Canvas rectangle.
+        rect: [f32; 4],
+        /// Tint and opacity.
+        color: [u8; 4],
+    },
     /// One line of vector text.
     Text {
         /// Text.
@@ -142,7 +153,7 @@ fn text_item(
 
 impl LcdDrawList {
     /// Composes `scene` at `elapsed_ms` on a `spec` canvas. Text is shrunk to
-    /// [`TEXT_FIT`] of the canvas width (score text: of its box width, or of its
+    /// [`TEXT_FIT`] of the text box width (default canvas width, score text: of its box width, or of its
     /// column in the multi-player grid). Images with `h = 0`
     /// keep their aspect (from `images`; skipped when missing). No persist
     /// values: [`compose_with`](Self::compose_with) with empty
@@ -176,8 +187,11 @@ impl LcdDrawList {
     ) -> LcdDrawList {
         let (fw, fh) = (spec.width as f32, spec.height as f32);
         let mut items = Vec::new();
+        let mut video_count = 0;
         for layer in &scene.layers {
-            let Some(st) = layer.state_at(elapsed_ms, scene.duration_ms) else {
+            let slot = video_count;
+            video_count += usize::from(matches!(layer.kind, LayerKind::Video(_)));
+            let Some((st, age)) = scene.presentation(layer, elapsed_ms) else {
                 continue;
             };
             let bx = |bw: f32, bh: f32| {
@@ -194,7 +208,7 @@ impl LcdDrawList {
                     layer.align,
                     layer.valign,
                     color,
-                    fw * TEXT_FIT,
+                    fw * TEXT_FIT * layer.w.min(1.0),
                 )),
                 LayerKind::Rect => items.push(LcdItem::Rect {
                     rect: bx(layer.w * fw, layer.h * fh),
@@ -212,6 +226,23 @@ impl LcdDrawList {
                     };
                     items.push(LcdItem::Image {
                         file: file.clone(),
+                        rect: bx(bw, bh),
+                        color,
+                    });
+                }
+                LayerKind::Video(file) => {
+                    let Some(frame) = images.videos.sample(slot, file, age) else {
+                        continue;
+                    };
+                    let bw = layer.w * fw;
+                    let bh = if layer.h > 0.0 {
+                        layer.h * fh
+                    } else {
+                        bw * frame.image().height as f32 / frame.image().width as f32
+                    };
+                    items.push(LcdItem::Video {
+                        slot,
+                        frame,
                         rect: bx(bw, bh),
                         color,
                     });
@@ -262,6 +293,7 @@ pub struct LcdRenderer {
     quads: Box<QuadRenderer>,
     spec: LcdSpec,
     images: BTreeMap<String, usize>,
+    videos: [Option<usize>; super::video::SLOTS],
     list: Option<LcdDrawList>,
     dirty: bool,
 }
@@ -273,6 +305,7 @@ impl LcdRenderer {
             quads: Box::new(QuadRenderer::new(ctx, format)),
             spec,
             images: BTreeMap::new(),
+            videos: [None; super::video::SLOTS],
             list: None,
             dirty: true,
         }
@@ -348,12 +381,38 @@ impl LcdRenderer {
     /// or [`mark_dirty`](Self::mark_dirty) was called since the last call.
     ///
     /// `queue` must belong to the context the renderer was created with; it
-    /// is not used (an LCD uploads nothing per draw list, and image uploads
+    /// is not used (video and image uploads
     /// use the renderer's own queue).
     pub fn set_draw_list(&mut self, _queue: &wgpu::Queue, list: &LcdDrawList) -> bool {
         let dirty = core::mem::take(&mut self.dirty);
         if self.list.as_ref() == Some(list) {
             return dirty;
+        }
+        for item in &list.items {
+            let LcdItem::Video { slot, frame, .. } = item else {
+                continue;
+            };
+            let Some(texture) = self.videos.get_mut(*slot) else {
+                continue;
+            };
+            if self.list.as_ref().is_some_and(|old| {
+                old.items
+                    .iter()
+                    .any(|it| matches!(it,LcdItem::Video{slot:i,frame:f,..} if i==slot && f==frame))
+            }) {
+                continue;
+            }
+            if let Some(index) = *texture {
+                self.quads
+                    .update_video(index, frame.image())
+                    .expect("validated video dimensions");
+            } else {
+                *texture = Some(
+                    self.quads
+                        .add_image(frame.image())
+                        .expect("validated video dimensions"),
+                );
+            }
         }
         self.list = Some(list.clone());
         true
@@ -390,8 +449,15 @@ impl LcdRenderer {
                     LcdItem::Rect { rect, color } => {
                         draws.push(QuadDraw::solid(map(*rect), premul(*color)));
                     }
-                    LcdItem::Image { file, rect, color } => {
-                        let Some(&tex) = self.images.get(file) else {
+                    LcdItem::Image { rect, color, .. } | LcdItem::Video { rect, color, .. } => {
+                        let texture = match item {
+                            LcdItem::Image { file, .. } => self.images.get(file).copied(),
+                            LcdItem::Video { slot, .. } => {
+                                self.videos.get(*slot).copied().flatten()
+                            }
+                            _ => None,
+                        };
+                        let Some(tex) = texture else {
                             continue;
                         };
                         draws.push(QuadDraw {

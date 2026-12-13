@@ -70,7 +70,9 @@ mod routing;
 mod scene;
 mod score;
 mod texture;
+mod video;
 pub(crate) use texture::{MIP_LINEAR_WGSL, MIP_WGSL};
+pub use video::{VideoClip, VideoFrame};
 
 #[cfg(test)]
 mod tests;
@@ -264,6 +266,7 @@ impl RgbaImage {
 /// read pixels.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct ImageSet {
+    videos: video::Videos,
     images: BTreeMap<String, RgbaImage>,
 }
 

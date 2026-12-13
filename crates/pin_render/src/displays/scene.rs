@@ -13,7 +13,7 @@
 //! background = "#000000"
 //!
 //! [[layers]]
-//! kind = "text"               # text | rect | image | score
+//! kind = "text"               # text | rect | image | video | score
 //! text = "JACKPOT {score}"
 //! x = 0.5                     # anchor, fraction of the width
 //! y = 0.5                     # anchor, fraction of the height
@@ -199,6 +199,8 @@ pub enum LayerKind {
     Rect,
     /// An image (bundle path; supplied through [`super::ImageSet`]).
     Image(String),
+    /// Indexed KPV1 clip (bundle path).
+    Video(String),
     /// The score view ([`super::score_view_layout`]) inside the layer box.
     Score,
 }
@@ -212,7 +214,7 @@ pub struct SceneLayer {
     pub x: f32,
     /// Anchor y.
     pub y: f32,
-    /// Box width (rect, image, score).
+    /// Box width (LCD text, rect, image, video, score).
     pub w: f32,
     /// Box height (rect, score; image: 0 keeps the image's aspect).
     pub h: f32,
@@ -346,6 +348,7 @@ enum RawKind {
     Text,
     Rect,
     Image,
+    Video,
     Score,
 }
 
@@ -425,6 +428,15 @@ impl Scene {
                 raw.layers.len()
             )));
         }
+        if raw
+            .layers
+            .iter()
+            .filter(|l| l.kind == RawKind::Video)
+            .count()
+            > super::video::SLOTS
+        {
+            return Err(SceneError::Invalid("at most two video layers".into()));
+        }
         let layers = raw
             .layers
             .into_iter()
@@ -465,8 +477,8 @@ fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
     if l.text.is_some() && l.kind != RawKind::Text {
         return Err(invalid(i, "`text` is only for kind = \"text\""));
     }
-    if l.file.is_some() && l.kind != RawKind::Image {
-        return Err(invalid(i, "`file` is only for kind = \"image\""));
+    if l.file.is_some() && !matches!(l.kind, RawKind::Image | RawKind::Video) {
+        return Err(invalid(i, "`file` is only for images and videos"));
     }
     let kind = match l.kind {
         RawKind::Text => {
@@ -486,6 +498,20 @@ fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
                 return Err(invalid(i, "file must be 1..=256 bytes"));
             }
             LayerKind::Image(file)
+        }
+        RawKind::Video => {
+            let file = l.file.ok_or_else(|| invalid(i, "video needs `file`"))?;
+            if file.len() > 256
+                || file.contains([':', '\\'])
+                || file.chars().any(char::is_control)
+                || file.split('/').any(|c| matches!(c, "" | "." | ".."))
+            {
+                return Err(invalid(
+                    i,
+                    "video requires a safe relative bundle path (1..256 bytes)",
+                ));
+            }
+            LayerKind::Video(file)
         }
         RawKind::Rect => LayerKind::Rect,
         RawKind::Score => LayerKind::Score,
@@ -583,11 +609,21 @@ fn validate_layer(i: usize, l: RawLayer) -> Result<SceneLayer, SceneError> {
 /// The scenes of a table, by [`SceneId`].
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct SceneLibrary {
+    pub(super) videos: super::video::Videos,
     scenes: Vec<Option<(String, Scene)>>,
     names: BTreeMap<String, SceneId>,
 }
 
 impl SceneLibrary {
+    pub(super) fn video_files(&self) -> impl Iterator<Item = &str> {
+        self.scenes.iter().flatten().flat_map(|(_, scene)| {
+            scene.layers.iter().filter_map(|l| match &l.kind {
+                LayerKind::Video(file) => Some(file.as_str()),
+                _ => None,
+            })
+        })
+    }
+
     /// An empty library.
     pub fn new() -> SceneLibrary {
         SceneLibrary::default()
