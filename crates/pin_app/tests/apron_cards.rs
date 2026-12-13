@@ -31,6 +31,34 @@ fn apron_cards_use_snapshot_and_independent_overrides() {
             );
             assert!(mesh.normals.iter().all(|n| n[2] > 0.99));
         }
+        // The right drain runs behind the instructions. Below the tray,
+        // leave room for a 27 mm ball, without poking through the stock.
+        let return_rail = |v: &TableVisuals| {
+            v.meshes
+                .iter()
+                .find(|m| m.name == "visual:walls[6]")
+                .unwrap()
+                .clone()
+        };
+        let guide = return_rail(&first);
+        assert!(
+            guide
+                .positions
+                .iter()
+                .any(|p| p[1] < 0.105 && p[2] >= 0.027)
+        );
+        assert!(
+            guide
+                .positions
+                .iter()
+                .all(|p| p[1] >= 0.105 || p[2] < 0.030)
+        );
+        assert!(
+            guide
+                .positions
+                .iter()
+                .any(|p| p[1] >= 0.105 && p[2] == 0.090)
+        );
         let cabinet = dir.join("cabinet.toml");
         let base = fs::read_to_string(&cabinet).unwrap();
         // An explicitly assigned non-image fails locally. The other slot
@@ -41,6 +69,15 @@ fn apron_cards_use_snapshot_and_independent_overrides() {
             panic!("{:?}", changed.warnings)
         };
         assert_eq!(replaced.rgba8, right.rgba8);
+        // No tray on this side: the whole rail must remain visible.
+        let original = return_rail(&changed);
+        assert!(
+            original
+                .positions
+                .iter()
+                .any(|p| p[1] == 0. && p[2] == 0.090)
+        );
+        assert_eq!(guide.positions[..2], original.positions[..2]);
         assert!(changed.warnings.iter().any(|w| w.contains("table.toml")));
         fs::remove_dir_all(dir).unwrap();
     });

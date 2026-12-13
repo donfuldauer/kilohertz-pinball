@@ -79,6 +79,11 @@ fn place(
     for (index, image) in slots.into_iter().enumerate() {
         let Some(image) = image else { continue };
         let center = centers[index];
+        // The card tray extends to 104.5 mm, including the 12 mm
+        // lockdown offset. Leave a half millimetre at its back edge.
+        for rail in out.iter_mut() {
+            fit_return(rail, lo, center, scale);
+        }
         kit.block(BLACK, [center, 59., 34.], [157., 67., 8.]);
         kit.block(STEEL, [center, 59., 42.], [155., 65., 1.]);
         kit.block(BLACK, [center, 59., 43.], [153., 63., 0.6]);
@@ -120,5 +125,46 @@ fn place(
             p[2] += z * 0.001;
         }
         out.push(mesh);
+    }
+}
+
+/// A long drain guide can pass under the card holder. Step down the
+/// straight return beneath the tray, retaining its full height from the
+/// tray to the outlane. Only handle plain generated vertical quads with
+/// the drain end at the foot of the playfield. Leave custom meshes,
+/// the collision wall and the visible ball path intact.
+fn fit_return(rail: &mut VisualMesh, origin: Point, center: f32, scale: f32) {
+    if !rail.name.starts_with("visual:walls[")
+        || rail.indices != [0, 1, 2, 0, 2, 3]
+        || !rail.uvs.is_empty()
+        || rail.normals.len() != 4
+    {
+        return;
+    }
+    let &[a, b, c, d] = rail.positions.as_slice() else {
+        return;
+    };
+    let edge = origin[1] + 0.105 * scale;
+    let clearance = origin[2] + 0.029;
+    if a[..2] != d[..2]
+        || b[..2] != c[..2]
+        || a[2] != b[2]
+        || c[2] != d[2]
+        || b[1] != origin[1]
+        || b[2] != origin[2]
+        || a[1] <= edge
+        || c[2] <= clearance
+        || [a, b, c, d].iter().any(|&p| transform(&rail.model, p) != p)
+    {
+        return;
+    }
+    let x = b[0] + (a[0] - b[0]) * ((edge - b[1]) / (a[1] - b[1]));
+    let mid = origin[0] + center * 0.001 * scale;
+    if [x, b[0]].iter().all(|v| (v - mid).abs() < 0.0785 * scale) {
+        rail.positions[2][2] = clearance;
+        rail.positions
+            .extend([[x, edge, clearance], [x, edge, c[2]]]);
+        rail.normals.extend([rail.normals[0]; 2]);
+        rail.indices = vec![0, 1, 2, 0, 2, 4, 0, 4, 5, 0, 5, 3];
     }
 }
