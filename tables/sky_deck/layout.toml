@@ -64,9 +64,9 @@ points = [[0.0, 488.0], [59.0, 418.0]]
 material = "wood"
 
 # Outlane floors and drain funnel: from each outlane down under its flipper
-# (at least 35 mm clear of the pivot cap) to the cabinet bottom beside the trough.
+# (at least 30 mm clear of the pivot cap) to the cabinet bottom beside the trough.
 # The two walls are the funnel: a ball resting in either bottom corner has
-# its centre inside a 48 mm trough zone. Both zones end at y 56 under the apron,
+# its centre inside a trough zone. Both zones end at y 56 under the apron,
 # so every ball that gets below the flippers drains.
 [[walls]]
 points = [[0.0, 262.0], [90.0, 160.0], [215.0, 0.0]]
@@ -260,3 +260,10 @@ material = "wood"
 [[walls]]
 points = [[369.0, 500.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"
+
+# Acrylic lip behind the orbit's outer steel guide. The rail still carries
+# rolling balls. This curved screen intercepts lofts above the rail before
+# they land in the closed corner between the rail and the cabinet.
+[[walls]]
+points = [[0.0, 814.0], [16.0, 850.0], [20.0, 880.0], [31.0, 922.0], [42.0, 960.0], [55.0, 988.0], [72.0, 1017.0], [91.0, 1038.0], [112.0, 1050.0], [139.0, 1062.0], [181.0, 1070.0]]
+material = "acrylic"

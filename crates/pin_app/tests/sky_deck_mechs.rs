@@ -374,18 +374,66 @@ fn an_unflipped_plunge_does_not_go_down_an_outlane() {
     });
 }
 
-/// A lofted ball can land behind the 35 mm drain funnel. Reproduce the
-/// resting place of the second ball in game 9 and its mirror about x=257.
+/// A lofted ball can land behind the 35 mm drain funnel. Sweep the
+/// cabinet edge beneath the apron, including the pockets reached by
+/// both balls in the airborne regression cases.
 #[test]
 fn apron_catches_balls_behind_both_drain_guides() {
     on_big_stack(|| {
         let mut sim = load();
         sim.advance(100);
-        for (x, name) in [(326.68, "trough_2"), (187.32, "trough_1")] {
-            let t = run_trial(&mut sim, 0, mm(x, 13.5), [0.; 3], 1000, &[name]);
+        for x in (0..=443)
+            .map(|i| i as f32 + 13.5)
+            .chain([137., 326.68, 398.68])
+        {
+            let t = run_trial(
+                &mut sim,
+                0,
+                mm(x, 13.5),
+                [0.; 3],
+                2,
+                &["trough_1", "trough_2"],
+            );
             assert_eq!(t.drained, 1, "ball behind the guide at {x}");
-            assert_eq!(t.gained, [1], "{name}");
+            assert!(t.gained.iter().any(|&n| n > 0), "no switch at {x}");
+            sim.advance(50); // Allow the trough switch to reopen.
         }
+        let t = run_trial(
+            &mut sim,
+            0,
+            mm(483.5, 13.5),
+            [0.; 3],
+            2,
+            &["trough_1", "trough_2"],
+        );
+        assert_eq!(t.drained, 0, "shooter lane remains outside the pickup");
+        healthy(&sim);
+    });
+}
+
+/// Launch the high cross-field shot seen in Expert game 83. A ball
+/// flying 67 mm above the floor must rebound from the screen and return
+/// to the playfield, not fall outside the curved orbit.
+#[test]
+fn airborne_cross_shot_returns_from_the_upper_corner() {
+    on_big_stack(|| {
+        let mut sim = load();
+        sim.advance(100);
+        let t = run_trial(
+            &mut sim,
+            0,
+            [0.14942, 0.92502, 0.06744],
+            [-1.632, 5.45, 0.05],
+            5000,
+            &[],
+        );
+        assert!(t.path.iter().any(|b| b.position_m[1] > 1.0));
+        assert!(
+            t.path
+                .iter()
+                .all(|b| b.position_m[0] > 0.03 || b.position_m[1] < 0.88)
+        );
+        assert!(t.path.iter().any(|b| b.position_m[1] < 0.7));
         healthy(&sim);
     });
 }

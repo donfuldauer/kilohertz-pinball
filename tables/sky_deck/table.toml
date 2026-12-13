@@ -45,25 +45,26 @@ tilt = 8
 # z = 65 on the upper deck); the loader lifts each zone to ball-centre
 # height.
 
-# The two trough zones overlap and span the drain funnel's bottom: a ball
-# resting in either bottom corner of the funnel (layout.toml) has its
-# centre inside a zone. Extend pickup under the apron to catch balls
-# that clear a guide, keeping the upper limit at y = 56 mm.
+# Two circular segments form a continuous pickup across the bottom
+# of the apron. Only the portion inside the cabinet is reachable. Each
+# circle extends to y=56 mm, with half-width 119.4 mm at y=20 mm.
+# Both meet before the centreline. The shooter lane starts at x=470 mm
+# and a ball on it (centre x>=483.5, y>=13.5) cannot touch the pickup.
 [[switches]]
 id = "trough_1"
 number = 10
 kind = "trough"
 layer = 0
-position = [225.0, 8.0, 0.0]
-radius = 48.0
+position = [117.5, -160.0, 0.0]
+radius = 216.0
 
 [[switches]]
 id = "trough_2"
 number = 11
 kind = "trough"
 layer = 0
-position = [289.0, 8.0, 0.0]
-radius = 48.0
+position = [352.5, -160.0, 0.0]
+radius = 216.0
 
 [[switches]]
 id = "lower_left_eos"
@@ -1045,3 +1046,29 @@ id = "scenery_sky_deck"
 kind = "plastic"
 material = "plastic_white"
 color = "#725adc"
+
+# The glass is 122 mm above the floor. The 22 mm slot above these two
+# end screens is lower than the 27 mm ball diameter.
+[[part_styles]]
+id = "orbit_screen"
+kind = "wall"
+height = 100.0
+material = "acrylic_clear"
+
+[[parts]]
+id = "orbit_lip"
+kind = "wall"
+style = "orbit_screen"
+bind = "walls[20]"
+
+[[part_styles]]
+id = "launch_screen"
+kind = "wall"
+height = 100.0
+material = "wood_painted"
+
+[[parts]]
+id = "launch_lip"
+kind = "wall"
+style = "launch_screen"
+bind = "walls[2]"

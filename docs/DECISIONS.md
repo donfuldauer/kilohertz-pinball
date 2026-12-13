@@ -18137,3 +18137,24 @@ The 471-tick multiball script still reaches its second ball at tick 13,949.
 **Alternatives.** Raising the guide would intersect the card clips. A new
 guide beneath it would form another narrowing passage. The existing pair
 of switches can collect both pockets while keeping their playfield limit.
+
+## Sky Deck airborne return paths
+
+**Decision.** Extend the two hidden trough zones across the full apron
+width. Each is a circular segment inside the cabinet, centred at x=117.5
+or 352.5 mm, y=−160 mm with radius 216 mm. The pickup still ends at y=56 mm
+and clears the shooter lane. Install a clear 100 mm screen behind the outer
+orbit and raise the opposite corner screen to the same height. In the
+REQ-VIS-006 checks both screens leave 22 mm to the glass, less than a
+ball diameter. Rolling guides remain 35 mm tall.
+
+**Rationale.** Expert games 27 and 46 revealed more landing positions behind
+the apron guides at x=137 and 398.68 mm. Game 83 sent a ball above the orbit
+rail at z=67 mm and into a closed corner. The wider pickup and two end
+screens let all three games finish with 40 successful returns across them.
+Physics regressions exercise both the airborne shot and a 1 mm sweep under
+the apron, including the limit of the shooter lane.
+
+**Alternatives.** Extra funnel walls would create new closed pockets for
+lofted balls. Raising the entire orbit would obscure the upper deck. The
+screen follows the outer edge so the original rail still guides rolling balls.

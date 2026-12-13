@@ -123,9 +123,9 @@ fn table_has_a_theme() {
     assert!(build.contains("\"$src/cabinet.toml\""));
 }
 
-/// REQ-VIS-006: walls, posts and guides are 35 mm (at least 32.4 mm, 1.2
-/// ball diameters) and no taller; only the cabinet's outer wall rises to
-/// the glass; the glass clears every drawn or collided part.
+/// REQ-VIS-006. Rolling guides and posts are 35 mm. Two end screens
+/// keep airborne balls out of the closed corners without touching the
+/// glass. Only the outer wall reaches the glass.
 #[test]
 fn req_vis_006_real_wall_heights() {
     let l = layout();
@@ -140,6 +140,9 @@ fn req_vis_006_real_wall_heights() {
     for (name, top) in &parts {
         if name == "walls[0]" {
             assert!((top - glass).abs() < 0.01, "outer wall to the glass: {top}");
+        } else if matches!(name.as_str(), "walls[2]" | "walls[20]") {
+            assert!((*top - 100.).abs() < 0.01, "{name}: {top} mm");
+            assert!(glass > *top && glass - top < D, "{name}: top clearance");
         } else {
             assert!(
                 *top >= 1.2 * D - 0.01 && *top <= 35.01,
