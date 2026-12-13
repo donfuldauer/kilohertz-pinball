@@ -11,7 +11,7 @@ import unittest
 from unittest.mock import patch
 
 from run import (Gate, PNG, ROOT, TABLES, SOAK_TABLES, check_latency, check_set,
-                 check_readiness, collect, complete_sky, soak_parameters, table_builder, verify_partial)
+                 check_readiness, collect, complete_sky, shard, soak_parameters, table_builder, verify_partial)
 
 
 class Evidence(unittest.TestCase):
@@ -53,6 +53,35 @@ class Evidence(unittest.TestCase):
                 (self.out / "readiness.tsv").write_text("".join(f"{key}\tPASS\n" for key in items))
                 with self.assertRaisesRegex(ValueError, error):
                     check_readiness(self.out)
+
+    def test_sky_shard_logs_raw_findings_without_readiness_or_a_verdict(self):
+        out = self.out / "target/gate_a3_partial/sky_deck"
+
+        def collect_only(*args, **kwargs):
+            expert = out / "soak_expert"
+            expert.mkdir(parents=True)
+            report = {"summary": {"passed": False}, "distributions": {"game_score": {"median": 500}},
+                      "findings": [{"kind": "LongBall"}] * 7 +
+                      [{"kind": "StuckBall", "game": 42, "tick": 12345, "detail": "right rail"}]}
+            (expert / "soak_report.json").write_text(json.dumps(report))
+            standard = out / "soak_standard"
+            standard.mkdir()
+            (standard / "soak_report.json").write_text("truncated")
+            return type("Child", (), {"returncode": 3})
+
+        with patch("run.ROOT", self.out), patch("run.subprocess.check_output", return_value="rev"), \
+             patch("run.subprocess.run", side_effect=collect_only), \
+             patch("run.verify_identity") as identity, patch("sys.stdout", new_callable=StringIO) as log:
+            shard("sky_deck")
+        identity.assert_called_once_with(out.parent, "sky_deck", "rev")
+        text = log.getvalue()
+        self.assertIn("combined A2 verdict is still required", text)
+        self.assertIn('[sky_deck expert] summary {"passed": false}', text)
+        self.assertIn('"median": 500', text)
+        self.assertIn("2 more 'LongBall'", text)
+        self.assertIn('"game": 42, "tick": 12345, "detail": "right rail"', text)
+        self.assertEqual(text.count("raw report unavailable"), 2)
+        self.assertFalse((out.parent / "gate_a2_verdict.txt").exists())
 
     def test_failed_child_cannot_leave_a_pass(self):
         gate = Gate(self.out)

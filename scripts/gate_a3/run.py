@@ -86,6 +86,31 @@ def verify_identity(path, table, revision):
     require(len(rows) == len(expected) and actual == expected, f"{table}: wrong soak parameters")
 
 
+def show_soak_reports(path):
+    """Surface raw evidence even if a failed readiness job prevents collection."""
+    print("Raw soak reports only. The combined A2 verdict is still required.", flush=True)
+    for skill in ("novice", "standard", "expert"):
+        label = f"[{path.name} {skill}]"
+        try:
+            report = json.loads((path / f"soak_{skill}" / "soak_report.json").read_text())
+            print(label, "summary", json.dumps(report["summary"])[:1500])
+            print(label, "distributions", json.dumps(report["distributions"])[:1500])
+            # A repeated event must not obscure a rarer failure kind.
+            counts = {}
+            for finding in report["findings"]:
+                kind = finding["kind"]
+                counts[kind] = counts.get(kind, 0) + 1
+                if counts[kind] <= 5:
+                    print(label, "finding", json.dumps(finding)[:1200])
+            for kind, count in counts.items():
+                if count > 5:
+                    print(label, f"{count - 5} more {kind!r} findings in artifact")
+        except (OSError, ValueError, KeyError, TypeError) as exc:
+            # Evidence validation and the exit status still belong to A2.
+            print(label, f"raw report unavailable: {exc}")
+    sys.stdout.flush()
+
+
 def shard(table):
     require(table in SOAK_TABLES, "unknown A2 table")
     revision = subprocess.check_output(["git", "rev-parse", "HEAD"], cwd=ROOT, text=True).strip()
@@ -95,6 +120,8 @@ def shard(table):
     sky = table == "sky_deck"
     args = ["--a3-sky-soak"] if sky else []
     child = subprocess.run(["bash", "scripts/gate_a2.sh", *args], cwd=ROOT, env=env)
+    if sky:
+        show_soak_reports(out / table)
     require(child.returncode == (3 if sky else 1), "expected an incomplete A2 run")
     (out / "revision").write_text(revision + "\n")
     if sky:
