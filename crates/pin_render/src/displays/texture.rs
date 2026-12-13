@@ -22,7 +22,7 @@
 //!   single-level sRGB view (hardware encode), so every level is the
 //!   linear-light average of the level above, consistent with sampling
 //!   through `sampled_view()` (the 3D backbox). Alpha is averaged as
-//!   stored. WebGL2 allocates the texture directly in sRGB to support this
+//!   stored. Each browser backend allocates the texture directly in sRGB to support this
 //!   without alternate views. Other devices lacking view formats fall back
 //!   to encoded mips (`linear_mips()` is `false`).
 //!
@@ -71,7 +71,7 @@ pub const DISPLAY_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb
 /// hardware decode them to linear before filtering, which is what a
 /// consumer lighting in linear space (the PBR emissive slot) needs. The
 /// display textures list it in their `view_formats` when the device
-/// supports view formats (`DownlevelFlags::VIEW_FORMATS`). WebGL2 uses this
+/// supports view formats (`DownlevelFlags::VIEW_FORMATS`). The browser uses this
 /// format directly for linear-light mip chains.
 pub const DISPLAY_TEXTURE_SRGB_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
@@ -406,7 +406,7 @@ struct MipTexture {
 impl MipTexture {
     /// A `width × height` texture with a full chain, every level transparent
     /// black. `linear` asks for linear-light mips; it is honoured only when
-    /// the device supports view formats or is WebGL2.
+    /// the device supports view formats or is a browser backend.
     fn new(
         ctx: &GpuContext,
         label: &str,
@@ -427,12 +427,10 @@ impl MipTexture {
         // WebGL2 exposes sRGB render targets but cannot reinterpret UNORM as
         // sRGB. For 3D displays use sRGB throughout, including level 0. The
         // display shaders then linearize their output before hardware encode.
-        let direct_srgb = linear
-            && !view_formats_supported
-            && cfg!(target_arch = "wasm32")
-            && ctx.adapter_info().backend == wgpu::Backend::Gl;
+        // Use the same blending space on WebGPU and WebGL2.
+        let direct_srgb = linear && cfg!(target_arch = "wasm32");
         let sampled_srgb = view_formats_supported || direct_srgb;
-        let view_formats: &[wgpu::TextureFormat] = if view_formats_supported {
+        let view_formats: &[wgpu::TextureFormat] = if view_formats_supported && !direct_srgb {
             &[DISPLAY_TEXTURE_SRGB_FORMAT]
         } else {
             &[]
@@ -707,7 +705,7 @@ impl BackglassTexture {
     /// linear light (decoded from sRGB, averaged, re-encoded), so sampling
     /// [`sampled_view`](Self::sampled_view) of a minified texture gives the
     /// same linear brightness as level 0. Same arguments and errors as
-    /// [`new`](Self::new). WebGL2 uses an sRGB target. On other devices without
+    /// [`new`](Self::new). The browser uses an sRGB target. On other devices without
     /// `DownlevelFlags::VIEW_FORMATS` it falls back to encoded mips
     /// ([`linear_mips`](Self::linear_mips) is `false`).
     pub fn new_linear_mips(
@@ -831,7 +829,7 @@ impl BackglassTexture {
 
     /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1,
     /// REQ-VIEW-002): `true` only for a texture made with
-    /// [`new_linear_mips`](Self::new_linear_mips) on WebGL2 or a device with
+    /// [`new_linear_mips`](Self::new_linear_mips) on a browser or a device with
     /// alternate views. [`new`](Self::new) uses encoded-space mips.
     pub fn linear_mips(&self) -> bool {
         self.target.linear_mips
@@ -910,7 +908,7 @@ impl ScoreTexture {
     /// [`sampled_view`](Self::sampled_view) of a minified texture gives the
     /// same linear brightness as level 0 (a half-lit DMD area is half as
     /// bright, not about a fifth). Same arguments and errors as
-    /// [`new`](Self::new). WebGL2 uses an sRGB target. On other devices without
+    /// [`new`](Self::new). The browser uses an sRGB target. On other devices without
     /// `DownlevelFlags::VIEW_FORMATS` it falls back to encoded mips
     /// ([`linear_mips`](Self::linear_mips) is `false`).
     pub fn new_linear_mips(
@@ -1054,7 +1052,7 @@ impl ScoreTexture {
 
     /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1,
     /// REQ-VIEW-002): `true` only for a texture made with
-    /// [`new_linear_mips`](Self::new_linear_mips) on WebGL2 or a device with
+    /// [`new_linear_mips`](Self::new_linear_mips) on a browser or a device with
     /// alternate views. [`new`](Self::new) uses encoded-space mips.
     pub fn linear_mips(&self) -> bool {
         self.target.linear_mips

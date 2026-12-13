@@ -18258,3 +18258,24 @@ windows in recordings, with no claim to know the board clocks or the unprocessed
 lose the temporary message. A video of an underground game would lose direct flipper and
 ball control. Reference recordings and photos remain external. Ship original table data,
 illustrations and sounds.
+
+## #176 — Match visible surfaces across browser depth conventions
+
+**Decision.** Single-sample browser PBR writes depth from reciprocal
+clip W. For view depth d in metres, d/(1+d) increases monotonically
+from zero towards one. Near and far clipping still use the projection.
+The MSAA path keeps per-sample hardware depth. Both browser backends draw
+the physical displays directly into sRGB mip chains.
+
+**Rationale.** Converting GL clip depth back to the WebGPU range can
+change which of two nearly coincident surfaces wins. On the three
+640×360 reference renders this caused peak RGB differences of 57 and
+64 in Apex Circuit and Sky Deck. Using the common reciprocal W and
+matching the display blend space gave peaks of 6, 1 and 1. The S3
+counts were 1, 0 and 0. Native depth and native display storage stay
+unchanged.
+
+**Alternatives.** Reprojecting interpolated view depth introduced
+discontinuities along thin apron features. Writing depth in the
+fragment stage can reduce early rejection, so real browser performance
+measurements remain necessary.

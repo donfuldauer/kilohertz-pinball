@@ -501,6 +501,11 @@ fn make_layout_pipelines(
     } else {
         (vs_entry, "fs_opaque", "fs_blended", prefix)
     };
+    let (fs_opaque, fs_blended) = match (cfg!(target_arch = "wasm32") && samples == 1, textured) {
+        (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
+        (true, false) => ("fs_browser_opaque", "fs_browser_blended"),
+        (false, _) => (fs_opaque, fs_blended),
+    };
     let make = |label: &str,
                 entry: &str,
                 front_face: wgpu::FrontFace,
