@@ -1390,9 +1390,14 @@ mod kp051 {
         ] {
             let (text, scene) = apex_scene(file);
             assert!(!text.contains("TOTAL {score}"), "{file}");
-            assert_eq!(scene.layers.len(), 2);
+            assert_eq!(scene.layers.len(), 3);
             assert_eq!(
-                scene.layers[1].kind,
+                scene.layers[0].kind,
+                LayerKind::Video("media/apex_circuit/award.kpv".into()),
+                "{file}"
+            );
+            assert_eq!(
+                scene.layers[2].kind,
                 LayerKind::Text(format!("+{{persist:{key}}}")),
                 "{file}"
             );
@@ -1431,23 +1436,23 @@ mod kp051 {
             q.show_scene(scene_id).unwrap();
             model.apply_commands(&q, 1_000);
             assert_eq!(model.persist().get(key), Some(value));
-            // 400 ms into the scene: title faded in, amount visible (blink on).
+            // 400 ms into the scene: both text layers are fully visible.
             let DisplayContent::Dmd(frame) = model.compose(1_400) else {
                 panic!("DMD")
             };
             let mut lit_scene = scene.clone();
-            lit_scene.layers[1].kind = LayerKind::Text(literal.into());
+            lit_scene.layers[2].kind = LayerKind::Text(literal.into());
             let want = DmdFrame::compose(&DMD_128X32, &lit_scene, 400, &st, &images);
             assert_eq!(frame, want, "{key}: the frame shows {literal}");
             let mut raw_scene = scene.clone();
-            raw_scene.layers[1].kind = LayerKind::Text(format!("+{{persist:{key}}}"));
+            raw_scene.layers[2].kind = LayerKind::Text(format!("+{{persist:{key}}}"));
             let raw = DmdFrame::compose(&DMD_128X32, &raw_scene, 400, &st, &images);
             assert_ne!(frame, raw, "{key}: not the literal placeholder");
-            // Analytic: the amount's 5x7 dots, centred, bottom at 0.97 · 32.
+            // Analytic: 5x7 amount at the centre of the reel's right-hand panel.
             let mut bits = Vec::new();
             let (tw, th) = render_text(FONT_5X7, literal, &mut bits);
-            let left = (64.0 - tw as f32 / 2.0).round() as u32;
-            let top = (0.97f32 * 32.0 - th as f32).round() as u32;
+            let left = (0.655 * 128.0 - tw as f32 / 2.0).round() as u32;
+            let top = (0.68 * 32.0 - th as f32 / 2.0).round() as u32;
             for y in 0..th {
                 for x in 0..tw {
                     let lit = bits[(y * tw + x) as usize] != 0;
