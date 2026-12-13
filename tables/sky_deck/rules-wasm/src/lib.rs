@@ -984,16 +984,30 @@ mod tests {
         a.glo_out = true;
         a.last_drain = -1;
         a.empty_checks = 1;
+        a.save_until = 5001;
+        a.skill_until = 1601;
+        a.saves = 1;
+        a.extras = 2;
+        a.bonus = 3000;
+        a.extra_pending = true;
+        a.record = true;
+        a.pilot = 4;
+        a.replays = 5;
+        a.skill_shots = 6;
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, SkyDeck::SAVED_BYTES);
-        // The layout fingerprint slot plus 27 saved slots.
-        assert_eq!(n, (1 + 27) * 8);
+        // The layout fingerprint slot plus 37 saved slots.
+        assert_eq!(n, (1 + 37) * 8);
         assert_eq!(buf[..8], SkyDeck::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = SkyDeck::INITIAL;
         assert!(b.decode_state(&buf[..n]));
         assert_eq!((b.score, b.drops, b.empty_checks), (987_654, 5, 1));
         assert!(b.od_active && b.glo_out && !b.glo_rising);
+        assert_eq!((b.save_until, b.skill_until), (5001, 1601));
+        assert_eq!((b.saves, b.extras, b.bonus), (1, 2, 3000));
+        assert!(b.extra_pending && b.record);
+        assert_eq!((b.pilot, b.replays, b.skill_shots), (4, 5, 6));
         assert_eq!(b.last_ramp_made, LONG_AGO);
     }
 
