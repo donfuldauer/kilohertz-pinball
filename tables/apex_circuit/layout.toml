@@ -35,7 +35,18 @@ wall_height = 35.0
 
 # walls[0] Cabinet: closed outer wall (to the glass).
 [[walls]]
-points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+# Back the left orbit's rising outside bend with a continuous cabinet
+# return. The former square corner left a taper from x=29 to x=25 mm
+# behind the rail at y=903..883 mm. A ball lofted across the 35 mm rail
+# could settle there. The return follows its outside, leaving the 40 mm
+# channel unchanged and no ball-width recess behind it.
+points = [
+    [0.0, 0.0], [0.0, 780.0], [11.0, 824.0], [16.0, 864.0],
+    [23.0, 903.0], [34.0, 941.0], [48.0, 978.0], [57.0, 996.0],
+    [69.0, 1014.0], [83.0, 1030.0], [100.0, 1044.0], [119.0, 1054.0],
+    [139.0, 1060.0], [159.0, 1064.0], [200.0, 1070.0],
+    [514.0, 1070.0], [514.0, 0.0],
+]
 closed = true
 material = "wood"
 

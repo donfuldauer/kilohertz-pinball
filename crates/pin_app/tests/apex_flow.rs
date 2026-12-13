@@ -242,3 +242,40 @@ fn exit_table_counts_good_outcomes() {
         assert!(!o.is_good());
     }
 }
+
+/// An airborne shot can clear the 35 mm orbit guide. The outer rail used
+/// to leave a pocket tapering to one ball diameter near y = 893 mm. Three
+/// of these flights settled at (13.50, 893.24) for at least 12 seconds.
+#[test]
+fn lofted_left_orbit_returns_instead_of_wedging_behind_the_rail() {
+    on_big_stack(|| {
+        for (x, y) in [
+            (45., 893.),
+            (45., 909.),
+            (58., 945.),
+            (79., 990.),
+            (107., 1025.),
+        ] {
+            let mut sim = pin_sim::Simulation::load(apex_bundle(), Default::default()).unwrap();
+            let h = sim
+                .spawn_ball(
+                    "standard_steel",
+                    apex_support::mm(x, y, 64.),
+                    [-1.8, 0.08, 0.],
+                )
+                .unwrap();
+            for _ in 0..20 {
+                sim.advance(100);
+                let b = sim.ball(h).expect("ball stayed in play");
+                if b.position_m[1] < 0.62 {
+                    break;
+                }
+            }
+            let b = sim.ball(h).unwrap();
+            assert!(
+                b.position_m[1] < 0.62,
+                "loft from ({x}, {y}) mm stopped at {b:?}"
+            );
+        }
+    });
+}
