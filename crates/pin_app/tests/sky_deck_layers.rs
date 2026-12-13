@@ -773,3 +773,78 @@ fn landing_material_faces_meet_the_bridge_at_collision_height() {
         }
     }
 }
+
+/// Novice 658. The Glo-Ball banked off the left divider, rolled back
+/// uphill, then balanced over the end of the sling guard for 10 seconds.
+/// Keep both the recorded bank and slow approach. The latter also probes
+/// a nearby steel-ball rest observed with an earlier guard bevel.
+#[test]
+fn banked_and_slow_returns_clear_the_left_sling_guard() {
+    on_big_stack(|| {
+        let mut s = load();
+        for profile in ["uv_globall", "standard_steel"] {
+            // Tick 411050. Include the recorded spin and vary the amount
+            // of spin carried into the bank by a quarter in either direction.
+            for scale in [1., 0.75, 1.25] {
+                let h = launch_with_spin(
+                    &mut s,
+                    profile,
+                    [0.092246525, 0.39042804, 0.0135],
+                    [-3.1836855, 1.7529439, 5.5777605e-11],
+                    [9.054053, -30.62905, 21.099277].map(|w| w * scale),
+                );
+                assert_left_inlane_return(&mut s, h);
+            }
+            // Tick 411300. Offset across the approach by ±2.5 mm and
+            // vary horizontal speed by ±5 mm/s independently.
+            for dx in [0., -0.0025, 0.0025] {
+                for dv in [0., -0.005, 0.005] {
+                    let h = launch_with_spin(
+                        &mut s,
+                        profile,
+                        [0.055022433 + dx, 0.35800463, 0.0135],
+                        [0.039467704 + dv, -0.008560918, 2.8133706e-10],
+                        [0.6341421, 2.9235334, 0.0],
+                    );
+                    assert_left_inlane_return(&mut s, h);
+                }
+            }
+            // Ordinary rolling deliveries through the narrow part of
+            // the lane must pass behind the sling on the same route.
+            for x in [0.0475, 0.0485, 0.0495] {
+                for speed in [0.25, 0.65, 1., 1.5] {
+                    let h = launch_with_spin(
+                        &mut s,
+                        profile,
+                        [x, 0.380, 0.0135],
+                        [0., -speed, 0.],
+                        [speed / 0.0135, 0., 0.],
+                    );
+                    assert_left_inlane_return(&mut s, h);
+                }
+            }
+        }
+    });
+}
+
+fn assert_left_inlane_return(s: &mut Simulation, h: pin_sim::BallHandle) {
+    let initial = s.ball(h).unwrap();
+    for _ in 0..2500 {
+        s.advance(1);
+        let b = s.ball(h).expect("lost at left guard");
+        let [x, y, _] = b.position_m;
+        assert_eq!(b.layer, 0);
+        if y < 0.240 {
+            // At the bottom of the guard the ball centre runs between
+            // the inlane guide and the end of the guard behind the sling.
+            assert!(
+                (0.096..0.114).contains(&x),
+                "missed inlane: {initial:?} -> {b:?}"
+            );
+            healthy(s);
+            assert!(s.remove_ball(h));
+            return;
+        }
+    }
+    panic!("failed to clear the sling: {initial:?} -> {:?}", s.ball(h));
+}
