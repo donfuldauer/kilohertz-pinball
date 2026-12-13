@@ -18122,3 +18122,18 @@ a ball going behind the bat and a slow feed rolling out from the pivot.
 
 **Alternatives.** A fixed-angle shot at the first entry into the entire sweep ignores
 this difference. Repeating favourable seeds would hide it.
+
+## Sky Deck hidden apron drains
+
+**Decision.** Move the two trough centres from y=20 to y=8 mm and extend the
+radii from 36 to 48 mm. The pickup still ends at y=56 mm, under the apron.
+Add a physics test for the corners behind both diagonal guides.
+
+**Rationale.** A lofted second ball passed above the right guide at z=92 mm,
+then settled behind it at x=326.68 mm, y=13.5 mm. Replaying game 9 with the
+same inputs now drains the ball near x=337 mm before it reaches the corner.
+The 471-tick multiball script still reaches its second ball at tick 13,949.
+
+**Alternatives.** Raising the guide would intersect the card clips. A new
+guide beneath it would form another narrowing passage. The existing pair
+of switches can collect both pockets while keeping their playfield limit.

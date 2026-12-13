@@ -47,22 +47,23 @@ tilt = 8
 
 # The two trough zones overlap and span the drain funnel's bottom: a ball
 # resting in either bottom corner of the funnel (layout.toml) has its
-# centre within 8 mm of a zone centre.
+# centre inside a zone. Extend pickup under the apron to catch balls
+# that clear a guide, keeping the upper limit at y = 56 mm.
 [[switches]]
 id = "trough_1"
 number = 10
 kind = "trough"
 layer = 0
-position = [225.0, 20.0, 0.0]
-radius = 36.0
+position = [225.0, 8.0, 0.0]
+radius = 48.0
 
 [[switches]]
 id = "trough_2"
 number = 11
 kind = "trough"
 layer = 0
-position = [289.0, 20.0, 0.0]
-radius = 36.0
+position = [289.0, 8.0, 0.0]
+radius = 48.0
 
 [[switches]]
 id = "lower_left_eos"

@@ -66,7 +66,7 @@ material = "wood"
 # Outlane floors and drain funnel: from each outlane down under its flipper
 # (at least 35 mm clear of the pivot cap) to the cabinet bottom beside the trough.
 # The two walls are the funnel: a ball resting in either bottom corner has
-# its centre about 7 mm from a trough switch centre (zones of radius 36),
+# its centre inside a 48 mm trough zone. Both zones end at y 56 under the apron,
 # so every ball that gets below the flippers drains.
 [[walls]]
 points = [[0.0, 262.0], [90.0, 160.0], [215.0, 0.0]]

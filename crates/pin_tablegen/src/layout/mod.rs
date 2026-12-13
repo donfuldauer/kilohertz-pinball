@@ -1584,8 +1584,8 @@ mod art_tests {
         ),
         (
             "sky_deck",
-            "a426eeb9835361447b9cf109a133ac93637bacfa344e3204b733ea2a8b98f2f5",
-            "ffc96a9f273bffb8d0267670d67b7e0042b0f52e241887ff16d4627ec37aa13b",
+            "4fc79350ae6b3b2ffa05117978d53aa9a38aea5b92b064df903644a68fd314ca",
+            "b87428ce25572e6b992123a52fad756576a84aba7ad4285b974d73bf702449d9",
         ),
         (
             "greybox",

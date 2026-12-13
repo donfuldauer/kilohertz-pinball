@@ -373,3 +373,19 @@ fn an_unflipped_plunge_does_not_go_down_an_outlane() {
         }
     });
 }
+
+/// A lofted ball can land behind the 35 mm drain funnel. Reproduce the
+/// resting place of the second ball in game 9 and its mirror about x=257.
+#[test]
+fn apron_catches_balls_behind_both_drain_guides() {
+    on_big_stack(|| {
+        let mut sim = load();
+        sim.advance(100);
+        for (x, name) in [(326.68, "trough_2"), (187.32, "trough_1")] {
+            let t = run_trial(&mut sim, 0, mm(x, 13.5), [0.; 3], 1000, &[name]);
+            assert_eq!(t.drained, 1, "ball behind the guide at {x}");
+            assert_eq!(t.gained, [1], "{name}");
+        }
+        healthy(&sim);
+    });
+}
