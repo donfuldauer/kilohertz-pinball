@@ -130,7 +130,7 @@ fn off_axis_skid_enters_rolling_without_erasing_spin() {
             s.step(&geo, DT, &mut BallEvents::new());
             let a = s.ball(h).unwrap();
             let t = tick as f32 * DT;
-            let expected = initial * (1. - t / duration).max(0.);
+            let expected = initial * pin_core::fmath::max_f32(1. - t / duration, 0.);
             let residual = slip(a, r);
             assert!(
                 (residual - expected).length() < 0.001,
@@ -183,7 +183,7 @@ fn uphill_turn_and_downhill_recovery_account_for_rolling_work() {
             for tick in 1..=3200 {
                 s.step(&geo, DT, &mut BallEvents::new());
                 let a = s.ball(h).unwrap();
-                peak = peak.max(a.position.x);
+                peak = pin_core::fmath::max_f32(peak, a.position.x);
                 assert!(
                     slip(a, r).length() < 0.001,
                     "pitch={degrees} c={drag} tick={tick} spin mismatch"
