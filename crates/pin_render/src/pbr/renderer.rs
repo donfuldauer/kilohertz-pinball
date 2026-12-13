@@ -294,7 +294,8 @@ struct DrawUniform {
     normal_matrix: Mat4,
     material: MaterialParams,
     emission: [f32; 4],
-    _pad: [[f32; 4]; 3],
+    sphere: [f32; 4],
+    _pad: [[f32; 4]; 2],
 }
 
 const _: () = assert!(core::mem::size_of::<DrawUniform>() as u64 == DRAW_STRIDE);
@@ -315,6 +316,7 @@ enum VertexLayout {
 const UV_VERTEX_FLOATS: usize = 3 + 3 + 2 + 4;
 
 struct GpuMesh {
+    ball: bool,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -1746,6 +1748,15 @@ impl PbrRenderer {
         self.upload_mesh_data(&mesh.positions, &mesh.normals, &mesh.indices)
     }
 
+    /// Uploads a ball sphere. Its GI-driven fluorescence, if present,
+    /// follows the optical thickness of the ball. Other surfaces keep
+    /// the uniform emission of their authored materials.
+    pub fn upload_ball_sphere(&mut self, mesh: &MeshGeometry) -> Result<MeshId, GpuError> {
+        let id = self.upload_mesh(mesh)?;
+        self.meshes[id.0 as usize].ball = true;
+        Ok(id)
+    }
+
     /// Uploads a triangle mesh (`normals.len() == positions.len()`, indices
     /// a non-empty multiple of 3, each `< positions.len()`), e.g. from a
     /// `pin_assets` `MeshData`.
@@ -1833,6 +1844,7 @@ impl PbrRenderer {
             });
         let id = MeshId(self.meshes.len() as u32);
         self.meshes.push(GpuMesh {
+            ball: false,
             vertices,
             indices: index_buffer,
             index_count: indices.len() as u32,
@@ -2046,7 +2058,16 @@ impl PbrRenderer {
                 normal_matrix: normal_matrix(&d.model),
                 material: d.material,
                 emission: [d.emission, slot, f32::from(coverage), 0.0],
-                _pad: [[0.0; 4]; 3],
+                sphere: [
+                    f32::from(
+                        d.material.gi_emissive > 0.0
+                            && self.meshes.get(d.mesh.0 as usize).is_some_and(|m| m.ball),
+                    ),
+                    0.0,
+                    0.0,
+                    0.0,
+                ],
+                _pad: [[0.0; 4]; 2],
             });
         }
         if coverage {

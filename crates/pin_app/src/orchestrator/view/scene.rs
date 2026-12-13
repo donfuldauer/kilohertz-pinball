@@ -1242,7 +1242,7 @@ impl TableRenderer {
                 }
             }
         }
-        let ball_mesh = pbr.upload_mesh(&MeshGeometry::uv_sphere(1.0, 24, 12))?;
+        let ball_mesh = pbr.upload_ball_sphere(&MeshGeometry::uv_sphere(1.0, 24, 12))?;
         let mark_mesh = pbr.upload_mesh(&ball_marks())?;
         let room = room_geometry(&room_from_table, visuals.bounds);
         let mut room_draws = Vec::with_capacity(2);
@@ -1964,11 +1964,16 @@ impl TableRenderer {
                 radius: r,
                 draw: self.draws.len(),
             });
-            self.draws.push(DrawItem::new(
-                self.ball_mesh,
-                model,
-                ball_material(b.profile),
-            ));
+            let kind = ball_material(b.profile);
+            let mut ball = DrawItem::new(self.ball_mesh, model, kind);
+            if kind == MaterialKind::UvEmissive {
+                // The polished resin shell reflects the live table lights
+                // independently of the GI-driven fluorescent core.
+                ball.material.roughness = 0.22;
+                ball.material.clearcoat = 1.0;
+                ball.material.clearcoat_roughness = 0.12;
+            }
+            self.draws.push(ball);
             self.frame_textures.push(None);
             let mut mark = DrawItem::new(self.mark_mesh, model, MaterialKind::Rubber);
             mark.material.base_color = BALL_MARK_COLOR;

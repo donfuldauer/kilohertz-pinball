@@ -51,6 +51,8 @@ struct Draw {
     // x: lamp emission level (0..1); y: reflection probe (0 = placeholder
     // environment, k + 1 = probe layer k, 5.2); z: motion coverage enabled; w: ball tag.
     emission: vec4<f32>,
+    // x: fluorescent sphere, yzw: reserved.
+    sphere: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -563,7 +565,14 @@ fn shade_surface(
     // Emission: constant, GI-tint driven (UV), lamp driven (inserts).
     let gi = max(frame.gi.rgb, vec3<f32>(0.0)) * max(frame.gi.w, 0.0);
     color = color + emissive;
-    color = color + gi * max(draw.extra.z, 0.0);
+    var fluorescence = max(draw.extra.z, 0.0);
+    if (draw.sphere.x > 0.0) {
+        // In a unit sphere the half-chord along the view ray is N.V.
+        // Integrating a fluorescent core fading as (1 - radius²)
+        // along that chord gives (N.V)³ relative to the centre.
+        fluorescence *= n_o_v * n_o_v * n_o_v;
+    }
+    color = color + gi * fluorescence;
     color = color + base * (max(draw.extra.w, 0.0) * clamp(draw.emission.x, 0.0, 1.0));
 
     // NaN and overflow guard (the HDR target is 16-bit float).
