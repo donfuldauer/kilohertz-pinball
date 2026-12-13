@@ -39,8 +39,7 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 * a dispenser `feed` (four steel balls, then the ceramic Powerball), the
   plunger, a two-switch trough and the tilt switch.
 
-Design choices are logged in `docs/decisions/2026-11-18-6.1.md` (6.1) and
-in `docs/DECISIONS.md` "#118 KP-037 — …" (v2).
+See `docs/DECISIONS.md` for the design choices behind #118.
 
 Walls, posts and guides are 35 mm tall (REQ-VIS-006); only the cabinet's
 outer wall rises to the 90 mm glass. No ramp, wireform or deck passes over a
@@ -48,7 +47,7 @@ wall, and no playfield ball can get under the wire or the deck (they are
 inside the ramp enclosure), so no ball is ever drawn through them.
 
 Only the sources live here. The generated `playfield.glb`, the merged
-`table.toml` and the placeholder art and sounds are build output and are not
+`table.toml` and the generated art and sounds are build output and are not
 committed.
 
 | File | What |
@@ -59,8 +58,8 @@ committed.
 | `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, magnet, ramp spline, layer transitions, dispenser, shots, modes, sounds, scenes, persist keys, theme, part styles and parts |
 | `rules.lua` | rules (integer only) |
 | `rules-wasm/`, `rules.wasm` | the Wasm port of the rules (Subphase 6.3; `rules-wasm/rebuild.sh`) |
-| `backglass.toml` | placeholder translite and a 128 × 32 orange DMD |
-| `display/*.toml` | display scenes (5.3 placeholder style) |
+| `backglass.toml` | illustrated racing translite and 128 × 32 orange DMD |
+| `display/*.toml` | dot-matrix scoring, mode, bonus and record scenes |
 | `build.sh` | the one-command build |
 
 ## Build
@@ -74,7 +73,7 @@ tables/apex_circuit/build.sh target/apex-bundle
 This works like `tables/greybox/build.sh`. It runs `pin_tablegen`
 (layout → `playfield.glb` + merged `table.toml`) and copies the rules,
 backglass, layout, glass, cabinet and scenes. Then it runs `pin_assetgen`
-for the placeholder kit and the playfield and cabinet art (the `[theme]`:
+for the audio, fonts, playfield and cabinet art (the `[theme]`:
 title "Apex Circuit", its palette and the `circuit` motif, seed 0). Last,
 `pin_tablegen validate` checks the ball clearances and that every collider is
 drawn. The tests build
@@ -192,6 +191,15 @@ at 10.
   `combo_level`, `overdrive_ready`, `match_digit`, `replays`, `last_bonus` and `last_jackpot` (the
   last Apex Jackpot award).
 
-Keys (generic keyboard profile): Left/Right Shift flippers, Left Ctrl upper
-flipper, 1 start, Space or Return launch, T tilt, plus the profile's action
-key.
+## Playing the table
+
+Start a free three-ball game with **1**. Press **Space** or **Enter** to
+launch and use **Left Shift** and **Right Shift** for the lower flippers.
+In the menu, press **I** or choose **Rules & pricing** to read the cards
+under the front glass. The left card lists scoring values and the right
+card explains the objectives. Press **Esc** to return to the menu. During
+play, **T** triggers tilt.
+
+Use **Left Ctrl** for the upper flipper. When Overdrive Ready lights,
+press **A** to activate Firewall Save after an inlane rollover or collect
+the jackpot outside the save window.

@@ -1,7 +1,7 @@
 # Feature Lab (Subphase 6.4)
 
-A playable showcase table that exercises every restored feature, so that
-the automatic soak (Gate A2) and final acceptance cover them:
+This 584 × 1070 mm table uses the `classic_widebody` cabinet. The
+main playfield and the active backbox showcase five physical features.
 
 * the **Banana flipper** (2.6): the lower-right flipper is a `CurvedBanana`
   (76 mm chord on a 120 mm bend, 36.92 degree arc, positive sweep: the tip
@@ -25,19 +25,21 @@ the automatic soak (Gate A2) and final acceptance cover them:
   `tablegen:backbox.vuk` at the top of the main playfield's VUK lane and
   draining back onto the playfield.
 
-Design notes and choices: `docs/decisions/2026-11-18-6.4.md`.
+Design and calibration notes are in [DECISIONS.md](../../docs/DECISIONS.md).
 
 Only the sources live here; the generated `playfield.glb`,
 `backbox.glb`, `backbox_colliders.glb`, the merged `table.toml` and the
-placeholder art and sounds are build output and are not committed.
+generated art and sounds are build output and are not committed.
 
 | File | What |
 | --- | --- |
 | `layout.toml` | `pin_tablegen` layout of the main playfield: cabinet, shooter lane, inlanes, drain funnel, orbit lane, VUK lane, XL area |
 | `backbox_layout.toml` | the backbox: box, vertical flipper, VUK entry, drain, floor wall |
+| `cabinet.toml` | body, mount and playfield preset |
+| `rules-wasm/`, `rules.wasm` | matching WebAssembly rules and rebuild script |
 | `table.toml` | base manifest: switches, coils, flippers (Banana), magnet, dispensers, mechs, ball profiles and the XL restriction, shots, modes, scenes, persist keys |
 | `rules.lua` | rules (integer only): attract, 3-ball game, mode selector and the five modes, game over |
-| `backglass.toml` | placeholder translite, a 128 x 32 DMD and the `[backbox]` scene and camera |
+| `backglass.toml` | robot translite, a 128 × 32 orange DMD and the `[backbox]` scene and camera |
 | `glass.toml` | playfield glass underside, 112 mm (29 mm running rails with a high outer safety fence) |
 | `display/*.toml` | 13 scenes for attract, scoring, modes, awards and record entry |
 | `build.sh` | the one-command build |
@@ -57,8 +59,8 @@ runs `pin_tablegen build . --out <out_dir>`: `layout.toml` gives
 backbox VUK keeps its generated exit on layer 4 above the entry hole;
 `pin_tablegen::backbox::aim_backbox_vuk` only sets its eject, which the
 generator leaves unset; see the decisions file). The command then copies the
-rules, backglass, layout, glass and scenes and writes the `pin_assetgen`
-placeholder kit (title "Feature Lab", the table's palette, seed 0).
+rules, backglass, layout, glass, cabinet and scenes and writes the `pin_assetgen`
+illustrated kit (title "Feature Lab", the table's palette, seed 0).
 `build.sh` finally runs `pin_tablegen validate <out_dir>` (ball clearances of
 every declared ball, with the XL ball restricted to its area). The tests
 build the same bundle through the library, `pin_tablegen::backbox::build_from`
@@ -71,12 +73,18 @@ cargo run -p pin_app -- --table target/feature_lab_bundle
 cargo run -p pin_app -- --headless-ticks 10000 --table target/feature_lab_bundle
 ```
 
-## Keys
+## Playing the table
 
-Generic keyboard profile: Left/Right Shift flippers (the right one is the
-Banana), Left Ctrl the backbox flipper (`left_upper`), 1 start, Space or
-Return launch, the action button (`action`) advances the mode selector, T
-tilt.
+Start a free three-ball game with **1**. Press **Space** or **Enter** to
+launch and use **Left Shift** and **Right Shift** for the lower flippers.
+In the menu, press **I** or choose **Rules & pricing** to read the cards
+under the front glass. The left card lists scoring values and the right
+card explains the objectives. Press **Esc** to return to the menu. During
+play, **T** triggers tilt.
+
+Use **Left Ctrl** for the vertical flipper on the backbox mini-playfield.
+Press **A** to cycle through five modes. Shoot the highlighted lane to
+start the selected mode. During record entry, **A** changes your player ID.
 
 ## Mechanics
 
@@ -176,7 +184,7 @@ Every mode start scores 2 000 and increments the persist key `mode:<id>`.
 `mode:banana_shots`, `mode:backbox_play`, `mode:xl_ball`,
 `mode:magnet_compare`, `mode:glo_ball` (start counts),
 `cmp_release_ms_standard`, `cmp_release_ms_low_rem` (last measured release
-time, ms; 0 until measured).
+time in ms, 0 until measured), `last_bonus`, `player_id` and `replays`.
 
 ## Rules
 

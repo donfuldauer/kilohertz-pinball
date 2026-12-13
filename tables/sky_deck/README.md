@@ -1,9 +1,10 @@
 # Sky Deck (Subphase 6.2, variant B)
 
-A two-level table on a standard-body playfield (514 × 1070 mm):
+Sky Deck has two playable levels in the `modern_standard` cabinet
+with a 514 × 1070 mm main playfield.
 
 * **Main deck** (layer 0, z 0): two 76 mm lower flippers, two slingshots,
-  inlanes and 30 mm outlanes (a guard over the left one only), a drain
+  inlanes and guarded outlanes, a drain
   funnel into a two-switch trough, a
   shooter lane with plunger and auto-plunger, a centre VUK in a V pocket,
   the captive Newton ball ("Reactor Core" guard) and an upper-left
@@ -19,20 +20,22 @@ A two-level table on a standard-body playfield (514 × 1070 mm):
   rail and rolls back down the ramp to the main deck. Every switch of the
   ramp (`ramp_entry`, `ramp_made`) is before the fork.
 
-Design notes and the choices behind them: `docs/decisions/2026-11-18-6.2.md`.
+Design and calibration notes are in [DECISIONS.md](../../docs/DECISIONS.md).
 
 Only the sources live here; the generated `playfield.glb`, the merged
-`table.toml` and the placeholder art and sounds are build output and are not
+`table.toml` and the generated art and sounds are build output and are not
 committed.
 
 | File | What |
 | --- | --- |
 | `layout.toml` | `pin_tablegen` layout: walls, loop lane, ramp, landing, upper deck |
-| `glass.toml` | playfield glass underside, 122 mm (22 mm over the 100 mm walls) |
+| `glass.toml` | playfield glass underside, 122 mm, with 35 mm interior guides |
+| `cabinet.toml` | body, mount and playfield preset |
+| `rules-wasm/`, `rules.wasm` | matching WebAssembly rules and rebuild script |
 | `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, ramp and rail splines, layer transitions, dispensers, shots, mode, sounds, scenes, persist keys |
 | `rules.lua` | rules (integer only): attract → 3-ball game → game over, Sky Bridge, Night Overdrive |
-| `backglass.toml` | placeholder translite and a 128 × 32 orange DMD |
-| `display/*.toml` | display scenes (5.3 placeholder format) |
+| `backglass.toml` | illustrated jet translite and 1920 × 1080 LCD |
+| `display/*.toml` | LCD scoring, mode, award and record scenes |
 | `build.sh` | the one-command build |
 
 ## Build
@@ -44,9 +47,10 @@ tables/sky_deck/build.sh target/sky_deck-bundle
 ```
 
 It runs `pin_tablegen` (layout → `playfield.glb` + merged `table.toml`),
-copies `rules.lua`, `backglass.toml`, `layout.toml`, `glass.toml` and every
-file of `display/` unchanged into the bundle, runs `pin_assetgen` (the 4.6
-placeholder kit: sounds, fonts, backglass art; title "Sky Deck", the
+copies `rules.lua`, `rules.wasm`, `backglass.toml`, `layout.toml`,
+`glass.toml`, `cabinet.toml` and every
+file of `display/` unchanged into the bundle, runs `pin_assetgen` (illustrated
+playfield and cabinet, sounds, fonts, backglass art; title "Sky Deck", the
 table's palette, seed 0) and finally `pin_tablegen validate` (ball
 clearances for `standard_steel` and `uv_globall`). The tests build the same
 bundle with `build_sky_deck_bundle(out_dir)` in
@@ -61,17 +65,33 @@ cargo run --release -p pin_sim --bin pin_sim -- soak target/sky_deck-bundle \
   --games 200 --seed 1 --skill standard --threads 2 --gate a1 --out target/sky_deck-soak
 ```
 
-Keys (generic keyboard profile): Left/Right Shift lower flippers, Right
-Ctrl the upper-deck flipper (`right_upper`), 1 start, Space or Return
-launch, A the action button (Sky Bridge / Night Overdrive), T tilt.
+## Playing the table
+
+Start a free three-ball game with **1**. Press **Space** or **Enter** to
+launch and use **Left Shift** and **Right Shift** for the lower flippers.
+In the menu, press **I** or choose **Rules & pricing** to read the cards
+under the front glass. The left card lists scoring values and the right
+card explains the objectives. Press **Esc** to return to the menu. During
+play, **T** triggers tilt.
+
+Use **Right Ctrl** for the flipper on the elevated clear deck. Press
+**A** to open the bridge or start Night Overdrive when ready. On a new
+record, press **A** to cycle your pilot number from 0 to 9.
 
 ## Rules
 
 * START begins a 3-ball game; each ball is a steel ball served into the
   shooter lane and launched with the launch button (the auto-plunger).
-* A ball of the game ends when every ball on the table has drained into
-  `trough_1` / `trough_2`; after the third the game is over and the attract
-  scene returns 4 s later. The high score is kept in `high_score`.
+* **Skill shot.** Reach the top of the loop within 1.6 seconds of the
+  plunge for 5,000 extra points. A drain within the five-second save
+  window earns a replacement ball once per game, unless tilted.
+* **Bonus.** Bank 1,000 points for every made ramp and 2,000 for each
+  completed bank of drops. Collect the bonus when all live balls drain.
+  A tilt forfeits it. Completing the bank in Night Overdrive earns an
+  extra ball once per game.
+* **Match.** A match on the hundreds digit of a nonzero final score
+  increments the replay counter. The table saves the high score and
+  pilot number and returns to attract after four seconds.
 * **Sky Bridge:** in normal play `action` opens the Sky Bridge Diverter for
   exactly 8.0 s (`bridge_open` = 1); a press while it is open is ignored.
   Open, a ball that makes the left ramp is carried over the bridge onto the
@@ -102,7 +122,7 @@ launch, A the action button (Sky Bridge / Night Overdrive), T tilt.
 | mechs | `vuk`, `newton`, `drop_1`, `drop_2`, `drop_3`, `bridge_diverter`, `sling_left`, `sling_right`, `plunger` (and the blade `bridge_blade`) |
 | switches | `trough_1`, `trough_2`, `vuk_sw`, `newton_sw`, `drop_1_sw`, `drop_2_sw`, `drop_3_sw`, `deck_opto` (layer 1), `loop_entry`, `loop_top`, `ramp_entry`, `ramp_made`, `shooter_lane`, `sling_left_sw`, `sling_right_sw`, `lower_left_eos`, `lower_right_eos`, `upper_right_eos`, `plunger_tip` |
 | dispensers | `feed` (steel), `glo_feed` (Glo-Balls) |
-| scenes | `scene_attract`, `scene_score`, `scene_game_over`, `scene_night_overdrive` |
+| scenes | `scene_attract`, `scene_score`, `scene_game_over`, `scene_night_overdrive`, `scene_bonus`, `scene_high`, `scene_save`, `scene_extra`, `scene_skill` |
 | shots | `loop` (`loop_entry` → `loop_top`), `ramp` (`ramp_entry` → `ramp_made`), `deck` (`vuk_sw` → `deck_opto`) |
 | mode | `night_overdrive` |
-| persist keys | `games_played`, `high_score`, `ball`, `game_state`, `mode:night_overdrive`, `bridge_open`, `overdrive_ready` (in this order) |
+| persist keys | `games_played`, `high_score`, `ball`, `game_state`, `mode:night_overdrive`, `bridge_open`, `overdrive_ready`, `last_bonus`, `ball_saves`, `extra_balls`, `match_digit`, `replays`, `pilot`, `skill_shots` |
