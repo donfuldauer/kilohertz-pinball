@@ -688,6 +688,16 @@ pub struct AppConfig {
     pub score_pip: PipConfig,
     /// Playfield camera preset (global; SPEC §7.2 REQ-CAM-002).
     pub camera_preset: CameraPreset,
+    /// Custom camera distance (m).
+    pub camera_distance_m: f32,
+    /// Custom camera height (m).
+    pub camera_height_m: f32,
+    /// Custom camera pitch (°).
+    pub camera_pitch_deg: f32,
+    /// Custom camera field of view (°).
+    pub camera_fov_deg: f32,
+    /// Custom camera lateral offset (m).
+    pub camera_lateral_offset_m: f32,
     /// Per-table camera overrides (`[camera_overrides]`, `"<table id>" =
     /// "<preset id>"`), at most [`MAX_CAMERA_OVERRIDES`], keys
     /// [`is_override_table_id`]. Left out of the file when empty. A bad
@@ -789,6 +799,12 @@ impl Default for AppConfig {
                 width_fraction: 0.25,
             },
             camera_preset: CameraPreset::Standard,
+            camera_distance_m: crate::orchestrator::CustomCameraParams::default().distance_m,
+            camera_height_m: crate::orchestrator::CustomCameraParams::default().height_m,
+            camera_pitch_deg: crate::orchestrator::CustomCameraParams::default().pitch_deg,
+            camera_fov_deg: crate::orchestrator::CustomCameraParams::default().fov_deg,
+            camera_lateral_offset_m: crate::orchestrator::CustomCameraParams::default()
+                .lateral_offset_m,
             camera_overrides: std::collections::BTreeMap::new(),
             score_display: ScoreDisplayKind::Dmd,
             input_profile: AUTO_PROFILE.to_owned(),
@@ -873,6 +889,11 @@ const TOP_KEYS: &[&str] = &[
     "backglass_pip",
     "score_pip",
     "camera_preset",
+    "camera_distance_m",
+    "camera_height_m",
+    "camera_pitch_deg",
+    "camera_fov_deg",
+    "camera_lateral_offset_m",
     "camera_overrides",
     "score_display",
     "input_profile",
@@ -1042,8 +1063,12 @@ impl AppConfig {
         // variant) is dropped alone: that setting takes its default, the
         // rest of the file is kept (4.4 review N1).
         let typed = drop_bad_values(typed, &mut warnings);
+        let chose_camera = typed.contains_key("camera_preset");
         let mut config = match toml::Value::Table(typed).try_into::<AppConfig>() {
             Ok(mut c) => {
+                if !chose_camera && c.display_mode == DisplayMode::Multi {
+                    c.camera_preset = CameraPreset::Cabinet;
+                }
                 c.camera_overrides = overrides;
                 c.sanitize(&mut warnings);
                 c
@@ -1174,11 +1199,52 @@ impl AppConfig {
         }
     }
 
+    /// The bounded custom camera passed to the renderer (REQ-CAM-003).
+    pub fn custom_camera(&self) -> crate::orchestrator::CustomCameraParams {
+        crate::orchestrator::CustomCameraParams {
+            distance_m: self.camera_distance_m,
+            height_m: self.camera_height_m,
+            pitch_deg: self.camera_pitch_deg,
+            fov_deg: self.camera_fov_deg,
+            lateral_offset_m: self.camera_lateral_offset_m,
+        }
+        .clamped()
+    }
+
     /// Resets every out-of-range value to its default, pushing one
     /// [`ConfigWarning::InvalidValue`] each.
     pub fn sanitize(&mut self, warnings: &mut Vec<ConfigWarning>) {
         let d = AppConfig::default();
         let w = warnings;
+        let custom = self.custom_camera();
+        for (key, stored, bounded) in [
+            (
+                "camera_distance_m",
+                &mut self.camera_distance_m,
+                custom.distance_m,
+            ),
+            (
+                "camera_height_m",
+                &mut self.camera_height_m,
+                custom.height_m,
+            ),
+            (
+                "camera_pitch_deg",
+                &mut self.camera_pitch_deg,
+                custom.pitch_deg,
+            ),
+            ("camera_fov_deg", &mut self.camera_fov_deg, custom.fov_deg),
+            (
+                "camera_lateral_offset_m",
+                &mut self.camera_lateral_offset_m,
+                custom.lateral_offset_m,
+            ),
+        ] {
+            if *stored != bounded {
+                bad(w, key, format!("adjusted {stored} to {bounded}"));
+                *stored = bounded;
+            }
+        }
         if self.playfield_display > MAX_DISPLAY_INDEX {
             bad(w, "playfield_display", monitor_msg(self.playfield_display));
             self.playfield_display = d.playfield_display;

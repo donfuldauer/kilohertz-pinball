@@ -60,8 +60,9 @@
 //! [`ScreenRotation`]), follows the lowest live ball for the following
 //! presets and blends preset switches; its
 //! [`camera`](CameraRig::camera) goes to [`TableRenderer::set_camera`]
-//! (re-set it after [`CameraRig::set_aspect`] on a resize). Selecting a
-//! preset from keys, menu or config is a later unit.
+//! (re-set it after [`CameraRig::set_aspect`] on a resize). Keys, menu and
+//! config reach the rig via [`super::CameraShare`] and
+//! [`super::RenderConfig::camera_select`].
 
 mod camera;
 mod displays;

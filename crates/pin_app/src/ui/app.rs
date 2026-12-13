@@ -203,6 +203,7 @@ impl AppSetting {
             AppSetting::CameraPreset => {
                 old.camera_preset != new.camera_preset
                     || old.camera_overrides != new.camera_overrides
+                    || old.custom_camera() != new.custom_camera()
             }
         }
     }

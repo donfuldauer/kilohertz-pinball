@@ -109,3 +109,9 @@ required-features = ["gpu-tests"]
 name = "device_removal_present"
 harness = false
 required-features = ["gpu-tests"]
+
+# REQ-CAM-003. SDL creates a real playfield on the main thread.
+[[test]]
+name = "kp175_camera_gpu"
+harness = false
+required-features = ["gpu-tests"]

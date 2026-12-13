@@ -1428,6 +1428,15 @@ impl AppSurfaces {
             .map(|s| s.renderer.size())
     }
 
+    /// Access the live slot for analytic GPU readbacks after presentation.
+    #[cfg(feature = "gpu-tests")]
+    pub fn playfield_renderer(&mut self) -> Option<&mut TableRenderer> {
+        self.slots
+            .iter_mut()
+            .find(|slot| slot.role == SurfaceRole::Playfield)
+            .map(|slot| &mut slot.renderer)
+    }
+
     /// Drives the first playfield slot's camera with `rig` from now on
     /// (issue #101, SPEC §7.2 REQ-CAM-002, REQ-CAM-006): before each
     /// playfield frame is encoded the rig's aspect follows the playfield
@@ -1457,6 +1466,12 @@ impl AppSurfaces {
     /// The playfield camera rig, if one was set.
     pub fn camera_rig(&self) -> Option<&CameraRig> {
         self.camera.as_deref().map(|c| &c.rig)
+    }
+
+    pub(super) fn set_custom_camera(&mut self, custom: super::view::CustomCameraParams) {
+        if let Some(camera) = &mut self.camera {
+            camera.rig.set_custom(custom);
+        }
     }
 
     /// Switches the camera rig to `preset` ([`CameraRig::set_preset`]: an

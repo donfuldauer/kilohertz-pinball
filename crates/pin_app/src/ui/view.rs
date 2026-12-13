@@ -155,7 +155,7 @@ impl MenuView {
             ui.allocate_ui(egui::vec2(ui.available_width(), body_h), |ui| {
                 match state.panel() {
                     Panel::Tables => self.tables(ui, state, scroll, &mut out),
-                    Panel::Display => settings(ui, state, &SettingRow::DISPLAY, scroll, &mut out),
+                    Panel::Display => settings(ui, state, state.display_rows(), scroll, &mut out),
                     Panel::Input => {
                         // Settings get ~60 % of the width (label + slider +
                         // value box), the live readings the rest.

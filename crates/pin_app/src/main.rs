@@ -1043,7 +1043,7 @@ fn apply_config_change(
                 .menu()
                 .and_then(MenuController::current_table)
                 .map_or(new.camera_preset, |id| new.camera_for(id));
-            camera.select(effective.to_view());
+            camera.select_with_custom(effective.to_view(), new.custom_camera());
         }
         if s == AppSetting::InputProfile {
             let router = keyboard_router(&new.input_profile).unwrap_or_else(|e| {
@@ -1486,7 +1486,13 @@ fn swap_table(
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
     // The old render thread is joined: the new one takes this first.
-    cx.camera_share.select(camera);
+    cx.camera_share.select_with_custom(
+        camera,
+        forwarder
+            .menu()
+            .map(|m| m.config().custom_camera())
+            .unwrap_or_default(),
+    );
     let (mut cfg, engine) = engine_config(
         Some(app),
         input_rx,
@@ -1704,7 +1710,10 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // thread takes the preset in effect before its first frame.
     menu.set_current_table(table.as_ref().map(|t| t.manifest.meta.id.clone()));
     let camera_share = CameraShare::new();
-    camera_share.select(menu.effective_camera().to_view());
+    camera_share.select_with_custom(
+        menu.effective_camera().to_view(),
+        menu.config().custom_camera(),
+    );
     menu.set_share(menu_share.clone());
     if browser.is_some() {
         // The table browser: menu loads and rescans go to the I/O worker,

@@ -45,7 +45,9 @@ use super::present::{
 };
 use super::table::{DisplayCommand, FlipperOutline};
 use super::trace::{FrameTraceWriter, SimTraceWriter};
-use super::view::{CameraPreset, CameraRig, MachineFrame, TableRenderOptions, TableVisuals};
+use super::view::{
+    CameraPreset, CameraRig, CustomCameraParams, MachineFrame, TableRenderOptions, TableVisuals,
+};
 use super::{HybridTimer, SimClock, SimLoop};
 use crate::profiler::{
     CommandQueueOverflows, FrameRateMeter, HudRates, LoopProfiler, PresentProfiler, ProfiledSim,
@@ -321,7 +323,7 @@ impl Default for RenderConfig {
 /// (R4); a poisoned mutex is used as is (never a panic).
 #[derive(Clone, Debug, Default)]
 pub struct CameraShare {
-    slot: Arc<Mutex<Option<CameraPreset>>>,
+    slot: Arc<Mutex<Option<(CameraPreset, CustomCameraParams)>>>,
     buttons: CabinetButtons,
 }
 
@@ -356,18 +358,22 @@ impl CameraShare {
 
     /// Puts `preset` in the slot, replacing an untaken selection.
     pub fn select(&self, preset: CameraPreset) {
-        match self.slot.lock() {
-            Ok(mut g) => *g = Some(preset),
-            Err(p) => *p.into_inner() = Some(preset),
-        }
+        self.select_with_custom(preset, CustomCameraParams::default());
+    }
+
+    /// Send one coherent selection, including edits to the active Custom view.
+    pub fn select_with_custom(&self, preset: CameraPreset, custom: CustomCameraParams) {
+        *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = Some((preset, custom.clamped()));
     }
 
     /// The selection made since the last `take` (emptying the slot), if any.
     pub fn take(&self) -> Option<CameraPreset> {
-        match self.slot.lock() {
-            Ok(mut g) => g.take(),
-            Err(p) => p.into_inner().take(),
-        }
+        self.take_with_custom().map(|(preset, _)| preset)
+    }
+
+    /// Take the preset and its camera settings in the same poll.
+    pub fn take_with_custom(&self) -> Option<(CameraPreset, CustomCameraParams)> {
+        self.slot.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 }
 
@@ -377,6 +383,7 @@ impl CameraShare {
 struct CameraSelection {
     share: CameraShare,
     preset: CameraPreset,
+    custom: CustomCameraParams,
     /// `None` until the first rig is wanted; `Some(None)` when the frame
     /// could not be built (no rig, logged once).
     frame: Option<Option<MachineFrame>>,
@@ -387,6 +394,7 @@ impl CameraSelection {
         CameraSelection {
             share,
             preset: CameraPreset::Standard,
+            custom: CustomCameraParams::default(),
             frame: None,
         }
     }
@@ -394,7 +402,8 @@ impl CameraSelection {
     /// Takes the latest selection: `Some(preset)` when one was made since
     /// the last poll (then also the remembered preset).
     fn poll(&mut self) -> Option<CameraPreset> {
-        let p = self.share.take()?;
+        let (p, custom) = self.share.take_with_custom()?;
+        self.custom = custom;
         self.preset = p;
         Some(p)
     }
@@ -403,15 +412,19 @@ impl CameraSelection {
     /// a 16:9 aspect until the first frame sets the real one) for the table
     /// whose plan bounds are `plan` and pitch `pitch_deg`. The machine frame
     /// is built on the first call (later calls reuse it) with the default
-    /// cabinet preset; `None` (with one stderr line) when that preset is
-    /// unavailable.
+    /// cabinet preset only if the loaded table has no cabinet. Reloading
+    /// a table starts a new render thread and hence a new selection cache.
     fn rig(
         &mut self,
         plan: ([f32; 2], [f32; 2]),
         pitch_deg: f32,
+        cabinet: Option<&pin_core::schema::cabinet::CabinetGeometry>,
         size: (u32, u32),
     ) -> Option<CameraRig> {
         let frame = *self.frame.get_or_insert_with(|| {
+            if let Some(geometry) = cabinet {
+                return Some(MachineFrame::from_table(plan, pitch_deg, geometry));
+            }
             match pin_core::schema::cabinet::CabinetGeometry::default_preset() {
                 Ok(cabinet) => Some(MachineFrame::from_table(plan, pitch_deg, &cabinet)),
                 Err(e) => {
@@ -425,7 +438,11 @@ impl CameraSelection {
         } else {
             16.0 / 9.0
         };
-        frame.map(|f| CameraRig::new(f, self.preset, aspect))
+        frame.map(|f| {
+            let mut rig = CameraRig::new(f, self.preset, aspect);
+            rig.set_custom(self.custom);
+            rig
+        })
     }
 }
 
@@ -443,11 +460,17 @@ fn apply_camera_selection(
     };
     if s.camera_rig().is_none() {
         let size = s.playfield_size().unwrap_or((0, 0));
-        if let Some(rig) = sel.rig(table.plan_bounds(), table.pitch_deg, size) {
+        if let Some(rig) = sel.rig(
+            table.plan_bounds(),
+            table.pitch_deg,
+            table.cabinet_geometry.as_ref(),
+            size,
+        ) {
             s.set_camera_rig(rig);
             s.attach_buttons(sel.share.buttons.clone());
         }
     } else if let Some(p) = selected {
+        s.set_custom_camera(sel.custom);
         s.select_camera(p);
     }
 }
@@ -3525,6 +3548,55 @@ mod tests {
         assert_eq!(s.take(), None);
     }
 
+    #[test]
+    fn custom_camera_and_cabinet_geometry_survive_presenter_rebuild() {
+        let share = CameraShare::new();
+        let mut selected = CameraSelection::new(share.clone());
+        let plan = ([0.0, 0.0], [0.52, 1.07]);
+        let mut cabinet = pin_core::schema::cabinet::CabinetGeometry::default_preset().unwrap();
+        let default = MachineFrame::from_table(plan, 6.5, &cabinet);
+        cabinet.body.lockdown_bar.depth += 9.0;
+        let expected = MachineFrame::from_table(plan, 6.5, &cabinet);
+        assert_ne!(expected.front_rim, default.front_rim);
+        let custom = CustomCameraParams {
+            height_m: 2.1,
+            pitch_deg: 34.0,
+            ..Default::default()
+        };
+        share.select_with_custom(CameraPreset::Custom, custom);
+        assert_eq!(selected.poll(), Some(CameraPreset::Custom));
+        let rig = selected
+            .rig(plan, 6.5, Some(&cabinet), (1600, 900))
+            .unwrap();
+        assert_eq!(rig.custom(), custom);
+        assert_eq!(*rig.frame(), expected);
+        share.select(CameraPreset::FullMachine);
+        selected.poll();
+        for size in [(1600, 900), (900, 1600)] {
+            let rig = selected.rig(plan, 6.5, Some(&cabinet), size).unwrap();
+            assert_eq!(*rig.frame(), expected);
+            let m = rig.camera().view_proj();
+            for (lo, hi) in [expected.cabinet_box, expected.backbox_box] {
+                for x in [lo[0], hi[0]] {
+                    for y in [lo[1], hi[1]] {
+                        for z in [lo[2], hi[2]] {
+                            let clip = |i: usize| m[0][i] * x + m[1][i] * y + m[2][i] * z + m[3][i];
+                            assert!(clip(0).abs().max(clip(1).abs()) <= 0.961 * clip(3));
+                        }
+                    }
+                }
+            }
+        }
+        let mut next_table = CameraSelection::new(share);
+        assert_eq!(
+            *next_table
+                .rig(plan, 6.5, None, (900, 1600))
+                .unwrap()
+                .frame(),
+            default
+        );
+    }
+
     /// #101 REQ-CAM-002 / REQ-CAM-006: the render thread's selection
     /// remembers the last preset (for a rebuilt presenter), reports each
     /// new selection once, and builds rigs on it from tick time only.
@@ -3534,7 +3606,7 @@ mod tests {
         let mut sel = CameraSelection::new(share.clone());
         assert_eq!(sel.poll(), None);
         let plan = ([0.0, 0.0], [0.52, 1.07]);
-        let rig = sel.rig(plan, 6.5, (0, 0)).expect("default cabinet");
+        let rig = sel.rig(plan, 6.5, None, (0, 0)).expect("default cabinet");
         assert_eq!(rig.preset(), CameraPreset::Standard);
         assert!((rig.aspect() - 16.0 / 9.0).abs() < 1e-6);
         share.select(CameraPreset::HighOverhead);
@@ -3542,15 +3614,17 @@ mod tests {
         assert_eq!(sel.poll(), Some(CameraPreset::FlipperZone));
         assert_eq!(sel.poll(), None);
         // A rebuilt presenter gets the remembered preset, at its size.
-        let rig = sel.rig(plan, 6.5, (300, 600)).expect("frame reused");
+        let rig = sel.rig(plan, 6.5, None, (300, 600)).expect("frame reused");
         assert_eq!(rig.preset(), CameraPreset::FlipperZone);
         assert!((rig.aspect() - 0.5).abs() < 1e-6);
         // Same frame both times (built once).
-        let again = sel.rig(([0.0, 0.0], [9.0, 9.0]), 0.0, (1, 1)).unwrap();
+        let again = sel
+            .rig(([0.0, 0.0], [9.0, 9.0]), 0.0, None, (1, 1))
+            .unwrap();
         assert_eq!(again.frame(), rig.frame());
         // Deterministic: the same tick sequence gives the same camera.
-        let mut a = sel.rig(plan, 6.5, (640, 360)).unwrap();
-        let mut b = sel.rig(plan, 6.5, (640, 360)).unwrap();
+        let mut a = sel.rig(plan, 6.5, None, (640, 360)).unwrap();
+        let mut b = sel.rig(plan, 6.5, None, (640, 360)).unwrap();
         a.set_preset(CameraPreset::TopDown);
         b.set_preset(CameraPreset::TopDown);
         for t in [10u64, 10, 50, 400] {

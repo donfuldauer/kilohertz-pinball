@@ -36,6 +36,7 @@ use super::config::{
 };
 use super::live::InputMonitor;
 use super::scan::TableEntry;
+use crate::orchestrator::CustomCameraParams as Custom;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
 use std::path::{Path, PathBuf};
@@ -191,6 +192,16 @@ pub enum SettingRow {
     /// panel; a no-op while no table is loaded
     /// ([`MenuState::set_current_table`]).
     TableCameraPreset,
+    /// Custom camera distance (m).
+    CameraDistance,
+    /// Custom camera height (m).
+    CameraHeight,
+    /// Custom camera pitch (°).
+    CameraPitch,
+    /// Custom camera field of view (°).
+    CameraFov,
+    /// Custom camera lateral offset (m).
+    CameraLateral,
 }
 
 /// Numeric range and step of a slider row.
@@ -255,6 +266,11 @@ impl SettingRow {
             SettingRow::BackglassPipWidth => "Backglass PiP width",
             SettingRow::ScorePipCorner => "Score PiP corner",
             SettingRow::ScorePipWidth => "Score PiP width",
+            SettingRow::CameraDistance => "Distance (m)",
+            SettingRow::CameraHeight => "Height (m)",
+            SettingRow::CameraPitch => "Pitch (°)",
+            SettingRow::CameraFov => "Field of view (°)",
+            SettingRow::CameraLateral => "Lateral offset (m)",
             SettingRow::CameraPreset => "Camera",
             SettingRow::ScoreDisplay => "Score display",
             SettingRow::UiScale => "UI scale",
@@ -284,6 +300,31 @@ impl SettingRow {
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 r(MIN_PIP_WIDTH as f64, MAX_PIP_WIDTH as f64, 0.05)
             }
+            SettingRow::CameraDistance => r(
+                f64::from(Custom::MIN_DISTANCE_M),
+                f64::from(Custom::MAX_DISTANCE_M),
+                0.05,
+            ),
+            SettingRow::CameraHeight => r(
+                f64::from(Custom::MIN_HEIGHT_M),
+                f64::from(Custom::MAX_HEIGHT_M),
+                0.05,
+            ),
+            SettingRow::CameraPitch => r(
+                f64::from(Custom::MIN_PITCH_DEG),
+                f64::from(Custom::MAX_PITCH_DEG),
+                1.0,
+            ),
+            SettingRow::CameraFov => r(
+                f64::from(Custom::MIN_FOV_DEG),
+                f64::from(Custom::MAX_FOV_DEG),
+                1.0,
+            ),
+            SettingRow::CameraLateral => r(
+                f64::from(-Custom::MAX_LATERAL_M),
+                f64::from(Custom::MAX_LATERAL_M),
+                0.025,
+            ),
             SettingRow::DualStageLower | SettingRow::DualStageUpper => r(0.0, 1.0, 0.05),
             SettingRow::PlungerDeadzone => r(0.0, 0.5, 0.005),
             SettingRow::PlungerRestTracking => r(0.0, 100.0, 0.1),
@@ -310,6 +351,11 @@ impl SettingRow {
         Some(match self {
             SettingRow::BackglassPipWidth => c.backglass_pip.width_fraction.into(),
             SettingRow::ScorePipWidth => c.score_pip.width_fraction.into(),
+            SettingRow::CameraDistance => c.camera_distance_m.into(),
+            SettingRow::CameraHeight => c.camera_height_m.into(),
+            SettingRow::CameraPitch => c.camera_pitch_deg.into(),
+            SettingRow::CameraFov => c.camera_fov_deg.into(),
+            SettingRow::CameraLateral => c.camera_lateral_offset_m.into(),
             SettingRow::DualStageLower => cal.dual_stage_lower.into(),
             SettingRow::DualStageUpper => cal.dual_stage_upper.into(),
             SettingRow::PlungerDeadzone => cal.plunger.deadzone.into(),
@@ -415,6 +461,16 @@ pub enum SettingChange {
     /// id that is not [`is_override_table_id`], and for a new entry while
     /// [`MAX_CAMERA_OVERRIDES`] exist.
     TableCameraPreset(Option<CameraPreset>),
+    /// Custom camera distance (m).
+    CameraDistance(f32),
+    /// Custom camera height (m).
+    CameraHeight(f32),
+    /// Custom camera pitch (°).
+    CameraPitch(f32),
+    /// Custom camera field of view (°).
+    CameraFov(f32),
+    /// Custom camera lateral offset (m).
+    CameraLateral(f32),
     /// DMD vs. LCD.
     ScoreDisplay(ScoreDisplayKind),
     /// Input profile id ([`AUTO_PROFILE`] or a known profile).
@@ -459,6 +515,11 @@ impl SettingChange {
         Some(match row {
             SettingRow::BackglassPipWidth => SettingChange::BackglassPipWidth(v),
             SettingRow::ScorePipWidth => SettingChange::ScorePipWidth(v),
+            SettingRow::CameraDistance => SettingChange::CameraDistance(v),
+            SettingRow::CameraHeight => SettingChange::CameraHeight(v),
+            SettingRow::CameraPitch => SettingChange::CameraPitch(v),
+            SettingRow::CameraFov => SettingChange::CameraFov(v),
+            SettingRow::CameraLateral => SettingChange::CameraLateral(v),
             SettingRow::DualStageLower => SettingChange::DualStageLower(v),
             SettingRow::DualStageUpper => SettingChange::DualStageUpper(v),
             SettingRow::PlungerDeadzone => SettingChange::PlungerDeadzone(v),
@@ -737,11 +798,37 @@ impl MenuState {
         self.focus[self.panel.index()]
     }
 
+    /// The active camera exposes its tuning controls after the preset
+    /// rows. Keep the table override in place as it cycles through Custom.
+    pub fn display_rows(&self) -> &'static [SettingRow] {
+        if self.effective_camera() != CameraPreset::Custom {
+            return &SettingRow::DISPLAY;
+        }
+        static ROWS: std::sync::OnceLock<Vec<SettingRow>> = std::sync::OnceLock::new();
+        ROWS.get_or_init(|| {
+            let mut rows = SettingRow::DISPLAY.to_vec();
+            rows.extend([
+                SettingRow::CameraDistance,
+                SettingRow::CameraHeight,
+                SettingRow::CameraPitch,
+                SettingRow::CameraFov,
+                SettingRow::CameraLateral,
+            ]);
+            rows
+        })
+    }
+
+    fn clamp_display_focus(&mut self) {
+        let count = self.display_rows().len();
+        let row = &mut self.focus[Panel::Display.index()];
+        *row = (*row).min(count);
+    }
+
     /// Number of rows of the shown panel, tab bar included.
     pub fn row_count(&self) -> usize {
         1 + match self.panel {
             Panel::Tables => self.visible.len(),
-            Panel::Display => SettingRow::DISPLAY.len(),
+            Panel::Display => self.display_rows().len(),
             Panel::Input => SettingRow::INPUT.len(),
         }
     }
@@ -751,7 +838,7 @@ impl MenuState {
         let row = self.focus().checked_sub(1)?;
         match self.panel {
             Panel::Tables => None,
-            Panel::Display => SettingRow::DISPLAY.get(row).copied(),
+            Panel::Display => self.display_rows().get(row).copied(),
             Panel::Input => SettingRow::INPUT.get(row).copied(),
         }
     }
@@ -797,6 +884,7 @@ impl MenuState {
     /// nothing.
     pub fn set_current_table(&mut self, id: Option<String>) {
         self.current_table = id;
+        self.clamp_display_focus();
     }
 
     /// The table being played ([`set_current_table`](Self::set_current_table)).
@@ -1409,6 +1497,17 @@ impl MenuState {
                 c.calibration.nudge.deadzone = clamp(v, SettingRow::NudgeDeadzone);
             }
             SettingChange::NudgeMax(v) => c.calibration.nudge.max = clamp(v, SettingRow::NudgeMax),
+            SettingChange::CameraDistance(v) => {
+                c.camera_distance_m = clamp(v, SettingRow::CameraDistance)
+            }
+            SettingChange::CameraHeight(v) => {
+                c.camera_height_m = clamp(v, SettingRow::CameraHeight)
+            }
+            SettingChange::CameraPitch(v) => c.camera_pitch_deg = clamp(v, SettingRow::CameraPitch),
+            SettingChange::CameraFov(v) => c.camera_fov_deg = clamp(v, SettingRow::CameraFov),
+            SettingChange::CameraLateral(v) => {
+                c.camera_lateral_offset_m = clamp(v, SettingRow::CameraLateral)
+            }
             SettingChange::Wireframe(on) => c.wireframe = on,
             SettingChange::RenderQuality(q) => c.render_quality = q,
             SettingChange::ShowPip(on) => c.show_pip = on,
@@ -1422,6 +1521,7 @@ impl MenuState {
         let changed = self.config != before;
         self.config.extra = extra;
         if changed {
+            self.clamp_display_focus();
             self.push_config_changed();
         }
     }
