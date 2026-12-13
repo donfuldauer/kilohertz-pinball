@@ -18199,7 +18199,7 @@ ball back onto the tip and launches it through the shooter switch.
 returns while leaving the lofts near the plunger possible. Extending
 the trough inside the shooter could collect a playable ball.
 
-### #277 KP-128 — Repeat the exit rig with the revised bot and deck discharge
+## #277 KP-128 — Repeat the exit rig with the revised bot and deck discharge
 
 **Decision.** Keep the bumper and sling settings after rechecking the
 new approach to the moving flipper face and the lower discharge guide.

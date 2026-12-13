@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1248
-- Run-log rows: 1411
+- Decision entries: 1252
+- Run-log rows: 1419
 
 ## 2. Blocked and open items
 
@@ -1302,6 +1302,10 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #185: Preserve the web menu character set within both module limits (docs/DECISIONS.md)
 - #277: Time autoplay shots against the moving flipper face (docs/DECISIONS.md)
 - #120: Sky Deck hidden apron drains (docs/DECISIONS.md)
+- #120: Sky Deck airborne return paths (docs/DECISIONS.md)
+- #265: Run the full WARP suite within the cross-platform job budget (docs/DECISIONS.md)
+- #120: Sky Deck shooter divider and inner orbit (docs/DECISIONS.md)
+- #277 KP-128: Repeat the exit rig with the revised bot and deck discharge (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
