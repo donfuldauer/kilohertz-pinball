@@ -105,16 +105,20 @@ async function landscapeControls(page) {
 }
 
 // REQ-WEB-015/016. A successful submission can still display only the PiP.
-// Sample the presented middle of the playfield, clear of the HUD and pads.
-async function checkPresentedTable(page,mode,png) {
-  const deviation=await page.evaluate(async encoded=>{
+// Sample the actual cabinet and playfield, clear of the HUD and pads.
+async function checkPresentedTable(page,mode,png,region) {
+  const deviation=await page.evaluate(async ({encoded,region})=>{
     const bytes=Uint8Array.from(atob(encoded),c=>c.charCodeAt(0));
     const frame=await createImageBitmap(new Blob([bytes],{type:'image/png'}));
     const canvas=document.createElement('canvas');
     canvas.width=96;
-    canvas.height=180;
+    // On the Standard camera sample the interior of the
+    // backglass art so the surrounding cabinet cannot mask a blank panel.
+    const backglass=region==='backglass';
+    canvas.height=backglass?36:180;
     const ctx=canvas.getContext('2d');
-    ctx.drawImage(frame,frame.width*.44,frame.height*.25,frame.width*.12,frame.height*.5,
+    ctx.drawImage(frame,frame.width*.44,frame.height*(backglass ? .22 : .25),
+      frame.width*.12,frame.height*(backglass ? .08 : .5),
       0,0,canvas.width,canvas.height);
     frame.close();
     const pixels=ctx.getImageData(0,0,canvas.width,canvas.height).data;
@@ -126,18 +130,21 @@ async function checkPresentedTable(page,mode,png) {
     }
     const n=pixels.length/4;
     return Math.sqrt(Math.max(0,squares/n-(sum/n)**2));
-  },png.toString('base64'));
-  assert.ok(deviation>10,mode+' missing presented playfield detail, luma SD '+deviation);
+  },{encoded:png.toString('base64'),region});
+  assert.ok(deviation>10,mode+' missing presented '+region+' detail, luma SD '+deviation);
 }
 
 async function desktop(page,mode) {
+  if(await page.locator('#dismiss').isVisible()) await page.click('#dismiss');
+  const intro=await page.screenshot({path:'target/'+mode+'-intro.png'});
+  await checkPresentedTable(page,mode,intro,'backglass');
   await page.click('#play');
   await poll(page,s=>s.camera===5&&s.pip,'automatic landscape view');
   await landscapeControls(page);
   await press(page,'left',false);
   await press(page,'right',false);
   await poll(page,s=>s.audio==='worklet','audio unlock');
-  await checkPresentedTable(page,mode,await page.screenshot({path:'target/'+mode+'.png'}));
+  await checkPresentedTable(page,mode,await page.screenshot({path:'target/'+mode+'.png'}),'playfield');
   await page.click('#menu');
   await page.click('#cards');
   const cards=await page.locator('#prints canvas').evaluateAll(nodes=>nodes.map(canvas=>{
