@@ -58,7 +58,7 @@ class Evidence(unittest.TestCase):
             partial = "GATE A2 INCOMPLETE: tables not run: " + missing
             (path / "gate_a2_verdict.txt").write_text(partial)
             run = ("dry=0\ngames=1000\nreplays=20\nseed=1\nthreads=3\nreplay_threads=1\n"
-                   "pattern_ticks=60000\nreadiness=1\ntables=" + table + "\n")
+                   "pattern_ticks=60000\nreadiness=1\ntables=" + table + "\nrecord_games=1\n")
             (path / "gate_a2_run.txt").write_text(run)
         out = self.out / "assembled"
         collect(self.out, out, "sha")
@@ -66,9 +66,14 @@ class Evidence(unittest.TestCase):
         self.assertIn("tables=apex_circuit feature_lab sky_deck", (out / "gate_a2_run.txt").read_text())
         with self.assertRaisesRegex(ValueError, "wrong revision"):
             verify_partial(path, table, "stale")
-        (path / "gate_a2_run.txt").write_text(run.replace("games=1000", "games=1"))
-        with self.assertRaisesRegex(ValueError, "wrong soak parameters"):
-            verify_partial(path, table, "sha")
+        self.assertIn("record_games=1", (out / "gate_a2_run.txt").read_text().splitlines())
+        for bad in (run.replace("games=1000", "games=1"),
+                    run.replace("record_games=1", "record_games=0"),
+                    run.replace("record_games=1\n", ""),
+                    run + "record_games=1\n", run + "unknown=1\n"):
+            (path / "gate_a2_run.txt").write_text(bad)
+            with self.assertRaisesRegex(ValueError, "wrong soak parameters"):
+                verify_partial(path, table, "sha")
         (path / "gate_a2_verdict.txt").write_text(partial + "; 1 criteria failed")
         with self.assertRaisesRegex(ValueError, "soak failed"):
             verify_partial(path, table, "sha")

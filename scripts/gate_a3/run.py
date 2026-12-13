@@ -56,16 +56,24 @@ SOAK_TABLES = tuple(sorted(TABLES[1:]))
 FULL = dict(DRY="0", GAMES="1000", REPLAYS="20", READINESS="1", SEED="1", PATTERN_TICKS="60000")
 
 
+def soak_parameters(tables):
+    # gate_a2.sh records the capability detected in pin_sim after build.
+    # A3 requires actual recorded games, including in the assembled run.
+    settings = {key.lower(): value for key, value in FULL.items()}
+    settings.update(tables=tables, threads="3", replay_threads="1", record_games="1")
+    return settings
+
+
 def verify_partial(path, table, revision):
     missing = ", ".join(t for t in SOAK_TABLES if t != table)
     verdict = (path / "gate_a2_verdict.txt").read_text().splitlines()
     require(verdict and verdict[-1] == "GATE A2 INCOMPLETE: tables not run: " + missing
             and not any(line.startswith("FAIL\t") for line in verdict), f"{table}: soak failed")
     require((path / "revision").read_text().strip() == revision, f"{table}: wrong revision")
-    expected = {key.lower(): value for key, value in FULL.items()}
-    expected.update(tables=table, threads="3", replay_threads="1")
-    actual = dict(row.split("=", 1) for row in (path / "gate_a2_run.txt").read_text().splitlines())
-    require(actual == expected, f"{table}: wrong soak parameters")
+    expected = soak_parameters(table)
+    rows = (path / "gate_a2_run.txt").read_text().splitlines()
+    actual = dict(row.split("=", 1) for row in rows)
+    require(len(rows) == len(expected) and actual == expected, f"{table}: wrong soak parameters")
 
 
 def shard(table):
@@ -89,8 +97,7 @@ def collect(folder, out, revision):
         shutil.copytree(path / table, out / table)
         if table == "sky_deck":
             shutil.copyfile(path / "readiness.tsv", out / "readiness.tsv")
-    settings = {key.lower(): value for key, value in FULL.items()}
-    settings.update(tables=" ".join(SOAK_TABLES), threads="3", replay_threads="1")
+    settings = soak_parameters(" ".join(SOAK_TABLES))
     (out / "gate_a2_run.txt").write_text("".join(f"{k}={v}\n" for k, v in settings.items()))
 
 
