@@ -231,6 +231,12 @@ material = "wood"
             let dir = std::env::temp_dir().join(format!("incline-{}", std::process::id()));
             fs::create_dir_all(&dir).unwrap();
             pin_tablegen::write_bundle(&generated, &dir).unwrap();
+            fs::write(dir.join("layout.toml"), layout.to_toml_string().unwrap()).unwrap();
+            fs::write(
+                dir.join("backglass.toml"),
+                include_str!("fixtures/replay_table/backglass.toml"),
+            )
+            .unwrap();
             fs::write(dir.join("rules.lua"), "function on_tick() end").unwrap();
             let mut s = Simulation::load(&dir, SimConfig::default()).unwrap();
             let upper = s
