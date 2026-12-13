@@ -1,7 +1,6 @@
 //! Browser presentation and asynchronous readback (D43).
 use super::{GpuContext, GpuError, GpuOptions, pop_scope};
 use std::sync::{Arc, Mutex};
-use std::task::{Poll, Waker};
 use wasm_bindgen::JsCast;
 use web_sys::{HtmlCanvasElement, WebGl2RenderingContext};
 use wgpu::{Backends, TextureFormat};
@@ -118,39 +117,39 @@ impl CanvasSurface {
 }
 
 /// Copy a submitted staging buffer. GL delivers callbacks during poll and
-/// WebGPU resolves asynchronously, so register a wake-up without blocking.
+/// WebGPU resolves asynchronously. Yield a browser task between polls so GL
+/// fences can signal even without an active animation loop.
 pub async fn read_buffer_async(
     device: &wgpu::Device,
     buffer: &wgpu::Buffer,
 ) -> Result<Vec<u8>, GpuError> {
-    let shared = Arc::new(Mutex::new((None, None::<Waker>)));
+    let shared = Arc::new(Mutex::new(None));
     let notify = Arc::clone(&shared);
     buffer
         .slice(..)
         .map_async(wgpu::MapMode::Read, move |result| {
-            let waker = {
-                let mut state = notify.lock().unwrap();
-                state.0 = Some(result);
-                state.1.take()
-            };
-            if let Some(w) = waker {
-                w.wake()
+            *notify.lock().unwrap() = Some(result);
+        });
+    let window = web_sys::window().ok_or_else(|| GpuError::Readback("missing window".into()))?;
+    loop {
+        device
+            .poll(wgpu::PollType::Poll)
+            .map_err(|e| GpuError::Readback(e.to_string()))?;
+        if let Some(result) = shared.lock().unwrap().take() {
+            result.map_err(|e| GpuError::Readback(e.to_string()))?;
+            break;
+        }
+        let wait = web_sys::js_sys::Promise::new(&mut |resolve, reject| {
+            if let Err(err) =
+                window.set_timeout_with_callback_and_timeout_and_arguments_0(&resolve, 4)
+            {
+                let _ = reject.call1(&wasm_bindgen::JsValue::UNDEFINED, &err);
             }
         });
-    device
-        .poll(wgpu::PollType::Poll)
-        .map_err(|e| GpuError::Readback(e.to_string()))?;
-    std::future::poll_fn(|cx| {
-        let mut state = shared.lock().unwrap();
-        if let Some(result) = state.0.take() {
-            Poll::Ready(result)
-        } else {
-            state.1 = Some(cx.waker().clone());
-            Poll::Pending
-        }
-    })
-    .await
-    .map_err(|e| GpuError::Readback(e.to_string()))?;
+        wasm_bindgen_futures::JsFuture::from(wait)
+            .await
+            .map_err(|e| GpuError::Readback(format!("timer: {e:?}")))?;
+    }
     let bytes = buffer
         .slice(..)
         .get_mapped_range()
@@ -167,6 +166,7 @@ pub async fn check_shaders(device: &wgpu::Device) -> Result<(), GpuError> {
     for (name, source) in sources
         .iter()
         .map(|(n, s)| (*n, s.as_ref()))
+        .chain([("pbr_forward_gl", crate::pbr::FORWARD_GL_SOURCE)])
         .chain(crate::raytrace::shader_sources().iter().copied())
     {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);

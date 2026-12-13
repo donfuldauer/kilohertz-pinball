@@ -216,9 +216,8 @@ pub fn write_bundle(generated: &GeneratedTable, dir: &Path) -> std::io::Result<(
         .truncate(false)
         .open(dir.join(LOCK_FILE))?;
     lock.lock()?;
-    let result = write_bundle_locked(generated, dir);
-    drop(lock); // releases the lock
-    result
+    // The file guard releases the lock on return.
+    write_bundle_locked(generated, dir)
 }
 
 /// The lock file [`write_bundle`] holds while writing into a bundle folder.

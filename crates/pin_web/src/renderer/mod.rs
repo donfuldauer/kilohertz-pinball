@@ -46,11 +46,6 @@ impl BrowserRenderer {
         let target = CanvasSurface::new(canvas)
             .await
             .map_err(|e| e.to_string())?;
-        if target.gpu.adapter_info().backend == wgpu::Backend::BrowserWebGpu {
-            pin_render::gpu::check_shaders(target.gpu.device())
-                .await
-                .map_err(|e| e.to_string())?;
-        }
         let painter = OverlayPainter::new(target.gpu.device(), target.format.remove_srgb_suffix());
         Ok(Self {
             table: None,
@@ -261,11 +256,20 @@ pub async fn render_reference(
         .map_err(error)?;
     let checked = validate_snapshot("web", snapshot).map_err(error)?;
     let target = CanvasSurface::new(canvas).await.map_err(error)?;
+    if target.gpu.adapter_info().backend == wgpu::Backend::BrowserWebGpu {
+        pin_render::gpu::check_shaders(target.gpu.device())
+            .await
+            .map_err(error)?;
+    }
     let (mut renderer, snapshot) =
         TableRenderer::comparison_frame(&target.gpu, &checked).map_err(error)?;
     let frame = renderer
         .render_to_image_async(&target.gpu, &[], &snapshot)
         .await
         .map_err(error)?;
+    let errors = take_deferred_scope_errors();
+    if !errors.is_empty() {
+        return Err(error(errors.join("\n")));
+    }
     Ok(frame.pixels)
 }

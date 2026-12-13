@@ -42,7 +42,7 @@ wgpu = { workspace = true, features = ["dx12", "metal", "vulkan", "gles", "parki
 
 [target.'cfg(target_arch = "wasm32")'.dependencies]
 wasm-bindgen-futures.workspace = true
-web-sys = { workspace = true, features = ["HtmlCanvasElement", "WebGl2RenderingContext"] }
+web-sys = { workspace = true, features = ["Window", "HtmlCanvasElement", "WebGl2RenderingContext"] }
 wasm-bindgen.workspace = true
 
 [dev-dependencies]

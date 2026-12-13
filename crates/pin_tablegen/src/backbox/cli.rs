@@ -187,9 +187,8 @@ pub fn write_bundle_with_backbox(
         (BACKBOX_COLLIDERS_FILE, backbox.colliders_glb.as_slice()),
         (TABLE_FILE, table_toml.as_bytes()),
     ];
-    let result = write_staged(&files, dir);
-    drop(lock); // releases the lock
-    result
+    // The file guard releases the lock on return.
+    write_staged(&files, dir)
 }
 
 fn write_staged(files: &[(&str, &[u8])], dir: &Path) -> std::io::Result<()> {
