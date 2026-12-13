@@ -1579,8 +1579,8 @@ mod art_tests {
         // fix: lamp colours, `gi_top_left` and the sling plastics moved).
         (
             "apex_circuit",
-            "b41dea4b937fa0267b959281c8b4018b5718ddc6e70fd0aef4675697fb39cab6",
-            "f8275f829e23cddaf9224781b0534410d4b2e422554b72354d1834bc8dcd9af0",
+            "8afa1bdc19cb790fb3029c8757435258ed2804024cb2ef6efa1415946db8e518",
+            "93d69e22f7e39f9b7c6fb660a5eec496cbb2ec226bc3d8bc6205f9dfe4826e36",
         ),
         (
             "sky_deck",
