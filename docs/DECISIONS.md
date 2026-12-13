@@ -17620,3 +17620,24 @@ The cup changed layers with ordinary travel. At y 914 the inner orbit rail runs 
 **Rationale** Thirty games on the widebody with these rails produced zero free jumps. The 252 remaining threshold crossings were all at the VUK capture centre or its hidden eject. All 8 CR1 regressions passed. These are measurements before the separate KP-128 physics retune.
 
 **Alternatives** Lowering both rails without an exterior fence admitted a rebound into the closed pocket. Smoothing animation alone would still publish a discontinuous position and leave the overlap in the solver.
+
+## #14 — Draw visibility for motion blur
+
+The playfield and FrameRenderer pair each ball draw with the corresponding
+motion sample before the main pass. The orientation mark shares the sphere's
+tag. When motion blur is active, the HDR intermediate stores that tag in alpha
+for visible ball fragments and positive view depth for opaque surroundings.
+The depth test, MSAA resolve and premultiplied blending still run normally.
+Post samples a ball only at an exact tag match. This conservatively excludes
+mixed silhouettes and glass from the moving image. The post pass restores
+opaque alpha. Probe captures and independent PBR uses keep their RGBA path.
+
+Shutter samples cannot paint a trail over a nearer surface. When reconstructing
+the background they also ignore a disc exit on foreground geometry. Without
+this last check a green panel beside a red ball tinted the visible half of the
+ball despite the panel itself remaining sharp.
+
+A separate depth buffer and a separate coverage pass would add memory and
+resolve work on WebGL2. The intermediate's existing half-float alpha holds
+the small negative integer tags exactly on all backends. Unmasked synthetic
+inputs still support the original analytic projected-disc model.

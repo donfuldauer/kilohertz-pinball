@@ -1031,6 +1031,7 @@ pub struct PbrRenderer {
     assignment: ClusterAssignment,
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
+    motion_draws: Vec<(usize, f32)>,
     blend_order: Vec<(f32, u32)>,
     stats: PbrStats,
     /// Key light, shadow map and contact spheres (#96 KP-016).
@@ -1250,6 +1251,7 @@ impl PbrRenderer {
             assignment: ClusterAssignment::new(),
             light_list: LightList::new(),
             draw_data: Vec::new(),
+            motion_draws: Vec::new(),
             blend_order: Vec::new(),
             stats: PbrStats::default(),
             shadows,
@@ -1821,6 +1823,12 @@ impl PbrRenderer {
         id
     }
 
+    // Post uses the alpha lane of the main pass only. Keep probes and
+    // standalone PBR draws on their original RGBA path.
+    pub(crate) fn motion_draws(&mut self) -> &mut Vec<(usize, f32)> {
+        &mut self.motion_draws
+    }
+
     /// Records `frame` into the HDR target (cleared to `frame.clear`).
     pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &FrameDesc<'_>) {
         self.encode_impl(encoder, frame, None, None, Dest::Main);
@@ -2001,6 +2009,7 @@ impl PbrRenderer {
             );
         }
 
+        let coverage = matches!(dest, Dest::Main) && !self.motion_draws.is_empty();
         // Per-draw uniforms.
         self.draw_data.clear();
         for (i, d) in frame.draws.iter().enumerate() {
@@ -2013,9 +2022,16 @@ impl PbrRenderer {
                 model: d.model,
                 normal_matrix: normal_matrix(&d.model),
                 material: d.material,
-                emission: [d.emission, slot, 0.0, 0.0],
+                emission: [d.emission, slot, f32::from(coverage), 0.0],
                 _pad: [[0.0; 4]; 3],
             });
+        }
+        if coverage {
+            for &(index, tag) in &self.motion_draws {
+                if let Some(draw) = self.draw_data.get_mut(index) {
+                    draw.emission[3] = tag;
+                }
+            }
         }
         let needed = self.draw_data.len() as u64;
         if needed > self.draw_capacity {
@@ -2090,6 +2106,8 @@ impl PbrRenderer {
             .sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
 
         let [r, g, b, a] = frame.clear.map(|c| f64::from(sanitize_non_negative(c)));
+        // No surface at the clear colour: a trail can cross it.
+        let a = if coverage { 65504.0 } else { a };
         let (color_view, resolve, depth_view, pipelines, uv_pipelines, tex_pipelines) = match dest {
             Dest::External(t) => (
                 t.color,

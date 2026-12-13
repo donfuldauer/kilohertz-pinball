@@ -7,6 +7,12 @@ use crate::pbr::{HDR_FORMAT, HdrImage, PbrCamera};
 /// Most balls motion-blurred per frame (further balls are drawn sharp).
 pub const MAX_BLUR_BALLS: usize = 16;
 
+// Exactly representable in f16. Keep the tags in a narrow band so
+// resolving a mixed MSAA edge against geometry cannot tag a different ball.
+fn motion_tag(index: usize) -> f32 {
+    -128.0 - index as f32
+}
+
 /// The post shader module.
 const POST_SOURCE: &str = include_str!("shaders/post.wgsl");
 
@@ -287,6 +293,7 @@ pub struct PostChain {
     stats: PostStats,
     /// The camera of the previous presented frame (see [`PostChain::encode`]).
     prev_camera: Option<PbrCamera>,
+    coverage: bool,
 }
 
 fn check_size(device: &wgpu::Device, w: u32, h: u32) -> Result<(), GpuError> {
@@ -456,6 +463,7 @@ impl PostChain {
             sampler,
             stats: PostStats::default(),
             prev_camera: None,
+            coverage: false,
         };
         // Pipelines and targets are created above, inside the scope.
         if let Some(e) = crate::gpu::pop_scope(scope, "post") {
@@ -512,6 +520,28 @@ impl PostChain {
         }
         self.prev_camera = None;
         Ok(())
+    }
+
+    /// Before encoding a main PBR frame, identify each moving object's
+    /// geometry by (draw index, ball index in PostFrame). Multiple draws
+    /// may belong to the same ball. This repurposes the intermediate HDR
+    /// alpha lane for visibility only, with no extra attachments or samples.
+    /// Pass an empty iterator to restore plain RGBA images.
+    pub fn set_motion_draws(
+        &mut self,
+        pbr: &mut crate::pbr::PbrRenderer,
+        draws: impl IntoIterator<Item = (usize, usize)>,
+    ) {
+        let tags = pbr.motion_draws();
+        tags.clear();
+        if self.config.motion_blur.enabled {
+            for (draw, index) in draws {
+                if index < MAX_BLUR_BALLS {
+                    tags.push((draw, motion_tag(index)));
+                }
+            }
+        }
+        self.coverage = !tags.is_empty();
     }
 
     /// Forgets the previous frame's camera, so the next frame's motion blur
@@ -606,7 +636,7 @@ impl PostChain {
             } else {
                 0.0
             };
-            for ball in frame.balls.iter().take(MAX_BLUR_BALLS) {
+            for (index, ball) in frame.balls.iter().take(MAX_BLUR_BALLS).enumerate() {
                 let Some(m) = screen_motion_between(prev, frame.camera, ball, mb.shutter_s, w, h)
                 else {
                     continue;
@@ -622,9 +652,20 @@ impl PostChain {
                     continue;
                 }
                 longest = longest.max(len);
+                let depth =
+                    super::project_px(frame.camera, ball.position, w, h).map_or(0.0, |(_, z)| z);
                 balls[n] = BlurBall {
-                    center_radius: [m.center_px[0], m.center_px[1], m.radius_px, 0.0],
-                    disp: [d[0], d[1], 0.0, 0.0],
+                    center_radius: [m.center_px[0], m.center_px[1], m.radius_px, depth],
+                    disp: [
+                        d[0],
+                        d[1],
+                        if self.coverage {
+                            motion_tag(index)
+                        } else {
+                            0.0
+                        },
+                        0.0,
+                    ],
                 };
                 n += 1;
             }

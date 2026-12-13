@@ -26,7 +26,8 @@ pub struct SceneBall {
 pub struct RenderedFrame {
     /// The display image (after the post chain).
     pub ldr: LdrImage,
-    /// The PBR output with reflections, before post (linear). Raw: specular
+    /// The PBR output with reflections, before post (linear RGB).
+    /// During motion blur alpha carries visibility metadata. Raw: specular
     /// peaks are not firefly-clamped here (a roughness-0.06 chrome
     /// highlight reaches ~1.5·10⁴), only the f16 range is. The clamp
     /// ([`BloomConfig::firefly_clamp`](super::BloomConfig::firefly_clamp))
@@ -170,6 +171,10 @@ impl FrameRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("frame"),
             });
+        self.post.set_motion_draws(
+            &mut self.pbr,
+            balls.iter().enumerate().map(|(i, ball)| (ball.draw, i)),
+        );
         let binding = self.reflections.binding();
         self.pbr
             .encode_reflected(&mut encoder, frame, Some(&binding));

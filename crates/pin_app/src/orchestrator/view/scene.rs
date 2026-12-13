@@ -2060,6 +2060,14 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
+        // Each ball and its orientation mark share one motion sample.
+        self.post.set_motion_draws(
+            &mut self.pbr,
+            self.balls
+                .iter()
+                .enumerate()
+                .flat_map(|(i, ball)| [(ball.draw, i), (ball.draw + 1, i)]),
+        );
         let binding = match &self.probes {
             Some(p) if prepared == Some((snap.tick, self.balls.len())) => p.binding(),
             _ => self.environment.binding(),

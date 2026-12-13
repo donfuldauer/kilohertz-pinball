@@ -48,7 +48,7 @@ struct Draw {
     // transmission, subsurface, gi_emissive, lamp_emissive.
     extra: vec4<f32>,
     // x: lamp emission level (0..1); y: reflection probe (0 = placeholder
-    // environment, k + 1 = probe layer k, 5.2); zw unused.
+    // environment, k + 1 = probe layer k, 5.2); z: motion coverage enabled; w: ball tag.
     emission: vec4<f32>,
 };
 
@@ -496,10 +496,17 @@ fn shade_surface(
     return out;
 }
 
+// In a motion frame, only fragments which passed the scene depth test
+// publish a ball tag. Positive values are opaque occluder depths in metres.
+fn scene_alpha(depth: f32) -> f32 {
+    let coverage = select(depth, draw.emission.w, draw.emission.w < 0.0);
+    return select(1.0, coverage, draw.emission.z > 0.0);
+}
+
 @fragment
 fn fs_opaque(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front, in.clip.xy);
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(s.color, scene_alpha(in.view_depth));
 }
 
 // Premultiplied output: blend with src One, dst OneMinusSrcAlpha.
@@ -633,7 +640,7 @@ fn shade_textured(in: VsOutTex, front: bool) -> Shaded {
 @fragment
 fn fs_opaque_tex(in: VsOutTex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade_textured(in, front);
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(s.color, scene_alpha(in.view_depth));
 }
 
 // Premultiplied output, as fs_blended.
