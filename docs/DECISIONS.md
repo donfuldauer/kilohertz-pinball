@@ -18094,3 +18094,31 @@ loading. Player-provided names still use the browser's system font stack.
 
 **Alternatives.** Removing non-ASCII glyphs would reduce coverage. An
 external font request would complicate offline loading.
+
+## #277 — Time autoplay shots against the moving flipper face
+
+**Rationale.** The retuned bat takes 21 ms to reach its upper stop.
+First entry into the raised sweep is a poor forecast of contact with
+a swinging bat. On the 1,000-game Feature Lab soak, the expert lasted
+longer than the novice (69.4 vs 63.9 million total ticks), yet hit the
+slings 68,861 vs 47,522 times and reached the backbox VUK 2,133 vs 3,551
+times. Median scores fell from 57,420 through 50,850 to 47,280. A precise
+press can consistently waste the shot if the predicted event is early.
+
+**Decision.** For centred reaction errors, project position, velocity
+and gravity into the bat plane and predict contact with the striking
+face at half sweep. Let the ball roll beyond the first 40% of the bat
+before striking, where the moving surface has more speed. Use a shared
+10–25 ms shot window with a 30 ms horizon. Advance the plan for a ball
+first seen with less warning. Keep the PCG draw order and the same
+jitter and miss rates. Replaying historical late-only inputs retains
+the full-sector rule. No rule script, score, skill multiplier, seed,
+physics parameter, replay format or acceptance threshold changes here.
+
+**Tests.** At 60 mm across and 60 mm uphill, a 1 m/s feed reaches the
+middle face in 38–42 ms, well outside the horizon. A 3 m/s return needs
+an immediate decision (12–16 ms to contact). Mirrored tests also cover
+a ball going behind the bat and a slow feed rolling out from the pivot.
+
+**Alternatives.** A fixed-angle shot at the first entry into the entire sweep ignores
+this difference. Repeating favourable seeds would hide it.
