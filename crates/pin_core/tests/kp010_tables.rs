@@ -342,7 +342,13 @@ fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
             styled.push((23, 35.0));
         } else {
             // Sky Deck protects the launcher and orbit pockets above the rolling rails.
-            styled.extend([(1, 100.0), (2, 100.0), (14, 100.0), (20, 100.0)]);
+            styled.extend([
+                (1, 100.0),
+                (2, 100.0),
+                (14, 100.0),
+                (15, 100.0),
+                (20, 100.0),
+            ]);
         }
         let parts = check_layout_elements(name, &t, &l, &styled, false);
         let n = l.walls.len()
