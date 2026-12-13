@@ -359,7 +359,12 @@ fn req_vis_001_no_shipped_table_has_a_standup_target() {
 fn req_vis_001_feature_lab_playfield_matches_the_pinned_digest() {
     let (len, hash) = pinned("playfield.glb");
     let (l, t) = shipped("feature_lab");
-    let g = generate_with_art(&l, &t).expect("generate_with_art");
+    // The pinned build includes the backbox entrance cup on layer zero.
+    let source = shipped_dir("feature_lab").join("backbox_layout.toml");
+    let bb = pin_tablegen::backbox::parse_backbox_layout(&std::fs::read_to_string(source).unwrap())
+        .expect("backbox layout");
+    let merged = pin_tablegen::backbox::generate_backbox(&bb.backbox, &t).expect("backbox");
+    let g = generate_with_art(&l, &merged.table).expect("generate_with_art");
     assert_eq!(g.glb.len(), len, "playfield.glb length");
     assert_eq!(fnv1a64(&g.glb), hash, "playfield.glb FNV-1a-64");
 }

@@ -1928,7 +1928,14 @@ mod art_tests {
         let dir = scratch("build");
         crate::backbox::build_from(&src, &dir).unwrap();
         let (layout, base) = shipped("feature_lab");
-        let g = generate_with_art(&layout, &base).unwrap();
+        // The physical entrance cup and its rim are part of the playfield
+        // only when the backbox VUK has been resolved (#442).
+        let bb = crate::backbox::parse_backbox_layout(
+            &std::fs::read_to_string(src.join("backbox_layout.toml")).unwrap(),
+        )
+        .unwrap();
+        let merged = crate::backbox::generate_backbox(&bb.backbox, &base).unwrap();
+        let g = generate_with_art(&layout, &merged.table).unwrap();
         assert_eq!(std::fs::read(dir.join(PLAYFIELD_FILE)).unwrap(), g.glb);
         let art = pin_assetgen::art::playfield_from_layout(&meta_of(&base), &layout, &base);
         assert_eq!(
