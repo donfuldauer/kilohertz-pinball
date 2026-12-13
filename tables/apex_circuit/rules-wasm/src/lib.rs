@@ -1009,16 +1009,18 @@ impl Rules for Apex {
 
     fn on_switch_edge(&mut self, sw: u16, closed: bool) {
         self.bind_ids();
-        let s = self.ids;
+        // Read only the fields used by each edge. Copying the entire ID
+        // cache here keeps dozens of Wasm locals live across bind_ids
+        // and exceeds the production depth budget (SPEC §3.4).
         let is = |x: Option<u16>| x == Some(sw);
         // Drop-target state follows both edges (a target is down while closed).
-        if is(s.d1) {
+        if is(self.ids.d1) {
             self.d1 = closed;
-        } else if is(s.d2) {
+        } else if is(self.ids.d2) {
             self.d2 = closed;
-        } else if is(s.d3) {
+        } else if is(self.ids.d3) {
             self.d3 = closed;
-        } else if is(s.tip) {
+        } else if is(self.ids.tip) {
             self.tip_closed = closed;
             self.tip_at = self.ticks;
         }
@@ -1026,88 +1028,88 @@ impl Rules for Apex {
             return;
         }
         // Mechanisms work in every state (an injected ball is never left held).
-        if is(s.b1) {
-            pin::pulse_coil(id(s.coil_b1), 20);
-            pin::play_sound(id(s.snd_bumper), 1.0);
+        if is(self.ids.b1) {
+            pin::pulse_coil(id(self.ids.coil_b1), 20);
+            pin::play_sound(id(self.ids.snd_bumper), 1.0);
             self.add(P_BUMPER);
-        } else if is(s.b2) {
-            pin::pulse_coil(id(s.coil_b2), 20);
-            pin::play_sound(id(s.snd_bumper), 1.0);
+        } else if is(self.ids.b2) {
+            pin::pulse_coil(id(self.ids.coil_b2), 20);
+            pin::play_sound(id(self.ids.snd_bumper), 1.0);
             self.add(P_BUMPER);
-        } else if is(s.b3) {
-            pin::pulse_coil(id(s.coil_b3), 20);
-            pin::play_sound(id(s.snd_bumper), 1.0);
+        } else if is(self.ids.b3) {
+            pin::pulse_coil(id(self.ids.coil_b3), 20);
+            pin::play_sound(id(self.ids.snd_bumper), 1.0);
             self.add(P_BUMPER);
-        } else if is(s.sl) {
-            pin::pulse_coil(id(s.coil_sl), 25);
-            pin::play_sound(id(s.snd_sling), 1.0);
+        } else if is(self.ids.sl) {
+            pin::pulse_coil(id(self.ids.coil_sl), 25);
+            pin::play_sound(id(self.ids.snd_sling), 1.0);
             self.add(P_SLING);
-        } else if is(s.sr) {
-            pin::pulse_coil(id(s.coil_sr), 25);
-            pin::play_sound(id(s.snd_sling), 1.0);
+        } else if is(self.ids.sr) {
+            pin::pulse_coil(id(self.ids.coil_sr), 25);
+            pin::play_sound(id(self.ids.snd_sling), 1.0);
             self.add(P_SLING);
-        } else if is(s.scoop) {
+        } else if is(self.ids.scoop) {
             self.scoop_at = self.ticks + SCOOP_HOLD;
-            pin::play_sound(id(s.snd_drop), 1.0);
+            pin::play_sound(id(self.ids.snd_drop), 1.0);
             self.add(P_SCOOP);
             if self.state == GAME && self.ball_live {
                 self.shot_hit();
                 if self.bank_done && !self.extra_used {
                     self.extra = true;
                     self.extra_used = true;
-                    pin::show_scene(id(s.scene_extra));
-                    pin::play_sound(id(s.snd_extra), 1.0);
+                    pin::show_scene(id(self.ids.scene_extra));
+                    pin::play_sound(id(self.ids.snd_extra), 1.0);
                 }
             }
-        } else if is(s.launch) {
+        } else if is(self.ids.launch) {
             if !self.plunge_req {
                 self.plunge_req = true;
                 self.plunge_at = self.ticks;
             }
-        } else if is(s.start) {
+        } else if is(self.ids.start) {
             if self.state != GAME {
                 self.start_game();
             }
-        } else if is(s.eddy) {
+        } else if is(self.ids.eddy) {
             self.eddy_tick = self.ticks;
-        } else if is(s.opto) {
+        } else if is(self.ids.opto) {
             self.opto_tick = self.ticks;
             self.opto_pending = true;
-            pin::play_sound(id(s.snd_spinner), 1.0);
+            pin::play_sound(id(self.ids.snd_spinner), 1.0);
             self.add(P_MAGNET);
             // The ball is past the right-orbit gate: close it behind the ball.
             if self.gate_close_at >= 0 && self.gate_close_at > self.ticks + GATE_AFTER {
                 self.gate_close_at = self.ticks + GATE_AFTER;
             }
-        } else if is(s.ro_entry) {
+        } else if is(self.ids.ro_entry) {
             // A ball in the right orbit: open the gate at its top for it.
-            pin::hold_coil(id(s.coil_gate), true);
+            pin::hold_coil(id(self.ids.coil_gate), true);
             self.gate_close_at = self.ticks + GATE_OPEN;
         }
         if self.state != GAME || !self.ball_live {
             return;
         }
-        if is(s.trough_1) || is(s.trough_2) {
+        if is(self.ids.trough_1) || is(self.ids.trough_2) {
             self.drain();
-        } else if is(s.action) {
+        } else if is(self.ids.action) {
             self.action();
-        } else if is(s.spinner) {
+        } else if is(self.ids.spinner) {
             self.feed_tick = self.ticks;
-            pin::play_sound(id(s.snd_spinner), 1.0);
+            pin::play_sound(id(self.ids.snd_spinner), 1.0);
             self.add(P_SPINNER);
-        } else if is(s.orbit_top) {
-            pin::play_sound(id(s.snd_spinner), 1.0);
+        } else if is(self.ids.orbit_top) {
+            pin::play_sound(id(self.ids.snd_spinner), 1.0);
             self.add(P_ORBIT_TOP);
             self.shot_hit();
-        } else if is(s.ro_entry) {
-            pin::play_sound(id(s.snd_launch), 1.0);
+        } else if is(self.ids.ro_entry) {
+            pin::play_sound(id(self.ids.snd_launch), 1.0);
             self.add(P_RO_ENTRY);
             self.shot_hit();
-        } else if is(s.ramp_entry) {
-            pin::play_sound(id(s.snd_launch), 1.0);
+        } else if is(self.ids.ramp_entry) {
+            pin::play_sound(id(self.ids.snd_launch), 1.0);
             self.add(P_RAMP_ENTRY);
-        } else if is(s.ramp_made) {
-            pin::play_sound(id(s.snd_complete), 1.0);
+        } else if is(self.ids.ramp_made) {
+            pin::play_sound(id(self.ids.snd_complete), 1.0);
             self.add(P_RAMP_MADE);
             self.ramps_ball += 1;
             self.od_ramps += 1;
@@ -1115,34 +1117,34 @@ impl Rules for Apex {
             if self.od_ramps >= OD_RAMPS {
                 self.arm_overdrive();
             }
-        } else if is(s.d1) || is(s.d2) || is(s.d3) {
-            pin::play_sound(id(s.snd_drop), 1.0);
+        } else if is(self.ids.d1) || is(self.ids.d2) || is(self.ids.d3) {
+            pin::play_sound(id(self.ids.snd_drop), 1.0);
             self.add(P_DROP);
             self.shot_hit();
             self.bank_check();
-        } else if is(s.lock_lane) {
-            pin::play_sound(id(s.snd_spinner), 1.0);
+        } else if is(self.ids.lock_lane) {
+            pin::play_sound(id(self.ids.snd_spinner), 1.0);
             self.add(P_LOCK_LANE);
             // The armed Apex Magnet (its insert lit) pulls the ball into the
             // scoop.
             if self.od_ready {
-                pin::set_magnet(id(s.mag), 1.0);
+                pin::set_magnet(id(self.ids.mag), 1.0);
                 self.magnet_off_at = self.ticks + MAGNET_PULSE;
             }
-        } else if is(s.lane_sw[0]) {
+        } else if is(self.ids.lane_sw[0]) {
             self.lane(1);
-        } else if is(s.lane_sw[1]) {
+        } else if is(self.ids.lane_sw[1]) {
             self.lane(2);
-        } else if is(s.lane_sw[2]) {
+        } else if is(self.ids.lane_sw[2]) {
             self.lane(3);
-        } else if is(s.shooter_lane) {
+        } else if is(self.ids.shooter_lane) {
             // A plunge: the ball runs up the shooter lane. Opens the skill shot.
             self.skill_open = true;
             self.launch_tick = self.ticks;
             self.set_lane_lamps();
-        } else if is(s.left_inlane) || is(s.right_inlane) {
+        } else if is(self.ids.left_inlane) || is(self.ids.right_inlane) {
             self.inlane_tick = self.ticks;
-            pin::play_sound(id(s.snd_spinner), 1.0);
+            pin::play_sound(id(self.ids.snd_spinner), 1.0);
             self.add(P_INLANE);
             self.award(RETURN_VALUE);
         }
