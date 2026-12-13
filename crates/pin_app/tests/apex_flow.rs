@@ -294,3 +294,40 @@ fn lofted_left_orbit_returns_instead_of_wedging_behind_the_rail() {
         }
     });
 }
+
+/// Expert seed 1 game 70 at tick 75956, on the way up over the 35 mm
+/// launch deflector. The Powerball used to settle behind it against the
+/// right wall at (500.5, 988.6) mm. Include shots 2 mm to either side.
+#[test]
+fn airborne_powerball_returns_from_the_launch_corner() {
+    on_big_stack(|| {
+        for dx in [-0.002, 0., 0.002] {
+            let mut sim = pin_sim::Simulation::load(apex_bundle(), Default::default()).unwrap();
+            let h = sim
+                .spawn_ball(
+                    "ceramic_powerball",
+                    [0.42884153 + dx, 0.985108, 0.071757935],
+                    [0.39955673, 1.1331323, 0.700676],
+                )
+                .unwrap();
+            let mut ball = sim.ball(h).unwrap();
+            ball.angular_velocity_rad_s = [-56.217438, 63.953682, -110.506714];
+            assert!(sim.set_ball_state(h, &ball));
+            for _ in 0..1000 {
+                sim.advance(1);
+                let [x, y, _] = sim.ball(h).expect("ball stayed in play").position_m;
+                // The guide runs between (400, 1070) and (514, 956).
+                // The centre must remain on the playable side even in flight.
+                assert!(x + y < 1.470, "crossed deflector at ({x}, {y}), dx {dx}");
+                if x < 0.320 {
+                    break;
+                }
+            }
+            let [x, y, _] = sim.ball(h).unwrap().position_m;
+            assert!(
+                x < 0.320 && y > 1.0,
+                "expected a leftward return across the top, got ({x}, {y}), dx {dx}"
+            );
+        }
+    });
+}
