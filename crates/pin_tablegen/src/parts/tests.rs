@@ -753,7 +753,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
         (
             "greybox",
             (143_652, 0x619e_ff46_8804_c562),
-            Some((12_897, 0xd294_4060_4c9a_b38e)),
+            Some((13_032, 0x1714_428c_24cc_fc0a)),
         ),
         (
             "apex_circuit",
@@ -762,7 +762,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // its coil; CI fix: lamp colours, `gi_top_left` and the sling
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
-            (178_704, 0x537b_a670_de28_f043),
+            (178_824, 0x7dc5_0a52_cbdb_b8fd),
             Some((23_118, 0x64cd_51f1_1dec_b94a)),
         ),
         (

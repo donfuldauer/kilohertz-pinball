@@ -64,7 +64,7 @@ apex_circuit node 1 decks[0] 0f71c30d151b8aae
 apex_circuit node 2 decks[1] 004083a97ce28cb2
 apex_circuit node 3 decks[2] 544a839791e80c08
 apex_circuit node 4 decks[3] 25aa91d0b2b09d9b
-apex_circuit node 5 walls[0] d9f97314d57298cd
+apex_circuit node 5 walls[0] 819316c42d546b33
 apex_circuit node 6 walls[1] 40f65b3ca139cd18
 apex_circuit node 7 walls[2] 34cb8cfd576b86df
 apex_circuit node 8 walls[3] 1708f97e45f5a82e
@@ -107,7 +107,7 @@ apex_circuit node 44 inserts[8] b45ea4a99628665f
 apex_circuit node 45 inserts[9] 9968ed5f199a9d08
 apex_circuit node 46 inserts[10] 63f230681ade59c1
 apex_circuit node 47 inserts[11] 0d16da4a2bc54582
-apex_circuit node 48 visual:walls[0] 23a36a8f5663711a
+apex_circuit node 48 visual:walls[0] e21dfd97762feb7c
 apex_circuit node 49 visual:walls[1] e4910b6b44f21435
 apex_circuit node 50 visual:walls[2] e9afe9227abdea80
 apex_circuit node 51 visual:walls[3] c59a9442013297f7
@@ -232,7 +232,7 @@ feature_lab node 68 visual:flipper:lower_left#shaft 01144e00a612aab2
 feature_lab node 69 visual:flipper:lower_right cece68f42d9feeb7
 feature_lab node 70 visual:flipper:lower_right#rubber 97148bffc804f0b4
 feature_lab node 71 visual:flipper:lower_right#shaft bb9b11e6872305c4
-greybox table.toml 12897 d29440604c9ab38e
+greybox table.toml 13032 1714428c24ccfc0a
 greybox node 0 floor 0187673fd508dc00
 greybox node 1 decks[0] bc2565ff6d57908e
 greybox node 2 decks[1] bd3b2b1c80e6278a

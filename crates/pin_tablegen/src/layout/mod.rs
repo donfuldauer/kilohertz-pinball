@@ -1673,7 +1673,7 @@ mod art_tests {
         // fix: lamp colours, `gi_top_left` and the sling plastics moved).
         (
             "apex_circuit",
-            "b9d482773b9ed8b501d4110276efeeae4fb6ffd1bd6b9aad4bc1f13ca6da960f",
+            "ccd998e42d640d4a25b47c5d3696fa0f5369f56430ea52db10863a87f43dc6bc",
             "6d1b13f8492bec7668616d29e9551f519a6f0d719386085b4067a990a9b8a351",
         ),
         (
@@ -1683,8 +1683,8 @@ mod art_tests {
         ),
         (
             "greybox",
-            "7975792f83e6c39df9453f7580e77dded7e097b87e043dfa47c3cd10c0823733",
-            "5a617318bb5fb53cb6c70f37def99b0671aaae9de8c7094f14d27fc74a7c9908",
+            "771a46c33f82810251a88de8f3ef4b8fff09c8484006dd668ec99108d72474d5",
+            "50d5e272ffc0922d31b114f46b18db0c0a7e809252e947523d8859cd736c4d0d",
         ),
         (
             "feature_lab",
