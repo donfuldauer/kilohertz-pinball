@@ -18332,3 +18332,26 @@ unchanged.
 
 **Alternatives**. A larger single timeout delays feedback. Running more GPU
 tests simultaneously on one display risks test interference.
+
+## #124, #396, #460, #461 — Full Machine framing and nine-table F.4 coverage
+
+**Decision**. Show Full Machine from the plunger side at −22° yaw. Keep the
+18° pitch, 36° lens, framing margin, preset ID and camera controls. Refresh
+only the Full Machine luma snapshot. Check all twelve views and portrait for
+each of nine tables. Retain the original four fixtures and use physical launches
+for the five generation games, including the flipperless Penny Fair. Capture
+Deep Current at the crown of its launch over wood and fit its LCD into a 16:9
+opening so the score and gate prompt remain readable.
+
+**Rationale**. At tick 16 on Sky Deck the near guide hid the returning ball's
+contact patch in the previous Full Machine view. The same shot from the
+plunger side reduced the measured shadow ratio from 0.956 to 0.600. Across
+117 native captures on Vulkan llvmpipe, ratios ranged from 0.371 to 0.684
+against a maximum of 0.80. Before accepting the new D30 snapshot the analytic
+pass measured 0.00% clear and 0.000% pure black in Full Machine, with the
+floor in frame. The unblessed rerun measured mean absolute errors of 0.124,
+0.000 and 0.307 out of 255 for presets 01, 03 and 10 against the limit of 3.
+
+**Alternatives**. Moving the Sky Deck ball or sampling a later tick would leave
+the obstructed line of sight in the actual camera. Enlarging the DMD opening
+globally would also change tables using correctly fitted dot displays.
