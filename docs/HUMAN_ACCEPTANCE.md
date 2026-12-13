@@ -12,10 +12,10 @@ Inputs:
 
 Counts:
 
-- Open queue lines: 10
+- Open queue lines: 11
 - Resolved queue lines: 14
-- Decision entries: 1268
-- Run-log rows: 1483
+- Decision entries: 1269
+- Run-log rows: 1487
 
 ## 2. Blocked and open items
 
@@ -35,6 +35,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - [ ] [P8 release] [7.2] After the first `v*` tag push, check that the GitHub Release is a draft prerelease with the three archives, SHA256SUMS and the three PACKAGE_MANIFEST-<platform>.json files, and delete the draft if it was only a test (D39). (docs/HUMAN_QUEUE.md)
 - [ ] [P8 release] [7.2] After final acceptance, push the first `v*` tag and publish the draft prerelease by hand (D39; DECISIONS.md "7.2 — Release workflow: draft-only, artifacts on dispatch"). (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#183 U4] Run the browser checklist in HUMAN_ACCEPTANCE.md on an iPhone with iOS 26 and a Snapdragon phone with Android 12 or newer. Record input feel, device memory, audio loopback latency, file selection and standalone launch. (docs/HUMAN_QUEUE.md)
+- [ ] [P8 hardware] [#277, #124] Compare catches, releases, re-flips, aimed shots and nudges on a physical machine with the reference trials in SPEC F.5. Supply a calibrated fixed-camera high-speed shot and matched trace for the quantitative comparison, record uncertainty and disagreements, and judge control in play. See scripts/real_shots/README.md. (docs/HUMAN_QUEUE.md)
 
 ### Blocked run-log rows
 
@@ -1322,6 +1323,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-13: Test the path through a join under load (#120, #153) (docs/DECISIONS.md)
 - 2026-12-13: Distinguish a productive rally from a trapped ball (#120, #124) (docs/DECISIONS.md)
 - 2026-12-13: Test player influence and second games on period cabinets (#460) (docs/DECISIONS.md)
+- #277, #124: Measure control windows, cabinet response and physical evidence (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
@@ -1473,6 +1475,7 @@ Mentions of D33 in the run log, queue and decisions:
 
 - [ ] **1. Review the run.** Read sections 1 to 5, the open P8 items in `docs/HUMAN_QUEUE.md` and the decisions in `docs/DECISIONS.md`. Confirm the disposition of each outstanding issue in #79.
 - [ ] **2. Play each table.** Check flipper feel, ball speed, catches and nudge. Tune only data (`physics_defaults.toml` or the table TOML), rerun CI, and confirm Gates A1 and A2 revalidate.
+  - [ ] Compare physical and simulated control windows under SPEC F.5. Include missed shots, a dead bounce, catch and reflip, nudge and tilt. Attach the calibrated shot report and uncertainty (see `scripts/real_shots/README.md`).
   - [ ] greybox: flipper feel, ball speed, catches, nudge
   - [ ] greybox: inspect the playfield, cabinet, backbox and moving parts from both sides.
   - [ ] apex_circuit: flipper feel, ball speed, catches, nudge
