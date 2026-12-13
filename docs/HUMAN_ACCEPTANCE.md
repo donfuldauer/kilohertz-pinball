@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1257
-- Run-log rows: 1444
+- Decision entries: 1260
+- Run-log rows: 1455
 
 ## 2. Blocked and open items
 
@@ -1311,6 +1311,9 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #176: Match visible surfaces across browser depth conventions (docs/DECISIONS.md)
 - 2026-12-13: Measure a playable return and a natural drain (#119, #461) (docs/DECISIONS.md)
 - #277: Manual Gate A1 wall-clock budget (docs/DECISIONS.md)
+- #458: Linux GPU test partitions (amends D40) (docs/DECISIONS.md)
+- #124, #396, #460, #461: Full Machine framing and nine-table F.4 coverage (docs/DECISIONS.md)
+- #120: Apply the natural drain rule to Sky Deck (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
