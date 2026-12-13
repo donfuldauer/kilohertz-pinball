@@ -15,7 +15,7 @@ Counts:
 - Open queue lines: 10
 - Resolved queue lines: 14
 - Decision entries: 1255
-- Run-log rows: 1430
+- Run-log rows: 1433
 
 ## 2. Blocked and open items
 
@@ -1468,6 +1468,14 @@ Mentions of D33 in the run log, queue and decisions:
   - [ ] sky_deck: inspect the playfield, cabinet, backbox and moving parts from both sides.
   - [ ] feature_lab: flipper feel, ball speed, catches, nudge
   - [ ] feature_lab: inspect the playfield, cabinet, backbox and moving parts from both sides.
+  - [ ] penny_fair: plunger strength, peg rebounds, scoring channels and mechanical tally
+  - [ ] penny_fair: inspect the playfield, cabinet, backbox and moving parts from both sides.
+  - [ ] bell_garden: flipper feel, ball speed, catches, nudge
+  - [ ] bell_garden: inspect the playfield, cabinet, backbox and moving parts from both sides.
+  - [ ] solar_relay: flipper feel, ball speed, catches, nudge
+  - [ ] solar_relay: inspect the playfield, cabinet, backbox and moving parts from both sides.
+  - [ ] night_post: flipper feel, ball speed, catches, nudge
+  - [ ] night_post: inspect the playfield, cabinet, backbox and moving parts from both sides.
   - [ ] Any tuning is data-only (`physics_defaults.toml` / table TOML); CI rerun; Gates A1 and A2 revalidate
 - [ ] **3. Check hardware.**
   - [ ] On the owner’s hardware, test flipper response on both sides at launch and after prolonged play.
