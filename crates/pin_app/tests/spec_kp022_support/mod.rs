@@ -44,7 +44,7 @@ const GREYBOX_COPIED: [&str; 8] = [
 ];
 
 /// Files copied unchanged into the Apex Circuit bundle (as its `build.sh`).
-const APEX_COPIED: [&str; 15] = [
+const APEX_COPIED: [&str; 17] = [
     "rules.lua",
     "backglass.toml",
     "layout.toml",
@@ -60,6 +60,8 @@ const APEX_COPIED: [&str; 15] = [
     "display/scene_skill_shot.toml",
     "display/scene_firewall_save.toml",
     "display/scene_apex_jackpot.toml",
+    "display/scene_extra_ball.toml",
+    "display/scene_ball_saved.toml",
 ];
 
 /// Two grey-box `[[inserts]]` (lamps `powerball_lamp` and `backglass_logo`),

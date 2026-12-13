@@ -111,7 +111,17 @@ at 10.
   launched the same way. Ball 2 is the
   ceramic Powerball; balls 1 and 3 are
   steel. A ball ends when it drains into `trough_1` / `trough_2`. After the
-  bonus (2 s) the next ball is served. After ball 3 the game is over.
+  bonus (2 s) the next ball is served. During attract, the shot arrows race across the
+  playfield, ending in a double flash.
+* **Ball save.** On ball 1, drain within five seconds of passing the
+  shooter lane after reaching the detector with at most one bonus hit
+  and the machine serves ball 1 again. This happens once per game.
+* **Extra ball.** Knock down the three-target bank and shoot the lit
+  centre scoop on the same ball to earn one more turn after ball 3.
+  This award is available once per game. The extra turn uses steel.
+* **Match.** At game over the machine draws a digit from 0 to 9. If it
+  matches the tens digit of the score, the knocker sounds and the
+  lifetime replay counter increases. The table is free play.
 * **High score.** If the final score beats `high_score`, it is stored and
   the `scene_high_score` entry scene shows for 3 s. There is no initials
   input. Then `scene_game_over` shows, and attract returns 4 s later.
@@ -148,7 +158,9 @@ at 10.
   `arrow_right_orbit` (and `flash_orbit`) while a combo runs; `arrow_ramp`
   until Overdrive is lit; `arrow_drops` until the bank is down;
   `arrow_scoop` (and `flash_ramp`) with the armed magnet. The GI is on from
-  start-up.
+  start-up. A bank completion also lights the scoop arrow until collected.
+  Scoring switches trigger sounds and a short flasher pulse. Mode starts
+  have a tone and their own display scene.
 * **Overdrive and the action button.** 3 ramps (`ramp_made`) or 5 combo
   steps on a ball light Overdrive Ready (`overdrive_lamp`,
   `overdrive_ready` = 1, `scene_overdrive`). Overdrive is lost at the drain.
@@ -172,11 +184,12 @@ at 10.
   2,000, right-orbit entry 1,000, magnet opto 2,500, ramp entry 500, ramp
   made 10,000, drop target 750, completed bank 10,000 (the bank resets 1 s
   later and at every new ball), lock lane 100, lock scoop 5,000 (held 1 s,
-  then ejected), inlane 100.
+  then ejected), inlane 100. An inlane also awards a fixed 5,000
+  points for returning the ball to the flippers.
 * **Persist keys.** `ball`, `game_state` (0 attract, 1 game, 2 game over),
   `high_score`, `games_played`, `firewall_save_count`, `apex_jackpot_count`,
   `skill_shot_count`, `mode:powerball_mania`, `mode:combo_chain`,
-  `combo_level`, `overdrive_ready`, `last_bonus` and `last_jackpot` (the
+  `combo_level`, `overdrive_ready`, `match_digit`, `replays`, `last_bonus` and `last_jackpot` (the
   last Apex Jackpot award).
 
 Keys (generic keyboard profile): Left/Right Shift flippers, Left Ctrl upper

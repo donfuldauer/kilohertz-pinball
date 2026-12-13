@@ -1581,7 +1581,7 @@ mod art_tests {
         (
             "apex_circuit",
             "b41dea4b937fa0267b959281c8b4018b5718ddc6e70fd0aef4675697fb39cab6",
-            "efc8d155e39ec86f68715d8392fec8ea91c0b522447dbedc7a112b3aacad5167",
+            "76ed44fb1c06cfe704588eb967e5ad8a0b840109417ba8f75c66942269184204",
         ),
         (
             "sky_deck",

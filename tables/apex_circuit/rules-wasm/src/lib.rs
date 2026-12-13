@@ -1,4 +1,4 @@
-//! Apex Circuit rules (v2, #118 KP-037) ported one-to-one from
+//! Apex Circuit rules (v2, #119 KP-038) ported one-to-one from
 //! `../rules.lua` to Rust on `pin_guest_sdk` (Subphase 6.3), built to
 //! `../rules.wasm` by `rebuild.sh`.
 //!
@@ -36,6 +36,7 @@ const MAGNET_PULSE: i64 = 40;
 const PLUNGE_PULSE: u16 = 60;
 const PLUNGE_SETTLE: i64 = 30;
 const PLUNGE_MAX: i64 = 2000;
+const SAVE_TICKS: i64 = 5000;
 const SKILL_WINDOW: i64 = 6000;
 const SKILL_VALUE: i64 = 10000;
 const LANE_VALUE: i64 = 1000;
@@ -77,6 +78,7 @@ const P_BANK: i64 = 10000;
 const P_LOCK_LANE: i64 = 100;
 const P_SCOOP: i64 = 5000;
 const P_INLANE: i64 = 100;
+const RETURN_VALUE: i64 = 5000;
 
 /// Lamps `update_lamps` drives (Lua `lamp_on` cache entries), and their
 /// index in `Ids::driven` / `Apex::lamp_on`.
@@ -202,6 +204,22 @@ struct Ids {
     key_od: Option<u16>,
     key_bonus: Option<u16>,
     key_jpval: Option<u16>,
+    snd_spinner: Option<u16>,
+    snd_drop: Option<u16>,
+    snd_knock: Option<u16>,
+    snd_launch: Option<u16>,
+    snd_drain: Option<u16>,
+    snd_extra: Option<u16>,
+    snd_save: Option<u16>,
+    snd_jp: Option<u16>,
+    snd_mode: Option<u16>,
+    snd_complete: Option<u16>,
+    snd_high: Option<u16>,
+    snd_over: Option<u16>,
+    scene_extra: Option<u16>,
+    scene_save: Option<u16>,
+    key_match_digit: Option<u16>,
+    key_replays: Option<u16>,
 }
 
 impl Ids {
@@ -279,11 +297,27 @@ impl Ids {
         key_od: None,
         key_bonus: None,
         key_jpval: None,
+        snd_spinner: None,
+        snd_drop: None,
+        snd_knock: None,
+        snd_launch: None,
+        snd_drain: None,
+        snd_extra: None,
+        snd_save: None,
+        snd_jp: None,
+        snd_mode: None,
+        snd_complete: None,
+        snd_high: None,
+        snd_over: None,
+        scene_extra: None,
+        scene_save: None,
+        key_match_digit: None,
+        key_replays: None,
     };
 
     /// Every persist key of the Lua `key` table (its `pairs` iteration only
     /// reads or fills cache slots, so the order has no observable effect).
-    fn keys(&self) -> [Option<u16>; 13] {
+    fn keys(&self) -> [Option<u16>; 15] {
         [
             self.key_ball,
             self.key_state,
@@ -298,6 +332,8 @@ impl Ids {
             self.key_od,
             self.key_bonus,
             self.key_jpval,
+            self.key_match_digit,
+            self.key_replays,
         ]
     }
 }
@@ -353,6 +389,13 @@ struct Apex {
     plunge_at: i64,
     tip_closed: bool,
     tip_at: i64,
+    save_used: bool,
+    retry: bool,
+    bank_done: bool,
+    extra: bool,
+    extra_used: bool,
+    flash_until: i64,
+    replays: i64,
     ids: Ids,
     /// Lua `written`: the last value written per persist key.
     written: [i64; PERSIST_SLOTS],
@@ -370,7 +413,7 @@ saved_fields!(Apex;
     opto_tick, eddy_tick, opto_pending, magnet_off_at, scoop_at, drop_at,
     zipper_off_at, end_at, over_at, attract_at, pb_starts, chain_starts,
     fw_count, jp_count, skill_count, plunge_req, plunge_at, tip_closed, tip_at,
-    gate_close_at,
+    gate_close_at, save_used, retry, bank_done, extra, extra_used, flash_until, replays,
 );
 
 /// Length of the `save_state` output buffer, bytes.
@@ -430,6 +473,13 @@ impl Apex {
         plunge_at: NEVER,
         tip_closed: false,
         tip_at: NEVER,
+        save_used: false,
+        retry: false,
+        bank_done: false,
+        extra: false,
+        extra_used: false,
+        flash_until: -1,
+        replays: 0,
         ids: Ids::NONE,
         written: [0; PERSIST_SLOTS],
         lamp_on: [-1; DRIVEN],
@@ -529,6 +579,22 @@ impl Apex {
         i.key_od = p("overdrive_ready");
         i.key_bonus = p("last_bonus");
         i.key_jpval = p("last_jackpot");
+        i.snd_spinner = pin::sound("sfx_spinner");
+        i.snd_drop = pin::sound("sfx_drop_target");
+        i.snd_knock = pin::sound("sfx_knocker");
+        i.snd_launch = pin::sound("sfx_launch");
+        i.snd_drain = pin::sound("sfx_drain");
+        i.snd_extra = pin::sound("callout_extra_ball");
+        i.snd_save = pin::sound("callout_ball_saved");
+        i.snd_jp = pin::sound("callout_jackpot");
+        i.snd_mode = pin::sound("callout_mode_start");
+        i.snd_complete = pin::sound("callout_mode_complete");
+        i.snd_high = pin::sound("callout_high_score");
+        i.snd_over = pin::sound("callout_game_over");
+        i.scene_extra = sc("scene_extra_ball");
+        i.scene_save = sc("scene_ball_saved");
+        i.key_match_digit = p("match_digit");
+        i.key_replays = p("replays");
         // One cache slot per key (filled here, so later writes add no entry).
         for k in self.ids.keys().into_iter().flatten() {
             self.written[slot(k)] = NEVER;
@@ -563,6 +629,7 @@ impl Apex {
         if self.state != GAME || !self.ball_live {
             return;
         }
+        self.flash_until = self.ticks + 80;
         self.score += points * self.multiplier();
         self.dirty = true;
     }
@@ -597,6 +664,7 @@ impl Apex {
         pin::set_lamp(id(self.ids.lamp_od), 1.0);
         self.pset(self.ids.key_od, 1);
         pin::show_scene(id(self.ids.scene_od));
+        pin::play_sound(id(self.ids.snd_complete), 1.0);
     }
 
     /// Lua `clear_overdrive`.
@@ -625,6 +693,18 @@ impl Apex {
     fn update_lamps(&mut self) {
         let live = self.state == GAME && self.ball_live;
         let on = |b: bool| i64::from(b);
+        if self.state == ATTRACT {
+            let phase = self.ticks.div_euclid(180).rem_euclid(6);
+            self.lamp_set(LAMP_A_LO, on(phase == 0));
+            self.lamp_set(LAMP_A_RO, on(phase == 1));
+            self.lamp_set(LAMP_A_RAMP, on(phase == 2));
+            self.lamp_set(LAMP_A_DROPS, on(phase == 3));
+            self.lamp_set(LAMP_A_SCOOP, on(phase == 4));
+            self.lamp_set(LAMP_MAGNET, 0);
+            self.lamp_set(LAMP_FL_ORBIT, on(phase == 5));
+            self.lamp_set(LAMP_FL_RAMP, on(phase == 5));
+            return;
+        }
         self.lamp_set(LAMP_A_LO, on(live));
         let v = on(live && self.combo > 1);
         self.lamp_set(LAMP_A_RO, v);
@@ -632,9 +712,15 @@ impl Apex {
         self.lamp_set(LAMP_A_RAMP, on(live && !self.od_ready));
         self.lamp_set(LAMP_A_DROPS, on(live && !(self.d1 && self.d2 && self.d3)));
         let v = on(live && self.od_ready);
-        self.lamp_set(LAMP_A_SCOOP, v);
+        self.lamp_set(
+            LAMP_A_SCOOP,
+            on(live && (self.od_ready || (self.bank_done && !self.extra_used))),
+        );
         self.lamp_set(LAMP_MAGNET, v);
-        self.lamp_set(LAMP_FL_RAMP, v);
+        self.lamp_set(
+            LAMP_FL_RAMP,
+            on(live && (self.od_ready || self.ticks < self.flash_until)),
+        );
     }
 
     /// Lua `start_chain`.
@@ -643,6 +729,7 @@ impl Apex {
         self.chain_starts += 1;
         self.pset(self.ids.key_chain, self.chain_starts);
         pin::show_scene(id(self.ids.scene_chain));
+        pin::play_sound(id(self.ids.snd_mode), 1.0);
     }
 
     /// Lua `combo_step`.
@@ -683,6 +770,7 @@ impl Apex {
         self.pset(self.ids.key_pb, self.pb_starts);
         pin::set_lamp(id(self.ids.lamp_pb), 1.0);
         pin::show_scene(id(self.ids.scene_pb));
+        pin::play_sound(id(self.ids.snd_mode), 1.0);
     }
 
     /// Lua `reset_ball_state`.
@@ -698,6 +786,8 @@ impl Apex {
         self.od_ramps = 0;
         self.od_steps = 0;
         self.counters = 0;
+        self.bank_done = false;
+        self.flash_until = -1;
         self.skill_open = false;
         self.launch_tick = NEVER;
         self.inlane_tick = NEVER;
@@ -732,6 +822,10 @@ impl Apex {
         self.state = GAME;
         self.score = 0;
         self.ball = 1;
+        self.retry = false;
+        self.save_used = false;
+        self.extra = false;
+        self.extra_used = false;
         self.end_at = -1;
         self.over_at = -1;
         self.attract_at = -1;
@@ -745,10 +839,23 @@ impl Apex {
     fn drain(&mut self) {
         self.ball_live = false;
         self.opto_pending = false;
+        self.retry = self.ball == 1
+            && !self.save_used
+            && self.launch_tick > NEVER
+            && self.opto_tick >= self.launch_tick
+            && self.ticks - self.launch_tick <= SAVE_TICKS
+            && self.counters <= 1;
         let bonus = self.counters * BONUS_UNIT * self.combo;
         self.award(bonus);
         self.pset(self.ids.key_bonus, bonus);
-        pin::show_scene(id(self.ids.scene_bonus));
+        if self.retry {
+            self.save_used = true;
+            pin::show_scene(id(self.ids.scene_save));
+            pin::play_sound(id(self.ids.snd_save), 1.0);
+        } else {
+            pin::show_scene(id(self.ids.scene_bonus));
+            pin::play_sound(id(self.ids.snd_drain), 1.0);
+        }
         // Mania and the combo end with the ball.
         self.pb_mode = false;
         self.combo = 1;
@@ -771,20 +878,37 @@ impl Apex {
         self.pset(self.ids.key_games, self.games);
         self.pset(self.ids.key_ball, 0);
         self.pset(self.ids.key_state, OVER);
+        let digit = pin::random(0, 9);
+        self.pset(self.ids.key_match_digit, digit);
+        if self.score.div_euclid(10).rem_euclid(10) == digit {
+            self.replays += 1;
+            self.pset(self.ids.key_replays, self.replays);
+            pin::play_sound(id(self.ids.snd_knock), 1.0);
+        }
         if self.score > self.high {
             self.high = self.score;
             self.pset(self.ids.key_high, self.high);
             pin::show_scene(id(self.ids.scene_high));
+            pin::play_sound(id(self.ids.snd_high), 1.0);
             self.over_at = self.ticks + HIGH_SCORE_TICKS;
         } else {
             pin::show_scene(id(self.ids.scene_over));
+            pin::play_sound(id(self.ids.snd_over), 1.0);
             self.attract_at = self.ticks + GAME_OVER_TICKS;
         }
     }
 
     /// Lua `next_ball`.
     fn next_ball(&mut self) {
-        if self.ball < BALLS_PER_GAME {
+        if self.retry || (self.ball == BALLS_PER_GAME && self.extra) {
+            if self.retry {
+                self.retry = false;
+            } else {
+                self.extra = false;
+            }
+            pin::show_scene(id(self.ids.scene_score));
+            self.serve_ball();
+        } else if self.ball < BALLS_PER_GAME {
             self.ball += 1;
             pin::show_scene(id(self.ids.scene_score));
             self.serve_ball();
@@ -796,6 +920,8 @@ impl Apex {
     /// Lua `lane(i)`.
     fn lane(&mut self, i: i64) {
         self.counters += 1;
+        pin::play_sound(id(self.ids.snd_spinner), 1.0);
+        self.flash_until = self.ticks + 80;
         if self.skill_open && self.ticks - self.launch_tick <= SKILL_WINDOW {
             self.skill_open = false;
             if i == self.lit_lane {
@@ -803,6 +929,7 @@ impl Apex {
                 self.skill_count += 1;
                 self.pset(self.ids.key_skill, self.skill_count);
                 pin::show_scene(id(self.ids.scene_skill));
+                pin::play_sound(id(self.ids.snd_complete), 1.0);
             } else {
                 self.award(LANE_VALUE);
             }
@@ -825,6 +952,7 @@ impl Apex {
             self.fw_count += 1;
             self.pset(self.ids.key_fw, self.fw_count);
             pin::show_scene(id(self.ids.scene_fw));
+            pin::play_sound(id(self.ids.snd_save), 1.0);
         } else {
             let mut v = JACKPOT_START
                 - JACKPOT_STEP * (self.ticks - self.od_armed_tick).div_euclid(JACKPOT_STEP_TICKS);
@@ -836,12 +964,14 @@ impl Apex {
             self.pset(self.ids.key_jp, self.jp_count);
             self.pset(self.ids.key_jpval, v);
             pin::show_scene(id(self.ids.scene_jp));
+            pin::play_sound(id(self.ids.snd_jp), 1.0);
         }
     }
 
     /// Lua `bank_check`.
     fn bank_check(&mut self) {
         if self.d1 && self.d2 && self.d3 {
+            self.bank_done = true;
             self.add(P_BANK);
             self.drop_at = self.ticks + DROP_RESET_DELAY;
         }
@@ -852,6 +982,7 @@ impl Rules for Apex {
     fn on_init(&mut self) {
         self.bind_ids();
         let ids = self.ids;
+        self.replays = pin::persist_get(id(ids.key_replays));
         self.games = pin::persist_get(id(ids.key_games));
         self.high = pin::persist_get(id(ids.key_high));
         self.fw_count = pin::persist_get(id(ids.key_fw));
@@ -917,9 +1048,16 @@ impl Rules for Apex {
             self.add(P_SLING);
         } else if is(s.scoop) {
             self.scoop_at = self.ticks + SCOOP_HOLD;
+            pin::play_sound(id(s.snd_drop), 1.0);
             self.add(P_SCOOP);
             if self.state == GAME && self.ball_live {
                 self.shot_hit();
+                if self.bank_done && !self.extra_used {
+                    self.extra = true;
+                    self.extra_used = true;
+                    pin::show_scene(id(s.scene_extra));
+                    pin::play_sound(id(s.snd_extra), 1.0);
+                }
             }
         } else if is(s.launch) {
             if !self.plunge_req {
@@ -935,6 +1073,7 @@ impl Rules for Apex {
         } else if is(s.opto) {
             self.opto_tick = self.ticks;
             self.opto_pending = true;
+            pin::play_sound(id(s.snd_spinner), 1.0);
             self.add(P_MAGNET);
             // The ball is past the right-orbit gate: close it behind the ball.
             if self.gate_close_at >= 0 && self.gate_close_at > self.ticks + GATE_AFTER {
@@ -954,16 +1093,21 @@ impl Rules for Apex {
             self.action();
         } else if is(s.spinner) {
             self.feed_tick = self.ticks;
+            pin::play_sound(id(s.snd_spinner), 1.0);
             self.add(P_SPINNER);
         } else if is(s.orbit_top) {
+            pin::play_sound(id(s.snd_spinner), 1.0);
             self.add(P_ORBIT_TOP);
             self.shot_hit();
         } else if is(s.ro_entry) {
+            pin::play_sound(id(s.snd_launch), 1.0);
             self.add(P_RO_ENTRY);
             self.shot_hit();
         } else if is(s.ramp_entry) {
+            pin::play_sound(id(s.snd_launch), 1.0);
             self.add(P_RAMP_ENTRY);
         } else if is(s.ramp_made) {
+            pin::play_sound(id(s.snd_complete), 1.0);
             self.add(P_RAMP_MADE);
             self.ramps_ball += 1;
             self.od_ramps += 1;
@@ -972,10 +1116,12 @@ impl Rules for Apex {
                 self.arm_overdrive();
             }
         } else if is(s.d1) || is(s.d2) || is(s.d3) {
+            pin::play_sound(id(s.snd_drop), 1.0);
             self.add(P_DROP);
             self.shot_hit();
             self.bank_check();
         } else if is(s.lock_lane) {
+            pin::play_sound(id(s.snd_spinner), 1.0);
             self.add(P_LOCK_LANE);
             // The armed Apex Magnet (its insert lit) pulls the ball into the
             // scoop.
@@ -996,7 +1142,9 @@ impl Rules for Apex {
             self.set_lane_lamps();
         } else if is(s.left_inlane) || is(s.right_inlane) {
             self.inlane_tick = self.ticks;
+            pin::play_sound(id(s.snd_spinner), 1.0);
             self.add(P_INLANE);
+            self.award(RETURN_VALUE);
         }
     }
 
@@ -1066,6 +1214,7 @@ impl Rules for Apex {
             self.over_at = -1;
             if self.state == OVER {
                 pin::show_scene(id(s.scene_over));
+                pin::play_sound(id(s.snd_over), 1.0);
                 self.attract_at = self.ticks + GAME_OVER_TICKS;
             }
         }
@@ -1132,9 +1281,8 @@ mod tests {
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, Apex::SAVED_BYTES);
-        // The layout fingerprint slot plus 47 saved slots (#118 fix round 2
-        // added the right-orbit gate's `gate_close_at`).
-        assert_eq!(n, (1 + 47) * 8);
+        // Layout fingerprint, 47 original fields and seven game/feedback fields.
+        assert_eq!(n, (1 + 54) * 8);
         assert_eq!(buf[..8], Apex::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = Apex::INITIAL;
         assert!(b.decode_state(&buf[..n]));

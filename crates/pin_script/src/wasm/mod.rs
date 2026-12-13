@@ -1740,9 +1740,8 @@ mod tests {
     #[test]
     fn production_fuel_per_callback_is_unchanged_req_web_006() {
         for (table, n, sum, digest) in [
-            // #118 KP-037: re-recorded for the Apex Circuit v2 `rules.wasm`
-            // (fix round 2: the right-orbit gate).
-            ("apex_circuit", 533, 2_390_671, 0xe139_1b4a_6ca3_91e0),
+            // #119 KP-038: Apex Circuit v2 game, audio and light show.
+            ("apex_circuit", 533, 2_833_298, 0x5c22_24dd_64cc_0175),
             ("sky_deck", 533, 1_029_185, 0xeea7_325a_d9dc_14da),
         ] {
             let v = production_run(table);

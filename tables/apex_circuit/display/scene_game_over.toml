@@ -5,7 +5,7 @@ background = "#000000"
 
 [[layers]]
 kind = "text"
-text = "GAME OVER"
+text = "MATCH {persist:match_digit}0"
 x = 0.5
 y = 0.38
 size = 0.55
@@ -15,7 +15,7 @@ fade_out_ms = 500
 
 [[layers]]
 kind = "text"
-text = "{score}"
+text = "GAME OVER  {score}"
 x = 0.5
 y = 0.97
 valign = "bottom"

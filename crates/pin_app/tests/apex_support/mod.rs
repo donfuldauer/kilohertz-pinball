@@ -21,7 +21,7 @@ pub fn apex_src() -> PathBuf {
 }
 
 /// Display scenes of the table (`display/<name>.toml`).
-pub const SCENES: [&str; 11] = [
+pub const SCENES: [&str; 13] = [
     "scene_attract",
     "scene_score",
     "scene_game_over",
@@ -33,6 +33,8 @@ pub const SCENES: [&str; 11] = [
     "scene_skill_shot",
     "scene_firewall_save",
     "scene_apex_jackpot",
+    "scene_extra_ball",
+    "scene_ball_saved",
 ];
 
 /// Files copied unchanged from the sources into the bundle (as

@@ -763,7 +763,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
             (177_136, 0x00ef_41ae_0aea_fc8e),
-            Some((21_313, 0xa64d_fbf5_14d3_0c24)),
+            Some((22_503, 0xebae_6c37_6f94_84c8)),
         ),
         (
             "sky_deck",

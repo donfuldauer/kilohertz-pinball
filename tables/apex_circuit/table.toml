@@ -903,6 +903,66 @@ id = "sfx_sling"
 file = "audio/sfx_sling.wav"
 bus = "sfx"
 
+[[sounds]]
+id = "sfx_spinner"
+file = "audio/sfx_spinner.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_drop_target"
+file = "audio/sfx_drop_target.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_knocker"
+file = "audio/sfx_knocker.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_launch"
+file = "audio/sfx_launch.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_drain"
+file = "audio/sfx_drain.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "callout_extra_ball"
+file = "audio/callout_extra_ball.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_ball_saved"
+file = "audio/callout_ball_saved.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_jackpot"
+file = "audio/callout_jackpot.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_mode_start"
+file = "audio/callout_mode_start.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_mode_complete"
+file = "audio/callout_mode_complete.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_high_score"
+file = "audio/callout_high_score.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_game_over"
+file = "audio/callout_game_over.wav"
+bus = "callout"
+
 [[scenes]]
 id = "scene_attract"
 file = "display/scene_attract.toml"
@@ -947,11 +1007,19 @@ file = "display/scene_firewall_save.toml"
 id = "scene_apex_jackpot"
 file = "display/scene_apex_jackpot.toml"
 
+[[scenes]]
+id = "scene_extra_ball"
+file = "display/scene_extra_ball.toml"
+
+[[scenes]]
+id = "scene_ball_saved"
+file = "display/scene_ball_saved.toml"
+
 # Rule state the host can read (persist_get / Simulation::persist). The
 # `mode:<id>` keys are the soak's mode-start signal (DECISIONS "2.9 —
 # mode-start signal"): rules.lua adds 1 each time the mode starts.
 [persist]
-keys = ["ball", "game_state", "high_score", "games_played", "firewall_save_count", "apex_jackpot_count", "skill_shot_count", "mode:powerball_mania", "mode:combo_chain", "combo_level", "overdrive_ready", "last_bonus", "last_jackpot"]
+keys = ["ball", "game_state", "high_score", "games_played", "firewall_save_count", "apex_jackpot_count", "skill_shot_count", "mode:powerball_mania", "mode:combo_chain", "combo_level", "overdrive_ready", "match_digit", "replays", "last_bonus", "last_jackpot"]
 
 # --- Looks: part styles and parts (SPEC A.5, REQ-VIS-001) ---------------------
 # Every collider is drawn by the generator from the same parameters as its

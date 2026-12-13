@@ -17414,3 +17414,15 @@ path allowed by REQ-VIS-007.
 **Decision:** Enable the warm key light and contact shadows at app startup, including table swaps. The top-level `shadows = false` in config.toml omits the key as well as the map and ball terms. The low-level renderer's default options stay unchanged for existing offscreen consumers. The contact list comes from the same visible room-space balls as reflections, after sink and backbox selection. Owned paths extend to pin_app's main.rs and ui/config.rs for configuration.
 **Rationale:** Keeping the room key on with shadows disabled would brighten the baseline. Sharing the visible sphere data keeps the shadows attached to profile-sized balls with no extra allocation.
 **Alternatives:** A second pass over snapshot balls could project shadows from hidden balls. Baking contacts into the playfield would not follow moving balls.
+
+## #119 KP-038 — Apex Circuit game flow, return scoring and evidence
+
+**Decision**: The first plunge has a five-second save after the detector, limited to one bonus switch and one retry. Dropping the entire bank lights the scoop for one extra turn after ball 3. The Powerball remains the second ball. The match draws one decimal digit from the simulation RNG against the score's tens digit and counts a successful replay on this free-play table. Scoring switches trigger audio and a short flasher pulse. An inlane pays a fixed 5,000 return award alongside its multiplied 100. No award depends on the bot or its skill setting.
+
+**Rationale**: Seed 1 across 20 games per skill showed median inlane counts of 9, 13 and 15. Rewarding returns recognises sustained control while preserving shot multipliers, jackpots and the lit skill shot. The original score medians of 135,670, 133,170 and 198,520 failed A2.3b.
+
+**Alternatives**: Rewarding shots immediately after an inlane left novice ahead of standard. Changing the physics or bot would affect other tables.
+
+**Scope**: The Apex manifest, README, scene-copy lists and derived Apex-only fixtures in pin_tablegen, pin_script and pin_web are included to ship the new sounds and scenes and preserve the existing exact checks. The generated manifest is 22,503 bytes. The 17-function Wasm module is 28,036 bytes, 36,653 bytes after the fuel-only rewrite at 5877cef8, and 37,214 bytes after production instrumentation. The 533-callback fuel trace is 2,833,298 units. Only the three offsets for the truncated or extended Apex module change in the shared malformed-module fixture.
+
+**Measurement**: The same 20-game-per-skill smoke run now gives 201,330, 234,290 and 308,030, with complete coverage and zero soak findings in each run. This is the score-order check only. Full A2 and timing require a release run. A concurrent software-rendered Xvfb session showed the attract screen and presented 31 frames, with no trace overflows. CPU contention caused dropped simulation ticks in this run.
