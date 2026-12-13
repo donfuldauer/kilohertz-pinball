@@ -20,6 +20,11 @@ a price card and instructions. Play is free.
    then a coil launches the same ball back above the glass. Only the main
    trough costs a ball.
 
+The two rubber guide posts above the window turn shallow shots back
+toward the flippers. Aim outside the left post to send the ball around
+the head of the table. If it reaches the shooter lane, launch it again
+without losing a ball.
+
 ## Layout and checks
 
 The window spans 328 × 560 mm. Its floor descends from −44 mm to −139.2 mm

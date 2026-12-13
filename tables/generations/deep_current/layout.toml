@@ -84,6 +84,18 @@ position = [416.0, 765.0]
 radius = 9.0
 rubber = true
 
+# Guide posts keep the shallow bat returns out of the shooter lane.
+# Leave the outside lines around the head open for orbit shots.
+[[posts]]
+position = [120.0, 890.0]
+radius = 9.0
+rubber = true
+
+[[posts]]
+position = [350.0, 890.0]
+radius = 9.0
+rubber = true
+
 [[inserts]]
 lamp = "dive"
 position = [246.0, 242.0]

@@ -137,6 +137,38 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
     trace
 }
 
+/// Isolate the upper guides from the timing of the bats. Monitor the
+/// descending ball at mid-table, where the solid shooter wall divides
+/// a free replunge from a live return to the flippers.
+fn upper_guides(path: &Path) {
+    for (position, velocity, min_peak, replunge) in [
+        // Shallow left bat return measured during the mixed-input game.
+        ([0.14556, 0.53663, 0.0135], [-0.36, 3.18, 0.], 0.85, false),
+        // Deliberate high orbit outside the post crosses the head.
+        ([0.093, 0.820, 0.0135], [-0.30, 3.20, 0.], 1.02, true),
+        // A weak plunge may roll back, without losing the ball.
+        ([0.492, 0.500, 0.0135], [0., 0.85, 0.], 0.60, true),
+    ] {
+        let mut sim = Simulation::load(path, SimConfig::default()).unwrap();
+        let ball = sim
+            .spawn_ball("standard_steel", position, velocity)
+            .unwrap();
+        let mut peak = 0.0_f32;
+        let mut return_lane = None;
+        for _ in 0..3000 {
+            sim.advance(1);
+            let [x, y, _] = sim.ball(ball).unwrap().position_m;
+            peak = pin_core::fmath::max_f32(peak, y);
+            if y < 0.49 {
+                return_lane = Some(x > 0.47);
+                break;
+            }
+        }
+        assert!(peak > min_peak, "short shot from {position:?}: {peak}");
+        assert_eq!(return_lane, Some(replunge), "return from {position:?}");
+    }
+}
+
 #[test]
 fn real_launch_gate_descent_lower_shot_and_powered_return() {
     std::thread::Builder::new()
@@ -166,6 +198,7 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
             } else {
                 build(&dir);
             }
+            upper_guides(&dir);
             play(&dir, false);
             let lua = play(&dir, true);
             let manifest = dir.join("table.toml");
