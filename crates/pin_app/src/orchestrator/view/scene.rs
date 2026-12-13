@@ -356,7 +356,6 @@ impl TableVisuals {
         })
     }
 
-
     /// Builds the visuals of `checked` (meshes from its glTF, displays from
     /// its snapshot).
     pub fn of(checked: &ValidatedTable) -> TableVisuals {
