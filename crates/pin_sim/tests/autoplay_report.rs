@@ -561,9 +561,8 @@ fn binary_exit_codes() {
     // play is an EndlessBall finding (exit 1), and a Standard bot keeps a
     // ball up on this table for more than the 300 s endless limit, so the
     // full run plays Novice games to game over under the default cap.
-    // fix-2.9-bot-timing: with the calibrated flip timing a Novice keeps a
-    // ball up for more than 300 s in one of six games for each of seeds 1-5,
-    // so the run uses seed 6 (all six games end by game over).
+    // Keep seed 6 in sync with clean_fixture_passes_with_full_coverage.
+    // Its games 1 and 3 caught the original fixture's inlane pockets.
     let o = run(
         "clean",
         &[
