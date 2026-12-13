@@ -273,9 +273,9 @@ material = "wood"
                 .spawn_ball_on_layer("standard_steel", 1, [0.310, 0.610, -0.070], [0., 0., 2.])
                 .unwrap();
             let drop = s
-                .spawn_ball("standard_steel", [0.167, 0.320, 0.0135], [0.; 3])
+                .spawn_ball("standard_steel", [0.167, 0.344, 0.0135], [0., -0.16, 0.])
                 .unwrap();
-            for _ in 0..120 {
+            for _ in 0..180 {
                 s.advance(1);
                 let b = s.ball(rise).unwrap();
                 assert!(b.position_m[2] < -0.015, "window overflight {b:?}");
