@@ -22,6 +22,7 @@ const TABLES: [&str; 3] = ["apex_circuit", "sky_deck", "feature_lab"];
 #[test]
 fn committed_rules_wasm_match_their_sources() {
     check_rebuild("generations");
+    check_rebuild("generations/deep_current");
     for t in TABLES {
         check_rebuild(t);
     }

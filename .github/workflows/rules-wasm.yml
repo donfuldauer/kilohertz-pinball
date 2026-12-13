@@ -16,6 +16,7 @@ on:
       - "tables/*/rules.lua"
       - "tables/generations/**"
       - "crates/pin_sim/tests/generations.rs"
+      - "crates/pin_sim/tests/generation_support/**"
       - "crates/pin_sim/tests/deep_current.rs"
       - "tests/spec_ci/tests/spec_rules_wasm.rs"
       - "crates/pin_script/guest-sdk/**"
@@ -32,6 +33,7 @@ on:
       - "tables/*/rules.lua"
       - "tables/generations/**"
       - "crates/pin_sim/tests/generations.rs"
+      - "crates/pin_sim/tests/generation_support/**"
       - "crates/pin_sim/tests/deep_current.rs"
       - "tests/spec_ci/tests/spec_rules_wasm.rs"
       - "crates/pin_script/guest-sdk/**"
@@ -169,6 +171,4 @@ jobs:
             fi
           done
           cargo test --release --locked -p pin_sim --test generations -- --ignored --nocapture
-          if [ -d tables/generations/deep_current ]; then
-            cargo test --release --locked -p pin_sim --test deep_current -- --nocapture
-          fi
+          cargo test --release --locked -p pin_sim --test deep_current -- --nocapture

@@ -2,6 +2,8 @@
 //! of the four builders. No nested Cargo, table edits or Wasm cross-compilation
 //! on a test thread. Both backends play to the physical trough.
 #![cfg(feature = "native-backends")]
+mod generation_support;
+use generation_support::copy_bundle;
 use pin_core::input::{CabinetAxis, InputEvent};
 use pin_core::sim::SimStep;
 use pin_sim::{SimConfig, Simulation};
@@ -13,19 +15,6 @@ const STATE: u16 = 3;
 const AWARD: u16 = 4;
 const MULTIPLIER: u16 = 6;
 const MODES: u16 = 7;
-
-fn copy_bundle(from: &Path, to: &Path) {
-    fs::create_dir_all(to).unwrap();
-    for file in fs::read_dir(from).unwrap() {
-        let file = file.unwrap();
-        let destination = to.join(file.file_name());
-        if file.file_type().unwrap().is_dir() {
-            copy_bundle(&file.path(), &destination);
-        } else {
-            fs::copy(file.path(), destination).unwrap();
-        }
-    }
-}
 
 fn press(s: &mut Simulation, id: &str, hold: u64) {
     s.set_switch(id, true).unwrap();

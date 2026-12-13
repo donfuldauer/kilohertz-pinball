@@ -31,6 +31,8 @@ on:
       - "tools/dof_bridge/**"
       - "crates/pin_app/**"
       - "crates/pin_sim/tests/generations.rs"
+      - "crates/pin_sim/tests/generation_support/**"
+      - "crates/pin_sim/tests/deep_current.rs"
       - ".github/workflows/release.yml"
       - "docs/HUMAN_ACCEPTANCE.md"
       - "docs/HUMAN_QUEUE.md"
@@ -132,10 +134,11 @@ jobs:
           if [ "$n" -ne 9 ]; then echo "::error::expected 9 .pinbundle files, found $n"; exit 1; fi
           export GENERATION_BUNDLES="$RUNNER_TEMP/generation-bundles"
           mkdir -p "$GENERATION_BUNDLES"
-          for id in penny_fair bell_garden solar_relay night_post; do
+          for id in penny_fair bell_garden solar_relay night_post deep_current; do
             unzip -q "$pkg/tables/$id.pinbundle" -d "$GENERATION_BUNDLES/$id"
           done
           cargo test --locked -p pin_sim --test generations -- --ignored --nocapture
+          cargo test --locked -p pin_sim --test deep_current -- --nocapture
           if find "$pkg" -path '*dof_bridge*' | grep -q .; then echo "::error::dof_bridge in the Linux package"; exit 1; fi
           if ls "$out"/*.tar.gz "$out"/*.sha256 >/dev/null 2>&1; then echo "::error::dry-run left an archive"; exit 1; fi
           {

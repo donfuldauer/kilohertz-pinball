@@ -1,6 +1,7 @@
 //! REQ-TBL-005. Cabinet input only. Keep the same handle through the
 //! entrance, opposing slope, lower bat shot and coil-powered lift.
 #![cfg(feature = "native-backends")]
+mod generation_support;
 use pin_core::{
     TableManifest,
     input::{CabinetInput, InputEvent},
@@ -142,7 +143,29 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
             let dir = std::env::temp_dir().join(format!("deep-current-{}", std::process::id()));
-            build(&dir);
+            if let Some(root) = std::env::var_os("GENERATION_BUNDLES") {
+                let source = Path::new(&root).join("deep_current");
+                for (file, expected) in [
+                    (
+                        "rules.wasm",
+                        include_bytes!("../../../tables/generations/deep_current/rules.wasm")
+                            .as_slice(),
+                    ),
+                    (
+                        "rules.lua",
+                        include_bytes!("../../../tables/generations/deep_current/rules.lua")
+                            .as_slice(),
+                    ),
+                ] {
+                    assert!(
+                        fs::read(source.join(file)).unwrap() == expected,
+                        "Deep Current: stale {file}"
+                    );
+                }
+                generation_support::copy_bundle(&source, &dir);
+            } else {
+                build(&dir);
+            }
             play(&dir, false);
             let lua = play(&dir, true);
             let manifest = dir.join("table.toml");

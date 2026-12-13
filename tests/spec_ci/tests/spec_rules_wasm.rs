@@ -62,13 +62,13 @@ fn rebuild_twice_and_compare_actual_games() {
 #[test]
 fn each_generation_game_has_a_rebuildable_guest() {
     let kit = repo_root().join("tables/generations");
-    let mut games = 0;
+    let mut games = Vec::new();
     for entry in kit.read_dir().unwrap() {
         let dir = entry.unwrap().path();
         if !dir.join("build.sh").is_file() {
             continue;
         }
-        games += 1;
+        games.push(dir.file_name().unwrap().to_str().unwrap().to_owned());
         let guest = if dir.join("game.lua").is_file() {
             &kit
         } else {
@@ -84,5 +84,19 @@ fn each_generation_game_has_a_rebuildable_guest() {
             assert!(path.is_file(), "missing {}", path.display());
         }
     }
-    assert!(games >= 4);
+    for expected in [
+        "penny_fair",
+        "bell_garden",
+        "solar_relay",
+        "night_post",
+        "deep_current",
+    ] {
+        assert!(
+            games.iter().any(|name| name == expected),
+            "missing game {expected}"
+        );
+    }
+    let release = workflow_text("release.yml");
+    assert!(release.contains("night_post deep_current; do"));
+    assert!(release.contains("--test deep_current -- --nocapture"));
 }
