@@ -646,7 +646,7 @@ const FOLLOW_WINDOW_CLOSE_M: f64 = 0.55;
 /// Radius of the follow window of Flipper Zone (m).
 const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = 0.5;
 
-/// Radius of the follow window of Follow Wide (m).
+/// Minimum radius of the follow window of Follow Wide (m).
 const FOLLOW_WINDOW_WIDE_M: f64 = 0.6;
 
 /// Number of points sampled on the Follow Close ring (a circumscribed
@@ -1151,7 +1151,9 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Optio
     let radius = match keep {
         KeepSet::FollowRing => FOLLOW_WINDOW_CLOSE_M,
         KeepSet::FlipperZone => FOLLOW_WINDOW_FLIPPER_ZONE_M,
-        KeepSet::FollowHalf => FOLLOW_WINDOW_WIDE_M,
+        // Keep half a playfield diagonal available on wide and long tables.
+        // A transfer can switch the tracked ball across both axes in one tick.
+        KeepSet::FollowHalf => FOLLOW_WINDOW_WIDE_M.max(0.5 * libm::hypot(hi[0] - lo[0], l)),
         _ => 0.0,
     };
     if let (Some(aspect), true) = (window, radius > 0.0) {
@@ -1723,7 +1725,8 @@ fn rim_raise(
     }
 }
 
-/// Follow Close keeps the backbox out of frame (REQ-CAM-001 #8) while the
+/// For playfield shots Follow Close excludes the backbox (REQ-CAM-001 #8).
+/// An elevated game at the backbox keeps its own play area in view. The
 /// follow point stays near the frame centre (REQ-CAM-005), from the
 /// centred fit `eye`:
 ///
@@ -1806,7 +1809,19 @@ fn follow_close_exclusion(
             need = need.max(ex * d - (v_dot(*q, b.u) - eu));
         }
     }
-    let mut drop = need.max(0.0);
+    // An elevated game can occupy the front of the backbox. When a live
+    // ball is above the cabinet and its 300 mm neighbourhood reaches that
+    // box, keep the zoom and centre the aim instead of panning the game
+    // itself out of view. The regular spring and per-tick movement cap
+    // still apply both on entry and on the return to the playfield.
+    let in_backbox = at.ball.is_some_and(|ball| {
+        let p = frame.room(ball);
+        let (lo, hi) = (v64(frame.backbox_box.0), v64(frame.backbox_box.1));
+        let r = f64::from(FOLLOW_CLOSE_RADIUS_M);
+        p[2] > f64::from(frame.cabinet_box.1[2])
+            && (0..3).all(|i| (lo[i] - r..=hi[i] + r).contains(&p[i]))
+    });
+    let mut drop = if in_backbox { 0.0 } else { need.max(0.0) };
     // Never so far that a ring point (or the ball) leaves the top margin.
     for p in ring.as_slice() {
         let d = v_dot(*p, b.f) - ef - zoom;
