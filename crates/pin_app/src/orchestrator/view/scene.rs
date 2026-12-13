@@ -620,6 +620,12 @@ impl TableVisuals {
         );
         let flippers = FlipperOutline::of(table);
         let mut parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
+        if parts.generated_cabinet
+            && let Some(geometry) = source.geometry.as_ref()
+            && let Some(kind) = dressing::period::style(displays.as_ref())
+        {
+            dressing::period::fit(kind, geometry, &mut cabinet_meshes, &mut images);
+        }
         dressing::well::install(checked, &mut meshes, &parts.holes, &mut warnings);
         match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
             Ok(Some(motors)) => dressing::motors::attach(
@@ -1313,10 +1319,21 @@ impl TableRenderer {
         // The displays on the backbox quads (#115 KP-034, REQ-VIEW-002):
         // their materials are created after every other one, so earlier
         // ids are unchanged; without them nothing here changes the frame.
+        let period =
+            visuals.parts.generated_cabinet && dressing::period::active(&visuals.cabinet_meshes);
         let backbox_displays = match (&visuals.displays, &visuals.cabinet_geometry) {
             (Some(assets), Some(geometry))
                 if opts.backbox_displays && !cabinet_draws.is_empty() =>
             {
+                // A 16:9 meter fills the period fascia in place of
+                // the standard 4:1 score slot. Cabinet metadata is unchanged.
+                let meter;
+                let geometry = if period {
+                    meter = dressing::period::meter_geometry(geometry);
+                    &meter
+                } else {
+                    geometry
+                };
                 let mut b = BackboxDisplays::new(
                     ctx,
                     &mut pbr,
@@ -1407,7 +1424,11 @@ impl TableRenderer {
         let mut lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
         if studio {
             pbr.set_cabinet_lighting(true);
-            room::rail_fixtures(&mut pbr, &mut room_draws, &mut lamps, plan, room_from_table)?;
+            if period {
+                lamps.incandescent_rails(plan, &room_from_table);
+            } else {
+                room::rail_fixtures(&mut pbr, &mut room_draws, &mut lamps, plan, room_from_table)?;
+            }
         }
         let probes = if quality.is_some_and(|q| !q.probe_captures) {
             None

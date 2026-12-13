@@ -540,6 +540,16 @@ impl LampLighting {
         }
     }
 
+    /// In early cabinets the lamps sit behind the wooden side
+    /// mouldings. Warm, indirect spill follows GI without exposed LEDs.
+    pub(super) fn incandescent_rails(&mut self, plan: ([f32; 2], [f32; 2]), model: &Mat4) {
+        self.fit_rails(plan, model, |_, _| {});
+        for light in &mut self.rails {
+            light.color = [1.0, 0.54, 0.22];
+            light.intensity = 0.009;
+        }
+    }
+
     fn bank_of(kinds: &[pin_render::pbr::LampKind]) -> LampBank {
         let mut bank = LampBank::new();
         for (i, &k) in kinds.iter().enumerate() {
@@ -642,6 +652,17 @@ impl LampLighting {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incandescent_rails_provide_only_warm_fill() {
+        let mut lights = LampLighting::new(&[], &IDENTITY);
+        lights.incandescent_rails(([0., 0.], [0.5, 1.]), &IDENTITY);
+        assert!(!lights.rails.is_empty());
+        for light in lights.rails {
+            let [red, green, blue] = light.color;
+            assert!(red > green && green > blue && blue > 0. && light.intensity > 0.);
+        }
+    }
+
     use super::*;
 
     use pin_core::snapshot::MAX_LAMPS;

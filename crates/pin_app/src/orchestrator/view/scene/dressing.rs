@@ -8,6 +8,7 @@ pub(super) mod apron;
 mod cards;
 mod hardware;
 pub(in super::super) mod motors;
+pub(in super::super) mod period;
 mod rails;
 mod toys;
 pub(in super::super) mod well;
