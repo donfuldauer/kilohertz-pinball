@@ -46,6 +46,17 @@ impl CanvasSurface {
         let mut config = surface
             .get_default_config(gpu.adapter(), 1, 1)
             .ok_or_else(|| GpuError::Surface("no canvas configuration".into()))?;
+        // Both canvas backends advertise RGBA8. GL does not permit an
+        // alternate view, so choose the egui target itself and let post
+        // encode sRGB. WebGPU can use an sRGB view for the scene.
+        if !surface
+            .get_capabilities(gpu.adapter())
+            .formats
+            .contains(&TextureFormat::Rgba8Unorm)
+        {
+            return Err(GpuError::Surface("canvas lacks RGBA8".into()));
+        }
+        config.format = TextureFormat::Rgba8Unorm;
         let format = if gpu.adapter_info().backend == wgpu::Backend::Gl {
             let gl = canvas
                 .get_context("webgl2")
@@ -65,14 +76,6 @@ impl CanvasSurface {
             }
             config.format
         } else {
-            if !surface
-                .get_capabilities(gpu.adapter())
-                .formats
-                .contains(&TextureFormat::Rgba8Unorm)
-            {
-                return Err(GpuError::Surface("WebGPU canvas lacks RGBA8".into()));
-            }
-            config.format = TextureFormat::Rgba8Unorm;
             config.view_formats = vec![TextureFormat::Rgba8UnormSrgb];
             TextureFormat::Rgba8UnormSrgb
         };
