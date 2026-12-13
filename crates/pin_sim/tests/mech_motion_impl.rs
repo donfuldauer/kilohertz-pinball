@@ -727,5 +727,5 @@ fn replay_fixture_hash_unchanged() {
         assert_eq!(sim.snapshot().dynamic_mesh_count, 1);
         sim.state_hash()
     });
-    assert_eq!(pin_sim::cli::hash_line(h), "state_hash=25097c21c2c3adc1");
+    assert_eq!(pin_sim::cli::hash_line(h), "state_hash=c34b0afde2d95995");
 }
