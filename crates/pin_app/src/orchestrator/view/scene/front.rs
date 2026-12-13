@@ -175,6 +175,11 @@ fn coin_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> Opt
                 | 0x518a_b7b8_0947_4904
                 | 0xa6c5_e57c_15a7_8c91
                 | 0xb44a_b2d9_ea74_d641
+                // Twin-slot hinged doors from the electromechanical era onward.
+                | 0xd853_15c3_56f4_3b68 // Bell Garden
+                | 0x722e_a8bc_6f6f_a5ef // Solar Relay
+                | 0x199e_9f26_e5e0_cdef // Night Post
+                | 0x76ce_d820_3ddc_4dd2 // Deep Current
         )
     {
         return None;
