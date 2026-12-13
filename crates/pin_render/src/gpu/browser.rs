@@ -16,6 +16,7 @@ pub struct CanvasSurface {
     pub format: TextureFormat,
     canvas: HtmlCanvasElement,
     config: wgpu::SurfaceConfiguration,
+    webgl: Option<WebGl2RenderingContext>,
 }
 
 impl CanvasSurface {
@@ -57,7 +58,7 @@ impl CanvasSurface {
             return Err(GpuError::Surface("canvas lacks RGBA8".into()));
         }
         config.format = TextureFormat::Rgba8Unorm;
-        let format = if gpu.adapter_info().backend == wgpu::Backend::Gl {
+        let (format, webgl) = if gpu.adapter_info().backend == wgpu::Backend::Gl {
             let gl = canvas
                 .get_context("webgl2")
                 .ok()
@@ -74,10 +75,10 @@ impl CanvasSurface {
                     "WebGL2 requires EXT_color_buffer_float to render HDR".into(),
                 ));
             }
-            config.format
+            (config.format, Some(gl))
         } else {
             config.view_formats = vec![TextureFormat::Rgba8UnormSrgb];
-            TextureFormat::Rgba8UnormSrgb
+            (TextureFormat::Rgba8UnormSrgb, None)
         };
         let size = [canvas.width().max(1), canvas.height().max(1)];
         config.width = 0;
@@ -87,9 +88,22 @@ impl CanvasSurface {
             format,
             canvas,
             config,
+            webgl,
         };
         result.resize(size[0], size[1])?;
         Ok(result)
+    }
+
+    /// Present the entire backing store, including the playfield outside PiP.
+    pub fn present(&self, frame: wgpu::SurfaceTexture) {
+        // wgpu-hal 31 presents linear WebGL canvases with blitFramebuffer.
+        // That blit obeys the scissor left by the last display or UI draw.
+        // Restore the full canvas after submission and before presentation.
+        // The next command buffer resets GL state on entry.
+        if let Some(gl) = &self.webgl {
+            gl.disable(WebGl2RenderingContext::SCISSOR_TEST);
+        }
+        self.gpu.queue().present(frame);
     }
 
     /// Change the backing store only when its physical size changes.
