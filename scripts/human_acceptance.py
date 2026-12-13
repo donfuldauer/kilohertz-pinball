@@ -242,6 +242,11 @@ def render(repo, commit=None, issues=None):
         "- [ ] **2. Play each table.** Check flipper feel, ball speed, catches and nudge. Tune only data "
         "(`physics_defaults.toml` or the table TOML), rerun CI, and confirm Gates A1 and A2 revalidate.",
     ]
+    out.append(
+        "  - [ ] Compare physical and simulated control windows under SPEC F.5. Include missed shots, "
+        "a dead bounce, catch and reflip, nudge and tilt. Attach the calibrated shot report and "
+        "uncertainty (see `scripts/real_shots/README.md`)."
+    )
     for name in TABLES:
         if name == "penny_fair":
             out.append("  - [ ] penny_fair: plunger strength, peg rebounds, scoring channels and mechanical tally")

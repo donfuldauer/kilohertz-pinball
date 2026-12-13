@@ -1006,6 +1006,34 @@ Appendix F the table-design and visual rules these requirements point to.
   their qualitative criteria stay as written (shot spread monotone in the contact point, the dead
   spot an interior minimum, convergence to the straight capsule as the arc radius grows, the
   held-flipper drop catch). Final acceptance may retune within the bounds.
+
+  Check control as well as speed. Use the shipped cabinet, solver, switch and coil paths
+  for the following paired trials. Record the table revision, seed, starting position,
+  velocity, spin and layer or the complete plunge sequence. Report contacts, input ticks,
+  travel and outcomes. Keep both unassisted and unsuccessful controls.
+
+  * On a production flipper table demonstrate a launch that bounces between unpowered bats.
+    On controlled rolling arrivals, vary the button press in consecutive 1 ms steps. Show
+    a contiguous catch window bounded by early and late misses, and an earlier window for
+    a faster arrival. Require sustained control at the raised heel (planar speed below
+    0.05 m/s for the final 120 ms in the reference trial). A turning point alone is
+    insufficient. Lower the bat from a controlled hold and demonstrate an outward roll
+    and a player-timed reflip. Verify that changing timing steers the shot before it hits
+    a guide. Include adjacent successful timings at more than one approach speed and
+    distinguish a physical ascent from a miss and an entry followed by a rollback.
+  * Hang the tilt bob in equilibrium for the actual cabinet pitch and roll before the
+    first tick. An undisturbed cabinet must report zero closures during startup and
+    settling. On the standard cabinet, one digital tap from rest must affect the ball
+    without tilting. Compare a timed save against the same draining arrival with no input,
+    the wrong direction and a late tap. Show that repeated impulses can contact the ring.
+    Record the actual axis pulse and switch edges. Preserve the separate analog and
+    accelerometer paths and exercise the original full-strength escape regressions.
+  * Independently check oblique rebound and spin on both sides of the sliding/sticking
+    transition, angular as well as linear response, and uphill deceleration through
+    reversal and downhill recovery. Derive predictions from boundary conditions, mass,
+    inertia, grade and material coefficients. Bound discretization and rounding explicitly.
+    Record passive energy before and after contact, including rotation. Keep these
+    controls alongside the solver regressions below and the measured comparison in F.5.
 - **REQ-FEEL-002** The physics checks that showed the solver correct stay in CI as regressions:
   deck acceleration within 0.1 % of 5/7·g·(sin θ − c cos θ); slide-to-roll time within 5 % of
   2v/(7 μ g cos θ); normal restitution within ±0.005 of the material-pair table for approaches of
@@ -1802,6 +1830,23 @@ shot and its return lane in each relevant pair. Inspect the depth of the ramp, s
 fasteners, contact shadows and how glass, polished metal, rubber and printed plastic respond
 to the light. Note which parts look flat or unsupported and whether glare hides the route.
 Use these observations to adjust the design and repeat the comparison with original artwork.
+
+For motion acceptance, repeat a dead bounce, held-ball release and reflip, timed catch,
+aimed shot and nudge on a suitable physical machine and a comparable reference table.
+Document differences in bat geometry, condition, pitch, ball and starting speed. Include
+misses and repeated attempts. Compare visible ordering, timing windows and recovery.
+Use plunger, peg and lane outcomes for a pre-flipper game. A simulator trailer can guide
+which behaviors to test but cannot calibrate physical timing, force or latency.
+
+For a quantitative comparison use a fixed, calibrated high-speed recording of a planar
+shot and a matching 1 kHz trace. Keep the source, original frame cadence, scale, axis
+orientation, event definitions and uncertainty budget with the observation. Align once
+on a declared trigger and measure drift at a separate event. Report position residuals
+and interval speeds over corresponding frames. Exclude cuts, interpolation, perspective
+distortion and unresolved or out-of-plane motion from quantitative claims. Record
+insufficient resolution as inconclusive. Investigate disagreement before retuning.
+Synthetic tracks exercise the comparator only. Physical measurements and owner play
+review remain separate evidence (see `scripts/real_shots/README.md`).
 
 For a reported visual or play defect, capture the table revision, preset, resolution, quality
 and replay tick or input sequence. Reproduce it under the same conditions after the change.

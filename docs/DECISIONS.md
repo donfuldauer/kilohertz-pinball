@@ -18599,3 +18599,61 @@ games now completed naturally after joining the two guide segments.
 **Alternatives.** Repeating only a known scoring tape can establish determinism
 but misses a second-game jam and cannot establish player control. Enforcing a
 positive score on every plunge would mask legitimate misses.
+
+## #277, #124 — Measure control windows, cabinet response and physical evidence
+
+**Decision.** Retain the existing feel, energy, clearance, replay and full-game gates.
+Add unpowered returns, paired catches, release and reflip, aimed ramp attempts and
+cabinet saves. Sample consecutive milliseconds at several approach speeds and retain the
+misses. Attribute a made ramp to the measured ascent and switch sequence. Check friction,
+spin and slope independently of the solver. The speed and dwell limits in the catch rig
+distinguish rest against the bat from a momentary reversal. They apply to this setup and need independent
+measurement on other machines.
+
+**Rationale.** A successful bot can hide a switch that closes before anyone touches the
+machine. The old 120 mm bob started normal to the playfield. At 6.5 degrees pitch the
+initial transverse offset was about 13.58 mm, exceeding the 12 mm contact gap.
+Grey Box, Apex Circuit, Sky Deck and Feature Lab reported an idle closure on tick one.
+Initialize against the actual solver gravity. A settled digital press formerly requested
+0.6 × 60 × 0.03 = 1.08 m/s of cabinet velocity change. The measured Sky Deck trial
+contacted the ring at 37 ms. The revised 0.04 pulse over 60 ms requests 0.072 m/s.
+One isolated press produced about 7.52 mm peak displacement. Two closely spaced presses
+could reach the ring. These are model measurements. Actual cabinet impulse and player
+judgment still require hardware comparison.
+
+Switch-hit counts are part of the D9 state hash. Removing the startup contact changed
+the 10,000-tick Linux x86_64 replay fixture from `c34b0afde2d95995` to
+`89a81689681df122`. All ten replays matched the recording. Keep historical axis samples
+unchanged, including the Feature Lab 0.6 forward escape case. The correction changes
+initial conditions and input mapping without changing replay encoding, `pin_core`,
+physics defaults or the ring threshold. Recheck table behavior and browser parity
+because scripts may award, cancel or end play on a switch edge.
+
+For a behavioral reference, the [Pinball FX Judge Dredd release trailer](https://archive.org/details/youtube-xaET_Awa_0E)
+MP4 derivative at 59.94 frames/s shows a hold on the raised left bat, lowering near
+the heel, outward roll and reflip in frames 605–633 (about 10.09–10.56 s). About 20
+frames separate the lowered position from the reflip. This observation motivates the
+sequence. Edited gameplay footage cannot establish machine speeds or input latency.
+No trailer assets are distributed.
+
+The [physical Williams Taxi recording](https://archive.org/details/youtube-Nm6iRgxrOU4)
+at 29.97 frames/s shows the right bat raised at frame 1010, lowering at 1022 and
+down at 1023. The ball moves from near the heel around 1036 toward the tip by 1053.
+The bat fires at 1054, roughly a second after lowering. The outward roll and reflip
+appear in both examples despite different timing and side. The oblique, uncalibrated
+view supports an ordering check only. Neither duration sets an acceptance limit.
+
+Independent reference trials use 18 steel contacts on rubber and wood with both spin
+directions. The chosen inputs span 11 sticking and seven sliding contacts. They compare
+speed within 0.1 mm/s and specific work within 0.0001 J/kg. Off-axis skid must settle
+within one 1 ms sample of prediction, with vector slip within 1 mm/s. Uphill reversal
+and downhill return at 4, 6.5 and 9 degrees with and without rolling resistance admit
+two 1 ms samples. These numerical tolerances apply to known initial conditions and
+coefficients. Camera and material uncertainties belong in the physical comparison.
+
+**Alternatives.** Matching a single successful replay cannot distinguish skill from
+a forgiving guide. Widening the tilt gap or delaying switch observation could hide the
+startup fault and suppress legitimate contact. Fitting a video to both start and end
+events would remove the timing error we need to measure. Use one alignment event and
+reserve another as an independent check. A calibrated shot bounds the comparison for
+that geometry and capture precision only.
