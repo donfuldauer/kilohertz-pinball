@@ -2,8 +2,10 @@
 //! never the table id. Each plate has the same 512 × 384 registration grid
 //! as the translite. The logo, light mask and smaller cabinet impressions
 //! come from the same drawing as the playfield.
+mod engraving;
 mod field;
 mod lettering;
+pub(super) use lettering::paths;
 mod scenes;
 
 use super::{BLACK, ColorType, Image, WHITE, mix, palette_color};

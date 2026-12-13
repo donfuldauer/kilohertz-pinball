@@ -26,7 +26,8 @@ fn apron_cards_use_snapshot_and_independent_overrides() {
             assert_eq!(p[0][0] < 0.257, slot == 0);
             assert!(
                 p.iter()
-                    .all(|v| v[0] > 0. && v[0] < 0.465 && v[1] < 0.103 && v[2] > 0.04)
+                    .all(|v| v[0] > 0. && v[0] < 0.465 && v[1] < 0.103 && v[2] > 0.04),
+                "{p:?}"
             );
             assert!(mesh.normals.iter().all(|n| n[2] > 0.99));
         }

@@ -46,11 +46,13 @@ impl Print {
                 );
             }
         }
+        p.burst(self);
         match self {
             Print::Race => p.track(),
             Print::Flight => p.runway(),
             Print::Lab => p.reactor(),
         }
+        p.instruments(self);
         // Backlit pips along the shooter guide and flipper well.
         for i in 0..19 {
             p.line(
@@ -74,7 +76,7 @@ impl Print {
             &p.img,
             [0, 0, 512, 1070],
             [0, 0, img.width.into(), img.height.into()],
-            235,
+            255,
         );
     }
 }

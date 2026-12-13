@@ -73,7 +73,7 @@ fn place(
     let centers = if xl_lane {
         [226., 427.]
     } else {
-        [99., width / scale - 123.]
+        [99., width / scale - 129.]
     };
     let mut cards = Vec::new();
     for (index, image) in slots.into_iter().enumerate() {

@@ -693,6 +693,31 @@ fn label_text(lamp: &str) -> String {
         .collect()
 }
 
+// Registration marks outside the live lens. Draw under the exact lane
+// strokes, inserts and captions. Bound work even on user-authored layouts.
+fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
+    let [x, y] = f.px(c);
+    let radius = 0.5 * size * f.s;
+    if !(4.0..=30.0).contains(&radius)
+        || !(0.0..f64::from(img.width)).contains(&x)
+        || !(0.0..f64::from(img.height)).contains(&y)
+    {
+        return;
+    }
+    let (x, y, r) = (x as i64, y as i64, libm::ceil(radius) as i64);
+    let edge = mix(ink, WHITE, 112);
+    for (off, color) in [(11, BLACK), (9, edge), (7, BLACK), (4, ink), (3, BLACK)] {
+        img.circle(x, y, r + off, 0, color, 255);
+    }
+    for i in 0..18 {
+        let a = f64::from(i) * core::f64::consts::TAU / 18.;
+        let d = (r + 6) as f64;
+        let u = x + libm::round(d * libm::cos(a)) as i64;
+        let v = y + libm::round(d * libm::sin(a)) as i64;
+        img.circle(u, v, 1, 0, if i % 3 == 0 { WHITE } else { ink }, 255);
+    }
+}
+
 /// e: an insert's label, centred on `cx` (mm) below `bottom_mm` (the
 /// lowest `y` of its outline). A label that would overlap one already in
 /// `placed` (pixel boxes `[x0, y0, x1, y1)`) moves down a line, at most
@@ -763,7 +788,10 @@ fn label(
         }
         placed.push([x - 1, y - 1, x - 1 + w, y - 1 + h]);
         if illustrated {
-            img.fill_rect(x - 3, y - 2, x + w + 1, y + h, outline, 245);
+            let edge = mix(stroke, WHITE, 80);
+            img.fill_rect(x - 6, y - 3, x + w + 4, y + h + 2, outline, 255);
+            img.fill_rect(x - 5, y - 2, x - 3, y + h, edge, 255);
+            img.fill_rect(x + w + 1, y - 2, x + w + 3, y + h, edge, 255);
             fg = if stroke == WHITE {
                 [242, 242, 240]
             } else {
@@ -841,18 +869,27 @@ pub fn playfield_from_layout(
     background(&mut img, meta, &motif, f.s, &mut rng);
     let print = super::poster::Print::for_motif(&motif);
     if let Some(print) = print {
-        print.playfield(&mut img, meta);
+        let ink = TableMeta {
+            palette: theme.palette.clone(),
+            ..meta.clone()
+        };
+        print.playfield(&mut img, &ink);
     }
     let mut bufs = LaneBufs::default();
     let lane_colors = (palette_color(meta, 1), palette_color(meta, 2));
-    for l in &layout.lanes {
-        lane(&mut img, f, &l.points, l.width, lane_colors, &mut bufs);
-    }
     let shapes = layout.inserts.iter().filter_map(|ins| {
         let c = finite2(ins.position)?;
         let size = f64::from(ins.size);
         (size.is_finite() && size > 0.0).then_some((ins, c, size))
     });
+    if print.is_some() {
+        for (ins, c, size) in shapes.clone() {
+            bezel(&mut img, f, c, size, lamp_rgb(table, &ins.lamp));
+        }
+    }
+    for l in &layout.lanes {
+        lane(&mut img, f, &l.points, l.width, lane_colors, &mut bufs);
+    }
     for (ins, c, size) in shapes.clone() {
         let rgb = lamp_rgb(table, &ins.lamp);
         insert(&mut img, f, ins.shape, c, size, rgb, &mut bufs);

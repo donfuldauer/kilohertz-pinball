@@ -1,8 +1,8 @@
 //! Two-colour letterpress on warm stock. The print area is 100 px high at
 //! the cabinet kit's native 1 px/mm. Keep strokes aligned with pixel edges
 //! even when the cabinet changes width.
+use super::super::poster::paths;
 use super::{Image, Pal};
-use crate::fonts::{FONT_5X7, blit_text};
 type RGBInk = [u8; 3];
 
 struct Card {
@@ -52,20 +52,71 @@ fn edition(title: &str, motif: &str) -> Option<Card> {
 const INK: RGBInk = [21, 26, 41];
 const PAPER: RGBInk = [252, 244, 220];
 
-fn type_line(img: &mut Image, text: &str, x: i64, y: i64, scale: u32, ink: RGBInk) {
-    let w = FONT_5X7.text_width(text) * scale;
-    let h = FONT_5X7.height() * scale;
-    let mut mask = vec![0; (w * h) as usize];
-    blit_text(FONT_5X7, text, &mut mask, w, h, 0, 0, scale, 255);
-    for (i, &v) in mask.iter().enumerate() {
-        if v != 0 {
-            img.blend(
-                x + (i as u32 % w) as i64,
-                y + (i as u32 / w) as i64,
-                ink,
-                255,
-            );
+// Print condensed capitals with a six-sample grid on both axes. Shared
+// master outlines with the glass, with upright numerals and punctuation
+// cut specifically for the price sheets. Counters remain open in 14 px.
+fn glyph(c: char) -> &'static str {
+    match c {
+        '0' => "30030b3e7eaba37030",
+        '3' => "032080a2a58737 87a9ac8e2e0b",
+        '5' => "a0000787a9ac8e2e0b",
+        '+' => "17a7 515d",
+        ',' => "5b5d3f",
+        _ => paths(c),
+    }
+}
+
+fn width(t: &str) -> i64 {
+    t.chars()
+        .map(|c| if c == ' ' || c == ',' { 7 } else { 12 })
+        .sum::<i64>()
+        - 2
+}
+
+fn type_line(img: &mut Image, text: &str, mut x: i64, y: i64, ink: RGBInk) {
+    for c in text.chars() {
+        let mut mask = [0u8; 72 * 96];
+        for path in glyph(c).split_whitespace() {
+            let mut coords = path.chars().map(|v| v.to_digit(16).unwrap() as i32);
+            let mut prev: Option<(i32, i32)> = None;
+            while let (Some(u), Some(v)) = (coords.next(), coords.next()) {
+                let (tx, ty) = (6 + u * 5, 6 + v * 5);
+                if let Some((a, b)) = prev {
+                    let n = (tx - a).abs().max((ty - b).abs()).max(1);
+                    for i in 0..=n {
+                        let px = a + (tx - a) * i / n;
+                        let py = b + (ty - b) * i / n;
+                        for oy in -5..=5 {
+                            for ox in -5..=5 {
+                                if ox * ox + oy * oy <= 31 {
+                                    mask[((py + oy) * 72 + px + ox) as usize] = 1;
+                                }
+                            }
+                        }
+                    }
+                }
+                prev = Some((tx, ty));
+            }
         }
+        let dest = x - if c == ',' { 3 } else { 0 };
+        for j in 0..16 {
+            for i in 0..12 {
+                let mut count = 0;
+                for row in 0..6 {
+                    let k = (j * 6 + row) * 72 + i * 6;
+                    count += mask[k..k + 6].iter().sum::<u8>();
+                }
+                if count > 0 {
+                    img.blend(
+                        dest + i as i64,
+                        y + j as i64,
+                        ink,
+                        (u16::from(count) * 255 / 36) as u8,
+                    );
+                }
+            }
+        }
+        x += if c == ' ' || c == ',' { 7 } else { 12 };
     }
 }
 
@@ -84,39 +135,27 @@ pub(super) fn proof(img: &mut Image, title: &str, motif: &str, score: bool, p: P
         img.fill_rect(7, y, w - 7, y + 1, INK, 255);
     }
     let heading = if score { "FREE PLAY" } else { title };
-    type_line(img, heading, 12, 11, 2, PAPER);
+    type_line(img, heading, 12, 11, PAPER);
     let tag = if score { "3 BALLS" } else { "RULES" };
-    let right = |t: &str| w - 12 - i64::from(FONT_5X7.text_width(t)) * 2;
+    let right = |t: &str| w - 12 - width(t);
     let x = right(tag);
     img.fill_rect(x - 6, 8, w - 8, 28, if score { spot } else { INK }, 255);
-    type_line(img, tag, x, 11, 2, PAPER);
+    type_line(img, tag, x, 11, PAPER);
     for i in 0..3 {
         let y = 38 + i as i64 * 19;
         if score {
             let (item, points) = card.awards[i];
-            type_line(img, item, 12, y, 2, INK);
-            let lead = 16 + i64::from(FONT_5X7.text_width(item)) * 2;
+            type_line(img, item, 12, y, INK);
+            let lead = 16 + width(item);
             for dx in (lead..right(points) - 4).step_by(5) {
                 img.fill_rect(dx, y + 10, dx + 2, y + 12, p.c1, 255);
             }
-            type_line(img, points, right(points), y, 2, spot);
+            type_line(img, points, right(points), y, spot);
         } else {
             img.fill_rect(9, y - 1, 24, y + 15, spot, 255);
-            type_line(img, ["1", "2", "3"][i], 11, y, 2, PAPER);
+            type_line(img, ["1", "2", "3"][i], 11, y, PAPER);
             let rule = card.rules[i];
-            let scale = if i64::from(FONT_5X7.text_width(rule)) * 2 <= w - 38 {
-                2
-            } else {
-                1
-            };
-            type_line(
-                img,
-                rule,
-                29,
-                y + if scale == 2 { 0 } else { 3 },
-                scale,
-                INK,
-            );
+            type_line(img, rule, 30, y, INK);
         }
     }
     true
@@ -134,7 +173,7 @@ mod tests {
             ("GREY BOX", "geometric"),
         ] {
             let card = edition(title, motif).unwrap();
-            let width = |s: &str| FONT_5X7.text_width(s) * 2;
+
             for rule in card.rules {
                 assert!(width(rule) <= 257 - 38, "{rule}");
             }
