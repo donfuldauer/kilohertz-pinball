@@ -95,9 +95,11 @@ fn dive(bytes: Vec<u8>) -> Result<pin_sim::replay::Recording, String> {
         (500, CabinetInput::Launch),
         (650, CabinetInput::Action),
         (2650, CabinetInput::RightFlipper),
+        (5400, CabinetInput::RightFlipper),
     ];
     let mut frame = pin_core::FrameStateSnapshot::default();
     let mut entry = None;
+    let mut lower_hit = None;
     let mut cup = None;
     let mut exit = None;
     for t in 1..=rec.ticks {
@@ -112,19 +114,32 @@ fn dive(bytes: Vec<u8>) -> Result<pin_sim::replay::Recording, String> {
         if let [ball] = frame.balls() {
             if ball.layer != 0 && ball.position_m[2] < 0.0 {
                 entry.get_or_insert(t);
+                // The second right press returns the ball towards the lower
+                // objectives. Confirm contact before crediting the replay.
+                if (5401..5500).contains(&t) && ball.velocity_m_s[1] < -2.0 {
+                    lower_hit.get_or_insert(t);
+                }
                 if sim.switch_closed("cup") == Some(true) {
                     cup.get_or_insert(t);
                 }
             }
-            if cup.is_some() && ball.layer == 0 && ball.position_m[2] > 0.0 {
+            if cup.is_some()
+                && ball.layer == 0
+                && ball.position_m[2] > 0.013
+                && ball.velocity_m_s[2] > 0.
+            {
                 exit.get_or_insert(t);
             }
         }
     }
     let score = sim.score(0).unwrap_or(0);
-    let summary = format!("entry {entry:?} cup {cup:?} return {exit:?} score {score}");
-    if !matches!((entry,cup,exit), (Some(a),Some(b),Some(c)) if a<b && b<c)
-        || score == 0
+    let summary = format!(
+        "entry {entry:?} lower shot {lower_hit:?} cup {cup:?} return {exit:?} score {score}"
+    );
+    if !matches!((entry, lower_hit, cup, exit),
+            (Some(start), Some(hit), Some(capture), Some(end))
+            if start < hit && hit < capture && end >= capture + 399)
+        || score < 5000
         || sim.script_fault_count() != 0
     {
         return Err(format!(
