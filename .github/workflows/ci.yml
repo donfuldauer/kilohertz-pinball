@@ -1122,6 +1122,7 @@ jobs:
               --test kp125_launch_gate
               --test mech_motion_impl
               --test mech_motion_impl_alloc
+              --test motors
               --test replay_cli
               --test replay_determinism
               --test replay_format
