@@ -2,7 +2,7 @@
 //! load-time instrumented module exactly like native wasmtime
 //! (REQ-WEB-006; SPEC §0 D10 amended: "Wasm rules run from a
 //! load-time-instrumented module on every platform: wasmtime natively and
-//! wasmi 2.0.2 in the browser; the rewrite's fuel ... and weighted
+//! wasmi 2.0.3 in the browser; the rewrite's fuel ... and weighted
 //! call-depth counter decide every kill point"; SPEC §3.4; D25; D45).
 //!
 //! Black-box: only `pin_script::wasm::wasmi::WasmiBackend`, the reference

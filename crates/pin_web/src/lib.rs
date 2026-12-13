@@ -31,7 +31,7 @@
 //! # Features
 //!
 //! `lua` (vendored Lua 5.4 with KHZ 1-38) and `wasmi` (the instrumented
-//! Wasm rules module run by wasmi 2.0.2), both on by default. A build with
+//! Wasm rules module run by wasmi 2.0.3), both on by default. A build with
 //! neither compiles and refuses a table's rules with an error naming the
 //! missing backend.
 //!

@@ -17337,3 +17337,18 @@ the bound with 598 px margin, about 28 times the local-to-CI difference measured
 as-committed table; kept as the next levers). Relaxing the bound or editing the test (R10, not
 allowed). Keeping the plastics over the slings and masking them in the test (would hide the
 sling from players too).
+
+## #454 KP-194 — Pin the web rules interpreter and its support crates to 2.0.3
+
+**Decision:** Keep the D10 feature set and pin wasmi to 2.0.3 in both workspaces.
+Use precise updates for wasmi_core, wasmi_ir and wasmi_collections in both lockfiles.
+The backend uses the same API. Extend the owned paths to the exact version assertion in
+`pin_script/tests/spec_kp070_pins.rs` and the version comments in `pin_script`,
+`pin_web` and `dep_smoke`.
+
+**Rationale:** Upstream yanked 2.0.2. Version 2.0.3 makes trap code errors allocation-free,
+consistent with REQ-WEB-003. The exact pin test should continue to enforce the D10 feature
+set and the same version in the root manifest and versions.toml.
+
+**Alternatives:** Updating only the top-level dependency selects newer support crates.
+Locking the four crates together keeps this change within the requested patch release.

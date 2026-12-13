@@ -226,7 +226,7 @@ mod host_core;
 pub mod instrument;
 mod prescan;
 // #174 KP-080: the web Wasm rules backend, `WasmiBackend`: the same
-// instrumented module as the native `WasmScriptBackend`, run by wasmi 2.0.2
+// instrumented module as the native `WasmScriptBackend`, run by wasmi 2.0.3
 // (D10, REQ-WEB-006). Built with the `wasmi` feature; its rustdoc is the
 // module's own (inner docs resolve links inside the module).
 #[cfg(feature = "wasmi")]

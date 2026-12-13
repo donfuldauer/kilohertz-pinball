@@ -326,7 +326,7 @@ fn coarse(o: &Outcome) -> Outcome {
 
 #[cfg(feature = "wasmi")]
 impl Pair {
-    /// The instrumented module on wasmi 2.0.2.
+    /// The instrumented module on wasmi 2.0.3.
     pub(super) fn wasmi(&self, export: &str, args: &[Val], budget: u64) -> Outcome {
         use wasmi::{Caller as WCaller, Linker as WLinker, Store as WStore, Val as WVal};
         let engine = wasmi_engine();

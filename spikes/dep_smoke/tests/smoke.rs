@@ -161,7 +161,7 @@ fn defined_functions_survives_random_bytes() {
     }
 }
 
-/// #164 KP-070: wasmi 2.0.2 (std, validate, auto-dispatch, deterministic)
+/// #164 KP-070: wasmi 2.0.3 (std, validate, auto-dispatch, deterministic)
 /// runs the module under fuel metering, deterministically.
 #[test]
 fn wasmi_runs_with_fuel() {

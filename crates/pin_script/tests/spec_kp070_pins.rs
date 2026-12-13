@@ -51,7 +51,7 @@ fn pin(line: &str) -> String {
 }
 
 const EXPECTED: &[(&str, &str)] = &[
-    ("wasmi", "=2.0.2"),
+    ("wasmi", "=2.0.3"),
     ("wasmparser", "=0.261.0"),
     ("wasm-encoder", "=0.261.0"),
     ("wasm-bindgen", "=0.2.130"),

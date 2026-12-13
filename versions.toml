@@ -46,7 +46,7 @@ egui-wgpu = "=0.37.0"        # requires wgpu ^30 — matches the wgpu pin
 libm = "=0.2.16"
 
 # Web engine (#164 KP-070; DECISIONS.md "#164 KP-070 — Web dependency pins").
-wasmi = "=2.0.2"             # the web Wasm backend (D10); default features off, see [features]
+wasmi = "=2.0.3"             # the web Wasm backend (D10); default features off, see [features]
 wasmparser = "=0.261.0"      # the pre-compile scan; the version wasmtime 50.0.1 resolves
 wasm-encoder = "=0.261.0"    # same wasm-tools release as wasmparser
 wasm-smith = "=0.261.0"      # dev-dependency: random valid modules (same wasm-tools release)

@@ -41,7 +41,7 @@ egui-wgpu = "=0.37.0"
 libm = "=0.2.16"
 
 # #164 KP-070 additions (web engine pins).
-wasmi = { version = "=2.0.2", default-features = false, features = ["std", "validate", "auto-dispatch", "deterministic"] }
+wasmi = { version = "=2.0.3", default-features = false, features = ["std", "validate", "auto-dispatch", "deterministic"] }
 wasmparser = "=0.261.0"
 wasm-encoder = "=0.261.0"
 wasm-smith = "=0.261.0"

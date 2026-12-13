@@ -20,7 +20,7 @@ lua = ["dep:mlua", "dep:libm"]
 # file watcher hot reload uses.
 wasmtime = ["dep:wasmtime", "dep:wat", "dep:notify"]
 # The web Wasm backend (`wasm::wasmi::WasmiBackend`, #174 KP-080): the same
-# instrumented rules module run by wasmi 2.0.2.
+# instrumented rules module run by wasmi 2.0.3.
 wasmi = ["dep:wasmi"]
 
 [dependencies]
