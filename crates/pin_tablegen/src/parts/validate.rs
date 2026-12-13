@@ -775,8 +775,23 @@ impl<'a> Ctx<'a> {
             };
             let samples = densify(&samples, PASS_SAMPLE_M);
             let (half, drop) = footprint(def.kind, def.gauge, &def.id, &parts);
+            // Only an entirely recessed run with room for the largest
+            // declared ball can pass below a wall. Check the actual top
+            // of the guide too, not just its centreline. A run crossing
+            // z=0 is still subject to the normal overflight test.
+            let mut top = samples.iter().map(|p| p.z).fold(f64::NEG_INFINITY, max_f64) + d + drop;
+            if top <= HEIGHT_SLACK_M
+                && let Some(vi) = self.visual(&def.id)
+            {
+                for p in world_points(&self.scene.meshes[vi]) {
+                    top = max_f64(top, p.z);
+                }
+            }
             let blocks = Blocks::new(&samples, half);
             for w in &walls {
+                if def.layer > 0 && w.above(top) {
+                    continue;
+                }
                 let Some(lowest) = blocks.lowest_over(w, half, &mut budget) else {
                     self.over_budget(&def.id, TABLE_FILE, format!("splines[{i}]"));
                     return;
@@ -798,7 +813,16 @@ impl<'a> Ctx<'a> {
                 continue;
             }
             let tris = world_tris(m);
+            let top = tris
+                .iter()
+                .flatten()
+                .map(|p| p.z)
+                .fold(f64::NEG_INFINITY, max_f64)
+                + d;
             for w in &walls {
+                if w.above(top) {
+                    continue;
+                }
                 let cost = (tris.len() as u64).saturating_mul(w.segments.len() as u64);
                 if cost > budget {
                     let glb = self.glb.clone();
@@ -1039,11 +1063,16 @@ struct Wall {
     name: String,
     segments: Vec<(DVec2, DVec2)>,
     top: f64,
+    bottom: f64,
     lo: DVec2,
     hi: DVec2,
 }
 
 impl Wall {
+    fn above(&self, top: f64) -> bool {
+        top.is_finite() && top <= min_f64(0.0, self.bottom) + HEIGHT_SLACK_M
+    }
+
     fn new(m: &MeshData) -> Option<Wall> {
         let tris = world_tris(m);
         if tris.is_empty() {
@@ -1051,6 +1080,7 @@ impl Wall {
         }
         let mut segments = Vec::with_capacity(tris.len());
         let mut top = f64::NEG_INFINITY;
+        let mut bottom = f64::INFINITY;
         let (mut lo, mut hi) = (DVec2::splat(f64::INFINITY), DVec2::splat(f64::NEG_INFINITY));
         for t in &tris {
             let p = t.map(|v| v.truncate());
@@ -1065,6 +1095,7 @@ impl Wall {
             segments.push(longest);
             for v in t {
                 top = max_f64(top, v.z);
+                bottom = min_f64(bottom, v.z);
                 lo = vmin2(lo, v.truncate());
                 hi = vmax2(hi, v.truncate());
             }
@@ -1073,6 +1104,7 @@ impl Wall {
             name: m.name.clone(),
             segments,
             top,
+            bottom,
             lo,
             hi,
         })

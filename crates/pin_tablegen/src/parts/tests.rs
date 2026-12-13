@@ -2318,3 +2318,26 @@ fn hostile_standup_mechs_are_gen_errors_naming_the_entry() {
     assert_eq!(e.element, format!("mechs[{i}]"));
     assert!(e.message.contains("`shape`"), "{e}");
 }
+
+/// A negative lowest vertex alone does not establish underpass clearance.
+/// Check the entire span and include the declared ball and tube radius.
+#[test]
+fn req_vis_006_recessed_passage_needs_headroom_across_the_whole_run() {
+    let mut l = crossing("underpass", -44.0, Some(56.0));
+    shift(&mut l.scene, "decks[0]", true, [0.0, 0.0, -0.1]);
+    let report = validate_visuals(&l.table, &l.scene);
+    assert!(report.is_ok(), "{report:?}");
+    for dz in [0.018, 0.048] {
+        let mut scene = l.scene.clone();
+        shift(&mut scene, "decks[0]", false, [0.0, 0.0, dz]);
+        assert_eq!(
+            names(&validate_visuals(&l.table, &scene)),
+            vec![(VisualRule::DrawnPassThrough, "decks[0]".to_owned())]
+        );
+    }
+    let close = crossing("underpass_shallow_wire", -28.0, None);
+    assert_eq!(
+        names(&validate_visuals(&close.table, &close.scene)),
+        vec![(VisualRule::DrawnPassThrough, "kit_ramp".to_owned())]
+    );
+}

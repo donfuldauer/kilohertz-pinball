@@ -174,3 +174,87 @@ fn generations_launch_drain_restart_and_award_with_identical_wasm_play() {
         .join()
         .unwrap();
 }
+
+/// Both balls start directly above the same point of the lower playfield.
+/// They pass each other at different heights, with neither crossover nor a
+/// snag at the diagonal of the two triangles supporting the lower ball.
+#[test]
+fn recessed_window_rolls_against_the_main_pitch_on_its_own_layer() {
+    std::thread::Builder::new()
+        .stack_size(16 * 1024 * 1024)
+        .spawn(|| {
+            use pin_core::schema::table::TableManifest;
+            let base = TableManifest::from_toml_str(
+                r#"
+schema_version = 1
+[meta]
+id = "incline"
+name = "Incline"
+author = "Test"
+version = "1"
+script_entry = "rules.lua"
+playfield_mesh = "playfield.glb"
+players_max = 1
+pitch_deg = 6.5
+[balls]
+profiles = ["standard_steel"]
+[cabinet_switches]
+left_flipper = 1
+right_flipper = 2
+left_upper = 3
+right_upper = 4
+action = 5
+start = 6
+launch = 7
+tilt = 8
+"#,
+            )
+            .unwrap();
+            let layout = pin_tablegen::layout::parse_layout(
+                r#"
+schema_version = 1
+[playfield]
+width = 514.0
+length = 1070.0
+wall_height = 90.0
+[[decks]]
+layer = 1
+z = -44.0
+window = true
+slope_y = -0.17
+outline = [[82.0, 270.0], [410.0, 270.0], [410.0, 830.0], [82.0, 830.0]]
+material = "wood"
+"#,
+            )
+            .unwrap();
+            let generated = pin_tablegen::generate(&layout, &base).unwrap();
+            let dir = std::env::temp_dir().join(format!("incline-{}", std::process::id()));
+            fs::create_dir_all(&dir).unwrap();
+            pin_tablegen::write_bundle(&generated, &dir).unwrap();
+            fs::write(dir.join("rules.lua"), "function on_tick() end").unwrap();
+            let mut s = Simulation::load(&dir, SimConfig::default()).unwrap();
+            let upper = s
+                .spawn_ball("standard_steel", [0.246, 0.5, 0.0135], [0.; 3])
+                .unwrap();
+            let lower = s
+                .spawn_ball_on_layer("standard_steel", 1, [0.246, 0.5, -0.0694], [0.; 3])
+                .unwrap();
+            for _ in 0..8 {
+                s.advance(100);
+                let u = s.ball(upper).unwrap();
+                let l = s.ball(lower).unwrap();
+                let [_, y, z] = l.position_m;
+                assert_eq!((u.layer, l.layer), (0, 1));
+                assert!(u.velocity_m_s[1] < 0.0 && l.velocity_m_s[1] > 0.0);
+                assert!((u.position_m[2] - 0.0135).abs() < 1e-4);
+                let normal_distance = (z + 0.044 + 0.17 * (y - 0.270)) * 0.98585585;
+                assert!((normal_distance - 0.0135).abs() < 1e-4, "{l:?}");
+            }
+            assert!(s.ball(lower).unwrap().position_m[1] > 0.58);
+            assert!(s.ball(upper).unwrap().position_m[1] < 0.35);
+            fs::remove_dir_all(dir).unwrap();
+        })
+        .unwrap()
+        .join()
+        .unwrap();
+}

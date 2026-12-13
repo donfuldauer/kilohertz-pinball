@@ -349,11 +349,13 @@ impl Simulation {
     }
 }
 
-/// The playfield wall height of the bundle's `layout.toml`, m.
-fn layout_wall_height(vfs: &Vfs) -> Result<f32, SimError> {
+/// Per-layer guide heights, m. A window layer leaves 2 mm between the
+/// highest end of a vertical guide and the underside of the upper field,
+/// matching the visible ribbon in pin_tablegen.
+fn guide_heights(vfs: &Vfs) -> Result<[f32; 8], SimError> {
     const LAYOUT: &str = "layout.toml";
     if !vfs.exists(LAYOUT) {
-        return Ok(DEFAULT_WALL_HEIGHT_MM * 1.0e-3);
+        return Ok([DEFAULT_WALL_HEIGHT_MM * 1.0e-3; 8]);
     }
     let bytes = vfs.read(LAYOUT)?;
     let text = String::from_utf8(bytes).map_err(|e| build_err(format!("{LAYOUT}: {e}")))?;
@@ -365,7 +367,17 @@ fn layout_wall_height(vfs: &Vfs) -> Result<f32, SimError> {
             "{LAYOUT}: playfield.wall_height {h} must be positive"
         )));
     }
-    Ok(h * 1.0e-3)
+    let mut heights = [h; 8];
+    for d in layout.decks.iter().filter(|d| d.window) {
+        if !(1..=7).contains(&d.layer) || !d.z.is_finite() || d.z > -30.0 {
+            return Err(build_err(format!(
+                "{LAYOUT}: invalid window layer or depth"
+            )));
+        }
+        let height = &mut heights[usize::from(d.layer)];
+        *height = pin_core::fmath::min_f32(*height, -d.z - 2.0);
+    }
+    Ok(heights.map(|mm| mm * 1.0e-3))
 }
 
 /// The glass underside height of the bundle's optional `glass.toml`, m
@@ -670,7 +682,7 @@ impl Simulation {
         let table_hash = bundle_hash(vfs)?;
         let table = load_table(vfs)?;
         let scene = load_gltf(vfs, &table.manifest.meta.playfield_mesh)?;
-        let wall_height = layout_wall_height(vfs)?;
+        let guide_heights = guide_heights(vfs)?;
         let glass_m = glass_height_m(vfs)?;
         let mut bounds = Bounds::new();
 
@@ -739,7 +751,7 @@ impl Simulation {
             .map_err(|e| build_err(format!("spline {}: {e}", s.name)))?;
             match s.kind {
                 SplineKind::Guide => {
-                    let g = GuideCurve::new(spline, wall_height)
+                    let g = GuideCurve::new(spline, guide_heights[usize::from(s.layer)])
                         .map_err(|e| build_err(format!("guide {}: {e}", s.name)))?;
                     reject_backbox_overlap(backbox_mask, layers::layer_bit(s.layer), || {
                         format!("guide {:?}", s.name)
