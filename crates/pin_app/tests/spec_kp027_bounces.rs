@@ -229,3 +229,42 @@ fn bot_games_are_deterministic() {
     assert_eq!(a.bounce_d, b.bounce_d);
     assert_eq!(a.flipper_d, b.flipper_d);
 }
+
+/// A kick at the tick boundary accelerates the bat before the collision.
+/// Check the contact pose using known travel on each side of the impact,
+/// in both directions and for a tick ending against a stop.
+#[test]
+fn contact_pose_respects_drive_impulse_recoil_and_end_stop() {
+    use pin_core::snapshot::FlipperState;
+    let g = TableGeom::of(Shipped::Greybox);
+    for bat in &g.bats {
+        let sweep = bat.cfg.sweep_angle_deg.to_radians();
+        let side = sweep.signum();
+        let start = FlipperState {
+            angle_rad: side * 0.5,
+            angular_velocity_rad_s: side * 80.0,
+            ..FlipperState::default()
+        };
+        // Drive changes 80 to 100 rad/s. After 0.75 ms the bat hits
+        // a ball and recoils at 10 rad/s for the remaining 0.25 ms.
+        let contact = start.angle_rad + side * 100.0 * 0.00075;
+        let end = FlipperState {
+            angle_rad: contact - side * 10.0 * 0.00025,
+            angular_velocity_rad_s: -side * 10.0,
+            ..start
+        };
+        let st = games::bat_at(bat, &start, &end, 0.75);
+        assert!((st.angle_rad - contact).abs() < 1e-6);
+
+        let arriving = FlipperState {
+            angle_rad: sweep - side * 0.08,
+            ..start
+        };
+        let stop = FlipperState {
+            angle_rad: sweep,
+            ..end
+        };
+        let st = games::bat_at(bat, &arriving, &stop, 0.75);
+        assert!((st.angle_rad - (sweep - side * 0.02)).abs() < 1e-6);
+    }
+}

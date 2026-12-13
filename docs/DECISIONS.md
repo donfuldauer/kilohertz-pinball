@@ -18052,3 +18052,27 @@ escapes and real cradled shots making the ramp at 25.64 and 30.22 degrees.
 
 **Alternatives.** Removing the guide would open the lower path. Extending the
 upper deck would change the release point and the timing of the drop.
+
+## #108 / #277 — Resolve the bat at the impulse instant
+
+The previous KP-027 detector extrapolated the initial snapshot velocity
+through the tick. That velocity precedes the drive impulse. In Grey Box
+game 1 at tick 51999 the previous left bat snapshot was 0.55284 rad at
+97.67 rad/s. The ball trajectory puts the hit 0.881 ms into the tick.
+The bat ended at 0.65257 rad, recoiling at −12.22 rad/s. Extrapolating
+from the initial snapshot missed the drawn bat by 1.147 mm.
+
+For a bat clear of the stops, trace the constant post-contact velocity
+backward from the tick-end angle over the remaining travel time. On a
+tick arriving at a stop the surface is speed-limited to reach it at the
+boundary and the final velocity includes the stop reaction. Interpolate
+the observed sweep in that case. Keep the original ball-derived instant,
+mesh distance test, all exclusions, 1 mm bound, sample counts and
+perturbation tests. The independent synthetic case checks the pose after
+a drive impulse, subsequent recoil, and a stroke ending at the stop.
+
+A paired 21-game comparison on the same pre-discharge-fix Grey Box
+observed 1,676,855 ticks, 9,211 impulses, 5,899 bounces and 2,420
+flipper contacts with both estimators. Flipper misses fell from 43
+(max 1.839 mm) to zero (max 0.140 mm, p99 0.047 mm). Both still flagged
+the original wall overlap in game 20, handled separately above.

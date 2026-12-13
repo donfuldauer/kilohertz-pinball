@@ -322,10 +322,13 @@ pub fn lerp_slots(s0: &FrameStateSnapshot, s1: &FrameStateSnapshot, f: f64) -> F
     s
 }
 
-/// The flipper state of bat `b` at the tick fraction `f`: the tick-end
-/// states at `f = 0` and `f = 1`; inside the tick the start state advanced
-/// by its published angular velocity (clamped to the stroke) and the
-/// zipper offset interpolated.
+/// Recover the bat pose at the impulse without using the measured gap.
+/// The start snapshot precedes this tick's drive impulse. For a free bat
+/// the final angular velocity is the speed *after* ball contact, constant
+/// between the impact and the tick boundary. Trace that leg backwards.
+/// When the bat arrives at a stop the solver limits the surface speed to
+/// reach it exactly at the boundary, then publishes the rebound velocity.
+/// Use the swept angle in that case. Zipper travel is linear throughout.
 pub fn bat_at(b: &Bat, f0: &FlipperState, f1: &FlipperState, f: f64) -> FlipperState {
     if f <= 0.0 {
         return *f0;
@@ -335,7 +338,12 @@ pub fn bat_at(b: &Bat, f0: &FlipperState, f1: &FlipperState, f: f64) -> FlipperS
     }
     let mut st = lerp_state(f0, f1, f);
     let sweep = f64::from(b.cfg.sweep_angle_deg).to_radians();
-    let a = f64::from(f0.angle_rad) + f64::from(f0.angular_velocity_rad_s) * f * DT;
+    let end = f64::from(f1.angle_rad);
+    // The snapshot stores radians in f32, the reference uses f64.
+    if end == 0.0 || (sweep - end).abs() <= f64::from(f32::EPSILON) {
+        return st;
+    }
+    let a = end - f64::from(f1.angular_velocity_rad_s) * (1.0 - f) * DT;
     st.angle_rad = a.clamp(sweep.min(0.0), sweep.max(0.0)) as f32;
     st
 }
@@ -604,11 +612,8 @@ fn analyse(
         if b.0 < a.0 { b } else { a }
     };
     let other_eff = other.0;
-    // Bats in reach: the drawn bat posed by the flipper state at the
-    // instant (the tick-end state for a clamped end; inside the tick the
-    // start state advanced by its published angular velocity, clamped to
-    // the stroke: an impact changes the bat's speed inside the tick, so the
-    // end state is not the state at the impact).
+    // Pose each bat independently at the impulse time inferred from
+    // the ball trajectory. Never select a time by proximity to the mesh.
     let mut bat: Option<(usize, f64)> = None;
     for (bi, b) in g.bats.iter().enumerate() {
         if b.cfg.collision_layer != b1.layer {
