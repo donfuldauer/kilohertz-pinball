@@ -1394,23 +1394,99 @@ fn engine_shell_pins_are_the_s10_pins_req_web_024() {
             "jsc",
             "327409@main",
             "c21a415deebd6e3eb867037d4ca290b9dd21bec12cc9c71f13403da7d8d042f0",
+            "34718105",
+            "linux-x86_64",
         ),
         (
             "sm160",
             "160.0.1",
             "b547d9ed0bc564ba4387a32cc09aa7aa490c4bdc32998a807c38d36a8078ad69",
+            "18259420",
+            "linux-x86_64",
         ),
         (
             "sm153",
             "153.7.0esr",
             "b453f9a0cf38a7d5087d51710b9d260effff11d09b7a89282897de7f06440f5c",
+            "18200225",
+            "linux-x86_64",
+        ),
+        (
+            "sm160",
+            "160.0.1",
+            "1c2bd0e53de20a391f0ae9f9163f79479c441fe6c464a45ebe3244c7080a4ddb",
+            "16657960",
+            "linux-aarch64",
+        ),
+        (
+            "sm153",
+            "153.7.0esr",
+            "b0731ae3f67000a0f8a3c3126de0126274b1aa33dfee4e20055d41b5192612a2",
+            "16555554",
+            "linux-aarch64",
         ),
     ];
     assert_eq!(rows.len(), want.len(), "engines.lock rows: {rows:?}");
-    for (row, (name, ver, sha)) in rows.iter().zip(want) {
-        assert_eq!(row.len(), 8, "{row:?}");
-        assert_eq!((row[0], row[1], row[2]), (name, ver, sha));
+    for (row, (name, ver, sha, bytes, host)) in rows.iter().zip(want) {
+        assert_eq!(row.len(), 9, "{row:?}");
+        assert_eq!(
+            (row[0], row[1], row[2], row[3], row[8]),
+            (name, ver, sha, bytes, host)
+        );
         assert!(row[4].starts_with("https://") && row[5].starts_with("https://"));
+        if name.starts_with("sm") {
+            let base = format!("https://archive.mozilla.org/pub/firefox/releases/{ver}");
+            assert_eq!(row[6], format!("jsshell/jsshell-{host}.zip"));
+            assert_eq!(row[4], format!("{base}/{}", row[6]));
+            assert_eq!(row[5], format!("{base}/SHA256SUMS"));
+            assert_eq!(row[7], "sm");
+        }
+    }
+}
+
+/// KP-184 (#431), REQ-WEB-024: the native ARM64 leg exercises all SpiderMonkey
+/// tiers on the same Linux artifact as x86_64. Each leg keeps its own results.
+#[test]
+fn engine_matrix_runs_native_linux_arm64_and_x86_64_req_web_024() {
+    let source = text();
+    let root = root_of(&source);
+    let job = &root["jobs"]["web-engines"];
+    assert_eq!(job["strategy"]["fail-fast"].as_bool(), Some(false));
+    let arch = &job["strategy"]["matrix"]["arch"];
+    assert_eq!(arch.as_vec().unwrap().len(), 2);
+    assert_eq!(arch[0].as_str(), Some("x86_64"));
+    assert_eq!(arch[1].as_str(), Some("aarch64"));
+    assert!(job["strategy"]["matrix"]["exclude"].is_badvalue());
+    assert_eq!(
+        job["runs-on"].as_str(),
+        Some("${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}")
+    );
+    let steps = steps_of(&root, "web-engines");
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["with"]["name"].as_str() == Some("web-engines-summary-${{ matrix.arch }}"))
+    );
+    assert!(steps.iter().any(|s| {
+        s["if"].as_str() == Some("matrix.arch == 'aarch64'")
+            && s["run"].as_str().is_some_and(|cmd| {
+                cmd.contains("scripts/web/tools.lock")
+                    && cmd.contains("cargo install --locked")
+                    && cmd.contains("wasm-tools")
+            })
+    }));
+    let script = std::fs::read_to_string(repo_root().join("scripts/web/run_engines.sh")).unwrap();
+    assert!(script.contains("Linux:aarch64 | Linux:arm64)"));
+    assert!(script.contains("if ($9 == host) print"));
+    let arm = script
+        .split_once("platform=linux-aarch64")
+        .unwrap()
+        .1
+        .split_once(";;")
+        .unwrap()
+        .0;
+    for tier in ENGINE_TIERS {
+        assert_eq!(arm.contains(tier), !tier.starts_with("jsc:"), "{tier}");
     }
 }
 
@@ -1667,8 +1743,8 @@ fn mutation_needs_are_detected() {
     let t = text();
     let m = mutate(
         &t,
-        "  web-engines:\n    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)\n    needs: [changes, web-build]",
-        "  web-engines:\n    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)\n    needs: [changes]",
+        "  web-engines:\n    name: web-engines (${{ matrix.arch }})\n    needs: [changes, web-build]",
+        "  web-engines:\n    name: web-engines (${{ matrix.arch }})\n    needs: [changes]",
     );
     assert!(check_needs(&m).is_err());
 }

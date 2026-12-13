@@ -2,7 +2,7 @@
 # shellcheck source-path=SCRIPTDIR
 # JavaScriptCore and SpiderMonkey parity of the browser engine module (#184 KP-090; D43 parity
 # promise, REQ-WEB-024 Gate A4, REQ-WEB-002, REQ-WEB-003): the web artifact's own pin_web.js and
-# pin_web_bg.wasm, run in the pinned x86_64 engine shells, must give the committed goldens and the
+# pin_web_bg.wasm, run in the pinned native Linux engine shells, must give the committed goldens and the
 # native reference lines. Ported from spike S10's run_engines.sh (history only); #365 KP-157 added
 # the per-tick budget units (adv) and the JavaScriptCore interpreter tiers. What of the spike is
 # not here, and why: docs/DECISIONS.md "#184 KP-090 — web-engines subset" and the "#365 KP-157"
@@ -13,7 +13,7 @@
 #                                          [--only LIST] [--lock FILE]
 #        sh scripts/web/run_engines.sh --help
 #   fetch           download the shells of engines.lock (JavaScriptCore 327409@main, SpiderMonkey
-#                   160.0.1 and 153.7.0esr, linux-x86_64) into <tools>/engines/dl/<name>/, accept
+#                   160.0.1 and 153.7.0esr, JSC on x86_64 only) into <tools>/engines/dl/<name>/, accept
 #                   each zip only when its sha256 AND size equal the pin AND the publisher's
 #                   checksum file lists the same sha256, extract it into a fresh directory, move
 #                   that to <tools>/engines/<name>/, and smoke-run `-e 'print(1)'`. Prints
@@ -43,7 +43,7 @@
 #   --tools DIR     tools root (default $KHZ_WEB_TOOLS, else <repo>/target/web-tools); the shells
 #                   live in <tools>/engines, wasm-tools (micro.wat and the adv mixes' WAT -> wasm) in
 #                   <tools>/cargo/bin (sh scripts/web/fetch_tools.sh) or on PATH
-#   --engines LIST  space-separated engine:tier list (default: $ENGINES, else "v8:default
+#   --engines LIST  space-separated engine:tier list (default: $ENGINES, else omit jsc on ARM64 from "v8:default
 #                   jsc:default jsc:bbq jsc:omg sm160:default sm160:baseline sm160:ion
 #                   sm153:default sm153:baseline sm153:ion jsc:ipint jsc:nojit"); v8 = Node, the
 #                   control
@@ -60,7 +60,7 @@
 #      NOJIT_SIM          sim cases of jsc:nojit (default "replay_table_lua apex_circuit_bot60_lua
 #                         apex_circuit_bot60_wasm sky_deck_mb8_lua")
 # Exit codes: 0 every unit passed (run) / every shell verified (fetch); 1 failure; 2 usage;
-# 3 unsupported host (the shells are linux-x86_64 builds).
+# 3 unsupported host (shells are available on Linux x86_64 and aarch64).
 set -u
 here=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
 . "$here/lib.sh"
@@ -84,39 +84,50 @@ lock=$here/engines/engines.lock
 pkg=$repo/target/web/dist/webgpu
 out=$repo/target/web-engines
 engines=${ENGINES:-"v8:default jsc:default jsc:bbq jsc:omg sm160:default sm160:baseline sm160:ion sm153:default sm153:baseline sm153:ion jsc:ipint jsc:nojit"}
+# The engine jobs consume the Linux artifact. Their hosts differ from the
+# build hosts supported by khz_require_platform (no macOS, plus ARM Linux).
+case "$(uname -s):$(uname -m)" in
+  Linux:x86_64 | Linux:amd64) platform=linux-x86_64 ;;
+  Linux:aarch64 | Linux:arm64)
+    platform=linux-aarch64
+    engines=${ENGINES:-"v8:default sm160:default sm160:baseline sm160:ion sm153:default sm153:baseline sm153:ion"}
+    ;;
+  *) khz_die "the engine shells require Linux x86_64 or aarch64" 3 ;;
+esac
 only="sim corpus selftest micro adv"
 nojit_sim=${NOJIT_SIM:-"replay_table_lua apex_circuit_bot60_lua apex_circuit_bot60_wasm sky_deck_mb8_lua"}
 while [ $# -gt 0 ]; do
   case $1 in
     --tools) [ $# -ge 2 ] || khz_die "--tools needs a directory" 2; tools=$2; shift 2 ;;
     --lock) [ $# -ge 2 ] || khz_die "--lock needs a file" 2; lock=$2; shift 2 ;;
-    --pkg) [ $# -ge 2 ] && [ "$what" = run ] || khz_die "--pkg needs a directory (run only)" 2; pkg=$2; shift 2 ;;
-    --out) [ $# -ge 2 ] && [ "$what" = run ] || khz_die "--out needs a directory (run only)" 2; out=$2; shift 2 ;;
-    --engines) [ $# -ge 2 ] && [ "$what" = run ] || khz_die "--engines needs a list (run only)" 2; engines=$2; shift 2 ;;
-    --only) [ $# -ge 2 ] && [ "$what" = run ] || khz_die "--only needs a list (run only)" 2; only=$2; shift 2 ;;
+    --pkg) { [ $# -ge 2 ] && [ "$what" = run ]; } || khz_die "--pkg needs a directory (run only)" 2; pkg=$2; shift 2 ;;
+    --out) { [ $# -ge 2 ] && [ "$what" = run ]; } || khz_die "--out needs a directory (run only)" 2; out=$2; shift 2 ;;
+    --engines) { [ $# -ge 2 ] && [ "$what" = run ]; } || khz_die "--engines needs a list (run only)" 2; engines=$2; shift 2 ;;
+    --only) { [ $# -ge 2 ] && [ "$what" = run ]; } || khz_die "--only needs a list (run only)" 2; only=$2; shift 2 ;;
     *) usage >&2; exit 2 ;;
   esac
 done
 
-platform=$(khz_require_platform)
-[ "$platform" = linux-x86_64 ] || khz_die "the engine shells of engines.lock are linux-x86_64 builds; this host is $platform" 3
 [ -f "$lock" ] || khz_die "no pin file: $lock" 2
 mkdir -p "$tools/engines" || khz_die "cannot create $tools/engines"
 tools=$(khz_abs_dir "$tools") || khz_die "bad tools directory"
 eng=$tools/engines
 
-# The pins: "name version sha256 bytes url checksum_url checksum_entry kind", validated.
-pins=$(awk '
+# The pins: "name version sha256 bytes url checksum_url checksum_entry kind host", validated and filtered.
+pins=$(awk -v host="$platform" '
   /^[ \t]*#/ || /^[ \t]*$/ { next }
   {
-    if (NF != 8) { printf "engines.lock line %d: expected 8 columns, got %d\n", NR, NF > "/dev/stderr"; bad = 1; next }
+    if (NF != 9) { printf "engines.lock line %d: expected 9 columns, got %d\n", NR, NF > "/dev/stderr"; bad = 1; next }
     if ($3 !~ /^[0-9a-f]+$/ || length($3) != 64) { printf "engines.lock line %d: bad sha256\n", NR > "/dev/stderr"; bad = 1 }
     if ($4 !~ /^[0-9]+$/) { printf "engines.lock line %d: bad size\n", NR > "/dev/stderr"; bad = 1 }
     if ($5 !~ /^https:\/\// || $6 !~ /^https:\/\//) { printf "engines.lock line %d: https only\n", NR > "/dev/stderr"; bad = 1 }
     if ($8 != "jsc" && $8 != "sm") { printf "engines.lock line %d: kind must be jsc or sm\n", NR > "/dev/stderr"; bad = 1 }
-    print
+    if ($9 != "linux-x86_64" && $9 != "linux-aarch64") { printf "engines.lock line %d: unsupported host\n", NR > "/dev/stderr"; bad = 1 }
+    if ($9 == host) print $1, $2, $3, $4, $5, $6, $7, $8
   }
   END { exit bad }' "$lock") || khz_die "malformed pin file $lock" 2
+
+[ -n "$pins" ] || khz_die "no engine pins for $platform in $lock" 2
 
 # shell_bin NAME KIND: the shell's launcher path.
 shell_bin() {
@@ -193,7 +204,7 @@ fi
 command -v node > /dev/null 2>&1 || khz_die "node is needed (Node 22)"
 command -v python3 > /dev/null 2>&1 || khz_die "python3 is needed (zip corpus, micro-test)"
 pkg=$(khz_abs_dir "$pkg") || khz_die "no web artifact directory: $pkg" 2
-[ -f "$pkg/pin_web.js" ] && [ -f "$pkg/pin_web_bg.wasm" ] || khz_die "no pin_web.js / pin_web_bg.wasm in $pkg"
+{ [ -f "$pkg/pin_web.js" ] && [ -f "$pkg/pin_web_bg.wasm" ]; } || khz_die "no pin_web.js / pin_web_bg.wasm in $pkg"
 for et in $engines; do
   e=${et%%:*}
   case $e in
@@ -201,7 +212,10 @@ for et in $engines; do
     *)
       kind=$(echo "$pins" | awk -v n="$e" '$1 == n { print $8 }')
       [ -n "$kind" ] || khz_die "engine $e is not in $lock" 2
-      [ -f "$eng/$e.sha256" ] && [ -x "$(shell_bin "$e" "$kind")" ] || khz_die "shell $e not fetched: sh scripts/web/run_engines.sh fetch"
+      sha=$(echo "$pins" | awk -v n="$e" '$1 == n { print $3 }')
+      if [ ! -f "$eng/$e.sha256" ] || [ "$(cat "$eng/$e.sha256")" != "$sha" ] || [ ! -x "$(shell_bin "$e" "$kind")" ]; then
+        khz_die "shell $e not fetched for $platform: sh scripts/web/run_engines.sh fetch"
+      fi
       ;;
   esac
 done
@@ -226,8 +240,8 @@ wasm_tools() {
 }
 
 # Native helpers: the fixture writer (bundles and recordings; it replays nothing), the probe
-# reference lines and the per-tick budget cases' reference replays (Linux x86_64 native, the
-# reference platform of the committed goldens).
+# reference lines and the per-tick budget cases' reference replays (native on each host,
+# compared with the same committed goldens).
 if [ ! -x "$bin/pin_web_fixtures" ] || [ ! -x "$bin/pin_web_probes" ] || [ ! -x "$bin/pin_web_headless" ]; then
   echo "build pin_web_fixtures, pin_web_probes and pin_web_headless (native release)"
   (cd "$repo" && cargo build --release -p pin_web --bin pin_web_fixtures --bin pin_web_probes --bin pin_web_headless) || khz_die "cargo build of the native helpers failed"

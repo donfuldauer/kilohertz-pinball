@@ -499,7 +499,7 @@ gated. Safari through `safaridriver` belongs to the `web-safari-firefox` job (W2
 which uses the Linux artifact.
 
 **Engine shells (`web-engines`; REQ-WEB-024).** `scripts/web/run_engines.sh` runs the web
-artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned x86_64 shells
+artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned Linux shells
 (`scripts/web/engines/engines.lock`): JavaScriptCore of the WebKitGTK JSC CLI bundle, WebKit trunk
 **327409@main** (tiers default, `bbq`, `omg`, and the interpreter tiers `ipint`, the in-place Wasm
 interpreter alone, and `nojit`, no JIT at all), SpiderMonkey jsshell **160.0.1** and **153.7.0esr**
@@ -519,6 +519,15 @@ build is gone and the cache is cold, `fetch` fails and the pin moves to a newer 
 ported, and why, is in DECISIONS "#184 KP-090 — web-engines subset" and the "#365 KP-157"
 entries (op-level probes, EH variants and separate probe units covered elsewhere; aarch64
 SpiderMonkey under qemu not ported).
+
+The Linux ARM64 leg (#431) runs natively on `ubuntu-24.04-arm` using the Linux x86_64
+web artifact. It runs both SpiderMonkey releases at all three tiers and Node as the
+control (245 units). JavaScriptCore runs only on x86_64. The shells are selected by the
+host column of `engines.lock`. This leg needs only the native `wasm-tools` CLI from
+`tools.lock` for WAT conversion. To run locally with the Linux web artifact and Node 22,
+install `wasm-tools` at that version with `cargo install --locked`, then run
+`sh scripts/web/run_engines.sh fetch` and `PAR=2 sh scripts/web/run_engines.sh run`.
+The full web build's host requirements are unchanged.
 
 ## CI
 
@@ -578,7 +587,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `web.yml` `web-build` | web paths | Linux x86_64 (REQ-WEB-026, -011, -012): rustc 1.97.0 with `wasm32-unknown-unknown`, Node 22.23.5, `target/web-tools` cached by `hashFiles('scripts/web/tools.lock')`, `fetch_tools.sh`, `build_web.sh --artifact both`, `check_module.sh` (`--webgpu`, `--webgl`), `size_report.sh` budgets. Artifact `web-dist-linux` (`target/web/dist` with `SHA256SUMS`, and `dist.log`). |
 | `web.yml` `web-build-macos` | arm64 (`macos-15`): web-path PRs, web-path pushes to `main`, dispatch. Intel (`macos-26-intel`): web-path pushes to `main`, the weekly schedule, dispatch; never on PRs | REQ-WEB-026, -002, -003: every script through `/bin/sh`; Xcode CLT present, `fetch_tools.sh` (sha256 and smoke lines), `build_web.sh`, `check_module.sh`, Node parity in golden mode (20/20 per artifact, no SKIPPED), `size_report.sh`, then "Module sha256 vs Linux (report)" (`equal`/`different` with both sums in the job summary, a notice or warning, never a failure). Uploads `SHA256SUMS` and the build log. `fail-fast: false`; a leg excluded for the event does not exist (not failed). |
 | `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
-| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary`). |
+| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary-x86_64` and `web-engines-summary-aarch64`). |
 | `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow, `docs/DECISIONS.md` or `docs/HUMAN_QUEUE.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision and queue files. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.

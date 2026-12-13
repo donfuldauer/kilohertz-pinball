@@ -17352,3 +17352,29 @@ set and the same version in the root manifest and versions.toml.
 
 **Alternatives:** Updating only the top-level dependency selects newer support crates.
 Locking the four crates together keeps this change within the requested patch release.
+
+## #431 KP-184 — SpiderMonkey 160.0.1 on Linux ARM64
+
+**Decision:** Pin [jsshell 160.0.1](https://archive.mozilla.org/pub/firefox/releases/160.0.1/jsshell/jsshell-linux-aarch64.zip) for the native
+ARM64 leg of `web-engines`. The downloaded archive measured 16,657,960 bytes and SHA-256
+`1c2bd0e53de20a391f0ae9f9163f79479c441fe6c464a45ebe3244c7080a4ddb`, matching the
+`jsshell/jsshell-linux-aarch64.zip` entry in the publisher's [SHA256SUMS](https://archive.mozilla.org/pub/firefox/releases/160.0.1/SHA256SUMS).
+
+**Rationale:** This keeps the same browser release across both Linux architectures and
+checks REQ-WEB-024 with the native ARM JIT.
+
+**Alternatives:** Running the ARM binary through qemu-user would add an unpinned sysroot and
+increase runtime by a factor of 13–20 (see #365 KP-157, JavaScriptCore interpreter tiers).
+
+## #431 KP-184 — SpiderMonkey 153.7.0esr on Linux ARM64
+
+**Decision:** Pin [jsshell 153.7.0esr](https://archive.mozilla.org/pub/firefox/releases/153.7.0esr/jsshell/jsshell-linux-aarch64.zip) for the native
+ARM64 leg of `web-engines`. The downloaded archive measured 16,555,554 bytes and SHA-256
+`b0731ae3f67000a0f8a3c3126de0126274b1aa33dfee4e20055d41b5192612a2`, matching the
+`jsshell/jsshell-linux-aarch64.zip` entry in the publisher's [SHA256SUMS](https://archive.mozilla.org/pub/firefox/releases/153.7.0esr/SHA256SUMS).
+
+**Rationale:** This keeps the same browser release across both Linux architectures and
+checks REQ-WEB-024 with the native ARM JIT.
+
+**Alternatives:** Running the ARM binary through qemu-user would add an unpinned sysroot and
+increase runtime by a factor of 13–20 (see #365 KP-157, JavaScriptCore interpreter tiers).

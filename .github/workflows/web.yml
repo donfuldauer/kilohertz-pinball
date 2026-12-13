@@ -13,7 +13,7 @@ name: web
 #                    Linux is reported, not gated.
 #   web-parity       Node: the 20 parity cases per artifact against the committed goldens, the
 #                    corpora and probes, the startup self-test (Linux artifact).
-#   web-engines      JavaScriptCore and SpiderMonkey shells (x86_64, fast tiers) on the Linux
+#   web-engines      SpiderMonkey (x86_64 and aarch64) and JavaScriptCore (x86_64) on the Linux
 #                    artifact: scripts/web/run_engines.sh.
 # Path filter: the `changes` job (DECISIONS.md "#184 KP-090 — path filter"): pull requests and
 # pushes to main run the web jobs only when a file of WEB_PATHS changed (fail closed: any doubt
@@ -382,10 +382,14 @@ jobs:
           done
 
   web-engines:
-    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)
+    name: web-engines (${{ matrix.arch }})
     needs: [changes, web-build]
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -397,7 +401,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: web-native-helpers
+          key: web-native-helpers-${{ matrix.arch }}
 
       - uses: actions/setup-node@v4
         with:
@@ -422,7 +426,17 @@ jobs:
           path: target/web
 
       - name: Fetch and verify the pinned tools (wasm-tools for the micro-test)
+        if: matrix.arch == 'x86_64'
         run: sh scripts/web/fetch_tools.sh
+
+      # ARM consumes the built artifact. Only the native WAT parser is needed.
+      - name: Install the pinned wasm-tools on Linux ARM64
+        if: matrix.arch == 'aarch64'
+        shell: bash
+        run: |
+          version=$(awk '$1 == "wasm-tools" && $2 == "any" && $3 == "cargo" { print $4 }' scripts/web/tools.lock)
+          test -n "$version"
+          cargo install --locked --root target/web-tools/cargo wasm-tools --version "=$version"
 
       - name: Fetch and verify the engine shells
         run: sh scripts/web/run_engines.sh fetch
@@ -445,7 +459,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: web-engines-summary
+          name: web-engines-summary-${{ matrix.arch }}
           path: |
             target/web-engines/summary.md
             target/web-engines/log
