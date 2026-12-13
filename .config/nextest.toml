@@ -37,6 +37,8 @@ filter = '''
   | (package(pin_app) & binary(/gpu|window|render|present/))
   | binary_id(=pin_app::app_menu)
   | binary_id(=pin_app::app_menu_surfaces)
+  | binary_id(=pin_app::kp178_camera_history)
+  | binary_id(=pin_app::spec_kp179_display)
   | binary_id(=pin_app::platform_headless)
   | binary_id(=pin_app::profiler_debug_view)
   | binary_id(=pin_app::spec_kp011_view)
