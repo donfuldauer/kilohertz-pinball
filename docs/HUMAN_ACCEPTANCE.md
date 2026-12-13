@@ -14,7 +14,7 @@ Counts:
 
 - Open queue lines: 10
 - Resolved queue lines: 14
-- Decision entries: 1238
+- Decision entries: 1239
 - Run-log rows: 1405
 
 ## 2. Blocked and open items
@@ -1292,6 +1292,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #124: Physical apron information for every table (docs/DECISIONS.md)
 - #123: Integrated reference table fixtures after #120–123 and #442 (docs/DECISIONS.md)
 - #408 #415: Cabinet lighting for the player view (docs/DECISIONS.md)
+- #442 KP-188: Open the printed floor above the cup (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
