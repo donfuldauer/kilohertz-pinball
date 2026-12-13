@@ -17513,6 +17513,28 @@ up to 16 mm short. A timed debounce could suppress genuine return
 crossings. The scoring issue needs no changes to monitoring thresholds
 or the physical lane.
 
+## #120 — Release slow balls from the left sling guard
+
+**Decision.** Add a bevel 1.98 mm across and 0.25 mm high from the top of
+Sky Deck's left guard towards the sling. Keep the original long contact
+face, the sling, the scoring and the stall detector unchanged.
+
+**Rationale.** In seed 1 Novice game 658 a Glo-Ball settled at (64, 343)
+mm, one radius above the guard endpoint. The detector reported a stall
+at tick 421094. The same initial state with the bevel reached game over
+at 461213 with identical durations for the preceding six balls. Releasing
+the original bank shot and its slow rebound separately put each below
+y 240 mm within 1.7 seconds. All 263 release cases cleared that line
+within 1.832 seconds. In 24 ordinary inlane controls, tick and position
+at the line matched the previous guide. Both profiles also rolled off
+from rest at y 344 mm for x 62 through 66 mm in 0.025 mm steps. All
+322 stationary releases passed y 315 mm within 929 ms.
+
+**Alternatives.** Shortening the long guide along its existing line
+changed the second ball of the same game, well before the recorded
+rebound. A 1.73 mm by 0.30 mm bevel cleared the original shot but a
+nearby steel ball was still on the end after 2.5 seconds.
+
 ## #122 KP-041 — Feature Lab widebody layout and bundle
 
 **Decision** Use the full 584 mm classic widebody playfield. Move the shooter lane and its gate 70 mm right, keep the XL bay and the backbox holes registered to their existing safety zones, and fit a mirrored sling plus two outlane drains above the lower bays. Give the outer wall the glass height and the rolling guides a 35 mm height. The shared backbox bundle builder now carries the optional cabinet file through its regular-file checks. Scope includes the glass comment, builder, Feature Lab support helpers and bundle fixture since the old build example has been replaced.
