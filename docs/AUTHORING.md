@@ -421,3 +421,89 @@ At elapsed layer time `t` in milliseconds, frame selection is the integer floor 
   track consumes 384,000 decoded bytes per second. Allow for other effects within the
   web 64 MiB audio budget. The web archive limits in “Rules modules” still apply.
   A browser may wait for the first user gesture before starting sound.
+
+## Choosing a generation
+
+Start from the machine whose controls and score presentation fit your game. The
+original examples in `tables/generations/` use ordinary bundle data. The renderer
+composes the historical readouts on an LCD surface behind the glass. These are
+behavioral models of display, sound and lamp response. They do not run board ROMs.
+
+| Example | What to try | Display layer and audio profile |
+| --- | --- | --- |
+| Penny Fair | Plunge through the pin field. Vary the plunge or nudge to reach the 10, 25 and 50 point channels. There are no bats. | Printed `tally`, `em` and a mechanical click |
+| Bell Garden | Light all three pop bumpers for a 500 point bonus. | `reels`, `em` and a struck chime |
+| Solar Relay | Complete the drop bank to reset it and raise the multiplier to a maximum of 5×. | Red `seven_segment`, `dmd` and beeps |
+| Night Post | Follow the three stops in order for a 25,000 point delivery. A broken route starts again at the depot. | Amber `alphanumeric`, `dmd` and short samples |
+
+For later generations, open `tables/apex_circuit` or `tables/feature_lab` for a
+dot-matrix score display, or `tables/sky_deck` for a full-color LCD. Grey Box is
+the separate calibration fixture.
+
+In the player, choose the title from the table list. Press **1** to start and
+**Space** to launch. Use the two Shift keys for flippers where fitted. On the web
+the same actions are available through **Start game**, **Launch** and the two
+flipper pads. With a gamepad, use the left stick to pull the plunger and the
+right stick to nudge. The apron cards give the local rules and price.
+
+Build and play a source example from the repository root with the Rust
+`wasm32-unknown-unknown` target installed and dependencies fetched.
+
+```sh
+tables/generations/bell_garden/build.sh target/eras/bell_garden
+cargo run --release -p pin_app -- --table target/eras/bell_garden
+```
+
+To make a variant, copy the whole source directory to a sibling under
+`tables/generations/`. Give it its own table ID, title and palette in
+`table.toml` and `build.sh`. Edit the physical layout in `layout.toml`, wire
+the mechanisms in `geometry.toml`, and edit the attract, score, award and
+game-over scenes under `display/`. A local `cabinet.toml`, `glass.toml` or
+`backglass.toml` replaces the corresponding kit default. Keep each game's
+`game.lua` bindings in sync with the shared rules. For independent rules the
+builder accepts a local pair of `rules.lua` and `rules.wasm`. Rebuild into a
+fresh directory and distribute that directory's contents as the bundle root.
+
+Check that a launch can reach the named shots, lamps follow the score, each ball
+reaches the trough and restart clears progress. Compare the native and web
+readouts at normal player distance. To exercise all four stock builders and run
+the release test for both rule backends, use the following commands.
+
+```sh
+for id in penny_fair bell_garden solar_relay night_post
+do
+    "tables/generations/$id/build.sh" "target/eras/$id" || exit 1
+done
+GENERATION_BUNDLES="$PWD/target/eras" cargo test -p pin_sim --test generations -- --ignored
+```
+
+## Powered discs and rotating targets
+
+Copy [Deep Current's motor manifest](../tables/generations/deep_current/motors.toml)
+to the bundle root. Remove any unwanted assembly. The file may contain up to eight
+motors and must fit in 64 KiB. See [SPEC A.3b](SPEC.md#a3b-motorstoml-optional-bundle-file-cr-021-and-cr-022)
+for limits and orientation conventions.
+
+1. Set each pivot in millimetres at its deck surface and match the collision
+   layer. Leave room for the disc radius or the square bank's half diagonal
+   throughout rotation, plus a ball radius wherever a shot should pass. The
+   driven plate adds a 0.3 mm rubber skin. Keep the ordinary floor underneath.
+2. Give each drive a numbered coil in `table.toml`. Deep Current uses
+   `kind = "diverter"` drivers named `disk_on` and `advance`. Declare four
+   numbered `kind = "target"` switches named `face1` through `face4` on the
+   bank's layer. Omit positions and radii. The moving collider supplies these
+   contacts. Do not bind them to another mech or static mesh.
+3. Drive from existing rule callbacks. For instance, call
+   `pinball.hold_coil(pinball.coil.disk_on, true)` on start and release with
+   `false` on game over. Negative rpm reverses the spin. Both spin-up and
+   coast-down take `spin_up_ms` from rest to full speed or back.
+4. On the closing edge of any face, award its value and call
+   `pinball.pulse_coil(pinball.coil.advance, 20)`. The tower takes
+   `step_ms` to complete a quarter-turn. A held coil advances once. Further
+   edges during rotation do not queue. The other sides still deflect balls,
+   but only the front panel at rest closes its switch.
+
+Test from both sides. Check the plate changes a rolling shot and leaves an
+airborne shot alone. Verify the tower advances through all four panels and
+returns to the first. A second ball must be able to hit the moving body without
+collecting an award mid-turn. Keep the entrance to any lower deck clear.
