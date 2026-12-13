@@ -229,10 +229,15 @@ impl BrowserRenderer {
             Acquire::Timeout | Acquire::Occluded => return Ok(false),
             e => return Err(format!("canvas acquisition: {e:?}")),
         };
+        let score_aspect = t
+            .visuals
+            .displays
+            .as_ref()
+            .map_or((4, 1), |assets| assets.score.aspect());
         let mut viewports = vec![(SurfaceRole::Playfield, Rect::new(0, 0, width, height))];
         for (role, inset) in [SurfaceRole::Backglass, SurfaceRole::Score]
             .into_iter()
-            .zip(crate::ui::insets::displays(width, height))
+            .zip(crate::ui::insets::displays(width, height, score_aspect))
         {
             if let Some(r) = inset {
                 viewports.push((role, Rect::new(r.x as i32, r.y as i32, r.w, r.h)));
