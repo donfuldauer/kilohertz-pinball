@@ -1468,7 +1468,7 @@ impl Builder<'_> {
             };
             return Err(GenError::new(kind, message));
         }
-        let warnings = entry::layer_exit_warnings(&table.layer_transitions, &self.nodes);
+        let warnings = entry::layer_exit_warnings(&table, &self.nodes);
         let art = self.art.then(|| glb::PlayfieldArt {
             image_uri: PLAYFIELD_ART_FILE.to_owned(),
             width_m: mm_to_m(self.layout.playfield.width),

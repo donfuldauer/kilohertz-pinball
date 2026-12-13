@@ -29,7 +29,8 @@
 //! # Layer-exit lint
 //!
 //! [`layer_exit_warnings`]: a layer `N > 0` that some transition leads to
-//! must have an *exit zone over unsupported area*: a transition from layer
+//! must have a wired return from a recessed floor to the main board,
+//! or an *exit zone over unsupported area*: a transition from layer
 //! `N` (to another layer) whose plan footprint has at least one sample
 //! point (the 3 × 3 grid of its corners, edge midpoints and centre) with no
 //! layer-`N` support under it. Support is a collider triangle on
@@ -56,7 +57,7 @@ use glam::{DVec2, DVec3, Vec3};
 use pin_assets::ValidationError;
 use pin_assets::validate::TABLE_FILE;
 use pin_core::fmath::{max_f64, min_f64};
-use pin_core::schema::table::{AabbDef, LayerTransitionDef};
+use pin_core::schema::table::{AabbDef, CoilKind, LayerTransitionDef, MechKind, TableManifest};
 use pin_core::units::mm_to_m;
 
 /// Smallest plan component of the unit start tangent: below it the spline
@@ -118,6 +119,7 @@ pub(super) fn overlaps(a: &AabbDef, b: &AabbDef) -> bool {
 pub(crate) struct Support {
     tri: [DVec2; 3],
     z_min: f64,
+    z: [f64; 3],
 }
 
 impl Support {
@@ -132,7 +134,11 @@ impl Support {
             return None;
         }
         let z_min = v.iter().map(|q| q[2]).fold(f64::INFINITY, min_f64);
-        Some(Support { tri, z_min })
+        Some(Support {
+            tri,
+            z_min,
+            z: v.map(|p| p[2]),
+        })
     }
 
     /// Whether the triangle's plan projection contains `q` (edges
@@ -201,6 +207,55 @@ fn layer_exit_message(t: &LayerTransitionDef) -> String {
     )
 }
 
+/// A physical up-kicker may be the only way out of a recessed playfield.
+/// Require the cup at the local floor height, a working layer switch and
+/// driver, and a main-field destination. The VUK clearance check separately
+/// verifies unobstructed capture, support and clearance at that destination.
+pub(crate) fn powered_return(table: &TableManifest, layer: u8, supports: &[Support]) -> bool {
+    table.mechs.iter().any(|m| {
+        if m.kind != MechKind::Vuk || m.layer != Some(layer) || m.exit_layer != Some(0) {
+            return false;
+        }
+        let (Some([x, y, z]), Some(offset), Some(coil), Some(sw)) = (
+            m.position,
+            m.exit_offset,
+            m.coil.as_deref(),
+            m.switch.as_deref(),
+        ) else {
+            return false;
+        };
+        if z >= 0.0
+            || z + offset[2] < 0.0
+            || !offset.iter().all(|v| v.is_finite())
+            || m.eject_speed_m_s
+                .is_some_and(|v| !v.is_finite() || v <= 0.0)
+            || !table
+                .coils
+                .iter()
+                .any(|c| c.id == coil && c.kind == CoilKind::Vuk)
+            || !table
+                .switches
+                .iter()
+                .any(|s| s.id == sw && s.layer == layer)
+        {
+            return false;
+        }
+        let p = DVec2::new(f64::from(x), f64::from(y)) * 0.001;
+        supports.iter().any(|s| {
+            if !s.covers(p) {
+                return false;
+            }
+            let [a, b, c] = s.tri;
+            let area = (b - a).perp_dot(c - a);
+            let u = (p - a).perp_dot(c - a) / area;
+            let v = (b - a).perp_dot(p - a) / area;
+            let [za, zb, zc] = s.z;
+            let floor = za + u * (zb - za) + v * (zc - za);
+            (floor - f64::from(z) * 0.001).abs() <= 0.0005
+        })
+    })
+}
+
 /// The layer-exit lint's core (see the [module docs](self)), shared by
 /// the generator ([`layer_exit_warnings`]) and `pin_tablegen validate`
 /// (`clearance::checks::layer_exits`): `(i, message)` per transition `i`
@@ -211,6 +266,7 @@ fn layer_exit_message(t: &LayerTransitionDef) -> String {
 pub(crate) fn layer_exit_findings(
     transitions: &[LayerTransitionDef],
     mut supports_of: impl FnMut(u8) -> Vec<Support>,
+    has_powered_return: impl Fn(u8, &[Support]) -> bool,
 ) -> Vec<(usize, String)> {
     let mut out = Vec::new();
     // Each layer's verdict is computed once.
@@ -226,6 +282,7 @@ pub(crate) fn layer_exit_findings(
                 .iter()
                 .filter(|x| x.from_layer == n && x.to_layer != n)
                 .any(|x| over_unsupported(&x.zone, &sup))
+                || has_powered_return(n, &sup)
         });
         if !has_exit {
             out.push((i, layer_exit_message(t)));
@@ -238,16 +295,17 @@ pub(crate) fn layer_exit_findings(
 /// collider `nodes` (see the [module docs](self)): one warning at
 /// `layer_transitions[i]` per transition `i` leading to a layer without an
 /// exit zone over unsupported area, in transition order.
-pub(super) fn layer_exit_warnings(
-    transitions: &[LayerTransitionDef],
-    nodes: &[Node],
-) -> Vec<ValidationError> {
-    layer_exit_findings(transitions, |n| supports(nodes, n))
-        .into_iter()
-        .map(|(i, message)| {
-            ValidationError::new(TABLE_FILE, format!("layer_transitions[{i}]"), message)
-        })
-        .collect()
+pub(super) fn layer_exit_warnings(table: &TableManifest, nodes: &[Node]) -> Vec<ValidationError> {
+    layer_exit_findings(
+        &table.layer_transitions,
+        |n| supports(nodes, n),
+        |n, s| powered_return(table, n, s),
+    )
+    .into_iter()
+    .map(|(i, message)| {
+        ValidationError::new(TABLE_FILE, format!("layer_transitions[{i}]"), message)
+    })
+    .collect()
 }
 
 #[cfg(test)]
@@ -297,10 +355,14 @@ mod tests {
             t("c", 0, 3, 40.0, 50.0),
         ];
         let mut asked = Vec::new();
-        let found = layer_exit_findings(&ts, |n| {
-            asked.push(n);
-            Vec::new()
-        });
+        let found = layer_exit_findings(
+            &ts,
+            |n| {
+                asked.push(n);
+                Vec::new()
+            },
+            |_, _| false,
+        );
         assert_eq!(asked, [2, 3]);
         // Layer 2 has no exit; layer 3's exit is over nothing (no support).
         let paths: Vec<usize> = found.iter().map(|(i, _)| *i).collect();

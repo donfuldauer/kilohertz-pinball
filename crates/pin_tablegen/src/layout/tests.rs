@@ -728,3 +728,61 @@ fn lower_playfield_triangle_normals_match_the_staged_flipper_axis() {
         assert!((n[2] - 0.98585585).abs() < 1e-6);
     }
 }
+
+#[test]
+fn only_a_wired_supported_lift_can_replace_a_window_exit_zone() {
+    let mut table = TableManifest::from_toml_str(&format!(
+        r#"{BASE}
+[[switches]]
+id = "cup"
+number = 29
+kind = "leaf"
+layer = 1
+[[coils]]
+id = "lift"
+number = 2
+kind = "vuk"
+[[mechs]]
+id = "lift"
+kind = "vuk"
+layer = 1
+coil = "lift"
+switch = "cup"
+position = [246.0, 790.0, -132.4]
+exit_layer = 0
+exit_offset = [0.0, 0.0, 150.0]
+eject_speed_m_s = 1.2
+[[layer_transitions]]
+id = "enter"
+from_layer = 0
+to_layer = 1
+zone = {{min=[210.0,310.0,0.0],max=[265.0,345.0,30.0]}}
+"#
+    ))
+    .unwrap();
+    let mut lay = empty();
+    lay.decks.push(Deck {
+        layer: 1,
+        z: -44.,
+        window: true,
+        slope_y: -0.17,
+        outline: vec![[82., 270.], [410., 270.], [410., 830.], [82., 830.]],
+        material: Material::Wood,
+    });
+    let warnings = |t: &TableManifest| generate(&lay, t).unwrap().warnings.len();
+    assert_eq!(warnings(&table), 0);
+    let lift = table.mechs[0].clone();
+    table.mechs[0].position = Some([246., 790., -112.]);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift.clone();
+    table.mechs[0].exit_layer = Some(1);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift.clone();
+    table.mechs[0].exit_offset = Some([0., 0., 30.]);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift;
+    table.mechs[0].coil = None;
+    assert_eq!(warnings(&table), 1);
+    table.mechs.clear();
+    assert_eq!(warnings(&table), 1);
+}
