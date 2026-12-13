@@ -679,3 +679,60 @@ fn bridge_landing_resolves_staggered_and_opposing_pairs() {
         }
     });
 }
+
+/// The two acrylic triangles abut along the full landing seam. Check the
+/// indexed, transformed faces used by the renderer, including the chrome
+/// edges where independently generated guides meet.
+#[test]
+fn landing_material_faces_meet_the_bridge_at_collision_height() {
+    let vfs = pin_assets::Vfs::open(sky_deck_support::sky_deck_bundle()).unwrap();
+    let scene = pin_assets::load_gltf(&vfs, "playfield.glb").unwrap();
+    let faces = |name: &str, material: &str, collider: bool, edge: [[f32; 3]; 2]| {
+        let mesh = scene.meshes.iter().find(|m| m.name == name).unwrap();
+        assert_eq!(mesh.extras.collision_layer, Some(1));
+        assert_eq!(mesh.extras.collider, collider);
+        assert_eq!(scene.materials[mesh.material.unwrap()].name, material);
+        let world_mm = |index: u32| {
+            let [x, y, z] = mesh.positions[index as usize];
+            let [a, b, c, t] = mesh.transform;
+            std::array::from_fn(|i| 1000. * (x * a[i] + y * b[i] + z * c[i] + t[i]))
+        };
+        assert!(
+            mesh.indices.chunks_exact(3).any(|tri| {
+                edge.iter()
+                    .all(|endpoint| tri.iter().any(|&i| distance(world_mm(i), *endpoint) < 0.01))
+            }),
+            "{name} missing seam edge {edge:?}"
+        );
+    };
+    for name in ["decks[1]", "decks[2]"] {
+        faces(
+            name,
+            "acrylic",
+            true,
+            [[205., 910., DECK_Z_MM], [205., 1002., DECK_Z_MM]],
+        );
+    }
+    let table = bundle_manifest();
+    for (end, start, y) in [
+        ("landing_right", "bridge_rail_lower", 927.),
+        ("landing_top", "bridge_rail_upper", 1000.),
+    ] {
+        let contact = [205., y, DECK_Z_MM];
+        for id in [end, start] {
+            let rail = table.splines.iter().find(|rail| rail.id == id).unwrap();
+            let tip = if id == end {
+                rail.points.last()
+            } else {
+                rail.points.first()
+            };
+            assert_eq!(tip, Some(&contact));
+            faces(
+                &format!("visual:{id}"),
+                "chrome",
+                false,
+                [contact, [205., y, 100.]],
+            );
+        }
+    }
+}
