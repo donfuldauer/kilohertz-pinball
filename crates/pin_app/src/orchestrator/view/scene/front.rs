@@ -17,6 +17,16 @@ pub(super) fn finish(
     g: &CabinetGeometry,
     visuals: &TableVisuals,
 ) -> Option<VisualMesh> {
+    if !super::dressing::period::active(&visuals.cabinet_meshes)
+        && let Some(mut detailed) = super::cabinet::fittings::fit(m, g)
+    {
+        if m.name == "cabinet.backbox.hinge"
+            && let Some(rear) = rear(&detailed, g, true)
+        {
+            detailed = rear;
+        }
+        return Some(detailed);
+    }
     match m.name.as_str() {
         "cabinet.body.rear" => return rear(m, g, false),
         "cabinet.backbox.hinge" => return rear(m, g, true),

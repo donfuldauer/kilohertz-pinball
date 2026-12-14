@@ -587,5 +587,7 @@ impl CabinetMotion {
     }
 }
 
+pub(super) mod fittings;
+
 #[cfg(test)]
 mod tests;
