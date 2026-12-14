@@ -143,7 +143,7 @@ fn floor_maps(
     let mut wood = Vec::with_capacity(count * 4);
     let mut satin = Vec::with_capacity(count);
     let mut ao = Vec::with_capacity(count * 4);
-    let offset = |i| ((i as f32 + 0.5) / SIDE as f32 - 0.5);
+    let offset = |i| (i as f32 + 0.5) / SIDE as f32 - 0.5;
     for y in 0..SIDE {
         for x in 0..SIDE {
             let (rgb, r) = walnut(x, y);
