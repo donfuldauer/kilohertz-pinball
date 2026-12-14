@@ -476,6 +476,9 @@ impl TableVisuals {
                 base_color_image,
                 emissive_image,
             };
+            if authored.is_none() && m.uvs.is_empty() {
+                dressing::bats::mould(&mut visual);
+            }
             if let (Some(finish), Some(g), None) = (&mut finishes, mat, authored) {
                 finish.apply(&mut visual, &g.name, &mut images);
             }

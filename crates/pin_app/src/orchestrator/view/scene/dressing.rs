@@ -5,6 +5,7 @@
 use super::{IDENTITY, MaterialKind, VisualMesh, cross, lamp_parse_color, normalize, sub};
 use pin_core::{TableManifest, schema::parts::PartKind};
 pub(super) mod apron;
+pub(super) mod bats;
 mod cards;
 mod hardware;
 mod occlusion;
