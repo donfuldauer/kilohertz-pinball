@@ -30,7 +30,7 @@ use super::{BLACK, Image, WHITE, fit_scale, mix, palette_color, readable};
 use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16, blit_text};
 use crate::rng::{FNV_OFFSET, Pcg32, fnv1a, mix64};
-use pin_core::fmath::{max_f64, min_f64};
+use pin_core::fmath::{max_f32, max_f64, min_f32, min_f64};
 use pin_core::schema::LayoutManifest;
 use pin_core::schema::layout::InsertShape;
 use pin_core::schema::table::TableManifest;
@@ -896,7 +896,7 @@ pub fn playfield_from_layout_hd(
 ) -> Image {
     let (w, h) = playfield_mm(layout);
     if super::poster::Print::for_motif(&table.effective_theme().motif).is_none()
-        || w.max(h) >= PLAYFIELD_MAX_SIDE_PX as f32
+        || max_f32(w, h) >= PLAYFIELD_MAX_SIDE_PX as f32
     {
         return playfield_from_layout(meta, layout, table);
     }
@@ -927,7 +927,7 @@ fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, densit
     let ((w, h), s) = if density == 1 {
         (playfield_size_px(layout), playfield_px_per_mm(layout))
     } else {
-        let s = 2.0f32.min(PLAYFIELD_MAX_SIDE_PX as f32 / width.max(length));
+        let s = min_f32(2.0, PLAYFIELD_MAX_SIDE_PX as f32 / max_f32(width, length));
         let side = |n: f32| 2 * ((n * s).round() as u32).clamp(1, PLAYFIELD_MAX_SIDE_PX);
         ((side(width), side(length)), 2. * s)
     };
