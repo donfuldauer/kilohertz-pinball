@@ -11,9 +11,7 @@
 //! * `bb_catch` returns a layer-4 ball that drops through the entry hole
 //!   while drifting towards the back (+y) to the playfield, as it does one
 //!   drifting towards the player (since PR #142 the cups around the entry
-//!   zone catch some of these balls first, and one of them stays in play
-//!   instead of draining: back on layer 0, outside the closed pocket, never
-//!   out of the table);
+//!   zone catch some of these balls first). They all drain after KP-189.
 //! * every 4 -> 0 zone the table defines stays clear of the generated
 //!   transitions and of the VUK's exit zone.
 
@@ -246,10 +244,6 @@ struct Fall {
     returned_at: Option<[f32; 2]>,
     /// A main trough switch closed.
     drained: bool,
-    /// Still in play on layer 0 at the end.
-    alive_on_0: bool,
-    /// Last centre (mm).
-    final_at: [f32; 2],
     escaped: u32,
 }
 
@@ -265,32 +259,23 @@ fn drop_layer_4(dir: &Path, p: [f32; 3], v: [f32; 3]) -> Fall {
         .unwrap();
     let mut on_0 = false;
     let mut returned_at = None;
-    let mut final_at = [0.0; 2];
     for _ in 0..20_000 {
         s.advance(1);
         let Some(b) = s.ball(h) else { break };
-        final_at = [b.position_m[0] * 1.0e3, b.position_m[1] * 1.0e3];
+        let final_at = [b.position_m[0] * 1.0e3, b.position_m[1] * 1.0e3];
         if b.layer == 0 {
             on_0 = true;
             returned_at.get_or_insert(final_at);
         }
     }
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     Fall {
         on_0,
         returned_at,
         drained: troughs >= 1,
-        alive_on_0: s.ball(h).is_some_and(|b| b.layer == 0),
-        final_at,
         escaped: s.counters().balls_escaped,
     }
 }
-
-/// Where the one non-draining sweep case (x 80, vy 0.4, vz 0) rests after
-/// 20 s: by the Banana (mm).
-const X80_VY04_REST_BY_BANANA_MM: [f32; 2] = [298.6, 156.4];
-/// Distance (mm) from the rest point that still counts as that outcome.
-const REST_TOLERANCE_MM: f32 = 3.0;
 
 #[test]
 fn a_ball_dropping_out_of_the_entry_hole_towards_the_back_returns_to_the_playfield() {
@@ -306,31 +291,16 @@ fn a_ball_dropping_out_of_the_entry_hole_towards_the_back_returns_to_the_playfie
             // Up to 0.6 m/s either way (the entry-channel test's bound in
             // feature_lab_physics.rs): from 85 mm with no fall speed a
             // 0.6 m/s drift reaches y ~978 mm when z passes 25 mm.
-            // Every case drains, except x 80, vy 0.4, vz 0: `bb_cup_back`
-            // catches it (back on layer 0 at about (80.0, 933.1)) and it
-            // rests by the Banana instead (DECISIONS.md "PR #142 — Feature
-            // Lab bb_catch no longer returns a ball into the closed pocket").
+            // KP-189: the former x80 case also drains. It now lands
+            // on the orbit instead of being pushed out of the rail.
             for vy in [-0.6f32, -0.3, 0.0, 0.2, 0.4, 0.5, 0.6] {
                 for vz in [0.0f32, -1.0] {
                     let f = drop_layer_4(bundle(), [x, 918.0, 85.0], [0.0, vy, vz]);
-                    let exception = x == 80.0 && vy == 0.4 && vz == 0.0;
                     assert!(
                         f.on_0 && f.escaped == 0 && !f.returned_at.is_some_and(in_pocket),
                         "x {x} vy {vy} vz {vz}: {f:?}"
                     );
-                    if exception {
-                        let d = ((f.final_at[0] - X80_VY04_REST_BY_BANANA_MM[0]).powi(2)
-                            + (f.final_at[1] - X80_VY04_REST_BY_BANANA_MM[1]).powi(2))
-                        .sqrt();
-                        assert!(
-                            !f.drained && f.alive_on_0 && d <= REST_TOLERANCE_MM,
-                            "x 80 vy 0.4 vz 0 must rest by the Banana at \
-                             {X80_VY04_REST_BY_BANANA_MM:?} mm (within {REST_TOLERANCE_MM} mm), \
-                             not drain: {f:?}"
-                        );
-                    } else {
-                        assert!(f.drained, "x {x} vy {vy} vz {vz} must drain: {f:?}");
-                    }
+                    assert!(f.drained, "x {x} vy {vy} vz {vz} must drain: {f:?}");
                 }
             }
         }
@@ -352,7 +322,7 @@ const CATCHES: [&str; 8] = [
 ];
 
 /// The catch zones stay clear of the generated transitions and inside the
-/// cabinet (514 x 1070 mm).
+/// cabinet (584 x 1070 mm).
 ///
 /// * `bb_catch` and `bb_catch_back` lie below the generated entry (0 -> 4)
 ///   and drain (4 -> 0) zones and end before the orbit top (y < 1000).
@@ -388,9 +358,9 @@ fn bb_catch_stays_clear_of_the_generated_transitions() {
                 zmin[2]
             );
         }
-        // Inside the cabinet (514 x 1070 mm), clear of the orbit top (y 1040).
+        // Inside the cabinet (584 x 1070 mm), clear of the orbit top (y 1040).
         assert!(
-            min[0] >= 0.0 && max[0] <= 514.0 && min[1] >= 0.0,
+            min[0] >= 0.0 && max[0] <= 584.0 && min[1] >= 0.0,
             "{id}: {min:?} {max:?}"
         );
         assert!(max[1] < 1000.0, "{id}: {max:?}");
@@ -414,7 +384,7 @@ fn bb_catch_stays_clear_of_the_generated_transitions() {
             );
         }
         assert!(
-            b.0[0] >= 0.0 && b.1[0] <= 514.0 && b.0[1] >= 0.0 && b.1[1] <= 1070.0,
+            b.0[0] >= 0.0 && b.1[0] <= 584.0 && b.0[1] >= 0.0 && b.1[1] <= 1070.0,
             "{} inside the cabinet: {b:?}",
             z.id
         );
@@ -459,4 +429,42 @@ fn bb_catch_stays_clear_of_the_generated_transitions() {
             z.id
         );
     }
+}
+
+/// KP-189. Exact free-ball state one tick before the layer-4 cup
+/// transfer in Standard game 0, seed 6365440673955234352, tick 21946.
+/// Formerly the following tick displaced the ball 13.55 mm despite its
+/// 1.65 m/s speed. Keep the KP-027 jump detector's 2 mm CCD allowance.
+#[test]
+fn falling_through_the_entry_does_not_teleport_a_free_ball() {
+    on_big_stack(|| {
+        let mut s = load();
+        let h = s
+            .spawn_ball_on_layer(
+                "standard_steel",
+                4,
+                [0.07411088, 0.91399145, 0.047453374],
+                [-0.32820833, -0.19438456, -1.6001599],
+            )
+            .unwrap();
+        let norm = |v: [f32; 3]| v.iter().map(|x| x * x).sum::<f32>().sqrt();
+        for tick in 1..=35 {
+            let prev = s.ball(h).unwrap();
+            s.advance(1);
+            let next = s.ball(h).unwrap();
+            if tick == 1 {
+                assert_eq!(next.layer, 0, "the cup returns to the main playfield");
+            }
+            let d = norm(std::array::from_fn(|i| {
+                prev.position_m[i] - next.position_m[i]
+            }));
+            let speed = pin_core::fmath::max_f32(norm(prev.velocity_m_s), norm(next.velocity_m_s));
+            assert!(
+                d * 1000.0 <= speed + 2.0,
+                "tick {tick}: {} mm at {speed} m/s",
+                d * 1000.0
+            );
+        }
+        healthy(&s);
+    });
 }

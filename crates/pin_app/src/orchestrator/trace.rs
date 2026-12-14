@@ -68,15 +68,21 @@
 //!      after the stall's start and before its end: a tick
 //!      started more than [`STALL_GAP_NS`] after the previous executed tick,
 //!      or ticks were dropped since it, and the applying tick is that tick
-//!      or a later tick of the same catch-up batch (each was already due
-//!      when the tick before it started), and `sdl_ts_ns` is at or after the
+//!      or a later tick while the catch-up goes on (a later tick of the same
+//!      scheduler batch, the ticks one wake of the sim thread runs in one
+//!      [`SimLoop::run_ticks`](super::SimLoop::run_ticks) call, or an
+//!      on-time tick of a later batch that was already due when the tick
+//!      before it started; see below), and `sdl_ts_ns` is at or after the
 //!      stall's start and before its end (an event stamped before the start
 //!      reached the ring late and keeps the ordinary bound). A tick of the
 //!      same batch that is itself late again (more than [`STALL_GAP_NS`]
 //!      after the tick before it, or after newly dropped ticks) extends the
 //!      stall to its own drain and keeps the stall's start, so a delay
-//!      inside the batch never erases the original window; a stall that
-//!      starts outside a batch replaces it. It is derived only from the sim
+//!      inside the batch never erases the original window. The first tick
+//!      of a new batch never extends the old window: when it is late itself
+//!      it starts a new one; on time, it keeps the old one only while the
+//!      catch-up goes on (it was already due when the tick before it
+//!      started) and otherwise ends it. It is derived only from the sim
 //!      thread's own scheduling and the timestamp, never from the event's
 //!      lateness;
 //!    * `move_tick`: for a press of an input bound to flippers
@@ -113,31 +119,79 @@
 //!      frame index 0 (`frame + 1`). In a trace of several engines (a table
 //!      swap, [`CollectedTrace::append`]) `F0` is taken from the whole
 //!      frame table, so a press stamped under an earlier engine counts that
-//!      engine's later frames too.
+//!      engine's later frames too;
+//!    * `received_sdl_ns` (#147, appended after `frames_to_photon`): the SDL
+//!      clock read by the main-thread forwarder when it pushed the event
+//!      into the input ring (for a release the ring first rejected and the
+//!      forwarder retained, the time of the retry push that succeeded; see
+//!      "Receipt stamp" below). Without a stamp source (no forwarder
+//!      stamping, e.g. a headless or test loop) or should the stamp ring be
+//!      unexpectedly empty, it is `sdl_ts_ns` (documented fallback; nothing
+//!      is counted);
+//!    * `first_eligible_tick`: the first executed tick `E` that could see
+//!      the event in the input ring and whose end is not before its
+//!      timestamp (REQ-LAT-004): `drain_E >= published` and
+//!      `end_E >= sdl_ts_ns`, where `published` is the event's publish
+//!      stamp (#374, "Receipt stamp" below: the clock read after the event
+//!      push; `received_sdl_ns` when no publish-stamp source is installed),
+//!      and
+//!      `drain_E` is the SDL clock read when tick `E` started (its **true**
+//!      drain, also for a row with `stall = 1`, whose `drain_sdl_ns` /
+//!      `prev_drain_sdl_ns` columns carry the stall window instead) and
+//!      `end_E` its end on the SDL clock (like `apply_tick_end_sdl_ns`). It
+//!      is at most `apply_tick` (an event pushed after the applying tick's
+//!      drain clock read but before its pop is first eligible in the
+//!      applying tick; so is an event the sim popped before its publish
+//!      stamp was pushed). Derived from a fixed history of the most recent
+//!      [`FIRST_ELIGIBLE_HISTORY_TICKS`] executed ticks; should the first
+//!      eligible tick be older than the history, the oldest tick in it is
+//!      used (not reachable with the app's 1,024-slot input ring: a backlog
+//!      spans at most 4 ticks);
+//!    * `buffer_deferred`: `1` when `first_eligible_tick < apply_tick` and
+//!      every executed tick from `first_eligible_tick` to `apply_tick - 1`
+//!      delivered exactly `INPUT_BUFFER_CAPACITY` (256) events (buttons and
+//!      axes, including sim-clock expirations): the per-tick input buffer
+//!      was full, so the event waited its
+//!      turn in the ring (the trace's record of an input overflow); else
+//!      `0`;
+//!    * `coil_tick` (#148, REQ-LAT-005, appended after `buffer_deferred`):
+//!      for a press of an input bound to flippers ([`FlipperBindings`]), the
+//!      first executed tick from the applying tick on (inclusive) whose
+//!      published snapshot (the `after` snapshot of
+//!      [`SimTraceWriter::end_tick`]) shows at least one of those flippers
+//!      with [`FlipperState::coil_energised`](pin_core::snapshot::FlipperState::coil_energised)
+//!      set: the tick the press energised the coil. Its watch ends like
+//!      `move_tick`'s: at the release of that input (a coil seen at the
+//!      release tick still counts; a same-tick re-press takes that tick
+//!      over) or [`MOVE_TIMEOUT_TICKS`] after the applying tick. It is
+//!      recorded whether or not the bat later moves (a blocked bat still
+//!      gets its coil tick). Empty for a release, an unbound input, and a
+//!      press whose flippers were never energised within the watch.
 //! 2. One empty line, then the **frame table**: the header line
 //!    [`FRAME_HEADER`] (`frame,snap_tick,present_ns`) and one row per
 //!    presented playfield frame (0-based index in present order, the
-//!    snapshot tick it drew, its present time). On the table presenter
-//!    path (every run with a table whose playfield can be drawn directly,
-//!    the windowed harness included; `--debug-overlay` only adds debug
-//!    lines over the PBR image and does not change the presenter)
+//!    snapshot tick it drew, its present time). On both presenters
 //!    `present_ns` is the SDL clock read immediately after the playfield
 //!    `queue.present` returned, before a suboptimal surface is reconfigured
-//!    and before any other surface (backglass, score display) is drawn
-//!    ([`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)).
-//!    One limit remains: the debug presenter (`pin_render::SurfaceSet`),
-//!    used only when no table is loaded or the table presenter cannot be
-//!    used (the playfield offers no 8-bit format), lives in `pin_render`,
-//!    outside this unit, so there `present_ns` is sampled after the whole
-//!    render call: late by that frame's remaining work and, on a suboptimal
-//!    surface, one reconfigure. Frame counts on that path can shift only by
-//!    what lands in that interval. A frame counts only when the playfield
+//!    and before any other surface (backglass, score display) is drawn. The
+//!    table presenter (every run with a table whose playfield can be drawn
+//!    directly, the windowed harness included; `--debug-overlay` only adds
+//!    debug lines over the PBR image and does not change the presenter)
+//!    reads it in
+//!    [`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)'s
+//!    hook; the debug presenter (`pin_render::gpu::SurfaceSet`, used only
+//!    when no table is loaded or the table presenter cannot be used, the
+//!    playfield offering no 8-bit format) in the callback of
+//!    `SurfaceSet::render_with_present_hook`, which for a presenter-thread
+//!    playfield fires right after the frame was handed to that thread. A
+//!    frame counts only when the playfield
 //!    surface presented (a backglass-only present is not a frame here). The
 //!    bat angles each frame drew are kept in memory for the join and are
 //!    not written.
 //! 3. The **trailer**: two lines,
 //!    `# overflows: input=<n> move=<n> frame=<n> pending=<n>` (the rows lost
-//!    to full rings, [`TraceOverflows`]; each counter exactly once), then
+//!    to full rings, [`TraceOverflows`]; each counter exactly once; a lost
+//!    coil record counts under `move`), then
 //!    `# run_end_ns=<n>`: the SDL clock read on the main thread when the
 //!    run loop ended, before the threads were joined (the run's end in the
 //!    trace's own clock domain).
@@ -148,6 +202,58 @@
 //! engines and tick numbers engine-local ([`CollectedTrace::append`]).
 //!
 //! Column names are stable (later units read this file: Gate A3, KP-043).
+//! The three receipt columns (`received_sdl_ns`, `first_eligible_tick`,
+//! `buffer_deferred`, #147) were appended after `frames_to_photon`, and
+//! `coil_tick` (#148) after `buffer_deferred` ([`EVENT_FIELDS`] = 20); every
+//! earlier column keeps its name and position.
+//!
+//! # Coil tick (#148, REQ-LAT-005)
+//!
+//! The sim publishes, per flipper and per tick, whether its coil is
+//! energised (`FlipperState::coil_energised`, CR-016). The sim thread's
+//! writer watches each press of a bound input in a second fixed-capacity
+//! table ([`MAX_PENDING_MOVES`] entries, beside the bat-move table, so the
+//! `move_tick` watch is exactly as before) and pushes a [`CoilRecord`] into
+//! its own preallocated ring when the coil is first seen energised. A coil
+//! record lost to a full ring counts under the trailer's `move` counter; a
+//! press that finds either watch table full counts once under `pending`.
+//! The collector fills [`TraceRow::coil_tick`] by `event_seq`
+//! ([`fill_coil_ticks`]) after the frame join.
+//!
+//! # Receipt stamp (#147, REQ-LAT-003, REQ-LAT-004)
+//!
+//! With `--latency-trace` the main-thread forwarder
+//! ([`EventForwarder::enable_receipt_stamps`](crate::platform::EventForwarder::enable_receipt_stamps))
+//! reads the SDL clock when it pushes each event into the input ring and
+//! pushes that stamp, first, into a parallel fixed-capacity side ring of
+//! `u64` (`InputEvent` is unchanged), then the event. The sim thread's
+//! writer ([`SimTraceWriter::set_receipt_stamps`]) pops one stamp for every
+//! event the loop delivers ([`SimTraceWriter::delivered`], buttons and axes
+//! alike, before the button-only filter), so a popped event's stamp is
+//! always already in the side ring. The pop and the first-eligible-tick
+//! bookkeeping are allocation-, lock- and I/O-free (R4).
+//!
+//! That receipt stamp (t0) is `received_sdl_ns`, but only a lower bound on
+//! when the sim could see the event: the main thread can be pre-empted
+//! between the clock read and the event push (#374, seen up to 1.25 ms on
+//! a shared runner), and a tick that drained in that gap could not have
+//! applied the event. So the forwarder reads the clock again after the
+//! event push and pushes that publish stamp (t1) into a second side ring
+//! (order: t0, event, t1;
+//! [`EventForwarder::take_publish_stamps`](crate::platform::EventForwarder::take_publish_stamps)).
+//! With [`SimTraceWriter::set_publish_stamps`] the writer pops one publish
+//! stamp per delivered event too, and the first eligible tick needs
+//! `drain_E >= t1`. Sound for a genuine skip: `drain_E >= t1` means the
+//! event was in the ring when tick `E` peeked it, so an event visible to
+//! `E` but applied later still has `first_eligible_tick < apply_tick`. The
+//! sim may pop an event before its t1 is pushed (the main thread is
+//! between the event push and the t1 push): that event is first eligible
+//! in its applying tick and its t1 is owed, discarded before the next
+//! event's t1 is popped. At most one stamp is owed at a time (t1 of event
+//! `k` is pushed before event `k + 1`; popping `k + 1` makes it visible),
+//! but the counter saturates and the discard loop tolerates more. A full
+//! publish ring (never expected) drops t1 rather than block the main
+//! thread; the sim then counts it as owed.
 
 use pin_core::spsc::{SpscConsumer, SpscProducer, channel};
 use pin_core::{
@@ -158,15 +264,18 @@ use std::fmt::Write as _;
 use std::sync::Arc;
 use std::sync::atomic::{AtomicU64, Ordering};
 
-/// Default capacity of the input-row ring (and of the bat-move ring).
+/// Default capacity of the input-row ring (and of the bat-move and coil
+/// rings).
 pub const INPUT_TRACE_CAPACITY: usize = 65_536;
 /// Default capacity of the frame-row ring.
 pub const FRAME_TRACE_CAPACITY: usize = 262_144;
-/// Presses waiting for their bat to move at once; more are counted as
-/// `pending` overflows (their `move_tick` stays empty).
+/// Presses waiting for their bat to move at once (and, in a table of the
+/// same size, for their coil to be energised); more are counted as
+/// `pending` overflows (their `move_tick` and `coil_tick` stay empty).
 pub const MAX_PENDING_MOVES: usize = 32;
-/// A press whose bat has not moved this many ticks after it was applied
-/// stops being watched (`move_tick` empty).
+/// A press whose bat has not moved (or whose coil was not energised) this
+/// many ticks after it was applied stops being watched for it (`move_tick`
+/// or `coil_tick` empty).
 pub const MOVE_TIMEOUT_TICKS: u64 = 5_000;
 /// A gap between the starts of two executed ticks longer than this (2 ms:
 /// two tick periods) marks the later tick as applied after a stall.
@@ -174,11 +283,22 @@ pub const STALL_GAP_NS: u64 = 2_000_000;
 /// The raise that counts as the bat having moved: 1 degree
 /// (0.017 453 292 rad), REQ-LAT-001's "moved at least 1°".
 pub const RAISE_THRESHOLD_RAD: f32 = 0.017_453_292;
+/// Executed ticks the sim writer remembers (end, true drain, events
+/// delivered) to derive `first_eligible_tick` and `buffer_deferred` (#147).
+/// The app's input ring holds 1,024 events and a tick delivers at most
+/// [`INPUT_BUFFER_CAPACITY`](super::INPUT_BUFFER_CAPACITY) (256), so an
+/// eligible event waits at most 3 ticks beyond its first eligible tick;
+/// 16 leaves a wide margin (and still bounds a genuine skip of up to 15
+/// ticks exactly).
+pub const FIRST_ELIGIBLE_HISTORY_TICKS: usize = 16;
 
 /// Header line of the event table (format version 1).
 pub const EVENT_HEADER: &str = "event_seq,input,down,sdl_ts_ns,apply_tick,apply_tick_end_sdl_ns,\
 prev_tick_end_sdl_ns,drain_sdl_ns,prev_drain_sdl_ns,dropped_ticks_at_apply,stall,move_tick,\
-frame,frame_snap_tick,present_ns,frames_to_photon";
+frame,frame_snap_tick,present_ns,frames_to_photon,received_sdl_ns,first_eligible_tick,\
+buffer_deferred,coil_tick";
+/// Fields of an event-table row (the columns of [`EVENT_HEADER`]).
+pub const EVENT_FIELDS: usize = 20;
 /// Header line of the frame table.
 pub const FRAME_HEADER: &str = "frame,snap_tick,present_ns";
 /// Prefix of the trailer's overflow line.
@@ -282,6 +402,16 @@ pub struct InputRecord {
     pub dropped_ticks_at_apply: u64,
     /// `stall`.
     pub stall: bool,
+    /// `received_sdl_ns`: when the forwarder pushed the event into the
+    /// input ring (SDL clock; `sdl_ts_ns` without a stamp source).
+    pub received_sdl_ns: u64,
+    /// `first_eligible_tick`: the first executed tick that had received the
+    /// event and whose end is not before its timestamp (at most
+    /// `apply_tick`).
+    pub first_eligible_tick: u64,
+    /// `buffer_deferred`: applied after its first eligible tick only because
+    /// every tick in between delivered a full per-tick input buffer.
+    pub buffer_deferred: bool,
 }
 
 /// A stall the sim thread observed: the drain times of the last tick before
@@ -305,6 +435,17 @@ pub struct MoveRecord {
     /// Every bat's angle at the applying tick's start (by flipper id): the
     /// base the raise is measured from.
     pub base: [f32; MAX_FLIPPERS],
+}
+
+/// The first tick a press's coil was seen energised (#148, REQ-LAT-005): the
+/// first executed tick from the applying tick on whose published snapshot
+/// shows one of the press's flippers with `coil_energised` set.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+pub struct CoilRecord {
+    /// `event_seq` of the press.
+    pub seq: u64,
+    /// `coil_tick`.
+    pub coil_tick: u64,
 }
 
 /// One presented frame.
@@ -339,6 +480,8 @@ pub struct TraceRow {
     pub present_ns: Option<u64>,
     /// `frames_to_photon`.
     pub frames_to_photon: Option<u64>,
+    /// `coil_tick` (#148): the first tick the press's coil was energised.
+    pub coil_tick: Option<u64>,
 }
 
 /// Rows lost to full rings or a full pending-move table.
@@ -346,11 +489,12 @@ pub struct TraceRow {
 pub struct TraceOverflows {
     /// Input rows lost (input ring full).
     pub input: u64,
-    /// Bat-move rows lost (move ring full).
+    /// Bat-move rows and coil rows lost (move or coil ring full).
     pub moves: u64,
     /// Frame rows lost (frame ring full).
     pub frames: u64,
-    /// Presses not watched for a move ([`MAX_PENDING_MOVES`] were pending).
+    /// Presses not watched for a move or their coil ([`MAX_PENDING_MOVES`]
+    /// were pending in either table); one per press.
     pub pending: u64,
 }
 
@@ -390,6 +534,83 @@ struct TickMark {
     dropped: u64,
 }
 
+/// One executed tick as the first-eligible-tick rule needs it.
+#[derive(Copy, Clone, Debug, Default)]
+struct PastTick {
+    tick: u64,
+    end_ns: u64,
+    /// The true drain (the trace clock at the tick's start), never the
+    /// stall window.
+    drain_ns: u64,
+    /// Events (buttons and axes) the tick delivered.
+    delivered: usize,
+}
+
+/// The most recent executed ticks, oldest overwritten first. Fixed
+/// capacity: recording never allocates.
+#[derive(Copy, Clone, Debug)]
+struct TickHistory {
+    ticks: [PastTick; FIRST_ELIGIBLE_HISTORY_TICKS],
+    /// Slot the next tick is written to.
+    next: usize,
+    len: usize,
+}
+
+impl TickHistory {
+    const fn new() -> Self {
+        Self {
+            ticks: [PastTick {
+                tick: 0,
+                end_ns: 0,
+                drain_ns: 0,
+                delivered: 0,
+            }; FIRST_ELIGIBLE_HISTORY_TICKS],
+            next: 0,
+            len: 0,
+        }
+    }
+
+    fn clear(&mut self) {
+        self.next = 0;
+        self.len = 0;
+    }
+
+    fn push(&mut self, t: PastTick) {
+        self.ticks[self.next] = t;
+        self.next = (self.next + 1) % FIRST_ELIGIBLE_HISTORY_TICKS;
+        self.len = (self.len + 1).min(FIRST_ELIGIBLE_HISTORY_TICKS);
+    }
+
+    /// The remembered ticks, newest first.
+    fn newest_first(&self) -> impl Iterator<Item = &PastTick> {
+        (1..=self.len).map(move |k| {
+            &self.ticks
+                [(self.next + FIRST_ELIGIBLE_HISTORY_TICKS - k) % FIRST_ELIGIBLE_HISTORY_TICKS]
+        })
+    }
+
+    /// `(first_eligible_tick, buffer_deferred)` of an event stamped `ts`
+    /// and visible in the ring no later than `received` (its publish stamp,
+    /// or its receipt stamp without one), delivered in tick `tick`: the oldest
+    /// remembered tick of the newest-first run whose drain is `>=
+    /// received` and whose end is `>= ts` (drains and ends never decrease,
+    /// so the eligible ticks are a suffix of the history), else `tick`;
+    /// deferred when that tick is older than `tick` and every remembered
+    /// tick from it on delivered `full` events.
+    fn first_eligible(&self, tick: u64, ts: u64, received: u64, full: usize) -> (u64, bool) {
+        let mut first = tick;
+        let mut all_full = true;
+        for p in self.newest_first() {
+            if p.drain_ns < received || p.end_ns < ts {
+                break;
+            }
+            first = p.tick;
+            all_full &= p.delivered == full;
+        }
+        (first, first < tick && all_full)
+    }
+}
+
 /// A press waiting for its bat to move. Its watch ends at its first raise,
 /// at the end of the tick that delivered its release (`released_at`), or at
 /// `deadline`, whichever comes first.
@@ -403,6 +624,32 @@ struct PendingMove {
     deadline: u64,
     /// The tick that delivered the release of `input` after this press.
     released_at: Option<u64>,
+}
+
+/// A press waiting for its coil to be energised (#148). Its watch ends at
+/// the first tick that shows the coil energised, at the end of the tick that
+/// delivered its release (`released_at`), or at `deadline`, whichever comes
+/// first: the same window as [`PendingMove`].
+#[derive(Copy, Clone, Debug)]
+struct PendingCoil {
+    seq: u64,
+    input: CabinetInput,
+    mask: u16,
+    deadline: u64,
+    released_at: Option<u64>,
+}
+
+/// The flippers whose coil `snap` shows energised, as a bit mask (bit `i` =
+/// `FlipperId(i)`; ids `>= MAX_FLIPPERS` are ignored).
+fn energised_mask(snap: &FrameStateSnapshot) -> u16 {
+    let mut m = 0u16;
+    for st in snap.flippers() {
+        let id = u16::from(st.id);
+        if st.coil_energised && usize::from(id) < MAX_FLIPPERS {
+            m |= 1 << id;
+        }
+    }
+    m
 }
 
 /// Bat angles of `snap` by flipper id (0 for a flipper not in it).
@@ -440,6 +687,7 @@ fn raised(
 pub struct SimTraceWriter {
     inputs: SpscProducer<InputRecord>,
     moves: SpscProducer<MoveRecord>,
+    coils: SpscProducer<CoilRecord>,
     counters: Arc<Counters>,
     clock: fn() -> u64,
     bindings: FlipperBindings,
@@ -450,11 +698,27 @@ pub struct SimTraceWriter {
     stall: Option<Stall>,
     base: [f32; MAX_FLIPPERS],
     pending: arrayvec::ArrayVec<PendingMove, MAX_PENDING_MOVES>,
+    /// Presses waiting for their coil to be energised (#148).
+    pending_coils: arrayvec::ArrayVec<PendingCoil, MAX_PENDING_MOVES>,
+    /// The forwarder's receipt stamps, one per ring event (#147).
+    stamps: Option<SpscConsumer<u64>>,
+    /// The forwarder's publish stamps, one per ring event, each pushed
+    /// after its event (#374).
+    published: Option<SpscConsumer<u64>>,
+    /// Publish stamps of already delivered events that were not yet in the
+    /// publish ring when their event was delivered; discarded before the
+    /// next event's stamp is popped (#374).
+    owed: u64,
+    /// Events (buttons and axes) delivered in the current tick.
+    delivered_now: usize,
+    /// The most recent executed ticks (first eligible tick).
+    history: TickHistory,
 }
 
 impl SimTraceWriter {
     /// The sim starts at `epoch_ns` (SDL clock): the "previous tick" marks
-    /// of the first executed tick.
+    /// of the first executed tick. No tick before it is remembered for
+    /// `first_eligible_tick`.
     pub fn start(&mut self, epoch_ns: u64) {
         self.prev = TickMark {
             drain_ns: epoch_ns,
@@ -462,6 +726,52 @@ impl SimTraceWriter {
             dropped: self.dropped,
         };
         self.stall = None;
+        self.history.clear();
+    }
+
+    /// Installs the consumer end of the forwarder's receipt-stamp ring
+    /// ([`EventForwarder::take_receipt_stamps`](crate::platform::EventForwarder::take_receipt_stamps)):
+    /// from now on [`delivered`](Self::delivered) pops one stamp per
+    /// delivered event and records it as `received_sdl_ns`. The forwarder
+    /// pushes each stamp before its event, so a delivered event's stamp is
+    /// always in the ring. Call it before the sim thread starts.
+    pub fn set_receipt_stamps(&mut self, stamps: SpscConsumer<u64>) {
+        self.stamps = Some(stamps);
+    }
+
+    /// Installs the consumer end of the forwarder's publish-stamp ring
+    /// ([`EventForwarder::take_publish_stamps`](crate::platform::EventForwarder::take_publish_stamps),
+    /// #374, REQ-LAT-004): from now on [`delivered`](Self::delivered) pops
+    /// one publish stamp per delivered event (the clock read after the
+    /// forwarder pushed the event) and computes `first_eligible_tick` from
+    /// it instead of the receipt stamp; `received_sdl_ns` stays the receipt
+    /// stamp. An event delivered before its publish stamp was pushed is
+    /// first eligible in its applying tick and its stamp is owed: it is
+    /// discarded before the next event's stamp is popped (module docs).
+    /// Without it the first eligible tick comes from the receipt stamp, as
+    /// before. Call it before the sim thread starts.
+    pub fn set_publish_stamps(&mut self, stamps: SpscConsumer<u64>) {
+        self.published = Some(stamps);
+        self.owed = 0;
+    }
+
+    /// This event's publish stamp (#374), after discarding the stamps owed
+    /// by earlier events; `None` when no publish ring is installed or the
+    /// stamp is not pushed yet (then it is owed). Wait-free, no allocation.
+    fn pop_publish_stamp(&mut self) -> Option<Option<u64>> {
+        let ring = self.published.as_mut()?;
+        while self.owed > 0 {
+            if ring.pop().is_none() {
+                break;
+            }
+            self.owed -= 1;
+        }
+        self.owed = 0;
+        let t1 = ring.pop();
+        if t1.is_none() {
+            self.owed = self.owed.saturating_add(1);
+        }
+        Some(t1)
     }
 
     /// `ticks` more ticks were dropped by the catch-up cap.
@@ -469,39 +779,43 @@ impl SimTraceWriter {
         self.dropped = self.dropped.saturating_add(ticks);
     }
 
-    /// A tick ending at `end_ns` (SDL clock) starts; `before` is the
-    /// snapshot of the previous tick (the bats at this tick's start). Reads
-    /// the trace clock once.
+    /// A tick ending at `end_ns` (SDL clock) starts; `batch_start` is true
+    /// for the first tick of a scheduler batch (the ticks one wake of the
+    /// sim thread runs, one [`SimLoop::run_ticks`](super::SimLoop::run_ticks)
+    /// call) and false for its later ticks; `before` is the snapshot of the
+    /// previous tick (the bats at this tick's start). Reads the trace clock
+    /// once.
     ///
     /// Stall tracking: a tick that starts more than [`STALL_GAP_NS`] after
-    /// the previous executed tick, or after dropped ticks, records the stall
-    /// (the previous tick's drain to this tick's drain). The record is kept
-    /// for the later ticks of the same catch-up batch (a tick that was
-    /// already due when the previous tick started, `end_ns <=` the previous
-    /// drain) and cleared by the first tick that was not. A tick of that
-    /// batch that again starts more than [`STALL_GAP_NS`] late, or after
-    /// newly dropped ticks, extends the record (the original start, its own
-    /// drain as the new end) instead of replacing it, so a press stamped in
-    /// the original stall keeps it however the batch is delayed; a stall
-    /// that starts outside a batch replaces the record. An event is in the
-    /// stall when it is stamped at or after the stall's start and before its
-    /// end (`delivered`).
-    pub fn begin_tick(&mut self, end_ns: u64, before: &FrameStateSnapshot) {
+    /// the previous executed tick, or after dropped ticks, is late. A late
+    /// later tick of a batch (`batch_start = false`) extends the batch's
+    /// record (the original start, its own drain as the new end), so a
+    /// press stamped in the original stall keeps it however the batch is
+    /// delayed; with no record yet it starts one. A late first tick of a
+    /// batch always starts a new record (the previous tick's drain to its
+    /// own drain) and never extends the previous batch's, whatever its
+    /// tick's end (REQ-LAT-004, gate review round 14). A tick that is not
+    /// late keeps the record while the catch-up goes on: a later tick of
+    /// the batch, or a first tick that was already due when the previous
+    /// tick started (`end_ns <=` the previous drain); the first tick of a
+    /// batch that was not yet due then ends the catch-up and clears the
+    /// record. An event is in the stall when it is stamped at or after the
+    /// stall's start and before its end (`delivered`).
+    pub fn begin_tick(&mut self, end_ns: u64, batch_start: bool, before: &FrameStateSnapshot) {
         let drain_ns = (self.clock)();
+        self.delivered_now = 0;
         self.cur = TickMark {
             drain_ns,
             end_ns,
             dropped: self.dropped,
         };
-        // Already due when the previous tick started: same catch-up batch.
-        let in_batch = end_ns <= self.prev.drain_ns;
         if drain_ns.saturating_sub(self.prev.drain_ns) > STALL_GAP_NS
             || self.dropped > self.prev.dropped
         {
             self.stall = match self.stall {
                 // A further delay inside the batch extends its stall: a
                 // press stamped in the original window keeps its allowance.
-                Some(s) if in_batch => Some(Stall {
+                Some(s) if !batch_start => Some(Stall {
                     start_drain: s.start_drain,
                     end_drain: drain_ns,
                 }),
@@ -510,11 +824,17 @@ impl SimTraceWriter {
                     end_drain: drain_ns,
                 }),
             };
-        } else if !in_batch {
-            // Not due when the previous tick started: the batch is over.
+        } else if batch_start && end_ns > self.prev.drain_ns {
+            // A new batch on time whose first tick was not yet due when the
+            // previous tick started: the catch-up is over.
             self.stall = None;
         }
         self.base = angles(before);
+    }
+
+    /// Sim-clock expirations consume buffer space but have no SDL stamps.
+    pub(super) fn scheduled_axes(&mut self, count: usize) {
+        self.delivered_now += count;
     }
 
     /// The current tick (`tick`) delivers `ev` (raw SDL stamp) to the step.
@@ -527,18 +847,61 @@ impl SimTraceWriter {
     /// step runs once per tick, so this tick's raise belongs to the new
     /// press, never to the superseded one. A watch released in `tick` with
     /// no later press of its input in `tick` keeps its inclusive release
-    /// tick. Allocation-free (`retain` on the fixed-capacity list).
+    /// tick. Allocation-free (`retain` on the fixed-capacity list). The
+    /// coil watches (#148, `coil_tick`) are retired and released the same
+    /// way; a press that finds either watch table full counts once under
+    /// `pending`.
+    ///
+    /// Every delivered event (buttons and axes, before the button filter)
+    /// pops its receipt stamp when a stamp source is installed
+    /// ([`set_receipt_stamps`](Self::set_receipt_stamps)), its publish
+    /// stamp when a publish source is installed
+    /// ([`set_publish_stamps`](Self::set_publish_stamps), after discarding
+    /// owed stamps) and counts towards this tick's delivered events; a
+    /// button row gets `received_sdl_ns` (the receipt stamp, or `sdl_ts_ns`
+    /// without one), `first_eligible_tick` (from the publish stamp; this
+    /// tick when it is not pushed yet; from `received_sdl_ns` without a
+    /// publish source) and `buffer_deferred` (module documentation).
     pub fn delivered(&mut self, tick: u64, ev: &InputEvent) {
+        let stamp = self.stamps.as_mut().and_then(SpscConsumer::pop);
+        let published = self.pop_publish_stamp();
+        self.delivered_now = self.delivered_now.saturating_add(1);
         let InputEventKind::Button { input, pressed } = ev.kind else {
             return;
+        };
+        let received_sdl_ns = stamp.unwrap_or(ev.timestamp_ns);
+        // The current tick is always eligible (it popped the event): it
+        // caps the result, the history finds an earlier one. With publish
+        // stamps (#374) a tick is eligible only when its drain is not
+        // before the publish stamp; an event delivered before its publish
+        // stamp was pushed is first eligible in this tick.
+        let (first_eligible_tick, buffer_deferred) = match published {
+            Some(None) => (tick, false),
+            Some(Some(t1)) => {
+                self.history
+                    .first_eligible(tick, ev.timestamp_ns, t1, super::INPUT_BUFFER_CAPACITY)
+            }
+            None => self.history.first_eligible(
+                tick,
+                ev.timestamp_ns,
+                received_sdl_ns,
+                super::INPUT_BUFFER_CAPACITY,
+            ),
         };
         if pressed {
             // CodeRabbit round 12 finding 15: a same-tick re-press supersedes
             // the released press, which must not claim the re-press's raise.
             self.pending
                 .retain(|p| !(p.input == input && p.released_at == Some(tick)));
+            self.pending_coils
+                .retain(|p| !(p.input == input && p.released_at == Some(tick)));
         } else {
             for p in self.pending.iter_mut() {
+                if p.input == input && p.released_at.is_none() {
+                    p.released_at = Some(tick);
+                }
+            }
+            for p in self.pending_coils.iter_mut() {
                 if p.input == input && p.released_at.is_none() {
                     p.released_at = Some(tick);
                 }
@@ -561,6 +924,9 @@ impl SimTraceWriter {
             prev_drain_sdl_ns: stall.map_or(self.prev.drain_ns, |s| s.start_drain),
             dropped_ticks_at_apply: self.cur.dropped,
             stall: stall.is_some(),
+            received_sdl_ns,
+            first_eligible_tick,
+            buffer_deferred,
         };
         if self.inputs.push(rec).is_err() {
             self.counters.input.fetch_add(1, Ordering::Relaxed);
@@ -568,15 +934,25 @@ impl SimTraceWriter {
         }
         let mask = self.bindings.mask(input);
         if pressed && mask != 0 {
+            let deadline = tick.saturating_add(MOVE_TIMEOUT_TICKS);
             let p = PendingMove {
                 seq,
                 input,
                 mask,
                 base: self.base,
-                deadline: tick.saturating_add(MOVE_TIMEOUT_TICKS),
+                deadline,
                 released_at: None,
             };
-            if self.pending.try_push(p).is_err() {
+            let c = PendingCoil {
+                seq,
+                input,
+                mask,
+                deadline,
+                released_at: None,
+            };
+            let move_full = self.pending.try_push(p).is_err();
+            let coil_full = self.pending_coils.try_push(c).is_err();
+            if move_full || coil_full {
                 self.counters.pending.fetch_add(1, Ordering::Relaxed);
             }
         }
@@ -589,7 +965,29 @@ impl SimTraceWriter {
     /// release_tick`), then stops watching the presses that were not raised
     /// and were released at or before `tick`, or reached their deadline, so
     /// a later press's raise is never recorded for an earlier press.
+    ///
+    /// Likewise (#148) records the presses one of whose flippers `after`
+    /// shows with `coil_energised` set (`coil_tick` = `tick`, also at the
+    /// release tick), then stops watching the coil of the presses that were
+    /// released at or before `tick` or reached their deadline. Independent of
+    /// the bat: a coil energised with the bat blocked is still recorded.
     pub fn end_tick(&mut self, tick: u64, after: &FrameStateSnapshot) {
+        let (coils, counters) = (&mut self.coils, &self.counters);
+        let on = energised_mask(after);
+        self.pending_coils.retain(|p| {
+            if p.mask & on != 0 {
+                let c = CoilRecord {
+                    seq: p.seq,
+                    coil_tick: tick,
+                };
+                if coils.push(c).is_err() {
+                    counters.moves.fetch_add(1, Ordering::Relaxed);
+                }
+                false
+            } else {
+                tick < p.deadline && !p.released_at.is_some_and(|r| tick >= r)
+            }
+        });
         let (moves, counters, bindings) = (&mut self.moves, &self.counters, &self.bindings);
         let now = angles(after);
         self.pending.retain(|p| {
@@ -608,6 +1006,12 @@ impl SimTraceWriter {
                 tick < p.deadline && !p.released_at.is_some_and(|r| tick >= r)
             }
         });
+        self.history.push(PastTick {
+            tick,
+            end_ns: self.cur.end_ns,
+            drain_ns: self.cur.drain_ns,
+            delivered: self.delivered_now,
+        });
         self.prev = self.cur;
     }
 }
@@ -622,17 +1026,21 @@ pub struct FrameTraceWriter {
 }
 
 impl FrameTraceWriter {
-    /// The trace clock (the SDL event clock), read now. The table presenter
-    /// path reads it inside the playfield hook
-    /// ([`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)),
+    /// The trace clock (the SDL event clock), read now. Both presenter paths
+    /// read it inside their playfield present hook (through
+    /// [`stamp_playfield`](Self::stamp_playfield)): the table presenter in
+    /// [`AppSurfaces::render_with_playfield_hook`](super::AppSurfaces::render_with_playfield_hook)'s,
+    /// the debug presenter in `pin_render::gpu::SurfaceSet::render_with_present_hook`'s
+    /// (for a presenter-thread playfield, right after the hand-off), each
     /// immediately after the playfield `queue.present` returned and before
-    /// any reconfigure, and passes it to
-    /// [`presented_at`](Self::presented_at).
+    /// any reconfigure, and pass it to [`presented_at`](Self::presented_at).
+    /// The render loop reads it directly only as the unused fallback of a
+    /// frame whose playfield did not present.
     pub fn now_ns(&self) -> u64 {
         (self.clock)()
     }
 
-    /// The playfield hook's body on the table presenter path: when
+    /// The playfield present hook's body on both presenter paths: when
     /// `status` is [`SurfaceStatus::Presented`](pin_render::gpu::SurfaceStatus::Presented)
     /// (the playfield slot presented, the predicate of
     /// `pin_render::gpu::paced_by`) and `stamp` is still empty, stores
@@ -644,14 +1052,13 @@ impl FrameTraceWriter {
         }
     }
 
-    /// Records one render-loop iteration that drew `snap`. Reads the trace
-    /// clock first (call it right after the render call returned) and
-    /// calls [`presented_at`](Self::presented_at) with it. Used where the
-    /// playfield's own present time cannot be read: the debug presenter
-    /// (`pin_render::SurfaceSet`), used only when no table is loaded or the
-    /// table presenter cannot be used; `present_ns` is then late by the
-    /// frame's remaining work and, on a suboptimal surface, one
-    /// reconfigure. `--debug-overlay` does not select it.
+    /// Records one render-loop iteration that drew `snap`, presented now:
+    /// reads the trace clock and calls [`presented_at`](Self::presented_at)
+    /// with it. The render loop does not use it: both presenters (table
+    /// and debug) stamp the playfield's present in their present hook
+    /// ([`stamp_playfield`](Self::stamp_playfield)) and call
+    /// `presented_at`. It serves callers that have no present hook and
+    /// call it at the present itself.
     pub fn presented(&mut self, playfield_presented: bool, snap: &FrameStateSnapshot) -> bool {
         let present_ns = (self.clock)();
         self.presented_at(playfield_presented, snap, present_ns)
@@ -692,6 +1099,7 @@ impl FrameTraceWriter {
 pub struct TraceCollector {
     inputs: SpscConsumer<InputRecord>,
     moves: SpscConsumer<MoveRecord>,
+    coils: SpscConsumer<CoilRecord>,
     frames: SpscConsumer<FrameRecord>,
     counters: Arc<Counters>,
     bindings: FlipperBindings,
@@ -717,11 +1125,13 @@ pub fn latency_trace_with_capacity(
 ) -> (TraceCollector, SimTraceWriter, FrameTraceWriter) {
     let (itx, irx) = channel(input_capacity.max(1));
     let (mtx, mrx) = channel(input_capacity.max(1));
+    let (ctx, crx) = channel(input_capacity.max(1));
     let (ftx, frx) = channel(frame_capacity.max(1));
     let counters = Arc::new(Counters::default());
     let sim = SimTraceWriter {
         inputs: itx,
         moves: mtx,
+        coils: ctx,
         counters: Arc::clone(&counters),
         clock,
         bindings,
@@ -732,6 +1142,12 @@ pub fn latency_trace_with_capacity(
         stall: None,
         base: [0.0; MAX_FLIPPERS],
         pending: arrayvec::ArrayVec::new(),
+        pending_coils: arrayvec::ArrayVec::new(),
+        stamps: None,
+        published: None,
+        owed: 0,
+        delivered_now: 0,
+        history: TickHistory::new(),
     };
     let render = FrameTraceWriter {
         frames: ftx,
@@ -742,6 +1158,7 @@ pub fn latency_trace_with_capacity(
     let collector = TraceCollector {
         inputs: irx,
         moves: mrx,
+        coils: crx,
         frames: frx,
         counters,
         bindings,
@@ -758,7 +1175,8 @@ impl TraceCollector {
         self.counters.presented.load(Ordering::Relaxed)
     }
 
-    /// Drains every ring and joins the rows ([`join_trace`]). Call it after
+    /// Drains every ring and joins the rows ([`join_trace`], then
+    /// [`fill_coil_ticks`]). Call it after
     /// the writers' threads were joined; `run_end_ns` is the trace clock
     /// read when the run loop ended (the trailer's `run_end_ns`).
     pub fn collect(mut self, run_end_ns: u64) -> CollectedTrace {
@@ -770,12 +1188,18 @@ impl TraceCollector {
         while let Some(m) = self.moves.pop() {
             moves.push(m);
         }
+        let mut coils = Vec::with_capacity(self.coils.len());
+        while let Some(c) = self.coils.pop() {
+            coils.push(c);
+        }
         let mut frames = Vec::with_capacity(self.frames.len());
         while let Some(f) = self.frames.pop() {
             frames.push(f);
         }
+        let mut rows = join_trace(&inputs, &moves, &frames, &self.bindings);
+        fill_coil_ticks(&mut rows, &coils);
         CollectedTrace {
-            rows: join_trace(&inputs, &moves, &frames, &self.bindings),
+            rows,
             frames,
             overflows: self.counters.read(),
             run_end_ns,
@@ -805,8 +1229,7 @@ pub fn frames_to_photon(frames: &[FrameRecord], t_ns: u64, frame: u64) -> u64 {
 /// For each of `inputs` (in delivery order), the `apply_tick` of the next
 /// release of the same input after it (`None` when there is none). The
 /// join ([`join_trace`]) bounds a press's frames by it: inclusively, or
-/// exclusively when the same input is pressed again in that release's tick
-/// ([`ReleaseBound`]).
+/// exclusively when the same input is pressed again in that release's tick.
 pub fn release_ticks(inputs: &[InputRecord]) -> Vec<Option<u64>> {
     release_bounds(inputs)
         .into_iter()
@@ -886,6 +1309,16 @@ fn release_bounds(inputs: &[InputRecord]) -> Vec<Option<ReleaseBound>> {
 /// press's SDL timestamp; `frame + 1` for a press before the first
 /// presented frame: the raw count starts from the press, `move_tick` only
 /// selects the frame). `frames` must be in present order.
+///
+/// Complexity: moves are looked up through an index by `seq` (the first
+/// record of a duplicated `seq` wins), and each press searches only the
+/// frames from the first with `snap_tick >= move_tick` up to the first the
+/// release bound no longer admits. Both cuts need `frames` non-decreasing
+/// in `snap_tick`, which is checked once per call; otherwise the join falls
+/// back to a full linear scan per press. The output is identical either way.
+///
+/// `coil_tick` is left empty here; [`fill_coil_ticks`] sets it from the coil
+/// records (the collector calls both).
 pub fn join_trace(
     inputs: &[InputRecord],
     moves: &[MoveRecord],
@@ -893,18 +1326,33 @@ pub fn join_trace(
     bindings: &FlipperBindings,
 ) -> Vec<TraceRow> {
     let releases = release_bounds(inputs);
+    let mut index: std::collections::BTreeMap<u64, &MoveRecord> = std::collections::BTreeMap::new();
+    for m in moves {
+        // Lookup-only; the first record of a `seq` wins, as `find` did.
+        index.entry(m.seq).or_insert(m);
+    }
+    let sorted = frames.windows(2).all(|w| w[0].snap_tick <= w[1].snap_tick);
     inputs
         .iter()
         .zip(releases)
         .map(|(r, release)| {
-            let mv = moves.iter().find(|m| m.seq == r.seq);
+            let mv = index.get(&r.seq).copied();
             let move_tick = mv.map(|m| m.move_tick);
             let drawn = mv.and_then(|m| {
-                frames.iter().find(|f| {
+                let eligible = |f: &&FrameRecord| {
                     f.snap_tick >= m.move_tick
                         && ReleaseBound::admits(release, f.snap_tick)
                         && raised(&f.angles, m.mask, bindings, &m.base)
-                })
+                };
+                if sorted {
+                    let start = frames.partition_point(|f| f.snap_tick < m.move_tick);
+                    frames[start..]
+                        .iter()
+                        .take_while(|f| ReleaseBound::admits(release, f.snap_tick))
+                        .find(eligible)
+                } else {
+                    frames.iter().find(eligible)
+                }
             });
             TraceRow {
                 input: *r,
@@ -913,9 +1361,24 @@ pub fn join_trace(
                 frame_snap_tick: drawn.map(|f| f.snap_tick),
                 present_ns: drawn.map(|f| f.present_ns),
                 frames_to_photon: drawn.map(|f| frames_to_photon(frames, r.sdl_ts_ns, f.frame)),
+                coil_tick: None,
             }
         })
         .collect()
+}
+
+/// Sets each row's `coil_tick` (#148) from `coils`, matched by `event_seq`:
+/// the first record of a `seq` wins (as for moves in [`join_trace`]); a row
+/// with no record gets `None`. Lookup through an ordered index, so the cost
+/// is `O((rows + coils) log coils)`.
+pub fn fill_coil_ticks(rows: &mut [TraceRow], coils: &[CoilRecord]) {
+    let mut index: std::collections::BTreeMap<u64, u64> = std::collections::BTreeMap::new();
+    for c in coils {
+        index.entry(c.seq).or_insert(c.coil_tick);
+    }
+    for r in rows {
+        r.coil_tick = index.get(&r.input.seq).copied();
+    }
 }
 
 /// A complete trace: the event rows, the frame table and the overflows.
@@ -973,6 +1436,10 @@ impl CollectedTrace {
     /// * tick numbers (`apply_tick`, `move_tick`, `frame_snap_tick` and the
     ///   frame table's `snap_tick`) stay engine-local: each engine counts
     ///   from tick 0, so a tick number repeats across engines;
+    /// * `received_sdl_ns` (SDL clock) and `buffer_deferred` are kept;
+    ///   `first_eligible_tick` is a tick number and stays engine-local like
+    ///   `apply_tick` (each engine has its own forwarder stamp ring);
+    /// * `coil_tick` (#148) is a tick number and stays engine-local too;
     /// * the overflow counters are summed and `run_end_ns` is `later`'s.
     ///
     /// The file format (version 1) is unchanged.
@@ -1026,7 +1493,7 @@ impl CollectedTrace {
             let i = &r.input;
             let _ = writeln!(
                 s,
-                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
+                "{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{},{}",
                 i.seq,
                 i.input.name(),
                 u8::from(i.down),
@@ -1043,6 +1510,10 @@ impl CollectedTrace {
                 opt(r.frame_snap_tick),
                 opt(r.present_ns),
                 opt(r.frames_to_photon),
+                i.received_sdl_ns,
+                i.first_eligible_tick,
+                u8::from(i.buffer_deferred),
+                opt(r.coil_tick),
             );
         }
         s.push('\n');
@@ -1064,7 +1535,9 @@ impl CollectedTrace {
     /// Parses a file written by [`to_csv`](Self::to_csv).
     ///
     /// # Errors
-    /// A missing header or trailer, a row with the wrong number of fields,
+    /// A missing header (the 20-column [`EVENT_HEADER`]; an older 19-column
+    /// header is rejected) or trailer, a row with the wrong number of fields
+    /// (exactly [`EVENT_FIELDS`]),
     /// a field that is not an unsigned integer (or empty where allowed), an
     /// unknown input name or a flag that is not `0` / `1`. Never panics.
     pub fn parse(text: &str) -> Result<CollectedTrace, String> {
@@ -1146,7 +1619,7 @@ fn flag(s: &str) -> Result<bool, String> {
 }
 
 fn parse_row(line: &str) -> Result<TraceRow, String> {
-    let f = fields::<16>(line)?;
+    let f = fields::<EVENT_FIELDS>(line)?;
     let input = CabinetInput::from_name(f[1]).ok_or_else(|| format!("input {:?}", f[1]))?;
     Ok(TraceRow {
         input: InputRecord {
@@ -1161,12 +1634,16 @@ fn parse_row(line: &str) -> Result<TraceRow, String> {
             prev_drain_sdl_ns: int(f[8])?,
             dropped_ticks_at_apply: int(f[9])?,
             stall: flag(f[10])?,
+            received_sdl_ns: int(f[16])?,
+            first_eligible_tick: int(f[17])?,
+            buffer_deferred: flag(f[18])?,
         },
         move_tick: opt_int(f[11])?,
         frame: opt_int(f[12])?,
         frame_snap_tick: opt_int(f[13])?,
         present_ns: opt_int(f[14])?,
         frames_to_photon: opt_int(f[15])?,
+        coil_tick: opt_int(f[19])?,
     })
 }
 
@@ -1243,6 +1720,9 @@ mod tests {
             prev_drain_sdl_ns: (tick - 1) * TICK_NS + 10,
             dropped_ticks_at_apply: 0,
             stall: false,
+            received_sdl_ns: ts,
+            first_eligible_tick: tick,
+            buffer_deferred: false,
         }
     }
 
@@ -1281,6 +1761,220 @@ mod tests {
         b
     }
 
+    /// The pre-#199 join, verbatim, as the reference for the indexed one.
+    fn join_trace_linear(
+        inputs: &[InputRecord],
+        moves: &[MoveRecord],
+        frames: &[FrameRecord],
+        bindings: &FlipperBindings,
+    ) -> Vec<TraceRow> {
+        let releases = release_bounds(inputs);
+        inputs
+            .iter()
+            .zip(releases)
+            .map(|(r, release)| {
+                let mv = moves.iter().find(|m| m.seq == r.seq);
+                let move_tick = mv.map(|m| m.move_tick);
+                let drawn = mv.and_then(|m| {
+                    frames.iter().find(|f| {
+                        f.snap_tick >= m.move_tick
+                            && ReleaseBound::admits(release, f.snap_tick)
+                            && raised(&f.angles, m.mask, bindings, &m.base)
+                    })
+                });
+                TraceRow {
+                    input: *r,
+                    move_tick,
+                    frame: drawn.map(|f| f.frame),
+                    frame_snap_tick: drawn.map(|f| f.snap_tick),
+                    present_ns: drawn.map(|f| f.present_ns),
+                    frames_to_photon: drawn.map(|f| frames_to_photon(frames, r.sdl_ts_ns, f.frame)),
+                    coil_tick: None,
+                }
+            })
+            .collect()
+    }
+
+    /// A small deterministic generator (splitmix64).
+    struct Gen(u64);
+
+    impl Gen {
+        fn next(&mut self) -> u64 {
+            self.0 = self.0.wrapping_add(0x9E37_79B9_7F4A_7C15);
+            let mut z = self.0;
+            z = (z ^ (z >> 30)).wrapping_mul(0xBF58_476D_1CE4_E5B9);
+            z = (z ^ (z >> 27)).wrapping_mul(0x94D0_49BB_1331_C7C4);
+            z ^ (z >> 31)
+        }
+
+        fn below(&mut self, n: u64) -> u64 {
+            self.next() % n
+        }
+
+        /// An angle in [-0.5, 0.5) rad.
+        fn angle(&mut self) -> f32 {
+            (self.below(1000) as f32) / 1000.0 - 0.5
+        }
+    }
+
+    /// Bindings of the large traces: three inputs, one negative sweep.
+    fn mixed_bindings() -> FlipperBindings {
+        let mut b = FlipperBindings::new();
+        b.bind(CabinetInput::LeftFlipper, 0);
+        b.bind(CabinetInput::RightFlipper, 1);
+        b.bind(CabinetInput::LeftUpper, 2);
+        b.set_negative_sweep(2, true);
+        b
+    }
+
+    /// A deterministic synthetic trace: `presses` inputs of three kinds over
+    /// ticks that advance by 0..3 (same-tick re-presses included), moves for
+    /// most presses (some missing, some with a duplicate seq), and `n_frames`
+    /// frames with random angles so bats rise and fall back. With
+    /// `monotone == false` the frame snapshot ticks are shuffled locally.
+    fn synthetic(
+        seed: u64,
+        presses: usize,
+        n_frames: usize,
+        monotone: bool,
+    ) -> (Vec<InputRecord>, Vec<MoveRecord>, Vec<FrameRecord>) {
+        let mut g = Gen(seed);
+        let kinds = [
+            CabinetInput::LeftFlipper,
+            CabinetInput::RightFlipper,
+            CabinetInput::LeftUpper,
+        ];
+        let mut inputs = Vec::new();
+        let mut moves = Vec::new();
+        let mut tick = 1u64;
+        let mut held = [false; 3];
+        for seq in 0..(presses * 2) as u64 {
+            tick += g.below(3);
+            let k = g.below(3) as usize;
+            // Mostly alternate press/release per input; sometimes repeat.
+            let down = if g.below(8) == 0 { held[k] } else { !held[k] };
+            held[k] = down;
+            let mut r = rec(seq, seq * 1000 + g.below(900), tick);
+            r.input = kinds[k];
+            r.down = down;
+            inputs.push(r);
+            if down && g.below(10) != 0 {
+                let mut base = [0.0; MAX_FLIPPERS];
+                for b in base.iter_mut().take(3) {
+                    *b = g.angle() * 0.1;
+                }
+                let m = MoveRecord {
+                    seq,
+                    move_tick: tick + g.below(3),
+                    mask: (1 + g.below(7)) as u16,
+                    base,
+                };
+                moves.push(m);
+                if g.below(20) == 0 {
+                    // A duplicate seq with different contents, later.
+                    let mut d = m;
+                    d.move_tick += 5;
+                    d.mask = 7;
+                    moves.push(d);
+                }
+            }
+        }
+        let mut frames = Vec::new();
+        let mut snap = 1u64;
+        for f in 0..n_frames as u64 {
+            snap += g.below(2);
+            let mut angles = [0.0; MAX_FLIPPERS];
+            for a in angles.iter_mut().take(3) {
+                *a = g.angle();
+            }
+            frames.push(FrameRecord {
+                frame: f,
+                snap_tick: snap,
+                present_ns: f * 16_000_000 + 5,
+                angles,
+            });
+        }
+        if !monotone {
+            for i in 1..frames.len() {
+                if g.below(7) == 0 {
+                    let t = frames[i - 1].snap_tick;
+                    frames[i].snap_tick = t.saturating_sub(g.below(4));
+                }
+            }
+        }
+        (inputs, moves, frames)
+    }
+
+    /// REQ-LAT-003: the indexed join equals the linear reference, row for
+    /// row, on a large synthetic trace.
+    #[test]
+    fn join_trace_matches_linear_reference_on_large_trace() {
+        let b = mixed_bindings();
+        for seed in 1..=3 {
+            let (inputs, moves, frames) = synthetic(seed, 2500, 30_000, true);
+            assert!(frames.windows(2).all(|w| w[0].snap_tick <= w[1].snap_tick));
+            let rows = join_trace(&inputs, &moves, &frames, &b);
+            assert_eq!(rows, join_trace_linear(&inputs, &moves, &frames, &b));
+            assert_eq!(rows.len(), inputs.len());
+            // The trace exercises both matched and unmatched presses.
+            assert!(rows.iter().any(|r| r.frame.is_some()));
+            assert!(rows.iter().any(|r| r.move_tick.is_none()));
+            assert!(
+                rows.iter()
+                    .any(|r| r.move_tick.is_some() && r.frame.is_none())
+            );
+        }
+    }
+
+    /// REQ-LAT-003: with the first record of a duplicated move `seq` winning,
+    /// the indexed join equals the linear reference.
+    #[test]
+    fn join_trace_duplicate_move_seq_first_wins() {
+        let inputs = vec![rec(5, 100, 10)];
+        let moves = vec![mv0(5, 10), mv0(5, 99)];
+        let frames = vec![shown(0, 10, 1), shown(1, 99, 2)];
+        let b = left0();
+        let rows = join_trace(&inputs, &moves, &frames, &b);
+        assert_eq!(rows[0].move_tick, Some(10));
+        assert_eq!(rows[0].frame, Some(0));
+        assert_eq!(rows, join_trace_linear(&inputs, &moves, &frames, &b));
+    }
+
+    /// REQ-LAT-003: frames whose `snap_tick` is not non-decreasing take the
+    /// linear fallback and still equal the reference.
+    #[test]
+    fn join_trace_non_monotone_frames_use_fallback() {
+        let b = mixed_bindings();
+        for seed in 11..=13 {
+            let (inputs, moves, frames) = synthetic(seed, 400, 4000, false);
+            assert!(frames.windows(2).any(|w| w[0].snap_tick > w[1].snap_tick));
+            let rows = join_trace(&inputs, &moves, &frames, &b);
+            assert_eq!(rows, join_trace_linear(&inputs, &moves, &frames, &b));
+            assert!(rows.iter().any(|r| r.frame.is_some()));
+        }
+    }
+
+    /// REQ-LAT-003: empty inputs, moves or frames give the reference result.
+    #[test]
+    fn join_trace_empty_inputs_moves_frames() {
+        let b = left0();
+        let inputs = vec![rec(1, 100, 10)];
+        let moves = vec![mv0(1, 10)];
+        let frames = vec![shown(0, 10, 1)];
+        assert!(join_trace(&[], &[], &[], &b).is_empty());
+        assert!(join_trace(&[], &moves, &frames, &b).is_empty());
+        for (m, f) in [
+            (&moves[..], &[][..]),
+            (&[][..], &frames[..]),
+            (&[][..], &[][..]),
+        ] {
+            let rows = join_trace(&inputs, m, f, &b);
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows, join_trace_linear(&inputs, m, f, &b));
+            assert_eq!(rows[0].frame, None);
+        }
+    }
+
     /// A snapshot at `tick` without bats.
     fn at(tick: u64) -> FrameStateSnapshot {
         FrameStateSnapshot {
@@ -1307,6 +2001,10 @@ mod tests {
         rows[1].input.down = false;
         rows[1].input.stall = true;
         rows[1].input.dropped_ticks_at_apply = 12;
+        rows[1].input.received_sdl_ns = 7_200_000;
+        rows[1].input.first_eligible_tick = 5;
+        rows[1].input.buffer_deferred = true;
+        rows[0].coil_tick = Some(2);
         let t = CollectedTrace {
             rows,
             frames: vec![
@@ -1327,11 +2025,16 @@ mod tests {
         assert_eq!(lines.next(), Some(EVENT_HEADER));
         assert_eq!(
             lines.next(),
-            Some("0,left_flipper,1,1500000,2,2000000,1000000,2000010,1000010,0,0,3,2,4,3000000,2")
+            Some(
+                "0,left_flipper,1,1500000,2,2000000,1000000,2000010,1000010,0,0,3,2,4,3000000,2,\
+                 1500000,2,0,2"
+            )
         );
         assert_eq!(
             lines.next(),
-            Some("1,right_flipper,0,7000000,7,7000000,6000000,7000010,6000010,12,1,,,,,")
+            Some(
+                "1,right_flipper,0,7000000,7,7000000,6000000,7000010,6000010,12,1,,,,,,7200000,5,1,"
+            )
         );
         assert_eq!(lines.next(), Some(""));
         assert_eq!(lines.next(), Some(FRAME_HEADER));
@@ -1345,7 +2048,13 @@ mod tests {
         assert!(text.ends_with('\n') && !text.contains('\r'));
         assert_eq!(CollectedTrace::parse(&text).unwrap(), t);
         assert_eq!(t.overflows.total(), 10);
-        assert_eq!(EVENT_HEADER.split(',').count(), 16);
+        assert_eq!(EVENT_HEADER.split(',').count(), EVENT_FIELDS);
+        assert_eq!(EVENT_FIELDS, 20);
+        // The receipt columns are appended after the KP-002 columns (#147),
+        // and `coil_tick` after them (#148).
+        assert!(EVENT_HEADER.ends_with(
+            ",frames_to_photon,received_sdl_ns,first_eligible_tick,buffer_deferred,coil_tick"
+        ));
     }
 
     /// REQ-LAT-003: an empty trace is a header, an empty frame table and
@@ -1463,7 +2172,7 @@ mod tests {
         let l = CabinetInput::LeftFlipper;
         let mut prev = bat0(0, 0.0);
         let mut step = |sim: &mut SimTraceWriter, tick: u64, evs: &[InputEvent], a: f32| {
-            sim.begin_tick(tick * TICK_NS, &prev);
+            sim.begin_tick(tick * TICK_NS, true, &prev);
             for e in evs {
                 sim.delivered(tick, e);
             }
@@ -1491,24 +2200,24 @@ mod tests {
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
         let rest = bat0(0, 0.0);
-        sim.begin_tick(TICK_NS, &rest);
+        sim.begin_tick(TICK_NS, true, &rest);
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.end_tick(1, &bat0(1, 0.0));
-        sim.begin_tick(2 * TICK_NS, &bat0(1, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bat0(1, 0.0));
         sim.delivered(2, &InputEvent::button(2, l, false));
         sim.end_tick(2, &bat0(2, 0.5));
         // Press and release in one tick, raised at that tick's end.
-        sim.begin_tick(3 * TICK_NS, &rest);
+        sim.begin_tick(3 * TICK_NS, true, &rest);
         sim.delivered(3, &InputEvent::button(3, l, true));
         sim.delivered(3, &InputEvent::button(3, l, false));
         sim.end_tick(3, &bat0(3, 0.5));
         // Press and release in one tick, not raised: retired at once, so
         // the next press's raise is its own.
-        sim.begin_tick(4 * TICK_NS, &rest);
+        sim.begin_tick(4 * TICK_NS, true, &rest);
         sim.delivered(4, &InputEvent::button(4, l, true));
         sim.delivered(4, &InputEvent::button(4, l, false));
         sim.end_tick(4, &rest);
-        sim.begin_tick(5 * TICK_NS, &rest);
+        sim.begin_tick(5 * TICK_NS, true, &rest);
         sim.delivered(5, &InputEvent::button(5, l, true));
         sim.end_tick(5, &bat0(5, 0.5));
         let t = c.collect(0);
@@ -1528,7 +2237,7 @@ mod tests {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
-        sim.begin_tick(TICK_NS, &bat0(0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bat0(0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true)); // A
         sim.delivered(1, &InputEvent::button(1, l, false));
         sim.delivered(1, &InputEvent::button(1, l, true)); // B
@@ -1549,7 +2258,7 @@ mod tests {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
-        sim.begin_tick(TICK_NS, &bat0(0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bat0(0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.delivered(1, &InputEvent::button(1, l, false));
         sim.end_tick(1, &bat0(1, RAISE_THRESHOLD_RAD));
@@ -1566,15 +2275,15 @@ mod tests {
         set_now(0);
         let l = CabinetInput::LeftFlipper;
         let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 4);
-        sim.begin_tick(TICK_NS, &bat0(0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bat0(0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true)); // A
         sim.end_tick(1, &bat0(1, 0.0));
-        sim.begin_tick(2 * TICK_NS, &bat0(1, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bat0(1, 0.0));
         sim.delivered(2, &InputEvent::button(2, l, false));
         sim.end_tick(2, &bat0(2, 0.5));
-        sim.begin_tick(3 * TICK_NS, &bat0(2, 0.5));
+        sim.begin_tick(3 * TICK_NS, true, &bat0(2, 0.5));
         sim.end_tick(3, &bat0(3, 0.0));
-        sim.begin_tick(4 * TICK_NS, &bat0(3, 0.0));
+        sim.begin_tick(4 * TICK_NS, true, &bat0(3, 0.0));
         sim.delivered(4, &InputEvent::button(4, l, true)); // B
         sim.end_tick(4, &bat0(4, 0.5));
         let t = c.collect(0);
@@ -1603,14 +2312,14 @@ mod tests {
             }));
             s
         };
-        sim.begin_tick(TICK_NS, &bats(0, 0.0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bats(0, 0.0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.delivered(1, &InputEvent::button(1, l, false));
         sim.delivered(1, &InputEvent::button(1, r, true));
         sim.end_tick(1, &bats(1, 0.5, 0.0));
         // Right down, right up, left down: the right release is not
         // superseded by the left press; the right bat rises at tick 2.
-        sim.begin_tick(2 * TICK_NS, &bats(1, 0.0, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bats(1, 0.0, 0.0));
         sim.delivered(2, &InputEvent::button(2, r, false));
         sim.delivered(2, &InputEvent::button(2, l, true));
         sim.end_tick(2, &bats(2, 0.0, 0.5));
@@ -1637,15 +2346,15 @@ mod tests {
             }));
             s
         };
-        sim.begin_tick(TICK_NS, &bats(0, 0.0, 0.0));
+        sim.begin_tick(TICK_NS, true, &bats(0, 0.0, 0.0));
         sim.delivered(1, &InputEvent::button(1, l, true));
         sim.delivered(1, &InputEvent::button(1, r, true));
         sim.end_tick(1, &bats(1, 0.0, 0.0));
         // Right released unraised; left still watched and rises at 3.
-        sim.begin_tick(2 * TICK_NS, &bats(1, 0.0, 0.0));
+        sim.begin_tick(2 * TICK_NS, true, &bats(1, 0.0, 0.0));
         sim.delivered(2, &InputEvent::button(2, r, false));
         sim.end_tick(2, &bats(2, 0.0, 0.0));
-        sim.begin_tick(3 * TICK_NS, &bats(2, 0.0, 0.0));
+        sim.begin_tick(3 * TICK_NS, true, &bats(2, 0.0, 0.0));
         sim.end_tick(3, &bats(3, 0.5, 0.5));
         let t = c.collect(0);
         let moves: Vec<Option<u64>> = t.rows.iter().map(|r| r.move_tick).collect();
@@ -1661,7 +2370,7 @@ mod tests {
         b.bind(CabinetInput::LeftFlipper, 0);
         let (c, mut sim, mut fw) = latency_trace_with_capacity(b, now, 2, 1);
         let snap = FrameStateSnapshot::default();
-        sim.begin_tick(TICK_NS, &snap);
+        sim.begin_tick(TICK_NS, true, &snap);
         for i in 0..5 {
             sim.delivered(1, &InputEvent::button(i, CabinetInput::LeftFlipper, true));
         }
@@ -1697,25 +2406,28 @@ mod tests {
         b.bind(CabinetInput::LeftFlipper, 0);
         let (c, mut sim, _fw) = latency_trace_with_capacity(b, now, 64, 1);
         let rest = FrameStateSnapshot::default();
-        sim.begin_tick(TICK_NS, &rest);
+        sim.begin_tick(TICK_NS, true, &rest);
         for i in 0..(MAX_PENDING_MOVES as u64 + 3) {
             sim.delivered(1, &InputEvent::button(i, CabinetInput::LeftFlipper, true));
         }
         sim.end_tick(1, &rest);
         let mut up = FrameStateSnapshot::default();
+        // The bat raised with its coil on, as the sim publishes it (#148):
+        // tick 2 resolves both watches of the first 32 presses.
         assert!(up.push_flipper(FlipperState {
             id: FlipperId(0),
             angle_rad: 0.5,
+            coil_energised: true,
             ..FlipperState::default()
         }));
-        sim.begin_tick(2 * TICK_NS, &rest);
+        sim.begin_tick(2 * TICK_NS, true, &rest);
         sim.end_tick(2, &up);
         // A press that never moves: watched until the timeout.
-        sim.begin_tick(3 * TICK_NS, &up);
+        sim.begin_tick(3 * TICK_NS, true, &up);
         sim.delivered(3, &InputEvent::button(5, CabinetInput::LeftFlipper, true));
         for k in 3..(3 + MOVE_TIMEOUT_TICKS + 2) {
             sim.end_tick(k, &up);
-            sim.begin_tick((k + 1) * TICK_NS, &up);
+            sim.begin_tick((k + 1) * TICK_NS, true, &up);
         }
         // A raise past the press's 0.5 rad base in the energised direction:
         // it would be recorded if the watch had outlived its deadline.
@@ -2116,7 +2828,7 @@ mod tests {
         let mut before = bats(0, &[(0, angles[0])]);
         for (k, &a) in angles.iter().enumerate().skip(1) {
             let k = k as u64;
-            sim.begin_tick(k * TICK_NS, &before);
+            sim.begin_tick(k * TICK_NS, true, &before);
             if k == 1 {
                 sim.delivered(
                     1,
@@ -2261,65 +2973,120 @@ mod tests {
         }
     }
 
+    /// A step that scripts the scheduler inside one
+    /// [`SimLoop::run_ticks`] call (one scheduler batch): at the end of
+    /// tick `k` it sets the trace clock to the drain of tick `k + 1`
+    /// (`drains`) and pushes the events that reach the ring before tick
+    /// `k + 1` starts (`pushes`). Simulated time only (R6).
+    struct Feeder {
+        tx: SpscProducer<InputEvent>,
+        drains: Vec<(u64, u64)>,
+        pushes: Vec<(u64, InputEvent)>,
+    }
+
+    impl SimStep for Feeder {
+        fn step_1ms(&mut self, tick: u64, _inputs: &[InputEvent], out: &mut FrameStateSnapshot) {
+            out.tick = tick;
+            let next = tick + 1;
+            for &(k, t) in &self.drains {
+                if k == next {
+                    set_now(t);
+                }
+            }
+            for &(k, e) in &self.pushes {
+                if k == next {
+                    self.tx.push(e).unwrap();
+                }
+            }
+        }
+    }
+
+    /// A sim loop on a [`Feeder`] with a latency trace (no bindings).
+    fn fed_loop() -> (SimLoop<Feeder>, TraceCollector) {
+        let (tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
+        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+        let feeder = Feeder {
+            tx,
+            drains: Vec::new(),
+            pushes: Vec::new(),
+        };
+        let mut l = SimLoop::new(feeder, rx, w);
+        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        l.set_latency_trace(sim);
+        (l, c)
+    }
+
+    /// `(apply_tick, stall, prev_drain_sdl_ns, drain_sdl_ns)` per row.
+    fn stall_rows(t: &CollectedTrace) -> Vec<(u64, bool, u64, u64)> {
+        t.rows
+            .iter()
+            .map(|r| {
+                let i = &r.input;
+                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
+            })
+            .collect()
+    }
+
     /// REQ-LAT-004 (F7): a press stamped inside a stall but applied in a
     /// later tick of the catch-up batch is still marked `stall = 1`, with
     /// the stall's start and end as its drain columns, so its allowance is
     /// the stall; a press stamped after the stall ended is not marked, and
-    /// the first on-time tick after the batch ends the stall. A press
+    /// the first on-time tick of the next batch ends the stall. A press
     /// stamped before the stall's start, delivered by a batch tick, is not
-    /// stalled either (it keeps the ordinary tick gap).
+    /// stalled either (it keeps the ordinary tick gap). The batch is one
+    /// `run_ticks` call, as the scheduler runs it (gate round 14).
     #[test]
     fn req_lat_004_stall_kept_across_the_catch_up_batch() {
         let ms = TICK_NS;
-        let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
-        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
-        let mut l = SimLoop::new(Seen::default(), rx, w);
-        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
-        l.set_latency_trace(sim);
+        let (mut l, c) = fed_loop();
         // Ticks 1..=10 on time: tick k drains at k ms.
         for k in 1..=10u64 {
             set_now(k * ms);
             l.run_ticks(1);
         }
-        // The sim thread wakes at 30 ms: 8 ticks run, 12 are dropped (the
-        // epoch moves to 12 ms; tick 11 ends at 23 ms, tick 18 at 30 ms).
+        // The sim thread wakes at 30 ms: 8 ticks run in one batch, 12 are
+        // dropped (the epoch moves to 12 ms; tick 11 ends at 23 ms, tick 18
+        // at 30 ms). Tick k drains at 30 ms + (k - 11) * 10 us.
         l.skip_ticks(12);
-        for k in 11..=18u64 {
-            set_now(30 * ms + (k - 11) * 10_000);
-            if k == 13 {
-                // Stamped at 12 ms (inside the stall), it reaches the ring
-                // only now: applied in tick 13 (ends 25 ms).
-                tx.push(InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true))
-                    .unwrap();
-            }
-            if k == 14 {
-                // Stamped at 25.5 ms, applied in tick 14 (ends 26 ms).
-                tx.push(InputEvent::button(
-                    25 * ms + 500_000,
-                    CabinetInput::RightFlipper,
-                    true,
-                ))
-                .unwrap();
-            }
-            if k == 15 {
-                // Stamped at 9 ms, before the stall started (10 ms): it
-                // reached the ring late and is not inside the stall, so it
-                // gets the ordinary tick gap, not the stall length.
-                tx.push(InputEvent::button(9 * ms, CabinetInput::LeftFlipper, false))
-                    .unwrap();
-            }
-            l.run_ticks(1);
-        }
-        // Tick 19 on time (31 ms): the batch is over. A press stamped after
-        // the stall ended is not stalled, nor is one stamped inside the
-        // stall that reaches the ring only after the batch.
-        tx.push(InputEvent::button(
+        let f = l.sim_mut();
+        f.drains = (12..=18u64)
+            .map(|k| (k, 30 * ms + (k - 11) * 10_000))
+            .collect();
+        f.pushes = vec![
+            // Stamped at 12 ms (inside the stall), it reaches the ring only
+            // before tick 13: applied in tick 13 (ends 25 ms).
+            (
+                13,
+                InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true),
+            ),
+            // Stamped at 25.5 ms, applied in tick 14 (ends 26 ms).
+            (
+                14,
+                InputEvent::button(25 * ms + 500_000, CabinetInput::RightFlipper, true),
+            ),
+            // Stamped at 9 ms, before the stall started (10 ms): it reached
+            // the ring late and is not inside the stall, so it gets the
+            // ordinary tick gap, not the stall length.
+            (
+                15,
+                InputEvent::button(9 * ms, CabinetInput::LeftFlipper, false),
+            ),
+        ];
+        set_now(30 * ms);
+        l.run_ticks(8);
+        // Tick 19 on time (31 ms), a new batch: the stall is over. A press
+        // stamped after the stall ended is not stalled, nor is one stamped
+        // inside the stall that reaches the ring only after the batch.
+        let f = l.sim_mut();
+        f.pushes.clear();
+        f.drains.clear();
+        f.tx.push(InputEvent::button(
             30 * ms + 20_000,
             CabinetInput::RightFlipper,
             false,
         ))
         .unwrap();
-        tx.push(InputEvent::button(
+        f.tx.push(InputEvent::button(
             15 * ms,
             CabinetInput::LeftFlipper,
             false,
@@ -2328,16 +3095,8 @@ mod tests {
         set_now(31 * ms + 50_000);
         l.run_ticks(1);
         let t = c.collect(0);
-        let r: Vec<(u64, bool, u64, u64)> = t
-            .rows
-            .iter()
-            .map(|r| {
-                let i = &r.input;
-                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
-            })
-            .collect();
         assert_eq!(
-            r,
+            stall_rows(&t),
             vec![
                 (13, true, 10 * ms, 30 * ms),
                 (14, true, 10 * ms, 30 * ms),
@@ -2355,58 +3114,55 @@ mod tests {
     /// itself delayed again (the sim thread preempted between two ticks of
     /// the batch) extends the batch's stall instead of replacing it, so a
     /// press stamped in the original window and delivered after the delay
-    /// keeps `stall = 1` with the original start; a stall that starts
-    /// outside a batch replaces the record.
+    /// keeps `stall = 1` with the original start; a late first tick of the
+    /// next batch starts a new record. The batch is one `run_ticks` call
+    /// (gate round 14).
     #[test]
     fn req_lat_003_stall_window_survives_the_catch_up_batch() {
         let ms = TICK_NS;
-        let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
-        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
-        let mut l = SimLoop::new(Seen::default(), rx, w);
-        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
-        l.set_latency_trace(sim);
+        let (mut l, c) = fed_loop();
         // Ticks 1..=10 on time: tick k drains at k ms.
         for k in 1..=10u64 {
             set_now(k * ms);
             l.run_ticks(1);
         }
         // Wake at 30 ms: 12 ticks dropped (tick k now ends at k + 12 ms).
-        // Tick 11 drains at 30 ms (stall 10..30 ms).
+        // One batch of ticks 11..=21: tick 11 drains at 30 ms (stall
+        // 10..30 ms). Preempted 3 ms: tick 12 (ends 24 ms) drains at 33 ms;
+        // a press stamped at 12 ms reaches the ring only before it. Ticks
+        // 13..=21 (end 25..33 ms) drain 10 us apart; a press stamped at
+        // 31 ms (inside the extended window), in the ring from tick 13, is
+        // applied in tick 19 (the first ending at or after its stamp).
         l.skip_ticks(12);
+        let f = l.sim_mut();
+        f.drains = core::iter::once((12, 33 * ms))
+            .chain((13..=21u64).map(|k| (k, 33 * ms + (k - 12) * 10_000)))
+            .collect();
+        f.pushes = vec![
+            (
+                12,
+                InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true),
+            ),
+            (
+                13,
+                InputEvent::button(31 * ms, CabinetInput::RightFlipper, true),
+            ),
+        ];
         set_now(30 * ms);
-        l.run_ticks(1);
-        // Preempted 3 ms: tick 12 (ends 24 ms, due) drains at 33 ms. A press
-        // stamped at 12 ms reaches the ring only now.
-        tx.push(InputEvent::button(12 * ms, CabinetInput::LeftFlipper, true))
-            .unwrap();
-        set_now(33 * ms);
-        l.run_ticks(1);
-        // Ticks 13..=21 (end 25..33 ms) drain 10 us apart; a press stamped
-        // at 31 ms (inside the extended window), in the ring from tick 13,
-        // is applied in tick 19 (the first ending at or after its stamp).
-        for k in 13..=21u64 {
-            if k == 13 {
-                tx.push(InputEvent::button(
-                    31 * ms,
-                    CabinetInput::RightFlipper,
-                    true,
-                ))
-                .unwrap();
-            }
-            set_now(33 * ms + (k - 12) * 10_000);
-            l.run_ticks(1);
-        }
-        // Tick 22 (ends 34 ms) was not due when tick 21 started (33.09 ms):
-        // the batch is over, but it starts at 37 ms, a new stall outside a
-        // batch, which replaces the record (33.09..37 ms). A press stamped
+        l.run_ticks(11);
+        // Tick 22 (ends 34 ms), the next batch, starts at 37 ms: a new
+        // stall, which replaces the record (33.09..37 ms). A press stamped
         // at 12 ms is not in it; one stamped at 33.5 ms is.
-        tx.push(InputEvent::button(
+        let f = l.sim_mut();
+        f.pushes.clear();
+        f.drains.clear();
+        f.tx.push(InputEvent::button(
             12 * ms,
             CabinetInput::LeftFlipper,
             false,
         ))
         .unwrap();
-        tx.push(InputEvent::button(
+        f.tx.push(InputEvent::button(
             33 * ms + 500_000,
             CabinetInput::RightFlipper,
             false,
@@ -2415,16 +3171,8 @@ mod tests {
         set_now(37 * ms);
         l.run_ticks(1);
         let t = c.collect(0);
-        let r: Vec<(u64, bool, u64, u64)> = t
-            .rows
-            .iter()
-            .map(|r| {
-                let i = &r.input;
-                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
-            })
-            .collect();
         assert_eq!(
-            r,
+            stall_rows(&t),
             vec![
                 (12, true, 10 * ms, 33 * ms),
                 (19, true, 10 * ms, 33 * ms),
@@ -2432,6 +3180,180 @@ mod tests {
                 (22, true, 33 * ms + 90_000, 37 * ms),
             ]
         );
+    }
+
+    /// REQ-LAT-004, REQ-LAT-003 (gate review round 14, thread
+    /// r4713880938): the scheduler's batch boundary, not the previous
+    /// tick's drain, ends a stall window. Wake at 30 ms after a stall from
+    /// 10 ms; that batch's last tick drains at 39.9 ms. The next wake at
+    /// 40 ms drops two more ticks and starts a new batch with a tick ending
+    /// at 33 ms (already before 39.9 ms). A press stamped at 15 ms but
+    /// forwarded after the 39.9 ms drain gets the new batch's own window
+    /// (39.9..40 ms, so `stall = 0` and the ordinary bound), not the old
+    /// batch's 30 ms (10..40 ms). A press stamped inside the new window
+    /// and applied by a later tick of the new batch keeps that window.
+    #[test]
+    fn req_lat_004_new_batch_after_a_late_drain_starts_its_own_stall() {
+        let ms = TICK_NS;
+        let us = 1_000;
+        let (mut l, c) = fed_loop();
+        for k in 1..=10u64 {
+            set_now(k * ms);
+            l.run_ticks(1);
+        }
+        // Wake at 30 ms: 12 dropped, ticks 11..=18 (ends 23..30 ms) in one
+        // batch, each drain under STALL_GAP_NS after the one before; the
+        // last drains at 39.9 ms.
+        l.skip_ticks(12);
+        let f = l.sim_mut();
+        f.drains = (12..=17u64)
+            .map(|k| (k, 30 * ms + (k - 11) * 1_400 * us))
+            .chain(core::iter::once((18, 39 * ms + 900 * us)))
+            .collect();
+        set_now(30 * ms);
+        l.run_ticks(8);
+        // Wake at 40 ms: two more ticks dropped (epoch 14 ms), so tick 19
+        // ends at 33 ms <= 39.9 ms. Ticks 19..=26 (ends 33..40 ms) run in
+        // one batch, 10 us apart.
+        l.skip_ticks(2);
+        let f = l.sim_mut();
+        f.drains = (20..=26u64)
+            .map(|k| (k, 40 * ms + (k - 19) * 10 * us))
+            .collect();
+        f.tx.push(InputEvent::button(15 * ms, CabinetInput::LeftFlipper, true))
+            .unwrap();
+        f.tx.push(InputEvent::button(
+            39 * ms + 950 * us,
+            CabinetInput::RightFlipper,
+            true,
+        ))
+        .unwrap();
+        set_now(40 * ms);
+        l.run_ticks(8);
+        let t = c.collect(0);
+        let window = 39 * ms + 900 * us;
+        assert_eq!(
+            stall_rows(&t),
+            vec![(19, false, window, 40 * ms), (26, true, window, 40 * ms)]
+        );
+        // The allowance the verdict derives is the 0.1 ms gap, not 30 ms.
+        let i = &t.rows[0].input;
+        assert_eq!(i.drain_sdl_ns - i.prev_drain_sdl_ns, 100 * us);
+        assert_eq!(i.apply_tick_end_sdl_ns, 33 * ms);
+    }
+
+    /// REQ-LAT-004 (gate review round 14, thread r4713880938), on the
+    /// writer: a delay between two ticks of the same batch
+    /// (`batch_start = false`) keeps and extends the window; the same delay
+    /// on the first tick of a new batch starts a new window instead. An
+    /// on-time first tick of a new batch keeps the window while it was
+    /// already due when the previous tick started (the catch-up goes on)
+    /// and clears it otherwise.
+    #[test]
+    fn req_lat_004_batch_start_flag_bounds_the_stall_window() {
+        let ms = TICK_NS;
+        let l = CabinetInput::LeftFlipper;
+        let run = |third_starts_batch: bool, fourth_end: u64| {
+            let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
+            sim.start(0);
+            let snap = FrameStateSnapshot::default();
+            // Tick 1 on time; tick 2 starts 20 ms late (stall 1..21 ms);
+            // tick 3 starts 5 ms after it (late again) and applies a press
+            // stamped at 5 ms; tick 4, a new batch, starts on time and
+            // applies a press stamped at 6 ms.
+            for (tick, end, drain, batch_start, press) in [
+                (1u64, ms, ms, true, None),
+                (2, 2 * ms, 21 * ms, true, None),
+                (3, 3 * ms, 26 * ms, third_starts_batch, Some(5 * ms)),
+                (4, fourth_end, 26 * ms + 100_000, true, Some(6 * ms)),
+            ] {
+                set_now(drain);
+                sim.begin_tick(end, batch_start, &snap);
+                if let Some(ts) = press {
+                    sim.delivered(tick, &InputEvent::button(ts, l, true));
+                }
+                sim.end_tick(tick, &snap);
+            }
+            stall_rows(&c.collect(0))
+        };
+        let after = 26 * ms + 100_000;
+        // Same batch: the window keeps its start (1 ms) and ends at 26 ms;
+        // tick 4 (ends 27 ms, not yet due at 26 ms) ends the catch-up.
+        assert_eq!(
+            run(false, 27 * ms),
+            vec![(3, true, ms, 26 * ms), (4, false, 26 * ms, after)]
+        );
+        // Tick 4 ends at 4 ms, already due: the catch-up goes on.
+        assert_eq!(
+            run(false, 4 * ms),
+            vec![(3, true, ms, 26 * ms), (4, true, ms, 26 * ms)]
+        );
+        // New batch: a new window (21..26 ms) the 5 ms press is not in.
+        assert_eq!(
+            run(true, 27 * ms),
+            vec![(3, false, 21 * ms, 26 * ms), (4, false, 26 * ms, after)]
+        );
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+
+        /// REQ-LAT-004 invariant (gate review round 14): whatever the drain
+        /// gaps, drops, tick ends and batch boundaries, a row's stall
+        /// window never starts before the drain preceding the last batch
+        /// that was late or not yet due when it started (a later batch only
+        /// carries a window on while the catch-up goes on), and a row is
+        /// stalled only when its stamp lies in the window.
+        #[test]
+        fn req_lat_004_stall_window_never_spans_batches(
+            steps in proptest::collection::vec(
+                (
+                    0u64..5_000_000,
+                    proptest::bool::ANY,
+                    0u64..3,
+                    0u64..40_000_000,
+                    0u64..40_000_000,
+                ),
+                1..40,
+            )
+        ) {
+            let (c, mut sim, _fw) =
+                latency_trace_with_capacity(FlipperBindings::new(), now, 64, 1);
+            sim.start(0);
+            let snap = FrameStateSnapshot::default();
+            let mut drain = 0u64;
+            let mut prev_drain = 0u64;
+            let mut floor = 0u64;
+            let mut floors = Vec::new();
+            for (k, &(gap, batch_start, drops, ts, end)) in steps.iter().enumerate() {
+                let tick = k as u64 + 1;
+                // The first tick is always a batch's first tick.
+                let batch_start = batch_start || tick == 1;
+                let late = gap > STALL_GAP_NS || drops > 0;
+                if batch_start && (late || end > prev_drain) {
+                    floor = prev_drain;
+                }
+                sim.ticks_dropped(drops);
+                drain += gap;
+                set_now(drain);
+                sim.begin_tick(end, batch_start, &snap);
+                sim.delivered(tick, &InputEvent::button(ts, CabinetInput::LeftFlipper, true));
+                sim.end_tick(tick, &snap);
+                floors.push(floor);
+                prev_drain = drain;
+            }
+            let t = c.collect(0);
+            proptest::prop_assert_eq!(t.rows.len(), steps.len());
+            for (r, floor) in t.rows.iter().zip(floors) {
+                let i = &r.input;
+                if i.stall {
+                    proptest::prop_assert!(i.prev_drain_sdl_ns >= floor);
+                    proptest::prop_assert!(
+                        i.sdl_ts_ns >= i.prev_drain_sdl_ns && i.sdl_ts_ns < i.drain_sdl_ns
+                    );
+                }
+            }
+        }
     }
 
     /// Drives a writer and a frame writer: a press of the left flipper
@@ -2450,7 +3372,7 @@ mod tests {
         for (k, &a) in angles.iter().enumerate().skip(1) {
             let k = k as u64;
             set_now(k * TICK_NS);
-            sim.begin_tick(k * TICK_NS, &before);
+            sim.begin_tick(k * TICK_NS, true, &before);
             if k == 1 {
                 sim.delivered(
                     1,
@@ -2560,7 +3482,7 @@ mod tests {
         b.bind(CabinetInput::LeftFlipper, 0);
         let (c, mut sim, mut fw) = latency_trace_with_capacity(b, now, 16, 16);
         let before = bats(0, &[(0, 0.25)]);
-        sim.begin_tick(TICK_NS, &before);
+        sim.begin_tick(TICK_NS, true, &before);
         sim.delivered(1, &InputEvent::button(1, CabinetInput::LeftFlipper, true));
         let after = bats(1, &[(0, 0.5)]);
         sim.end_tick(1, &after);
@@ -2616,6 +3538,35 @@ mod tests {
         assert_eq!(t.frames, vec![frame(0, 7, 1234), frame(1, 9, 999)]);
     }
 
+    /// REQ-LAT-003 (#198): the render loop's stamp-then-`presented_at`
+    /// sequence (both presenters: the present hook stamps, the loop
+    /// records after the whole render call) writes the hook's time into the
+    /// frame row, not the later clock read at the end of the render call;
+    /// a frame whose playfield did not present writes no row.
+    #[test]
+    fn req_lat_003_frame_row_has_the_present_hook_time() {
+        use pin_render::gpu::SurfaceStatus as S;
+        // The render loop's tail after the render call (threads.rs).
+        fn record(fw: &mut FrameTraceWriter, stamp: Option<u64>, paced: bool, tick: u64) -> bool {
+            let present_ns = stamp.unwrap_or_else(|| fw.now_ns());
+            fw.presented_at(paced, &at(tick), present_ns)
+        }
+        set_now(0);
+        let (c, _sim, mut fw) = latency_trace(FlipperBindings::new(), now);
+        // Frame 0: the playfield presents at 100; the secondary surfaces'
+        // work runs on to 500 before the render call returns.
+        let mut stamp = None;
+        set_now(100);
+        fw.stamp_playfield(&mut stamp, S::Presented);
+        set_now(500);
+        assert!(record(&mut fw, stamp, true, 3));
+        // Frame 1: the playfield did not present (no hook call).
+        set_now(900);
+        assert!(!record(&mut fw, None, false, 4));
+        let t = c.collect(1_000);
+        assert_eq!(t.frames, vec![frame(0, 3, 100)]);
+    }
+
     /// One engine's collected trace: `presses` presses (seq 0..), press
     /// `i` stamped 500 ns before frame `i`'s present and shown in it (one
     /// frame to photon), of `frames` frames, the run ending at `end`.
@@ -2631,6 +3582,7 @@ mod tests {
                 frame_snap_tick: (i < frames).then_some(10 + i),
                 present_ns: (i < frames).then_some(base_ns + 1_000 * i),
                 frames_to_photon: (i < frames).then_some(1),
+                coil_tick: Some(10 + i),
             })
             .collect();
         CollectedTrace {
@@ -2871,5 +3823,1085 @@ mod tests {
         });
         let f2p: Vec<Option<u64>> = odd.rows.iter().map(|r| r.frames_to_photon).collect();
         assert_eq!(f2p, [Some(2), Some(0)]);
+    }
+
+    const MS: u64 = 1_000_000;
+
+    /// A sim loop (epoch 0) with the trace installed and, when `stamped`,
+    /// a receipt-stamp ring: the input ring's producer, the stamp ring's
+    /// producer (when stamped) and the collector.
+    fn stamped_loop(
+        stamped: bool,
+    ) -> (
+        SimLoop<Seen>,
+        SpscProducer<InputEvent>,
+        Option<SpscProducer<u64>>,
+        TraceCollector,
+    ) {
+        let (tx, rx) = pin_core::spsc::channel::<InputEvent>(1024);
+        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+        let mut l = SimLoop::new(Seen::default(), rx, w);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let stx = stamped.then(|| {
+            let (stx, srx) = pin_core::spsc::channel::<u64>(1028);
+            sim.set_receipt_stamps(srx);
+            stx
+        });
+        l.set_latency_trace(sim);
+        (l, tx, stx, c)
+    }
+
+    /// Pushes `ev` as the forwarder does with stamping: the stamp first.
+    fn push_stamped(
+        tx: &mut SpscProducer<InputEvent>,
+        stx: &mut SpscProducer<u64>,
+        ev: InputEvent,
+        at: u64,
+    ) {
+        stx.push(at).unwrap();
+        tx.push(ev).unwrap();
+    }
+
+    /// REQ-LAT-004, REQ-LAT-003 (#147): through `SimLoop` with the stamp
+    /// ring: an event already in the ring is applied in its first eligible
+    /// tick; a late arrival (stamped after tick T drained, timestamp at or
+    /// before T's end) has `first_eligible_tick = T + 1 = apply_tick`; an
+    /// event whose timestamp is in a later tick is not eligible before that
+    /// tick. `received_sdl_ns` is the stamp.
+    #[test]
+    fn req_lat_004_first_eligible_tick_on_the_loop() {
+        let (mut l, mut tx, stx, c) = stamped_loop(true);
+        let mut stx = stx.unwrap();
+        let l_in = |ts| InputEvent::button(ts, CabinetInput::LeftFlipper, true);
+        let run = |l: &mut SimLoop<Seen>, k: u64| {
+            set_now(k * MS + 50_000);
+            l.run_ticks(1);
+        };
+        run(&mut l, 1);
+        // In the ring before tick 2's drain (2.05 ms).
+        push_stamped(&mut tx, &mut stx, l_in(1_500_000), 1_200_000);
+        run(&mut l, 2);
+        // Late arrival: stamped after tick 2 drained, timestamp before its
+        // end (2 ms).
+        push_stamped(&mut tx, &mut stx, l_in(1_900_000), 2_060_000);
+        run(&mut l, 3);
+        // In the ring early, but stamped for tick 5 (end 5 ms).
+        push_stamped(&mut tx, &mut stx, l_in(4_500_000), 3_100_000);
+        run(&mut l, 4);
+        run(&mut l, 5);
+        let t = c.collect(0);
+        let got: Vec<(u64, u64, u64, bool)> = t
+            .rows
+            .iter()
+            .map(|r| {
+                let i = &r.input;
+                (
+                    i.apply_tick,
+                    i.first_eligible_tick,
+                    i.received_sdl_ns,
+                    i.buffer_deferred,
+                )
+            })
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (2, 2, 1_200_000, false),
+                (3, 3, 2_060_000, false),
+                (5, 5, 3_100_000, false),
+            ]
+        );
+        // The late arrival reached the ring after its own tick had run.
+        let late = &t.rows[1].input;
+        assert!(late.received_sdl_ns > late.prev_drain_sdl_ns);
+        assert!(late.sdl_ts_ns <= late.prev_tick_end_sdl_ns);
+    }
+
+    /// REQ-LAT-003 (#147): without a stamp source `received_sdl_ns` is the
+    /// event's own timestamp (documented fallback), and the first eligible
+    /// tick follows from it; an installed but empty stamp ring falls back
+    /// the same way.
+    #[test]
+    fn req_lat_003_received_falls_back_to_the_timestamp() {
+        let (mut l, mut tx, _, c) = stamped_loop(false);
+        set_now(MS + 50_000);
+        l.run_ticks(1);
+        tx.push(InputEvent::button(
+            1_400_000,
+            CabinetInput::RightFlipper,
+            true,
+        ))
+        .unwrap();
+        set_now(2 * MS + 50_000);
+        l.run_ticks(1);
+        let t = c.collect(0);
+        let i = &t.rows[0].input;
+        assert_eq!(
+            (
+                i.received_sdl_ns,
+                i.first_eligible_tick,
+                i.apply_tick,
+                i.buffer_deferred
+            ),
+            (1_400_000, 2, 2, false)
+        );
+        // Installed but empty: same fallback, no panic.
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (_stx, srx) = pin_core::spsc::channel::<u64>(4);
+        sim.set_receipt_stamps(srx);
+        sim.start(0);
+        sim.begin_tick(MS, true, &at(0));
+        sim.delivered(1, &InputEvent::button(700, CabinetInput::LeftFlipper, true));
+        sim.end_tick(1, &at(1));
+        let t = c.collect(0);
+        assert_eq!(t.rows[0].input.received_sdl_ns, 700);
+    }
+
+    /// REQ-LAT-004 (#147): a stall row's `drain_sdl_ns` / `prev_drain_sdl_ns`
+    /// carry the stall window, but the first eligible tick uses each tick's
+    /// true drain. Through `SimLoop`: a press stamped inside the stall and
+    /// received after the stall's end drain is applied in its first eligible
+    /// tick. On the writer directly: a press received before tick 4's true
+    /// drain (20.2 ms, later than the window's end, 20.0 ms) but delivered in
+    /// tick 5 has first eligible tick 4 (a skip the verdict fails).
+    #[test]
+    fn req_lat_004_stall_rows_use_the_true_drain() {
+        let (mut l, mut tx, stx, c) = stamped_loop(true);
+        let mut stx = stx.unwrap();
+        set_now(MS + 50_000);
+        l.run_ticks(1);
+        // Stall: ticks 2 and 3 start at 20.0 and 20.1 ms (one batch).
+        set_now(20 * MS);
+        l.run_ticks(1);
+        set_now(20 * MS + 100_000);
+        l.run_ticks(1);
+        push_stamped(
+            &mut tx,
+            &mut stx,
+            InputEvent::button(3_500_000, CabinetInput::LeftFlipper, true),
+            20 * MS + 150_000,
+        );
+        set_now(20 * MS + 200_000);
+        l.run_ticks(1);
+        let t = c.collect(0);
+        let i = &t.rows[0].input;
+        assert!(i.stall);
+        assert_eq!(
+            (i.prev_drain_sdl_ns, i.drain_sdl_ns),
+            (MS + 50_000, 20 * MS)
+        );
+        assert!(
+            i.received_sdl_ns > i.drain_sdl_ns,
+            "received after the window's end"
+        );
+        assert_eq!((i.apply_tick, i.first_eligible_tick), (4, 4));
+
+        // The writer alone: a skip across a stall batch is detected.
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (mut stx, srx) = pin_core::spsc::channel::<u64>(4);
+        sim.set_receipt_stamps(srx);
+        sim.start(0);
+        let snap = at(0);
+        for (k, drain) in [
+            (1u64, MS + 50_000),
+            (2, 20 * MS),
+            (3, 20 * MS + 100_000),
+            (4, 20 * MS + 200_000),
+        ] {
+            set_now(drain);
+            sim.begin_tick(k * MS, true, &snap);
+            sim.end_tick(k, &snap);
+        }
+        set_now(20 * MS + 300_000);
+        sim.begin_tick(5 * MS, true, &snap);
+        stx.push(20 * MS + 150_000).unwrap();
+        sim.delivered(
+            5,
+            &InputEvent::button(3_500_000, CabinetInput::LeftFlipper, true),
+        );
+        sim.end_tick(5, &snap);
+        let t = c.collect(0);
+        let i = &t.rows[0].input;
+        assert!(i.stall);
+        assert_eq!(i.drain_sdl_ns, 20 * MS, "the row carries the window");
+        assert_eq!(
+            (i.apply_tick, i.first_eligible_tick, i.buffer_deferred),
+            (5, 4, false)
+        );
+    }
+
+    /// A sim loop (epoch 0) like [`stamped_loop`]`(true)` that also reads
+    /// publish stamps (#374): the input ring's, the receipt-stamp ring's
+    /// and the publish-stamp ring's producers, and the collector.
+    fn published_loop() -> (
+        SimLoop<Seen>,
+        SpscProducer<InputEvent>,
+        SpscProducer<u64>,
+        SpscProducer<u64>,
+        TraceCollector,
+    ) {
+        let (tx, rx) = pin_core::spsc::channel::<InputEvent>(1024);
+        let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+        let mut l = SimLoop::new(Seen::default(), rx, w);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (stx, srx) = pin_core::spsc::channel::<u64>(1028);
+        let (ptx, prx) = pin_core::spsc::channel::<u64>(1028);
+        sim.set_receipt_stamps(srx);
+        sim.set_publish_stamps(prx);
+        l.set_latency_trace(sim);
+        (l, tx, stx, ptx, c)
+    }
+
+    /// `(apply_tick, first_eligible_tick, received_sdl_ns, buffer_deferred)`
+    /// of every row.
+    fn eligibility(t: &CollectedTrace) -> Vec<(u64, u64, u64, bool)> {
+        t.rows
+            .iter()
+            .map(|r| {
+                let i = &r.input;
+                (
+                    i.apply_tick,
+                    i.first_eligible_tick,
+                    i.received_sdl_ns,
+                    i.buffer_deferred,
+                )
+            })
+            .collect()
+    }
+
+    /// REQ-LAT-004, REQ-LAT-003 (#374, CI run 47592272367 press #33):
+    /// the main thread reads the receipt stamp t0 (1.2 ms), is pre-empted
+    /// across tick 2's drain (2.05 ms), then pushes the event and its
+    /// publish stamp t1 (2.3 ms). Tick 2 could not see the event, so the
+    /// first eligible tick is the applying tick 3 (the old `drain >= t0`
+    /// rule gave 2, a false skip); `received_sdl_ns` stays t0.
+    #[test]
+    fn req_lat_004_first_eligible_uses_the_publish_stamp() {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        let run = |l: &mut SimLoop<Seen>, k: u64| {
+            set_now(k * MS + 50_000);
+            l.run_ticks(1);
+        };
+        run(&mut l, 1);
+        stx.push(1_200_000).unwrap();
+        run(&mut l, 2);
+        tx.push(InputEvent::button(
+            1_150_000,
+            CabinetInput::LeftFlipper,
+            true,
+        ))
+        .unwrap();
+        ptx.push(2_300_000).unwrap();
+        run(&mut l, 3);
+        let t = c.collect(0);
+        assert_eq!(eligibility(&t), vec![(3, 3, 1_200_000, false)]);
+        let i = &t.rows[0].input;
+        assert!(
+            i.received_sdl_ns < i.prev_drain_sdl_ns,
+            "t0 is before tick 2's drain (the CI shape)"
+        );
+    }
+
+    /// REQ-LAT-004 (#374): an event the sim pops before its publish stamp
+    /// is pushed is first eligible in its applying tick and owes that
+    /// stamp; the stale stamp (0.99 ms, before tick 1's drain) is
+    /// discarded, so the next event B pairs with its own t1 (1.5 ms, after
+    /// tick 1's drain): first eligible 2 = apply 2 (the stale stamp would
+    /// give 1, a false skip).
+    #[test]
+    fn req_lat_004_an_owed_publish_stamp_is_discarded() {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        let ev = |ts| InputEvent::button(ts, CabinetInput::LeftFlipper, true);
+        stx.push(400_000).unwrap();
+        tx.push(ev(300_000)).unwrap();
+        set_now(MS + 50_000);
+        l.run_ticks(1);
+        // The stale publish stamp of event A lands after its pop.
+        ptx.push(990_000).unwrap();
+        stx.push(1_400_000).unwrap();
+        tx.push(InputEvent::button(
+            600_000,
+            CabinetInput::LeftFlipper,
+            false,
+        ))
+        .unwrap();
+        ptx.push(1_500_000).unwrap();
+        set_now(2 * MS + 50_000);
+        l.run_ticks(1);
+        let t = c.collect(0);
+        assert_eq!(
+            eligibility(&t),
+            vec![(1, 1, 400_000, false), (2, 2, 1_400_000, false)]
+        );
+    }
+
+    /// REQ-LAT-004 (#374): the writer alone, with publish stamps that never
+    /// arrive (a full publish ring drops them; never expected): the owed
+    /// stamp is not in the ring when it is to be discarded, so the discard
+    /// stops at the empty ring; each event without its stamp is first
+    /// eligible in its applying tick, nothing panics, and pairing resumes
+    /// once the stamps are there again.
+    #[test]
+    fn req_lat_004_missing_publish_stamps_do_not_break_pairing() {
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (mut stx, srx) = pin_core::spsc::channel::<u64>(8);
+        let (mut ptx, prx) = pin_core::spsc::channel::<u64>(8);
+        sim.set_receipt_stamps(srx);
+        sim.set_publish_stamps(prx);
+        sim.start(0);
+        let snap = at(0);
+        for k in 1..=3u64 {
+            set_now(k * MS + 50_000);
+            sim.begin_tick(k * MS, true, &snap);
+            stx.push(100).unwrap();
+            sim.delivered(
+                k,
+                &InputEvent::button(100, CabinetInput::LeftFlipper, k % 2 == 1),
+            );
+            sim.end_tick(k, &snap);
+        }
+        set_now(4 * MS + 50_000);
+        sim.begin_tick(4 * MS, true, &snap);
+        // One stamp owed and it arrives: the discard takes it, this event's
+        // stamp is missing.
+        ptx.push(200).unwrap();
+        stx.push(100).unwrap();
+        sim.delivered(
+            4,
+            &InputEvent::button(100, CabinetInput::LeftFlipper, false),
+        );
+        sim.end_tick(4, &snap);
+        set_now(5 * MS + 50_000);
+        sim.begin_tick(5 * MS, true, &snap);
+        // One owed: the stale stamp and then this event's (before tick 4's
+        // drain: first eligible 4, a skip).
+        ptx.push(300).unwrap();
+        ptx.push(4 * MS).unwrap();
+        stx.push(4 * MS).unwrap();
+        sim.delivered(
+            5,
+            &InputEvent::button(3 * MS, CabinetInput::LeftFlipper, true),
+        );
+        sim.end_tick(5, &snap);
+        let t = c.collect(0);
+        let got: Vec<(u64, u64)> = eligibility(&t).iter().map(|r| (r.0, r.1)).collect();
+        assert_eq!(got, vec![(1, 1), (2, 2), (3, 3), (4, 4), (5, 4)]);
+    }
+
+    /// REQ-LAT-004 (#374): a genuine engine skip still shows: the event
+    /// and its publish stamp are in the ring before tick 4's drain but the
+    /// event is delivered in tick 5: first eligible 4 < apply 5, not
+    /// buffer-deferred (check a fails it).
+    #[test]
+    fn req_lat_004_a_real_skip_is_still_detected_with_publish_stamps() {
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        let (mut stx, srx) = pin_core::spsc::channel::<u64>(4);
+        let (mut ptx, prx) = pin_core::spsc::channel::<u64>(4);
+        sim.set_receipt_stamps(srx);
+        sim.set_publish_stamps(prx);
+        sim.start(0);
+        let snap = at(0);
+        for k in 1..=4u64 {
+            set_now(k * MS + 50_000);
+            sim.begin_tick(k * MS, true, &snap);
+            sim.end_tick(k, &snap);
+        }
+        set_now(5 * MS + 50_000);
+        sim.begin_tick(5 * MS, true, &snap);
+        stx.push(3 * MS + 900_000).unwrap();
+        ptx.push(3 * MS + 950_000).unwrap();
+        sim.delivered(
+            5,
+            &InputEvent::button(3 * MS + 800_000, CabinetInput::LeftFlipper, true),
+        );
+        sim.end_tick(5, &snap);
+        let t = c.collect(0);
+        assert_eq!(eligibility(&t), vec![(5, 4, 3 * MS + 900_000, false)]);
+    }
+
+    /// REQ-LAT-004 (#374): a 300-event burst, each with its publish stamp
+    /// before tick 1's drain: tick 1 applies 256 (first eligible 1), tick 2
+    /// the other 44 (first eligible 1, buffer-deferred).
+    #[test]
+    fn req_lat_004_burst_with_publish_stamps_is_buffer_deferred() {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        for n in 0..300u64 {
+            stx.push(800_000).unwrap();
+            let input = if n % 2 == 0 {
+                CabinetInput::LeftFlipper
+            } else {
+                CabinetInput::RightFlipper
+            };
+            tx.push(InputEvent::button(500_000 + n, input, n % 4 < 2))
+                .unwrap();
+            ptx.push(900_000).unwrap();
+        }
+        for k in 1..=3u64 {
+            set_now(k * MS + 50_000);
+            l.run_ticks(1);
+        }
+        let t = c.collect(0);
+        assert_eq!(t.rows.len(), 300);
+        for (n, row) in eligibility(&t).into_iter().enumerate() {
+            let want = if n < super::super::INPUT_BUFFER_CAPACITY {
+                (1, 1, 800_000, false)
+            } else {
+                (2, 1, 800_000, true)
+            };
+            assert_eq!(row, want, "row {n}");
+        }
+    }
+
+    /// REQ-LAT-004 (#374): without a publish-stamp source the first
+    /// eligible tick comes from the receipt stamp, as before: the CI shape
+    /// of [`req_lat_004_first_eligible_uses_the_publish_stamp`] without a
+    /// publish ring gives first eligible 2 for a press applied in tick 3.
+    #[test]
+    fn req_lat_004_no_publish_source_keeps_the_receipt_rule() {
+        let (mut l, mut tx, stx, c) = stamped_loop(true);
+        let mut stx = stx.unwrap();
+        let run = |l: &mut SimLoop<Seen>, k: u64| {
+            set_now(k * MS + 50_000);
+            l.run_ticks(1);
+        };
+        run(&mut l, 1);
+        stx.push(1_200_000).unwrap();
+        run(&mut l, 2);
+        tx.push(InputEvent::button(
+            1_150_000,
+            CabinetInput::LeftFlipper,
+            true,
+        ))
+        .unwrap();
+        run(&mut l, 3);
+        let t = c.collect(0);
+        assert_eq!(eligibility(&t), vec![(3, 2, 1_200_000, false)]);
+    }
+
+    /// REQ-LAT-004 (#147): `buffer_deferred` counts every delivered event
+    /// (axes too): a press received before tick 1's drain but delivered in
+    /// tick 2 is buffer-deferred when tick 1 delivered 256 events and not
+    /// when it delivered 255 (then it is a skip).
+    #[test]
+    fn req_lat_004_buffer_deferred_needs_a_full_buffer() {
+        for (in_tick_1, deferred) in [(256usize, true), (255, false)] {
+            set_now(0);
+            let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+            let (mut stx, srx) = pin_core::spsc::channel::<u64>(512);
+            sim.set_receipt_stamps(srx);
+            sim.start(0);
+            let snap = at(0);
+            set_now(MS + 50_000);
+            sim.begin_tick(MS, true, &snap);
+            for n in 0..in_tick_1 {
+                stx.push(10).unwrap();
+                let ev = if n == 0 {
+                    InputEvent::button(5, CabinetInput::LeftFlipper, true)
+                } else {
+                    InputEvent::axis(5, pin_core::CabinetAxis::NudgeX, 0.5)
+                };
+                sim.delivered(1, &ev);
+            }
+            sim.end_tick(1, &snap);
+            set_now(2 * MS + 50_000);
+            sim.begin_tick(2 * MS, true, &snap);
+            stx.push(20).unwrap();
+            sim.delivered(2, &InputEvent::button(6, CabinetInput::RightFlipper, true));
+            sim.end_tick(2, &snap);
+            let t = c.collect(0);
+            assert_eq!(t.rows.len(), 2, "axes are not rows");
+            let i = &t.rows[1].input;
+            assert_eq!(i.received_sdl_ns, 20, "one stamp popped per axis too");
+            assert_eq!((i.apply_tick, i.first_eligible_tick), (2, 1));
+            assert_eq!(i.buffer_deferred, deferred, "tick 1 delivered {in_tick_1}");
+            assert!(!t.rows[0].input.buffer_deferred);
+        }
+    }
+
+    /// REQ-LAT-004 (#147): a first eligible tick older than the history is
+    /// reported as the oldest remembered tick.
+    #[test]
+    fn req_lat_004_first_eligible_is_bounded_by_the_history() {
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        sim.start(0);
+        let snap = at(0);
+        for k in 1..=20u64 {
+            set_now(k * MS + 50_000);
+            sim.begin_tick(k * MS, true, &snap);
+            if k == 20 {
+                sim.delivered(20, &InputEvent::button(0, CabinetInput::LeftFlipper, true));
+            }
+            sim.end_tick(k, &snap);
+        }
+        let t = c.collect(0);
+        let oldest = 20 - FIRST_ELIGIBLE_HISTORY_TICKS as u64;
+        assert_eq!(t.rows[0].input.first_eligible_tick, oldest);
+        const { assert!(FIRST_ELIGIBLE_HISTORY_TICKS >= 8) };
+    }
+
+    /// REQ-LAT-003 (#147): `append` keeps the receipt columns (the tick
+    /// stays engine-local) and the merged trace round-trips through the CSV.
+    #[test]
+    fn req_lat_003_append_keeps_the_receipt_columns() {
+        let mut a = CollectedTrace {
+            rows: join_trace(&[rec(0, 1_500_000, 2)], &[], &[], &left0()),
+            ..CollectedTrace::default()
+        };
+        let mut later = rec(0, 3_000_000, 4);
+        later.received_sdl_ns = 2_900_000;
+        later.first_eligible_tick = 3;
+        later.buffer_deferred = true;
+        a.append(CollectedTrace {
+            rows: join_trace(&[later], &[], &[], &left0()),
+            run_end_ns: 9,
+            ..CollectedTrace::default()
+        });
+        let i = &a.rows[1].input;
+        assert_eq!(i.seq, 1);
+        assert_eq!(
+            (i.received_sdl_ns, i.first_eligible_tick, i.buffer_deferred),
+            (2_900_000, 3, true)
+        );
+        assert_eq!(CollectedTrace::parse(&a.to_csv()).unwrap(), a);
+    }
+
+    /// R11 (#147): rows with the wrong field count or a malformed receipt
+    /// column are errors, never panics.
+    #[test]
+    fn req_lat_003_parse_rejects_malformed_receipt_columns() {
+        let t = CollectedTrace {
+            rows: join_trace(&[rec(0, 1_500_000, 2)], &[], &[], &left0()),
+            ..CollectedTrace::default()
+        };
+        let text = t.to_csv();
+        let row = text.lines().nth(1).unwrap().to_owned();
+        // The receipt columns, then the empty `coil_tick` (#148).
+        assert!(row.ends_with(",1500000,2,0,"), "{row}");
+        let stem = row.strip_suffix(",1500000,2,0,").unwrap();
+        for bad in [
+            stem.to_owned(),
+            format!("{stem},1500000,2,"),
+            format!("{stem},1500000,2,0,0,"),
+            format!("{stem},x,2,0,"),
+            format!("{stem},-1,2,0,"),
+            format!("{stem},18446744073709551616,2,0,"),
+            format!("{stem},1500000,,0,"),
+            format!("{stem},1500000,2,2,"),
+        ] {
+            let bad_text = text.replacen(&row, &bad, 1);
+            assert!(CollectedTrace::parse(&bad_text).is_err(), "{bad}");
+        }
+    }
+
+    // ------------------------------------------------------------ #148 coil_tick
+
+    /// A snapshot of tick `tick` with flippers `(id, angle_rad, coil_energised)`.
+    fn coils(tick: u64, a: &[(u16, f32, bool)]) -> FrameStateSnapshot {
+        let mut s = FrameStateSnapshot {
+            tick,
+            ..FrameStateSnapshot::default()
+        };
+        for &(id, angle_rad, coil_energised) in a {
+            assert!(s.push_flipper(FlipperState {
+                id: FlipperId(id),
+                angle_rad,
+                coil_energised,
+                ..FlipperState::default()
+            }));
+        }
+        s
+    }
+
+    /// One scripted tick for [`coil_run`]: the events the tick delivers and
+    /// the snapshot it publishes.
+    struct Scripted {
+        events: Vec<InputEvent>,
+        after: FrameStateSnapshot,
+    }
+
+    /// Drives a writer (left flipper bound to flipper 0, right to flipper 1)
+    /// through `ticks` (tick `k` is `ticks[k - 1]`) and returns the rows.
+    fn coil_run(ticks: &[Scripted], input_capacity: usize) -> CollectedTrace {
+        set_now(0);
+        let mut b = FlipperBindings::new();
+        b.bind(CabinetInput::LeftFlipper, 0);
+        b.bind(CabinetInput::RightFlipper, 1);
+        let (c, mut sim, _fw) = latency_trace_with_capacity(b, now, input_capacity, 4);
+        let mut before = FrameStateSnapshot::default();
+        for (k, t) in ticks.iter().enumerate() {
+            let k = k as u64 + 1;
+            set_now(k * TICK_NS);
+            sim.begin_tick(k * TICK_NS, true, &before);
+            for ev in &t.events {
+                sim.delivered(k, ev);
+            }
+            sim.end_tick(k, &t.after);
+            before = t.after;
+        }
+        c.collect(0)
+    }
+
+    fn press(input: CabinetInput, tick: u64) -> InputEvent {
+        InputEvent::button(tick * TICK_NS - 500_000, input, true)
+    }
+
+    fn release(input: CabinetInput, tick: u64) -> InputEvent {
+        InputEvent::button(tick * TICK_NS - 400_000, input, false)
+    }
+
+    fn idle(after: FrameStateSnapshot) -> Scripted {
+        Scripted {
+            events: Vec::new(),
+            after,
+        }
+    }
+
+    /// REQ-LAT-005: a press whose coil is energised in its applying tick
+    /// gets `coil_tick == apply_tick`; the bat's later raise still sets
+    /// `move_tick` as before.
+    #[test]
+    fn req_lat_005_coil_tick_in_the_applying_tick() {
+        let l = CabinetInput::LeftFlipper;
+        let t = coil_run(
+            &[
+                idle(coils(1, &[(0, 0.0, false), (1, 0.0, false)])),
+                Scripted {
+                    events: vec![press(l, 2)],
+                    after: coils(2, &[(0, 0.0, true), (1, 0.0, false)]),
+                },
+                idle(coils(3, &[(0, 0.01, true), (1, 0.0, false)])),
+                idle(coils(4, &[(0, 0.5, true), (1, 0.0, false)])),
+            ],
+            16,
+        );
+        assert_eq!(t.rows.len(), 1);
+        assert_eq!(t.rows[0].input.apply_tick, 2);
+        assert_eq!(t.rows[0].coil_tick, Some(2));
+        assert_eq!(t.rows[0].move_tick, Some(4));
+        assert_eq!(t.overflows, TraceOverflows::default());
+    }
+
+    /// REQ-LAT-005: a coil energised some ticks after the applying tick (a
+    /// stub step with a coil lag, run through the real sim loop) is
+    /// recorded at the first tick whose snapshot shows it.
+    #[test]
+    fn req_lat_005_coil_tick_later_than_the_applying_tick_on_the_loop() {
+        /// Energises flipper 1's coil `lag` ticks after the right-flipper
+        /// press it received, and raises the bat 0.5 rad two ticks later.
+        struct LateCoil {
+            lag: u64,
+            pressed_at: Option<u64>,
+        }
+        impl SimStep for LateCoil {
+            fn step_1ms(&mut self, tick: u64, inputs: &[InputEvent], out: &mut FrameStateSnapshot) {
+                if inputs.iter().any(|e| {
+                    matches!(
+                        e.kind,
+                        InputEventKind::Button {
+                            input: CabinetInput::RightFlipper,
+                            pressed: true
+                        }
+                    )
+                }) {
+                    self.pressed_at = Some(tick);
+                }
+                *out = FrameStateSnapshot {
+                    tick,
+                    ..FrameStateSnapshot::default()
+                };
+                let on = self.pressed_at.is_some_and(|p| tick >= p + self.lag);
+                let up = self.pressed_at.is_some_and(|p| tick >= p + self.lag + 2);
+                out.push_flipper(FlipperState {
+                    id: FlipperId(1),
+                    angle_rad: if up { 0.5 } else { 0.0 },
+                    coil_energised: on,
+                    ..FlipperState::default()
+                });
+            }
+        }
+        for lag in [0u64, 3] {
+            let (mut tx, rx) = pin_core::spsc::channel::<InputEvent>(64);
+            let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+            let mut l = SimLoop::new(
+                LateCoil {
+                    lag,
+                    pressed_at: None,
+                },
+                rx,
+                w,
+            );
+            let mut b = FlipperBindings::new();
+            b.bind(CabinetInput::RightFlipper, 1);
+            let (c, sim, _fw) = latency_trace(b, now);
+            l.set_latency_trace(sim);
+            set_now(0);
+            for k in 1..=12u64 {
+                if k == 4 {
+                    tx.push(InputEvent::button(
+                        3 * TICK_NS + 5,
+                        CabinetInput::RightFlipper,
+                        true,
+                    ))
+                    .unwrap();
+                }
+                set_now(k * TICK_NS);
+                l.run_ticks(1);
+            }
+            let t = c.collect(0);
+            assert_eq!(t.rows.len(), 1);
+            let r = t.rows[0];
+            assert_eq!(r.input.apply_tick, 4);
+            assert_eq!(r.coil_tick, Some(4 + lag), "lag {lag}");
+            assert_eq!(r.move_tick, Some(4 + lag + 2), "lag {lag}");
+        }
+    }
+
+    /// REQ-LAT-005: a coil energised while the bat never moves (blocked)
+    /// still gets its `coil_tick`; `move_tick` stays empty.
+    #[test]
+    fn req_lat_005_coil_tick_without_a_bat_move() {
+        let l = CabinetInput::LeftFlipper;
+        let mut ticks = vec![Scripted {
+            events: vec![press(l, 1)],
+            after: coils(1, &[(0, 0.0, false)]),
+        }];
+        ticks.push(idle(coils(2, &[(0, 0.0, true)])));
+        for k in 3..=20 {
+            ticks.push(idle(coils(k, &[(0, 0.001, true)])));
+        }
+        let t = coil_run(&ticks, 16);
+        assert_eq!(t.rows[0].coil_tick, Some(2));
+        assert_eq!(t.rows[0].move_tick, None);
+    }
+
+    /// REQ-LAT-005: `coil_tick` is empty for a release, for an unbound
+    /// input, and for a press whose flippers were never energised; a coil
+    /// of a flipper the press does not drive never counts.
+    #[test]
+    fn req_lat_005_coil_tick_empty_cases() {
+        let (l, r) = (CabinetInput::LeftFlipper, CabinetInput::RightFlipper);
+        let t = coil_run(
+            &[
+                Scripted {
+                    // Left: never energised. Start: unbound.
+                    events: vec![press(l, 1), press(CabinetInput::Start, 1)],
+                    // Flipper 1 (the right flipper's) is on: not the press's.
+                    after: coils(1, &[(0, 0.0, false), (1, 0.0, true)]),
+                },
+                idle(coils(2, &[(0, 0.0, false), (1, 0.0, true)])),
+                Scripted {
+                    events: vec![release(l, 3), press(r, 3)],
+                    after: coils(3, &[(0, 0.0, false), (1, 0.0, true)]),
+                },
+                Scripted {
+                    events: vec![release(r, 4)],
+                    after: coils(4, &[(0, 0.0, true), (1, 0.0, false)]),
+                },
+            ],
+            16,
+        );
+        let got: Vec<(CabinetInput, bool, Option<u64>)> = t
+            .rows
+            .iter()
+            .map(|x| (x.input.input, x.input.down, x.coil_tick))
+            .collect();
+        assert_eq!(
+            got,
+            vec![
+                (l, true, None),
+                (CabinetInput::Start, true, None),
+                (l, false, None),
+                (r, true, Some(3)),
+                (r, false, None),
+            ]
+        );
+    }
+
+    /// REQ-LAT-005: the coil watch ends at the press's release. A coil seen
+    /// at the release tick still counts; a coil seen only after it (a later
+    /// press's) never does, and a same-tick re-press takes the release
+    /// tick's coil over.
+    #[test]
+    fn req_lat_005_coil_watch_ends_at_release() {
+        let l = CabinetInput::LeftFlipper;
+        let off = |k| coils(k, &[(0, 0.0, false)]);
+        let on = |k| coils(k, &[(0, 0.0, true)]);
+        // Seen at the release tick: counts.
+        let t = coil_run(
+            &[
+                Scripted {
+                    events: vec![press(l, 1)],
+                    after: off(1),
+                },
+                Scripted {
+                    events: vec![release(l, 2)],
+                    after: on(2),
+                },
+            ],
+            16,
+        );
+        assert_eq!(t.rows[0].coil_tick, Some(2));
+        // Seen only after the release tick: empty.
+        let t = coil_run(
+            &[
+                Scripted {
+                    events: vec![press(l, 1)],
+                    after: off(1),
+                },
+                Scripted {
+                    events: vec![release(l, 2)],
+                    after: off(2),
+                },
+                idle(on(3)),
+            ],
+            16,
+        );
+        assert_eq!(t.rows[0].coil_tick, None);
+        // A same-tick re-press: the release tick's coil is the re-press's.
+        let t = coil_run(
+            &[
+                Scripted {
+                    events: vec![press(l, 1)],
+                    after: off(1),
+                },
+                Scripted {
+                    events: vec![release(l, 2), press(l, 2)],
+                    after: on(2),
+                },
+            ],
+            16,
+        );
+        let got: Vec<Option<u64>> = t.rows.iter().map(|x| x.coil_tick).collect();
+        assert_eq!(got, vec![None, None, Some(2)]);
+    }
+
+    /// REQ-LAT-005: the coil watch also ends [`MOVE_TIMEOUT_TICKS`] after the
+    /// applying tick.
+    #[test]
+    fn req_lat_005_coil_watch_times_out() {
+        let l = CabinetInput::LeftFlipper;
+        let mut ticks = vec![Scripted {
+            events: vec![press(l, 1)],
+            after: coils(1, &[(0, 0.0, false)]),
+        }];
+        for k in 2..=(1 + MOVE_TIMEOUT_TICKS) {
+            ticks.push(idle(coils(k, &[(0, 0.0, false)])));
+        }
+        ticks.push(idle(coils(MOVE_TIMEOUT_TICKS + 2, &[(0, 0.0, true)])));
+        let t = coil_run(&ticks, 16);
+        assert_eq!(t.rows[0].coil_tick, None);
+        // At the deadline itself it still counts.
+        let last = ticks.len() - 2;
+        ticks[last].after = coils(MOVE_TIMEOUT_TICKS + 1, &[(0, 0.0, true)]);
+        let t = coil_run(&ticks, 16);
+        assert_eq!(t.rows[0].coil_tick, Some(MOVE_TIMEOUT_TICKS + 1));
+    }
+
+    /// REQ-LAT-005: a coil record lost to a full ring counts under the
+    /// trailer's `move` counter (the trailer keeps its four counters), and a
+    /// press that finds the coil watch table full counts once under
+    /// `pending`.
+    #[test]
+    fn req_lat_005_coil_overflow_counts_under_move_and_pending() {
+        let l = CabinetInput::LeftFlipper;
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 64, 1);
+        // The coil ring shares the input capacity, so a recorded press always
+        // finds room; swap in a one-slot ring to force the overflow path.
+        let (small, _small_rx) = channel::<CoilRecord>(1);
+        sim.coils = small;
+        let rest = FrameStateSnapshot::default();
+        sim.begin_tick(TICK_NS, true, &rest);
+        for i in 0..3 {
+            sim.delivered(1, &InputEvent::button(i, l, true));
+        }
+        sim.end_tick(1, &coils(1, &[(0, 0.0, true)]));
+        let t = c.collect(0);
+        assert_eq!(t.rows.len(), 3);
+        // One record fits the swapped ring (not drained by the collector);
+        // the other two are counted.
+        assert_eq!(
+            t.overflows,
+            TraceOverflows {
+                input: 0,
+                moves: 2,
+                frames: 0,
+                pending: 0
+            }
+        );
+        assert!(
+            t.to_csv()
+                .contains("# overflows: input=0 move=2 frame=0 pending=0\n")
+        );
+
+        // A full coil watch table: MAX_PENDING_MOVES presses never energised
+        // and not released fill it; the bat moves (the move watches end), so
+        // the next press finds only the coil table full and counts once.
+        set_now(0);
+        let (c, mut sim, _fw) = latency_trace_with_capacity(left0(), now, 128, 1);
+        sim.begin_tick(TICK_NS, true, &rest);
+        for i in 0..MAX_PENDING_MOVES as u64 {
+            sim.delivered(1, &InputEvent::button(i, l, true));
+        }
+        sim.end_tick(1, &rest);
+        let up = coils(2, &[(0, 0.5, false)]);
+        sim.begin_tick(2 * TICK_NS, true, &rest);
+        sim.end_tick(2, &up);
+        sim.begin_tick(3 * TICK_NS, true, &up);
+        sim.delivered(3, &InputEvent::button(3, l, true));
+        sim.end_tick(3, &coils(3, &[(0, 1.0, true)]));
+        let t = c.collect(0);
+        assert_eq!(t.overflows.pending, 1);
+        assert_eq!(t.overflows.moves, 0);
+        let last = t.rows.last().unwrap();
+        // Its move was watched, its coil was not.
+        assert_eq!(last.move_tick, Some(3));
+        assert_eq!(last.coil_tick, None);
+        // The 32 earlier presses got their coil at tick 3 and moved at 2.
+        assert!(
+            t.rows[..MAX_PENDING_MOVES]
+                .iter()
+                .all(|r| r.coil_tick == Some(3) && r.move_tick == Some(2))
+        );
+    }
+
+    /// REQ-LAT-005, REQ-LAT-003: `coil_tick` round-trips through the CSV (20
+    /// columns), survives `append` (engine-local, like `apply_tick`), and
+    /// the parser rejects a 19-column row or header and a malformed
+    /// `coil_tick`.
+    #[test]
+    fn req_lat_005_coil_tick_csv_round_trip_and_append() {
+        let mut rows = join_trace(
+            &[rec(0, 1_500_000, 2), rec(1, 7_000_000, 7)],
+            &[mv0(0, 3)],
+            &[],
+            &left0(),
+        );
+        fill_coil_ticks(
+            &mut rows,
+            &[CoilRecord {
+                seq: 0,
+                coil_tick: 2,
+            }],
+        );
+        assert_eq!(rows[0].coil_tick, Some(2));
+        assert_eq!(rows[1].coil_tick, None);
+        let mut a = CollectedTrace {
+            rows,
+            ..CollectedTrace::default()
+        };
+        let text = a.to_csv();
+        let row0 = text.lines().nth(1).unwrap();
+        assert_eq!(row0.split(',').count(), EVENT_FIELDS);
+        assert!(row0.ends_with(",0,2"), "{row0}");
+        assert!(text.lines().nth(2).unwrap().ends_with(",0,"));
+        assert_eq!(CollectedTrace::parse(&text).unwrap(), a);
+
+        let mut later = join_trace(&[rec(0, 9_000_000, 4)], &[], &[], &left0());
+        fill_coil_ticks(
+            &mut later,
+            &[CoilRecord {
+                seq: 0,
+                coil_tick: 5,
+            }],
+        );
+        a.append(CollectedTrace {
+            rows: later,
+            ..CollectedTrace::default()
+        });
+        assert_eq!(a.rows[2].input.seq, 2);
+        assert_eq!(a.rows[2].coil_tick, Some(5), "engine-local tick kept");
+        assert_eq!(CollectedTrace::parse(&a.to_csv()).unwrap(), a);
+
+        // A 19-column header (the #147 format) and 19/21-column rows fail.
+        let old_header = EVENT_HEADER.strip_suffix(",coil_tick").unwrap();
+        assert!(CollectedTrace::parse(&text.replacen(EVENT_HEADER, old_header, 1)).is_err());
+        let stem = row0.strip_suffix(",2").unwrap();
+        for bad in [
+            stem.to_owned(),
+            format!("{row0},"),
+            format!("{stem},x"),
+            format!("{stem},-1"),
+            format!("{stem},2.5"),
+            format!("{stem},18446744073709551616"),
+        ] {
+            assert!(
+                CollectedTrace::parse(&text.replacen(row0, &bad, 1)).is_err(),
+                "{bad}"
+            );
+        }
+        // First record of a duplicated seq wins.
+        let mut dup = join_trace(&[rec(0, 1, 2)], &[], &[], &left0());
+        fill_coil_ticks(
+            &mut dup,
+            &[
+                CoilRecord {
+                    seq: 0,
+                    coil_tick: 4,
+                },
+                CoilRecord {
+                    seq: 0,
+                    coil_tick: 3,
+                },
+            ],
+        );
+        assert_eq!(dup[0].coil_tick, Some(4));
+    }
+
+    /// R11, REQ-LAT-003: the 20-column parser survives bounded random bytes,
+    /// truncations and random field mutations of a trace with `coil_tick`
+    /// values, without panicking.
+    #[test]
+    fn req_lat_005_parse_survives_random_mutation_with_coil_column() {
+        let mut rows = join_trace(
+            &[rec(0, 1_500_000, 2), rec(1, 2_500_000, 3)],
+            &[mv0(0, 3)],
+            &[shown(0, 3, 4_000_000)],
+            &left0(),
+        );
+        fill_coil_ticks(
+            &mut rows,
+            &[CoilRecord {
+                seq: 0,
+                coil_tick: 2,
+            }],
+        );
+        let t = CollectedTrace {
+            rows,
+            frames: vec![frame(0, 3, 4_000_000)],
+            overflows: TraceOverflows::default(),
+            run_end_ns: 9,
+        };
+        let text = t.to_csv();
+        for cut in 0..text.len() - 1 {
+            assert!(CollectedTrace::parse(&text[..cut]).is_err(), "cut {cut}");
+        }
+        let mut x = 0x2545_f491_4f6c_dd1du64;
+        let mut next = move || {
+            x ^= x << 13;
+            x ^= x >> 7;
+            x ^= x << 17;
+            x
+        };
+        let bytes = text.as_bytes();
+        for _ in 0..3000 {
+            let mut m = bytes.to_vec();
+            for _ in 0..(next() % 4 + 1) {
+                let at = (next() % m.len() as u64) as usize;
+                m[at] = next() as u8;
+            }
+            let _ = CollectedTrace::parse(&String::from_utf8_lossy(&m));
+            let len = (next() % 400) as usize;
+            let junk: Vec<u8> = (0..len).map(|_| next() as u8).collect();
+            let _ = CollectedTrace::parse(&format!(
+                "{EVENT_HEADER}\n{}",
+                String::from_utf8_lossy(&junk)
+            ));
+        }
     }
 }

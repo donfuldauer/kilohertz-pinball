@@ -6,6 +6,8 @@
 //!   end) rolls onto the flipper and past it within 4 simulated seconds: it
 //!   drains into a trough switch or its centre passes below the flipper
 //!   tips (flippers at rest).
+//! * Both playable profiles roll past the right divider on the intended
+//!   side. Only the outside path bypasses the flipper into trough_2.
 //! * A ball at rest at (318, 14) mm, where the novice soak found a stuck
 //!   ball beside `trough_2` on the unfixed table, reaches a trough switch
 //!   within 4 s.
@@ -26,8 +28,9 @@ const BALL_R_MM: f32 = 13.5;
 /// 4 simulated seconds.
 const TICKS: u64 = 4000;
 
-/// The inlane walls: (upper end, lower end), mm. The lower end is the one
-/// next to the flipper pivot (tables/greybox/layout.toml).
+/// Original slope reference lines, mm. The right wall now turns upright
+/// at (439, 284.648). Preserve all the historical release positions,
+/// including those above the shortened slope, to catch new resting spots.
 const LEFT_INLANE: ([f32; 2], [f32; 2]) = ([0.0, 330.0], [152.0, 172.0]);
 const RIGHT_INLANE: ([f32; 2], [f32; 2]) = ([470.0, 330.0], [362.0, 172.0]);
 
@@ -145,6 +148,64 @@ fn inlane_sweep_of_start_heights_never_holds_the_ball() {
             held.is_empty(),
             "balls held (side, mm up, rest mm): {held:?}"
         );
+    });
+}
+
+/// The right guide separates the flipper feed from a 31 mm outlane.
+/// Start above its tip, with small variations in line and approach angle.
+/// A trough hit alone cannot distinguish a correct drain from the old
+/// path down the inlane, across the resting bat and between the tips.
+#[test]
+fn right_divider_separates_flipper_feeds_from_outlane_drains() {
+    on_big_stack(|| {
+        let mut s = load();
+        for profile in ["standard_steel", "ceramic_powerball"] {
+            for (x, vx) in [
+                (453., 0.03),
+                (454.5, 0.),
+                (456., -0.03),
+                (424., 0.),
+                (423., -0.03),
+                (424.5, 0.03),
+            ] {
+                let outside = x > 439.;
+                let t0 = trough_hits(&s);
+                let right = s.switch_hits("trough_2").unwrap();
+                let h = s
+                    .spawn_ball(profile, mm3(x, 352.), [vx, -0.45, 0.])
+                    .unwrap();
+                let mut passed = false;
+                for _ in 0..TICKS {
+                    s.advance(1);
+                    if trough_hits(&s) > t0 {
+                        break;
+                    }
+                    let [bx, by, _] = s.ball(h).expect("ball left before trough").position_m;
+                    if !passed && by <= 0.150 {
+                        // At pivot height the outer path is beside the
+                        // shooter wall. The inner feed is over the bat.
+                        if outside {
+                            assert!(bx > 0.439, "{profile} from {x} mm missed outlane: {bx}");
+                        } else {
+                            assert!(bx < 0.357, "{profile} from {x} mm missed bat: {bx}");
+                        }
+                        passed = true;
+                    }
+                }
+                assert!(passed, "{profile} from {x} mm never reached pivot height");
+                assert!(
+                    trough_hits(&s) > t0,
+                    "{profile} from {x} mm failed to drain"
+                );
+                if outside {
+                    assert!(
+                        s.switch_hits("trough_2").unwrap() > right,
+                        "missed right trough"
+                    );
+                }
+                assert_eq!(s.counters().balls_escaped, 0);
+            }
+        }
     });
 }
 

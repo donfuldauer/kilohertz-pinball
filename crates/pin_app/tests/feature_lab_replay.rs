@@ -134,3 +134,56 @@ fn the_real_sim_does_not_allocate_per_tick() {
     });
     assert_eq!(allocs, 0, "step_1ms allocated outside the Lua arena");
 }
+
+/// REQ-TBL-003. Force the same two outlane edges in one ball and make
+/// two complete orbits on the next. Only the first drain can save and
+/// only the first pair can grant an extra ball.
+#[test]
+fn outlane_save_orbit_extra_and_record_entry() {
+    on_big_stack(|| {
+        let mut s = load();
+        start_game(&mut s);
+        for (edge, scene, ball) in [
+            ("outlane_left", "scene_saved", 1),
+            ("outlane_right", "scene_bonus", 2),
+        ] {
+            press(&mut s, "launch", 10);
+            press(&mut s, edge, 10);
+            clear_balls(&mut s);
+            assert_eq!(advance_scenes(&mut s, 10), [scene]);
+            assert_eq!(persist(&s, "ball"), ball);
+            s.advance(1500);
+            assert_eq!(s.balls_in_play(), 1);
+        }
+        for _ in 0..2 {
+            press(&mut s, "orbit_entry", 10);
+            press(&mut s, "orbit_top", 10);
+            s.advance(20);
+        }
+        let before = s.score(0).unwrap();
+        clear_balls(&mut s);
+        assert_eq!(advance_scenes(&mut s, 10), ["scene_bonus", "scene_extra"]);
+        let bonus = persist(&s, "last_bonus");
+        assert!(bonus >= 1020);
+        assert_eq!(s.score(0), Some(before + bonus));
+        assert_eq!(persist(&s, "ball"), 2);
+        clear_balls(&mut s);
+        assert_eq!(advance_scenes(&mut s, 10), ["scene_bonus"]);
+        assert_eq!(persist(&s, "ball"), 3);
+        // Match is decided by the final tick and score tens digits.
+        // Align a winning edge without drawing from the mode selector RNG.
+        while (s.tick() + 1) % 10 != (s.score(0).unwrap() / 10 % 10) as u64 {
+            s.advance(1);
+        }
+        clear_balls(&mut s);
+        let scenes = advance_scenes(&mut s, 10);
+        assert!(scenes.contains(&"scene_match".to_owned()), "{scenes:?}");
+        assert!(scenes.contains(&"scene_high".to_owned()));
+        assert_eq!(persist(&s, "replays"), 1);
+        assert_eq!(persist(&s, "high_score"), s.score(0).unwrap());
+        press(&mut s, "action", 10);
+        assert_eq!(persist(&s, "player_id"), 1);
+        assert_eq!(advance_scenes(&mut s, 4000), ["scene_attract"]);
+        healthy(&s);
+    });
+}

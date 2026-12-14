@@ -11,10 +11,20 @@
 //! * The plunger axis passes through a [`PlungerFilter`] (rest tracking,
 //!   deadzone) before it reaches the sim; profile nudge buttons drive a
 //!   [`DigitalNudge`] whose vector is emitted as `NudgeX`/`NudgeY` axis
-//!   events whenever it changes ([`InputRouter::poll`] ends a nudge when no
-//!   other event arrives). Analog axes (triggers, thumbstick nudge) pass
+//!   events whenever it changes. Standalone routers use [`InputRouter::poll`]
+//!   for expiry. The app forwards each press with its digital origin and
+//!   resolves the pulse on the simulation clock, so a delayed SDL pump cannot
+//!   turn a tap into a sustained shove. Analog axes (triggers, thumbstick nudge) pass
 //!   through the profile's axis mapping.
 //! * A disconnected gamepad releases everything it held (and only that).
+//! * Camera keys and buttons (SPEC §7.2 REQ-CAM-002: `F1`–`F12`, `V`, `B`,
+//!   D-pad right/left; [`camera_key_action`], [`camera_button_action`]) are
+//!   consumed before any device profile is consulted: a non-repeat press
+//!   records a [`CameraAction`] for [`InputRouter::take_camera_action`]
+//!   (a FIFO of [`CAMERA_ACTION_CAPACITY`]; when full the newest is
+//!   dropped); releases and repeats are ignored. They never produce a
+//!   cabinet event, never touch [`HeldInputs`] and never nudge, whatever
+//!   the profile binds.
 //!
 //! Devices are numbered for [`source_id`]: the keyboard is
 //! [`KEYBOARD_DEVICE`], a connected gamepad gets the lowest free number from
@@ -25,6 +35,9 @@
 //! mapper (allocates, main thread only).
 
 use super::held_inputs::{HeldInputs, RAW_AXIS, RAW_BUTTON, RAW_KEY, source_id};
+use super::keymap::{
+    CAMERA_ACTION_CAPACITY, CameraAction, camera_button_action, camera_key_action,
+};
 use arrayvec::ArrayVec;
 use pin_core::input::{CabinetAxis, CabinetInput, InputEvent, InputEventKind};
 use pin_input::{
@@ -41,11 +54,7 @@ pub const KEYBOARD_DEVICE: u32 = 0;
 /// disconnects.
 pub const MAX_ROUTED_GAMEPADS: usize = 16;
 
-/// Nudge vector component of one digital nudge press (`-1..=1` axis units).
-pub const DIGITAL_NUDGE_STRENGTH: f32 = 0.6;
-
-/// How long one digital nudge press pushes, ms.
-pub const DIGITAL_NUDGE_MS: u32 = 60;
+pub use pin_input::{DIGITAL_NUDGE_MS, DIGITAL_NUDGE_STRENGTH};
 
 const NS_PER_MS: u64 = 1_000_000;
 
@@ -132,10 +141,16 @@ pub struct InputRouter {
     pads: ArrayVec<Pad, MAX_ROUTED_GAMEPADS>,
     held: HeldInputs,
     plunger: PlungerFilter,
+    // While routing into the sim-clock path, a single SDL event can fire
+    // at most one digital nudge, after any ordinary inputs it generated.
+    clocked: bool,
+    press: Option<NudgeDirection>,
     nudge: DigitalNudge,
     nudge_out: [f32; 2],
     pending: ArrayVec<Pending, MAX_PENDING>,
     stats: RouterStats,
+    /// Camera actions not yet taken (oldest first).
+    camera: ArrayVec<CameraAction, CAMERA_ACTION_CAPACITY>,
 }
 
 impl Default for InputRouter {
@@ -158,10 +173,13 @@ impl InputRouter {
             pads: ArrayVec::new(),
             held: HeldInputs::new(),
             plunger: PlungerFilter::new(PlungerConfig::default()),
+            clocked: false,
+            press: None,
             nudge: DigitalNudge::new(DIGITAL_NUDGE_STRENGTH, DIGITAL_NUDGE_MS),
             nudge_out: [0.0; 2],
             pending: ArrayVec::new(),
             stats: RouterStats::default(),
+            camera: ArrayVec::new(),
         }
     }
 
@@ -267,7 +285,7 @@ impl InputRouter {
         }
     }
 
-    fn flush_pending(&mut self, ts_ns: u64, out: &mut impl FnMut(InputEvent)) {
+    pub(super) fn flush_pending(&mut self, ts_ns: u64, out: &mut impl FnMut(InputEvent)) {
         for p in std::mem::take(&mut self.pending) {
             match p {
                 Pending::Button(input) => {
@@ -322,6 +340,25 @@ impl InputRouter {
         self.stats
     }
 
+    /// The oldest camera action recorded since the last call (SPEC §7.2
+    /// REQ-CAM-002), `None` when there is none. Actions come from non-repeat
+    /// presses of camera keys ([`key`](Self::key)) and gamepad camera
+    /// buttons ([`button`](Self::button)); at most
+    /// [`CAMERA_ACTION_CAPACITY`] are kept (a newer one is dropped while
+    /// full). Does not allocate.
+    pub fn take_camera_action(&mut self) -> Option<CameraAction> {
+        if self.camera.is_empty() {
+            None
+        } else {
+            Some(self.camera.remove(0))
+        }
+    }
+
+    /// Records `action` (dropped when the FIFO is full).
+    fn record_camera(&mut self, action: CameraAction) {
+        let _ = self.camera.try_push(action);
+    }
+
     /// The pad of `which`, routing an unknown gamepad on the generic
     /// profile (an event can precede `GamepadAdded` handling).
     fn pad_index(&mut self, which: u32) -> Option<usize> {
@@ -351,7 +388,32 @@ impl InputRouter {
 
     fn nudge_press(&mut self, ts_ns: u64, dir: NudgeDirection, out: &mut impl FnMut(InputEvent)) {
         self.nudge.press(dir, ts_ns / NS_PER_MS);
-        self.poll(ts_ns, out);
+        if self.clocked {
+            self.press = Some(dir);
+        } else {
+            self.poll(ts_ns, out);
+        }
+    }
+
+    pub(super) fn route_clocked(
+        &mut self,
+        event: &Event,
+        out: &mut impl FnMut(InputEvent),
+    ) -> (bool, Option<(InputEvent, NudgeDirection)>) {
+        self.clocked = true;
+        let handled = self.route(event, out);
+        self.clocked = false;
+        let press = self.press.take().map(|dir| {
+            let (index, axis, value) = match dir {
+                NudgeDirection::Left => (0, CabinetAxis::NudgeX, -DIGITAL_NUDGE_STRENGTH),
+                NudgeDirection::Right => (0, CabinetAxis::NudgeX, DIGITAL_NUDGE_STRENGTH),
+                NudgeDirection::Forward => (1, CabinetAxis::NudgeY, DIGITAL_NUDGE_STRENGTH),
+            };
+            self.stats.axes += 1;
+            self.nudge_out[index] = value;
+            (InputEvent::axis(event.get_timestamp(), axis, value), dir)
+        });
+        (handled, press)
     }
 
     /// Emits `NudgeX`/`NudgeY` events where the digital nudge vector at
@@ -416,7 +478,11 @@ impl InputRouter {
         }
     }
 
-    /// A key changed state (`scancode` = `SDL_Scancode`).
+    /// A key changed state (`scancode` = `SDL_Scancode`). A camera key
+    /// ([`camera_key_action`]) is consumed here: a press records its
+    /// [`CameraAction`], a release does nothing, and neither calls `out`.
+    /// Call it for non-repeat events only ([`route`](Self::route) skips
+    /// repeats).
     pub fn key(
         &mut self,
         ts_ns: u64,
@@ -424,6 +490,12 @@ impl InputRouter {
         pressed: bool,
         out: &mut impl FnMut(InputEvent),
     ) {
+        if let Some(action) = camera_key_action(scancode) {
+            if pressed {
+                self.record_camera(action);
+            }
+            return;
+        }
         self.flush_pending(ts_ns, out);
         let raw = RawInput::Key(scancode);
         if let Some(ev) = self.keyboard.key(ts_ns, scancode, pressed)
@@ -437,7 +509,10 @@ impl InputRouter {
         }
     }
 
-    /// A button of gamepad `which` changed state.
+    /// A button of gamepad `which` changed state. A camera button
+    /// ([`camera_button_action`]) is consumed here, before the pad's
+    /// profile: a press records its [`CameraAction`], a release does
+    /// nothing, and neither calls `out`.
     pub fn button(
         &mut self,
         ts_ns: u64,
@@ -446,6 +521,12 @@ impl InputRouter {
         pressed: bool,
         out: &mut impl FnMut(InputEvent),
     ) {
+        if let Some(action) = camera_button_action(b) {
+            if pressed {
+                self.record_camera(action);
+            }
+            return;
+        }
         self.flush_pending(ts_ns, out);
         let Some(i) = self.pad_index(which) else {
             return;

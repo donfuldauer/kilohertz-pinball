@@ -30,12 +30,13 @@
 //! the first table start, and a refusal is visible in the menu at once.
 
 use super::config::{
-    AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX,
-    MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB, MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner,
-    ScoreDisplayKind, StagingMode,
+    AUTO_PROFILE, AppConfig, CameraPreset, DisplayMode, MAX_CAMERA_OVERRIDES,
+    MAX_DECODED_BUDGET_MIB, MAX_DISPLAY_INDEX, MAX_PIP_WIDTH, MAX_UI_SCALE, MIN_DECODED_BUDGET_MIB,
+    MIN_PIP_WIDTH, MIN_UI_SCALE, PipCorner, ScoreDisplayKind, StagingMode, is_override_table_id,
 };
 use super::live::InputMonitor;
 use super::scan::TableEntry;
+use crate::orchestrator::CustomCameraParams as Custom;
 use pin_core::input::{CabinetAxis, CabinetInput};
 use pin_input::GamepadButton;
 use std::path::{Path, PathBuf};
@@ -55,6 +56,29 @@ pub fn is_menu_toggle_key(scancode: u32) -> bool {
 /// Whether this gamepad button toggles the menu.
 pub fn is_menu_toggle_button(button: GamepadButton) -> bool {
     button == MENU_TOGGLE_BUTTON
+}
+
+/// SDL scancode of `R` (`SDL_SCANCODE_R`), which asks for a table rescan
+/// ([`MenuInput::Rescan`]) while the menu is open (#246; DECISIONS.md
+/// "#246 — Cabinet-accessible Rescan"). No shipped input profile binds it
+/// and it is not a camera key (REQ-CAM-002).
+pub const MENU_RESCAN_SCANCODE: u32 = 21;
+
+/// Gamepad button that asks for a table rescan ([`MenuInput::Rescan`])
+/// while the menu is open: D-pad down, which no shipped gamepad profile
+/// binds and which is not a camera button (REQ-CAM-002 uses D-pad
+/// left/right).
+pub const MENU_RESCAN_BUTTON: GamepadButton = GamepadButton::DpadDown;
+
+/// Whether a key press with this SDL scancode asks for a rescan while the
+/// menu is open.
+pub fn is_menu_rescan_key(scancode: u32) -> bool {
+    scancode == MENU_RESCAN_SCANCODE
+}
+
+/// Whether this gamepad button asks for a rescan while the menu is open.
+pub fn is_menu_rescan_button(button: GamepadButton) -> bool {
+    button == MENU_RESCAN_BUTTON
 }
 
 /// The three menu panels.
@@ -112,6 +136,11 @@ pub enum SettingRow {
     BackglassDisplay,
     /// [`AppConfig::score_display_monitor`].
     ScoreDisplayMonitor,
+    /// [`AppConfig::show_pip`]: "Picture-in-picture" on/off (#115 KP-034;
+    /// applied live).
+    ShowPip,
+    /// Scene quality preset or adapter default.
+    RenderQuality,
     /// [`AppConfig::backglass_pip`] corner.
     BackglassPipCorner,
     /// [`AppConfig::backglass_pip`] width.
@@ -155,8 +184,24 @@ pub enum SettingRow {
     /// [`AppConfig::wireframe`].
     Wireframe,
     /// [`AudioConfig::decoded_budget_mib`](super::config::AudioConfig) (advanced;
-    /// last row of the display panel; applies to the next table load).
+    /// applies to the next table load).
     DecodedAudioBudget,
+    /// The current table's camera override
+    /// ([`AppConfig::camera_overrides`], SPEC §7.2 REQ-CAM-002): "Global"
+    /// (no override) or one of the fourteen presets. Last row of the display
+    /// panel; a no-op while no table is loaded
+    /// ([`MenuState::set_current_table`]).
+    TableCameraPreset,
+    /// Custom camera distance (m).
+    CameraDistance,
+    /// Custom camera height (m).
+    CameraHeight,
+    /// Custom camera pitch (°).
+    CameraPitch,
+    /// Custom camera field of view (°).
+    CameraFov,
+    /// Custom camera lateral offset (m).
+    CameraLateral,
 }
 
 /// Numeric range and step of a slider row.
@@ -172,19 +217,22 @@ pub struct NumericRange {
 
 impl SettingRow {
     /// Rows of the display panel, in order (menu rows `1..`).
-    pub const DISPLAY: [SettingRow; 12] = [
+    pub const DISPLAY: [SettingRow; 15] = [
         SettingRow::DisplayMode,
         SettingRow::PlayfieldDisplay,
         SettingRow::BackglassDisplay,
         SettingRow::ScoreDisplayMonitor,
+        SettingRow::ShowPip,
         SettingRow::BackglassPipCorner,
         SettingRow::BackglassPipWidth,
         SettingRow::ScorePipCorner,
         SettingRow::ScorePipWidth,
         SettingRow::CameraPreset,
+        SettingRow::RenderQuality,
         SettingRow::ScoreDisplay,
         SettingRow::UiScale,
         SettingRow::DecodedAudioBudget,
+        SettingRow::TableCameraPreset,
     ];
 
     /// Rows of the input panel, in order (menu rows `1..`).
@@ -212,10 +260,17 @@ impl SettingRow {
             SettingRow::PlayfieldDisplay => "Playfield monitor",
             SettingRow::BackglassDisplay => "Backglass monitor",
             SettingRow::ScoreDisplayMonitor => "Score display monitor",
+            SettingRow::ShowPip => "Picture-in-picture",
+            SettingRow::RenderQuality => "Render quality",
             SettingRow::BackglassPipCorner => "Backglass PiP corner",
             SettingRow::BackglassPipWidth => "Backglass PiP width",
             SettingRow::ScorePipCorner => "Score PiP corner",
             SettingRow::ScorePipWidth => "Score PiP width",
+            SettingRow::CameraDistance => "Distance (m)",
+            SettingRow::CameraHeight => "Height (m)",
+            SettingRow::CameraPitch => "Pitch (°)",
+            SettingRow::CameraFov => "Field of view (°)",
+            SettingRow::CameraLateral => "Lateral offset (m)",
             SettingRow::CameraPreset => "Camera",
             SettingRow::ScoreDisplay => "Score display",
             SettingRow::UiScale => "UI scale",
@@ -234,6 +289,7 @@ impl SettingRow {
             SettingRow::NudgeMax => "Nudge max",
             SettingRow::Wireframe => "Debug wireframe",
             SettingRow::DecodedAudioBudget => "Audio decode budget",
+            SettingRow::TableCameraPreset => "Camera (this table)",
         }
     }
 
@@ -244,6 +300,31 @@ impl SettingRow {
             SettingRow::BackglassPipWidth | SettingRow::ScorePipWidth => {
                 r(MIN_PIP_WIDTH as f64, MAX_PIP_WIDTH as f64, 0.05)
             }
+            SettingRow::CameraDistance => r(
+                f64::from(Custom::MIN_DISTANCE_M),
+                f64::from(Custom::MAX_DISTANCE_M),
+                0.05,
+            ),
+            SettingRow::CameraHeight => r(
+                f64::from(Custom::MIN_HEIGHT_M),
+                f64::from(Custom::MAX_HEIGHT_M),
+                0.05,
+            ),
+            SettingRow::CameraPitch => r(
+                f64::from(Custom::MIN_PITCH_DEG),
+                f64::from(Custom::MAX_PITCH_DEG),
+                1.0,
+            ),
+            SettingRow::CameraFov => r(
+                f64::from(Custom::MIN_FOV_DEG),
+                f64::from(Custom::MAX_FOV_DEG),
+                1.0,
+            ),
+            SettingRow::CameraLateral => r(
+                f64::from(-Custom::MAX_LATERAL_M),
+                f64::from(Custom::MAX_LATERAL_M),
+                0.025,
+            ),
             SettingRow::DualStageLower | SettingRow::DualStageUpper => r(0.0, 1.0, 0.05),
             SettingRow::PlungerDeadzone => r(0.0, 0.5, 0.005),
             SettingRow::PlungerRestTracking => r(0.0, 100.0, 0.1),
@@ -270,6 +351,11 @@ impl SettingRow {
         Some(match self {
             SettingRow::BackglassPipWidth => c.backglass_pip.width_fraction.into(),
             SettingRow::ScorePipWidth => c.score_pip.width_fraction.into(),
+            SettingRow::CameraDistance => c.camera_distance_m.into(),
+            SettingRow::CameraHeight => c.camera_height_m.into(),
+            SettingRow::CameraPitch => c.camera_pitch_deg.into(),
+            SettingRow::CameraFov => c.camera_fov_deg.into(),
+            SettingRow::CameraLateral => c.camera_lateral_offset_m.into(),
             SettingRow::DualStageLower => cal.dual_stage_lower.into(),
             SettingRow::DualStageUpper => cal.dual_stage_upper.into(),
             SettingRow::PlungerDeadzone => cal.plunger.deadzone.into(),
@@ -287,8 +373,19 @@ impl SettingRow {
         })
     }
 
-    /// The value as shown in the menu.
+    /// The value as shown in the menu. [`SettingRow::TableCameraPreset`]
+    /// has no table here and reads "Global"; the menu shows
+    /// [`value_text_for`](Self::value_text_for) with its current table
+    /// ([`MenuState::setting_text`]).
     pub fn value_text(self, c: &AppConfig) -> String {
+        self.value_text_for(c, None)
+    }
+
+    /// [`value_text`](Self::value_text) for the table `table` (its id):
+    /// [`SettingRow::TableCameraPreset`] reads that table's override label,
+    /// or "Global" when it has none (or there is no table). Every other row
+    /// ignores `table`.
+    pub fn value_text_for(self, c: &AppConfig, table: Option<&str>) -> String {
         let monitor = |m: Option<u32>| match m {
             Some(i) => format!("Monitor {}", i + 1),
             None => "PiP".to_owned(),
@@ -304,10 +401,18 @@ impl SettingRow {
             SettingRow::BackglassPipCorner => c.backglass_pip.corner.label().to_owned(),
             SettingRow::ScorePipCorner => c.score_pip.corner.label().to_owned(),
             SettingRow::CameraPreset => c.camera_preset.label().to_owned(),
+            SettingRow::TableCameraPreset => table
+                .and_then(|id| c.camera_overrides.get(id))
+                .map_or(GLOBAL_CAMERA_LABEL, |p| p.label())
+                .to_owned(),
             SettingRow::ScoreDisplay => c.score_display.label().to_owned(),
             SettingRow::InputProfile => c.input_profile.clone(),
             SettingRow::StagingMode => c.staging_mode.label().to_owned(),
             SettingRow::Wireframe => if c.wireframe { "On" } else { "Off" }.to_owned(),
+            SettingRow::RenderQuality => c
+                .render_quality
+                .map_or_else(|| "Automatic".to_owned(), |q| format!("{q:?}")),
+            SettingRow::ShowPip => if c.show_pip { "On" } else { "Off" }.to_owned(),
             SettingRow::PlungerReleaseWindow => {
                 format!("{}", c.calibration.plunger.release_window_ms)
             }
@@ -321,6 +426,9 @@ impl SettingRow {
     }
 }
 
+/// The value text of [`SettingRow::TableCameraPreset`] without an override.
+pub const GLOBAL_CAMERA_LABEL: &str = "Global";
+
 /// A direct edit of one setting (from a slider, combo box or checkbox).
 /// Values are clamped to the row's range when applied.
 #[derive(Clone, Debug, PartialEq)]
@@ -333,6 +441,10 @@ pub enum SettingChange {
     BackglassDisplay(Option<u32>),
     /// Score display monitor (`None` = PiP).
     ScoreDisplayMonitor(Option<u32>),
+    /// Picture-in-picture on/off ([`AppConfig::show_pip`]).
+    ShowPip(bool),
+    /// Apply a render preset or return to automatic selection.
+    RenderQuality(Option<pin_render::post::RenderQuality>),
     /// Backglass PiP corner.
     BackglassPipCorner(PipCorner),
     /// Backglass PiP width fraction.
@@ -341,8 +453,24 @@ pub enum SettingChange {
     ScorePipCorner(PipCorner),
     /// Score PiP width fraction.
     ScorePipWidth(f32),
-    /// Camera preset.
+    /// Global camera preset ([`AppConfig::camera_preset`]).
     CameraPreset(CameraPreset),
+    /// The current table's camera override: `Some` sets
+    /// `camera_overrides[<current table id>]`, `None` removes it. A no-op
+    /// without a current table ([`MenuState::set_current_table`]), for an
+    /// id that is not [`is_override_table_id`], and for a new entry while
+    /// [`MAX_CAMERA_OVERRIDES`] exist.
+    TableCameraPreset(Option<CameraPreset>),
+    /// Custom camera distance (m).
+    CameraDistance(f32),
+    /// Custom camera height (m).
+    CameraHeight(f32),
+    /// Custom camera pitch (°).
+    CameraPitch(f32),
+    /// Custom camera field of view (°).
+    CameraFov(f32),
+    /// Custom camera lateral offset (m).
+    CameraLateral(f32),
     /// DMD vs. LCD.
     ScoreDisplay(ScoreDisplayKind),
     /// Input profile id ([`AUTO_PROFILE`] or a known profile).
@@ -387,6 +515,11 @@ impl SettingChange {
         Some(match row {
             SettingRow::BackglassPipWidth => SettingChange::BackglassPipWidth(v),
             SettingRow::ScorePipWidth => SettingChange::ScorePipWidth(v),
+            SettingRow::CameraDistance => SettingChange::CameraDistance(v),
+            SettingRow::CameraHeight => SettingChange::CameraHeight(v),
+            SettingRow::CameraPitch => SettingChange::CameraPitch(v),
+            SettingRow::CameraFov => SettingChange::CameraFov(v),
+            SettingRow::CameraLateral => SettingChange::CameraLateral(v),
             SettingRow::DualStageLower => SettingChange::DualStageLower(v),
             SettingRow::DualStageUpper => SettingChange::DualStageUpper(v),
             SettingRow::PlungerDeadzone => SettingChange::PlungerDeadzone(v),
@@ -416,6 +549,8 @@ impl SettingChange {
 pub enum MenuInput {
     /// `Esc` / controller menu button: open or close.
     Toggle,
+    /// Show the printed cards from the current table, or return to the menu.
+    Apron,
     /// Focus up.
     Up,
     /// Focus down.
@@ -441,7 +576,10 @@ pub enum MenuInput {
     SetFilter(String),
     /// Direct setting edit.
     Set(SettingChange),
-    /// Ask for a new directory scan.
+    /// Ask for a new directory scan: the Tables panel's Rescan button, or
+    /// from the keyboard and controller [`MENU_RESCAN_SCANCODE`] /
+    /// [`MENU_RESCAN_BUTTON`] while the menu is open (the platform's
+    /// `EventForwarder` maps them, #246).
     Rescan,
 }
 
@@ -554,10 +692,18 @@ pub fn cabinet_menu_input(input: CabinetInput) -> Option<MenuInput> {
     }
 }
 
-/// Profile ids offered by default: [`AUTO_PROFILE`] then the built-ins.
+/// Profile ids offered by default: [`AUTO_PROFILE`] then the built-ins
+/// that [`keyboard_router`](super::keyboard_router) accepts (the input
+/// profile setting picks the keyboard's profile; gamepads are always
+/// auto-detected, so a gamepad-only profile is not offered, #246).
 pub fn default_profile_choices() -> Vec<String> {
     std::iter::once(AUTO_PROFILE.to_owned())
-        .chain(pin_input::builtin_profiles().iter().map(|p| p.id.clone()))
+        .chain(
+            pin_input::builtin_profiles()
+                .iter()
+                .filter(|p| super::app::keyboard_router(&p.id).is_ok())
+                .map(|p| p.id.clone()),
+        )
         .collect()
 }
 
@@ -566,6 +712,7 @@ pub fn default_profile_choices() -> Vec<String> {
 #[derive(Clone, Debug)]
 pub struct MenuState {
     open: bool,
+    pub(crate) reading_apron: bool,
     panel: Panel,
     /// Focused row per panel (0 = tab bar).
     focus: [usize; 3],
@@ -587,6 +734,8 @@ pub struct MenuState {
     sim_axes: u8,
     /// Id of the latest accepted load request (0 = none yet).
     load_id: u64,
+    /// `meta.id` of the table being played (the per-table camera row).
+    current_table: Option<String>,
 }
 
 impl Default for MenuState {
@@ -618,6 +767,7 @@ impl MenuState {
         config.sanitize(&mut Vec::new());
         MenuState {
             open: false,
+            reading_apron: false,
             panel: Panel::Tables,
             focus: [0; 3],
             tables: Vec::new(),
@@ -633,6 +783,7 @@ impl MenuState {
             sim_buttons: 0,
             sim_axes: 0,
             load_id: 0,
+            current_table: None,
         }
     }
 
@@ -651,11 +802,37 @@ impl MenuState {
         self.focus[self.panel.index()]
     }
 
+    /// The active camera exposes its tuning controls after the preset
+    /// rows. Keep the table override in place as it cycles through Custom.
+    pub fn display_rows(&self) -> &'static [SettingRow] {
+        if self.effective_camera() != CameraPreset::Custom {
+            return &SettingRow::DISPLAY;
+        }
+        static ROWS: std::sync::OnceLock<Vec<SettingRow>> = std::sync::OnceLock::new();
+        ROWS.get_or_init(|| {
+            let mut rows = SettingRow::DISPLAY.to_vec();
+            rows.extend([
+                SettingRow::CameraDistance,
+                SettingRow::CameraHeight,
+                SettingRow::CameraPitch,
+                SettingRow::CameraFov,
+                SettingRow::CameraLateral,
+            ]);
+            rows
+        })
+    }
+
+    fn clamp_display_focus(&mut self) {
+        let count = self.display_rows().len();
+        let row = &mut self.focus[Panel::Display.index()];
+        *row = (*row).min(count);
+    }
+
     /// Number of rows of the shown panel, tab bar included.
     pub fn row_count(&self) -> usize {
         1 + match self.panel {
             Panel::Tables => self.visible.len(),
-            Panel::Display => SettingRow::DISPLAY.len(),
+            Panel::Display => self.display_rows().len(),
             Panel::Input => SettingRow::INPUT.len(),
         }
     }
@@ -665,7 +842,7 @@ impl MenuState {
         let row = self.focus().checked_sub(1)?;
         match self.panel {
             Panel::Tables => None,
-            Panel::Display => SettingRow::DISPLAY.get(row).copied(),
+            Panel::Display => self.display_rows().get(row).copied(),
             Panel::Input => SettingRow::INPUT.get(row).copied(),
         }
     }
@@ -704,6 +881,49 @@ impl MenuState {
     /// The last refusal or hint shown at the bottom of the menu.
     pub fn notice(&self) -> Option<&str> {
         self.notice.as_deref()
+    }
+
+    /// Sets the table being played (`meta.id`; `None`: no table), whose
+    /// camera override [`SettingRow::TableCameraPreset`] edits. Emits
+    /// nothing.
+    pub fn set_current_table(&mut self, id: Option<String>) {
+        self.current_table = id;
+        self.clamp_display_focus();
+    }
+
+    /// The table being played ([`set_current_table`](Self::set_current_table)).
+    pub fn current_table(&self) -> Option<&str> {
+        self.current_table.as_deref()
+    }
+
+    /// The camera preset in effect for the current table
+    /// ([`AppConfig::camera_for`]; the global preset without a table).
+    pub fn effective_camera(&self) -> CameraPreset {
+        match &self.current_table {
+            Some(id) => self.config.camera_for(id),
+            None => self.config.camera_preset,
+        }
+    }
+
+    /// The value text of `row` as the menu shows it
+    /// ([`SettingRow::value_text_for`] with the current table).
+    pub fn setting_text(&self, row: SettingRow) -> String {
+        row.value_text_for(&self.config, self.current_table.as_deref())
+    }
+
+    /// Applies a camera change ([`SettingChange::CameraPreset`] or
+    /// [`SettingChange::TableCameraPreset`]) whether the menu is open or
+    /// closed (camera keys work during play, SPEC §7.2 REQ-CAM-002), emitting
+    /// [`UiCommand::ConfigChanged`] when the settings changed. Returns
+    /// `false` (and changes nothing) for any other change.
+    pub fn set_camera(&mut self, change: SettingChange) -> bool {
+        match change {
+            SettingChange::CameraPreset(_) | SettingChange::TableCameraPreset(_) => {
+                self.set(change);
+                true
+            }
+            _ => false,
+        }
     }
 
     /// Profile ids the input panel cycles through.
@@ -808,6 +1028,7 @@ impl MenuState {
     pub fn close(&mut self) {
         if self.open {
             self.open = false;
+            self.reading_apron = false;
             self.commands.push(UiCommand::MenuClosed);
         }
     }
@@ -974,8 +1195,18 @@ impl MenuState {
         if !self.open {
             return;
         }
+        if self.reading_apron {
+            if matches!(
+                input,
+                MenuInput::Back | MenuInput::Apron | MenuInput::Select
+            ) {
+                self.reading_apron = false;
+            }
+            return;
+        }
         self.acknowledge_load();
         match input {
+            MenuInput::Apron => self.reading_apron = true,
             MenuInput::Toggle => {}
             MenuInput::Up => self.move_focus(-1),
             MenuInput::Down => self.move_focus(1),
@@ -1131,6 +1362,16 @@ impl MenuState {
                         c.camera_preset,
                         dir,
                     ))),
+                    SettingRow::TableCameraPreset => {
+                        // "Global" (no override), then the fourteen presets.
+                        let choices: [Option<CameraPreset>; 15] =
+                            std::array::from_fn(|i| i.checked_sub(1).map(|k| CameraPreset::ALL[k]));
+                        let cur = self
+                            .current_table
+                            .as_deref()
+                            .and_then(|id| c.camera_overrides.get(id).copied());
+                        Some(SettingChange::TableCameraPreset(cycle(&choices, cur, dir)))
+                    }
                     SettingRow::ScoreDisplay => Some(SettingChange::ScoreDisplay(cycle(
                         &[ScoreDisplayKind::Dmd, ScoreDisplayKind::Lcd],
                         c.score_display,
@@ -1154,6 +1395,15 @@ impl MenuState {
                         dir,
                     ))),
                     SettingRow::Wireframe => Some(SettingChange::Wireframe(!c.wireframe)),
+                    SettingRow::RenderQuality => {
+                        let [low, medium, high] = pin_render::post::RenderQuality::ALL.map(Some);
+                        Some(SettingChange::RenderQuality(cycle(
+                            &[None, low, medium, high],
+                            c.render_quality,
+                            dir,
+                        )))
+                    }
+                    SettingRow::ShowPip => Some(SettingChange::ShowPip(!c.show_pip)),
                     _ => None,
                 }
             };
@@ -1195,6 +1445,28 @@ impl MenuState {
                 c.score_pip.width_fraction = clamp(v, SettingRow::ScorePipWidth);
             }
             SettingChange::CameraPreset(p) => c.camera_preset = p,
+            SettingChange::TableCameraPreset(p) => {
+                if let Some(id) = self.current_table.as_deref()
+                    && is_override_table_id(id)
+                {
+                    match p {
+                        Some(p) => {
+                            if c.camera_overrides.len() < MAX_CAMERA_OVERRIDES
+                                || c.camera_overrides.contains_key(id)
+                            {
+                                c.camera_overrides.insert(id.to_owned(), p);
+                            } else {
+                                self.notice = Some(format!(
+                                    "at most {MAX_CAMERA_OVERRIDES} tables keep their own camera"
+                                ));
+                            }
+                        }
+                        None => {
+                            c.camera_overrides.remove(id);
+                        }
+                    }
+                }
+            }
             SettingChange::ScoreDisplay(k) => c.score_display = k,
             SettingChange::InputProfile(id) => {
                 if self.profiles.contains(&id) {
@@ -1240,7 +1512,20 @@ impl MenuState {
                 c.calibration.nudge.deadzone = clamp(v, SettingRow::NudgeDeadzone);
             }
             SettingChange::NudgeMax(v) => c.calibration.nudge.max = clamp(v, SettingRow::NudgeMax),
+            SettingChange::CameraDistance(v) => {
+                c.camera_distance_m = clamp(v, SettingRow::CameraDistance)
+            }
+            SettingChange::CameraHeight(v) => {
+                c.camera_height_m = clamp(v, SettingRow::CameraHeight)
+            }
+            SettingChange::CameraPitch(v) => c.camera_pitch_deg = clamp(v, SettingRow::CameraPitch),
+            SettingChange::CameraFov(v) => c.camera_fov_deg = clamp(v, SettingRow::CameraFov),
+            SettingChange::CameraLateral(v) => {
+                c.camera_lateral_offset_m = clamp(v, SettingRow::CameraLateral)
+            }
             SettingChange::Wireframe(on) => c.wireframe = on,
+            SettingChange::RenderQuality(q) => c.render_quality = q,
+            SettingChange::ShowPip(on) => c.show_pip = on,
             SettingChange::DecodedAudioBudget(mib) => {
                 c.audio.decoded_budget_mib =
                     mib.clamp(MIN_DECODED_BUDGET_MIB, MAX_DECODED_BUDGET_MIB);
@@ -1251,6 +1536,7 @@ impl MenuState {
         let changed = self.config != before;
         self.config.extra = extra;
         if changed {
+            self.clamp_display_focus();
             self.push_config_changed();
         }
     }
@@ -1278,18 +1564,24 @@ mod tests {
 
     /// SPEC §4 Subphase 4.4 (#131): the `UiScale` row sits in the display
     /// panel right after `ScoreDisplay` and before the audio budget row
-    /// (which stays last, under its "Advanced" heading).
+    /// (under its "Advanced" heading), which is followed only by the
+    /// per-table camera row #101 appends (REQ-CAM-002).
     #[test]
     fn spec_4_4_ui_scale_row_placement() {
         let d = SettingRow::DISPLAY;
         let at = |r| d.iter().position(|x| *x == r).unwrap();
-        assert_eq!(d.len(), 12);
+        assert_eq!(d.len(), 15);
+        assert_eq!(
+            at(SettingRow::RenderQuality),
+            at(SettingRow::CameraPreset) + 1
+        );
         assert_eq!(at(SettingRow::UiScale), at(SettingRow::ScoreDisplay) + 1);
         assert_eq!(
             at(SettingRow::DecodedAudioBudget),
             at(SettingRow::UiScale) + 1
         );
-        assert_eq!(d.last(), Some(&SettingRow::DecodedAudioBudget));
+        assert_eq!(at(SettingRow::DecodedAudioBudget), d.len() - 2);
+        assert_eq!(d.last(), Some(&SettingRow::TableCameraPreset));
         assert!(!SettingRow::INPUT.contains(&SettingRow::UiScale));
         assert_eq!(SettingRow::UiScale.label(), "UI scale");
         assert_eq!(
@@ -1373,5 +1665,198 @@ mod tests {
             m.apply(MenuInput::Left);
         }
         assert_eq!(m.config().ui_scale, 0.5);
+    }
+
+    /// SPEC §4 4.4 (input panel), #246 / PR #197 thread r4713880948: the
+    /// input panel offers `auto` and exactly the built-in profiles
+    /// `keyboard_router` accepts; the gamepad-only ones (which it rejects)
+    /// are not offered.
+    #[test]
+    fn spec_4_4_profile_choices_are_the_keyboard_router_ones() {
+        let m = MenuState::default();
+        let want: Vec<String> = std::iter::once(AUTO_PROFILE.to_owned())
+            .chain(
+                pin_input::builtin_profiles()
+                    .iter()
+                    .filter(|p| crate::ui::keyboard_router(&p.id).is_ok())
+                    .map(|p| p.id.clone()),
+            )
+            .collect();
+        assert_eq!(m.profile_choices(), want.as_slice());
+        assert_eq!(default_profile_choices(), want);
+        assert_eq!(
+            m.profile_choices(),
+            ["auto", "generic_keyboard", "xarcade_keyboard"]
+        );
+        for id in m.profile_choices() {
+            assert!(crate::ui::keyboard_router(id).is_ok(), "{id} is rejected");
+        }
+        for rejected in ["generic_gamepad", "xarcade_gamepad"] {
+            assert!(crate::ui::keyboard_router(rejected).is_err());
+            assert!(
+                !m.profile_choices().iter().any(|c| c == rejected),
+                "{rejected} is offered"
+            );
+        }
+        // Cycling the row visits only the offered ids.
+        let mut m = m;
+        m.apply(MenuInput::Toggle);
+        m.apply(MenuInput::ShowPanel(Panel::Input));
+        m.apply(MenuInput::FocusRow(1));
+        assert_eq!(m.focused_setting(), Some(SettingRow::InputProfile));
+        let mut seen = Vec::new();
+        for _ in 0..m.profile_choices().len() {
+            m.apply(MenuInput::Right);
+            seen.push(m.config().input_profile.clone());
+        }
+        seen.sort();
+        let mut offered = m.profile_choices().to_vec();
+        offered.sort();
+        assert_eq!(seen, offered);
+        // Choosing a gamepad-only id directly is refused with a notice.
+        let before = m.config().input_profile.clone();
+        m.apply(MenuInput::Set(SettingChange::InputProfile(
+            "generic_gamepad".into(),
+        )));
+        assert_eq!(m.config().input_profile, before);
+        assert!(m.notice().is_some());
+    }
+
+    /// SPEC §4 4.4, #246 / PR #197 thread r4713880948: a gamepad-only (or
+    /// unknown) id read from an existing config is kept as read, not
+    /// rewritten or dropped; the app's existing fallback (the auto keyboard
+    /// profile, `keyboard_router` rejecting the id) is unchanged; the input
+    /// panel shows it until the player picks an offered profile (Right goes
+    /// to the first offered one).
+    #[test]
+    fn spec_4_4_unsupported_profile_from_config_keeps_its_fallback() {
+        for id in ["xarcade_gamepad", "no_such_profile"] {
+            let cfg = AppConfig {
+                input_profile: id.to_owned(),
+                ..AppConfig::default()
+            };
+            let mut m = MenuState::new(cfg.clone());
+            assert_eq!(m.config().input_profile, id, "kept as read");
+            assert!(!m.profile_choices().iter().any(|c| c == id));
+            assert!(crate::ui::keyboard_router(id).is_err(), "fallback to auto");
+            m.set_config(cfg);
+            assert_eq!(m.config().input_profile, id);
+            m.apply(MenuInput::Toggle);
+            m.apply(MenuInput::ShowPanel(Panel::Input));
+            m.apply(MenuInput::FocusRow(1));
+            // Navigation and other edits leave it alone.
+            m.apply(MenuInput::Down);
+            m.apply(MenuInput::Up);
+            m.apply(MenuInput::Set(SettingChange::Wireframe(true)));
+            assert_eq!(m.config().input_profile, id);
+            assert_eq!(
+                SettingRow::InputProfile.value_text(m.config()),
+                id,
+                "the panel shows the id read"
+            );
+            m.apply(MenuInput::Right);
+            assert_eq!(m.config().input_profile, AUTO_PROFILE);
+        }
+    }
+
+    /// SPEC §4 4.4, REQ-CAM-002, #246 / PR #197 thread r4713880943: the
+    /// rescan key and button are their own inputs: not the toggle, not a
+    /// camera key (`F1`–`F12`, `V`, `B`, D-pad left/right) and not bound by
+    /// any shipped profile (as a button or a nudge), so taking them while
+    /// the menu is open never steals a cabinet input.
+    #[test]
+    fn spec_4_4_rescan_inputs_are_unbound_by_shipped_profiles() {
+        use pin_input::RawInput;
+        assert!(is_menu_rescan_key(MENU_RESCAN_SCANCODE));
+        assert!(is_menu_rescan_button(MENU_RESCAN_BUTTON));
+        let keys: Vec<u32> = (0u32..512).filter(|&k| is_menu_rescan_key(k)).collect();
+        assert_eq!(keys, [21], "only R (SDL_SCANCODE_R)");
+        let buttons: Vec<GamepadButton> = GamepadButton::ALL
+            .into_iter()
+            .filter(|b| is_menu_rescan_button(*b))
+            .collect();
+        assert_eq!(buttons, [GamepadButton::DpadDown]);
+        assert!(!is_menu_toggle_key(MENU_RESCAN_SCANCODE));
+        assert!(!is_menu_toggle_button(MENU_RESCAN_BUTTON));
+        // F1..F12 are SDL scancodes 58..=69; V = 25, B = 5.
+        for camera in (58u32..=69).chain([25, 5]) {
+            assert!(!is_menu_rescan_key(camera), "camera key {camera}");
+        }
+        for camera in [GamepadButton::DpadLeft, GamepadButton::DpadRight] {
+            assert!(!is_menu_rescan_button(camera));
+        }
+        for p in pin_input::builtin_profiles() {
+            let raws = p
+                .buttons
+                .iter()
+                .map(|(r, _)| *r)
+                .chain(p.nudge_buttons.iter().map(|(r, _)| *r));
+            for raw in raws {
+                assert_ne!(raw, RawInput::Key(MENU_RESCAN_SCANCODE), "{}", p.id);
+                assert_ne!(raw, RawInput::Button(MENU_RESCAN_BUTTON), "{}", p.id);
+            }
+        }
+    }
+
+    #[test]
+    fn req_vis_005_quality_row_cycles_and_round_trips() {
+        let mut m = MenuState::new(AppConfig::default());
+        let row = SettingRow::RenderQuality;
+        assert_eq!(m.setting_text(row), "Automatic");
+        for preset in pin_render::post::RenderQuality::ALL {
+            m.step(row, 1);
+            assert_eq!(m.setting_text(row), format!("{preset:?}"));
+            let saved = toml::to_string(m.config()).unwrap();
+            let result = AppConfig::from_toml_str(&saved);
+            assert!(result.warnings.is_empty());
+            assert_eq!(result.config.render_quality, Some(preset));
+        }
+        m.step(row, 1);
+        assert!(m.config().render_quality.is_none());
+    }
+
+    /// #115 KP-034, REQ-VIEW-002: the "Picture-in-picture" row sits right
+    /// before the backglass PiP corner in the display panel, reads Off by
+    /// default and toggles like the wireframe row (Select, Left, Right, a
+    /// direct edit), each change queuing one `ConfigChanged` (saved and
+    /// published to the render thread, which applies it live).
+    #[test]
+    fn kp115_impl_show_pip_row_toggles() {
+        let i = SettingRow::DISPLAY
+            .iter()
+            .position(|r| *r == SettingRow::ShowPip)
+            .expect("in the display panel");
+        assert_eq!(SettingRow::DISPLAY[i + 1], SettingRow::BackglassPipCorner);
+        assert!(!SettingRow::INPUT.contains(&SettingRow::ShowPip));
+        assert_eq!(SettingRow::ShowPip.label(), "Picture-in-picture");
+        assert_eq!(SettingRow::ShowPip.range(), None);
+        let mut m = display_menu();
+        assert_eq!(m.setting_text(SettingRow::ShowPip), "Off");
+        m.apply(MenuInput::FocusRow(i + 1));
+        assert_eq!(m.focused_setting(), Some(SettingRow::ShowPip));
+        m.drain_commands();
+        m.apply(MenuInput::Select);
+        assert!(m.config().show_pip);
+        assert_eq!(m.setting_text(SettingRow::ShowPip), "On");
+        m.apply(MenuInput::Right);
+        assert!(!m.config().show_pip);
+        m.apply(MenuInput::Left);
+        assert!(m.config().show_pip);
+        m.apply(MenuInput::Set(SettingChange::ShowPip(false)));
+        assert!(!m.config().show_pip);
+        let changed: Vec<bool> = m
+            .drain_commands()
+            .iter()
+            .filter_map(|c| match c {
+                UiCommand::ConfigChanged(c) => Some(c.show_pip),
+                _ => None,
+            })
+            .collect();
+        assert!(
+            !changed.is_empty() && changed.last() == Some(&false),
+            "{changed:?}"
+        );
+        m.apply(MenuInput::Set(SettingChange::ShowPip(false)));
+        assert!(m.pending_commands().is_empty(), "no change, no command");
     }
 }

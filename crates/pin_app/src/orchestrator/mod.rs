@@ -39,6 +39,8 @@ mod audio;
 mod gpu_timer;
 mod handoff;
 mod hud;
+mod nudges;
+pub use nudges::TimedNudges;
 mod present;
 mod presenter;
 mod table;
@@ -48,9 +50,10 @@ mod view;
 
 pub use audio::{
     AUDIO_BLOCK_FRAMES, AudioEngine, AudioSink, DEVICE_QUEUE_BLOCKS, DeviceSink, DeviceStream,
-    NullSink, OfflineRecording, OfflineSink, RegisteredSound, TELEMETRY_POLL, TelemetryFeed,
-    TelemetryFeedStats, TelemetryLink, TelemetryMap, TelemetryReport, TelemetrySources,
-    open_telemetry, parse_telemetry_endpoint, ssf_playfield_mm, table_samples, telemetry_level,
+    NullSink, OfflineRecording, OfflineSink, RegisteredSound, TELEMETRY_POLL, TableAudio,
+    TelemetryFeed, TelemetryFeedStats, TelemetryLink, TelemetryMap, TelemetryReport,
+    TelemetrySources, open_telemetry, parse_telemetry_endpoint, ssf_playfield_mm, table_audio,
+    table_samples, telemetry_level,
 };
 pub use gpu_timer::{GPU_TIMER_RING, GpuFrameTimer, gpu_sample_ns};
 pub use handoff::{HANDOFF_SLOTS, HandoffStats};
@@ -69,15 +72,29 @@ pub use table::{
     table_lines, table_source_positions, validate_snapshot, validate_table,
 };
 pub use threads::{
-    AudioConfig, AudioStats, ClosePolicy, DropMonitor, FLIPPER_LINE_COLOR, HUD_REFRESH_NS,
-    MAX_DEVICE_REBUILD_ATTEMPTS, OrchestratorStats, RenderConfig, RenderGpu, RunExit, RunLimits,
-    StatsSnapshot, Threads, ThreadsConfig, debug_view_hooks, default_ball_radius, monotonic_now_ns,
-    spawn_threads,
+    AudioConfig, AudioStats, CameraShare, ClosePolicy, DropMonitor, FLIPPER_LINE_COLOR,
+    HUD_REFRESH_NS, MAX_DEVICE_REBUILD_ATTEMPTS, OrchestratorStats, RUN_START_MARKER, RenderConfig,
+    RenderGpu, RunExit, RunLimits, StatsSnapshot, Threads, ThreadsConfig, debug_view_hooks,
+    default_ball_radius, monotonic_now_ns, spawn_threads,
 };
 pub use view::{
-    DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions, TableRenderer, TableVisuals,
-    VisualMesh, load_scene_images, routes_for_window, table_camera, vertex_normals,
+    BACKBOX_DISPLAY_EMISSIVE_SCALE, BACKBOX_DISPLAY_NODE, BACKBOX_TEXTURE_LONG_SIDE,
+    BACKBOX_TRANSLITE_NODE, DisplayAssets, MAX_OVERLAY_TABLE_LINES, TableRenderOptions,
+    TableRenderer, TableVisuals, VisualMesh, filter_pip_routes, load_scene_images, material_kind,
+    routes_for_window, table_camera, vertex_normals,
 };
+pub use view::{
+    CabinetCameraParams, CameraPreset, CameraRig, CustomCameraParams, FOLLOW_CLOSE_RADIUS_M,
+    MachineFrame, ScreenRotation,
+};
+pub use view::{
+    DEFAULT_FLASHER_COLOR, DEFAULT_LAMP_COLOR, FLASHER_DEFAULT_RANGE_M, FLASHER_LIGHT_INTENSITY,
+    GI_LIGHT_INTENSITY, GI_LIGHT_RANGE_M, INSERT_LIGHT_INTENSITY, INSERT_LIGHT_RANGE_M,
+    LAMP_INSERT_LIFT_M, LampLighting, LampSource, MAX_FLASHER_RANGE_M, MAX_LAMP_COORD_M,
+    ROOM_ALBEDO, lamp_default_color, lamp_intensity, lamp_light, lamp_parse_color,
+    lamp_position_is_valid, lamp_radius_is_valid, lamp_range_m, lamp_srgb_to_linear,
+};
+pub use view::{load_display_fonts, persist_key_names};
 
 use crate::profiler::LoopProfiler;
 use arrayvec::ArrayVec;
@@ -186,6 +203,7 @@ pub struct SimLoop<S: SimStep> {
     input_overflow_ticks: u64,
     trace: Option<trace::SimTraceWriter>,
     late_trace_refusals: u64,
+    nudges: Option<TimedNudges>,
 }
 
 impl<S: SimStep> SimLoop<S> {
@@ -208,7 +226,13 @@ impl<S: SimStep> SimLoop<S> {
             input_overflow_ticks: 0,
             trace: None,
             late_trace_refusals: 0,
+            nudges: None,
         }
+    }
+
+    /// Install the digital press tags paired with this input FIFO.
+    pub fn set_timed_nudges(&mut self, nudges: TimedNudges) {
+        self.nudges = Some(nudges);
     }
 
     /// Installs the sim thread's latency-trace writer (`--latency-trace`,
@@ -294,7 +318,9 @@ impl<S: SimStep> SimLoop<S> {
     /// Runs `n` ticks back-to-back on simulated time: tick `k`'s inputs are
     /// the queued events whose **raw** timestamp is `≤ epoch + k · TICK_NS`
     /// (events with a later timestamp stay queued); one snapshot is
-    /// published per tick. Allocation-free.
+    /// published per tick. With timed nudges, digital presses become the
+    /// effective axis value. Expirations at the start of a tick use slots
+    /// in the same bounded batch, before new FIFO inputs. Allocation-free.
     ///
     /// **Tick clock (REQ-LAT-004).** Each delivered event reaches the step
     /// re-stamped to `timestamp_ns − epoch` (saturating at 0), so the step
@@ -306,6 +332,13 @@ impl<S: SimStep> SimLoop<S> {
     /// applied, in the next executed tick; after [`skip_ticks`](Self::skip_ticks)
     /// the same holds for an event stamped inside the dropped time. With
     /// epoch 0 the re-stamp is the identity.
+    ///
+    /// **Scheduler batch.** One call is one batch: the real-time sim thread
+    /// calls it once per wake with every tick then due. An installed
+    /// latency trace ([`set_latency_trace`](Self::set_latency_trace)) keeps
+    /// a stall window across the ticks of one call; a late first tick of
+    /// the next call starts a new window and never extends the old one
+    /// (REQ-LAT-004, [`trace::SimTraceWriter::begin_tick`]).
     pub fn run_ticks(&mut self, n: u32) {
         self.run_ticks_inner(n, None::<(&mut LoopProfiler, &mut fn() -> u64)>);
     }
@@ -338,15 +371,24 @@ impl<S: SimStep> SimLoop<S> {
         n: u32,
         mut probe: Option<(&mut LoopProfiler, &mut C)>,
     ) {
-        for _ in 0..n {
+        for i in 0..n {
             self.tick += 1;
             let end = tick_end_ns(self.epoch_ns, self.tick);
             // The SDL clock at the start of this (the applying) tick.
             let start = probe.as_mut().map_or(0, |(_, clock)| clock());
             if let Some(t) = self.trace.as_mut() {
-                t.begin_tick(end, &self.snapshot);
+                // One call is one scheduler batch: its first tick is the
+                // batch boundary the trace's stall window resets on.
+                t.begin_tick(end, i == 0, &self.snapshot);
             }
             self.inputs.clear();
+            if let Some(n) = self.nudges.as_mut() {
+                n.expire(self.tick, &mut self.inputs);
+                if let Some(t) = self.trace.as_mut() {
+                    t.scheduled_axes(self.inputs.len());
+                }
+            }
+            let scheduled = self.inputs.len();
             while !self.inputs.is_full() {
                 match self.input.peek() {
                     Some(ev) if ev.timestamp_ns <= end => {
@@ -359,10 +401,17 @@ impl<S: SimStep> SimLoop<S> {
                             t.delivered(self.tick, &ev);
                         }
                         // Gate on the raw stamp, hand the step the tick clock.
-                        self.inputs.push(InputEvent {
-                            timestamp_ns: ev.timestamp_ns.saturating_sub(self.epoch_ns),
-                            ..ev
-                        });
+                        let mut ev = ev;
+                        ev.timestamp_ns = ev.timestamp_ns.saturating_sub(self.epoch_ns);
+                        if let Some(n) = self.nudges.as_mut() {
+                            n.queue(self.inputs.len(), ev);
+                            // A late SDL stamp must still follow this tick's
+                            // internal expirations in InputIngest's stable sort.
+                            for edge in &mut self.inputs[..scheduled] {
+                                edge.timestamp_ns = edge.timestamp_ns.min(ev.timestamp_ns);
+                            }
+                        }
+                        self.inputs.push(ev);
                     }
                     _ => break,
                 }
@@ -370,7 +419,10 @@ impl<S: SimStep> SimLoop<S> {
             if self.inputs.is_full() && self.input.peek().is_some_and(|ev| ev.timestamp_ns <= end) {
                 self.input_overflow_ticks += 1;
             }
-            self.inputs_delivered += self.inputs.len() as u64;
+            if let Some(n) = self.nudges.as_mut() {
+                n.apply(self.tick, &mut self.inputs);
+            }
+            self.inputs_delivered += (self.inputs.len() - scheduled) as u64;
             self.sim
                 .step_1ms(self.tick, &self.inputs, &mut self.snapshot);
             if let Some(t) = self.trace.as_mut() {
@@ -390,7 +442,7 @@ impl<S: SimStep> SimLoop<S> {
         &self.snapshot
     }
 
-    /// Input events handed to the sim so far.
+    /// FIFO events handed to the sim, excluding internal expirations.
     pub fn inputs_delivered(&self) -> u64 {
         self.inputs_delivered
     }
@@ -1134,5 +1186,54 @@ mod late_trace_tests {
         );
         assert_eq!(r.drain_sdl_ns, drain1, "the stall ends at tick 1's drain");
         assert_eq!(r.prev_tick_end_sdl_ns, tick_end_ns(EPOCH, 1));
+    }
+
+    /// REQ-LAT-003, REQ-LAT-004, gate review round 14 (thread
+    /// r4713880938): an epoch change between two executed ticks keeps the
+    /// writer's marks, and the next `run_ticks` call is a new scheduler
+    /// batch. Tick 1 drains 20 ms after the sim start (a stall); after the
+    /// epoch change the next batch (ticks 2..=21) starts 3 ms after tick
+    /// 1's drain, late itself: a new stall whose
+    /// window starts at tick 1's drain (not the new epoch: the marks were
+    /// kept). A press stamped in tick 1's stall and applied by tick 2 is not
+    /// in the new batch's window (no 20 ms allowance carried over); one
+    /// stamped in the new window and applied by a later tick of the batch
+    /// is.
+    #[test]
+    fn req_lat_004_late_batch_after_an_epoch_change_starts_its_own_window() {
+        let (mut tx, mut l) = new_loop();
+        l.set_epoch_ns(EPOCH);
+        let (c, sim, _fw) = latency_trace(FlipperBindings::new(), now);
+        l.set_latency_trace(sim);
+        // Tick 1 drains 20 ms after the sim start: a stall.
+        let drain1 = EPOCH + 20_000_000;
+        NOW.with(|c| c.set(drain1));
+        l.run_ticks(1);
+        // A new epoch 0.5 ms later, mid-run: tick 2 ends at e2 + 2 ms.
+        let e2 = EPOCH + 500_000;
+        l.set_epoch_ns(e2);
+        assert_eq!(tick_end_ns(e2, 2), EPOCH + 2_500_000);
+        for stamp in [EPOCH + 2_000_000, EPOCH + 21_000_000] {
+            tx.push(InputEvent::button(stamp, CabinetInput::LeftFlipper, true))
+                .unwrap();
+        }
+        let drain2 = drain1 + 3_000_000;
+        NOW.with(|c| c.set(drain2));
+        l.run_ticks(20);
+        let t = c.collect(0);
+        let rows: Vec<(u64, bool, u64, u64)> = t
+            .rows
+            .iter()
+            .map(|r| {
+                let i = &r.input;
+                (i.apply_tick, i.stall, i.prev_drain_sdl_ns, i.drain_sdl_ns)
+            })
+            .collect();
+        assert_eq!(
+            rows,
+            vec![(2, false, drain1, drain2), (21, true, drain1, drain2)]
+        );
+        assert_eq!(t.rows[0].input.prev_tick_end_sdl_ns, tick_end_ns(EPOCH, 1));
+        assert_eq!(t.rows[1].input.apply_tick_end_sdl_ns, tick_end_ns(e2, 21));
     }
 }

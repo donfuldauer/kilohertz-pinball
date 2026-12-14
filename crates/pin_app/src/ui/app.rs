@@ -13,7 +13,7 @@
 //! through a [`MenuShare`].
 
 use super::config::{AUTO_PROFILE, AppConfig, ConfigLoad, ConfigWarning};
-use super::menu::{InputRoute, MenuInput, MenuState, UiCommand};
+use super::menu::{InputRoute, MenuInput, MenuState, SettingChange, UiCommand};
 use super::scan::{TableEntry, scan_tables};
 use crate::platform::InputRouter;
 use pin_core::input::{InputEvent, InputEventKind};
@@ -81,7 +81,7 @@ impl MenuShare {
 }
 
 /// One of the settings the app already has a use for (issue #84 apply
-/// list). Camera is not listed: its consumer is the view (issue #91).
+/// list; the camera joined with #101).
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
 pub enum AppSetting {
     /// Single vs. multi-monitor and the monitor indices
@@ -91,6 +91,12 @@ pub enum AppSetting {
     /// Backglass and score PiP corner and width (`backglass_pip`,
     /// `score_pip`).
     PipPlacement,
+    /// Whether the PiPs of displays shown on the 3D backbox are drawn
+    /// (`show_pip`, #115 KP-034): the render thread re-filters every
+    /// window's display routes live.
+    ShowPip,
+    /// Scene quality preset (REQ-VIS-005).
+    RenderQuality,
     /// DMD vs. LCD score display (`score_display`).
     ScoreDisplay,
     /// Input profile (`input_profile`).
@@ -99,6 +105,9 @@ pub enum AppSetting {
     StagingMode,
     /// Debug wireframe over the playfield (`wireframe`).
     Wireframe,
+    /// The playfield camera (`camera_preset`, `camera_overrides`; SPEC §7.2
+    /// REQ-CAM-002): the render thread switches presets live.
+    CameraPreset,
 }
 
 /// When a changed [`AppSetting`] takes effect in the app.
@@ -130,13 +139,16 @@ impl ApplyTiming {
 
 impl AppSetting {
     /// Every setting, in menu order.
-    pub const ALL: [AppSetting; 6] = [
+    pub const ALL: [AppSetting; 9] = [
         AppSetting::DisplayMode,
         AppSetting::PipPlacement,
+        AppSetting::ShowPip,
         AppSetting::ScoreDisplay,
         AppSetting::InputProfile,
         AppSetting::StagingMode,
         AppSetting::Wireframe,
+        AppSetting::CameraPreset,
+        AppSetting::RenderQuality,
     ];
 
     /// Name used on stderr.
@@ -145,10 +157,13 @@ impl AppSetting {
         match self {
             AppSetting::DisplayMode => "display mode",
             AppSetting::PipPlacement => "PiP placement",
+            AppSetting::ShowPip => "picture-in-picture",
+            AppSetting::RenderQuality => "render quality",
             AppSetting::ScoreDisplay => "score display",
             AppSetting::InputProfile => "input profile",
             AppSetting::StagingMode => "staging mode",
             AppSetting::Wireframe => "debug wireframe",
+            AppSetting::CameraPreset => "camera preset",
         }
     }
 
@@ -157,7 +172,10 @@ impl AppSetting {
     pub const fn timing(self) -> ApplyTiming {
         match self {
             AppSetting::DisplayMode | AppSetting::PipPlacement => ApplyTiming::NextStart,
-            AppSetting::InputProfile => ApplyTiming::Live,
+            AppSetting::InputProfile
+            | AppSetting::CameraPreset
+            | AppSetting::ShowPip
+            | AppSetting::RenderQuality => ApplyTiming::Live,
             AppSetting::Wireframe => ApplyTiming::NextTableLoad,
             AppSetting::ScoreDisplay | AppSetting::StagingMode => ApplyTiming::NoConsumer,
         }
@@ -176,10 +194,17 @@ impl AppSetting {
             AppSetting::PipPlacement => {
                 old.backglass_pip != new.backglass_pip || old.score_pip != new.score_pip
             }
+            AppSetting::RenderQuality => old.render_quality != new.render_quality,
+            AppSetting::ShowPip => old.show_pip != new.show_pip,
             AppSetting::ScoreDisplay => old.score_display != new.score_display,
             AppSetting::InputProfile => old.input_profile != new.input_profile,
             AppSetting::StagingMode => old.staging_mode != new.staging_mode,
             AppSetting::Wireframe => old.wireframe != new.wireframe,
+            AppSetting::CameraPreset => {
+                old.camera_preset != new.camera_preset
+                    || old.camera_overrides != new.camera_overrides
+                    || old.custom_camera() != new.custom_camera()
+            }
         }
     }
 }
@@ -303,10 +328,12 @@ fn same_settings(a: &AppConfig, b: &AppConfig) -> bool {
 /// |---|---|---|
 /// | display mode (and monitors) | next start | the windows and surfaces are planned and created once at start-up from [`AppConfig::topology_mode`] |
 /// | PiP placement | next start | part of the same start-up topology plan (the PiP viewports are fixed per surface) |
+/// | picture-in-picture (`show_pip`) | live | the render thread receives every menu change ([`MenuShare`]) and re-filters each window's display routes (`AppSurfaces::set_show_pip`); the PiP rectangles stay in the plan |
 /// | score display (DMD / LCD) | no consumer yet | the table's own `backglass.toml` picks the display kind; nothing in the app reads the preference |
 /// | input profile | live | the main thread replaces the keyboard router ([`keyboard_router`]) after releasing everything the old one holds |
 /// | staging mode | no consumer yet | the table loader does not apply a staging override yet |
 /// | debug wireframe | next table load | it is a table-renderer option ORed into `TableRenderOptions::debug_overlay` when the renderer is built for a table (at start-up, and when the table browser swaps in a table) |
+/// | camera preset (global and per table) | live | the main thread hands the effective preset of the current table to the render thread (`orchestrator::CameraShare`), whose camera rig blends to it (SPEC §7.2 REQ-CAM-002, REQ-CAM-006) |
 ///
 /// ([`AppSetting::timing`] states the same table in code.)
 #[derive(Debug)]
@@ -391,6 +418,60 @@ impl MenuController {
         &self.path
     }
 
+    /// First window on a fresh desktop install. At landscape aspect the
+    /// physical backbox shrinks the playable area, so show the score and
+    /// translite in the right gutter beside the full-height player view.
+    /// Leave every saved configuration (including explicit Standard)
+    /// untouched. The initial choice alone causes no file write.
+    #[must_use]
+    pub fn first_playfield_plan(
+        &mut self,
+        displays: &[pin_render::topology::DisplayInfo],
+    ) -> Option<pin_render::topology::TopologyPlan> {
+        use pin_render::topology::{SurfaceRole, plan_topology};
+        if !matches!(self.path.try_exists(), Ok(false))
+            || self.config().display_mode != super::DisplayMode::Single
+        {
+            return None;
+        }
+        let mut c = self.config().clone();
+        let screen = displays
+            .iter()
+            .find(|d| d.index == c.playfield_display as usize)?
+            .bounds;
+        if screen.w <= screen.h || screen.h < 64 {
+            return None;
+        }
+        // Reserve a centred strip 0.78 window-heights wide for the
+        // machine (the wide body's width plus perspective and margins).
+        // Cap the displays in ultra-wide windows so the stack still fits.
+        let w = screen.w as f32;
+        let h = screen.h as f32;
+        let pad = (screen.h / 48).max(1) as i32;
+        let width = ((w - 0.78 * h) * 0.5 - pad as f32)
+            .min(0.22 * w)
+            .min(0.6 * h);
+        if width < 8. || width / w < super::config::MIN_PIP_WIDTH {
+            return None;
+        }
+        c.camera_preset = super::CameraPreset::ClosePlayfield;
+        c.show_pip = true;
+        c.score_pip.width_fraction = width / w;
+        c.backglass_pip.width_fraction = width / w;
+        let mut plan = plan_topology(displays, &c.topology_mode()).ok()?;
+        for (role, r) in &mut plan.windows[0].viewports {
+            match role {
+                SurfaceRole::Playfield => continue,
+                SurfaceRole::Backglass => r.y += pad,
+                SurfaceRole::Score => r.y -= pad,
+            }
+            r.x -= pad;
+        }
+        self.menu.set_config(c);
+        self.saved = self.config().clone();
+        Some(plan)
+    }
+
     /// The menu state (read-only: painting and tests).
     #[must_use]
     pub fn menu(&self) -> &MenuState {
@@ -414,6 +495,28 @@ impl MenuController {
     pub fn set_display_count(&mut self, n: u32) {
         self.menu.set_display_count(n);
         self.changed();
+    }
+
+    /// Sets the table being played (its `meta.id`; `None`: no table), whose
+    /// per-table camera override the menu edits
+    /// ([`MenuState::set_current_table`]). The app calls it at start-up and
+    /// at every table swap. Saves nothing; republishes the menu.
+    pub fn set_current_table(&mut self, id: Option<String>) {
+        self.menu.set_current_table(id);
+        self.changed();
+    }
+
+    /// The table being played ([`set_current_table`](Self::set_current_table)).
+    #[must_use]
+    pub fn current_table(&self) -> Option<&str> {
+        self.menu.current_table()
+    }
+
+    /// The camera preset in effect for the current table
+    /// ([`MenuState::effective_camera`]).
+    #[must_use]
+    pub fn effective_camera(&self) -> super::CameraPreset {
+        self.menu.effective_camera()
     }
 
     /// Publishes the menu state into `share` now and after every visible
@@ -472,8 +575,20 @@ impl MenuController {
     /// Applies a menu input that did not come from a cabinet button (what
     /// the egui widgets produce; [`MenuInput::Toggle`] works like
     /// [`toggle`](Self::toggle)). `ts_ns` stamps any release it causes.
+    ///
+    /// A camera change ([`SettingChange::CameraPreset`],
+    /// [`SettingChange::TableCameraPreset`], what the camera keys send) also
+    /// applies while the menu is closed ([`MenuState::set_camera`]) and is
+    /// saved like any edit; every other input is ignored while closed.
     pub fn apply(&mut self, input: MenuInput, ts_ns: u64, out: &mut impl FnMut(InputEvent)) {
-        self.menu.apply(input);
+        match input {
+            MenuInput::Set(
+                change @ (SettingChange::CameraPreset(_) | SettingChange::TableCameraPreset(_)),
+            ) if !self.menu.is_open() => {
+                self.menu.set_camera(change);
+            }
+            input => self.menu.apply(input),
+        }
         self.execute(ts_ns, out);
         self.changed();
     }
@@ -688,10 +803,13 @@ mod tests {
             [
                 NextStart,
                 NextStart,
+                Live,
                 NoConsumer,
                 Live,
                 NoConsumer,
-                NextTableLoad
+                NextTableLoad,
+                Live,
+                Live
             ]
         );
         for s in AppSetting::ALL {
@@ -707,17 +825,27 @@ mod tests {
         let mut b = a.clone();
         b.display_mode = crate::ui::DisplayMode::Multi;
         b.score_pip.width_fraction = 0.5;
+        b.show_pip = true;
+        b.render_quality = Some(pin_render::post::RenderQuality::High);
         b.score_display = crate::ui::ScoreDisplayKind::Lcd;
         b.input_profile = "generic_keyboard".into();
         b.staging_mode = crate::ui::StagingMode::Dedicated;
         b.wireframe = true;
+        b.camera_preset = crate::ui::CameraPreset::FullMachine;
         assert_eq!(changed_settings(&a, &b), AppSetting::ALL.to_vec());
         let mut c = a.clone();
         c.backglass_display = Some(1);
         assert_eq!(changed_settings(&a, &c), [AppSetting::DisplayMode]);
+        // SPEC §7.2 REQ-CAM-002 (#101): the camera is applied live; a global
+        // preset or an override change is a camera change.
         let mut d = a.clone();
         d.camera_preset = crate::ui::CameraPreset::TopDown;
-        assert!(changed_settings(&a, &d).is_empty(), "camera is #91's");
+        assert_eq!(changed_settings(&a, &d), [AppSetting::CameraPreset]);
+        let mut e = a.clone();
+        e.camera_overrides
+            .insert("t".into(), crate::ui::CameraPreset::Cabinet);
+        assert_eq!(changed_settings(&a, &e), [AppSetting::CameraPreset]);
+        assert_eq!(AppSetting::CameraPreset.label(), "camera preset");
     }
 
     #[test]
@@ -749,6 +877,41 @@ mod tests {
                 .unwrap()
                 .contains("no keyboard")
         );
+    }
+
+    #[test]
+    fn first_playfield_plan_keeps_huds_clear_and_respects_saved_presets() {
+        use crate::ui::CameraPreset;
+        use pin_render::topology::{DisplayInfo, Rect, SurfaceRole};
+        let path = dir("first_playfield").join("config.toml");
+        let display = |w, h| DisplayInfo {
+            index: 0,
+            bounds: Rect::new(0, 0, w, h),
+            refresh_hz: 60.,
+            content_scale: 1.,
+        };
+        for (w, h) in [(801, 800), (1024, 768), (1920, 1080), (3840, 1080)] {
+            let mut menu = MenuController::load(&path).0;
+            let plan = menu.first_playfield_plan(&[display(w, h)]).unwrap();
+            assert_eq!(menu.effective_camera(), CameraPreset::ClosePlayfield);
+            assert!(menu.config().show_pip && !path.exists());
+            let (_, bg) = plan.find(SurfaceRole::Backglass).unwrap();
+            let (_, score) = plan.find(SurfaceRole::Score).unwrap();
+            assert!(bg.bottom() < i64::from(score.y));
+            for r in [bg, score] {
+                assert!(r.x as f32 >= 0.5 * w as f32 + 0.38 * h as f32);
+                assert!(r.right() < i64::from(w) && r.y > 0 && r.bottom() < i64::from(h));
+            }
+        }
+        let mut menu = MenuController::load(&path).0;
+        assert!(menu.first_playfield_plan(&[display(720, 1280)]).is_none());
+        for preset in ["standard", "standard_low", "cabinet", "custom"] {
+            std::fs::write(&path, format!("camera_preset = '{preset}'")).unwrap();
+            let mut menu = MenuController::load(&path).0;
+            let before = menu.config().clone();
+            assert!(menu.first_playfield_plan(&[display(1920, 1080)]).is_none());
+            assert_eq!(*menu.config(), before);
+        }
     }
 
     #[test]
@@ -1049,6 +1212,112 @@ mod tests {
         collect(&mut c, |c, mut o| c.apply(MenuInput::Rescan, 2, &mut o));
         assert!(!c.take_rescan_request());
         assert!(c.take_load_request().is_none());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// SPEC §4 4.4, REQ-LAT-003, #246 / PR #197 thread r4713880943: with a
+    /// table running under the open menu, `MenuInput::Rescan` (what the
+    /// rescan key and button map to) reaches the browser as one rescan
+    /// request; repeated requests before the app takes it stay one scan,
+    /// and a new one after it was taken is a new request. Closed, the menu
+    /// asks for nothing.
+    #[test]
+    fn spec_4_4_rescan_while_a_table_runs_coalesces() {
+        let d = dir("rescan_coalesce");
+        let (mut c, _) = MenuController::load(d.join("config.toml"));
+        c.set_browser_enabled(true);
+        // Closed (the table plays): ignored.
+        collect(&mut c, |c, mut o| c.apply(MenuInput::Rescan, 1, &mut o));
+        assert!(!c.take_rescan_request());
+        // A flipper held by the running table; the menu opens over it.
+        let fwd = collect(&mut c, |c, mut o| {
+            c.route(
+                InputEvent::button(2, CabinetInput::LeftFlipper, true),
+                &mut o,
+            )
+        });
+        assert_eq!(fwd.len(), 1);
+        let rel = collect(&mut c, |c, mut o| c.toggle(3, &mut o));
+        assert_eq!(
+            rel,
+            [InputEvent::button(3, CabinetInput::LeftFlipper, false)]
+        );
+        for ts in 4..9 {
+            let out = collect(&mut c, |c, mut o| c.apply(MenuInput::Rescan, ts, &mut o));
+            assert!(out.is_empty(), "a rescan sends nothing to the sim");
+        }
+        assert!(c.take_rescan_request());
+        assert!(!c.take_rescan_request(), "five presses, one scan");
+        collect(&mut c, |c, mut o| c.apply(MenuInput::Rescan, 9, &mut o));
+        assert!(c.take_rescan_request(), "a later press scans again");
+        assert!(c.is_open());
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// SPEC §4 4.4, #246 / PR #197 thread r4713880948: a gamepad-only
+    /// `input_profile` in an existing `config.toml` is loaded as is (no
+    /// warning rewrites it), the keyboard falls back to the auto profile
+    /// (`keyboard_router` rejects the id) and nothing is saved until the
+    /// player changes a setting; then the file keeps the other settings.
+    #[test]
+    fn spec_4_4_gamepad_only_profile_in_config_is_kept() {
+        let d = dir("profile_kept");
+        let path = d.join("config.toml");
+        let text = "input_profile = \"xarcade_gamepad\"\n";
+        std::fs::write(&path, text).unwrap();
+        let (mut c, _) = MenuController::load(&path);
+        assert_eq!(c.config().input_profile, "xarcade_gamepad");
+        assert!(keyboard_router(&c.config().input_profile).is_err());
+        assert!(
+            !c.menu()
+                .profile_choices()
+                .iter()
+                .any(|p| p == "xarcade_gamepad")
+        );
+        collect(&mut c, |c, mut o| c.toggle(1, &mut o));
+        collect(&mut c, |c, mut o| {
+            c.apply(MenuInput::ShowPanel(Panel::Input), 2, &mut o)
+        });
+        collect(&mut c, |c, mut o| c.apply(MenuInput::Down, 3, &mut o));
+        assert_eq!(c.saves(), 0);
+        assert_eq!(std::fs::read_to_string(&path).unwrap(), text);
+        collect(&mut c, |c, mut o| {
+            c.apply(MenuInput::Set(SettingChange::Wireframe(true)), 4, &mut o)
+        });
+        assert_eq!(c.saves(), 1);
+        let (again, _) = MenuController::load(&path);
+        assert_eq!(again.config().input_profile, "xarcade_gamepad");
+        assert!(again.config().wireframe);
+        let _ = std::fs::remove_dir_all(&d);
+    }
+
+    /// #115 KP-034, REQ-VIEW-002: `show_pip` is a live setting: a toggle
+    /// from the menu is saved, published to the render thread's share (the
+    /// render thread applies it from there) and reported as applied now.
+    #[test]
+    fn kp115_impl_show_pip_applies_live() {
+        assert_eq!(AppSetting::ShowPip.timing(), ApplyTiming::Live);
+        let a = AppConfig::default();
+        let b = AppConfig {
+            show_pip: true,
+            ..a.clone()
+        };
+        assert_eq!(changed_settings(&a, &b), [AppSetting::ShowPip]);
+        let d = dir("show_pip");
+        let (mut c, _) = MenuController::load(d.join("config.toml"));
+        let share = MenuShare::new();
+        c.set_share(share.clone());
+        assert!(!share.take().unwrap().config().show_pip);
+        collect(&mut c, |c, mut o| c.toggle(1, &mut o));
+        collect(&mut c, |c, mut o| {
+            c.apply(MenuInput::Set(SettingChange::ShowPip(true)), 2, &mut o)
+        });
+        assert!(share.take().unwrap().config().show_pip, "published");
+        assert!(c.take_config_change().is_some_and(|n| n.show_pip));
+        assert!(
+            AppConfig::load(&d.join("config.toml")).config.show_pip,
+            "saved"
+        );
         let _ = std::fs::remove_dir_all(&d);
     }
 }

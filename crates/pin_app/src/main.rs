@@ -75,7 +75,10 @@
 //!   published at shutdown (`pin_app: --latency-trace: <path> ...: the
 //!   trace was not published`; the run fails). While tracing, the main thread prints `pin_app: latency
 //!   trace: first frame presented` once any engine of the run presented
-//!   its first playfield frame (the windowed harness waits for it). Without the flag nothing changes.
+//!   its first playfield frame (the windowed harness waits for it). While tracing, `spawn_threads`
+//!   prints `pin_app: latency trace: run started` (`orchestrator::RUN_START_MARKER`) on the main thread
+//!   right after the threads are spawned; the windowed latency driver anchors its press cutoff and
+//!   exit grace on it. Without the flag nothing changes.
 //! * Cabinet feedback (KP-006, SPEC §4 3.4 / 3.5): while a table runs, the
 //!   main thread drives gamepad rumble from the sim's haptic impulses (one
 //!   `RumbleDriver` per engine, reset on every table load and new session),
@@ -109,11 +112,11 @@ use pin_app::orchestrator::trace::{
     CollectedTrace, FlipperBindings, TraceCollector, latency_trace, summary_line,
 };
 use pin_app::orchestrator::{
-    AudioConfig, AudioSink, AudioStats, ClosePolicy, DeviceStream, DropMonitor, IoReply, IoRequest,
-    IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RunExit, RunLimits, StatsSnapshot,
-    TableRenderOptions, TelemetryFeed, TelemetryFeedStats, TelemetryLink, TelemetryReport, Threads,
-    ThreadsConfig, load_app_table_with_budget, open_telemetry, parse_telemetry_endpoint,
-    run_headless, run_headless_table, spawn_threads, ssf_playfield_mm,
+    AudioConfig, AudioSink, AudioStats, CameraShare, ClosePolicy, DeviceStream, DropMonitor,
+    IoReply, IoRequest, IoWorker, LoadedApp, NullSink, RenderConfig, RenderGpu, RunExit, RunLimits,
+    StatsSnapshot, TableRenderOptions, TelemetryFeed, TelemetryFeedStats, TelemetryLink,
+    TelemetryReport, Threads, ThreadsConfig, load_app_table_with_budget, open_telemetry,
+    parse_telemetry_endpoint, run_headless, run_headless_table, spawn_threads, ssf_playfield_mm,
 };
 use pin_app::platform::rumble::{RumbleCommand, RumbleDriver, RumbleOutput};
 use pin_app::platform::{
@@ -1021,15 +1024,27 @@ fn open_latency_trace(args: &[String]) -> Result<Option<TraceSink>, String> {
 
 /// Applies a settings change from the menu (issue #84): live where the app
 /// can (the input profile replaces the keyboard router, first releasing
-/// everything the old one holds at the current SDL time), otherwise one stderr line saying when
-/// it applies ([`AppSetting::timing`]).
+/// everything the old one holds at the current SDL time; the camera preset
+/// in effect for the current table goes to the render thread through
+/// `camera`, #101), otherwise one stderr line saying when it applies
+/// ([`AppSetting::timing`]).
 fn apply_config_change(
     platform: &Platform,
     forwarder: &mut EventForwarder,
+    camera: &CameraShare,
     applied: &mut AppConfig,
     new: AppConfig,
 ) {
     for s in changed_settings(applied, &new) {
+        if s == AppSetting::CameraPreset {
+            // The menu's settings are `new`; its current table picks the
+            // override (SPEC §7.2 REQ-CAM-002).
+            let effective = forwarder
+                .menu()
+                .and_then(MenuController::current_table)
+                .map_or(new.camera_preset, |id| new.camera_for(id));
+            camera.select_with_custom(effective.to_view(), new.custom_camera());
+        }
         if s == AppSetting::InputProfile {
             let router = keyboard_router(&new.input_profile).unwrap_or_else(|e| {
                 eprintln!("pin_app: config: {e}");
@@ -1064,6 +1079,14 @@ struct EngineOptions {
     mixer: MixerConfig,
     /// `--latency-trace` was given.
     tracing: bool,
+    /// Draw the backglass and score display on the 3D backbox
+    /// (`TableRenderOptions::backbox_displays`, #115 KP-034): off in
+    /// multi-monitor cabinet mode, whose displays have their own windows
+    /// (SPEC §7.1 REQ-VIEW-003).
+    backbox_displays: bool,
+    shadows: bool,
+    /// Only the automatically fitted landscape gutter may change per table.
+    fresh_gutter: bool,
 }
 
 /// The main thread's readers of one engine.
@@ -1121,6 +1144,45 @@ fn render_gpu(
     }))
 }
 
+/// Fit the score to its native LCD aspect within the fresh landscape
+/// gutter. The default plan is DMD-shaped. Apply this only to a copy on
+/// engine startup so returning to a DMD table restores the original slot.
+fn fit_fresh_score(
+    viewports: &mut [(
+        pin_render::topology::SurfaceRole,
+        pin_render::topology::Rect,
+    )],
+    score: pin_render::displays::ScoreDisplayConfig,
+) {
+    use pin_render::topology::SurfaceRole;
+    let pin_render::displays::ScoreDisplayConfig::Lcd(spec) = score else {
+        return;
+    };
+    let Some((_, bg)) = viewports
+        .iter()
+        .find(|(role, _)| *role == SurfaceRole::Backglass)
+    else {
+        return;
+    };
+    let top = bg.bottom() + i64::from(bg.y.max(1));
+    let Some((_, rect)) = viewports
+        .iter_mut()
+        .find(|(role, _)| *role == SurfaceRole::Score)
+    else {
+        return;
+    };
+    // Preserve the bottom and right margins, leaving the centre strip
+    // clear. Tall custom canvases are aspect-fitted inside the free space.
+    let bottom = rect.bottom();
+    let room = bottom - top;
+    if room > 0 {
+        let width = i64::from(spec.width);
+        let h = (i64::from(rect.w) * i64::from(spec.height) + width / 2) / width;
+        rect.h = h.clamp(1, room) as u32;
+        rect.y = (bottom - i64::from(rect.h)) as i32;
+    }
+}
+
 /// The thread configuration for `table` (the profiled table simulation with
 /// its audio, render table and displays) or, without one, the idle path.
 /// `wireframe` is the current `config.toml` setting (ORed with
@@ -1133,7 +1195,9 @@ fn engine_config(
     gpu: Option<RenderGpu>,
     sink: Box<dyn AudioSink>,
     menu: MenuShare,
+    camera: CameraShare,
     wireframe: bool,
+    quality: Option<pin_render::post::RenderQuality>,
     o: &EngineOptions,
 ) -> (ThreadsConfig, Engine) {
     let mut render = RenderConfig {
@@ -1142,9 +1206,16 @@ fn engine_config(
         close_policy: ClosePolicy::PlayfieldOnly,
         table_render: TableRenderOptions {
             debug_overlay: o.debug_overlay || wireframe,
+            backbox_displays: o.backbox_displays,
+            quality,
+            shadows: pin_render::pbr::ShadowSettings {
+                enabled: o.shadows,
+                ..pin_render::pbr::ShadowSettings::OFF
+            },
             ..TableRenderOptions::default()
         },
         menu: Some(menu),
+        camera_select: Some(camera),
         ..RenderConfig::default()
     };
     let mut profiler = None;
@@ -1169,12 +1240,21 @@ fn engine_config(
                 sounds: Some(t.sounds),
                 mixer: o.mixer,
                 samples: t.samples,
+                streams: t.streams,
                 sink: Some(sink),
                 source_positions: t.source_positions,
                 ..AudioConfig::default()
             };
             render.table_lines = t.table_lines;
             render.flippers = t.flippers;
+            if o.fresh_gutter
+                && let Some(assets) = &t.visuals.displays
+                && let Some(gpu) = &mut render.gpu
+            {
+                for source in &mut gpu.surfaces {
+                    fit_fresh_score(&mut source.viewports, assets.score);
+                }
+            }
             render.table = Some(Arc::new(t.visuals));
             render.displays = Some(t.displays);
             cfg
@@ -1216,6 +1296,7 @@ struct Cabinet {
     /// The resolved telemetry destination; `None` when disabled in
     /// `config.toml` or when the endpoint did not resolve.
     telemetry: Option<SocketAddr>,
+    next_session: Option<u64>,
     /// `[dof] enabled`.
     dof_enabled: bool,
     link: Option<TelemetryLink>,
@@ -1243,6 +1324,7 @@ impl Cabinet {
         };
         Cabinet {
             telemetry,
+            next_session: config.telemetry_v2.then_some(0),
             dof_enabled: config.dof.enabled,
             link: None,
             feed: None,
@@ -1262,7 +1344,25 @@ impl Cabinet {
         if let Some(addr) = self.telemetry {
             match open_telemetry(&addr.to_string()) {
                 Ok((tx, link)) => {
-                    let feed = TelemetryFeed::new(tx, app.telemetry_map.clone());
+                    let map = app.telemetry_map.clone();
+                    let feed = match self.next_session.as_mut() {
+                        None => TelemetryFeed::new(tx, map),
+                        Some(next) => {
+                            // Source identity belongs to the main thread. Wall
+                            // time never affects simulation or replay state.
+                            let now = std::time::SystemTime::now()
+                                .duration_since(std::time::UNIX_EPOCH)
+                                .unwrap_or_default()
+                                .as_nanos() as u64;
+                            let id = now.max(*next);
+                            *next = id.wrapping_add(1);
+                            TelemetryFeed::with_encoder(
+                                tx,
+                                map,
+                                pin_audio::telemetry::TelemetryEncoder::with_session_id(id),
+                            )
+                        }
+                    };
                     self.feed = Some(feed.stats());
                     app.sim.set_telemetry(feed);
                     self.link = Some(link);
@@ -1373,6 +1473,7 @@ struct SwapContext<'a> {
     platform: &'a Platform,
     guards: &'a [WindowGuard],
     menu_share: &'a MenuShare,
+    camera_share: &'a CameraShare,
     headless: bool,
     options: &'a EngineOptions,
 }
@@ -1419,8 +1520,9 @@ fn stop_for_swap(
 /// close was pending ([`Swap::Closed`]: nothing is started), re-points the forwarder at fresh
 /// input and window rings, recreates the surfaces on the same windows and
 /// a fresh device stream, and starts the engine for `app` from tick 0 with
-/// the current `wireframe` setting. The menu (in the forwarder) and the
-/// windows persist.
+/// the current `wireframe` setting and the camera preset `camera` (the one
+/// in effect for the new table, selected once the old render thread is
+/// gone, #101). The menu (in the forwarder) and the windows persist.
 ///
 /// # Errors
 /// A thread join error of the old engine (the run then ends with it, as at
@@ -1431,6 +1533,7 @@ fn swap_table(
     old: Threads,
     mut app: LoadedApp,
     wireframe: bool,
+    camera: pin_app::orchestrator::CameraPreset,
     forwarder: &mut EventForwarder,
     audio_device: &mut Option<DeviceStream>,
     cabinet: &mut Cabinet,
@@ -1451,17 +1554,46 @@ fn swap_table(
     let gpu = render_gpu(cx.platform, cx.guards, cx.options.vrr)?;
     let (device, sink) = audio_output(cx.platform, cx.headless, cx.options.mixer);
     *audio_device = device;
-    let (cfg, engine) = engine_config(
+    // The old render thread is joined: the new one takes this first.
+    cx.camera_share.select_with_custom(
+        camera,
+        forwarder
+            .menu()
+            .map(|m| m.config().custom_camera())
+            .unwrap_or_default(),
+    );
+    let (mut cfg, engine) = engine_config(
         Some(app),
         input_rx,
         window_rx,
         gpu,
         sink,
         cx.menu_share.clone(),
+        cx.camera_share.clone(),
         wireframe,
+        forwarder.menu().and_then(|m| m.config().render_quality),
         cx.options,
     );
+    cfg.timed_nudges = Some(forwarder.clock_nudges());
+    attach_receipt_stamps(&mut cfg, forwarder);
     Ok(Swap::Started(spawn_threads(cfg)?, engine))
+}
+
+/// Hands the forwarder's receipt-stamp consumer (#147; created by
+/// `enable_receipt_stamps` when tracing, and again by every
+/// `replace_channels`) to the engine's sim trace writer, before its threads
+/// start: the trace's `received_sdl_ns` and `first_eligible_tick`. The
+/// publish-stamp consumer (#374, created with it) goes along: the first
+/// eligible tick is computed from it.
+fn attach_receipt_stamps(cfg: &mut ThreadsConfig, forwarder: &mut EventForwarder) {
+    if let (Some(writer), Some(stamps)) =
+        (cfg.latency_trace.as_mut(), forwarder.take_receipt_stamps())
+    {
+        writer.set_receipt_stamps(stamps);
+        if let Some(published) = forwarder.take_publish_stamps() {
+            writer.set_publish_stamps(published);
+        }
+    }
 }
 
 /// Banks the trace of an engine stopped by a table swap (gate 163 round 9,
@@ -1566,12 +1698,17 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // is (or holds) the trace destination; read at shutdown after the
     // worker was joined ([`finish_trace`]).
     let trace_blocked = Arc::new(AtomicBool::new(false));
-    let options = EngineOptions {
+    let mut options = EngineOptions {
         vrr: args.iter().any(|a| a == "--vrr"),
         debug_overlay: args.iter().any(|a| a == "--debug-overlay"),
         profiler_hud: args.iter().any(|a| a == "--profiler-hud"),
         mixer: MixerConfig::default(),
         tracing: trace_file.is_some(),
+        // The display mode applies at the next start (it is fixed for the
+        // run): multi-monitor cabinet mode keeps its dedicated windows.
+        shadows: applied.shadows,
+        fresh_gutter: false,
+        backbox_displays: applied.display_mode != pin_app::ui::DisplayMode::Multi,
     };
     // Load the table before opening windows: a bad table fails fast.
     let mut table = path_of(args, "--table")
@@ -1605,8 +1742,15 @@ fn run_app(args: &[String]) -> Result<(), String> {
 
     let mut platform = Platform::init(PlatformConfig { headless }).map_err(|e| e.to_string())?;
     let manager = DisplayTopologyManager::query(platform.video()).map_err(|e| e.to_string())?;
-    let plan = manager
-        .plan(&applied.topology_mode())
+    let first_plan = if headless {
+        None
+    } else {
+        menu.first_playfield_plan(manager.displays())
+    };
+    applied = menu.config().clone();
+    options.fresh_gutter = first_plan.is_some();
+    let plan = first_plan
+        .map_or_else(|| manager.plan(&applied.topology_mode()), Ok)
         .or_else(|e| {
             eprintln!("pin_app: config: display settings unusable ({e}); one window instead");
             manager.plan(&TopologyMode::SingleMonitor {
@@ -1631,11 +1775,23 @@ fn run_app(args: &[String]) -> Result<(), String> {
     let (input_tx, input_rx) = pin_core::spsc::channel(INPUT_RING_CAPACITY);
     let (window_tx, window_rx) = pin_core::spsc::channel(WINDOW_RING_CAPACITY);
     let mut forwarder = EventForwarder::new(input_tx, window_tx);
+    if options.tracing {
+        // The latency trace's receipt stamps (#147): one per input-ring push.
+        forwarder.enable_receipt_stamps(sdl_now_ns);
+    }
     forwarder.set_router(keyboard_router(&applied.input_profile).unwrap_or_else(|e| {
         eprintln!("pin_app: config: {e}");
         InputRouter::new()
     }));
     let menu_share = MenuShare::new();
+    // The table being played picks its camera override (#101); the render
+    // thread takes the preset in effect before its first frame.
+    menu.set_current_table(table.as_ref().map(|t| t.manifest.meta.id.clone()));
+    let camera_share = CameraShare::new();
+    camera_share.select_with_custom(
+        menu.effective_camera().to_view(),
+        menu.config().custom_camera(),
+    );
     menu.set_share(menu_share.clone());
     if browser.is_some() {
         // The table browser: menu loads and rescans go to the I/O worker,
@@ -1660,7 +1816,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
     // Declared before `threads`: dropped after the audio thread was joined.
     let (mut audio_device, sink) = audio_output(&platform, headless, options.mixer);
     let (
-        cfg,
+        mut cfg,
         Engine {
             mut profiler,
             mut trace,
@@ -1673,9 +1829,13 @@ fn run_app(args: &[String]) -> Result<(), String> {
         gpu,
         sink,
         menu_share.clone(),
+        camera_share.clone(),
         applied.wireframe,
+        applied.render_quality,
         &options,
     );
+    cfg.timed_nudges = Some(forwarder.clock_nudges());
+    attach_receipt_stamps(&mut cfg, &mut forwarder);
     let mut threads = Some(spawn_threads(cfg)?);
 
     let started = Instant::now();
@@ -1698,8 +1858,9 @@ fn run_app(args: &[String]) -> Result<(), String> {
             if let Some((_, worker)) = &browser {
                 worker.set_decoded_budget_bytes(new.audio.decoded_budget_bytes());
             }
-            apply_config_change(&platform, &mut forwarder, &mut applied, new);
+            apply_config_change(&platform, &mut forwarder, &camera_share, &mut applied, new);
         }
+        camera_share.publish_buttons(forwarder.router().map(|r| r.held()));
         if let Some(n) = input_drops.check(forwarder.stats().input_dropped) {
             eprintln!(
                 "pin_app: input ring full, dropped {n} event(s) ({} total)",
@@ -1739,6 +1900,13 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             continue;
                         }
                         let wireframe = forwarder.menu().is_some_and(|m| m.config().wireframe);
+                        // The new table's camera (its override, else the
+                        // global preset; #101).
+                        let table_id = app.manifest.meta.id.clone();
+                        let camera = forwarder.menu().map_or_else(
+                            || pin_app::ui::CameraPreset::default().to_view(),
+                            |m| m.config().camera_for(&table_id).to_view(),
+                        );
                         let name = path.file_name().map_or_else(
                             || path.display().to_string(),
                             |n| n.to_string_lossy().into_owned(),
@@ -1749,6 +1917,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             platform: &platform,
                             guards: &guards,
                             menu_share: &menu_share,
+                            camera_share: &camera_share,
                             headless,
                             options: &options,
                         };
@@ -1756,6 +1925,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                             old,
                             *app,
                             wireframe,
+                            camera,
                             &mut forwarder,
                             &mut audio_device,
                             &mut cabinet,
@@ -1773,6 +1943,7 @@ fn run_app(args: &[String]) -> Result<(), String> {
                                 trace = e.trace;
                                 rendering = e.rendering;
                                 if let Some(m) = forwarder.menu_mut() {
+                                    m.set_current_table(Some(table_id));
                                     m.finish_load(id, Ok(()));
                                 }
                             }
@@ -1948,6 +2119,64 @@ mod tests {
     use super::{commit_trace, merge_failure, open_latency_trace, teardown_exit_code};
     use std::path::{Path, PathBuf};
     use std::sync::atomic::{AtomicU64, Ordering};
+
+    #[test]
+    fn fresh_score_tracks_lcd_aspect_without_changing_dmd_or_saved_layouts() {
+        use pin_app::ui::MenuController;
+        use pin_render::displays::{LcdSpec, ScoreDisplayConfig};
+        use pin_render::topology::{DisplayInfo, Rect, SurfaceRole};
+        let path = fresh_dir("score_layout").join("config.toml");
+        for (w, h) in [(801, 800), (1024, 768), (1920, 1080), (3840, 1080)] {
+            let display = DisplayInfo {
+                index: 0,
+                bounds: Rect::new(0, 0, w, h),
+                refresh_hz: 60.,
+                content_scale: 1.,
+            };
+            let mut menu = MenuController::load(&path).0;
+            let plan = menu.first_playfield_plan(&[display]).unwrap();
+            let original = &plan.windows[0].viewports;
+            let mut copy = original.clone();
+            super::fit_fresh_score(
+                &mut copy,
+                ScoreDisplayConfig::Dmd(pin_render::displays::DMD_128X32),
+            );
+            assert_eq!(&copy, original);
+            for spec in [
+                LcdSpec::default(),
+                LcdSpec::new(320, 180).unwrap(),
+                LcdSpec::new(16, 8192).unwrap(),
+            ] {
+                let mut window = plan.clone();
+                super::fit_fresh_score(
+                    &mut window.windows[0].viewports,
+                    ScoreDisplayConfig::Lcd(spec),
+                );
+                let (_, before) = plan.find(SurfaceRole::Score).unwrap();
+                let (_, after) = window.find(SurfaceRole::Score).unwrap();
+                assert_eq!(
+                    (before.w, before.x, before.bottom()),
+                    (after.w, after.x, after.bottom())
+                );
+                let (_, bg) = window.find(SurfaceRole::Backglass).unwrap();
+                assert!(bg.bottom() < i64::from(after.y));
+                if spec.width > spec.height {
+                    assert_eq!(after.h, (after.w * 9 + 8) / 16);
+                }
+            }
+        }
+        std::fs::write(&path, "[score_pip]\nwidth_fraction = 0.23\n").unwrap();
+        let mut menu = MenuController::load(&path).0;
+        assert!(
+            menu.first_playfield_plan(&[DisplayInfo {
+                index: 0,
+                bounds: Rect::new(0, 0, 1920, 1080),
+                refresh_hz: 60.,
+                content_scale: 1.
+            }])
+            .is_none()
+        );
+    }
 
     fn args(a: &[&str]) -> Vec<String> {
         a.iter().map(|s| (*s).to_owned()).collect()
