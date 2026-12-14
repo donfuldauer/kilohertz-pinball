@@ -1834,12 +1834,17 @@ flippers (bat, rubber, shaft).
    can choose its own art and part finishes. Check two bundles with the same geometry and
    different art and finish selections in the same view. The selected surfaces visibly change
    without importing a reference table's identity or changing the ball path for cosmetic edits.
-3. Apex Circuit, Sky Deck, Feature Lab and the grey box each have two distinct printed cards
-   on the front apron under the glass. Include a table-specific objective, scoring or operating
-   instructions and the actual credit terms or free-play status. The grey box describes its
-   shots and scoring. Check text against the running table. Keep the shooter lane, return
-   and live play area clear. The same two optional image slots are available to custom tables
-   (REQ-VIEW-006).
+3. Each of the nine reference tables has two distinct printed cards seated in holders
+   on the front apron under the glass. Check the heading, price or free-play status and
+   objective hierarchy in the player view. In the reading view inspect the actual prints.
+   Verify shot names, operating steps, awards, ball count and credit terms against the
+   running rules wherever stated. Distinguish period price decoration from the actual
+   cost to start. The grey box describes its shots and scoring. Compare the set for
+   period-appropriate type, ink, illustrations and layout. Reject a single repeated
+   form with only the words and palette changed. Check the margins, printed letter
+   edges and contrast at reading size. Holders must leave the text, shooter lane,
+   returns and live play area clear. Preserve independent optional custom prints
+   in both views (REQ-VIEW-006).
 
 **F.4 Screenshot set and checks** (REQ-GATE-001 item 4)
 - Set: for each shipped table, every desktop preset at 1920×1080, plus Standard at 1080×1920

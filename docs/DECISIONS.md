@@ -18808,3 +18808,22 @@ the existing lamp controls.
 the file changes that identity and driving a new lamp changes the recorded
 snapshot state. Regenerate the affected tapes and confirm Lua and Wasm
 agreement. Tables without the file need no data migration.
+
+## 2026-12-14 — Treat apron cards as printed game instructions (#472)
+
+**Decision.** Give each of the nine reference tables two original prints in
+separate holders under the glass. Use lettering, illustrations and a layout
+suited to the period. Make the objective and credit terms easy to find from
+the player position. Check the full text in the reading view against the
+running rules. Keep each print independently replaceable on custom tables.
+
+**Rationale.** The previous cards repeated the same striped form and pixel
+lettering. Naming a mechanism gave new players little guidance on how to
+reach it. A useful instruction names a shot and explains what it earns.
+Period price artwork can also imply that a coin is required, so the card
+must make the actual cost to start clear.
+
+**Alternatives.** Enlarging the old bitmaps would preserve ambiguous wording
+and repeated layouts. A separate text panel for the reading view could drift
+from the print on the machine. Both views use the same artwork so players
+can inspect exactly what they saw through the glass.
