@@ -12,10 +12,10 @@ Inputs:
 
 Counts:
 
-- Open queue lines: 12
+- Open queue lines: 14
 - Resolved queue lines: 14
-- Decision entries: 1271
-- Run-log rows: 1497
+- Decision entries: 1272
+- Run-log rows: 1500
 
 ## 2. Blocked and open items
 
@@ -37,6 +37,8 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - [ ] [P8 hardware] [#183 U4] Run the browser checklist in HUMAN_ACCEPTANCE.md on an iPhone with iOS 26 and a Snapdragon phone with Android 12 or newer. Record input feel, device memory, audio loopback latency, file selection and standalone launch. (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#277, #124] Compare catches, releases, re-flips, aimed shots and nudges on a physical machine with the reference trials in SPEC F.5. Supply a calibrated fixed-camera high-speed shot and matched trace for the quantitative comparison, record uncertainty and disagreements, and judge control in play. See scripts/real_shots/README.md. (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#116] After this session, run `py -3 scripts/windows_gpu/run.py` from a clean checkout on the Windows RTX 4070 PC. Follow scripts/windows_gpu/README.md. Confirm the DX12 adapter, driver, resolution, refresh, preset and replay hash. Retain screenshots, raw frame timings and p95/p99 results for all three repeats per preset. Review the local ZIP before sharing. A dry run or software-renderer smoke check cannot validate this GPU. (docs/HUMAN_QUEUE.md)
+- [ ] [P8 hardware] [#463] Run Sky Deck on a physical Linux Vulkan system and a Mac using Metal. Follow scripts/windows_gpu/README.md. Keep the Windows RTX 4070 check above. For each machine record the revision, GPU, driver or OS build, refresh and drawable size. Retain Low, Medium and High screenshots, frame traces, repeat counts, p95 and p99. Compare 1920×1080 delivery with REQ-VIS-005 on the applicable GPU class. Mark unavailable GPU counters explicitly. (docs/HUMAN_QUEUE.md)
+- [ ] [P8 hardware] [#463] On a supported physical browser device, follow scripts/browser_gpu/README.md to run Sky Deck separately with WebGPU and WebGL2. Record the build revision, browser version, observed API, device, pixel size and refresh. Retain all three presets’ JSON traces and PNGs. Review cadence and missed draws, and record any unsupported API as unmeasured. Software rendering cannot establish hardware performance. (docs/HUMAN_QUEUE.md)
 
 ### Blocked run-log rows
 
@@ -1327,6 +1329,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #277, #124: Measure control windows, cabinet response and physical evidence (docs/DECISIONS.md)
 - #277: Clock digital impulses from the first executed sample (docs/DECISIONS.md)
 - 2026-12-13: Observe complete games while bounding each rally (#124, #120) (docs/DECISIONS.md)
+- 2026-12-14: Compare GPU measurements across platforms (#463, #116) (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
