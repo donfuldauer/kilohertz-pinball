@@ -18749,3 +18749,20 @@ and near and far planes still determine when to rebuild each grid.
 **Alternatives** A single cache would rebuild the main grid after each capture.
 Inferring probe use from resolution could change unrelated external views.
 Reducing capture frequency could delay visible lighting changes.
+
+## #467 KP-199 — Limit compact reflection grids to native Windows DX12 and Vulkan
+
+**Decision** Select the compact grid once from the active adapter backend on
+native Windows. Only DX12 and Vulkan reflection faces use it. All other paths,
+including Metal and browsers, retain the single 16 × 9 × 24 cache shared by
+main and external views. This narrows the earlier #467 decision.
+
+**Rationale** The independent M2 reverse-order comparison (#465) found that
+High median CPU encoding and submission fell from 10.703 to 8.839 ms, while
+frame P99 rose from 34.833 to 35.614 ms with nonoverlapping repeats. Medium
+showed a similar tradeoff. Matched images were identical. The cause remains
+unresolved, so the CPU savings alone do not justify enabling this on Metal.
+
+**Alternatives** A global rollout would accept the observed pacing regression.
+Selecting by OS alone would enable unmeasured Windows backends. Reconsider
+other platforms after matched hardware comparisons demonstrate stable pacing.
