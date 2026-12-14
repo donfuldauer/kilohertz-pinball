@@ -116,6 +116,12 @@ impl Finishes {
             p.clearcoat = 0.36;
             return;
         }
+        // The layout ramp sleeve is outside the part-kit wireform
+        // on some tables. Keep the exported steel colour and mapping.
+        if material == "steel" && name.starts_with("ramps[") {
+            p.roughness = 0.6;
+            return;
+        }
         let print = match material {
             "plastic_translucent" if name.starts_with("visual:mech:") && name.ends_with("#cap") => {
                 Print::Bumper
@@ -161,7 +167,15 @@ impl Finishes {
         } else {
             print
         };
-        if matches!(print, Print::Stud | Print::Rail) {
+        if print == Print::Rail {
+            // A guide shoulder can project to a single pixel. A satin
+            // finish spreads the highlight across the shoulder instead
+            // of alternating clipped and unlit samples down a diagonal.
+            p.base_color = [0.7, 0.74, 0.81, 1.0];
+            p.metallic = 0.72;
+            p.roughness = 0.5;
+            p.clearcoat = 0.;
+        } else if print == Print::Stud {
             p.base_color = [0.89, 0.92, 0.99, 1.0];
             p.metallic = 0.72;
             p.roughness = 0.21;
@@ -327,11 +341,9 @@ impl Finishes {
                 }
             }
             Print::Rail => {
-                // Brushed strip at the base, two specular bands across
-                // the vertical span. The BRDF adds moving reflections.
-                let v = (168.0 - 59.0 * y + 95.0 * (1.0 - (y + 0.26).abs() * 7.0).max(0.0)
-                    - 110.0 * (1.0 - (y - 0.12).abs() * 5.0).max(0.0))
-                    as u8;
+                // Steel fading toward the shadowed foot. Leave the
+                // specular lobe to the lighting, even on narrow tubes.
+                let v = (163.0 - 47.0 * y) as u8;
                 [v.saturating_sub(12), v, v.saturating_add(19)]
             }
         }
@@ -441,17 +453,17 @@ fn project(points: &[[f32; 3]], print: Print) -> Option<Vec<[f32; 2]>> {
 /// edge. Keep its crown within the wall height and the original strip in
 /// place, so the ball clearance and collision surfaces stay unchanged.
 fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
-    // Profile offsets in units of the 2.5 mm radius and texture V. Map
-    // across the bright and dark bands of the same satin steel texture.
+    // Profile offsets in units of the 2.5 mm radius. Use symmetric
+    // texture coordinates, with the same tint at both crowns.
     const SECTION: [(f32, f32, f32); 9] = [
         (-1.0, -1.5, 0.98),
-        (-1.0, 0.0, 0.10),
-        (-0.866, 0.5, 0.35),
-        (-0.5, 0.866, 0.62),
-        (0.0, 1.0, 0.64),
-        (0.5, 0.866, 0.48),
-        (0.866, 0.5, 0.36),
-        (1.0, 0.0, 0.15),
+        (-1.0, 0.0, 0.68),
+        (-0.866, 0.5, 0.42),
+        (-0.5, 0.866, 0.16),
+        (0.0, 1.0, 0.0),
+        (0.5, 0.866, 0.16),
+        (0.866, 0.5, 0.42),
+        (1.0, 0.0, 0.68),
         (1.0, -1.5, 0.98),
     ];
     let n = m.positions.len();
@@ -486,6 +498,29 @@ fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
             if j > 0 {
                 let k = start + 2 * (j as u32 - 1);
                 m.indices.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
+            }
+        }
+        // Close the cut section at exposed ends. Duplicate the ring
+        // for a planar end normal, leaving the rolled edge smooth.
+        for (side, end, neighbour) in [(0, a, i.checked_sub(2)), (1, b, Some(i + 7))] {
+            if neighbour.is_some_and(|j| j < n && m.positions[j] == end) {
+                continue;
+            }
+            let sign = if side == 0 { -1. } else { 1. };
+            let cap = m.positions.len() as u32;
+            for j in 0..SECTION.len() {
+                let k = start as usize + j * 2 + side;
+                m.positions.push(m.positions[k]);
+                m.normals.push([sign * dx / length, sign * dy / length, 0.]);
+                m.uvs.push([0.5, 0.65]);
+                if j >= 2 {
+                    let last = cap + j as u32;
+                    m.indices.extend(if side == 0 {
+                        [cap, last - 1, last]
+                    } else {
+                        [cap, last, last - 1]
+                    });
+                }
             }
         }
         // A shadowed mounting channel where the metal enters the wood.

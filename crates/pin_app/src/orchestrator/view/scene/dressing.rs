@@ -115,7 +115,7 @@ struct Kit {
 impl Kit {
     fn new(paint: Point) -> Self {
         let colors = [
-            [0.73, 0.77, 0.85],
+            [0.57, 0.61, 0.69],
             [0.011, 0.016, 0.036],
             [0.94, 0.91, 0.79],
             paint,
@@ -132,7 +132,7 @@ impl Kit {
                 .params();
                 material.base_color[..3].copy_from_slice(&colors[i]);
                 material.roughness = match i {
-                    STEEL => 0.19,
+                    STEEL => 0.47,
                     BLACK => 0.43,
                     _ => 0.26,
                 };
@@ -219,11 +219,18 @@ impl Kit {
                 std::array::from_fn(|k| p[k] + r * (u[k] * t + v[k] * s))
             })
         };
+        // Share radial shading normals at the seams while retaining
+        // the original stock silhouette and flat end faces.
         let mut l = ring(a);
         let h = ring(b);
         for i in 0..N {
             let j = (i + 1) % N;
             self.face(c, &[l[i], l[j], h[j], h[i]]);
+            let n = normalize(sub(l[i], a));
+            let next = normalize(sub(l[j], a));
+            let normals = &mut self.parts[c].normals;
+            let start = normals.len() - 4;
+            normals[start..].copy_from_slice(&[n, next, next, n]);
         }
         self.face(c, &h);
         l.reverse();
@@ -245,6 +252,10 @@ impl Kit {
         for i in 0..8 {
             let j = (i + 1) % 8;
             self.face(STEEL, &[a[i], a[j], b[j], b[i]]);
+            let n = |p: Point| normalize([p[0] - x, p[1] - y, 4.]);
+            let normals = &mut self.parts[STEEL].normals;
+            let start = normals.len() - 4;
+            normals[start..].copy_from_slice(&[n(a[i]), n(a[j]), n(a[j]), n(a[i])]);
         }
         for (w, d) in [(5.0, 1.2), (1.2, 5.0)] {
             self.face(
@@ -443,6 +454,39 @@ impl Kit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rolled_guide_closes_only_the_exposed_ends() {
+        let mut kit = Kit::new([1.; 3]);
+        for (a, b) in [(0., 60.), (60., 120.)] {
+            kit.face(
+                STEEL,
+                &[[a, 0., 0.], [b, 0., 0.], [b, 0., 35.], [a, 0., 35.]],
+            );
+        }
+        let m = &mut kit.parts[STEEL];
+        m.name = "visual:walls[0]".into();
+        let original = m.positions.clone();
+        let mut finish = super::super::finishes::Finishes::new(&[]);
+        finish.apply(m, "wood_painted", &mut Vec::new());
+        assert!(m.positions.starts_with(&original));
+        assert!(m.is_textured());
+        let mut ends = [0; 2];
+        for tri in m.indices.chunks_exact(3) {
+            let i = tri[0] as usize;
+            let nx = m.normals[i][0];
+            if nx.abs() == 1. {
+                let end = usize::from(nx > 0.);
+                ends[end] += 1;
+                let [a, b, c] = [0, 1, 2].map(|j| m.positions[tri[j] as usize]);
+                assert!(cross(sub(b, a), sub(c, a))[0] * nx > 0.);
+                for p in [a, b, c] {
+                    assert_eq!(p[0], [original[0][0], original[5][0]][end]);
+                    assert!(p[1].abs() <= 0.0025 && p[2] <= original[2][2]);
+                }
+            }
+        }
+        assert_eq!(ends, [7, 7]);
+    }
     #[test]
     fn req_tbl_001_static_scenery_stays_in_the_cabinet() {
         macro_rules! manifest {
