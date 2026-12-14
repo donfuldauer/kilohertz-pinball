@@ -57,6 +57,27 @@ fn overrides_replace_exported_finish_only_in_their_own_table() {
 
 mod apex_support;
 
+// A crease can have two shading normals at one physical point. Weld by
+// position, disallow duplicated faces or crossed winding and return only
+// singly incident edges. The mating edges to other parts must not move.
+type Edge = ([u32; 3], [u32; 3]);
+fn boundary(points: &[[f32; 3]], indices: &[u32]) -> std::collections::BTreeSet<Edge> {
+    let mut edges = std::collections::BTreeSet::new();
+    assert!(indices.len().is_multiple_of(3));
+    for tri in indices.chunks_exact(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| points[tri[k] as usize].map(f32::to_bits));
+        for (u, v) in [(a, b), (b, c), (c, a)] {
+            assert_ne!(u, v);
+            assert!(edges.insert((u, v)), "non-manifold edge");
+        }
+    }
+    edges
+        .iter()
+        .copied()
+        .filter(|&(a, b)| !edges.contains(&(b, a)))
+        .collect()
+}
+
 #[test]
 fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
     on_big_stack(|| {
@@ -105,10 +126,47 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
                 continue;
             }
             assert!(m.positions.starts_with(&src.positions));
-            assert!(m.indices.starts_with(&src.indices));
+            if m.name.starts_with("visual:flipper:") {
+                // The tyre joins the same two edges. On the bat and
+                // pivot, only the upper fan's rim points are redirected
+                // to the inner edge of the new moulding. No overdraw.
+                let tyre = m.name.ends_with("#rubber");
+                let shaft = m.name.ends_with("#shaft");
+                let n = src.positions.len()
+                    / if tyre {
+                        4
+                    } else if shaft {
+                        5
+                    } else {
+                        10
+                    };
+                let extra = if shaft { 10 * n } else { 14 * n };
+                assert_eq!(m.positions.len(), src.positions.len() + extra);
+                assert_eq!(m.indices.len(), src.indices.len() + 3 * extra);
+                if !tyre {
+                    let cap = if shaft { 4 * n } else { 8 * n };
+                    for (&old, &new) in src.indices.iter().zip(&m.indices) {
+                        let i = old as usize;
+                        let want = if (cap..cap + n).contains(&i) {
+                            m.positions.len() - n + i - cap
+                        } else {
+                            i
+                        };
+                        assert_eq!(new as usize, want);
+                    }
+                }
+                assert_eq!(
+                    boundary(&src.positions, &src.indices),
+                    boundary(&m.positions, &m.indices)
+                );
+            } else {
+                assert!(m.indices.starts_with(&src.indices));
+                if m.positions.len() > src.positions.len() {
+                    rails += 1;
+                    assert!(m.is_textured() && m.material.metallic >= 0.7);
+                }
+            }
             if m.positions.len() > src.positions.len() {
-                rails += 1;
-                assert!(m.is_textured() && m.material.metallic >= 0.7);
                 assert_eq!(m.normals.len(), m.positions.len());
                 assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
                 for normal in &m.normals[src.positions.len()..] {

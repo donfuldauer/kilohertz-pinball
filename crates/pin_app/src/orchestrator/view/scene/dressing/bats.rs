@@ -7,16 +7,17 @@ use super::{Point, VisualMesh, normalize, sub};
 // stay inside the original silhouette. No change to the rubber's broad
 // striking face or the contacts between the three parts.
 type Section = &'static [[f32; 2]];
+// The body retains *all* original solver vertices. Cut two narrow
+// channels into the top face, returning to the cap plane on both lands.
 const SHELL: Section = &[
-    [0., 0.],
-    [0.09, 0.25],
-    [0.68, 0.25],
-    [0.88, 0.57],
+    [1., 0.],
+    [0.93, 0.48],
+    [0.93, 0.88],
     [1., 1.28],
     [1., 2.27],
     [0.87, 2.68],
     [0.87, 3.09],
-    [0.95, 3.58],
+    [1., 3.58],
 ];
 const RUBBER: Section = &[
     [0., 0.],
@@ -32,8 +33,8 @@ const RUBBER: Section = &[
 // Recessed washer, then the turned edge of the cross-head fastener.
 // The head remains 0.2 mm proud at its original centre.
 const STUD: Section = &[
-    [0., 0.],
-    [0.988, 0.],
+    [1., 0.],
+    [0.995, 0.2],
     [1., 0.33],
     [1., 0.64],
     [0.99, 0.81],
@@ -98,53 +99,70 @@ pub(in super::super) fn mould(m: &mut VisualMesh) {
             return;
         }
     }
-    // Reuse the kit quads as the first strip. Further strips share
-    // vertices around each curve, but keep crisp normals across the lip.
-    let top: Vec<_> = (0..n).map(|k| p[start + 4 * k + 3]).collect();
-    let mut lower: Vec<_> = (0..n).map(|k| p[start + 4 * k]).collect();
-    let mut row = Vec::with_capacity(n);
-    let extra = (section.len() - 2) * n;
-    m.positions.reserve(2 * extra);
-    m.normals.reserve(2 * extra);
-    m.indices.reserve(6 * extra);
-    for (step, pair) in section.windows(2).enumerate() {
-        let [t0, inset0] = pair[0];
-        let [t, inset] = pair[1];
-        row.clear();
-        for (k, normal) in outward.iter().enumerate() {
-            let bottom = m.positions[start + 4 * k];
-            row.push(std::array::from_fn(|a| {
-                top[k][a] + (1. - t) * (bottom[a] - top[k][a]) - inset * 0.001 * normal[a]
-            }));
-        }
-        let dy = (t - t0) * h;
-        let dr = (inset - inset0) * 0.001;
-        let normal = |k: usize| normalize(std::array::from_fn(|a| outward[k][a] * dy + up[a] * dr));
-        let base = m.positions.len() as u32;
-        for k in 0..n {
-            let j = (k + 1) % n;
-            let u = normal(k);
-            if step == 0 {
-                let i = start + 4 * k;
-                let v = normal(j);
-                m.positions[i + 2] = row[j];
-                m.positions[i + 3] = row[k];
-                m.normals[i..i + 4].copy_from_slice(&[u, v, v, u]);
-            } else {
-                let (a, b) = (base + 2 * k as u32, base + 2 * j as u32);
-                m.positions.extend([lower[k], row[k]]);
-                m.normals.extend([u, u]);
-                m.indices.extend([a, b, b + 1, a, b + 1, a + 1]);
+    let tyre = cap == len;
+    // Tool the plastic and stud from the outside of the original top
+    // fan inwards. The rubber wraps the side instead, starting and
+    // ending on its existing quad vertices. Retain every source vertex.
+    // At each crease use two coincident rows with distinct normals.
+    let extra = 2 * n * (section.len() - 1 - usize::from(tyre));
+    if !tyre {
+        let inner = len + extra - n;
+        for index in &mut m.indices[base + 6 * n..] {
+            let i = *index as usize;
+            if (cap..cap + n).contains(&i) {
+                *index = (inner + i - cap) as u32;
             }
         }
-        std::mem::swap(&mut row, &mut lower);
     }
-    if cap < len {
-        m.positions[cap..cap + n].copy_from_slice(&lower);
-        let centres = if strip == 1 { (len - cap) / 2 - n } else { 1 };
-        let dz = 1. - section[section.len() - 1][0];
-        for p in &mut m.positions[cap + n..cap + n + centres] {
-            *p = std::array::from_fn(|a| p[a] - dz * rise[a]);
+    m.positions.reserve(extra);
+    m.normals.reserve(extra);
+    m.indices.reserve(3 * extra);
+    let mut lower = cap;
+    for (step, pair) in section.windows(2).enumerate() {
+        let [t0, r0] = pair[0];
+        let [t, r] = pair[1];
+        let upper = m.positions.len();
+        let first = tyre && step == 0;
+        let last = tyre && step + 2 == section.len();
+        let normal = |k: usize| {
+            normalize(std::array::from_fn(|i| {
+                outward[k][i] * (t - t0) * h + up[i] * (r - r0) * 0.001
+            }))
+        };
+        for (k, direction) in outward.iter().enumerate() {
+            let j = (k + 1) % n;
+            let (u, v) = (normal(k), normal(j));
+            let (a, b) = if first {
+                m.normals[4 * k] = u;
+                m.normals[4 * k + 1] = v;
+                (4 * k, 4 * k + 1)
+            } else {
+                m.normals[lower + k] = u;
+                (lower + k, lower + j)
+            };
+            let (c, d) = if last {
+                m.normals[4 * k + 2] = v;
+                m.normals[4 * k + 3] = u;
+                (4 * k + 2, 4 * k + 3)
+            } else {
+                let top = m.positions[start + 4 * k + 3];
+                m.positions.push(std::array::from_fn(|i| {
+                    top[i] + (t - 1.) * rise[i] - 0.001 * r * direction[i]
+                }));
+                m.normals.push(u);
+                (upper + j, upper + k)
+            };
+            let quad = [a, b, c, a, c, d].map(|v| v as u32);
+            if first {
+                m.indices[k * 6..k * 6 + 6].copy_from_slice(&quad);
+            } else {
+                m.indices.extend(quad);
+            }
+        }
+        if !last {
+            m.positions.extend_from_within(upper..upper + n);
+            m.normals.resize(m.positions.len(), up);
+            lower = upper + n;
         }
     }
 }
@@ -230,18 +248,25 @@ mod tests {
                             );
                         }
                     }
+                    {
+                        assert_eq!(&m.positions[..before.len()], before);
+                        let mut drawn = vec![false; m.positions.len()];
+                        for &index in &m.indices {
+                            drawn[index as usize] = true;
+                        }
+                        assert!(drawn.into_iter().all(|v| v));
+                    }
                     if suffix == "#rubber" {
                         // The uncompressed part of the band still reaches
                         // every sampled edge at ball-centre height.
                         for (k, quad) in before.chunks_exact(4).enumerate() {
-                            let p = m.positions[before.len() + k * 2 + 1];
-                            assert_eq!(
-                                m.positions[m.positions.len() - before.len() / 2 + k * 2 + 1],
-                                quad[3]
-                            );
                             let axis = normalize(sub(quad[3], quad[0]));
-                            let d = super::super::cross(sub(p, quad[0]), axis);
-                            assert!(dot(d, d) < 1e-12);
+                            let n = before.len() / 4;
+                            for row in [2, 4] {
+                                let p = m.positions[before.len() + n * row + k];
+                                let d = super::super::cross(sub(p, quad[0]), axis);
+                                assert!(dot(d, d) < 1e-12);
+                            }
                         }
                     }
                 }
