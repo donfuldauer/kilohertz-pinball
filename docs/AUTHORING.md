@@ -250,6 +250,32 @@ is compiled; a module over any limit is a load error naming the limit.
   rather than a nearly -Z normal.
   (DECISIONS.md "Orchestrator — 2.6 review B1 is a 2.3 defect; fixed under 2.6")
 
+## Higher-resolution playfield prints
+
+The illustrated reference tables build `art/playfield.png` at up to 2 pixels/mm,
+with a 2048-pixel maximum side. The standard 514 × 1070 mm print is 984 × 2048
+pixels and Feature Lab's 584 × 1070 mm print is 1118 × 2048. Rebuild the kit to
+update its matching `assets.toml` digest. The image ID, mesh UVs, physical
+dimensions and switch positions stay the same.
+
+To use this in a new table, choose a `[theme]` motif of `circuit`, `dots`,
+`atomic`, `penny_fair`, `bell_garden`, `solar_relay`, `night_post` or
+`deep_current`. Add `--print-density high` to your usual `pin_assetgen`
+command with `--layout` and `--table`, or to `pin_tablegen build` for the
+combined backbox builder. For example, run the following from a table's
+source directory, directing generated assets to a separate output directory.
+
+```sh
+pin_assetgen --title "My Table" --layout layout.toml --table table.toml \
+  --print-density high --out ../generated-kit
+```
+
+Rust callers can use `pin_assetgen::generate_kit_for_layout_hd` and
+`pin_tablegen::backbox::build_from_hd`. Omit the option or use
+`--print-density standard` for the default 1 pixel/mm grid, capped at
+2048 pixels. Generic motifs retain this grid. Keep hand-painted assets in
+your source directory when regenerating a kit.
+
 ## Front apron cards
 
 The left window holds pricing and scores. The right window holds instructions.

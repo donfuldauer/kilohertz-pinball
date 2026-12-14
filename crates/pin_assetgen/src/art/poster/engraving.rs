@@ -39,7 +39,7 @@ impl Plate {
             (147, 2, spot),
             (124, 3, key),
         ] {
-            self.img.circle(244, 593, r, w, c, 235);
+            self.circle(244, 593, r, w, c, 235);
         }
         for side in [-1i64, 1] {
             let x = |d| 244 + side * d;

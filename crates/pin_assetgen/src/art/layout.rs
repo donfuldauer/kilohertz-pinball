@@ -698,7 +698,8 @@ fn label_text(lamp: &str) -> String {
 fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
     let [x, y] = f.px(c);
     let radius = 0.5 * size * f.s;
-    if !(4.0..=30.0).contains(&radius)
+    let k = max_f64(1., f.s);
+    if !(4.0..=30.0).contains(&(radius / k))
         || !(0.0..f64::from(img.width)).contains(&x)
         || !(0.0..f64::from(img.height)).contains(&y)
     {
@@ -710,14 +711,21 @@ fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
     // the full lamp colour for its luminous outline, even under a label.
     let ink = mix(ink, BLACK, 72);
     for (off, color) in [(11, BLACK), (9, edge), (7, BLACK), (4, ink), (3, BLACK)] {
-        img.circle(x, y, r + off, 0, color, 255);
+        img.circle(x, y, r + libm::round(off as f64 * k) as i64, 0, color, 255);
     }
     for i in 0..18 {
         let a = f64::from(i) * core::f64::consts::TAU / 18.;
-        let d = (r + 6) as f64;
+        let d = r as f64 + 6. * k;
         let u = x + libm::round(d * libm::cos(a)) as i64;
         let v = y + libm::round(d * libm::sin(a)) as i64;
-        img.circle(u, v, 1, 0, if i % 3 == 0 { WHITE } else { ink }, 255);
+        img.circle(
+            u,
+            v,
+            libm::round(k) as i64,
+            0,
+            if i % 3 == 0 { WHITE } else { ink },
+            255,
+        );
     }
 }
 
@@ -765,12 +773,14 @@ fn label(
     // Top of the glyphs: the gap in mm below the outline, plus the text's
     // one-pixel outline and one pixel of rounding.
     let top = f.px([cx, bottom_mm - INSERT_LABEL_GAP_MM]);
-    let y = libm::ceil(top[1]) + 2.0;
+    let k = libm::round(max_f64(1., f.s)) as i64;
+    let y = libm::ceil(top[1]) + 2.0 * k as f64;
     let scale = if illustrated && t.len() <= 11 && !lamp.starts_with("lane_") {
         2
     } else {
         1
     };
+    let scale = scale * k as u32;
     let tw = f64::from(FONT_5X7.text_width(&t) * scale);
     // The triangle points to the shot from one side. Hang its tag
     // to the left of that centreline to clear the following arrow.
@@ -778,11 +788,11 @@ fn label(
     let to_i = |v: f64| -> Option<i64> { (v.is_finite() && v.abs() < 1.0e15).then_some(v as i64) };
     if let (Some(x), Some(mut y)) = (to_i(x), to_i(y)) {
         let (w, h) = (
-            i64::from(FONT_5X7.text_width(&t) * scale) + 2,
-            i64::from(FONT_5X7.height() * scale) + 2,
+            i64::from(FONT_5X7.text_width(&t) * scale) + 2 * k,
+            i64::from(FONT_5X7.height() * scale) + 2 * k,
         );
         let hits = |y: i64, placed: &[[i64; 4]]| {
-            let b = [x - 1, y - 1, x - 1 + w, y - 1 + h];
+            let b = [x - k, y - k, x - k + w, y - k + h];
             placed
                 .iter()
                 .any(|p| b[0] < p[2] && p[0] < b[2] && b[1] < p[3] && p[1] < b[3])
@@ -793,19 +803,28 @@ fn label(
             }
             y += h;
         }
-        placed.push([x - 1, y - 1, x - 1 + w, y - 1 + h]);
+        placed.push([x - k, y - k, x - k + w, y - k + h]);
         if illustrated {
             let edge = mix(stroke, WHITE, 80);
-            img.fill_rect(x - 6, y - 3, x + w + 4, y + h + 2, outline, 255);
-            img.fill_rect(x - 5, y - 2, x - 3, y + h, edge, 255);
-            img.fill_rect(x + w + 1, y - 2, x + w + 3, y + h, edge, 255);
+            img.fill_rect(
+                x - 6 * k,
+                y - 3 * k,
+                x + w + 4 * k,
+                y + h + 2 * k,
+                outline,
+                255,
+            );
+            img.fill_rect(x - 5 * k, y - 2 * k, x - 3 * k, y + h, edge, 255);
+            img.fill_rect(x + w + k, y - 2 * k, x + w + 3 * k, y + h, edge, 255);
             fg = if stroke == WHITE {
                 [242, 242, 240]
             } else {
                 WHITE
             };
         }
-        text_clipped(img, FONT_5X7, &t, x, y, scale, fg, outline);
+        if k == 1 || !super::poster::caption(img, &t, [x, y], scale, fg, outline) {
+            text_clipped(img, FONT_5X7, &t, x, y, scale, fg, outline);
+        }
     }
 }
 
@@ -863,24 +882,73 @@ pub fn playfield_from_layout(
     layout: &LayoutManifest,
     table: &TableManifest,
 ) -> Image {
-    let (w, h) = playfield_size_px(layout);
-    let (_, length) = playfield_mm(layout);
+    draw(meta, layout, table, 1)
+}
+
+/// Render an illustrated kit at up to 2 px/mm and 2048 px on the long
+/// edge. The source paths, outlines, and text are drawn at twice the
+/// output dimensions before a 2 × 2 area resolve. Generic motifs keep
+/// their original pixel grid, as do layouts already at the output cap.
+pub fn playfield_from_layout_hd(
+    meta: &TableMeta,
+    layout: &LayoutManifest,
+    table: &TableManifest,
+) -> Image {
+    let (w, h) = playfield_mm(layout);
+    if super::poster::Print::for_motif(&table.effective_theme().motif).is_none()
+        || w.max(h) >= PLAYFIELD_MAX_SIDE_PX as f32
+    {
+        return playfield_from_layout(meta, layout, table);
+    }
+    let img = draw(meta, layout, table, 4);
+    let mut out = Image::new(img.width / 2, img.height / 2, ColorType::Rgb);
+    let stride = img.width as usize * 3;
+    for (row, dst) in img
+        .data
+        .chunks_exact(2 * stride)
+        .zip(out.data.chunks_exact_mut(stride / 2))
+    {
+        for (x, pixel) in dst.chunks_exact_mut(3).enumerate() {
+            for (ch, value) in pixel.iter_mut().enumerate() {
+                let i = x * 6 + ch;
+                let sum = [i, i + 3, i + stride, i + stride + 3]
+                    .map(|j| u16::from(row[j]))
+                    .into_iter()
+                    .sum::<u16>();
+                *value = ((sum + 2) / 4) as u8;
+            }
+        }
+    }
+    out
+}
+
+fn draw(meta: &TableMeta, layout: &LayoutManifest, table: &TableManifest, density: u32) -> Image {
+    let (width, length) = playfield_mm(layout);
+    let ((w, h), s) = if density == 1 {
+        (playfield_size_px(layout), playfield_px_per_mm(layout))
+    } else {
+        let s = 2.0f32.min(PLAYFIELD_MAX_SIDE_PX as f32 / width.max(length));
+        let side = |n: f32| 2 * ((n * s).round() as u32).clamp(1, PLAYFIELD_MAX_SIDE_PX);
+        ((side(width), side(length)), 2. * s)
+    };
     let f = Frame {
-        s: f64::from(playfield_px_per_mm(layout)),
+        s: f64::from(s),
         length: f64::from(length),
     };
     let theme = table.effective_theme();
     let motif = theme.motif;
     let mut rng = Pcg32::new(layout_seed(meta, &motif), STREAM_LAYOUT_PLAYFIELD);
     let mut img = Image::new(w, h, ColorType::Rgb);
-    background(&mut img, meta, &motif, f.s, &mut rng);
+    if density == 1 {
+        background(&mut img, meta, &motif, f.s, &mut rng);
+    }
     let print = super::poster::Print::for_motif(&motif);
     if let Some(print) = print {
         let ink = TableMeta {
             palette: theme.palette.clone(),
             ..meta.clone()
         };
-        print.playfield(&mut img, &ink, layout);
+        print.playfield(&mut img, &ink, layout, density);
     }
     let mut bufs = LaneBufs::default();
     let lane_colors = (palette_color(meta, 1), palette_color(meta, 2));
@@ -946,7 +1014,7 @@ pub fn playfield_from_layout(
         let top = f.px([0.0, f64::from(band[3])])[1];
         let bottom = f.px([0.0, f64::from(band[1])])[1];
         let (r0, r1) = centre_range(top, bottom, img.height);
-        print.mark(&mut img, meta, &theme.title, [r0, r1]);
+        print.mark(&mut img, meta, &theme.title, [r0, r1], density);
     } else {
         title_band(&mut img, f, meta, &theme.title, band);
     }

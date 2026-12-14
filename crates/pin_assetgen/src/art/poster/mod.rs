@@ -7,7 +7,7 @@ mod history;
 use history::Era;
 mod field;
 mod lettering;
-pub(super) use lettering::paths;
+pub(super) use lettering::{caption, paths};
 mod scenes;
 
 use super::{BLACK, ColorType, Image, WHITE, mix, palette_color};
@@ -69,6 +69,29 @@ struct Plate {
     pal: Palette,
 }
 
+/// Union of the square nib impressions along a DDA line. The nib centre
+/// is monotone in both axes, so the first and last steps touching each
+/// scanline bound a single opaque span. This preserves the proof image
+/// while keeping work proportional to ink area at high print densities.
+fn stroke(img: &mut Image, a: Point, b: Point, width: i64, ink: Ink) {
+    let steep = (a.1 - b.1).abs() > (a.0 - b.0).abs();
+    let axis = |(x, y)| if steep { (y, x) } else { (x, y) };
+    let (u, v) = axis(a);
+    let (end, last) = axis(b);
+    let count = (end - u).abs();
+    let d = (end - u).signum();
+    let at = |step: i64| v + (last - v) * step.clamp(0, count) / count.max(1);
+    let left = width / 2;
+    let right = width.max(1) - left;
+    for i in u.min(end) - left..u.max(end) + right {
+        let p = at((i - u - right + 1) * d);
+        let q = at((i - u + left) * d);
+        let (x0, y0) = axis((i, p.min(q) - left));
+        let (x1, y1) = axis((i + 1, p.max(q) + right));
+        img.fill_rect(x0, y0, x1, y1, ink, 255);
+    }
+}
+
 impl Plate {
     fn new(pal: Palette, color: ColorType) -> Self {
         Self {
@@ -76,23 +99,52 @@ impl Plate {
             pal,
         }
     }
+    fn scaled(pal: Palette, height: u32, density: u32) -> Self {
+        Self {
+            img: Image::new(512 * density, height * density, ColorType::Rgb),
+            pal,
+        }
+    }
+    fn density(&self) -> i64 {
+        i64::from(self.img.width / 512)
+    }
+    fn circle(&mut self, x: i64, y: i64, r: i64, ring: i64, c: Ink, alpha: u8) {
+        let d = self.density();
+        self.img.circle(x * d, y * d, r * d, ring * d, c, alpha);
+    }
     fn poly(&mut self, ink: Ink, outline: &[Point]) {
-        let p: Vec<_> = outline.iter().map(|&(x, y)| [x as f64, y as f64]).collect();
+        let d = self.density() as f64;
+        let p: Vec<_> = outline
+            .iter()
+            .map(|&(x, y)| [x as f64 * d, y as f64 * d])
+            .collect();
         super::layout::fill_poly(&mut self.img, &p, ink, &mut Vec::new());
     }
     fn line(&mut self, ink: Ink, sz: i64, pts: &[Point]) {
         for pair in pts.windows(2) {
             let [(a, b), (c, d)] = [pair[0], pair[1]];
-            self.img.line(a, b, c, d, sz, ink, 255);
+            let k = self.density();
+            stroke(&mut self.img, (a * k, b * k), (c * k, d * k), sz * k, ink);
         }
     }
     fn rect(&mut self, ink: Ink, x: i64, y: i64, w: i64, h: i64) {
-        self.img.fill_rect(x, y, x + w, y + h, ink, 255)
+        let d = self.density();
+        self.img
+            .fill_rect(x * d, y * d, (x + w) * d, (y + h) * d, ink, 255)
     }
     fn ellipse(&mut self, ink: Ink, x: i64, y: i64, rx: i64, ry: i64) {
+        let d = self.density();
+        let (x, y, rx, ry) = (x * d, y * d, rx * d, ry * d);
         for dy in -ry..=ry {
             let half = libm::sqrt((ry * ry - dy * dy) as f64) * rx as f64 / ry as f64;
-            self.rect(ink, x - half as i64, y + dy, 2 * half as i64 + 1, 1);
+            self.img.fill_rect(
+                x - half as i64,
+                y + dy,
+                x + half as i64 + 1,
+                y + dy + 1,
+                ink,
+                255,
+            );
         }
     }
     fn disc(&mut self, ink: Ink, x: i64, y: i64, r: i64) {
@@ -123,7 +175,7 @@ impl Plate {
                 let x = col * 7 + row % 2 * 3;
                 let y = row * 7;
                 if (x - 256i64).abs() + y / 4 > 160 {
-                    self.img.circle(x, y, 2, 0, WHITE, 36);
+                    self.circle(x, y, 2, 0, WHITE, 36);
                 }
             }
         }
@@ -132,6 +184,9 @@ impl Plate {
     // A small, symmetric filter at plate resolution softens stairsteps
     // on raked edges. Apply it before registration marks and lettering.
     fn soften(&mut self) {
+        if self.density() > 1 {
+            return;
+        }
         let stride = self.img.width as usize * 3;
         let src = &self.img.data;
         let mut dst = src.clone();
@@ -185,13 +240,14 @@ pub(crate) fn translite(print: Print, meta: &TableMeta, title: &str, layer: Colo
 /// Scale a rectangular impression of the plate. Coordinates are design
 /// constants; destination clips against the generated surface bounds.
 fn stamp(img: &mut Image, plate: &Image, region: [i64; 4], dest: [i64; 4], opacity: u8) {
-    let [sx, sy, sw, sh] = region;
+    let d = i64::from(plate.width / 512);
+    let [sx, sy, sw, sh] = region.map(|v| v * d);
     let [dx, dy, dw, dh] = dest;
     for y in dy.max(0)..(dy + dh).min(img.height.into()) {
         for x in dx.max(0)..(dx + dw).min(img.width.into()) {
             let u = sx + (x - dx) * sw / dw;
             let v = sy + (y - dy) * sh / dh;
-            let off = ((u + v * 512) * 3) as usize;
+            let off = ((u + v * i64::from(plate.width)) * 3) as usize;
             let rgb = [plate.data[off], plate.data[off + 1], plate.data[off + 2]];
             img.blend(x, y, rgb, opacity);
         }
@@ -199,8 +255,16 @@ fn stamp(img: &mut Image, plate: &Image, region: [i64; 4], dest: [i64; 4], opaci
 }
 
 impl Print {
-    pub(super) fn mark(self, img: &mut Image, meta: &TableMeta, title: &str, band: [i64; 2]) {
-        let mut p = Plate::new(self.inks(meta), ColorType::Rgb);
+    pub(super) fn mark(
+        self,
+        img: &mut Image,
+        meta: &TableMeta,
+        title: &str,
+        band: [i64; 2],
+        density: u32,
+    ) {
+        let mut p = Plate::scaled(self.inks(meta), 106, density);
+        let border = 2 * i64::from(density);
         let [top, bottom] = band;
         let w = i64::from(img.width);
         p.rect(p.pal.dark, 0, 0, 512, 104);
@@ -214,8 +278,8 @@ impl Print {
             let y = i64::from(img.height) * 465 / 1070;
             let h = width * 100 / 512;
             stamp(img, &p.img, [0, 6, 512, 100], [x, y, width, h], 255);
-            for r in [y, y + h - 2] {
-                img.fill_rect(x, r, x + width, r + 2, p.pal.key, 255);
+            for r in [y, y + h - border] {
+                img.fill_rect(x, r, x + width, r + border, p.pal.key, 255);
             }
             return;
         }
@@ -247,8 +311,8 @@ impl Print {
             [left, top, width, height],
             255,
         );
-        for y in [top, top + height - 2] {
-            img.fill_rect(left, y, right, y + 2, p.pal.key, 255);
+        for y in [top, top + height - border] {
+            img.fill_rect(left, y, right, y + border, p.pal.key, 255);
         }
     }
 
@@ -369,6 +433,7 @@ mod tests {
                 &meta,
                 &meta.title,
                 [(1070. - band[3]) as i64, (1070. - band[1]) as i64],
+                1,
             );
             assert!(mask.data.iter().any(|&v| v != 0));
             for lamp in layout.inserts {
@@ -424,5 +489,32 @@ mod tests {
             let c = playfield_from_layout(&meta, &layout, &table);
             assert!(b.data.iter().zip(&c.data).filter(|(x, y)| x != y).count() > 50);
         }
+    }
+}
+
+#[cfg(test)]
+mod print_tests {
+    use super::*;
+    #[test]
+    fn span_strokes_preserve_the_square_nib_at_cuts_and_endcaps() {
+        for width in [1, 2, 5, 16] {
+            for a in [(5, 6), (19, 27), (-1, -3)] {
+                for b in [(9, 17), (0, 22), (3, -2), (22, 19), a] {
+                    let mut actual = Image::new(20, 24, ColorType::Rgb);
+                    let mut reference = Image::new(20, 24, ColorType::Rgb);
+                    reference.line(a.0, a.1, b.0, b.1, width, WHITE, 255);
+                    stroke(&mut actual, a, b, width, WHITE);
+                    assert!(actual == reference, "{a:?} {b:?} {width}");
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn req_vis_003_captions_use_smooth_angled_strokes() {
+        let mut img = Image::new(120, 64, ColorType::Rgb);
+        assert!(caption(&mut img, "A V", [0, 0], 6, WHITE, BLACK));
+        assert!(img.data.chunks_exact(3).filter(|p| *p == WHITE).count() > 140);
+        assert!(!caption(&mut img, ".!?", [0, 0], 6, WHITE, BLACK));
     }
 }

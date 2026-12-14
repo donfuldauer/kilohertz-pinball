@@ -50,6 +50,7 @@ pub(in super::super) fn paths(c: char) -> &'static str {
 impl Plate {
     pub(super) fn wordmark(&mut self, print: Print, title: &str) {
         let title = super::super::display_text(title);
+        let d = self.density();
         let n = title.chars().count() as i64;
         if n == 0 {
             return;
@@ -60,9 +61,9 @@ impl Plate {
             self.img.text(
                 FONT_5X7,
                 &title,
-                (512 - w) / 2,
-                28,
-                scale,
+                (512 - w) / 2 * d,
+                28 * d,
+                scale * d as u32,
                 WHITE,
                 if self.img.color == ColorType::Rgb {
                     self.pal.dark
@@ -124,20 +125,29 @@ impl Plate {
                 }
             }
         }
-        let mut letters = Image::new(512, 104, ColorType::Gray);
+        let stride = 512 * d;
+        let mut letters = Image::new(stride as u32, 104 * d as u32, ColorType::Gray);
         for path in strokes {
             for edge in path.windows(2) {
                 let ((x, y), (a, b)) = (edge[0], edge[1]);
-                letters.line(x, y, a, b, weight, WHITE, 255);
+                stroke(
+                    &mut letters,
+                    (x * d, y * d),
+                    (a * d, b * d),
+                    weight * d,
+                    WHITE,
+                );
             }
         }
         for (i, &v) in letters.data.iter().enumerate() {
             if v == 0 {
                 continue;
             }
-            let x = i as i64 % 512;
-            let y = i as i64 / 512;
-            let tint = if self.img.color != ColorType::Rgb || letters.data[i - 512] == 0 {
+            let x = i as i64 % stride;
+            let row = i as i64 / stride;
+            let y = row / d;
+            let tint = if self.img.color != ColorType::Rgb || letters.data[i - stride as usize] == 0
+            {
                 WHITE
             } else if y < 22 + h / 2 {
                 mix(WHITE, self.pal.light, 65)
@@ -148,7 +158,41 @@ impl Plate {
                     ((y - 22 - h / 2) * 6).clamp(0, 180) as u8,
                 )
             };
-            self.img.blend(x, y, tint, 255);
+            self.img.blend(x, row, tint, 255);
         }
     }
+}
+
+/// Reuse the cut-stroke capitals for shot names. Fit the existing 5 × 7
+/// registration cell and advance. Keep the bitmap fallback for arbitrary
+/// custom glyphs, including underscores and punctuation.
+pub(in super::super) fn caption(
+    img: &mut Image,
+    text: &str,
+    [x, y]: [i64; 2],
+    scale: u32,
+    ink: Ink,
+    outline: Ink,
+) -> bool {
+    if text.chars().any(|c| c != ' ' && paths(c).is_empty()) {
+        return false;
+    }
+    let k = i64::from(scale);
+    for (color, width) in [(outline, 2 * k), (ink, k)] {
+        for (i, c) in text.chars().enumerate() {
+            for stroke in paths(c).split_whitespace() {
+                let mut prev = None;
+                for pair in stroke.as_bytes().chunks_exact(2) {
+                    let unit = |b: u8| i64::from((b as char).to_digit(16).unwrap());
+                    let u = x + 6 * k * i as i64 + k / 2 + unit(pair[0]) * 4 * k / 10;
+                    let v = y + k / 2 + unit(pair[1]) * 6 * k / 14;
+                    if let Some((a, b)) = prev {
+                        super::stroke(img, (a, b), (u, v), width, color);
+                    }
+                    prev = Some((u, v));
+                }
+            }
+        }
+    }
+    true
 }
