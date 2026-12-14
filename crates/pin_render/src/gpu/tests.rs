@@ -864,16 +864,36 @@ mod debug_frame_gpu {
 /// cannot address the clustered tables. Keep the actual display resolution.
 #[test]
 fn req_web_013_downlevel_limits_preserve_resolution() {
-    for storage in [0, 1, 2] {
+    for (storage, fragment, vertex, expected) in [
+        (0, 0, 0, 0),
+        (1, 1, 1, 0),
+        (2, 2, 2, 2),
+        (3, 3, 3, 3),
+        (4, 4, 4, 4),
+        (8, 8, 8, 4),
+        (4, 1, 4, 0),
+        (4, 2, 1, 2),
+        (2, 4, 4, 2),
+    ] {
         let mut adapter = wgpu::Limits::downlevel_defaults();
         adapter.max_storage_buffers_per_shader_stage = storage;
+        adapter.max_storage_buffers_in_fragment_stage = fragment;
+        adapter.max_storage_buffers_in_vertex_stage = vertex;
         adapter.max_texture_dimension_2d = 8192;
         let request = device_request(wgpu::Features::empty(), &adapter, wgpu::Features::empty());
-        let base = if storage < 2 {
+        assert!(request.limits.check_limits(&adapter));
+        assert_eq!(
+            request.limits.max_storage_buffers_per_shader_stage,
+            expected
+        );
+        let mut base = if expected == 0 {
             wgpu::Limits::downlevel_webgl2_defaults()
         } else {
             wgpu::Limits::downlevel_defaults()
         };
+        base.max_storage_buffers_per_shader_stage = expected;
+        base.max_storage_buffers_in_fragment_stage = expected;
+        base.max_storage_buffers_in_vertex_stage = expected.min(vertex);
         assert_eq!(request.limits, base.using_resolution(adapter));
     }
 }
