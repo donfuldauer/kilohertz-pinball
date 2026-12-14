@@ -3,6 +3,70 @@
 //! Work in the extrusion frame, before projection of stock finish UVs.
 use super::{Point, VisualMesh, normalize, sub};
 
+/// Stock drain dividers are authored to the pivot centre. Terminate their
+/// visible webs clear of the moving rubber *before* forming the steel edge
+/// and the under-card notch. Keep the rolling contact line unchanged.
+///
+/// For a rolling ball (R=13.5 mm) to touch the side of a rail through a
+/// pivot (r=11), the contact must lie at least sqrt(r² + 2Rr) = 20.45 mm
+/// down that rail. The curved right bat has r=9, giving 18 mm instead.
+/// The Sky Deck inlane approaches the pivot from above and terminates
+/// 2.07 mm inside its rubber. Only its last 3.5 mm need to be cut back.
+pub(in super::super) fn relieve(m: &mut VisualMesh, t: &super::TableManifest, period: bool) {
+    let [a, b, c, d] = m.positions.as_mut_slice() else {
+        return;
+    };
+    if !m.name.starts_with("visual:walls[")
+        || a[..2] != d[..2]
+        || b[..2] != c[..2]
+        || c[2] != d[2]
+        || m.indices != [0, 1, 2, 0, 2, 3]
+        || m.model != super::IDENTITY
+    {
+        return;
+    }
+    let motif = t.theme.as_ref().and_then(|t| t.motif.as_deref());
+    let (side, cut) = match (t.meta.id.as_str(), motif, m.name.as_str()) {
+        ("sky_deck", Some("dots"), "visual:walls[4]")
+            if (b[0] - 0.368).abs() < 1e-6 && (b[1] - 0.1574).abs() < 1e-6 =>
+        {
+            (1, -0.0035)
+        }
+        ("greybox", None, "visual:walls[5]") => (0, 0.0204),
+        ("apex_circuit", Some("circuit"), "visual:walls[5]")
+        | ("feature_lab", Some("atomic"), "visual:walls[5]") => (0, 0.0204),
+        ("apex_circuit", Some("circuit"), "visual:walls[6]")
+        | ("feature_lab", Some("atomic"), "visual:walls[6]") => (1, 0.017),
+        (_, _, "visual:walls[6]") if period => (0, 0.017),
+        (_, _, "visual:walls[7]") if period => (1, 0.017),
+        _ => return,
+    };
+    let Some(f) = t.flippers.get(side) else {
+        return;
+    };
+    let [x, y, z] = f.base_position;
+    let dx = b[0] - a[0];
+    let dy = b[1] - a[1];
+    if y != 150. || z != 0. || a[2] != 0. || b[2] != 0. || dy >= -0.1 {
+        return;
+    }
+    let k = cut / (dx * dx + dy * dy).sqrt();
+    if cut < 0. {
+        if x != 363. {
+            return;
+        }
+        b[0] += k * dx;
+        b[1] += k * dy;
+        c[..2].copy_from_slice(&b[..2]);
+    } else if (a[0] - x * 0.001).abs() < 1e-6 && (a[1] - 0.15).abs() < 1e-6 && b[1] <= 0.01001 {
+        a[0] += k * dx;
+        a[1] += k * dy;
+        d[..2].copy_from_slice(&a[..2]);
+        c[2] = c[2].min(0.032);
+        d[2] = c[2];
+    }
+}
+
 // Height as a fraction of the original strip, inset in mm. All cuts
 // stay inside the original silhouette. No change to the rubber's broad
 // striking face or the contacts between the three parts.

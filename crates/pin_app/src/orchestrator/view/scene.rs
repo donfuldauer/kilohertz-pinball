@@ -487,6 +487,14 @@ impl TableVisuals {
             };
             if authored.is_none() && m.uvs.is_empty() {
                 dressing::bats::mould(&mut visual);
+                if !m.extras.collider
+                    && m.extras.collision_layer == Some(0)
+                    && m.extras.switch.is_none()
+                    && m.extras.material.is_none()
+                    && double_sided
+                {
+                    dressing::bats::relieve(&mut visual, &table.manifest, period.is_some());
+                }
             }
             if let (Some(finish), Some(g), None) = (&mut finishes, mat, authored) {
                 if period.is_some()
