@@ -1868,7 +1868,7 @@ impl PbrRenderer {
     /// Checks the `materials` slice of a textured frame: one entry per
     /// draw, every `Some` a known id on a mesh from
     /// [`upload_mesh_data_uv`](Self::upload_mesh_data_uv).
-    fn check_materials(
+    pub(crate) fn check_materials(
         &self,
         frame: &FrameDesc<'_>,
         materials: &[Option<MaterialTexturesId>],
@@ -1959,7 +1959,20 @@ impl PbrRenderer {
         frame: &FrameDesc<'_>,
         target: &ExternalTarget<'_>,
     ) {
-        self.encode_impl(encoder, frame, None, None, Dest::External(target));
+        self.encode_probe_face(encoder, frame, target, None);
+    }
+
+    /// Material indices refer to the original draw list, including blended
+    /// draws. Validate them once before scheduling the six views. The
+    /// capture never samples the reflection atlas it is about to update.
+    pub(crate) fn encode_probe_face(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        target: &ExternalTarget<'_>,
+        materials: Option<&[Option<MaterialTexturesId>]>,
+    ) {
+        self.encode_impl(encoder, frame, None, materials, Dest::External(target));
     }
 
     fn encode_impl(

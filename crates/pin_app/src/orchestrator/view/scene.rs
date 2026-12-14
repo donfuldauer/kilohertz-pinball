@@ -2030,7 +2030,18 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
-        probes.prepare_with_submit(ctx, &mut self.pbr, &frame, &self.balls, submit)?;
+        if !self.balls.is_empty() && self.frame_textures.iter().any(Option::is_some) {
+            probes.prepare_textured_with_submit(
+                ctx,
+                &mut self.pbr,
+                &frame,
+                &self.frame_textures,
+                &self.balls,
+                submit,
+            )?;
+        } else {
+            probes.prepare_with_submit(ctx, &mut self.pbr, &frame, &self.balls, submit)?;
+        }
         self.prepared = Some((snap.tick, self.balls.len()));
         Ok(())
     }
@@ -3079,6 +3090,104 @@ mod tests {
             let shaded = render(&mut r, ctx);
             assert!(r.pbr.contact_spheres().is_empty());
             assert!(mean(&shaded, W / 2, H / 2) < mean(&bare, W / 2, H / 2));
+        }
+
+        /// REQ-VIS-005. Matched geometry, camera, lights and chrome. Only
+        /// the albedo or emissive texture changes between each exposure.
+        #[test]
+        fn req_vis_005_chrome_reflects_art_and_emissive_panels() {
+            let Some(ctx) = ctx() else { return };
+            let mut v = visuals(false);
+            let floor = &mut v.meshes[0];
+            floor.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            floor.material.base_color = [1.; 4];
+            floor.base_color_image = Some(0);
+            let mut panel = floor.clone();
+            panel.name = "display".into();
+            panel.positions = vec![
+                [0.20, 0.57, 0.],
+                [0.32, 0.57, 0.],
+                [0.32, 0.57, 0.09],
+                [0.20, 0.57, 0.09],
+            ];
+            panel.normals = vec![[0., -1., 0.]; 4];
+            panel.material.base_color = [0., 0., 0., 1.];
+            panel.base_color_image = None;
+            panel.emissive_image = Some(1);
+            // Leave a hole in the bindings and change the submission order.
+            let mut spacer = panel.clone();
+            spacer.emissive_image = None;
+            spacer.transparent = true;
+            spacer.model[3][0] = 1.;
+            v.meshes.extend([spacer, panel]);
+            for rgba8 in [vec![255, 0, 0, 255], vec![0, 255, 0, 255]] {
+                v.images.push(ImageData {
+                    width: 1,
+                    height: 1,
+                    rgba8,
+                });
+            }
+            let mut r = renderer(ctx, &v, false);
+            let m = r.room_from_table();
+            let at = [0.26, 0.535, 0.0135];
+            r.set_camera(PbrCamera::look_at(
+                transform_point(&m, [0.17, 0.465, 0.1135]),
+                transform_point(&m, at),
+                [0., 0., 1.],
+                30f32.to_radians(),
+                W as f32 / H as f32,
+                0.01,
+                10.,
+            ));
+            let mut snap = FrameStateSnapshot::default();
+            snap.push_ball(pin_core::snapshot::BallState {
+                position_m: at,
+                ..Default::default()
+            });
+            let art = r.table_textures[0].take().unwrap();
+            let light = r.table_textures[2].take().unwrap();
+            let mut paint = |r: &mut TableRenderer, floor, panel| {
+                r.table_textures[0] = floor;
+                r.table_textures[2] = panel;
+                snap.tick += 100;
+                let start = std::time::Instant::now();
+                let image = r.render_to_image(ctx, &[], &snap).unwrap();
+                eprintln!("chrome frame + readback {:?}", start.elapsed());
+                image
+            };
+            // Count chroma shifts well inside the ~21 px ball radius.
+            let shifted = |a: &RgbaImage, b: &RgbaImage, channel: usize| {
+                let mut n = 0;
+                for j in -16_i32..=16 {
+                    for i in -16_i32..=16 {
+                        if i * i + j * j > 16 * 16 {
+                            continue;
+                        }
+                        let chroma = |image| {
+                            let p =
+                                pixel(image, (W as i32 / 2 + i) as u32, (H as i32 / 2 + j) as u32);
+                            i32::from(p[channel]) - i32::from(p[1 - channel])
+                        };
+                        n += usize::from(chroma(b) - chroma(a) > 35);
+                    }
+                }
+                n
+            };
+            let plain = paint(&mut r, None, None);
+            let printed = paint(&mut r, Some(art), None);
+            let lit = paint(&mut r, Some(art), Some(light));
+            assert_eq!(r.frame_textured_draws(), 2);
+            assert_eq!(r.reflection_stats().total_updates, 3);
+            assert_eq!(r.probe_slot(0), Some(0));
+            let red = shifted(&plain, &printed, 0);
+            let green = shifted(&printed, &lit, 1);
+            r.probes = None;
+            let bare = paint(&mut r, None, None);
+            let env = paint(&mut r, Some(art), Some(light));
+            let no_red = shifted(&bare, &env, 0);
+            let no_green = shifted(&bare, &env, 1);
+            eprintln!("floor {red} vs {no_red}, panel {green} vs {no_green}");
+            assert!(red > no_red + 10 && green > no_green + 10);
         }
 
         /// REQ-VIS-004. A texture anywhere in the scene used to drop the

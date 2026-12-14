@@ -6,8 +6,8 @@ use super::{
 };
 use crate::gpu::{GpuContext, GpuError};
 use crate::pbr::{
-    DEPTH_FORMAT, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, NO_PROBE, PbrRenderer,
-    ReflectionBinding,
+    DEPTH_FORMAT, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, MaterialTexturesId, NO_PROBE,
+    PbrRenderer, ReflectionBinding,
 };
 
 /// The remap module: the octahedral helpers of the PBR reflection include,
@@ -86,6 +86,12 @@ pub struct OctahedralProbes {
     basis_buffer: wgpu::Buffer,
     draw_layers: Vec<u32>,
     positions: Vec<[f32; 3]>,
+}
+
+/// The six cameras share one validated draw list and its parallel bindings.
+struct CaptureScene<'a> {
+    frame: &'a FrameDesc<'a>,
+    materials: Option<&'a [Option<MaterialTexturesId>]>,
 }
 
 impl OctahedralProbes {
@@ -366,6 +372,56 @@ impl OctahedralProbes {
         balls: &[ReflectiveBall],
         submit: &mut dyn FnMut(wgpu::CommandBuffer),
     ) -> Result<(), GpuError> {
+        self.prepare_scene(
+            ctx,
+            pbr,
+            CaptureScene {
+                frame,
+                materials: None,
+            },
+            balls,
+            submit,
+        );
+        Ok(())
+    }
+
+    /// As [`Self::prepare_with_submit`], using the main view's texture
+    /// bindings in the same draw order. Missing textures stay untextured.
+    ///
+    /// # Errors
+    /// Invalid bindings fail before scheduling or submitting any probe.
+    pub fn prepare_textured_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        frame: &FrameDesc<'_>,
+        materials: &[Option<MaterialTexturesId>],
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        pbr.check_materials(frame, materials)?;
+        self.prepare_scene(
+            ctx,
+            pbr,
+            CaptureScene {
+                frame,
+                materials: Some(materials),
+            },
+            balls,
+            submit,
+        );
+        Ok(())
+    }
+
+    fn prepare_scene(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        scene: CaptureScene<'_>,
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) {
+        let frame = scene.frame;
         self.positions.clear();
         self.positions.extend(balls.iter().map(|b| b.position));
         let mut updates = [usize::MAX; PROBE_BUDGET as usize];
@@ -385,7 +441,7 @@ impl OctahedralProbes {
                 .write_buffer(&self.basis_buffer, 0, bytemuck::bytes_of(&self.basis));
         }
         for &i in updates.iter().filter(|&&i| i != usize::MAX) {
-            self.capture(ctx, pbr, frame, &balls[i], i, submit);
+            self.capture(ctx, pbr, &scene, &balls[i], i, submit);
         }
         self.draw_layers.clear();
         self.draw_layers.resize(frame.draws.len(), NO_PROBE);
@@ -397,7 +453,6 @@ impl OctahedralProbes {
                 *layer = slot as u32;
             }
         }
-        Ok(())
     }
 
     /// Captures the probe of `ball` into atlas layer `slot`.
@@ -405,7 +460,7 @@ impl OctahedralProbes {
         &self,
         ctx: &GpuContext,
         pbr: &mut PbrRenderer,
-        frame: &FrameDesc<'_>,
+        scene: &CaptureScene<'_>,
         ball: &ReflectiveBall,
         slot: usize,
         submit: &mut dyn FnMut(wgpu::CommandBuffer),
@@ -424,14 +479,14 @@ impl OctahedralProbes {
             let face_frame = FrameDesc {
                 camera: &cam,
                 clear: [0.0; 4],
-                ..*frame
+                ..*scene.frame
             };
             let mut encoder =
                 ctx.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("probe capture"),
                     });
-            pbr.encode_to_target(
+            pbr.encode_probe_face(
                 &mut encoder,
                 &face_frame,
                 &ExternalTarget {
@@ -440,6 +495,7 @@ impl OctahedralProbes {
                     width: CUBE_FACE_RESOLUTION,
                     height: CUBE_FACE_RESOLUTION,
                 },
+                scene.materials,
             );
             if face == 5 {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
