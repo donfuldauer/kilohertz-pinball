@@ -3,7 +3,7 @@
 //! thread with a big stack.
 #![allow(dead_code)]
 
-use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::layout::parse_layout;
 use pin_tablegen::{generate_with_art, write_bundle};
@@ -40,7 +40,7 @@ fn parse_hex(c: &str) -> [u8; 3] {
 /// does): `pin_tablegen` generates `playfield.glb` and the merged
 /// `table.toml` from `layout.toml` + `table.toml`, the rules, backglass,
 /// layout, glass, optional cabinet and display scenes are copied, and the 4.6 placeholder kit
-/// (`pin_assetgen::generate_kit_for_layout`) adds the sounds, fonts and backglass art.
+/// (`pin_assetgen::generate_kit_for_layout_hd`) adds the sounds, fonts and backglass art.
 pub fn build_greybox_bundle(out_dir: &Path) {
     build_greybox_bundle_with_layout_extra(out_dir, "");
 }
@@ -77,7 +77,7 @@ pub fn build_greybox_from(src: &Path, out_dir: &Path, layout_extra: &str) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir (removed by the OS / CI
