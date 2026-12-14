@@ -10,7 +10,8 @@
 //!
 //! # Theme
 //!
-//! Every image starts from the playfield's theme background (the gradient of
+//! Stock score and instruction cards use edition-specific typesetting.
+//! Every other image starts from the playfield's theme background (the gradient of
 //! `meta`'s palette and the motif `theme.motif`, exactly as
 //! [`super::playfield_from_layout`] paints it, at the surface's own px/mm) and
 //! ends with a three-stroke trim frame in exactly `palette_color(meta, 0)`,
@@ -262,14 +263,37 @@ pub fn cabinet_art(
     cabinet: &CabinetGeometry,
     id: &str,
 ) -> Option<Image> {
+    cabinet_print(meta, theme, cabinet, id, false)
+}
+
+pub(crate) fn cabinet_print(
+    meta: &TableMeta,
+    theme: &Theme,
+    cabinet: &CabinetGeometry,
+    id: &str,
+    high: bool,
+) -> Option<Image> {
     let (index, surf) = surface(id)?;
     let (w_mm, h_mm) = surface_mm(cabinet, surf);
     let (w, h, s) = pixel_size(w_mm, h_mm);
+    let title = display_text_cut(&theme.title);
+    if matches!(surf, Surface::ApronScore | Surface::ApronInstructions)
+        && let Some(print) = cards::proof(
+            &title,
+            &theme.motif,
+            matches!(surf, Surface::ApronScore),
+            w,
+            h,
+            high,
+        )
+    {
+        return Some(print);
+    }
     let mut rng = Pcg32::new(layout_seed(meta, &theme.motif), STREAMS[index]);
     let mut img = Image::new(w, h, ColorType::Rgb);
     background(&mut img, meta, &theme.motif, s, &mut rng);
     let p = pal(meta);
-    let title = display_text_cut(&theme.title);
+
     let print = super::poster::Print::for_motif(&theme.motif);
     match surf {
         Surface::CabinetSide(side) => {
@@ -304,14 +328,6 @@ pub fn cabinet_art(
         Surface::SpeakerPanel => speaker_panel(&mut img, &mut rng, p),
         Surface::CoinDoor => coin_door(&mut img, &mut rng, p),
         Surface::Blade(side) => blade(&mut img, &mut rng, p, side),
-        Surface::ApronScore | Surface::ApronInstructions
-            if cards::proof(
-                &mut img,
-                &title,
-                &theme.motif,
-                matches!(surf, Surface::ApronScore),
-                p,
-            ) => {}
         Surface::ApronScore => apron_card(
             &mut img,
             &mut rng,

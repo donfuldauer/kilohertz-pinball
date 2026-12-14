@@ -378,7 +378,16 @@ Changes to its price or scoring text have no effect on game rules.
 Draw upright from the player's perspective, top row toward the backbox.
 Use a 5:2 landscape image, for example 1000 × 400 pixels, with contrasting
 ink and a small margin on all sides. The classic kit generates 261 × 100
-pixels. Standard tables show 150 × 60 mm cards between 41 and 101 mm from
+pixels by default. For the nine stock title and motif pairs,
+`--print-density high` renders both cards at four times the native
+dimensions (1044 × 400 in the classic kit). This applies to stock layouts
+257–512 pixels wide and 100 pixels tall at native size. Custom titles
+retain the generic card layout. The stock cards use Ubuntu Light from
+`epaint_default_fonts`, © Canonical Ltd., under the
+[Ubuntu Font Licence 1.0](../crates/pin_web/www/Ubuntu-Font-Licence.txt).
+Only the printed pixels are part of a table kit.
+
+Standard tables show 150 × 60 mm cards between 41 and 101 mm from
 the front edge, at a height of 44 mm, inclined with the playfield. Leave
 the area behind the lower flippers clear. Small floors shrink the mounts
 proportionally. The assembly has no physics or switch geometry.

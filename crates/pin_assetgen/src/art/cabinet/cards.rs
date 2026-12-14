@@ -1,224 +1,433 @@
-//! Two-colour letterpress on warm stock. The print area is 100 px high at
-//! the cabinet kit's native 1 px/mm. Keep strokes aligned with pixel edges
-//! even when the cabinet changes width.
-use super::super::poster::paths;
-use super::{Image, Pal};
-type RGBInk = [u8; 3];
+//! Stock print editions. Price medallions are decorative denominations.
+//! All games are free play. Copy follows each table's rules.lua.
+mod engraving;
+mod typeface;
+use super::{ColorType, Image};
+use typeface::{Align::*, Face::*, line};
+
+type Ink = [u8; 3];
+const BLACK: Ink = [18, 25, 38];
+const PAPER: Ink = [252, 244, 220];
 
 struct Card {
-    spot: RGBInk,
-    awards: [(&'static str, &'static str); 3],
-    rules: [&'static str; 3],
+    code: &'static str,
+    spot: Ink,
+    price: Option<&'static str>,
+    scores: [(&'static str, &'static str); 3],
+    rules: [(&'static str, &'static str); 3],
 }
 
 fn edition(title: &str, motif: &str) -> Option<Card> {
     Some(match (title, motif) {
         ("APEX CIRCUIT", "circuit") => Card {
-            spot: [175, 39, 16],
-            awards: [
-                ("LIT LANE", "10K X BALL"),
-                ("COMBO", "UP TO 5X"),
-                ("JACKPOT", "5K - 50K"),
+            code: "AC-01",
+            spot: [169, 30, 16],
+            price: None,
+            scores: [
+                ("Lit skill lane", "10,000 × BALL"),
+                ("Combo", "UP TO 5×"),
+                ("Apex Jackpot", "5,000 – 50,000"),
             ],
-            rules: ["3 RAMPS LIGHT", "OVERDRIVE READY", "ACTION TO COLLECT"],
+            rules: [
+                ("OVERDRIVE", "Make 3 ramps or 5 combo steps."),
+                ("JACKPOT", "Press ACTION when ready, unless saving."),
+                ("SAVE", "Solo? ACTION within 3 sec. of an inlane."),
+            ],
         },
         ("SKY DECK", "dots") => Card {
-            spot: [54, 57, 154],
-            awards: [
-                ("SKILL LOOP", "+5,000"),
-                ("RAMP", "25,000"),
-                ("FULL BANK", "+1,000"),
+            code: "SD-02",
+            spot: [26, 52, 118],
+            price: None,
+            scores: [
+                ("Skill loop in 1.6 sec.", "+5,000"),
+                ("Left ramp", "25,000"),
+                ("Complete drop bank", "+1,000"),
             ],
-            rules: ["ACTION FOR BRIDGE", "NEWTON + 3 DROPS", "VUK FOR OVERDRIVE"],
+            rules: [
+                ("BRIDGE", "Press ACTION. Take the left ramp in 8 sec."),
+                ("REACTOR", "Hit the Newton ball and all 3 drops."),
+                ("OVERDRIVE", "Press ACTION when ready for multiball."),
+            ],
         },
         ("FEATURE LAB", "atomic") => Card {
-            spot: [0, 103, 103],
-            awards: [
-                ("ORBIT", "5,000"),
-                ("VUK LANE", "100"),
-                ("2 ORBITS", "EXTRA BALL"),
+            code: "FL-03",
+            spot: [0, 88, 95],
+            price: None,
+            scores: [
+                ("Mode start", "2,000"),
+                ("Orbit in 3 sec.", "5,000"),
+                ("Two orbits", "EXTRA BALL"),
             ],
-            rules: ["ACTION PICKS MODE", "SHOOT LIT ARROW", "VUK TO THE BACKBOX"],
-        },
-        ("PENNY FAIR", "penny_fair") => Card {
-            spot: [144, 44, 24],
-            awards: [("LEFT", "10"), ("CENTER", "25"), ("RIGHT", "50")],
-            rules: ["PULL TO PLUNGE", "LET THE PINS GUIDE", "AIM FOR THE RIGHT"],
-        },
-        ("BELL GARDEN", "bell_garden") => Card {
-            spot: [162, 31, 73],
-            awards: [
-                ("EACH BELL", "100"),
-                ("ALL THREE", "+500"),
-                ("BANK", "RESETS"),
+            rules: [
+                ("MODES", "Press ACTION to choose a mode."),
+                ("GLO-BALL", "Select Glo-Ball. Hit bumpers 2 then 3."),
+                ("ORBIT", "Bottom to top. One extra ball per game."),
             ],
-            rules: ["RING ALL 3 BELLS", "LIGHT EACH FLOWER", "COLLECT THE BONUS"],
-        },
-        ("SOLAR RELAY", "solar_relay") => Card {
-            spot: [129, 37, 69],
-            awards: [("RELAY", "1K X MULT"), ("BANK", "+5,000"), ("LIMIT", "5X")],
-            rules: ["HIT RELAY TARGETS", "COMPLETE THE BANK", "RAISE MULTIPLIER"],
-        },
-        ("NIGHT POST", "night_post") => Card {
-            spot: [25, 68, 110],
-            awards: [
-                ("ROUTE LEG", "5,000"),
-                ("DELIVERY", "+25,000"),
-                ("LEGS", "3"),
-            ],
-            rules: ["SHOOT IN ORDER", "DEPOT LINE POST", "DELIVER THE MAIL"],
-        },
-        ("DEEP CURRENT", "deep_current") => Card {
-            spot: [12, 88, 102],
-            awards: [
-                ("TOWER", "1K - 4K"),
-                ("CORAL BELL", "2,500"),
-                ("ALL THREE", "+25,000"),
-            ],
-            rules: ["ACTION OPENS GATE", "SHOOT CENTRE", "FLIP IN THE DEEP"],
         },
         ("GREY BOX", "geometric") => Card {
-            spot: [150, 35, 62],
-            awards: [("RAMP", "10,000"), ("VUK", "2,500"), ("DROP TARGET", "750")],
-            rules: ["SHOOT LEFT LOOP", "CLIMB THE RAMP", "POWERBALL DOUBLES"],
+            code: "GB-04",
+            spot: [92, 33, 64],
+            price: None,
+            scores: [
+                ("Drop target", "750"),
+                ("Orbit top", "5,000"),
+                ("Ramp", "10,000"),
+            ],
+            rules: [
+                ("LAUNCH", "Press LAUNCH to send the ball upfield."),
+                ("BALL TWO", "Watch for the ceramic Powerball."),
+                ("DOUBLE", "Pass the Powerball by the magnet for 2×."),
+            ],
+        },
+        ("PENNY FAIR", "penny_fair") => Card {
+            code: "PF-11",
+            spot: [125, 48, 19],
+            price: Some("1¢"),
+            scores: [
+                ("Left channel", "10"),
+                ("Centre channel", "25"),
+                ("Right channel", "50"),
+            ],
+            rules: [
+                ("First", "Press START for a new game."),
+                ("Then", "Press LAUNCH for each ball."),
+                ("Watch", "The pins guide your ball. No flippers!"),
+            ],
+        },
+        ("BELL GARDEN", "bell_garden") => Card {
+            code: "BG-12",
+            spot: [135, 24, 60],
+            price: Some("10¢"),
+            scores: [
+                ("Each bell", "100"),
+                ("All three bells", "+500"),
+                ("Three fresh bells", "+500"),
+            ],
+            rules: [
+                ("Serve", "Press START, then LAUNCH."),
+                ("Ring", "Strike each of the three bells on one ball."),
+                ("Repeat", "Ring all three again for another bonus."),
+            ],
+        },
+        ("SOLAR RELAY", "solar_relay") => Card {
+            code: "SR-13",
+            spot: [133, 42, 20],
+            price: Some("25¢"),
+            scores: [
+                ("Target base value", "1,000"),
+                ("Complete bank", "+5,000"),
+                ("Target multiplier", "UP TO 5×"),
+            ],
+            rules: [
+                ("RELAY", "Knock down all 3 targets."),
+                ("BOOST", "Each bank raises the target multiplier."),
+                ("REPEAT", "Clear the bank again to build up to 5×."),
+            ],
+        },
+        ("NIGHT POST", "night_post") => Card {
+            code: "NP-14",
+            spot: [23, 53, 98],
+            price: Some("50¢"),
+            scores: [
+                ("Each correct stop", "5,000"),
+                ("Full route", "3 STOPS"),
+                ("Delivery bonus", "+25,000"),
+            ],
+            rules: [
+                ("PICK UP", "Start the route at DEPOT."),
+                ("DELIVER", "Hit LINE, then POST to deliver the mail."),
+                ("RESTART", "Out of order? Start again from DEPOT."),
+            ],
+        },
+        ("DEEP CURRENT", "deep_current") => Card {
+            code: "DC-15",
+            spot: [5, 75, 103],
+            price: None,
+            scores: [
+                ("Tower", "1,000 – 4,000"),
+                ("Coral bell", "2,500"),
+                ("All three bells", "+25,000"),
+            ],
+            rules: [
+                ("GATE", "Press ACTION or hit the tower."),
+                ("DIVE", "Shoot through the centre gate."),
+                ("CORAL", "Use the lower flippers to ring all 3 bells."),
+            ],
         },
         _ => return None,
     })
 }
 
-const INK: RGBInk = [21, 26, 41];
-const PAPER: RGBInk = [252, 244, 220];
-
-// Print condensed capitals with a six-sample grid on both axes. Shared
-// master outlines with the glass, with upright numerals and punctuation
-// cut specifically for the price sheets. Counters remain open in 14 px.
-fn glyph(c: char) -> &'static str {
-    match c {
-        '0' => "30030b3e7eaba37030",
-        '3' => "032080a2a58737 87a9ac8e2e0b",
-        '5' => "a0000787a9ac8e2e0b",
-        '+' => "17a7 515d",
-        ',' => "5b5d3f",
-        _ => paths(c),
-    }
-}
-
-fn width(t: &str) -> i64 {
-    t.chars()
-        .map(|c| if c == ' ' || c == ',' { 7 } else { 12 })
-        .sum::<i64>()
-        - 2
-}
-
-fn type_line(img: &mut Image, text: &str, mut x: i64, y: i64, ink: RGBInk) {
-    for c in text.chars() {
-        let mut mask = [0u8; 72 * 96];
-        for path in glyph(c).split_whitespace() {
-            let mut coords = path.chars().map(|v| v.to_digit(16).unwrap() as i32);
-            let mut prev: Option<(i32, i32)> = None;
-            while let (Some(u), Some(v)) = (coords.next(), coords.next()) {
-                let (tx, ty) = (6 + u * 5, 6 + v * 5);
-                if let Some((a, b)) = prev {
-                    let n = (tx - a).abs().max((ty - b).abs()).max(1);
-                    for i in 0..=n {
-                        let px = a + (tx - a) * i / n;
-                        let py = b + (ty - b) * i / n;
-                        for oy in -5..=5 {
-                            for ox in -5..=5 {
-                                if ox * ox + oy * oy <= 31 {
-                                    mask[((py + oy) * 72 + px + ox) as usize] = 1;
-                                }
-                            }
-                        }
-                    }
-                }
-                prev = Some((tx, ty));
-            }
-        }
-        let dest = x - if c == ',' { 3 } else { 0 };
-        for j in 0..16 {
-            for i in 0..12 {
-                let mut count = 0;
-                for row in 0..6 {
-                    let k = (j * 6 + row) * 72 + i * 6;
-                    count += mask[k..k + 6].iter().sum::<u8>();
-                }
-                if count > 0 {
-                    img.blend(
-                        dest + i as i64,
-                        y + j as i64,
-                        ink,
-                        (u16::from(count) * 255 / 36) as u8,
-                    );
-                }
-            }
-        }
-        x += if c == ' ' || c == ',' { 7 } else { 12 };
-    }
-}
-
-pub(super) fn proof(img: &mut Image, title: &str, motif: &str, score: bool, p: Pal) -> bool {
-    let Some(card) = edition(title, motif) else {
-        return false;
-    };
-    let (w, h) = (i64::from(img.width), i64::from(img.height));
-    if w < 257 || h != 100 {
-        return false;
-    }
+fn prices(img: &mut Image, motif: &str, card: &Card) {
+    let w = i64::from(img.width);
     let spot = card.spot;
-    img.fill_rect(2, 2, w - 2, h - 2, PAPER, 255);
-    img.fill_rect(6, 6, w - 6, 30, if score { INK } else { spot }, 255);
-    for y in [33, 92] {
-        img.fill_rect(7, y, w - 7, y + 1, INK, 255);
-    }
-    // Reproduce the printed tariff. Credits are not consumed in free play.
-    let heading = if !score {
-        title
+    let col = w * 35 / 100;
+    if let Some(coin) = card.price {
+        // A denomination on the original-style ticket, distinct from
+        // the operating terms printed immediately underneath.
+        let cx = col / 2 + 22;
+        line(
+            img,
+            "ORIGINAL PRICE",
+            [55, 47, col - 65, 21],
+            spot,
+            Bold,
+            Center,
+        );
+        img.circle(cx, 141, 62, 4, spot, 255);
+        img.circle(cx, 141, 55, 2, spot, 255);
+        line(img, coin, [cx - 47, 120, 94, 42], spot, Display, Center);
+        line(
+            img,
+            "FREE PLAY",
+            [55, 232, col - 65, 38],
+            BLACK,
+            Display,
+            Center,
+        );
+        line(img, "3 BALLS", [55, 299, col - 65, 38], spot, Bold, Center);
     } else {
-        match motif {
-            "penny_fair" => "1 CENT",
-            "bell_garden" => "10 CENTS",
-            "solar_relay" => "25 CENTS",
-            "night_post" => "50 CENTS",
-            _ => "FREE PLAY",
-        }
-    };
-    if matches!(motif, "penny_fair" | "bell_garden") {
-        for (margin, ink) in [(2, [157, 109, 44]), (4, spot)] {
-            for y in [margin, h - margin - 1] {
-                img.fill_rect(margin, y, w - margin, y + 1, ink, 255);
-            }
-            for x in [margin, w - margin - 1] {
-                img.fill_rect(x, margin, x + 1, h - margin, ink, 255);
-            }
-        }
+        img.fill_rect(39, 44, col, 302, spot, 255);
+        line(img, "FREE", [53, 67, col - 28, 55], PAPER, Slanted, Center);
+        line(img, "PLAY", [53, 139, col - 28, 55], PAPER, Slanted, Center);
+        img.fill_rect(60, 218, col - 21, 221, PAPER, 255);
+        line(
+            img,
+            "3 BALLS",
+            [57, 243, col - 36, 37],
+            PAPER,
+            Display,
+            Center,
+        );
+        line(
+            img,
+            "PRESS START",
+            [54, 325, col - 28, 22],
+            spot,
+            Bold,
+            Center,
+        );
     }
-    type_line(img, heading, 12, 11, PAPER);
-    let tag = if score { "3 BALLS" } else { "RULES" };
-    let right = |t: &str| w - 12 - width(t);
-    let x = right(tag);
-    img.fill_rect(x - 6, 8, w - 8, 28, if score { spot } else { INK }, 255);
-    type_line(img, tag, x, 11, PAPER);
-    for i in 0..3 {
-        let y = 38 + i as i64 * 19;
-        if score {
-            let (item, points) = card.awards[i];
-            type_line(img, item, 12, y, INK);
-            let lead = 16 + width(item);
-            for dx in (lead..right(points) - 4).step_by(5) {
-                img.fill_rect(dx, y + 10, dx + 2, y + 12, p.c1, 255);
+    if motif == "penny_fair" {
+        let width = (w - col - 75) / 3;
+        line(
+            img,
+            "SCORE BY CHANNEL",
+            [col + 30, 54, w - col - 93, 34],
+            spot,
+            Bold,
+            Center,
+        );
+        for (i, (name, points)) in card.scores.iter().enumerate() {
+            let x = col + 24 + i as i64 * width;
+            img.fill_rect(x, 123, x + width - 9, 332, spot, 255);
+            img.fill_rect(x + 5, 128, x + width - 14, 327, PAPER, 255);
+            img.fill_rect(x, 123, x + width - 9, 188, spot, 255);
+            line(img, name, [x + 8, 144, width - 25, 23], PAPER, Bold, Center);
+            line(
+                img,
+                points,
+                [x + 9, 220, width - 27, 75],
+                spot,
+                Display,
+                Center,
+            );
+        }
+        line(
+            img,
+            "PF-11  /  A",
+            [col + 10, 345, w - col - 74, 16],
+            spot,
+            Book,
+            Center,
+        );
+        return;
+    }
+    let left = col + 42;
+    line(
+        img,
+        "SCORING",
+        [left, 51, w - col - 245, 39],
+        spot,
+        Display,
+        Left,
+    );
+    line(
+        img,
+        &format!("{}  /  A", card.code),
+        [w - 221, 66, 166, 20],
+        BLACK,
+        Bold,
+        Right,
+    );
+    img.fill_rect(left, 109, w - 52, 115, spot, 255);
+    for (i, (shot, value)) in card.scores.iter().enumerate() {
+        let y = 145 + 80 * i as i64;
+        let width = w - left - 55;
+        let a = line(
+            img,
+            shot,
+            [left, y, width * 51 / 100, 34],
+            BLACK,
+            Bold,
+            Left,
+        );
+        if card.price.is_some() {
+            let x = w - 55 - width * 36 / 100;
+            img.fill_rect(x, y - 13, w - 55, y + 50, spot, 255);
+            line(
+                img,
+                value,
+                [x + 9, y, w - 73 - x, 36],
+                PAPER,
+                Display,
+                Center,
+            );
+            for j in (left + a + 14..x - 14).step_by(15) {
+                img.circle(j, y + 28, 3, 0, BLACK, 230);
             }
-            type_line(img, points, right(points), y, spot);
         } else {
-            img.fill_rect(9, y - 1, 24, y + 15, spot, 255);
-            type_line(img, ["1", "2", "3"][i], 11, y, PAPER);
-            let rule = card.rules[i];
-            type_line(img, rule, 30, y, INK);
+            line(
+                img,
+                value,
+                [left + width * 56 / 100, y, width * 44 / 100, 35],
+                spot,
+                Display,
+                Right,
+            );
+            if i < 2 {
+                img.fill_rect(left, y + 55, w - 54, y + 57, BLACK, 140);
+            }
         }
     }
-    true
 }
 
+fn directions(img: &mut Image, title: &str, motif: &str, card: &Card) {
+    let w = i64::from(img.width);
+    let early = matches!(motif, "penny_fair" | "bell_garden");
+    let spot = card.spot;
+    let ink = if early { spot } else { PAPER };
+    if motif == "bell_garden" {
+        engraving::mark(img, motif, spot);
+        line(
+            img,
+            "Bell Garden",
+            [227, 55, w - 515, 53],
+            spot,
+            Slanted,
+            Left,
+        );
+        line(
+            img,
+            "BG-12  /  B",
+            [w - 274, 66, 206, 25],
+            spot,
+            Bold,
+            Right,
+        );
+        img.fill_rect(53, 143, w - 53, 146, spot, 255);
+        for (i, (_, copy)) in card.rules.iter().enumerate() {
+            let y = 171 + 68 * i as i64;
+            for x in [76, w - 76] {
+                img.circle(x, y + 17, 10, 4, spot, 255);
+                img.circle(x, y + 17, 3, 0, spot, 255);
+            }
+            line(img, copy, [122, y, w - 244, 35], BLACK, Bold, Center);
+        }
+        return;
+    }
+    if !early {
+        img.fill_rect(32, 30, w - 32, 136, spot, 255);
+    }
+    engraving::mark(img, motif, spot);
+    let title = match motif {
+        "penny_fair" => "Penny Fair",
+        _ => title,
+    };
+    line(
+        img,
+        title,
+        [221, 53, w - 554, 55],
+        ink,
+        if early { Bold } else { Slanted },
+        Left,
+    );
+    line(
+        img,
+        "HOW TO PLAY",
+        [w - 288, 55, 233, 25],
+        ink,
+        Display,
+        Right,
+    );
+    line(
+        img,
+        &format!("{}  /  B", card.code),
+        [w - 254, 94, 199, 18],
+        ink,
+        Bold,
+        Right,
+    );
+    img.fill_rect(32, 143, w - 32, 147, spot, 255);
+    for (i, (label, copy)) in card.rules.iter().enumerate() {
+        let y = 175 + 68 * i as i64;
+        line(
+            img,
+            label,
+            [52, y, 197, 33],
+            spot,
+            if early { Slanted } else { Display },
+            Left,
+        );
+        line(img, copy, [277, y, w - 330, 33], BLACK, Book, Left);
+        if i < 2 && early {
+            img.fill_rect(56, y + 54, w - 50, y + 56, spot, 150);
+        }
+    }
+}
+
+pub(super) fn proof(
+    title: &str,
+    motif: &str,
+    score: bool,
+    w: u32,
+    h: u32,
+    high: bool,
+) -> Option<Image> {
+    let card = edition(title, motif)?;
+    if !(257..=512).contains(&w) || h != 100 {
+        return None;
+    }
+    let mut img = Image::new(4 * w, 4 * h, ColorType::Rgb);
+    engraving::stock(&mut img, motif, card.spot);
+    if score {
+        prices(&mut img, motif, &card);
+    } else {
+        directions(&mut img, title, motif, &card);
+    }
+    if motif == "deep_current" {
+        engraving::reverse(&mut img);
+    }
+    if high {
+        return Some(img);
+    }
+    // One set of plates. Average each 4x4 footprint for the 1 px/mm kit.
+    let mut small = Image::new(w, h, ColorType::Rgb);
+    let stride = img.width as usize * 3;
+    for (i, dst) in small.data.chunks_exact_mut(3).enumerate() {
+        let first = (i / w as usize) * 4 * stride + (i % w as usize) * 12;
+        for (c, channel) in dst.iter_mut().enumerate() {
+            let mut sum = 0u16;
+            for j in 0..4 {
+                for x in 0..4 {
+                    sum += u16::from(img.data[first + j * stride + x * 3 + c]);
+                }
+            }
+            *channel = ((sum + 8) / 16) as u8;
+        }
+    }
+    Some(small)
+}
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -235,13 +444,11 @@ mod tests {
             ("BELL GARDEN", "bell_garden"),
             ("GREY BOX", "geometric"),
         ] {
-            let card = edition(title, motif).unwrap();
-
-            for rule in card.rules {
-                assert!(width(rule) <= 257 - 38, "{rule}");
-            }
-            for (item, points) in card.awards {
-                assert!(width(item) + width(points) + 32 <= 257, "{item} {points}");
+            for score in [true, false] {
+                let master = proof(title, motif, score, 257, 100, true).unwrap();
+                assert_eq!((master.width, master.height), (1028, 400));
+                let native = proof(title, motif, score, 257, 100, false).unwrap();
+                assert_eq!((native.width, native.height), (257, 100));
             }
         }
         assert!(edition("CUSTOM", "atomic").is_none());

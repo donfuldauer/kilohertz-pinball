@@ -449,8 +449,10 @@ fn render(
             layout.and_then(|(l, t)| draw(meta, l, t).to_png())
         }
         Source::Insert(text) => art::insert_label(meta, text).to_png(),
-        Source::Cabinet(id) => art::cabinet_art(meta, &cabinet.theme, &cabinet.cabinet, id)
-            .and_then(|img| img.to_png()),
+        Source::Cabinet(id) => {
+            art::cabinet::cabinet_print(meta, &cabinet.theme, &cabinet.cabinet, id, high)
+                .and_then(|img| img.to_png())
+        }
     };
     bytes.ok_or_else(|| invalid(&p.id))
 }
