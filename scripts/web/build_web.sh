@@ -26,10 +26,10 @@
 #
 # Steps (the W20 build recipe): source wasm_env.sh; per artifact `cargo build --locked --release
 # --target wasm32-unknown-unknown -p pin_web --no-default-features --features <list>`;
-# `wasm-bindgen --target web --out-name pin_web`; `wasm-opt -Oz ...`; check_module.sh with the
-# artifact's brotli budget; the table bundles (tables/<name>/build.sh, then scripts/package.py's
-# deterministic bundle writer); everything into <out>/ and <out>/SHA256SUMS (sha256 through
-# lib.sh: Node, shasum -a 256 or sha256sum). Layout:
+# `wasm-bindgen --target web --out-name pin_web`; `wasm-opt -Oz --reorder-functions ...`;
+# check_module.sh with the artifact's brotli budget; the table bundles (tables/<name>/build.sh,
+# then scripts/package.py's deterministic bundle writer); everything into <out>/ and
+# <out>/SHA256SUMS (sha256 through lib.sh: Node, shasum -a 256 or sha256sum). Layout:
 #   <out>/webgpu/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}
 #   <out>/webgl/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}
 #   <out>/tables/<name>.pinbundle
@@ -240,7 +240,7 @@ if [ "$dry" = 1 ]; then
     eval "f=\$features_$a"
     echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
   done
-  echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz, check_module.sh -> $out"
+  echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz --reorder-functions, check_module.sh -> $out"
   [ "$tables" = 1 ] && echo "== then table builders + scripts/package.py -> $out/tables"
   exit 0
 fi
@@ -269,7 +269,9 @@ for a in $artifacts; do
     khz_die "wasm-bindgen failed for $a (log $log)"
   t2=$(date +%s)
   cp "$raw/pin_web.js" "$raw/pin_web.d.ts" "$out/$a/"
-  "$WO" -Oz --enable-simd --enable-exception-handling --enable-bulk-memory \
+  # Place frequently referenced functions first after size optimisation. This
+  # gives Brotli shorter recurring call indices without changing the public ABI.
+  "$WO" -Oz --reorder-functions --enable-simd --enable-exception-handling --enable-bulk-memory \
     --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     --enable-reference-types --enable-multivalue --strip-debug --strip-producers \
     "$raw/pin_web_bg.wasm" -o "$out/$a/pin_web_bg.wasm" >> "$log" 2>&1 ||
