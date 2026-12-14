@@ -484,6 +484,7 @@ impl TableVisuals {
         dressing::append(&table.manifest, &mut meshes, |id| {
             lamp_of(id).map(|&(_, index)| usize::from(index))
         });
+        dressing::contact_shade(&table.manifest, &meshes, &mut images);
         for f in &table.flippers {
             let p = f.base_position_mm.map(|v| v * 1.0e-3);
             for k in 0..3 {

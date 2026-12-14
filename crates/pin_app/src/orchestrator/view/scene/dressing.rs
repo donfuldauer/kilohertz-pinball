@@ -7,6 +7,8 @@ use pin_core::{TableManifest, schema::parts::PartKind};
 pub(super) mod apron;
 mod cards;
 mod hardware;
+mod occlusion;
+pub(super) use occlusion::contact_shade;
 pub(in super::super) mod motors;
 pub(in super::super) mod period;
 mod rails;
@@ -51,6 +53,7 @@ pub(super) fn append(
     let mut kit = Kit::new(paint);
     kit.apron(model);
     kit.hardware(table);
+    kit.ferrules(out);
     kit.orbit(model);
     match model {
         Model::Circuit => kit.car(),
@@ -66,7 +69,7 @@ pub(super) fn append(
                     && !authored
             }) {
                 let m = &mut mesh.material;
-                m.base_color = [0.07, 0.41, 0.72, 0.30];
+                m.base_color = [0.035, 0.25, 0.43, 0.39];
                 m.transmission = 0.72;
                 m.clearcoat = 0.38;
                 m.clearcoat_roughness = 0.23;
@@ -174,7 +177,7 @@ impl Kit {
     fn rod(&mut self, c: usize, r: f32, a: Point, b: Point) {
         // The truss uses narrow hexagonal stock. Reserve more facets
         // for the larger round feet and hubs.
-        if r <= 2.5 {
+        if r <= 3. {
             self.prism::<6>(c, r, a, b);
         } else {
             self.prism::<10>(c, r, a, b);
@@ -207,8 +210,33 @@ impl Kit {
         self.face(c, &l);
     }
     fn stud(&mut self, x: f32, y: f32, z: f32) {
-        self.rod(STEEL, 4., [x, y, z], [x, y, z + 1.5]);
-        self.block(BLACK, [x, y, z + 1.5], [5., 1., 0.4]);
+        // Rolled edge and shallow chamfer over a black washer. Omit
+        // hidden underside faces; the screw always sits on its base.
+        let ring = |r: f32, h: f32| -> [Point; 8] {
+            std::array::from_fn(|i| {
+                let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                [x + r * c, y + r * s, z + h]
+            })
+        };
+        let a = ring(4.6, 0.);
+        let b = ring(3.3, 1.5);
+        self.face(BLACK, &ring(5.5, 0.15));
+        self.face(STEEL, &b);
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            self.face(STEEL, &[a[i], a[j], b[j], b[i]]);
+        }
+        for (w, d) in [(5.0, 1.2), (1.2, 5.0)] {
+            self.face(
+                BLACK,
+                &[
+                    [x - w / 2., y - d / 2., z + 1.6],
+                    [x + w / 2., y - d / 2., z + 1.6],
+                    [x + w / 2., y + d / 2., z + 1.6],
+                    [x - w / 2., y + d / 2., z + 1.6],
+                ],
+            );
+        }
     }
     fn apron(&mut self, model: Model) {
         // Return behind the lower flippers. The overhang clears the
@@ -336,6 +364,42 @@ impl Kit {
             }
         }
         if deck {
+            // The throat curves into a pair of separate raised tracks.
+            // Fold a shoe over each guide; leave the running surface,
+            // rollover switch and artwork between the walls exposed.
+            for x in [155., 195.] {
+                let sign = if x < 175. { -1. } else { 1. };
+                let edge = x + sign * 3.;
+                self.rod(STEEL, 2., [x, 516., 35.], [x, 558., 35.]);
+                self.block(BLACK, [edge, 535., 32.], [6., 40., 6.]);
+                self.block(IVORY, [edge, 535., 35.], [5., 40., 1.]);
+                self.stud(edge, 523., 36.);
+                self.stud(edge, 547., 36.);
+                // A box girder along the outside of each wire. The
+                // front end rests on the guide, the back on the raised
+                // bridge. Keep a clear 30 mm under the whole span.
+                for w in rails.windows(2) {
+                    let [(a, za), (b, zb)] = [w[0], w[1]];
+                    let base = |z: f32| (z - 18.).max(30.);
+                    self.face(
+                        BLACK,
+                        &[
+                            [edge, a, base(za)],
+                            [edge, b, base(zb)],
+                            [edge, b, zb - 2.],
+                            [edge, a, za - 2.],
+                        ],
+                    );
+                    self.rod(
+                        STEEL,
+                        1.75,
+                        [edge, a, base(za) + 2.],
+                        [edge, b, base(zb) + 2.],
+                    );
+                    self.rod(IVORY, 1.6, [edge, a, za - 2.], [edge, b, zb - 2.]);
+                }
+                self.rod(STEEL, 2.5, [edge, 900., 69.], [edge, 925., 62.]);
+            }
             for x in [250., 465.] {
                 self.rod(STEEL, 2., [x, 775., 66.], [x, 1000., 66.]);
                 for y in [788., 850., 912., 974.] {

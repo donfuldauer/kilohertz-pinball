@@ -16,6 +16,8 @@ enum Print {
     Bat,
     Target,
     Stud,
+    Post,
+    Band,
     Rail,
 }
 
@@ -96,6 +98,15 @@ impl Finishes {
             {
                 Print::Wing
             }
+            "rubber_white" if name.starts_with("visual:posts[") && name.ends_with("#ring") => {
+                p.base_color = [0.014, 0.019, 0.025, 1.0];
+                p.roughness = 0.58;
+                return;
+            }
+            "rubber_white" if name.starts_with("visual:posts[") => Print::Post,
+            "rubber_black" if name.starts_with("visual:flipper:") && name.ends_with("#rubber") => {
+                Print::Band
+            }
             "plastic_white" if name.starts_with("visual:flipper:") => Print::Bat,
             "plastic_white" if name.starts_with("mech:") && name.ends_with(".face") => {
                 Print::Target
@@ -120,6 +131,10 @@ impl Finishes {
             p.roughness = 0.31;
             p.base_color = [1.0; 4];
             p.subsurface = 0.12;
+        }
+        if print == Print::Band {
+            p.roughness = 0.52;
+            p.clearcoat = 0.08;
         }
         m.uvs = uvs;
         if print == Print::Rail {
@@ -196,13 +211,38 @@ impl Finishes {
                     self.accent
                 }
             }
-            Print::Bat => {
-                if b > 0.62 {
-                    self.accent
-                } else if b > 0.44 {
+            Print::Post => {
+                // A turned ferrule, dark compression ring and warm nylon
+                // shoulder. The projecting rubber ring is a separate mesh.
+                let h = (1.0 - y) * 0.5;
+                if (0.30..0.48).contains(&h) || !(0.05..0.95).contains(&h) {
                     INK
-                } else if a < 0.45 && b < 0.25 {
-                    self.trim
+                } else if (0.12..0.27).contains(&h) || (0.50..0.73).contains(&h) {
+                    self.accent
+                } else if h > 0.87 {
+                    SILVER
+                } else {
+                    IVORY
+                }
+            }
+            Print::Band => {
+                // Raking bands on the exposed tyre, in the local frame
+                // of the flipper so both the raised and resting bat read.
+                if b > 0.84 {
+                    [59, 10, 11]
+                } else if b < 0.24 {
+                    [241, 59, 36]
+                } else {
+                    [197, 24, 14]
+                }
+            }
+            Print::Bat => {
+                // Quiet ivory moulding with a narrow, debossed centre rib.
+                // Avoid another bright striped patch over the inlane art.
+                if b > 0.87 {
+                    SILVER
+                } else if a + b * 1.4 < 0.50 && b < 0.10 {
+                    [211, 202, 180]
                 } else {
                     IVORY
                 }
@@ -228,7 +268,7 @@ impl Finishes {
             Print::Rail => {
                 // Brushed strip at the base, two specular bands across
                 // the vertical span. The BRDF adds moving reflections.
-                let v = (185.0 - 50.0 * y + 95.0 * (1.0 - (y + 0.26).abs() * 7.0).max(0.0)
+                let v = (168.0 - 59.0 * y + 95.0 * (1.0 - (y + 0.26).abs() * 7.0).max(0.0)
                     - 110.0 * (1.0 - (y - 0.12).abs() * 5.0).max(0.0))
                     as u8;
                 [v.saturating_sub(12), v, v.saturating_add(19)]
@@ -262,7 +302,10 @@ fn project(points: &[[f32; 3]], print: Print) -> Option<Vec<[f32; 2]>> {
     }
     let [u, v] = axis;
     let coords = |[x, y, z]: [f32; 3]| {
-        let across = if matches!(print, Print::Rail | Print::Target) {
+        let across = if matches!(
+            print,
+            Print::Rail | Print::Target | Print::Band | Print::Post
+        ) {
             z
         } else {
             y * u - x * v
@@ -307,7 +350,8 @@ fn project(points: &[[f32; 3]], print: Print) -> Option<Vec<[f32; 2]>> {
 fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
     // Profile offsets in units of the 2.5 mm radius and texture V. Map
     // across the bright and dark bands of the same satin steel texture.
-    const SECTION: [(f32, f32, f32); 7] = [
+    const SECTION: [(f32, f32, f32); 9] = [
+        (-1.0, -1.5, 0.98),
         (-1.0, 0.0, 0.10),
         (-0.866, 0.5, 0.35),
         (-0.5, 0.866, 0.62),
@@ -315,6 +359,7 @@ fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
         (0.5, 0.866, 0.48),
         (0.866, 0.5, 0.36),
         (1.0, 0.0, 0.15),
+        (1.0, -1.5, 0.98),
     ];
     let n = m.positions.len();
     if !n.is_multiple_of(4) || n / 4 > *remaining {
@@ -342,12 +387,44 @@ fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
                     y + 0.0025 * ny,
                     z + 0.0025 * (height - 1.0),
                 ]);
-                m.normals.push([nx, ny, height]);
+                m.normals.push([nx, ny, height.max(0.)]);
                 m.uvs.push([0.5, v]);
             }
             if j > 0 {
                 let k = start + 2 * (j as u32 - 1);
                 m.indices.extend([k, k + 1, k + 2, k + 2, k + 1, k + 3]);
+            }
+        }
+        // A shadowed mounting channel where the metal enters the wood.
+        // Keep the flush skirt clear of the ends of the lane. Lower
+        // rails only, never span a transfer window or a raised wireform.
+        if low_a[2] == 0. && low_b[2] == 0. && length > 0.012 && m.name.starts_with("visual:walls[")
+        {
+            for hand in [-1., 1.] {
+                let start = m.positions.len() as u32;
+                for (w, h, v) in [
+                    (0., 0.0014, 0.95),
+                    (0.002, 0.0014, 0.95),
+                    (0.003, 0.0003, 0.35),
+                ] {
+                    for [x, y, _] in [a, b] {
+                        m.positions.push([
+                            x - dy / length * w * hand,
+                            y + dx / length * w * hand,
+                            h,
+                        ]);
+                        m.normals.push([0., 0., 1.]);
+                        m.uvs.push([0.5, v]);
+                    }
+                }
+                for k in [start, start + 2] {
+                    for mut tri in [[k, k + 1, k + 2], [k + 2, k + 1, k + 3]] {
+                        if hand < 0. {
+                            tri.reverse();
+                        }
+                        m.indices.extend(tri);
+                    }
+                }
             }
         }
         *remaining -= 1;

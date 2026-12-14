@@ -111,3 +111,59 @@ impl Kit {
         self.rod(AMBER, 4.6, [x, y, 36.1], [x, y, 38.]);
     }
 }
+
+impl Kit {
+    // Flush retaining lip around the generated lenses. The inside edge
+    // lies outside the full extent of both the arrow and disc cutouts.
+    // The emitter stays on the original switched insert, never its bezel.
+    pub(super) fn ferrules(&mut self, meshes: &[VisualMesh]) {
+        for m in meshes
+            .iter()
+            .filter(|m| {
+                m.name.starts_with("inserts[")
+                    && m.lamp.is_some()
+                    && m.model == IDENTITY
+                    && !m.is_textured()
+                    && matches!(m.positions.len(), 7 | 48)
+            })
+            .take(8)
+        {
+            let mut lo = [f32::MAX; 2];
+            let mut hi = [f32::MIN; 2];
+            for p in &m.positions {
+                for i in 0..2 {
+                    lo[i] = lo[i].min(p[i] * 1000.);
+                    hi[i] = hi[i].max(p[i] * 1000.);
+                }
+            }
+            let x = (lo[0] + hi[0]) * 0.5;
+            let y = (lo[1] + hi[1]) * 0.5;
+            let r = (hi[1] - lo[1]) * 0.5 + 0.4;
+            if !(8.0..12.0).contains(&r)
+                || !(16.0..461.0).contains(&x)
+                || !(251.0..1054.0).contains(&y)
+                || m.positions.iter().any(|p| {
+                    (p[2] - 0.0001).abs() > 1e-6 || (p[0] * 1000. - x).hypot(p[1] * 1000. - y) > r
+                })
+            {
+                continue;
+            }
+            let point = |i: usize, outer: bool| {
+                let (s, c) = (i as f32 * std::f32::consts::TAU / 16.).sin_cos();
+                let d = if outer { r + 1.7 } else { r };
+                [x + c * d, y + s * d, if outer { 0.13 } else { 0.65 }]
+            };
+            for i in 0..16 {
+                self.face(
+                    STEEL,
+                    &[
+                        point(i, false),
+                        point(i, true),
+                        point(i + 1, true),
+                        point(i + 1, false),
+                    ],
+                );
+            }
+        }
+    }
+}
