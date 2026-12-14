@@ -15,7 +15,7 @@ Counts:
 - Open queue lines: 15
 - Resolved queue lines: 14
 - Decision entries: 1276
-- Run-log rows: 1507
+- Run-log rows: 1509
 
 ## 2. Blocked and open items
 
@@ -1481,6 +1481,8 @@ Mentions of D33 in the run log, queue and decisions:
 | 14-tables | #117 KP-036 | Implementer | Sonnet 5.5 (T1) | 1 | done | validator clean (0 warnings, no REQ-VIS-001/REQ-CAB-005/CAB-008 finding; no part styles needed); Gate A1 1000 games/profile pass (0 stuck/endless/escaped/non-finite, 22/22 switches, p99.9 58.5/60.5/65.3 µs, median ball 20586 ms); replay fixture 25097c21c2c3adc1 (equal); grey-box bundle state_hash 1ca6bdbb2f9576fe before = after, 10/10 replays equal; windowed smoke on lavapipe ~1098 frames, no `cabinet:` warning | routed by work-classifier (T1); request outside owned paths: crates/pin_app/tests/support/mod.rs COPIED list may need cabinet.toml (default preset equals it, tests pass without) |
 
 | 14-tables | #118 KP-037 | Fixer | Opus 5.5 (T2) | 2 | done (one item open) | closed top + rules-driven orbit gate: 100 % exits and 0 findings on Expert seeds 1, 2, 3; Gate A2 dry run 26 PASS / A2.3b FAIL (deferred to #119); windowed 1201 frames; only camera_impl_replay Apex failed (0.2047 on a drain re-target) | fix paths: tables/apex_circuit/*, crates/pin_app/tests/apex_*, apex_support/flow.rs, Apex goldens; follow-up #456 KP-195 filed |
+
+| 15-acceptance | #474 | work-classifier | Codex | 1 | routed | Main Gate A3 run 49332763779 restored stale evidence in target/gate_a3_partial for Sky Deck and target/gate_a3 for play. | P4 routine T2, REQ-GATE-001. Isolate cached builds and preserve refusal of prior evidence. |
 
 ## 6. Phase 8 checklist
 
