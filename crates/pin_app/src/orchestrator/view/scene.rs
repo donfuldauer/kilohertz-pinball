@@ -31,7 +31,7 @@ use crate::orchestrator::hud::HudOverlay;
 use crate::orchestrator::table::{
     DisplayCommand, FlipperOutline, ValidatedTable, load_cabinet, table_lines,
 };
-use cabinet::{CabinetMotion, CabinetPart, LIT_BUTTON_EMISSIVE, part_of, translated};
+use cabinet::{CabinetMotion, CabinetPart, LIT_BUTTON_EMISSIVE, translated};
 use pin_assets::{IdKind, ImageData};
 use pin_core::LampId;
 use pin_core::input::CabinetInput;
@@ -951,6 +951,9 @@ fn cabinet_draws(
         {
             cabinet::action_socket(detail.get_or_insert_with(|| m.clone()), mount);
         }
+        if mount.is_some() && m.name == "cabinet.button.action" {
+            cabinet::action_lens(detail.get_or_insert_with(|| m.clone()));
+        }
         let m = detail.as_ref().unwrap_or(m);
         let (mesh, uv) = match upload_visual_mesh(pbr, m, true) {
             Ok(x) => x,
@@ -964,11 +967,7 @@ fn cabinet_draws(
         } else {
             None
         };
-        let (part, axis, _) = part_of(&m.name);
-        let (model, axis) = match (part, mount.as_ref()) {
-            (CabinetPart::ActionButton, Some(mount)) => (mount, transform_dir(mount, axis)),
-            _ => (&m.model, axis),
-        };
+        let (model, part, axis) = cabinet::node_mount(m, mount.as_ref());
         let mut material = m.material;
         // The stock stainless hand rest is polished brighter than the
         // side channels. Preserve custom tints, wood and authored GLBs.

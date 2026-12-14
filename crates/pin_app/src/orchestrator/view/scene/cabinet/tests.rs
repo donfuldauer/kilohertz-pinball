@@ -842,3 +842,108 @@ fn stock_fittings_have_outward_faces_and_leave_live_displays_clear() {
         assert!(meshes.iter().all(|m| fittings::fit(m, &g).is_none()));
     }
 }
+
+#[test]
+fn stock_action_button_faces_up_and_presses_down_on_every_bar() {
+    use super::super::transform_dir;
+    use crate::orchestrator::view::{CameraPreset, CameraRig};
+    use pin_render::pbr::math::mul;
+    for id in preset_ids() {
+        let mut g = preset(id);
+        let mut meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let mount = action_mount(true, &meshes, Some(&g)).unwrap();
+        assert!(action_mount(false, &meshes, Some(&g)).is_none());
+        let rest = CabinetMotion::default();
+        let pressed = CabinetMotion {
+            action: true,
+            ..rest
+        };
+        let mut checked = 0;
+        for m in &meshes {
+            let (model, part, axis) = node_mount(m, Some(&mount));
+            let original = node_mount(m, None);
+            if part != CabinetPart::ActionButton {
+                assert_eq!((model, part, axis), original);
+                assert_eq!(pressed.offset_m(part), 0.);
+                continue;
+            }
+            checked += 1;
+            assert_eq!(original.2, [0., 1., 0.]);
+            assert_eq!(axis, [0., 0., -1.]);
+            let center = transform_point(model, [0.; 3]);
+            assert_eq!(center[0], 0.);
+            assert!((center[1] * 2000. - g.body.lockdown_bar.depth).abs() < 0.001);
+            assert!((center[2] * 1000. - g.lockdown_bar_top_height_mm() as f32).abs() < 0.001);
+            let down = translated(model, axis, pressed.offset_m(part));
+            assert_eq!(pressed.emission(part), 1.);
+            assert_eq!(rest.emission(part), 0.);
+            assert_eq!(translated(model, axis, rest.offset_m(part)), *model);
+            let mut lens = m.clone();
+            action_lens(&mut lens);
+            assert_eq!(lens.material.base_color, m.material.base_color);
+            assert!(lens.material.clearcoat > 0. && lens.material.roughness < m.material.roughness);
+            let m = &lens;
+            let mut cap = 0;
+            for (&p, &normal) in m.positions.iter().zip(&m.normals) {
+                let up = transform_point(model, p);
+                let pushed = transform_point(&down, p);
+                assert_eq!(&up[..2], &pushed[..2]);
+                assert!((up[2] - pushed[2] - 0.004).abs() < 1e-6);
+                if transform_dir(model, normal)[2] > 0.999 && up[2] - center[2] > 0.015 {
+                    assert!((up[2] - center[2] - 0.016).abs() < 1e-6);
+                    cap += 1;
+                }
+            }
+            assert!(cap >= 16);
+            let frame = MachineFrame::from_table(
+                glass_plan(&g),
+                playfield_attitude(&g).pitch_deg() as f32,
+                &g,
+            );
+            for preset in [
+                CameraPreset::Standard,
+                CameraPreset::ClosePlayfield,
+                CameraPreset::LeftThreeQuarter,
+                CameraPreset::FullMachine,
+            ] {
+                let cam = CameraRig::static_camera(&frame, preset, 16. / 9.);
+                let vp = mul(&cam.view_proj(), &room_from_cabinet(&g));
+                for at in [model, &down] {
+                    let p = transform_point(at, [0., -0.016, 0.]);
+                    let clip =
+                        |r: usize| vp[0][r] * p[0] + vp[1][r] * p[1] + vp[2][r] * p[2] + vp[3][r];
+                    assert!(
+                        clip(0).abs().max(clip(1).abs()) < clip(3),
+                        "{id} {preset:?} center cropped"
+                    );
+                }
+            }
+        }
+        assert_eq!(checked, 1);
+        let mut rings = 0;
+        for m in &mut meshes {
+            let before = m.positions.len();
+            action_socket(m, &mount);
+            let added = &m.positions[before..];
+            if !added.is_empty() {
+                rings += 1;
+                for [x, y, z] in added {
+                    let radius = (x * x + (y - mount[3][1]).powi(2)).sqrt();
+                    assert!((0.0159..0.0251).contains(&radius));
+                    assert!(*z < mount[3][2] + 0.008);
+                }
+            }
+        }
+        assert_eq!(rings, 2);
+        g.controls.action_button[1] = 0.;
+        assert!(action_mount(true, &meshes, Some(&g)).is_none());
+        meshes.retain(|m| m.name != "cabinet.button.action");
+        assert!(action_mount(true, &meshes, Some(&preset(id))).is_none());
+    }
+}

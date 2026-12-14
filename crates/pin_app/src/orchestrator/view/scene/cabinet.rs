@@ -610,7 +610,7 @@ pub(super) fn action_mount(
         return None;
     }
     // Proper quarter turn about X maps the -Y cap normal to +Z and
-    // the +Y travel to -Z. Keep the moving part's original local mesh.
+    // the +Y travel to -Z. Preserve the local axes of the moving part.
     Some([
         [1., 0., 0., 0.],
         [0., 0., -1., 0.],
@@ -624,6 +624,20 @@ pub(super) fn action_mount(
     ])
 }
 
+/// Rest pose and press direction in cabinet space, before the room transform.
+pub(super) fn node_mount<'a>(
+    m: &'a VisualMesh,
+    mount: Option<&'a Mat4>,
+) -> (&'a Mat4, CabinetPart, [f32; 3]) {
+    let (part, axis, _) = part_of(&m.name);
+    match (part, mount) {
+        (CabinetPart::ActionButton, Some(mount)) => {
+            (mount, part, super::transform_dir(mount, axis))
+        }
+        _ => (&m.model, part, axis),
+    }
+}
+
 /// Reuse two fixed stock draws for the collar. The skirt follows the
 /// rounded hand rest down on both sides. A 32 mm bore clears the 30 mm
 /// cap over its entire 4 mm stroke. No dependency on shadows or quality.
@@ -633,20 +647,74 @@ pub(super) fn action_socket(m: &mut VisualMesh, mount: &Mat4) {
         "cabinet.lockdown_bar" => &[
             (-0.011, 0.025),
             (0.002, 0.025),
-            (0.005, 0.023),
-            (0.005, 0.020),
+            (0.004, 0.024),
+            (0.005, 0.0228),
+            (0.005, 0.0221),
+            (0.0042, 0.0216),
+            (0.0042, 0.0208),
         ],
         "cabinet.backbox.grilles" => &[
             (-0.003, 0.021),
             (0.005, 0.021),
-            (0.007, 0.019),
-            (0.007, 0.016),
-            (0.004, 0.016),
+            (0.0065, 0.0198),
+            (0.0065, 0.0188),
+            (0.0055, 0.0183),
+            (0.0055, 0.0178),
+            (0.007, 0.017),
+            (0.007, 0.0165),
+            (0.0065, 0.016),
+            (0.001, 0.016),
         ],
         _ => return,
     };
     super::legs::spindle(m, at, 0., profile, 32);
     m.uvs.clear();
+}
+
+/// A turned 30 mm red lens with a shallow crown, mould release groove
+/// and rounded skirt. Share each ring's normals across segments so the
+/// gloss moves smoothly as the camera passes over the button.
+pub(super) fn action_lens(m: &mut VisualMesh) {
+    const STEPS: u32 = 40;
+    // Height and radius (mm), then the radial component of the unit normal.
+    // After remount the outermost point is still 16 mm above the bar.
+    const PROFILE: &[(f32, f32, f32)] = &[
+        (0., 15., 1.),
+        (11., 15., 1.),
+        (12.6, 14.7, 0.91),
+        (13.9, 13.7, 0.62),
+        (14.4, 12.7, 0.2),
+        (14.4, 12.2, -0.26),
+        (14., 11.8, -0.45),
+        (14.5, 11.3, 0.57),
+        (15.2, 9., 0.2),
+        (15.7, 6., 0.11),
+        (16., 3., 0.),
+    ];
+    m.positions.clear();
+    m.normals.clear();
+    m.uvs.clear();
+    m.indices.clear();
+    m.material.roughness = 0.21;
+    m.material.clearcoat = 0.8;
+    m.material.clearcoat_roughness = 0.15;
+    m.material.subsurface = 0.1;
+    for (k, &(h, r, slope)) in PROFILE.iter().enumerate() {
+        for j in 0..STEPS {
+            let (s, c) = (std::f32::consts::TAU * j as f32 / STEPS as f32).sin_cos();
+            m.positions.push([c * r * 0.001, -h * 0.001, s * r * 0.001]);
+            m.normals
+                .push([c * slope, -(1. - slope * slope).sqrt(), s * slope]);
+            let i = k as u32 * STEPS + j;
+            let next = k as u32 * STEPS + (j + 1) % STEPS;
+            if k + 1 < PROFILE.len() {
+                m.indices
+                    .extend([i, next, next + STEPS, i, next + STEPS, i + STEPS]);
+            } else if j > 0 && j + 1 < STEPS {
+                m.indices.extend([i - j, i, next]);
+            }
+        }
+    }
 }
 
 #[cfg(test)]
