@@ -31,12 +31,15 @@ impl Kit {
     // The XL bay has its own full-height return hood. Keep the feed
     // (55,210), the lane opto and the entire rolling path clear beneath it.
     fn xl_return(&mut self) {
+        // Leave a 5 mm strip of exposed flange between the paint ending
+        // at y=157 and the 4 mm rolled edge. This separates the finishes
+        // in distant views and keeps 3.3 mm clear of the XL feed sphere.
         let outline = [
             [3., 82.],
             [131., 55.],
             [131., 153.],
-            [115., 165.],
-            [25., 165.],
+            [115., 167.],
+            [25., 167.],
             [3., 145.],
         ];
         self.slab(BLACK, 84., 4., &outline);
@@ -49,7 +52,7 @@ impl Kit {
         for x in [26., 112.] {
             self.stud(x, 92., 89.);
         }
-        self.rod(STEEL, 2., [26., 162., 88.], [114., 162., 88.]);
+        self.rod(STEEL, 2., [26., 164., 88.], [114., 164., 88.]);
         self.arrows(69., 99., 89., 2.);
     }
 
@@ -150,6 +153,12 @@ mod tests {
             (80.81, 132.18, 84.),
         ] {
             assert!(under_roof(&kit, x, y, z));
+        }
+        // The entire rolled edge sits over the flange. Preserve the full
+        // feed clearance across its width, including both bevels.
+        for x in [26., 55., 90., 114.] {
+            assert!(under_roof(&kit, x, 166., 84.));
+            assert!(!under_roof(&kit, x, 170., 84.));
         }
         // Seed 6 period 265 t8909 stays in play. Leave both inlanes,
         // shooter and the full XL feed (centre y210, r39.7) uncovered.
