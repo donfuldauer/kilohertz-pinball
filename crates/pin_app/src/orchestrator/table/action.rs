@@ -33,7 +33,7 @@ pub struct ActionLed {
 struct Cap {
     schema_version: u32,
     color: String,
-    led: Option<Led>,
+    led: Option<toml::Table>,
 }
 
 #[derive(Deserialize)]
@@ -41,7 +41,7 @@ struct Cap {
 struct Led {
     lamp: String,
     color: String,
-    intensity: f32,
+    intensity: f64,
 }
 
 fn rgb(field: &str, value: &str) -> Result<[u8; 3], String> {
@@ -61,7 +61,10 @@ fn parse(bytes: &[u8], lamp_slot: impl FnOnce(&str) -> Option<usize>) -> Result<
         return Err("schema_version must be 1".into());
     }
     let color = rgb("color", &cap.color)?;
-    let led = if let Some(led) = cap.led {
+    let led = if let Some(fields) = cap.led {
+        // Serde also accepts positional arrays for derived structs. Require
+        // a named table before decoding the fields, and check before rounding.
+        let led: Led = fields.try_into().map_err(|e| format!("led: {e}"))?;
         if led.lamp.trim().is_empty() || led.lamp.len() > 128 {
             return Err("led.lamp must name a table lamp (1 to 128 bytes)".into());
         }
@@ -79,7 +82,7 @@ fn parse(bytes: &[u8], lamp_slot: impl FnOnce(&str) -> Option<usize>) -> Result<
         Some(ActionLed {
             lamp,
             color: rgb("led.color", &led.color)?,
-            intensity: led.intensity,
+            intensity: led.intensity as f32,
         })
     } else {
         None
@@ -234,6 +237,7 @@ mod tests {
             ("2.0", "inf"),
             ("2.0", "-0.01"),
             ("2.0", "8.01"),
+            ("2.0", "8.00000001"),
             ("2.0", "'2'"),
             ("2.0", "2.0\nunknown = 1"),
             ("[led]", "hidden = 1\n[led]"),
@@ -242,6 +246,8 @@ mod tests {
             let text = LIT.replace(from, to);
             assert!(parse(text.as_bytes(), |_| Some(5)).is_err(), "{text}");
         }
+        let positional = format!("{CAP}led = ['blink_lamp', '#fd3001', 2.0]");
+        assert!(parse(positional.as_bytes(), |_| Some(1)).is_err());
         assert!(parse(LIT.as_bytes(), |_| Some(MAX_LAMPS)).is_err());
         for level in ["0.0", "8.0"] {
             let text = LIT.replace("2.0", level);
