@@ -799,6 +799,7 @@ fn req_vis_004_visual_checklist_images() {
     let f = frame(&cam, &lights, &draws, dim);
     let (x0, x1) = (SIZE / 2 - 16, SIZE / 2 + 16);
     let mut means = Vec::new();
+    let mut flat_corner = None;
     for (name, id) in ["a_flat", "b_tilt_plus_x", "c_tilt_minus_x", "d_dome"]
         .into_iter()
         .zip(&ids)
@@ -807,6 +808,9 @@ fn req_vis_004_visual_checklist_images() {
         assert!(img.pixels.iter().flatten().all(|v| v.is_finite()), "{name}");
         save(&img, &format!("kp014_quad_{name}.png"), 1.2);
         means.push(img.region_mean(x0, x0, x1, x1)[0]);
+        if name == "a_flat" {
+            flat_corner = Some(img.region_mean(6, 6, 10, 10)[0]);
+        }
         if name == "d_dome" {
             // The dome spans the middle 7/8 of the quad (the quad is about
             // 90 px wide): compare its +x and −x sides on the centre rows.
@@ -816,7 +820,7 @@ fn req_vis_004_visual_checklist_images() {
             assert!(right > 1.3 * left, "dome lit side {right} vs {left}");
             // Outside the bump (quad corner, UV < 0.08) the flat result.
             let corner = img.region_mean(6, 6, 10, 10)[0];
-            let flat_corner = means[0];
+            let flat_corner = flat_corner.unwrap();
             assert!((corner - flat_corner).abs() <= 0.03 * flat_corner);
             // No black texel inside the quad: at least half the ambient
             // (albedo 0.8 × environment 0.05) everywhere, shadowed side

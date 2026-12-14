@@ -174,6 +174,12 @@ pub(crate) fn decode_normal_texel(rgb: [u8; 3], normal_scale: f32) -> [f32; 3] {
         axis(rgb[1], -1.0) * normal_scale,
         axis(rgb[2], 0.0),
     ];
+    let largest = v[0].abs().max(v[1].abs());
+    let v = if largest > 1e18 {
+        v.map(|x| x / largest)
+    } else {
+        v
+    };
     let len = (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt();
     if len >= 1e-6 {
         [v[0] / len, v[1] / len, v[2] / len]
@@ -268,7 +274,7 @@ fn downsample(prev: &MipLevel, srgb: bool, decode: &[f64; 256]) -> MipLevel {
     let (cw, ch) = ((w / 2).max(1), (h / 2).max(1));
     let tx = axis_taps(w, cw);
     let ty = axis_taps(h, ch);
-    let norm = 1.0 / (f64::from(w) * f64::from(h));
+    let area = f64::from(w) * f64::from(h);
     let mut out = Vec::with_capacity(cw as usize * ch as usize * 4);
     for ry in &ty {
         for rx in &tx {
@@ -296,7 +302,9 @@ fn downsample(prev: &MipLevel, srgb: bool, decode: &[f64; 256]) -> MipLevel {
                 }
             }
             for (c, s) in sum.iter().enumerate() {
-                let mean = s * norm;
+                // Byte-weight sums fit exactly in binary64 (<= 255 * 16384²).
+                // Dividing directly preserves ties at half a byte.
+                let mean = s / area;
                 out.push(if srgb && c < 3 {
                     to_byte(linear_to_srgb(mean) * 255.0)
                 } else {
@@ -364,6 +372,30 @@ pub fn generate_mips(
 #[cfg(test)]
 mod tests {
     //! `generate_mips` (REQ-VIS-003, REQ-CAB-002; #93 acceptance 7e).
+
+    #[test]
+    fn review497_linear_channels_round_half_up() {
+        for h in [3, 49] {
+            let data = [1, 3, 255, 1, 0, 0, 0, 0].repeat(h);
+            let linear = generate_mips(&data, 2, h as u32, false).unwrap();
+            let color = generate_mips(&data, 2, h as u32, true).unwrap();
+            for px in linear[1].rgba8.chunks_exact(4) {
+                assert_eq!(px, [1, 2, 128, 1]);
+            }
+            for px in color[1].rgba8.chunks_exact(4) {
+                assert_eq!(px[3], 1);
+            }
+        }
+    }
+    #[test]
+    fn review497_normal_at_huge_scale() {
+        for scale in [1e20, f32::MAX] {
+            let [x, y, z] = decode_normal_texel([255, 128, 255], scale);
+            assert_eq!([x, y], [1., 0.]);
+            assert!((0.0..1e-18).contains(&z));
+        }
+    }
+
     use super::*;
     use proptest::prelude::*;
 

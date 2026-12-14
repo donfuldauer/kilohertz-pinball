@@ -440,3 +440,32 @@ proptest! {
         prop_assert!(sphere_key_occlusion(c1, up, l, &ball) <= sphere_key_occlusion(c0, up, l, &ball) + 1e-6);
     }
 }
+
+#[test]
+fn review497_small_key_and_invalid_sphere_prefix() {
+    let light = KeyLight {
+        direction: [0., 0., -1e-13],
+        color: [1.; 3],
+        irradiance: 1.,
+        center: [0.; 3],
+        radius: 1.,
+    };
+    let l = light.to_light();
+    assert_eq!(l, Some([0., 0., 1.]));
+    assert!(fit_light_frame(&light, None, 1024).is_some());
+    let mut spheres = vec![
+        ShadowSphere {
+            center: [0.; 3],
+            radius: 0.
+        };
+        MAX_SHADOW_SPHERES
+    ];
+    spheres.push(ShadowSphere {
+        center: [0., 0., 1.],
+        radius: 1.,
+    });
+    assert_eq!(
+        contact_visibility([0.; 3], [0., 0., 1.], l, &spheres, 0.5),
+        (0.5, 0.5)
+    );
+}

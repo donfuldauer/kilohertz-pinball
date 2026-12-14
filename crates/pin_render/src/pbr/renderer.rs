@@ -1385,7 +1385,7 @@ impl PbrRenderer {
     }
 
     /// Sets the balls that cast analytic contact shadows (REQ-VIS-004:
-    /// "the ball casts a visible contact shadow"); only the first
+    /// "the ball casts a visible contact shadow"); only the first valid
     /// [`MAX_SHADOW_SPHERES`](super::MAX_SHADOW_SPHERES) are used, and
     /// spheres with a non-finite centre or a radius that is not finite and
     /// positive are skipped. Active only when shadows are enabled with

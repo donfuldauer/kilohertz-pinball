@@ -521,19 +521,22 @@ fn shade_surface(
             // Both terms disappear smoothly at the contact cutoff. Emission
             // and the explicitly shadowed key are added independently below.
             let visible = 1.0 - clamp(amb_occ, 0.0, 1.0);
-            color *= mix(1.0, visible, strength);
-            contact_ambient *= mix(1.0, visible * visible * visible, strength);
+            var local = visible;
+            var ambient = visible * visible * visible;
             if (cabinet) {
                 // The cabinet's broad strip lights illuminate both the
                 // lacquer and the adjacent field it reflects. Approximate
                 // the loss of this local fill by the visibility of both
                 // legs of the bounce. For the key, bound the penumbra
                 // instead of multiplying overlapping shadow terms.
-                let fill = mix(1.0, visible * visible, strength);
-                color *= fill;
-                contact_ambient *= fill;
-                key_vis = min(key_vis, fill);
+                let fill = visible * visible;
+                local *= fill;
+                ambient *= fill;
+                key_vis = min(key_vis, mix(1.0, fill, strength));
             }
+            // Strength bounds total attenuation, including the bounce.
+            color *= mix(1.0, local, strength);
+            contact_ambient *= mix(1.0, ambient, strength);
         }
         if (key_on) {
             // Map and analytic visibility combine with min, not a product.
@@ -672,7 +675,9 @@ fn decode_normal(c: vec3<f32>, normal_scale: f32) -> vec3<f32> {
     d = select(d, vec2<f32>(0.0), abs(d) < vec2<f32>(1.0 / 64.0));
     let xy = clamp(d / 127.0, vec2<f32>(-1.0), vec2<f32>(1.0)) * normal_scale;
     let z = clamp((c.z * 255.0 - 128.0) / 127.0, 0.0, 1.0);
-    let v = vec3<f32>(xy, z);
+    // Avoid squaring components above sqrt(f32::MAX) in length().
+    let largest = max(abs(xy.x), abs(xy.y));
+    let v = vec3<f32>(xy, z) / select(1.0, largest, largest > 1e18);
     let len = length(v);
     return select(vec3<f32>(0.0, 0.0, 1.0), v / len, len >= 1e-6);
 }

@@ -180,9 +180,10 @@ pub(crate) const FORWARD_GL_SOURCE: &str = concat!(
 /// `(name, WGSL source)` of every shader module, each complete on its own
 /// (for naga validation and translation).
 pub fn shader_sources() -> &'static [(&'static str, &'static str)] {
-    static SOURCES: [(&str, &str); 3] = [
+    static SOURCES: [(&str, &str); 4] = [
         ("pbr_brdf", BRDF_SOURCE),
         ("pbr_forward", FORWARD_SOURCE),
+        ("pbr_forward_gl", FORWARD_GL_SOURCE),
         ("pbr_shadow", shadow_gpu::SHADOW_SOURCE),
     ];
     &SOURCES
