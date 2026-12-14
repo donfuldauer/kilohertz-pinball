@@ -853,13 +853,16 @@ const fn room_def(
 /// distance (and lateral and vertical position) is not stored: the fit
 /// solver derives it per machine and aspect from the keep-set.
 const PRESET_DEFS: [PresetDef; 12] = [
+    // Wider glass-to-backbox coverage lets the eye sit closer to player
+    // height. The centre ray can be shallower while the bottom of the
+    // frame still looks over the lockdown bar (the rim solver remains active).
     room_def(
         0.0,
         24.0,
-        59.0,
+        72.0,
         KeepSet::PlayfieldBackbox,
         Align::Centre,
-        Some(16.5),
+        Some(27.5),
     ),
     room_def(
         0.0,
