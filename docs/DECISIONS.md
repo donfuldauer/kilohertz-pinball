@@ -18733,3 +18733,37 @@ images. Under D8 the release dry run tests the benchmark scripts with fixed inpu
 Hardware measurements remain in the human queue. The standalone browser tooling
 uses the built site locally and stays outside the shipped page and its download
 budget. No new browser engine build is needed for the script tests.
+
+## 2026-12-14 — Judge the cabinet and the playable view separately (#472)
+
+**Decision.** The owner's review of Sky Deck at 4K exposed gaps in the visual
+requirements. Amend REQ-VIEW-001, REQ-VIEW-004, REQ-VIS-004 and REQ-GATE-002.
+Keep Standard as the whole playfield and backbox view, Full Machine as the check
+for legs and floor contact, and Close Playfield as the first landscape game view.
+Apply F.4a to shared presentation changes. Preserve explicit settings, camera
+margins, collision checks, the F.4 matrix and the performance target in REQ-VIS-005.
+
+**Evidence.** At revision `8865b33a`, the High Sky Deck captures from Vulkan on
+llvmpipe used tick 16933 and reported state hash `c7a05debc11b6451`. The 3840×2160
+Standard image showed a sharply bounded dark shape extending to the right across
+regularly striped boards. The dark joint below the speaker panel gave little
+indication of how the backbox was mounted. In the 1920×1080 Close Playfield view
+the lettering was distinct, yet the thin guide edges and the upper runway competed
+with printed lines. At 3840×2160 in that same player view, the pivot screws and
+individual guide rods resolved, but the sling edges still blended into the blue
+printing and the runway edge gave little indication of its height. These captures
+cannot establish how the running game selects its camera or places its overlays.
+
+**Rationale.** The reference photographs included a full cabinet, close views of
+raised metal guides and plastic assemblies, and older peg and reel machines. Visible
+edge thickness, fasteners, overlapping surfaces and local shadows distinguish an
+actual guide from its printed outline. Those cues vary with the machine's era.
+The photographs inform the physical checks without supplying artwork. A contrast
+statistic can pass on busy printing alone. A tighter crop can hide a missing joint.
+Use matched source images, a side view and a live return shot to expose these faults.
+
+**Alternatives.** Enlarging the playfield in Standard by cropping the backbox
+would lose the showcase view. Adding a global brightness or screen-coverage target
+would reward some themes and camera angles without demonstrating readable play.
+Retain automatic geometry and image checks as prerequisites. Record the separate
+visual findings and any missing hardware evidence before owner sign-off.

@@ -844,8 +844,10 @@ Appendix F the table-design and visual rules these requirements point to.
 
 ### 7.1 The machine in 3D (`VIEW`)
 
-- **REQ-VIEW-001** In single-window mode Standard presents one perspective 3D scene of
-  the whole pinball machine, seen from the player's position: the cabinet on its legs, the
+- **REQ-VIEW-001** In single-window mode the cabinet, playfield and backbox occupy one
+  perspective 3D scene. Standard shows the whole playfield and backbox from the front. Use
+  Full Machine to inspect the legs and floor contact, and Close Playfield to judge play
+  on a fresh landscape game (REQ-CAM-001). The scene includes the cabinet on its legs, the
   playfield inside the cabinet at the attitude its legs give it (REQ-CAB-008) under the glass, and
   the backbox standing on the rear of the cabinet with the backglass (translite) in its upper part
   and the score display (DMD or LCD, §4 Subphase 5.3) in the speaker panel below it. Its size and
@@ -866,6 +868,10 @@ Appendix F the table-design and visual rules these requirements point to.
   Check floor contact at each visible foot and shadows under the cabinet in Full Machine and
   both three-quarter views. No camera shows an empty black void. In Standard and Close Playfield,
   glass reflections leave the ball, lane markings and shot cues legible down the centre (F.4).
+  In a camera change the cast shadow stays anchored to the machine. Check for contact
+  at the feet, light from visible fixtures on adjacent surfaces and visible floor detail
+  in the shadow. Check for distracting repeated grain patterns, detached shadows and
+  bands of glare that can be mistaken for playable lanes.
 - **REQ-VIEW-006** The in-game menu of Subphase 4.4 (`Esc` or the controller Menu button) and its
   `config.toml` are live in the app: the overlay opens over the running game, and settings
   (display, camera, quality, input) apply and persist. From the menu on desktop and web, a
@@ -986,7 +992,10 @@ Appendix F the table-design and visual rules these requirements point to.
   playfield (the ball casts a visible contact shadow), GI lamps along the playfield edges and
   under plastics, flashers that light their surroundings and bloom, inserts that light the ball,
   and distinct materials for chrome and brushed steel, white and black rubber, clear and
-  coloured plastic with printed art, wireform, wood, glass and translite.
+  coloured plastic with printed art, wireform, wood, glass and translite. In the player
+  view, distinguish a raised guide from a printed line and a live ball from an insert
+  even when their colours match. Check that support points, shadows and highlights
+  describe the same shape as the visible edge in a three-quarter view (F.4).
 - **REQ-VIS-005** Quality presets (Low, Medium, High) so that the Standard camera renders at the
   display refresh rate (60 Hz minimum) at 1920×1080 on the reference integrated GPU class named by
   the render work unit with Low, and on a mid-range discrete GPU with High.
@@ -1162,7 +1171,9 @@ Appendix F the table-design and visual rules these requirements point to.
      assertions passing and the images attached to the gate run;
   5. Gate A2 re-run on the redesigned tables, passing.
 - **REQ-GATE-002** Final human acceptance (Phase 8) adds: camera presets, flipper response, the
-  look of each table and cabinet, and quality presets on the owner's hardware.
+  look of each table and cabinet, and quality presets on the owner's hardware. Include the
+  paired source images and actual player-view check in F.4a, and the physical comparisons
+  in F.5. Record outstanding platform checks separately from Gate A3's automated result.
 
 ---
 
@@ -1839,6 +1850,41 @@ flippers (bat, rubber, shaft).
   camera resume. Verify an image replacement on a custom table. A high global luminance
   variance alone cannot establish visibility of a shot, a moving ball or a line of text.
 
+**F.4a Source images and live play** (D30c, REQ-GATE-002)
+
+For changes to the shared presentation, use Sky Deck as the repeatable comparison.
+Keep the 117-image CI set and its analytic checks unchanged. The following review
+requires opening the images and playing the game.
+
+1. Capture separate full frames for Standard (preset 1, native F1) and Close Playfield
+   (preset 6, native F6). Compare before and after **within each preset** at High,
+   1920×1080 and 3840×2160 drawable pixels. Keep the replay, actual captured tick,
+   cabinet, display state and backend fixed per pair. Record revisions, replay identity,
+   camera settings, exposure changes and actual scene scale. Retain lossless originals.
+   Inspect the whole frame and matching regions at one image pixel per display pixel.
+   A reduced preview or enlarged 1080p frame cannot establish 4K detail.
+2. In Standard, follow the physical joint from cabinet to backbox. Identify the frame
+   around the lit artwork, recessed speaker grilles and score window. Confirm the floor,
+   seats and room fixtures remain distinguishable without obscuring the machine. Check
+   the side rails, lockdown bar, plunger housing and leg attachments from Full Machine
+   and the appropriate side view. Look for seams, depth and highlights consistent with
+   the construction of the actual part.
+3. In Close Playfield, trace the left ramp to the diverter. With the bridge open,
+   follow the route to the raised deck and its return funnel. With the bridge closed,
+   identify the rollback route. Distinguish the bat rubber, sling cover and posts, guide
+   edges, entry gap and return lane independently of the printed arrows. Check both
+   the side and player views for clearance under the deck, shadows at supports and
+   highlights that move over curved metal. Reject visible gaps at joints, floating
+   fasteners or a raised layer that reads as part of the backglass.
+4. Start a game with fresh automatic settings in a landscape window. Confirm preset 6
+   and the score and backglass overlays in the running app. Follow the moving ball
+   through a lit lane, a return and a flipper stroke without losing it to the artwork,
+   reflections or displays. Verify that selecting Standard still persists. Repeat on
+   native, WebGPU and WebGL2 using the actual backend and drawable size. Record any
+   unavailable combination as unverified. A renderer-only capture cannot establish
+   startup selection, overlay placement or visibility in motion. When a backend uses
+   a different replay tick, label it separately and compare it with its own baseline.
+
 **F.5 Play and review loop** (REQ-GATE-001, REQ-GATE-002)
 
 Compare the rendered machine with photographs of real pinball machines from comparable
@@ -1847,6 +1893,10 @@ shot and its return lane in each relevant pair. Inspect the depth of the ramp, s
 fasteners, contact shadows and how glass, polished metal, rubber and printed plastic respond
 to the light. Note which parts look flat or unsupported and whether glare hides the route.
 Use these observations to adjust the design and repeat the comparison with original artwork.
+Record the affected camera, image region, physical cue, observed difference and result
+after retesting. Match the machine era and mechanism. A peg table needs visible peg
+attachments and ball paths, while a multilevel machine needs readable deck entrances,
+supports and exits. Preserve the construction and artwork of custom cabinets.
 
 For motion acceptance, repeat a dead bounce, held-ball release and reflip, timed catch,
 aimed shot and nudge on a suitable physical machine and a comparable reference table.
