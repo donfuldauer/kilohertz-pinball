@@ -589,5 +589,65 @@ impl CabinetMotion {
 
 pub(super) mod fittings;
 
+/// The interchange mesh points toward the player. Only the generated
+/// lockdown-bar assembly is re-seated. Period fascias omit the switch,
+/// and custom GLBs and author-positioned switches retain their axes.
+pub(super) fn action_mount(
+    generated: bool,
+    meshes: &[VisualMesh],
+    geometry: Option<&CabinetGeometry>,
+) -> Option<Mat4> {
+    if !generated || !meshes.iter().any(|m| m.name == "cabinet.button.action") {
+        return None;
+    }
+    let g = geometry?;
+    if !pin_core::schema::cabinet::preset_ids().iter().any(|id| {
+        CabinetGeometry::preset(id).is_ok_and(|p| {
+            p.controls.action_button == g.controls.action_button
+                && p.body.lockdown_bar == g.body.lockdown_bar
+        })
+    }) {
+        return None;
+    }
+    // Proper quarter turn about X maps the -Y cap normal to +Z and
+    // the +Y travel to -Z. Keep the moving part's original local mesh.
+    Some([
+        [1., 0., 0., 0.],
+        [0., 0., -1., 0.],
+        [0., 1., 0., 0.],
+        [
+            g.controls.action_button[0] * 0.001,
+            g.body.lockdown_bar.depth * 0.0005,
+            g.lockdown_bar_top_height_mm() as f32 * 0.001,
+            1.,
+        ],
+    ])
+}
+
+/// Reuse two fixed stock draws for the collar. The skirt follows the
+/// rounded hand rest down on both sides. A 32 mm bore clears the 30 mm
+/// cap over its entire 4 mm stroke. No dependency on shadows or quality.
+pub(super) fn action_socket(m: &mut VisualMesh, mount: &Mat4) {
+    let at = [mount[3][0], mount[3][1], mount[3][2]];
+    let profile: &[(f32, f32)] = match m.name.as_str() {
+        "cabinet.lockdown_bar" => &[
+            (-0.011, 0.025),
+            (0.002, 0.025),
+            (0.005, 0.023),
+            (0.005, 0.020),
+        ],
+        "cabinet.backbox.grilles" => &[
+            (-0.003, 0.021),
+            (0.005, 0.021),
+            (0.007, 0.019),
+            (0.007, 0.016),
+            (0.004, 0.016),
+        ],
+        _ => return,
+    };
+    super::legs::spindle(m, at, 0., profile, 32);
+    m.uvs.clear();
+}
+
 #[cfg(test)]
 mod tests;

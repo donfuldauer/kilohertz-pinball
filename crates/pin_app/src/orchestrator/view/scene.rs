@@ -930,14 +930,27 @@ fn cabinet_draws(
     cache: &mut TextureCache,
     studio: bool,
 ) -> Vec<CabinetDraw> {
+    let mount = cabinet::action_mount(
+        visuals.parts.generated_cabinet,
+        &visuals.cabinet_meshes,
+        visuals.cabinet_geometry.as_ref(),
+    );
     let mut out = Vec::with_capacity(visuals.cabinet_meshes.len());
     for m in &visuals.cabinet_meshes {
         // At upload only. Keep the authored mesh and replay data intact.
-        let detail = visuals
+        let mut detail = visuals
             .cabinet_geometry
             .as_ref()
             .filter(|_| studio)
             .and_then(|g| legs::finish(m, g).or_else(|| front::finish(m, g, visuals)));
+        if let Some(mount) = &mount
+            && matches!(
+                m.name.as_str(),
+                "cabinet.lockdown_bar" | "cabinet.backbox.grilles"
+            )
+        {
+            cabinet::action_socket(detail.get_or_insert_with(|| m.clone()), mount);
+        }
         let m = detail.as_ref().unwrap_or(m);
         let (mesh, uv) = match upload_visual_mesh(pbr, m, true) {
             Ok(x) => x,
@@ -952,6 +965,10 @@ fn cabinet_draws(
             None
         };
         let (part, axis, _) = part_of(&m.name);
+        let (model, axis) = match (part, mount.as_ref()) {
+            (CabinetPart::ActionButton, Some(mount)) => (mount, transform_dir(mount, axis)),
+            _ => (&m.model, axis),
+        };
         let mut material = m.material;
         // The stock stainless hand rest is polished brighter than the
         // side channels. Preserve custom tints, wood and authored GLBs.
@@ -974,7 +991,7 @@ fn cabinet_draws(
             name: m.name.clone(),
             draw: DrawItem {
                 mesh,
-                model: mul(room_from_cabinet, &m.model),
+                model: mul(room_from_cabinet, model),
                 material,
                 transparent: m.transparent,
                 emission: 0.0,
@@ -2083,7 +2100,8 @@ impl TableRenderer {
 
     /// Sets whether the cabinet's start and action buttons are held
     /// (REQ-VIEW-005): from the next frame a held button is pressed in by
-    /// its 4 mm travel (along cabinet `+y`) and lit. Default: both up.
+    /// 4 mm and lit. Start presses along +y, the generated lockdown bar
+    /// action switch along -z. Both are released by default.
     pub fn set_cabinet_buttons(&mut self, start: bool, action: bool) {
         self.cabinet_buttons = (start, action);
     }

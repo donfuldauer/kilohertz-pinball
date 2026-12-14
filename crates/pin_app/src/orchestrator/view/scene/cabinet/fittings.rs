@@ -375,7 +375,6 @@ fn controls(g: &CabinetGeometry, m: &mut VisualMesh, steel: bool) {
     let at = |[x, y, h]: Point| [x, y, g.floor_height_mm(x.into(), y.into(), h.into()) as f32];
     for (pos, side) in [
         (c.start_button, 0.),
-        (c.action_button, 0.),
         (c.left_flipper_button, -1.),
         (c.right_flipper_button, 1.),
     ] {
