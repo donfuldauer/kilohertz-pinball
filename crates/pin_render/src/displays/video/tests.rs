@@ -4,7 +4,7 @@ use image::ImageEncoder;
 use pin_core::SceneId;
 use pin_core::schema::backglass::DmdColor;
 
-fn picture(rgb: [u8; 3], jpeg: bool) -> Vec<u8> {
+pub(super) fn picture(rgb: [u8; 3], jpeg: bool) -> Vec<u8> {
     let mut frame = Vec::new();
     let pixels = rgb.repeat(16);
     if jpeg {
@@ -235,6 +235,32 @@ fn lcd_layers_reuse_frames_motion_blink_and_fallback() {
             .iter()
             .any(|i| matches!(i, LcdItem::Text { .. }))
     );
+}
+
+/// SPEC 5.3: two same-size samples of the same slot in one submission.
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn recorded_lcd_video_keeps_each_frame() {
+    use crate::topology::Rect;
+
+    let Some(ctx) = crate::gpu::shared_context_for_tests("recorded LCD video") else {
+        return;
+    };
+    let spec = LcdSpec::new(160, 90).unwrap();
+    let model = player(ScoreDisplayConfig::Lcd(spec), "repeat=true", "");
+    let mut renderer = LcdRenderer::new(ctx, wgpu::TextureFormat::Rgba8Unorm, spec);
+    let image = crate::displays::quad::render_offscreen(ctx, 320, 90, |encoder, view| {
+        for (x, t) in [(0, 120), (160, 220)] {
+            let list = lcd(&model, t);
+            assert!(renderer.set_draw_list(ctx.queue(), &list));
+            assert!(!renderer.set_draw_list(ctx.queue(), &list));
+            renderer.encode(encoder, view, (320, 90), Rect::new(x, 0, 160, 90));
+        }
+    })
+    .unwrap();
+    assert_eq!(image.pixel(80, 45), [255, 0, 0, 255]);
+    assert_eq!(image.pixel(240, 45), [0, 255, 0, 255]);
+    assert_eq!(renderer.texture_count(), 2, "white and a single video slot");
 }
 
 #[cfg(feature = "gpu-tests")]
