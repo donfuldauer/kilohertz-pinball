@@ -396,3 +396,34 @@ fn bat_linkage_impulse_leaves_room_for_the_next_hit() {
         }
     }
 }
+
+#[test]
+fn stereo_bumper_preserves_the_separate_cabinet_thump() {
+    use pin_audio::{
+        mechanics::Cue as Motion,
+        ssf::{CH_FL, CH_FR, SsfMixer},
+    };
+    use pin_core::haptics::{HapticEvent, HapticKind};
+    let (mut tx, rx) = trigger_ring(8);
+    let mut mixer = Mixer::new(Default::default(), rx);
+    assert!(tx.send_mechanical(Motion([6, 88, 235, 32])));
+    let mut front = [0.; 2 * 480];
+    mixer.render(&mut front);
+    let mut plain = [0.; 8 * 480];
+    let mut audible = [0.; 8 * 480];
+    let impulse = HapticEvent::new(0, HapticKind::Bumper { mech: 0 }, 1.);
+    let mut reference = SsfMixer::new(Default::default());
+    reference.feed(impulse);
+    reference.render(&mut plain);
+    let mut cabinet = SsfMixer::new(Default::default());
+    cabinet.feed(impulse);
+    cabinet.render_with_stereo(&front, &mut audible);
+    assert!(plain.iter().any(|x| x.abs() > 0.01));
+    assert!(front.iter().any(|x| x.abs() > 0.01));
+    for (sample, frame) in front.chunks_exact(2).zip(plain.chunks_exact_mut(8)) {
+        assert_eq!([frame[CH_FL], frame[CH_FR]], [0., 0.]);
+        frame[CH_FL] = sample[0];
+        frame[CH_FR] = sample[1];
+    }
+    assert_eq!(plain.as_slice(), audible.as_slice());
+}
