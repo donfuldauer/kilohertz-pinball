@@ -40,6 +40,11 @@ closed-gate check, lamp handoff, controlled shot from below, lift, drain
 and Lua/Wasm state-hash comparison. With seed 1, press Start at tick 1,
 Launch at 500 and Action at 650. Flip right at 2650 and again at 5400.
 Hold each button for 65 ms. The lower shot raises the score from 2,500 to
-5,000 by tick 5500. The ball surfaces at tick 7420 with 42,500 points and
-drains before tick 10350. Rebuild the browser guest with
+5,000 by tick 5500. The cup closes at tick 7019 and the ball rolls to
+its seat by tick 7102. At tick 7420 the coil fires and the landing lights
+come on. The ball travels 136.5 mm up the clear tube, reaches the lip at
+tick 7505 with 42,500 points and rebounds off the playfield at tick 7749.
+The game advances to ball two at tick 10418.
+
+Rebuild the browser guest with
 `rules-wasm/rebuild.sh` in this directory after editing its Rust source.

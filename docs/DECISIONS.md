@@ -18894,3 +18894,31 @@ The ball silhouette and the darker surface beneath it remain distinct.
 highlight over 6.17 pixels and left less than 20% contact contrast. A darker
 playfield would also affect stationary scenes. Disabling blur would lose
 the cue from relative camera and ball motion.
+
+## 2026-12-14 — Guide exposed lower playfield returns through the surface (#472)
+
+**Decision.** The solver and viewer share the `through_playfield_lift`
+predicate. It selects a VUK on a nonzero layer with the scoop floor more
+than one capture radius below zero, a positive eject speed and a layer-zero
+exit above the surface directly over the cup (zero X and Y offset).
+Retain the opening and show the ball at its physical position. Brake it to
+the seat, latch even a short pulse and open the switch when the coil fires.
+Use the usual three scatter draws once. Guide the ball up against the
+table-normal component of gravity, with lateral scatter distributed along
+the tube. Release it at the mouth with the authored, scattered exit velocity
+and destination layer. Sensors still see the same handle while the guide
+takes over from free contacts.
+
+**Rationale.** In Deep Current the cup used to move the centre almost
+18 mm in the capture tick. The powered return then skipped 136.5 mm of
+clear tubing. In the seed 1 cabinet replay the cup closes at tick 7019,
+the landing lights come on with the pulse at 7420 and the ball reaches
+the lip at 7505. The 86 one-millisecond steps agree with the 85.65 ms
+flight predicted by the exit speed and rise. Peak displacement from
+capture through the first rebound is 2.01 mm per tick.
+
+**Alternatives.** A display-only animation would leave the ball free on
+the upper surface while the player still saw it in the tube. Free flight
+inside the tube would hit the shared ceiling. Applying the same model to
+offset scoops would require a physical path that those tables do not
+describe. Their concealed handoffs and scatter sequence remain unchanged.
