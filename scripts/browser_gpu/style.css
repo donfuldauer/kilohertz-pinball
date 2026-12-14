@@ -1,0 +1,22 @@
+:root { color-scheme: dark; font: 16px/1.5 system-ui, sans-serif; background: #091321; color: #eef6ff }
+body { margin: 0 }
+main { max-width: 1050px; margin: auto; padding: clamp(16px, 4vw, 44px) }
+header { display: flex; justify-content: space-between; font-size: .8rem; color: #7ff2d8; letter-spacing: .13em }
+h1 { margin-bottom: 0; line-height: 1.16; font-size: clamp(1.6rem, 4vw, 2.5rem) }
+h1 span { color: #5c88a4 }
+p, footer { color: #bed1e3; overflow-wrap: anywhere }
+section, nav { display: flex; flex-wrap: wrap; gap: 12px; align-items: end }
+label { display: grid; gap: 5px; font-size: .88rem }
+button, select, a { font: inherit; color: inherit; background: #192e46; padding: 10px 14px; border-radius: 6px; border: 1px solid #51718b }
+button, a { cursor: pointer; font-weight: 650 }
+button:disabled, select:disabled { opacity: .6; cursor: default }
+#run { color: #061b24; background: #7ff2d8 }
+#status { color: #7ff2d8; font-variant-numeric: tabular-nums }
+#status[data-state=error] { color: #ffb398 }
+.stage { display: grid; place-items: center; min-height: 140px; background: #040911; border-radius: 8px }
+canvas { max-height: 62vh; max-width: 100%; display: block }
+table { width: 100%; font-variant-numeric: tabular-nums; border-collapse: collapse; font-size: clamp(.72rem, 2vw, 1rem) }
+td, th { text-align: right; padding: .65em 0; border-bottom: 1px solid #294660 }
+td:first-child, th:first-child, caption { text-align: left }
+nav, footer { margin-top: 20px }
+footer { font-size: .9rem }

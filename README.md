@@ -173,9 +173,11 @@ $env:PIN_REQUIRE_GPU = '1'
 cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
 ```
 
-For the [Windows GPU benchmark](scripts/windows_gpu/README.md), run
-`py -3 scripts/windows_gpu/run.py` in PowerShell on a GeForce RTX 4070.
-It records GPU timings, frame pacing and separate captures at all three quality presets.
+The [Sky Deck benchmark guide](scripts/windows_gpu/README.md) covers native and browser measurements.
+Run `py -3 scripts/windows_gpu/run.py` in PowerShell on a Windows RTX 4070 PC,
+or `python3 scripts/windows_gpu/run.py` on Linux with Vulkan or macOS with Metal.
+It records frame pacing, available GPU timings and separate captures for all three presets.
+Use the [browser companion](scripts/browser_gpu/README.md) for WebGPU or WebGL2.
 
 The DOF bridge is tested on Windows with .NET 8 (`dotnet build` / `dotnet test` under `tools/dof_bridge`). CI also runs a replay-hash job on all three OSes (record a fixture with `pin_sim`, replay it 10 times), a non-gating `cargo llvm-cov` coverage summary, and a manual `gate-a1` job.
 

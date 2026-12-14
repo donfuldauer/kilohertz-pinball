@@ -431,6 +431,33 @@ fn mutate(text: &str, from: &str, to: &str) -> String {
     text.replacen(from, to, 1)
 }
 
+// Both dry-run and web-dist install Node. Mutations of the packaging job
+// must land in that job even if another setup step comes first.
+fn mutate_web_dist(text: &str, from: &str, to: &str) -> String {
+    let (before, job) = text.split_once("\n  web-dist:").unwrap();
+    let (job, after) = job.split_once("\n  draft-release:").unwrap();
+    let changed = mutate(job, from, to);
+    format!("{before}\n  web-dist:{changed}\n  draft-release:{after}")
+}
+
+#[test]
+fn benchmark_tests_use_the_release_node_version_on_pull_requests() {
+    let steps = steps_of(&root_of(&text()), "dry-run");
+    let node = steps
+        .iter()
+        .position(|s| uses_of(s) == "actions/setup-node@v4")
+        .unwrap();
+    assert_eq!(
+        steps[node]["with"]["node-version"].as_str(),
+        Some("22.23.5")
+    );
+    assert!(steps[node + 1..].iter().any(|s| {
+        run_of(s) == "node --test scripts/browser_gpu/*.test.mjs"
+            && s["if"].is_badvalue()
+            && s["continue-on-error"].is_badvalue()
+    }));
+}
+
 #[test]
 fn mutation_draft_release_without_web_dist_is_detected_issue_186() {
     let t = text();
@@ -535,7 +562,7 @@ fn mutation_needs_verify_cache_timeout_and_uses_are_detected_issue_186() {
         ))
         .is_err()
     );
-    let m = mutate(
+    let m = mutate_web_dist(
         &t,
         "      - uses: actions/setup-node@v4\n",
         "      - uses: Swatinem/rust-cache@v2\n      - uses: actions/setup-node@v4\n",
@@ -558,7 +585,7 @@ fn mutation_pins_and_env_version_are_detected_issue_186() {
     let web = workflow_text("web.yml");
     assert!(
         check_zip_and_pins(
-            &mutate(&t, "node-version: 22.23.5", "node-version: 22"),
+            &mutate_web_dist(&t, "node-version: 22.23.5", "node-version: 22"),
             &web
         )
         .is_err()

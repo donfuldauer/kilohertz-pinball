@@ -18709,6 +18709,31 @@ lengths in the distributions. A failed gate stays failed pending fresh evidence.
 Restarting the monitor would discard trap history. Shortening the layout for this
 seed would change play to accommodate a diagnostic cutoff.
 
+## 2026-12-14 — Compare GPU measurements across platforms (#463, #116)
+
+**Decision.** Keep the Windows RTX 4070 procedure and extend the Sky Deck
+benchmark to Linux Vulkan, macOS Metal, browser WebGPU and browser WebGL2.
+Use the Standard camera and compare Low, Medium and High at the same drawable
+pixel size on the same device. Preserve the revision, requested and observed
+backend, available device details, refresh rate, warm-up and sample counts,
+raw frame timings, p95 and p99 intervals, and separate screenshots. Record
+whether GPU counters were available. A missing counter has no numeric value.
+
+**Rationale.** REQ-VIS-005 concerns sustained play at display refresh. A host
+present call can return before scanout, and a browser animation callback can
+run without a newly submitted image. Compare like timing sources within each
+backend and count missed submissions. A browser trace describes application
+cadence. It cannot establish GPU execution time or input-to-photon latency.
+Keep the requested API fixed so an automatic fallback cannot supply evidence
+for a different backend. Treat an unavailable backend as unmeasured.
+
+**Alternatives.** A single FPS ranking would hide uneven delivery and differences
+in compositor pacing. Instead, inspect the interval distributions and corresponding
+images. Under D8 the release dry run tests the benchmark scripts with fixed inputs.
+Hardware measurements remain in the human queue. The standalone browser tooling
+uses the built site locally and stays outside the shipped page and its download
+budget. No new browser engine build is needed for the script tests.
+
 ## #467 KP-199 — Cluster lighting separately for reflection faces
 
 **Decision** Use 4 × 4 screen tiles and 12 logarithmic slices for the 64 × 64 cube

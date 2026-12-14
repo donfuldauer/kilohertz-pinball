@@ -1053,6 +1053,7 @@ class WorkflowTextTest(unittest.TestCase):
         self.assertRegex(on, r"(?m)^  push:\n    tags: \['v\*'\]$")
         self.assertNotIn("branches", on)
         for path in ("scripts/package.py", "scripts/human_acceptance.py", "scripts/tests/**", "tables/**",
+                     "scripts/windows_gpu/**", "scripts/browser_gpu/**",
                      "tools/dof_bridge/**", "crates/pin_app/**", ".github/workflows/release.yml",
                      "docs/HUMAN_ACCEPTANCE.md", "docs/HUMAN_QUEUE.md", "docs/DECISIONS.md", "docs/RUN_LOG.md"):
             self.assertIn(f'      - "{path}"', on)
@@ -1072,6 +1073,8 @@ class WorkflowTextTest(unittest.TestCase):
         for j in ("verify", "version", "package"):
             self.assertIn("if: github.event_name != 'pull_request'", jobs[j], j)
         self.assertIn("python3 -m unittest discover -s scripts/tests -p '*_test.py'", jobs["dry-run"])
+        self.assertLess(jobs["dry-run"].index("uses: actions/setup-node@v4"),
+                        jobs["dry-run"].index("run: node --test scripts/browser_gpu/*.test.mjs"))
         self.assertIn("scripts/human_acceptance.py --check", jobs["dry-run"])
         self.assertIn("continue-on-error: true", jobs["dry-run"])
         self.assertIn("::warning", jobs["dry-run"])
