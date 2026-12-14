@@ -980,11 +980,30 @@ pub(crate) fn material_bind_group(
     })
 }
 
+// Only opt in on the native backends measured on Windows (#467).
+fn compact_probes(native_windows: bool, backend: wgpu::Backend) -> bool {
+    native_windows && matches!(backend, wgpu::Backend::Dx12 | wgpu::Backend::Vulkan)
+}
+
 /// Where [`PbrRenderer::encode_impl`] draws.
-enum Dest<'a> {
+enum Dest<T> {
     Main,
-    External(&'a ExternalTarget<'a>),
-    Probe(&'a ExternalTarget<'a>),
+    External(T),
+    Probe(T),
+}
+
+impl<T> Dest<T> {
+    fn probe_face(target: T, compact: bool) -> Self {
+        if compact {
+            Self::Probe(target)
+        } else {
+            Self::External(target)
+        }
+    }
+
+    fn compact_grid(&self) -> bool {
+        matches!(self, Self::Probe(_))
+    }
 }
 
 fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
@@ -1042,6 +1061,7 @@ pub struct PbrRenderer {
     draw_bind: wgpu::BindGroup,
     meshes: Vec<GpuMesh>,
     grids: ClusterGrids,
+    compact_probes: bool,
     assignment: ClusterAssignment,
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
@@ -1263,6 +1283,10 @@ impl PbrRenderer {
             draw_bind,
             meshes: Vec::new(),
             grids: ClusterGrids::default(),
+            compact_probes: compact_probes(
+                cfg!(all(target_os = "windows", not(target_arch = "wasm32"))),
+                ctx.adapter_info().backend,
+            ),
             assignment: ClusterAssignment::new(),
             light_list: LightList::new(),
             draw_data: Vec::new(),
@@ -1963,15 +1987,16 @@ impl PbrRenderer {
         self.encode_impl(encoder, frame, None, None, Dest::External(target));
     }
 
-    /// Records one reflection face with a compact light grid. Ordinary
-    /// external targets keep the main grid even at the same resolution.
+    /// Record a reflection face. Backends without the compact grid use
+    /// the same destination and cache as [`Self::encode_to_target`].
     pub(crate) fn encode_probe_face(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
         frame: &FrameDesc<'_>,
         target: &ExternalTarget<'_>,
     ) {
-        self.encode_impl(encoder, frame, None, None, Dest::Probe(target));
+        let dest = Dest::probe_face(target, self.compact_probes);
+        self.encode_impl(encoder, frame, None, None, dest);
     }
 
     fn encode_impl(
@@ -1980,7 +2005,7 @@ impl PbrRenderer {
         frame: &FrameDesc<'_>,
         reflections: Option<&ReflectionBinding<'_>>,
         materials: Option<&[Option<MaterialTexturesId>]>,
-        dest: Dest<'_>,
+        dest: Dest<&ExternalTarget<'_>>,
     ) {
         let camera = frame.camera;
         // Lights: at most MAX_LIGHTS, the rest counted.
@@ -1995,7 +2020,7 @@ impl PbrRenderer {
         self.stats.frames += 1;
 
         // Clusters.
-        let grid = self.grids.for_view(camera, matches!(dest, Dest::Probe(_)));
+        let grid = self.grids.for_view(camera, dest.compact_grid());
         if clustered(&self.device) {
             assign_lights(
                 grid,
@@ -2519,6 +2544,37 @@ pub fn model_view_proj(camera: &PbrCamera, model: &Mat4) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// SPEC 5.1/5.2, REQ-VIS-005: an external view is never a compact
+    /// probe merely because it has the same dimensions as a cube face.
+    #[test]
+    fn compact_probe_destinations_are_native_windows_only() {
+        use wgpu::Backend::{BrowserWebGpu, Dx12, Gl, Metal, Vulkan};
+
+        for (native_windows, backend, expected) in [
+            (true, Dx12, true),
+            (true, Vulkan, true),
+            (true, Gl, false),
+            (true, Metal, false),
+            (true, BrowserWebGpu, false),
+            (false, Vulkan, false),
+            (false, Dx12, false),
+            (false, Metal, false),
+            (false, BrowserWebGpu, false),
+            (false, Gl, false),
+        ] {
+            let compact = compact_probes(native_windows, backend);
+            let face = Dest::probe_face((), compact);
+            assert_eq!(
+                face.compact_grid(),
+                expected,
+                "{native_windows} {backend:?}"
+            );
+            assert_eq!(matches!(face, Dest::External(_)), !expected);
+        }
+        assert!(!Dest::External(()).compact_grid());
+        assert!(!Dest::<()>::Main.compact_grid());
+    }
 
     #[test]
     fn frame_inputs_are_sanitized() {

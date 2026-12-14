@@ -842,6 +842,56 @@ mod tests {
         }
     }
 
+    /// SPEC 5.1/5.2, REQ-VIS-005: the fallback alternates projections
+    /// in the original single cache. Only compact probes retain two grids.
+    #[test]
+    fn probe_projection_cache_tracks_the_selected_path() {
+        let main = shifted_camera(0.8, 16.0 / 9.0, [0.25, 0.0]);
+        let face = shifted_camera(core::f32::consts::FRAC_PI_2, 1.0, [0.0; 2]);
+        for compact in [false, true] {
+            let mut grids = ClusterGrids::default();
+            assert!(
+                grids
+                    .for_view(&main, false)
+                    .matches(DEFAULT_CLUSTER_DIMS, &main)
+            );
+            assert!(grids.probe.is_none());
+
+            let dims = if compact {
+                PROBE_CLUSTER_DIMS
+            } else {
+                DEFAULT_CLUSTER_DIMS
+            };
+            assert!(grids.for_view(&face, compact).matches(dims, &face));
+            let cached = if compact { &main } else { &face };
+            assert!(
+                grids
+                    .main
+                    .as_ref()
+                    .unwrap()
+                    .matches(DEFAULT_CLUSTER_DIMS, cached)
+            );
+            assert_eq!(grids.probe.is_some(), compact);
+
+            assert!(
+                grids
+                    .for_view(&main, false)
+                    .matches(DEFAULT_CLUSTER_DIMS, &main)
+            );
+            if compact {
+                assert!(
+                    grids
+                        .probe
+                        .as_ref()
+                        .unwrap()
+                        .matches(PROBE_CLUSTER_DIMS, &face)
+                );
+            } else {
+                assert!(grids.probe.is_none());
+            }
+        }
+    }
+
     /// REQ-CAM-004: under an off-axis projection (9:16 and 16:9) a light
     /// near each screen edge is listed in every cluster it can reach.
     #[test]
