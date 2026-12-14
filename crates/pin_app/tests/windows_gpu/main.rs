@@ -1,6 +1,5 @@
 //! Opt-in Standard-camera swapchain benchmark. See scripts/windows_gpu.
 //! Replays identical snapshots at every preset. No sim or disk IO in the timed loop.
-#![cfg(all(feature = "gpu-tests", any(target_os = "windows", target_os = "linux")))]
 
 #[path = "../sky_deck_support/mod.rs"]
 mod sky_deck_support;
@@ -14,6 +13,7 @@ use pin_core::{CabinetInput, FrameStateSnapshot, InputEvent, SimStep, TICK_NS};
 use pin_render::gpu::{self, GpuContext, GpuOptions, wgpu};
 use pin_render::post::RenderQuality;
 use pin_sim::SimConfig;
+use sdl3::video::WindowFlags;
 use std::{env, fs, io::Write, path::PathBuf, time::Instant};
 
 struct Frame {
@@ -107,6 +107,7 @@ struct Bench {
     clip: Clip,
     visuals: TableVisuals,
     smoke: bool,
+    period: Option<f32>,
 }
 
 impl Bench {
@@ -150,7 +151,10 @@ impl Bench {
         let clip = &self.clip;
         let samples = clip.frames.len() - clip.warm;
         let mut rows = Vec::with_capacity(samples);
-        let mut timer = timing::Timings::new(ctx, samples);
+        let mut timer = self
+            .period
+            .filter(|_| !capture)
+            .map(|_| timing::Timings::new(ctx, samples));
         let origin = Instant::now();
         let ns = || origin.elapsed().as_nanos() as u64;
         let mut last = 0;
@@ -163,7 +167,11 @@ impl Bench {
             );
             assert_eq!(window.size_in_pixels(), self.size);
             assert!(
-                self.smoke || (!window.is_minimized() && window.has_input_focus()),
+                self.smoke
+                    || (window.has_input_focus()
+                        && !WindowFlags::from(window.window_flags()).intersects(
+                            WindowFlags::HIDDEN | WindowFlags::OCCLUDED | WindowFlags::MINIMIZED
+                        )),
                 "lost focus: repeat the run"
             );
             let start = ns();
@@ -175,7 +183,7 @@ impl Bench {
                 renderer.apply_display_command(command, tick);
             }
             let mut submit = |cmd| {
-                if timed {
+                if timed && let Some(timer) = &mut timer {
                     timer.submit(ctx, cmd);
                 } else {
                     ctx.queue().submit([cmd]);
@@ -192,7 +200,7 @@ impl Bench {
                 timing::capture(ctx, swap, &self.dir.join(format!("{preset:?}.png")));
                 return;
             }
-            if timed {
+            if timed && let Some(timer) = &mut timer {
                 timer.resolve(ctx);
             }
             let submitted = ns();
@@ -203,8 +211,12 @@ impl Bench {
             }
             last = presented;
         }
-        let gpu = timer.finish(ctx);
-        assert_eq!(gpu.len(), samples);
+        assert_eq!(rows.len(), samples);
+        let gpu = timer.map(|timer| {
+            let stamps = timer.finish(ctx);
+            assert_eq!(stamps.len(), samples);
+            stamps
+        });
         let file = self.dir.join(format!("{preset:?}-{repeat}.csv"));
         let mut out = std::io::BufWriter::new(fs::File::create(file).unwrap());
         writeln!(
@@ -212,17 +224,40 @@ impl Bench {
             "tick,previous_ns,start_ns,acquired_ns,submitted_ns,presented_ns,gpu_ns,probe_ns"
         )
         .unwrap();
-        for ((t, p, s, a, b, e), (total, probe)) in rows.into_iter().zip(gpu) {
-            writeln!(out, "{t},{p},{s},{a},{b},{e},{total},{probe}").unwrap();
+        for (i, (t, p, s, a, b, e)) in rows.into_iter().enumerate() {
+            write!(out, "{t},{p},{s},{a},{b},{e},").unwrap();
+            if let Some(stamps) = &gpu {
+                let (total, probe) = stamps[i];
+                writeln!(out, "{total},{probe}").unwrap();
+            } else {
+                writeln!(out, ",").unwrap();
+            }
         }
         out.flush().unwrap();
     }
 }
 
-#[test]
-#[ignore = "physical GPU benchmark, run scripts/windows_gpu/run.py"]
-fn standard_camera() {
+// Preserve the original --ignored --exact standard_camera invocation. Never
+// open SDL during discovery, normal tests, or a broad ignored-test run.
+fn main() {
+    let mut opts = pin_testmain::parse_args(env::args().skip(1));
+    let selected = opts.ignored && opts.exact && opts.filters == ["standard_camera"];
+    // pin_testmain ordinarily handles only non-ignored tests.
+    opts.ignored = false;
+    if opts.list {
+        print!("{}", pin_testmain::render_list(&opts, "standard_camera"));
+        return;
+    }
+    if opts.help
+        || pin_testmain::plan(&opts, "standard_camera") != pin_testmain::Plan::Run
+        || !selected
+    {
+        return;
+    }
+    #[cfg(target_os = "windows")]
     sky_deck_support::on_big_stack(benchmark);
+    #[cfg(not(target_os = "windows"))]
+    benchmark();
 }
 
 fn benchmark() {
@@ -232,16 +267,42 @@ fn benchmark() {
     let w = env("PIN_BENCH_WIDTH").parse::<u32>().unwrap();
     let h = env("PIN_BENCH_HEIGHT").parse::<u32>().unwrap();
     let repeats = env("PIN_BENCH_REPEATS").parse::<usize>().unwrap();
+    assert!(if smoke {
+        repeats == 1
+    } else {
+        (2..=10).contains(&repeats)
+    });
     let sdl = sdl3::init().unwrap();
     let video = sdl.video().unwrap();
-    let window = video
-        .window("Kilohertz Pinball GPU benchmark", w, h)
+    let bounds = video.get_primary_display().unwrap().get_bounds().unwrap();
+    let mut window = video
+        .window(
+            "Kilohertz Pinball GPU benchmark",
+            w.min(bounds.width()),
+            h.min(bounds.height()),
+        )
+        .high_pixel_density()
         .position(0, 0)
         .borderless()
         .build()
         .unwrap();
     let mut pump = sdl.event_pump().unwrap();
     pump.pump_events();
+    // SDL window coordinates can be points on Retina and scaled Wayland.
+    // The benchmark resolution and surface dimensions are always pixels.
+    let density = window.pixel_density();
+    assert!(density.is_finite() && density > 0.0);
+    let units = |px| (px as f32 / density).round() as u32;
+    if window.size_in_pixels() != (w, h) {
+        window.set_size(units(w), units(h)).unwrap();
+        assert!(window.sync());
+        pump.pump_events();
+    }
+    assert_eq!(
+        window.size_in_pixels(),
+        (w, h),
+        "requested drawable size unavailable"
+    );
     let display = window.get_display().unwrap();
     let mode = display.get_mode().unwrap();
     let refresh = mode.refresh_rate;
@@ -250,7 +311,11 @@ fn benchmark() {
         (60..=1000).contains(&hz),
         "missing or unsupported refresh: {refresh}"
     );
-    assert!(w <= mode.w as u32 && h <= mode.h as u32);
+    let bounds = display.get_bounds().unwrap();
+    let (uw, uh) = window.size();
+    assert!(uw <= bounds.width() && uh <= bounds.height());
+    let pixels = |units| (units as f32 * density).round() as u32;
+    let (dw, dh) = (pixels(bounds.width()), pixels(bounds.height()));
     let options = GpuOptions::for_app();
     let instance = gpu::create_instance(options.backends);
     // SAFETY: surface drops before window and SDL; all stay on this thread.
@@ -263,24 +328,56 @@ fn benchmark() {
         env("WGPU_BACKEND")
     );
     if !smoke {
+        let name = info.name.to_lowercase();
+        let expected = env("PIN_BENCH_ADAPTER").trim().to_lowercase();
         assert!(
-            info.name
-                .to_lowercase()
-                .contains(&env("PIN_BENCH_ADAPTER").to_lowercase())
+            !name.trim().is_empty() && name.contains(&expected),
+            "unexpected adapter"
         );
-        assert_eq!(info.device_type, wgpu::DeviceType::DiscreteGpu);
+        assert!(
+            !["llvmpipe", "lavapipe", "swiftshader", "software"]
+                .iter()
+                .any(|s| name.contains(s))
+        );
+        use wgpu::DeviceType::{DiscreteGpu, IntegratedGpu};
+        match env::consts::OS {
+            "windows" => {
+                assert!(matches!(
+                    info.backend,
+                    wgpu::Backend::Dx12 | wgpu::Backend::Vulkan
+                ));
+                assert!(!expected.is_empty() && info.device_type == DiscreteGpu);
+            }
+            "linux" | "macos" => {
+                assert_eq!(
+                    info.backend,
+                    if cfg!(target_os = "macos") {
+                        wgpu::Backend::Metal
+                    } else {
+                        wgpu::Backend::Vulkan
+                    }
+                );
+                assert!(matches!(info.device_type, DiscreteGpu | IntegratedGpu));
+            }
+            _ => panic!("unsupported benchmark platform"),
+        }
     }
+    let period = ctx
+        .device()
+        .features()
+        .contains(wgpu::Features::TIMESTAMP_QUERY)
+        .then(|| ctx.queue().get_timestamp_period())
+        .filter(|p| p.is_finite() && *p > 0.0);
     assert!(
-        ctx.device()
-            .features()
-            .contains(wgpu::Features::TIMESTAMP_QUERY)
+        period.is_some() || !cfg!(target_os = "windows"),
+        "GPU timestamps required on Windows"
     );
     let caps = surface.get_capabilities(ctx.adapter());
     let mut config = surface.get_default_config(ctx.adapter(), w, h).unwrap();
-    config.present_mode = if env("PIN_BENCH_SYNC") == "fifo" {
-        wgpu::PresentMode::Fifo
-    } else {
-        wgpu::PresentMode::Immediate
+    config.present_mode = match env("PIN_BENCH_SYNC").as_str() {
+        "fifo" => wgpu::PresentMode::Fifo,
+        "immediate" => wgpu::PresentMode::Immediate,
+        _ => panic!("unsupported PIN_BENCH_SYNC"),
     };
     assert!(
         caps.present_modes.contains(&config.present_mode),
@@ -304,9 +401,22 @@ fn benchmark() {
         clip,
         visuals,
         smoke,
+        period,
     };
     let mut metadata = fs::File::create(bench.dir.join("device.tsv")).unwrap();
     let clip = &bench.clip;
+    writeln!(
+        metadata,
+        "desktop_units\t{}x{}",
+        bounds.width(),
+        bounds.height()
+    )
+    .unwrap();
+    writeln!(
+        metadata,
+        "desktop_pixels\t{dw}x{dh}\nwindow_units\t{uw}x{uh}\npixel_density\t{density}"
+    )
+    .unwrap();
     writeln!(
         metadata,
         "sdl\t{}\ndisplay\t{}\nformat\t{:?}\ndesktop\t{}x{}",
@@ -320,7 +430,7 @@ fn benchmark() {
     writeln!(metadata, "adapter\t{}\nbackend\t{:?}\nkind\t{:?}\nvendor\t{}\ndevice\t{}\ndriver\t{}\ndriver_info\t{}",
              info.name, info.backend, info.device_type, info.vendor, info.device, info.driver, info.driver_info).unwrap();
     writeln!(metadata, "width\t{w}\nheight\t{h}\nsync\t{:?}\nrefresh_hz\t{refresh}\nscale\t{}\nperiod_ns\t{}\nlatency\t{}",
-             config.present_mode, window.display_scale(), bench.ctx.queue().get_timestamp_period(), config.desired_maximum_frame_latency).unwrap();
+             config.present_mode, window.display_scale(), period.map_or_else(|| "unavailable".to_string(), |p| p.to_string()), config.desired_maximum_frame_latency).unwrap();
     writeln!(
         metadata,
         "hz\t{hz}\nwarm\t{}\nsamples\t{}\nstate_hash\t{:016x}\ncapture_tick\t{}",
@@ -346,8 +456,11 @@ fn benchmark() {
                     .refresh_rate,
                 refresh
             );
+            assert_eq!(window.pixel_density(), density);
             bench.run(&window, &surface, &mut pump, preset, repeat);
             assert!(!bench.ctx.device_lost());
         }
     }
+    let focus = if smoke { "unchecked" } else { "verified" };
+    writeln!(metadata, "focus\t{focus}").unwrap();
 }

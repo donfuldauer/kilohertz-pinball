@@ -2,7 +2,7 @@ name: release
 
 # Subphase 7.2: release packaging (PLAN 7.2). Three trigger modes:
 #   * pull_request (paths below): the `dry-run` job only, on Linux (D40). It runs the
-#     scripts/tests Python suites, checks docs/HUMAN_ACCEPTANCE.md is current (a stale
+#     Python and browser benchmark script tests, checks docs/HUMAN_ACCEPTANCE.md is current (a stale
 #     file is a warning annotation, never a failure; the Orchestrator regenerates it after
 #     the last run-log row), and runs scripts/package.py --dry-run for Linux with real
 #     bundles from release table builders. Nothing is uploaded.
@@ -29,6 +29,7 @@ on:
       - "scripts/tests/**"
       - "scripts/real_shots/**"
       - "scripts/windows_gpu/**"
+      - "scripts/browser_gpu/**"
       - "tables/**"
       - "tools/dof_bridge/**"
       - "crates/pin_app/**"
@@ -103,6 +104,14 @@ jobs:
             libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
             libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
             libasound2-dev libpulse-dev
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+
+      - name: Browser benchmark script tests
+        shell: bash
+        run: node --test scripts/browser_gpu/*.test.mjs
 
       - name: Python script tests (scripts/tests)
         shell: bash

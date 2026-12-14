@@ -1,6 +1,7 @@
 """Synthetic report controls. No adapter or Windows host is required."""
 
 import argparse
+import hashlib
 import json
 from pathlib import Path
 import runpy
@@ -9,6 +10,7 @@ import subprocess
 import sys
 import tempfile
 import unittest
+import zipfile
 import zlib
 
 SCRIPT = Path(__file__).resolve().parents[1] / "windows_gpu" / "run.py"
@@ -29,12 +31,14 @@ class Benchmark(unittest.TestCase):
         temp = tempfile.TemporaryDirectory()
         self.addCleanup(temp.cleanup)
         self.path = Path(temp.name)
-        self.args = argparse.Namespace(adapter="Synthetic", size=(64, 64), backend="dx12",
+        self.args = argparse.Namespace(platform="windows", adapter="Synthetic", size=(64, 64), backend="dx12",
                                        smoke=False, sync="fifo", repeats=2)
         self.device = dict(sdl="windows", kind="DiscreteGpu", adapter="Synthetic", samples=1200,
                            width=64, height=64, hz=60, warm=120, sync="Fifo", backend="Dx12",
                            latency=1, format="Bgra8Unorm", refresh_hz=59.94, scale=1, period_ns=1,
-                           state_hash="abc", capture_tick=16900, **bench["PRESETS"])
+                           display="Panel", desktop="1920x1080", desktop_pixels="1920x1080",
+                           desktop_units="1920x1080", window_units="64x64", pixel_density=1, focus="verified", driver="",
+                           driver_info="", vendor=123, device=1, state_hash="0000000000000abc", capture_tick=16900, **bench["PRESETS"])
         for preset in bench["PRESETS"]:
             (self.path / f"{preset}.png").write_bytes(capture(len(preset)))
             records = [bench["COLUMNS"]]
@@ -58,7 +62,22 @@ class Benchmark(unittest.TestCase):
         data = json.loads(subprocess.check_output(cmd, cwd=self.path, text=True))
         self.assertIn("--release", data["command"])
         self.assertEqual(data["options"]["sync"], "immediate")
-        self.assertEqual(data["options"]["adapter"], "RTX 4070")
+        for host, backend, adapter in [("windows", "dx12", "RTX 4070"), ("linux", "vulkan", ""),
+                                       ("macos", "metal", "")]:
+            with self.subTest(host=host):
+                options = json.loads(subprocess.check_output(
+                    cmd + ["--platform", host], cwd=self.path, text=True))["options"]
+                self.assertEqual((options["platform"], options["backend"], options["adapter"]),
+                                 (host, backend, adapter))
+                if sys.platform in bench["HOSTS"] and bench["HOSTS"][sys.platform] == host:
+                    self.assertEqual(options, data["options"])
+        for bad in (["--dry-run", "--platform", "linux", "--backend", "dx12"],
+                    ["--dry-run", "--platform", "macos", "--backend", "vulkan"],
+                    ["--dry-run", "--platform", "windows", "--adapter", " "],
+                    ["--platform", "windows"]):
+            result = subprocess.run(cmd[:3] + bad, cwd=self.path, capture_output=True)
+            self.assertNotEqual(result.returncode, 0)
+        self.assertFalse((self.path / "target").exists())
 
     def test_percentiles_and_refresh_thresholds(self):
         stats = bench["distribution"](list(reversed(range(1_000_000, 101_000_000, 1_000_000))))
@@ -100,3 +119,100 @@ class Benchmark(unittest.TestCase):
             (self.path / "High.png").write_bytes(png)
             with self.assertRaises(ValueError):
                 self.summary()
+
+    def test_smoke_is_distinct_from_hardware(self):
+        self.args.platform, self.args.backend = "linux", "vulkan"
+        self.args.smoke, self.args.repeats = True, 1
+        self.device.update(sdl="x11", backend="Vulkan", kind="Cpu", adapter="llvmpipe",
+                           warm=2, samples=4, capture_tick=16933, focus="unchecked", refresh_hz=0)
+        for preset in bench["PRESETS"]:
+            (self.path / f"{preset}-2.csv").unlink()
+            file = self.path / f"{preset}-1.csv"
+            header, *rows = file.read_text().splitlines()
+            rows = [f"{16900 + i * 1000 // 60}," + row.split(",", 1)[1]
+                    for i, row in enumerate(rows[:4], 2)]
+            file.write_text("\n".join([header] + rows))
+        self.assertEqual(self.summary()["device"]["kind"], "Cpu")
+        self.args.smoke = False
+        with self.assertRaises(ValueError):
+            self.summary()
+
+    def test_platform_hardware_checks(self):
+        for host, backend, video in [("macos", "metal", "cocoa"), ("linux", "vulkan", "wayland"),
+                                     ("linux", "vulkan", "x11")]:
+            self.args.platform, self.args.backend, self.args.adapter = host, backend, ""
+            self.device.update(sdl=video, backend=backend.title(), kind="IntegratedGpu",
+                               pixel_density=2, desktop_pixels="3840x2160", window_units="32x32")
+            self.assertTrue(self.summary()["gpu_timestamps"])
+            for bad in [dict(adapter="SwiftShader (synthetic)"), dict(driver="llvmpipe"),
+                        dict(backend="Dx12"), dict(kind="Cpu"), dict(sdl="windows"),
+                        dict(focus="unchecked"), dict(window_units="64x64"),
+                        dict(desktop_pixels="1920x1080"), dict(refresh_hz="nan"),
+                        dict(period_ns="0"), dict(state_hash="abc"), dict(capture_tick=16901)]:
+                with self.subTest(host=host, bad=bad), self.assertRaises(ValueError):
+                    self.summary(**bad)
+
+    def test_unavailable_gpu_times_are_not_zero(self):
+        with self.assertRaises(ValueError):
+            self.summary(period_ns="unavailable")
+        self.args.platform, self.args.backend = "linux", "vulkan"
+        self.device.update(sdl="x11", backend="Vulkan", period_ns="unavailable")
+        with self.assertRaises(ValueError):
+            self.summary()
+        for file in self.path.glob("*.csv"):
+            header, *rows = file.read_text().splitlines()
+            file.write_text("\n".join([header] + [row.rsplit(",", 2)[0] + ",," for row in rows]))
+        result = self.summary()
+        high = result["repeats"]["High"][0]
+        self.assertFalse(result["gpu_timestamps"])
+        self.assertIsNone(high["gpu_ms"])
+        self.assertIsNone(high["probe_ms"])
+        self.assertIsNone(high["budgets_hz"]["60"]["gpu_over"])
+        self.assertIsNone(result["high_over_low_gpu_p50"])
+        self.assertEqual(high["mean_fps"], 50)
+        file = self.path / "Low-1.csv"
+        file.write_text(file.read_text().replace(",,", ",1,", 1))
+        with self.assertRaises(ValueError):
+            self.summary()
+
+    def test_rejects_missing_extra_duplicate_or_partial_evidence(self):
+        file = self.path / "Medium-1.csv"
+        valid = file.read_text()
+        for data in (valid.replace("10000000,3000000", ",3000000", 1),
+                     valid.replace("20000001", "19999999", 1),
+                     valid.replace("40000000,40000001", "39999999,40000001", 1),
+                     valid + "\n" + valid.splitlines()[-1], valid.rsplit("\n", 1)[0]):
+            file.write_text(data)
+            with self.assertRaises(ValueError):
+                self.summary()
+        file.unlink()
+        with self.assertRaises(ValueError):
+            self.summary()
+        file.write_text(valid)
+        extra = self.path / "Medium-3.csv"
+        extra.write_text(valid)
+        with self.assertRaises(ValueError):
+            self.summary()
+        extra.unlink()
+        (self.path / "device.tsv").write_text("focus\tverified\n" * 2)
+        with self.assertRaises(ValueError):
+            bench["summarize"](self.path, self.args, [])
+        png = bytearray(capture())
+        png[25] = 6  # RGBA instead of the native RGB format.
+        (self.path / "High.png").write_bytes(png)
+        with self.assertRaises(ValueError):
+            self.summary()
+
+    def test_archive_contains_only_evidence_and_verified_digests(self):
+        run = self.path / "run"
+        run.mkdir()
+        self.path = run
+        for name in ["run.json", "summary.json", "cargo.log", "device.tsv", "Low-1.csv", "High.png",
+                     "unrelated.txt"]:
+            (run / name).write_bytes(name.encode())
+        with zipfile.ZipFile(bench["package"](run)) as z:
+            self.assertNotIn("unrelated.txt", z.namelist())
+            manifest = json.loads(z.read("sha256.json"))
+            self.assertEqual(set(manifest), set(z.namelist()) - {"sha256.json"})
+            for name, digest in manifest.items():
+                self.assertEqual(hashlib.sha256(z.read(name)).hexdigest(), digest)
