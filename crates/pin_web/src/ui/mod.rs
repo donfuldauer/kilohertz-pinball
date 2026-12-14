@@ -9,3 +9,9 @@ pub(crate) use overlay::{Menu, SoundBank};
     all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl"))
 ))]
 pub(crate) mod insets;
+
+#[cfg(any(
+    test,
+    all(target_arch = "wasm32", any(feature = "webgpu", feature = "webgl"))
+))]
+pub(crate) mod scores;

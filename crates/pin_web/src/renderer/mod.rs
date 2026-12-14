@@ -24,7 +24,7 @@ pub(crate) struct Table {
     renderer: TableRenderer,
     quality: RenderQuality,
     persist: [Option<(i64, u64)>; pin_render::displays::MAX_PERSIST_KEYS],
-    scores: std::collections::BTreeMap<u8, (i64, u64)>,
+    scores: crate::ui::scores::Scores,
     scene: Option<(SceneId, u64)>,
 }
 
@@ -120,7 +120,7 @@ impl BrowserRenderer {
 
     pub(crate) fn score(&mut self, player: u8, score: i64, tick: u64) {
         if let Some(t) = self.table.as_mut() {
-            t.scores.insert(player, (score, tick));
+            t.scores.record(player, score, tick);
             t.renderer
                 .apply_display_command(DisplayCommand::Score { player, score }, tick);
         }
@@ -195,7 +195,7 @@ impl BrowserRenderer {
                 render_options(quality),
             )
             .map_err(|e| e.to_string())?;
-            for (&player, &(score, tick)) in &t.scores {
+            for (player, score, tick) in t.scores.reports() {
                 renderer.apply_display_command(DisplayCommand::Score { player, score }, tick)
             }
             for (i, item) in t.persist.iter().enumerate() {
