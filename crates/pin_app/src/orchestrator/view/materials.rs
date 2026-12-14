@@ -247,13 +247,13 @@ pub(super) fn key_lights(min: [f32; 3], max: [f32; 3]) -> Vec<PointLight> {
         .collect()
 }
 
-// Cabinet studio, in room coordinates. Keep the ceiling key nearly vertical:
-// a metre-high cabinet casts its shadow only 18 cm to the side. A slight
-// rear bias gives the player-facing surfaces a readable rim without a direct
-// reflection along the centre of the glass.
-pub(super) const STUDIO_DIRECTION: [f32; 3] = [0.16, -0.08, -1.0];
+// Cabinet studio, in room coordinates. Keep the ceiling key on the player’s side:
+// the horizontal reflection goes towards the backbox, out of the player’s
+// sight line. Aim along the cabinet to keep the lateral shadow within
+// the footprint of the machine when seen from the front.
+pub(super) const STUDIO_DIRECTION: [f32; 3] = [0.035, 0.68, -1.0];
 pub(super) const STUDIO_COLOR: [f32; 3] = [1.0, 0.91, 0.79];
-pub(super) const STUDIO_IRRADIANCE: f32 = 1.8;
+pub(super) const STUDIO_IRRADIANCE: f32 = 2.05;
 
 // The cool sky is deliberately darker than the horizon band. Warm floor
 // bounce keeps the underside of the cabinet and the legs legible.
