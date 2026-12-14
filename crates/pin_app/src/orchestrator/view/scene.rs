@@ -820,57 +820,6 @@ struct CabinetDraw {
     uv: bool,
 }
 
-/// Walnut floorboards or blue acoustic wall panels, tiled in room space.
-/// The fixed grain follows the plank. Stagger the end joints so the
-/// floor reads at both the full-machine and close camera distances.
-fn room_finish(
-    pbr: &mut PbrRenderer,
-    g: &MeshGeometry,
-    floor: bool,
-) -> Result<(MeshId, MaterialTexturesId), GpuError> {
-    const SIDE: u32 = 512;
-    let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let board = x / 64;
-            let joint = (y + board * 179) % SIDE;
-            let seed = (board * 37 + 19) % 31;
-            let grain = (x * 7289 + seed * 17 + (y / 32) * 5) % 29;
-            let v = if floor {
-                if x % 64 < 2 || joint < 2 {
-                    93
-                } else {
-                    158 + seed + grain
-                }
-            } else if x % 128 < 3 || y < 2 {
-                96
-            } else {
-                185 + grain / 4
-            };
-            pixels.extend_from_slice(&[v as u8, v as u8, v as u8, 255]);
-        }
-    }
-    let id = pbr.create_material_textures(
-        Some(TextureImage {
-            width: SIDE,
-            height: SIDE,
-            rgba8: &pixels,
-            wrap: TextureWrap::Repeat,
-        }),
-        None,
-        1.0,
-    )?;
-    let uv = g
-        .positions
-        .iter()
-        .map(|p| [p[0] / 1.6, if floor { p[1] / 1.6 } else { p[2] / 1.6 }])
-        .collect::<Vec<_>>();
-    Ok((
-        pbr.upload_mesh_data_uv(&g.positions, &g.normals, &uv, &g.indices)?,
-        id,
-    ))
-}
-
 /// Material textures created so far, by `(base colour, emissive)` image
 /// pair (`None`: creation failed).
 type TextureCache = Vec<((Option<usize>, Option<usize>), Option<MaterialTexturesId>)>;
@@ -1269,15 +1218,8 @@ impl TableRenderer {
                 ];
             }
             let mesh = if studio {
-                material.base_color = if i == 0 {
-                    [0.125, 0.075, 0.061, 1.0]
-                } else {
-                    [0.044, 0.076, 0.14, 1.0]
-                };
-                if i == 0 {
-                    material.roughness = 0.45;
-                }
-                let (mesh, texture) = room_finish(&mut pbr, g, i == 0)?;
+                let (mesh, texture, finish) = room::finish(&mut pbr, visuals, &room, i == 0)?;
+                material = finish;
                 room_textures[i] = Some(texture);
                 mesh
             } else {

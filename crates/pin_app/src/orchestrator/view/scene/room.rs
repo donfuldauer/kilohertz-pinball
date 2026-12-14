@@ -2,6 +2,9 @@
 //! Group the joinery by finish so it costs one draw per material.
 
 use super::*;
+mod surface;
+pub(super) use surface::finish;
+const BENCH: f32 = 2.48;
 
 /// Append a cuboid with hard corners and outward winding.
 fn block(mesh: &mut MeshGeometry, center: [f32; 3], size: [f32; 3]) {
@@ -95,6 +98,24 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
             [width, 0.098, 0.009],
         );
     }
+    // Rebated felt panels with a stepped picture rail. Shallow ribs
+    // catch light at grazing angles without bright outlines on the wall.
+    for i in -4..=4 {
+        let x = cx + i as f32 * 0.316;
+        block(
+            &mut room.dark,
+            [x, wall - 0.015, 1.807],
+            [0.027, 0.026, 2.986],
+        );
+        block(
+            &mut room.walnut,
+            [x, wall - 0.036, 0.650],
+            [0.016, 0.018, 0.67],
+        );
+    }
+    for (z, d) in [(0.99, 0.065), (1.03, 0.041), (2.24, 0.08)] {
+        block(&mut room.walnut, [cx, wall - d * 0.5, z], [2.8, d, 0.031]);
+    }
     for side in [-1., 1.] {
         let x = cx + side * 1.58;
         // Pair of ribbed brass sconces on dark walnut pilasters. The
@@ -104,35 +125,58 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
             [x, wall - 0.088, 1.68],
             [0.38, 0.15, 3.35],
         );
-        for dx in [-0.17, -0.139, 0.139, 0.17] {
+        for dx in [-0.16, 0.16] {
             block(
                 &mut room.brass,
                 [x + dx, wall - 0.17, 1.674],
-                [0.008, 0.016, 3.34],
+                [0.006, 0.016, 3.34],
             );
         }
-        block(&mut room.dark, [x, wall - 0.194, 0.83], [0.18, 0.06, 1.33]);
+        // Short opal diffuser, metal end caps, dark reveal and two
+        // protective rods. Light exits through the front and underneath.
+        block(
+            &mut room.dark,
+            [x, wall - 0.194, 0.883],
+            [0.155, 0.06, 0.754],
+        );
         let (glass, color) = if side < 0. {
-            (&mut room.amber, [1., 0.37, 0.095])
+            (&mut room.amber, [1., 0.52, 0.21])
         } else {
-            (&mut room.cyan, [0.065, 0.53, 1.])
+            (&mut room.cyan, [0.32, 0.67, 1.])
         };
-        block(glass, [x, wall - 0.255, 0.83], [0.065, 0.062, 1.1]);
-        for z in [0.252, 0.303, 1.35, 1.407] {
-            block(&mut room.brass, [x, wall - 0.255, z], [0.095, 0.105, 0.023]);
+        block(glass, [x, wall - 0.25, 0.883], [0.082, 0.059, 0.542]);
+        for dx in [-0.035, 0.035] {
+            block(
+                &mut room.brass,
+                [x + dx, wall - 0.287, 0.883],
+                [0.006, 0.007, 0.546],
+            );
         }
-        // Sample the length of the diffuser. The bottom extends into
-        // the skirting via a dim recessed foot light.
+        for sign in [-1., 1.] {
+            block(
+                &mut room.dark,
+                [x, wall - 0.263, 0.883 + sign * 0.30],
+                [0.122, 0.082, 0.064],
+            );
+            block(
+                &mut room.brass,
+                [x, wall - 0.267, 0.883 + sign * 0.269],
+                [0.126, 0.085, 0.010],
+            );
+        }
+        // Sample a continuous emitter inside the trim and the toe light
+        // under the pilaster. Keep the diffuser itself out of the hot spot.
+        block(glass, [x, wall - 0.173, 0.110], [0.116, 0.023, 0.013]);
         for (z, power) in [
-            (0.115, 0.08),
-            (0.285, 0.19),
-            (0.47, 0.27),
-            (0.70, 0.31),
-            (0.98, 0.31),
-            (1.27, 0.28),
+            (0.11, 0.036),
+            (0.65, 0.074),
+            (0.765, 0.082),
+            (0.88, 0.082),
+            (0.995, 0.082),
+            (1.11, 0.074),
         ] {
             room.lamps
-                .push(PointLight::new([x, wall - 0.31, z], color, power, 1.9));
+                .push(PointLight::new([x, wall - 0.405, z], color, power, 1.45));
         }
         // Alternating recessed acoustic battens behind the lamp.
         for i in 0..16 {
@@ -145,7 +189,7 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
         }
         // A low upholstered banquette follows the side aisle. The end
         // and foot rail enter wider views without blocking the machine.
-        let x = cx + side * 2.48;
+        let x = cx + side * BENCH;
         block(&mut room.dark, [x, wall - 1.60, 0.196], [0.65, 2.80, 0.39]);
         block(
             &mut room.walnut,
@@ -167,10 +211,57 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
                     [0.14, 0.138, 0.38],
                 );
             }
+            // Rolled leather welt around the cushion and sunk stitches
+            // along the front seam. Top-facing thread uses single quads.
+            for dy in [-0.320, 0.320] {
+                block(
+                    &mut room.dark,
+                    [x - side * 0.062, y + dy, 0.520],
+                    [0.466, 0.004, 0.003],
+                );
+            }
+            let welt = x - side * 0.296;
+            block(&mut room.dark, [welt, y, 0.520], [0.005, 0.644, 0.003]);
+            for n in 0..40 {
+                let sy = y + (n as f32 - 19.5) * 0.016;
+                let tx = welt + side * 0.009;
+                let base = room.walnut.positions.len() as u32;
+                for (a, b) in [(-1., -1.), (1., -1.), (1., 1.), (-1., 1.)] {
+                    room.walnut
+                        .positions
+                        .push([tx + a * 0.0009, sy + b * 0.005, 0.5208]);
+                    room.walnut.normals.push([0., 0., 1.]);
+                }
+                room.walnut
+                    .indices
+                    .extend([0, 1, 2, 0, 2, 3].map(|i| base + i));
+            }
+        }
+        // Small cantilever drinks shelf above the end cushion, with
+        // cupboard support, raised lip and a pair of inset coasters.
+        let y = wall - if side < 0. { 0.39 } else { 2.80 };
+        block(
+            &mut room.walnut,
+            [x - side * 0.076, y, 0.621],
+            [0.473, 0.338, 0.036],
+        );
+        block(
+            &mut room.dark,
+            [x + side * 0.130, y, 0.564],
+            [0.044, 0.330, 0.088],
+        );
+        for dy in [-0.16, 0.16] {
             block(
                 &mut room.brass,
-                [x - side * 0.33, y, 0.45],
-                [0.004, 0.648, 0.004],
+                [x - side * 0.076, y + dy, 0.640],
+                [0.469, 0.004, 0.006],
+            );
+        }
+        for dx in [-0.175, 0.035] {
+            block(
+                &mut room.dark,
+                [x + side * dx, y, 0.642],
+                [0.114, 0.114, 0.006],
             );
         }
     }
@@ -242,23 +333,23 @@ pub(super) fn furnish(
     let f = fixtures(cx, wall.positions[0][1]);
     lights.extend(f.lamps);
     for (mesh, base_color, roughness, metallic, emissive) in [
-        (f.walnut, [0.095, 0.038, 0.025, 1.], 0.48, 0., [0.; 3]),
-        (f.leather, [0.027, 0.047, 0.082, 1.], 0.43, 0., [0.; 3]),
-        (f.dark, [0.019, 0.024, 0.042, 1.], 0.65, 0., [0.; 3]),
-        (f.brass, [0.52, 0.3, 0.12, 1.], 0.36, 0.82, [0.; 3]),
+        (f.walnut, [0.057, 0.025, 0.016, 1.], 0.48, 0., [0.; 3]),
+        (f.leather, [0.018, 0.030, 0.042, 1.], 0.56, 0., [0.; 3]),
+        (f.dark, [0.012, 0.016, 0.022, 1.], 0.65, 0., [0.; 3]),
+        (f.brass, [0.26, 0.148, 0.065, 1.], 0.45, 0.82, [0.; 3]),
         (
             f.amber,
             [0.15, 0.04, 0.02, 1.],
             0.5,
             0.,
-            [1.25, 0.46, 0.115],
+            [0.43, 0.20, 0.061],
         ),
         (
             f.cyan,
             [0.014, 0.045, 0.14, 1.],
             0.5,
             0.,
-            [0.06, 0.49, 0.91],
+            [0.076, 0.22, 0.362],
         ),
     ] {
         draws.push(DrawItem {
