@@ -1,0 +1,12 @@
+running 1 test
+INFO | LAYER:      Insert instance layer "VK_LAYER_KHRONOS_validation" (libVkLayer_khronos_validation.so)
+INFO | LAYER:      Inserted device layer "VK_LAYER_KHRONOS_validation" (libVkLayer_khronos_validation.so)
+[presenter_thread_window] adapter "llvmpipe (LLVM 20.1.2, 256 bits)" on x11
+[presenter_thread_window] window 1: present modes [Immediate, Mailbox, Fifo, FifoRelaxed], usages TextureUsages(COPY_SRC | COPY_DST | TEXTURE_BINDING | STORAGE_BINDING | RENDER_ATTACHMENT | STORAGE_ATOMIC)
+UNASSIGNED-Threading-MultipleThreads-Write(ERROR / SPEC): msgNum: 1980437474 - Validation Error: [ UNASSIGNED-Threading-MultipleThreads-Write ] Object 0: handle = 0x5562c0093750, type = VK_OBJECT_TYPE_QUEUE; | MessageID = 0x7609ffe2 | vkDeviceWaitIdle():  THREADING ERROR : object of type VkQueue is simultaneously used in current thread 140263620831936 and thread 140263537641024
+    Objects: 1
+        [0] 0x5562c0093750, type: 4, name: NULL
+[presenter_thread_window] ok
+test presenter_thread_window ... ok
+
+test result: ok. 1 passed; 0 failed; 0 ignored; 0 measured; 0 filtered out; finished in 3.84s

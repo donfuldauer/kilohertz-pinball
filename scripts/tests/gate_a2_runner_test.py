@@ -87,6 +87,10 @@ class RunnerRecordingTest(unittest.TestCase):
     def test_supported_recording_keeps_tsv_with_empty_fields(self):
         self.stub_pin_sim(True)
         p = self.run_gate()
+        soaks = [line for line in self.calls().splitlines() if line.startswith("soak ")]
+        self.assertEqual(len(soaks), 4)
+        for line in soaks:
+            self.assertIn(" --max-ticks 1200000 ", line)
         self.assertIn("record_games=1", self.run_txt(), p.stdout + p.stderr)
         tsv = os.path.join(self.out, "stub_table", "replay_games.tsv")
         self.assertTrue(os.path.exists(tsv), p.stdout)

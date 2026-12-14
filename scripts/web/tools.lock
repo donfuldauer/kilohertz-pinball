@@ -1,0 +1,44 @@
+# Browser build tool pins (#178 KP-084; D43, REQ-WEB-026, design W20). Read by fetch_tools.sh
+# with POSIX awk; checked by scripts/web/tests/test_tools_lock.sh (AC8).
+#
+# One line per tool and build-host platform; whitespace-separated columns; '#' starts a comment
+# line. Every non-comment line has exactly these 9 columns:
+#
+#   tool platform kind version sha256 bytes topdir url upstream_checksum
+#
+#   tool      wasi-sdk | binaryen | node | wasm-bindgen-cli | wasm-tools
+#   platform  linux-x86_64 | darwin-arm64 | darwin-x86_64 (the key lib.sh's khz_platform prints)
+#             | any (built from source by cargo on every host)
+#   kind      archive = a .tar.gz fetched with curl into target/web-tools/dl/, accepted only when
+#                       its sha256 AND its byte size equal this line, then extracted into
+#                       target/web-tools/<platform>/<topdir>
+#             cargo   = `cargo install --locked --root target/web-tools/cargo <tool> --version
+#                       <version>`; sha256 = the crates.io index checksum of the .crate file, which
+#                       cargo verifies itself; bytes and topdir are '-'
+#   topdir    the archive's single top-level directory ('-' for cargo)
+#   url       https only
+#   upstream_checksum  the publisher's checksum source the sha256 was compared with, or 'none'
+#             when the publisher has none (wasi-sdk: checked against the GitHub release asset
+#             digests, see test_tools_lock.sh)
+#
+# Pin policy: a pin changes only together with this file's re-verification against the publisher
+# (run `KHZ_WEB_REQUIRE_NETWORK=1 sh scripts/web/tests/run_all.sh`) and a docs/DECISIONS.md entry.
+# wasm-bindgen-cli must equal Cargo.lock's wasm-bindgen (the CLI refuses any other crate version).
+# All values below were re-verified on 2026-12-05 (#178): sizes from the downloads, sha256 from
+# the downloads and the publishers' checksum files.
+#
+# wasi-sdk 32.0 (clang 22.1.0-wasi-sdk, wasi-libc with libsetjmp): no checksum file is published.
+wasi-sdk          linux-x86_64   archive  32.0     55fc523ebfbc98f69d1034fcfcb83d1ff5610cd9ab7eceef6cd097a30ba4ef93  143157058  wasi-sdk-32.0-x86_64-linux  https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-32/wasi-sdk-32.0-x86_64-linux.tar.gz  none
+wasi-sdk          darwin-arm64   archive  32.0     383be7fe00ae04691e1859164fd99970a528c55d624b886ed59f7933898b933d  131307682  wasi-sdk-32.0-arm64-macos   https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-32/wasi-sdk-32.0-arm64-macos.tar.gz   none
+wasi-sdk          darwin-x86_64  archive  32.0     a36c9ab106a40abe8a051279c233c6bab719a5788ecc0788e8d141796eb55b1b  133615598  wasi-sdk-32.0-x86_64-macos  https://github.com/WebAssembly/wasi-sdk/releases/download/wasi-sdk-32/wasi-sdk-32.0-x86_64-macos.tar.gz  none
+# binaryen version_132 (wasm-opt): each sha256 equals the published <archive>.sha256.
+binaryen          linux-x86_64   archive  132      195ddc94f9bc89f45abdabb0b9eea86023d727ba90eac8b35b80f2544fc30572  117057408  binaryen-version_132  https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz  https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-linux.tar.gz.sha256
+binaryen          darwin-arm64   archive  132      98aad827847af7ef990ed7098d885725c8e5b5aae75073403635617ae4e259aa  7640117    binaryen-version_132  https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-arm64-macos.tar.gz   https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-arm64-macos.tar.gz.sha256
+binaryen          darwin-x86_64  archive  132      40c3de90bb3766bd0282a895e139a6f50253dba49b4f5bb89e66faca162d832e  9069142    binaryen-version_132  https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-macos.tar.gz  https://github.com/WebAssembly/binaryen/releases/download/version_132/binaryen-version_132-x86_64-macos.tar.gz.sha256
+# wasm-bindgen CLI (= Cargo.lock's wasm-bindgen) and wasm-tools: built from crates.io source.
+wasm-bindgen-cli  any            cargo    0.2.130  c37f6904387d19a319525c74af274c73912f3871c35555aa49f3ea64ebb2fc7a  -          -                           https://crates.io/crates/wasm-bindgen-cli/0.2.130  https://index.crates.io/wa/sm/wasm-bindgen-cli
+wasm-tools        any            cargo    1.263.0  14b8ed798ec13f0e0939dcc403836ba5fd7fb29ff9772e6438a9bcc227bfdc96  -          -                           https://crates.io/crates/wasm-tools/1.263.0        https://index.crates.io/wa/sm/wasm-tools
+# Node 22 (a prerequisite; fetched only with `fetch_tools.sh --node`); equal to SHASUMS256.txt.
+node              linux-x86_64   archive  22.23.5  c54118104acc524633b5abe106bbf44a53126ec8b4e5fa105cb92b5d7de8a1a1  56856114   node-v22.23.5-linux-x64     https://nodejs.org/dist/v22.23.5/node-v22.23.5-linux-x64.tar.gz     https://nodejs.org/dist/v22.23.5/SHASUMS256.txt
+node              darwin-arm64   archive  22.23.5  e7131995759b61a0170b646010d2ad35a5d37b4cb0d471f3e8317eac6f742f3d  50004868   node-v22.23.5-darwin-arm64  https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-arm64.tar.gz  https://nodejs.org/dist/v22.23.5/SHASUMS256.txt
+node              darwin-x86_64  archive  22.23.5  c53383238206b9ae4db23c5d8a63645e2e753bec8ab51a49cc81939aa64e9422  51197448   node-v22.23.5-darwin-x64    https://nodejs.org/dist/v22.23.5/node-v22.23.5-darwin-x64.tar.gz    https://nodejs.org/dist/v22.23.5/SHASUMS256.txt

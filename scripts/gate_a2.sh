@@ -56,6 +56,15 @@ if [ "${1:-}" = "--verdict-only" ]; then
   need_python || exit 1
   exec python3 -I "$VERDICT_PY" "$2"
 fi
+# The A3 matrix can run exactly the same Sky Deck readiness suite on
+# the windowed runner while its three full soaks run on another machine.
+# Neither of these private stages may issue a passing A2 verdict.
+stage=full
+if [ "$#" -eq 1 ] && [ "${TABLES:-}" = sky_deck ] && [ "${DRY:-0}" = 0 ] && [ "${READINESS:-1}" = 1 ]; then
+  case "$1" in
+    --a3-sky-soak|--a3-readiness) stage="$1"; shift ;;
+  esac
+fi
 if [ "$#" -ne 0 ]; then
   echo "usage: [env vars] scripts/gate_a2.sh | scripts/gate_a2.sh --verdict-only OUT" >&2
   exit 2
@@ -153,8 +162,11 @@ export CARGO_PROFILE_TEST_DEBUG="${CARGO_PROFILE_TEST_DEBUG:-line-tables-only}"
 
 if [ "$THREADS" -gt 1 ]; then REPLAY_THREADS=1; else REPLAY_THREADS=2; fi
 
+now() { date +%s; }
+
 LOGS="$OUT/logs"
 mkdir -p "$LOGS"
+if [ "$stage" != --a3-readiness ]; then
 # Stale artifacts of an earlier run must not be judged: remove this run's
 # status files (only files, only under OUT).
 rm -f "$OUT/gate_a2_verdict.txt" "$OUT/gate_a2_table.txt" "$OUT/readiness.tsv" "$OUT/gate_a2_run.txt"
@@ -179,8 +191,6 @@ done
   echo "tables=$TABLES"
 } >"$OUT/gate_a2_run.txt"
 echo "== Gate A2: TABLES='$TABLES' GAMES=$GAMES REPLAYS=$REPLAYS SEED=$SEED THREADS=$THREADS DRY=$DRY OUT=$OUT"
-
-now() { date +%s; }
 
 echo "== cargo build --release -p pin_sim --bin pin_sim"
 PIN_SIM=""
@@ -254,7 +264,7 @@ for t in $TABLES; do
     if [ "$skill" = "standard" ] && [ "$RECORD_GAMES" = "1" ]; then
       rec_args=(--record-games "spread:$REPLAYS")
     fi
-    "$PIN_SIM" soak "$tdir/bundle" --games "$GAMES" --seed "$SEED" --skill "$skill" \
+    "$PIN_SIM" soak "$tdir/bundle" --max-ticks 1200000 --games "$GAMES" --seed "$SEED" --skill "$skill" \
       --threads "$THREADS" ${rec_args[@]+"${rec_args[@]}"} --out "$tdir/soak_$skill" >"$log" 2>&1 || rc=$?
     echo "$rc" >"$tdir/soak_$skill.rc"
     grep -E '^soak ' "$log" || tail -n 3 "$log" || true
@@ -300,7 +310,7 @@ for t in $TABLES; do
 
   echo "== [$t] A2.4a (supplemental): standard soak re-run for $REPLAYS games with $REPLAY_THREADS threads"
   rc=0
-  "$PIN_SIM" soak "$tdir/bundle" --games "$REPLAYS" --seed "$SEED" --skill standard \
+  "$PIN_SIM" soak "$tdir/bundle" --max-ticks 1200000 --games "$REPLAYS" --seed "$SEED" --skill standard \
     --threads "$REPLAY_THREADS" --out "$tdir/replay_soak" >"$tlogs/replay_soak.log" 2>&1 || rc=$?
   echo "$rc" >"$tdir/replay_soak.rc"
 
@@ -322,6 +332,12 @@ for t in $TABLES; do
     i=$((i + 1))
   done
 done
+
+if [ "$stage" = --a3-sky-soak ]; then
+  echo 'GATE A2 INCOMPLETE: waiting for Sky Deck readiness and verdict'
+  exit 3
+fi
+fi
 
 # Deferred readiness tests (Sky Deck, PR #60): key target test ignored?
 has_target() { # package name
@@ -369,5 +385,10 @@ else
   echo "== readiness: SKIPPED (sky_deck not in TABLES)"
 fi
 
+if [ "$stage" = --a3-readiness ]; then
+  # A3 checks the four mandatory PASS rows before accepting this artifact.
+  echo 'Collected readiness evidence. A2 judgement still required.'
+  exit 0
+fi
 echo
 exec python3 -I "$VERDICT_PY" "$OUT"
