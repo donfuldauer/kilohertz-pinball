@@ -575,3 +575,64 @@ fn neighbouring_balls_reflect_each_other_deterministically() {
     assert_eq!(second.probes.total_updates, 4);
     save_ldr("reflections_two_balls", &second.ldr);
 }
+
+/// #467, SPEC §§5.1–5.2, REQ-VIS-005. A local light must reach both
+/// faces at a cube edge and leave the main view unchanged after capture.
+#[test]
+fn moving_light_crosses_probe_faces_without_changing_the_main_view() {
+    let Some(ctx) = ctx() else { return };
+    let mut pbr = PbrRenderer::new(ctx, 64, 64).unwrap();
+    let (sphere, quad) = upload(&mut pbr);
+    let sc = insert_scene(sphere, quad);
+    let mut probes = OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()).unwrap();
+    let balls = [ReflectiveBall {
+        position: BALL,
+        radius: BALL_R,
+        draw: 0,
+    }];
+    let cam = PbrCamera::look_at(
+        [0.0, 0.0, 0.032],
+        [0.0; 3],
+        [0.0, 1.0, 0.0],
+        core::f32::consts::FRAC_PI_2,
+        1.0,
+        0.001,
+        1.0,
+    );
+    // No insert, ambient lighting or other emitter. The main view looks
+    // straight at the floor (1 mm/pixel), with the light above (45, 26).
+    let light = |side: f32| PointLight::new([side * BALL_R, 0.0055, 0.007], [1.0; 3], 0.001, 0.012);
+    let main_lights = [light(1.0)];
+    let mut main = FrameDesc::new(&cam, &main_lights, &sc.draws[1..2]);
+    main.environment = Environment::BLACK;
+    main.gi = [0.0; 4];
+    let before = pbr.render_to_image(ctx, &main).unwrap();
+    assert!(before.at(45, 26)[0] > 0.1);
+    assert!(before.at(18, 26)[0].abs() < 0.001);
+
+    for side in [1.0, -1.0] {
+        let lights = [light(side)];
+        let mut frame = FrameDesc::new(&cam, &lights, &sc.draws[..2]);
+        frame.environment = Environment::BLACK;
+        frame.gi = [0.0; 4];
+        probes.prepare(ctx, &mut pbr, &frame, &balls).unwrap();
+        assert_eq!(probes.stats().last_frame_updates, 1);
+        let map = probes.read_probe(ctx, 0).unwrap();
+        // From the ball centre the -Z and ±X faces meet at |x| = BALL_R
+        // on the floor. Both patches are 3 mm from the light's foot,
+        // well inside its 12 mm range. Their mirror images are outside.
+        let patch = |x| {
+            let uv = oct_encode(norm(sub([x, 0.0055, 0.0], BALL)));
+            let [u, v] = uv.map(|t| (t * PROBE_RESOLUTION as f32) as u32);
+            map.region_mean(u - 1, v - 1, u + 2, v + 2)[0]
+        };
+        for x in [side * (BALL_R - 0.003), side * (BALL_R + 0.003)] {
+            let lit = patch(x);
+            let dark = patch(-x);
+            assert!(lit > 0.1, "missing light at x={x}: {lit}");
+            assert!(dark.abs() < 0.001, "unexpected light at x={}: {dark}", -x);
+        }
+        let after = pbr.render_to_image(ctx, &main).unwrap();
+        assert_eq!(before.pixels, after.pixels, "probe light on side {side}");
+    }
+}
