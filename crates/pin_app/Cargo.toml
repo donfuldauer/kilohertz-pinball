@@ -115,3 +115,9 @@ required-features = ["gpu-tests"]
 name = "kp175_camera_gpu"
 harness = false
 required-features = ["gpu-tests"]
+
+# Opt-in native benchmark. Cocoa must initialize and pump on the process main thread.
+[[test]]
+name = "windows_gpu"
+harness = false
+required-features = ["gpu-tests"]
