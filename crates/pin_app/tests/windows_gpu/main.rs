@@ -372,6 +372,14 @@ fn benchmark() {
         period.is_some() || !cfg!(target_os = "windows"),
         "GPU timestamps required on Windows"
     );
+    #[cfg(target_os = "macos")]
+    let period = period.filter(|_| {
+        if info.backend == wgpu::Backend::Metal && !timing::Timings::markers_work(&ctx) {
+            eprintln!("Metal timestamp marker preflight failed, GPU timings unavailable");
+            return false;
+        }
+        true
+    });
     let caps = surface.get_capabilities(ctx.adapter());
     let mut config = surface.get_default_config(ctx.adapter(), w, h).unwrap();
     config.present_mode = match env("PIN_BENCH_SYNC").as_str() {
