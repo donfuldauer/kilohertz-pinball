@@ -30,7 +30,8 @@ use pin_core::schema::table::TableManifest;
 use std::path::{Path, PathBuf};
 
 /// Usage text of `pin_tablegen build`.
-pub const BUILD_USAGE: &str = "usage: pin_tablegen build <src_dir> --out <out_dir>";
+pub const BUILD_USAGE: &str =
+    "usage: pin_tablegen build <src_dir> --out <out_dir> [--print-density high]";
 
 /// Largest source file read, bytes (the same limit as the layout command
 /// line's inputs, the loader's manifest limit).
@@ -294,6 +295,19 @@ fn is_plain_name(name: &str) -> bool {
 /// when `out_dir` is `src` itself (compared canonically, so a symlink alias
 /// or an unnormalised path is caught), checked before anything is written.
 pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
+    build_with_density(src, out_dir, false)
+}
+
+/// Build a table with high-density illustrated playfield art. All other
+/// processing, including validation, follows [`build_from`].
+///
+/// # Errors
+/// See [`build_from`].
+pub fn build_from_hd(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
+    build_with_density(src, out_dir, true)
+}
+
+fn build_with_density(src: &Path, out_dir: &Path, high: bool) -> Result<Vec<String>, String> {
     let src_canon = src
         .canonicalize()
         .map_err(|e| format!("{}: {e}", src.display()))?;
@@ -365,8 +379,12 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         palette,
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out_dir)
-        .map_err(|e| format!("pin_assetgen: {e}"))?;
+    let write = if high {
+        pin_assetgen::generate_kit_for_layout_hd
+    } else {
+        generate_kit_for_layout
+    };
+    write(&meta, &layout, &base, out_dir).map_err(|e| format!("pin_assetgen: {e}"))?;
     warnings.sort();
     Ok(warnings)
 }
@@ -383,6 +401,7 @@ fn usage(m: &str) -> CliError {
 /// [`CliError::Usage`] for bad arguments (exit code 2), [`CliError::Failed`]
 /// with [`build_from`]'s message otherwise (exit code 1).
 pub fn run_build_cli(args: &[String]) -> Result<String, CliError> {
+    let mut high = None;
     let mut src: Option<PathBuf> = None;
     let mut out: Option<PathBuf> = None;
     let mut it = args.iter();
@@ -392,6 +411,17 @@ pub fn run_build_cli(args: &[String]) -> Result<String, CliError> {
             _ => (a.as_str(), None),
         };
         match key {
+            "--print-density" => {
+                let flag = inline.as_deref().or_else(|| it.next().map(String::as_str));
+                let setting = match flag {
+                    Some("standard") => false,
+                    Some("high") => true,
+                    _ => return Err(usage("expected --print-density high or standard")),
+                };
+                if high.replace(setting).is_some() {
+                    return Err(usage("--print-density given twice"));
+                }
+            }
             "--out" => {
                 let value = match inline {
                     Some(v) => v,
@@ -417,7 +447,8 @@ pub fn run_build_cli(args: &[String]) -> Result<String, CliError> {
     }
     let src = src.ok_or_else(|| usage("missing <src_dir>"))?;
     let out = out.ok_or_else(|| usage("missing --out <out_dir>"))?;
-    let warnings = build_from(&src, &out).map_err(CliError::Failed)?;
+    let warnings =
+        build_with_density(&src, &out, high.unwrap_or_default()).map_err(CliError::Failed)?;
     let mut summary = format!("built bundle {} from {}", out.display(), src.display());
     for w in &warnings {
         summary.push_str("\nwarning: ");
@@ -444,6 +475,14 @@ mod tests {
             &["src", "--out", "o", "--out", "p"],
             &["src", "other", "--out", "o"],
             &["src", "--bogus", "--out", "o"],
+            &["src", "--print-density=ultra", "--out", "o"],
+            &[
+                "src",
+                "--print-density=high",
+                "--print-density=standard",
+                "--out",
+                "o",
+            ],
             &["-h"],
             &["--help"],
         ] {

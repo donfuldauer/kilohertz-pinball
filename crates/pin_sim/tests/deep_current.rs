@@ -32,7 +32,7 @@ fn build(dir: &Path) {
         palette: vec![[4, 14, 42], [57, 234, 216], [255, 97, 62]],
         seed: 0,
     };
-    pin_assetgen::generate_kit_for_layout(&meta, &layout, &base, dir).unwrap();
+    pin_assetgen::generate_kit_for_layout_hd(&meta, &layout, &base, dir).unwrap();
     for scene in base.scenes {
         fs::copy(src.join(&scene.file), dir.join(&scene.file)).unwrap();
     }

@@ -3,7 +3,7 @@
 //! the small simulation helpers the suites share.
 #![allow(dead_code)]
 
-use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_core::schema::table::TableManifest;
 use pin_sim::{BallHandle, SimConfig, Simulation};
 use pin_tablegen::layout::parse_layout;
@@ -51,7 +51,7 @@ pub fn display_files() -> Vec<PathBuf> {
 /// `table.toml` from `layout.toml` + `table.toml`, the rules, backglass,
 /// layout, glass and display scenes are copied (plus `rules.wasm` when it is
 /// committed, as build.sh does; `table.toml` still selects `rules.lua`), and the 4.6 placeholder kit
-/// (`pin_assetgen::generate_kit_for_layout`) adds the sounds, fonts and backglass art.
+/// (`pin_assetgen::generate_kit_for_layout_hd`) adds the sounds, fonts and backglass art.
 pub fn build_sky_deck_bundle(out_dir: &Path) {
     let src = sky_deck_src();
     let layout_text = std::fs::read_to_string(src.join("layout.toml")).expect("layout.toml");
@@ -78,7 +78,7 @@ pub fn build_sky_deck_bundle(out_dir: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir (tests never share one).

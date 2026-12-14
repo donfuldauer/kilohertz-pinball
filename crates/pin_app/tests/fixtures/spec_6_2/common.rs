@@ -11,7 +11,7 @@
 
 #![allow(dead_code)]
 
-use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_assets::{LoadedTable, Vfs, load_table};
 use pin_core::TableManifest;
 use pin_core::input::{CabinetInput, InputEvent};
@@ -94,7 +94,7 @@ fn copy_tree(from: &Path, to: &Path) {
 /// generates `playfield.glb` and the merged `table.toml` from `layout.toml`
 /// and `table.toml`; `rules.lua`, `backglass.toml`, `layout.toml`,
 /// `glass.toml` and every file under `display/` are copied unchanged; the
-/// placeholder kit (`pin_assetgen::generate_kit_for_layout`, title "Sky Deck") adds the
+/// placeholder kit (`pin_assetgen::generate_kit_for_layout_hd`, title "Sky Deck") adds the
 /// sounds, fonts and backglass art.
 pub fn build_sky_deck_bundle(out_dir: &Path) {
     let src = sky_src();
@@ -117,7 +117,7 @@ pub fn build_sky_deck_bundle(out_dir: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// The Sky Deck bundle, built once per test binary.
