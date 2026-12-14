@@ -63,6 +63,18 @@ pub struct FlipperState {
     pub angular_velocity_rad_s: f32,
     /// Zipper slide offset along the slide axis, metres (0 = home).
     pub zipper_offset_m: f32,
+    /// Whether this flipper's coil is energised during the tick this snapshot ends (CR-016,
+    /// SPEC §7.5 REQ-LAT-005).
+    ///
+    /// `true` while a staging-button or script command, or a Thing Flip schedule, holds the
+    /// coil on: the simulation's flipper set reports the coil energised after that tick's
+    /// physics step. A press applied in tick N reads `true` in tick N's snapshot (no staging
+    /// delay); a release applied in tick N reads `false` in tick N's snapshot. The latency
+    /// trace takes a press's coil-energisation tick (`coil_tick`) from it.
+    ///
+    /// It is a published view only: it is not part of the replay state hash or of any seam
+    /// digest. `Default` is `false`.
+    pub coil_energised: bool,
 }
 
 /// World transform of one dynamic mesh: one slot of
@@ -258,6 +270,38 @@ mod tests {
         }
         assert!(!s.push_dynamic_mesh(MeshTransform::default()));
         assert_eq!(s.dynamic_meshes().len(), MAX_DYNAMIC_MESHES);
+    }
+
+    /// CR-016, SPEC §7.5 REQ-LAT-005: `coil_energised` defaults to false and survives
+    /// `push_flipper`, a copy and a triple-buffer round trip.
+    #[test]
+    fn req_lat_005_coil_energised_default_push_copy_and_triple_buffer() {
+        assert!(!FlipperState::default().coil_energised);
+        let mut s = FrameStateSnapshot::default();
+        assert!(s.flippers.iter().all(|f| !f.coil_energised));
+        assert!(s.push_flipper(FlipperState {
+            id: FlipperId(3),
+            coil_energised: true,
+            ..FlipperState::default()
+        }));
+        assert!(s.push_flipper(FlipperState {
+            id: FlipperId(4),
+            ..FlipperState::default()
+        }));
+        assert!(s.flippers()[0].coil_energised);
+        assert!(!s.flippers()[1].coil_energised);
+        let copy = s;
+        assert_eq!(copy.flippers()[0].id, FlipperId(3));
+        assert!(copy.flippers()[0].coil_energised);
+        assert!(!copy.flippers()[1].coil_energised);
+
+        let (mut w, mut r) = crate::TripleBuffer::new(FrameStateSnapshot::default());
+        w.publish(copy);
+        let got = r.read();
+        assert_eq!(got.flippers().len(), 2);
+        assert!(got.flippers()[0].coil_energised);
+        assert!(!got.flippers()[1].coil_energised);
+        assert_eq!(got.flippers(), copy.flippers());
     }
 
     #[test]

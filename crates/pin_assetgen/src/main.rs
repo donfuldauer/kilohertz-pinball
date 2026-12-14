@@ -2,7 +2,7 @@
 //! writes the placeholder asset kit into a bundle directory.
 
 fn main() {
-    match pin_assetgen::cli::run(std::env::args().skip(1)) {
+    match pin_assetgen::cli::run_status(std::env::args().skip(1)) {
         Ok(manifest) => {
             println!(
                 "pin_assetgen: wrote {} assets and {}",
@@ -10,13 +10,13 @@ fn main() {
                 pin_assetgen::MANIFEST_FILE
             );
         }
-        Err(msg) if msg == pin_assetgen::cli::USAGE => {
+        Err((_, msg)) if msg == pin_assetgen::cli::USAGE => {
             // --help / -h: usage on stdout, success.
             println!("{msg}");
         }
-        Err(msg) => {
+        Err((code, msg)) => {
             eprintln!("{msg}");
-            std::process::exit(2);
+            std::process::exit(code);
         }
     }
 }

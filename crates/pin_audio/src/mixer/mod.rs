@@ -6,7 +6,7 @@
 //! [`decode_with_budget`] with a per-bundle [`DecodeBudget`]), and a
 //! lock-free trigger ring ([`trigger_ring`]) fed from the sim thread's
 //! `HostCommandQueue::sounds`. [`Mixer::render`] is pure Rust and renders into
-//! any buffer, so tests run offline; [`SdlOutput`] is a thin SDL3 shell
+//! any buffer, so tests run offline; `SdlOutput` is a thin SDL3 shell
 //! (cargo feature `sdl`, on by default; everything else here is SDL-free).
 //!
 //! # Render semantics

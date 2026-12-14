@@ -1038,13 +1038,22 @@ fn zero_length_track() {
 /// counted one per missing frame; the voice never skips: exactly N frames of
 /// the DC track (0.25) play, and the zero frames between the trigger render
 /// and the last real frame equal the underrun count. Only invariants are
-/// asserted (underruns depend on thread timing).
+/// asserted (underruns depend on thread timing). The test thread waits on the
+/// loader with `wait_filled` after any render that played no real frame, so
+/// the loop is bounded by a number of renders, not by loader speed.
 #[test]
 fn underrun_invariants() {
     let _g = serial();
     const N: usize = 20_000;
     const CHUNK: usize = 300;
-    const MAX_FRAMES: u64 = 50_000_000;
+    // Render bound (a hang guard, not a clock). The track is opened fresh
+    // each run and never rewound, so after `wait_filled` returns with the
+    // pass not ended the ring holds at least ring_frames() - 1 = 511 frames,
+    // more than CHUNK = 300: every all-zero render is followed by a render
+    // that plays real frames or ends the voice. At most N renders play real
+    // frames, so renders <= 2 * N + a few. If the loader dies, `wait_filled`
+    // returns at once and this bound still stops the loop.
+    const MAX_RENDERS: usize = 2 * N + 4;
     let bytes = wav_i16(1, RATE, N, |_, _| 8_192);
     for run in 0..3 {
         let budget = Arc::new(DecodeBudget::new(1 << 20));
@@ -1061,12 +1070,16 @@ fn underrun_invariants() {
         let mut out = vec![0.0f32; 2 * CHUNK];
         let (mut real, mut zeros_pending, mut gaps) = (0usize, 0u64, 0u64);
         let mut rendered = 0u64;
+        let mut renders = 0usize;
         loop {
             m.render(&mut out);
             rendered += CHUNK as u64;
+            renders += 1;
+            let mut real_here = 0usize;
             for f in out.chunks_exact(2) {
                 if f[0] == 0.25 && f[1] == 0.25 {
                     real += 1;
+                    real_here += 1;
                     gaps += zeros_pending;
                     zeros_pending = 0;
                 } else if f[0] == 0.0 && f[1] == 0.0 {
@@ -1078,8 +1091,17 @@ fn underrun_invariants() {
             if m.active_voices(Bus::Music) == 0 {
                 break;
             }
-            assert!(rendered < MAX_FRAMES, "run {run}: voice never ended");
-            std::thread::yield_now();
+            assert!(
+                renders < MAX_RENDERS,
+                "run {run}: voice never ended ({real} of {N} frames)"
+            );
+            if real_here == 0 {
+                // Test thread only (never the audio thread): lets the loader
+                // refill however slow its parking is on this platform.
+                h.wait_filled();
+            } else {
+                std::thread::yield_now();
+            }
         }
         assert_eq!(real, N, "run {run}: S8 every source frame played once");
         assert_eq!(

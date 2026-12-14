@@ -39,6 +39,7 @@ fn derived(tick: u64) -> FrameStateSnapshot {
             angle_rad: t + i as f32,
             angular_velocity_rad_s: -t,
             zipper_offset_m: t * 0.5,
+            coil_energised: tick % 2 == 1,
         };
     }
     for (i, m) in s.dynamic_meshes.iter_mut().enumerate() {
