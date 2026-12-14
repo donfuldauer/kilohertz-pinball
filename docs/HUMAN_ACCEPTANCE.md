@@ -12,10 +12,10 @@ Inputs:
 
 Counts:
 
-- Open queue lines: 15
+- Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1276
-- Run-log rows: 1513
+- Decision entries: 1278
+- Run-log rows: 1531
 
 ## 2. Blocked and open items
 
@@ -40,6 +40,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - [ ] [P8 hardware] [#463] Run Sky Deck on a physical Linux Vulkan system and a Mac using Metal. Follow scripts/windows_gpu/README.md. Keep the Windows RTX 4070 check above. For each machine record the revision, GPU, driver or OS build, refresh and drawable size. Retain Low, Medium and High screenshots, frame traces, repeat counts, p95 and p99. Compare 1920×1080 delivery with REQ-VIS-005 on the applicable GPU class. Mark unavailable GPU counters explicitly. (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#463] On a supported physical browser device, follow scripts/browser_gpu/README.md to run Sky Deck separately with WebGPU and WebGL2. Record the build revision, browser version, observed API, device, pixel size and refresh. Retain all three presets’ JSON traces and PNGs. Review cadence and missed draws, and record any unsupported API as unmeasured. Software rendering cannot establish hardware performance. (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#472] On the owner's displays, inspect the matched Sky Deck High originals at 1080p and 4K under SPEC F.4a. Compare Standard and Close Playfield separately. Start a fresh landscape game on native, WebGPU and WebGL2 and follow the ball from the bat to the upper deck and back. Record the actual drawable size, backend, overlay placement, any lost shot cues and any unavailable combinations. (docs/HUMAN_QUEUE.md)
+- [ ] [P8 hardware] [#490] On physical Metal verify the textured chrome receiver, emissive control, camera cuts and tracking on the integrated revision. Record backend, drawable resolution and frame timing. Use RTX 4070 as the High fidelity target. Lower hardware can use lighter presets. (docs/HUMAN_QUEUE.md)
 
 ### Blocked run-log rows
 
@@ -1335,6 +1336,8 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-14: Put the stock action button on top of the lockdown bar (#472) (docs/DECISIONS.md)
 - 2026-12-14: Let the table invite an action (#472) (docs/DECISIONS.md)
 - 2026-12-14: Treat apron cards as printed game instructions (#472) (docs/DECISIONS.md)
+- #492 KP-202: Reserve guest memory and tables at load (docs/DECISIONS.md)
+- 2026-12-14: Size lower deck entry openings by the allowed profiles (#495) (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
