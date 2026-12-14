@@ -15,8 +15,9 @@ pub(super) fn quad(mesh: &mut VisualMesh, p: [Point; 4]) {
     mesh.indices.extend([0, 1, 2, 0, 2, 3].map(|i| start + i));
 }
 
-/// Turn a profile of (height, radius) around z for a foot, or around
-/// the outward-facing y axis for a domed carriage bolt.
+/// Turn a (height, radius) profile around z for feet or the outward y
+/// axis for hardware. Round parts share the same normal across the seam.
+/// Shoulder cuts retain two rings so a highlight stops at the crease.
 pub(super) fn spindle(
     mesh: &mut VisualMesh,
     at: Point,
@@ -24,28 +25,72 @@ pub(super) fn spindle(
     profile: &[(f32, f32)],
     sides: usize,
 ) {
-    let point = |i: usize, (z, r)| {
-        let a = ((i % sides) as f32) * std::f32::consts::TAU / sides as f32;
-        let (s, c) = a.sin_cos();
-        let (x, y) = (r * c, r * s);
+    let orient = |[x, y, z]: Point| {
         if facing == 0. {
-            [at[0] + x, at[1] + y, at[2] + z]
+            [x, y, z]
         } else {
-            [at[0] + x, at[1] + facing * z, at[2] - facing * y]
+            [x, facing * z, -facing * y]
         }
     };
-    for pair in profile.windows(2) {
-        for i in 0..sides {
-            quad(
-                mesh,
-                [
-                    point(i, pair[0]),
-                    point(i + 1, pair[0]),
-                    point(i + 1, pair[1]),
-                    point(i, pair[1]),
-                ],
-            );
+    let point = |(h, r): (f32, f32), [s, c]: [f32; 2]| {
+        let p = orient([r * c, r * s, h]);
+        std::array::from_fn(|i| at[i] + p[i])
+    };
+    let directions: Vec<_> = (0..sides)
+        .map(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / sides as f32).sin_cos();
+            [s, c]
+        })
+        .collect();
+    if sides <= 8 {
+        // Hex fasteners need flat wrench faces.
+        for p in profile.windows(2) {
+            for i in 0..sides {
+                let (a, b) = (directions[i], directions[(i + 1) % sides]);
+                quad(
+                    mesh,
+                    [
+                        point(p[0], a),
+                        point(p[0], b),
+                        point(p[1], b),
+                        point(p[1], a),
+                    ],
+                );
+            }
         }
+        return;
+    }
+    let slope = |i: usize| {
+        let (h, r) = profile[i];
+        let (z, t) = profile[i + 1];
+        normalize([z - h, r - t, 0.])
+    };
+    let mut last = None;
+    for i in 0..profile.len() {
+        let next = slope(i.min(profile.len() - 2));
+        let prev = slope(i.saturating_sub(1));
+        let sharp = prev[0] * next[0] + prev[1] * next[1] < 0.75;
+        let mut ring = |[radial, axial, _]: Point| {
+            let first = mesh.positions.len() as u32;
+            for &[s, c] in &directions {
+                mesh.positions.push(point(profile[i], [s, c]));
+                mesh.normals.push(orient([radial * c, radial * s, axial]));
+            }
+            first
+        };
+        let base = ring(if sharp {
+            prev
+        } else {
+            normalize([next[0] + prev[0], next[1] + prev[1], 0.])
+        });
+        if let Some(a) = last {
+            for j in 0..sides as u32 {
+                let k = (j + 1) % sides as u32;
+                mesh.indices
+                    .extend([a + j, a + k, base + k, a + j, base + k, base + j]);
+            }
+        }
+        last = Some(if sharp { ring(next) } else { base });
     }
 }
 
@@ -152,12 +197,11 @@ impl Corner {
                 &[
                     (0.003, 0.012),
                     (0.006, 0.012),
-                    (0.007, 0.009),
-                    (0.009, 0.009),
-                    (0.013, 0.006),
+                    (0.007, 0.010),
+                    (0.0115, 0.007),
                     (0.014, 0.0001),
                 ],
-                12,
+                20,
             );
         }
         let h = self.ankle - self.floor;

@@ -670,7 +670,7 @@ pub(super) fn action_socket(m: &mut VisualMesh, mount: &Mat4) {
         ],
         _ => return,
     };
-    super::legs::spindle(m, at, 0., profile, 32);
+    super::legs::spindle(m, at, 0., profile, 48);
     m.uvs.clear();
 }
 
@@ -738,7 +738,7 @@ pub(super) fn action_emission(
 /// and rounded skirt. Share each ring's normals across segments so the
 /// gloss moves smoothly as the camera passes over the button.
 pub(super) fn action_lens(m: &mut VisualMesh) {
-    const STEPS: u32 = 40;
+    const STEPS: u32 = 48;
     // Height and radius (mm), then the radial component of the unit normal.
     // After remount the outermost point is still 16 mm above the bar.
     const PROFILE: &[(f32, f32, f32)] = &[

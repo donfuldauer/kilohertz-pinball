@@ -817,7 +817,13 @@ fn stock_fittings_have_outward_faces_and_leave_live_displays_clear() {
                 assert!((front - g.backbox.front_y - 3.).abs() < 0.001);
                 continue;
             }
-            let extra = &detail.indices[m.indices.len()..];
+            // The solid turned rod replaces the old GLB rather than
+            // sitting over it. Exercise every triangle of that replacement.
+            let extra = if m.name == "cabinet.plunger.rod" {
+                &detail.indices[..]
+            } else {
+                &detail.indices[m.indices.len()..]
+            };
             assert!(!extra.is_empty() && extra.len() % 3 == 0);
             batches += 1;
             added += extra.len() / 3;
@@ -827,10 +833,21 @@ fn stock_fittings_have_outward_faces_and_leave_live_displays_clear() {
                 let n = cross(sub(b, a), sub(c, a));
                 assert!(n.iter().any(|v| v.abs() > 1e-12));
                 let n = normalize(n);
-                for i in f {
-                    let v = detail.normals[*i as usize];
+                let flat = f
+                    .iter()
+                    .all(|&i| detail.normals[i as usize] == detail.normals[f[0] as usize]);
+                for &i in f {
+                    let v = detail.normals[i as usize];
+                    assert!((v.iter().map(|x| x * x).sum::<f32>() - 1.).abs() < 1e-5);
                     let agreement = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
-                    assert!(agreement > 0.999, "{id} {} {pts:?} {agreement}", m.name);
+                    if flat {
+                        assert!(agreement > 0.999, "{id} {} {pts:?} {agreement}", m.name);
+                    } else {
+                        // Interpolated lathe normals: a 41.4° maximum
+                        // profile turn is bisected at the shared ring.
+                        // Include half a 16-sided segment (11.25°) in yaw.
+                        assert!(agreement > 0.91, "{id} {} {pts:?} {agreement}", m.name);
+                    }
                 }
                 openings_clear(&g, pts.map(|p| transform_point(&m.model, p)));
             }
@@ -1028,4 +1045,91 @@ fn action_cap_led_follows_named_lamp_independent_of_motion() {
     assert_eq!(custom.lamp, None);
     configure_action(true, &mut [], Some(illuminated), &mut warnings);
     assert_eq!(warnings.len(), 2);
+}
+
+/// Normals must be radial at every sample, including the closing edge.
+/// The ledge normal is separate and parallel to the axis at the same point.
+#[test]
+fn req_view_005_stock_plunger_is_smooth_and_seated_at_full_pull() {
+    for id in preset_ids() {
+        let g = preset(id);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let m = meshes
+            .iter()
+            .find(|m| m.name == "cabinet.plunger.rod")
+            .unwrap();
+        let rod = fittings::fit(m, &g).unwrap();
+        assert_eq!(rod.model, m.model);
+        let mut shaft = 0;
+        let mut lip = 0;
+        for (&[x, y, z], &normal) in rod.positions.iter().zip(&rod.normals) {
+            if (y + 0.054).abs() > 1e-6 {
+                continue;
+            }
+            let radius = (x * x + z * z).sqrt();
+            if (radius - 0.00475).abs() > 1e-6 {
+                continue;
+            }
+            if normal == [0., 1., 0.] {
+                lip += 1;
+            } else {
+                shaft += 1;
+                assert!((x * normal[0] + z * normal[2]) / radius > 0.99999);
+            }
+        }
+        assert!(shaft >= 40 && shaft == lip);
+        let (_, axis, travel) = part_of(&m.name);
+        let moved = translated(&rod.model, axis, travel);
+        let tail = transform_point(&moved, [0., 0.1, 0.]);
+        assert!((tail[1] - rod.model[3][1] - 0.020).abs() < 1e-6);
+        assert!(rod.positions.iter().any(|p| (p[1] - 0.1).abs() < 1e-6));
+        assert!(
+            rod.positions
+                .iter()
+                .all(|p| p[1] >= -0.10201 && p[1] <= 0.10001)
+        );
+    }
+}
+
+#[test]
+fn req_view_005_polished_caps_clear_the_stationary_bezels() {
+    for id in preset_ids() {
+        let mut g = preset(id);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let mut count = 0;
+        for m in &meshes {
+            let Some(cap) = fittings::button(m, &g) else {
+                continue;
+            };
+            assert_eq!(cap.model, m.model);
+            assert_eq!(cap.material.base_color, m.material.base_color);
+            let (_, axis, travel) = part_of(&m.name);
+            let mut top = 0.0f32;
+            for &[x, y, z] in &cap.positions {
+                let radius = ((x * axis[1] - y * axis[0]).powi(2) + z * z).sqrt();
+                assert!(radius <= 0.015001);
+                let extension = -(x * axis[0] + y * axis[1]);
+                top = top.max(extension);
+                assert!(extension >= 0.);
+            }
+            assert!((top - 0.016).abs() < 1e-6);
+            assert!((top - travel - 0.012).abs() < 1e-6);
+            count += 1;
+        }
+        assert_eq!(count, 3);
+        g.controls.start_button[0] += 1.;
+        assert!(meshes.iter().all(|m| fittings::button(m, &g).is_none()));
+    }
 }

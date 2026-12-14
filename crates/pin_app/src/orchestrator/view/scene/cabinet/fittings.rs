@@ -379,11 +379,18 @@ fn controls(g: &CabinetGeometry, m: &mut VisualMesh, steel: bool) {
         (c.right_flipper_button, 1.),
     ] {
         let profile: &[(f32, f32)] = if steel {
-            &[(3., 24.), (6., 24.), (7., 23.), (7., 21.)]
+            &[(3., 24.), (5., 24.), (6.5, 23.6), (7.4, 22.7), (7.4, 21.)]
         } else {
-            &[(-2., 25.), (4., 25.), (8., 21.), (8., 16.), (-1., 16.)]
+            &[
+                (-2., 25.),
+                (4., 25.),
+                (6., 23.),
+                (8.4, 21.),
+                (8.4, 16.),
+                (-1., 16.),
+            ]
         };
-        turn(m, at(pos), side, profile, 24);
+        turn(m, at(pos), side, profile, 40);
     }
     let p = at(c.plunger);
     if steel {
@@ -391,8 +398,16 @@ fn controls(g: &CabinetGeometry, m: &mut VisualMesh, steel: bool) {
             m,
             p,
             0.,
-            &[(4., 18.), (9., 18.), (13., 14.), (14., 10.), (14., 8.)],
-            24,
+            &[
+                (5., 18.),
+                (8., 18.),
+                (10., 17.5),
+                (12., 16.),
+                (13.5, 14.),
+                (14., 11.),
+                (14., 8.),
+            ],
+            40,
         );
         for dx in [-20., 20.] {
             turn(
@@ -411,14 +426,14 @@ fn controls(g: &CabinetGeometry, m: &mut VisualMesh, steel: bool) {
             &[
                 (0., 27.),
                 (5., 27.),
-                (6., 25.),
-                (6., 16.),
+                (6.6, 25.5),
+                (6.6, 16.),
                 (13., 9.),
                 (15., 8.),
                 (15., 5.1),
                 (4., 5.1),
             ],
-            24,
+            40,
         );
     }
 }
@@ -476,6 +491,28 @@ pub(in super::super) fn standard(g: &CabinetGeometry) -> bool {
                 && p.trim == g.trim
         })
     })
+}
+
+/// Keep the frame-mounted bezel fixed. Only the 30 mm moulded cap
+/// moves, along the stock button axis in its existing node.
+pub(in super::super) fn button(m: &VisualMesh, g: &CabinetGeometry) -> Option<VisualMesh> {
+    if !matches!(
+        m.name.as_str(),
+        "cabinet.button.left_flipper" | "cabinet.button.right_flipper" | "cabinet.button.start"
+    ) || m.is_textured()
+        || !standard(g)
+    {
+        return None;
+    }
+    let mut cap = m.clone();
+    super::action_lens(&mut cap);
+    let (_, axis, _) = super::part_of(&m.name);
+    if axis[0] != 0. {
+        for [x, y, _] in cap.positions.iter_mut().chain(&mut cap.normals) {
+            (*x, *y) = (axis[0] * *y, -axis[0] * *x);
+        }
+    }
+    Some(cap)
 }
 
 pub(in super::super) fn fit(m: &VisualMesh, g: &CabinetGeometry) -> Option<VisualMesh> {
@@ -548,26 +585,42 @@ pub(in super::super) fn fit(m: &VisualMesh, g: &CabinetGeometry) -> Option<Visua
             out.material.roughness = 0.26;
         }
         "cabinet.plunger.rod" => {
+            // A single turned shaft and palm grip. Keep the original
+            // pivot and full 100 mm tail (20 mm remains at full pull).
+            // Replacing the low-sided core prevents it breaking through
+            // the waist and reflecting a second set of highlights.
+            out.positions.clear();
+            out.normals.clear();
+            out.indices.clear();
+            out.material.roughness = 0.205;
             turn(
                 &mut out,
                 [0.; 3],
                 0.,
                 &[
+                    (-100., 4.75),
+                    (54., 4.75),
+                    (54., 7.),
+                    (55., 8.),
                     (58., 8.),
+                    (59., 13.5),
                     (60., 15.),
                     (63., 17.),
+                    (66., 17.9),
                     (69., 18.),
-                    (74., 17.),
-                    (77., 16.5),
-                    (80., 17.5),
-                    (87., 17.5),
-                    (94., 16.),
-                    (99., 13.),
-                    (101., 9.),
-                    (102., 4.),
-                    (102., 0.2),
+                    (72., 17.5),
+                    (76., 16.),
+                    (78., 16.),
+                    (81., 17.1),
+                    (85., 17.5),
+                    (89., 17.3),
+                    (93., 16.2),
+                    (97., 14.),
+                    (100., 10.),
+                    (101.5, 6.),
+                    (102., 0.1),
                 ],
-                28,
+                48,
             );
         }
         _ => return None,
