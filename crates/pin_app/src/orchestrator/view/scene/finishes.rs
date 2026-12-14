@@ -3,6 +3,8 @@
 //! including their animated transforms, without another draw or shader.
 use super::{ImageData, VisualMesh};
 
+pub(super) mod period;
+
 type Ink = [u8; 3];
 const IVORY: Ink = [252, 246, 221];
 const INK: Ink = [12, 19, 38];
@@ -20,6 +22,8 @@ enum Print {
     Post,
     Band,
     Rail,
+    Guide(period::Era),
+    Pillar(period::Era),
 }
 
 pub(super) struct Finishes {
@@ -193,8 +197,12 @@ impl Finishes {
         }
         m.uvs = uvs;
         if print == Print::Rail {
-            roll_lips(m, &mut self.remaining_lips);
+            roll_lips(m, &mut self.remaining_lips, 0.080, false);
         }
+        self.bind(m, images, print);
+    }
+
+    fn bind(&mut self, m: &mut VisualMesh, images: &mut Vec<ImageData>, print: Print) {
         let index = match self.images.iter().find(|(k, _)| *k == print) {
             Some((_, index)) => *index,
             None => {
@@ -230,6 +238,8 @@ impl Finishes {
         let b = y.abs();
         let r2 = a * a + b * b;
         match print {
+            Print::Guide(era) => era.guide(x, y),
+            Print::Pillar(era) => era.pillar(y),
             Print::Bumper => {
                 // Concentric moulded lip, veneered ring and eight bright
                 // petals around the central starburst.
@@ -452,7 +462,7 @@ fn project(points: &[[f32; 3]], print: Print) -> Option<Vec<[f32; 2]>> {
 /// low A, low B, high B, high A. Roll a narrow steel lip over the top
 /// edge. Keep its crown within the wall height and the original strip in
 /// place, so the ball clearance and collision surfaces stay unchanged.
-fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
+fn roll_lips(m: &mut VisualMesh, remaining: &mut usize, max_height: f32, fitted: bool) {
     // Profile offsets in units of the 2.5 mm radius. Use symmetric
     // texture coordinates, with the same tint at both crowns.
     const SECTION: [(f32, f32, f32); 9] = [
@@ -466,19 +476,25 @@ fn roll_lips(m: &mut VisualMesh, remaining: &mut usize) {
         (1.0, 0.0, 0.68),
         (1.0, -1.5, 0.98),
     ];
-    let n = m.positions.len();
+    // A return under the apron has two extra vertices marking the
+    // tray edge. Terminate the trim there, above the original face.
+    let n = m.positions.len() - if fitted { 2 } else { 0 };
     if !n.is_multiple_of(4) || n / 4 > *remaining {
         return;
     }
     for i in (0..n).step_by(4) {
-        let [low_a, low_b, b, a] = std::array::from_fn(|j| m.positions[i + j]);
+        let [low_a, mut low_b, mut b, a] = std::array::from_fn(|j| m.positions[i + j]);
+        if fitted && i + 4 == n {
+            b = m.positions[n + 1];
+            low_b = [b[0], b[1], low_a[2]];
+        }
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
         let length = (dx * dx + dy * dy).sqrt();
         if !(0.0001..=3.0).contains(&length)
-            || [(a, low_a), (b, low_b)]
-                .iter()
-                .any(|(hi, lo)| hi[..2] != lo[..2] || !(0.032..=0.080).contains(&(hi[2] - lo[2])))
+            || [(a, low_a), (b, low_b)].iter().any(|(hi, lo)| {
+                hi[..2] != lo[..2] || !(0.032..=max_height).contains(&(hi[2] - lo[2]))
+            })
         {
             continue;
         }

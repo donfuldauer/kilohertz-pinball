@@ -378,6 +378,15 @@ impl TableVisuals {
         let mut images = Vec::new();
         let mut image_map = Vec::new();
         let library = TableMaterials::new(&table.manifest);
+        let mut hardware = Vec::new();
+        let period = finishes::period::Era::of(
+            &table.manifest.meta.id,
+            table
+                .manifest
+                .theme
+                .as_ref()
+                .and_then(|t| t.motif.as_deref()),
+        );
         let mut finishes = table
             .manifest
             .theme
@@ -480,6 +489,16 @@ impl TableVisuals {
                 dressing::bats::mould(&mut visual);
             }
             if let (Some(finish), Some(g), None) = (&mut finishes, mat, authored) {
+                if period.is_some()
+                    && matches!(g.name.as_str(), "wood" | "rubber" | "steel")
+                    && m.uvs.is_empty()
+                    && !m.extras.collider
+                    && m.extras.collision_layer == Some(0)
+                    && m.extras.switch.is_none()
+                    && m.extras.material.is_none()
+                {
+                    hardware.push((meshes.len(), g));
+                }
                 finish.apply(&mut visual, &g.name, &mut images);
             }
             meshes.push(visual);
@@ -622,6 +641,13 @@ impl TableVisuals {
             &mut images,
             &mut warnings,
         );
+        // Fit the apron first. Guides tucked under its cards are no
+        // longer upright ribbons and must retain the fitted profile.
+        if let (Some(era), Some(finish)) = (period, &mut finishes) {
+            for (i, g) in hardware {
+                era.finish(finish, &mut meshes[i], g, &mut images);
+            }
+        }
         let flippers = FlipperOutline::of(table);
         let mut parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
         if parts.generated_cabinet
