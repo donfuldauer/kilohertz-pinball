@@ -65,11 +65,11 @@ pub use present::{
 };
 pub use presenter::{CopyPath, FrameCopy, offscreen_frame_texture};
 pub use table::{
-    DISPLAY_RING_CAPACITY, DisplayCommand, FlipperOutline, IO_WORKER_NOT_RUNNING,
-    IO_WORKER_STOPPED, IoReply, IoRequest, IoWorker, LoadedApp, SIM_STACK_BYTES,
-    SOUND_RING_CAPACITY, TABLE_LINE_COLOR, TableSim, ValidatedTable, load_app_table,
-    load_app_table_with_budget, load_checked, load_validated, on_sim_stack, run_headless_table,
-    table_lines, table_source_positions, validate_snapshot, validate_table,
+    ActionCap, ActionLed, DISPLAY_RING_CAPACITY, DisplayCommand, FlipperOutline,
+    IO_WORKER_NOT_RUNNING, IO_WORKER_STOPPED, IoReply, IoRequest, IoWorker, LoadedApp,
+    SIM_STACK_BYTES, SOUND_RING_CAPACITY, TABLE_LINE_COLOR, TableSim, ValidatedTable,
+    load_app_table, load_app_table_with_budget, load_checked, load_validated, on_sim_stack,
+    run_headless_table, table_lines, table_source_positions, validate_snapshot, validate_table,
 };
 pub use threads::{
     AudioConfig, AudioStats, CameraShare, ClosePolicy, DropMonitor, FLIPPER_LINE_COLOR,
