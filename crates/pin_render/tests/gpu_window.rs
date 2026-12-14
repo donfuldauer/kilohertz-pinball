@@ -2,7 +2,17 @@
 //! windows created on the main thread, surfaces from them, the §2.2 present
 //! policy with the playfield on `Fifo`, a secondary surface forced onto a
 //! presenter thread, resize/expose/minimise handling, and shutdown (dropping
-//! the set joins the presenter thread).
+//! the set joins the presenter thread). Then (#232, moved here by #318) the
+//! device-loss handover: `SurfaceSet::into_sources` hands every surface and
+//! window guard back and `SurfaceSet::try_new` rebuilds a presenting set from
+//! them.
+//!
+//! Every surface-configuring test lives in a window target like this one, in
+//! its own process with its own device, never in the `pin_render --lib` tests
+//! on the shared lib-test context (#318: a failed surface configure drops the
+//! map callbacks of concurrent readbacks on that device). Each round creates,
+//! uses and drops its own `GpuContext` before the next starts, so no two
+//! devices are alive at once.
 //!
 //! Needs a native SDL video driver (x11/wayland/windows/cocoa; Xvfb on Linux
 //! CI). Without one it reports the target as skipped in libtest's `ignored`
@@ -18,10 +28,11 @@
 //! renders (bounded) until both windows have presented once, then counts.
 
 use arrayvec::ArrayVec;
-use pin_render::debug::{Camera, DebugLines, box_lines};
+use pin_render::debug::{Camera, DebugLine, DebugLines, box_lines};
 use pin_render::gpu::{
     GpuContext, GpuOptions, PresentChoice, SurfaceOptions, SurfaceSet, SurfaceSource,
-    SurfaceStatus, choose_present_mode, create_instance, create_surface, require_gpu, wgpu,
+    SurfaceStatus, WindowGuard, choose_present_mode, create_instance, create_surface, require_gpu,
+    wgpu,
 };
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
 use std::time::{Duration, Instant};
@@ -297,6 +308,145 @@ fn run() -> pin_testmain::Outcome {
     }
     drop(backglass);
     drop(playfield);
+    if let Err(skipped) =
+        into_sources_returns_every_surface_and_guard_for_a_rebuild(&video, &mut pump, &opts)
+    {
+        return skipped;
+    }
     println!("[gpu_window] ok");
     pin_testmain::Outcome::Passed
+}
+
+/// Renders until the playfield presented and (with a presenter thread) the
+/// presenter thread presented one more frame; bounded by count (#232).
+fn present_once(set: &mut SurfaceSet, pump: &mut sdl3::EventPump) {
+    let mut lines = DebugLines::new(16);
+    lines.push(DebugLine::new(
+        [0.1, 0.1, 0.0],
+        [0.9, 0.9, 0.0],
+        [0.0, 1.0, 0.0, 1.0],
+    ));
+    let camera = Camera::ortho_top_down([0.0, 0.0], [1.0, 1.0]);
+    let before = set.presenter_thread_frames();
+    let threaded = set.choices().any(|c| c.2.needs_presenter_thread());
+    let mut playfield = false;
+    for _ in 0..20_000 {
+        while pump.poll_event().is_some() {}
+        set.request_redraw(SurfaceRole::Backglass);
+        let st = set.render(&lines, &camera);
+        playfield |= st[0] == SurfaceStatus::Presented;
+        if playfield && (!threaded || set.presenter_thread_frames() > before) {
+            return;
+        }
+        std::thread::yield_now();
+    }
+    panic!("the set did not present (playfield {playfield})");
+}
+
+/// SPEC §4 Subphase 1.4 d.1 and Subphase 5.4 (#232 deliverables 2 and 6;
+/// moved out of the `pin_render --lib` tests by #318): a debug-view set with
+/// a presenter-thread backglass hands every surface back, each with its
+/// window guard and current pixel size, in source order; a new set built
+/// from them (`try_new`) presents again on both windows; minimised windows
+/// are listed; the guards return to one holder when the set is gone.
+///
+/// Runs on the main thread after the rounds above have dropped their
+/// devices, with its own `GpuContext` (dropped before it returns). `Err`
+/// carries the skip outcome when no adapter is available.
+fn into_sources_returns_every_surface_and_guard_for_a_rebuild(
+    video: &sdl3::VideoSubsystem,
+    pump: &mut sdl3::EventPump,
+    opts: &GpuOptions,
+) -> Result<(), pin_testmain::Outcome> {
+    let mk = |title: &str, x: i32, w: u32, h: u32| {
+        let mut win = video
+            .window(title, w, h)
+            .position(x, 64)
+            .build()
+            .expect("window");
+        win.raise();
+        win
+    };
+    let playfield = mk("into_sources playfield", 64, 160, 240);
+    let backglass = mk("into_sources backglass", 288, 128, 96);
+    let guards = [WindowGuard::new(()), WindowGuard::new(())];
+    let instance = create_instance(opts.backends);
+    let source = |w: &sdl3::video::Window, index: usize, role: SurfaceRole| {
+        let (lw, lh) = w.size();
+        let mut viewports = ArrayVec::new();
+        viewports.push((role, Rect::new(0, 0, lw, lh)));
+        SurfaceSource {
+            window: index,
+            viewports,
+            // SAFETY: the windows outlive every surface made here (they are
+            // dropped at the end of this function, after the sets).
+            surface: unsafe { create_surface(&instance, w) }.expect("create_surface"),
+            logical_size: (lw, lh),
+            pixel_size: w.size_in_pixels(),
+            keep_alive: Some(guards[index].clone()),
+        }
+    };
+    let sources = vec![
+        source(&playfield, 0, SurfaceRole::Playfield),
+        source(&backglass, 1, SurfaceRole::Backglass),
+    ];
+    let ctx = match GpuContext::with_instance(instance, opts, Some(&sources[0].surface)) {
+        Ok(c) => c,
+        Err(e) => return Err(skip(&e.to_string())),
+    };
+    println!(
+        "[gpu_window] into_sources: adapter {:?}",
+        ctx.adapter_info().name
+    );
+    let sizes: Vec<_> = sources.iter().map(|s| s.pixel_size).collect();
+    let set_opts = SurfaceOptions {
+        vrr: false,
+        force_presenter_thread: true,
+    };
+    let mut set = SurfaceSet::new(&ctx, sources, set_opts).expect("SurfaceSet");
+    assert!(set.choices().nth(1).unwrap().2.needs_presenter_thread());
+    present_once(&mut set, pump);
+    // A presenter thread holds a third clone of the backglass guard.
+    assert_eq!(guards[1].strong_count(), 3);
+    set.handle_window_event(&ev(1, WindowEventKind::Minimized));
+    assert_eq!(set.minimized_windows().collect::<Vec<_>>(), [1]);
+    set.handle_window_event(&ev(1, WindowEventKind::Restored));
+    assert_eq!(set.minimized_windows().count(), 0);
+
+    let (back, lost) = set.into_sources();
+    assert!(lost.is_empty(), "every surface comes back");
+    assert_eq!(
+        back.iter()
+            .map(|s| (s.window, s.role()))
+            .collect::<Vec<_>>(),
+        [(0, SurfaceRole::Playfield), (1, SurfaceRole::Backglass)]
+    );
+    assert_eq!(back.iter().map(|s| s.pixel_size).collect::<Vec<_>>(), sizes);
+    for (s, g) in back.iter().zip(&guards) {
+        assert_eq!(g.strong_count(), 2, "the test's guard and the source's");
+        assert!(s.keep_alive.is_some());
+    }
+
+    // The rebuild: a new set on the handed-back surfaces presents again,
+    // the backglass through a new presenter thread.
+    let mut again = match SurfaceSet::try_new(&ctx, back, set_opts) {
+        Ok(s) => s,
+        Err(e) => panic!("rebuild failed: {}", e.0),
+    };
+    assert_eq!(again.len(), 2);
+    present_once(&mut again, pump);
+    let (back, lost) = again.into_sources();
+    assert_eq!((back.len(), lost.len()), (2, 0));
+    drop(back);
+    for g in &guards {
+        assert_eq!(
+            g.strong_count(),
+            1,
+            "every guard clone went with its surface"
+        );
+    }
+    drop(ctx);
+    drop((playfield, backglass));
+    println!("[gpu_window] into_sources ok");
+    Ok(())
 }

@@ -263,6 +263,7 @@ mod gpu {
                 },
                 transparent: false,
                 emission: 0.0,
+                double_sided: false,
             };
             let draws = vec![ball(-0.016), ball(0.016)];
             let balls = [
@@ -465,9 +466,12 @@ mod gpu {
                 }
                 f
             };
+            // wgpu-core 31 applies the default feature level after our
+            // request. Check its exact result on core and downlevel adapters.
+            let core = adapter & wgpu::Features::CORE_FEATURES_AND_LIMITS;
             assert_eq!(
                 headless,
-                device_features(adapter, wanted),
+                device_features(adapter, wanted) | core,
                 "headless context, wanted {wanted:?}"
             );
 
@@ -498,7 +502,8 @@ mod gpu {
         };
         assert_eq!(
             plain.0,
-            device_features(plain.1, wgpu::Features::empty()),
+            device_features(plain.1, wgpu::Features::empty())
+                | (plain.1 & wgpu::Features::CORE_FEATURES_AND_LIMITS),
             "with_instance must equal with_instance_features(.., empty)"
         );
     }

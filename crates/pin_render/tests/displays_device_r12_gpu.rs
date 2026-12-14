@@ -226,6 +226,7 @@ fn req_view_002_lcd_image_upload_uses_owning_queue() {
     let spec = LcdSpec::new(32, 18).unwrap();
     let (w, h) = (32, 18);
     let target = a.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("r12 lcd target"),
         size: wgpu::Extent3d {
             width: w,
@@ -317,6 +318,7 @@ fn req_view_002_dmd_frame_upload_uses_owning_queue() {
         assert!(r.update(b.queue(), &DisplayContent::Dmd(frame.clone())));
     });
     let target = a.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("r12 dmd target"),
         size: wgpu::Extent3d {
             width: w,
@@ -396,6 +398,7 @@ fn req_view_002_display_textures_use_owning_queue() {
 /// A `w × h` render target on `ctx`.
 fn target(ctx: &GpuContext, w: u32, h: u32) -> (wgpu::Texture, wgpu::TextureView) {
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("r12 backglass target"),
         size: wgpu::Extent3d {
             width: w,

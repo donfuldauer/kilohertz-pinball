@@ -326,6 +326,7 @@ mod gpu {
             let ctx = ctx()?;
             let chain = PostChain::new(ctx, SIZE, SIZE, wgpu::TextureFormat::Rgba8Unorm).unwrap();
             let out = ctx.device().create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("kp018 out"),
                 size: wgpu::Extent3d {
                     width: SIZE,
