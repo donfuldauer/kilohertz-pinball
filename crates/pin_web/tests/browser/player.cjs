@@ -146,6 +146,7 @@ async function desktop(page,mode) {
   await landscapeControls(page);
   await press(page,'left',false);
   await press(page,'right',false);
+  await require('./focused.cjs')(page);
   await poll(page,s=>s.audio==='worklet','audio unlock');
   // CameraRig::TRANSITION_MS = 250. Wait from the actual preset change,
   // even if the simulation clock had been running before Start.
