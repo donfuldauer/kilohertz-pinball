@@ -282,3 +282,86 @@ fn overflow_silences_stranded_beds_and_stale_commands_seek() {
     assert_eq!(out, [0.; 4]);
     assert_eq!(tx.dropped(), 1);
 }
+
+#[test]
+fn mechanics_follow_master_sfx_mute_pan_and_energy() {
+    use pin_audio::mechanics::Cue as Motion;
+    let render = |kind, pan, power, gain, limit| {
+        let (mut tx, rx) = trigger_ring(8);
+        let mut m = Mixer::new(
+            MixerConfig {
+                master_gain: gain,
+                max_voices: [2, 4, limit],
+                ..Default::default()
+            },
+            rx,
+        );
+        let mut out = [0.; 1024];
+        m.render(&mut out);
+        assert!(out.iter().all(|v| *v == 0.));
+        assert!(!tx.send_mechanical(Motion([7, pan, power, 0])));
+        assert!(tx.send_mechanical(Motion([kind, pan, power, 63])));
+        m.render(&mut out);
+        out
+    };
+    let energy = |pcm: &[f32], channel: usize| {
+        pcm.iter()
+            .skip(channel)
+            .step_by(2)
+            .map(|s| s * s)
+            .sum::<f32>()
+    };
+    for kind in 0..=6 {
+        let l = render(kind, 0, 250, 1., 24);
+        let r = render(kind, 255, 250, 1., 24);
+        let soft = render(kind, 0, 70, 1., 24);
+        let half = render(kind, 0, 250, 0.5, 24);
+        assert!(energy(&l, 0) > 0.001);
+        assert!(energy(&l, 0) > energy(&l, 1) * 2.);
+        assert!(energy(&r, 1) > energy(&r, 0) * 2.);
+        assert!(energy(&l, 0) > energy(&soft, 0) * 4.);
+        assert_eq!(l.map(|s| s * 0.5), half);
+        assert_eq!(render(kind, 0, 250, 0., 24), [0.; 1024]);
+        assert_eq!(render(kind, 0, 250, 1., 0), [0.; 1024]);
+    }
+    for kind in 1..6 {
+        assert_ne!(
+            render(kind, 0, 250, 1., 24),
+            render(kind + 1, 0, 250, 1., 24)
+        );
+    }
+}
+
+#[test]
+fn rolling_sustains_releases_and_expires_without_updates() {
+    use pin_audio::mechanics::Cue as Motion;
+    for rate in [8000, 44100, 48000, 96000] {
+        for send_stop in [false, true] {
+            let (mut tx, rx) = trigger_ring(8);
+            let mut m = Mixer::new(
+                MixerConfig {
+                    sample_rate: rate,
+                    ..Default::default()
+                },
+                rx,
+            );
+            let mut out = vec![0.; rate as usize / 50];
+            for _ in 0..24 {
+                assert!(tx.send_mechanical(Motion::roll(127, 205)));
+                m.render(&mut out);
+                assert!(out.iter().any(|s| s.abs() > 0.001));
+            }
+            if send_stop {
+                assert!(tx.send_mechanical(Motion::roll(127, 0)));
+            }
+            for _ in 0..5 {
+                m.render(&mut out);
+            }
+            assert_eq!(out.iter().any(|s| s.abs() > 0.001), !send_stop);
+            for _ in 0..6 {
+                m.render(&mut out);
+            }
+            assert!(out.iter().all(|v| *v == 0.));
+        }
+    }
+}

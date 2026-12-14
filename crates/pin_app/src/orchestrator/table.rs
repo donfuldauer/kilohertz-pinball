@@ -370,6 +370,7 @@ pub struct TableSim {
     sim: Simulation,
     haptics: Option<HapticsProducer<HapticsTelemetryEvent>>,
     sounds: Option<SoundSender>,
+    motion: Option<crate::mechanical_audio::Pickup>,
     timeline: pin_audio::scene::Scheduler,
     displays: Option<HapticsProducer<DisplayCommand>>,
     rumble: Option<HapticsProducer<HapticEvent>>,
@@ -467,6 +468,7 @@ impl TableSim {
             sim,
             haptics,
             sounds: None,
+            motion: None,
             timeline: pin_audio::scene::Scheduler::default(),
             displays: None,
             rumble: None,
@@ -611,6 +613,11 @@ impl SimStep for TableSim {
         }
         if let Some(s) = self.sounds.as_mut() {
             push_sounds(&self.sim, s);
+            if let Some(motion) = &mut self.motion {
+                motion.observe(&self.sim, |cue| {
+                    s.send_mechanical(cue);
+                });
+            }
         }
         self.dispatch_audio();
         if let Some(d) = self.displays.as_mut() {
@@ -1001,6 +1008,10 @@ pub fn load_app_table_with_budget(
                 .with_sounds(stx)
                 .with_timeline(timeline)
                 .with_displays(dtx),
+        );
+        let (lo, hi) = visuals.plan_bounds();
+        sim.motion = Some(
+            crate::mechanical_audio::Pickup::new(&checked.table.manifest).with_bounds(lo[0], hi[0]),
         );
         let flipper_coils: Vec<(FlipperId, CoilId)> = checked
             .table

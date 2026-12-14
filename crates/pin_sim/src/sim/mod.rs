@@ -3,6 +3,9 @@
 //!
 //! Owner: Subphase 2.5.
 
+mod mechanical;
+pub use mechanical::Strike;
+
 use arrayvec::ArrayVec;
 use core::fmt;
 use glam::Vec3;

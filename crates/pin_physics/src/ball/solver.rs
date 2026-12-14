@@ -650,6 +650,18 @@ impl BallSolver {
         }
     }
 
+    /// True for established upward support at the last boundary solve.
+    /// Exclude separating impacts and stale contacts after a teleport.
+    #[must_use]
+    pub fn supported(&self, h: BallHandle) -> bool {
+        let Some(b) = self.ball(h) else { return false };
+        let i = usize::from(h.0);
+        self.last_position[i] == b.position
+            && self.touch[i].iter().any(|(normal, established)| {
+                *established && normal.z > 0.5 && b.velocity.dot(*normal).abs() < 0.05
+            })
+    }
+
     /// Sets the surface material of a static collider (default: wood).
     /// Setup-time only (may allocate).
     pub fn set_collider_material(&mut self, c: ColliderHandle, m: Material) {
@@ -842,21 +854,27 @@ impl BallSolver {
         }
     }
 
-    fn collider_material(&self, c: ColliderHandle) -> Material {
+    /// Effective collider impact material, including the solver default.
+    #[must_use]
+    pub fn collider_material(&self, c: ColliderHandle) -> Material {
         self.collider_materials
             .get(c.index())
             .copied()
             .unwrap_or(Material::Wood)
     }
 
-    fn guide_material(&self, i: usize) -> Material {
+    /// Effective guide impact material, including the solver default.
+    #[must_use]
+    pub fn guide_material(&self, i: usize) -> Material {
         self.guide_materials
             .get(i)
             .copied()
             .unwrap_or(Material::Steel)
     }
 
-    fn wireform_material(&self, i: usize) -> Material {
+    /// Effective wireform impact material, including the solver default.
+    #[must_use]
+    pub fn wireform_material(&self, i: usize) -> Material {
         self.wireform_materials
             .get(i)
             .copied()
