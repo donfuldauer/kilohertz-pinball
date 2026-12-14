@@ -124,6 +124,12 @@ fn place(
             p[0] = x * 0.001 + p[0] * scale;
             // The lockdown bar covers the first 36 mm in the low camera.
             p[1] = y * 0.001 + (p[1] + 0.012) * scale;
+            // Keep the tray underside clear of the return and the paper
+            // on its unscaled plane. Only the proud part follows the
+            // print scale, preserving sight lines on narrow custom decks.
+            if p[2] > 0.044 {
+                p[2] = 0.044 + (p[2] - 0.044) * scale;
+            }
             p[2] += z * 0.001;
         }
         out.push(mesh);
@@ -252,5 +258,81 @@ fn fit_return(rail: &mut VisualMesh, origin: Point, center: f32, scale: f32) {
         rail.indices.truncate(rail.indices.len() - 3);
         rail.indices
             .extend([0, 2, 4, 0, 4, 5, 0, 5, 3].map(|i| start as u32 + i));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleeves_clear_returns_and_do_not_obscure_print() {
+        for (width, xl) in [(514., false), (560., true), (257., false)] {
+            for custom in [true, false] {
+                let mut meshes = Vec::new();
+                place(
+                    [0.; 3],
+                    [width * 0.001, 1.07, 0.],
+                    xl,
+                    [Some(0), Some(1)],
+                    [custom; 2],
+                    &mut meshes,
+                );
+                assert_eq!(meshes.len(), 4);
+                let scale = (width / 514.).min(1.);
+                let mut triangles = 0;
+                for holder in &meshes[..2] {
+                    assert!(!holder.is_textured());
+                    triangles += holder.indices.len() / 3;
+                    for &[_, y, z] in &holder.positions {
+                        assert!(y <= 0.10451 * scale);
+                        assert!((0.03399..0.0461).contains(&z));
+                    }
+                    for tri in holder.indices.chunks_exact(3) {
+                        let pts = [tri[0], tri[1], tri[2]].map(|i| holder.positions[i as usize]);
+                        for card in &meshes[2..] {
+                            let [x, y, z] = card.positions[0];
+                            let [right, back, _] = card.positions[2];
+                            if pts.iter().all(|p| p[2] < z) {
+                                continue;
+                            }
+                            // Test the entire face for custom art viewed head-on.
+                            // Also guard the text-safe area against the raised
+                            // lip and clips at player and three-quarter angles.
+                            for (sx, sy) in [(0., 0.), (0.55, 0.8), (-0.55, 0.8)] {
+                                let inset = if custom && sy == 0. {
+                                    0.
+                                } else {
+                                    0.003 * scale
+                                };
+                                let face = pts.map(|p| {
+                                    let height = (p[2] - z).max(0.);
+                                    [p[0] - height * sx, p[1] + height * sy]
+                                });
+                                // Separating axes of the aperture: its four
+                                // sides and its four diagonal corner cuts.
+                                let outside = [-1., 0., 1.].iter().any(|&a| {
+                                    [-1., 0., 1.].iter().any(|&b| {
+                                        if a == 0. && b == 0. {
+                                            return false;
+                                        }
+                                        let edge = |v: f32, lo: f32, hi: f32| {
+                                            if v > 0. { hi - inset } else { lo + inset }
+                                        };
+                                        let bound = a * edge(a, x, right) + b * edge(b, y, back);
+                                        face.iter().all(|p| a * p[0] + b * p[1] >= bound - 1e-6)
+                                    })
+                                });
+                                assert!(
+                                    outside,
+                                    "{width} mm custom={custom}, {face:?} crosses ink"
+                                );
+                            }
+                        }
+                    }
+                }
+                assert!(triangles < 600);
+            }
+        }
     }
 }
