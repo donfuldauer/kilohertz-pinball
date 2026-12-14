@@ -102,6 +102,21 @@ reviews:
         R2: pin_core changes only through contracts/CHANGE_REQUESTS.md. SI units internally
         (docs/SPEC.md §3.1, D17). R11: table bundles are untrusted; parsers must not panic on
         hostile input, and the Lua/Wasm sandbox, budgets, memory caps and zip limits stay intact.
+    - path: "crates/pin_tablegen/src/layout/mod.rs"
+      instructions: >-
+        This supersedes the earlier assumption about a sibling lock file (#7).
+        write_bundle opens .tablegen-lock inside the output folder. Preserve the
+        exclusive lock through staging, replacement, rollback and cleanup. The
+        lock file must persist after release because another writer may already
+        have it open. Unlinking it can let writers acquire different locks.
+    - path: "crates/pin_physics/src/world/static_world.rs"
+      instructions: >-
+        This supersedes the earlier assumption about a near-threshold per-corner
+        fallback (#7). mesh_primitives sums angles once per flat fan in f64 and
+        applies one decision to all corners, including near PI - 1e-3. Check that
+        classification stays consistent and traversal stays linear. Straight and
+        reflex fans disable vertex contacts. Convex fans allow them only beyond
+        both boundary edges. Verify replay hashes after changes to this logic.
     - path: "crates/**/tests/**"
       instructions: >-
         Tests must not sleep or assert on wall-clock time (PROCESS.md R6). Flag skipped, ignored

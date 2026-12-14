@@ -8,7 +8,7 @@ from support import HUMAN_PY, TmpCase, run_script
 
 PIECES = [
     "alpha", "beta", "D33", "Gate A1", "Gate A2", "Wave 4 gate", "blocked", "BLOCKED", "done",
-    "- [ ] [x1] ", "- [x] [y2] ", "- [id3] ", "- ~~", "~~", "| a | blocked | b |", "|", "## D7 — topic ",
+    "- [P8 spec] [S1] ", "- ~~[P8 release] [R2] ", "  continuation", "- [ ] [x1] ", "- [x] [y2] ", "- [id3] ", "- ~~", "~~", "| a | blocked | b |", "|", "## D7 — topic ",
     "## D8 - nodash", "## ", " — ", "‮", "́", "\U0001F600", "日本語", "\t", "\x0b",
     " ", " ", "[", "]", "`", "\\", "%s", "{}", "<b>", "&amp;", "",
 ]
@@ -36,12 +36,7 @@ class Fuzz(TmpCase):
         for i in range(200):
             if root.exists():
                 shutil.rmtree(root)
-            (root / "docs" / "queue").mkdir(parents=True)
-            (root / "docs" / "decisions").mkdir(parents=True)
-            for k in range(rng.randint(0, 3)):
-                (root / "docs" / "queue" / ("q%d.md" % k)).write_bytes(rand_text(rng).encode("utf-8"))
-            for k in range(rng.randint(0, 3)):
-                (root / "docs" / "decisions" / ("d%d.md" % k)).write_bytes(rand_text(rng).encode("utf-8"))
+            (root / "docs").mkdir(parents=True)
             for name in FILES:
                 if rng.random() < 0.7:
                     (root / "docs" / name).write_bytes(rand_text(rng).encode("utf-8"))

@@ -52,14 +52,18 @@ by a polling `/automation` job. The `run-plan` skill loops over every ready issu
   request `@coderabbitai full review`, give every finding a disposition reply, resolve every
   thread yourself when justified (never leave one for a person; never resolve an unfixed security
   issue or a verified unfixed correctness defect), and merge the gate issue's PR once CodeRabbit
-  approves and the P6 gate merge conditions hold; then close the review PR unmerged. Watch every
-  PR (Claude Code: `subscribe_pr_activity` or `send_later`; Gemini / Antigravity: `pr-watch` in
-  `.agents/skills/pr-watch/SKILL.md`; never sleep-poll) and merge without waiting for a person.
+  approves and the P6 gate merge conditions hold (if CodeRabbit is rate-limited or otherwise
+  unavailable, ask at most once, never wait on its quota, and merge as an `unreviewed` gate on the
+  other P6 conditions; the next gate's review covers it); then close the review PR unmerged. Watch
+  every PR (Claude Code: `subscribe_pr_activity` or `send_later`; Gemini / Antigravity: `pr-watch`
+  in `.agents/skills/pr-watch/SKILL.md`; never sleep-poll) and merge without waiting for a person.
 - **GitHub (P1).** In Claude Code (and Gemini/Antigravity sessions with a GitHub MCP server), use
   the GitHub MCP tools (`mcp__github__*`) for issues, comments, labels and PRs, and
   `gh api -X GET search/issues` (explicit paging) for searches by label. In Gemini / Antigravity
   sessions without GitHub MCP tools, use the official `gh` CLI (`gh issue`, `gh pr`, `gh run`,
-  `gh api`, with explicit paging on `search/issues` when a proxy blocks `--paginate`). Dependencies
+  `gh api`, with explicit paging on `search/issues` when a proxy blocks `--paginate`). Claude Code
+  sessions without GitHub MCP tools (scheduled cloud sessions) use REST `gh api`, and Claude Code
+  label changes use `python3 scripts/issue_labels.py` (P1 "Labels"). Dependencies
   are the issue body's "Depends on" list; a claim is released by editing it to `Released: <reason>`.
 - **Commit attribution (all harnesses).** Agent-made commits credit the human contributor the
   agent works for as well as the agent. `scripts/install-git-hooks.sh` (run by the Claude Code

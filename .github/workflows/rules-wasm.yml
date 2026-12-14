@@ -14,6 +14,11 @@ on:
       - "tables/*/rules-wasm/**"
       - "tables/*/rules.wasm"
       - "tables/*/rules.lua"
+      - "tables/generations/**"
+      - "crates/pin_sim/tests/generations.rs"
+      - "crates/pin_sim/tests/generation_support/**"
+      - "crates/pin_sim/tests/deep_current.rs"
+      - "tests/spec_ci/tests/spec_rules_wasm.rs"
       - "crates/pin_script/guest-sdk/**"
       - "crates/pin_script/**"
       - "crates/pin_app/tests/wasm_ports_*"
@@ -26,6 +31,11 @@ on:
       - "tables/*/rules-wasm/**"
       - "tables/*/rules.wasm"
       - "tables/*/rules.lua"
+      - "tables/generations/**"
+      - "crates/pin_sim/tests/generations.rs"
+      - "crates/pin_sim/tests/generation_support/**"
+      - "crates/pin_sim/tests/deep_current.rs"
+      - "tests/spec_ci/tests/spec_rules_wasm.rs"
       - "crates/pin_script/guest-sdk/**"
       - "crates/pin_script/**"
       - "crates/pin_app/tests/wasm_ports_*"
@@ -82,9 +92,10 @@ jobs:
         run: |
           set -euo pipefail
           fail=0
-          for crate in tables/*/rules-wasm; do
+          shopt -s nullglob
+          for crate in tables/*/rules-wasm tables/generations/*/rules-wasm; do
             table=$(basename "$(dirname "$crate")")
-            committed="tables/$table/rules.wasm"
+            committed="$(dirname "$crate")/rules.wasm"
             for run in 1 2; do
               out="$RUNNER_TEMP/$table.$run.wasm"
               CARGO_TARGET_DIR="$RUNNER_TEMP/target-$table-$run" sh "$crate/rebuild.sh" "$out"
@@ -105,16 +116,20 @@ jobs:
         shell: bash
         run: |
           set -euo pipefail
-          for crate in tables/*/rules-wasm; do
+          shopt -s nullglob
+          for crate in tables/*/rules-wasm tables/generations/*/rules-wasm; do
             cargo fmt --manifest-path "$crate/Cargo.toml" --check
             cargo clippy --offline --locked --all-targets --manifest-path "$crate/Cargo.toml" -- -D warnings
             cargo test --offline --locked --manifest-path "$crate/Cargo.toml"
           done
 
       - uses: Swatinem/rust-cache@v2
+        with:
+          save-if: ${{ github.ref == 'refs/heads/main' }}
 
       - name: Install Linux packages (SDL3 build headers for pin_app)
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake \
@@ -133,3 +148,28 @@ jobs:
           --test spec_6_3_modules --test spec_6_3_parity
           --test spec_6_3_prop --test spec_6_3_replay
           -- --nocapture
+
+      - name: Compare the released generation games and exercise both rule backends
+        shell: bash
+        run: |
+          set -euo pipefail
+          cargo build --release --locked -p pin_tablegen -p pin_assetgen
+          export PIN_TABLEGEN="$PWD/target/release/pin_tablegen"
+          export PIN_ASSETGEN="$PWD/target/release/pin_assetgen"
+          export GENERATION_BUNDLES="$RUNNER_TEMP/generation-bundles"
+          for builder in tables/generations/*/build.sh; do
+            source_dir=$(dirname "$builder")
+            id=$(basename "$source_dir")
+            dest="$GENERATION_BUNDLES/$id"
+            sh "$builder" "$dest"
+            if [ -f "$source_dir/game.lua" ]; then
+              cmp tables/generations/rules.wasm "$dest/rules.wasm"
+              cat "$source_dir/game.lua" tables/generations/common/rules.lua | cmp - "$dest/rules.lua"
+            else
+              test -f "$source_dir/rules-wasm/rebuild.sh"
+              cmp "$source_dir/rules.wasm" "$dest/rules.wasm"
+              cmp "$source_dir/rules.lua" "$dest/rules.lua"
+            fi
+          done
+          cargo test --release --locked -p pin_sim --test generations -- --ignored --nocapture
+          cargo test --release --locked -p pin_sim --test deep_current -- --nocapture

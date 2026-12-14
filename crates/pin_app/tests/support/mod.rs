@@ -3,10 +3,10 @@
 //! thread with a big stack.
 #![allow(dead_code)]
 
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate, write_bundle};
+use pin_tablegen::{generate_with_art, write_bundle};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -39,8 +39,8 @@ fn parse_hex(c: &str) -> [u8; 3] {
 /// Builds the grey-box bundle into `out_dir` (what `tables/greybox/build.sh`
 /// does): `pin_tablegen` generates `playfield.glb` and the merged
 /// `table.toml` from `layout.toml` + `table.toml`, the rules, backglass,
-/// layout, glass and display scenes are copied, and the 4.6 placeholder kit
-/// (`pin_assetgen::generate_kit`) adds the sounds, fonts and backglass art.
+/// layout, glass, optional cabinet and display scenes are copied, and the 4.6 placeholder kit
+/// (`pin_assetgen::generate_kit_for_layout`) adds the sounds, fonts and backglass art.
 pub fn build_greybox_bundle(out_dir: &Path) {
     build_greybox_bundle_with_layout_extra(out_dir, "");
 }
@@ -49,26 +49,35 @@ pub fn build_greybox_bundle(out_dir: &Path) {
 /// `pin_tablegen` generates the glTF from (the copied `layout.toml` stays the
 /// grey box's: the extra only adds visual elements such as `[[inserts]]`).
 pub fn build_greybox_bundle_with_layout_extra(out_dir: &Path, layout_extra: &str) {
-    let src = greybox_src();
+    build_greybox_from(&greybox_src(), out_dir, layout_extra);
+}
+
+/// Build from private source fixtures without changing the checked-in table.
+pub fn build_greybox_from(src: &Path, out_dir: &Path, layout_extra: &str) {
     let mut layout_text = std::fs::read_to_string(src.join("layout.toml")).expect("layout.toml");
     layout_text.push('\n');
     layout_text.push_str(layout_extra);
     let table_text = std::fs::read_to_string(src.join("table.toml")).expect("table.toml");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated = generate(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated =
+        generate_with_art(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out_dir).expect("write bundle");
     for f in COPIED {
         let to = out_dir.join(f);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::copy(src.join(f), &to).unwrap_or_else(|e| panic!("copy {f}: {e}"));
     }
+    let cabinet = src.join("cabinet.toml");
+    if cabinet.try_exists().expect("check cabinet.toml") {
+        std::fs::copy(cabinet, out_dir.join("cabinet.toml")).expect("copy cabinet.toml");
+    }
     let meta = TableMeta {
         title: base.meta.name.clone(),
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit(&meta, out_dir).expect("placeholder kit");
+    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir (removed by the OS / CI
@@ -132,4 +141,24 @@ pub fn greybox_inserts_bundle() -> &'static Path {
         build_greybox_bundle_with_layout_extra(&d, GREYBOX_INSERTS);
         d
     })
+}
+
+/// The grey box appends the separately mounted score and instruction
+/// cards to the source GLB primitives. Keep the exact count and order of
+/// both groups under test when comparing library material mappings.
+pub fn check_greybox_apron(visuals: &pin_app::orchestrator::TableVisuals, source_count: usize) {
+    let extras = &visuals.meshes[source_count..];
+    assert_eq!(
+        extras.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+        [
+            "apron_clips",
+            "apron_bezel",
+            "img_apron_score",
+            "img_apron_instructions"
+        ]
+    );
+    for (i, mesh) in extras.iter().enumerate() {
+        assert!(!mesh.positions.is_empty() && mesh.indices.len() >= 3);
+        assert_eq!(mesh.is_textured(), i >= 2);
+    }
 }

@@ -225,15 +225,29 @@ fn macos_runner_is_apple_silicon() {
     }
 }
 
+/// Keep both exceptional budgets tied to the exact jobs that require them.
+/// Gate A1 runs three complete soaks and must remain manual.
 #[test]
-fn every_job_has_a_timeout_of_at_most_45_minutes() {
+fn every_job_has_a_bounded_timeout_and_only_manual_a1_gets_135_minutes() {
     for j in ci().jobs() {
         let t = j
             .timeout_minutes()
             .unwrap_or_else(|| panic!("job `{}` lacks integer timeout-minutes", j.id));
+        let max = match j.id.as_str() {
+            "gpu-tests-cross" => 60,
+            "gate-a1" => {
+                assert_eq!(
+                    j.condition().as_deref(),
+                    Some("github.event_name == 'workflow_dispatch'")
+                );
+                assert_eq!(t, 135, "manual Gate A1 must budget all three full soaks");
+                135
+            }
+            _ => 45,
+        };
         assert!(
-            (1..=45).contains(&t),
-            "job `{}` timeout-minutes = {t}",
+            (1..=max).contains(&t),
+            "job `{}` timeout-minutes = {t} (cap {max})",
             j.id
         );
     }
@@ -307,15 +321,36 @@ fn core_tests_runs_every_gpu_free_crate_and_no_gpu_crate() {
 
 fn core_tests_job_runs_every_gpu_free_crate(j: &Job) {
     let script = j.script();
-    let lines = cargo_lines(&script, "test");
+    // D40 as amended (DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)"):
+    // the Linux job runs the workspace with `cargo nextest run` (and `cargo test --doc`), the
+    // cross job with `cargo test`; every one of those lines is held to the same GPU-free rules.
+    let mut lines = cargo_lines(&script, "test");
+    lines.extend(cargo_lines(&script, "nextest"));
     assert!(
         !lines.is_empty(),
-        "{} never runs `cargo test`:\n{script}",
+        "{} never runs `cargo test` or `cargo nextest`:\n{script}",
         j.id
     );
 
+    // KP-082: this one target translates shader source with Naga, without
+    // an adapter, SDL or the gpu-tests feature. Require it on every Linux
+    // event, and keep the workspace commands and cross jobs unchanged.
+    const WEBGL: &str =
+        "cargo test --locked --manifest-path crates/pin_render/Cargo.toml --test glsl_es300";
+    if j.id == "core-tests" {
+        let checks: Vec<_> = j
+            .step_infos()
+            .into_iter()
+            .filter(|s| s.run == WEBGL)
+            .collect();
+        assert_eq!(checks.len(), 1, "one exact GLSL ES 3.00 translation step");
+        assert_eq!(checks[0].condition, None, "GLSL must run on every event");
+    }
     let mut covered: Vec<String> = Vec::new();
     for l in &lines {
+        if j.id == "core-tests" && *l == WEBGL {
+            continue;
+        }
         if l.contains("--manifest-path") {
             // A standalone package outside the root workspace (e.g. this spec crate).
             assert!(
@@ -355,6 +390,11 @@ fn core_tests_job_runs_every_gpu_free_crate(j: &Job) {
             }
             covered.extend(sel);
         }
+        // R5: no GPU feature in the GPU-free job, whatever the runner.
+        assert!(
+            !l.contains("gpu-tests") && !l.contains("--all-features"),
+            "core-tests must not enable the GPU tests: {l}"
+        );
     }
     for c in CORE {
         assert!(
@@ -402,10 +442,13 @@ fn gpu_tests_cover_every_adapter_across_the_split() {
 
 fn gpu_job_runs_render_audio_app(j: &Job) {
     let script = j.script();
-    let lines = cargo_lines(&script, "test");
+    // The Linux gpu-tests job runs `cargo nextest run` (DECISIONS.md "CI — nextest and main-only
+    // slow-test tier (amends D40)"); gpu-tests-cross keeps `cargo test`.
+    let mut lines = cargo_lines(&script, "test");
+    lines.extend(cargo_lines(&script, "nextest"));
     assert!(
         !lines.is_empty(),
-        "{} never runs `cargo test`:\n{script}",
+        "{} never runs `cargo test` or `cargo nextest`:\n{script}",
         j.id
     );
     let sel: Vec<String> = lines.iter().flat_map(|l| selected_packages(l)).collect();
@@ -871,6 +914,120 @@ fn changes_exposes_the_aarch64_filter_failing_closed() {
     }
 }
 
+/// REQ-WEB-022 / D43 (#252): the real-Chromium AudioWorklet parity test runs in CI and cannot skip.
+#[test]
+fn req_web_022_web_audio_browser_job_requires_the_browser_and_builds_wasm32() {
+    let j = job("web-audio-browser");
+    let text = job_text("web-audio-browser");
+    assert_eq!(j.runner_labels(), vec!["ubuntu-latest".to_owned()]);
+    let t = j.timeout_minutes().expect("timeout-minutes");
+    assert!((1..=45).contains(&t), "timeout-minutes = {t}");
+    assert_eq!(j.needs(), vec!["changes".to_owned()]);
+    let cond = j.condition().unwrap_or_default();
+    assert!(
+        cond.contains("needs.changes.outputs.webaudio == 'true'")
+            && cond.contains("github.event_name != 'pull_request'"),
+        "{cond}"
+    );
+    assert!(!skips_pull_requests_only(&cond), "{cond}");
+    // PIN_REQUIRE_BROWSER=1 on the step that runs the crate's tests (or the job).
+    let step_env = j.step_env("cargo test -p pin_web_audio", "PIN_REQUIRE_BROWSER");
+    let job_env = text.contains("\n    env:\n") && text.contains("PIN_REQUIRE_BROWSER: \"1\"");
+    assert!(
+        step_env.as_deref() == Some("1") || job_env,
+        "PIN_REQUIRE_BROWSER must be \"1\" for the test step: {step_env:?}"
+    );
+    let script = j.script();
+    let tests = cargo_lines(&script, "test");
+    assert!(
+        tests
+            .iter()
+            .any(|l| selected_packages(l) == ["pin_web_audio"] && l.contains("--nocapture")),
+        "{tests:?}"
+    );
+    // The skip guard (defence in depth) and the PASS requirement.
+    assert!(script.contains("set -euo pipefail"), "{script}");
+    assert!(script.contains("tee "), "{script}");
+    assert!(script.contains("SKIPPED wa_browser"), "{script}");
+    assert!(script.contains("grep -q 'PASS'"), "{script}");
+    // node 22, Playwright and Chromium, wasm32 target.
+    assert!(
+        j.uses()
+            .iter()
+            .any(|u| u.starts_with("actions/setup-node@")),
+        "setup-node"
+    );
+    assert!(text.contains("node-version: \"22\""), "node 22");
+    assert!(
+        script.contains("npm install")
+            && script.contains("playwright@")
+            && script.contains("NODE_PATH=")
+            && script.contains("playwright\" install --with-deps chromium"),
+        "{script}"
+    );
+    assert!(
+        text.contains("targets: wasm32-unknown-unknown"),
+        "the wasm32 target must be installed"
+    );
+    assert!(
+        cargo_lines(&script, "build")
+            .iter()
+            .any(|l| l.contains("-p pin_web_audio")
+                && l.contains("--release")
+                && l.contains("--target wasm32-unknown-unknown")),
+        "{script}"
+    );
+    assert!(
+        cargo_lines(&script, "clippy")
+            .iter()
+            .any(|l| l.contains("-p pin_web_audio")
+                && l.contains("--lib")
+                && l.contains("--target wasm32-unknown-unknown")
+                && l.contains("-D warnings")),
+        "{script}"
+    );
+    // DECISIONS.md "#180": default flags only.
+    assert!(!script.contains("--workspace"), "{script}");
+    assert!(
+        !text.contains("RUSTFLAGS") && !text.contains("simd128"),
+        "no RUSTFLAGS or simd128 in the web-audio-browser job"
+    );
+    // Aggregated by pr-checks.
+    assert!(
+        job("pr-checks")
+            .needs()
+            .contains(&"web-audio-browser".to_owned())
+    );
+}
+
+/// REQ-WEB-022 (#252): `changes` exposes a `webaudio` output, failing closed.
+#[test]
+fn req_web_022_changes_exposes_the_webaudio_filter_failing_closed() {
+    let text = job_text("changes");
+    assert!(text.contains("webaudio: ${{ steps.filter.outputs.webaudio }}"));
+    assert!(
+        text.contains("aarch64=true\n          webaudio=true\n"),
+        "webaudio must default to true (fail closed)"
+    );
+    assert!(
+        text.contains("aarch64=false\n              webaudio=false\n"),
+        "webaudio is cleared only for a PR with a file list"
+    );
+    assert!(text.contains("echo \"webaudio=$webaudio\" >> \"$GITHUB_OUTPUT\""));
+    for path in [
+        "crates/pin_web_audio/*",
+        "crates/pin_audio/*",
+        "crates/pin_core/*",
+        "Cargo.toml",
+        "Cargo.lock",
+        "versions.toml",
+        ".github/workflows/ci.yml",
+    ] {
+        assert!(text.contains(path), "webaudio filter misses {path}");
+    }
+    assert!(text.contains(") webaudio=true ;;"));
+}
+
 #[test]
 fn rosetta_and_cross_legs_assert_the_golden() {
     // ci.yml legs: x86_64 Linux, Windows x86_64 and macOS arm64 run the assert script.
@@ -1050,6 +1207,7 @@ fn cargo_commands_in_ci_exist_in_the_brief() {
         "build",
         "check",
         "llvm-cov",
+        "nextest",
         "install",
         "fetch",
         "doc",
@@ -1086,7 +1244,7 @@ fn cargo_commands_in_ci_exist_in_the_brief() {
 }
 
 /// The Linux/PR-set job ids that `pr-checks` aggregates (D40).
-const PR_SET: [&str; 8] = [
+const PR_SET: [&str; 9] = [
     "changes",
     "fmt",
     "clippy",
@@ -1095,6 +1253,7 @@ const PR_SET: [&str; 8] = [
     "replay-hash-aarch64",
     "gpu-tests",
     "dof-bridge",
+    "web-audio-browser",
 ];
 
 #[test]
@@ -1119,11 +1278,16 @@ fn pr_checks_aggregates_exactly_the_pr_set_and_always_runs() {
     assert!(j.runner_labels().contains(&"ubuntu-latest".to_owned()));
 }
 
+/// Jobs that run on pull requests but are advisory by decision: KP-045 (DESIGN.md D-M4).
+/// Making one required is a repository setting (P8), so they stay out of `pr-checks` needs.
+const ADVISORY_JOBS: [&str; 1] = ["req-coverage"];
+
 #[test]
 fn every_pull_request_job_is_wired_into_pr_checks() {
     let needs = job("pr-checks").needs();
     for j in ci().jobs() {
-        if j.id == "pr-checks" || j.id.ends_with("-cross") {
+        if j.id == "pr-checks" || j.id.ends_with("-cross") || ADVISORY_JOBS.contains(&j.id.as_str())
+        {
             continue;
         }
         let runs_on_pr = !skips_pull_requests(&j)
@@ -1138,6 +1302,71 @@ fn every_pull_request_job_is_wired_into_pr_checks() {
             );
         }
     }
+}
+
+/// KP-045 / DESIGN.md D-M4: the advisory `req-coverage` job exists with a read-only token.
+#[test]
+fn req_coverage_job_exists_with_read_only_permissions() {
+    let j = job("req-coverage");
+    assert_eq!(j.runner_labels(), vec!["ubuntu-latest".to_owned()]);
+    let t = j.timeout_minutes().expect("timeout-minutes");
+    assert!((1..=15).contains(&t), "timeout-minutes = {t}");
+    let text = job_text("req-coverage");
+    let start = text
+        .find("\n    permissions:")
+        .expect("job-level permissions")
+        + 1;
+    let perms: Vec<&str> = text[start..]
+        .lines()
+        .skip(1)
+        .take_while(|l| l.starts_with("      ") && !l.trim().is_empty())
+        .map(str::trim)
+        .collect();
+    assert_eq!(perms, vec!["contents: read", "issues: read"], "{text}");
+    assert!(!text.contains("write"), "no write permission:\n{text}");
+    assert!(!text.contains("pull_request_target"));
+    assert_eq!(
+        j.step_env("scripts/req_coverage.py", "GH_TOKEN").as_deref(),
+        Some("${{ github.token }}"),
+        "the script step gets GH_TOKEN from github.token"
+    );
+}
+
+/// KP-045 / DESIGN.md D-M4: the job runs the script on every pull request, documentation-only
+/// ones included.
+#[test]
+fn req_coverage_job_runs_the_script_on_every_pull_request() {
+    let j = job("req-coverage");
+    let scripts = j.run_scripts();
+    assert_eq!(
+        scripts,
+        vec![normalize_script("python3 scripts/req_coverage.py")]
+    );
+    assert!(
+        !j.raw_run_scripts()[0].contains("${{"),
+        "no expression interpolation inside the script"
+    );
+    assert!(j.needs().is_empty(), "needs: {:?}", j.needs());
+    assert_eq!(j.condition(), None, "no job-level if");
+    assert!(!skips_pull_requests(&j));
+    assert!(
+        j.uses().iter().any(|u| u.starts_with("actions/checkout@")),
+        "checkout"
+    );
+}
+
+/// KP-045 / DESIGN.md D-M4: `req-coverage` is advisory; `pr-checks` needs are unchanged from
+/// main (the issue text's list of 7 omits `replay-hash-aarch64`, DECISIONS.md "#126 KP-045").
+#[test]
+fn req_coverage_is_advisory_and_pr_checks_needs_are_unchanged() {
+    let j = job("pr-checks");
+    let mut needs = j.needs();
+    needs.sort();
+    let mut want: Vec<String> = PR_SET.iter().map(|s| (*s).to_owned()).collect();
+    want.sort();
+    assert_eq!(needs, want);
+    assert!(!needs.iter().any(|n| n == "req-coverage"));
+    assert!(!job_text("pr-checks").contains("req-coverage"));
 }
 
 fn pr_checks_script() -> String {
@@ -1166,10 +1395,24 @@ fn pr_checks_script_requires_changes_to_succeed() {
 }
 
 /// Run the extracted script with a NEEDS fixture; the exit code.
-fn run_pr_checks(results: [(&str, &str); 8]) -> Option<i32> {
+fn run_pr_checks(results: [(&str, &str); 9]) -> Option<i32> {
+    run_pr_checks_with_trace(
+        results,
+        r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
+    )
+}
+
+fn run_pr_checks_with_trace(results: [(&str, &str); 9], traces: &str) -> Option<i32> {
     let body: Vec<String> = results
         .iter()
-        .map(|(k, v)| format!("\"{k}\": {{\"result\": \"{v}\", \"outputs\": {{}}}}"))
+        .map(|&(k, v)| {
+            let outputs = if k == "gpu-tests" && v == "success" {
+                traces
+            } else {
+                "{}"
+            };
+            format!(r#""{k}": {{"result": "{v}", "outputs": {outputs}}}"#)
+        })
         .collect();
     let needs = format!("{{{}}}", body.join(","));
     std::process::Command::new("bash")
@@ -1182,8 +1425,8 @@ fn run_pr_checks(results: [(&str, &str); 8]) -> Option<i32> {
         .code()
 }
 
-fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str); 8] {
-    let mut out = [("", ""); 8];
+fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str); 9] {
+    let mut out = [("", ""); 9];
     for (i, id) in PR_SET.iter().enumerate() {
         let r = over
             .iter()
@@ -1192,6 +1435,27 @@ fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str
         out[i] = (id, Box::leak(r.to_owned().into_boxed_str()));
     }
     out
+}
+
+#[test]
+fn real_shot_trace_must_come_from_exactly_one_linux_shard() {
+    let success = fixture(&[], "success");
+    for outputs in [
+        r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"valid","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"absent","trace3":"valid"}"#,
+    ] {
+        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(0));
+    }
+    for outputs in [
+        "{}",
+        r#"{"trace1":"valid","trace2":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"absent","trace3":"absent"}"#,
+        r#"{"trace1":"valid","trace2":"valid","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"invalid","trace3":"valid"}"#,
+    ] {
+        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(1));
+    }
 }
 
 #[test]
@@ -1225,6 +1489,19 @@ fn pr_checks_script_exit_codes() {
         run_pr_checks(fixture(&[("replay-hash-aarch64", "cancelled")], "success")),
         Some(0)
     );
+    // web-audio-browser (#252, REQ-WEB-022): skipped passes, failed or cancelled fails.
+    assert_eq!(
+        run_pr_checks(fixture(&[("web-audio-browser", "skipped")], "success")),
+        Some(0)
+    );
+    assert_ne!(
+        run_pr_checks(fixture(&[("web-audio-browser", "failure")], "success")),
+        Some(0)
+    );
+    assert_ne!(
+        run_pr_checks(fixture(&[("web-audio-browser", "cancelled")], "success")),
+        Some(0)
+    );
     assert_ne!(
         run_pr_checks(fixture(&[("changes", "failure")], "skipped")),
         Some(0)
@@ -1233,4 +1510,825 @@ fn pr_checks_script_exit_codes() {
         run_pr_checks(fixture(&[("changes", "skipped")], "skipped")),
         Some(0)
     );
+}
+
+/// Issue #220 (KP-104): the `save-if` every `Swatinem/rust-cache@v2` step must carry, so only
+/// `main` runs write caches and pull-request caches cannot evict `main`'s.
+const SAVE_ONLY_ON_MAIN: &str = "${{ github.ref == 'refs/heads/main' }}";
+
+/// `(job id, trimmed with.save-if)` for every `Swatinem/rust-cache@v2` step of a workflow,
+/// read from the raw YAML (the `Job` helper does not expose a step's `with:`).
+fn rust_cache_save_ifs(file: &str) -> Vec<(String, Option<String>)> {
+    use yaml_rust2::{Yaml, YamlLoader};
+    let docs = YamlLoader::load_from_str(&workflow_text(file))
+        .unwrap_or_else(|e| panic!("{file} parses: {e}"));
+    let jobs = docs[0]["jobs"]
+        .as_hash()
+        .unwrap_or_else(|| panic!("{file} has jobs"));
+    let mut out = Vec::new();
+    for (id, node) in jobs {
+        let id = id.as_str().expect("job ids are strings").to_owned();
+        for step in node["steps"].as_vec().map(Vec::as_slice).unwrap_or(&[]) {
+            if step["uses"].as_str() != Some("Swatinem/rust-cache@v2") {
+                continue;
+            }
+            let save_if = match &step["with"]["save-if"] {
+                Yaml::String(s) => Some(s.trim().to_owned()),
+                _ => None,
+            };
+            out.push((id.clone(), save_if));
+        }
+    }
+    out
+}
+
+/// Issue #220 (KP-104), deliverable 3(a): every rust-cache step in ci.yml saves only on `main`.
+#[test]
+fn every_rust_cache_step_saves_only_on_main() {
+    let steps = rust_cache_save_ifs("ci.yml");
+    assert!(
+        steps.len() >= 6,
+        "ci.yml lost its rust-cache steps: {steps:?}"
+    );
+    // Every job that uses rust-cache is covered by the YAML walk above.
+    for j in ci().jobs() {
+        if j.uses().iter().any(|u| u == "Swatinem/rust-cache@v2") {
+            assert!(
+                steps.iter().any(|(id, _)| *id == j.id),
+                "job `{}` uses rust-cache but its step was not found",
+                j.id
+            );
+        }
+    }
+    for (id, save_if) in &steps {
+        assert_eq!(
+            save_if.as_deref(),
+            Some(SAVE_ONLY_ON_MAIN),
+            "job `{id}`: the rust-cache step must save only on main (issue #220)"
+        );
+    }
+}
+
+/// Issue #220 (KP-104), deliverable 1: the other cargo workflows' rust-cache steps also save
+/// only on `main`.
+#[test]
+fn other_workflows_rust_cache_steps_save_only_on_main() {
+    for file in ["spikes.yml", "windowed.yml", "rules-wasm.yml", "soak.yml"] {
+        let steps = rust_cache_save_ifs(file);
+        assert!(!steps.is_empty(), "{file} has no rust-cache step");
+        for (id, save_if) in &steps {
+            assert_eq!(
+                save_if.as_deref(),
+                Some(SAVE_ONLY_ON_MAIN),
+                "{file} job `{id}`: the rust-cache step must save only on main (issue #220)"
+            );
+        }
+    }
+}
+
+/// Issue #220 (KP-104), deliverable 3(b): the gpu-tests-cross build and test budgets reserve
+/// 5 min for the cache save on a miss and 1 min on an exact hit, and stay in step. Issue #433
+/// (KP-185), SPEC §8: `JOB_TIMEOUT_MIN` and the job cap are 60.
+#[test]
+fn gpu_tests_cross_budgets_reserve_five_minutes_on_a_miss_and_one_on_a_hit() {
+    use yaml_rust2::YamlLoader;
+    let docs = YamlLoader::load_from_str(&workflow_text("ci.yml")).expect("ci.yml parses");
+    let steps = docs[0]["jobs"]["gpu-tests-cross"]["steps"]
+        .as_vec()
+        .expect("gpu-tests-cross has steps")
+        .clone();
+    let want = r#"if [ "$CACHE_HIT" = "true" ]; then reserve=1; else reserve=5; fi"#;
+    for name in ["Build-step budget", "Test-step budget"] {
+        let step = steps
+            .iter()
+            .find(|s| s["name"].as_str() == Some(name))
+            .unwrap_or_else(|| panic!("gpu-tests-cross has no `{name}` step"));
+        let script = step["run"].as_str().expect("budget step has a script");
+        let reserves: Vec<&str> = script
+            .lines()
+            .map(str::trim)
+            .filter(|l| l.contains("reserve="))
+            .collect();
+        assert_eq!(
+            reserves,
+            vec![want],
+            "`{name}`: exactly one reserve line, 5 min on a miss and 1 on a hit (issue #220)"
+        );
+        assert_eq!(
+            step["env"]["JOB_TIMEOUT_MIN"].as_str(),
+            Some("60"),
+            "{name} (issue #433: equals the 60-minute job cap)"
+        );
+    }
+    // Deliverable 3(c), amended by issue #433: the job cap is 60 minutes (cold-cache path).
+    let cap = job("gpu-tests-cross")
+        .timeout_minutes()
+        .expect("timeout-minutes");
+    assert_eq!(
+        cap, 60,
+        "gpu-tests-cross timeout-minutes = {cap} (issue #433)"
+    );
+}
+
+/// Issue #393 (KP-169): checks the gpu-tests-cross headroom invariants on a ci.yml text.
+/// Returns the first violated invariant, if any.
+fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
+    use yaml_rust2::YamlLoader;
+    let docs = YamlLoader::load_from_str(text).ok()?;
+    let j = &docs[0]["jobs"]["gpu-tests-cross"];
+    for var in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
+        if j["env"][var].as_str() != Some("0") {
+            return Some(format!("{var} must be \"0\""));
+        }
+    }
+    let cap = j["timeout-minutes"].as_i64()?;
+    if cap != 60 {
+        return Some(format!(
+            "job timeout-minutes is {cap}, must be 60 (issue #433)"
+        ));
+    }
+    // Each binary runs on every OS. Nextest hashes the test name, so
+    // checking the entire set of partition indices proves no gaps or overlap.
+    let matrix = &j["strategy"]["matrix"];
+    if matrix.as_hash().map(|m| m.len()) != Some(1) {
+        return Some("unexpected GPU matrix selector".into());
+    }
+    let mut partitions = Vec::new();
+    for leg in matrix["include"].as_vec().into_iter().flatten() {
+        let platform = (
+            leg["os"].as_str(),
+            leg["target"].as_str(),
+            leg["adapter"].as_str(),
+            leg["wgpu_backend"].as_str(),
+        );
+        let system = match platform {
+            (
+                Some("windows-latest"),
+                Some("x86_64-pc-windows-msvc"),
+                Some("WARP"),
+                Some("dx12"),
+            ) => "windows",
+            (Some("macos-latest"), Some("aarch64-apple-darwin"), Some("Metal"), Some("metal")) => {
+                "macos"
+            }
+            _ => return Some("unexpected GPU platform".into()),
+        };
+        partitions.push((system, leg["shard"].as_str().unwrap_or_default()));
+    }
+    partitions.sort_unstable();
+    if partitions
+        != [
+            ("macos", "1/1"),
+            ("windows", "1/3"),
+            ("windows", "2/3"),
+            ("windows", "3/3"),
+        ]
+    {
+        return Some(format!("incomplete GPU test partitions: {partitions:?}"));
+    }
+    let steps = j["steps"].as_vec()?;
+    for name in ["Build-step budget", "Test-step budget"] {
+        let step = steps.iter().find(|s| s["name"].as_str() == Some(name))?;
+        if step["env"]["JOB_TIMEOUT_MIN"].as_str() != Some(cap.to_string().as_str()) {
+            return Some(format!(
+                "`{name}` JOB_TIMEOUT_MIN differs from the job timeout"
+            ));
+        }
+    }
+    let test_cmd = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}";
+    let build_cmd =
+        "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app"
+            .to_owned();
+    let find_run = |cmd: &str| {
+        steps
+            .iter()
+            .find(|s| s["run"].as_str().map(str::trim) == Some(cmd))
+    };
+    let build = match find_run(&build_cmd) {
+        Some(b) => b,
+        None => return Some("the --no-run build command is missing".into()),
+    };
+    if find_run(test_cmd).is_none() {
+        return Some("the test command is missing".into());
+    }
+    match build["timeout-minutes"].as_str() {
+        Some(t) if t.contains("build_budget.outputs.minutes") => {}
+        _ => return Some("the build step lost its own budgeted timeout-minutes".into()),
+    }
+    for cmd in [test_cmd, build_cmd.as_str()] {
+        for bad in ["--skip", "--exclude", "--ignored"] {
+            if cmd.contains(bad) {
+                return Some(format!("`{cmd}` must not contain {bad} (R10)"));
+            }
+        }
+    }
+    None
+}
+
+/// Issue #393 (KP-169), SPEC §8: gpu-tests-cross builds with debug info 0 for headroom, keeps
+/// the budget steps, and runs every GPU test (no skip/exclude/ignored). Issue #433 (KP-185):
+/// the job cap is 60 minutes, and both budget steps' `JOB_TIMEOUT_MIN` equal it.
+#[test]
+fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
+    let text = workflow_text("ci.yml");
+    assert_eq!(gpu_tests_cross_headroom_violation(&text), None);
+
+    // Build step's own timeout is below the job's (its budget is clamped to MAX_BUILD_MIN 32).
+    let cap = job("gpu-tests-cross").timeout_minutes().expect("timeout");
+    assert_eq!(cap, 60, "#433 sets the 60-minute cap");
+    assert!(text.contains("MAX_BUILD_MIN: \"32\""));
+    assert!(32 < cap);
+
+    // Mutations are caught.
+    let m = text.replacen(
+        "CARGO_PROFILE_DEV_DEBUG: \"0\"",
+        "CARGO_PROFILE_DEV_DEBUG: line-tables-only",
+        1,
+    );
+    assert!(
+        gpu_tests_cross_headroom_violation(&m).is_some(),
+        "debug var mutation"
+    );
+    let at = text.find("\n  gpu-tests-cross:").expect("job present");
+    let (head, tail) = text.split_at(at);
+    for (from, to) in [
+        (r#"shard: "2/3""#, r#"shard: "1/3""#),
+        (r#"shard: "3/3""#, ""),
+        (r#"shard: "1/1""#, r#"shard: "1/2""#),
+        (r#"shard: "1/3""#, r#"shard: "1/3 --skip x""#),
+    ] {
+        let m = format!("{head}{}", tail.replacen(from, to, 1));
+        assert_ne!(m, text, "cross partition mutation applied");
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "partition mutation {from} -> {to}"
+        );
+    }
+    // Issue #433: lowering the cap back to 45 or raising it to 90 is caught, and so is a
+    // JOB_TIMEOUT_MIN of 45 in either budget step alone.
+    for (from, to) in [
+        ("    timeout-minutes: 60\n", "    timeout-minutes: 45\n"),
+        ("    timeout-minutes: 60\n", "    timeout-minutes: 90\n"),
+    ] {
+        let m = format!("{head}{}", tail.replacen(from, to, 1));
+        assert_ne!(m, text, "cap mutation {to:?} applied");
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "cap mutation {to:?}"
+        );
+    }
+    for nth in 0..2 {
+        let needle = "          JOB_TIMEOUT_MIN: \"60\"\n";
+        let at = tail
+            .match_indices(needle)
+            .nth(nth)
+            .map(|(i, _)| i)
+            .expect("two JOB_TIMEOUT_MIN lines");
+        let m = format!(
+            "{head}{}          JOB_TIMEOUT_MIN: \"45\"\n{}",
+            &tail[..at],
+            &tail[at + needle.len()..]
+        );
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "JOB_TIMEOUT_MIN 45 mutation in budget step {nth}"
+        );
+    }
+    let m = format!(
+        "{head}{}",
+        tail.replacen(
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }} --skip x\n",
+            1,
+        )
+    );
+    assert!(
+        gpu_tests_cross_headroom_violation(&m).is_some(),
+        "skip mutation"
+    );
+}
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the clippy job (whose Linux leg
+/// installs the SDL3 build prerequisites) builds the rustdoc with warnings denied, twice, on
+/// Linux only. KP-135 (#292) requires the entire workspace, including pin_app.
+#[test]
+fn clippy_job_builds_rustdoc_with_warnings_denied_on_linux_only() {
+    let j = job("clippy");
+    for (cmd, name) in [
+        ("cargo doc --workspace --no-deps", "workspace"),
+        (
+            "cargo doc -p pin_audio --no-deps --no-default-features",
+            "pin_audio no default features",
+        ),
+    ] {
+        let flags = j
+            .step_env(cmd, "RUSTDOCFLAGS")
+            .unwrap_or_else(|| panic!("clippy: no `{cmd}` step with RUSTDOCFLAGS in env ({name})"));
+        assert!(flags.contains("-D warnings"), "RUSTDOCFLAGS = {flags:?}");
+        let text = job_text("clippy");
+        let at = text.find(&format!("run: {cmd}\n")).expect("step text");
+        let step_start = text[..at].rfind("      - name:").expect("step name");
+        assert!(
+            text[step_start..at].contains("if: runner.os == 'Linux'"),
+            "`{cmd}` must be Linux-only"
+        );
+    }
+    assert!(
+        !j.script().contains("--exclude"),
+        "the rustdoc build must cover the entire workspace"
+    );
+    assert!(
+        !j.script().contains("--document-private-items"),
+        "rustdoc must not document private items"
+    );
+}
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the fmt job shellchecks every
+/// tracked `*.sh` except `third_party/` (`target/` is untracked), on Linux only.
+#[test]
+fn fmt_job_shellchecks_every_shell_script_on_linux_only() {
+    let j = job("fmt");
+    let script = j.script();
+    assert!(
+        script.contains("shellcheck --version"),
+        "prints the version"
+    );
+    let line = script
+        .lines()
+        .find(|l| l.contains("xargs") && l.contains("shellcheck"))
+        .expect("a `... | xargs shellcheck` line");
+    assert!(
+        line.contains("git ls-files") && line.contains("'*.sh'"),
+        "{line}"
+    );
+    assert!(
+        line.contains("third_party/"),
+        "third_party excluded: {line}"
+    );
+    assert!(
+        !script.contains("shellcheck -S") && !script.contains("--severity"),
+        "default severity"
+    );
+    let text = job_text("fmt");
+    let at = text.find("shellcheck --version").expect("step");
+    let step_start = text[..at].rfind("      - name:").expect("step name");
+    assert!(
+        text[step_start..at].contains("if: runner.os == 'Linux'"),
+        "shellcheck step must be Linux-only"
+    );
+    assert!(j.covers(Os::Linux) && !j.covers(Os::Windows) && !j.covers(Os::Macos));
+}
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the rustdoc and shellcheck
+/// steps add no job. The id set and `pr-checks` needs now also name `web-audio-browser`
+/// (#252, REQ-WEB-022), the only job added since.
+#[test]
+fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
+    let mut ids: Vec<String> = ci().jobs().into_iter().map(|j| j.id).collect();
+    ids.sort();
+    let mut want: Vec<String> = [
+        "changes",
+        "core-tests",
+        "core-tests-cross",
+        "gpu-tests",
+        "gpu-tests-cross",
+        "clippy",
+        "clippy-cross",
+        "fmt",
+        "replay-hash",
+        "replay-hash-aarch64",
+        "replay-hash-cross",
+        "gate-a1",
+        "coverage",
+        "dof-bridge",
+        "web-audio-browser",
+        "req-coverage",
+        "pr-checks",
+    ]
+    .iter()
+    .map(|s| (*s).to_owned())
+    .collect();
+    want.sort();
+    assert_eq!(ids, want, "job id set");
+    let mut needs = job("pr-checks").needs();
+    needs.sort();
+    let mut want: Vec<String> = PR_SET.iter().map(|s| (*s).to_owned()).collect();
+    want.sort();
+    assert_eq!(needs, want, "pr-checks needs");
+}
+
+/// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the `core-tests` comment no
+/// longer claims that only pin_app uses sdl3 (pin_audio, behind its `sdl` feature, does too).
+#[test]
+fn core_tests_sdl_comment_names_every_sdl3_user() {
+    let text = workflow_text("ci.yml");
+    assert!(
+        !text.contains("only pin_app uses sdl3"),
+        "stale sdl3 comment still present"
+    );
+    for id in ["core-tests", "core-tests-cross"] {
+        let t = job_text(id);
+        assert!(
+            t.contains("pin_audio") && t.contains("`sdl`"),
+            "{id}: sdl3 comment must name pin_audio and its `sdl` feature flag"
+        );
+    }
+}
+
+/// The `include:` legs of the coverage matrix as `(leg, crate, select tokens)`, read from the raw
+/// job text (the `select:` folded scalar holds the cargo target flags).
+fn coverage_include_legs() -> Vec<(String, String, Vec<String>)> {
+    let text = job_text("coverage");
+    let mut legs: Vec<(String, String, Vec<String>)> = Vec::new();
+    let mut in_select = false;
+    for l in text.lines() {
+        let t = l.trim();
+        if let Some(c) = t.strip_prefix("- crate:") {
+            legs.push((String::new(), c.trim().to_string(), Vec::new()));
+            in_select = false;
+        } else if let Some(n) = t.strip_prefix("leg:") {
+            legs.last_mut().expect("leg inside include").0 = n.trim().to_string();
+            in_select = false;
+        } else if t.starts_with("select:") {
+            in_select = true;
+        } else if in_select && t.starts_with("--") {
+            legs.last_mut()
+                .expect("select inside include")
+                .2
+                .push(t.to_string());
+        } else {
+            in_select = false;
+        }
+    }
+    legs
+}
+
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40; PROCESS.md P5 unit gate step 4:
+/// `coverage` is a per-crate matrix over exactly the seven GPU-free core crates: six in the inline
+/// `crate: [..]` list, and `pin_sim` through `include:` legs (requirement 4 of #379: the same
+/// property in the new shape), so no leg approaches the timeout.
+#[test]
+fn coverage_is_a_per_crate_matrix_over_the_core_crates() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("\n    strategy:"),
+        "coverage needs a strategy:\n{text}"
+    );
+    let line = text
+        .lines()
+        .find(|l| l.trim_start().starts_with("crate: ["))
+        .unwrap_or_else(|| panic!("coverage matrix needs a `crate:` list:\n{text}"));
+    let inner = line
+        .split_once('[')
+        .and_then(|(_, r)| r.split_once(']'))
+        .unwrap_or_else(|| panic!("crate list must be inline `[..]`: {line}"))
+        .0;
+    let mut got: Vec<String> = inner.split(',').map(|c| c.trim().to_string()).collect();
+    got.extend(coverage_include_legs().into_iter().map(|l| l.1));
+    got.sort_unstable();
+    got.dedup();
+    let mut want: Vec<&str> = CORE.to_vec();
+    want.sort_unstable();
+    assert_eq!(got, want, "coverage matrix crates");
+    assert!(
+        coverage_include_legs().iter().all(|l| l.1 == "pin_sim"),
+        "only pin_sim is split into include legs"
+    );
+}
+
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40; PROCESS.md P5 unit gate step 4: one
+/// failing leg must not cancel the others, and each leg builds exactly one crate (the command is
+/// `cargo llvm-cov --summary-only -p ${{ matrix.crate }}` plus the leg's `matrix.select`).
+#[test]
+fn coverage_legs_do_not_fail_fast_and_run_one_crate_each() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("fail-fast: false"),
+        "coverage needs `fail-fast: false`:\n{text}"
+    );
+    let script = job("coverage").script();
+    let lines = cargo_lines(&script, "llvm-cov");
+    assert_eq!(lines.len(), 1, "one llvm-cov command per leg: {script}");
+    assert!(
+        normalize_script(&script).contains("cargo llvm-cov --summary-only -p ${{ matrix.crate }}"),
+        "leg must run `cargo llvm-cov --summary-only -p ${{{{ matrix.crate }}}}`:\n{script}"
+    );
+    assert_eq!(
+        script.matches(" -p ").count(),
+        1,
+        "no leg may build more than one crate:\n{script}"
+    );
+}
+
+/// KP-160 / #379; D40; PROCESS.md P5 unit gate step 4: the `pin_sim` legs together cover every
+/// test target exactly once: each `crates/pin_sim/tests/*.rs` file (a target; subdirectories are
+/// helpers unless they hold a `main.rs`) is in exactly one leg's `--test` list, the lib and bin
+/// unit tests are in exactly one leg, and no leg names a target that does not exist. A new test
+/// file fails this until it is placed in a leg.
+#[test]
+fn coverage_pin_sim_legs_partition_every_test_target() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../crates/pin_sim/tests");
+    let mut targets: Vec<String> = Vec::new();
+    for e in std::fs::read_dir(&root).expect("crates/pin_sim/tests") {
+        let p = e.expect("dir entry").path();
+        if p.is_file() && p.extension().is_some_and(|x| x == "rs") {
+            targets.push(p.file_stem().unwrap().to_string_lossy().into_owned());
+        } else if p.is_dir() {
+            assert!(
+                !p.join("main.rs").exists(),
+                "{} is a directory target; add it to this test and the legs",
+                p.display()
+            );
+        }
+    }
+    targets.sort_unstable();
+    let legs: Vec<_> = coverage_include_legs()
+        .into_iter()
+        .filter(|l| l.1 == "pin_sim")
+        .collect();
+    assert!(legs.len() >= 2, "pin_sim must be split into 2+ legs");
+    let mut names: Vec<&str> = legs.iter().map(|l| l.0.as_str()).collect();
+    names.sort_unstable();
+    names.dedup();
+    assert_eq!(names.len(), legs.len(), "pin_sim legs need unique names");
+    let mut named: Vec<String> = Vec::new();
+    let (mut libs, mut bins) = (0, 0);
+    for (leg, _, sel) in &legs {
+        for tok in sel {
+            if let Some(n) = tok.strip_prefix("--test ") {
+                named.push(n.trim().to_string());
+            } else if tok == "--lib" {
+                libs += 1;
+            } else if tok == "--bin pin_sim" {
+                bins += 1;
+            } else {
+                panic!("leg {leg}: unexpected selection `{tok}`");
+            }
+        }
+    }
+    named.sort_unstable();
+    assert_eq!(libs, 1, "lib unit tests must be in exactly one leg");
+    assert_eq!(bins, 1, "bin unit tests must be in exactly one leg");
+    let mut dups = named.clone();
+    dups.dedup();
+    assert_eq!(dups, named, "a target is selected by more than one leg");
+    assert_eq!(
+        named, targets,
+        "pin_sim legs' `--test` selections must equal crates/pin_sim/tests/*.rs"
+    );
+}
+
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40; PROCESS.md P5 unit gate step 4:
+/// `coverage` stays non-gating, skips pull requests, and its per-leg timeout is at most 40
+/// minutes (every leg is predicted at about 20 minutes or less, at least 25 % headroom; pin_sim
+/// was 22-27 min before the split; repo cap 45; DECISIONS "CI — coverage legs get a 40-minute
+/// timeout" and "#379 KP-160").
+#[test]
+fn coverage_stays_non_gating_skips_prs_and_has_headroom() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("continue-on-error: true"),
+        "coverage must be non-gating"
+    );
+    let j = job("coverage");
+    assert!(skips_pull_requests(&j), "coverage must skip pull requests");
+    for other in ci().jobs() {
+        assert!(
+            !other.needs().iter().any(|n| n == "coverage"),
+            "job `{}` must not depend on coverage",
+            other.id
+        );
+    }
+    let t = j.timeout_minutes().expect("integer timeout-minutes");
+    assert!(
+        (1..=40).contains(&t),
+        "coverage leg timeout {t} must be at most 40 (pin_sim legs are split; repo cap 45)"
+    );
+}
+
+/// KP-115 / #244, KP-160 / #379; SPEC §4 Subphase 1.2; D40: every coverage leg has its own cache
+/// key (`matrix.leg`, falling back to `matrix.crate`), so legs do not overwrite each other's
+/// cache; saving stays on `main` only.
+#[test]
+fn coverage_cache_is_keyed_per_leg_and_saved_only_on_main() {
+    let text = job_text("coverage");
+    assert!(
+        text.contains("key: coverage-${{ matrix.leg || matrix.crate }}"),
+        "coverage cache key must contain matrix.leg and matrix.crate:\n{text}"
+    );
+    assert!(
+        text.contains("name: coverage (${{ matrix.leg || matrix.crate }}, non-gating)"),
+        "coverage leg names must be unique and readable:\n{text}"
+    );
+    assert!(
+        text.contains(&format!("save-if: {SAVE_ONLY_ON_MAIN}")),
+        "coverage cache must save only on main"
+    );
+}
+
+#[test]
+fn kp_138_core_tests_linux_runs_lua_src_clippy_and_unit_tests_and_workspace_excludes_it() {
+    // KP-138: the vendored lua-src crate is a standalone package, so its unit tests need their own steps.
+    let text = job_text("core-tests");
+    let lines: Vec<&str> = text.lines().collect();
+    for (needle, sub) in [
+        (
+            "cargo clippy --manifest-path third_party/lua-src/Cargo.toml --all-targets -- -D warnings",
+            "clippy",
+        ),
+        (
+            "cargo test --manifest-path third_party/lua-src/Cargo.toml",
+            "test",
+        ),
+    ] {
+        let idx = lines
+            .iter()
+            .position(|l| l.trim_start().strip_prefix("run:").map(str::trim) == Some(needle))
+            .unwrap_or_else(|| panic!("core-tests has no `{needle}` step"));
+        assert!(!cargo_lines(needle, sub).is_empty());
+        let step_start = lines[..idx]
+            .iter()
+            .rposition(|l| l.trim_start().starts_with("- "))
+            .expect("step start");
+        assert!(
+            lines[step_start..idx]
+                .iter()
+                .any(|l| l.trim() == "if: runner.os == 'Linux'"),
+            "`{needle}` must be guarded by `if: runner.os == 'Linux'`"
+        );
+    }
+    let root = std::fs::read_to_string(repo_root().join("Cargo.toml")).expect("root Cargo.toml");
+    let doc: toml::Table = root.parse().expect("root Cargo.toml parses");
+    let exclude = doc["workspace"]["exclude"]
+        .as_array()
+        .expect("workspace.exclude");
+    assert!(
+        exclude
+            .iter()
+            .any(|v| v.as_str() == Some("third_party/lua-src")),
+        "workspace.exclude must contain third_party/lua-src: {exclude:?}"
+    );
+}
+
+/// Gate #163 round 13 (deferred, #246 / KP-116), deliverable 1: when less than 1 minute remains
+/// for the gpu-tests-cross build, the `build_budget` step fails before the build with an
+/// `::error::` line instead of clamping the timeout up to 1 minute; the upper clamp stays.
+#[test]
+fn gpu_tests_cross_build_budget_fails_early_instead_of_clamping_to_one_minute() {
+    use yaml_rust2::YamlLoader;
+    let docs = YamlLoader::load_from_str(&workflow_text("ci.yml")).expect("ci.yml parses");
+    let steps = docs[0]["jobs"]["gpu-tests-cross"]["steps"]
+        .as_vec()
+        .expect("gpu-tests-cross has steps")
+        .clone();
+    let step = steps
+        .iter()
+        .find(|s| s["id"].as_str() == Some("build_budget"))
+        .expect("gpu-tests-cross has the build_budget step");
+    let script = step["run"].as_str().expect("build_budget has a script");
+    let lines: Vec<&str> = script.lines().map(str::trim).collect();
+    assert!(
+        !lines.contains(&r#"if [ "$minutes" -lt 1 ]; then minutes=1; fi"#)
+            && !script.contains("minutes=1;")
+            && !script.contains("minutes=1\n"),
+        "the clamp of the build budget up to 1 minute must be gone"
+    );
+    let lt = lines
+        .iter()
+        .position(|l| l.starts_with(r#"if [ "$minutes" -lt 1 ]"#))
+        .expect("a `minutes -lt 1` branch exists");
+    assert!(
+        lines[lt + 1..]
+            .iter()
+            .take(3)
+            .any(|l| l.starts_with("echo \"::error::")),
+        "the failing branch prints an ::error:: line"
+    );
+    assert!(
+        lines[lt + 1..].iter().take(3).any(|l| *l == "exit 1"),
+        "the failing branch exits 1"
+    );
+    let output = lines
+        .iter()
+        .position(|l| l.contains(r#">> "$GITHUB_OUTPUT""#))
+        .expect("the step writes its output");
+    assert!(lt < output, "the failure precedes the output");
+    assert!(
+        lines.contains(
+            &r#"if [ "$minutes" -gt "$MAX_BUILD_MIN" ]; then minutes=$MAX_BUILD_MIN; fi"#
+        ),
+        "the MAX_BUILD_MIN upper clamp stays"
+    );
+}
+
+/// KP-152 / #348; SPEC §2 CI requirements; D40: the Windows and macOS `core-tests-cross` job
+/// keeps its 45-minute headroom with line-table-only debug info, and builds the test binaries in
+/// a step of its own (timeout below the job's, cache saved on failure) before running them.
+#[test]
+fn core_tests_cross_has_headroom_line_tables_and_a_separate_build_step() {
+    let text = job_text("core-tests-cross");
+    for key in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
+        assert!(
+            text.contains(&format!("      {key}: line-tables-only\n")),
+            "core-tests-cross must set {key}: line-tables-only in its env:\n{text}"
+        );
+    }
+    assert!(
+        text.contains("cache-on-failure: true"),
+        "rust-cache must save on failure so a failed build step keeps its cache:\n{text}"
+    );
+    let build = text
+        .find("run: cargo test --no-run --workspace --exclude pin_render --exclude pin_audio --exclude pin_app")
+        .expect("a `cargo test --no-run` build step with the GPU-free exclusions");
+    let test = text
+        .find("run: cargo test --workspace --exclude pin_render --exclude pin_audio --exclude pin_app")
+        .expect("the `cargo test (GPU-free crates)` step");
+    assert!(
+        build < test,
+        "the no-run build step must precede the test step"
+    );
+    let step_timeout: i64 = text[..build]
+        .rsplit_once("timeout-minutes: ")
+        .and_then(|(_, r)| r.lines().next())
+        .and_then(|v| v.trim().parse().ok())
+        .expect("the build step has its own timeout-minutes");
+    let job_timeout = job("core-tests-cross")
+        .timeout_minutes()
+        .expect("job timeout");
+    assert!(
+        (1..job_timeout).contains(&step_timeout),
+        "build step timeout {step_timeout} must be below the job timeout {job_timeout}"
+    );
+    assert!(
+        !text.contains("continue-on-error") && !text.contains("--skip"),
+        "no test may be skipped or allowed to fail (R10)"
+    );
+}
+
+/// KP-168 / #387 (SPEC §8 CI, D40): the Linux `gpu-tests` job ran out of disk after its tests
+/// passed. It gets line-table-only debug info (as `core-tests`, #347, and #205), keeps its
+/// `Free disk space (Linux)` step, and reports `df -h /` and `du -sh target` before and after the
+/// tests. The test set is unchanged (R10).
+#[test]
+fn gpu_tests_has_line_tables_debug_and_disk_reports() {
+    let text = job_text("gpu-tests");
+    assert!(
+        !text.contains("gpu-tests-cross"),
+        "job_text(\"gpu-tests\") must stop before the gpu-tests-cross job"
+    );
+    for key in ["CARGO_PROFILE_DEV_DEBUG", "CARGO_PROFILE_TEST_DEBUG"] {
+        assert!(
+            text.contains(&format!("      {key}: line-tables-only\n")),
+            "gpu-tests must set {key}: line-tables-only in its env:\n{text}"
+        );
+    }
+    let free = text
+        .find("- name: Free disk space (Linux)")
+        .expect("the Free disk space (Linux) step is kept");
+    let cache = text
+        .find("Swatinem/rust-cache")
+        .expect("the rust-cache step");
+    assert!(free < cache, "disk is freed before rust-cache restores");
+
+    // DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)": the Linux step runs
+    // the same packages and feature under Xvfb with cargo-nextest (default profile, full set).
+    let test_line = "xvfb-run -a cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    let test = text
+        .find(test_line)
+        .expect("the Linux xvfb cargo nextest step keeps the GPU test set");
+    assert!(
+        test_line.contains("--features gpu-tests")
+            && test_line.contains("-p pin_render")
+            && test_line.contains("-p pin_audio")
+            && test_line.contains("-p pin_app"),
+        "the GPU test set is unchanged (R10)"
+    );
+
+    let step_at = |name: &str| {
+        let at = text
+            .find(&format!("- name: {name}"))
+            .unwrap_or_else(|| panic!("step `{name}` present"));
+        let end = text[at + 1..]
+            .find("\n      - ")
+            .map_or(text.len(), |n| at + 1 + n);
+        (at, &text[at..end])
+    };
+    let (before_at, before) = step_at("Disk report before tests");
+    let (after_at, after) = step_at("Disk report after tests");
+    assert!(before_at < test, "a disk report precedes the test step");
+    assert!(after_at > test, "a disk report follows the test step");
+    let after_if = after
+        .lines()
+        .find(|l| l.trim_start().starts_with("if:"))
+        .expect("the after-tests report has an if:");
+    assert!(
+        after_if.contains("always()"),
+        "the after-tests report runs even when the tests fail: {after_if}"
+    );
+    for (name, step) in [("before", before), ("after", after)] {
+        assert!(
+            step.contains("df -h /") && step.contains("du -sh target"),
+            "the {name}-tests report needs df -h / and du -sh target:\n{step}"
+        );
+    }
 }

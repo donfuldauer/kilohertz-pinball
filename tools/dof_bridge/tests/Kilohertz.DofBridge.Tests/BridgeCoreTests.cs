@@ -1,3 +1,4 @@
+using System.Buffers.Binary;
 using Xunit;
 using static Kilohertz.DofBridge.Tests.Dg;
 
@@ -282,4 +283,46 @@ public class BridgeCoreTests
 
     [Fact]
     public void WarmupRuns() => BridgeCore.Warmup();
+
+    private static byte[] SessionLamp(ulong session, ulong tick, bool full, float value)
+    {
+        byte[] v1 = Make(tick, full, Lamp(40, value));
+        byte[] v2 = new byte[v1.Length + 8];
+        v1.AsSpan(0, 16).CopyTo(v2);
+        v2[4] = 2;
+        BinaryPrimitives.WriteUInt64LittleEndian(v2.AsSpan(16), session);
+        v1.AsSpan(16).CopyTo(v2.AsSpan(24));
+        return v2;
+    }
+
+    [Fact]
+    public void SessionIdentityRejectsDelayedFullStatesButAllowsActualRestart()
+    {
+        var (core, sink) = Core();
+        Assert.Equal(ProcessResult.Stale, core.Process(SessionLamp(7, 1, false, 1), 0));
+        Assert.Equal(ProcessResult.Applied, core.Process(SessionLamp(7, 1000, true, 1), 0));
+        Assert.Equal(ProcessResult.Stale, core.Process(SessionLamp(7, 0, true, 0), 0));
+        Assert.Equal(ProcessResult.Stale, core.Process(SessionLamp(8, 3, false, 0), 0));
+        Assert.Equal(ProcessResult.Applied, core.Process(SessionLamp(8, 0, true, 0), 0));
+        Assert.Equal(ProcessResult.Stale, core.Process(SessionLamp(7, 2000, true, 1), 0));
+        Assert.Equal(ProcessResult.Stale, core.Process(Make(0, true, Lamp(40, 1)), 0));
+        Assert.Equal(new[] { "L 40 255", "L 40 0" }, sink.Snapshot());
+    }
+
+    [Fact]
+    public void SessionGenerationWrapsAndMalformedPacketsDoNotAdvanceIt()
+    {
+        var (core, sink) = Core();
+        byte[] packet = SessionLamp(ulong.MaxValue, 0, true, 1);
+        for (int n = 0; n < packet.Length; n++)
+        {
+            Assert.Equal(ProcessResult.Rejected, core.Process(packet.AsSpan(0, n), 0));
+        }
+        Assert.Equal(ProcessResult.Applied, core.Process(packet, 0));
+        byte[] malformed = SessionLamp(1, 0, true, 0);
+        malformed[24] = 255;
+        Assert.Equal(ProcessResult.Rejected, core.Process(malformed, 0));
+        Assert.Equal(ProcessResult.Applied, core.Process(SessionLamp(0, 0, true, 0), 0));
+        Assert.Equal(new[] { "L 40 255", "L 40 0" }, sink.Snapshot());
+    }
 }

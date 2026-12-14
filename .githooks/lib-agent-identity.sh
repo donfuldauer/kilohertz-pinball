@@ -1,3 +1,4 @@
+# shellcheck shell=bash
 # Shared by .githooks/commit-msg and scripts/install-git-hooks.sh (sourced, not executed).
 # Returns success when a "name"/"email" pair belongs to an automated agent rather than a person.
 # Extend the list per clone with: git config kilohertz.agentEmailPattern '<extended regex>'

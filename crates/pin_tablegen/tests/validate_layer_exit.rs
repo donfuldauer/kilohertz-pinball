@@ -125,6 +125,8 @@ fn exit() -> LayerTransitionDef {
 
 fn deck(layer: u8, z: f32, x1: f32) -> Deck {
     Deck {
+        slope_y: 0.0,
+        window: false,
         layer,
         z,
         outline: vec![[390.0, 870.0], [x1, 870.0], [x1, 955.0], [390.0, 955.0]],

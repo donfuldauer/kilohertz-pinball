@@ -1,6 +1,6 @@
 # Kilohertz Pinball
 
-A cross-platform pinball simulation engine for Windows, Linux and macOS, written in Rust. The name comes from its 1,000 Hz fixed-timestep simulation loop.
+A cross-platform pinball simulation engine for Windows, Linux, macOS and local browsers, written in Rust. The name comes from its 1,000 Hz fixed-timestep simulation loop.
 
 **Status:** the v5 build (Waves 0 to 9: subphases 0.1 to 7.2, Gates A1 and A2, the three production tables and the release pipeline) is implemented and merged. The owner's first final-acceptance session found the play experience not yet acceptable; that work is the plan's current milestone, [M1 — Play experience (#79)](https://github.com/donfuldauer/kilohertz-pinball/issues/79). See [Implemented](#implemented) and [Plan and open work](#plan-and-open-work).
 
@@ -14,7 +14,7 @@ The engine is specified in [`docs/SPEC.md`](docs/SPEC.md) (formerly `docs/PLAN.m
 - **Rendering:** `wgpu` (Vulkan, DX12, Metal) from one WGSL codebase; PBR, per-ball reflection probes, HDR post-processing, optional hardware ray-query reflections, backglass and DMD/LCD score displays, backbox mini-playfield.
 - **Tables:** bundles (`.pinbundle` zip or folder) of glTF 2.0, TOML manifests and sandboxed rules in Lua 5.4 (hot reload) or WebAssembly (`wasmtime`). Bundles are treated as untrusted input.
 - **Cabinet:** single window or up to three monitors, X-Arcade profiles, analog plunger and nudge calibration, rumble, 7.1 SSF audio, UDP telemetry and a Windows DirectOutput Framework (DOF) bridge.
-- **Determinism:** the same binary on the same machine replays any recording to identical ball state, switch counts and scores. Randomness comes from a sim-owned seeded PCG; no fast-math or FMA contraction; `libm` for transcendentals. Cross-OS replay hashes are reported by CI but do not fail the build.
+- **Determinism:** the same binary on the same machine replays any recording to identical ball state, switch counts and scores. Randomness comes from a sim-owned seeded PCG; no fast-math or FMA contraction; `libm` for transcendentals. The replay-hash CI checks fail when a supported platform (aarch64, Windows x86_64, wasm32) differs from the committed x86_64-linux golden; the cross-OS soak hashes (`soak.yml` `SOAK_HASH` lines) are report-only and never fail the build.
 
 ## Repository layout
 
@@ -81,6 +81,66 @@ The plan is the set of GitHub issues labelled `work-unit`, one issue per pull re
 
 Each issue lists its dependencies, SPEC requirements, deliverables, acceptance criteria and owned paths. Items only a person can do (repository settings, hardware checks, real assets, publishing a release, licensing, SPEC edits) are the open `P8` lines in [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md).
 
+## Browser version
+
+### How to run locally
+
+With a release archive, extract `kilohertz-web-<version>.zip` and run
+`node serve.cjs dist 8790` in the extracted directory on any OS with Node 22.
+Open [the local player](http://127.0.0.1:8790/) and press **Start game**.
+Use **Shift** on either side to flip, **Space** to launch, **V/B** to switch
+camera and **M** for the quick menu. The main menu offers Apex Circuit,
+Sky Deck, Feature Lab, display settings and **Load bundle**. You can also
+drop a local [custom table](docs/AUTHORING.md) onto the page. Pick a ZIP
+bundle up to 32 MiB. Only settings and the last built-in table selection
+persist on the device.
+
+To build from source, use Linux x86_64 (including WSL2 on Windows) or
+macOS 15+ on Apple silicon or Intel. Install rustup, Python 3, curl, Node
+22 (22.23.5 tested) and a native linker. On macOS run
+`xcode-select --install` for the Command Line Tools. From the checkout run
+
+```sh
+rustup toolchain install 1.97.0 --profile minimal --target wasm32-unknown-unknown
+rustup override set 1.97.0
+sh scripts/web/fetch_tools.sh
+sh scripts/web/build_web.sh
+node scripts/web/serve.cjs target/web/dist 8790
+```
+
+The first script verifies pinned downloads against [tools.lock](scripts/web/tools.lock)
+and installs the WASI SDK, Binaryen, wasm-bindgen CLI and wasm-tools in
+`target/web-tools`. Use `--node` to fetch Node too. Rebuild with the final
+two commands. The build produces both browser modules, three bundles and
+`SHA256SUMS`. Use the supplied server so WebAssembly gets the right MIME
+type and security policy.
+
+The player tries WebGPU first on Chrome/Edge 113+, Firefox 141+ on Windows
+or 145+ on macOS, Safari/iOS 26+, and Chrome 121+ on Android 12+. The WebGL2
+fallback requires `EXT_color_buffer_float` on Chrome 96+, Firefox 100+ or
+Safari 16.4+. Adapter and driver support also matter.
+
+- On Android, connect via USB and run `adb reverse tcp:8790 tcp:8790`.
+  Open `http://localhost:8790/` in Chrome.
+- On iPhone, use HTTPS on a trusted private network. Supply a certificate
+  trusted by the phone for the computer’s local hostname and keep the key
+  outside the served directory. Run
+  `node scripts/web/serve.cjs target/web/dist 8790 --host 0.0.0.0 --tls cert.pem key.pem`.
+  Open `https://<hostname>:8790/` in Safari and choose **Add to Home Screen**.
+  Stop the server when finished. Plain HTTP on a LAN address lacks secure
+  context features such as WebGPU and AudioWorklet.
+
+### Native playfield and apron controls
+
+On a new landscape installation the game opens in **Close Playfield** with the score
+and backglass beside the table. **F1** shows the whole backbox in **Standard** and
+**F6** returns to the closer player view. The Display menu controls picture-in-picture.
+Existing configuration files keep their camera choices.
+
+With a table loaded, press **Esc** to open the menu, then **I** for **Rules & pricing**.
+The enlarged prints match the cards under the glass, including custom table artwork.
+Press **I** again for the menu or **Esc** to return to the game with the same camera.
+
 ## Building and testing
 
 Prerequisites: Rust 1.97.0 (the version CI pins; see `versions.toml`; the workspace `rust-version` is 1.97), CMake and a C toolchain (SDL3 is built from source). On Linux install the SDL3 build headers and, for GPU tests, a Vulkan software driver and Xvfb:
@@ -112,6 +172,12 @@ On Windows PowerShell, set the variable first:
 $env:PIN_REQUIRE_GPU = '1'
 cargo test -p pin_render --features gpu-tests -p pin_audio -p pin_app
 ```
+
+The [Sky Deck benchmark guide](scripts/windows_gpu/README.md) covers native and browser measurements.
+Run `py -3 scripts/windows_gpu/run.py` in PowerShell on a Windows RTX 4070 PC,
+or `python3 scripts/windows_gpu/run.py` on Linux with Vulkan or macOS with Metal.
+It records frame pacing, available GPU timings and separate captures for all three presets.
+Use the [browser companion](scripts/browser_gpu/README.md) for WebGPU or WebGL2.
 
 The DOF bridge is tested on Windows with .NET 8 (`dotnet build` / `dotnet test` under `tools/dof_bridge`). CI also runs a replay-hash job on all three OSes (record a fixture with `pin_sim`, replay it 10 times), a non-gating `cargo llvm-cov` coverage summary, and a manual `gate-a1` job.
 

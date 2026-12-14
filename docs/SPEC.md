@@ -586,6 +586,31 @@ Each subphase lists target, dependencies, deliverables and verification, as the 
   4. Routing to PiP regions or dedicated windows.
 * **Verification:** `gpu-tests` goldens for DMD text, score formatting and lamp-mask blending.
 
+**REQ-MEDIA-001** Tables can sequence original or licensed video, sound, light response and
+live score on a shared simulation timeline. Existing scene and sound calls in Lua and Wasm must
+work from initialization, attract, start, active play, mode changes, arbitrary switch edges,
+timers, awards and game over. Unextended v1 scenes and direct effects retain their behavior.
+Authors can set relative timing, layer order and opacity, repeat or replace scenes, mix or stop
+tracks independently, choose priority, interruption, fade and cross-scene music, and select
+mechanical chimes with incandescent response, limited sampled mono with stepped display refresh,
+or full-rate stereo with LCD animation. These are behavioral models. No game ROM is required.
+
+The authoring tool converts ordinary movie input offline into bounded indexed frames and a
+synchronized track, with portable and HD settings, a manifest fragment and both rule bindings.
+The display supports at least two simultaneous video layers and a live score on DMD and LCD.
+Playback follows the triggering tick through frame skips, scene retriggers, resize, hidden-tab
+pause and resume. Changing tables clears old cues. Presentation cannot feed back into the solver
+or allocate in the simulation step. Never launch an external decoder for a player bundle.
+Apply per-frame, file, cache, audio and web limits before expensive work. Reject malformed assets
+or report their omission without losing the playable score view.
+
+Verify a known clip and tone on native and web, including the WebGL fallback. Prove the frame
+index, visible changing pixels, live score, PCM onset, priority, repeat, stop, lamp response and
+voice limits before judging the result in the game window. Exercise at least one imported
+custom scene and the original reference media. Record device, clip dimensions, frame rate,
+memory and missed frames. A pre-decoded short clip does not establish sustained HD throughput.
+Keep replay and command parity, budget and failure-path tests in force.
+
 #### Subphase 5.4: Hardware Ray-Query Reflections *(restored)*
 * **Target:** `pin_render/raytrace/` · **Dependencies:** 5.2
 * **Deliverables:**
@@ -649,6 +674,18 @@ Each subphase lists target, dependencies, deliverables and verification, as the 
 3. Median game length at the middle skill level between 1 and 6 minutes; scores increase with skill level.
 4. Deterministic replay of 20 sampled games per table.
 
+**Whole-game observation (A2.1d).** Use the same game, inputs and continuous detectors
+throughout A2, its standard repeat, the Sky Deck 200-game-per-skill readiness run and
+A3's A2 rerun. Require natural game over, zero censored balls, one completed sample
+per natural drain and every ball strictly below 600,000 ms. Keep the 300 s detector
+and its broad-play and natural-drain requirements. At tick 600,000 a game can continue
+only with at least one prior natural drain. Preserve that tick's state hash and drain
+count, the longest ball lifetime, final tick and final state hash for each continuation.
+Allow only the remaining idle debounce when all drains already occurred. Stop by
+1,200,000 ticks total. Missing, duplicate, inconsistent or unfinished evidence fails
+the gate. Count the entire game in all metrics. The normal 600,000-tick simulator
+limit, explicit limits and short readiness samples retain their existing behavior.
+
 Rules are frozen after A2. Later tuning is data-only (`physics_defaults.toml` and table TOML), and the Lua/Wasm parity test stays in CI so any later rule change is caught. For the reference tables the freeze is lifted until Gate A3 passes (§7, REQ-TBL-003).
 
 #### Subphase 6.3: Wasm Ports of Table Rules *(restored)*
@@ -673,7 +710,9 @@ Rules are frozen after A2. Later tuning is data-only (`physics_defaults.toml` an
 * **Target:** `scripts/package.*`, `.github/workflows/release.yml` · **Dependencies:** 6.3, 7.1
 * **Deliverables:**
   1. Release builds for Windows, Linux and macOS (universal `.app`, adding `x86_64-apple-darwin`).
-  2. `greybox`, `apex_circuit`, `sky_deck` and `feature_lab` as `.pinbundle` archives beside the executable, each with `rules.lua` and, where ported, `rules.wasm`.
+  2. `greybox`, `apex_circuit`, `sky_deck`, `feature_lab` and the additional reference
+     machines in REQ-TBL-004 and REQ-TBL-005 as `.pinbundle` archives beside the
+     executable, each with `rules.lua` and, where ported, `rules.wasm`.
   3. The DOF bridge included in the Windows package only.
   4. `docs/HUMAN_ACCEPTANCE.md`, generated from the run log: the Phase 8 checklist with this run's blocked items, logged decisions, D33 flags and gate reports filled in.
 * **Verification:** Clean `cargo build --release --workspace` and `cargo test --release --workspace` with zero warnings on every target.
@@ -702,7 +741,7 @@ The browser build is a `wasm32-unknown-unknown` build of the same engine (D43, D
 
 #### 2. Scripting
 
-The vendored Lua 5.4.9 with KHZ 1–38 is compiled into the engine module; `mlua` and the `pin_script` host code are unchanged. Wasm rules run in `wasmi` 2.0.2 from the load-time-instrumented module (§3.4).
+The vendored Lua 5.4.9 with KHZ 1–38 is compiled into the engine module; `mlua` and the `pin_script` host code are unchanged. Wasm rules run in `wasmi` 2.0.x (the version pinned in `versions.toml`; 2.0.3 or later, since 2.0.0–2.0.2 were yanked upstream) from the load-time-instrumented module (§3.4).
 
 - **REQ-WEB-005** Lua runs from the vendored Lua with KHZ 1–38; the 79-case sandbox corpus, the 13 audit probes and the budget-edge probe give the same lines as native.
 - **REQ-WEB-006** Wasm rules run in wasmi from the instrumented module; the 82-line adversarial corpus, per-callback fuel and depth limits equal native wasmtime running the same module.
@@ -722,7 +761,7 @@ Player bundles load through one `File` path for the picker and for drop, and are
 
 #### 4. Rendering
 
-- **REQ-WEB-015** The web build presents the desktop single-window scene (§7.1–7.4) with the presets of REQ-VIS-005; in the browser job each table's frame passes the D30 analytic checks, and WebGL2 differs from WebGPU on at most 4 pixels per frame.
+- **REQ-WEB-015** The web build presents the desktop single-window scene (§7.1–7.4) with the presets of REQ-VIS-005; in the browser job each table's frame passes the D30 analytic checks, and WebGL2 differs from WebGPU on at most 4 pixels per frame. Use S3 §5.2's `px_gt_2` metric (maximum absolute RGB channel difference >2 on a 0–255 scale), with a peak difference of at most 26. Report the count of all non-identical RGB pixels as a diagnostic too.
 - **REQ-WEB-016** Every app-path WGSL module translates to GLSL ES 3.00 in a GPU-free test.
 
 #### 5. Loop, input, audio and mobile
@@ -805,7 +844,7 @@ Appendix F the table-design and visual rules these requirements point to.
 
 ### 7.1 The machine in 3D (`VIEW`)
 
-- **REQ-VIEW-001** In single-window mode the default presentation is one perspective 3D scene of
+- **REQ-VIEW-001** In single-window mode Standard presents one perspective 3D scene of
   the whole pinball machine, seen from the player's position: the cabinet on its legs, the
   playfield inside the cabinet at the attitude its legs give it (REQ-CAB-008) under the glass, and
   the backbox standing on the rear of the cabinet with the backglass (translite) in its upper part
@@ -813,16 +852,26 @@ Appendix F the table-design and visual rules these requirements point to.
   shape come from the table's cabinet geometry (REQ-CAB-003).
 - **REQ-VIEW-002** The backglass and the score display are drawn on the 3D backbox from the
   output of the Subphase 5.3 renderers, as textures sampled in the scene (emissive, behind
-  glass). The picture-in-picture layout of Subphase 1.3 stays available as an option and is off
-  by default.
+  glass). Picture-in-picture (Subphase 1.3) stays available and defaults off in the Standard
+  configuration. On a fresh single-window landscape launch, Close Playfield uses the side space
+  for the live score and backglass, with both displays inside the window and clear of the
+  playable area. Check a narrow landscape window as well as 16:9. The desktop Display menu
+  controls these overlays. Preserve existing settings, per-table overrides, portrait and
+  multi-monitor defaults.
 - **REQ-VIEW-003** Multi-monitor cabinet mode (Subphase 1.3) keeps dedicated windows for the
   backglass and the score display; the playfield window uses the Cabinet camera (REQ-CAM-004) and
   draws no backbox.
-- **REQ-VIEW-004** The machine stands in a simple room (floor, back wall, soft ambient light and
-  one key light) so no camera shows an empty black void around it.
+- **REQ-VIEW-004** The machine stands on a floor in a room with a back wall, ambient fill and
+  a directional key. Visible room lights and their reflections agree in position and colour.
+  Check floor contact at each visible foot and shadows under the cabinet in Full Machine and
+  both three-quarter views. No camera shows an empty black void. In Standard and Close Playfield,
+  glass reflections leave the ball, lane markings and shot cues legible down the centre (F.4).
 - **REQ-VIEW-006** The in-game menu of Subphase 4.4 (`Esc` or the controller Menu button) and its
   `config.toml` are live in the app: the overlay opens over the running game, and settings
-  (display, camera, quality, input) apply and persist.
+  (display, camera, quality, input) apply and persist. From the menu on desktop and web, a
+  player can inspect the current table's apron prints at reading size, then return to the same
+  game and camera. Use the actual table images, including custom replacements. Support either
+  card independently and table changes. A table without prints remains playable.
 - **REQ-VIEW-005** Moving cabinet parts follow the inputs: the flipper buttons press in with the
   flipper switches, the plunger rod pulls back and releases with the launch input or analog
   plunger, and the start and action buttons light and press.
@@ -837,14 +886,14 @@ Appendix F the table-design and visual rules these requirements point to.
 
   | # | Preset | Kind | Must keep in frame |
   |---|---|---|---|
-  | 1 | Standard (default) | static | whole playfield, whole backbox |
+  | 1 | Standard (showcase and configuration default) | static | whole playfield, whole backbox |
   | 2 | Standard Low | static | whole playfield, score display; translite may be cropped |
   | 3 | Full Machine | static | the whole machine including legs and floor contact |
   | 4 | High Overhead | static | whole playfield; backbox out of frame |
   | 5 | Top-Down | static | whole playfield seen along the playfield normal; backbox out of frame |
-  | 6 | Close Playfield | static | whole playfield filling the window height; backbox out of frame |
+  | 6 | Close Playfield (first landscape game) | static | whole playfield filling the window height; backbox out of frame |
   | 7 | Flipper Zone | ball-following | flippers, slings and inlanes always; follows the ball up the table |
-  | 8 | Follow Close | ball-following | the ball and a 300 mm radius around it; backbox out of frame |
+  | 8 | Follow Close | ball-following | the ball and a 300 mm radius around it. Exclude the backbox unless the active ball is above the cabinet and its 300 mm neighbourhood reaches an elevated backbox game |
   | 9 | Follow Wide | ball-following | the ball and half the playfield; backbox enters when the ball is in the top third |
   | 10 | Left Three-Quarter | static | whole playfield and the left cabinet side art |
   | 11 | Right Three-Quarter | static | whole playfield and the right cabinet side art |
@@ -955,12 +1004,53 @@ Appendix F the table-design and visual rules these requirements point to.
 
 - **REQ-FEEL-001** Flipper and mechanism defaults sit in the middle of the Appendix C feel windows,
   not at their edges: a full shot from a cradled standard ball leaves at 5.0 ± 0.5 m/s for
-  contacts between 35 % and 85 % of the bat (it measured 3.2–3.7 m/s at 35–85 % in Wave 4, at the
-  floor of the 3–7 m/s window); stroke time stays inside 20–35 ms; bumper and slingshot exit
+  contacts between 50 % and 70 % of the bat and at least 4.0 m/s for contacts between 35 % and
+  85 % (it measured 3.2–3.7 m/s at 35–85 % in Wave 4, at the floor of the 3–7 m/s window; the
+  first target, 5.0 ± 0.5 m/s at every contact from 35 % to 85 %, cannot be met by any flipper
+  model whose spread between contacts exceeds 1 m/s, KP-007); stroke time stays inside 20–35 ms; bumper and slingshot exit
   medians in play lie between 2.2 and 3.3 m/s. The coil rise and fall time constants become
   Appendix C tunables with bounds. Retuning is data-only (`physics_defaults.toml`) and changes
   simulation output for every table (very-high blast radius): the unit re-baselines replay
-  digests and re-runs Gates A1 and A2. Final acceptance may retune within the bounds.
+  digests and re-runs Gates A1 and A2. The retune may change the flipper model (coil, EOS hold,
+  held-bat response) before the data. When flipper defaults change, the Subphase 2.3 and 2.6
+  criteria tests may re-baseline their measured numbers (exit speeds, convergence errors and
+  their tolerances) once, in the retuning unit, with old and new values recorded in DECISIONS.md;
+  their qualitative criteria stay as written (shot spread monotone in the contact point, the dead
+  spot an interior minimum, convergence to the straight capsule as the arc radius grows, the
+  held-flipper drop catch). Final acceptance may retune within the bounds.
+
+  Check control as well as speed. Use the shipped cabinet, solver, switch and coil paths
+  for the following paired trials. Record the table revision, seed, starting position,
+  velocity, spin and layer or the complete plunge sequence. Report contacts, input ticks,
+  travel and outcomes. Keep both unassisted and unsuccessful controls.
+
+  * On a production flipper table demonstrate a launch that bounces between unpowered bats.
+    On controlled rolling arrivals, vary the button press in consecutive 1 ms steps. Show
+    a contiguous catch window bounded by early and late misses, and an earlier window for
+    a faster arrival. Require sustained control at the raised heel (planar speed below
+    0.05 m/s for the final 120 ms in the reference trial). A turning point alone is
+    insufficient. Lower the bat from a controlled hold and demonstrate an outward roll
+    and a player-timed reflip. Verify that changing timing steers the shot before it hits
+    a guide. Include adjacent successful timings at more than one approach speed and
+    distinguish a physical ascent from a miss and an entry followed by a rollback.
+  * Hang the tilt bob in equilibrium for the actual cabinet pitch and roll before the
+    first tick. An undisturbed cabinet must report zero closures during startup and
+    settling. On the standard cabinet, one digital tap from rest must affect the ball
+    without tilting. Compare a timed save against the same draining arrival with no input,
+    the wrong direction and a late tap. Show that repeated impulses can contact the ring.
+    Record the actual axis pulse and switch edges. An isolated digital press applies
+    0.04 signed axis magnitude for exactly 60 executed 1 ms ticks from its application,
+    independent of host polling or presentation stalls. At expiry, process the release
+    before any newly admitted stroke on that tick. A deferred press starts its duration
+    when applied. Check independent axes, late delivery at the input buffer limit,
+    cancellation and analog takeover. Preserve the separate analog and accelerometer
+    paths and exercise the original full-strength escape regressions.
+  * Independently check oblique rebound and spin on both sides of the sliding/sticking
+    transition, angular as well as linear response, and uphill deceleration through
+    reversal and downhill recovery. Derive predictions from boundary conditions, mass,
+    inertia, grade and material coefficients. Bound discretization and rounding explicitly.
+    Record passive energy before and after contact, including rotation. Keep these
+    controls alongside the solver regressions below and the measured comparison in F.5.
 - **REQ-FEEL-002** The physics checks that showed the solver correct stay in CI as regressions:
   deck acceleration within 0.1 % of 5/7·g·(sin θ − c cos θ); slide-to-roll time within 5 % of
   2v/(7 μ g cos θ); normal restitution within ±0.005 of the material-pair table for approaches of
@@ -1006,8 +1096,23 @@ Appendix F the table-design and visual rules these requirements point to.
 
 - **REQ-TBL-001** Apex Circuit, Sky Deck and Feature Lab are redesigned to the table-design rules
   of Appendix F and look like finished machines under REQ-VIEW, REQ-CAB and REQ-VIS. Each keeps
-  the features its §4 subphase (6.1, 6.2, 6.4) requires. The grey box keeps its geometry (it is
-  the Gate A1 reference) and gets the cabinet.
+  the features its §4 subphase (6.1, 6.2, 6.4) requires. The grey box keeps its Gate A1 reference
+  geometry except for a single 31 mm right outlane and its continuous feed to the trough.
+  It gets the cabinet and both printed cards (F.3).
+  **Sky Deck elevation.** Sky Deck's upper acrylic playfield (§4, 6.2) is visibly raised inside the
+  cabinet under the glass. In Standard and both three-quarter views the player can trace the
+  elevated rim and locate the upper flipper relative to the lower lanes. Side views show the
+  separation through supports, edge thickness and the lower surface visible beneath. Validate
+  the projected deck against its physical height and play a transfer to the upper flipper and
+  a return to the lower layer. Check continuity, clearance and that balls on different layers
+  never collide. At each bridge seam, drawn material faces must agree with the physical
+  rolling surface and rails. Verify both directions with single balls and simultaneous
+  contacts, including opposing and staggered same-direction approaches. On a continuous
+  surface, centres must stay at least one ball diameter apart within 1 mm. Each 1 ms step
+  may travel at most the greater endpoint speed times the step duration plus 1 mm for
+  contact correction. Confirm recovery onto the intended surface after impact.
+  Feature Lab's vertical game (§4, 6.4) remains in its backbox with its own feed.
+  A display graphic cannot stand in for either playable assembly.
 - **REQ-TBL-002** A magnet is a visible, deliberate feature: it sits under a marked insert or a
   visible magnet cap, fires only when the rules arm it for a feature the player can see lit, and
   never acts on the plunge path. Powerball detection uses the eddy sensor and opto pair alone.
@@ -1016,6 +1121,32 @@ Appendix F the table-design and visual rules these requirements point to.
   feature a player can see or use.)
 - **REQ-TBL-003** The rule freeze of Gate A2 is lifted for these tables until Gate A3 passes; then
   it applies again. Every rules change ships its Wasm port (Subphase 6.3) in the same PR.
+
+- **REQ-TBL-004** Ship playable original machines illustrating six generations on desktop
+  and web. Penny Fair uses a pre-flipper pin field and scoring channels, Bell Garden uses
+  short bats, chimes and rolling electromechanical score reels, Solar Relay demonstrates
+  early electronic tones and seven-segment scoring, and Night Post displays alphanumeric
+  instructions and awards. Apex Circuit demonstrates DMD play and Sky Deck demonstrates
+  a modern LCD. Keep Feature Lab and the Grey Box fixture available. Each era must be
+  recognizable from its layout, physical controls, scoring, display, sound, cabinet, glass
+  and instruction and price cards. Verify real launch, player influence, scoring, natural
+  drain, game over and restart from each packaged table. For a pre-flipper machine test
+  plunge and nudge choices instead of flipper shots. Retain A1, A2 and A3 for their
+  existing tables and check the additional machines in release validation.
+- **REQ-TBL-005** Demonstrate a playable basement beneath the main deck through a clear
+  window. A gated entrance transfers the same ball to a physically oppositely sloped
+  lower playfield with independently operable flippers, lit objectives, scoring and a
+  visible powered return. Hand off GI and lamp cues when the active field changes.
+  Verify upper and lower contacts cannot cross the sealed window. Record repeated
+  entry, lower-bat contact, target hits, return to main play and eventual drain with
+  actual input. Check the trajectory, ball identity and projected positions from
+  player and side views. Also demonstrate a powered rotating disc that transfers
+  tangential motion on contact and a four-face indexing target whose colliding pose
+  and scoring switch follow the displayed face. Verify stopped, reversing, airborne
+  and different-layer disc cases and all four detents including wraparound. Audit
+  ceramic ball detection, magnetic response and physical locks against the shipped
+  examples. Preserve clearance, deterministic replays, resource limits and legacy
+  behavior for tables without these mechanisms.
 
 ### 7.7 Gate A3: play experience (`GATE`)
 
@@ -1138,7 +1269,7 @@ contents = ["standard_steel", "standard_steel", "standard_steel", "standard_stee
 
 [[mechs]]
 id = "bumper_1"
-kind = "bumper"      # bumper | sling | drop_target | spinner | vuk | plunger | kickback | diverter | newton_ball | gate
+kind = "bumper"      # bumper | sling | drop_target | standup_target | spinner | vuk | plunger | kickback | diverter | newton_ball | gate
 coil = "bumper_1_coil"
 switch = "bumper_1_ring"
 position = [260.0, 820.0, 0.0]
@@ -1170,14 +1301,19 @@ rom_name = "apexcircuit"
 map = [ { coil = "left_flipper_coil", type = "S", number = 1 } ]
 ```
 
-**Dynamic mesh slot convention (REQ-VIS-002).** `FrameStateSnapshot::dynamic_meshes[i]` is the
-world transform of the moving part of the i-th `[[mechs]]` entry in `table.toml` order.
-`dynamic_mesh_count` is the number of mechs published, at most 64; a table with more than 64
-mechs has its extra mechs unpublished (drawn at rest). Every mech has exactly one slot, so there
-are no gaps. Slot data is world space, SI (metres, radians), quaternion `[x, y, z, w]`. Meaning
+**Dynamic mesh slot convention (REQ-VIS-002).** `FrameStateSnapshot::dynamic_meshes[i]` is a
+transform in world axes (metres, radians) applied to the rest pose of the moving part of the i-th
+`[[mechs]]` entry in `table.toml` order; per kind below, its translation is either an absolute
+position (a pivot or hinge, or a full transform) or an offset from the rest or home pose, and the
+per-kind rule wins. The simulation publishes the slots (KP-023, #103).
+`dynamic_mesh_count` counts ordinary mechs plus optional motor bodies (A.3b), at most 64.
+For legacy tables without motors, any mechs after the first 64 are drawn at rest.
+Every published mech has exactly one slot, so there
+are no gaps. Slot data is in world axes, SI (metres, radians), quaternion `[x, y, z, w]`. Meaning
 per kind:
 
 - `drop_target`: translation along the playfield normal (z) = height above its raised position (0 = up, negative = dropped by that depth); orientation identity.
+- `standup_target`: identity (the face never moves); the slot stays occupied so indices line up.
 - `sling` and `kickback` (arm, slider): translation of the kicker arm along its kick axis from home, metres; the axis is the mech's `angle_deg`.
 - `spinner`: orientation = rotation of the flap about its pivot axis (angle encoded in the quaternion); translation = pivot.
 - `gate` and `diverter`: orientation = angle about the hinge; translation = hinge position.
@@ -1271,6 +1407,10 @@ shape = "circle"               # circle | arrow | triangle | rect
 size = 18.0
 ```
 
+A raised deck is level by default (`window = false`, `slope_y = 0.0`). For a rectangular
+deck below the main surface, set `window = true`. Its `z` is negative at the smallest
+`y` coordinate of the outline, and `slope_y` gives the change in height per millimetre
+along the positive y axis (dz/dy).
 
 Part styles, looks and placement of these elements, and visual-only parts, come from `table.toml` `[[parts]]` (A.5); `layout.toml` itself has no style keys.
 
@@ -1284,6 +1424,50 @@ height = 112.0                 # mm
 - `height`: mm, the height of the playfield glass underside above the playfield surface.
 - Constraint: finite and > 0; the simulator also requires it to be at least the geometry's maximum z.
 - The file is optional. When it is absent, the simulator derives the glass from the table geometry (geometry max z + 50 mm).
+
+### A.3b `motors.toml` (optional bundle file, CR-021 and CR-022)
+
+Version 1 admits up to eight motor bodies in a 64 KiB manifest. Each has a unique
+`id`, a declared `coil`, a `position` in mm (absolute coordinate limit 5000 mm) and
+an optional collision `layer` (0–7, default 0). Use the existing coil pulse and hold
+commands. A missing file adds no bodies, switches or slots. The two arrays are optional.
+
+```toml
+schema_version = 1
+
+[[discs]]
+id = "current"
+coil = "disk_on"
+position = [147.0, 905.0, 0.0]
+radius = 45.0
+rpm = -120.0
+spin_up_ms = 350
+
+[[indexed_targets]]
+id = "tower"
+coil = "advance"
+position = [346.0, 905.0, 0.0]
+width = 55.0
+height = 45.0
+angle_deg = -90.0
+step_ms = 300
+switches = ["face1", "face2", "face3", "face4"]
+```
+
+The disc centre lies on the playing surface. Radius is 10–125 mm, speed magnitude
+1–360 rpm about +Z, and spin-up and run-down take 10–10,000 ms. The target pivots
+around its base centre. Its square is 12–150 mm wide and 10–200 mm tall. The live
+face points at `angle_deg` in −360..360, measured counter-clockwise from +X. A rising
+coil edge at rest starts a 90° positive rotation lasting 80–5000 ms. Only the
+presented face scores at a detent. The four declared target switches are distinct,
+listed in activation order. A player cannot skip a detent by holding the coil on.
+Both mechanisms require clearance for their entire swept volumes.
+
+Dynamic snapshot slots after ordinary mechs hold discs, then targets, in declaration
+order. Reject a manifest if these slots exceed the existing snapshot capacity.
+Each position is the absolute pivot in metres and its quaternion rotates local +X
+around +Z. The target's first face is local +X, the next is local −Y. The initial
+angle is included in the published target orientation.
 
 ### A.4 `cabinet.toml` (optional bundle file)
 
@@ -1315,8 +1499,8 @@ rail_colour = "#101010"
 ```
 
 - The file is optional. When it is absent, the table gets the `classic_standard` preset (REQ-CAB-004). Lengths are mm, angles degrees; unknown keys, a `schema_version` other than 1 and non-finite numbers are errors.
-- Frames (REQ-BUILD-002). Cabinet frame: `x` across from the body centreline (player's right positive), `y` along the cabinet from the body's front face (`y = 0`, player side) toward the rear (backbox), `z` up. Parts fixed to the body store `z` as the height above the body bottom; their height above the floor is that plus the body bottom's height, which the legs give (body bottom = mean effective leg length of the front or rear pair − `body.leg_overlap`, linear in `y` between the leg centrelines). Playfield frame: Appendix A's (`x` across from the playfield's left edge, `y` up the table from its front edge, `z` up from the surface). The playfield origin (front-left corner of the surface) is at cabinet `(mount.offset_x − playfield width / 2, mount.inset, mount.height)`.
-- `preset`: `classic_standard`, `classic_widebody` or `modern_standard` (Appendix E; shipped as data in `crates/pin_core/data/cabinet_presets.toml`). Every key the file states replaces the preset's value, field by field inside nested tables; every other key keeps the preset value. `[legs.default]` applies to all four legs and a per-leg table (`[legs.front_left]`, `[legs.front_right]`, `[legs.rear_left]`, `[legs.rear_right]`) beats it. `[art]` entries add to the preset's; `backbox.grilles` given in the file replaces the whole list. An unknown preset is an error naming `preset`. Without `preset` the file must state every key; the first missing one is an error naming it.
+- Frames (REQ-BUILD-002). Cabinet frame: `x` across from the body centreline (player's right positive), `y` along the cabinet from the body's front face (`y = 0`, player side) toward the rear (backbox), `z` up. Parts fixed to the body store `z` as the height above the body bottom; their height above the floor is that plus the body bottom's height at that point, which the legs give. The body bottom is a plane: through the mean of the four body-bottom points at the leg centrelines (each leg's centre at the height of its effective length less `body.leg_overlap`), with the REQ-CAB-008 body pitch along `y` and body roll along `x` (slopes `(R − F) / Sy` and `(Rt − L) / Sx`). It is defined whether or not the four points are coplanar (the body is rigid, so legs that are not coplanar leave it rocking on three; the mean plane is the rule); with equal left and right legs its height is linear in `y` only and equals the mean effective length of the front or rear pair − `body.leg_overlap` at the leg centrelines. Playfield frame: Appendix A's (`x` across from the playfield's left edge, `y` up the table from its front edge, `z` up from the surface). The playfield origin (front-left corner of the surface) is at cabinet `(mount.offset_x − playfield width / 2, mount.inset, mount.height)`.
+- `preset`: `classic_standard`, `classic_widebody` or `modern_standard` (Appendix E; shipped as data in `crates/pin_core/data/cabinet_presets.toml`). Every key the file states replaces the preset's value, field by field inside nested tables; every other key keeps the preset value. `[legs.default]` applies to all four legs and a per-leg table (`[legs.front_left]`, `[legs.front_right]`, `[legs.rear_left]`, `[legs.rear_right]`) beats it. `[art]` entries add to the preset's; `backbox.grilles` given in the file replaces the whole list. An unknown preset is an error naming `preset`. Without `preset` the file must state every key except `[art]`; the first missing one is an error naming it. `[art]` may be omitted; absent means no entries.
 - `[body]`: `width`, `length` (outer, plunger excluded), `front_height`, `rear_height` (side wall height above the body bottom at `y = 0` and at `y = length`; the wall top is linear between them), `wall_thickness`, `leg_overlap` (height of each leg's top above the body bottom, the part bolted alongside the body). `[body.glass_channel]`: `width` (≥ the glass thickness), `depth` (into each side wall, < `wall_thickness`). `[body.lockdown_bar]`: `profile` (`flat` | `rounded`), `height` (bar top above the front wall top), `depth`. `[body.side_rail]`: `profile` (`flat` | `rounded` | `angled`), `width`, `height`.
 - `[legs.<leg>]` (REQ-CAB-007): `length` (without leveler), `material` (`steel` | `aluminium` | `wood`), `finish` (`chrome` | `brushed_steel` | `powder_coat` | `wrinkle` | `painted`), `surface` (`plain` | `ribbed`), `colour` (`"#rrggbb"` sRGB; the tint for chrome and brushed), `bracket` (`corner_plate` | `flush_plate`), `bolt` (`hex` | `carriage` | `button_head`), `corner_inset` (`[across, along]`, the leg centreline's inset from its body corner). `[legs.<leg>.section]`: `shape` (`square` | `round` | `tapered`), `top` (side or diameter at the body end), `bottom` (side at the foot, `tapered` only). `[legs.<leg>.leveler]`: `thread_length`, `thread_diameter`, `extension` (what the leveler adds to the leg now), `extension_min` (fully in), `extension_max` (fully out), `foot_shape` (`flat` | `domed` | `swivel`), `foot_diameter`.
 - `[mount]`: the playfield's mount in the body: `offset_x` (playfield centreline x, 0 = centred), `inset` (y of the playfield's front edge from the body front face), `height` (playfield surface at its front edge above the body bottom), `pitch_deg` (relative to the body, rear up positive), `roll_deg` (relative to the body, right side up positive).
@@ -1513,6 +1697,11 @@ These populate `physics_defaults.toml`. They are engineering starting points, no
 | Rolling resistance coefficient | 0.002 | 0.0005–0.01 |
 | Glo-Ball `magnus_coeff` | $1.0 \times 10^{-5}$ kg | 0–$5 \times 10^{-5}$ |
 | Magnet remanence $\tau$ | 60 ms | 20–200 |
+| Flipper coil rise time constant (`flipper_coil_rise_ms`) | 16 ms | 4–40 |
+| Flipper coil fall time constant (`flipper_coil_fall_ms`) | 2 ms | 0.5–8 |
+
+Stand-up targets (`[[mechs]]` kind `standup_target`) have no defaults table of their own: their
+`length`, `height` and `thickness` default from `[mechs.drop_target]` (25 × 32 × 5 mm).
 
 **Feel windows checked by Gate A1**
 
@@ -1585,6 +1774,15 @@ flippers (bat, rubber, shaft).
 2. Every shot (orbit, ramp, scoop, target bank, spinner lane, top lanes) is in view from the
    Standard camera and makeable from at least one flipper. Every ramp and orbit returns the ball
    to an inlane or a flipper; no shot drops the ball straight down the centre.
+   Measure delivery for the ball that took the shot. A flipper strike between ticks can
+   be established by the measured impulse and contact geometry at the time of impact,
+   with the same contact tolerance. Report such strikes separately.
+   If another ball deflects a return on its final approach, first verify the impact
+   from both trajectories. Report the deflection and test the exact pre-impact ball
+   state in isolation on the same table. Require physical contact with a resting bat
+   within 200 ms without player input or a detour. A direct miss, a centre drain in the
+   isolated check, or merely having two balls in play cannot establish delivery.
+   Count all actual drains and findings in the original game for Gate A2.
 3. Shot entrances are at least 40 mm wide for the 27 mm ball (wider where a profile needs it,
    Subphase 2.8).
 4. The plunge feeds a skill shot (top lanes or a lit target) and never passes an armed magnet
@@ -1600,13 +1798,26 @@ flippers (bat, rubber, shaft).
 3. Every scoring switch has a sound and a lamp or display response.
 
 **F.3 Art**
-1. Playfield art: a theme background, outlined shot lanes, insert shapes with labels, the table
-   logo, and apron cards with the rules summary and scoring.
-2. Cabinet, backbox and translite art share the playfield's theme (title, palette, motif).
+1. Each themed reference table has an original illustrated focal point, outlined lanes, labelled
+   inserts and its logo. Align shot cues to real entrances and rules. Preserve visible gaps and
+   the ball path through mechanical assemblies. In Close Playfield distinguish rubber from bat,
+   metal rails and posts from printed plastics, and raised caps from the flat artwork.
+2. Cabinet, backbox and translite share the playfield's title, palette and motif. A custom table
+   can choose its own art and part finishes. Check two bundles with the same geometry and
+   different art and finish selections in the same view. The selected surfaces visibly change
+   without importing a reference table's identity or changing the ball path for cosmetic edits.
+3. Apex Circuit, Sky Deck, Feature Lab and the grey box each have two distinct printed cards
+   on the front apron under the glass. Include a table-specific objective, scoring or operating
+   instructions and the actual credit terms or free-play status. The grey box describes its
+   shots and scoring. Check text against the running table. Keep the shooter lane, return
+   and live play area clear. The same two optional image slots are available to custom tables
+   (REQ-VIEW-006).
 
 **F.4 Screenshot set and checks** (REQ-GATE-001 item 4)
 - Set: for each shipped table, every desktop preset at 1920×1080, plus Standard at 1080×1920
   (9:16), rendered on CI (lavapipe) from a fixed replay frame with one ball in play.
+  This gives 117 images across Grey Box, Apex Circuit, Sky Deck, Feature Lab, Penny Fair,
+  Bell Garden, Solar Relay, Night Post and Deep Current (13 views each).
 - Analytic assertions (D30a) per image: the playfield region is not flat (luminance standard
   deviation above a threshold set by the gate work unit); the ball's contact-shadow region is at
   least 20 % darker than the surrounding playfield; in presets with the backbox in frame the
@@ -1618,3 +1829,48 @@ flippers (bat, rubber, shaft).
   where in frame); every mechanism is drawn; the playfield has art; no z-fighting, missing faces,
   geometry poking through the glass or cabinet, or stretched textures; display text is readable
   in Standard at 1080p.
+- Additional analytic checks for the reference set (D30a). Confirm that both apron meshes
+  resolve to distinct prints with contrasting ink and background. Check the central playfield
+  for a broad, low-contrast white reflection in Standard and Close Playfield. Check Sky Deck's
+  projected upper surface in Standard and both three-quarter views (REQ-TBL-001). Record the
+  sampled regions, measurements and thresholds with the gate so a failed image is reproducible.
+- In the same views inspect the cues in F.3 and REQ-VIEW-004 (D30c). At desktop resolution
+  read the objective and credit terms in the close-up, close it and confirm that the game and
+  camera resume. Verify an image replacement on a custom table. A high global luminance
+  variance alone cannot establish visibility of a shot, a moving ball or a line of text.
+
+**F.5 Play and review loop** (REQ-GATE-001, REQ-GATE-002)
+
+Compare the rendered machine with photographs of real pinball machines from comparable
+player-eye, side and close views. Record which photographs and views were used. Trace a
+shot and its return lane in each relevant pair. Inspect the depth of the ramp, supports and
+fasteners, contact shadows and how glass, polished metal, rubber and printed plastic respond
+to the light. Note which parts look flat or unsupported and whether glare hides the route.
+Use these observations to adjust the design and repeat the comparison with original artwork.
+
+For motion acceptance, repeat a dead bounce, held-ball release and reflip, timed catch,
+aimed shot and nudge on a suitable physical machine and a comparable reference table.
+Document differences in bat geometry, condition, pitch, ball and starting speed. Include
+misses and repeated attempts. Compare visible ordering, timing windows and recovery.
+Use plunger, peg and lane outcomes for a pre-flipper game. A simulator trailer can guide
+which behaviors to test but cannot calibrate physical timing, force or latency.
+
+For a quantitative comparison use a fixed, calibrated high-speed recording of a planar
+shot and a matching 1 kHz trace. Keep the source, original frame cadence, scale, axis
+orientation, event definitions and uncertainty budget with the observation. Align once
+on a declared trigger and measure drift at a separate event. Report position residuals
+and interval speeds over corresponding frames. Exclude cuts, interpolation, perspective
+distortion and unresolved or out-of-plane motion from quantitative claims. Record
+insufficient resolution as inconclusive. Investigate disagreement before retuning.
+Synthetic tracks exercise the comparator only. Physical measurements and owner play
+review remain separate evidence (see `scripts/real_shots/README.md`).
+
+For a reported visual or play defect, capture the table revision, preset, resolution, quality
+and replay tick or input sequence. Reproduce it under the same conditions after the change.
+For example, follow a plunge, flipper shot, ramp or deck transfer and return through the
+affected area. Compare the visible ball and switch response to the simulated path, speed,
+height and collision layer. For a flight or contact issue retain the trajectory and contact
+evidence alongside the images. Add a regression assertion when the defect can be measured.
+Record the observation, change and remaining limitations with the gate evidence. A static
+image cannot establish shot reachability or realistic motion. Retain the clearance checks,
+deterministic replay, A1 and A2 checks, frame-time and latency budgets and final player review.

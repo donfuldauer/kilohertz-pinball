@@ -58,6 +58,7 @@ public sealed class BridgeCore
     private readonly ulong[] _elemTick = new ulong[SlotCount];
     private readonly bool[] _elemHasTick = new bool[SlotCount];
 
+    private ulong? _sessionId;
     private bool _hasFull;
     private ulong _lastFullTick;
     private ulong _maxTick;
@@ -157,22 +158,46 @@ public sealed class BridgeCore
         return (int)Math.Floor((d * 255.0) + 0.5);
     }
 
+    private ProcessResult StalePacket()
+    {
+        Volatile.Write(ref _stale, _stale + 1);
+        return ProcessResult.Stale;
+    }
+
     /// <summary>Applies one datagram and forwards every resulting change to the sink.</summary>
     /// <param name="datagram">Raw datagram bytes.</param>
     /// <param name="receiveTimestamp">When it arrived, in the clock's units (latency reference).</param>
     /// <returns>What happened to the datagram.</returns>
     public ProcessResult Process(ReadOnlySpan<byte> datagram, long receiveTimestamp)
     {
-        if (TelemetryParser.TryParse(datagram, out TelemetryHeader h) != ParseStatus.Ok)
+        if (TelemetryParser.TryParseVersioned(datagram, out TelemetryHeader h) != ParseStatus.Ok)
         {
             Volatile.Write(ref _rejected, _rejected + 1);
             return ProcessResult.Rejected;
         }
         ulong tick = h.Tick;
         bool full = h.IsFullState;
+        // Version 2 orders generations modulo 2^64. Only a newer full
+        // state can start one. Never let a delayed v1 packet reset v2.
+        if (h.SessionId != _sessionId)
+        {
+            if (!full || !h.SessionId.HasValue ||
+                (_sessionId.HasValue && unchecked(h.SessionId.Value - _sessionId.Value) >= (1UL << 63)))
+            {
+                return StalePacket();
+            }
+            _sessionId = h.SessionId;
+            _hasFull = false;
+        }
+        if (_sessionId.HasValue && _hasFull && tick < _lastFullTick)
+        {
+            return StalePacket();
+        }
         if (full)
         {
-            if (!_hasFull || tick < _lastFullTick || (_maxTick > tick && _maxTick - tick >= RestartGapTicks))
+            bool restartV1 = !_sessionId.HasValue &&
+                (tick < _lastFullTick || (_maxTick > tick && _maxTick - tick >= RestartGapTicks));
+            if (!_hasFull || restartV1)
             {
                 _hasFull = true;
                 _lastFullTick = tick;
@@ -190,8 +215,7 @@ public sealed class BridgeCore
         }
         else if (_hasFull && tick < _lastFullTick)
         {
-            Volatile.Write(ref _stale, _stale + 1);
-            return ProcessResult.Stale;
+            return StalePacket();
         }
 
         if (tick > _maxTick)

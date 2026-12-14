@@ -13,9 +13,12 @@
 mod driver;
 mod verdict;
 
+use pin_app::orchestrator::INPUT_BUFFER_CAPACITY;
 use pin_app::orchestrator::SimClock;
 use pin_app::orchestrator::SimLoop;
-use pin_app::orchestrator::trace::{FlipperBindings, RAISE_THRESHOLD_RAD, latency_trace};
+use pin_app::orchestrator::trace::{
+    CollectedTrace, FlipperBindings, RAISE_THRESHOLD_RAD, latency_trace,
+};
 use pin_core::snapshot::FlipperState;
 use pin_core::spsc::channel;
 use pin_core::{
@@ -25,7 +28,6 @@ use pin_core::{
 use proptest::prelude::*;
 use std::alloc::{GlobalAlloc, Layout, System};
 use std::cell::Cell;
-use std::sync::atomic::{AtomicU64, Ordering};
 use verdict::{
     Frame, Params, Row, Shutdown, Trace, evaluate, evaluate_text, parse_shutdown, parse_trace,
 };
@@ -34,23 +36,31 @@ use verdict::{
 // Allocation guard (armed per thread).
 
 struct Counting;
-static ALLOCS: AtomicU64 = AtomicU64::new(0);
-thread_local! { static ARMED: Cell<bool> = const { Cell::new(false) }; }
+thread_local! {
+    static ARMED: Cell<bool> = const { Cell::new(false) };
+    /// Allocations made by this thread while armed. Per thread (#147): two
+    /// guard tests running in parallel must not see each other's armed
+    /// allocations (each starts with a deliberate one to prove the guard).
+    static ALLOCS: Cell<u64> = const { Cell::new(0) };
+}
+
+/// Counts an allocation of the calling thread when its guard is armed.
+fn count_alloc() {
+    if ARMED.try_with(Cell::get).unwrap_or(false) {
+        let _ = ALLOCS.try_with(|n| n.set(n.get() + 1));
+    }
+}
 
 unsafe impl GlobalAlloc for Counting {
     unsafe fn alloc(&self, l: Layout) -> *mut u8 {
-        if ARMED.try_with(Cell::get).unwrap_or(false) {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-        }
+        count_alloc();
         unsafe { System.alloc(l) }
     }
     unsafe fn dealloc(&self, p: *mut u8, l: Layout) {
         unsafe { System.dealloc(p, l) }
     }
     unsafe fn realloc(&self, p: *mut u8, l: Layout, n: usize) -> *mut u8 {
-        if ARMED.try_with(Cell::get).unwrap_or(false) {
-            ALLOCS.fetch_add(1, Ordering::Relaxed);
-        }
+        count_alloc();
         unsafe { System.realloc(p, l, n) }
     }
 }
@@ -58,12 +68,14 @@ unsafe impl GlobalAlloc for Counting {
 #[global_allocator]
 static GLOBAL: Counting = Counting;
 
+/// Runs `f` with this thread's allocation guard armed; returns its result
+/// and the allocations this thread made meanwhile.
 fn guarded<R>(f: impl FnOnce() -> R) -> (R, u64) {
-    let before = ALLOCS.load(Ordering::Relaxed);
+    let before = ALLOCS.with(Cell::get);
     ARMED.with(|a| a.set(true));
     let r = f();
     ARMED.with(|a| a.set(false));
-    (r, ALLOCS.load(Ordering::Relaxed) - before)
+    (r, ALLOCS.with(Cell::get) - before)
 }
 
 // ---------------------------------------------------------------------------
@@ -124,6 +136,9 @@ impl SimStep for Bats {
             out.push_flipper(FlipperState {
                 id: FlipperId(i as u16),
                 angle_rad: self.angle[i],
+                // The coil is on while the button is held, from the
+                // applying tick (#148), whatever the bat's lag.
+                coil_energised: self.held[i].is_some(),
                 ..FlipperState::default()
             });
         }
@@ -143,7 +158,9 @@ fn bindings() -> FlipperBindings {
 const T0: u64 = 10_000_000_000; // 10 s on the SDL clock
 
 /// A press at `ts` applied (delivered) in a tick ending `late` ns later,
-/// on time (1 ms drain gap), moving in the same tick.
+/// on time (1 ms drain gap), its coil energised and its bat moving in the
+/// same tick; received when it was stamped and applied in its first eligible
+/// tick (#147).
 fn press(seq: u64, ts: u64, late: u64) -> Row {
     let end = ts + late;
     let tick = (end - T0) / TICK_NS;
@@ -160,6 +177,9 @@ fn press(seq: u64, ts: u64, late: u64) -> Row {
         dropped_ticks_at_apply: 0,
         stall: false,
         move_tick: Some(tick),
+        received_sdl_ns: ts,
+        first_eligible_tick: tick,
+        coil_tick: Some(tick),
         ..Row::default()
     }
 }
@@ -178,7 +198,8 @@ fn frames(n: u64) -> Vec<Frame> {
 
 /// Fills `frame` / `frames_to_photon` of the rows from the frame table the
 /// way the app joins them (the first frame with a snapshot tick in
-/// `[move_tick, release_tick]`); the run ends at the last frame's present.
+/// `[move_tick, release_tick]`, `[move_tick, release_tick)` after a
+/// same-tick re-press); the run ends at the last frame's present.
 fn joined(rows: Vec<Row>, frames: Vec<Frame>) -> Trace {
     let run_end_ns = frames.last().map_or(T0, |f| f.present_ns);
     joined_until(rows, frames, run_end_ns)
@@ -186,7 +207,7 @@ fn joined(rows: Vec<Row>, frames: Vec<Frame>) -> Trace {
 
 /// [`joined`] with an explicit `run_end_ns`.
 fn joined_until(mut rows: Vec<Row>, frames: Vec<Frame>, run_end_ns: u64) -> Trace {
-    let releases = verdict::release_ticks(&rows);
+    let releases = verdict::release_bounds(&rows);
     for (r, release) in rows.iter_mut().zip(releases) {
         if let Some(m) = r.move_tick
             && let Some(f) = verdict::frame_showing(&frames, m, release)
@@ -467,13 +488,14 @@ fn req_lat_001_verdict_rejects_frame_presented_before_the_press() {
 }
 
 /// REQ-LAT-004 / REQ-LAT-005: the press must take effect in the applying
-/// tick: a bat raised 1 degree more than `coil_ticks` after the delivering
-/// tick fails check a (the pre-#81 re-stamp bug delivered on time but
-/// energised hundreds of ms late).
+/// tick: with the coil energised in the delivering tick, a bat raised 1
+/// degree more than `coil_to_move_ticks` after it fails check a (the pre-#81
+/// re-stamp bug delivered on time but energised hundreds of ms late).
 #[test]
 fn req_lat_004_check_a_coil_takes_effect_in_the_applying_tick() {
     let ts = T0 + 4_000_000_000;
-    // The bound is `Params::coil_ticks` (8: 1 degree needs about 4 ticks).
+    // The bound is `Params::coil_to_move_ticks` (8: 1 degree needs about 4
+    // ticks) after a coil energised in the applying tick (#148).
     for (delay, ok) in [(0u64, true), (4, true), (8, true), (9, false), (450, false)] {
         let mut r = press(0, ts, 500_000);
         r.move_tick = Some(r.apply_tick + delay);
@@ -492,6 +514,7 @@ fn req_lat_001_check_b_frame_counts() {
         let mut r = press(0, ts, 300_000);
         r.move_tick = Some(move_ms);
         r.apply_tick = move_ms;
+        r.first_eligible_tick = move_ms;
         let v = evaluate(&joined(vec![r], frames(600)), &OK_SHUTDOWN, &params());
         assert_eq!(v.summary.max_frames_raw, want, "move {move_ms}");
         assert_eq!(v.b.passed(), want <= 2, "move {move_ms}: {:?}", v.b);
@@ -668,19 +691,20 @@ fn frames_at(present_ms: &[u64], snap: &[u64]) -> Vec<Frame> {
 /// REQ-LAT-001 check b (table-driven): the raw count from the press is
 /// gated (`n_raw <= 2`) with no allowance: the frame in flight at the press
 /// counts wherever it presented. Raw 1 and 2 pass; raw 3 fails with the
-/// in-flight frame inside the old window `(ts, ts + bound_a + coil_ticks]`
+/// in-flight frame inside the old window `(ts, ts + bound_a + coil ticks]`
 /// (press at 100 ms, frames at 101, 220 and 340 ms, the bat first visible
 /// at 340 ms), at its edge and outside it; raw 4 fails; a press 700 ms late
 /// fails check a and check b, rescued by nothing.
 #[test]
 fn req_lat_001_check_b_raw_count_with_one_in_flight_frame() {
     let p = Params {
-        coil_ticks: 2,
+        coil_energise_ticks: 0,
+        coil_to_move_ticks: 2,
         ..params()
     };
     let ts = T0 + 100 * TICK_NS;
     // A press at 100 ms applied in tick 101 (1 ms late; bound_a 3 ms).
-    let deadline_ms = 100 + 3 + p.coil_ticks;
+    let deadline_ms = 100 + 3 + p.coil_energise_ticks + p.coil_to_move_ticks;
     // (in-flight present ms, in-flight snap, move tick, raw, pass)
     for (inflight_ms, inflight_snap, mv, raw, pass) in [
         (101u64, 101u64, 101u64, 1u64, true), // raw 1
@@ -1127,8 +1151,8 @@ proptest! {
 }
 
 /// REQ-LAT-004, REQ-LAT-005 check a: a press whose bat never moved fails,
-/// unless its applying tick ended within `coil_ticks + 2` ticks of the
-/// run's end.
+/// unless its applying tick ended within `coil_energise_ticks +
+/// coil_to_move_ticks + 2` ticks of the run's end.
 #[test]
 fn req_lat_004_check_a_press_that_never_moved() {
     let p = params();
@@ -1142,7 +1166,7 @@ fn req_lat_004_check_a_press_that_never_moved() {
         v.a
     );
     // Applied right before the run ended: no time to move.
-    let tail = (p.coil_ticks + 2) * TICK_NS;
+    let tail = (p.coil_energise_ticks + p.coil_to_move_ticks + 2) * TICK_NS;
     let end = r.apply_tick_end_sdl_ns + tail;
     let v = evaluate(
         &joined_until(vec![r.clone()], frames(600), end),
@@ -1219,7 +1243,7 @@ fn req_lat_003_parser_is_strict_about_headers_and_trailer() {
     set_now(T0);
     sim.start(T0);
     let snap = FrameStateSnapshot::default();
-    sim.begin_tick(T0 + TICK_NS, &snap);
+    sim.begin_tick(T0 + TICK_NS, true, &snap);
     sim.delivered(
         1,
         &InputEvent::button(T0 + 300_000, CabinetInput::LeftFlipper, true),
@@ -1587,7 +1611,7 @@ fn req_lat_003_text_round_trip_and_report() {
     set_now(T0);
     sim.start(T0);
     let snap = FrameStateSnapshot::default();
-    sim.begin_tick(T0 + TICK_NS, &snap);
+    sim.begin_tick(T0 + TICK_NS, true, &snap);
     sim.delivered(
         1,
         &InputEvent::button(T0 + 300_000, CabinetInput::LeftFlipper, true),
@@ -1663,7 +1687,7 @@ fn parsers_survive_random_bytes() {
         "\n\n",
         &format!(
             "\n{}\n\n",
-            "0,left_flipper,1,1,1,1000000,0,1000050,50,0,0,1,0,0,1,0"
+            "0,left_flipper,1,1,1,1000000,0,1000050,50,0,0,1,0,0,1,0,1,1,0,1"
         ),
         1,
     );
@@ -2008,6 +2032,8 @@ fn req_lat_003_trace_record_paths_do_not_allocate() {
     let t = c.collect(0);
     assert!(t.rows.len() > 500, "{}", t.rows.len());
     assert!(t.rows.iter().any(|r| r.move_tick.is_some()));
+    // The coil watch (#148, REQ-LAT-005) ran under the guard too.
+    assert!(t.rows.iter().any(|r| r.coil_tick.is_some()));
 }
 
 /// REQ-LAT-003: tracing does not change what the simulation computes: the
@@ -2051,6 +2077,498 @@ fn req_lat_003_tracing_leaves_the_simulation_unchanged() {
     assert_eq!(n_plain, n_traced);
     assert_eq!(rows as u64, n_traced, "every delivered button event traced");
     assert!(plain == traced, "tracing changed a snapshot");
+}
+
+// ---------------------------------------------------------------------------
+// Receipt stamps, first eligible tick and the per-tick input buffer (#147).
+
+/// A traced sim loop (epoch [`T0`]) whose trace writer reads receipt stamps
+/// from a side ring, as the app wires it with `--latency-trace`: the input
+/// ring (1,024 events, the app's), the stamp ring and the collector.
+fn stamped_loop() -> (
+    SimLoop<Bats>,
+    pin_core::spsc::SpscProducer<InputEvent>,
+    pin_core::spsc::SpscProducer<u64>,
+    pin_app::orchestrator::trace::TraceCollector,
+) {
+    let (tx, rx) = channel::<InputEvent>(1024);
+    let (stx, srx) = channel::<u64>(1028);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(0), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(T0);
+    (l, tx, stx, c)
+}
+
+/// `n` flipper button events (left and right, presses and releases
+/// alternating), stamped `T0 + 0.5 ms + i` (all due by tick 1's end) and
+/// received at `T0 + 0.9 ms` (before tick 1's drain), pushed as the
+/// forwarder does: the stamp first.
+fn push_burst(
+    tx: &mut pin_core::spsc::SpscProducer<InputEvent>,
+    stx: &mut pin_core::spsc::SpscProducer<u64>,
+    n: u64,
+) {
+    for i in 0..n {
+        let input = if i % 2 == 0 {
+            CabinetInput::LeftFlipper
+        } else {
+            CabinetInput::RightFlipper
+        };
+        stx.push(T0 + 900_000).unwrap();
+        tx.push(InputEvent::button(T0 + 500_000 + i, input, i % 4 < 2))
+            .unwrap();
+    }
+}
+
+/// Runs ticks 1..=`ticks` on time (drain 50 us after each tick's end).
+fn run_on_time(l: &mut SimLoop<Bats>, ticks: u64) {
+    for k in 1..=ticks {
+        set_now(T0 + k * TICK_NS + 50_000);
+        l.run_ticks(1);
+    }
+}
+
+/// REQ-LAT-004, REQ-LAT-003 (#147): one tick of overflow through `SimLoop`:
+/// 256 + 10 eligible events received before tick 1's drain: tick 1 delivers
+/// 256 (first eligible = apply = 1, not deferred), tick 2 the other 10
+/// (first eligible 1, `buffer_deferred = 1`); the verdict counts the
+/// deferred presses and check a passes.
+#[test]
+fn req_lat_004_one_tick_of_input_overflow_is_buffer_deferred() {
+    let (mut l, mut tx, mut stx, c) = stamped_loop();
+    push_burst(&mut tx, &mut stx, 266);
+    run_on_time(&mut l, 3);
+    assert_eq!(l.input_overflow_ticks(), 1);
+    let t = c.collect(T0 + 5 * TICK_NS);
+    assert_eq!(t.rows.len(), 266);
+    for (n, r) in t.rows.iter().enumerate() {
+        let i = &r.input;
+        let want = if n < INPUT_BUFFER_CAPACITY {
+            (1, 1, false)
+        } else {
+            (2, 1, true)
+        };
+        assert_eq!(
+            (i.apply_tick, i.first_eligible_tick, i.buffer_deferred),
+            want,
+            "row {n}"
+        );
+        assert_eq!(i.received_sdl_ns, T0 + 900_000);
+    }
+    let deferred_presses = t
+        .rows
+        .iter()
+        .filter(|r| r.input.buffer_deferred && r.input.down)
+        .count();
+    assert_eq!(deferred_presses, 6);
+    let v = evaluate_text(&t.to_csv(), &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+    assert_eq!(v.summary.buffer_deferred_presses, deferred_presses);
+}
+
+/// The shutdown line of a fixture run (check c and d are not the point).
+fn shutdown_line() -> String {
+    "pin_app: 60000 sim ticks (0 dropped), 0 frames, input dropped 0\n".to_owned()
+}
+
+/// REQ-LAT-004, REQ-LAT-003 (#147): a multi-tick backlog through
+/// `SimLoop`: 600 eligible events (input ring 1,024) span three executed
+/// ticks (256, 256, 88); the rows applied in ticks 2 and 3 have first
+/// eligible tick 1 and `buffer_deferred = 1`; the full CSV passes check a
+/// with `buffer_deferred_presses` equal to the deferred press count.
+#[test]
+fn req_lat_004_multi_tick_backlog_is_buffer_deferred() {
+    let (mut l, mut tx, mut stx, c) = stamped_loop();
+    push_burst(&mut tx, &mut stx, 600);
+    run_on_time(&mut l, 4);
+    assert_eq!(l.input_overflow_ticks(), 2);
+    let t = c.collect(T0 + 5 * TICK_NS);
+    assert_eq!(t.rows.len(), 600);
+    let per_tick: Vec<usize> = (1..=4)
+        .map(|k| t.rows.iter().filter(|r| r.input.apply_tick == k).count())
+        .collect();
+    assert_eq!(per_tick, vec![256, 256, 88, 0]);
+    for r in &t.rows {
+        let i = &r.input;
+        assert_eq!(i.first_eligible_tick, 1);
+        assert_eq!(i.buffer_deferred, i.apply_tick > 1, "{i:?}");
+    }
+    let deferred_presses = t
+        .rows
+        .iter()
+        .filter(|r| r.input.buffer_deferred && r.input.down)
+        .count();
+    assert_eq!(deferred_presses, 172);
+    let v = evaluate_text(&t.to_csv(), &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+    assert_eq!(v.summary.buffer_deferred_presses, deferred_presses);
+    assert!(v.report().contains("172 buffer-deferred presses"));
+}
+
+/// A traced sim loop like [`stamped_loop`] whose trace writer also reads
+/// publish stamps (#374, the clock read after each event push), as the app
+/// wires it since #374: the input ring, the receipt-stamp ring, the
+/// publish-stamp ring and the collector.
+fn published_loop() -> (
+    SimLoop<Bats>,
+    pin_core::spsc::SpscProducer<InputEvent>,
+    pin_core::spsc::SpscProducer<u64>,
+    pin_core::spsc::SpscProducer<u64>,
+    pin_app::orchestrator::trace::TraceCollector,
+) {
+    let (tx, rx) = channel::<InputEvent>(1024);
+    let (stx, srx) = channel::<u64>(1028);
+    let (ptx, prx) = channel::<u64>(1028);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(0), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    sim.set_publish_stamps(prx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(T0);
+    (l, tx, stx, ptx, c)
+}
+
+/// REQ-LAT-004, REQ-LAT-003 (#374, CI run 47592272367 press #33): the
+/// forwarder reads the receipt stamp (`T0 + 1.2 ms`), is pre-empted across
+/// tick 2's drain (`T0 + 2.05 ms`), then pushes the press (`T0 + 1.15 ms`)
+/// and its publish stamp (`T0 + 2.3 ms`). Through `SimLoop` and the
+/// verdict: the press is applied in tick 3, its first eligible tick is 3,
+/// and check a passes. Without the publish ring the same run gives first
+/// eligible tick 2 and check a fails with the CI message (the false skip).
+#[test]
+fn req_lat_004_preempted_forwarder_is_not_an_engine_skip() {
+    for publish in [true, false] {
+        let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+        let (mut l_old, mut tx_old, mut stx_old, c_old) = stamped_loop();
+        let (l, tx, stx, c) = if publish {
+            (&mut l, &mut tx, &mut stx, c)
+        } else {
+            (&mut l_old, &mut tx_old, &mut stx_old, c_old)
+        };
+        run_on_time(l, 1);
+        stx.push(T0 + 1_200_000).unwrap();
+        set_now(T0 + 2 * TICK_NS + 50_000);
+        l.run_ticks(1);
+        tx.push(InputEvent::button(
+            T0 + 1_150_000,
+            CabinetInput::LeftFlipper,
+            true,
+        ))
+        .unwrap();
+        ptx.push(T0 + 2_300_000).unwrap();
+        for k in 3..=40 {
+            set_now(T0 + k * TICK_NS + 50_000);
+            l.run_ticks(1);
+        }
+        let t = c.collect(T0 + 41 * TICK_NS);
+        assert_eq!(t.rows.len(), 1);
+        let i = &t.rows[0].input;
+        assert_eq!(i.received_sdl_ns, T0 + 1_200_000, "received stays t0");
+        assert_eq!(i.apply_tick, 3);
+        assert!(!i.buffer_deferred);
+        let csv = t.to_csv();
+        let v = evaluate_text(&csv, &shutdown_line(), &params()).unwrap();
+        if publish {
+            assert_eq!(i.first_eligible_tick, 3);
+            assert!(v.a.passed(), "{}", v.report());
+        } else {
+            assert_eq!(i.first_eligible_tick, 2);
+            assert!(!v.a.passed());
+            assert!(
+                v.report()
+                    .contains("applied in tick 3, after its first eligible tick 2"),
+                "{}",
+                v.report()
+            );
+        }
+    }
+}
+
+/// REQ-LAT-004 (#374): the sim pops press A before the forwarder pushed
+/// its publish stamp (A is first eligible in its applying tick 1 and owes
+/// the stamp); the stale stamp (`T0 + 0.99 ms`) arrives, then release B
+/// (`T0 + 0.6 ms`, receipt `T0 + 1.4 ms`, publish `T0 + 1.5 ms`): B pairs
+/// with its own publish stamp, first eligible 2 = apply 2 (the stale stamp
+/// would give 1). Every row keeps 20 fields and check a passes.
+#[test]
+fn req_lat_004_owed_publish_stamp_keeps_pairing_on_the_loop() {
+    let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+    stx.push(T0 + 400_000).unwrap();
+    tx.push(InputEvent::button(
+        T0 + 300_000,
+        CabinetInput::LeftFlipper,
+        true,
+    ))
+    .unwrap();
+    run_on_time(&mut l, 1);
+    ptx.push(T0 + 990_000).unwrap();
+    stx.push(T0 + 1_400_000).unwrap();
+    tx.push(InputEvent::button(
+        T0 + 600_000,
+        CabinetInput::LeftFlipper,
+        false,
+    ))
+    .unwrap();
+    ptx.push(T0 + 1_500_000).unwrap();
+    for k in 2..=40 {
+        set_now(T0 + k * TICK_NS + 50_000);
+        l.run_ticks(1);
+    }
+    let t = c.collect(T0 + 41 * TICK_NS);
+    let got: Vec<(u64, u64, u64, bool)> = t
+        .rows
+        .iter()
+        .map(|r| {
+            let i = &r.input;
+            (
+                i.apply_tick,
+                i.first_eligible_tick,
+                i.received_sdl_ns,
+                i.buffer_deferred,
+            )
+        })
+        .collect();
+    assert_eq!(
+        got,
+        vec![(1, 1, T0 + 400_000, false), (2, 2, T0 + 1_400_000, false)]
+    );
+    let csv = t.to_csv();
+    let v = evaluate_text(&csv, &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+}
+
+/// REQ-LAT-004 (#374): a 300-event burst whose publish stamps are all
+/// before tick 1's drain: tick 1 applies 256 (first eligible 1), tick 2
+/// the other 44 (first eligible 1, `buffer_deferred = 1`); check a passes.
+#[test]
+fn req_lat_004_burst_with_publish_stamps_is_buffer_deferred() {
+    let (mut l, mut tx, mut stx, mut ptx, c) = published_loop();
+    push_burst(&mut tx, &mut stx, 300);
+    for _ in 0..300 {
+        ptx.push(T0 + 950_000).unwrap();
+    }
+    run_on_time(&mut l, 3);
+    let t = c.collect(T0 + 5 * TICK_NS);
+    assert_eq!(t.rows.len(), 300);
+    for (n, r) in t.rows.iter().enumerate() {
+        let i = &r.input;
+        let want = if n < INPUT_BUFFER_CAPACITY {
+            (1, 1, false)
+        } else {
+            (2, 1, true)
+        };
+        assert_eq!(
+            (i.apply_tick, i.first_eligible_tick, i.buffer_deferred),
+            want,
+            "row {n}"
+        );
+    }
+    let v = evaluate_text(&t.to_csv(), &shutdown_line(), &params()).unwrap();
+    assert!(v.a.passed(), "{}", v.report());
+}
+
+/// One executed tick of [`run_bursts`]: its number, end, drain and the
+/// events it delivered.
+#[derive(Debug)]
+struct Drained {
+    tick: u64,
+    end: u64,
+    drain: u64,
+    delivered: u64,
+}
+
+/// A wake of [`run_bursts`]: (gap since the previous wake in us, a stall
+/// when large; events pushed before it; how far back their stamps reach in
+/// us; where in the gap they were received, per mille).
+type Wake = (u64, u64, u64, u64);
+
+/// Runs `wakes` like the sim thread does (accumulator clock, catch-up cap,
+/// dropped ticks skipped), pushing each wake's burst (stamp first) before
+/// it, then wakes on time until the ring is empty. Returns the trace, the
+/// executed ticks and each event's (timestamp, received).
+fn run_bursts(epoch: u64, wakes: &[Wake]) -> (CollectedTrace, Vec<Drained>, Vec<(u64, u64)>) {
+    let (mut tx, rx) = channel::<InputEvent>(1024);
+    let (mut stx, srx) = channel::<u64>(1028);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(0), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(epoch);
+    let mut clock = SimClock::new(epoch);
+    let mut executed = Vec::new();
+    let mut evs = Vec::new();
+    let mut t = epoch;
+    let mut last_ts = epoch;
+    let mut i = 0u64;
+    let mut wake = |l: &mut SimLoop<Bats>, t: u64, executed: &mut Vec<Drained>| {
+        set_now(t);
+        let dropped = clock.dropped_ticks();
+        let due = clock.advance(t);
+        let newly = clock.dropped_ticks() - dropped;
+        if newly > 0 {
+            l.skip_ticks(newly);
+        }
+        for _ in 0..due {
+            let before = l.inputs_delivered();
+            l.run_ticks(1);
+            executed.push(Drained {
+                tick: l.tick(),
+                end: pin_core::sim::tick_end_ns(l.epoch_ns(), l.tick()),
+                drain: t,
+                delivered: l.inputs_delivered() - before,
+            });
+        }
+    };
+    for &(gap_us, n, back_us, at_permille) in wakes {
+        let next = t + gap_us * 1000 + 1;
+        // Received inside the gap, after the previous wake's drain.
+        let received = t + 1 + (next - t - 1) * at_permille / 1000;
+        let n = n.min((1024 - tx.len()) as u64);
+        let ts0 = received.saturating_sub(back_us * 1000).max(last_ts);
+        for k in 0..n {
+            let ts = (ts0 + k).min(received);
+            last_ts = ts;
+            let input = if i.is_multiple_of(2) {
+                CabinetInput::LeftFlipper
+            } else {
+                CabinetInput::RightFlipper
+            };
+            stx.push(received).unwrap();
+            tx.push(InputEvent::button(ts, input, i % 4 < 2)).unwrap();
+            evs.push((ts, received));
+            i += 1;
+        }
+        t = next;
+        wake(&mut l, t, &mut executed);
+    }
+    while !tx.is_empty() {
+        t += TICK_NS;
+        wake(&mut l, t, &mut executed);
+    }
+    t += 2 * TICK_NS;
+    wake(&mut l, t, &mut executed);
+    (c.collect(t), executed, evs)
+}
+
+fn wakes() -> impl Strategy<Value = Vec<Wake>> {
+    prop::collection::vec(
+        (
+            prop_oneof![4 => 200u64..1_800, 1 => 2_000u64..40_000],
+            prop_oneof![3 => 0u64..4, 1 => 0u64..=600],
+            0u64..5_000,
+            0u64..=1000,
+        ),
+        1..30,
+    )
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// REQ-LAT-004, REQ-LAT-003 (#147): for random bursts (up to 600
+    /// events), timestamps, receipt times and drain times with stalls:
+    /// `first_eligible_tick <= apply_tick` and equals the first executed
+    /// tick drained at or after the receipt whose end is not before the
+    /// timestamp; `buffer_deferred = 1` exactly when it is earlier than the
+    /// applying tick and every executed tick in between delivered 256
+    /// events; otherwise the event was applied in its first eligible tick
+    /// (the loop never skips); the CSV round-trips through both parsers.
+    #[test]
+    fn req_lat_004_first_eligible_and_buffer_deferred_property(
+        epoch in 0u64..20_000_000_000,
+        ws in wakes(),
+    ) {
+        let (trace, executed, evs) = run_bursts(epoch, &ws);
+        prop_assert_eq!(trace.rows.len(), evs.len());
+        prop_assert_eq!(trace.overflows.total() - trace.overflows.pending, 0);
+        for (r, &(ts, received)) in trace.rows.iter().zip(&evs) {
+            let i = &r.input;
+            prop_assert_eq!(i.sdl_ts_ns, ts);
+            prop_assert_eq!(i.received_sdl_ns, received);
+            prop_assert!(i.first_eligible_tick <= i.apply_tick, "{:?}", i);
+            let oracle = executed
+                .iter()
+                .find(|e| e.drain >= received && e.end >= ts)
+                .expect("an executed tick is eligible");
+            prop_assert_eq!(i.first_eligible_tick, oracle.tick, "{:?}", i);
+            let between: Vec<&Drained> = executed
+                .iter()
+                .filter(|e| e.tick >= i.first_eligible_tick && e.tick < i.apply_tick)
+                .collect();
+            let full = between
+                .iter()
+                .all(|e| e.delivered == INPUT_BUFFER_CAPACITY as u64);
+            prop_assert_eq!(
+                i.buffer_deferred,
+                i.first_eligible_tick < i.apply_tick && full,
+                "{:?} {:?}", i, between
+            );
+            if !i.buffer_deferred {
+                prop_assert_eq!(i.apply_tick, i.first_eligible_tick, "{:?}", i);
+            } else {
+                prop_assert!(i.apply_tick - i.first_eligible_tick <= verdict::MAX_BUFFER_DEFER_TICKS);
+            }
+        }
+        let text = trace.to_csv();
+        prop_assert_eq!(&CollectedTrace::parse(&text).unwrap(), &trace);
+        let parsed = parse_trace(&text).unwrap();
+        for (p, r) in parsed.rows.iter().zip(&trace.rows) {
+            prop_assert_eq!(p.received_sdl_ns, r.input.received_sdl_ns);
+            prop_assert_eq!(p.first_eligible_tick, r.input.first_eligible_tick);
+            prop_assert_eq!(p.buffer_deferred, r.input.buffer_deferred);
+        }
+    }
+}
+
+/// REQ-LAT-003, REQ-LAT-004 (#147, D5): the receipt-stamp pop and the
+/// first-eligible / buffer-full bookkeeping in `delivered` (with bursts
+/// that overflow the per-tick input buffer) do not allocate.
+#[test]
+fn req_lat_003_receipt_stamp_paths_do_not_allocate() {
+    let (_, n) = guarded(|| std::hint::black_box(Box::new(1u8)));
+    assert!(n >= 1, "allocator guard not armed");
+    let (mut tx, rx) = channel::<InputEvent>(4096);
+    let (mut stx, srx) = channel::<u64>(4100);
+    let (w, _r) = TripleBuffer::new(FrameStateSnapshot::default());
+    let mut l = SimLoop::new(Bats::new(1), rx, w);
+    let (c, mut sim, _fw) = latency_trace(bindings(), now);
+    sim.set_receipt_stamps(srx);
+    l.set_latency_trace(sim);
+    l.set_epoch_ns(T0);
+    // Bursts of 300 events every 100 ticks (each overflows one tick), and
+    // a few axis events (they pop a stamp too).
+    for b in 0..10u64 {
+        for i in 0..300u64 {
+            let ts = T0 + b * 100 * TICK_NS + i;
+            stx.push(ts).unwrap();
+            let ev = if i % 50 == 49 {
+                InputEvent::axis(ts, pin_core::CabinetAxis::NudgeX, 0.25)
+            } else {
+                InputEvent::button(ts, CabinetInput::LeftFlipper, i % 2 == 0)
+            };
+            tx.push(ev).unwrap();
+        }
+    }
+    let ((), allocs) = guarded(|| {
+        for k in 1..=1100u64 {
+            set_now(T0 + k * TICK_NS + 20_000);
+            l.run_ticks(1);
+        }
+    });
+    assert_eq!(allocs, 0, "the stamp pop and receipt bookkeeping allocated");
+    let t = c.collect(0);
+    assert_eq!(t.rows.len(), 10 * 294);
+    assert!(t.rows.iter().any(|r| r.input.buffer_deferred));
+    assert!(
+        t.rows
+            .iter()
+            .all(|r| r.input.received_sdl_ns == r.input.sdl_ts_ns)
+    );
 }
 
 // ---------------------------------------------------------------------------
@@ -2537,7 +3055,7 @@ fn req_lat_004_harness_out_of_range_timing_is_unreadable() {
     use verdict::{MAX_TIMING_NS, coil_bound_ns, evaluate_text, parse_trace};
     let csv = |ts: u64, drain: u64, prev: u64, stall: u8, present: u64, run_end: u64| {
         format!(
-            "{}\n0,left_flipper,1,{ts},1,{ts},0,{drain},{prev},0,{stall},,,,,\n\n{}\n0,1,{present}\n\
+            "{}\n0,left_flipper,1,{ts},1,{ts},0,{drain},{prev},0,{stall},,,,,,{ts},1,0,\n\n{}\n0,1,{present}\n\
              # overflows: input=0 move=0 frame=0 pending=0\n# run_end_ns={run_end}\n",
             verdict::EVENT_HEADER,
             verdict::FRAME_HEADER
@@ -3143,7 +3661,7 @@ fn req_lat_002_harness_preflight_replaces_stale_artifacts() {
         seed: 1,
         frame_interval_ms: 125,
     };
-    let e = driver::preflight(&cfg, &|_| true).unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     assert!(e.starts_with("no grey-box bundle at "), "{e}");
     let summary = std::fs::read_to_string(out.join("summary.txt")).unwrap();
     assert!(
@@ -3163,7 +3681,8 @@ fn req_lat_002_harness_preflight_replaces_stale_artifacts() {
         out_dir: fresh.clone(),
         ..cfg
     };
-    let e = driver::preflight(&cfg, &|t| t != "xdotool").unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|t| t != "xdotool")
+        .unwrap_err();
     assert!(e.starts_with("xdotool not found"), "{e}");
     let summary = std::fs::read_to_string(fresh.join("summary.txt")).unwrap();
     assert!(
@@ -3263,7 +3782,7 @@ fn req_lat_001_harness_app_path_is_resolved_once_for_check_and_launch() {
         e.starts_with(&format!("starting {}: ", cwd.join(&name).display())),
         "{e}"
     );
-    let e = driver::preflight(&raw, &|_| true).unwrap_err();
+    let e = driver::preflight(&raw, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     assert_eq!(e, format!("no app binary at {}", cwd.join(&name).display()));
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3361,7 +3880,7 @@ fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
     std::fs::create_dir_all(out.join("frame_x.png")).unwrap();
     std::fs::write(out.join("latency_trace.csv"), "old").unwrap();
     let cfg = passing_cfg(&dir, out.clone());
-    let e = driver::preflight(&cfg, &|_| true).unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     let stuck = out.join("frame_x.png");
     assert!(
         e.contains(&format!("removing {}: ", stuck.display())),
@@ -3383,7 +3902,7 @@ fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
     let out = dir.join("out_summary");
     std::fs::create_dir_all(out.join("summary.txt")).unwrap();
     let cfg = passing_cfg(&dir, out.clone());
-    let e = driver::preflight(&cfg, &|_| true).unwrap_err();
+    let e = driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap_err();
     let path = out.join("summary.txt");
     assert!(
         e.starts_with(&format!("removing {}: ", path.display())),
@@ -3400,11 +3919,11 @@ fn req_lat_002_harness_preflight_stops_when_old_evidence_stays() {
     // Nothing old (absent artifacts are fine) and removable old artifacts.
     let out = dir.join("out_clean");
     let cfg = passing_cfg(&dir, out.clone());
-    driver::preflight(&cfg, &|_| true).unwrap();
+    driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap();
     for f in ["summary.txt", "pin_app_stderr.log", "frame_0_rest.png"] {
         std::fs::write(out.join(f), "verdict: PASS\n").unwrap();
     }
-    driver::preflight(&cfg, &|_| true).unwrap();
+    driver::preflight(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true).unwrap();
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3461,7 +3980,10 @@ fn req_lat_002_harness_self_check_failure_replaces_a_stale_pass() {
     std::fs::write(out.join("frame_1_left_held.png"), "old").unwrap();
     let cfg = passing_cfg(&dir, out.clone());
     let why = "bounded runner: spawning \"sleep\": No such file or directory";
-    let e = driver::prepare(&cfg, &|_| true, &|| Err(why.to_owned())).unwrap_err();
+    let e = driver::prepare(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true, &|| {
+        Err(why.to_owned())
+    })
+    .unwrap_err();
     assert!(e.contains(why), "{e}");
     let summary = std::fs::read_to_string(out.join("summary.txt")).unwrap();
     assert!(
@@ -3472,7 +3994,10 @@ fn req_lat_002_harness_self_check_failure_replaces_a_stale_pass() {
     assert!(!out.join("frame_1_left_held.png").exists());
     // A passing self-check: the cleaned directory stays empty.
     std::fs::write(out.join("summary.txt"), "verdict: PASS\n").unwrap();
-    driver::prepare(&cfg, &|_| true, &|| Ok(())).unwrap();
+    driver::prepare(&cfg, &driver::DisplayChoice::StartXvfb, &|_| true, &|| {
+        Ok(())
+    })
+    .unwrap();
     assert_eq!(std::fs::read_dir(&out).unwrap().count(), 0);
     std::fs::remove_dir_all(&dir).unwrap();
 }
@@ -3673,4 +4198,819 @@ fn windowed_latency_60s() {
         verdict.as_ref().is_ok_and(verdict::Verdict::passed),
         "windowed latency checks failed:\n{report}"
     );
+}
+
+// KP-094 (#192): the driver never cuts a hold
+
+use driver::{
+    Action, DEFAULT_SEED, Key, PlanReport, Step, base_hold_us, planned_presses, press_plan,
+};
+use std::cell::RefCell;
+//
+// Black-box tests of `driver::run_plan` against its contract, on a fake
+// clock (no sleeping, no wall time; PROCESS.md R6).
+
+mod kp094 {
+    use super::driver::{self, schedule_step};
+    use super::{
+        Action, DEFAULT_SEED, Key, PlanReport, RefCell, Step, base_hold_us, planned_presses,
+        press_plan,
+    };
+    use std::cell::Cell;
+    use std::time::Duration;
+
+    pub(super) fn kidx(k: Key) -> usize {
+        match k {
+            Key::Left => 0,
+            Key::Right => 1,
+        }
+    }
+
+    /// One simulated run: the result, the `held` flags and the exec log
+    /// (clock in microseconds at the call, step).
+    pub(super) struct Sim {
+        pub res: Result<PlanReport, String>,
+        pub held: [bool; 2],
+        pub log: Vec<(u64, Step)>,
+    }
+
+    /// Runs `run_plan` on a fake clock shared by `now`, `sleep` and `exec`.
+    /// `cost_us` is added by every exec; `slips` adds extra time when the
+    /// n-th exec (0-based, `n % plan.len()`-independent: exact n) runs;
+    /// `oversleep_us` is added to every sleep.
+    pub(super) fn sim(
+        plan: &[Action],
+        press_end_us: u64,
+        cost_us: u64,
+        slips: &[(usize, u64)],
+        oversleep_us: u64,
+        fail: Option<fn(Step) -> bool>,
+    ) -> Sim {
+        let clock = Cell::new(Duration::ZERO);
+        let log = RefCell::new(Vec::new());
+        let n = Cell::new(0usize);
+        let mut held = [false; 2];
+        let res = driver::run_plan(
+            plan,
+            Duration::from_micros(press_end_us),
+            &mut held,
+            &mut || clock.get(),
+            &mut |d| clock.set(clock.get() + d + Duration::from_micros(oversleep_us)),
+            &mut |s| {
+                log.borrow_mut().push((clock.get().as_micros() as u64, s));
+                if fail.is_some_and(|f| f(s)) {
+                    return Err("boom".to_string());
+                }
+                let i = n.get();
+                n.set(i + 1);
+                let extra: u64 = slips.iter().filter(|(k, _)| *k == i).map(|(_, u)| *u).sum();
+                clock.set(clock.get() + Duration::from_micros(cost_us + extra));
+                Ok(())
+            },
+        );
+        Sim {
+            res,
+            held,
+            log: log.into_inner(),
+        }
+    }
+
+    /// Pairs each exec'd Down with the next exec'd Up of the same key.
+    /// Returns (key, down_us, up_us) and the count of unmatched Downs.
+    pub(super) fn holds(log: &[(u64, Step)]) -> (Vec<(Key, u64, u64)>, usize) {
+        let mut open: [Option<u64>; 2] = [None, None];
+        let mut out = Vec::new();
+        let mut unmatched = 0;
+        for &(t, s) in log {
+            match s {
+                Step::Down(k) => {
+                    if open[kidx(k)].replace(t).is_some() {
+                        unmatched += 1;
+                    }
+                }
+                Step::Up(k) => {
+                    if let Some(d) = open[kidx(k)].take() {
+                        out.push((k, d, t));
+                    }
+                }
+                Step::Shot(_) => {}
+            }
+        }
+        unmatched += open.iter().flatten().count();
+        (out, unmatched)
+    }
+
+    pub(super) const SPAN: u64 = 55_669_000;
+    pub(super) const FRAME_MS: u64 = 125;
+
+    /// Model of the OLD loop: stop at the first Down at or after `press_end`
+    /// and release everything still down at that instant. Returns realised holds.
+    pub(super) fn old_loop(
+        plan: &[Action],
+        press_end_us: u64,
+        slip_idx: usize,
+        slip_us: u64,
+    ) -> Vec<u64> {
+        let clock = Cell::new(Duration::ZERO);
+        let mut slip = Duration::ZERO;
+        let mut down: [Option<u64>; 2] = [None, None];
+        let mut holds = Vec::new();
+        for (i, a) in plan.iter().enumerate() {
+            schedule_step(
+                Duration::from_micros(a.at_us),
+                &mut slip,
+                &mut || clock.get(),
+                &mut |d| clock.set(clock.get() + d),
+            );
+            let t = clock.get().as_micros() as u64;
+            if matches!(a.step, Step::Down(_)) && t >= press_end_us {
+                break;
+            }
+            match a.step {
+                Step::Down(k) => down[kidx(k)] = Some(t),
+                Step::Up(k) => {
+                    if let Some(d) = down[kidx(k)].take() {
+                        holds.push(t - d);
+                    }
+                }
+                Step::Shot(_) => {}
+            }
+            if i == slip_idx {
+                clock.set(clock.get() + Duration::from_micros(slip_us));
+            }
+        }
+        let t = clock.get().as_micros() as u64;
+        for d in down.iter().flatten() {
+            holds.push(t - d);
+        }
+        holds
+    }
+
+    pub(super) fn default_plan() -> Vec<Action> {
+        press_plan(DEFAULT_SEED, SPAN, FRAME_MS)
+    }
+
+    pub(super) fn sweep(plan: &[Action]) -> std::ops::Range<usize> {
+        plan.len().saturating_sub(40)..plan.len()
+    }
+
+    pub(super) fn base(frame_ms: u64) -> u64 {
+        base_hold_us(frame_ms)
+    }
+
+    pub(super) fn presses(plan: &[Action]) -> usize {
+        planned_presses(plan)
+    }
+}
+
+/// REQ-LAT-001 / KP-094: the OLD loop (stop at the first late Down, release
+/// all) cuts a hold when 600 ms of slip lands in the last steps, so the
+/// scenario in the regression test is real.
+#[test]
+fn kp094_spec_old_loop_cuts_a_hold() {
+    let plan = kp094::default_plan();
+    let min = kp094::sweep(&plan)
+        .flat_map(|i| kp094::old_loop(&plan, kp094::SPAN, i, 600_000))
+        .min()
+        .expect("holds");
+    assert!(
+        min < kp094::base(kp094::FRAME_MS),
+        "no slip index cut a hold: shortest realised hold {min} us"
+    );
+}
+
+/// REQ-LAT-001 / KP-094: with 600 ms of slip at any of the last ~40 steps,
+/// `run_plan` realises every injected hold at full base length and releases
+/// every key.
+#[test]
+fn kp094_spec_run_plan_regression() {
+    let plan = kp094::default_plan();
+    let planned = kp094::presses(&plan);
+    for i in kp094::sweep(&plan) {
+        let s = kp094::sim(&plan, kp094::SPAN, 0, &[(i, 600_000)], 0, None);
+        let rep = s.res.unwrap_or_else(|e| panic!("slip at {i}: {e}"));
+        let (holds, unmatched) = kp094::holds(&s.log);
+        assert_eq!(unmatched, 0, "slip at {i}: a Down without its Up");
+        assert_eq!(holds.len(), rep.injected, "slip at {i}");
+        for (k, d, u) in &holds {
+            assert!(
+                u - d >= kp094::base(kp094::FRAME_MS),
+                "slip at {i}: {k:?} hold {} us is short",
+                u - d
+            );
+        }
+        assert_eq!(s.held, [false, false], "slip at {i}");
+        assert_eq!(rep.planned, planned, "slip at {i}");
+        assert_eq!(rep.injected + rep.skipped, planned, "slip at {i}");
+    }
+}
+
+/// REQ-LAT-001 / KP-094: a Down is injected only when its whole planned hold
+/// fits before `press_end`; a press that does not fit is skipped whole.
+#[test]
+fn kp094_spec_fit_rule() {
+    let plan = kp094::default_plan();
+    let span = kp094::SPAN;
+    // No slip, no cost: exec time equals the planned time.
+    let s = kp094::sim(&plan, span, 0, &[], 0, None);
+    let rep = s.res.expect("run");
+    assert_eq!(rep.injected + rep.skipped, kp094::presses(&plan));
+    for &(t, step) in &s.log {
+        if let Step::Down(k) = step {
+            let (di, _) = plan
+                .iter()
+                .enumerate()
+                .find(|(_, a)| a.at_us == t && a.step == Step::Down(k))
+                .expect("Down at its planned time");
+            let up = plan[di + 1..]
+                .iter()
+                .find(|a| a.step == Step::Up(k))
+                .expect("Up in plan");
+            assert!(t + (up.at_us - t) <= span, "Down at {t} does not fit");
+        }
+    }
+    // press_end at or above the last Up: nothing skipped.
+    let last_up = plan
+        .iter()
+        .rposition(|a| matches!(a.step, Step::Up(_)))
+        .expect("an Up");
+    let up_at = plan[last_up].at_us;
+    let ok = kp094::sim(&plan, up_at, 0, &[], 0, None).res.expect("run");
+    assert_eq!(ok.skipped, 0);
+    assert_eq!(ok.injected, kp094::presses(&plan));
+    // Just below: the last press is skipped whole.
+    let s = kp094::sim(&plan, up_at - 1, 0, &[], 0, None);
+    let rep = s.res.expect("run");
+    assert!(rep.skipped >= 1, "{rep:?}");
+    let Step::Up(k) = plan[last_up].step else {
+        unreachable!()
+    };
+    let down_idx = plan[..last_up]
+        .iter()
+        .rposition(|a| a.step == Step::Down(k))
+        .expect("its Down");
+    let down_at = plan[down_idx].at_us;
+    for &(t, step) in &s.log {
+        match step {
+            Step::Down(kk) if kk == k => assert_ne!(t, down_at, "skipped Down exec'd"),
+            Step::Up(kk) if kk == k => assert_ne!(t, up_at, "skipped Up exec'd"),
+            Step::Shot(_) => assert!(!(t > down_at && t < up_at), "inner Shot exec'd"),
+            _ => {}
+        }
+    }
+}
+
+/// REQ-LAT-001 / KP-094: a hold begun in time is released even after
+/// `press_end` has passed, and even when a later Down is skipped.
+#[test]
+fn kp094_spec_up_pending_past_press_end() {
+    use Key::{Left, Right};
+    let a = |at_us, step| Action { at_us, step };
+    let plan = [
+        a(0, Step::Down(Left)),
+        a(100_000, Step::Down(Right)),
+        a(400_000, Step::Up(Left)),
+        a(500_000, Step::Up(Right)),
+        a(600_000, Step::Down(Left)),
+        a(700_000, Step::Up(Left)),
+    ];
+    let clock = Cell::new(Duration::ZERO);
+    let log = RefCell::new(Vec::new());
+    let mut held = [false; 2];
+    let rep = driver::run_plan(
+        &plan,
+        Duration::from_micros(500_000),
+        &mut held,
+        &mut || clock.get(),
+        &mut |d| clock.set(clock.get() + d),
+        &mut |s| {
+            log.borrow_mut().push((clock.get().as_micros() as u64, s));
+            if s == Step::Up(Left) && log.borrow().len() <= 4 {
+                clock.set(clock.get() + Duration::from_micros(300_000));
+            }
+            Ok(())
+        },
+    )
+    .expect("run");
+    let log = log.into_inner();
+    assert_eq!(
+        rep,
+        PlanReport {
+            injected: 2,
+            planned: 3,
+            skipped: 1
+        }
+    );
+    assert_eq!(held, [false, false]);
+    let up_r = log
+        .iter()
+        .find(|(_, s)| *s == Step::Up(Right))
+        .expect("Up(Right) exec'd");
+    assert!(
+        up_r.0 > 500_000,
+        "Up(Right) ran at {} us, not past press_end",
+        up_r.0
+    );
+    assert_eq!(
+        log.iter().filter(|(_, s)| *s == Step::Down(Left)).count(),
+        1
+    );
+    assert_eq!(log.iter().filter(|(_, s)| *s == Step::Up(Left)).count(), 1);
+
+    // Same property on the real plan, sweeping slip and press_end.
+    let plan = kp094::default_plan();
+    for end in [
+        kp094::SPAN - 3_000_000,
+        kp094::SPAN - 1_000_000,
+        kp094::SPAN,
+    ] {
+        for i in kp094::sweep(&plan) {
+            let s = kp094::sim(&plan, end, 0, &[(i, 450_000)], 0, None);
+            s.res.expect("run");
+            let (_, unmatched) = kp094::holds(&s.log);
+            assert_eq!(unmatched, 0, "end {end} slip {i}");
+            assert_eq!(s.held, [false, false]);
+        }
+    }
+}
+
+/// REQ-LAT-001 / KP-094: a skipped hold takes its inner Shot and its Up with
+/// it; Shots outside holds run; a Down with no Up is skipped.
+#[test]
+fn kp094_spec_skipped_hold_takes_its_shot() {
+    use Key::Left;
+    let a = |at_us, step| Action { at_us, step };
+    let plan = [
+        a(100_000, Step::Down(Left)),
+        a(200_000, Step::Shot("a")),
+        a(300_000, Step::Up(Left)),
+    ];
+    let s = kp094::sim(&plan, 250_000, 0, &[], 0, None);
+    assert_eq!(
+        s.res,
+        Ok(PlanReport {
+            injected: 0,
+            planned: 1,
+            skipped: 1
+        })
+    );
+    assert!(s.log.is_empty(), "{:?}", s.log);
+    assert_eq!(s.held, [false, false]);
+
+    let plan = [
+        a(0, Step::Shot("r")),
+        a(1000, Step::Down(Left)),
+        a(2000, Step::Up(Left)),
+    ];
+    let s = kp094::sim(&plan, 10_000_000, 0, &[], 0, None);
+    assert_eq!(
+        s.res,
+        Ok(PlanReport {
+            injected: 1,
+            planned: 1,
+            skipped: 0
+        })
+    );
+    let steps: Vec<Step> = s.log.iter().map(|(_, s)| *s).collect();
+    assert_eq!(
+        steps,
+        vec![Step::Shot("r"), Step::Down(Left), Step::Up(Left)]
+    );
+
+    let plan = [a(1000, Step::Down(Left))];
+    let s = kp094::sim(&plan, 10_000_000, 0, &[], 0, None);
+    assert_eq!(
+        s.res,
+        Ok(PlanReport {
+            injected: 0,
+            planned: 1,
+            skipped: 1
+        })
+    );
+    assert!(s.log.is_empty());
+}
+
+/// REQ-LAT-001 / KP-094: an exec error on a Down or an Up aborts at once with
+/// "key injection: ..." and the key stays marked held.
+#[test]
+fn kp094_spec_exec_error() {
+    use Key::Left;
+    let a = |at_us, step| Action { at_us, step };
+    let plan = [a(1000, Step::Down(Left)), a(2000, Step::Up(Left))];
+    let s = kp094::sim(
+        &plan,
+        10_000_000,
+        0,
+        &[],
+        0,
+        Some(|s| matches!(s, Step::Up(_))),
+    );
+    let e = s.res.expect_err("Up failure");
+    assert!(e.contains("key injection:"), "{e}");
+    assert!(s.held[0], "key not marked held after failed Up");
+
+    let s = kp094::sim(
+        &plan,
+        10_000_000,
+        0,
+        &[],
+        0,
+        Some(|s| matches!(s, Step::Down(_))),
+    );
+    let e = s.res.expect_err("Down failure");
+    assert!(e.contains("key injection:"), "{e}");
+    assert!(s.held[0], "key not marked held after failed Down");
+    assert_eq!(s.log.len(), 1, "run_plan did not stop at once");
+}
+
+/// REQ-LAT-001 / KP-094: the summary line is exact.
+#[test]
+fn kp094_spec_press_summary() {
+    assert_eq!(
+        driver::press_summary(&PlanReport {
+            injected: 163,
+            planned: 164,
+            skipped: 1
+        }),
+        "windowed: injected 163 of 164 planned presses (1 skipped)"
+    );
+}
+
+/// Shared checks (i)-(v) of the KP-094 no-short-hold property.
+fn kp094_check_no_short_hold(
+    seed: u64,
+    span: u64,
+    frame_ms: u64,
+    cost: u64,
+    slips: Vec<(usize, u64)>,
+    oversleep: u64,
+) -> Result<(), proptest::test_runner::TestCaseError> {
+    let plan = press_plan(seed, span, frame_ms);
+    let planned = planned_presses(&plan);
+    let slips: Vec<(usize, u64)> = slips
+        .into_iter()
+        .map(|(i, u)| (i % plan.len().max(1), u))
+        .collect();
+    let s = kp094::sim(&plan, span, cost, &slips, oversleep, None);
+    let rep = s.res.expect("run_plan");
+    let (holds, unmatched) = kp094::holds(&s.log);
+    // Solo holds are SHOT_HOLD + 1 us by the plan contract, which is below
+    // base_hold_us for frame_ms > 266: this is the minimum planned hold.
+    let floor = base_hold_us(frame_ms).min(driver::SHOT_HOLD.as_micros() as u64 + 1);
+    // (ii)
+    prop_assert_eq!(unmatched, 0);
+    prop_assert_eq!(s.held, [false, false]);
+    prop_assert_eq!(holds.len(), rep.injected);
+    // (i)
+    for (k, d, u) in &holds {
+        prop_assert!(u - d >= floor, "{:?} hold {}", k, u - d);
+    }
+    // (iii)
+    prop_assert_eq!(rep.planned, planned);
+    prop_assert_eq!(rep.injected + rep.skipped, planned);
+    // (iv): run_plan injects a Down only when now() + its planned hold fits
+    // before press_end, and every planned hold is at least `floor` (the
+    // minimum planned hold), so an injected Down leaves at least that much room.
+    for (_, d, _) in &holds {
+        prop_assert!(d + floor <= span, "Down at {} too late", d);
+    }
+    // (v)
+    let clean = kp094::sim(&plan, span, 0, &[], 0, None);
+    let crep = clean.res.expect("clean run");
+    prop_assert!(crep.injected + 2 >= planned, "{:?} of {}", crep, planned);
+    Ok(())
+}
+
+/// REQ-LAT-001 / KP-094: a solo screenshot Down (hold SHOT_HOLD + 1 us, shorter
+/// than base_hold_us at 324 ms) injected near press_end is legal.
+#[test]
+fn kp094_spec_prop_regression_solo_hold_near_press_end() {
+    kp094_check_no_short_hold(
+        11233802135379952750,
+        9523238,
+        324,
+        18150,
+        vec![(4575914177309281642, 888766), (5894631100573169152, 762731)],
+        18783,
+    )
+    .unwrap();
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(64))]
+
+    /// REQ-LAT-001 / KP-094: over seed, span, frame interval, exec cost,
+    /// slips and oversleep, no realised hold is shorter than `base_hold_us`.
+    #[test]
+    fn kp094_spec_prop_no_short_hold(
+        seed in any::<u64>(),
+        span in 5_000_000u64..=70_000_000,
+        frame_ms in 1u64..=400,
+        cost in 0u64..=50_000,
+        slips in proptest::collection::vec((any::<usize>(), 0u64..=900_000), 0..=8),
+        oversleep in 0u64..=20_000,
+    ) {
+        kp094_check_no_short_hold(seed, span, frame_ms, cost, slips, oversleep)?;
+    }
+}
+
+// ---------------------------------------------------------------------------
+// Gate review round 14 (#246): check b's same-tick re-press, check d's
+// event_seq continuity, the driver's run-start deadlines and display choice.
+
+/// A left-flipper row at tick `tick` (stamped 0.5 ms before its end, on
+/// time), `down` a press or a release; a release has no move or coil tick.
+fn left_row(seq: u64, tick: u64, down: bool) -> Row {
+    let mut r = press(seq, T0 + tick * TICK_NS - 500_000, 500_000);
+    assert_eq!(r.apply_tick, tick);
+    r.down = down;
+    if !down {
+        r.move_tick = None;
+        r.coil_tick = None;
+    }
+    r
+}
+
+/// Press A (tick 100, bat moved in tick 102), its release in tick 105 and,
+/// when `re_press_tick` is given, a press B of the same input in that tick;
+/// A claims frame 1, whose snapshot is tick 105. Check b's verdict on it.
+fn re_press_case(re_press_tick: Option<u64>) -> verdict::Verdict {
+    let mut a = left_row(0, 100, true);
+    a.move_tick = Some(102);
+    let mut rows = vec![a, left_row(1, 105, false)];
+    if let Some(t) = re_press_tick {
+        let mut b = left_row(2, t, true);
+        b.move_tick = Some(t);
+        rows.push(b);
+    }
+    let frames = vec![
+        Frame {
+            frame: 0,
+            snap_tick: 90,
+            present_ns: T0 + 50 * TICK_NS,
+        },
+        Frame {
+            frame: 1,
+            snap_tick: 105,
+            present_ns: T0 + 110 * TICK_NS,
+        },
+        Frame {
+            frame: 2,
+            snap_tick: 120,
+            present_ns: T0 + 125 * TICK_NS,
+        },
+    ];
+    // A's claim: frame 1 (snapshot tick 105), one frame after the press.
+    rows[0].frame = Some(1);
+    rows[0].frame_snap_tick = Some(105);
+    rows[0].present_ns = Some(T0 + 110 * TICK_NS);
+    rows[0].frames_to_photon = Some(1);
+    if let Some(b) = rows.get_mut(2) {
+        b.frame = Some(if b.apply_tick == 105 { 1 } else { 2 });
+        let f = &frames[b.frame.unwrap() as usize];
+        b.frame_snap_tick = Some(f.snap_tick);
+        b.present_ns = Some(f.present_ns);
+        b.frames_to_photon = Some(verdict::raw_frames(&frames, b.sdl_ts_ns, f.frame));
+    }
+    let t = Trace {
+        rows,
+        frames,
+        overflows: 0,
+        run_end_ns: T0 + 60_000 * TICK_NS,
+    };
+    evaluate(&t, &ok_shutdown_for(&t), &params())
+}
+
+/// REQ-LAT-001 (gate review round 14, thread r4713880969): press A moves in
+/// tick 102 and is released and re-pressed in tick 105; the tick-105
+/// snapshot belongs to the re-press, so check b rejects A's claim of the
+/// frame that drew it. Without a re-press in that tick (none, or one in
+/// tick 106) the release tick stays eligible and A's claim passes.
+#[test]
+fn req_lat_001_check_b_rejects_a_frame_owned_by_a_same_tick_re_press() {
+    let v = re_press_case(Some(105));
+    assert!(!v.b.passed(), "{:?}", v.b);
+    assert_eq!(v.b.failures.len(), 1, "{:?}", v.b);
+    let f = &v.b.failures[0];
+    assert!(f.starts_with("press #0 "), "{f}");
+    assert!(
+        f.contains("not a frame drawn while held")
+            && f.contains("release tick Some(105) (re-pressed in that tick)")
+            && f.contains("first candidate None"),
+        "{f}"
+    );
+    for later in [None, Some(106)] {
+        let v = re_press_case(later);
+        assert!(v.b.passed(), "re-press {later:?}: {:?}", v.b);
+    }
+}
+
+/// REQ-LAT-001 (thread r4713880969): the release bounds carry the same-tick
+/// re-press flag, and both candidate checks use it: `frame_showing` skips
+/// the release tick's frame after a same-tick re-press and keeps it
+/// otherwise.
+#[test]
+fn req_lat_001_release_bounds_carry_the_same_tick_re_press() {
+    use verdict::ReleaseBound;
+    let mut rows = vec![
+        left_row(0, 100, true),
+        left_row(1, 105, false),
+        left_row(2, 105, true),
+    ];
+    let b = verdict::release_bounds(&rows);
+    let re = Some(ReleaseBound {
+        tick: 105,
+        re_pressed: true,
+    });
+    assert_eq!(b, vec![re, None, None]);
+    assert_eq!(verdict::release_ticks(&rows), vec![Some(105), None, None]);
+    let fr = vec![
+        Frame {
+            frame: 0,
+            snap_tick: 105,
+            present_ns: T0 + 110 * TICK_NS,
+        },
+        Frame {
+            frame: 1,
+            snap_tick: 120,
+            present_ns: T0 + 125 * TICK_NS,
+        },
+    ];
+    assert_eq!(verdict::frame_showing(&fr, 102, re), None);
+    assert!(!ReleaseBound::admits(re, 105));
+    assert!(ReleaseBound::admits(re, 104));
+    // The re-press one tick later, or a press of another input in the
+    // release tick: the release tick stays eligible.
+    rows[2] = left_row(2, 106, true);
+    let held = Some(ReleaseBound {
+        tick: 105,
+        re_pressed: false,
+    });
+    assert_eq!(verdict::release_bounds(&rows)[0], held);
+    rows[2] = left_row(2, 105, true);
+    rows[2].input = "right_flipper".into();
+    assert_eq!(verdict::release_bounds(&rows)[0], held);
+    assert_eq!(
+        verdict::frame_showing(&fr, 102, held).map(|f| f.frame),
+        Some(0)
+    );
+    assert!(ReleaseBound::admits(None, u64::MAX));
+}
+
+/// REQ-LAT-003 (gate review round 14, thread r4713880973): without
+/// reported overflows a trace whose `event_seq` skips an interior id (a
+/// lost release) fails check d naming the first missing id; with an
+/// overflow reported the numbering is not checked (the overflow already
+/// fails); a duplicate id is reported as unexpected; an empty event table
+/// is not a numbering error.
+#[test]
+fn req_lat_003_check_d_requires_contiguous_event_seq() {
+    let rows = vec![
+        left_row(0, 100, true),
+        left_row(2, 300, true),
+        left_row(3, 400, false),
+    ];
+    let mut t = joined(rows, frames(600));
+    t.run_end_ns = T0 + 60_000 * TICK_NS;
+    let v = evaluate(&t, &OK_SHUTDOWN, &params());
+    let seq_failures: Vec<&String> =
+        v.d.failures
+            .iter()
+            .filter(|f| f.contains("event_seq"))
+            .collect();
+    assert_eq!(seq_failures.len(), 1, "{:?}", v.d);
+    assert!(
+        seq_failures[0].starts_with("event_seq 1 missing (row 1 has event_seq 2)"),
+        "{:?}",
+        v.d
+    );
+    // Contiguous: no numbering failure (and check d passes).
+    let mut ok = t.clone();
+    ok.rows[1].seq = 1;
+    ok.rows[2].seq = 2;
+    let v = evaluate(&ok, &OK_SHUTDOWN, &params());
+    assert!(v.d.passed(), "{:?}", v.d);
+    // With an overflow reported the numbering is not checked.
+    let mut lossy = t.clone();
+    lossy.overflows = 1;
+    let v = evaluate(&lossy, &OK_SHUTDOWN, &params());
+    assert!(!v.d.passed());
+    assert!(
+        v.d.failures.iter().all(|f| !f.contains("event_seq")),
+        "{:?}",
+        v.d
+    );
+    // A duplicate id, a numbering that does not start at 0, an empty table.
+    ok.rows[2].seq = 1;
+    assert_eq!(
+        verdict::event_seq_gap(&ok.rows).as_deref(),
+        Some("unexpected event_seq 1 at row 2 (expected 2): a duplicate or out-of-order event row")
+    );
+    ok.rows[0].seq = 5;
+    assert!(
+        verdict::event_seq_gap(&ok.rows)
+            .unwrap()
+            .starts_with("event_seq 0 missing (row 0 has event_seq 5)")
+    );
+    assert_eq!(verdict::event_seq_gap(&[]), None);
+}
+
+proptest! {
+    /// REQ-LAT-003: `event_seq_gap` accepts exactly the numberings `0..n`
+    /// and otherwise names the first row whose id is not its position.
+    #[test]
+    fn req_lat_003_event_seq_gap_names_the_first_bad_row(
+        seqs in proptest::collection::vec(0u64..12, 0..12)
+    ) {
+        let rows: Vec<Row> = seqs.iter().map(|&s| Row { seq: s, ..Row::default() }).collect();
+        let first_bad = seqs.iter().enumerate().position(|(i, &s)| s != i as u64);
+        match (verdict::event_seq_gap(&rows), first_bad) {
+            (None, None) => {}
+            (Some(msg), Some(i)) => prop_assert!(msg.contains(&format!("row {i}")), "{msg}"),
+            (got, want) => prop_assert!(false, "{got:?} vs first bad row {want:?}"),
+        }
+    }
+}
+
+/// REQ-LAT-001 (gate review round 14, thread r4713880956): the press cutoff
+/// and the exit grace are measured from the app's run start, not the spawn.
+/// The finding's numbers: setup takes 65 s, the run 60 s; the press cutoff
+/// is 123.5 s after the spawn (not 58.5 s) and the app is not killed at
+/// 120 s, before its run ends at 125 s, but only after 185 s. Injected
+/// times only (R6).
+#[test]
+fn req_lat_001_harness_deadlines_from_the_run_start() {
+    use driver::{EXIT_MARGIN, PRESS_END_MARGIN, RunDeadlines};
+    use std::time::Duration;
+    let s = Duration::from_secs;
+    let d = RunDeadlines::new(s(65), 60_000);
+    assert_eq!(d.press_end, s(125) - PRESS_END_MARGIN);
+    assert_eq!(d.press_end, Duration::from_millis(123_500));
+    assert_eq!(d.exit_deadline, s(125) + EXIT_MARGIN);
+    // The first frame at 66 s: 57.5 s of presses remain.
+    assert_eq!(d.press_span(s(66)), Duration::from_millis(57_500));
+    assert!(
+        !d.exit_overdue(s(120)),
+        "killed before the app's own run ended"
+    );
+    assert!(!d.exit_overdue(s(185)));
+    assert!(d.exit_overdue(s(185) + Duration::from_nanos(1)));
+    // A run start at the spawn keeps the old arithmetic.
+    let z = RunDeadlines::new(Duration::ZERO, 60_000);
+    assert_eq!(z.press_end, Duration::from_millis(58_500));
+    assert_eq!(z.press_span(s(66)), Duration::ZERO);
+    // Saturating: a run shorter than the margin has no press time; huge
+    // values never overflow.
+    let short = RunDeadlines::new(s(1), 1_000);
+    assert_eq!(short.press_end, Duration::from_millis(500));
+    let huge = RunDeadlines::new(Duration::MAX, u64::MAX);
+    assert_eq!(huge.exit_deadline, Duration::MAX);
+    assert_eq!(
+        driver::RUN_START_MARKER,
+        "pin_app: latency trace: run started"
+    );
+    assert_eq!(
+        driver::RUN_START_MARKER,
+        pin_app::orchestrator::RUN_START_MARKER,
+        "the driver waits for the line the app prints"
+    );
+}
+
+/// REQ-LAT-001 (gate review round 14, thread r4713880953): the display is
+/// chosen once from `DISPLAY` (set: used as is; unset or empty: the driver
+/// starts Xvfb) and Xvfb is a required tool only when the driver starts
+/// it; the other tools are always required.
+#[test]
+fn req_lat_001_harness_requires_xvfb_only_when_it_starts_it() {
+    use driver::{DisplayChoice, missing_tool};
+    let existing = DisplayChoice::from_env(Some(":7"));
+    assert_eq!(existing, DisplayChoice::Existing(":7".into()));
+    assert_eq!(DisplayChoice::from_env(None), DisplayChoice::StartXvfb);
+    assert_eq!(DisplayChoice::from_env(Some("")), DisplayChoice::StartXvfb);
+    let no_xvfb = |t: &str| t != "Xvfb";
+    let all = |_: &str| true;
+    // DISPLAY set: Xvfb absent or present, nothing is missing.
+    assert_eq!(missing_tool(&existing, &no_xvfb), None);
+    assert_eq!(missing_tool(&existing, &all), None);
+    // DISPLAY unset: Xvfb is required.
+    assert_eq!(
+        missing_tool(&DisplayChoice::StartXvfb, &no_xvfb),
+        Some("Xvfb")
+    );
+    assert_eq!(missing_tool(&DisplayChoice::StartXvfb, &all), None);
+    // xdotool stays required either way.
+    let no_xdotool = |t: &str| t != "xdotool";
+    assert_eq!(missing_tool(&existing, &no_xdotool), Some("xdotool"));
+    assert_eq!(
+        missing_tool(&DisplayChoice::StartXvfb, &no_xdotool),
+        Some("xdotool")
+    );
+    // The preflight with an existing display passes without Xvfb, and
+    // fails without it when the driver must start Xvfb.
+    let dir = driver_dir("display_choice");
+    let cfg = passing_cfg(&dir, dir.join("out"));
+    driver::preflight(&cfg, &existing, &no_xvfb).unwrap();
+    let e = driver::preflight(&cfg, &DisplayChoice::StartXvfb, &no_xvfb).unwrap_err();
+    assert!(e.starts_with("Xvfb not found"), "{e}");
+    std::fs::remove_dir_all(&dir).unwrap();
 }

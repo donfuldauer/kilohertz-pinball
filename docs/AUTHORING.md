@@ -52,7 +52,9 @@ loader) before shipping.
 ### Generated output
 - `playfield.glb`: metres, `z` up (table frame), one node per element:
   `floor`, `decks[i]`, `walls[i]`, `posts[i]` (colliders: extras
-  `collider: true`, `collision_layer`, `material`), `tablegen:lanes[i].left`
+  `collider: true`, `collision_layer`, `material`; the `material` extra is
+  the same physics material name as the node's glTF material, so it and the
+  name rule agree, see "Bundles"), `tablegen:lanes[i].left`
   / `.right` (visual; extras `guide` = the spline id), `ramps[i]` (visual;
   extras `spline`; wireform rails are drawn as 1.5 mm-radius tubes centred
   on the zero-thickness physics rails), `inserts[i]` (extras `lamp`, 0.1 mm above the floor).
@@ -75,3 +77,484 @@ loader) before shipping.
   4 points (3 distinct). Sloped guides need a plan view with no bend under
   ~22 mm (~30 mm for a plain arc) and no stretch within ~44 mm of another;
   helical ramps must be wireforms.
+
+## Rules scripts (Lua)
+
+Rules run under the sandbox and budgets below. Each rule names the
+`docs/DECISIONS.md` section it comes from.
+
+- **Use an explicit order.** Never depend on `pairs` order, even for string or
+  integer keys. Iterate a dense array in index order or sort keys first.
+  For example, applying awards in a different order changes the command
+  queue and may change a replay.
+- **Keep rules portable.** The sandbox omits `collectgarbage`. Allocate
+  persistent state at setup, reuse tables and let the engine schedule
+  collection. Stay within 100 nested C calls, including calls introduced
+  by protected calls and metamethods. Transcendental math goes through
+  `libm` to keep results consistent across native and browser builds.
+- **Share the tick budget.** Lua and Wasm each have a 200 000-unit limit
+  per simulation tick across all switch-edge callbacks and `on_tick`.
+  The per-callback caps also apply. Test simultaneous edges during
+  multiball. If one edge consumes most of a callback budget, defer
+  expensive display and scoring work across ticks.
+- **Engine budgets.** A rules script runs under `LuaConfig::engine()`: 100 000
+  instructions per callback and a 2 MiB memory cap. `LuaConfig::default()`
+  stays at 1 M instructions and 16 MiB.
+  (DECISIONS.md "4.2 — fix round 3 (review B10–B14, N9, N10)")
+- **Strings over 64 KiB.** Creating a string longer than 64 KiB raises a Lua
+  error (a `Runtime` fault, not a memory abort). The cap bounds the cost of
+  `..`, `==`, `string.rep`, `upper`, `find` and every other per-byte operation.
+  (DECISIONS.md "4.2 — fix round 1 (review B1–B6, N1–N4)")
+- **Memory guidance.** Under the engine config a script that keeps more than
+  about 1.2 MB live while allocating about 1.6 MB of garbage per tick faults
+  (a full collection costs heap/64), and 60 strings of 65 KB in one callback
+  exceed the instruction budget. This figure comes from the 4.2 review note in
+  `docs/HUMAN_QUEUE.md` (moved to issue #127); `docs/DECISIONS.md` holds no
+  section with the 1.2 MB and 1.6 MB figures, so the measurements that are in
+  it follow.
+  (HUMAN_QUEUE.md "[4.2 review, non-blocking] Table authors", no DECISIONS.md section)
+- **Measured heap behaviour.** In real allocator bytes, a script that fills
+  tables per tick had a live heap of 1 419 345 B after 14 000 tables and
+  1 579 451 B after 16 000, which is 517 701 B below the 2 MiB cap, and jumped
+  to about 2.0 MB once its array part doubled past 16 384 slots. A string loop
+  that makes every collection an emergency one faulted with `BudgetExceeded`
+  from a live heap of about 1.1 MB up, and ran clean at about 0.65 MB and
+  below and on an empty heap.
+  (DECISIONS.md "KP-068 — emergency_gc_is_charged sizing after KHZ 34")
+- **What the cap counts.** The cap counts logical LP64 sizes (`Table` 56 bytes,
+  `CallInfo` 64, `TString` header 24, and so on), the same on every target,
+  not the real allocator bytes of the measurement above; the host's own
+  bookkeeping words are not charged.
+  (DECISIONS.md "#168 KP-074 — Logical size table and where each allocation is accounted")
+- **Allocation inside the Lua VM.** The Lua VM allocates inside its capped
+  arena during a tick; this is an accepted exemption to the "no allocation on
+  the sim thread" rule for Lua only. Wasm rules are not exempt.
+  (DECISIONS.md "2.5 — allocation guard and the Lua arena")
+
+## Rules modules (Wasm)
+
+Both WAT text (`.wat`) and binary rules (`.wasm`) run on the web under
+wasmi and on desktop under wasmtime. For browser play, package the table
+as a single zip of at most 32 MiB. Include the manifest at its root.
+The web loader allows 64 MiB total uncompressed, 32 MiB per entry, a
+maximum compression ratio of 100 and up to 10 000 entries.
+
+A `.wasm` or `.wat` module named by `meta.script_entry` is checked before it
+is compiled; a module over any limit is a load error naming the limit.
+
+- **Build guests in release.** Rules must be built in release. The headroom
+  figures below were measured on a release and an `opt-level=s` build of a
+  realistic guest.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Accepted proposals.** Wasm 1.0 plus mutable globals, sign extension,
+  saturating float-to-int, multi-value, bulk memory and reference types.
+  SIMD (`+simd128`), relaxed SIMD, tail calls and extended-const are rejected,
+  as is everything else that is off. A guest built for `wasm32` with rustc
+  uses bulk memory (`memory.fill` for `memset`) and reference types
+  (`call_indirect` table-index encoding) by default, so both stay enabled.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Compile-cost limits.** Each operator is charged by cost class (weight 1
+  for plain operators, 8 for calls, 64 for `call_indirect`, table access, bulk
+  and library operators). Limits: `MAX_OPERATOR_COST` 131 072 (sum of
+  weights), `MAX_OPERATORS` 131 072, `MAX_LOOP_WORK` 2^29 (per function, the
+  sum of the squares of the weights inside loops), `MAX_NESTING` 512 nested
+  blocks, loops nested at most 32 deep.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Other size limits.** Binary at most 1 MiB; WAT text at most 4 MiB; at most
+  2 048 functions; function body at most 256 KiB; locals 1 024 per function and
+  65 536 in all; operators 65 536 per function; 4 096 blocks, loops and ifs in
+  all; `br_table` targets 1 024 per instruction and per function; 256 types
+  with at most 32 params and 8 results each; 64 imports and 256 exports; 1 000
+  globals; 1 000 data segments and 1 000 element segments; 100 000 table
+  elements in all; 1 024 element items in all; merge work 65 536, branch work
+  2 097 152 and pressure work 8 388 608. Round 3 replaced the operator and
+  nesting rows of this table (above); the other rows stand.
+  (DECISIONS.md "4.5 — fix round 2 (review B1 compile cost, N7)")
+- **Stack.** Recursion deeper than 256 KiB of Wasm stack (`MAX_WASM_STACK_BYTES`)
+  traps and is a normal fault; the host thread that calls a Wasm backend needs
+  at least 2 MiB of stack (`MIN_HOST_STACK_BYTES`).
+  (DECISIONS.md "4.5 — fix round 1 (review B1, N1–N5)")
+- **Memory, tables and state.** `memory.grow` past the memory cap returns -1 to
+  the guest (no trap); a declared initial memory above the cap is a load
+  error; at most 4 tables of at most 65 536 elements each; a save-state blob
+  over 64 KiB means "no state".
+  (DECISIONS.md "4.5 — Wasm backend: sandbox, state protocol and load-time rules")
+- **Headroom of a realistic guest** (release / `opt-level=s`): merge work
+  7.0 % / 4.0 % of its limit (the closest), branch work 3.4 % / 1.5 %,
+  operator cost 2.9 % / 2.3 %, nesting 33 / 37 of 512, imports 17 of 64,
+  everything else below 10 %.
+  (DECISIONS.md "4.5 — fix round 3 (review B1 systematic operator costs, N9)")
+- **Not the same feature set as the browser build.** The audit module of the
+  browser build of the Lua VM is validated against a different list that
+  allows `+simd128` and Wasm exception handling. That list does not apply to
+  rules modules, which may not use SIMD.
+  (DECISIONS.md "KP-072 — Independent Tester: the pinned Wasm feature list of the module audit")
+
+## Bundles
+
+- **One zip, nothing around it.** A bundle zip must end with its end-of-central-
+  directory record: trailing bytes after it are refused, and an archive with
+  prepended data (a self-extractor) is not a bundle and is refused. The check
+  looks at exactly one end record, so a comment that contains the signature
+  does not confuse it. To repair a file that has data in front of the
+  archive, run `zip -A <file>` (this repair advice comes from
+  `docs/HUMAN_QUEUE.md`, moved to issue #127).
+  (DECISIONS.md "4.1 — fix task H, review round 1 (B1–B4 and follow-ups)")
+- **A collider's physics material comes from its glTF material name.** Every
+  collider node (extras `collider: true`) gets the physics material named by
+  its glTF PBR material: one of `steel`, `ceramic`, `plastic`, `resin`,
+  `rubber`, `wood`, `acrylic`. When the node has no material, or the name is
+  not one of those seven (`Paint`, `Rubber`, `Material.001`), the collider is
+  silently wood. The playfield mesh and the backbox colliders use the same
+  rule.
+  (DECISIONS.md "w7pre-backbox-colliders — backbox colliders in the runtime world (2026-11-17)")
+- **The `material` node extra overrides the name rule.** A node (or its mesh)
+  may carry extras `material`: a string equal to one of the seven names above,
+  in lower case. It sets the collider's physics material whatever the glTF
+  material is called, so an artist's glTF with materials named `Paint` or
+  `Rubber_Red` needs no renaming. Node extras win over mesh extras. Without the
+  extra the name rule applies unchanged. A value that is not a string, or a
+  string that is not one of the seven names (`"Rubber"`, `"granite"`), is a
+  load error that names the node, the key `extras.material` and the value,
+  for example `node "Rail": extras.material must be one of steel, ceramic,
+  plastic, resin, rubber, wood, acrylic, got "Rubber"`. The key is read on
+  every node, so do not use `material` as a Blender custom property for
+  anything else. Example extras of a rubber rail on layer 2:
+
+  ```json
+  { "collider": true, "collision_layer": 2, "material": "rubber" }
+  ```
+
+  (DECISIONS.md "#127 — Authoring rules and the `material` glTF extra")
+- **Generated tables already agree.** `pin_tablegen` writes each collider's
+  extras `material` equal to its glTF material name (`Material::name()`), so
+  the extra and the name rule give the same material and generated tables load
+  as before.
+  (DECISIONS.md "4.3 — Procedural table generator (`pin_tablegen::layout`)")
+
+## Geometry
+
+- **Rolling surfaces are single colliders or triangle meshes.** Never build a
+  rolling floor from abutting cuboids: a ball hops at the seam of two flush
+  cuboids. Generated tables use triangle meshes, where the welded-edge rule
+  applies.
+  (DECISIONS.md "Orchestrator — 2.2 review round 1 rulings")
+- **Flippers on inverted playfield planes use exactly -Z.** A flipper's angle 0
+  is world +X carried along by the shortest rotation taking world +Z to the
+  mounting normal, and +angles are counter-clockwise seen from the tip of the
+  normal; the one normal with no shortest rotation, -Z, uses the half turn about
+  +X. So mount an inverted flipper with the normal exactly (0, 0, -1).
+  (DECISIONS.md "2.3 — Flipper solver (standard, upper, zipper, Thing Flip)")
+- **Normals near -Z.** Normals with z below -0.999999 (up to about 0.08 degrees
+  off -Z) use a fixed frame instead of the shortest-rotation one. Use exactly -Z
+  rather than a nearly -Z normal.
+  (DECISIONS.md "Orchestrator — 2.6 review B1 is a 2.3 defect; fixed under 2.6")
+
+## Front apron cards
+
+The left window holds pricing and scores. The right window holds instructions.
+A table can use either window or both. Include the corresponding PNG in your
+bundle and the table reader will also show it at close range.
+
+| Window | Cabinet art ID | Default image |
+| --- | --- | --- |
+| Left | `img_apron_score` | `art/apron/score.png` |
+| Right | `img_apron_instructions` | `art/apron/instructions.png` |
+
+To replace one card, copy your image into the bundle and set its path in
+`cabinet.toml`. For example, a board with a custom price sheet and the kit's
+standard instruction card can use this file.
+
+```toml
+schema_version = 1
+preset = "classic_standard"
+
+[art]
+img_apron_score = "art/local-price.png"
+```
+
+The path is relative to the bundle root. Omit a slot's entry and its default
+file to leave that slot empty. An invalid override produces a cabinet art
+warning and leaves the slot empty. The card is printed information only.
+Changes to its price or scoring text have no effect on game rules.
+
+Draw upright from the player's perspective, top row toward the backbox.
+Use a 5:2 landscape image, for example 1000 × 400 pixels, with contrasting
+ink and a small margin on all sides. The classic kit generates 261 × 100
+pixels. Standard tables show 150 × 60 mm cards between 41 and 101 mm from
+the front edge, at a height of 44 mm, inclined with the playfield. Leave
+the area behind the lower flippers clear. Small floors shrink the mounts
+proportionally. The assembly has no physics or switch geometry.
+
+## Sound and video scenes
+
+Use a short movie, an audio recording or a generated chime you have the rights to use.
+The engine plays packaged frames and samples. FFmpeg is an offline authoring dependency only.
+
+### Add a movie to a switch
+
+Install Python 3.11 or later and put FFmpeg and ffprobe on your PATH. From the repository root run
+
+```sh
+python3 tools/media/import_media.py prize.mov --name prize --out target/prize \
+    --event switch:ramp_made --hardware modern --bus callout --track 2 --priority 5
+```
+
+1. Copy **the contents** of `target/prize/bundle/` into the table bundle in your build step.
+   It contains `display/prize.toml`, `display/prize.kpv` and, if the movie has audio,
+   `audio/prize.wav`. A silent movie is valid. Use `--mute` to omit the soundtrack.
+2. Merge `target/prize/table.inc.toml` into the source `table.toml` by ID. Update existing
+   entries instead of duplicating them. Keep names stable when replacing media.
+3. Read `target/prize/triggers.txt` and place the calls inside the existing rule callbacks.
+   For this switch, use the Lua condition below in `on_switch(id, closed)`. Use the Rust
+   equivalent in `on_switch_edge(sw, closed)` in the Wasm guest. Rebuild the guest and the
+   bundle. Confirm both rulesets issue the same commands in the same order.
+4. Start the game, make the shot and check the first frame, the soundtrack, the score and
+   the return to normal play. Use a new output directory for each import. The tool never
+   edits the table, guesses which switch should fire or overwrites an existing export.
+
+```lua
+if closed and id == pinball.sw["ramp_made"] then
+  pinball.show_scene(pinball.scene.scene_prize)
+end
+```
+
+```rust
+use pin_guest_sdk as pin;
+if closed && pin::sw("ramp_made") == Some(sw) {
+    if let Some(scene) = pin::id_of(pin::Kind::Scene, "scene_prize") {
+        pin::show_scene(scene);
+    }
+}
+```
+
+For frequent calls, cache the resolved IDs on initialization, as the reference tables do.
+A separate effect can play at any time with `pinball.play_sound(pinball.sound.sound_prize, 0.7)`
+or `pin::play_sound(sound_id, 0.7)`, without switching the display. Avoid double-triggering
+a recording already on the scene timeline.
+
+### Choose when to play
+
+| `--event` | Placement in rules |
+| --- | --- |
+| `attract` | On initialization and each return to attract. Add `--repeat` for an ongoing show. |
+| `play` | Once on game or ball start. Keep the live score strip during play. |
+| `mode` | When the rules enter the mode. Use the registered scene ID in the mode declaration. |
+| `switch:ramp_made` | On the closing edge of the named switch. |
+| `timer:2500` | At simulation tick 2500 in `on_tick`. For relative time, store the entry tick and compare against it. |
+| `game_over` | Once at the transition into game over. |
+| `custom` | Any rule action, for example crossing a score threshold or finishing a combo. |
+
+Showing a scene again starts it at zero. Trigger on an edge, never on every tick while a
+condition stays true. Layers draw in file order, with coordinates expressed as fractions
+of the selected score display. The generated dark strip and live `{score}` text follow the
+movie. Use `--no-score` for full-bleed video or edit the scene to add an inset clip with
+`x`, `y`, `w`, `h`, `alpha`, `start_ms` and `end_ms`. Video holds its final frame.
+A positive `duration_ms` returns to the score view at expiry or wraps if `repeat = true`.
+Zero duration keeps the scene until replaced. Changing a scene does not change the physical
+panel chosen in `backglass.toml`.
+
+### Hardware behavior
+
+| `--hardware` | Timed audio | Scene presentation | Default import |
+| --- | --- | --- | --- |
+| `em` | One decaying chime and one mono mechanical sample | Incandescent attack and decay, 60 and 100 ms | 320×180 at 12 fps |
+| `dmd` | Four mono voices, 12 kHz hold and 8-bit style quantization | 60 Hz animation cadence with live score | 128×32 at 24 fps |
+| `modern` | Eight tracks at mixer rate in stereo | Full presentation cadence | 320×180 at 24 fps |
+
+These choices affect authored layers and tracks. They do not emulate a CPU or require
+proprietary firmware. Match the output to a real panel with `--size 192x64`, or try
+`--desktop --size 1280x720 --fps 30000/1001` for an LCD. The converter fits the picture
+without stretching. Trim the source or reduce size and rate if a device skips frames.
+
+```sh
+python3 tools/media/import_media.py --hardware em --name bell --chime-hz 660 \
+    --out target/bell --event switch:score01
+python3 tools/media/import_media.py theme.ogg --name theme --bed --track 0 \
+    --gain 0.45 --fade-ms 250 --out target/theme --event play
+python3 tools/media/import_media.py --name curtain --stop --track 0 \
+    --fade-ms 300 --out target/curtain --event game_over
+```
+
+An audio-only import still selects a scene. To add music to a movie already in use,
+merge the generated `[[audio]]` cues into that scene and show it once. For example, a
+second callout 750 ms into the scene can play over the music. Register the sound on
+the callout bus in `table.toml` to take advantage of ducking.
+
+```toml
+[[audio]]
+action = "play"
+sound = "sound_prize"
+track = 2
+start_ms = 750
+gain = 0.8
+priority = 5
+interrupt = true
+fade_ms = 20
+```
+
+Order up to 16 cues by nondecreasing `start_ms`, within the scene. Ties follow file order.
+Tracks are numbered 0–7. Defaults are track 0, time 0, gain 1 (range 0–1), priority 0
+(range 0–255), interruption enabled, no fade (maximum 10,000 ms), no loop and no persistence.
+A new play can displace a busy track at equal or higher priority. Use `--no-interrupt` to
+leave a busy track playing. `action = "stop"` takes no source. For EM, use `chime_hz` from
+110 through 1760 in place of a sound for a 1.5 second chime. Chimes cannot loop.
+`--bed` sets `looped = true` and `persistent = true` to keep music across short scenes.
+Stop or replace the track at game over. `--delay-ms` shifts both picture and soundtrack.
+
+### File and playback limits
+
+KPV1 contains the four ASCII bytes `KPV1` and five little-endian unsigned 32-bit integers
+for width, height, rate numerator, rate denominator and frame count. Each frame is a
+little-endian unsigned 32-bit byte length followed by one complete JPEG or PNG of the
+declared size. There is no trailing data. The importer emits independent JPEG frames and
+a separate 48 kHz 16-bit PCM WAV. It pads or trims the audio at the integer scene boundary.
+At elapsed layer time `t` in milliseconds, frame selection is the integer floor of
+`t × numerator / (1000 × denominator)`, clamped to the last frame.
+
+- Each clip supports 1–3600 frames, 1–60 fps, up to 1920×1080 and 8 MiB per encoded frame.
+  Limit a scene to two video layers. Use relative bundle paths.
+- Budget the whole table for 64 video files and 64 MiB of compressed clips natively,
+  24 MiB on the web. The 32 MiB decoded preload is shared. Larger clips use bounded
+  streaming or on-demand decoding. Check frame cadence on the intended device.
+- Timeline tracks are resident so the mixer can seek or loop them. At 48 kHz a stereo
+  track consumes 384,000 decoded bytes per second. Allow for other effects within the
+  web 64 MiB audio budget. The web archive limits in “Rules modules” still apply.
+  A browser may wait for the first user gesture before starting sound.
+
+## Choosing a generation
+
+Start from the machine whose controls and score presentation fit your game. The
+original examples in `tables/generations/` use ordinary bundle data. The renderer
+composes the historical readouts on an LCD surface behind the glass. These are
+behavioral models of display, sound and lamp response. They do not run board ROMs.
+
+| Example | What to try | Display layer and audio profile |
+| --- | --- | --- |
+| Penny Fair | Plunge through the pin field. Vary the plunge or nudge to reach the 10, 25 and 50 point channels. There are no bats. | Printed `tally`, `em` and a mechanical click |
+| Bell Garden | Light all three pop bumpers for a 500 point bonus. | `reels`, `em` and a struck chime |
+| Solar Relay | Complete the drop bank to reset it and raise the multiplier to a maximum of 5×. | Red `seven_segment`, `dmd` and beeps |
+| Night Post | Follow the three stops in order for a 25,000 point delivery. A broken route starts again at the depot. | Amber `alphanumeric`, `dmd` and short samples |
+
+For a period cabinet, keep the stock generated standard cabinet and its
+320 × 80 mm score opening, leave cabinet art overrides empty, and set the
+backglass score display to LCD. The first instrument layer in `scene_score`
+selects the trim. The renderer fits a 320 × 180 mm meter, warms the indirect
+lighting and omits the Action button. Tally and reel games have wooden rails
+and painted side panels. Tally also omits the metal legs and flipper buttons.
+A custom `cabinet.glb` retains its authored appearance. Design your own meter
+surround when you change the stock dimensions or supply cabinet art overrides.
+
+For later generations, open `tables/apex_circuit` or `tables/feature_lab` for a
+dot-matrix score display, or `tables/sky_deck` for a full-color LCD. Grey Box is
+the separate calibration fixture.
+
+In the player, choose the title from the table list. Press **1** to start and
+**Space** to launch. Use the two Shift keys for flippers where fitted. On the web
+the same actions are available through **Start game**, **Launch** and the two
+flipper pads. With a gamepad, use the left stick to pull the plunger and the
+right stick to nudge. The apron cards give the local rules and price.
+
+Build and play a source example from the repository root with dependencies
+fetched. The builder copies the committed guest into each game. After editing
+the shared Rust rules, install the `wasm32-unknown-unknown` Rust target, run
+`tables/generations/rules-wasm/rebuild.sh` and commit `tables/generations/rules.wasm`.
+Pass a destination filename to rebuild into a scratch location for comparison.
+
+```sh
+tables/generations/bell_garden/build.sh target/eras/bell_garden
+cargo run --release -p pin_app -- --table target/eras/bell_garden
+```
+
+To make a variant, copy the whole source directory to a sibling under
+`tables/generations/`. Give it its own table ID, title and palette in
+`table.toml` and `build.sh`. Edit the physical layout in `layout.toml`, wire
+the mechanisms in `geometry.toml`, and edit the attract, score, award and
+game-over scenes under `display/`. A local `cabinet.toml`, `glass.toml` or
+`backglass.toml` replaces the corresponding kit default. Keep each game's
+`game.lua` bindings in sync with the shared rules. For independent rules the
+builder accepts a local pair of `rules.lua` and `rules.wasm`. Rebuild into a
+fresh directory and distribute that directory's contents as the bundle root.
+
+Check that a launch can reach the named shots, lamps follow the score, each ball
+reaches the trough and restart clears progress. Compare the native and web
+readouts at normal player distance. To exercise all four stock builders and run
+the release test for both rule backends, use the following commands.
+
+```sh
+for id in penny_fair bell_garden solar_relay night_post
+do
+    "tables/generations/$id/build.sh" "target/eras/$id" || exit 1
+done
+GENERATION_BUNDLES="$PWD/target/eras" cargo test -p pin_sim --test generations -- --ignored
+```
+
+## Powered discs and rotating targets
+
+Copy [Deep Current's motor manifest](../tables/generations/deep_current/motors.toml)
+to the bundle root. Remove any unwanted assembly. The file may contain up to eight
+motors and must fit in 64 KiB. See [SPEC A.3b](SPEC.md#a3b-motorstoml-optional-bundle-file-cr-021-and-cr-022)
+for limits and orientation conventions.
+
+1. Set each pivot in millimetres at its deck surface and match the collision
+   layer. Leave room for the disc radius or the square bank's half diagonal
+   throughout rotation, plus a ball radius wherever a shot should pass. The
+   driven plate adds a 0.3 mm rubber skin. Keep the ordinary floor underneath.
+2. Give each drive a numbered coil in `table.toml`. Deep Current uses
+   `kind = "diverter"` drivers named `disk_on` and `advance`. Declare four
+   numbered `kind = "target"` switches named `face1` through `face4` on the
+   bank's layer. Omit positions and radii. The moving collider supplies these
+   contacts. Do not bind them to another mech or static mesh.
+3. Drive from existing rule callbacks. For instance, call
+   `pinball.hold_coil(pinball.coil.disk_on, true)` on start and release with
+   `false` on game over. Negative rpm reverses the spin. Both spin-up and
+   coast-down take `spin_up_ms` from rest to full speed or back.
+4. On the closing edge of any face, award its value and call
+   `pinball.pulse_coil(pinball.coil.advance, 20)`. The tower takes
+   `step_ms` to complete a quarter-turn. A held coil advances once. Further
+   edges during rotation do not queue. The other sides still deflect balls,
+   but only the front panel at rest closes its switch.
+
+Test from both sides. Check the plate changes a rolling shot and leaves an
+airborne shot alone. Verify the tower advances through all four panels and
+returns to the first. A second ball must be able to hit the moving body without
+collecting an award mid-turn. Keep the entrance to any lower deck clear.
+
+## Building a playfield below the main deck
+
+Use a separate collision layer for the lower game. In `layout.toml`, place an
+axis-aligned rectangular outline strictly inside the playfield. This example
+matches the diving chamber of Deep Current.
+
+```toml
+[[decks]]
+layer = 1
+window = true
+z = -44.0
+slope_y = -0.17
+outline = [[82.0, 270.0], [410.0, 270.0], [410.0, 830.0], [82.0, 830.0]]
+material = "wood"
+```
+
+The clear main surface still carries balls on layer 0. The lower surface starts
+at `z` at the smallest Y coordinate and changes height by `slope_y` millimetres
+per millimetre of Y. Choose a front height from −200 to −30 mm. Keep the rear
+height at or above −200 mm and allow at least 20 mm for backing below the floor
+inside the cabinet. For the ball to roll toward the rear, use a slope more
+negative than `-tan(pitch)`. At 6.5° this requires a value below about −0.114.
+
+Place lower hardware using `z + slope_y * (y - min_y)`. At Y = 700 mm, the
+example gives −117.1 mm. For a bat there, set `collision_layer = 1`, put its
+base at that height, and use the normalized vector `[0, -slope_y, 1]` for
+`surface_normal`, here `[0.0, 0.167595, 0.985855]`. Aim its stroke toward
+the front of the machine. Assign the switches, guides, targets and return cup
+to layer 1, allowing clearance over the entire bat sweep and ball path.
+
+Use a gated passage into a `[[layer_transitions]]` zone. Place the zone inside
+the gate so a ball rolling across the window cannot change floors. Hand off GI
+and objective lamps at the descent switch. A lower `vuk` with `exit_layer = 0`
+and an `exit_offset` reaching above the window returns the captured ball when
+its coil pulses. Restore the upper lights on return. Check from player and side
+views that the ball clears the gate, drops onto the lower floor, responds to
+both bats and returns through the lift. Track the same ball handle through
+each transfer and verify simultaneous upper and lower shots remain isolated.

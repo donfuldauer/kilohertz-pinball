@@ -235,7 +235,7 @@ fn settings_steps_clamp_cycle_and_coalesce() {
     m.apply(MenuInput::Right);
     assert_eq!(m.config().backglass_display, None);
     // PiP width: numeric, snaps to the 0.05 grid and clamps at 1.0.
-    m.apply(MenuInput::FocusRow(6));
+    m.apply(MenuInput::FocusRow(7));
     assert_eq!(m.focused_setting(), Some(SettingRow::BackglassPipWidth));
     for _ in 0..40 {
         m.apply(MenuInput::Right);
@@ -373,7 +373,9 @@ fn input_panel_rows() {
 fn audio_budget_row() {
     let mut m = menu();
     m.apply(MenuInput::ShowPanel(Panel::Display));
-    let row = SettingRow::DISPLAY.len();
+    // The audio budget row is followed only by the per-table camera row
+    // (#101, REQ-CAM-002).
+    let row = SettingRow::DISPLAY.len() - 1;
     m.apply(MenuInput::FocusRow(row));
     assert_eq!(m.focused_setting(), Some(SettingRow::DecodedAudioBudget));
     assert_eq!(m.config().audio.decoded_budget_mib, 512);

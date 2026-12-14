@@ -70,9 +70,30 @@ tracking issues and body dependency lists"):
   `gh api -X PATCH repos/donfuldauer/kilohertz-pinball/issues/comments/<comment_id> -f body='Released: <reason>'`)
   to `Released: <reason>`; a released claim does not count. Claim ordering is in the `work-issue`
   skill §1 step 4.
-- **Labels.** Applied with `issue_write` (MCP `labels` sets the whole list, so read the current list
-  first) or `gh issue edit --add-label ... --remove-label ...` / `gh api -X PUT .../labels`. Every
-  label exists before the first issue that uses it is created.
+- **Labels.** In Claude Code, every add or remove goes through
+  `python3 scripts/issue_labels.py <n> +<label> … -<label> … [--skip-if <label> …]`: it reads the
+  current list and writes the whole new one with a single `PUT`, never a `DELETE`
+  (`.claude/settings.json` denies `gh api -X DELETE *`, and the script is allowed explicitly so an
+  unattended session is never refused a label change). Do not hand-build `DELETE` or `PUT`
+  label calls instead. Other harnesses use `issue_write` (MCP `labels` sets the whole list, so read
+  the current list first) or `gh issue edit --add-label ... --remove-label ...`. When a
+  `work-unit` issue closes, `.github/workflows/issue-closed-labels.yml` removes `in-progress`,
+  `ready` and `blocked` from it, so a merge needs no label clean-up; `status:blocked-failure`
+  stays for a person. Every label exists before the first issue that uses it is created.
+
+### Unattended sessions
+
+Scheduled-task sessions run with nobody watching, so a permission prompt stalls them until a
+person answers. Agents therefore never take an action that prompts (DECISIONS.md "Process — No
+prompting actions in unattended sessions"): they never archive, delete or interrupt a session,
+never create, fire, update or delete a scheduled task (`send_later` check-ins and
+`subscribe_pr_activity` are fine), never delete a branch (local or remote: the repository deletes
+merged branches, and stale `review-base/*` and `review/*` branches are inert), and never reset,
+rebase, clean, tag, force-push or otherwise rewrite git history (fix forward with new commits and
+`git merge`). `.claude/settings.json` denies these outright, so an attempt fails at once instead of
+waiting for approval; an agent that hits a denial continues without that step. Routine git
+(`add`, `commit`, `fetch`, `merge`, `switch`, `checkout`, `worktree`, a plain `push`) and `gh` are
+allowed without a prompt.
 
 ## P2. Execution rules (R1–R12)
 
@@ -141,7 +162,7 @@ agent's recommendation on a judgement call is the decision: it is recorded once,
 no confirmation, and is not added to `docs/HUMAN_QUEUE.md`. Only a later DECISIONS.md entry (or
 the repository owner) changes it. `docs/HUMAN_QUEUE.md` is kept only for the P8 items an agent
 cannot do or decide itself. Consequently: a `[Fable wanted]` note goes in the unit's
-`docs/RUN_LOG.md` row; a CodeRabbit that never reviews a gate is a RUN_LOG row; a unit that fails P7 is
+`docs/RUN_LOG.md` row; a CodeRabbit that is rate-limited or never reviews a gate is an `unreviewed` gate's RUN_LOG row (P6); a unit that fails P7 is
 marked `blocked` in RUN_LOG with the `status:blocked-failure` label and an issue comment with the
 failure history; a deferred review finding becomes a new `work-unit` issue or a DECISIONS.md
 entry; a SPEC erratum is recorded in DECISIONS.md with one `[P8 spec]` queue line proposing the
@@ -352,11 +373,11 @@ branch, one PR. Work found along the way that the issue cannot absorb becomes a 
 issue with its dependencies filled in, attached to its tracking issue. The `issue/` prefix is
 required when GitHub-triggered session chaining is enabled: merging an `issue/` branch starts the
 next session (`work-issue` §8). If the session can push only to one assigned branch, the PR body
-says so and that the chain will not continue from this merge, and commit subjects carry the work
-item (`[#<N>] …`). A session claims an issue before working it and releases the claim by editing it
-(P1 "Working with GitHub"). Git tags are not used (D39): a session git proxy may refuse tag pushes,
-and the phase-gate row in `docs/RUN_LOG.md` (commit SHA and CI run) is the record. Release tags
-`v*` are pushed by the owner only (P8).
+says so and that the chain will not continue from this merge; commit subjects name the issue as
+always (`<type>(<scope>): <summary> (#<N>)`). A session claims an issue before working it and
+releases the claim by editing it (P1 "Working with GitHub"). Git tags are not used (D39): a session
+git proxy may refuse tag pushes, and the phase-gate row in `docs/RUN_LOG.md` (commit SHA and CI
+run) is the record. Release tags `v*` are pushed by the owner only (P8).
 
 ### Unit gate (definition of done)
 All must hold:
@@ -468,7 +489,34 @@ explicitly on a gate review PR.)
      a re-sync;
    - `main`'s last push CI is green; if it is red, only a PR that fixes or reverts the failing
      `main` run may merge (it must still meet every other condition here), and all other merges
-     stay blocked until `main` is green;
+     stay blocked until `main` is green. **Runner hold (not red):** a job of `main`'s push run
+     that ended `cancelled` with no step run because GitHub never assigned it a hosted runner
+     (annotation "The job was not acquired by Runner ...") has not run, so it has not failed. If
+     every non-green job of the run is such a job, `main` is not red: no fix issue is filed and
+     merges are not blocked. Instead, each such job is judged by its latest attempt on an earlier
+     `main` push run in which it did run, and it must have passed there. Any session that sees a
+     runner hold re-runs the run's failed jobs (`gh api -X POST
+     repos/{owner}/{repo}/actions/runs/{run_id}/rerun-failed-jobs`) at most once an hour, using
+     `send_later` or the next §7 check and never a sleep-poll. The next `main` push run re-runs
+     the job anyway. A held job that then runs and fails makes `main` red as usual.
+     **Red-`main` ownership:** a session that finds `main`'s
+     last push CI red checks for (i) an open PR that fixes or reverts the failing run, and (ii) a
+     fix issue for the failure with a live governing claim (P1 claim rules). If neither exists,
+     it takes the fix first: it claims the existing fix issue, or creates a `work-unit` fix issue
+     for the failure under P7 and claims it, and works that issue to merge with priority over its
+     own PR (its own PR waits, and its own claim stays live), then resumes its own work. A session
+     started with no issue number that finds `main` red chooses that fix issue before any other
+     candidate. A **red-`main` fix PR** is an open PR that fixes or reverts the failing `main` push
+     CI run (the PR of the fix issue found or created under red-`main` ownership). It is exempt
+     from "Gate issue" ordering rule (2): it never waits for another issue's PR on that rule, even
+     a lower-numbered one of the same phase or tracking issue that is itself waiting for `main` to
+     be green; every other merge condition and the gate test still apply to it. Its fix issue's
+     claim also takes the paths it shares with an issue that waits on the fix (its PR is open and
+     waiting for `main` to be green, or its session paused it to take this fix, PR possibly not
+     yet open, including the fix session's own issue), without losing the overlap comparison;
+     that waiting issue keeps its claim (and its PR, if open, waits), does not push changes to
+     the shared paths until the fix merges, and then merges `main` into its branch and re-runs
+     its checks before it resumes (`work-issue` §1 step 4.3);
    - the work-verifier's last result is `pass` for the head commit;
    - the issue is not a gate issue, or its gate review is approved (below).
 
@@ -516,8 +564,16 @@ Parallel sessions can work issues of one phase, so the test is ordered, without 
 verifier or CodeRabbit, and that result decides how the PR merges; (2) an issue whose PR is ready
 waits (it does not merge; the session works on other issues) while another open `work-unit` issue
 of the same phase, or of the same tracking issue, has an open non-draft PR and a lower `KP-NNN`
-number, except an issue that depends on the ready PR's issue (a prerequisite, such as a blocking
-fix issue created under "Review PR" step 4, never waits for the issue that waits for it); when that
+number, except an issue that depends on the ready PR's issue, directly or through other issues
+(a prerequisite, such as a blocking fix issue created under "Review PR" step 4, never waits for
+the issue that waits for it); a ready PR whose issue is such a prerequisite of a lower-numbered
+issue with an open non-draft PR takes the lowest such number for this rule, so it does not wait
+on the PRs numbered in between (otherwise they can wait on each other in a cycle: DECISIONS.md
+"Process — A prerequisite PR of a lower-numbered PR does not wait on the PRs in between"); the
+rule reads only the "Depends on" lists, so a dependency found during an issue's work is added to
+its "Depends on" list at once, not only named in a PR body; and
+except a red-`main` fix PR ("Merge conditions", red-`main` ownership), which never waits on this
+rule, even for a lower-numbered PR that is waiting for `main` to be green; when that
 PR merges or closes, or its issue is marked blocked (P7), it runs the gate test again, so the
 higher-numbered issue always tests last and becomes the gate issue; (3) backstop: after every
 routine merge, the Orchestrator re-reads the phase's open `work-unit` issues (and the tracking
@@ -553,8 +609,7 @@ branch, step 4).
 the previous gate review. Git tags are not used (D39), so the reviewed commit is recorded in
 `docs/RUN_LOG.md`:
 
-1. **Base.** The base commit is the `reviewed <sha>` recorded in the newest gate-review row of
-   `docs/RUN_LOG.md`, which is that gate's **reviewed head** (step 6), never a merge commit. If
+1. **Base.** The base commit is the `reviewed <sha>` recorded in the newest gate-review row of `docs/RUN_LOG.md` that has one (an `unreviewed` gate's row has none and is skipped), which is that gate's **reviewed head** (step 6), never a merge commit. If
    the latest gate's reviewed head is not recorded yet, use the reviewed head of that gate's
    review: the commit CodeRabbit's approving review covered on its review PR (`commit.oid` of
    that review, which is the review PR's `headRefOid` at approval), or, for a split review, the
@@ -635,12 +690,18 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    review is open unless the gate issue's PR conflicts with `main` or a required check needs a
    change from `main`: a merge brings in whatever else merged meanwhile, which CodeRabbit then
    reviews too, and that work belongs to the next gate's review. If
-   CodeRabbit has not reviewed the head commit (paused or rate-limited), ask once more, wait as
-   long as it says, and ask at most twice more; if it still has not reviewed, both PRs stay open,
-   a `docs/RUN_LOG.md` row records it, and the run continues with work that does not depend on
-   them. When every thread is resolved or meets a resolve condition above, every other condition
+   CodeRabbit has not reviewed the head commit, follow "CodeRabbit unavailable" below. When every thread is resolved or meets a resolve condition above, every other condition
    holds, and CodeRabbit's approval is what is needed to clear "Automatic approval withheld",
    post a plain comment `@coderabbitai approve` on the review PR.
+
+   **CodeRabbit unavailable.** CodeRabbit is never waited on past its limits. It is
+   unavailable for the head when it reports a rate limit, a review, usage or plan limit, or that
+   the review was paused, skipped or failed (and has not reviewed that head since), or when it has
+   not reviewed the head 15 minutes after the push and one re-ask. Ask at most once per head
+   (`@coderabbitai review`), and not at all after a rate-limit notice (asking only spends quota);
+   never wait out a quota reset, sleep-poll or schedule check-ins for it. Disposition and resolve
+   every thread it already posted as step 4 says (a blocking finding still blocks), and the gate
+   merges as `unreviewed` (step 6). This is never a reason to stop the run or ask a person.
 6. **Gate merge conditions.** Pre-merge, on the candidate head (the gate issue's PR head, merged
    with `main` where the routine conditions require it): the routine merge conditions above,
    with CI green on that head; on every review PR of the gate, CodeRabbit has finished reviewing
@@ -674,6 +735,15 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    gate is recorded as `capped` in its `docs/RUN_LOG.md` row (with the open change request and
    the deferred issues) and merges on the other conditions.
 
+   **Unreviewed gate:** when CodeRabbit is unavailable (step 5), the gate merges (a missed gate
+   closes out) on every other condition of this step: CI green with every required check, the
+   work-verifier's last result `pass`, the phase's automated gates (and a milestone's exit
+   criteria), and every thread CodeRabbit did post dispositioned and resolved with no blocking
+   finding open; the reviewed-head and approval conditions are waived. Its `docs/RUN_LOG.md` row
+   records `unreviewed (<rate limit | review limit | no review after 15 min>)` and **no**
+   `reviewed <sha>`, so the next gate review's base ("Review PR" step 1) stays the last reviewed
+   head and that review covers this gate's changes too. The run continues without waiting.
+
    **Missed gate.** This paragraph applies only to a gate opened by the backstop ("Gate issue"
    (3)), which has no gate issue PR to merge; every gate with a gate issue PR keeps the text
    above and step 7 unchanged. Its candidate head is its reviewed head: the head of
@@ -692,14 +762,15 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    gate after its merge, and the row falls inside the next gate review's cumulative diff. Close-out, in
    place of step 7's merge: close every review PR of the gate (the `review/<gate>-missed` PR or
    every area PR) **without merging**, with a comment naming the reviewed head and linking the
-   review fix PRs; delete the `review-base/<gate>` and any `review/<gate>-*` branches (if the
-   session proxy refuses branch deletion, leave them; they are inert); then unblock dependents.
+   review fix PRs; leave the `review-base/<gate>` and any `review/<gate>-*` branches in place
+   (they are inert; never delete a branch); then unblock dependents.
    Nothing is pushed to `main` directly.
 7. **Close out.** (A missed gate has no gate issue PR and closes out as step 6, "Missed gate",
    says instead.) Merge the gate issue's PR into `main`. Close every review PR **without
-   merging**, with a comment linking the merge commit. Delete the `review-base/<gate>` and any
-   `review/<gate>-*` branches (if the session proxy refuses branch deletion, leave them; they are
-   inert). The gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues) is committed
+   merging**, with a comment linking the merge commit. Leave the `review-base/<gate>` and any
+   `review/<gate>-*` branches in place: they are inert, and deleting a branch would stop an
+   unattended session at a permission prompt (P1 "Unattended sessions"); the owner may prune
+   them in bulk. The gate's `docs/RUN_LOG.md` row (review PR links, rounds, deferred issues) is committed
    on the gate branch before the final verifier run (after the last review, it is the single
    documentation-only commit step 6 allows on top of the reviewed head); the next PR's RUN_LOG row records
    `reviewed <reviewed head sha>` for the gate (the reviewed head of step 6, the approved commit
@@ -753,8 +824,8 @@ calls are decisions (R8).
 - `setting`: repository settings an agent cannot change: branch protection and the required
   checks (`pr-checks`), the CodeRabbit app and its settings (its `path_filters` keep binary,
   generated, vendored and recorded-data files out of review), Actions runners (including an
-  optional self-hosted ray-tracing runner, D33), secrets, and deleting branches the session's
-  proxy refuses to delete.
+  optional self-hosted ray-tracing runner, D33), secrets, and pruning stale `review-base/*` and
+  `review/*` branches (agents never delete branches).
 
 **Manual and physical testing.** A session never waits for a person to test anything by hand or
 on physical hardware, and never asks for it mid-run. Such checks are reserved for final human
