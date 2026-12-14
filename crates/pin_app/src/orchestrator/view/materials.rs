@@ -247,6 +247,42 @@ pub(super) fn key_lights(min: [f32; 3], max: [f32; 3]) -> Vec<PointLight> {
         .collect()
 }
 
+// Cabinet studio, in room coordinates. Keep the ceiling key nearly vertical:
+// a metre-high cabinet casts its shadow only 18 cm to the side. A slight
+// rear bias gives the player-facing surfaces a readable rim without a direct
+// reflection along the centre of the glass.
+pub(super) const STUDIO_DIRECTION: [f32; 3] = [0.16, -0.08, -1.0];
+pub(super) const STUDIO_COLOR: [f32; 3] = [1.0, 0.91, 0.79];
+pub(super) const STUDIO_IRRADIANCE: f32 = 1.8;
+
+// The cool sky is deliberately darker than the horizon band. Warm floor
+// bounce keeps the underside of the cabinet and the legs legible.
+pub(super) const STUDIO_AMBIENT: Environment = Environment {
+    sky: [0.064, 0.080, 0.12],
+    horizon: [0.36, 0.42, 0.54],
+    ground: [0.108, 0.075, 0.055],
+};
+
+/// Reposition the existing four table points outside the side rails. A
+/// brighter warm pair on the left and a lower, cooler pair on the right
+/// distinguish the curved edges of chrome from flat plastic. Cut the reach
+/// at the floor instead of flooding the whole room from the table.
+pub(super) fn place_studio_fills(lights: &mut [PointLight], center: [f32; 3]) {
+    for (i, light) in lights.iter_mut().enumerate() {
+        let (x, z, color, intensity) = if i % 2 == 0 {
+            (-0.76, 0.54, [1.0, 0.77, 0.55], 1.32)
+        } else {
+            (0.78, 0.41, [0.53, 0.76, 1.0], 0.63)
+        };
+        *light = PointLight::new(
+            [center[0] + x, light.position[1], center[2] + z],
+            color,
+            intensity,
+            1.52,
+        );
+    }
+}
+
 /// Room-frame position of the room's key light (m): 2.5 m above the floor,
 /// between the player and the playfield's front edge.
 pub const ROOM_KEY_LIGHT_POSITION: [f32; 3] = [0.0, -0.6, 2.5];

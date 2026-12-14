@@ -855,8 +855,8 @@ const fn room_def(
 const PRESET_DEFS: [PresetDef; 12] = [
     room_def(
         0.0,
-        30.0,
-        44.0,
+        24.0,
+        59.0,
         KeepSet::PlayfieldBackbox,
         Align::Centre,
         Some(16.5),
@@ -880,7 +880,7 @@ const PRESET_DEFS: [PresetDef; 12] = [
         align: Align::Top,
         rim_deg: None,
     },
-    room_def(0.0, 42.0, 30.0, KeepSet::Playfield, Align::Top, Some(7.5)),
+    room_def(0.0, 39.0, 39.0, KeepSet::Playfield, Align::Top, Some(7.5)),
     room_def(
         0.0,
         45.0,

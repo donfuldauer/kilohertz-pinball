@@ -1192,18 +1192,27 @@ impl TableRenderer {
         let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
+        let has_cabinet =
+            visuals.room_from_cabinet().is_some() && !visuals.cabinet_meshes.is_empty();
+        let studio = has_cabinet && opts.shadows.enabled;
         if opts.shadows.enabled {
-            // A warm light from above the player's left shoulder. Centre
-            // the footprint in room space, including the floor and legs.
+            // Keep the original shoulder light for bare playfields. Centre
+            // the shadow footprint in room space, including floor and legs.
+            use super::materials::{STUDIO_COLOR, STUDIO_DIRECTION, STUDIO_IRRADIANCE};
+            let (direction, color, irradiance) = if studio {
+                (STUDIO_DIRECTION, STUDIO_COLOR, STUDIO_IRRADIANCE)
+            } else {
+                ([0.55, 0.35, -1.0], [1.0, 0.94, 0.86], 2.65)
+            };
             let (min, max) = plan;
             let center = transform_point(
                 &room_from_table,
                 [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, 0.0],
             );
             pbr.set_key_light(Some(KeyLight {
-                direction: [0.55, 0.35, -1.0],
-                color: [1.0, 0.94, 0.86],
-                irradiance: 2.65,
+                direction,
+                color,
+                irradiance,
                 center,
                 radius: (max[1] - min[1]).max(max[0] - min[0]).max(1.5),
             }));
@@ -1248,9 +1257,6 @@ impl TableRenderer {
         let mut room_draws = Vec::with_capacity(2);
         // With a cabinet the floor is darker (REQ-VIEW-004 tuned for the
         // machine, #114 KP-033); without one the room is as before.
-        let has_cabinet =
-            visuals.room_from_cabinet().is_some() && !visuals.cabinet_meshes.is_empty();
-        let studio = has_cabinet && opts.shadows.enabled;
         let mut room_textures = [None; 2];
         for (i, g) in [&room.floor, &room.wall].into_iter().enumerate() {
             let mut material = room_material();
@@ -1410,17 +1416,7 @@ impl TableRenderer {
                     0.0,
                 ],
             );
-            for (i, l) in lights.iter_mut().enumerate() {
-                let left = i % 2 == 0;
-                l.position[0] = center[0] + if left { -0.96 } else { 0.96 };
-                l.position[2] = center[2] + 0.52;
-                l.intensity = 0.85;
-                l.color = if left {
-                    [1., 0.72, 0.48]
-                } else {
-                    [0.48, 0.72, 1.]
-                };
-            }
+            super::materials::place_studio_fills(&mut lights, center);
         } else {
             if has_cabinet {
                 // The unshadowed path still has a glass cover. Keep
@@ -1529,11 +1525,7 @@ impl TableRenderer {
             cabinet_motion: CabinetMotion::default(),
             frame_textures: Vec::new(),
             ambient: if studio {
-                Environment {
-                    sky: [0.09, 0.11, 0.18],
-                    horizon: [0.45, 0.53, 0.68],
-                    ground: [0.13, 0.09, 0.07],
-                }
+                super::materials::STUDIO_AMBIENT
             } else if has_cabinet {
                 CABINET_ROOM_ENVIRONMENT
             } else {
