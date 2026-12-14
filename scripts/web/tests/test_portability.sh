@@ -372,8 +372,8 @@ for name in $SHELL_LIST; do
     else
       t_row "$name" "GL text parser profile" FAIL "$out"
     fi
-    headless=$(XPATH="$RB" rsh "$name" Linux x86_64 - -- "$WEB/build_web.sh" --repo "$T_REPO" --tools "$TB/linux" --out "$TP/dist-$name" --artifact webgl --features default --dry-run 2>&1)
-    if [ "$?" = 0 ] && printf '%s\n' "$headless" | grep -q 'cargo build --locked'; then
+    if headless=$(XPATH="$RB" rsh "$name" Linux x86_64 - -- "$WEB/build_web.sh" --repo "$T_REPO" --tools "$TB/linux" --out "$TP/dist-$name" --artifact webgl --features default --dry-run 2>&1) &&
+      printf '%s\n' "$headless" | grep -q 'cargo build --locked'; then
       t_row "$name" "headless default keeps the standard release profile" PASS ""
     else
       t_row "$name" "headless override" FAIL "$headless"
