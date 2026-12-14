@@ -1011,9 +1011,71 @@ pub fn ball_marks() -> MeshGeometry {
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
 struct HoleState {
     /// Position of the held ball last frame.
-    held: Option<[f32; 3]>,
-    /// How far it is drawn sunk, m.
+    held: Option<([f32; 3], pin_core::ProfileId)>,
+    /// Centre-to-lip vector at the point of entry, only for a witnessed capture.
+    lip: Option<[f32; 2]>,
+    /// Travel at the nominal sink rate, m.
     sink_m: f32,
+}
+
+/// Intersect the last incoming ray with this cup. The solver pins a ball
+/// instantly at the centre. Only use a recent, unambiguous approach to that
+/// exact pin, never extrapolate a distant ball or interpolate an eject.
+fn entry_lip(
+    h: &Hole,
+    held: &BallState,
+    previous: &[BallState],
+    dt: f32,
+    radius: f32,
+) -> Option<[f32; 2]> {
+    let [cx, cy, cz] = h.floor_m;
+    if dt <= 0.
+        || dt > 0.05
+        || held.position_m[..2] != [cx, cy]
+        || (held.position_m[2] - cz - radius).abs() > 1e-5
+        || held.velocity_m_s != [0.; 3]
+    {
+        return None;
+    }
+    let mut incoming = previous.iter().filter_map(|b| {
+        let [x, y, z] = b.position_m;
+        let [vx, vy, _] = b.velocity_m_s;
+        let (x, y) = (x - cx, y - cy);
+        let speed = vx.hypot(vy);
+        if b.profile != held.profile
+            || b.layer != h.layer
+            || !(speed > 0. && speed.is_finite())
+            || !z.is_finite()
+            || (z - cz - radius).abs() > HOLE_BAND_M
+            || x.hypot(y) < h.radius_m
+        {
+            return None;
+        }
+        let (ux, uy) = (vx / speed, vy / speed);
+        let sideways = x * uy - y * ux;
+        let travel = -(x * ux + y * uy) - (h.radius_m * h.radius_m - sideways * sideways).sqrt();
+        (travel >= -1e-6 && travel <= speed * dt + HOLE_HYSTERESIS_M)
+            .then_some([x + travel * ux, y + travel * uy])
+    });
+    let lip = incoming.next()?;
+    incoming.next().is_none().then_some(lip)
+}
+
+impl HoleState {
+    /// Roll around the rim through a quarter turn, then descend vertically.
+    /// At angle a the ball has entered by at least r sin(a) on a mouth
+    /// wide enough for it, so its equator clears the rim before it sinks.
+    fn pose(&self, [x, y, z]: [f32; 3], radius: f32) -> [f32; 3] {
+        if let Some([dx, dy]) = self.lip {
+            let turn = core::f32::consts::FRAC_PI_2 * radius;
+            if self.sink_m < turn {
+                let (s, c) = (self.sink_m / radius).sin_cos();
+                return [x + dx * (1. - s), y + dy * (1. - s), z - radius * (1. - c)];
+            }
+            return [x, y, z - radius - (self.sink_m - turn)];
+        }
+        [x, y, z - self.sink_m]
+    }
 }
 
 /// The ball-in-hole rule of REQ-VIS-007 (DECISIONS "#108 KP-027 — Hidden
@@ -1025,14 +1087,14 @@ struct HoleState {
 /// whatever its speed, until it leaves the zone grown by
 /// [`HOLE_HYSTERESIS_M`] or moves more than that between two frames (an
 /// eject moves it to the exit at once). While held it is drawn lowered by
-/// a depth growing at [`SINK_SPEED_M_S`] from 0, and hidden once its top is
+/// a nominal travel growing at [`SINK_SPEED_M_S`] from 0, and hidden once its top is
 /// [`HIDE_CLEARANCE_M`] below the hole floor; when released it is drawn
-/// where the snapshot has it, at once. The drawn `x` and `y` are always the
-/// snapshot's: a ball is never drawn between two places it was published
-/// at. No allocation per frame.
+/// where the snapshot has it, at once. Only a witnessed capture rolls from the
+/// mouth to the axis of the cup. No allocation per frame.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct HoleTracker {
     states: Vec<HoleState>,
+    previous: Vec<BallState>,
     last_tick: Option<u64>,
 }
 
@@ -1041,6 +1103,7 @@ impl HoleTracker {
     pub fn new(holes: usize) -> HoleTracker {
         HoleTracker {
             states: vec![HoleState::default(); holes],
+            previous: Vec::with_capacity(MAX_BALLS),
             last_tick: None,
         }
     }
@@ -1085,11 +1148,11 @@ impl HoleTracker {
                 let v = b.velocity_m_s;
                 (v[0] * v[0] + v[1] * v[1] + v[2] * v[2]).sqrt()
             };
-            let kept = s.held.and_then(|prev| {
+            let kept = s.held.and_then(|(prev, profile)| {
                 balls.iter().position(|b| {
                     let p = b.position_m;
                     let d = (0..3).map(|k| (p[k] - prev[k]).powi(2)).sum::<f32>().sqrt();
-                    d <= HOLE_HYSTERESIS_M && in_zone(b, HOLE_HYSTERESIS_M)
+                    b.profile == profile && d <= HOLE_HYSTERESIS_M && in_zone(b, HOLE_HYSTERESIS_M)
                 })
             });
             let held = if kept.is_some() {
@@ -1097,18 +1160,27 @@ impl HoleTracker {
                 kept
             } else {
                 s.sink_m = 0.0;
-                balls
+                let found = balls
                     .iter()
-                    .position(|b| in_zone(b, 0.0) && speed(b) <= HELD_SPEED_M_S)
+                    .position(|b| in_zone(b, 0.0) && speed(b) <= HELD_SPEED_M_S);
+                s.lip = found.and_then(|i| {
+                    entry_lip(h, &balls[i], &self.previous, dt, radius_of(&balls[i]))
+                });
+                found
             };
-            s.held = held.map(|i| balls[i].position_m);
+            s.held = held.map(|i| (balls[i].position_m, balls[i].profile));
             if let Some(i) = held {
                 let p = balls[i].position_m;
                 let r = radius_of(&balls[i]);
                 // Hidden once the ball's top is below the hole floor.
-                let hide = (p[2] + r) - (h.floor_m[2] - HIDE_CLEARANCE_M);
-                out[i] = (s.sink_m < hide).then_some([p[0], p[1], p[2] - s.sink_m]);
+                let at = s.pose(p, r);
+                out[i] = (at[2] + r > h.floor_m[2] - HIDE_CLEARANCE_M).then_some(at);
             }
+        }
+        if !holes.is_empty() {
+            self.previous.clear();
+            self.previous
+                .extend_from_slice(&balls[..balls.len().min(MAX_BALLS)]);
         }
     }
 }
@@ -1856,6 +1928,56 @@ mod tests {
         out
     }
 
+    #[test]
+    fn req_vis_007_witnessed_capture_rolls_around_lip_then_hides() {
+        let mut t = HoleTracker::new(1);
+        let approach = ball([0.2428, 0.6, R], [0.25, 0., 0.]);
+        let pin = ball(HOLD, [0.; 3]);
+        assert_eq!(
+            drawn(&mut t, 100, &[approach])[0],
+            Some(approach.position_m)
+        );
+        let mut last = approach.position_m;
+        for tick in 101..=165 {
+            let Some([x, y, z]) = drawn(&mut t, tick, &[pin])[0] else {
+                assert!(tick > 150 && last[2] < -R);
+                return;
+            };
+            // A 14mm one-tick jump would put the centre on the axis immediately.
+            assert!((x - last[0]).hypot(z - last[2]) < 0.0007);
+            assert!(x >= last[0] && x <= HOLD[0] && y == HOLD[1] && z <= last[2]);
+            let wall_gap = x - (HOLD[0] - HOLE.radius_m);
+            assert!(wall_gap.hypot(z.max(0.)) + 1e-6 >= R);
+            last = [x, y, z];
+        }
+        panic!("capture did not finish sinking");
+    }
+
+    #[test]
+    fn req_vis_007_no_lip_history_on_missing_or_ambiguous_ball() {
+        let mut t = HoleTracker::new(1);
+        let approach = ball([0.234, 0.6, R], [1., 0., 0.]);
+        let pin = ball(HOLD, [0.; 3]);
+        let exit = ball([0.35, 0.8, R], [0.2, 0.6, 0.]);
+        drawn(&mut t, 100, &[approach]);
+        let first = drawn(&mut t, 116, &[pin])[0].unwrap();
+        assert!((first[0] - 0.243).abs() < 1e-6);
+        assert_eq!(drawn(&mut t, 117, &[exit])[0], Some(exit.position_m));
+        drawn(&mut t, 200, &[approach]);
+        drawn(&mut t, 205, &[]);
+        assert_eq!(drawn(&mut t, 216, &[pin])[0], Some(HOLD));
+        drawn(&mut t, 300, &[approach]);
+        assert_eq!(drawn(&mut t, 10, &[pin])[0], Some(HOLD));
+        drawn(&mut t, 20, &[approach, approach]);
+        assert_eq!(drawn(&mut t, 36, &[pin])[0], Some(HOLD));
+        drawn(&mut t, 40, &[approach]);
+        let mut replacement = pin;
+        replacement.profile = pin_core::ProfileId(1);
+        assert_eq!(drawn(&mut t, 56, &[replacement])[0], Some(HOLD));
+        drawn(&mut t, 60, &[approach]);
+        assert_eq!(drawn(&mut t, 120, &[pin])[0], Some(HOLD));
+    }
+
     /// REQ-VIS-007: a held ball sinks, is hidden below the playfield while
     /// held, and is drawn at the exit at once on eject; a ball rolling
     /// over the hole is drawn where it is.
@@ -2004,7 +2126,8 @@ mod tests {
             }
         }
 
-        /// REQ-VIS-007: over random capture / eject sequences a ball is
+        /// REQ-VIS-007: over random capture / eject sequences without
+        /// an inward crossing of the mouth a ball is
         /// drawn at its published `x`, `y` always; lowered or hidden only
         /// while held; at its published position at once otherwise; and its
         /// drawn height never rises while it stays held.
