@@ -15,6 +15,7 @@ pub(in super::super) mod period;
 mod rails;
 mod returns;
 mod toys;
+mod trough;
 pub(in super::super) mod well;
 
 type Point = [f32; 3];
@@ -292,7 +293,7 @@ impl Kit {
                 }
             }
         }
-        self.block(BLACK, [257., 30., 35.], [122., 56., 5.]);
+        self.centre_return(model);
         self.block(STEEL, [257., 57., 40.], [122., 4., 2.]);
         for i in -4..=4 {
             let x = 257. + i as f32 * 11.;

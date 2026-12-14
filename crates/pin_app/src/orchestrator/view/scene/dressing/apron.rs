@@ -52,7 +52,11 @@ pub(in super::super) fn mount(
         .iter()
         .any(|s| s.id == "scenery_feature_lab");
     let custom = SLOTS.map(|(key, _)| geometry.is_some_and(|g| g.art.contains_key(key)));
-    place(lo, hi, xl_lane, slots, custom, meshes);
+    let tray_return = matches!(
+        checked.table.manifest.meta.id.as_str(),
+        "greybox" | "penny_fair" | "bell_garden" | "solar_relay" | "night_post" | "deep_current"
+    );
+    place(lo, hi, xl_lane, slots, custom, tray_return, meshes);
 }
 
 fn place(
@@ -61,6 +65,7 @@ fn place(
     xl_lane: bool,
     slots: [Option<usize>; 2],
     custom: [bool; 2],
+    tray_return: bool,
     out: &mut Vec<VisualMesh>,
 ) {
     let [x, y, z] = lo.map(|v| v * 1000.);
@@ -77,6 +82,10 @@ fn place(
     } else {
         [99., width / scale - 129.]
     };
+    if tray_return && (width - 514.).abs() < 0.1 && scale == 1. && slots.iter().all(Option::is_some)
+    {
+        kit.tray_return();
+    }
     let mut cards = Vec::new();
     for (index, image) in slots.into_iter().enumerate() {
         let Some(image) = image else { continue };
@@ -276,6 +285,7 @@ mod tests {
                     xl,
                     [Some(0), Some(1)],
                     [custom; 2],
+                    true,
                     &mut meshes,
                 );
                 assert_eq!(meshes.len(), 4);
