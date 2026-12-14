@@ -18733,3 +18733,21 @@ images. Under D8 the release dry run tests the benchmark scripts with fixed inpu
 Hardware measurements remain in the human queue. The standalone browser tooling
 uses the built site locally and stays outside the shipped page and its download
 budget. No new browser engine build is needed for the script tests.
+
+## #465 — Check Metal timestamp markers before measurement
+
+**Decision.** Test the benchmark's actual marker scheme on macOS Metal when the
+device advertises timestamp queries and a usable period. Require 32 valid pairs
+around scratch buffer clears before enabling GPU timing for the entire run.
+If a preflight pair fails validation, retain the host measurements and mark
+GPU and reflection timings unavailable. Abort on a failed readback, device
+loss or an invalid pair in a measured pass.
+
+**Rationale.** At 8e2cdca9 Metal reported a positive period, but the first Low
+pass produced an invalid pair at both requested sizes. The feature flag and
+period alone cannot establish that the marker scheme works. Selecting the
+timing source before recording keeps all repeats and presets comparable.
+
+**Alternatives.** Disabling timestamps on all Metal devices would discard
+usable data. Dropping invalid samples or substituting zeros would distort
+percentiles and counts of frames over budget.

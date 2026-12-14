@@ -175,6 +175,37 @@ class Benchmark(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.summary()
 
+    def test_macos_metal_host_only_report_and_partial_counters(self):
+        self.args.platform, self.args.backend, self.args.adapter = "macos", "metal", "Apple"
+        self.device.update(sdl="cocoa", backend="Metal", adapter="Apple Synthetic",
+                           kind="IntegratedGpu", pixel_density=2, scale=2,
+                           desktop_pixels="3840x2160", window_units="32x32")
+        measured = self.summary()
+        self.assertTrue(measured["gpu_timestamps"])
+        file = self.path / "Medium-1.csv"
+        valid = file.read_text()
+        for pair in (",3000000", "10000000,", ","):
+            file.write_text(valid.replace("10000000,3000000", pair, 1))
+            with self.subTest(pair=pair), self.assertRaises(ValueError):
+                self.summary()
+        file.write_text(valid)
+        for file in self.path.glob("*.csv"):
+            header, *rows = file.read_text().splitlines()
+            file.write_text("\n".join([header] + [row.rsplit(",", 2)[0] + ",," for row in rows]))
+        host = self.summary(period_ns="unavailable")
+        self.assertFalse(host["gpu_timestamps"])
+        self.assertIsNone(host["high_over_low_gpu_p50"])
+        for preset in bench["PRESETS"]:
+            for i, frame in enumerate(host["repeats"][preset]):
+                original = measured["repeats"][preset][i]
+                self.assertIsNone(frame["gpu_ms"])
+                self.assertIsNone(frame["probe_ms"])
+                for key in ("frames", "duration_s", "mean_fps", "present_interval_ms",
+                            "acquire_ms", "encode_submit_ms", "present_call_ms"):
+                    self.assertEqual(frame[key], original[key])
+                for rate, budget in original["budgets_hz"].items():
+                    self.assertEqual(frame["budgets_hz"][rate], dict(budget, gpu_over=None))
+
     def test_rejects_missing_extra_duplicate_or_partial_evidence(self):
         file = self.path / "Medium-1.csv"
         valid = file.read_text()

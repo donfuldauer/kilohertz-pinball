@@ -101,6 +101,14 @@ and can detect accidental changes. They do not authenticate a remote result.
   through the first sampled tick at or after 16900. Compare the ball edges,
   shadows, reflections, deck visibility and display text at native size.
 
+On macOS, when Metal advertises timestamp queries with a positive, finite
+period, the runner first checks 32 timestamp pairs outside the timed passes.
+Each pair brackets a 4 MiB scratch buffer clear using the same markers as the
+benchmark. If any pair is unusable, the runner logs a diagnostic and selects
+host-only reporting before writing device metadata. A valid preflight keeps
+GPU timing enabled. Invalid pairs during measurement, readback failures and
+device loss still stop the run. Windows still requires GPU counters.
+
 On Linux and macOS a device without timestamp queries can still produce a
 host timing report. In that case `period_ns` is `unavailable`, both GPU CSV
 columns are blank, `gpu_timestamps` is false and the JSON GPU percentiles,
