@@ -379,11 +379,27 @@ mod tests {
         let f = fixtures(0., 2.);
         let again = fixtures(0., 2.);
         assert_eq!(f.dark, again.dark);
-        for mesh in [&f.dark, &f.leather, &f.brass, &f.walnut, &f.cyan, &f.amber] {
+        let batches = [&f.dark, &f.leather, &f.brass, &f.walnut, &f.cyan, &f.amber];
+        let vertices: usize = batches.iter().map(|m| m.positions.len()).sum();
+        let triangles: usize = batches.iter().map(|m| m.indices.len() / 3).sum();
+        assert!(
+            vertices <= 11_000 && triangles <= 9_000,
+            "{vertices} vertices, {triangles} triangles"
+        );
+        for mesh in batches {
+            assert_eq!(mesh.positions.len(), mesh.normals.len());
+            assert!(
+                mesh.normals
+                    .iter()
+                    .all(|n| (n.iter().map(|t| t * t).sum::<f32>() - 1.).abs() < 1e-4)
+            );
             assert!(
                 mesh.positions
                     .iter()
-                    .all(|p| p[2] >= 0. && p[1] <= 2. && (p[0].abs() > 1. || p[1] > 1.8))
+                    .all(|p| (0.0..=ROOM_WALL_HEIGHT_M).contains(&p[2])
+                        && p[0].abs() <= ROOM_FLOOR_SIZE_M * 0.5
+                        && (-1.1..=2.).contains(&p[1])
+                        && (p[0].abs() > 1. || p[1] > 1.8))
             );
             assert!(
                 mesh.indices

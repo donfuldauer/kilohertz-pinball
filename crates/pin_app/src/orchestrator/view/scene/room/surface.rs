@@ -64,40 +64,47 @@ struct Contacts {
 
 impl Contacts {
     fn new(visuals: &TableVisuals, room: &RoomGeometry) -> Self {
-        let mut feet = Vec::new();
-        if visuals.parts.generated_cabinet
-            && let (Some(g), Some(model)) = (&visuals.cabinet_geometry, visuals.room_from_cabinet())
+        let feet = if visuals.parts.generated_cabinet
+            && let Some(g) = &visuals.cabinet_geometry
         {
-            // Use the dressed levelers where fitted. The four authored
-            // contact patches otherwise follow the transformed stock GLB.
-            for m in visuals
-                .cabinet_meshes
-                .iter()
-                .filter(|m| m.name.ends_with(".leveler"))
-                .take(4)
-            {
-                let fitted = legs::finish(m, g);
-                let mesh = fitted.as_ref().unwrap_or(m);
-                let transform = mul(&model, &mesh.model);
-                let mut lo = [f32::INFINITY; 2];
-                let mut hi = [f32::NEG_INFINITY; 2];
-                for p in &mesh.positions {
-                    let [x, y, z] = transform_point(&transform, *p);
-                    if z.abs() < 0.012 {
-                        lo = [lo[0].min(x), lo[1].min(y)];
-                        hi = [hi[0].max(x), hi[1].max(y)];
-                    }
-                }
-                if lo[0].is_finite() {
-                    feet.push([(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5]);
-                }
-            }
-        }
+            Self::levelers(&visuals.cabinet_meshes, g)
+        } else {
+            Vec::new()
+        };
         Self {
             wall: room.wall.positions[0][1] - 0.085,
             centre: (room.wall.positions[0][0] + room.wall.positions[1][0]) * 0.5,
             feet,
         }
+    }
+
+    fn levelers(meshes: &[VisualMesh], g: &CabinetGeometry) -> Vec<[f32; 2]> {
+        let model = cabinet::room_from_cabinet(g);
+        let mut feet = Vec::new();
+        // Use the dressed levelers where fitted. The four authored
+        // contact patches otherwise follow the transformed stock GLB.
+        for m in meshes
+            .iter()
+            .filter(|m| m.name.ends_with(".leveler"))
+            .take(4)
+        {
+            let fitted = legs::finish(m, g);
+            let mesh = fitted.as_ref().unwrap_or(m);
+            let transform = mul(&model, &mesh.model);
+            let mut lo = [f32::INFINITY; 2];
+            let mut hi = [f32::NEG_INFINITY; 2];
+            for p in &mesh.positions {
+                let [x, y, z] = transform_point(&transform, *p);
+                if z.abs() < 0.012 {
+                    lo = [lo[0].min(x), lo[1].min(y)];
+                    hi = [hi[0].max(x), hi[1].max(y)];
+                }
+            }
+            if lo[0].is_finite() {
+                feet.push([(lo[0] + hi[0]) * 0.5, (lo[1] + hi[1]) * 0.5]);
+            }
+        }
+        feet
     }
 
     // Projected solid-angle approximations for the nearest edges of
@@ -197,4 +204,71 @@ pub(in super::super) fn finish(
         id,
         material,
     ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::orchestrator::table::load_glb_bytes;
+    use pin_core::schema::cabinet::preset_ids;
+
+    #[test]
+    fn req_vis_004_ambient_contact_follows_each_fitted_leveler() {
+        for id in preset_ids() {
+            let g = CabinetGeometry::preset(id).unwrap();
+            let glb = pin_tablegen::cabinet::generate_cabinet(&g).unwrap().glb;
+            let scene = load_glb_bytes("cabinet.glb", &glb).unwrap();
+            let meshes = cabinet::cabinet_meshes(
+                &scene,
+                &g,
+                &|_| Err("no art".into()),
+                &mut Vec::new(),
+                &mut Vec::new(),
+            );
+            let contacts = Contacts {
+                wall: 2.7,
+                centre: 0.,
+                feet: Contacts::levelers(&meshes, &g),
+            };
+            assert_eq!(contacts.feet.len(), 4, "{id}");
+            for &[x, y] in &contacts.feet {
+                assert!(x.abs() > 0.15 && x.abs() < 0.5);
+                let falloff = [0., 0.02, 0.05, 0.10, 0.22].map(|d| contacts.visibility(x + d, y));
+                assert!(falloff[0] < 0.15 && falloff[4] > 0.85, "{id} {falloff:?}");
+                assert!(falloff.windows(2).all(|v| v[1] > v[0]));
+            }
+            assert!(contacts.visibility(BENCH - 0.32, 1.) < contacts.visibility(BENCH - 0.42, 1.));
+            assert!(contacts.visibility(1., 2.69) < contacts.visibility(1., 2.43));
+        }
+    }
+
+    #[test]
+    fn req_vis_005_floor_is_directional_tileable_and_fits_low() {
+        for quality in RenderQuality::ALL {
+            assert!(SIDE <= quality.settings().texture_cap);
+        }
+        let mut along = 0u64;
+        let mut across = 0u64;
+        let mut seam = 0u64;
+        let mut r = [255, 0];
+        for x in 0..SIDE {
+            for y in 0..SIDE {
+                let (pixel, rough) = walnut(x, y);
+                let dx = pixel[0].abs_diff(walnut((x + 1) % SIDE, y).0[0]);
+                let dy = pixel[0].abs_diff(walnut(x, (y + 1) % SIDE).0[0]);
+                along += u64::from(dy);
+                across += u64::from(dx);
+                if y + 1 == SIDE {
+                    seam += u64::from(dy);
+                }
+                r = [r[0].min(rough), r[1].max(rough)];
+            }
+        }
+        assert!(r[0] >= 160 && r[1] - r[0] >= 32);
+        assert!(along * 3 < across && along > 0);
+        assert!(
+            seam * u64::from(SIDE) < 2 * along,
+            "horizontal tile edge visible"
+        );
+    }
 }
