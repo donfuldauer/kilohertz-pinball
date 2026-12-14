@@ -18827,3 +18827,28 @@ must make the actual cost to start clear.
 and repeated layouts. A separate text panel for the reading view could drift
 from the print on the machine. Both views use the same artwork so players
 can inspect exactly what they saw through the glass.
+
+## #492 KP-202 — Reserve guest memory and tables at load
+
+**Decision.** Reserve the backing for each wasmi memory and table during
+instantiation. Each reservation uses the smaller of the declared maximum
+and the store limit, rounding the memory budget down to whole pages.
+At production limits one instance needs at most 2 MiB of linear memory
+and four tables of 65,536 four-byte references each, 3 MiB combined
+excluding allocator metadata and the existing interpreter stacks. Smaller
+declared maxima reduce that bound. The guest still sees its declared
+initial sizes and must pay for each successful growth.
+
+**Rationale.** A store size limit permits growth but does not reserve
+storage. The #492 regression on unpatched wasmi 2.0.3 counted one allocation
+in initialization, six while growing a table on switch edges and five while
+growing memory on ticks. Reserving at load removes those allocations from
+the 1 kHz thread (R4). The same guest checks previous sizes, zero-filled
+pages, retained data, callable new entries and failure at the limits on
+wasmi and Wasmtime (R3). See `third_party/wasmi_core/KHZ_PATCHES.md`.
+
+**Alternatives.** Pre-growing guest resources would change size queries,
+bounds and previous-size results. Rejecting growth would break valid games.
+The pinned API supports static host memory but has no paired reservation
+API for guest-defined memories and tables. A small patch to the storage
+constructors keeps the original growth and fuel paths.
