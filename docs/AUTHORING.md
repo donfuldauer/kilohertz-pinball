@@ -192,6 +192,13 @@ is compiled; a module over any limit is a load error naming the limit.
 
 ## Bundles
 
+Build the table before packing it. Put `table.toml`, the rules and the generated
+assets at the archive root with their relative paths intact. Desktop can open
+the resulting directory or archive with `pin_app --table <path>`. On the web,
+choose **Load bundle** or drop a single ZIP archive (`.pinbundle` or `.zip`)
+of at most 32 MiB. Unpack a distribution archive first and select the table
+inside. The player does not need the build scripts.
+
 - **One zip, nothing around it.** A bundle zip must end with its end-of-central-
   directory record: trailing bytes after it are refused, and an archive with
   prepended data (a self-extractor) is not a bundle and is refused. The check
@@ -460,6 +467,20 @@ A positive `duration_ms` returns to the score view at expiry or wraps if `repeat
 Zero duration keeps the scene until replaced. Changing a scene does not change the physical
 panel chosen in `backglass.toml`.
 
+### Check the timing in play
+
+For a worked example, open [Sky Deck’s Night Overdrive scene](../tables/sky_deck/display/scene_night_overdrive.toml).
+Its clock starts when the rules show the scene. The mode clip and `sfx_mode`
+start together. At 360 ms the score appears and `sfx_pass` starts on a second
+track. At 1460 ms `sfx_award` uses the first track. Check these offsets only
+while this scene remains active. Compare the requested cues with the first
+presented frame and the audio output. Note the frame and audio buffer intervals.
+
+For your own scene, try an early interruption and a retrigger. Confirm that
+the expected tracks stop or persist, the new scene starts at zero and the
+live score stays current. Pause midway and resume. On the web, also hide and
+restore the tab. Finally switch tables and listen for any leftover audio.
+
 ### Hardware behavior
 
 | `--hardware` | Timed audio | Scene presentation | Default import |
@@ -658,9 +679,19 @@ to layer 1, allowing clearance over the entire bat sweep and ball path.
 
 Use a gated passage into a `[[layer_transitions]]` zone. Place the zone inside
 the gate so a ball rolling across the window cannot change floors. Hand off GI
-and objective lamps at the descent switch. A lower `vuk` with `exit_layer = 0`
-and an `exit_offset` reaching above the window returns the captured ball when
-its coil pulses. Restore the upper lights on return. Check from player and side
-views that the ball clears the gate, drops onto the lower floor, responds to
-both bats and returns through the lift. Track the same ball handle through
-each transfer and verify simultaneous upper and lower shots remain isolated.
+and objective lamps at the descent switch.
+
+For a visible powered return, use a vertical up-kicker (`vuk`) on a nonzero
+layer. Place the cup more than its capture radius below the main surface.
+Set `exit_layer = 0`, both horizontal components of `exit_offset` to zero
+and `eject_speed_m_s` to a positive value. The cup height plus the vertical
+offset must be above zero. For example, [Deep Current’s lift](../tables/generations/deep_current/table.toml)
+starts at −132.4 mm and uses `exit_offset = [0.0, 0.0, 150.0]`, placing the
+exit at +17.6 mm. Keep the vertical path clear and restore the upper lights
+on return.
+
+Use [Deep Current’s input sequence](../tables/generations/deep_current/README.md)
+as a starting point. Watch the gate, descent, lower flippers, cup and powered
+rise from the player and side views. Track the same ball handle through each
+transfer. Repeat with the gate closed and verify that the ball stays on top.
+Simultaneous shots on opposite sides of the sealed window must remain isolated.
