@@ -47,9 +47,8 @@
 //! A ball at rest (< 0.05 m/s) in a footprint is captured until it leaves
 //! the footprint (its eject). A tick where a ball moves farther than one
 //! tick of travel (`max(|v0|, |v1|)·dt + 2 mm`) is a jump; a jump of a
-//! captured ball that neither starts nor ends inside a footprint is a
-//! held-ball jump (drawn jumping across the table) and fails the
-//! criterion. Visible jumps of free balls are counted for the report only.
+//! captured ball leaving the footprint must land at its authored exit on
+//! the correct layer. Visible jumps of free balls remain report-only.
 
 use super::Shipped;
 use super::geom::*;
@@ -108,7 +107,7 @@ pub struct Metrics {
     pub undrawn_examples: Vec<String>,
     /// Up to 6 over-1-mm flipper-contact examples.
     pub flipper_examples: Vec<String>,
-    /// Up to 6 visible-jump examples.
+    /// Up to 6 visible or held-ball jump examples.
     pub jump_examples: Vec<String>,
     /// Captures (a ball came to rest inside a capture footprint).
     pub captures: u64,
@@ -119,7 +118,7 @@ pub struct Metrics {
     /// Jumps drawn on the playfield (neither end inside a footprint), at
     /// any time (information only).
     pub visible_jumps: u64,
-    /// Visible jumps of a captured ball between its capture and its eject
+    /// Impossible departures from a capture footprint
     /// (REQ-VIS-007: must be 0).
     pub held_jumps: u64,
     /// Bounce distance samples (m), for the pilot statistics.
@@ -449,7 +448,7 @@ pub fn play_game(
 }
 
 #[allow(clippy::too_many_arguments)]
-fn held_check(
+pub(crate) fn held_check(
     g: &TableGeom,
     h: BallHandle,
     b0: &BallState,
@@ -467,23 +466,37 @@ fn held_check(
     let held = held_since.is_some();
     if dist(p0, p1) > travel {
         m.jumps += 1;
-        if h0.is_none() && h1.is_none() {
+        let visible = h0.is_none() && h1.is_none();
+        if visible {
             m.visible_jumps += 1;
-            if held {
-                m.held_jumps += 1;
-            }
-            if m.jump_examples.len() < 6 {
-                m.jump_examples.push(format!(
-                    "visible jump{} {:.1} mm at tick {}: {:?} -> {:?} mm (layer {} -> {})",
-                    if held { " of a held ball" } else { "" },
-                    dist(p0, p1) * 1e3,
-                    s1.tick,
-                    p0.map(|x| (x * 1e3).round()),
-                    p1.map(|x| (x * 1e3).round()),
-                    b0.layer,
-                    b1.layer
-                ));
-            }
+        }
+        // Judge the departure before clearing the hold. The shipped VUKs
+        // explicitly declare their exit in mm. Allow the documented ±3 mm
+        // lateral scatter plus the same one-tick travel as for a free ball.
+        let missed_exit = held
+            && h1 != h0
+            && !h0.is_some_and(|i| {
+                let mech = &g.manifest.mechs[i];
+                mech.exit_layer == Some(b1.layer)
+                    && mech.exit_offset.is_some_and(|offset| {
+                        let exit = add(g.mechs[i].position_m, scale(v(offset), 1e-3));
+                        dist(p1, exit) <= 0.003 + travel
+                    })
+            });
+        if missed_exit {
+            m.held_jumps += 1;
+        }
+        if (visible || missed_exit) && m.jump_examples.len() < 6 {
+            m.jump_examples.push(format!(
+                "{} jump {:.1} mm at tick {}: {:?} -> {:?} mm (layer {} -> {})",
+                if missed_exit { "held-ball" } else { "visible" },
+                dist(p0, p1) * 1e3,
+                s1.tick,
+                p0.map(|x| (x * 1e3).round()),
+                p1.map(|x| (x * 1e3).round()),
+                b0.layer,
+                b1.layer
+            ));
         }
     }
     match (held, h1) {

@@ -24,8 +24,8 @@
 //!   0 % over 1 mm. The rendered bat is checked in `spec_kp027_slots_gpu`.
 //! * **Item 5 (acceptance criterion 2, REQ-VIS-007).** No tick between a
 //!   capture (a ball at rest inside a VUK / scoop capture footprint) and
-//!   its eject moves the ball farther than one tick of travel with both
-//!   ends outside a footprint (drawn jumping across the table). The hidden
+//!   its eject moves the ball farther than one tick of travel out of the
+//!   footprint except to the declared exit and layer. The hidden
 //!   ball pixels are checked in `spec_kp027_balls_gpu`.
 //! * **Minimum counts:** at least [`MIN_BOUNCES_PER_GAME`] bounces and
 //!   [`MIN_FLIPPER_CONTACTS_PER_GAME`] flipper contacts per game on every
@@ -74,6 +74,74 @@ fn report(t: Shipped, m: &Metrics) {
     {
         println!("[kp027] {}:   {e}", t.dir_name());
     }
+}
+
+/// REQ-VIS-007: the grey-box scoop exits on the upper deck. The same
+/// transition to an arbitrary point or the wrong layer must fail.
+#[test]
+fn req_vis_007_held_departure_controls() {
+    use pin_core::snapshot::BallState;
+    use pin_sim::{SimConfig, Simulation};
+    on_big_stack(|| {
+        let t = Shipped::Greybox;
+        let g = TableGeom::of(t);
+        let mut sim = Simulation::load(t.bundle(), SimConfig::default()).unwrap();
+        let held = BallState {
+            position_m: [0.110, 0.800, 0.0135],
+            ..BallState::default()
+        };
+        let h = sim
+            .spawn_ball("standard_steel", held.position_m, [0.0; 3])
+            .unwrap();
+        let exit = BallState {
+            position_m: [0.377, 0.960, 0.065], // 2 mm lateral scatter
+            velocity_m_s: [0.0, -0.1, 0.2],
+            layer: 1,
+            ..held
+        };
+        let teleport = BallState {
+            position_m: [0.300, 0.250, 0.0135],
+            ..exit
+        };
+        for (departure, expected) in [
+            (exit, 0),
+            (BallState { layer: 0, ..exit }, 1),
+            (teleport, 1),
+        ] {
+            let mut m = Metrics::default();
+            let mut captured = Vec::new();
+            let mut snap = *sim.snapshot();
+            for (a, b) in [
+                (&held, &held),
+                (&held, &departure),
+                (
+                    &departure,
+                    &BallState {
+                        position_m: [0.170, 0.340, 0.0135],
+                        ..exit
+                    },
+                ),
+            ] {
+                snap.tick += 1;
+                games::held_check(
+                    g,
+                    h,
+                    a,
+                    b,
+                    &snap,
+                    &Default::default(),
+                    &mut captured,
+                    &mut m,
+                    &mut games::Keep::default(),
+                );
+            }
+            assert_eq!(m.ejects, 1);
+            assert_eq!(m.held_jumps, expected);
+            assert_eq!(m.visible_jumps, 1);
+            assert_eq!(m.captures, 1);
+            assert!(captured.is_empty());
+        }
+    });
 }
 
 /// Items 1, 2 and 5 on one table.
