@@ -18,6 +18,49 @@ mod support;
 use pin_web::headless::{RecordingKind, TickDigest, replay};
 use support::*;
 
+/// REQ-WEB-002. A generator edit can change the bundle hash without
+/// touching the table. Equal-length edits must invalidate the cached kit.
+#[test]
+fn req_web_002_bundle_stamp_tracks_generator_inputs() {
+    let root = scratch("stamp");
+    let write = |path: &str, data: &str| {
+        let file = root.join(path);
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(file, data).unwrap();
+    };
+    for dependency in GENERATOR_CRATES {
+        write(&format!("crates/{dependency}/Cargo.toml"), "a");
+        write(&format!("crates/{dependency}/src/lib.rs"), "a");
+    }
+    let inputs = [
+        "Cargo.toml",
+        "Cargo.lock",
+        "physics_defaults.toml",
+        "tables/demo/build.sh",
+        "tables/demo/table.toml",
+        "crates/pin_assetgen/src/art/cabinet/cards.rs",
+        "crates/pin_tablegen/src/layout/mod.rs",
+        "crates/pin_core/data/materials.toml",
+        "crates/pin_physics/src/lib.rs",
+        "crates/pin_assets/Cargo.toml",
+    ];
+    for path in inputs {
+        write(path, "a");
+    }
+    let stamp = || bundle_stamp(&root, "demo");
+    let original = stamp();
+    for path in inputs {
+        write(path, "b");
+        assert_ne!(stamp(), original, "stale cache after editing {path}");
+        write(path, "a");
+        assert_eq!(stamp(), original);
+    }
+    write("tables/another/table.toml", "b");
+    write("crates/pin_assetgen/tests/kit.rs", "b");
+    assert_eq!(stamp(), original);
+    std::fs::remove_dir_all(root).unwrap();
+}
+
 /// REQ-WEB-002. Equal replay hashes alone cannot detect missing textures,
 /// cabinet metadata or artwork generated without the playfield layout.
 /// Compare the browser fixtures with the shipping build.sh output.
