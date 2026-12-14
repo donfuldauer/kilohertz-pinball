@@ -590,6 +590,25 @@ fn kp115_impl_req_view_002_translite_orientation() {
     save(&img, "translite_orientation");
 }
 
+/// REQ-VIS-004: probe faces sample the backbox before the main pass.
+/// Verify ordering even on GPUs where the ball's small reflection
+/// rounds to the same byte with a stale display.
+#[test]
+fn probes_see_the_current_backbox_before_the_main_pass() {
+    let (v, snap) = greybox();
+    let mut snap = *snap;
+    snap.ball_count = 1;
+    snap.balls[0].position_m = [0.25, 0.48, 0.0135];
+    let mut r = renderer(v, (96, 54), TableRenderOptions::default());
+    assert_eq!(r.reflection_source(), "octahedral-probes");
+    for (lit, count) in [(false, 1), (true, 2)] {
+        r.set_display_content_override(Some(DisplayContent::Dmd(dmd_frame(v, lit))));
+        r.prepare_reflections(gpu(), &snap).unwrap();
+        assert_eq!(r.backbox_redraw_counts(), (1, count));
+        assert_eq!(r.update_backbox_displays(&snap), (false, false));
+    }
+}
+
 /// REQ-VIEW-002: the textures redraw only when their content changes:
 /// rendering the same snapshot again redraws neither; a lamp change of the
 /// translite's lamp redraws the translite only; a new score content

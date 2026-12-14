@@ -1984,7 +1984,8 @@ impl TableRenderer {
 
     /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
     /// the ball reflects the room, the lit inserts and the key lights):
-    /// builds the frame and captures up to
+    /// builds the frame, updates the backbox textures before sampling
+    /// them in reflections and captures up to
     /// [`PROBE_BUDGET`](pin_render::reflections::PROBE_BUDGET) probes,
     /// submitting that GPU work on `ctx`'s queue. The next playfield frame
     /// of the same snapshot ([`encode`](Self::encode),
@@ -2025,6 +2026,13 @@ impl TableRenderer {
     ) -> Result<(), GpuError> {
         self.prepared = None;
         self.build_frame(snap);
+        // A textured probe is the first consumer of the in-world displays.
+        // Waiting for the main pass reflects blank textures on frame one
+        // and the preceding score or lamp state on later changes. The
+        // per-snapshot cache keeps the main pass from submitting twice.
+        if self.probes.is_some() && !self.balls.is_empty() {
+            self.update_backbox_displays(snap);
+        }
         let Some(probes) = &mut self.probes else {
             return Ok(());
         };
