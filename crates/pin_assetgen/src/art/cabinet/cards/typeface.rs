@@ -124,6 +124,26 @@ pub(super) fn line(
             2 * (y + h) + 2 * v * h / cap,
         ]
     };
+    // All shipped captions must stay in their own column, including
+    // the forward projection of slanted type and the extra press ink.
+    #[cfg(test)]
+    for (a, b) in &pen.edges {
+        for point in [a, b] {
+            let [u, v] = transform(*point);
+            assert!(
+                u >= 2 * (x - 1) && u + 2 * pressure <= 2 * (x + w + 1),
+                "{text}: ink x={} outside {x}..{}",
+                u / 2,
+                x + w
+            );
+            assert!(
+                (48..=750).contains(&v)
+                    && u > 48
+                    && u + 2 * pressure < 2 * i64::from(img.width) - 48,
+                "{text}: ink on frame"
+            );
+        }
+    }
     let mut rows = vec![Vec::new(); (h * 4) as usize];
     let top = y - h / 2;
     for (a, b) in pen.edges {

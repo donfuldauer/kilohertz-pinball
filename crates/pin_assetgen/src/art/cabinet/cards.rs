@@ -449,6 +449,29 @@ mod tests {
                 assert_eq!((master.width, master.height), (1028, 400));
                 let native = proof(title, motif, score, 257, 100, false).unwrap();
                 assert_eq!((native.width, native.height), (257, 100));
+                // Each row must have substantial light and dark ink in
+                // the body columns after reduction to the smallest stock
+                // width. A dark heading or a border alone cannot pass.
+                for y in [38, 55, 74] {
+                    let mut values = Vec::new();
+                    for row in y..y + 12 {
+                        let base = row * 257;
+                        for x in 107..241 {
+                            let i = 3 * (base + x);
+                            values.push(super::super::super::luma([
+                                native.data[i],
+                                native.data[i + 1],
+                                native.data[i + 2],
+                            ]));
+                        }
+                    }
+                    values.sort_unstable();
+                    let q = values.len() / 20;
+                    assert!(
+                        values[values.len() - 1 - q] - values[q] >= 100,
+                        "{title} row {y}"
+                    );
+                }
             }
         }
         assert!(edition("CUSTOM", "atomic").is_none());
