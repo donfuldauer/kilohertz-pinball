@@ -627,6 +627,12 @@ impl TableVisuals {
         {
             dressing::period::fit(kind, geometry, &mut cabinet_meshes, &mut images);
         }
+        cabinet::configure_action(
+            parts.generated_cabinet,
+            &mut cabinet_meshes,
+            checked.action,
+            &mut warnings,
+        );
         dressing::well::install(checked, &mut meshes, &parts.holes, &mut warnings);
         match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
             Ok(Some(motors)) => dressing::motors::attach(
@@ -814,6 +820,8 @@ struct CabinetDraw {
     texture: Option<MaterialTexturesId>,
     /// What moves it.
     part: CabinetPart,
+    /// Commanded lamp level for a rule-controlled action lens.
+    lamp: Option<usize>,
     /// Unit travel axis (room frame).
     axis: [f32; 3],
     /// Whether its mesh has the UV vertex layout (#115 KP-034: only such a
@@ -983,7 +991,7 @@ fn cabinet_draws(
         {
             material.base_color[..3].copy_from_slice(&[0.76, 0.82, 0.89]);
         }
-        if matches!(part, CabinetPart::StartButton | CabinetPart::ActionButton) {
+        if part == CabinetPart::StartButton {
             material.lamp_emissive = LIT_BUTTON_EMISSIVE;
         }
         out.push(CabinetDraw {
@@ -998,6 +1006,7 @@ fn cabinet_draws(
             },
             texture,
             part,
+            lamp: m.lamp,
             axis: transform_dir(room_from_cabinet, axis),
             uv,
         });
@@ -1880,7 +1889,11 @@ impl TableRenderer {
             if off != 0.0 {
                 d.model = translated(&d.model, c.axis, off);
             }
-            d.emission = motion.emission(c.part);
+            d.emission = if c.part == CabinetPart::ActionButton {
+                cabinet::action_emission(&mut d.material, c.lamp, snap, motion.action)
+            } else {
+                motion.emission(c.part)
+            };
             self.draws.push(d);
             self.frame_textures.push(c.texture);
         }

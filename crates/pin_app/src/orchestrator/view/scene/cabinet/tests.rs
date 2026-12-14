@@ -947,3 +947,85 @@ fn stock_action_button_faces_up_and_presses_down_on_every_bar() {
         assert!(action_mount(true, &meshes, Some(&preset(id))).is_none());
     }
 }
+
+#[test]
+fn action_cap_led_follows_named_lamp_independent_of_motion() {
+    use crate::orchestrator::table::{ActionCap, ActionLed};
+    let g = preset("modern_standard");
+    let meshes = cabinet_meshes(
+        &generated(&g),
+        &g,
+        &no_files,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    let button = meshes
+        .iter()
+        .find(|m| m.name == "cabinet.button.action")
+        .unwrap();
+    let opaque = ActionCap {
+        color: [255, 128, 0],
+        led: None,
+    };
+    let illuminated = ActionCap {
+        led: Some(ActionLed {
+            lamp: 5,
+            color: [0, 255, 0],
+            intensity: 3.,
+        }),
+        ..opaque
+    };
+    let mut snap = FrameStateSnapshot::default();
+    snap.lamps[4] = 1.;
+    for action in [None, Some(opaque), Some(illuminated)] {
+        let mut m = button.clone();
+        let mut warnings = Vec::new();
+        configure_action(true, std::slice::from_mut(&mut m), action, &mut warnings);
+        action_lens(&mut m);
+        assert!(warnings.is_empty());
+        if action.is_some() {
+            assert_eq!(m.material.base_color[0], 1.);
+            assert!((m.material.base_color[1] - 0.21586).abs() < 0.0001);
+            assert_eq!(m.material.base_color[2], 0.);
+        }
+        for pressed in [true, false] {
+            for (command, expected) in [
+                (0., 0.),
+                (0.25, 0.25),
+                (1., 1.),
+                (0., 0.),
+                (2., 1.),
+                (-1., 0.),
+                (f32::NAN, 0.),
+            ] {
+                snap.lamps[5] = command;
+                let mut mat = m.material;
+                let level = action_emission(&mut mat, m.lamp, &snap, pressed);
+                if action == Some(illuminated) {
+                    assert_eq!(mat.emissive, [0., 3. * expected, 0.]);
+                    assert_eq!(level, expected);
+                    assert_eq!(mat.lamp_emissive, 0.);
+                } else {
+                    assert_eq!(mat.emissive, [0.; 3]);
+                    let lit = pressed && action.is_none();
+                    assert_eq!(
+                        level * mat.lamp_emissive,
+                        if lit { LIT_BUTTON_EMISSIVE } else { 0. }
+                    );
+                }
+            }
+        }
+    }
+    let mut custom = button.clone();
+    let mut warnings = Vec::new();
+    configure_action(
+        false,
+        std::slice::from_mut(&mut custom),
+        Some(illuminated),
+        &mut warnings,
+    );
+    assert_eq!(custom.material, button.material);
+    assert_eq!(custom.lamp, None);
+    configure_action(true, &mut [], Some(illuminated), &mut warnings);
+    assert_eq!(warnings.len(), 2);
+}

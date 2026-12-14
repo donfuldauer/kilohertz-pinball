@@ -389,6 +389,9 @@ pub(crate) fn cabinet_meshes(
         }
         let mat = m.material.and_then(|i| scene.materials.get(i));
         let (mut material, transparent) = cabinet_material(mat);
+        if m.name == "cabinet.button.action" {
+            material.lamp_emissive = LIT_BUTTON_EMISSIVE;
+        }
         let uvs = if m.uvs.len() == m.positions.len() {
             m.uvs.clone()
         } else {
@@ -671,7 +674,67 @@ pub(super) fn action_socket(m: &mut VisualMesh, mount: &Mat4) {
     m.uvs.clear();
 }
 
-/// A turned 30 mm red lens with a shallow crown, mould release groove
+/// Bind the requested cap to the existing action draw after period controls
+/// have been fitted. No new lamp, point light or draw slot is allocated.
+pub(super) fn configure_action(
+    generated: bool,
+    meshes: &mut [VisualMesh],
+    action: Option<crate::orchestrator::table::ActionCap>,
+    warnings: &mut Vec<String>,
+) {
+    let Some(m) = meshes
+        .iter_mut()
+        .find(|m| m.name == "cabinet.button.action")
+    else {
+        if action.is_some() {
+            warnings.push("action.toml: cabinet has no action button".to_owned());
+        }
+        return;
+    };
+    let Some(cap) = action else { return };
+    if !generated {
+        warnings.push("action.toml: keeping authored cabinet.glb button material".to_owned());
+        return;
+    }
+    let linear = super::super::materials::lamp_srgb_to_linear;
+    m.material.base_color[..3].copy_from_slice(&cap.color.map(linear));
+    m.material.lamp_emissive = 0.;
+    m.material.emissive = [0.; 3];
+    if let Some(led) = cap.led {
+        m.lamp = Some(led.lamp);
+        m.material.emissive = led.color.map(|c| linear(c) * led.intensity);
+    }
+}
+
+/// A configured LED reads the held snapshot directly, independent of cap
+/// travel and lens pigment. Apply its level to a copy of the full-on
+/// material each frame. Missing and non-finite levels fail dark.
+pub(super) fn action_emission(
+    material: &mut MaterialParams,
+    lamp: Option<usize>,
+    snap: &FrameStateSnapshot,
+    pressed: bool,
+) -> f32 {
+    if let Some(i) = lamp {
+        let level = snap
+            .lamps
+            .get(i)
+            .copied()
+            .filter(|v| v.is_finite())
+            .unwrap_or(0.)
+            .clamp(0., 1.);
+        for c in &mut material.emissive {
+            *c *= level;
+        }
+        level
+    } else if pressed && material.lamp_emissive > 0. {
+        1.
+    } else {
+        0.
+    }
+}
+
+/// A turned 30 mm lens with a shallow crown, mould release groove
 /// and rounded skirt. Share each ring's normals across segments so the
 /// gloss moves smoothly as the camera passes over the button.
 pub(super) fn action_lens(m: &mut VisualMesh) {
