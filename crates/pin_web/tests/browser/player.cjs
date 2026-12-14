@@ -400,6 +400,7 @@ module.exports=async (url,waitForReport)=>{
     await probe.close();
     for(const mode of ['webgpu','webgl']) {
       await require('./media.cjs')(browser,url,mode);
+      if(process.env.PIN_WEB_CAMERA_HISTORY==='1') await require('./history.cjs')(browser,url,mode);
       const page=await browser.newPage({viewport:{width:800,height:540}});
       const errors=[];
       page.on('pageerror',e=>errors.push(String(e)));
