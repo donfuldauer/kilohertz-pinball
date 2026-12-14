@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1278
-- Run-log rows: 1531
+- Decision entries: 1279
+- Run-log rows: 1533
 
 ## 2. Blocked and open items
 
@@ -1338,6 +1338,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-14: Treat apron cards as printed game instructions (#472) (docs/DECISIONS.md)
 - #492 KP-202: Reserve guest memory and tables at load (docs/DECISIONS.md)
 - 2026-12-14: Size lower deck entry openings by the allowed profiles (#495) (docs/DECISIONS.md)
+- 2026-12-14: Preserve moving ball definition under glass (#491) (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
