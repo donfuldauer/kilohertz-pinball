@@ -80,3 +80,32 @@ fn gate_a3_collects_three_soaks_and_all_117_presented_views() {
         assert!(paths.lines().any(|line| line == required));
     }
 }
+
+#[test]
+fn gate_a3_restores_only_cargo_builds_outside_fresh_evidence_directories() {
+    let docs = YamlLoader::load_from_str(&workflow_text("gate-a3.yml")).unwrap();
+    for name in ["soak", "play"] {
+        let job = &docs[0]["jobs"][name];
+        let target = job["env"]["CARGO_TARGET_DIR"].as_str().unwrap();
+        let relative = target.strip_prefix("${{ github.workspace }}/").unwrap();
+        assert_eq!(relative, "target/a3-cargo", "{name}");
+        let steps = job["steps"].as_vec().unwrap();
+        let caches = steps
+            .iter()
+            .filter(|s| {
+                s["uses"]
+                    .as_str()
+                    .is_some_and(|v| v.starts_with("Swatinem/rust-cache@"))
+            })
+            .collect::<Vec<_>>();
+        assert_eq!(caches.len(), 1, "{name}");
+        let options = &caches[0]["with"];
+        // Never fall back to the old archives containing all of target/.
+        assert_eq!(options["prefix-key"].as_str(), Some("a3-cargo-v1"));
+        assert_eq!(
+            options["workspaces"].as_str().unwrap(),
+            format!(". -> {relative}")
+        );
+        assert!(options["cache-directories"].is_badvalue());
+    }
+}
