@@ -13,6 +13,7 @@ pub(super) use occlusion::contact_shade;
 pub(in super::super) mod motors;
 pub(in super::super) mod period;
 mod rails;
+mod returns;
 mod toys;
 pub(in super::super) mod well;
 
@@ -53,6 +54,9 @@ pub(super) fn append(
     };
     let mut kit = Kit::new(paint);
     kit.apron(model);
+    if model == Model::Lab {
+        kit.lab_returns(table);
+    }
     kit.hardware(table);
     kit.ferrules(out);
     kit.orbit(model);
@@ -565,7 +569,12 @@ mod tests {
                             || (x >= width - 0.006 && z >= 0.036)
                             || (y > 1.032 && z > 0.045)
                     );
-                    assert!(!(0.104..0.235).contains(&y));
+                    // Feature Lab has a walled 130 mm XL bay outside the left pivot.
+                    let xl_hood = table.meta.id == "feature_lab"
+                        && x < 0.132
+                        && y <= 0.166
+                        && (z >= 0.084 || (x >= 0.130 && z >= 0.035));
+                    assert!(xl_hood || !(0.104..0.235).contains(&y));
                     if y < 0.100 {
                         assert!(z > 0.030);
                     }
