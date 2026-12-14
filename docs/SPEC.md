@@ -880,9 +880,14 @@ Appendix F the table-design and visual rules these requirements point to.
   card independently and table changes. A table without prints remains playable.
 - **REQ-VIEW-005** Moving cabinet parts follow the inputs: the flipper buttons press in with the
   flipper switches, the plunger rod pulls back and releases with the launch input or analog
-  plunger, and the start and action buttons light and press. On a stock lockdown bar
+  plunger, the start button lights and presses, and the action button presses.
+  On a stock lockdown bar
   the action cap moves down into its fixed bezel along cabinet −Z and returns on release.
-  The start button retains its front-panel travel.
+  The start button retains its front-panel travel. Preserve press lighting for
+  existing action buttons when `action.toml` is absent. With a configured cap,
+  travel follows the switch independently of light. An opaque cap stays unlit.
+  A built-in LED follows the named snapshot lamp, including zero, partial
+  levels and scripted pulses, on native and browser at every quality.
 
 ### 7.2 Cameras (`CAM`)
 
@@ -939,6 +944,13 @@ Appendix F the table-design and visual rules these requirements point to.
   an action button, seat its bezel on top of the lockdown bar, midway between the
   bar's front and rear edges. The face points up (cabinet +Z). Preserve explicit
   custom placements, authored cabinet models and period cabinets without this control.
+  An optional bundle-root `action.toml` configures the generated cap only. Require
+  UTF-8 within 4096 bytes, `schema_version = 1`, cap `color` and, if present,
+  a complete `[led]` table with `lamp`, `color` and `intensity`. Colors are sRGB
+  `#rrggbb`. Resolve a nonblank lamp ID of 1–128 UTF-8 bytes to a declared
+  snapshot slot at load. Multiply the normalized lamp level by a finite intensity
+  in [0, 8]. Reject invalid files and unknown keys with a file-specific diagnostic.
+  Warn when supplied for an authored cabinet model or an omitted control.
 - **REQ-CAB-002** Art on every visible surface, generated from the table's theme (title, palette,
   motif; Subphase 4.6 placeholder kit): cabinet side art (both sides), front art, backbox side
   art, inside art blades on the cabinet walls above the playfield, apron with score and
@@ -1875,8 +1887,11 @@ requires opening the images and playing the game.
    and the appropriate side view. Look for seams, depth and highlights consistent with
    the construction of the actual part. From above and from the side, compare the
    stock action button at rest, held and released. Check for one top-facing cap, a
-   stationary bezel, downward travel and illumination, a clear view of the apron
-   cards and no duplicate front-facing cap.
+   stationary bezel, downward travel, a clear view of the apron cards and no
+   duplicate front-facing cap. On Sky Deck check the unpressed cap in attract
+   (off), when the bridge is available (steady) and when Night Overdrive is
+   armed (alternating every 200 ms). Confirm that spending the opportunity
+   clears the cue. Compare with an opaque cap held down and released.
 3. In Close Playfield, trace the left ramp to the diverter. With the bridge open,
    follow the route to the raised deck and its return funnel. With the bridge closed,
    identify the rollback route. Distinguish the bat rubber, sling cover and posts, guide

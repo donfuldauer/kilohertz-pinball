@@ -276,6 +276,77 @@ Rust callers can use `pin_assetgen::generate_kit_for_layout_hd` and
 2048 pixels. Generic motifs retain this grid. Keep hand-painted assets in
 your source directory when regenerating a kit.
 
+## Action button
+
+The switch and the light are independent. Keep the ordinary action switch
+for input. To keep the original press lighting, omit `action.toml`. For an
+opaque red cap that never lights, put just these two lines in `action.toml`
+next to `table.toml` and copy the file into the root of the finished bundle.
+
+```toml
+schema_version = 1
+color = "#c21b26"
+```
+
+To add a built-in amber LED, append this section to the same file.
+
+```toml
+[led]
+lamp = "action_ready"
+color = "#ffd250"
+intensity = 2.0
+```
+
+Both colors are sRGB. The cap retains its base color with the lamp off.
+The renderer multiplies the lamp level (0 to 1) by the intensity for the
+emitted light. Use 0.0 to disable emission. Pressing the cap still moves it.
+
+Use an existing table lamp ID or declare a separate output in `table.toml`.
+Sky Deck uses the following unpositioned insert to avoid adding a light
+on the playfield. Choose an unused number on your table.
+
+```toml
+[[lamps]]
+id = "action_ready"
+number = 55
+kind = "insert"
+response = "led"
+color = "#ffd250"
+```
+
+Call a helper like this from your rules on each tick, including attract and
+game over. Pass the current simulation tick and your own state flags.
+The equivalent Wasm rules write the same levels to the same lamp.
+
+```lua
+local function show_action(tick, playing, bridge_available, overdrive_ready)
+  local level = 0
+  if playing and overdrive_ready then
+    level = (tick // 200) % 2 == 0 and 1.0 or 0.25
+  elseif playing and bridge_available then
+    level = 0.6
+  end
+  pinball.set_lamp(pinball.lamp.action_ready, level)
+end
+```
+
+In Sky Deck the pulsing cue takes priority over the steady bridge cue.
+Clear both flags when neither action is available. Returning to zero
+prevents a stale invitation after the player spends the opportunity.
+
+Native and browser table validation require UTF-8, at most 4096 bytes,
+version 1 and exactly six hexadecimal digits after each `#`. All fields
+in each supplied section are required. Unknown fields fail validation.
+Use a nonblank lamp ID of at most 128 UTF-8 bytes matching a declared lamp
+with a snapshot slot. Use a finite intensity from 0.0 through 8.0.
+For an `action.toml` lamp error, check the ID in the packaged table,
+including case. Rebuild recordings after changing the bundle.
+
+This finish applies to the generated cap, including custom positions.
+A custom `cabinet.glb` keeps its own materials. A period model that omits
+the control stays unchanged. In either case a supplied finish has no
+effect and the app warns about it.
+
 ## Front apron cards
 
 The left window holds pricing and scores. The right window holds instructions.

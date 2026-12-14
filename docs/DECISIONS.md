@@ -18785,3 +18785,23 @@ The start button and plunger still operate on the front face.
 every matching GLB node would move custom controls. Preserve those placements,
 existing cabinet data, input mappings and the ordinary action switch (D11).
 Keep the control absent on period models that omit it.
+
+## 2026-12-14 — Let the table invite an action (#472)
+
+**Decision.** A generated action cap can be opaque or contain an LED driven
+by a named lamp. Use the same optional `action.toml` in native and browser
+snapshots. Keep existing press lighting when the file is absent. Give Sky
+Deck a dedicated output to distinguish opening the bridge from starting
+Night Overdrive. Check the cue before pressing and after the action is spent.
+
+**Rationale.** A switch tells the game what the player did. A lamp can tell
+the player what is available before touching the button. Inferring readiness
+from general illumination or a switch edge would lose mode priority and
+blink timing. The existing script API and lamp snapshot carry both. This
+requires no new simulation callback, timer or input. The app resolves the
+name at load and keeps authored cabinet materials intact.
+
+**Compatibility.** Bundle bytes contribute to the replay identity. Adding
+the file changes that identity and driving a new lamp changes the recorded
+snapshot state. Regenerate the affected tapes and confirm Lua and Wasm
+agreement. Tables without the file need no data migration.
