@@ -125,7 +125,39 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
                 );
                 continue;
             }
-            assert!(m.positions.starts_with(&src.positions));
+            if matches!(m.name.as_str(), "visual:walls[5]" | "visual:walls[6]") {
+                // Only the pivot ends move, along the same guide, before
+                // the rolled edge is formed. Check all four ribbon corners.
+                let mut expected = src.positions.clone();
+                assert_eq!(expected.len(), 4);
+                let [a, b] = [expected[0], expected[1]];
+                let cut = if m.name == "visual:walls[5]" {
+                    0.0204
+                } else {
+                    0.017
+                };
+                let length = (b[0] - a[0]).hypot(b[1] - a[1]);
+                for j in [0, 3] {
+                    for k in 0..2 {
+                        expected[j][k] += cut * (b[k] - a[k]) / length;
+                    }
+                }
+                for p in &mut expected[2..] {
+                    p[2] = 0.032;
+                }
+                for (got, want) in m.positions.iter().zip(expected) {
+                    for k in 0..3 {
+                        assert!(
+                            (got[k] - want[k]).abs() < 1.0e-7,
+                            "{}: {got:?} vs {want:?}",
+                            m.name
+                        );
+                    }
+                }
+                assert!(m.positions.len() > 4);
+            } else {
+                assert!(m.positions.starts_with(&src.positions));
+            }
             if m.name.starts_with("visual:flipper:") {
                 // The tyre joins the same two edges. On the bat and
                 // pivot, only the upper fan's rim points are redirected
