@@ -171,6 +171,33 @@ impl Corner {
     }
 
     fn leveler(&self, m: &mut VisualMesh) {
+        // Hex jam nut against the rubber cup and rolled collars on the
+        // exposed screw, below the zinc-plated levelling bracket.
+        let foot = self.foot();
+        spindle(
+            m,
+            foot,
+            0.,
+            &[
+                (0.015, 0.009),
+                (0.017, 0.011),
+                (0.023, 0.011),
+                (0.025, 0.009),
+                (0.025, 0.006),
+            ],
+            6,
+        );
+        for i in 0..3 {
+            let z = 0.026 + 0.0025 * i as f32;
+            spindle(
+                m,
+                foot,
+                0.,
+                &[(z, 0.006), (z + 0.001, 0.007), (z + 0.002, 0.006)],
+                12,
+            );
+        }
+
         let h = self.ankle - self.floor;
         spindle(
             m,
@@ -224,9 +251,9 @@ pub(super) fn finish(m: &VisualMesh, g: &CabinetGeometry) -> Option<VisualMesh> 
             out.double_sided = true;
             let mut base = m.material.base_color;
             for c in &mut base[..3] {
-                *c = *c * 0.09 + 0.015;
+                *c = *c * 0.09 + 0.025;
             }
-            (base, 0.87, 0.29)
+            (base, 0.74, 0.31)
         }
         "bracket" => {
             corner.bolts(&mut out);

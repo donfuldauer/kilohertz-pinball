@@ -750,3 +750,95 @@ fn studio_steel_legs_are_grounded_and_framed_in_full_machine() {
         assert!(super::super::legs::finish(custom, &g).is_none());
     }
 }
+
+/// Project the actual added triangles onto both front openings. The added
+/// leading edges must leave the full aperture, including its outer pixels,
+/// clear head-on and from a raised, off-centre player position.
+fn openings_clear(g: &CabinetGeometry, tri: [[f32; 3]; 3]) {
+    let b = &g.backbox;
+    let z = g.floor_height_mm(0., b.front_y.into(), b.bottom_z.into()) as f32;
+    let o = &b.translite_opening;
+    let d = &b.score_display;
+    for (width, low, high) in [
+        (o.width, o.bottom, o.bottom + o.height),
+        (
+            d.width,
+            d.centre_v - d.height * 0.5,
+            d.centre_v + d.height * 0.5,
+        ),
+    ] {
+        for (side, up) in [(0., 0.), (-0.3, 0.5), (0.3, 0.5)] {
+            let projected = tri.map(|[x, y, h]| {
+                let depth = (b.front_y - y * 1000.).max(0.);
+                [x * 1000. - side * depth, h * 1000. - z - up * depth]
+            });
+            assert!(
+                projected.iter().all(|p| p[0] <= -width * 0.5)
+                    || projected.iter().all(|p| p[0] >= width * 0.5)
+                    || projected.iter().all(|p| p[1] <= low)
+                    || projected.iter().all(|p| p[1] >= high),
+                "trim crosses the {width} mm opening: {projected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stock_fittings_have_outward_faces_and_leave_live_displays_clear() {
+    use super::super::{cross, normalize, sub};
+    for id in preset_ids() {
+        let mut g = preset(id);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let mut added = 0;
+        let mut batches = 0;
+        for m in &meshes {
+            let Some(detail) = fittings::fit(m, &g) else {
+                continue;
+            };
+            assert_eq!(detail.model, m.model);
+            assert_eq!(detail.name, m.name);
+            assert_eq!(detail.positions.len(), detail.normals.len());
+            assert!(detail.uvs.is_empty() || detail.uvs.len() == detail.positions.len());
+            if m.name == "cabinet.backbox.translite" {
+                batches += 1;
+                assert_eq!(m.uvs, detail.uvs);
+                assert_eq!(m.indices, detail.indices);
+                let front = detail
+                    .positions
+                    .iter()
+                    .map(|p| p[1] * 1000.)
+                    .fold(f32::INFINITY, f32::min);
+                assert!((front - g.backbox.front_y - 3.).abs() < 0.001);
+                continue;
+            }
+            let extra = &detail.indices[m.indices.len()..];
+            assert!(!extra.is_empty() && extra.len() % 3 == 0);
+            batches += 1;
+            added += extra.len() / 3;
+            for f in extra.chunks_exact(3) {
+                let pts = [f[0], f[1], f[2]].map(|i| detail.positions[i as usize]);
+                let [a, b, c] = pts;
+                let n = cross(sub(b, a), sub(c, a));
+                assert!(n.iter().any(|v| v.abs() > 1e-12));
+                let n = normalize(n);
+                for i in f {
+                    let v = detail.normals[*i as usize];
+                    let agreement = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+                    assert!(agreement > 0.999, "{id} {} {pts:?} {agreement}", m.name);
+                }
+                openings_clear(&g, pts.map(|p| transform_point(&m.model, p)));
+            }
+        }
+        assert_eq!(batches, 9);
+        eprintln!("{id}: {added} extra stock cabinet triangles");
+        assert!(added < 12_000);
+        g.backbox.front_y -= 1.;
+        assert!(meshes.iter().all(|m| fittings::fit(m, &g).is_none()));
+    }
+}

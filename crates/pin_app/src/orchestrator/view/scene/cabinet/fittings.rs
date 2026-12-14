@@ -144,7 +144,7 @@ impl<'a> Case<'a> {
             let pitch = b.width * 0.023;
             let w = 6.5 * pitch;
             if black {
-                lip(m, [x, y + 51., z + 1.5], w * 2. + 6., 170., 6.);
+                lip(m, [x, y + 51., z + 1.5], w * 2. + 6., 161., 6.);
             } else {
                 for k in -6..=7 {
                     let center = x + (k as f32 - 0.5) * pitch;
@@ -153,16 +153,16 @@ impl<'a> Case<'a> {
                         &[
                             [-5., 3.],
                             [5., 3.],
-                            [5., 9.],
-                            [3., 11.],
-                            [-3., 11.],
-                            [-5., 9.],
+                            [5., 6.],
+                            [3., 8.],
+                            [-3., 8.],
+                            [-5., 6.],
                         ],
-                        |u, v, end| [center + u, y + if end { 53. } else { 217. }, z + v],
+                        |u, v, end| [center + u, y + if end { 53. } else { 208. }, z + v],
                     );
                 }
-                for dy in [47., 216.] {
-                    lip(m, [x, y + dy, z + 5.], 2. * w + 10., 9., 12.);
+                for dy in [47., 207.] {
+                    lip(m, [x, y + dy, z + 4.], 2. * w + 10., 9., 8.);
                 }
                 // Protective edge moulding wrapping around the end grain.
                 press(
@@ -468,10 +468,22 @@ fn rail(g: &CabinetGeometry, m: &mut VisualMesh, side: f32) {
     m.material.roughness = 0.24;
 }
 
+pub(in super::super) fn standard(g: &CabinetGeometry) -> bool {
+    preset_ids().iter().any(|id| {
+        CabinetGeometry::preset(id).is_ok_and(|p| {
+            p.backbox == g.backbox
+                && p.body == g.body
+                && p.controls == g.controls
+                && p.trim == g.trim
+        })
+    })
+}
+
 pub(in super::super) fn fit(m: &VisualMesh, g: &CabinetGeometry) -> Option<VisualMesh> {
     if !matches!(
         m.name.as_str(),
-        "cabinet.backbox.shell"
+        "cabinet.backbox.translite"
+            | "cabinet.backbox.shell"
             | "cabinet.backbox.grilles"
             | "cabinet.backbox.hinge"
             | "cabinet.backbox.translite_frame"
@@ -480,19 +492,22 @@ pub(in super::super) fn fit(m: &VisualMesh, g: &CabinetGeometry) -> Option<Visua
             | "cabinet.lockdown_bar"
             | "cabinet.plunger.rod"
     ) || m.is_textured()
-        || !preset_ids().iter().any(|id| {
-            CabinetGeometry::preset(id).is_ok_and(|p| {
-                p.backbox == g.backbox
-                    && p.body == g.body
-                    && p.controls == g.controls
-                    && p.trim == g.trim
-            })
-        })
+        || !standard(g)
     {
         return None;
     }
     let case = Case::new(g);
     let mut out = m.clone();
+    if m.name == "cabinet.backbox.translite" {
+        // Seat the sheet in a routed rebate. The original full 19 mm
+        // reveal cuts off the title from above. Keep artwork UVs intact.
+        for p in &mut out.positions {
+            p[1] -= (g.body.wall_thickness - 3.) * 0.001;
+        }
+        return Some(out);
+    }
+    // These stock metal batches have no image maps. Drop unused generator UVs.
+    out.uvs.clear();
     match m.name.as_str() {
         "cabinet.backbox.shell" => {
             case.crown(&mut out, false);

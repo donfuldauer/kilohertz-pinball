@@ -25,6 +25,15 @@ pub(super) fn finish(
         {
             detailed = rear;
         }
+        if m.name == "cabinet.backbox.hinge"
+            && visuals
+                .cabinet_meshes
+                .iter()
+                .find(|v| v.name == "cabinet.coin_door")
+                .is_some_and(|door| stock_door(door, g, visuals))
+        {
+            door_trim(&mut detailed, g);
+        }
         return Some(detailed);
     }
     match m.name.as_str() {
@@ -166,21 +175,23 @@ fn bezel(mesh: &mut VisualMesh, [x, y, z]: [f32; 3], profile: &[[f32; 3]], ink: 
             super::legs::quad(mesh, [a[i], a[j], b[j], b[i]]);
         }
     }
-    if mesh.base_color_image.is_some() {
+    if mesh.base_color_image.is_some() || mesh.emissive_image.is_some() {
         mesh.uvs.resize(mesh.positions.len(), ink);
     }
 }
 
-/// Use the stock print as a palette only. The slot surrounds stand proud
-/// of a dark plate and the coin returns sit inside projecting hoods.
-fn coin_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> Option<VisualMesh> {
+fn stock_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> bool {
     let door = &g.controls.coin_door;
-    if g.art.contains_key("img_cabinet_coin_door")
-        || !m.is_textured()
-        || door.width != 300.
-        || door.height != 330.
-        || !matches!(
-            sheet(visuals, m.base_color_image?)?,
+    let Some(hash) = m.base_color_image.and_then(|i| sheet(visuals, i)) else {
+        return false;
+    };
+    !g.art.contains_key("img_cabinet_coin_door")
+        && !g.art.contains_key("cabinet.coin_door")
+        && m.is_textured()
+        && door.width == 300.
+        && door.height == 330.
+        && matches!(
+            hash,
             0x2d5e_9760_fb41_84a7
                 | 0x518a_b7b8_0947_4904
                 | 0xa6c5_e57c_15a7_8c91
@@ -191,9 +202,116 @@ fn coin_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> Opt
                 | 0x199e_9f26_e5e0_cdef // Night Post
                 | 0x76ce_d820_3ddc_4dd2 // Deep Current
         )
-    {
+}
+
+/// The polished hinge batch also carries coin escutcheons, two-piece
+/// return cups, lock and hinge pins. Keep the slot itself recessed.
+fn door_trim(m: &mut VisualMesh, g: &CabinetGeometry) {
+    let [x, y, h] = g.controls.coin_door.centre;
+    let z = g.floor_height_mm(0., y.into(), h.into()) as f32;
+    for s in [-1., 1.] {
+        let cx = x + 64. * s;
+        let at = [cx, y, z + 73.];
+        bezel(
+            m,
+            at,
+            &[
+                [90., 101., 5.],
+                [85., 96., 12.],
+                [81., 92., 12.],
+                [78., 89., 8.],
+            ],
+            [0.; 2],
+        );
+        bezel(
+            m,
+            [cx - 18., y, z + 73.],
+            &[
+                [20., 62., 14.],
+                [18., 59., 20.],
+                [10., 51., 20.],
+                [8., 48., 8.],
+            ],
+            [0.; 2],
+        );
+        super::legs::spindle(
+            m,
+            [(cx + 14.) * 0.001, y * 0.001, (z + 73.) * 0.001],
+            -1.,
+            &[
+                (0.013, 0.019),
+                (0.018, 0.019),
+                (0.020, 0.017),
+                (0.020, 0.015),
+                (0.015, 0.015),
+            ],
+            24,
+        );
+        bezel(
+            m,
+            [cx, y, z - 67.],
+            &[
+                [87., 78., 11.],
+                [84., 75., 27.],
+                [78., 67., 28.],
+                [76., 64., 15.],
+            ],
+            [0.; 2],
+        );
+        bezel(
+            m,
+            [cx, y, z - 92.],
+            &[
+                [75., 15., 10.],
+                [74., 14., 29.],
+                [71., 10., 33.],
+                [0.2, 0.2, 33.],
+            ],
+            [0.; 2],
+        );
+        for dz in [-1., 1.] {
+            let p = [
+                (x - 145.) * 0.001,
+                (y - 11.) * 0.001,
+                (z + s * 97. + dz * 14.) * 0.001,
+            ];
+            super::legs::spindle(
+                m,
+                p,
+                0.,
+                &[
+                    (-0.014, 0.004),
+                    (-0.012, 0.007),
+                    (0.012, 0.007),
+                    (0.014, 0.004),
+                    (0.014, 0.0001),
+                ],
+                12,
+            );
+        }
+    }
+    super::legs::spindle(
+        m,
+        [x * 0.001, y * 0.001, z * 0.001],
+        -1.,
+        &[
+            (0.005, 0.016),
+            (0.010, 0.016),
+            (0.013, 0.013),
+            (0.013, 0.004),
+        ],
+        20,
+    );
+    bezel(m, [x, y, z], &[[12., 12., 13.], [3., 11., 13.1]], [0.; 2]);
+}
+
+/// Use the stock print as a palette only. The slot surrounds stand proud
+/// of a dark plate and the coin returns sit inside projecting hoods.
+fn coin_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> Option<VisualMesh> {
+    if !stock_door(m, g, visuals) {
         return None;
     }
+    let door = &g.controls.coin_door;
     let [x, y, h] = door.centre;
     let z = g.floor_height_mm(0., f64::from(y), f64::from(h)) as f32;
     let mut out = m.clone();
@@ -215,59 +333,114 @@ fn coin_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> Opt
         ],
         steel,
     );
+    let detailed = !super::dressing::period::active(&visuals.cabinet_meshes)
+        && super::cabinet::fittings::standard(g);
+    if detailed {
+        // Use the printed accent as the lit return lens. No extra image
+        // allocation, illumination of the black steel remains negligible.
+        out.emissive_image = out.base_color_image.take();
+        out.material.base_color = [0.029, 0.034, 0.042, 1.];
+        out.uvs.fill(dark);
+    }
     for sign in [-1., 1.] {
         let at = [x + sign * 64., y, z + 73.];
-        bezel(
-            &mut out,
-            at,
-            &[
-                [80., 106., 4.],
-                [74., 100., 16.],
-                [64., 90., 18.],
-                [60., 86., 5.],
-            ],
-            steel,
-        );
-        bezel(
-            &mut out,
-            at,
-            &[
-                [57., 83., 4.],
-                [57., 83., 14.],
-                [52., 78., 17.],
-                [15., 54., 17.],
-            ],
-            amber,
-        );
-        bezel(&mut out, at, &[[15., 54., 17.], [12., 52., 4.]], dark);
-        bezel(
-            &mut out,
-            [at[0], y, at[2] + 33.],
-            &[[35., 9., 17.], [31., 7., 19.], [1., 1., 19.]],
-            chrome,
-        );
-        bezel(
-            &mut out,
-            [at[0], y, z - 66.],
-            &[
-                [92., 86., 4.],
-                [84., 78., 24.],
-                [74., 66., 24.],
-                [69., 59., 4.],
-            ],
-            steel,
-        );
-        bezel(
-            &mut out,
-            [at[0], y, z - 89.],
-            &[
-                [66., 12., 4.],
-                [62., 10., 16.],
-                [60., 8., 18.],
-                [1., 1., 18.],
-            ],
-            dark,
-        );
+        if detailed {
+            bezel(
+                &mut out,
+                at,
+                &[
+                    [102., 110., 4.],
+                    [97., 104., 9.],
+                    [81., 90., 11.],
+                    [76., 86., 16.],
+                    [1., 1., 16.],
+                ],
+                dark,
+            );
+            super::legs::spindle(
+                &mut out,
+                [(at[0] + 14.) * 0.001, y * 0.001, at[2] * 0.001],
+                -1.,
+                &[
+                    (0.015, 0.014),
+                    (0.021, 0.014),
+                    (0.023, 0.013),
+                    (0.024, 0.011),
+                    (0.024, 0.0001),
+                ],
+                24,
+            );
+            out.uvs.resize(out.positions.len(), amber);
+            bezel(
+                &mut out,
+                [at[0] + 14., y, at[2] + 2.],
+                &[[13., 4., 24.2], [0.2, 0.2, 24.3]],
+                chrome,
+            );
+            bezel(
+                &mut out,
+                [at[0], y, z - 67.],
+                &[
+                    [98., 91., 4.],
+                    [94., 88., 19.],
+                    [81., 69., 22.],
+                    [73., 62., 4.],
+                ],
+                dark,
+            );
+        } else {
+            bezel(
+                &mut out,
+                at,
+                &[
+                    [80., 106., 4.],
+                    [74., 100., 16.],
+                    [64., 90., 18.],
+                    [60., 86., 5.],
+                ],
+                steel,
+            );
+            bezel(
+                &mut out,
+                at,
+                &[
+                    [57., 83., 4.],
+                    [57., 83., 14.],
+                    [52., 78., 17.],
+                    [15., 54., 17.],
+                ],
+                amber,
+            );
+            bezel(&mut out, at, &[[15., 54., 17.], [12., 52., 4.]], dark);
+            bezel(
+                &mut out,
+                [at[0], y, at[2] + 33.],
+                &[[35., 9., 17.], [31., 7., 19.], [1., 1., 19.]],
+                chrome,
+            );
+            bezel(
+                &mut out,
+                [at[0], y, z - 66.],
+                &[
+                    [92., 86., 4.],
+                    [84., 78., 24.],
+                    [74., 66., 24.],
+                    [69., 59., 4.],
+                ],
+                steel,
+            );
+            bezel(
+                &mut out,
+                [at[0], y, z - 89.],
+                &[
+                    [66., 12., 4.],
+                    [62., 10., 16.],
+                    [60., 8., 18.],
+                    [1., 1., 18.],
+                ],
+                dark,
+            );
+        }
         for offset in [-139., 139.] {
             super::legs::spindle(
                 &mut out,
@@ -278,6 +451,9 @@ fn coin_door(m: &VisualMesh, g: &CabinetGeometry, visuals: &TableVisuals) -> Opt
             );
             out.uvs.resize(out.positions.len(), steel);
         }
+    }
+    if detailed {
+        return Some(out);
     }
     super::legs::spindle(
         &mut out,
