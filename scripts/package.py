@@ -768,18 +768,26 @@ _HEX64 = re.compile(r"^[0-9a-f]{64}$")
 SIGNATURE_PREFIX = f"{APP_NAME}/Contents/_CodeSignature/"
 
 
-def _hash_stream(fobj, cap):
-    """``(size, sha256 hex)`` of a stream, reading at most ``cap + 1`` bytes;
-    a size over ``cap`` is returned as ``cap + 1`` (bounded reads, R11)."""
+def _hash_stream(fobj, cap, name, declared):
+    """Hash one complete member, probing at most one byte beyond the cap."""
+    if declared > cap:
+        raise ValueError(f"entry {name!r}: {declared} bytes, over the cap {cap}")
     h = hashlib.sha256()
     n = 0
-    while n <= cap:
+    head = b""
+    while True:
         chunk = fobj.read(min(1 << 20, cap + 1 - n))
         if not chunk:
             break
-        h.update(chunk)
         n += len(chunk)
-    return n, h.hexdigest()
+        if n > cap:
+            raise ValueError(f"entry {name!r}: over the cap {cap}")
+        if len(head) < 4:
+            head += chunk[:4 - len(head)]
+        h.update(chunk)
+    if n != declared:
+        raise ValueError(f"entry {name!r}: read {n} bytes, expected {declared}")
+    return n, h.hexdigest(), head
 
 
 def _read_zip_entries(archive, problems):
@@ -804,9 +812,7 @@ def _read_zip_entries(archive, problems):
                 problems.append(f"{archive.name}: entry {zi.filename!r}: duplicate entry")
                 continue
             with zf.open(zi) as f:
-                head = f.read(4)
-            with zf.open(zi) as f:
-                size, digest = _hash_stream(f, CHECK_READ_CAP)
+                size, digest, head = _hash_stream(f, CHECK_READ_CAP, zi.filename, zi.file_size)
             out[zi.filename] = (size, digest, mode & 0o7777, head)
     return out
 
@@ -829,9 +835,8 @@ def _read_tar_entries(archive, problems):
             if ti.name in out:
                 problems.append(f"{archive.name}: entry {ti.name!r}: duplicate entry")
                 continue
-            head = tar.extractfile(ti).read(4)
-            f = tar.extractfile(ti)
-            size, digest = _hash_stream(f, CHECK_READ_CAP)
+            with tar.extractfile(ti) as f:
+                size, digest, head = _hash_stream(f, CHECK_READ_CAP, ti.name, ti.size)
             out[ti.name] = (size, digest, ti.mode & 0o7777, head)
     return out
 
