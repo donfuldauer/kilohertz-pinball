@@ -16,16 +16,17 @@ pub(super) fn stock(img: &mut Image, motif: &str, spot: Ink) {
     }
     let early = matches!(motif, "penny_fair" | "bell_garden");
     let air = motif == "night_post";
-    for (s, t) in [(11, 5), (21, 2)] {
-        if air && s == 11 {
+    // The outer 12 pixels are reserved for the cabinet palette trim.
+    for (s, t) in [(17, 4), (24, 2)] {
+        if air && s == 17 {
             for x in (18..w - 28).step_by(32) {
-                for y in [10, 384] {
+                for y in [19, 380] {
                     img.line(
                         x,
-                        y + 4,
+                        y + 3,
                         x + 8,
-                        y - 4,
-                        9,
+                        y - 3,
+                        5,
                         if x % 64 == 18 { RED } else { spot },
                         255,
                     );

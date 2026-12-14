@@ -11,6 +11,7 @@
 //! # Theme
 //!
 //! Stock score and instruction cards use edition-specific typesetting.
+//! Both resolutions carry the same three theme strokes as other surfaces.
 //! Every other image starts from the playfield's theme background (the gradient of
 //! `meta`'s palette and the motif `theme.motif`, exactly as
 //! [`super::playfield_from_layout`] paints it, at the surface's own px/mm) and
@@ -278,7 +279,7 @@ pub(crate) fn cabinet_print(
     let (w, h, s) = pixel_size(w_mm, h_mm);
     let title = display_text_cut(&theme.title);
     if matches!(surf, Surface::ApronScore | Surface::ApronInstructions)
-        && let Some(print) = cards::proof(
+        && let Some(mut print) = cards::proof(
             &title,
             &theme.motif,
             matches!(surf, Surface::ApronScore),
@@ -287,6 +288,9 @@ pub(crate) fn cabinet_print(
             high,
         )
     {
+        // Apply the cabinet trim after typesetting and any reduction
+        // so each stroke retains the exact authored ink at either density.
+        frame(&mut print, pal(meta));
         return Some(print);
     }
     let mut rng = Pcg32::new(layout_seed(meta, &theme.motif), STREAMS[index]);
@@ -853,6 +857,42 @@ mod tests {
                         > 8000
                 );
                 assert!(seen.insert(stock));
+            }
+        }
+    }
+
+    #[test]
+    fn stock_cards_retain_theme_trim_at_both_densities() {
+        let cab = CabinetGeometry::preset("classic_standard").unwrap();
+        let meta = TableMeta {
+            palette: vec![[7, 13, 19], [43, 81, 52], [93, 11, 111]],
+            ..apex()
+        };
+        for (title, motif) in [
+            ("Apex Circuit", "circuit"),
+            ("Night Post", "night_post"),
+            ("Deep Current", "deep_current"),
+        ] {
+            for id in ["img_apron_score", "img_apron_instructions"] {
+                for high in [false, true] {
+                    let print = cabinet_print(&meta, &theme(title, motif), &cab, id, high).unwrap();
+                    let stroke = if high { 4 } else { 1 };
+                    let w = print.width as usize;
+                    let h = print.height as usize;
+                    assert_eq!((w, h), (261 * stroke, 100 * stroke));
+                    for d in 0..3 * stroke {
+                        let ink = meta.palette[d / stroke];
+                        for (x, y) in [
+                            (w / 2, d),
+                            (w / 2, h - 1 - d),
+                            (d, h / 2),
+                            (w - 1 - d, h / 2),
+                        ] {
+                            let i = 3 * (x + w * y);
+                            assert_eq!(print.data[i..i + 3], ink, "{title} {id} at {x},{y}");
+                        }
+                    }
+                }
             }
         }
     }
