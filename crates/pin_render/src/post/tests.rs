@@ -303,6 +303,66 @@ fn req_cam_005_between_none_rules() {
     assert!(screen_motion_between(&prev, &cur, &inf, 0.01, 64, 64).is_none());
 }
 
+/// SPEC §5.2. Motion tags in the HDR attachment are private to a frame.
+/// Reusing draw zero in a standalone scene must preserve ordinary RGBA.
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn motion_tags_do_not_escape_the_frame() {
+    use crate::pbr::math::IDENTITY;
+    use crate::pbr::{DrawItem, Environment, FrameDesc, MaterialKind, MeshGeometry};
+
+    let Some(ctx) = crate::gpu::shared_context_for_tests("motion_tags_do_not_escape_the_frame")
+    else {
+        return;
+    };
+    let mut cfg = PostConfig::neutral();
+    cfg.motion_blur = MotionBlurConfig {
+        enabled: true,
+        shutter_s: 1.0 / 60.0,
+        samples: 24,
+        max_length_px: 64.0,
+    };
+    let mut renderer = FrameRenderer::new(ctx, 128, 128, cfg).unwrap();
+    let camera = cam();
+    let sphere = renderer
+        .pbr_mut()
+        .upload_mesh(&MeshGeometry::uv_sphere(0.12, 48, 24))
+        .unwrap();
+    let mut ball = DrawItem::new(sphere, IDENTITY, MaterialKind::Rubber);
+    ball.material.emissive = [0.9, 0.0, 0.0];
+    let draws = [ball];
+    let mut frame = FrameDesc::new(&camera, &[], &draws);
+    frame.environment = Environment::BLACK;
+    frame.clear = [0.0; 4];
+    let moving = [SceneBall {
+        draw: 0,
+        position: [0.0; 3],
+        velocity: [18.0, 0.0, 0.0],
+        radius: 0.12,
+    }];
+    let mut other = ball;
+    other.material.emissive = [0.0, 0.6, 0.0];
+    let unrelated = [other];
+    let mut plain = FrameDesc::new(&camera, &[], &unrelated);
+    plain.environment = Environment::BLACK;
+    plain.clear = [0.0, 0.0, 0.0, 0.25];
+
+    renderer.step(ctx, &frame, &moving).unwrap();
+    let standalone = renderer.pbr_mut().render_to_image(ctx, &plain).unwrap();
+    assert!(standalone.at(64, 64)[1] > 0.5);
+    assert_eq!(standalone.at(64, 64)[3], 1.0);
+    assert_eq!(standalone.at(0, 0)[3], 0.25);
+
+    let tagged = renderer.render(ctx, &frame, &moving).unwrap();
+    assert!(tagged.hdr.pixels.iter().all(|p| p[3] == 1.0));
+    assert!(tagged.hdr.at(78, 64)[0] < 0.01);
+    assert!(tagged.ldr.at(78, 64)[0] > 20, "missing blur beyond ball");
+    let again = renderer.pbr_mut().render_to_image(ctx, &plain).unwrap();
+    assert_eq!(again.pixels, standalone.pixels);
+    let untagged = renderer.render(ctx, &plain, &[]).unwrap();
+    assert_eq!(untagged.hdr.pixels, standalone.pixels);
+}
+
 /// REQ-CAM-005 chain level: history is used by `encode`, cleared by
 /// `reset_camera_history` and `resize`, and not advanced by readbacks.
 #[cfg(feature = "gpu-tests")]

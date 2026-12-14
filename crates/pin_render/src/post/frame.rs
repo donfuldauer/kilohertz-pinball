@@ -151,6 +151,17 @@ impl FrameRenderer {
         frame: &FrameDesc<'_>,
         balls: &[SceneBall],
     ) -> Result<ProbeStats, GpuError> {
+        self.step_with_coverage(ctx, frame, balls)
+            .map(|(stats, _)| stats)
+    }
+
+    // Return whether this frame's HDR alpha carries motion metadata.
+    fn step_with_coverage(
+        &mut self,
+        ctx: &GpuContext,
+        frame: &FrameDesc<'_>,
+        balls: &[SceneBall],
+    ) -> Result<(ProbeStats, bool), GpuError> {
         self.reflective.clear();
         self.motion.clear();
         for b in balls {
@@ -186,8 +197,12 @@ impl FrameRenderer {
         let out = self.post.output_view().clone();
         self.post
             .encode(&mut encoder, self.pbr.hdr_view(), &post_frame, &out);
+        // The uniforms now own the tags. Standalone draws via pbr_mut()
+        // and post_mut() must start with ordinary RGBA.
+        let coverage = !self.pbr.motion_draws().is_empty();
+        self.post.set_motion_draws(&mut self.pbr, []);
         ctx.queue().submit([encoder.finish()]);
-        Ok(self.reflections.stats())
+        Ok((self.reflections.stats(), coverage))
     }
 
     /// [`step`](Self::step), then reads back the display image and the
@@ -198,10 +213,10 @@ impl FrameRenderer {
         frame: &FrameDesc<'_>,
         balls: &[SceneBall],
     ) -> Result<RenderedFrame, GpuError> {
-        let probes = self.step(ctx, frame, balls)?;
+        let (probes, coverage) = self.step_with_coverage(ctx, frame, balls)?;
         let ldr = self.post.read_ldr(ctx)?;
         let mut hdr = super::readback::read_hdr_layer(ctx, self.pbr.hdr_texture(), 0)?;
-        if !self.pbr.motion_draws().is_empty() {
+        if coverage {
             // The post shader consumes signed ball tags and occluder
             // depths in the attachment's alpha lane. The scene is opaque
             // after composition. Restore its alpha on the host copy only.
