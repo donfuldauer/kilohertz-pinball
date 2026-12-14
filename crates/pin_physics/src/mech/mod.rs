@@ -94,7 +94,10 @@
 //! * **VUK.** A ball on the capture `layer` whose centre is within `radius`
 //!   (horizontally) of the scoop, not below its floor and at most 3 mm above
 //!   the rest height (`position.z + r`) is captured when no other ball
-//!   overlaps that hold point: held at rest there, switch closed.
+//!   overlaps that hold point. The switch closes on capture and opens on
+//!   the first powered tick. A [through-floor lift](pin_core::schema::physics::through_playfield_lift)
+//!   guides the ball to rest and back up under gravity before releasing it at
+//!   the lip. Other scoops hold at rest and eject immediately.
 //!   While the coil is on, the held ball is moved to `position +
 //!   exit_offset` with velocity `eject_speed·z + kick_speed·u`, on
 //!   `exit_layer` (the move enters the scoop's [`LayerTransition`], listed in
@@ -133,6 +136,7 @@
 //! fixed (mechs by index, balls by handle, switches by number).
 
 mod geom;
+mod lift;
 mod motor;
 mod slider;
 mod spec;
@@ -260,6 +264,8 @@ struct Vuk {
     exit_offset: Vec3,
     zone: LayerTransition,
     held: Option<BallHandle>,
+    through: bool,
+    lift: Option<lift::Lift>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -430,12 +436,24 @@ impl MechSet {
                 }
                 KindP::Vuk(v) => {
                     let exit = pos + v.exit_offset;
-                    let zone = LayerTransition {
+                    let through = pin_core::schema::physics::through_playfield_lift(
+                        c.layer,
+                        pos.z,
+                        v.radius,
+                        v.exit_layer,
+                        v.exit_offset.to_array(),
+                        v.eject_speed,
+                    );
+                    let mut zone = LayerTransition {
                         from_layer: c.layer,
                         to_layer: v.exit_layer,
                         min: exit - Vec3::splat(VUK_ZONE),
                         max: exit + Vec3::splat(VUK_ZONE),
                     };
+                    if through {
+                        // Do not enter the destination layer while approaching the lip.
+                        zone.min.z = exit.z;
+                    }
                     zones.push(zone);
                     Part::Vuk(Vuk {
                         position: pos,
@@ -447,6 +465,8 @@ impl MechSet {
                         exit_offset: v.exit_offset,
                         zone,
                         held: None,
+                        through,
+                        lift: None,
                     })
                 }
                 KindP::Inert => Part::None,
@@ -742,6 +762,7 @@ impl MechSet {
                 && v.held == Some(h)
             {
                 v.held = None;
+                v.lift = None;
             }
         }
     }
@@ -824,8 +845,21 @@ impl MechSet {
                     if let Some(h) = v.held {
                         if solver.ball(h).is_none() {
                             v.held = None;
+                            v.lift = None;
+                        } else if let Some(mut lift) = v.lift {
+                            solver.guide_for_step(h);
+                            if m.coil_on() && lift.exit.is_none() {
+                                lift.exit = Some(scatter_exit(&v, &mut self.scatter[mi]));
+                            }
+                            if lift.step(solver, h, v.exit_layer, dt) {
+                                v.held = None;
+                                v.lift = None;
+                            } else {
+                                v.lift = Some(lift);
+                            }
                         } else if m.coil_on() {
-                            eject(solver, &v, h, &mut self.scatter[mi]);
+                            let exit = scatter_exit(&v, &mut self.scatter[mi]);
+                            eject(solver, &v, h, exit);
                             v.held = None;
                         } else {
                             hold(solver, &v, h);
@@ -851,7 +885,7 @@ impl MechSet {
             let Some(b) = solver.ball(h).copied() else {
                 continue;
             };
-            if layer_bit(b.layer) & m.mask == 0 {
+            if solver.guided(h) || layer_bit(b.layer) & m.mask == 0 {
                 continue;
             }
             let Some(prof) = solver.profiles().get(b.profile.index()) else {
@@ -943,15 +977,23 @@ impl MechSet {
                 Part::Vuk(mut v) => {
                     if v.held.is_some_and(|h| solver.ball(h).is_none()) {
                         v.held = None;
+                        v.lift = None;
                     }
                     if v.held.is_none() {
                         v.held = self.capture(solver, &v, self.mechs[mi].layer);
+                        if v.through
+                            && let Some(h) = v.held
+                        {
+                            v.lift = lift::Lift::capture(solver, h, v.position);
+                        }
                     }
-                    if let Some(h) = v.held {
+                    if v.lift.is_none()
+                        && let Some(h) = v.held
+                    {
                         hold(solver, &v, h);
                     }
                     self.mechs[mi].part = Part::Vuk(v);
-                    v.held.is_some()
+                    v.held.is_some() && v.lift.is_none_or(|l| l.exit.is_none())
                 }
             };
             self.mechs[mi].closed = closed;
@@ -1102,12 +1144,8 @@ fn signed_unit(rng: &mut Pcg32) -> f32 {
     ((rng.next_u32() >> 8) as f32) * (2.0 / 16_777_216.0) - 1.0
 }
 
-/// Ejects the held ball to the (scattered) exit point and layer: three
-/// draws from `rng` (lateral shift, direction turn, speed factor).
-fn eject(solver: &mut BallSolver, v: &Vuk, h: BallHandle, rng: &mut Pcg32) {
-    if solver.ball(h).is_none() {
-        return;
-    }
+/// Three draws on the first powered tick, regardless of transit duration.
+fn scatter_exit(v: &Vuk, rng: &mut Pcg32) -> lift::Exit {
     let lateral = min_f32(
         min_f32(VUK_SCATTER_LATERAL, 0.25 * v.radius),
         0.25 * VUK_ZONE,
@@ -1118,11 +1156,18 @@ fn eject(solver: &mut BallSolver, v: &Vuk, h: BallHandle, rng: &mut Pcg32) {
     let side = Vec3::Z.cross(v.dir);
     let (sin, cos) = (libm::sinf(turn), libm::cosf(turn));
     let dir = v.dir * cos + side * sin;
+    lift::Exit {
+        position: v.position + v.exit_offset + side * shift,
+        velocity: (Vec3::Z * v.eject_speed + dir * v.kick_speed) * gain,
+    }
+}
+
+fn eject(solver: &mut BallSolver, v: &Vuk, h: BallHandle, exit: lift::Exit) {
     if let Some(b) = solver.ball_mut(h) {
         let from = b.position;
-        let to = v.position + v.exit_offset + side * shift;
+        let to = exit.position;
         b.position = to;
-        b.velocity = (Vec3::Z * v.eject_speed + dir * v.kick_speed) * gain;
+        b.velocity = exit.velocity;
         b.angular_velocity = Vec3::ZERO;
         // Through the scoop's zone; a zone that cannot fire (exit point
         // inside the hold zone) still moves the ball to its exit layer.

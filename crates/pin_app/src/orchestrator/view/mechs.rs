@@ -384,7 +384,7 @@ pub struct TableParts {
     pub bindings: Vec<PartBinding>,
     /// Bats generated for playfield flippers without a bat node.
     pub generated: Vec<GeneratedPart>,
-    /// The holes that hold balls (REQ-VIS-007), `[[mechs]]` order.
+    /// Concealed holes that need sink/hide animation (REQ-VIS-007), `[[mechs]]` order.
     pub holes: Vec<Hole>,
     /// The backbox scene, when the table has a usable one.
     pub backbox: Option<BackboxAssets>,
@@ -416,7 +416,7 @@ impl TableParts {
             camera_feed: CameraFeed::new(&table.manifest.mechs),
             bindings: part_bindings(table, meshes),
             generated: generated_bats(table, meshes, warnings),
-            holes: holes_of(&table.manifest.mechs),
+            holes: holes_of(&table.manifest.mechs, true),
             backbox,
         }
     }
@@ -584,7 +584,9 @@ fn generated_bats(
 /// The holes of `mechs`: every `vuk` entry (the backbox's VUK holds its
 /// balls on the playfield too), its capture radius resolved as the solver
 /// resolves it; an entry the solver would refuse is skipped.
-fn holes_of(mechs: &[MechDef]) -> Vec<Hole> {
+/// The well needs every opening. The sink/hide tracker handles only
+/// concealed scoops because a through-floor lift publishes its motion.
+pub(super) fn holes_of(mechs: &[MechDef], concealed_only: bool) -> Vec<Hole> {
     use pin_tablegen::parts::{MechDims, resolve_mech};
     let defaults = MechDefaults::default();
     mechs
@@ -596,6 +598,19 @@ fn holes_of(mechs: &[MechDef]) -> Vec<Hole> {
                 return None;
             };
             let floor = r.position_m.map(|v| v as f32);
+            if concealed_only
+                && pin_core::schema::physics::through_playfield_lift(
+                    r.layer,
+                    d.position.unwrap_or_default()[2] * 0.001,
+                    d.radius.map_or(defaults.vuk.radius, |x| x * 0.001),
+                    d.exit_layer.unwrap_or(defaults.vuk.exit_layer),
+                    d.exit_offset
+                        .map_or(defaults.vuk.exit_offset, |o| o.map(|x| x * 0.001)),
+                    d.eject_speed_m_s.unwrap_or(defaults.vuk.eject_speed),
+                )
+            {
+                return None;
+            }
             (radius > 0.0 && radius.is_finite() && floor.iter().all(|v| v.is_finite())).then_some(
                 Hole {
                     floor_m: floor,
@@ -1387,6 +1402,24 @@ mod tests {
 
     fn mech(kind: &str) -> MechDef {
         toml::from_str(&format!("id = \"m\"\nkind = \"{kind}\"\n")).unwrap()
+    }
+
+    #[test]
+    fn req_vis_007_clear_lift_keeps_its_opening_without_hiding_the_ball() {
+        let mut d = mech("vuk");
+        d.position = Some([246., 790., -132.4]);
+        d.radius = Some(23.);
+        d.layer = Some(1);
+        d.exit_layer = Some(0);
+        d.exit_offset = Some([0., 0., 150.]);
+        d.eject_speed_m_s = Some(1.2);
+        let list = [d, mech("vuk")];
+        let all = holes_of(&list, false);
+        let hidden = holes_of(&list, true);
+        assert_eq!(all.len(), 2);
+        assert_eq!(all[0].layer, 1);
+        assert_eq!(hidden.len(), 1);
+        assert_eq!(hidden[0].layer, 0);
     }
 
     /// REQ-VIS-002 / Appendix A.5: the kind → slot meaning table.

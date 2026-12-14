@@ -636,7 +636,8 @@ impl TableVisuals {
             checked.action,
             &mut warnings,
         );
-        dressing::well::install(checked, &mut meshes, &parts.holes, &mut warnings);
+        let openings = super::mechs::holes_of(&table.manifest.mechs, false);
+        dressing::well::install(checked, &mut meshes, &openings, &mut warnings);
         match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
             Ok(Some(motors)) => dressing::motors::attach(
                 &motors,

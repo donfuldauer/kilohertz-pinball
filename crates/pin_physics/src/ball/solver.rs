@@ -434,6 +434,8 @@ pub struct BallSolver {
     /// (restitution, friction) per material pair, if the table has it.
     pair_table: [[Option<(f32, f32)>; MATERIALS]; MATERIALS],
     slots: [Option<Ball>; MAX_BALLS],
+    /// Handles moved by guides for the coming step, still present for sensors.
+    guided: [bool; MAX_BALLS],
     /// Directions in which each ball is currently supported.
     touch: [TouchSet; MAX_BALLS],
     /// Contact impulses of each ball's last boundary solve.
@@ -518,6 +520,7 @@ impl BallSolver {
             pdata,
             pair_table,
             slots: [None; MAX_BALLS],
+            guided: [false; MAX_BALLS],
             touch: std::array::from_fn(|_| ArrayVec::new()),
             warm: std::array::from_fn(|_| ArrayVec::new()),
             carry: [Vec3::ZERO; MAX_BALLS],
@@ -569,6 +572,7 @@ impl BallSolver {
         self.profile_data(ball.profile)?;
         let i = self.slots.iter().position(Option::is_none)?;
         self.slots[i] = Some(ball);
+        self.guided[i] = false;
         self.touch[i].clear();
         self.warm[i].clear();
         self.carry[i] = Vec3::ZERO;
@@ -578,6 +582,19 @@ impl BallSolver {
             hook.ball_added(h, &ball);
         }
         Some(h)
+    }
+
+    /// A physical guide owns this handle until the next step completes.
+    pub(crate) fn guide_for_step(&mut self, h: BallHandle) {
+        let i = usize::from(h.0);
+        self.guided[i] = true;
+        self.touch[i].clear();
+        self.warm[i].clear();
+        self.carry[i] = Vec3::ZERO;
+    }
+
+    pub(crate) fn guided(&self, h: BallHandle) -> bool {
+        self.guided[usize::from(h.0)]
     }
 
     /// Removes a ball and returns its last state. Every force hook is told
@@ -2300,6 +2317,9 @@ impl BallSolver {
             let Some(ball) = slot else {
                 continue;
             };
+            if std::mem::take(&mut self.guided[i]) {
+                continue;
+            }
             if ball.position != self.last_position[i] {
                 self.carry[i] = Vec3::ZERO;
             }

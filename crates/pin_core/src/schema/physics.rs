@@ -393,6 +393,28 @@ pub struct VukDefaults {
     pub exit_offset: [f32; 3],
 }
 
+/// A powered, straight return through the main floor. The scoop floor must
+/// be more than one capture radius below the surface, so an ordinary
+/// recessed saucer retains its instantaneous hidden handoff. SI units.
+/// Both the solver and the viewer need to recognise the exposed guide.
+#[must_use]
+pub fn through_playfield_lift(
+    layer: u8,
+    floor_z: f32,
+    radius: f32,
+    exit_layer: u8,
+    offset: [f32; 3],
+    eject_speed: f32,
+) -> bool {
+    layer != 0
+        && exit_layer == 0
+        && floor_z < -radius
+        && offset[0] == 0.0
+        && offset[1] == 0.0
+        && floor_z + offset[2] > 0.0
+        && eject_speed > 0.0
+}
+
 /// Spring plunger (`[mechs.plunger]`).
 #[derive(Copy, Clone, Debug, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
