@@ -58,9 +58,49 @@ fn cushion(mesh: &mut MeshGeometry, center: [f32; 3], size: [f32; 3]) {
             }
             for j in 0..3 {
                 for i in 0..3 {
+                    if axis == 2
+                        && sign > 0.
+                        && i == 1
+                        && j == 1
+                        && size[0] > 0.60
+                        && size[1] > 0.60
+                    {
+                        tuft(mesh, [center[0], center[1], center[2] + half[2]], inner);
+                        continue;
+                    }
                     let at = first + j * 4 + i;
                     mesh.indices.extend([0, 1, 5, 0, 5, 4].map(|k| at + k));
                 }
+            }
+        }
+    }
+}
+
+// Four pulled dimples. Profile and normals flatten at the stitched rim.
+fn tuft(mesh: &mut MeshGeometry, c: [f32; 3], half: [f32; 3]) {
+    let first = mesh.positions.len() as u32;
+    let profile = [
+        -1., -0.64, -0.55, -0.50, -0.45, -0.33, 0., 0.33, 0.45, 0.50, 0.55, 0.64, 1.,
+    ];
+    for (j, &v) in profile.iter().enumerate() {
+        for (i, &u) in profile.iter().enumerate() {
+            let x = (u - 0.5 * f32::signum(u)) * half[0];
+            let y = (v - 0.5 * f32::signum(v)) * half[1];
+            let scale = 1. / (1. + (x * x + y * y) / 0.00044);
+            let z = if i == 0 || i == 12 || j == 0 || j == 12 {
+                0.
+            } else {
+                0.017 * scale
+            };
+            mesh.positions
+                .push([c[0] + u * half[0], c[1] + v * half[1], c[2] - z]);
+            let slope = -2. * z * scale / 0.00044;
+            let len = (1. + slope * slope * (x * x + y * y)).sqrt();
+            mesh.normals
+                .push([slope * x / len, slope * y / len, 1. / len]);
+            if i < 12 && j < 12 {
+                let at = first + (j * 13 + i) as u32;
+                mesh.indices.extend([0, 1, 14, 0, 14, 13].map(|k| at + k));
             }
         }
     }
@@ -75,6 +115,44 @@ struct Joinery {
     amber: MeshGeometry,
     cyan: MeshGeometry,
     lamps: Vec<PointLight>,
+}
+
+// The far end of one banquette has a recessed walnut equipment bay
+// with a twelve-inch record on a turntable. All parts share room batches.
+fn turntable(room: &mut Joinery, x: f32, y: f32) {
+    cushion(&mut room.walnut, [x, y, 0.52], [0.65, 0.679, 0.205]);
+    cushion(&mut room.leather, [x, y, 0.651], [0.445, 0.511, 0.063]);
+    for (mesh, r, z) in [
+        (&mut room.brass, 0.161, 0.683),
+        (&mut room.dark, 0.152, 0.685),
+        (&mut room.walnut, 0.050, 0.686),
+    ] {
+        let at = mesh.positions.len() as u32;
+        mesh.positions.push([x, y + 0.044, z]);
+        mesh.normals.push([0., 0., 1.]);
+        for i in 0..32 {
+            let (s, c) = (i as f32 * std::f32::consts::TAU / 32.).sin_cos();
+            mesh.positions.push([x + c * r, y + 0.044 + s * r, z]);
+            mesh.normals.push([0., 0., 1.]);
+            mesh.indices.extend([at, at + 1 + i, at + 1 + (i + 1) % 32]);
+        }
+    }
+    block(&mut room.brass, [x, y + 0.044, 0.69], [0.006, 0.006, 0.01]);
+    block(
+        &mut room.dark,
+        [x + 0.147, y - 0.166, 0.698],
+        [0.056, 0.056, 0.036],
+    );
+    block(
+        &mut room.brass,
+        [x + 0.012, y - 0.166, 0.720],
+        [0.308, 0.011, 0.010],
+    );
+    block(
+        &mut room.dark,
+        [x - 0.142, y - 0.166, 0.709],
+        [0.044, 0.028, 0.021],
+    );
 }
 
 fn fixtures(cx: f32, wall: f32) -> Joinery {
@@ -167,14 +245,7 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
         // Sample a continuous emitter inside the trim and the toe light
         // under the pilaster. Keep the diffuser itself out of the hot spot.
         block(glass, [x, wall - 0.173, 0.110], [0.116, 0.023, 0.013]);
-        for (z, power) in [
-            (0.11, 0.036),
-            (0.65, 0.074),
-            (0.765, 0.082),
-            (0.88, 0.082),
-            (0.995, 0.082),
-            (1.11, 0.074),
-        ] {
+        for (z, power) in [(0.11, 0.036), (0.65, 0.074), (0.88, 0.082), (1.11, 0.074)] {
             room.lamps
                 .push(PointLight::new([x, wall - 0.405, z], color, power, 1.45));
         }
@@ -190,19 +261,44 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
         // A low upholstered banquette follows the side aisle. The end
         // and foot rail enter wider views without blocking the machine.
         let x = cx + side * BENCH;
-        block(&mut room.dark, [x, wall - 1.60, 0.196], [0.65, 2.80, 0.39]);
-        block(
+        // Recessed toe kick. Two small downlights pick out the lip
+        // and nearby floor without adding any playfield illumination.
+        block(&mut room.dark, [x, wall - 1.60, 0.153], [0.55, 2.78, 0.304]);
+        for dy in [0.88, 2.32] {
+            let lx = x - side * 0.346;
+            block(
+                &mut room.amber,
+                [lx, wall - dy, 0.304],
+                [0.024, 0.102, 0.008],
+            );
+            room.lamps.push(PointLight::new(
+                [lx - side * 0.078, wall - dy, 0.235],
+                [1., 0.64, 0.36],
+                0.038,
+                0.77,
+            ));
+        }
+        cushion(
             &mut room.walnut,
-            [x, wall - 1.60, 0.36],
-            [0.68, 2.83, 0.115],
-        );
-        block(
-            &mut room.brass,
-            [x - side * 0.35, wall - 1.60, 0.332],
-            [0.019, 2.81, 0.018],
+            [x, wall - 1.60, 0.362],
+            [0.72, 2.83, 0.115],
         );
         for i in 0..4 {
             let y = wall - 0.55 - i as f32 * 0.70;
+            cushion(
+                &mut room.leather,
+                [x - side * 0.268, y, 0.187],
+                [0.066, 0.684, 0.223],
+            );
+            block(
+                &mut room.brass,
+                [x - side * 0.308, y, 0.223],
+                [0.016, 0.116, 0.013],
+            );
+            if i == 0 && side > 0. {
+                turntable(&mut room, x, y);
+                continue;
+            }
             cushion(&mut room.leather, [x, y, 0.47], [0.66, 0.693, 0.10]);
             for k in 0..5 {
                 cushion(
@@ -383,7 +479,7 @@ mod tests {
         let vertices: usize = batches.iter().map(|m| m.positions.len()).sum();
         let triangles: usize = batches.iter().map(|m| m.indices.len() / 3).sum();
         assert!(
-            vertices <= 11_000 && triangles <= 9_000,
+            vertices <= 13_000 && triangles <= 12_000,
             "{vertices} vertices, {triangles} triangles"
         );
         for mesh in batches {

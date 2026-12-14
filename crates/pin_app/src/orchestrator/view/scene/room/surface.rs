@@ -112,7 +112,7 @@ impl Contacts {
     // These affect diffuse sky and specular IBL, never the key or lamps.
     fn visibility(&self, x: f32, y: f32) -> f32 {
         let gap = self.wall - y;
-        let dx = ((x - self.centre).abs() - BENCH).abs() - 0.325;
+        let dx = ((x - self.centre).abs() - BENCH).abs() - 0.275;
         let dy = (gap + 0.085 - 1.60).abs() - 1.4;
         let seat = dx.max(0.).powi(2) + dy.max(0.).powi(2);
         let mut v = (1. - 0.52 / (1. + gap.max(0.) * 9.)) * (1. - 0.66 / (1. + seat / 0.018));
