@@ -18794,12 +18794,15 @@ snapshots. Keep existing press lighting when the file is absent. Give Sky
 Deck a dedicated output to distinguish opening the bridge from starting
 Night Overdrive. Check the cue before pressing and after the action is spent.
 
-**Rationale.** A switch tells the game what the player did. A lamp can tell
-the player what is available before touching the button. Inferring readiness
-from general illumination or a switch edge would lose mode priority and
-blink timing. The existing script API and lamp snapshot carry both. This
-requires no new simulation callback, timer or input. The app resolves the
-name at load and keeps authored cabinet materials intact.
+**Rationale.** A lamp can tell the player which action is available before
+they touch the button. The existing script API lets the rules set mode
+priority and blink timing. The app resolves the lamp name at load, reads
+its level from each snapshot and keeps authored cabinet materials intact.
+
+**Alternatives.** Lighting the cap on a switch edge gives feedback only
+after the player presses it. General illumination can change while both
+actions are unavailable. A separate callback for the cap would duplicate
+the existing lamp controls.
 
 **Compatibility.** Bundle bytes contribute to the replay identity. Adding
 the file changes that identity and driving a new lamp changes the recorded
