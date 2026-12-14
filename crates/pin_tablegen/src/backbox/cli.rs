@@ -298,8 +298,8 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
     build_with_density(src, out_dir, false)
 }
 
-/// Build a table with high-density illustrated playfield art. All other
-/// processing, including validation, follows [`build_from`].
+/// Build a table with high-density illustrated playfield art and stock
+/// apron cards. All other processing, including validation, follows [`build_from`].
 ///
 /// # Errors
 /// See [`build_from`].

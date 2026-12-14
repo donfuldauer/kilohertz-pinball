@@ -484,7 +484,8 @@ pub fn generate_kit_for_layout(
 }
 
 /// Like [`generate_kit_for_layout`] with the illustrated playfield drawn at
-/// [`art::playfield_from_layout_hd`] density. Other kit assets and IDs are unchanged.
+/// [`art::playfield_from_layout_hd`] density. Stock apron cards also render
+/// at four times their native dimensions. Asset IDs are unchanged.
 pub fn generate_kit_for_layout_hd(
     meta: &TableMeta,
     layout: &pin_core::schema::LayoutManifest,
