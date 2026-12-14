@@ -25,7 +25,7 @@ use pin_physics::ball::{BallHandle as PhysHandle, Geometry};
 use pin_physics::world::layers;
 
 use crate::alloc_guard::ExemptScope;
-use crate::sim::{PendingEdge, Script, Simulation, SlotPlan, SlotSource, bit, set_bit};
+use crate::sim::{PendingEdge, Simulation, SlotPlan, SlotSource, bit, set_bit};
 
 /// Seconds per tick.
 pub const DT: f32 = 0.001;
@@ -172,9 +172,10 @@ impl Simulation {
     }
 
     fn deliver_edges(&mut self) {
-        // Rule 4: the Lua VM's arena allocations are exempt from the guard;
-        // the scope covers the script calls only, never engine code.
-        let lua = matches!(self.script, Script::Lua(_));
+        // Rule 4: the Lua VM's arena allocations are exempt from the guard
+        // (Wasm never is; an external backend only when it says so); the
+        // scope covers the script calls only, never engine code.
+        let lua = self.script.alloc_exempt();
         // The previous tick's queue (kept for `last_commands`) is dropped
         // here, before the first script call; clearing keeps the capacity.
         self.cmd.clear();
@@ -183,10 +184,7 @@ impl Simulation {
             rng: &mut self.rng,
             cmd: &mut self.cmd,
         };
-        let script: &mut dyn TableScriptBackend = match &mut self.script {
-            Script::Lua(b) => b.as_mut(),
-            Script::Wasm(b) => b.as_mut(),
-        };
+        let script: &mut dyn TableScriptBackend = self.script.backend();
         for e in &self.pending {
             self.flippers
                 .on_switch_edge(e.switch, e.edge == SwitchEdge::Closed, e.tick);
@@ -398,7 +396,7 @@ impl Simulation {
 
     /// Step 6: the frame snapshot: the tick, the balls, the flippers, the
     /// lamps and GI, and one dynamic mesh slot per `[[mechs]]` entry in
-    /// `table.toml` order (`dynamic_mesh_count = min(mechs, 64)`; SPEC
+    /// `table.toml` order, followed by optional motor slots (64 total at most, SPEC
     /// Appendix A "Dynamic mesh slot convention", REQ-VIS-002). Each slot
     /// is rewritten every tick from the load-time slot plan:
     ///
@@ -471,6 +469,7 @@ impl Simulation {
                 angle_rad: self.flippers.relative_angle_rad(d.id),
                 angular_velocity_rad_s: self.flippers.angular_velocity(d.id),
                 zipper_offset_m: self.flippers.base_offset_mm(d.id) * 1.0e-3,
+                coil_energised: self.flippers.is_energised(d.id),
             });
         }
         s.lamps = self.lamps;
@@ -481,6 +480,12 @@ impl Simulation {
             self.snapshot.dynamic_meshes[i] = t;
         }
         self.snapshot.dynamic_mesh_count = n as u8;
+        for (pivot, yaw) in self.mechs.motor_poses() {
+            self.snapshot.push_dynamic_mesh(MeshTransform {
+                position_m: pivot.to_array(),
+                orientation: axis_angle_quat(Vec3::Z, yaw),
+            });
+        }
         self.counters.captive_balls_unpublished = self
             .counters
             .captive_balls_unpublished
@@ -673,15 +678,19 @@ mod tests {
     }
 
     /// A copy of the 2.5 replay fixture whose rules emit different commands
-    /// on consecutive ticks; removed on drop.
+    /// on consecutive ticks; removed on drop. Its Lua rules need the
+    /// built-in backends (#165 KP-071: gated on `native-backends`).
+    #[cfg(feature = "native-backends")]
     struct Bundle(std::path::PathBuf);
 
+    #[cfg(feature = "native-backends")]
     impl Drop for Bundle {
         fn drop(&mut self) {
             let _ = std::fs::remove_dir_all(&self.0);
         }
     }
 
+    #[cfg(feature = "native-backends")]
     const RULES: &str = r#"
 local t = 0
 function on_init()
@@ -702,6 +711,7 @@ function on_tick()
 end
 "#;
 
+    #[cfg(feature = "native-backends")]
     fn bundle() -> Bundle {
         let from =
             std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/replay_table");
@@ -722,6 +732,7 @@ end
         guard
     }
 
+    #[cfg(feature = "native-backends")]
     #[test]
     fn last_commands_hold_the_last_tick_queue_only() {
         let b = bundle();
@@ -760,5 +771,83 @@ end
             twin.step_1ms(t, &[], &mut out);
         }
         assert_eq!(twin.state_hash(), sim.state_hash());
+    }
+
+    /// SPEC §4 Subphase 2.5 (verification criterion 2), R4 / D5; issue #259
+    /// (KP-121) regression check: from the very first tick after load, with
+    /// the Lua scoring script, balls in play (one injected, more spawned by
+    /// the script on `start`) and both flippers firing, `step_1ms` makes no
+    /// heap allocation outside the `ExemptScope` around the Lua calls, and
+    /// after a 3000-tick warm-up none at all.
+    ///
+    /// Uses the engine's own, symbol-independent split
+    /// ([`count_allocs_split`](crate::alloc_guard::count_allocs_split)), not a
+    /// backtrace, so it means the same on an unsymbolised Windows release
+    /// build. The allocations the Windows release run reported as "engine"
+    /// at ticks 1 and 3 (128 bytes: mlua reserving its callback-failure
+    /// userdata on the first host-function call; 880 bytes: the collector's
+    /// first `luaD_shrinkstack`) are Lua VM allocations and land in the
+    /// exempt bucket here.
+    #[test]
+    fn step_1ms_allocates_nothing_outside_the_lua_scope_from_tick_one() {
+        use crate::alloc_guard::{count_allocs_split, is_installed};
+        use pin_core::sim::tick_end_ns;
+
+        const WARM_UP: u64 = 3000;
+        const TICKS: u64 = 8000;
+        crate::load::external_tests::on_sim_thread(|| {
+            assert!(is_installed(), "CountingAlloc is this binary's allocator");
+            let bundle = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+                .join("tests/fixtures/spec_2_5/table");
+            let mut sim = Simulation::load(&bundle, crate::SimConfig::default()).expect("load");
+            sim.spawn_ball("standard_steel", [0.259, 0.9, 0.0135], [0.0, -0.5, 0.0])
+                .expect("spawn");
+            let mut out = Box::new(FrameStateSnapshot::default());
+            let press = |tick: u64, input: CabinetInput, down: bool| {
+                InputEvent::button(tick_end_ns(0, tick) - 500_000, input, down)
+            };
+            let mut exempt_warm_up = 0u64;
+            for tick in 1..=TICKS {
+                let mut buf = [press(tick, CabinetInput::Tilt, false); 2];
+                let mut n = 0;
+                // `start` every 1500 ticks (the script dispenses a ball),
+                // the flippers on staggered 400-tick cycles.
+                let phase = tick % 1500;
+                if phase == 5 || phase == 45 {
+                    buf[n] = press(tick, CabinetInput::Start, phase == 5);
+                    n += 1;
+                }
+                for (input, offset) in [
+                    (CabinetInput::LeftFlipper, 100),
+                    (CabinetInput::RightFlipper, 300),
+                ] {
+                    let p = (tick + 400 - offset) % 400;
+                    if (p == 0 || p == 120) && n < buf.len() {
+                        buf[n] = press(tick, input, p == 0);
+                        n += 1;
+                    }
+                }
+                let ((), engine, exempt) =
+                    count_allocs_split(|| sim.step_1ms(tick, &buf[..n], &mut out));
+                assert_eq!(
+                    engine, 0,
+                    "tick {tick}: {engine} heap allocation(s) outside the Lua scope in step_1ms"
+                );
+                if tick <= WARM_UP {
+                    exempt_warm_up += exempt;
+                } else {
+                    assert_eq!(
+                        exempt, 0,
+                        "tick {tick}: the Lua VM allocated {exempt} time(s) after the warm-up"
+                    );
+                }
+            }
+            assert!(
+                exempt_warm_up <= 8,
+                "the Lua VM allocated {exempt_warm_up} times during the warm-up"
+            );
+            assert!(sim.switch_hits("left_flipper").expect("switch") > 5);
+            assert!(sim.switch_hits("start").expect("switch") >= 5);
+        });
     }
 }

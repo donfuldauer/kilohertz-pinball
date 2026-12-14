@@ -242,6 +242,47 @@ fn script_error_names_the_mode_and_the_unstarted_mode() {
     );
 }
 
+/// #277. Seed 6, games 1 and 3, sampled at tick 530000 (mm, m/s).
+/// Release both buttons and let the solver advance freely. The script_error
+/// fixture retains the original clean mesh, and the injected ball never
+/// starts its game or triggers its scripted bumper failure. In clean the
+/// same pockets are now filled by the inlane walls. The six-game test
+/// below checks the full approach from the dispenser on the new geometry.
+#[test]
+fn released_inlane_pockets_are_detected_on_the_original_mesh() {
+    use pin_sim::autoplay::{GameMonitor, TableInfo};
+    use pin_sim::{SimConfig, Simulation};
+
+    on_sim_thread(|| {
+        for (game, x, y, vx, subject) in [
+            (1, 159.5, 128.9, 0.0, "walls[0] @ (160, 129, 14) mm"),
+            (3, 353.0, 129.4, 0.01, "walls[0] @ (354, 129, 14) mm"),
+        ] {
+            let bundle = fixture("script_error");
+            let info = TableInfo::load(&bundle).unwrap();
+            let mut sim = Simulation::load(&bundle, SimConfig::default()).unwrap();
+            sim.spawn_ball(
+                "standard_steel",
+                [x * 0.001, y * 0.001, 0.0135],
+                [vx, 0.0, 0.0],
+            )
+            .unwrap();
+            let mut mon = GameMonitor::new(&info, &sim, game, 10_000);
+            mon.observe(&sim);
+            for _ in 0..11_000 {
+                sim.advance(1);
+                mon.observe(&sim);
+            }
+            assert_eq!(mon.findings().len(), 1, "{:?}", mon.findings());
+            let f = &mon.findings()[0];
+            assert_eq!(f.kind, FindingKind::StuckBall);
+            assert_eq!(f.subject, subject);
+            assert_eq!(f.tick, 10_000);
+            assert_eq!(sim.switch_hits("trough"), Some(0));
+        }
+    });
+}
+
 /// The clean fixture plays to game over and passes with zero findings.
 ///
 /// Work item A1-endless-detector: a game stopped at `max_game_ticks` with a
@@ -250,10 +291,9 @@ fn script_error_names_the_mode_and_the_unstarted_mode() {
 /// soak runs at Novice skill with the default 600 000-tick cap, where every
 /// game ends by game over (asserted) and the zero-findings check is exact.
 ///
-/// fix-2.9-bot-timing: with the calibrated flip timing a Novice also keeps
-/// a ball up for more than 300 s in one of the six games for each of seeds
-/// 1-5 (seed 1: games 2 and 4), so the soak uses seed 6, the first seed
-/// whose six games all end by game over; the assertions are unchanged.
+/// Keep the original fix-2.9-bot-timing seed 6. With the #277 stroke it
+/// exposed both inlane pockets in games 1 and 3. Both must drain naturally
+/// after the fixture repair, with no change to the detector limits.
 #[test]
 fn clean_fixture_passes_with_full_coverage() {
     let mut c = cfg(6, 6, 600_000);

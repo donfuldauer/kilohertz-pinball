@@ -7,7 +7,8 @@
 //! which the solver calls once per ball sub-step (`dt` = the sub-step `h`),
 //! in ball-handle order, after gravity and the solver's own magnet force,
 //! with a [`crate::ball::ForceContext`] (every magnet with its power and
-//! remanence τ, and the sub-step time); the returned force (N) is added as
+//! remanence τ, the sub-step time and the gravity the solver applied in
+//! the sub-step); the returned force (N) is added as
 //! `F·h/m`. Per-ball state follows the balls through
 //! [`ExternalForce::ball_added`](crate::ball::ExternalForce::ball_added) /
 //! [`ball_removed`](crate::ball::ExternalForce::ball_removed) (handles are
@@ -16,7 +17,9 @@
 //! [`register_all`].
 //!
 //! * [`Magnus`]: `F = S_m (ω × v)`, `S_m = magnus_coeff`, integrated as an
-//!   exact rotation of `v` over the sub-step, so it does no work.
+//!   exact rotation of the sub-step's midpoint velocity `v − g·h/2` (`g`
+//!   from [`crate::ball::ForceContext::gravity`], so it follows
+//!   `BallSolver::set_gravity`), so it does no work.
 //! * [`Remanence`]: per-ball magnetisation `M ∈ [0, 1]` that relaxes toward
 //!   a magnet's power `P` in its range and decays with `e^(−Δt/τ)` outside,
 //!   and the residual pull `c·ρ·M·K_coil·d̂ / max(d³, d_min³)`; read `M`
@@ -32,7 +35,7 @@
 mod magnus;
 mod remanence;
 
-pub use magnus::{DEFAULT_GRAVITY, Magnus, MagnusWithGravity, magnus_force, magnus_step_force};
+pub use magnus::{DEFAULT_GRAVITY, Magnus, magnus_force, magnus_step_force};
 pub use remanence::{Remanence, magnetisation_step, remanence_decay, residual_force};
 
 use crate::ball::{BallHandle, BallSolver};
@@ -47,14 +50,15 @@ pub fn magnetisation(remanence: &Remanence, handle: BallHandle) -> f32 {
 }
 
 /// Registers both 2.7 hooks with `solver`, in this order: [`Magnus`]
-/// (with the solver's gravity, [`Magnus::with_gravity`]) first, then
-/// [`Remanence`] (their forces are summed in that order after any hook
-/// registered earlier). Returns a clone of the registered
+/// first, then [`Remanence`] (their forces are summed in that order after
+/// any hook registered earlier). Neither captures anything from the
+/// solver: [`Magnus`] reads the gravity of each sub-step from
+/// [`crate::ball::ForceContext::gravity`], so a later
+/// [`BallSolver::set_gravity`] is followed. Returns a clone of the registered
 /// [`Remanence`] for reading [`magnetisation`]. Setup-time only (it
 /// allocates the boxes and the shared cells).
 pub fn register_all(solver: &mut BallSolver) -> Remanence {
-    let gravity = solver.config().gravity;
-    solver.add_external_force(Box::new(Magnus::with_gravity(gravity)));
+    solver.add_external_force(Box::new(Magnus));
     let remanence = Remanence::new();
     solver.add_external_force(Box::new(remanence.clone()));
     remanence

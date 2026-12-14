@@ -1472,7 +1472,10 @@ impl BallSolver {
         // not act on this ball are skipped entirely, so they cannot perturb
         // it even by rounding.
         let h = me.h;
-        ball.velocity += self.cfg.gravity * h;
+        // Read once, so the gravity added here and the one the hooks see in
+        // `ForceContext::gravity` cannot diverge.
+        let gravity = self.cfg.gravity;
+        ball.velocity += gravity * h;
         let pd = self.pdata[me.pidx];
         let mask = layers::layer_bit(ball.layer);
         let mut force = Vec3::ZERO;
@@ -1502,6 +1505,7 @@ impl BallSolver {
             sim_time: self.elapsed + f64::from(me.t),
             substep: me.k,
             substeps: me.n_sub,
+            gravity,
         };
         for hook in &mut self.hooks {
             force += hook.force_in(&ctx, BallHandle(i as u8), &ball, &self.profiles[me.pidx], h);

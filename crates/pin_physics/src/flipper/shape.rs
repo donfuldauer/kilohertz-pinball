@@ -151,7 +151,7 @@ impl BatMotion {
     }
 }
 
-/// A rigid bat surface in the bat frame (see the [module docs](self)).
+/// A rigid bat surface in the bat frame (see the module docs).
 ///
 /// Implementations must be exact in [`closest_point`](BatShape::closest_point)
 /// (the continuous collision test relies on the distance never being

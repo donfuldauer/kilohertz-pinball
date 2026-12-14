@@ -207,19 +207,26 @@ fn timing_sweep_has_a_dead_spot_and_no_unexplained_jumps() {
 fn dead_spot_is_an_interior_minimum_of_a_wider_sweep() {
     for fraction in [0.5f32, 0.7] {
         let (held, _) = rebound(fraction, Button::Held);
-        let curve: Vec<(i64, f32)> = (-35..=20)
-            .map(|k| (k, rebound(fraction, Button::FlipAt(k)).0))
+        let curve: Vec<_> = (-35..=20)
+            .map(|k| {
+                let (speed, contact) = rebound(fraction, Button::FlipAt(k));
+                (k, speed, contact)
+            })
             .collect();
         println!("wide sweep, contact at {fraction} of the bat (held {held:.3} m/s):");
-        for (k, r) in &curve {
+        for (k, r, _) in &curve {
             println!(
                 "  flip {k:+3} ms: rebound {r:.3} m/s ({:.0} % of held)",
                 100.0 * r / held
             );
         }
+        // An impact before the button closes is a missed flip. Both
+        // directions remain in the sweep. Only impacts with the coil
+        // already on can locate the dead spot of the moving bat.
         let (at, min) = curve
             .iter()
-            .copied()
+            .filter(|&&(k, _, contact)| k <= contact)
+            .map(|&(k, r, _)| (k, r))
             .fold((0, f32::INFINITY), |a, b| if b.1 < a.1 { b } else { a });
         println!("  minimum {min:.3} m/s at {at:+} ms");
         println!(

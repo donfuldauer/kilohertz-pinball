@@ -9,9 +9,10 @@
 //! * **Static world** from `meta.playfield_mesh` (glTF, table frame: `x`
 //!   across, `y` up the table, `z` the playfield normal, metres): every node
 //!   with extras `collider: true` becomes a two-sided triangle mesh on
-//!   `layer_bit(collision_layer)` (default layer 0), with the material named
-//!   by its glTF material (the generator writes the physics material name
-//!   there; unknown names are wood).
+//!   `layer_bit(collision_layer)` (default layer 0), with the material of
+//!   its extras `material` when present, else the one named by its glTF
+//!   material (the generator writes the physics material name there;
+//!   unknown names are wood).
 //! * **Backbox colliders** (optional): when the bundle has
 //!   [`BACKBOX_COLLIDERS_FILE`], its nodes become colliders the same way
 //!   ([`backbox_colliders`], [`mesh_collider`]), each on a backbox layer
@@ -27,8 +28,17 @@
 //!   (`[playfield] wall_height` of a `layout.toml` in the bundle, else
 //!   [`DEFAULT_WALL_HEIGHT_MM`]); wireforms become [`Wireform`]s (gauge,
 //!   `roll_deg`, up hint `+z`). Each collides on its own layer only.
-//! * **Gravity** `9.81 m/s²` tilted by `meta.pitch_deg` down `−y`; then the
-//!   2.7 hooks ([`register_all`]), after which gravity never changes.
+//! * **Gravity** `9.81 m/s²` along the playfield attitude derived from the
+//!   cabinet (REQ-CAB-008): the bundle's optional `cabinet.toml` resolved
+//!   against its preset, or preset `classic_standard` when the bundle has
+//!   none; [`playfield_attitude`] gives pitch `θ` (rear up pulls toward
+//!   `−y`) and roll `φ` (right side up pulls toward `−x`) from the legs,
+//!   levelers and mount, and [`attitude_gravity`] builds
+//!   `g·(−sin φ, −cos φ·sin θ, −cos φ·cos θ)`. `meta.pitch_deg` is not used
+//!   here (the bundle validator checks it). Then the 2.7 hooks
+//!   ([`register_all`]) are registered; they capture no gravity: each reads
+//!   the solver's gravity every sub-step through `ForceContext::gravity`, so
+//!   it follows `BallSolver::set_gravity`.
 //! * **Magnets** (main deck), **sensors** for every switch with a position
 //!   and radius (or bound through glTF extras `switch`), **flippers**
 //!   ([`FlipperSet`], body set 0) with the input staging router, **mechs**
@@ -70,7 +80,10 @@ use pin_core::ids::{
 use pin_core::input::CabinetInput;
 use pin_core::profiles::{BUILTIN_PROFILE_NAMES, builtin_profile};
 use pin_core::schema::table::{MechKind, SplineKind, SwitchKind};
-use pin_core::schema::{GLASS_FILE, GlassManifest, LayoutManifest};
+use pin_core::schema::{
+    Attitude, CABINET_FILE, CabinetGeometry, CabinetManifest, GLASS_FILE, GlassManifest,
+    LayoutManifest, playfield_attitude,
+};
 use pin_core::snapshot::{FrameStateSnapshot, MAX_BALLS, MAX_DYNAMIC_MESHES};
 use pin_core::{
     BallProfile, HostCommandQueue, HostCtx, HostView, Material, Pcg32, PhysicsDefaults,
@@ -82,21 +95,30 @@ use pin_physics::ball::{
 };
 use pin_physics::ball_ext::register_all;
 use pin_physics::flipper::FlipperSet;
-use pin_physics::mech::{MechSet, MechSpec};
+use pin_physics::mech::{MechSet, MechSpec, TiltBob, TiltBobParams};
 use pin_physics::world::{
     ColliderHandle, CubicSpline, GuideCurve, LayerTransition, StaticShape, StaticWorld,
     StaticWorldBuilder, TransitionSet, Wireform, layers,
 };
 use pin_script::NameTables;
+#[cfg(feature = "native-backends")]
 use pin_script::lua::LuaScriptBackend;
+#[cfg(feature = "native-backends")]
 use pin_script::wasm::WasmScriptBackend;
 use std::path::Path;
 
 use crate::hash::Fnv64;
 use crate::sim::{
-    DiverterBinding, FlipperDrive, GateBinding, NewtonBinding, Script, SimConfig, SimError,
-    Simulation, SlotPlan, SlotSource, TroughZone,
+    DiverterBinding, ExternalScript, FlipperDrive, GateBinding, NewtonBinding, Script, SimConfig,
+    SimError, Simulation, SlotPlan, SlotSource, TroughZone,
 };
+
+/// Builds a host-supplied rules backend for
+/// [`Simulation::load_from_vfs_with_script`] (D43, REQ-WEB-001) from the
+/// table's `meta.script_entry`, that file's bytes and the table's name
+/// tables. An `Err` aborts the load as [`SimError::Script`].
+pub type ScriptFactory<'a> =
+    &'a mut dyn FnMut(&str, &[u8], &NameTables) -> Result<Box<dyn ExternalScript>, ScriptError>;
 
 /// Guide wall height when the bundle has no `layout.toml`, mm (the
 /// Appendix A.3 example's `wall_height`).
@@ -171,6 +193,7 @@ pub fn name_tables(ids: &TableIds) -> NameTables {
 }
 
 /// Builds the rules backend for `script_entry` with the configured limits.
+#[cfg(feature = "native-backends")]
 fn build_script(
     entry: &str,
     source: &[u8],
@@ -193,6 +216,26 @@ fn build_script(
             Err(e) => Err(e),
             Ok(_) => Err(ScriptError::UnsupportedBackend(entry.to_owned())),
         },
+    }
+}
+
+/// Without the built-in backends (`native-backends` off) every
+/// `script_entry` is refused as [`ScriptError::UnsupportedBackend`] naming
+/// the entry (the error `load_backend_with` gives for a backend that is not
+/// built in); a host supplies its backend through
+/// [`Simulation::load_from_vfs_with_script`].
+#[cfg(not(feature = "native-backends"))]
+fn build_script(
+    entry: &str,
+    source: &[u8],
+    names: &NameTables,
+    cfg: &SimConfig,
+) -> Result<Script, ScriptError> {
+    match pin_script::load_backend_with(entry, source, names, cfg.lua, cfg.wasm) {
+        Err(e) => Err(e),
+        // pin_script's backend features can be switched on by another crate
+        // in the build; pin_sim still holds no built-in variant to keep it in.
+        Ok(_) => Err(ScriptError::UnsupportedBackend(entry.to_owned())),
     }
 }
 
@@ -306,11 +349,77 @@ impl Simulation {
     }
 }
 
-/// The playfield wall height of the bundle's `layout.toml`, m.
-fn layout_wall_height(vfs: &Vfs) -> Result<f32, SimError> {
+/// Flight on a lower playfield stops against the transparent upper board.
+/// Apertures are the swept footprint of each incoming centre-position zone.
+/// Split the remaining pane into nonoverlapping rectangles once at load.
+#[derive(Clone, Copy)]
+struct Pane {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+impl Pane {
+    fn cut(self, hole: Self, pieces: &mut Vec<Self>) {
+        let x0 = max_f32(self.x0, hole.x0);
+        let x1 = min_f32(self.x1, hole.x1);
+        let y0 = max_f32(self.y0, hole.y0);
+        let y1 = min_f32(self.y1, hole.y1);
+        if x0 >= x1 || y0 >= y1 {
+            pieces.push(self);
+            return;
+        }
+        pieces.extend(
+            [
+                Self { x1: x0, ..self },
+                Self { x0: x1, ..self },
+                Self {
+                    x0,
+                    x1,
+                    y1: y0,
+                    ..self
+                },
+                Self {
+                    x0,
+                    x1,
+                    y0: y1,
+                    ..self
+                },
+            ]
+            .into_iter()
+            .filter(|p| p.x0 < p.x1 && p.y0 < p.y1),
+        );
+    }
+    fn shape(self) -> StaticShape {
+        let lo = Vec3::new(self.x0, self.y0, -0.002);
+        let hi = Vec3::new(self.x1, self.y1, 0.0);
+        StaticShape::Cuboid {
+            center: (lo + hi) * 0.5,
+            half_extents: (hi - lo) * 0.5,
+            rotation: Quat::IDENTITY,
+        }
+    }
+}
+
+struct LayerGeometry {
+    guide_heights: [f32; 8],
+    ceilings: Vec<(u8, Pane)>,
+}
+
+/// Per-layer guide heights, m. A window layer leaves 2 mm between the
+/// highest end of a vertical guide and the underside of the upper field,
+/// matching the visible ribbon in pin_tablegen.
+fn layer_geometry(
+    vfs: &Vfs,
+    table: &LoadedTable,
+    cabinet: &CabinetGeometry,
+) -> Result<LayerGeometry, SimError> {
     const LAYOUT: &str = "layout.toml";
     if !vfs.exists(LAYOUT) {
-        return Ok(DEFAULT_WALL_HEIGHT_MM * 1.0e-3);
+        return Ok(LayerGeometry {
+            guide_heights: [DEFAULT_WALL_HEIGHT_MM * 1.0e-3; 8],
+            ceilings: Vec::new(),
+        });
     }
     let bytes = vfs.read(LAYOUT)?;
     let text = String::from_utf8(bytes).map_err(|e| build_err(format!("{LAYOUT}: {e}")))?;
@@ -322,7 +431,95 @@ fn layout_wall_height(vfs: &Vfs) -> Result<f32, SimError> {
             "{LAYOUT}: playfield.wall_height {h} must be positive"
         )));
     }
-    Ok(h * 1.0e-3)
+    let mut heights = [h; 8];
+    let mut ceilings = Vec::new();
+    for d in layout.decks.iter().filter(|d| d.window) {
+        if ceilings.len() >= 256 {
+            return Err(build_err(format!("{LAYOUT}: too many window panels")));
+        }
+        if !(1..=7).contains(&d.layer) || !d.z.is_finite() || d.z > -30.0 {
+            return Err(build_err(format!(
+                "{LAYOUT}: invalid window layer or depth"
+            )));
+        }
+        let pitch = playfield_attitude(cabinet).pitch_rad;
+        if !d.slope_y.is_finite() || f64::from(d.slope_y) >= -libm::tan(pitch) {
+            return Err(build_err(format!(
+                "{LAYOUT}: window slope must oppose the mounted pitch"
+            )));
+        }
+        let bounds = |k: usize| {
+            let values = d.outline.iter().map(|p| p[k]);
+            (
+                values.clone().fold(f32::INFINITY, min_f32),
+                values.fold(f32::NEG_INFINITY, max_f32),
+            )
+        };
+        let (x0, x1) = bounds(0);
+        let (y0, y1) = bounds(1);
+        if x1 - x0 < 30.0 || y1 - y0 < 30.0 || ![x0, x1, y0, y1].into_iter().all(f32::is_finite) {
+            return Err(build_err(format!("{LAYOUT}: invalid window corners")));
+        }
+        // Use the actual mount (leg extension changes gravity but not
+        // clearance inside the cabinet). The floor is affine, so its
+        // least available depth occurs at one of the four vertices.
+        let m = &cabinet.mount;
+        let mp = f64::from(m.pitch_deg).to_radians();
+        let mr = f64::from(m.roll_deg).to_radians();
+        for &[x, y] in &d.outline {
+            let z = d.z + d.slope_y * (y - y0);
+            let depth = f64::from(m.height)
+                + f64::from(x) * libm::sin(mr)
+                + f64::from(y) * libm::sin(mp)
+                + f64::from(z) * libm::cos(mp) * libm::cos(mr);
+            if !depth.is_finite() || depth < 20.0 {
+                return Err(build_err(format!(
+                    "{LAYOUT}: window backing would cross the cabinet bottom"
+                )));
+            }
+        }
+        let mut panes = vec![Pane {
+            x0: x0 * 0.001,
+            x1: x1 * 0.001,
+            y0: y0 * 0.001,
+            y1: y1 * 0.001,
+        }];
+        let radius = table
+            .manifest
+            .balls
+            .profiles
+            .iter()
+            .filter_map(|name| builtin_profile(name))
+            .map(|p| p.radius_m())
+            .fold(SENSOR_LIFT_M, max_f32);
+        for t in table
+            .transitions
+            .iter()
+            .filter(|t| t.from_layer == 0 && t.to_layer == d.layer)
+        {
+            let aperture = Pane {
+                x0: t.zone_min_m[0] - radius,
+                y0: t.zone_min_m[1] - radius,
+                x1: t.zone_max_m[0] + radius,
+                y1: t.zone_max_m[1] + radius,
+            };
+            let mut pieces = Vec::new();
+            for pane in panes {
+                pane.cut(aperture, &mut pieces);
+            }
+            if pieces.len() + ceilings.len() > 256 {
+                return Err(build_err(format!("{LAYOUT}: too many window openings")));
+            }
+            panes = pieces;
+        }
+        ceilings.extend(panes.into_iter().map(|p| (d.layer, p)));
+        let height = &mut heights[usize::from(d.layer)];
+        *height = pin_core::fmath::min_f32(*height, -d.z - 2.0);
+    }
+    Ok(LayerGeometry {
+        guide_heights: heights.map(|mm| mm * 1.0e-3),
+        ceilings,
+    })
 }
 
 /// The glass underside height of the bundle's optional `glass.toml`, m
@@ -336,6 +533,39 @@ fn glass_height_m(vfs: &Vfs) -> Result<Option<f32>, SimError> {
     let glass =
         GlassManifest::from_toml_str(&text).map_err(|e| build_err(format!("{GLASS_FILE}: {e}")))?;
     Ok(Some(glass.height * 1.0e-3))
+}
+
+/// The bundle's cabinet geometry (REQ-CAB-008): its optional `cabinet.toml`
+/// resolved against its preset, or preset `classic_standard` when the file
+/// is absent. Setup-time only. Errors name `cabinet.toml`.
+fn cabinet_geometry(vfs: &Vfs) -> Result<CabinetGeometry, SimError> {
+    if !vfs.exists(CABINET_FILE) {
+        return CabinetGeometry::default_preset()
+            .map_err(|e| build_err(format!("{CABINET_FILE}: default preset: {e}")));
+    }
+    let bytes = vfs.read(CABINET_FILE)?;
+    let text = String::from_utf8(bytes).map_err(|e| build_err(format!("{CABINET_FILE}: {e}")))?;
+    CabinetManifest::from_toml_str(&text)
+        .and_then(|m| m.resolve())
+        .map_err(|e| build_err(format!("{CABINET_FILE}: {e}")))
+}
+
+/// The gravity vector for a playfield attitude, playfield frame (`x` across,
+/// `y` up the table, `z` up from the surface), m/s² (REQ-CAB-008):
+/// `GRAVITY_M_S2 · (−sin φ, −cos φ·sin θ, −cos φ·cos θ)` with pitch `θ` and
+/// roll `φ`. Unit-norm composition (pitch, then roll), computed in `f64` with
+/// `libm` and cast to `f32` per component. DECISIONS.md "#113 KP-032 —
+/// Gravity vector from pitch and roll".
+pub fn attitude_gravity(att: Attitude) -> Vec3 {
+    let g = f64::from(GRAVITY_M_S2);
+    let (sp, cp) = (libm::sin(att.pitch_rad), libm::cos(att.pitch_rad));
+    let (sr, cr) = (libm::sin(att.roll_rad), libm::cos(att.roll_rad));
+    Vec3::new(
+        // `0.0 - …` (not `-…`): a level cabinet gives `+0.0`, as before.
+        (0.0 - g * sr) as f32,
+        (-g * (cr * sp)) as f32,
+        (-g * (cr * cp)) as f32,
+    )
 }
 
 /// Collider nodes named after a mech: `<id>` / `<id>.on` (on) and
@@ -373,13 +603,16 @@ pub struct MeshCollider {
     pub shape: StaticShape,
     /// `layer_bit(collision_layer)`; layer 0 when the node names none.
     pub layer_mask: u8,
-    /// The material named by the node's glTF material; wood when it has
-    /// none or the name is not a physics material.
+    /// The node's extras `material` when present; otherwise the material
+    /// named by its glTF material, and wood when it has none or the name is
+    /// not a physics material.
     pub material: Material,
 }
 
 /// Converts collider node `mesh` of `scene` exactly as the loader does for
-/// the playfield mesh and the backbox colliders.
+/// the playfield mesh and the backbox colliders. The collider's material is
+/// `mesh.extras.material` when set; otherwise the glTF material's name is
+/// looked up with [`Material::from_name`], falling back to wood.
 #[must_use]
 pub fn mesh_collider(scene: &GltfScene, mesh: &MeshData) -> MeshCollider {
     let m = Mat4::from_cols_array_2d(&mesh.transform);
@@ -394,11 +627,12 @@ pub fn mesh_collider(scene: &GltfScene, mesh: &MeshData) -> MeshCollider {
         .map(|t| [t[0], t[1], t[2]])
         .collect();
     let layer = mesh.extras.collision_layer.unwrap_or(0);
-    let material = mesh
-        .material
-        .and_then(|i| scene.materials.get(i))
-        .and_then(|m| Material::from_name(&m.name))
-        .unwrap_or(Material::Wood);
+    let material = mesh.extras.material.unwrap_or_else(|| {
+        mesh.material
+            .and_then(|i| scene.materials.get(i))
+            .and_then(|m| Material::from_name(&m.name))
+            .unwrap_or(Material::Wood)
+    });
     MeshCollider {
         name: mesh.name.clone(),
         shape: StaticShape::TriMesh { vertices, indices },
@@ -557,10 +791,44 @@ impl Simulation {
     /// # Errors
     /// As [`load`](Self::load).
     pub fn load_from_vfs(vfs: &Vfs, cfg: SimConfig) -> Result<Simulation, SimError> {
+        Simulation::load_from_vfs_inner(vfs, cfg, None)
+    }
+
+    /// [`load_from_vfs`](Self::load_from_vfs) with a host-supplied rules
+    /// backend (D43, REQ-WEB-001): `factory` receives `meta.script_entry`,
+    /// that file's bytes and the table's name tables, instead of the
+    /// built-in Lua / Wasm backend being chosen by extension. Everything
+    /// else is identical: physics, ids, table hash, and `on_init` at tick 0
+    /// with its commands applied from tick 1. This works with or without the
+    /// `native-backends` feature.
+    ///
+    /// # Errors
+    /// As [`load`](Self::load); an error from `factory` is
+    /// [`SimError::Script`].
+    pub fn load_from_vfs_with_script(
+        vfs: &Vfs,
+        cfg: SimConfig,
+        factory: ScriptFactory<'_>,
+    ) -> Result<Simulation, SimError> {
+        Simulation::load_from_vfs_inner(vfs, cfg, Some(factory))
+    }
+
+    /// The shared body of [`load_from_vfs`](Self::load_from_vfs) (no
+    /// factory: the built-in backends) and
+    /// [`load_from_vfs_with_script`](Self::load_from_vfs_with_script).
+    fn load_from_vfs_inner(
+        vfs: &Vfs,
+        cfg: SimConfig,
+        factory: Option<ScriptFactory<'_>>,
+    ) -> Result<Simulation, SimError> {
         let table_hash = bundle_hash(vfs)?;
         let table = load_table(vfs)?;
         let scene = load_gltf(vfs, &table.manifest.meta.playfield_mesh)?;
-        let wall_height = layout_wall_height(vfs)?;
+        let cabinet_geom = cabinet_geometry(vfs)?;
+        let LayerGeometry {
+            guide_heights,
+            ceilings,
+        } = layer_geometry(vfs, &table, &cabinet_geom)?;
         let glass_m = glass_height_m(vfs)?;
         let mut bounds = Bounds::new();
 
@@ -629,7 +897,7 @@ impl Simulation {
             .map_err(|e| build_err(format!("spline {}: {e}", s.name)))?;
             match s.kind {
                 SplineKind::Guide => {
-                    let g = GuideCurve::new(spline, wall_height)
+                    let g = GuideCurve::new(spline, guide_heights[usize::from(s.layer)])
                         .map_err(|e| build_err(format!("guide {}: {e}", s.name)))?;
                     reject_backbox_overlap(backbox_mask, layers::layer_bit(s.layer), || {
                         format!("guide {:?}", s.name)
@@ -659,12 +927,8 @@ impl Simulation {
         // --- Solver: gravity first, then the 2.7 hooks. ---
         let defaults = PhysicsDefaults::builtin();
         let mut solver_cfg = BallSolverConfig::from_defaults(&defaults);
-        let pitch = table.pitch_rad;
-        solver_cfg.gravity = Vec3::new(
-            0.0,
-            -GRAVITY_M_S2 * libm::sinf(pitch),
-            -GRAVITY_M_S2 * libm::cosf(pitch),
-        );
+        let attitude = playfield_attitude(&cabinet_geom);
+        solver_cfg.gravity = attitude_gravity(attitude);
         solver_cfg.rolling_resistance = table.physics.rolling_resistance;
         solver_cfg.magnet_remanence_tau_s = table.physics.magnet_remanence_tau_ms * 1.0e-3;
         let mut solver = BallSolver::new(solver_cfg, &profiles(&table));
@@ -747,7 +1011,11 @@ impl Simulation {
         }
 
         // --- Flippers and staging. ---
-        let flippers = FlipperSet::new(&table.flippers).map_err(build_err)?;
+        let flippers = FlipperSet::with_tuning(
+            &table.flippers,
+            pin_physics::flipper::FlipperTuning::from_params(&table.physics),
+        )
+        .map_err(build_err)?;
         let mut drives = ArrayVec::new();
         let mut staging = Vec::new();
         for (i, c) in table.flippers.iter().enumerate() {
@@ -872,6 +1140,13 @@ impl Simulation {
             }
         }
         let mut mechs = MechSet::new(&specs, &defaults).map_err(|e| build_err(format!("{e:?}")))?;
+        // Hang the bob at equilibrium in the mounted cabinet. Changing
+        // gravity on its first tick would swing a 120 mm rod by 13.6 mm
+        // at the standard pitch, already outside the 12 mm contact ring.
+        mechs.set_tilt_bob(TiltBob::new(TiltBobParams {
+            gravity: solver.config().gravity,
+            ..TiltBobParams::from_defaults(&defaults)
+        }));
         // Spinner pivots and axes come from the mech set (its own defaults).
         for (i, slot) in slots.iter_mut().enumerate() {
             if slot.source == SlotSource::Spinner {
@@ -883,6 +1158,46 @@ impl Simulation {
                     None => slot.source = SlotSource::Fixed,
                 }
             }
+        }
+        if let Some(motors) = pin_assets::validate::load_motors(vfs, &table).map_err(build_err)? {
+            for name in motors.indexed_targets.iter().flat_map(|t| &t.switches) {
+                if scene
+                    .meshes
+                    .iter()
+                    .any(|m| m.extras.switch.as_ref() == Some(name))
+                {
+                    return Err(build_err(format!(
+                        "motors.toml switch {name} also bound to a static sensor"
+                    )));
+                }
+            }
+            for (layer, position, height, radius) in motors
+                .discs
+                .iter()
+                .map(|d| (d.layer, d.position, 0.3, d.radius))
+                .chain(motors.indexed_targets.iter().map(|t| {
+                    (
+                        t.layer,
+                        t.position,
+                        t.height,
+                        t.width * core::f32::consts::FRAC_1_SQRT_2,
+                    )
+                }))
+            {
+                reject_backbox_overlap(backbox_mask, layers::layer_bit(layer), || {
+                    "motor assembly".to_owned()
+                })?;
+                let pivot = Vec3::from_array(position);
+                bounds.add((pivot - Vec3::new(radius, radius, 0.)) * 0.001);
+                bounds.add((pivot + Vec3::new(radius, radius, height)) * 0.001);
+            }
+            mechs
+                .install_motors(
+                    &motors,
+                    |name| table.ids.coil(name),
+                    |name| table.ids.switch(name),
+                )
+                .map_err(build_err)?;
         }
         // Eject scatter: one Pcg32 per mech derived from the sim seed (only
         // VUKs draw; the sim's own generator is untouched).
@@ -934,6 +1249,12 @@ impl Simulation {
             let h = builder.add_collider(c.shape, c.layer_mask, true);
             solver.set_collider_material(h, c.material);
         }
+        for (layer, pane) in ceilings {
+            let mask = layers::layer_bit(layer);
+            reject_backbox_overlap(backbox_mask, mask, || format!("window layer {layer}"))?;
+            let handle = builder.add_collider(pane.shape(), mask, true);
+            solver.set_collider_material(handle, Material::Acrylic);
+        }
         let mut world = builder.build();
         for &h in &disabled_at_load {
             world.set_enabled(h, false);
@@ -942,7 +1263,11 @@ impl Simulation {
         // --- Script. ---
         let names = name_tables(&table.ids);
         let source = vfs.read(&table.manifest.meta.script_entry)?;
-        let script = build_script(&table.manifest.meta.script_entry, &source, &names, &cfg)?;
+        let entry = &table.manifest.meta.script_entry;
+        let script = match factory {
+            Some(f) => Script::External(f(entry, &source, &names)?),
+            None => build_script(entry, &source, &names, &cfg)?,
+        };
 
         let mut sim = Simulation {
             cfg,
@@ -1005,10 +1330,7 @@ impl Simulation {
                 rng: &mut sim.rng,
                 cmd: &mut sim.cmd,
             };
-            match &mut sim.script {
-                Script::Lua(b) => pin_core::TableScriptBackend::on_init(b.as_mut(), &mut ctx),
-                Script::Wasm(b) => pin_core::TableScriptBackend::on_init(b.as_mut(), &mut ctx),
-            }
+            pin_core::TableScriptBackend::on_init(sim.script.backend(), &mut ctx);
         }
         // No physics runs in load: on_init pulses count from tick 1.
         sim.apply_commands(sim.tick + 1);
@@ -1046,8 +1368,71 @@ fn slot_plan(kind: MechKind, spec: &MechSpec) -> SlotPlan {
 }
 
 #[cfg(test)]
+pub(crate) mod external_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
+
+    /// A one-triangle collider node whose glTF material is named `name`
+    /// (when `Some`) and whose extras carry `extra`.
+    fn collider_scene(name: Option<&str>, extra: Option<Material>) -> (GltfScene, MeshData) {
+        let materials = name
+            .map(|n| pin_assets::PbrMaterial {
+                name: n.to_owned(),
+                base_color: [1.0; 4],
+                metallic: 0.0,
+                roughness: 1.0,
+                emissive: [0.0; 3],
+                base_color_image: None,
+                metallic_roughness_image: None,
+                normal_image: None,
+                emissive_image: None,
+                double_sided: false,
+            })
+            .into_iter()
+            .collect::<Vec<_>>();
+        let mesh = MeshData {
+            name: "Rail".to_owned(),
+            positions: vec![[0.0, 0.0, 0.0], [1.0, 0.0, 0.0], [0.0, 1.0, 0.0]],
+            indices: vec![0, 1, 2],
+            material: name.map(|_| 0),
+            transform: Mat4::IDENTITY.to_cols_array_2d(),
+            extras: pin_assets::NodeExtras {
+                collider: true,
+                material: extra,
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        let scene = GltfScene {
+            meshes: vec![mesh.clone()],
+            materials,
+            images: Vec::new(),
+        };
+        (scene, mesh)
+    }
+
+    #[test]
+    fn material_extra_beats_the_gltf_material_name() {
+        // SPEC 4.1 glTF extras: `material` overrides the material-name rule.
+        let (scene, mesh) = collider_scene(Some("Paint"), Some(Material::Rubber));
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Rubber);
+        let (scene, mesh) = collider_scene(Some("steel"), Some(Material::Ceramic));
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Ceramic);
+        let (scene, mesh) = collider_scene(None, Some(Material::Acrylic));
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Acrylic);
+    }
+
+    #[test]
+    fn material_name_rule_applies_without_the_extra() {
+        let (scene, mesh) = collider_scene(Some("rubber"), None);
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Rubber);
+        let (scene, mesh) = collider_scene(Some("Paint"), None);
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Wood);
+        let (scene, mesh) = collider_scene(None, None);
+        assert_eq!(mesh_collider(&scene, &mesh).material, Material::Wood);
+    }
 
     #[test]
     fn glass_sits_on_the_old_ceiling_and_raises_only_the_escape_top() {

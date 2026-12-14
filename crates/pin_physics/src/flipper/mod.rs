@@ -44,7 +44,10 @@
 //!   while the EOS switch is closed and `hold_torque_nm` once it has opened
 //!   (at `eos_angle_fraction` of the sweep); released, zero. The torque
 //!   follows its target with a first-order lag ([`FlipperTuning`]: slow
-//!   build-up, fast collapse). The return spring always pushes toward rest.
+//!   build-up, fast collapse). A linear approximation to solenoid pull
+//!   scales the torque by the insertion of the plunger, from 22% of
+//!   peak at full extension to full force at the end stop. The return
+//!   spring always pushes toward rest.
 //! * **Stops.** Rest and end angle are rigid one-sided stops. A bat that
 //!   reaches a stop leaves it with `stop_restitution` times its arrival
 //!   speed; pushed against a stop it is immovable in that direction.
@@ -75,8 +78,9 @@ use arrayvec::ArrayVec;
 use glam::Vec3;
 use pin_core::fmath::{max_f32, min_f32};
 use pin_core::ids::{FlipperId, SwitchId};
+use pin_core::schema::PhysicsParams;
 use pin_core::snapshot::MAX_FLIPPERS;
-use pin_core::{FlipperConfig, FlipperShape, FlipperStagingMode, Material};
+use pin_core::{FlipperConfig, FlipperShape, FlipperStagingMode, Material, PhysicsDefaults};
 
 /// Why [`FlipperSet::new`] rejected a configuration.
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -158,15 +162,38 @@ pub struct FlipperTuning {
     pub ticks_per_ms: f32,
 }
 
-impl Default for FlipperTuning {
-    fn default() -> Self {
-        Self {
-            coil_rise_s: 0.016,
-            coil_fall_s: 0.002,
-            rubber_loss_speed_m_s: 4.0,
-            bat_height_m: 0.030,
-            ticks_per_ms: 1.0,
+/// [`FlipperTuning`] fields that are model constants, not tunables.
+const RUBBER_LOSS_SPEED_M_S: f32 = 4.0;
+const BAT_HEIGHT_M: f32 = 0.030;
+const TICKS_PER_MS: f32 = 1.0;
+
+impl FlipperTuning {
+    /// The tuning for resolved physics parameters (a table's
+    /// `physics_defaults.toml` plus its `[physics]` overrides): the coil
+    /// rise and fall time constants come from `flipper_coil_rise_ms` and
+    /// `flipper_coil_fall_ms` (milliseconds in the file, seconds here,
+    /// CR-014); every other field is the model constant of
+    /// [`FlipperTuning::default`].
+    ///
+    /// Called when a table is built, never per tick.
+    pub fn from_params(params: &PhysicsParams) -> FlipperTuning {
+        FlipperTuning {
+            coil_rise_s: params.flipper_coil_rise_ms / 1000.0,
+            coil_fall_s: params.flipper_coil_fall_ms / 1000.0,
+            rubber_loss_speed_m_s: RUBBER_LOSS_SPEED_M_S,
+            bat_height_m: BAT_HEIGHT_M,
+            ticks_per_ms: TICKS_PER_MS,
         }
+    }
+}
+
+impl Default for FlipperTuning {
+    /// The tuning of the shipped `physics_defaults.toml`:
+    /// `FlipperTuning::from_params(&PhysicsDefaults::builtin().resolve(None))`,
+    /// so every [`FlipperSet::new`] rig follows the file. Parses the
+    /// built-in file (no file I/O; call it at load, not per tick).
+    fn default() -> Self {
+        FlipperTuning::from_params(&PhysicsDefaults::builtin().resolve(None))
     }
 }
 
@@ -285,7 +312,7 @@ struct Flipper {
     drive_work: f64,
 
     // Prediction of the current tick.
-    /// Net drive torque of this tick (coil − spring), in travel direction.
+    /// Net drive torque of this tick (coil × pull − spring), in travel direction.
     drive: f32,
     /// Its angular acceleration, `drive / inertia`.
     accel: f32,
@@ -440,7 +467,15 @@ impl Flipper {
         if (target - self.coil_torque).abs() < COIL_TORQUE_EPSILON {
             self.coil_torque = target;
         }
-        self.drive = self.coil_torque - self.spring_torque;
+        // A pull solenoid develops less force at full extension than
+        // near the end of the stroke. Normalize by the swept angle so
+        // the peak power torque remains the table's specified limit.
+        let pull = if self.travel > 0.0 {
+            0.22 + 0.78 * (self.q / self.travel).clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.drive = self.coil_torque * pull - self.spring_torque;
         self.accel = self.drive / self.inertia;
         // The drive acts as one angular impulse at the start of the tick
         // (semi-implicit Euler), so that a ball resting on the bat feels the
@@ -732,9 +767,11 @@ impl FlipperSet {
     /// As [`FlipperSet::new`] with explicit model constants.
     ///
     /// # Errors
-    /// As [`FlipperSet::new`]; a non-finite or negative tuning value is
-    /// reported as [`FlipperError::OutOfRange`] with a `tuning.*` field name
-    /// on the first flipper (or `FlipperId(0)` when there is none).
+    /// As [`FlipperSet::new`]; a non-finite tuning value is reported as
+    /// [`FlipperError::NonFinite`], and a negative (or, for the fields that
+    /// must be positive, non-positive) one as [`FlipperError::OutOfRange`],
+    /// each with a `tuning.*` field name on the first flipper (or
+    /// `FlipperId(0)` when there is none).
     pub fn with_tuning(
         configs: &[FlipperConfig],
         tuning: FlipperTuning,
@@ -938,7 +975,9 @@ impl FlipperSet {
         self.get(id).is_some_and(Flipper::energised)
     }
 
-    /// Coil torque currently applied, N·m (0 for an unknown id).
+    /// Coil excitation in peak torque units, N·m (0 for an unknown id).
+    /// The mechanical drive scales this by plunger insertion before
+    /// subtracting spring torque.
     #[must_use]
     pub fn coil_torque_nm(&self, id: FlipperId) -> f32 {
         self.get(id).map_or(0.0, |f| f.coil_torque)
@@ -1454,10 +1493,63 @@ mod tests {
         s.set_energised(ID, true);
         s.advance(DT);
         assert!((s.coil_torque_nm(ID) - 1.2).abs() < 1e-6);
-        assert!((s.angular_velocity(ID) - 11.7).abs() < 1e-3);
+        // At full plunger extension the instant coil drives at 22%:
+        // (0.22 * 1.2 - 0.03) N·m * 1 ms / 1e-4 kg·m².
+        assert!((s.angular_velocity(ID) - 2.34).abs() < 1e-3);
         s.set_energised(ID, false);
         s.advance(DT);
         assert_eq!(s.coil_torque_nm(ID), 0.0);
+    }
+
+    /// CR-014 / REQ-FEEL-001: the coil time constants come from the
+    /// resolved physics parameters (ms → s); the other fields are the model
+    /// constants.
+    #[test]
+    fn tuning_from_params_converts_the_coil_time_constants() {
+        let mut p = PhysicsDefaults::builtin().resolve(None);
+        p.flipper_coil_rise_ms = 12.5;
+        p.flipper_coil_fall_ms = 0.75;
+        let t = FlipperTuning::from_params(&p);
+        assert!((t.coil_rise_s - 0.0125).abs() < 1e-7);
+        assert!((t.coil_fall_s - 0.00075).abs() < 1e-7);
+        assert_eq!(t.rubber_loss_speed_m_s, 4.0);
+        assert_eq!(t.bat_height_m, 0.030);
+        assert_eq!(t.ticks_per_ms, 1.0);
+        // A table override reaches the set through `with_tuning`.
+        let o = pin_core::schema::PhysicsOverrides {
+            flipper_coil_rise_ms: Some(30.0),
+            ..Default::default()
+        };
+        let p = PhysicsDefaults::builtin().resolve(Some(&o));
+        let s = FlipperSet::with_tuning(&[config()], FlipperTuning::from_params(&p)).unwrap();
+        assert!((s.tuning().coil_rise_s - 0.030).abs() < 1e-7);
+    }
+
+    /// The default tuning, used by every `FlipperSet::new` rig, is the
+    /// shipped `physics_defaults.toml`'s (it cannot drift from the file).
+    #[test]
+    fn default_tuning_follows_the_shipped_defaults_file() {
+        let d = PhysicsDefaults::builtin();
+        let from_file = FlipperTuning::from_params(&d.resolve(None));
+        let def = FlipperTuning::default();
+        assert_eq!(def, from_file);
+        assert_eq!(
+            def.coil_rise_s,
+            d.tunables.flipper_coil_rise_ms.default / 1000.0
+        );
+        assert_eq!(
+            def.coil_fall_s,
+            d.tunables.flipper_coil_fall_ms.default / 1000.0
+        );
+        assert_eq!(set().tuning(), &def);
+    }
+
+    /// REQ-FEEL-001: the legacy 16 ms and 2 ms convert bit-identically to
+    /// the previous literals, so replays are unchanged.
+    #[test]
+    fn legacy_coil_ms_convert_bit_identically() {
+        assert_eq!((16.0_f32 / 1000.0).to_bits(), 0.016_f32.to_bits());
+        assert_eq!((2.0_f32 / 1000.0).to_bits(), 0.002_f32.to_bits());
     }
 
     #[test]
@@ -1556,6 +1648,14 @@ mod tests {
             assert!(f.q_at(DT) <= f.travel);
             assert!(f.seg_q + f.seg_w * DT <= f.travel + 1e-6);
             if let Phase::Arriving { speed } = f.phase {
+                if speed < 0.0 {
+                    // The spring still pushes against the rest stop
+                    // while the solenoid is building up current.
+                    assert_eq!(f.seg_w, 0.0);
+                    assert_eq!(f.q_at(DT), 0.0);
+                    s.end_tick(DT);
+                    continue;
+                }
                 arrived = true;
                 assert!(f.seg_w < speed, "the stop takes up part of the motion");
                 assert_eq!(f.momentum_w(), speed);
@@ -1611,7 +1711,7 @@ mod tests {
     fn a_moving_bat_reports_its_true_inverse_mass() {
         let mut s = set();
         s.set_energised(ID, true);
-        for _ in 0..12 {
+        for _ in 0..16 {
             s.advance(DT);
         }
         s.begin_tick(DT);

@@ -1659,7 +1659,12 @@ impl GuideCurve {
     ///   step budget ran out; move there without an impulse and cast again.
     ///
     /// Every step is a proven lower bound of the time to contact, so the
-    /// sphere can never pass through the wall, whatever its speed. Two bounds
+    /// sphere can never pass through the wall, whatever its speed. On a level
+    /// wall the bounds take the closing speed across the curve rather than
+    /// toward the computed nearest point (which is only resolved to f32 and
+    /// can tilt along the wall); within 10 µm of the wall they take the
+    /// faster closing of the two, so a grazing approach that the tilted
+    /// normal shows as separating still stops at the sliding limit. Two bounds
     /// are used and the larger step taken: the gap cannot shrink faster than
     /// the speed (conservative advancement), and, within the wall's reach
     /// `ρ`, the gap's second time derivative is at least `-|v|² / (ρ - d)`,
@@ -1790,13 +1795,21 @@ impl GuideCurve {
                 // Sliding: may sink to the fixed limit of -skin, no further.
                 min_f32(gap, -GUIDE_SKIN)
             };
-            // While approaching, the bounds below extrapolate the closing
-            // speed over long steps: take it perpendicular to the curve (see
-            // `closing_direction`). In contact everything stays as decided.
+            // The bounds below extrapolate the closing speed over long
+            // steps: take it perpendicular to the curve (see
+            // `closing_direction`). Inside the skin the normal toward a
+            // closest point that ties with a sample can tilt by more than a
+            // grazing approach angle, so `rate` may look separating while
+            // the sphere closes in: there the bounds take the faster closing
+            // of the two (KP-147), so that a sliding sphere still stops at
+            // the -skin limit. The contact decision, the floor and the
+            // normal of a hit stay as decided above. (On sloped walls
+            // `closing_direction` is `normal`, so nothing changes there.)
+            let across = self.closing_direction(&cp, p, normal).dot(velocity);
             let rate = if gap > GUIDE_SKIN {
-                self.closing_direction(&cp, p, normal).dot(velocity)
+                across
             } else {
-                rate
+                min_f32(rate, across)
             };
             let drop = gap - floor; // >= 0
             // Bound 1: |d(gap)/dt| <= speed.

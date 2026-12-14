@@ -514,6 +514,9 @@ enum Phase {
     Rest,
     Stroke,
     AtEnd,
+    /// Even without this tick's coil impulse the bat would reach the
+    /// upper stop during the first-contact tick. Surface speed is capped.
+    Arriving,
     Back,
 }
 
@@ -526,6 +529,8 @@ fn phase(c: &FlipperConfig, s: &ArcShot) -> Phase {
         Phase::AtEnd
     } else if (a - c.rest_angle_deg).abs() < 0.05 && w.abs() <= 1.0e-3 {
         Phase::Rest
+    } else if w * sign > 0.0 && (c.end_angle_deg() - a) * sign <= (w * sign * 0.001).to_degrees() {
+        Phase::Arriving
     } else {
         Phase::Stroke
     }
@@ -620,6 +625,9 @@ fn timing_sweep(r: &Rig, frac: f32, aim: Aim, label: &str) -> (f32, f32, Vec<Str
         }
         let (p0, p1) = (phase(&r.c, s0), phase(&r.c, s1));
         if p0 != p1 {
+            if p0 == Phase::Arriving || p1 == Phase::Arriving {
+                assert!(d <= 1.30, "{label}: excessive stop transition {d:.3} m/s");
+            }
             println!(
                 "{label}: step {d:.3} m/s between {k0} and {k1} ms: rigid-stop event (bat {p0:?} → {p1:?})"
             );

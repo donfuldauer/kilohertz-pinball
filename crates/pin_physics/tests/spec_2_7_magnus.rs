@@ -475,7 +475,7 @@ fn coefficient_acts_whatever_the_profile_name() {
 
 // ------------------------------------------------------- the hook, directly
 
-fn ctx(magnets: &[pin_physics::ball::MagnetState]) -> ForceContext<'_> {
+fn ctx(magnets: &[pin_physics::ball::MagnetState], gravity: Vec3) -> ForceContext<'_> {
     ForceContext {
         magnets,
         step_index: 0,
@@ -484,19 +484,24 @@ fn ctx(magnets: &[pin_physics::ball::MagnetState]) -> ForceContext<'_> {
         sim_time: 0.0,
         substep: 0,
         substeps: 1,
+        gravity,
     }
 }
 
 /// The force the hook returns for one sub-step of `DT`. `gravity`: `None`
-/// is the plain `Magnus` (which assumes the default gravity [`G`]),
-/// `Some(g)` is `Magnus::with_gravity(g)`.
+/// is the plain `Magnus`'s context-free `force` (which assumes the default
+/// gravity [`G`]), `Some(g)` is its `force_in` with `ForceContext::gravity`
+/// = `g`.
 fn direct_force(p: &BallProfile, v: Vec3, w: Vec3, gravity: Option<Vec3>) -> Vec3 {
-    let mut hook = magnus_hook(gravity);
+    let mut hook = magnus_hook();
     let mut b = Ball::new(ProfileId(0), Vec3::new(0.1, 0.2, 0.3));
     b.velocity = v;
     b.angular_velocity = w;
     hook.ball_added(BallHandle(0), &b);
-    hook.force_in(&ctx(&[]), BallHandle(0), &b, p, DT)
+    match gravity {
+        None => hook.force(BallHandle(0), &b, p, DT),
+        Some(g) => hook.force_in(&ctx(&[], g), BallHandle(0), &b, p, DT),
+    }
 }
 
 /// The velocity the hook's force acts on. The solver hands a hook the
@@ -528,7 +533,7 @@ fn hook_force_is_s_omega_cross_v() {
         (f.as_dvec3() - DVec3::new(0.0, 4.0e-3, 0.0)).length() < tol,
         "{f:?}"
     );
-    // The plain hook assumes the default gravity: S·(ω × (v − g·h/2)).
+    // The context-free force assumes the default gravity: S·(ω × (v − g·h/2)).
     let w = Vec3::new(0.0, 200.0, 0.0);
     let f = direct_force(&p, v, w, None);
     let expect = 1.0e-5 * w.as_dvec3().cross(midpoint(v, G));
@@ -537,7 +542,10 @@ fn hook_force_is_s_omega_cross_v() {
         "{f:?} vs {expect:?}"
     );
     let same = direct_force(&p, v, w, Some(G));
-    assert_eq!(f, same, "plain Magnus is with_gravity(default gravity)");
+    assert_eq!(
+        f, same,
+        "context-free force is force_in with ForceContext::gravity = default gravity"
+    );
     let mut zero = p.clone();
     zero.magnus_coeff = 0.0;
     for g in [None, Some(Vec3::ZERO), Some(G)] {

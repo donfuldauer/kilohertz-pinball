@@ -37,6 +37,21 @@ fn all_bits(s: &BallSolver) -> Vec<(u8, [u32; 13])> {
     s.balls().map(|(h, b)| (h.0, bits(b))).collect()
 }
 
+/// A one-sub-step [`ForceContext`] at the start of the first tick with
+/// `magnets` and gravity `gravity`.
+fn force_ctx(magnets: &[MagnetState], gravity: Vec3) -> ForceContext<'_> {
+    ForceContext {
+        magnets,
+        step_index: 0,
+        tick_dt: DT,
+        tick_time: 0.0,
+        sim_time: 0.0,
+        substep: 0,
+        substeps: 1,
+        gravity,
+    }
+}
+
 fn magnet_at(position: Vec3) -> Magnet {
     Magnet {
         position,
@@ -161,8 +176,8 @@ fn magnus_helpers() {
     let mut m = Magnus::new();
     assert_eq!(ball_ext::DEFAULT_GRAVITY, g);
     assert_eq!(Magnus, m);
-    let mut mg = ball_ext::MagnusWithGravity::default();
-    assert_eq!(mg.gravity, g);
+    // `force_in` reads the gravity from the context; at the default
+    // gravity it equals the context-free `force`.
     let mut b = Ball::new(GLOBALL, Vec3::ZERO);
     b.velocity = v(2.0, 0.0, 0.0);
     b.angular_velocity = v(0.0, 0.0, 100.0);
@@ -175,11 +190,13 @@ fn magnus_helpers() {
         DT,
     );
     assert_eq!(m.force(BallHandle(0), &b, p, DT), expect);
-    assert_eq!(mg.force(BallHandle(0), &b, p, DT), expect);
-    // No gravity: the velocity itself.
-    let mut flat = Magnus::with_gravity(Vec3::ZERO);
     assert_eq!(
-        flat.force(BallHandle(0), &b, p, DT),
+        m.force_in(&force_ctx(&[], g), BallHandle(0), &b, p, DT),
+        expect
+    );
+    // No gravity: the velocity itself.
+    assert_eq!(
+        m.force_in(&force_ctx(&[], Vec3::ZERO), BallHandle(0), &b, p, DT),
         ball_ext::magnus_step_force(
             p.magnus_coeff,
             p.mass_kg,
@@ -433,6 +450,7 @@ fn residual_force_through_the_hook() {
         sim_time: 0.0,
         substep: 0,
         substeps: 1,
+        gravity: ball_ext::DEFAULT_GRAVITY,
     };
     let p = profiles()[STEEL.index()].clone();
     let b = Ball::new(STEEL, v(0.03, 0.0, 0.0));
@@ -783,4 +801,193 @@ fn plain_magnus_matches_register_all_at_default_gravity() {
         bits(s.ball(h).unwrap())
     };
     assert_eq!(run(true), run(false));
+}
+
+// ------------------------------------------- ForceContext::gravity (KP-053)
+
+/// Gravities the KP-053 tests sweep (m/s²): zero, default, moon and
+/// sideways (29.4 m/s² along x, with a small downward part).
+const GRAVITIES: [Vec3; 4] = [
+    Vec3::ZERO,
+    ball_ext::DEFAULT_GRAVITY,
+    Vec3::new(0.0, 0.0, -1.62),
+    Vec3::new(29.4, 0.0, -0.5),
+];
+
+/// SPEC §4 Subphase 2.7 / 2.2-S, KP-053: `Magnus::force_in` rotates the
+/// sub-step midpoint velocity `v − g·h/2` with `g = ctx.gravity`, bit for
+/// bit `magnus_step_force` of that velocity, for zero, default, moon and
+/// sideways gravity and several sub-step lengths.
+#[test]
+fn magnus_force_in_uses_context_gravity() {
+    let p = &profiles()[GLOBALL.index()];
+    let mut m = Magnus;
+    let mut b = Ball::new(GLOBALL, Vec3::ZERO);
+    b.velocity = v(2.0, -1.0, 0.5);
+    b.angular_velocity = v(30.0, -80.0, 150.0);
+    for g in GRAVITIES {
+        for h in [DT, DT / 4.0, DT / 64.0] {
+            let mut c = force_ctx(&[], g);
+            c.substeps = 1;
+            let got = m.force_in(&c, BallHandle(0), &b, p, h);
+            let expect = ball_ext::magnus_step_force(
+                p.magnus_coeff,
+                p.mass_kg,
+                b.angular_velocity,
+                b.velocity - g * (0.5 * h),
+                h,
+            );
+            assert_ne!(expect, Vec3::ZERO);
+            assert_eq!(
+                got.to_array().map(f32::to_bits),
+                expect.to_array().map(f32::to_bits),
+                "g = {g:?}, h = {h}"
+            );
+        }
+    }
+    // Different gravities give different forces (the context is read).
+    let f0 = m.force_in(&force_ctx(&[], GRAVITIES[0]), BallHandle(0), &b, p, DT);
+    let f3 = m.force_in(&force_ctx(&[], GRAVITIES[3]), BallHandle(0), &b, p, DT);
+    assert_ne!(f0, f3);
+    // The context-free convenience is `force_in` at the default gravity.
+    assert_eq!(
+        m.force(BallHandle(0), &b, p, DT),
+        m.force_in(
+            &force_ctx(&[], ball_ext::DEFAULT_GRAVITY),
+            BallHandle(0),
+            &b,
+            p,
+            DT
+        )
+    );
+    // Zero coefficient: exactly no force (as -0.0) at every gravity.
+    let steel = &profiles()[STEEL.index()];
+    for g in GRAVITIES {
+        let z = m.force_in(&force_ctx(&[], g), BallHandle(0), &b, steel, DT);
+        assert!(z == Vec3::ZERO && z.to_array().iter().all(|c| c.is_sign_negative()));
+    }
+}
+
+/// One recorded `force_in` call: step index, sub-step, sub-steps and the
+/// context's gravity.
+type GravityCall = (u64, u32, u32, Vec3);
+
+/// A hook that records the [`ForceContext`] of every call (test only: it
+/// allocates while recording) and adds no force.
+struct GravityRecorder(std::sync::Arc<std::sync::Mutex<Vec<GravityCall>>>);
+
+impl ExternalForce for GravityRecorder {
+    fn force_in(
+        &mut self,
+        ctx: &ForceContext<'_>,
+        _handle: BallHandle,
+        _ball: &Ball,
+        _profile: &BallProfile,
+        _dt: f32,
+    ) -> Vec3 {
+        self.0
+            .lock()
+            .unwrap()
+            .push((ctx.step_index, ctx.substep, ctx.substeps, ctx.gravity));
+        Vec3::splat(-0.0)
+    }
+}
+
+fn recorder(s: &mut BallSolver) -> std::sync::Arc<std::sync::Mutex<Vec<GravityCall>>> {
+    let log = std::sync::Arc::new(std::sync::Mutex::new(Vec::new()));
+    s.add_external_force(Box::new(GravityRecorder(log.clone())));
+    log
+}
+
+/// SPEC §4 Subphase 2.7 / 2.2-S, KP-053: gravity changed by
+/// `BallSolver::set_gravity` after `register_all` is what the hooks see in
+/// `ForceContext::gravity` (nothing is captured at registration), and the
+/// Magnus hook registered by `register_all` then acts exactly like a plain
+/// `Magnus` registered after the change.
+#[test]
+fn set_gravity_after_register_all_reaches_the_hooks() {
+    let world = empty_world();
+    let geo = Geometry::new(&world);
+    for g in GRAVITIES {
+        let mut s = solver();
+        register_all(&mut s);
+        let log = recorder(&mut s);
+        s.set_gravity(g);
+        let mut b = ball_at(GLOBALL, v(0.0, 0.0, 1.0), v(3.0, -1.0, 2.0));
+        b.angular_velocity = v(100.0, 300.0, -200.0);
+        let h = s.add_ball(b).unwrap();
+        let mut ev = BallEvents::new();
+        for _ in 0..50 {
+            s.step(&geo, DT, &mut ev);
+        }
+        let calls = log.lock().unwrap().clone();
+        assert!(calls.len() >= 50);
+        for (_, _, _, seen) in &calls {
+            assert_eq!(
+                seen.to_array().map(f32::to_bits),
+                g.to_array().map(f32::to_bits)
+            );
+        }
+        // Same bits as a solver whose plain Magnus was registered after
+        // the gravity change.
+        let mut t = solver();
+        t.set_gravity(g);
+        t.add_external_force(Box::new(Magnus));
+        t.add_external_force(Box::new(Remanence::new()));
+        let k = t.add_ball(b).unwrap();
+        for _ in 0..50 {
+            t.step(&geo, DT, &mut ev);
+        }
+        assert_eq!(
+            bits(s.ball(h).unwrap()),
+            bits(t.ball(k).unwrap()),
+            "g = {g:?}"
+        );
+    }
+}
+
+/// SPEC §4 Subphase 2.7 / 2.2-S, KP-053: in every sub-step, including
+/// ticks split into many sub-steps, `ForceContext::gravity` equals
+/// `config().gravity`, also when the gravity changes between ticks.
+#[test]
+fn context_gravity_matches_config_in_every_substep() {
+    let world = empty_world();
+    let geo = Geometry::new(&world);
+    let mut s = solver();
+    let log = recorder(&mut s);
+    // Fast enough to need several sub-steps per tick.
+    let h = s
+        .add_ball(ball_at(STEEL, v(0.0, 0.0, 1.0), v(40.0, 25.0, 5.0)))
+        .unwrap();
+    let mut ev = BallEvents::new();
+    let mut multi = 0;
+    for (tick, g) in GRAVITIES.iter().cycle().take(40).enumerate() {
+        s.set_gravity(*g);
+        let before = log.lock().unwrap().len();
+        s.step(&geo, DT, &mut ev);
+        let calls = log.lock().unwrap()[before..].to_vec();
+        assert!(!calls.is_empty(), "tick {tick}");
+        let n = calls[0].2;
+        assert_eq!(
+            calls.len(),
+            n as usize,
+            "one call per sub-step, tick {tick}"
+        );
+        if n > 1 {
+            multi += 1;
+        }
+        let cfg = s.config().gravity;
+        for (k, (step, substep, substeps, seen)) in calls.iter().enumerate() {
+            assert_eq!(*step, tick as u64);
+            assert_eq!(*substep as usize, k);
+            assert_eq!(*substeps, n);
+            assert_eq!(
+                seen.to_array().map(f32::to_bits),
+                cfg.to_array().map(f32::to_bits),
+                "tick {tick} sub-step {k}"
+            );
+        }
+        assert!(s.ball(h).is_some());
+    }
+    assert_eq!(multi, 40, "every tick was split into several sub-steps");
 }

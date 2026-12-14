@@ -38,8 +38,9 @@ pub use bot::{
 };
 pub use monitor::{GameMonitor, GameOutcome};
 pub use report::{
-    CheckStatus, CounterTotals, Distribution, Finding, FindingKind, GATE_A1_GAMES, GameEnd,
-    GameSummary, GateA1Verdict, GateCheck, ModeCount, ShotCount, SoakReport, SwitchCount, Timing,
+    CHECKPOINT_TICK, CheckStatus, Continuation, CounterTotals, Distribution, Finding, FindingKind,
+    GATE_A1_GAMES, GameEnd, GameSummary, GateA1Verdict, GateCheck, ModeCount, ShotCount,
+    SoakReport, SwitchCount, Timing, continuations_valid,
 };
 pub use soak::{
     RecordSoakError, RecordedSoak, SoakConfig, TickHistogram, bot_seed, check_record_selection,
