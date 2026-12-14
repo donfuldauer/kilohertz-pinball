@@ -542,6 +542,14 @@ mod tests {
             let tris = m.iter().map(|v| v.indices.len() / 3).sum::<usize>();
             eprintln!("{}: {tris} scenic triangles", table.meta.id);
             assert!(tris < 8000);
+            // Keep 3 mm between the feed sphere and every part of the XL
+            // hood. Read both centre and radius from the shipping design.
+            let xl_limit = (table.meta.id == "feature_lab").then(|| {
+                let feed = table.dispensers.iter().find(|d| d.id == "xl_feed").unwrap();
+                assert_eq!(feed.contents[0], "jumbo_xl_resin");
+                let ball = pin_core::builtin_profile(&feed.contents[0]).unwrap();
+                feed.exit_position[1] * 0.001 - ball.radius_m() - 0.003
+            });
             for part in &m {
                 assert!(!part.positions.is_empty());
                 assert_eq!(part.normals.len(), part.positions.len());
@@ -571,9 +579,8 @@ mod tests {
                             || (y > 1.032 && z > 0.045)
                     );
                     // Feature Lab has a walled 130 mm XL bay outside the left pivot.
-                    let xl_hood = table.meta.id == "feature_lab"
+                    let xl_hood = xl_limit.is_some_and(|limit| y <= limit)
                         && x < 0.132
-                        && y <= 0.166
                         && (z >= 0.084 || (x >= 0.130 && z >= 0.035));
                     assert!(xl_hood || !(0.104..0.235).contains(&y));
                     if y < 0.100 {
