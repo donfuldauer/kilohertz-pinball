@@ -25,7 +25,8 @@
 
 
 CClosure *luaF_newCclosure (lua_State *L, int nupvals) {
-  GCObject *o = luaC_newobj(L, LUA_VCCL, sizeCclosure(nupvals));
+  GCObject *o = luaC_newobjl(L, LUA_VCCL, sizeCclosure(nupvals),
+                             khzl_sizeCclosure(nupvals));  /* KHZ 33 */
   CClosure *c = gco2ccl(o);
   c->nupvalues = cast_byte(nupvals);
   khz_setid(G(L), c);  /* KHZ 34 */
@@ -34,7 +35,8 @@ CClosure *luaF_newCclosure (lua_State *L, int nupvals) {
 
 
 LClosure *luaF_newLclosure (lua_State *L, int nupvals) {
-  GCObject *o = luaC_newobj(L, LUA_VLCL, sizeLclosure(nupvals));
+  GCObject *o = luaC_newobjl(L, LUA_VLCL, sizeLclosure(nupvals),
+                             khzl_sizeLclosure(nupvals));  /* KHZ 33 */
   LClosure *c = gco2lcl(o);
   c->p = NULL;
   khz_setid(G(L), c);  /* KHZ 34 */
@@ -50,7 +52,8 @@ LClosure *luaF_newLclosure (lua_State *L, int nupvals) {
 void luaF_initupvals (lua_State *L, LClosure *cl) {
   int i;
   for (i = 0; i < cl->nupvalues; i++) {
-    GCObject *o = luaC_newobj(L, LUA_VUPVAL, sizeof(UpVal));
+    GCObject *o = luaC_newobjl(L, LUA_VUPVAL, sizeof(UpVal),
+                               KHZL_UPVAL);  /* KHZ 33 */
     UpVal *uv = gco2upv(o);
     uv->v.p = &uv->u.value;  /* make it closed */
     setnilvalue(uv->v.p);
@@ -65,7 +68,8 @@ void luaF_initupvals (lua_State *L, LClosure *cl) {
 ** open upvalues of 'L' after entry 'prev'.
 **/
 static UpVal *newupval (lua_State *L, StkId level, UpVal **prev) {
-  GCObject *o = luaC_newobj(L, LUA_VUPVAL, sizeof(UpVal));
+  GCObject *o = luaC_newobjl(L, LUA_VUPVAL, sizeof(UpVal),
+                             KHZL_UPVAL);  /* KHZ 33 */
   UpVal *uv = gco2upv(o);
   UpVal *next = *prev;
   uv->v.p = s2v(level);  /* current value lives in the stack */
@@ -240,7 +244,8 @@ StkId luaF_close (lua_State *L, StkId level, int status, int yy) {
 
 
 Proto *luaF_newproto (lua_State *L) {
-  GCObject *o = luaC_newobj(L, LUA_VPROTO, sizeof(Proto));
+  GCObject *o = luaC_newobjl(L, LUA_VPROTO, sizeof(Proto),
+                             KHZL_PROTO);  /* KHZ 33 */
   Proto *f = gco2p(o);
   f->k = NULL;
   f->sizek = 0;
@@ -268,13 +273,14 @@ Proto *luaF_newproto (lua_State *L) {
 
 void luaF_freeproto (lua_State *L, Proto *f) {
   luaM_freearray(L, f->code, f->sizecode);
-  luaM_freearray(L, f->p, f->sizep);
+  luaM_freearrayl(L, f->p, f->sizep, KHZL_PTR);  /* KHZ 33 */
   luaM_freearray(L, f->k, f->sizek);
   luaM_freearray(L, f->lineinfo, f->sizelineinfo);
   luaM_freearray(L, f->abslineinfo, f->sizeabslineinfo);
-  luaM_freearray(L, f->locvars, f->sizelocvars);
-  luaM_freearray(L, f->upvalues, f->sizeupvalues);
-  luaM_free(L, f);
+  luaM_freearrayl(L, f->locvars, f->sizelocvars, KHZL_LOCVAR);  /* KHZ 33 */
+  luaM_freearrayl(L, f->upvalues, f->sizeupvalues,
+                  KHZL_UPVALDESC);  /* KHZ 33 */
+  luaM_freel(L, f, KHZL_PROTO);  /* KHZ 33 */
 }
 
 

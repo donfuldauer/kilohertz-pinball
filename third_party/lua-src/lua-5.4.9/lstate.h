@@ -276,6 +276,7 @@ typedef struct global_State {
   lua_Integer khzbudget;  /* KHZ: remaining cost budget (see lua.h) */
   lua_Integer khzpending;  /* KHZ: parked pending cost (see lstring.c) */
   lua_Unsigned khzseq;  /* KHZ 34: next creation id (see khz_setid) */
+  lu_mem khzmemcap;  /* KHZ 33: logical heap cap in bytes (0: none), lmem.c */
   lu_byte currentwhite;
   lu_byte gcstate;  /* state of garbage collector */
   lu_byte gckind;  /* kind of GC running */

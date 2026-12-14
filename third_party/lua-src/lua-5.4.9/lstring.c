@@ -42,7 +42,9 @@ KHZ_TLS lua_Integer luaS_khzpending = 0;
    'lua_resume', budget set/spend) and every return to it from a C function,
    a hook or an error ('precallC', 'luaD_hook', 'luaD_throw') claims it, so
    cost accrued while a state runs is charged to that state. 'lua_close'
-   releases it (a state must be closed on the thread it last ran on). */
+   releases it on the closing thread; the host releases it after every
+   entry ('lua_khzrelease', patch 40), so no thread keeps a pointer to a
+   state between host calls and a state may be closed on any thread. */
 KHZ_TLS global_State *luaS_khzowner = NULL;
 
 
@@ -64,6 +66,28 @@ void luaS_khzclaim (global_State *g) {
   luaS_khzpending = (g != NULL) ? g->khzpending : 0;
   if (g != NULL) g->khzpending = 0;
   luaS_khzowner = g;
+}
+
+
+/*
+** KHZ (patch 40): if this thread's pending cost belongs to 'L's state, park
+** it in that state's 'khzpending' (charged at its next spend, exactly as when
+** another state claims) and leave the thread with no owner. A no-op when
+** another state (or none) owns the accumulator. Takes no lock: releasing must
+** not itself claim ownership. The host calls it after every entry into a
+** state, so a state moved to another thread and closed there never leaves a
+** dangling 'luaS_khzowner' behind on the thread it ran on before.
+*/
+LUA_API void lua_khzrelease (lua_State *L) {
+  if (luaS_khzowner == G(L))
+    luaS_khzclaim(NULL);
+}
+
+
+/* KHZ (patch 40): nonzero when this thread owns no state's pending cost.
+   A pure read (a test hook). */
+LUA_API int lua_khzownerisnull (void) {
+  return luaS_khzowner == NULL;
 }
 
 
@@ -126,7 +150,8 @@ void luaS_resize (lua_State *L, int nsize) {
   TString **newvect;
   if (nsize < osize)  /* shrinking table? */
     tablerehash(tb->hash, osize, nsize);  /* depopulate shrinking part */
-  newvect = luaM_reallocvector(L, tb->hash, osize, nsize, TString*);
+  newvect = luaM_reallocvectorl(L, tb->hash, osize, nsize, TString*,
+                                KHZL_PTR);  /* KHZ 33 */
   if (l_unlikely(newvect == NULL)) {  /* reallocation failed? */
     if (nsize < osize)  /* was it shrinking table? */
       tablerehash(tb->hash, nsize, osize);  /* restore to original size */
@@ -162,7 +187,8 @@ void luaS_init (lua_State *L) {
   global_State *g = G(L);
   int i, j;
   stringtable *tb = &G(L)->strt;
-  tb->hash = luaM_newvector(L, MINSTRTABSIZE, TString*);
+  tb->hash = luaM_newvectorl(L, MINSTRTABSIZE, TString*,
+                             KHZL_PTR);  /* KHZ 33 */
   tablerehash(tb->hash, 0, MINSTRTABSIZE);  /* clear array */
   tb->size = MINSTRTABSIZE;
   /* pre-create memory-error message */
@@ -183,7 +209,7 @@ static TString *createstrobj (lua_State *L, size_t l, int tag, unsigned int h) {
   GCObject *o;
   size_t totalsize;  /* total size of TString object */
   totalsize = sizelstring(l);
-  o = luaC_newobj(L, tag, totalsize);
+  o = luaC_newobjl(L, tag, totalsize, khzl_sizelstring(l));  /* KHZ 33 */
   ts = gco2ts(o);
   ts->hash = h;
   ts->extra = 0;
@@ -322,7 +348,8 @@ Udata *luaS_newudata (lua_State *L, size_t s, int nuvalue) {
   GCObject *o;
   if (l_unlikely(s > MAX_SIZE - udatamemoffset(nuvalue)))
     luaM_toobig(L);
-  o = luaC_newobj(L, LUA_VUSERDATA, sizeudata(nuvalue, s));
+  o = luaC_newobjl(L, LUA_VUSERDATA, sizeudata(nuvalue, s),
+                   khzl_sizeudata(nuvalue, s));  /* KHZ 33 */
   u = gco2u(o);
   khz_setid(G(L), u);  /* KHZ 34 */
   u->len = s;

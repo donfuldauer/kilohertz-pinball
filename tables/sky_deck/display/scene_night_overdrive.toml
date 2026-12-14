@@ -1,46 +1,83 @@
-# Mode-start scene of the Sky Deck "night_overdrive" mode (5.3 placeholder
-# format, like the grey-box scene_powerball_mania.toml). UV bars blink top
-# and bottom, "NIGHT" slides in, "OVERDRIVE" flashes.
 schema_version = 1
+hardware = "modern"
 duration_ms = 3000
-background = "#05001a"
+background = "#050b24"
 
 [[layers]]
-kind = "rect"
+kind = "video"
+file = "media/sky_deck/mode.kpv"
 x = 0.0
 y = 0.0
 w = 1.0
-h = 0.07
-color = "#7c4dff"
-blink_ms = 100
-
-[[layers]]
-kind = "rect"
-x = 0.0
-y = 1.0
-valign = "bottom"
-w = 1.0
-h = 0.07
-color = "#7c4dff"
-blink_ms = 100
+h = 1.0
 
 [[layers]]
 kind = "text"
-text = "NIGHT"
-x = 0.5
-y = 0.34
-size = 0.5
-color = "#b388ff"
-from = [1.6, 0.34]
-move_ms = 400
+text = "NIGHT OVERDRIVE"
+x = 0.785
+w = 0.386
+y = 0.238
+size = 0.046
+color = "#68efff"
+fade_in_ms = 110
 
 [[layers]]
 kind = "text"
-text = "OVERDRIVE"
-x = 0.5
-y = 0.76
-size = 0.3
-color = "#40ffff"
-start_ms = 400
-blink_ms = 150
-fade_out_ms = 400
+text = "2X DECK"
+x = 0.785
+w = 0.386
+y = 0.457
+size = 0.098
+color = "#ffffff"
+from = [0.785, 0.526]
+move_ms = 190
+
+[[layers]]
+kind = "text"
+text = "CLEAR BANK"
+x = 0.785
+w = 0.386
+y = 0.608
+size = 0.069
+color = "#ffcf73"
+start_ms = 200
+
+[[layers]]
+kind = "text"
+text = "FOR EXTRA BALL"
+x = 0.785
+w = 0.386
+y = 0.701
+size = 0.049
+color = "#ffcf73"
+start_ms = 280
+
+[[layers]]
+kind = "text"
+text = "{score}"
+x = 0.785
+w = 0.386
+y = 0.794
+size = 0.059
+color = "#ffffff"
+start_ms = 360
+
+[[audio]]
+sound = "sfx_mode"
+track = 1
+gain = 0.64
+priority = 4
+
+[[audio]]
+sound = "sfx_pass"
+track = 2
+gain = 0.47
+start_ms = 360
+priority = 3
+
+[[audio]]
+sound = "sfx_award"
+track = 1
+gain = 0.45
+start_ms = 1460
+priority = 5
