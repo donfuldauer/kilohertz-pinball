@@ -80,7 +80,8 @@ pub const GPU_TIMER_RING: usize = 4;
 /// Submissions of one frame that get a timestamp pair each
 /// ([`GpuFrameTimer::bracket`]); later submissions of the same frame are
 /// not timed.
-pub const MAX_TIMED_SUBMITS: usize = 8;
+/// Two six-face probe captures and up to four presentation passes.
+pub const MAX_TIMED_SUBMITS: usize = 16;
 
 /// [`GpuFrameTimer::collect`] calls after which a ring entry whose map is
 /// still pending is resolved from its buffer's map state (#319: its
@@ -211,6 +212,8 @@ struct Entry {
     generation: u64,
     /// [`GpuFrameTimer::collect`] count when the entry became `PENDING`.
     pending_since: u64,
+    probe_mask: u16,
+    quality: Option<pin_render::post::RenderQuality>,
     /// Query pairs the entry's frame resolved (written by `end_frame`
     /// before the map is requested, read by `collect`; render thread only).
     pairs: usize,
@@ -245,6 +248,7 @@ pub struct GpuFrameTimer {
     period_ns: f32,
     profiler: PresentProfiler,
     recorded: u64,
+    samples_by_quality: [u64; 3],
     discarded: u64,
     /// [`Self::collect`] calls so far (the pending timeout's clock).
     frames: u64,
@@ -331,6 +335,8 @@ impl GpuFrameTimer {
                 state: Arc::new(AtomicU64::new(pack(0, FREE))),
                 generation: 0,
                 pending_since: 0,
+                probe_mask: 0,
+                quality: None,
                 pairs: 0,
             })
             .collect();
@@ -345,6 +351,7 @@ impl GpuFrameTimer {
             period_ns: ctx.queue().get_timestamp_period(),
             profiler,
             recorded: 0,
+            samples_by_quality: [0; 3],
             discarded: 0,
             frames: 0,
             recovered: 0,
@@ -381,7 +388,7 @@ impl GpuFrameTimer {
         self.discarded
     }
 
-    /// Frames whose map was still pending [`PENDING_TIMEOUT_FRAMES`]
+    /// Frames whose map was still pending `PENDING_TIMEOUT_FRAMES`
     /// [`collect`](Self::collect) calls after it was requested and whose
     /// buffer was found mapped (their callback was dropped, #319): they
     /// were read and their samples handled like any other.
@@ -390,7 +397,7 @@ impl GpuFrameTimer {
         self.recovered
     }
 
-    /// Frames whose map was still pending [`PENDING_TIMEOUT_FRAMES`]
+    /// Frames whose map was still pending `PENDING_TIMEOUT_FRAMES`
     /// [`collect`](Self::collect) calls after it was requested and whose
     /// buffer was not mapped: the map was aborted, the frame counted in
     /// [`discarded`](Self::discarded) too, and the ring entry reused
@@ -432,6 +439,26 @@ impl GpuFrameTimer {
         let i = self.next;
         self.submits = 0;
         self.open = (self.entries[i].state() == FREE).then_some(i);
+        if self.open.is_some() {
+            self.entries[i].quality = None;
+            self.entries[i].probe_mask = 0;
+        }
+    }
+
+    /// Tag the pending query rather than the readback frame: changing
+    /// settings does not relabel the samples still in flight.
+    pub(super) fn tag_quality(&mut self, quality: pin_render::post::RenderQuality) {
+        if let Some(i) = self.open {
+            self.entries[i].quality = Some(quality);
+        }
+    }
+
+    /// The next bracket encloses a probe face, included in frame time
+    /// and also reported separately for the preset budget.
+    pub(super) fn mark_probe_submit(&mut self) {
+        if let Some(i) = self.open.filter(|_| self.submits < MAX_TIMED_SUBMITS) {
+            self.entries[i].probe_mask |= 1 << self.submits;
+        }
     }
 
     fn timestamp_buffer(&self, begin: Option<u32>, end: Option<u32>) -> wgpu::CommandBuffer {
@@ -511,7 +538,7 @@ impl GpuFrameTimer {
     /// timestamps have been read back (in ring order): one sample per
     /// frame, the sum of its valid pairs (`sum_pairs_ns`); a frame with
     /// no valid pair is discarded. An entry still pending
-    /// [`PENDING_TIMEOUT_FRAMES`] calls after its map was requested is
+    /// `PENDING_TIMEOUT_FRAMES` calls after its map was requested is
     /// resolved from its buffer's map state (module docs, #319). Returns
     /// the samples recorded by this call.
     pub fn collect(&mut self) -> usize {
@@ -531,8 +558,19 @@ impl GpuFrameTimer {
                         self.recovered += 1;
                     }
                     match self.read_sample(i) {
-                        Some(ns) => {
+                        Some((ns, probe_ns)) => {
                             self.profiler.record_frame_ns(ns);
+                            if let Some(q) = e.quality {
+                                let count = &mut self.samples_by_quality[q as usize];
+                                *count += 1;
+                                if *count == 5 || (*count).is_multiple_of(300) {
+                                    eprintln!(
+                                        "pin_app: {q:?} GPU frame {:.3} ms (probes {:.3} ms, sample {count})",
+                                        ns as f64 / 1e6,
+                                        probe_ns as f64 / 1e6
+                                    );
+                                }
+                            }
                             self.recorded += 1;
                             n += 1;
                         }
@@ -554,7 +592,7 @@ impl GpuFrameTimer {
 
     /// The sample of entry `i`'s mapped readback buffer (`None` when it
     /// cannot be read or no pair is valid); the buffer stays mapped.
-    fn read_sample(&self, i: usize) -> Option<u64> {
+    fn read_sample(&self, i: usize) -> Option<(u64, u64)> {
         let e = &self.entries[i];
         let n_words = 2 * e.pairs.min(MAX_TIMED_SUBMITS);
         let mut words = [0u64; 2 * MAX_TIMED_SUBMITS];
@@ -565,7 +603,14 @@ impl GpuFrameTimer {
             *w = u64::from_le_bytes(le);
         }
         drop(m);
-        sum_pairs_ns(&words[..n_words], self.period_ns)
+        let total = sum_pairs_ns(&words[..n_words], self.period_ns)?;
+        let probes = words[..n_words]
+            .chunks_exact(2)
+            .enumerate()
+            .filter(|(k, _)| e.probe_mask & (1 << k) != 0)
+            .filter_map(|(_, p)| gpu_sample_ns(p[0], p[1], self.period_ns))
+            .fold(0u64, u64::saturating_add);
+        Some((total, probes))
     }
 }
 

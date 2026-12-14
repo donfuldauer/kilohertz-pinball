@@ -179,6 +179,8 @@ fn post_and_insert_errors() {
 #[test]
 fn deck_errors() {
     let deck = |layer: u8, outline: Vec<[f32; 2]>| Deck {
+        slope_y: 0.0,
+        window: false,
         layer,
         z: 50.0,
         outline,
@@ -653,4 +655,134 @@ size = 20.0
             run(&bytes);
         }
     }
+}
+
+#[test]
+fn window_requires_recessed_rectangular_clearance_and_reverse_drainage() {
+    let mut layout = empty();
+    let outline = vec![[82., 270.], [410., 270.], [410., 830.], [82., 830.]];
+    let mut deck = Deck {
+        layer: 1,
+        z: -44.,
+        slope_y: -0.17,
+        window: true,
+        material: Material::Wood,
+        outline,
+    };
+    layout.decks.push(deck.clone());
+    let mut manifest = base();
+    manifest.meta.pitch_deg = 6.5;
+    let built = generate(&layout, &manifest).unwrap();
+    deck.outline.reverse();
+    deck.outline.push(deck.outline[0]);
+    layout.decks[0] = deck.clone();
+    assert_eq!(generate(&layout, &manifest).unwrap().glb, built.glb);
+    for (z, slope_y, window) in [
+        (0., 0., false),
+        (-50., 0., false),
+        (50., -0.17, false),
+        (-29., -0.17, true),
+        (-40., -0.1, true),
+        (-40., 0., true),
+        (-40., f32::NAN, true),
+        (f32::NAN, -0.17, true),
+        (-150., -0.17, true),
+    ] {
+        layout.decks[0] = Deck {
+            z,
+            slope_y,
+            window,
+            ..deck.clone()
+        };
+        assert_eq!(
+            generate(&layout, &manifest).unwrap_err().element,
+            "decks[0]"
+        );
+    }
+    for position in [[83., 830.], [82., 900.], [0., 830.]] {
+        layout.decks[0] = deck.clone();
+        layout.decks[0].outline[0] = position;
+        layout.decks[0].outline[4] = position;
+        assert_eq!(
+            generate(&layout, &manifest).unwrap_err().element,
+            "decks[0]"
+        );
+    }
+}
+
+#[test]
+fn lower_playfield_triangle_normals_match_the_staged_flipper_axis() {
+    let m = window_mesh(
+        "deck",
+        &[[82., 270.], [410., 270.], [410., 830.], [82., 830.]],
+        -44.,
+        -0.17,
+        [514., 1070.],
+        6.5,
+    )
+    .unwrap();
+    assert_eq!(m.indices, [0, 1, 2, 0, 2, 3]);
+    for ([_, y, z], n) in m.positions.into_iter().zip(m.normals) {
+        assert!((z - (-0.044 - 0.17 * (y - 0.27))).abs() < 1e-6);
+        assert!((n[1] - 0.1675955).abs() < 1e-6);
+        assert!((n[2] - 0.985_855_9).abs() < 1e-6);
+    }
+}
+
+#[test]
+fn only_a_wired_supported_lift_can_replace_a_window_exit_zone() {
+    let mut table = TableManifest::from_toml_str(&format!(
+        r#"{BASE}
+[[switches]]
+id = "cup"
+number = 29
+kind = "leaf"
+layer = 1
+[[coils]]
+id = "lift"
+number = 2
+kind = "vuk"
+[[mechs]]
+id = "lift"
+kind = "vuk"
+layer = 1
+coil = "lift"
+switch = "cup"
+position = [246.0, 790.0, -132.4]
+exit_layer = 0
+exit_offset = [0.0, 0.0, 150.0]
+eject_speed_m_s = 1.2
+[[layer_transitions]]
+id = "enter"
+from_layer = 0
+to_layer = 1
+zone = {{min=[210.0,310.0,0.0],max=[265.0,345.0,30.0]}}
+"#
+    ))
+    .unwrap();
+    let mut lay = empty();
+    lay.decks.push(Deck {
+        layer: 1,
+        z: -44.,
+        window: true,
+        slope_y: -0.17,
+        outline: vec![[82., 270.], [410., 270.], [410., 830.], [82., 830.]],
+        material: Material::Wood,
+    });
+    let warnings = |t: &TableManifest| generate(&lay, t).unwrap().warnings.len();
+    assert_eq!(warnings(&table), 0);
+    let lift = table.mechs[0].clone();
+    table.mechs[0].position = Some([246., 790., -112.]);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift.clone();
+    table.mechs[0].exit_layer = Some(1);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift.clone();
+    table.mechs[0].exit_offset = Some([0., 0., 30.]);
+    assert_eq!(warnings(&table), 1);
+    table.mechs[0] = lift;
+    table.mechs[0].coil = None;
+    assert_eq!(warnings(&table), 1);
+    table.mechs.clear();
+    assert_eq!(warnings(&table), 1);
 }

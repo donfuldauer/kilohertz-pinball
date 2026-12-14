@@ -221,7 +221,7 @@ proptest! {
                         "cabinet.backbox.translite_frame",
                     ],
                 );
-                let zb = g.floor_height_mm(f64::from(bb.front_y), f64::from(bb.bottom_z));
+                let zb = g.floor_height_mm(0.0, f64::from(bb.front_y), f64::from(bb.bottom_z));
                 close(lo[2], zb / 1000.0, MM, "bottom");
                 close(hi[2], g.backbox_top_height_mm() / 1000.0, MM, "apex");
                 close(hi[0] - lo[0], f64::from(bb.width) / 1000.0, MM, "width");

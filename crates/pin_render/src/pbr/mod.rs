@@ -162,7 +162,19 @@ pub(crate) const FORWARD_SOURCE: &str = concat!(
     "\n",
     include_str!("shaders/reflection.wgsl"),
     "\n",
-    include_str!("shaders/forward.wgsl")
+    include_str!("shaders/clustered.wgsl"),
+    include_str!("shaders/forward.wgsl"),
+    include_str!("shaders/browser_depth.wgsl")
+);
+
+pub(crate) const FORWARD_GL_SOURCE: &str = concat!(
+    include_str!("shaders/brdf.wgsl"),
+    "\n",
+    include_str!("shaders/reflection.wgsl"),
+    "\n",
+    include_str!("shaders/all_lights.wgsl"),
+    include_str!("shaders/forward.wgsl"),
+    include_str!("shaders/browser_depth.wgsl")
 );
 
 /// `(name, WGSL source)` of every shader module, each complete on its own
@@ -217,6 +229,10 @@ mod tests {
             "vs_main_tex",
             "fs_opaque_tex",
             "fs_blended_tex",
+            "fs_browser_opaque",
+            "fs_browser_blended",
+            "fs_browser_opaque_tex",
+            "fs_browser_blended_tex",
         ] {
             assert!(names.contains(&ep), "missing {ep}: {names:?}");
         }

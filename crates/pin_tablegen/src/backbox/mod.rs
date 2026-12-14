@@ -728,6 +728,67 @@ fn bat_mesh(shape: &BatShape, depth: f32, height: f32) -> Mesh {
     m
 }
 
+/// The atomic motif uses the printed robot on the translite as its backdrop.
+/// The back wall still collides in exactly the same place. Its visual is
+/// replaced by separate illuminated indicators on the inside edge of the box.
+fn atomic_finish(nodes: &mut Vec<Node>, mats: &mut Vec<FlatMaterial>, layer: u8) {
+    let Some(i) = nodes.iter().position(|node| node.name == "backbox.back") else {
+        return;
+    };
+    let rear = nodes.remove(i);
+    let [mut x, mut y, mut z] = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    for &p in &rear.mesh.positions {
+        x = min_f32(x, p[0]);
+        y = min_f32(y, p[1]);
+        z = min_f32(z, p[2]);
+        for j in 0..3 {
+            hi[j] = max_f32(hi[j], p[j]);
+        }
+    }
+    let w = hi[0] - x;
+    let h = hi[2] - z;
+    // Dark enamel behind a luminous turquoise edge. Leave the bat and
+    // ball bright so a player can follow them against the illustration.
+    mats[MAT_WOOD].base_color = [0.021, 0.064, 0.13, 1.0];
+    mats[MAT_BAT].base_color = [1.0, 0.55, 0.023, 1.0];
+    for (name, color) in [
+        ("edge", [0.035, 0.85, 0.82, 1.0]),
+        ("signal", [0.44, 0.17, 0.95, 1.0]),
+    ] {
+        let mut mesh = Mesh::default();
+        let mut stripe = |l: f32, b: f32, r: f32, t: f32| {
+            let p = |u: f32, v: f32| [x + u * w, y - 0.0005, z + v * h];
+            mesh.quad(p(l, b), p(r, b), p(r, t), p(l, t), [0.0, -1.0, 0.0]);
+        };
+        if name == "edge" {
+            stripe(0.0, 0.0, 0.015, 1.0);
+            stripe(0.985, 0.0, 1.0, 1.0);
+            stripe(0.015, 0.98, 0.985, 1.0);
+        } else {
+            for row in 0..8 {
+                let a = 0.20 + row as f32 * 0.091;
+                stripe(0.024, a, 0.048, a + 0.058);
+                stripe(0.952, a, 0.976, a + 0.058);
+            }
+        }
+        nodes.push(Node {
+            name: format!("backbox.trim.{name}"),
+            mesh,
+            material: mats.len(),
+            collider: false,
+            collision_layer: layer,
+            strings: Vec::new(),
+        });
+        mats.push(FlatMaterial {
+            name,
+            base_color: color,
+            metallic: 0.1,
+            roughness: 0.4,
+        });
+    }
+}
+
 /// Generates the backbox of `layout` against the base `table.toml`.
 pub fn generate_backbox(
     layout: &BackboxLayout,
@@ -1268,8 +1329,14 @@ pub fn generate_backbox(
     let table = TableManifest::from_toml_str(&table_toml)
         .map_err(|err| gen_err("table.toml", format!("does not parse back: {err}")))?;
     let mats = materials();
+    let mut scene_materials = mats.to_vec();
+    if outline.is_none()
+        && base.theme.as_ref().and_then(|theme| theme.motif.as_deref()) == Some("atomic")
+    {
+        atomic_finish(&mut scene_nodes, &mut scene_materials, layer);
+    }
     Ok(GeneratedBackbox {
-        scene_glb: glb::write("backbox", &scene_nodes, &mats),
+        scene_glb: glb::write("backbox", &scene_nodes, &scene_materials),
         colliders_glb: glb::write("backbox_colliders", &collider_nodes, &mats),
         colliders,
         frame,

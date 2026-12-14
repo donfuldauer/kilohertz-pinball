@@ -870,6 +870,7 @@ fn sample_mip1(
     let (lw, lh) = level_size(w, h, 1);
     let device = ctx.device();
     let target = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("sampled mip 1"),
         size: wgpu::Extent3d {
             width: lw,

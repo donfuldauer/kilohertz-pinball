@@ -479,7 +479,10 @@ fn compose_everywhere(s: &Scene, t: u64) {
         assert_eq!(l.background, s.background);
         for item in &l.items {
             match item {
-                LcdItem::Rect { rect, .. } | LcdItem::Image { rect, .. } => {
+                LcdItem::Rect { rect, .. }
+                | LcdItem::Image { rect, .. }
+                | LcdItem::Video { rect, .. }
+                | LcdItem::Instrument { rect, .. } => {
                     assert!(
                         rect.iter().all(|v| v.is_finite()),
                         "non-finite rect {rect:?}"

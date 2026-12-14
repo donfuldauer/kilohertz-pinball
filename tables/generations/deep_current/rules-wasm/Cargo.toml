@@ -1,0 +1,25 @@
+[package]
+name = "deep_current_rules"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[lib]
+crate-type = ["cdylib"]
+path = "src/lib.rs"
+
+[dependencies]
+pin_guest_sdk = { path = "../../../../crates/pin_script/guest-sdk" }
+
+[profile.release]
+opt-level = "s"
+lto = true
+codegen-units = 1
+panic = "abort"
+debug = false
+strip = true
+
+[profile.dev]
+panic = "abort"
+
+[workspace]

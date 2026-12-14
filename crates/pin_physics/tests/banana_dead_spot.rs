@@ -142,12 +142,14 @@ impl Sweep {
         Sweep { held, shots }
     }
 
-    /// (flip time, shot) of the lowest rebound.
+    /// (flip time, shot) of the lowest rebound for a flip begun by
+    /// impact. Later presses only measure the unpowered resting bat.
     fn minimum(&self) -> (i64, &Shot) {
         let (i, s) = self
             .shots
             .iter()
             .enumerate()
+            .filter(|(i, s)| self.held.first + *i as i64 - 20 <= s.first)
             .min_by(|a, b| a.1.rebound.total_cmp(&b.1.rebound))
             .unwrap();
         (i as i64 - 20, s)
@@ -291,9 +293,9 @@ fn every_step_of_the_down_table_sweep_has_a_cause() {
     }
     // D2 itself: flips 9 and 8 ms before the held bat's impact, at 70 %.
     // Both knock the bat back, are hit again by the returning bat, and are
-    // then chased up the stroke. The earlier flip's bat runs into its end
-    // stop a fraction of a millimetre short of the ball; the later one
-    // catches it once more.
+    // then chased up the stroke. KP-128 shortens the coil rise. The
+    // earlier flip now releases clear of the end stop and the later
+    // one catches the ball twice more.
     let held = shot(&banana, 0.7, None);
     let (early, late) = (
         shot(&banana, 0.7, Some(held.first - 9)),
@@ -303,7 +305,7 @@ fn every_step_of_the_down_table_sweep_has_a_cause() {
         "D2: flip −9 ms: impacts at ticks {:?}, stop reached within 1 mm of the ball {}×, rebound {:.3} m/s; flip −8 ms: impacts at {:?}, rebound {:.3} m/s",
         early.impacts, early.stopped_short, early.rebound, late.impacts, late.rebound
     );
-    assert_eq!((early.impacts.len(), late.impacts.len()), (2, 3));
-    assert_eq!(early.stopped_short, 1);
-    assert!(late.rebound - early.rebound > 0.75);
+    assert_eq!((early.impacts.len(), late.impacts.len()), (2, 4));
+    assert_eq!(early.stopped_short, 0);
+    assert!((0.74..0.75).contains(&(late.rebound - early.rebound)));
 }

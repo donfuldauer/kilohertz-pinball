@@ -752,8 +752,8 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     let shipped: [(&str, Digest, Option<Digest>); 4] = [
         (
             "greybox",
-            (143_648, 0x9d7a_3858_d20b_f3f4),
-            Some((12_716, 0xcfb6_2a06_6bec_d47c)),
+            (143_772, 0x0a16_e6e8_d58f_f134),
+            Some((13_032, 0x1714_428c_24cc_fc0a)),
         ),
         (
             "apex_circuit",
@@ -762,16 +762,16 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // its coil; CI fix: lamp colours, `gi_top_left` and the sling
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
-            (177_136, 0x00ef_41ae_0aea_fc8e),
-            Some((21_313, 0xa64d_fbf5_14d3_0c24)),
+            (178_824, 0x7dc5_0a52_cbdb_b8fd),
+            Some((23_118, 0x64cd_51f1_1dec_b94a)),
         ),
         (
             "sky_deck",
-            (152_532, 0x5286_a43e_60e5_43c0),
-            Some((14_340, 0x52fe_c977_887d_0158)),
+            (182_652, 0x64d1_3d1e_506a_50a2),
+            Some((20_362, 0x6afb_b557_efc0_2345)),
         ),
         // The bundle's table.toml also has the backbox's entries.
-        ("feature_lab", (42_500, 0x6f34_4d13_bed6_f16d), None),
+        ("feature_lab", (66_324, 0xf542_ab00_03fc_22e3), None),
     ];
     for (name, glb, toml) in shipped {
         let dir = tables.join(name);
@@ -1066,6 +1066,8 @@ fn crossing(tag: &str, z: f32, deck_z: Option<f32>) -> Loaded {
     let mut layout = kit_layout();
     if let Some(dz) = deck_z {
         layout.decks.push(pin_core::schema::layout::Deck {
+            slope_y: 0.0,
+            window: false,
             layer: 1,
             z: dz,
             outline: vec![
@@ -2315,4 +2317,27 @@ fn hostile_standup_mechs_are_gen_errors_naming_the_entry() {
     let e = generate(&kit_layout(), &base).unwrap_err();
     assert_eq!(e.element, format!("mechs[{i}]"));
     assert!(e.message.contains("`shape`"), "{e}");
+}
+
+/// A negative lowest vertex alone does not establish underpass clearance.
+/// Check the entire span and include the declared ball and tube radius.
+#[test]
+fn req_vis_006_recessed_passage_needs_headroom_across_the_whole_run() {
+    let mut l = crossing("underpass", -44.0, Some(56.0));
+    shift(&mut l.scene, "decks[0]", true, [0.0, 0.0, -0.1]);
+    let report = validate_visuals(&l.table, &l.scene);
+    assert!(report.is_ok(), "{report:?}");
+    for dz in [0.018, 0.048] {
+        let mut scene = l.scene.clone();
+        shift(&mut scene, "decks[0]", false, [0.0, 0.0, dz]);
+        assert_eq!(
+            names(&validate_visuals(&l.table, &scene)),
+            vec![(VisualRule::DrawnPassThrough, "decks[0]".to_owned())]
+        );
+    }
+    let close = crossing("underpass_shallow_wire", -28.0, None);
+    assert_eq!(
+        names(&validate_visuals(&close.table, &close.scene)),
+        vec![(VisualRule::DrawnPassThrough, "kit_ramp".to_owned())]
+    );
 }

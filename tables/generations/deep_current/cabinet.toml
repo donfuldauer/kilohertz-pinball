@@ -1,0 +1,11 @@
+# Keep the 514 × 1070 mm table and 6.5° mount. The 16:9 colour screen
+# leaves 10 mm of trim above and below it on the 200 mm speaker panel.
+schema_version = 1
+preset = "classic_standard"
+
+[backbox.score_display]
+kind = "lcd"
+pixels = [1920, 1080]
+width = 320.0
+height = 180.0
+centre_v = 100.0

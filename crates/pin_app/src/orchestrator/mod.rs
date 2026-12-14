@@ -39,6 +39,8 @@ mod audio;
 mod gpu_timer;
 mod handoff;
 mod hud;
+mod nudges;
+pub use nudges::TimedNudges;
 mod present;
 mod presenter;
 mod table;
@@ -201,6 +203,7 @@ pub struct SimLoop<S: SimStep> {
     input_overflow_ticks: u64,
     trace: Option<trace::SimTraceWriter>,
     late_trace_refusals: u64,
+    nudges: Option<TimedNudges>,
 }
 
 impl<S: SimStep> SimLoop<S> {
@@ -223,7 +226,13 @@ impl<S: SimStep> SimLoop<S> {
             input_overflow_ticks: 0,
             trace: None,
             late_trace_refusals: 0,
+            nudges: None,
         }
+    }
+
+    /// Install the digital press tags paired with this input FIFO.
+    pub fn set_timed_nudges(&mut self, nudges: TimedNudges) {
+        self.nudges = Some(nudges);
     }
 
     /// Installs the sim thread's latency-trace writer (`--latency-trace`,
@@ -309,7 +318,9 @@ impl<S: SimStep> SimLoop<S> {
     /// Runs `n` ticks back-to-back on simulated time: tick `k`'s inputs are
     /// the queued events whose **raw** timestamp is `≤ epoch + k · TICK_NS`
     /// (events with a later timestamp stay queued); one snapshot is
-    /// published per tick. Allocation-free.
+    /// published per tick. With timed nudges, digital presses become the
+    /// effective axis value. Expirations at the start of a tick use slots
+    /// in the same bounded batch, before new FIFO inputs. Allocation-free.
     ///
     /// **Tick clock (REQ-LAT-004).** Each delivered event reaches the step
     /// re-stamped to `timestamp_ns − epoch` (saturating at 0), so the step
@@ -371,6 +382,13 @@ impl<S: SimStep> SimLoop<S> {
                 t.begin_tick(end, i == 0, &self.snapshot);
             }
             self.inputs.clear();
+            if let Some(n) = self.nudges.as_mut() {
+                n.expire(self.tick, &mut self.inputs);
+                if let Some(t) = self.trace.as_mut() {
+                    t.scheduled_axes(self.inputs.len());
+                }
+            }
+            let scheduled = self.inputs.len();
             while !self.inputs.is_full() {
                 match self.input.peek() {
                     Some(ev) if ev.timestamp_ns <= end => {
@@ -383,10 +401,17 @@ impl<S: SimStep> SimLoop<S> {
                             t.delivered(self.tick, &ev);
                         }
                         // Gate on the raw stamp, hand the step the tick clock.
-                        self.inputs.push(InputEvent {
-                            timestamp_ns: ev.timestamp_ns.saturating_sub(self.epoch_ns),
-                            ..ev
-                        });
+                        let mut ev = ev;
+                        ev.timestamp_ns = ev.timestamp_ns.saturating_sub(self.epoch_ns);
+                        if let Some(n) = self.nudges.as_mut() {
+                            n.queue(self.inputs.len(), ev);
+                            // A late SDL stamp must still follow this tick's
+                            // internal expirations in InputIngest's stable sort.
+                            for edge in &mut self.inputs[..scheduled] {
+                                edge.timestamp_ns = edge.timestamp_ns.min(ev.timestamp_ns);
+                            }
+                        }
+                        self.inputs.push(ev);
                     }
                     _ => break,
                 }
@@ -394,7 +419,10 @@ impl<S: SimStep> SimLoop<S> {
             if self.inputs.is_full() && self.input.peek().is_some_and(|ev| ev.timestamp_ns <= end) {
                 self.input_overflow_ticks += 1;
             }
-            self.inputs_delivered += self.inputs.len() as u64;
+            if let Some(n) = self.nudges.as_mut() {
+                n.apply(self.tick, &mut self.inputs);
+            }
+            self.inputs_delivered += (self.inputs.len() - scheduled) as u64;
             self.sim
                 .step_1ms(self.tick, &self.inputs, &mut self.snapshot);
             if let Some(t) = self.trace.as_mut() {
@@ -414,7 +442,7 @@ impl<S: SimStep> SimLoop<S> {
         &self.snapshot
     }
 
-    /// Input events handed to the sim so far.
+    /// FIFO events handed to the sim, excluding internal expirations.
     pub fn inputs_delivered(&self) -> u64 {
         self.inputs_delivered
     }

@@ -622,3 +622,28 @@ file = "display/scene_powerball_mania.toml"
 
 [persist]
 keys = ["games_played", "high_score", "ball", "game_state", "powerball_modes", "mode:powerball"]
+
+# The discharge guide sits underneath the upper deck's 50 mm lip.
+# A ball leaving that deck changes to layer 0 while still above this
+# guide. Keep its top clear of the falling ball while retaining a full
+# ball diameter of guide face for ordinary play on layer 0.
+[[part_styles]]
+id = "deck_discharge"
+kind = "wall"
+material = "wood_painted"
+height = 38.0
+
+[[parts]]
+id = "lower_guide"
+kind = "wall"
+style = "deck_discharge"
+bind = "walls[14]"
+
+# Smooth the thin wire tube at the wood entry without changing either
+# the rail diameter or the spline used for physical contact.
+[[parts]]
+id = "ramp_tubes"
+kind = "wireform"
+style = "wireform_chrome"
+bind = "splines:ramp_wire"
+overrides = { tube_sides = 16 }

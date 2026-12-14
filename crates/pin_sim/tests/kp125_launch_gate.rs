@@ -23,7 +23,7 @@ use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
 /// The shooter-lane wall line (layout.toml walls[1] and walls[16]), m.
-const LANE_X: f32 = 0.470;
+const LANE_X: f32 = 0.540;
 
 /// The Feature Lab sources.
 fn feature_lab_src() -> PathBuf {
@@ -114,12 +114,13 @@ fn game_on_the_tip(dir: &Path) -> Simulation {
 }
 
 /// Spawns a probe ball where a bumper kick sent balls up the right into the
-/// lane gap (6.4-a2-gate: (454, 973) mm at (+0.24, -0.42) m/s); with
+/// lane gap (6.4-a2-gate): 16 mm inside the wall, now (524, 973) mm
+/// after the widebody conversion, at (+0.24, -0.42) m/s. With
 /// `launch` presses the launch button in the same tick. Returns the largest
 /// x (m) the probe centre reaches in 3 s.
 fn probe_max_x(s: &mut Simulation, launch: bool) -> f32 {
     let h: BallHandle = s
-        .spawn_ball("standard_steel", mm(454.0, 973.0), [0.24, -0.42, 0.0])
+        .spawn_ball("standard_steel", mm(524.0, 973.0), [0.24, -0.42, 0.0])
         .expect("spawn probe");
     if launch {
         s.set_switch("launch", true).expect("launch");

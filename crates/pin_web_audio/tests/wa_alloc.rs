@@ -92,3 +92,28 @@ fn req_web_022_zero_alloc_render_trigger_submit() {
         pwa_free(e);
     }
 }
+
+/// REQ-MEDIA-001. Submitting scene cues, including fade and ownership
+/// changes, must not grow the heap from the worklet callback.
+#[test]
+fn scene_channels_never_allocate_in_live_audio() {
+    use pin_audio::scene::{Hardware, TrackCommand};
+    use pin_audio::web_track::encode;
+    let mut mixer = WebMixer::new(48000, 128, 64, 1).unwrap();
+    let (_, n) = count(|| {
+        for owner in 0..128 {
+            let cmd = TrackCommand {
+                hardware: Hardware::Em,
+                chime_hz: Some(440),
+                fade_ms: 5,
+                owner,
+                ..TrackCommand::default()
+            };
+            let record = encode(cmd);
+            mixer.cmd_buffer()[..record.len()].copy_from_slice(&record);
+            mixer.submit_tracks(record.len() as u32);
+            mixer.render(128).unwrap();
+        }
+    });
+    assert_eq!(n, 0);
+}

@@ -114,7 +114,7 @@ fn vuk_feeds_the_backbox_and_the_ball_drains_back_to_a_trough() {
             assert!(back_on_0, "seed {seed}: the ball came back to layer 0");
             assert!(drained_bb, "seed {seed}: through the backbox drain");
             assert!(s.ball(h).is_none(), "seed {seed}: and drained");
-            let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+            let troughs = main_drains(&s);
             assert!(troughs >= 1, "seed {seed}: through a main trough switch");
         }
     });
@@ -188,7 +188,7 @@ fn drop_into_entry_channel(dir: &Path, q: [f32; 3], v: [f32; 3], ticks: u32) -> 
             None => break,
         }
     }
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     // Drained means a trough hit and the ball gone from the sim.
     let drained = troughs >= 1 && s.ball(h).is_none();
     (on_0, drained, s.counters().balls_escaped)
@@ -368,7 +368,7 @@ fn start_magnet_compare(seed: u64) -> Simulation {
     );
     // Park the player's ball on the plunger, out of the way.
     let mut b = s.ball(h).unwrap();
-    b.position_m = mm(492.0, 70.0);
+    b.position_m = mm(562.0, 70.0);
     b.velocity_m_s = [0.0; 3];
     b.angular_velocity_rad_s = [0.0; 3];
     s.set_ball_state(h, &b);

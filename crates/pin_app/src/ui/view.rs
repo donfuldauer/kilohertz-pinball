@@ -66,6 +66,28 @@ const INPUT_NAMES: [&str; CabinetInput::COUNT] = [
     "L flip", "R flip", "L upper", "R upper", "Action", "Start", "Launch", "Tilt",
 ];
 
+/// Bound each additional upload to 16 MiB, even for a poster-sized custom print.
+fn card_texture(ctx: &egui::Context, image: &pin_assets::ImageData) -> Option<egui::TextureHandle> {
+    let (w, h) = (image.width as usize, image.height as usize);
+    if w == 0 || h == 0 || w.checked_mul(h)?.checked_mul(4)? != image.rgba8.len() {
+        return None;
+    }
+    let step = w.max(h).div_ceil(2048);
+    let size = [w.div_ceil(step), h.div_ceil(step)];
+    let pixels = image
+        .rgba8
+        .chunks_exact(w * 4)
+        .step_by(step)
+        .flat_map(|row| row.chunks_exact(4).step_by(step))
+        .map(|p| egui::Color32::from_rgba_unmultiplied(p[0], p[1], p[2], p[3]))
+        .collect();
+    Some(ctx.load_texture(
+        "apron",
+        egui::ColorImage::new(size, pixels),
+        egui::TextureOptions::LINEAR,
+    ))
+}
+
 /// One uploaded preview texture.
 struct CachedPreview {
     tex: egui::TextureHandle,
@@ -79,6 +101,8 @@ struct CachedPreview {
 /// keyed by bundle path, see the module docs) and the scroll-into-view state.
 #[derive(Default)]
 pub struct MenuView {
+    pub(super) table: Option<std::sync::Arc<crate::orchestrator::TableVisuals>>,
+    cards: Option<Vec<egui::TextureHandle>>,
     previews: BTreeMap<PathBuf, CachedPreview>,
     /// Sum of `bytes` over `previews`.
     preview_bytes: u64,
@@ -139,6 +163,10 @@ impl MenuView {
             self.last_focus = None;
             return Vec::new();
         }
+        if state.reading_apron {
+            show_overlay(ui, |ui| self.apron_reader(ui));
+            return Vec::new();
+        }
         self.frame += 1;
         self.prune_previews(state);
         let focus_now = Some((state.panel(), state.focus()));
@@ -155,7 +183,7 @@ impl MenuView {
             ui.allocate_ui(egui::vec2(ui.available_width(), body_h), |ui| {
                 match state.panel() {
                     Panel::Tables => self.tables(ui, state, scroll, &mut out),
-                    Panel::Display => settings(ui, state, &SettingRow::DISPLAY, scroll, &mut out),
+                    Panel::Display => settings(ui, state, state.display_rows(), scroll, &mut out),
                     Panel::Input => {
                         // Settings get ~60 % of the width (label + slider +
                         // value box), the live readings the rest.
@@ -273,8 +301,51 @@ impl MenuView {
         id
     }
 
+    fn apron_reader(&mut self, ui: &mut egui::Ui) {
+        ui.horizontal_wrapped(|ui| {
+            ui.strong("Rules & pricing");
+            ui.label("I   Menu     Esc   Return to game");
+        });
+        ui.separator();
+        let cards = self.cards.get_or_insert_with(|| {
+            let Some(table) = &self.table else {
+                return Vec::new();
+            };
+            table
+                .apron_cards()
+                .into_iter()
+                .flatten()
+                .filter_map(|img| card_texture(ui.ctx(), img))
+                .collect()
+        });
+        if cards.is_empty() {
+            ui.label("This table has no printed apron cards.");
+            return;
+        }
+        let rect = ui.available_rect_before_wrap();
+        let gap = 8.;
+        let height = (rect.height() + gap) / cards.len() as f32 - gap;
+        if height <= 0. || rect.width() <= 0. {
+            return;
+        }
+        for (i, card) in cards.iter().enumerate() {
+            let size = card.size_vec2();
+            let scale = (rect.width() / size.x).min(height / size.y);
+            let center = egui::pos2(
+                rect.center().x,
+                rect.top() + height * 0.5 + i as f32 * (height + gap),
+            );
+            ui.painter().image(
+                card.id(),
+                egui::Rect::from_center_size(center, size * scale),
+                egui::Rect::from_min_max(egui::Pos2::ZERO, egui::pos2(1., 1.)),
+                egui::Color32::WHITE,
+            );
+        }
+    }
+
     fn header(&mut self, ui: &mut egui::Ui, state: &MenuState, out: &mut Vec<MenuInput>) {
-        ui.horizontal(|ui| {
+        ui.horizontal_wrapped(|ui| {
             ui.label(
                 egui::RichText::new("Kilohertz Pinball")
                     .strong()
@@ -291,6 +362,14 @@ impl MenuView {
                 if ui.selectable_label(selected, text).clicked() && !selected {
                     out.push(MenuInput::ShowPanel(p));
                 }
+            }
+            if self
+                .table
+                .as_ref()
+                .is_some_and(|table| table.apron_cards().iter().any(Option::is_some))
+                && ui.button("I  Rules & pricing").clicked()
+            {
+                out.push(MenuInput::Apron);
             }
         });
     }
@@ -619,6 +698,14 @@ fn settings(
                             ui.label(egui::RichText::new("This table").strong().weak());
                             ui.end_row();
                         }
+                        if *row == SettingRow::CameraDistance {
+                            ui.label(
+                                egui::RichText::new("Custom camera · global")
+                                    .strong()
+                                    .weak(),
+                            );
+                            ui.end_row();
+                        }
                         let mut label = egui::RichText::new(row.label());
                         if focus == r {
                             label = label.background_color(FOCUS_FILL).strong();
@@ -664,11 +751,16 @@ fn setting_control(
             out.push(MenuInput::FocusRow(r));
             out.push(MenuInput::Set(ch));
         }
-    } else if row == SettingRow::Wireframe {
-        let mut on = cfg.wireframe;
+    } else if matches!(row, SettingRow::Wireframe | SettingRow::ShowPip) {
+        let pip = row == SettingRow::ShowPip;
+        let mut on = if pip { cfg.show_pip } else { cfg.wireframe };
         if ui.checkbox(&mut on, text).changed() {
             out.push(MenuInput::FocusRow(r));
-            out.push(MenuInput::Set(SettingChange::Wireframe(on)));
+            out.push(MenuInput::Set(if pip {
+                SettingChange::ShowPip(on)
+            } else {
+                SettingChange::Wireframe(on)
+            }));
         }
     } else {
         ui.horizontal(|ui| {
@@ -883,6 +975,69 @@ mod tests {
         m.apply(MenuInput::Toggle);
         m.drain_commands();
         m
+    }
+
+    #[test]
+    fn apron_reader_missing_cards_and_return_to_menu() {
+        let mut f = Frames::new();
+        let mut m = open(Vec::new());
+        m.apply(MenuInput::Apron);
+        let mut frame = f.run(&mut m);
+        let labels = texts(&frame);
+        frame.textures_delta.clear();
+        assert!(labels.iter().any(|t| t.contains("no printed apron cards")));
+        m.apply(MenuInput::Right);
+        assert_eq!(m.panel(), Panel::Tables);
+        m.apply(MenuInput::Apron);
+        let mut frame = f.run(&mut m);
+        frame.textures_delta.clear();
+        assert!(texts(&frame).iter().any(|t| t == "Tables"));
+    }
+
+    #[test]
+    fn apron_reader_preserves_aspect_and_reuses_both_textures() {
+        let mut f = Frames::new();
+        let mut m = open(Vec::new());
+        m.apply(MenuInput::Apron);
+        let mut image = pin_assets::ImageData {
+            width: 4096,
+            height: 8,
+            rgba8: vec![255; 4096 * 8 * 4],
+        };
+        assert_eq!(card_texture(&f.ctx, &image).unwrap().size(), [2048, 4]);
+        image.width = 240;
+        image.height = 80;
+        image.rgba8.truncate(240 * 80 * 4);
+        let first = card_texture(&f.ctx, &image).unwrap();
+        image.rgba8[0] = 0;
+        let second = card_texture(&f.ctx, &image).unwrap();
+        let ids = [first.id(), second.id()];
+        f.view.cards = Some(vec![first, second]);
+        let mut out = f.run(&mut m);
+        out.textures_delta.clear();
+        let mut rects = Vec::new();
+        for shape in out.shapes {
+            if let egui::Shape::Mesh(mesh) = shape.shape
+                && ids.contains(&mesh.texture_id)
+            {
+                let rect = mesh.calc_bounds();
+                assert!(rect.width() > 400. && (rect.aspect_ratio() - 3.).abs() < 0.001);
+                assert!(shape.clip_rect.contains_rect(rect));
+                rects.push(rect);
+            }
+        }
+        assert_eq!(rects.len(), 2);
+        assert!(rects[0].bottom() < rects[1].top());
+        let mut next = f.run(&mut m);
+        assert!(
+            next.textures_delta
+                .set
+                .iter()
+                .all(|(id, _)| !ids.contains(id))
+        );
+        next.textures_delta.clear();
+        image.rgba8.pop();
+        assert!(card_texture(&f.ctx, &image).is_none());
     }
 
     /// SPEC §4 Subphase 4.4 (#350): the hint names the rescan inputs derived

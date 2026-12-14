@@ -83,10 +83,23 @@ fn sky_deck_flippers_decks_and_layers() {
             .iter()
             .any(|d| d.layer == 1 && d.z == 65.0 && d.material == pin_core::Material::Acrylic)
     );
-    // Layer changes: up onto the deck (VUK, bridge) and back (return
+    // Layer changes: up onto the deck (VUK, ramp) and back (return
     // funnel, safety exits).
     let t = &checked.table.transitions;
-    assert!(t.iter().any(|z| z.from_layer == 2 && z.to_layer == 1));
+    assert!(
+        t.iter()
+            .any(|z| z.name == "tablegen:ramps[0].entry" && z.from_layer == 0 && z.to_layer == 1)
+    );
+    assert!(layout.decks.iter().all(|d| d.layer == 1));
+    for id in [
+        "ramp_wire",
+        "bridge_rail_lower",
+        "bridge_rail_upper",
+        "deck_funnel",
+    ] {
+        let spline = m.splines.iter().find(|s| s.id == id).unwrap();
+        assert_eq!(spline.layer, 1, "{id} must share the upper playfield");
+    }
     let back: Vec<&str> = t
         .iter()
         .filter(|z| z.from_layer == 1 && z.to_layer == 0)

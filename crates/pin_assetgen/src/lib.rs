@@ -44,6 +44,7 @@
 pub mod art;
 pub mod cli;
 pub mod fonts;
+pub mod media;
 pub mod rng;
 mod sha256;
 pub mod sounds;
@@ -422,14 +423,21 @@ fn render(
 ) -> std::io::Result<Vec<u8>> {
     let rate = sounds::KIT_SAMPLE_RATE;
     let wav = |s: Option<Vec<f32>>| s.and_then(|s| sounds::encode_wav(&s, rate));
+    let backglass = |layer, fallback: fn(&TableMeta) -> art::Image| {
+        match art::poster::Print::for_motif(&cabinet.theme.motif) {
+            Some(print) => art::poster::translite(print, meta, &cabinet.theme.title, layer),
+            None => fallback(meta),
+        }
+        .to_png()
+    };
     let bytes = match p.source {
         Source::Sfx(id) => wav(sounds::render_sfx(id, rate)),
         Source::Music => wav(sounds::render_music(meta, rate)),
         Source::Motif(id) => wav(sounds::render_motif(id, rate)),
         Source::FontSheet(f) => art::font_sheet(f).to_png(),
-        Source::BackglassBase => art::translite_base(meta).to_png(),
-        Source::BackglassLogo => art::translite_logo(meta).to_png(),
-        Source::BackglassLogoMask => art::translite_logo_mask(meta).to_png(),
+        Source::BackglassBase => backglass(art::ColorType::Rgb, art::translite_base),
+        Source::BackglassLogo => backglass(art::ColorType::Rgba, art::translite_logo),
+        Source::BackglassLogoMask => backglass(art::ColorType::Gray, art::translite_logo_mask),
         Source::Playfield => art::playfield(meta).to_png(),
         Source::PlayfieldLayout => {
             layout.and_then(|(l, t)| art::playfield_from_layout(meta, l, t).to_png())
@@ -456,14 +464,17 @@ pub fn generate_kit(meta: &TableMeta, out_dir: &Path) -> std::io::Result<KitMani
 /// maps onto its floor (REQ-VIS-003), and the cabinet art
 /// ([`art::CABINET_ART`]) is drawn with `table.effective_theme()` (its title
 /// and motif; [`generate_kit`] uses `meta.title` and the default motif).
-/// [`stable_ids`] are unchanged.
+/// [`stable_ids`] are unchanged. Explicitly opted-in scene reels are
+/// emitted separately by [`media::write_scene_media`].
 pub fn generate_kit_for_layout(
     meta: &TableMeta,
     layout: &pin_core::schema::LayoutManifest,
     table: &pin_core::schema::table::TableManifest,
     out_dir: &Path,
 ) -> std::io::Result<KitManifest> {
-    write_kit(meta, out_dir, Some((layout, table)))
+    let kit = write_kit(meta, out_dir, Some((layout, table)))?;
+    media::write_scene_media(table, out_dir)?;
+    Ok(kit)
 }
 
 fn write_kit(
@@ -900,7 +911,24 @@ mod tests {
             assert_eq!(bytes, std::fs::read(b.join(&e.path)).unwrap(), "{}", e.id);
             let same = bytes == std::fs::read(plain.join(&e.path)).unwrap();
             let cabinet = art::CABINET_ART.iter().any(|(id, _)| *id == e.id);
-            assert_eq!(same, e.id != "img_playfield" && !cabinet, "{}", e.id);
+            let poster = e.path.starts_with("backglass/");
+            assert_eq!(
+                same,
+                e.id != "img_playfield" && !cabinet && !poster,
+                "{}",
+                e.id
+            );
+            if poster {
+                let layer = match e.id.as_str() {
+                    "img_backglass_base" => art::ColorType::Rgb,
+                    "img_backglass_logo" => art::ColorType::Rgba,
+                    "img_backglass_logo_mask" => art::ColorType::Gray,
+                    _ => panic!("unexpected layer"),
+                };
+                let expected =
+                    art::poster::translite(art::poster::Print::Race, &meta, &theme.title, layer);
+                assert_eq!(bytes, expected.to_png().unwrap());
+            }
             if cabinet {
                 let want = art::cabinet_art(&meta, &theme, &cab, &e.id)
                     .unwrap()

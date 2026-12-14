@@ -37,18 +37,18 @@ RUN_LOG = "\n".join([
 QUEUE_A = "\n".join([
     "# Human queue — 1.1",
     "",
-    "- [ ] [Q-A1] open alpha text zzqa1",
-    "- [x] [Q-A2] resolved alpha text zzqa2",
-    "- [x] [Q-A3] resolved alpha three zzqa3",
+    "- [P8 spec] [Q-A1] open alpha text zzqa1",
+    "- ~~[P8 setting] [Q-A2] resolved alpha text zzqa2~~ Closed.",
+    "- ~~[P8 setting] [Q-A3] resolved alpha three zzqa3~~ Closed.",
     "",
 ])
 QUEUE_B = "\n".join([
     "# Human queue — 2.2",
     "",
-    "- [ ] [Q-B1] open beta text zzqb1",
-    "- [ ] [Q-B2] open beta two with D33 zzqb2d33",
-    "- [x] [Q-B3] resolved beta three zzqb3",
-    "- [x] [Q-B4] resolved beta four zzqb4",
+    "- [P8 spec] [Q-B1] open beta text zzqb1",
+    "- [P8 spec] [Q-B2] open beta two with D33 zzqb2d33",
+    "- ~~[P8 setting] [Q-B3] resolved beta three zzqb3~~ Closed.",
+    "- ~~[P8 setting] [Q-B4] resolved beta four zzqb4~~ Closed.",
     "",
 ])
 QUEUE_README = "- [ ] [Q-README] ignored readme open zzqreadme\n"
@@ -70,27 +70,19 @@ DECISIONS_MD = "## D1 — Old plan thing zzt6\nbody\n"
 HUMAN_QUEUE = "\n".join([
     "# Human queue",
     "",
-    "- [HQ-1] old style open item text zzhq1",
-    "- ~~[HQ-2] struck item text zzhq2~~",
-    "- [HQ-3] another old open zzhq3 mentions D33",
+    "- [P8 hardware] [HQ-1] try real hardware zzhq1",
+    "- ~~[P8 release] [HQ-2] struck item text zzhq2~~",
+    "- [P8 hardware] [HQ-3] another open zzhq3 mentions D33",
     "",
 ])
 
 
 def files(human_queue=True, run_log=True, crlf=False):
-    f = [
-        ("docs/queue/1.1-alpha.md", QUEUE_A),
-        ("docs/queue/2.2-beta.md", QUEUE_B),
-        ("docs/queue/README.md", QUEUE_README),
-        ("docs/decisions/unit-a.md", DEC_A),
-        ("docs/decisions/unit-b.md", DEC_B),
-        ("docs/decisions/README.md", DEC_README),
-        ("docs/DECISIONS.md", DECISIONS_MD),
-    ]
+    f = [("docs/DECISIONS.md", DEC_A + DEC_B + DECISIONS_MD)]
     if run_log:
         f.append(("docs/RUN_LOG.md", RUN_LOG))
     if human_queue:
-        f.append(("docs/HUMAN_QUEUE.md", HUMAN_QUEUE))
+        f.append(("docs/HUMAN_QUEUE.md", QUEUE_A + QUEUE_B + HUMAN_QUEUE + QUEUE_README))
     if crlf:
         f = [(p, t.replace("\n", "\r\n")) for p, t in f]
     return f
@@ -98,8 +90,7 @@ def files(human_queue=True, run_log=True, crlf=False):
 
 def write_fixture(root, file_list):
     root = Path(root)
-    (root / "docs" / "queue").mkdir(parents=True, exist_ok=True)
-    (root / "docs" / "decisions").mkdir(parents=True, exist_ok=True)
+    (root / "docs").mkdir(parents=True, exist_ok=True)
     for rel, text in file_list:
         p = root / rel
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -154,7 +145,7 @@ class Structure(HumanCase):
                 text = self.render(self.fixture(name, **kw))
                 self.assertEqual([l for l in text.split("\n") if l.startswith("## ")], HEADINGS)
         empty = self.tmp / "empty"
-        (empty / "docs" / "queue").mkdir(parents=True)
+        (empty / "docs").mkdir(parents=True)
         text = self.render(empty)
         self.assertEqual([l for l in text.split("\n") if l.startswith("## ")], HEADINGS)
         bare = self.tmp / "bare"
@@ -170,11 +161,10 @@ class Section1Counts(HumanCase):
         return any(lab.search(l) and pat.search(l) for l in body.split("\n"))
 
     def test_counts_match_fixture(self):
-        # No HUMAN_QUEUE.md here: counts are about docs/queue, decisions and the run log.
-        text = self.render(self.fixture(human_queue=False))
+        text = self.render(self.fixture())
         body = sections(text)[HEADINGS[0]]
-        self.assertTrue(self.line_with(body, r"open", 3), body)
-        self.assertTrue(self.line_with(body, r"resolved", 4), body)
+        self.assertTrue(self.line_with(body, r"open", 5), body)
+        self.assertTrue(self.line_with(body, r"resolved", 5), body)
         self.assertTrue(self.line_with(body, r"decision", 6), body)
         self.assertTrue(self.line_with(body, r"run.?log|row", 5), body)
 
@@ -185,8 +175,8 @@ class Section2Blocked(HumanCase):
         self.body = sections(self.render(self.fixture()))[HEADINGS[1]]
 
     def test_open_queue_lines_appear_with_id_text_and_file(self):
-        for id_, tok, fname in (("Q-A1", "zzqa1", "1.1-alpha.md"), ("Q-B1", "zzqb1", "2.2-beta.md"),
-                                ("Q-B2", "zzqb2d33", "2.2-beta.md")):
+        for id_, tok, fname in (("Q-A1", "zzqa1", "HUMAN_QUEUE.md"), ("Q-B1", "zzqb1", "HUMAN_QUEUE.md"),
+                                ("Q-B2", "zzqb2d33", "HUMAN_QUEUE.md")):
             lines = [l for l in self.body.split("\n") if id_ in l]
             self.assertTrue(lines, id_)
             self.assertTrue(any(tok in l and fname in l for l in lines), (id_, lines))
@@ -196,7 +186,7 @@ class Section2Blocked(HumanCase):
         for tok in ("zzqa2", "zzqa3", "zzqb3", "zzqb4", "zzqreadme", "Q-README"):
             self.assertNotIn(tok, self.body)
 
-    def test_human_queue_old_style_lines_appear_struck_do_not(self):
+    def test_human_queue_p8_lines_appear_struck_do_not(self):
         for id_, tok in (("HQ-1", "zzhq1"), ("HQ-3", "zzhq3")):
             lines = [l for l in self.body.split("\n") if id_ in l]
             self.assertTrue(any(tok in l and "HUMAN_QUEUE" in l for l in lines), (id_, lines))
@@ -213,9 +203,9 @@ class Section2Blocked(HumanCase):
 class Section3Decisions(HumanCase):
     def test_every_decision_heading_listed_in_format(self):
         body = sections(self.render(self.fixture()))[HEADINGS[2]]
-        expect = [("D101", "First topic zzt1", "unit-a.md"), ("D102", "Second topic zzt2", "unit-a.md"),
-                  ("D103", "Third topic about D33 zzt3d33", "unit-a.md"),
-                  ("7.2-x", "Fourth topic zzt4", "unit-b.md"), ("D201", "Fifth topic zzt5", "unit-b.md"),
+        expect = [("D101", "First topic zzt1", "DECISIONS.md"), ("D102", "Second topic zzt2", "DECISIONS.md"),
+                  ("D103", "Third topic about D33 zzt3d33", "DECISIONS.md"),
+                  ("7.2-x", "Fourth topic zzt4", "DECISIONS.md"), ("D201", "Fifth topic zzt5", "DECISIONS.md"),
                   ("D1", "Old plan thing zzt6", "DECISIONS.md")]
         for id_, topic, fname in expect:
             pat = r"^- %s: %s \([^)]*%s\)\s*$" % (re.escape(id_), re.escape(topic), re.escape(fname))
@@ -224,7 +214,7 @@ class Section3Decisions(HumanCase):
 
     def test_heading_without_em_dash_is_skipped_without_failing(self):
         root = self.fixture("odd")
-        (root / "docs" / "decisions" / "unit-c.md").write_text(
+        (root / "docs" / "DECISIONS.md").write_text(
             "## D5 - hyphen only zzhyphen\n## Overview zznodash\n## D6 — Good one zzgood6\n", encoding="utf-8")
         body = sections(self.render(root))[HEADINGS[2]]
         self.assertNotIn("zzhyphen", body)
@@ -244,8 +234,8 @@ class Section4D33(HumanCase):
         self.assertRegex(low, r"unsigned")
 
     def test_every_d33_line_listed_with_file_name(self):
-        for tok, fname in (("zzrunlogd33", "RUN_LOG.md"), ("zzqb2d33", "2.2-beta.md"),
-                           ("zzhq3", "HUMAN_QUEUE.md"), ("zzt3d33", "unit-a.md")):
+        for tok, fname in (("zzrunlogd33", "RUN_LOG.md"), ("zzqb2d33", "HUMAN_QUEUE.md"),
+                           ("zzhq3", "HUMAN_QUEUE.md"), ("zzt3d33", "DECISIONS.md")):
             lines = [l for l in self.body.split("\n") if tok in l]
             self.assertTrue(any(fname in l for l in lines), (tok, fname, lines))
 
@@ -279,7 +269,8 @@ class Section6Checklist(HumanCase):
         topics = [r"review the run", r"greybox", r"apex_circuit", r"sky_deck", r"feature_lab",
                   r"x-arcade", r"plunger", r"nudge", r"rumble", r"ssf", r"multi-monitor", r"dof",
                   r"reflections", r"bloom", r"dmd", r"backglass", r"ray.?quer",
-                  r"sounds", r"music", r"callouts", r"\bart\b"]
+                  r"sounds", r"music", r"callouts", r"\bart\b", r"camera presets",
+                  r"quality presets", r"cabinet", r"flipper response", r"owner.s hardware"]
         for t in topics:
             self.assertTrue(any(re.search(t, l, re.I) for l in boxes), t)
 
@@ -358,7 +349,7 @@ class CheckMode(HumanCase):
     def test_check_fails_after_fixture_change(self):
         root = self.fixture()
         self.render(root)
-        (root / "docs" / "queue" / "9.9-new.md").write_text("- [ ] [N-1] new open item\n", encoding="utf-8")
+        (root / "docs" / "HUMAN_QUEUE.md").write_text("- [P8 release] [N-1] new open item\n", encoding="utf-8")
         r = run_script(HUMAN_PY, ["--repo", root, "--out", root / "out.md", "--check"])
         self.assertEqual(r.returncode, 1)
 

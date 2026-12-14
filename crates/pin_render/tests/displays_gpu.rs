@@ -449,6 +449,7 @@ fn kit_backglass_lights_only_inside_mask() {
     assert_eq!(r.aspect(), (512, 384));
     assert!(r.needs_redraw(&[0.0, 0.0]));
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: 64,
@@ -684,6 +685,7 @@ fn display_set_draws_into_pip_viewports_only() {
         })
     ));
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: 640,
@@ -871,6 +873,7 @@ fn offscreen(
     draw: impl FnOnce(&mut wgpu::CommandEncoder, &wgpu::TextureView),
 ) -> RgbaImage {
     let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: None,
         size: wgpu::Extent3d {
             width: w,
@@ -973,6 +976,7 @@ fn offscreen_many(
         .iter()
         .map(|&(w, h)| {
             ctx.device().create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: None,
                 size: wgpu::Extent3d {
                     width: w,
@@ -1349,7 +1353,31 @@ fn spec_5_3_apex_award_scenes_render() {
     }
     let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/apex_circuit");
     let st = ScoreState::default();
-    let im = ImageSet::new();
+    // Exercise the production KPV1 clip, including the background behind
+    // the amount. No placeholder image can prove motion or occlusion.
+    let table = pin_core::TableManifest::from_toml_str(
+        &std::fs::read_to_string(dir.join("table.toml")).unwrap(),
+    )
+    .unwrap();
+    let scratch = out_dir().join(format!("award-{}", std::process::id()));
+    pin_assetgen::media::write_scene_media(&table, &scratch).unwrap();
+    let mut lib = SceneLibrary::load(&table.scenes, |file| {
+        std::fs::read(dir.join(file)).map_err(|e| e.to_string())
+    })
+    .unwrap();
+    let mut warnings = vec![];
+    lib.load_videos(
+        |file, remaining| {
+            let path = scratch.join(file);
+            assert!(std::fs::metadata(&path).unwrap().len() <= remaining as u64);
+            std::fs::read(path).map_err(|e| e.to_string())
+        },
+        &mut warnings,
+    );
+    assert!(warnings.is_empty(), "{warnings:?}");
+    std::fs::remove_dir_all(scratch).unwrap();
+    let mut model = ScoreDisplayModel::new(ScoreDisplayConfig::Dmd(DMD_128X32), lib);
+    let im = model.images_mut();
     for (file, key, value, literal) in [
         ("scene_bonus.toml", "last_bonus", 12_000, "+12,000"),
         ("scene_apex_jackpot.toml", "last_jackpot", 47_000, "+47,000"),
@@ -1360,11 +1388,25 @@ fn spec_5_3_apex_award_scenes_render() {
         let mut p = PersistValues::new([key]);
         p.set(0, value);
         let mut lit = scene.clone();
-        lit.layers[1].kind = LayerKind::Text(literal.into());
+        let amount = lit
+            .layers
+            .iter_mut()
+            .find(|l| l.kind == LayerKind::Text(format!("+{{persist:{key}}}")))
+            .expect("award text above the reel");
+        amount.kind = LayerKind::Text(literal.into());
+        let mut previous = None;
         for t in [400, 850] {
             let fonts = DisplayFonts::builtin();
-            let frame = DmdFrame::compose_with(&DMD_128X32, &scene, t, &st, &im, &fonts, &p);
-            assert_eq!(frame, DmdFrame::compose(&DMD_128X32, &lit, t, &st, &im));
+            let frame = DmdFrame::compose_with(&DMD_128X32, &scene, t, &st, im, &fonts, &p);
+            assert_eq!(frame, DmdFrame::compose(&DMD_128X32, &lit, t, &st, im));
+            assert_ne!(
+                frame,
+                DmdFrame::compose(&DMD_128X32, &scene, t, &st, im),
+                "{key}: amount visible"
+            );
+            if let Some(earlier) = previous.replace(frame.clone()) {
+                assert_ne!(earlier, frame, "{key}: moving award reel");
+            }
             let name = format!("apex_{}_{t}ms", file.trim_end_matches(".toml"));
             let img = check_dmd(&name, DMD_128X32, &frame, 4);
             save(&name, &img);

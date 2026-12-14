@@ -4,7 +4,7 @@
 //! REQ-LAT-002 in their CI form). DEVELOPMENT.md: "`tests/spec_ci` asserts
 //! the workflow structure; a workflow change updates it in the same PR."
 //!
-//! The file covers both jobs of `windowed.yml`: `windowed` (the latency
+//! The file covers the jobs of `windowed.yml`: `windowed` (the latency
 //! harness) and `vulkan-validation` (#312 KP-141, SPEC §4 Subphase 1.4
 //! deliverable 1, D19: the windowed GPU targets run once under the Khronos
 //! validation layer and fail on any validation error).
@@ -297,12 +297,77 @@ fn validation_run_script() -> String {
 }
 
 /// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the job set of
-/// `windowed.yml` is exactly the latency job and the validation job.
+/// `windowed.yml` also includes the opt-in P5 coverage measurement.
 #[test]
-fn jobs_are_exactly_windowed_and_vulkan_validation() {
+fn jobs_are_windowed_validation_and_manual_coverage() {
     let mut ids: Vec<String> = windowed().jobs().into_iter().map(|j| j.id).collect();
     ids.sort();
-    assert_eq!(ids, ["vulkan-validation", "windowed"]);
+    assert_eq!(
+        ids,
+        ["presentation-coverage", "vulkan-validation", "windowed"]
+    );
+    let root = root_yaml();
+    let flag = &root["on"]["workflow_dispatch"]["inputs"]["presentation_coverage"];
+    assert_eq!(flag["type"].as_str(), Some("boolean"));
+    assert_eq!(flag["default"].as_bool(), Some(false));
+    for id in ["windowed", "vulkan-validation"] {
+        assert_eq!(
+            root["jobs"][id]["if"].as_str(),
+            Some("github.event_name != 'workflow_dispatch' || !inputs.presentation_coverage")
+        );
+    }
+    let job = &root["jobs"]["presentation-coverage"];
+    assert_eq!(
+        job["if"].as_str(),
+        Some("github.event_name == 'workflow_dispatch' && inputs.presentation_coverage")
+    );
+    assert_eq!(job["env"]["PIN_REQUIRE_GPU"].as_str(), Some("1"));
+    let commands = job["steps"]
+        .as_vec()
+        .unwrap()
+        .iter()
+        .filter_map(|s| s["run"].as_str())
+        .collect::<Vec<_>>()
+        .join(" ");
+    for token in [
+        "xvfb-run -a cargo llvm-cov nextest --no-report --locked",
+        "-p pin_render -p pin_audio -p pin_app -p pin_web -p pin_web_audio",
+        "--features pin_render/gpu-tests",
+        "cargo llvm-cov report --json --summary-only",
+        "scripts/windowed/coverage.py",
+    ] {
+        assert!(commands.contains(token), "missing {token}");
+    }
+}
+
+/// #153. An inherited X11 driver outranks SDL's normal-priority dummy
+/// hint. Coverage mixes headless processes and real windows on one Xvfb.
+#[test]
+fn only_windowed_and_validation_force_x11() {
+    let root = root_yaml();
+    for id in ["windowed", "vulkan-validation"] {
+        assert_eq!(
+            root["jobs"][id]["env"]["SDL_VIDEODRIVER"].as_str(),
+            Some("x11"),
+            "{id} must use the X11 display"
+        );
+    }
+    let coverage = &root["jobs"]["presentation-coverage"];
+    for driver in ["SDL_VIDEODRIVER", "SDL_VIDEO_DRIVER"] {
+        for scope in [&root, coverage]
+            .into_iter()
+            .chain(coverage["steps"].as_vec().unwrap())
+        {
+            assert!(
+                scope["env"][driver].is_badvalue(),
+                "coverage inherits {driver}"
+            );
+            assert!(
+                !scope["run"].as_str().unwrap_or_default().contains(driver),
+                "coverage must let SDL choose the video driver per process"
+            );
+        }
+    }
 }
 
 /// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: pinned Ubuntu 26.04
@@ -436,6 +501,22 @@ fn validation_job_fails_on_the_scanner_exit() {
             "a step has continue-on-error: {s:?}"
         );
     }
+}
+
+/// #451 KP-192, SPEC §4 Subphase 1.4 deliverable 1, D19: Actions invokes
+/// bash with errexit. Collect both exits on every iteration, then fail once.
+#[test]
+fn validation_job_guards_each_failure_under_errexit() {
+    let script = validation_run_script();
+    let (_, targets) = script
+        .split_once("for t in device_loss_window presenter_thread_window; do")
+        .expect("validation loop over both targets");
+    let (body, tail) = targets.rsplit_once("done").expect("loop end");
+    assert!(body.contains("run=0"));
+    assert!(body.contains(r#"| tee "$log" || run=$?"#));
+    assert!(body.contains("check=0"));
+    assert!(body.contains(r#"vk_validation_check.sh "$log" || check=$?"#));
+    assert_eq!(tail.trim(), r#"exit "$status""#);
 }
 
 /// #312 KP-141, SPEC §4 Subphase 1.4 deliverable 1, D19: the logs are

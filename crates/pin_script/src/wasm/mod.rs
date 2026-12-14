@@ -226,7 +226,7 @@ mod host_core;
 pub mod instrument;
 mod prescan;
 // #174 KP-080: the web Wasm rules backend, `WasmiBackend`: the same
-// instrumented module as the native `WasmScriptBackend`, run by wasmi 2.0.2
+// instrumented module as the native `WasmScriptBackend`, run by wasmi 2.0.3
 // (D10, REQ-WEB-006). Built with the `wasmi` feature; its rustdoc is the
 // module's own (inner docs resolve links inside the module).
 #[cfg(feature = "wasmi")]
@@ -1060,7 +1060,7 @@ impl TableScriptBackend for WasmScriptBackend {
 #[cfg(all(test, feature = "wasmtime"))]
 mod tests {
     use super::*;
-    use pin_core::{HostCommandQueue, HostView, Pcg32, SeedableRng};
+    use pin_core::{HostCommandQueue, HostView, Pcg32, Rng, SeedableRng};
 
     const BASE: &str = r#"(module
       (import "pinball" "hold_coil" (func $hold (param i32 i32)))
@@ -1740,10 +1740,9 @@ mod tests {
     #[test]
     fn production_fuel_per_callback_is_unchanged_req_web_006() {
         for (table, n, sum, digest) in [
-            // #118 KP-037: re-recorded for the Apex Circuit v2 `rules.wasm`
-            // (fix round 2: the right-orbit gate).
-            ("apex_circuit", 533, 2_390_671, 0xe139_1b4a_6ca3_91e0),
-            ("sky_deck", 533, 1_029_185, 0xeea7_325a_d9dc_14da),
+            // #119 KP-038: Apex Circuit v2 game, audio and light show.
+            ("apex_circuit", 533, 2_790_065, 0xb8de_9028_f9df_f772),
+            ("sky_deck", 533, 1_815_864, 0xcdd8_f75f_15fa_6b09),
         ] {
             let v = production_run(table);
             assert!(!v.contains(&u64::MAX), "{table}: a callback faulted");

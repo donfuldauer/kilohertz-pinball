@@ -299,7 +299,7 @@ impl Face {
             h: f64::from(bb.height),
             d: f64::from(bb.depth),
             y0: f64::from(bb.front_y),
-            zb: g.floor_height_mm(f64::from(bb.front_y), f64::from(bb.bottom_z)),
+            zb: g.floor_height_mm(0.0, f64::from(bb.front_y), f64::from(bb.bottom_z)),
             t: f64::from(g.body.wall_thickness),
             s,
             c,
@@ -801,7 +801,7 @@ fn check_hinge(s: &GltfScene, g: &CabinetGeometry, f: &Face, label: &str) {
         hi[1]
     );
     let b = &g.body;
-    let rear_top = g.floor_height_mm(f64::from(b.length), f64::from(b.rear_height));
+    let rear_top = g.floor_height_mm(0.0, f64::from(b.length), f64::from(b.rear_height));
     let z_lo = min_f64(f.zb, rear_top);
     assert!(
         lo[2] >= z_lo - TOL && hi[2] <= f.zb + 100.0 + TOL,
@@ -817,6 +817,7 @@ fn blade_z(g: &CabinetGeometry, y: f64) -> (f64, f64) {
     let m = &g.mount;
     let b = &g.body;
     let z_bot = g.floor_height_mm(
+        0.0,
         y,
         f64::from(m.height) + (y - f64::from(m.inset)) * libm::tan(deg(f64::from(m.pitch_deg))),
     );
@@ -826,7 +827,7 @@ fn blade_z(g: &CabinetGeometry, y: f64) -> (f64, f64) {
         f64::from(b.length),
     );
     let w_top = fh + (rh - fh) * y / l;
-    let z_top = g.floor_height_mm(y, w_top - 2.0 * f64::from(b.glass_channel.width));
+    let z_top = g.floor_height_mm(0.0, y, w_top - 2.0 * f64::from(b.glass_channel.width));
     (z_bot, z_top)
 }
 

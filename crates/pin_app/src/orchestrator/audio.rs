@@ -111,7 +111,7 @@ pub fn table_samples(
 /// The table's sounds as [`table_audio`] loads them: resident samples,
 /// streamed music tracks and one message per sound that failed.
 pub struct TableAudio {
-    /// Decoded (resident) sounds of the callout and sfx buses, in id order.
+    /// Decoded callouts, effects and seekable timeline samples, in id order.
     pub samples: Vec<RegisteredSound>,
     /// Music-bus sounds, streamed from their compressed bytes
     /// ([`open_stream`]), in manifest order.
@@ -123,7 +123,12 @@ pub struct TableAudio {
 
 /// [`table_samples`], except that sounds on the music bus are opened as
 /// streamed tracks (`open_stream(bytes, sample_rate, STREAM_RING_FRAMES,
-/// budget)`) instead of being decoded whole. One shared
+/// budget)`) instead of being decoded whole. The exception is music used in
+/// a scene timeline: it needs independent seekable playheads for offset,
+/// looping and crossfades. Decode these once under the same budget as
+/// effects. Oversized or invalid assets report a warning and stay silent.
+/// Non-timeline music retains its stream, rewind and underrun behavior.
+/// One shared
 /// [`DecodeBudget::new`]`(decoded_budget_bytes)` covers the table: each
 /// streamed track is charged its ring
 /// ([`StreamedTrack::ring_bytes`]), each resident sound its
@@ -134,6 +139,21 @@ pub fn table_audio(
     checked: &ValidatedTable,
     sample_rate: u32,
     decoded_budget_bytes: u64,
+) -> TableAudio {
+    let timeline = pin_render::displays::SceneLibrary::load(&checked.table.manifest.scenes, |p| {
+        checked.snapshot.read(p).map_err(|e| e.to_string())
+    })
+    .ok()
+    .and_then(|library| crate::scene_audio::compile(&checked.table, &library).ok())
+    .unwrap_or_default();
+    audio_for_timeline(checked, sample_rate, decoded_budget_bytes, &timeline)
+}
+
+pub(super) fn audio_for_timeline(
+    checked: &ValidatedTable,
+    sample_rate: u32,
+    decoded_budget_bytes: u64,
+    timeline: &pin_audio::scene::Scheduler,
 ) -> TableAudio {
     let budget = Arc::new(DecodeBudget::new(decoded_budget_bytes));
     let message = |e: DecodeError| match e {
@@ -166,7 +186,7 @@ pub fn table_audio(
             .read(&def.file)
             .map_err(|e| e.to_string())
             .and_then(|b| {
-                if bus == Bus::Music {
+                if bus == Bus::Music && !timeline.uses_sound(id) {
                     open_stream(b, sample_rate, STREAM_RING_FRAMES, &budget)
                         .map(|t| audio.streams.push((id, t)))
                         .map_err(message)
@@ -693,9 +713,14 @@ impl TelemetryFeed {
     /// first tick sends the full state (protocol §4 rule 4, "on table
     /// load").
     pub fn new(tx: TelemetryTx, map: TelemetryMap) -> TelemetryFeed {
+        Self::with_encoder(tx, map, TelemetryEncoder::new())
+    }
+
+    /// Select the encoder once before the simulation starts.
+    pub fn with_encoder(tx: TelemetryTx, map: TelemetryMap, encoder: TelemetryEncoder) -> Self {
         TelemetryFeed {
             buf: Box::new(FeedBuffers {
-                encoder: TelemetryEncoder::new(),
+                encoder,
                 batch: DatagramBatch::new(),
                 state: TelemetryState::new(),
             }),
@@ -1127,6 +1152,57 @@ mod tests {
         assert!(app.samples.iter().all(|(_, _, bus)| *bus != Bus::Music));
         let id = app.streams[0].0;
         assert!(app.samples.iter().all(|(i, _, _)| *i != id));
+    }
+
+    #[test]
+    fn scene_audio_on_init_is_seekable_budgeted_and_plays_once() {
+        use super::super::table::load_app_table_with_budget;
+        let dir = greybox_bundle_with("scene_bed", MUSIC_SOUND);
+        let path = dir.join("display/scene_attract.toml");
+        let original = std::fs::read_to_string(&path).unwrap();
+        let edit = |sound: &str| {
+            std::fs::write(
+                &path,
+                format!("{original}\n[[audio]]\nsound = \"{sound}\"\nlooped = true\ntrack = 4\n"),
+            )
+            .unwrap()
+        };
+        let load = |budget| load_app_table_with_budget(&dir, MixerConfig::default(), budget);
+        let mut legacy = load(DecodeBudget::DEFAULT_BYTES).unwrap();
+        assert!(legacy.sounds.pop_track().is_none());
+        assert_eq!(legacy.streams.len(), 1);
+        drop(legacy);
+        edit("music_main");
+        let app = load(DecodeBudget::DEFAULT_BYTES).unwrap();
+        assert!(app.streams.is_empty());
+        let (id, music, _) = app
+            .samples
+            .iter()
+            .find(|(_, _, b)| *b == Bus::Music)
+            .unwrap();
+        let mut m = Mixer::new(MixerConfig::default(), app.sounds);
+        m.register(*id, Arc::clone(music), Bus::Music);
+        let mut out = [0.; 960];
+        m.render(&mut out);
+        assert_eq!(m.active_voices(Bus::Music), 1);
+        assert!(out.iter().any(|x| *x != 0.));
+        for (i, frame) in out.chunks_exact(2).enumerate() {
+            let (l, r) = music.frame(i);
+            assert_eq!(frame, [l, r]);
+        }
+        let mut reloaded = load(DecodeBudget::DEFAULT_BYTES).unwrap();
+        let cmd = reloaded.sounds.pop_track().unwrap();
+        assert_eq!((cmd.tick, cmd.track, cmd.sound), (0, 4, Some(*id)));
+        assert!(reloaded.sounds.pop_track().is_none());
+        let empty = load(0).unwrap();
+        assert!(empty.samples.is_empty() && empty.streams.is_empty());
+        edit("undeclared");
+        assert!(
+            load(DecodeBudget::DEFAULT_BYTES)
+                .err()
+                .unwrap()
+                .contains("unknown sound")
+        );
     }
 
     /// SPEC §4 3.3, D25 (#236): a budget below the whole-decode cost of the

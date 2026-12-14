@@ -35,7 +35,21 @@ wall_height = 35.0
 
 # walls[0] Cabinet: closed outer wall (to the glass).
 [[walls]]
-points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+# Back the left orbit's rising outside bend with a continuous cabinet
+# return. The former square corner left a taper from x=29 to x=25 mm
+# behind the rail at y=903..883 mm. A ball lofted across the 35 mm rail
+# could settle there. The return follows its outside, leaving the 40 mm
+# channel unchanged and no ball-width recess behind it.
+points = [
+    [0.0, 0.0], [0.0, 780.0], [11.0, 824.0], [16.0, 864.0],
+    [23.0, 903.0], [34.0, 941.0], [48.0, 978.0], [57.0, 996.0],
+    [69.0, 1014.0], [83.0, 1030.0], [100.0, 1044.0], [119.0, 1054.0],
+    [139.0, 1060.0], [159.0, 1064.0], [200.0, 1070.0],
+    # Carry the cabinet behind the launch deflector. Even a loft
+    # over walls[2] meets this parallel face only 4.24 mm beyond it,
+    # leaving no cavity for a ball to fall behind the guide.
+    [406.0, 1070.0], [514.0, 962.0], [514.0, 0.0],
+]
 closed = true
 material = "wood"
 
@@ -217,12 +231,12 @@ material = "wood"
 points = [[221.73027, 1024.4989], [262.0, 1034.0], [380.0, 967.0]]
 material = "wood"
 
-# walls[20], walls[21] Outlane lips: a ball rolling down a side wall is
-# turned in past the post into the inlane; the outlane takes balls that come
-# off the sling or the post sideways (its mouth between the lip's end and
-# the post is 37 mm on the left, 30 mm on the right).
+# walls[20], walls[21] Outlane lips. The short left lip leaves a 56 mm
+# mouth to the post. A side feed can now drain there unless the player
+# nudges it clear. The right lip keeps its 30 mm throat beneath the
+# dedicated ramp return, which feeds the right inlane.
 [[walls]]
-points = [[0.0, 420.0], [30.0, 340.0]]
+points = [[0.0, 420.0], [17.0, 356.0]]
 material = "wood"
 
 [[walls]]

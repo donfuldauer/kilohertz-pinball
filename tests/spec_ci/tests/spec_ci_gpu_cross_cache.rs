@@ -17,7 +17,7 @@ use spec_ci::*;
 use yaml_rust2::{Yaml, YamlLoader};
 
 const JOB: &str = "gpu-tests-cross";
-const GPU_TEST: &str = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+const GPU_TEST: &str = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}";
 const GPU_BUILD: &str =
     "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app";
 const BUILD_TIMEOUT_MIN: i64 = 32;

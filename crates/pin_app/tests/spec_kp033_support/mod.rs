@@ -629,8 +629,11 @@ impl Anchors {
         let ty = flo[1] - blo[1];
         let (lo, _) = cab.bounds_where(|n| !n.starts_with("cabinet.backbox."));
         let floor = flo[2] - lo[2];
-        let pf_front_mm =
-            geom.floor_height_mm(f64::from(geom.mount.inset), f64::from(geom.mount.height));
+        let pf_front_mm = geom.floor_height_mm(
+            f64::from(geom.mount.offset_x),
+            f64::from(geom.mount.inset),
+            f64::from(geom.mount.height),
+        );
         let lifted = playfield_front_height(frame) - pf_front_mm * 1e-3;
         let (bblo, _) = cab.bounds_where(is_backbox_box_node);
         let fb = frame.backbox_box.0.map(f64::from);

@@ -156,6 +156,13 @@ impl MenuOverlay {
         self.frames.set_state(state);
     }
 
+    pub(crate) fn attach_table(
+        &mut self,
+        table: Option<std::sync::Arc<crate::orchestrator::TableVisuals>>,
+    ) {
+        self.frames.view.table = table;
+    }
+
     /// Whether the shown state is an open menu.
     #[must_use]
     pub fn is_open(&self) -> bool {

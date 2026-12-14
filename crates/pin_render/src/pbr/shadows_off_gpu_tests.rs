@@ -421,6 +421,7 @@ fn render_scenes(ctx: &GpuContext, r: &mut PbrRenderer) -> [HdrImage; 4] {
     // Reflected: a two-layer probe atlas, the chrome ball on layer 1.
     let device = ctx.device();
     let atlas = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("kp016 off atlas"),
         size: wgpu::Extent3d {
             width: 4,

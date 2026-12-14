@@ -34,7 +34,7 @@ mod apex_support;
 
 use apex_support::flow::{EXIT_KINDS, Outcome, SHOTS, Stats, observe_games};
 use apex_support::{apex_bundle, on_big_stack};
-use pin_sim::autoplay::{FindingKind, SkillLevel, SoakConfig, SoakReport, run_soak};
+use pin_sim::autoplay::{FindingKind, GameEnd, SkillLevel, SoakConfig, SoakReport, run_soak};
 use std::sync::OnceLock;
 
 const GAMES: u32 = 100;
@@ -64,9 +64,9 @@ fn run_seed_soak(c: &SoakConfig) -> SoakReport {
     on_big_stack(move || run_soak(&dir, &c).expect("soak runs"))
 }
 
-/// The soak has no finding of any kind (REQ-TBL-001, F.1 item 6: no
+/// The soak has no failing finding (REQ-TBL-001, F.1 item 6: no
 /// resting places; Gate A2's stuck and endless-ball checks).
-fn assert_no_findings(r: &SoakReport, seed: u64) {
+fn assert_clean_soak(r: &SoakReport, seed: u64) {
     for f in &r.findings {
         eprintln!(
             "seed {seed} finding: {:?} {} {}",
@@ -87,18 +87,33 @@ fn assert_no_findings(r: &SoakReport, seed: u64) {
     ] {
         assert_eq!(count(k), 0, "seed {seed}: {k:?}");
     }
-    assert!(r.findings.is_empty(), "seed {seed}: findings");
+    // A2 reports a LongBall only after broad switch activity and an
+    // actual drain. Keep the 600 s cap, and require a natural end for
+    // every game, including those reporting a long ball.
+    assert!(r.passed(), "seed {seed}: failing soak");
+    assert!(
+        r.findings.iter().all(|f| f.kind == FindingKind::LongBall),
+        "seed {seed}: findings"
+    );
+    for game in &r.game_list {
+        assert_eq!(
+            game.end,
+            GameEnd::GameOver,
+            "seed {seed}: game {}",
+            game.game
+        );
+    }
     assert_eq!(r.game_list.len(), GAMES as usize);
     assert_eq!(r.counters.balls_escaped, 0, "seed {seed}: escaped balls");
 }
 
 /// REQ-TBL-001, SPEC Appendix F.1 items 2 and 6 (Gate A2 stuck-ball check):
-/// the 100-game Expert soak has no finding of any kind and covers every
+/// the 100-game Expert soak ends naturally and covers every
 /// switch, shot and mode.
 #[test]
 fn expert_soak_is_clean_and_makes_every_shot() {
     let r = soak();
-    assert_no_findings(r, 1);
+    assert_clean_soak(r, 1);
     for s in &r.switches {
         assert!(s.hits > 0, "switch {} never hit", s.name);
     }
@@ -197,7 +212,7 @@ fn expert_games_observed() {
 fn seed_exits(seed: u64) {
     let c = cfg(seed, 1);
     let report = run_seed_soak(&c);
-    assert_no_findings(&report, seed);
+    assert_clean_soak(&report, seed);
     let stats = observe_games(apex_bundle(), &c);
     check_observed(seed, &report, &stats);
 }
@@ -241,4 +256,78 @@ fn exit_table_counts_good_outcomes() {
     for o in [Outcome::DrainCentre, Outcome::DrainOutlane, Outcome::Other] {
         assert!(!o.is_good());
     }
+}
+
+/// An airborne shot can clear the 35 mm orbit guide. The outer rail used
+/// to leave a pocket tapering to one ball diameter near y = 893 mm. Three
+/// of these flights settled at (13.50, 893.24) for at least 12 seconds.
+#[test]
+fn lofted_left_orbit_returns_instead_of_wedging_behind_the_rail() {
+    on_big_stack(|| {
+        for (x, y) in [
+            (45., 893.),
+            (45., 909.),
+            (58., 945.),
+            (79., 990.),
+            (107., 1025.),
+        ] {
+            let mut sim = pin_sim::Simulation::load(apex_bundle(), Default::default()).unwrap();
+            let h = sim
+                .spawn_ball(
+                    "standard_steel",
+                    [x * 0.001, y * 0.001, 0.064],
+                    [-1.8, 0.08, 0.],
+                )
+                .unwrap();
+            for _ in 0..20 {
+                sim.advance(100);
+                let b = sim.ball(h).expect("ball stayed in play");
+                if b.position_m[1] < 0.62 {
+                    break;
+                }
+            }
+            let b = sim.ball(h).unwrap();
+            assert!(
+                b.position_m[1] < 0.62,
+                "loft from ({x}, {y}) mm stopped at {b:?}"
+            );
+        }
+    });
+}
+
+/// Expert seed 1 game 70 at tick 75956, on the way up over the 35 mm
+/// launch deflector. The Powerball used to settle behind it against the
+/// right wall at (500.5, 988.6) mm. Include shots 2 mm to either side.
+#[test]
+fn airborne_powerball_returns_from_the_launch_corner() {
+    on_big_stack(|| {
+        for dx in [-0.002, 0., 0.002] {
+            let mut sim = pin_sim::Simulation::load(apex_bundle(), Default::default()).unwrap();
+            let h = sim
+                .spawn_ball(
+                    "ceramic_powerball",
+                    [0.42884153 + dx, 0.985108, 0.071757935],
+                    [0.39955673, 1.1331323, 0.700676],
+                )
+                .unwrap();
+            let mut ball = sim.ball(h).unwrap();
+            ball.angular_velocity_rad_s = [-56.217438, 63.953682, -110.506714];
+            assert!(sim.set_ball_state(h, &ball));
+            for _ in 0..1000 {
+                sim.advance(1);
+                let [x, y, _] = sim.ball(h).expect("ball stayed in play").position_m;
+                // The guide runs between (400, 1070) and (514, 956).
+                // The centre must remain on the playable side even in flight.
+                assert!(x + y < 1.470, "crossed deflector at ({x}, {y}), dx {dx}");
+                if x < 0.320 {
+                    break;
+                }
+            }
+            let [x, y, _] = sim.ball(h).unwrap().position_m;
+            assert!(
+                x < 0.320 && y > 1.0,
+                "expected a leftward return across the top, got ({x}, {y}), dx {dx}"
+            );
+        }
+    });
 }

@@ -2,7 +2,7 @@
 //! score display drawn into sampleable textures for the 3D backbox.
 //!
 //! Display colour convention: each display owns one
-//! [`DISPLAY_TEXTURE_FORMAT`] texture with a full mip chain whose level 0
+//! texture with a full mip chain whose level 0
 //! holds display-encoded (sRGB) bytes. Mip level 0 is drawn by the existing
 //! renderer ([`BackglassRenderer`] / [`ScoreRenderer`]) over the whole
 //! texture, exactly as `render_*_to_image` draws an offscreen image of the
@@ -22,8 +22,9 @@
 //!   single-level sRGB view (hardware encode), so every level is the
 //!   linear-light average of the level above, consistent with sampling
 //!   through `sampled_view()` (the 3D backbox). Alpha is averaged as
-//!   stored. On a device without view formats this falls back to encoded
-//!   mips (`linear_mips()` is `false`).
+//!   stored. Each browser backend allocates the texture directly in sRGB to support this
+//!   without alternate views. Other devices lacking view formats fall back
+//!   to encoded mips (`linear_mips()` is `false`).
 //!
 //! Encoded mips: each level is rounded to nearest on its own, from the
 //! rounded bytes of the level above. The 1 × 1 level is therefore the
@@ -56,7 +57,7 @@ use super::{
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
 
-/// Format of the display textures: `Rgba8Unorm`, a non-sRGB format, so the
+/// Default format of the display textures: `Rgba8Unorm`, a non-sRGB format, so the
 /// stored bytes are the display-encoded values the renderers write (the
 /// colour convention of the displays module; no extra encode step). A
 /// sampler reading it returns display-encoded values; the consumer decodes
@@ -70,7 +71,8 @@ pub const DISPLAY_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgb
 /// hardware decode them to linear before filtering, which is what a
 /// consumer lighting in linear space (the PBR emissive slot) needs. The
 /// display textures list it in their `view_formats` when the device
-/// supports view formats (`DownlevelFlags::VIEW_FORMATS`).
+/// supports view formats (`DownlevelFlags::VIEW_FORMATS`). The browser uses this
+/// format directly for linear-light mip chains.
 pub const DISPLAY_TEXTURE_SRGB_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
 
 /// Number of mip levels of a full chain for a `width × height` texture:
@@ -167,7 +169,7 @@ fn check_backglass_images(desc: &BackglassDesc, max: u32) -> Result<(), GpuError
 /// (every intermediate stays below `2.5 * D`, within `u32` for sides up to
 /// 32 768). All arithmetic on bytes is integer, so the result is the same
 /// on every adapter.
-const MIP_WGSL: &str = r#"
+pub(crate) const MIP_WGSL: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 
 @vertex
@@ -238,7 +240,7 @@ fn fs(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
 /// hardware and is averaged as stored. Each axis is normalised by its own
 /// divisor before the two are combined, so no sum grows beyond the
 /// texel range.
-const MIP_LINEAR_WGSL: &str = r#"
+pub(crate) const MIP_LINEAR_WGSL: &str = r#"
 @group(0) @binding(0) var src: texture_2d<f32>;
 
 @vertex
@@ -404,7 +406,7 @@ struct MipTexture {
 impl MipTexture {
     /// A `width × height` texture with a full chain, every level transparent
     /// black. `linear` asks for linear-light mips; it is honoured only when
-    /// the device supports view formats (otherwise encoded mips).
+    /// the device supports view formats or is a browser backend.
     fn new(
         ctx: &GpuContext,
         label: &str,
@@ -417,17 +419,24 @@ impl MipTexture {
         let levels = mip_level_count(width, height);
         // The sRGB view format needs `VIEW_FORMATS` (missing on some
         // downlevel backends, where listing it would be a validation error).
-        let sampled_srgb = ctx
+        let view_formats_supported = ctx
             .adapter()
             .get_downlevel_capabilities()
             .flags
             .contains(wgpu::DownlevelFlags::VIEW_FORMATS);
-        let view_formats: &[wgpu::TextureFormat] = if sampled_srgb {
+        // WebGL2 exposes sRGB render targets but cannot reinterpret UNORM as
+        // sRGB. For 3D displays use sRGB throughout, including level 0. The
+        // display shaders then linearize their output before hardware encode.
+        // Use the same blending space on WebGPU and WebGL2.
+        let direct_srgb = linear && cfg!(target_arch = "wasm32");
+        let sampled_srgb = view_formats_supported || direct_srgb;
+        let view_formats: &[wgpu::TextureFormat] = if view_formats_supported && !direct_srgb {
             &[DISPLAY_TEXTURE_SRGB_FORMAT]
         } else {
             &[]
         };
         let texture = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some(label),
             size: wgpu::Extent3d {
                 width,
@@ -437,7 +446,11 @@ impl MipTexture {
             mip_level_count: levels,
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
-            format: DISPLAY_TEXTURE_FORMAT,
+            format: if direct_srgb {
+                DISPLAY_TEXTURE_SRGB_FORMAT
+            } else {
+                DISPLAY_TEXTURE_FORMAT
+            },
             usage: wgpu::TextureUsages::RENDER_ATTACHMENT
                 | wgpu::TextureUsages::TEXTURE_BINDING
                 | wgpu::TextureUsages::COPY_SRC,
@@ -465,8 +478,7 @@ impl MipTexture {
                 })
             })
             .collect();
-        // Linear-light mips need sRGB single-level views, which need the
-        // sRGB view format; without it they are skipped (encoded mips).
+        // Linear-light mips need sRGB single-level views.
         let linear_mips = linear && sampled_srgb;
         let srgb_level_views: Vec<wgpu::TextureView> = if linear_mips {
             (0..levels)
@@ -693,7 +705,7 @@ impl BackglassTexture {
     /// linear light (decoded from sRGB, averaged, re-encoded), so sampling
     /// [`sampled_view`](Self::sampled_view) of a minified texture gives the
     /// same linear brightness as level 0. Same arguments and errors as
-    /// [`new`](Self::new). On a device without
+    /// [`new`](Self::new). The browser uses an sRGB target. On other devices without
     /// `DownlevelFlags::VIEW_FORMATS` it falls back to encoded mips
     /// ([`linear_mips`](Self::linear_mips) is `false`).
     pub fn new_linear_mips(
@@ -718,8 +730,8 @@ impl BackglassTexture {
             ctx.device().limits().max_texture_dimension_2d,
         )?;
         check_backglass_images(desc, ctx.device().limits().max_texture_dimension_2d)?;
-        let renderer = BackglassRenderer::new(ctx, DISPLAY_TEXTURE_FORMAT, desc)?;
         let target = MipTexture::new(ctx, "backglass texture", width, height, linear)?;
+        let renderer = BackglassRenderer::new(ctx, target.texture.format(), desc)?;
         Ok(BackglassTexture { renderer, target })
     }
 
@@ -755,6 +767,33 @@ impl BackglassTexture {
         true
     }
 
+    /// Composites a mini-playfield between the translite layers, then
+    /// regenerates the complete mip chain for sampling by the cabinet.
+    /// Construct `scene` on the same device for `self.texture().format()`.
+    /// The caller tracks moving parts and passes `moved` when they change.
+    /// If allocating the 3D target fails, keep the ordinary translite.
+    pub fn update_with_backbox(
+        &mut self,
+        lamps: &[f32],
+        scene: &mut crate::backbox::BackboxRenderer,
+        behind: usize,
+        moved: bool,
+    ) -> bool {
+        if !moved && !self.renderer.needs_redraw(lamps) {
+            return false;
+        }
+        let renderer = &mut self.renderer;
+        self.target.redraw(|encoder, view, size, viewport| {
+            if let Err(e) = crate::backbox::encode_backglass_with_backbox(
+                encoder, view, size, viewport, lamps, renderer, behind, scene,
+            ) {
+                eprintln!("backbox texture: {e}");
+                renderer.encode(encoder, view, size, viewport, lamps);
+            }
+        });
+        true
+    }
+
     /// Makes the next [`update`](Self::update) redraw.
     pub fn mark_dirty(&mut self) {
         self.renderer.mark_dirty();
@@ -775,7 +814,7 @@ impl BackglassTexture {
     /// decoded by the hardware before filtering, for a consumer that
     /// lights in linear space (the backbox's emissive material). The same
     /// texture as [`view`](Self::view), so it never needs rebuilding. On a
-    /// device without `DownlevelFlags::VIEW_FORMATS` it is a
+    /// device without alternate views or direct sRGB storage it is a
     /// [`DISPLAY_TEXTURE_FORMAT`] view instead
     /// ([`sampled_view_is_srgb`](Self::sampled_view_is_srgb) is `false`).
     pub fn sampled_view(&self) -> &wgpu::TextureView {
@@ -783,15 +822,15 @@ impl BackglassTexture {
     }
 
     /// Whether [`sampled_view`](Self::sampled_view) is in
-    /// [`DISPLAY_TEXTURE_SRGB_FORMAT`] (the device supports view formats).
+    /// [`DISPLAY_TEXTURE_SRGB_FORMAT`].
     pub fn sampled_view_is_srgb(&self) -> bool {
         self.target.sampled_srgb
     }
 
     /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1,
     /// REQ-VIEW-002): `true` only for a texture made with
-    /// [`new_linear_mips`](Self::new_linear_mips) on a device with view
-    /// formats; `false` for [`new`](Self::new) (encoded-space mips).
+    /// [`new_linear_mips`](Self::new_linear_mips) on a browser or a device with
+    /// alternate views. [`new`](Self::new) uses encoded-space mips.
     pub fn linear_mips(&self) -> bool {
         self.target.linear_mips
     }
@@ -869,7 +908,7 @@ impl ScoreTexture {
     /// [`sampled_view`](Self::sampled_view) of a minified texture gives the
     /// same linear brightness as level 0 (a half-lit DMD area is half as
     /// bright, not about a fifth). Same arguments and errors as
-    /// [`new`](Self::new). On a device without
+    /// [`new`](Self::new). The browser uses an sRGB target. On other devices without
     /// `DownlevelFlags::VIEW_FORMATS` it falls back to encoded mips
     /// ([`linear_mips`](Self::linear_mips) is `false`).
     pub fn new_linear_mips(
@@ -891,8 +930,8 @@ impl ScoreTexture {
         let max = ctx.device().limits().max_texture_dimension_2d;
         check_texture_size(width, height, max)?;
         check_score_config(&config, max)?;
-        let renderer = ScoreRenderer::new(ctx, DISPLAY_TEXTURE_FORMAT, config);
         let target = MipTexture::new(ctx, "score texture", width, height, linear)?;
+        let renderer = ScoreRenderer::new(ctx, target.texture.format(), config);
         Ok(ScoreTexture { renderer, target })
     }
 
@@ -998,7 +1037,7 @@ impl ScoreTexture {
     /// decoded by the hardware before filtering, for a consumer that
     /// lights in linear space (the backbox's emissive material). The same
     /// texture as [`view`](Self::view), so it never needs rebuilding. On a
-    /// device without `DownlevelFlags::VIEW_FORMATS` it is a
+    /// device without alternate views or direct sRGB storage it is a
     /// [`DISPLAY_TEXTURE_FORMAT`] view instead
     /// ([`sampled_view_is_srgb`](Self::sampled_view_is_srgb) is `false`).
     pub fn sampled_view(&self) -> &wgpu::TextureView {
@@ -1006,15 +1045,15 @@ impl ScoreTexture {
     }
 
     /// Whether [`sampled_view`](Self::sampled_view) is in
-    /// [`DISPLAY_TEXTURE_SRGB_FORMAT`] (the device supports view formats).
+    /// [`DISPLAY_TEXTURE_SRGB_FORMAT`].
     pub fn sampled_view_is_srgb(&self) -> bool {
         self.target.sampled_srgb
     }
 
     /// Whether the mip levels are linear-light averages (#115 KP-034 fix 1,
     /// REQ-VIEW-002): `true` only for a texture made with
-    /// [`new_linear_mips`](Self::new_linear_mips) on a device with view
-    /// formats; `false` for [`new`](Self::new) (encoded-space mips).
+    /// [`new_linear_mips`](Self::new_linear_mips) on a browser or a device with
+    /// alternate views. [`new`](Self::new) uses encoded-space mips.
     pub fn linear_mips(&self) -> bool {
         self.target.linear_mips
     }

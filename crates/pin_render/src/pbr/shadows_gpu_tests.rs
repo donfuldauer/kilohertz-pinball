@@ -619,6 +619,7 @@ fn req_vis_004_probe_faces_and_transparent_draws_cast_no_map_shadow() {
     };
     let device = ctx.device();
     let color = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("kp016 probe colour"),
         size,
         mip_level_count: 1,
@@ -629,6 +630,7 @@ fn req_vis_004_probe_faces_and_transparent_draws_cast_no_map_shadow() {
         view_formats: &[],
     });
     let depth = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("kp016 probe depth"),
         size,
         mip_level_count: 1,

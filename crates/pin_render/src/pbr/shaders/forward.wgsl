@@ -13,6 +13,7 @@ struct Frame {
     proj: mat4x4<f32>,
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
+    // w enables cabinet lighting.
     env_sky: vec4<f32>,
     env_horizon: vec4<f32>,
     env_ground: vec4<f32>,
@@ -48,15 +49,14 @@ struct Draw {
     // transmission, subsurface, gi_emissive, lamp_emissive.
     extra: vec4<f32>,
     // x: lamp emission level (0..1); y: reflection probe (0 = placeholder
-    // environment, k + 1 = probe layer k, 5.2); zw unused.
+    // environment, k + 1 = probe layer k, 5.2); z: motion coverage enabled; w: ball tag.
     emission: vec4<f32>,
+    // x: fluorescent sphere, yzw: reserved.
+    sphere: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<uniform> lights: Lights;
-@group(0) @binding(2) var<storage, read> cluster_ranges: array<vec2<u32>>;
-@group(0) @binding(3) var<storage, read> cluster_indices: array<u32>;
-
 // Shadows (#96 KP-016, REQ-VIS-004): the room key light (a directional
 // light through the same BRDF as the point lights), its orthographic
 // shadow map with box PCF, and the analytic ball contact shadows. Mirrors
@@ -175,6 +175,21 @@ fn env_irradiance(n: vec3<f32>) -> vec3<f32> {
     return mix(lower, upper, t);
 }
 
+// Two luminous strips above the rails, a dark ceiling and the bright
+// seam between the side panels and the floor. Convolve with an angular
+// window for rough metal. Keep the existing captured probes on balls.
+fn cabinet_reflection(dir: vec3<f32>, roughness: f32, env: vec3<f32>) -> vec3<f32> {
+    let wide = 0.05 + 0.18 * roughness;
+    let x = abs(dir.x);
+    let stripe = (1.0 - smoothstep(0.02, wide, abs(x - 0.56)))
+        * smoothstep(0.04, 0.26, dir.z);
+    let trim = 1.0 - smoothstep(0.015, wide, abs(dir.z + 0.19));
+    let band = 1.0 - smoothstep(0.0, 0.08 + wide, abs(dir.z - 0.33));
+    let tint = mix(vec3<f32>(1.0, 0.64, 0.31), vec3<f32>(0.26, 0.65, 1.0),
+                   smoothstep(-0.36, 0.36, dir.x));
+    return env * (0.24 + 1.5 * band) + (stripe * 5.0 + trim * 2.5) * tint;
+}
+
 // Cluster of a fragment (pixel position, view depth); same formulas as
 // ClusterGrid::cluster_of on the CPU.
 fn cluster_index(frag_xy: vec2<f32>, depth: f32) -> u32 {
@@ -272,8 +287,9 @@ fn sphere_ambient_occlusion(p: vec3<f32>, n: vec3<f32>, sph: vec4<f32>) -> f32 {
 // depth bias, slopes clamped to MAX_RECEIVER_SLOPE) minus the depth bias,
 // the normal offset's component along the light and one texel of slope
 // for the bilinear footprint. Taps outside the map or its depth range are
-// lit; nothing outside the map is read.
-fn shadow_map_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
+// lit; nothing outside the map is read. Return direct visibility and
+// the broader receiver footprint for cabinet fill, respectively.
+fn shadow_map_visibility(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     let clip = shadow.light_view_proj * vec4<f32>(p, 1.0);
     let uv = vec2<f32>(0.5 + 0.5 * clip.x, 0.5 - 0.5 * clip.y);
     let ns = dot(n, shadow.right.xyz);
@@ -307,7 +323,33 @@ fn shadow_map_visibility(p: vec3<f32>, n: vec3<f32>) -> f32 {
         }
     }
     let side = f32(2 * k + 1);
-    return sum / (side * side);
+    let direct = sum / (side * side);
+    // The floor receives the direct projected shadow only. The cabinet
+    // deck starts at 0.80 m, well above the legs.
+    if (frame.env_sky.w < 0.5 || p.z < 0.45 || n.z < 0.72 || draw.extra.x > 0.5) {
+        return vec2<f32>(direct, 1.0);
+    }
+
+    // Estimate blocked side light on upward-facing receivers. The opaque
+    // geometry in the key depth map already includes the moving mechanisms.
+    // Gather a soft 16 mm footprint around their feet, displaced towards
+    // the projection of the casing. Apply the same receiver-plane bias
+    // as PCF to keep sloped playfields from darkening themselves.
+    var fill = direct * 3.0;
+    var axis = vec2<f32>(1.0, 0.0);
+    let offset = vec2<f32>(dot(n, shadow.right.xyz), -dot(n, shadow.up.xyz)) * 0.021;
+    for (var i = 0; i < 8; i++) {
+        let o = (offset + axis * select(0.008, 0.016, i % 2 == 0)) / max(texel, 1e-6);
+        let tuv = uv + o * step_uv;
+        let ref_depth = base + (g.x * o.x - g.y * o.y) * texel * scale;
+        var vis = 1.0;
+        if (all(tuv >= vec2<f32>(0.0)) && all(tuv <= vec2<f32>(1.0)) && ref_depth >= 0.0 && ref_depth <= 1.0) {
+            vis = textureSampleCompareLevel(shadow_map, shadow_sampler, tuv, ref_depth);
+        }
+        fill += vis;
+        axis = vec2<f32>(axis.x - axis.y, axis.x + axis.y) * 0.70710678;
+    }
+    return vec2<f32>(direct, fill / 11.0);
 }
 
 struct Shaded {
@@ -408,12 +450,12 @@ fn shade_surface(
     brdf.clearcoat = clearcoat;
     brdf.wrap = wrap;
 
+    let cabinet = frame.env_sky.w > 0.5;
     var color = vec3<f32>(0.0);
-    let ci = cluster_index(frag_xy, in.view_depth);
-    let range = cluster_ranges[ci];
+    let range = light_range(frag_xy, in.view_depth);
     let count = min(range.y, MAX_LIGHTS);
     for (var k = 0u; k < count; k = k + 1u) {
-        let li = cluster_indices[range.x + k];
+        let li = light_index(range.x + k);
         if (li >= min(frame.cluster_dims.w, MAX_LIGHTS)) {
             continue;
         }
@@ -430,6 +472,17 @@ fn shade_surface(
         let w = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
         let radiance = light.color_intensity.rgb * (light.color_intensity.w * w * w / max(d2, 1e-4));
         color = color + direct_lobe(brdf, l) * radiance;
+        // A small bulb is surrounded by a translucent diffuser. Unlike
+        // the bare point source, this also illuminates a surface at grazing
+        // incidence. Integrate over a finite footprint with a soft edge.
+        // The glass transmits the field below, so do not light it twice.
+        if (cabinet && r <= 0.65 && d < 0.145 && transmission < 0.5) {
+            let edge = 1.0 - smoothstep(0.045, 0.145, d);
+            let fade = 0.0016 / (0.0016 + d2);
+            let scatter = light.color_intensity.rgb * (light.color_intensity.w * 145.0 * edge * w * w);
+            let exposure = 0.13 + 0.87 * smoothstep(-0.55, 0.30, dot(n, l));
+            color += scatter * (fade * fade * exposure) * (vec3<f32>(0.46) + diffuse * 2.2);
+        }
     }
 
     // The key light and the contact shadows (#96 KP-016): one flag test
@@ -442,7 +495,10 @@ fn shade_surface(
         let key_on = (shadow_bits & SHADOW_KEY_LIGHT) != 0u;
         var map_vis = 1.0;
         if (key_on && (shadow_bits & SHADOW_MAP) != 0u) {
-            map_vis = shadow_map_visibility(p, n_geo);
+            let visibility = shadow_map_visibility(p, n_geo);
+            map_vis = visibility.x;
+            color *= mix(0.45, 1.0, visibility.y);
+            contact_ambient = mix(0.28, 1.0, visibility.y);
         }
         var key_vis = 1.0;
         if ((shadow_bits & SHADOW_CONTACT) != 0u) {
@@ -458,7 +514,26 @@ fn shade_surface(
                 amb_occ = amb_occ + sphere_ambient_occlusion(p, n_geo, sph);
             }
             key_vis = 1.0 - strength * key_occ;
-            contact_ambient = 1.0 - strength * clamp(amb_occ, 0.0, 1.0);
+            // The room's broad fill and the cluster of playfield bulbs
+            // see less of the receiver next to a ball. Reuse the projected
+            // solid angle for the cluster rather than tracing every light.
+            // Weight the indirect fill more strongly in the tight crevice.
+            // Both terms disappear smoothly at the contact cutoff. Emission
+            // and the explicitly shadowed key are added independently below.
+            let visible = 1.0 - clamp(amb_occ, 0.0, 1.0);
+            color *= mix(1.0, visible, strength);
+            contact_ambient *= mix(1.0, visible * visible * visible, strength);
+            if (cabinet) {
+                // The cabinet's broad strip lights illuminate both the
+                // lacquer and the adjacent field it reflects. Approximate
+                // the loss of this local fill by the visibility of both
+                // legs of the bounce. For the key, bound the penumbra
+                // instead of multiplying overlapping shadow terms.
+                let fill = mix(1.0, visible * visible, strength);
+                color *= fill;
+                contact_ambient *= fill;
+                key_vis = min(key_vis, fill);
+            }
         }
         if (key_on) {
             // Map and analytic visibility combine with min, not a product.
@@ -470,7 +545,11 @@ fn shade_surface(
     // Ambient from the placeholder environment.
     let refl = reflect(-v, n);
     let f_amb = f_schlick_roughness(f0, f90, n_o_v, roughness);
-    let spec_env = mix(mirror_radiance(refl), env_irradiance(refl), roughness);
+    var spec_env = mix(mirror_radiance(refl), env_irradiance(refl), roughness);
+    if (cabinet && metallic > 0.3 && draw.emission.y == 0.0) {
+        spec_env = mix(spec_env, cabinet_reflection(refl, roughness, spec_env),
+                       metallic * (1.0 - roughness));
+    }
     var ambient = diffuse * env_irradiance(n) * (vec3<f32>(1.0) - f_amb) + spec_env * f_amb;
     let fc_amb = f_schlick_scalar(0.04, 1.0, n_o_v) * clearcoat;
     let cc_env = mix(mirror_radiance(refl), env_irradiance(refl), cc_roughness);
@@ -486,7 +565,14 @@ fn shade_surface(
     // Emission: constant, GI-tint driven (UV), lamp driven (inserts).
     let gi = max(frame.gi.rgb, vec3<f32>(0.0)) * max(frame.gi.w, 0.0);
     color = color + emissive;
-    color = color + gi * max(draw.extra.z, 0.0);
+    var fluorescence = max(draw.extra.z, 0.0);
+    if (draw.sphere.x > 0.0) {
+        // In a unit sphere the half-chord along the view ray is N.V.
+        // Integrating a fluorescent core fading as (1 - radius²)
+        // along that chord gives (N.V)³ relative to the centre.
+        fluorescence *= n_o_v * n_o_v * n_o_v;
+    }
+    color = color + gi * fluorescence;
     color = color + base * (max(draw.extra.w, 0.0) * clamp(draw.emission.x, 0.0, 1.0));
 
     // NaN and overflow guard (the HDR target is 16-bit float).
@@ -500,10 +586,17 @@ fn shade_surface(
     return out;
 }
 
+// In a motion frame, only fragments which passed the scene depth test
+// publish a ball tag. Positive values are opaque occluder depths in metres.
+fn scene_alpha(depth: f32) -> f32 {
+    let coverage = select(depth, draw.emission.w, draw.emission.w < 0.0);
+    return select(1.0, coverage, draw.emission.z > 0.0);
+}
+
 @fragment
 fn fs_opaque(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front, in.clip.xy);
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(s.color, scene_alpha(in.view_depth));
 }
 
 // Premultiplied output: blend with src One, dst OneMinusSrcAlpha.
@@ -637,7 +730,7 @@ fn shade_textured(in: VsOutTex, front: bool) -> Shaded {
 @fragment
 fn fs_opaque_tex(in: VsOutTex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade_textured(in, front);
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(s.color, scene_alpha(in.view_depth));
 }
 
 // Premultiplied output, as fs_blended.

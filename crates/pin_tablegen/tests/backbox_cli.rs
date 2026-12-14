@@ -191,7 +191,7 @@ fn with_backbox(out: &Path, backbox: &Path) -> Output {
 
 /// SPEC §4 Subphase 5.5 (and 4.3): `--backbox` writes `backbox.glb` and
 /// `backbox_colliders.glb`, the merged table.toml carries the aimed VUK, and
-/// the playfield output is the plain run's.
+/// the playfield preserves all plain nodes and adds the entrance cup and rim.
 #[test]
 fn backbox_option_writes_backbox_files() {
     // `pin_tablegen build` writes the art glb (`--playfield-art`), so the
@@ -213,10 +213,41 @@ fn backbox_option_writes_backbox_files() {
         let bytes = std::fs::read(bb.join(f)).unwrap();
         assert!(bytes.starts_with(b"glTF"), "{f} is a glb");
     }
+    // The only extra geometry is the entrance VUK. Supply the same
+    // placeholder texture for both raw CLI runs, which emit no art kit.
+    let read = |dir: &Path| {
+        use pin_assetgen::art::{ColorType, Image};
+        std::fs::create_dir_all(dir.join("art")).unwrap();
+        std::fs::write(
+            dir.join("art/playfield.png"),
+            Image::new(2, 2, ColorType::Rgb).to_png().unwrap(),
+        )
+        .unwrap();
+        let vfs = pin_assets::Vfs::open(dir).unwrap();
+        pin_assets::load_gltf(&vfs, "playfield.glb").unwrap()
+    };
+    let plain_scene = read(&plain);
+    let mut combined = read(&bb);
+    let mut extra = Vec::new();
+    combined.meshes.retain(|m| {
+        if m.name.starts_with("visual:mech:tablegen:backbox.vuk#") {
+            extra.push(m.name.clone());
+            false
+        } else {
+            true
+        }
+    });
+    extra.sort();
     assert_eq!(
-        std::fs::read(bb.join("playfield.glb")).unwrap(),
-        std::fs::read(plain.join("playfield.glb")).unwrap(),
-        "playfield.glb is unchanged by --backbox"
+        extra,
+        [
+            "visual:mech:tablegen:backbox.vuk#cup",
+            "visual:mech:tablegen:backbox.vuk#rim"
+        ]
+    );
+    assert!(
+        combined == plain_scene,
+        "the entrance changed other playfield data"
     );
     let text = std::fs::read_to_string(bb.join("table.toml")).unwrap();
     assert!(text.starts_with(pin_tablegen::layout::GENERATED_HEADER));
@@ -502,11 +533,11 @@ fn build_source_reads_are_bounded() {
     // A bad palette colour is named.
     let t = std::fs::read_to_string(feature_lab_src().join("table.toml"))
         .unwrap()
-        .replacen("\"#1b263b\"", "\"#1b263\"", 1);
+        .replacen("\"#0b1635\"", "\"#0b163\"", 1);
     copy_tree(&feature_lab_src(), &src);
     std::fs::write(src.join("table.toml"), t).unwrap();
     let e = build_from(&src, &scratch("palette_out")).unwrap_err();
-    assert!(e.contains("#1b263"), "{e}");
+    assert!(e.contains("#0b163"), "{e}");
 }
 
 /// R11 / unit gate 5: random bytes as the `--backbox` file never panic the
@@ -606,4 +637,64 @@ fn aim_backbox_vuk_sets_the_generated_vuk() {
     none.mechs.retain(|m| m.id != "tablegen:backbox.vuk");
     let e = aim_backbox_vuk(&mut none, &g.frame).unwrap_err();
     assert!(e.contains("tablegen:backbox.vuk"), "{e}");
+}
+
+/// #442. The manifest's layer-0 entrance is the one the runtime captures
+/// on. Check the finished kit through the runtime GLB decoder.
+#[test]
+fn req_vis_001_playfield_mechs_include_the_backbox_entrance() {
+    let dir = scratch("all_mechs");
+    build_from(&feature_lab_src(), &dir).unwrap();
+    let text = std::fs::read_to_string(dir.join("table.toml")).unwrap();
+    let table = TableManifest::from_toml_str(&text).unwrap();
+    let scene =
+        pin_assets::load_gltf(&pin_assets::Vfs::open(&dir).unwrap(), "playfield.glb").unwrap();
+    for mech in &table.mechs {
+        let moving = format!("mech:{}.", mech.id);
+        let fixed = format!("visual:mech:{}", mech.id);
+        let detail = format!("{fixed}#");
+        assert!(
+            scene.meshes.iter().any(|m| m.name.starts_with(&moving)
+                || m.name == fixed
+                || m.name.starts_with(&detail)),
+            "undrawn {}",
+            mech.id
+        );
+    }
+    let def = table
+        .mechs
+        .iter()
+        .find(|m| m.id == "tablegen:backbox.vuk")
+        .unwrap();
+    assert_eq!(def.layer, Some(0));
+    let [cx, cy, z] = def.position.unwrap().map(f64::from);
+    let radius = def
+        .radius
+        .map(f64::from)
+        .unwrap_or_else(|| f64::from(pin_core::schema::MechDefaults::default().vuk.radius) * 1000.);
+    let mesh = |name: &str| {
+        scene
+            .meshes
+            .iter()
+            .find(|m| m.name == format!("visual:mech:tablegen:backbox.vuk#{name}"))
+            .unwrap()
+    };
+    // Every vertex of the top edge must be on the capture circle.
+    let rim = mesh("rim");
+    let cup = mesh("cup");
+    let mut lip = Vec::new();
+    for p in &cup.positions {
+        let [x, y, h] = p.map(|v| f64::from(v) * 1000.);
+        if (h - z).abs() <= 0.5 {
+            assert!((libm::hypot(x - cx, y - cy) - radius).abs() <= 0.5);
+            lip.push((x, y));
+        }
+    }
+    assert!(lip.len() >= 8);
+    for (x, y) in lip {
+        assert!(rim.positions.iter().any(|v| {
+            let [rx, ry, rz] = v.map(|a| f64::from(a) * 1000.);
+            libm::hypot(rx - x, ry - y) <= 0.5 && (rz - z).abs() <= 0.5
+        }));
+    }
 }

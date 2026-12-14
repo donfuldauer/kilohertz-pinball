@@ -596,7 +596,7 @@ fn wgsl_layouts_match_rust() {
 
 #[test]
 fn survey_constants() {
-    assert_eq!(WGPU_VERSION, "30.0.1");
+    assert_eq!(WGPU_VERSION, "31.0.0");
     assert_eq!(RAY_QUERY_FEATURE, wgpu::Features::EXPERIMENTAL_RAY_QUERY);
     let c = RayQueryConfig::default();
     assert_eq!(c.probes, crate::reflections::ProbeConfig::default());
@@ -1059,8 +1059,8 @@ proptest::proptest! {
 }
 
 /// gpu-tests, non-destructive on the shared lib context: a live context is
-/// not lost, and its device enabled exactly [`device_features`] of its
-/// adapter for `wanted = empty` (the `with_instance` path).
+/// not lost, and its device enabled exactly [`device_features`] plus
+/// wgpu 31's implicit core level if offered (the `with_instance` path).
 #[cfg(feature = "gpu-tests")]
 #[test]
 fn live_context_is_not_lost_and_enables_the_requested_features() {
@@ -1070,8 +1070,10 @@ fn live_context_is_not_lost_and_enables_the_requested_features() {
     assert!(!ctx.device_lost());
     assert_eq!(ctx.device_lost_reason(), None);
     assert!(!crate::raytrace::RayCapability::device_lost(ctx));
+    let adapter = ctx.adapter().features();
     assert_eq!(
         ctx.device().features(),
-        device_features(ctx.adapter().features(), wgpu::Features::empty())
+        device_features(adapter, wgpu::Features::empty())
+            | (adapter & wgpu::Features::CORE_FEATURES_AND_LIMITS)
     );
 }

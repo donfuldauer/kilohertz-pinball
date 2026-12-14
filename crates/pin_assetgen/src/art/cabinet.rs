@@ -53,6 +53,7 @@ use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16};
 use crate::rng::Pcg32;
 use pin_core::fmath::{max_f64, min_f64};
+mod cards;
 use pin_core::schema::{CabinetGeometry, Theme};
 
 /// (stable id, bundle path) of every cabinet art surface, in manifest order.
@@ -269,6 +270,7 @@ pub fn cabinet_art(
     background(&mut img, meta, &theme.motif, s, &mut rng);
     let p = pal(meta);
     let title = display_text_cut(&theme.title);
+    let print = super::poster::Print::for_motif(&theme.motif);
     match surf {
         Surface::CabinetSide(side) => {
             let b = &cabinet.body;
@@ -276,13 +278,40 @@ pub fn cabinet_art(
                 dim(f64::from(b.front_height)),
                 dim(f64::from(b.rear_height)),
             );
-            cabinet_side(&mut img, &mut rng, p, &title, side, fh * s, rh * s);
+            if let Some(print) = print {
+                print.side(&mut img, meta, &title, side == Side::Left);
+            } else {
+                cabinet_side(&mut img, &mut rng, p, &title, side, fh * s, rh * s);
+            }
         }
         Surface::CabinetFront => cabinet_front(&mut img, &mut rng, p, &title),
         Surface::BackboxSide(side) => backbox_side(&mut img, &mut rng, p, &title, side),
+        Surface::SpeakerPanel if print.is_some() => {
+            // The cones and grille rings are physical parts. Keep the ink
+            // between them clear of trompe-l'oeil copies.
+            img.fill_rect(0, 0, w.into(), h.into(), mix(p.c0, BLACK, 162), 218);
+            // A flat palette can make the upper keyline disappear
+            // into the grille. Use bright metal on this dark panel
+            // when none of the three inks separates from the others.
+            // The outer trim still reproduces all three inks exactly.
+            let inks = [p.c0, p.c1, p.c2].map(super::luma);
+            let spread = inks[0].max(inks[1]).max(inks[2]) - inks[0].min(inks[1]).min(inks[2]);
+            let upper = if spread < 16 { WHITE } else { p.c2 };
+            for (y, ink) in [(8, upper), (i64::from(h) - 10, p.hi)] {
+                img.fill_rect(0, y, w.into(), y + 2, ink, 255);
+            }
+        }
         Surface::SpeakerPanel => speaker_panel(&mut img, &mut rng, p),
         Surface::CoinDoor => coin_door(&mut img, &mut rng, p),
         Surface::Blade(side) => blade(&mut img, &mut rng, p, side),
+        Surface::ApronScore | Surface::ApronInstructions
+            if cards::proof(
+                &mut img,
+                &title,
+                &theme.motif,
+                matches!(surf, Surface::ApronScore),
+                p,
+            ) => {}
         Surface::ApronScore => apron_card(
             &mut img,
             &mut rng,
@@ -779,6 +808,36 @@ mod tests {
             title: "Apex Circuit".into(),
             palette: vec![[0x0b, 0x13, 0x2b], [0x1c, 0x25, 0x41], [0xff, 0x6b, 0x35]],
             seed: 0,
+        }
+    }
+
+    #[test]
+    fn reference_aprons_have_distinct_deterministic_prints() {
+        let cab = CabinetGeometry::preset("classic_standard").unwrap();
+        let mut seen = std::collections::BTreeSet::new();
+        for (title, motif) in [
+            ("Sky Deck", "dots"),
+            ("Grey Box", "geometric"),
+            ("Feature Lab", "atomic"),
+            ("Apex Circuit", "circuit"),
+        ] {
+            for id in ["img_apron_score", "img_apron_instructions"] {
+                let print = || {
+                    cabinet_art(&apex(), &theme(title, motif), &cab, id)
+                        .unwrap()
+                        .data
+                };
+                let stock = print();
+                assert_eq!(stock, print());
+                assert!(
+                    stock
+                        .chunks_exact(3)
+                        .filter(|rgb| *rgb == [252, 244, 220])
+                        .count()
+                        > 8000
+                );
+                assert!(seen.insert(stock));
+            }
         }
     }
 

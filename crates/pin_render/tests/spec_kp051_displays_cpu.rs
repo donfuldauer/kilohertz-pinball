@@ -710,6 +710,8 @@ fn spec_5_3_apex_persist_keys_end_with_last_jackpot_after_last_bonus() {
         "mode:combo_chain",
         "combo_level",
         "overdrive_ready",
+        "match_digit",
+        "replays",
         "last_bonus",
     ];
     assert_eq!(&a.keys[..old.len()], &old);
@@ -733,8 +735,22 @@ fn spec_5_3_apex_scene_files_show_the_persist_amount_not_total_score() {
         );
         assert!(s.contains(title), "{file}");
         assert!(s.contains(&format!("+{{persist:{key}}}")), "{file}");
-        assert!(s.contains("start_ms = 300"), "{file}");
-        assert!(s.contains("blink_ms = 250"), "{file}");
+        // The award now fades over the moving reel and stays legible.
+        let scene = Scene::from_toml_str(&s).unwrap();
+        let amount = scene
+            .layers
+            .iter()
+            .find(|layer| {
+                layer.kind == pin_render::displays::LayerKind::Text(format!("+{{persist:{key}}}"))
+            })
+            .expect("award layer");
+        assert_eq!(amount.start_ms, 145, "{file}");
+        assert_eq!(amount.fade_in_ms, 120, "{file}");
+        assert_eq!(
+            (amount.blink_ms, amount.end_ms, amount.fade_out_ms),
+            (0, 0, 0),
+            "{file}"
+        );
     }
 }
 

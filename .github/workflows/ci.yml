@@ -113,7 +113,7 @@ jobs:
                 # DOF bridge: its own tree.
                 case "$f" in
                   crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
-                  crates/pin_tablegen/* | crates/pin_assetgen/* | tables/*) gpu=true ;;
+                  crates/pin_tablegen/* | crates/pin_assetgen/* | scripts/real_shots/* | tables/*) gpu=true ;;
                 esac
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;
@@ -194,7 +194,7 @@ jobs:
       # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
       # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
       # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
-      # (a dev-dependency of its window smoke test); none of them is built here.
+      # (only with its gpu-tests feature). None is enabled here.
 
       - name: Install cargo-nextest
         uses: taiki-e/install-action@v2
@@ -239,6 +239,9 @@ jobs:
       # nextest does not run doctests: the same crate set's doctests, on every event.
       - name: cargo test --doc (GPU-free crates)
         run: cargo test --doc --workspace --exclude pin_render --exclude pin_audio --exclude pin_app
+
+      - name: Translate browser shaders to GLSL ES 3.00 (REQ-WEB-013)
+        run: cargo test --locked --manifest-path crates/pin_render/Cargo.toml --test glsl_es300
 
       - name: Disk report after workspace tests (#347)
         if: always()
@@ -307,7 +310,7 @@ jobs:
       # and test without display or GPU (PLAN.md §2.3 rule 3). sdl3 is used by pin_app
       # (a dependency), by pin_audio (an optional dependency behind its default-on `sdl`
       # feature; the mixer, decoding, SSF and telemetry are SDL-free) and by pin_render
-      # (a dev-dependency of its window smoke test); none of them is built here.
+      # (only with its gpu-tests feature). None is enabled here.
 
       - name: Toolchain (rustc ${{ env.RUST_VERSION }}, host ${{ matrix.target }})
         shell: bash
@@ -335,19 +338,38 @@ jobs:
   # GPU/audio/app crates on each OS's software or OS adapter:
   # lavapipe (Vulkan) on Linux, WARP (DX12) on Windows, Metal on macOS.
   gpu-tests:
-    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }})
+    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }} ${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.gpu == 'true'
     runs-on: ${{ matrix.os }}
     timeout-minutes: 45
+    # Each Linux partition sets only its own output. The aggregate checks
+    # that exactly one partition ran the real_flipper::single_stroke exporter.
+    outputs:
+      trace1: ${{ steps.trace.outputs.trace1 }}
+      trace2: ${{ steps.trace.outputs.trace2 }}
+      trace3: ${{ steps.trace.outputs.trace3 }}
     strategy:
       fail-fast: false
       matrix:
         include:
+          # Job 151170091769 reached only 1561/3610 tests in 45 min.
+          # Keep the full profile, with one isolated GPU group per runner.
           - os: ubuntu-latest
             target: x86_64-unknown-linux-gnu
             adapter: lavapipe
             wgpu_backend: vulkan
+            shard: "1/3"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            adapter: lavapipe
+            wgpu_backend: vulkan
+            shard: "2/3"
+          - os: ubuntu-latest
+            target: x86_64-unknown-linux-gnu
+            adapter: lavapipe
+            wgpu_backend: vulkan
+            shard: "3/3"
     env:
       # Not read by anything yet: from Subphase 1.4, pin_render's gpu-tests are expected to
       # build their wgpu Instance with InstanceDescriptor::with_env() (honouring WGPU_BACKEND)
@@ -393,6 +415,7 @@ jobs:
       - name: Install Linux packages (lavapipe, Xvfb, SDL3 build headers)
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
@@ -434,7 +457,34 @@ jobs:
           if [ "$nextest" != "$NEXTEST_VERSION" ]; then
             echo "::error::cargo-nextest $nextest, expected exactly $NEXTEST_VERSION"; exit 1
           fi
-          xvfb-run -a cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app
+          export BAT_TRACE="$RUNNER_TEMP/single-stroke.tsv"
+          test ! -e "$BAT_TRACE"
+          xvfb-run -a cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}
+
+      - name: Check the real-shot trace contract
+        id: trace
+        if: runner.os == 'Linux'
+        shell: bash
+        env:
+          PARTITION: ${{ matrix.shard }}
+        run: |
+          python3 -I - <<'PYTHON'
+          import os
+          import runpy
+          from pathlib import Path
+          path = Path(os.environ["RUNNER_TEMP"]) / "single-stroke.tsv"
+          status = "absent"
+          if path.exists():
+              reader = runpy.run_path("scripts/real_shots/compare.py")["read_sim"]
+              trace, heights = reader(path)
+              if list(trace) != list(range(161)) or abs(trace[0] - complex(195, 240)) > 0.01:
+                  raise SystemExit("unexpected single-stroke tick range or initial position in mm")
+              print("Read 161 production samples, height range in mm", heights)
+              status = "valid"
+          shard = os.environ["PARTITION"].split("/")[0]
+          with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
+              print(f"trace{shard}={status}", file=output)
+          PYTHON
 
       - name: Disk report after tests (#387)
         if: runner.os == 'Linux' && always()
@@ -445,14 +495,16 @@ jobs:
 
 
   gpu-tests-cross:
-    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }})
+    name: gpu-tests (${{ matrix.target }}, ${{ matrix.adapter }} ${{ matrix.shard }})
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
     # Issue #433 (KP-185): the cap is 60 min for this main-only job (every other job stays at
     # <= 45). Cache eviction under the 10 GB repository limit made run 48744893248 cold: 2 min
     # set-up + 21 min build + ~20 min tests + 5 min save reserve is ~48 min, over 45. At 60 the
-    # cold test step gets ~31 min against ~20 needed (~11 min margin), the job ends near 45 min.
+    # cold test step gets ~31 min. The longer reference games now need three
+    # disjoint nextest partitions on Windows to fit that budget. Each runner
+    # keeps its own gpu-serial group, with the same cache and build limits.
     timeout-minutes: 60
     strategy:
       fail-fast: false
@@ -462,10 +514,22 @@ jobs:
             target: x86_64-pc-windows-msvc
             adapter: WARP
             wgpu_backend: dx12
+            shard: "1/3"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            adapter: WARP
+            wgpu_backend: dx12
+            shard: "2/3"
+          - os: windows-latest
+            target: x86_64-pc-windows-msvc
+            adapter: WARP
+            wgpu_backend: dx12
+            shard: "3/3"
           - os: macos-latest
             target: aarch64-apple-darwin
             adapter: Metal
             wgpu_backend: metal
+            shard: "1/1"
     env:
       # Not read by anything yet: from Subphase 1.4, pin_render's gpu-tests are expected to
       # build their wgpu Instance with InstanceDescriptor::with_env() (honouring WGPU_BACKEND)
@@ -604,7 +668,7 @@ jobs:
       - name: cargo nextest (GPU crates)
         if: runner.os != 'Linux'
         timeout-minutes: ${{ fromJSON(steps.budget.outputs.minutes) }}
-        run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app
+        run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}
 
   clippy:
     name: clippy (${{ matrix.target }})
@@ -632,6 +696,7 @@ jobs:
       - name: Install Linux packages (SDL3 build headers)
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             cmake \
@@ -658,12 +723,11 @@ jobs:
 
       # KP-059: rustdoc with warnings denied. Lives in the Linux clippy leg because a
       # default-feature `--workspace` doc build compiles sdl3 (SDL build headers above).
-      # pin_app is excluded until #292 (KP-135) fixes its five rustdoc warnings in files other units hold.
       - name: cargo doc -D warnings (workspace)
         if: runner.os == 'Linux'
         env:
           RUSTDOCFLAGS: -D warnings
-        run: cargo doc --workspace --exclude pin_app --no-deps
+        run: cargo doc --workspace --no-deps
 
       - name: cargo doc -D warnings (pin_audio, no default features)
         if: runner.os == 'Linux'
@@ -732,10 +796,15 @@ jobs:
       - name: cargo fmt --check (tests/spec_ci)
         run: cargo fmt --manifest-path tests/spec_ci/Cargo.toml --all --check
 
+      - name: Verify hosted Linux apt source selection
+        if: runner.os == 'Linux'
+        run: python3 -I -m unittest discover -s scripts/ci -p "prepare_apt_test.py"
+
       # KP-059: shellcheck every tracked *.sh except vendored third_party/ (target/ is untracked).
       - name: shellcheck
         if: runner.os == 'Linux'
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           command -v shellcheck >/dev/null || sudo apt-get install -y --no-install-recommends shellcheck
           shellcheck --version
           git ls-files -z '*.sh' | grep -zv '^third_party/' | xargs -0 shellcheck
@@ -849,6 +918,7 @@ jobs:
 
       - name: Install qemu-user and the aarch64 cross toolchain
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             qemu-user gcc-aarch64-linux-gnu g++-aarch64-linux-gnu libc6-dev-arm64-cross
@@ -919,6 +989,7 @@ jobs:
           node --version
           npm install --no-save --no-audit --no-fund --prefix "$RUNNER_TEMP/pw" playwright@1.65.2
           echo "NODE_PATH=$RUNNER_TEMP/pw/node_modules" >> "$GITHUB_ENV"
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           "$RUNNER_TEMP/pw/node_modules/.bin/playwright" install --with-deps chromium
 
       - name: cargo build -p pin_web_audio --release --target wasm32-unknown-unknown
@@ -998,19 +1069,15 @@ jobs:
           cargo test --release -p pin_physics --test ball_seam_bitident -- --nocapture 2>&1 | tee "$log"
           bash scripts/ci/replay_hash_assert.sh --seam-digests "$log"
 
-  # Gate A1 runner (PLAN Gate A1): analytic and rig tests plus the 1,000-game soak at novice,
-  # standard and expert, judged by `pin_sim soak --gate a1`. Manual only: the soak plays about
-  # 4.4 games/s on one thread in release (measured: 50 games in 11.3 s), so 3 x 1,000 games take
-  # roughly 11-12 minutes of soak plus the release build (about 6 minutes cold), well beyond what
-  # every push should pay. The push-time `core-tests` job already runs the analytic and rig tests.
-  # Run it from the Actions tab (workflow_dispatch); a failing criterion fails the job.
-  # Timeout 45 min, the repository-wide job limit (tests/spec_ci): about 12 min of soak, 6 min of
-  # cold release build and the rig tests fit with room to spare.
+  # Manual Gate A1 runs the rigs and three serial 1,000-game soaks.
+  # Run 49142372692 reached Expert but exhausted 45 min. Reserve another
+  # 75 min for 200M Expert ticks at 22.5 us and 15 min for runner variance.
+  # Keep all scoring, timing, coverage and game-count criteria in gate_a1.sh.
   gate-a1:
     name: gate-a1 (manual)
     if: github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
-    timeout-minutes: 45
+    timeout-minutes: 135
     env:
       SDL_VIDEO_DRIVER: dummy
     steps:
@@ -1033,6 +1100,7 @@ jobs:
 
       - name: Install Linux packages (SDL3 build headers for pin_app)
         run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends \
             mesa-vulkan-drivers libvulkan1 xvfb xauth cmake \
@@ -1097,6 +1165,9 @@ jobs:
               --test captive_ball_publish
               --test coil_energised_snapshot
               --test collider_material_extra
+              --test deep_current
+              --test feel_mechs
+              --test generations
               --test glass_height
               --test glass_lid
               --test kp032_attitude_gravity
@@ -1104,6 +1175,7 @@ jobs:
               --test kp125_launch_gate
               --test mech_motion_impl
               --test mech_motion_impl_alloc
+              --test motors
               --test replay_cli
               --test replay_determinism
               --test replay_format
@@ -1256,5 +1328,12 @@ jobs:
           bad=$(echo "$NEEDS" | jq -r 'to_entries[] | select(.value.result != "success" and .value.result != "skipped") | .key')
           if [ -n "$bad" ]; then
             echo "::error::failed or cancelled: $bad"
+            exit 1
+          fi
+          if ! jq -e '
+            .["gpu-tests"] | .result == "skipped" or
+            ([.outputs.trace1, .outputs.trace2, .outputs.trace3] | sort == ["absent", "absent", "valid"])
+          ' <<< "$NEEDS"; then
+            echo "::error::expected one validated single-stroke trace across the three Linux partitions"
             exit 1
           fi

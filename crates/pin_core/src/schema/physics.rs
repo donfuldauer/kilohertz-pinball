@@ -537,11 +537,11 @@ mod tests {
                 t.flipper_inertia.min,
                 t.flipper_inertia.max
             ),
-            (1.0e-4, 0.5e-4, 3.0e-4)
+            (1.02e-4, 0.5e-4, 3.0e-4)
         );
-        assert_eq!(t.flipper_power_torque.default, 1.2);
+        assert_eq!(t.flipper_power_torque.default, 3.0);
         assert_eq!(t.flipper_hold_torque.default, 0.15);
-        assert_eq!(t.flipper_return_spring_torque.default, 0.03);
+        assert_eq!(t.flipper_return_spring_torque.default, 0.05);
         assert_eq!(t.flipper_stop_restitution.default, 0.15);
         assert_eq!(t.flipper_rubber_damping.default, 0.35);
         assert_eq!(t.rolling_resistance.default, 0.002);

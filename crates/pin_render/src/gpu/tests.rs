@@ -290,6 +290,7 @@ fn blit_copies_source_pixels_exactly() {
         depth_or_array_layers: 1,
     };
     let src = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("blit src"),
         size,
         mip_level_count: 1,
@@ -320,6 +321,7 @@ fn blit_copies_source_pixels_exactly() {
         wgpu::TextureFormat::Bgra8Unorm,
     ] {
         let dst = device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("blit dst"),
             size,
             mip_level_count: 1,
@@ -651,6 +653,7 @@ mod debug_frame_gpu {
 
     fn target(ctx: &GpuContext) -> wgpu::Texture {
         ctx.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("debug frame"),
             size: wgpu::Extent3d {
                 width: SIZE.0,
@@ -854,5 +857,23 @@ mod debug_frame_gpu {
             assert!(h.overlays.is_empty(), "{role:?} got an overlay call");
             assert!(got == frame(ctx, role, true, None), "{role:?}");
         }
+    }
+}
+
+/// REQ-WEB-013. A device with fewer than two fragment storage bindings
+/// cannot address the clustered tables. Keep the actual display resolution.
+#[test]
+fn req_web_013_downlevel_limits_preserve_resolution() {
+    for storage in [0, 1, 2] {
+        let mut adapter = wgpu::Limits::downlevel_defaults();
+        adapter.max_storage_buffers_per_shader_stage = storage;
+        adapter.max_texture_dimension_2d = 8192;
+        let request = device_request(wgpu::Features::empty(), &adapter, wgpu::Features::empty());
+        let base = if storage < 2 {
+            wgpu::Limits::downlevel_webgl2_defaults()
+        } else {
+            wgpu::Limits::downlevel_defaults()
+        };
+        assert_eq!(request.limits, base.using_resolution(adapter));
     }
 }

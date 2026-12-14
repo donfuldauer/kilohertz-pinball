@@ -34,6 +34,8 @@ function serve(roots) {
   const server = http.createServer((req, res) => {
     const headers = { 'Content-Security-Policy': CSP, 'Cache-Control': 'no-store' };
     const url = decodeURIComponent((req.url || '/').split('?')[0]);
+    // Full Chromium requests this automatically. No tab icon for the fixture.
+    if (url === "/favicon.ico") return res.writeHead(204, headers).end();
     const m = /^\/([a-z]+)\/(.*)$/.exec(url);
     const root = m && roots[m[1]];
     if (!root) {
@@ -111,7 +113,7 @@ async function main() {
       check(JSON.stringify(r.codes) === '[0,0,0]', label + ': register codes');
       check(r.imports === 0, label + ': wasm has no imports');
       check(JSON.stringify(r.exports) === JSON.stringify(['memory', 'pwa_cmd_buffer', 'pwa_free', 'pwa_new',
-        'pwa_register', 'pwa_render', 'pwa_stage', 'pwa_stat', 'pwa_submit', 'pwa_trigger']), label + ': exports');
+        'pwa_register', 'pwa_render', 'pwa_stage', 'pwa_stat', 'pwa_submit', 'pwa_tracks', 'pwa_trigger']), label + ': exports');
       check(r.stats[5] === 600 && r.stats[4] === 600 * 128, label + ': 600 quanta of 128 frames rendered');
       check(r.stats[0] === 0 && r.stats[1] === 0 && r.stats[2] === 1, label + ': drops/rejects/unknown');
       check(r.stats[6] === (9600 + 24000 + 9600) * 4 && r.stats[7] === 64 * 1048576, label + ': budget');

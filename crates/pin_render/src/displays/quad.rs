@@ -39,6 +39,7 @@ fn encode_output(c: vec4<f32>, srgb: f32) -> vec4<f32> {
 }
 "#;
 
+const INSTRUMENT_WGSL: &str = include_str!("instrument.wgsl");
 const QUAD_WGSL: &str = r#"
 struct Globals {
     size: vec2<f32>,
@@ -137,6 +138,7 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
     let m = textureSample(mask, samp, in.uv).r;
     let mode = i32(in.params.x + 0.5);
     var c = in.color;
+    let edge = clamp(fwidth(in.uv.y)*0.65,0.001,0.06);
     if (mode == 1) {
         c = img * in.color;
     } else if (mode == 2) {
@@ -145,6 +147,15 @@ fn fs(in: VsOut) -> @location(0) vec4<f32> {
         let d = glyph_dist(i32(in.params.y + 0.5), in.uv);
         let cov = clamp(0.5 - (d - STROKE_HALF_WIDTH) * in.params.z, 0.0, 1.0);
         c = in.color * cov;
+    } else if (mode >= 4) {
+        let tint = in.color.rgb / max(0.00001, in.color.a);
+        var rgb = vec3<f32>(0.0);
+        if (mode < 6) {
+            rgb = mechanical(in.uv,tint,in.params,edge);
+        } else {
+            rgb = segmented(in.uv,tint,in.params);
+        }
+        c = vec4<f32>(rgb*in.color.a,in.color.a);
     }
     return encode_output(c, globals.srgb);
 }
@@ -600,6 +611,7 @@ pub(super) fn upload_rgba8(
     data: &[u8],
 ) -> wgpu::Texture {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some(label),
         size: wgpu::Extent3d {
             width: w,
@@ -689,6 +701,7 @@ pub(super) fn render_offscreen(
         )));
     }
     let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("display offscreen"),
         size: wgpu::Extent3d {
             width,
@@ -793,9 +806,7 @@ fn read_texture(
 impl QuadRenderer {
     pub(super) fn new(ctx: &GpuContext, format: wgpu::TextureFormat) -> QuadRenderer {
         let device = ctx.device();
-        let source = format!(
-            "const STROKE_HALF_WIDTH: f32 = {STROKE_HALF_WIDTH:?};\n{OUTPUT_WGSL}\n{QUAD_WGSL}"
-        );
+        let source = quad_shader_source();
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("display quads"),
             source: wgpu::ShaderSource::Wgsl(source.into()),
@@ -917,7 +928,7 @@ impl QuadRenderer {
             font_view,
             textures: vec![white.create_view(&Default::default())],
             groups: BTreeMap::new(),
-            srgb: format.is_srgb(),
+            srgb: format.has_srgb_suffix(),
             globals,
             globals_group,
             instances: InstanceRing::new(device),
@@ -1020,6 +1031,21 @@ impl QuadRenderer {
         let view = self.upload(image)?;
         self.textures[index] = view;
         self.groups.retain(|k, _| k.0 != index && k.1 != index);
+        Ok(())
+    }
+
+    /// Keep both texture and bind groups across same-size video samples.
+    pub(super) fn update_video(&mut self, index: usize, image: &RgbaImage) -> Result<(), GpuError> {
+        let tex = self.textures[index].texture();
+        if (tex.width(), tex.height()) != (image.width, image.height) {
+            return self.replace_image(index, image);
+        }
+        self.check_image(image)?;
+        if image.pixels.chunks_exact(4).all(|p| p[3] == 255) {
+            write_rgba8(&self.queue, tex, &image.pixels);
+        } else {
+            write_rgba8(&self.queue, tex, &image.premultiplied());
+        }
         Ok(())
     }
 
@@ -1140,7 +1166,9 @@ impl QuadRenderer {
 
 /// WGSL sources of the display shaders (for naga validation in tests).
 pub(super) fn quad_shader_source() -> String {
-    format!("const STROKE_HALF_WIDTH: f32 = {STROKE_HALF_WIDTH:?};\n{OUTPUT_WGSL}\n{QUAD_WGSL}")
+    format!(
+        "const STROKE_HALF_WIDTH: f32 = {STROKE_HALF_WIDTH:?};\n{OUTPUT_WGSL}\n{INSTRUMENT_WGSL}\n{QUAD_WGSL}"
+    )
 }
 
 #[cfg(test)]

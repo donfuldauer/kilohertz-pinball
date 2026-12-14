@@ -292,6 +292,13 @@ fn every_linux_test_step_is_nextest_or_doc_and_main_runs_the_full_profile() {
                         "default"
                     };
                     assert_eq!(profile, want, "{id} ({event}): {l}");
+                    // Only the exhaustive, separately checked GPU matrix may partition.
+                    let l = if id == "gpu-tests" {
+                        l.strip_suffix(" --partition hash:${{ matrix.shard }}")
+                            .expect("Linux GPU run must use the complete matrix")
+                    } else {
+                        l
+                    };
                     for banned in [
                         "-E",
                         "--filterset",
@@ -337,6 +344,71 @@ fn core_tests_keeps_a_gpu_free_doctest_step_on_every_event() {
     assert!(core.contains("\n      SDL_VIDEO_DRIVER: dummy\n"));
 }
 
+/// Every Linux test belongs to exactly one hash partition. A missing,
+/// duplicated or incompatible runner must never give a passing rollup.
+fn complete_lavapipe_matrix(text: &str) -> bool {
+    let docs = yaml_rust2::YamlLoader::load_from_str(text).unwrap();
+    let strategy = &docs[0]["jobs"]["gpu-tests"]["strategy"];
+    let matrix = &strategy["matrix"];
+    if strategy["fail-fast"].as_bool() != Some(false) || matrix.as_hash().unwrap().len() != 1 {
+        return false;
+    }
+    let mut shards = Vec::new();
+    for leg in matrix["include"].as_vec().unwrap() {
+        if leg["os"].as_str() != Some("ubuntu-latest")
+            || leg["target"].as_str() != Some("x86_64-unknown-linux-gnu")
+            || leg["adapter"].as_str() != Some("lavapipe")
+            || leg["wgpu_backend"].as_str() != Some("vulkan")
+        {
+            return false;
+        }
+        shards.push(leg["shard"].as_str().unwrap_or_default());
+    }
+    shards.sort_unstable();
+    shards == ["1/3", "2/3", "3/3"]
+}
+
+#[test]
+fn linux_gpu_hash_partitions_cover_the_full_set_exactly_once() {
+    let ci = workflow_text("ci.yml");
+    assert!(complete_lavapipe_matrix(&ci));
+    let (head, tail) = ci.split_once("\n  gpu-tests-cross:").unwrap();
+    for invalid in ["1/3", "2/4", "", "2/3 --skip x"] {
+        let mutation = head.replacen(r#"shard: "2/3""#, &format!(r#"shard: "{invalid}""#), 1);
+        assert!(!complete_lavapipe_matrix(&format!(
+            "{mutation}\n  gpu-tests-cross:{tail}"
+        )));
+    }
+}
+
+#[test]
+fn linux_gpu_trace_uses_the_single_partitioned_run() {
+    let gpu = job("gpu-tests");
+    let steps = gpu.raw_run_scripts();
+    let run = steps
+        .iter()
+        .position(|s| s.contains("xvfb-run -a cargo nextest run"))
+        .unwrap();
+    let (before, _) = steps[run].split_once("xvfb-run -a").unwrap();
+    assert!(before.contains(r#"export BAT_TRACE="$RUNNER_TEMP/single-stroke.tsv""#));
+    assert!(before.contains(r#"test ! -e "$BAT_TRACE""#));
+    let check = &steps[run + 1];
+    assert!(check.contains(r#"Path(os.environ["RUNNER_TEMP"]) / "single-stroke.tsv""#));
+    assert!(check.contains(r#"runpy.run_path("scripts/real_shots/compare.py")["read_sim"]"#));
+    assert!(check.contains("list(range(161))"));
+    assert!(check.contains("complex(195, 240)"));
+    assert!(check.contains("trace{shard}={status}"));
+    assert_eq!(
+        gpu.step_env("trace{shard}", "PARTITION").as_deref(),
+        Some("${{ matrix.shard }}")
+    );
+    let ci = workflow_text("ci.yml");
+    for key in ["trace1", "trace2", "trace3"] {
+        assert!(ci.contains(&format!("{key}: ${{{{ steps.trace.outputs.{key} }}}}")));
+    }
+    assert!(job("changes").script().contains("scripts/real_shots/*"));
+}
+
 /// D40 amendment, deliverable 1: gpu-tests (lavapipe) runs nextest under Xvfb over the same
 /// packages and feature, with `PIN_REQUIRE_GPU=1` and `WGPU_BACKEND` from the matrix (vulkan).
 #[test]
@@ -348,7 +420,9 @@ fn gpu_tests_runs_nextest_under_xvfb_with_the_gpu_set() {
     assert_eq!(cond.as_deref(), Some("runner.os == 'Linux'"));
     assert_eq!(
         line,
-        &format!("xvfb-run -a cargo nextest run --profile default {GPU_SET}")
+        &format!(
+            "xvfb-run -a cargo nextest run --profile default {GPU_SET} --partition hash:${{{{ matrix.shard }}}}"
+        )
     );
     let text = workflow_text("ci.yml");
     let gpu =
@@ -397,7 +471,9 @@ fn gpu_cross_runs_gpu_crates_under_nextest() {
     );
     // (ii) build and test commands; no cargo test at all.
     let build = format!("cargo nextest run --no-run {GPU_SET}");
-    let test = format!("cargo nextest run --profile default {GPU_SET}");
+    let test = format!(
+        "cargo nextest run --profile default {GPU_SET} --partition hash:${{{{ matrix.shard }}}}"
+    );
     let at = |cmd: &str| {
         let hits: Vec<usize> = steps
             .iter()

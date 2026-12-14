@@ -41,11 +41,22 @@ pub fn shipped_sources(name: &str) -> (String, String) {
     (l, t)
 }
 
-/// (layout text, table text) of the synthetic table (the shipped grey-box
-/// table.toml, a different layout).
+/// The synthetic layout replaces the Grey Box walls with one perimeter.
+/// Bindings to the original wall indices belong only to the shipped layout.
+/// Keep the four shipped sources intact for their own comparisons.
 pub fn synth_sources() -> (String, String) {
     let (_, t) = shipped_sources("greybox");
-    (SYNTH_LAYOUT.to_string(), t)
+    let mut table = TableManifest::from_toml_str(&t).expect("Grey Box table parses");
+    table.parts.retain(|part| {
+        !part
+            .bind
+            .as_deref()
+            .is_some_and(|b| b.starts_with("walls["))
+    });
+    (
+        SYNTH_LAYOUT.to_string(),
+        toml::to_string(&table).expect("serialize synthetic table"),
+    )
 }
 
 /// Both glbs (no art, art) of one source pair.

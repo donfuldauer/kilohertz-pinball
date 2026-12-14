@@ -10,8 +10,8 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 * a 55 mm upper-left flipper, `left_upper`, at 10 o'clock, fed by the left
   orbit's lower end;
 * two slingshots, one directly above each flipper, and an inlane and an
-  outlane on each side, separated by a rubber post (a lip on each side wall
-  turns a ball rolling down the wall into the inlane);
+  outlane on each side, separated by a rubber post (the shorter left lip
+  leaves space for a side drain, so nudge early to protect the ball);
 * a 3-bumper cluster;
 * a left orbit with a spinner (`left_spinner`) and `orbit_top`;
 * a right orbit corridor (`right_orbit_entry`) up beside the ramp to the top,
@@ -39,8 +39,7 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 * a dispenser `feed` (four steel balls, then the ceramic Powerball), the
   plunger, a two-switch trough and the tilt switch.
 
-Design choices are logged in `docs/decisions/2026-11-18-6.1.md` (6.1) and
-in `docs/DECISIONS.md` "#118 KP-037 — …" (v2).
+See `docs/DECISIONS.md` for the design choices behind #118.
 
 Walls, posts and guides are 35 mm tall (REQ-VIS-006); only the cabinet's
 outer wall rises to the 90 mm glass. No ramp, wireform or deck passes over a
@@ -48,7 +47,7 @@ wall, and no playfield ball can get under the wire or the deck (they are
 inside the ramp enclosure), so no ball is ever drawn through them.
 
 Only the sources live here. The generated `playfield.glb`, the merged
-`table.toml` and the placeholder art and sounds are build output and are not
+`table.toml` and the generated art and sounds are build output and are not
 committed.
 
 | File | What |
@@ -59,8 +58,8 @@ committed.
 | `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, magnet, ramp spline, layer transitions, dispenser, shots, modes, sounds, scenes, persist keys, theme, part styles and parts |
 | `rules.lua` | rules (integer only) |
 | `rules-wasm/`, `rules.wasm` | the Wasm port of the rules (Subphase 6.3; `rules-wasm/rebuild.sh`) |
-| `backglass.toml` | placeholder translite and a 128 × 32 orange DMD |
-| `display/*.toml` | display scenes (5.3 placeholder style) |
+| `backglass.toml` | illustrated racing translite and 128 × 32 orange DMD |
+| `display/*.toml` | dot-matrix scoring, mode, bonus and record scenes |
 | `build.sh` | the one-command build |
 
 ## Build
@@ -74,7 +73,7 @@ tables/apex_circuit/build.sh target/apex-bundle
 This works like `tables/greybox/build.sh`. It runs `pin_tablegen`
 (layout → `playfield.glb` + merged `table.toml`) and copies the rules,
 backglass, layout, glass, cabinet and scenes. Then it runs `pin_assetgen`
-for the placeholder kit and the playfield and cabinet art (the `[theme]`:
+for the audio, fonts, playfield and cabinet art (the `[theme]`:
 title "Apex Circuit", its palette and the `circuit` motif, seed 0). Last,
 `pin_tablegen validate` checks the ball clearances and that every collider is
 drawn. The tests build
@@ -111,7 +110,17 @@ at 10.
   launched the same way. Ball 2 is the
   ceramic Powerball; balls 1 and 3 are
   steel. A ball ends when it drains into `trough_1` / `trough_2`. After the
-  bonus (2 s) the next ball is served. After ball 3 the game is over.
+  bonus (2 s) the next ball is served. During attract, the shot arrows race across the
+  playfield, ending in a double flash.
+* **Ball save.** On ball 1, drain within five seconds of passing the
+  shooter lane after reaching the detector with at most one bonus hit
+  and the machine serves ball 1 again. This happens once per game.
+* **Extra ball.** Knock down the three-target bank and shoot the lit
+  centre scoop on the same ball to earn one more turn after ball 3.
+  This award is available once per game. The extra turn uses steel.
+* **Match.** At game over the machine draws a digit from 0 to 9. If it
+  matches the tens digit of the score, the knocker sounds and the
+  lifetime replay counter increases. The table is free play.
 * **High score.** If the final score beats `high_score`, it is stored and
   the `scene_high_score` entry scene shows for 3 s. There is no initials
   input. Then `scene_game_over` shows, and attract returns 4 s later.
@@ -148,7 +157,9 @@ at 10.
   `arrow_right_orbit` (and `flash_orbit`) while a combo runs; `arrow_ramp`
   until Overdrive is lit; `arrow_drops` until the bank is down;
   `arrow_scoop` (and `flash_ramp`) with the armed magnet. The GI is on from
-  start-up.
+  start-up. A bank completion also lights the scoop arrow until collected.
+  Scoring switches trigger sounds and a short flasher pulse. Mode starts
+  have a tone and their own display scene.
 * **Overdrive and the action button.** 3 ramps (`ramp_made`) or 5 combo
   steps on a ball light Overdrive Ready (`overdrive_lamp`,
   `overdrive_ready` = 1, `scene_overdrive`). Overdrive is lost at the drain.
@@ -172,13 +183,23 @@ at 10.
   2,000, right-orbit entry 1,000, magnet opto 2,500, ramp entry 500, ramp
   made 10,000, drop target 750, completed bank 10,000 (the bank resets 1 s
   later and at every new ball), lock lane 100, lock scoop 5,000 (held 1 s,
-  then ejected), inlane 100.
+  then ejected), inlane 100. An inlane also awards a fixed 5,000
+  points for returning the ball to the flippers.
 * **Persist keys.** `ball`, `game_state` (0 attract, 1 game, 2 game over),
   `high_score`, `games_played`, `firewall_save_count`, `apex_jackpot_count`,
   `skill_shot_count`, `mode:powerball_mania`, `mode:combo_chain`,
-  `combo_level`, `overdrive_ready`, `last_bonus` and `last_jackpot` (the
+  `combo_level`, `overdrive_ready`, `match_digit`, `replays`, `last_bonus` and `last_jackpot` (the
   last Apex Jackpot award).
 
-Keys (generic keyboard profile): Left/Right Shift flippers, Left Ctrl upper
-flipper, 1 start, Space or Return launch, T tilt, plus the profile's action
-key.
+## Playing the table
+
+Start a free three-ball game with **1**. Press **Space** or **Enter** to
+launch and use **Left Shift** and **Right Shift** for the lower flippers.
+In the menu, press **I** or choose **Rules & pricing** to read the cards
+under the front glass. The left card lists scoring values and the right
+card explains the objectives. Press **Esc** to return to the menu. During
+play, **T** triggers tilt.
+
+Use **Left Ctrl** for the upper flipper. When Overdrive Ready lights,
+press **A** to activate Firewall Save after an inlane rollover or collect
+the jackpot outside the save window.

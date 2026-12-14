@@ -11,6 +11,7 @@
 //! * [`render_offscreen`]: renders a list into an RGBA8 image (tests, tools).
 
 mod renderer;
+pub(crate) use renderer::shader_source;
 
 #[cfg(all(test, feature = "gpu-tests"))]
 pub(crate) use renderer::read_texture;

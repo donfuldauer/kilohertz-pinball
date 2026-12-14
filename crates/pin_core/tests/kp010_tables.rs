@@ -1,7 +1,5 @@
-//! KP-010 (#90) acceptance H: the legacy tables (greybox, sky_deck, feature_lab) parse
-//! unchanged and their parts resolve, from built-in defaults alone, to the values the
-//! generator uses (REQ-BUILD-005). Apex Circuit was redesigned with a `[theme]`, part styles
-//! and visual-only parts (#118, SPEC Appendix A.5, REQ-TBL-001), so it has its own checks.
+//! KP-010 (#90) acceptance H. Greybox exercises generator defaults, while
+//! Apex Circuit, Sky Deck and Feature Lab use themed and visual-only parts.
 
 mod kp010_common;
 
@@ -11,8 +9,8 @@ use pin_core::schema::physics::DEFAULT_PHYSICS_TOML;
 use pin_core::schema::table::SplineKind;
 use pin_core::{LayoutManifest, Material, PhysicsDefaults, TableManifest};
 
-/// Indices into `TABLES` of the tables that still use no new key.
-const LEGACY: [usize; 3] = [0, 2, 3];
+/// Greybox retains the legacy palette and appends a discharge guide style.
+const LEGACY: [usize; 1] = [0];
 /// Index into `TABLES` of the redesigned Apex Circuit.
 const APEX: usize = 1;
 
@@ -23,13 +21,54 @@ fn load(i: usize) -> (TableManifest, LayoutManifest) {
     (t, l)
 }
 
+/// The original Greybox source precedes its appended style and bindings.
+/// Keep the unstyled parser and generator acceptance cases exercised as well
+/// as testing the shipped table with its discharge guide and wireform mesh.
+fn legacy_source(i: usize) -> &'static str {
+    TABLES[i].1.split_once("[[part_styles]]").unwrap().0
+}
+
+#[test]
+fn req_build_005_greybox_changes_only_the_discharge_guide_and_wire_visual() {
+    let (t, l) = load(0);
+    assert!(t.theme.is_none() && t.materials.is_empty());
+    assert_eq!(t.part_styles.len(), 1);
+    assert_eq!(t.parts.len(), 2);
+    assert_eq!(
+        TableManifest::from_toml_str(&t.to_toml_string().unwrap()).unwrap(),
+        t
+    );
+    let parts = check_layout_elements("greybox", &t, &l, &[(14, 38.0)], false);
+    let legacy = TableManifest::from_toml_str(legacy_source(0))
+        .unwrap()
+        .all_parts(&l)
+        .unwrap();
+    assert_eq!(parts.len(), legacy.len() + 1);
+    for part in parts {
+        if part.name == "ramp_tubes" {
+            assert_eq!(part.bind.as_deref(), Some("splines:ramp_wire"));
+            assert_eq!(part.kind, PartKind::Wireform);
+            assert_eq!(part.style, "wireform_chrome");
+            assert_eq!(part.fields.tube_radius, Some(1.5));
+            assert_eq!(part.fields.tube_sides, Some(16));
+        } else if part.name == "walls[14]" {
+            assert_eq!(part.material.unwrap().def.id, "wood_painted");
+        } else {
+            let old = legacy.iter().find(|p| p.name == part.name).unwrap();
+            assert_eq!(&part, old);
+        }
+    }
+}
+
 /// REQ-BUILD-005: the legacy tables parse, round-trip equal, and none of the new keys is
 /// present.
 #[test]
-fn req_build_005_four_tables_parse_and_round_trip_without_new_keys() {
+fn req_build_005_legacy_tables_parse_and_round_trip_without_new_keys() {
     for i in LEGACY {
-        let (name, t_src, l_src) = &TABLES[i];
-        let (t, l) = load(i);
+        let (name, _, l_src) = &TABLES[i];
+        let t_src = legacy_source(i);
+        let t = TableManifest::from_toml_str(t_src).unwrap();
+        let l = LayoutManifest::from_toml_str(l_src).unwrap();
         assert!(t.theme.is_none(), "{name}");
         assert!(t.materials.is_empty(), "{name}");
         assert!(t.part_styles.is_empty(), "{name}");
@@ -51,7 +90,7 @@ fn req_build_005_four_tables_parse_and_round_trip_without_new_keys() {
 /// REQ-BUILD-005: with no `[theme]` the effective theme of a legacy table is `meta.name` and
 /// `meta.palette`.
 #[test]
-fn req_build_005_four_tables_keep_title_and_palette() {
+fn req_build_005_legacy_tables_keep_title_and_palette() {
     for i in LEGACY {
         let (t, _) = load(i);
         let th = t.effective_theme();
@@ -161,10 +200,11 @@ fn check_layout_elements(
 /// REQ-BUILD-005, REQ-BUILD-004: every element of a legacy table resolves to the generator's
 /// values, and the table has no other part.
 #[test]
-fn req_build_005_four_tables_resolve_to_generator_values() {
+fn req_build_005_legacy_tables_resolve_to_generator_values() {
     for i in LEGACY {
         let (name, _, _) = TABLES[i];
-        let (t, l) = load(i);
+        let t = TableManifest::from_toml_str(legacy_source(i)).unwrap();
+        let l = LayoutManifest::from_toml_str(TABLES[i].2).unwrap();
         let parts = check_layout_elements(name, &t, &l, &[], true);
         let n = l.walls.len()
             + l.posts.len()
@@ -265,4 +305,78 @@ fn req_build_005_appendix_fixtures_unchanged() {
     let t = TableManifest::from_toml_str(include_str!("../fixtures/table.toml")).unwrap();
     let parts = t.all_parts(&layout()).unwrap();
     assert_eq!(parts.len(), 6);
+}
+
+/// REQ-BUILD-005, REQ-TBL-001. Sky Deck (#120) and Feature Lab (#122) now
+/// opt into styling while keeping their authored collision materials.
+#[test]
+fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
+    for (i, motif, height, wall_height, bulbs, bats) in [
+        (2, "dots", 122.0, 35.0, 7, 3),
+        (3, "atomic", 112.0, 29.0, 6, 0),
+    ] {
+        let (name, _, _) = TABLES[i];
+        let (t, l) = load(i);
+        assert_eq!(
+            TableManifest::from_toml_str(&t.to_toml_string().unwrap()).unwrap(),
+            t
+        );
+        assert_eq!(
+            LayoutManifest::from_toml_str(&l.to_toml_string().unwrap()).unwrap(),
+            l
+        );
+        assert!(t.theme.is_some());
+        assert_eq!(t.effective_theme().motif, motif);
+        assert_eq!(t.effective_theme().title, t.meta.name);
+        assert_eq!(l.playfield.wall_height, wall_height);
+        // The lab's 29 mm guides clear a transferred ball. The wall style
+        // raises rolling barriers to 35 mm, with a glass-height orbit guard
+        // and cabinet. Posts and lanes still inherit the layout default.
+        let mut styled = vec![(0, height)];
+        if name == "feature_lab" {
+            styled.extend((1..22).map(|index| {
+                let screen = matches!(index, 1 | 7..=9);
+                (index, if screen { 92.0 } else { 35.0 })
+            }));
+            styled.push((22, height));
+            styled.push((23, 35.0));
+        } else {
+            // Sky Deck protects the launcher and orbit pockets above the rolling rails.
+            styled.extend([
+                (1, 100.0),
+                (2, 100.0),
+                (14, 100.0),
+                (15, 100.0),
+                (20, 100.0),
+            ]);
+        }
+        let parts = check_layout_elements(name, &t, &l, &styled, false);
+        let n = l.walls.len()
+            + l.posts.len()
+            + l.lanes.len()
+            + l.ramps.len()
+            + l.decks.len()
+            + l.inserts.len();
+        let rods = usize::from(name == "sky_deck");
+        if rods == 1 {
+            let ramp = parts
+                .iter()
+                .find(|p| p.bind.as_deref() == Some("splines:ramp_wire"))
+                .unwrap();
+            assert_eq!(ramp.kind, PartKind::Wireform);
+            assert_eq!(ramp.fields.tube_radius, Some(1.25));
+        }
+        assert_eq!(parts.len(), n + bulbs + bats + 2 + rods, "{name}");
+        for (kind, count) in [
+            (PartKind::GiBulb, bulbs),
+            (PartKind::FlipperBat, bats),
+            (PartKind::Plastic, 2),
+        ] {
+            assert_eq!(
+                parts.iter().filter(|p| p.kind == kind).count(),
+                count,
+                "{name}"
+            );
+        }
+    }
 }

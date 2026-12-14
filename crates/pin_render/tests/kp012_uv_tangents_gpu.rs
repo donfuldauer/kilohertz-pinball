@@ -339,6 +339,7 @@ fn req_vis_003_004_uv_mesh_flags_raise_no_validation_error() {
     // External target (probe faces use this path).
     let make = |format, label| {
         device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some(label),
             size: wgpu::Extent3d {
                 width: 64,

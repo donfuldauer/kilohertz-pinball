@@ -1,0 +1,69 @@
+schema_version = 1
+
+[meta]
+id = "night_post"
+name = "Night Post"
+author = "Kilohertz Pinball"
+version = "1.0.0"
+script_entry = "rules.lua"
+playfield_mesh = "playfield.glb"
+pitch_deg = 6.5
+players_max = 1
+palette = ["#131634", "#ffc346", "#31cde1"]
+
+[balls]
+profiles = ["standard_steel"]
+
+# Cabinet inputs: switch numbers 1..8.
+[cabinet_switches]
+left_flipper = 1
+right_flipper = 2
+left_upper = 3
+right_upper = 4
+action = 5
+start = 6
+launch = 7
+tilt = 8
+
+[theme]
+title = "Night Post"
+palette = ["#131634", "#ffc346", "#31cde1"]
+motif = "night_post"
+
+[[lamps]]
+id = "backglass_logo"
+number = 45
+kind = "flasher"
+
+[[modes]]
+id = "delivery"
+start_scene = "scene_award"
+
+[persist]
+keys = ["games_played", "high_score", "ball", "game_state", "award", "progress", "multiplier", "mode:delivery"]
+
+[[scenes]]
+id = "scene_attract"
+file = "display/scene_attract.toml"
+
+[[scenes]]
+id = "scene_score"
+file = "display/scene_score.toml"
+
+[[scenes]]
+id = "scene_award"
+file = "display/scene_award.toml"
+
+[[scenes]]
+id = "scene_game_over"
+file = "display/scene_game_over.toml"
+
+[[sounds]]
+id = "sfx_route"
+file = "media/night_post/sfx_route.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "music_post"
+file = "media/night_post/music_post.wav"
+bus = "music"

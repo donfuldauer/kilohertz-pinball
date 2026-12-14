@@ -150,7 +150,8 @@
 //!    * `buffer_deferred`: `1` when `first_eligible_tick < apply_tick` and
 //!      every executed tick from `first_eligible_tick` to `apply_tick - 1`
 //!      delivered exactly `INPUT_BUFFER_CAPACITY` (256) events (buttons and
-//!      axes): the per-tick input buffer was full, so the event waited its
+//!      axes, including sim-clock expirations): the per-tick input buffer
+//!      was full, so the event waited its
 //!      turn in the ring (the trace's record of an input overflow); else
 //!      `0`;
 //!    * `coil_tick` (#148, REQ-LAT-005, appended after `buffer_deferred`):
@@ -831,6 +832,11 @@ impl SimTraceWriter {
         self.base = angles(before);
     }
 
+    /// Sim-clock expirations consume buffer space but have no SDL stamps.
+    pub(super) fn scheduled_axes(&mut self, count: usize) {
+        self.delivered_now += count;
+    }
+
     /// The current tick (`tick`) delivers `ev` (raw SDL stamp) to the step.
     /// Button events are recorded; a press of a bound input is watched for
     /// its bat to move, until its release: a release marks every pending
@@ -1223,8 +1229,7 @@ pub fn frames_to_photon(frames: &[FrameRecord], t_ns: u64, frame: u64) -> u64 {
 /// For each of `inputs` (in delivery order), the `apply_tick` of the next
 /// release of the same input after it (`None` when there is none). The
 /// join ([`join_trace`]) bounds a press's frames by it: inclusively, or
-/// exclusively when the same input is pressed again in that release's tick
-/// ([`ReleaseBound`]).
+/// exclusively when the same input is pressed again in that release's tick.
 pub fn release_ticks(inputs: &[InputRecord]) -> Vec<Option<u64>> {
     release_bounds(inputs)
         .into_iter()

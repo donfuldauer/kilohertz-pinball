@@ -1,4 +1,4 @@
-//! UDP telemetry protocol v1 (PLAN.md Appendix B, normative).
+//! UDP telemetry v1 (PLAN.md Appendix B) and opt-in v2 (TELEMETRY_PROTOCOL §9).
 //!
 //! Little-endian. Header (16 bytes): magic `"PNTL"` (4) · version `u8` = 1 ·
 //! flags `u8` · entry count `u16` · tick `u64`. Entry (8 bytes): kind `u8` ·
@@ -23,6 +23,22 @@ pub const MAX_ENTRIES_PER_DATAGRAM: usize = 180;
 pub const FLAG_FULL_STATE: u8 = 1;
 /// Largest possible datagram, bytes (16 + 180 × 8 = 1456).
 pub const MAX_DATAGRAM_LEN: usize = HEADER_LEN + MAX_ENTRIES_PER_DATAGRAM * ENTRY_LEN;
+/// Opt-in protocol carrying a per-sender session id, after the v1 fields.
+pub const VERSION_V2: u8 = 2;
+/// The 16-byte common header plus a little-endian session id.
+pub const HEADER_LEN_V2: usize = HEADER_LEN + 8;
+/// Maximum v2 UDP payload. The entry count limit is unchanged.
+pub const MAX_DATAGRAM_LEN_V2: usize = MAX_DATAGRAM_LEN + 8;
+
+/// A decoded v2 header. Session ids advance on sender restart or tick reset.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct SessionHeader {
+    /// Common fields shared with version one.
+    pub header: TelemetryHeader,
+    /// Ordered generation for this sender.
+    pub session_id: u64,
+}
+
 /// Default destination.
 pub const DEFAULT_DESTINATION: &str = "127.0.0.1:35120";
 
@@ -156,10 +172,37 @@ pub fn encode_datagram(
     entries: &[TelemetryEntry],
     out: &mut [u8],
 ) -> Result<usize, TelemetryError> {
+    encode(tick, flags, entries, out, None)
+}
+
+/// Encode a v2 datagram without allocating. Every packet in a session
+/// carries the same generation, including all chunks of a full state.
+pub fn encode_datagram_v2(
+    session_id: u64,
+    tick: u64,
+    flags: u8,
+    entries: &[TelemetryEntry],
+    out: &mut [u8],
+) -> Result<usize, TelemetryError> {
+    encode(tick, flags, entries, out, Some(session_id))
+}
+
+fn encode(
+    tick: u64,
+    flags: u8,
+    entries: &[TelemetryEntry],
+    out: &mut [u8],
+    session: Option<u64>,
+) -> Result<usize, TelemetryError> {
     if entries.len() > MAX_ENTRIES_PER_DATAGRAM {
         return Err(TelemetryError::TooManyEntries(entries.len()));
     }
-    let needed = datagram_len(entries.len());
+    let header_len = if session.is_some() {
+        HEADER_LEN_V2
+    } else {
+        HEADER_LEN
+    };
+    let needed = header_len + entries.len() * ENTRY_LEN;
     if out.len() < needed {
         return Err(TelemetryError::BufferTooSmall {
             needed,
@@ -167,14 +210,19 @@ pub fn encode_datagram(
         });
     }
     out[0..4].copy_from_slice(&MAGIC);
-    out[4] = VERSION;
+    out[4] = if let Some(id) = session {
+        out[HEADER_LEN..HEADER_LEN_V2].copy_from_slice(&id.to_le_bytes());
+        VERSION_V2
+    } else {
+        VERSION
+    };
     out[5] = flags;
     // Lossless: entries.len() <= 180.
     out[6..8].copy_from_slice(&(entries.len() as u16).to_le_bytes());
     out[8..16].copy_from_slice(&tick.to_le_bytes());
     for (e, chunk) in entries
         .iter()
-        .zip(out[HEADER_LEN..needed].chunks_exact_mut(ENTRY_LEN))
+        .zip(out[header_len..needed].chunks_exact_mut(ENTRY_LEN))
     {
         chunk[0] = e.kind as u8;
         chunk[1] = 0;
@@ -189,14 +237,41 @@ pub fn encode_datagram(
 pub fn decode_datagram(
     bytes: &[u8],
 ) -> Result<(TelemetryHeader, ArrayVec<TelemetryEntry, 180>), TelemetryError> {
+    decode(bytes, VERSION, HEADER_LEN)
+}
+
+/// Decode a v2 datagram. A v1 packet is never silently promoted to v2.
+pub fn decode_datagram_v2(
+    bytes: &[u8],
+) -> Result<(SessionHeader, ArrayVec<TelemetryEntry, 180>), TelemetryError> {
+    let (header, entries) = decode(bytes, VERSION_V2, HEADER_LEN_V2)?;
+    let mut id = [0; 8];
+    id.copy_from_slice(&bytes[HEADER_LEN..HEADER_LEN_V2]);
+    Ok((
+        SessionHeader {
+            header,
+            session_id: u64::from_le_bytes(id),
+        },
+        entries,
+    ))
+}
+
+fn decode(
+    bytes: &[u8],
+    version: u8,
+    header_len: usize,
+) -> Result<(TelemetryHeader, ArrayVec<TelemetryEntry, 180>), TelemetryError> {
     if bytes.len() < HEADER_LEN {
         return Err(TelemetryError::Truncated(bytes.len()));
     }
     if bytes[0..4] != MAGIC {
         return Err(TelemetryError::BadMagic);
     }
-    if bytes[4] != VERSION {
+    if bytes[4] != version {
         return Err(TelemetryError::BadVersion(bytes[4]));
+    }
+    if bytes.len() < header_len {
+        return Err(TelemetryError::Truncated(bytes.len()));
     }
     let flags = bytes[5];
     let entry_count = u16::from_le_bytes([bytes[6], bytes[7]]);
@@ -207,7 +282,7 @@ pub fn decode_datagram(
     if count > MAX_ENTRIES_PER_DATAGRAM {
         return Err(TelemetryError::TooManyEntries(count));
     }
-    let expected = datagram_len(count);
+    let expected = header_len + count * ENTRY_LEN;
     if bytes.len() != expected {
         return Err(TelemetryError::BadLength {
             expected,
@@ -215,7 +290,7 @@ pub fn decode_datagram(
         });
     }
     let mut entries = ArrayVec::new();
-    for chunk in bytes[HEADER_LEN..].chunks_exact(ENTRY_LEN) {
+    for chunk in bytes[header_len..].chunks_exact(ENTRY_LEN) {
         let kind = TelemetryKind::try_from(chunk[0])?;
         let id = u16::from_le_bytes([chunk[2], chunk[3]]);
         let value = f32::from_le_bytes([chunk[4], chunk[5], chunk[6], chunk[7]]);
@@ -266,6 +341,48 @@ pub fn for_each_datagram(
 mod tests {
     use super::*;
     use proptest::prelude::*;
+
+    #[test]
+    fn v2_session_header_and_bounds() {
+        let id = 0x0807060504030201;
+        let entry = TelemetryEntry {
+            kind: TelemetryKind::Lamp,
+            id: 3,
+            value: 0.5,
+        };
+        let entries = [entry; MAX_ENTRIES_PER_DATAGRAM];
+        let mut data = [0; MAX_DATAGRAM_LEN_V2];
+        let len = encode_datagram_v2(id, 9, FLAG_FULL_STATE, &entries, &mut data).unwrap();
+        assert_eq!(len, 1464);
+        assert_eq!(&data[..8], b"PNTL\x02\x01\xb4\x00");
+        assert_eq!(&data[16..24], &[1, 2, 3, 4, 5, 6, 7, 8]);
+        let (h, list) = decode_datagram_v2(&data).unwrap();
+        assert_eq!(h.session_id, id);
+        assert_eq!(h.header.tick, 9);
+        assert!(h.header.is_full_state());
+        assert_eq!(list.as_slice(), entries);
+        assert_eq!(decode_datagram(&data), Err(TelemetryError::BadVersion(2)));
+        assert!(encode_datagram_v2(id, 9, 0, &entries, &mut data[..len - 1]).is_err());
+        for i in 0..len {
+            assert!(decode_datagram_v2(&data[..i]).is_err());
+        }
+        data[24] = 99;
+        assert_eq!(decode_datagram_v2(&data), Err(TelemetryError::BadKind(99)));
+        data[4] = 1;
+        assert_eq!(
+            decode_datagram_v2(&data),
+            Err(TelemetryError::BadVersion(1))
+        );
+    }
+
+    proptest! {
+        #[test]
+        fn v2_decode_arbitrary_bytes(bytes in proptest::collection::vec(any::<u8>(),0..=MAX_DATAGRAM_LEN_V2+16)) {
+            if let Ok((header,entries))=decode_datagram_v2(&bytes) {
+                prop_assert_eq!(header.header.entry_count as usize,entries.len());
+            }
+        }
+    }
 
     fn kind_strategy() -> impl Strategy<Value = TelemetryKind> {
         (0u8..6).prop_map(|k| TelemetryKind::try_from(k).unwrap())

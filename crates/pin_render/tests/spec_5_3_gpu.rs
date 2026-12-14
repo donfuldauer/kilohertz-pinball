@@ -177,6 +177,7 @@ impl Target {
     fn new(ctx: &GpuContext, w: u32, h: u32, fill: [u8; 4]) -> Target {
         assert_eq!(w % 64, 0);
         let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("spec_5_3 target"),
             size: wgpu::Extent3d {
                 width: w,

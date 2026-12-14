@@ -13,8 +13,9 @@ mod common;
 use common::*;
 use glam::DVec3;
 use pin_core::fmath::{max_f64, min_f64};
+use pin_core::schema::parts::PartKind;
 use pin_core::schema::table::SplineKind;
-use pin_tablegen::parts::{MAX_PART_VERTICES, wire_model};
+use pin_tablegen::parts::{MAX_PART_VERTICES, WireStyle, wire_model};
 
 /// The ball-free side of the front edge: every vertex of the apron and the
 /// trough cover lies at `y < 0` (the floor starts at `y = 0`).
@@ -43,6 +44,10 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
         let (l, t) = shipped(name);
         let g = gen_ok(&l, &t);
         let scene = scene_of(&g.glb, name);
+        let parts = g
+            .table
+            .resolve_parts(&g.table.part_library().unwrap())
+            .unwrap();
         for def in g
             .table
             .splines
@@ -65,8 +70,25 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
                     })
                     .collect()
             });
-            let sides = 8;
+            // Group complete rings. Averaging eight vertices of a 16-sided
+            // tube measures the centre of a semicircle instead of the rail.
+            let wire = parts.iter().find(|p| {
+                p.kind == PartKind::Wireform
+                    && p.bind
+                        .as_deref()
+                        .is_some_and(|b| b.strip_prefix("splines:").unwrap_or(b) == def.id)
+            });
+            let style = WireStyle::of(&def.id, wire).unwrap();
+            let sides = style.tube_sides;
+            let radius = style.tube_radius;
+            assert!(radius <= 1.5e-3);
+            assert_eq!(
+                m.positions.len() % (2 * sides),
+                0,
+                "{name}: {node} incomplete ring"
+            );
             let rings = m.positions.len() / (2 * sides);
+            assert!(rings >= 2, "{name}: {node} missing rail segments");
             let pt = |p: [f32; 3]| DVec3::from_array(p.map(f64::from));
             let mut worst = 0.0f64;
             let mut far = 0.0f64;
@@ -81,7 +103,23 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
                             / sides as f64
                     })
                     .collect();
+                // Check the reverse direction too. Every sampled physical
+                // contact must lie inside the tube, even on its polygon's
+                // flat side and between consecutive rings.
+                let apothem = radius * libm::cos(std::f64::consts::PI / sides as f64);
+                for &contact in line {
+                    let d = polyline_distance(&centres, contact);
+                    assert!(d < apothem, "{name}: {node} exposed contact on rail {rail}");
+                    worst = max_f64(worst, d);
+                }
                 for (i, c) in centres.iter().enumerate() {
+                    let start = (rail * rings + i) * sides;
+                    for &p in &m.positions[start..start + sides] {
+                        assert!(
+                            (pt(p).distance(*c) - radius).abs() < 1.0e-6,
+                            "{name}: {node} rail {rail}, ring {i} violates tube radius"
+                        );
+                    }
                     worst = max_f64(worst, polyline_distance(line, *c));
                     if i + 1 < centres.len() {
                         worst =
@@ -101,14 +139,15 @@ fn req_vis_001_shipped_kit3_drawings_agree_with_the_physics() {
                 .sum();
             eprintln!(
                 "{name}: `{node}` max centre-line deviation {:.4} mm, max vertex distance {:.4} mm \
-                 (tube 1.5 mm), {} vertices ({} rings × 2 rails × {sides} sides), layer {}",
+                 (tube {:.2} mm), {} vertices ({} rings × 2 rails × {sides} sides), layer {}",
                 worst * 1.0e3,
                 far * 1.0e3,
+                radius * 1.0e3,
                 m.positions.len(),
                 rings,
                 m.extras.collision_layer.unwrap_or(0)
             );
-            if worst > 0.5e-3 || far > 1.5e-3 + 0.5e-3 || owned > MAX_PART_VERTICES {
+            if worst > 0.5e-3 || far > radius + 0.5e-3 || owned > MAX_PART_VERTICES {
                 bad.push(format!("{name}: `{node}` {worst} {far} {owned}"));
             }
             if m.extras.collider || m.extras.collision_layer != Some(def.layer) {

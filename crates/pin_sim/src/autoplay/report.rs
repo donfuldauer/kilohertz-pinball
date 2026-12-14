@@ -245,9 +245,9 @@ pub struct ModeCount {
 /// Why a game ended.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum GameEnd {
-    /// No ball on the table for the configured idle time after play began.
+    /// Idle after play, or a final drain confirmed by the rules at the limit.
     GameOver,
-    /// The game reached `max_game_ticks`.
+    /// The game reached `max_game_ticks` without confirmed completion.
     MaxTicks,
     /// Every ball on the table was reported stuck.
     Stuck,
@@ -285,6 +285,60 @@ pub struct GameSummary {
     pub score: Option<i64>,
     /// Balls that left the table during the game.
     pub balls: u32,
+}
+
+/// Original short-run limit and the common prefix for longer A2 games.
+pub const CHECKPOINT_TICK: u64 = 600_000;
+
+/// Idle window of the standard A2 harness after the last drain.
+pub(super) const DEFAULT_IDLE_TICKS: u64 = 5_000;
+
+/// Evidence from one uninterrupted game whose selected cap allowed the
+/// monitor to observe play beyond [`CHECKPOINT_TICK`]. No game is restarted.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct Continuation {
+    /// Zero-based index in the soak.
+    pub game: u32,
+    /// Last tick of the short-run prefix.
+    pub checkpoint_tick: u64,
+    /// Simulation hash after that tick.
+    pub checkpoint_hash: u64,
+    /// Actual trough drains through that tick, including multiball drains.
+    pub prior_drains: u64,
+    /// Longest individual lifetime, including censored observations.
+    pub max_ball_ms: u64,
+    /// Last executed tick of the full game.
+    pub end_tick: u64,
+    /// Simulation hash after the last tick.
+    pub end_hash: u64,
+}
+
+/// A2 evidence must cover every long game exactly once in game order.
+/// A separate short replay checks the recorded prefix hash. This does not
+/// change the caller's tick cap, monitor findings or ordinary soak verdict.
+#[must_use]
+pub fn continuations_valid(games: &[GameSummary], continuations: &[Continuation]) -> bool {
+    let mut evidence = continuations.iter();
+    for g in games.iter().filter(|g| g.ticks > CHECKPOINT_TICK) {
+        let Some(c) = evidence.next() else {
+            return false;
+        };
+        if c.game != g.game
+            || c.checkpoint_tick != CHECKPOINT_TICK
+            || !(1..=u64::from(g.balls)).contains(&c.prior_drains)
+            // All balls already drained means only the existing idle
+            // confirmation window may extend beyond the checkpoint.
+            || (c.prior_drains==u64::from(g.balls) && g.ticks>CHECKPOINT_TICK+DEFAULT_IDLE_TICKS)
+            || !(1..CHECKPOINT_TICK).contains(&c.max_ball_ms)
+            || g.end != GameEnd::GameOver
+            || g.ticks > 2 * CHECKPOINT_TICK
+            || c.end_tick != g.ticks
+            || c.end_hash != g.state_hash
+        {
+            return false;
+        }
+    }
+    evidence.next().is_none()
 }
 
 /// Simulation counters summed over all games.
@@ -396,6 +450,8 @@ pub struct SoakReport {
     pub bot: BotStats,
     /// Per-game summaries, in game order.
     pub game_list: Vec<GameSummary>,
+    /// One record per game crossing the short-run checkpoint.
+    pub continuations: Vec<Continuation>,
     /// Wall-clock measurements.
     pub timing: Timing,
 }
@@ -560,6 +616,57 @@ fn list<T>(items: &[T], indent: &str, f: impl Fn(&T) -> String) -> String {
 }
 
 impl SoakReport {
+    /// A2 requires natural completion with a physical drain for every
+    /// sample, including those from games spanning the checkpoint.
+    #[must_use]
+    pub fn continuations_valid(&self) -> bool {
+        self.continuations_valid_with_limit(super::monitor::DEFAULT_ENDLESS_BALL_TICKS)
+    }
+
+    /// Apply the same checks to a soak with a non-default
+    /// [`endless_ball_ticks`](super::SoakConfig::endless_ball_ticks).
+    #[must_use]
+    pub fn continuations_valid_with_limit(&self, endless_ball_ticks: u64) -> bool {
+        let measured_ticks = if self.timing.measured {
+            self.game_list
+                .iter()
+                .try_fold(0_u64, |sum, g| sum.checked_add(g.ticks))
+        } else {
+            Some(0)
+        };
+        self.game_list.len() == self.games as usize
+            && measured_ticks == Some(self.timing.ticks_measured)
+            && self.game_list.iter().enumerate().all(|(i, g)| {
+                g.game as usize == i
+                    && g.end == GameEnd::GameOver
+                    && (1..=self.max_game_ticks).contains(&g.ticks)
+                    && g.balls > 0
+            })
+            && self.ball_time_censored == 0
+            && self.counters.balls_escaped == 0
+            && self.counters.balls_drained == self.ball_time_ms.count
+            && self.ball_time_ms.count
+                == self
+                    .game_list
+                    .iter()
+                    .map(|g| u64::from(g.balls))
+                    .sum::<u64>()
+            && (1..CHECKPOINT_TICK as i64).contains(&self.ball_time_ms.max)
+            && continuations_valid(&self.game_list, &self.continuations)
+            && self.continuations.iter().all(|c| {
+                // The lifetime includes the drain tick. At that observation
+                // the handle has already vanished, so the last age checked
+                // by GameMonitor::observe_endless was one tick shorter.
+                let exceeded = c.max_ball_ms.saturating_sub(1) > endless_ball_ticks;
+                let reported = self
+                    .findings
+                    .iter()
+                    .any(|f| f.kind == FindingKind::LongBall && f.game == c.game);
+                (self.ball_time_ms.min..=self.ball_time_ms.max).contains(&(c.max_ball_ms as i64))
+                    && exceeded == reported
+            })
+    }
+
     /// Findings that fail the soak by their kind.
     pub fn failing_findings(&self) -> impl Iterator<Item = &Finding> {
         self.findings.iter().filter(|f| f.kind.fails_soak())
@@ -827,6 +934,22 @@ impl SoakReport {
             b.nudges,
             b.starts
         );
+        if !self.continuations.is_empty() {
+            let _ = writeln!(
+                o,
+                "  \"continuations\": {},",
+                list(&self.continuations, "  ", |c| format!(
+                    "{{\"game\": {}, \"checkpoint_tick\": {}, \"checkpoint_hash\": {}, \"prior_drains\": {}, \"max_ball_ms\": {}, \"end_tick\": {}, \"end_hash\": {}}}",
+                    c.game,
+                    c.checkpoint_tick,
+                    hex(c.checkpoint_hash),
+                    c.prior_drains,
+                    c.max_ball_ms,
+                    c.end_tick,
+                    hex(c.end_hash)
+                ))
+            );
+        }
         let _ = write!(
             o,
             "  \"games\": {}",
@@ -1018,6 +1141,25 @@ impl SoakReport {
             ("bot starts", b.starts),
         ] {
             let _ = writeln!(o, "| {n} | {v} |");
+        }
+        if !self.continuations.is_empty() {
+            let _ = writeln!(
+                o,
+                "\n## Games crossing the checkpoint\n\n| game | checkpoint tick | checkpoint hash | prior drains | longest ball (ms) | final tick | final hash |\n|---|---|---|---|---|---|---|"
+            );
+            for c in &self.continuations {
+                let _ = writeln!(
+                    o,
+                    "| {} | {} | {:016x} | {} | {} | {} | {:016x} |",
+                    c.game,
+                    c.checkpoint_tick,
+                    c.checkpoint_hash,
+                    c.prior_drains,
+                    c.max_ball_ms,
+                    c.end_tick,
+                    c.end_hash
+                );
+            }
         }
         let _ = writeln!(o, "\n## Games\n");
         let _ = writeln!(

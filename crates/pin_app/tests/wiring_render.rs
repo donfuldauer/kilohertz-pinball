@@ -511,6 +511,7 @@ fn presenter_copy_and_blit_reproduce_the_offscreen_frame() {
 
         for path in [CopyPath::CopyDst, CopyPath::Blit] {
             let dst = ctx.device().create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("stand-in swap-chain image"),
                 size: wgpu::Extent3d {
                     width: w,
@@ -654,6 +655,7 @@ fn apex_bundle_dir() -> std::path::PathBuf {
         seed: 0,
     };
     pin_assetgen::generate_kit(&meta, &dir).expect("apex placeholder kit");
+    pin_assetgen::media::write_scene_media(&base, &dir).expect("apex display media");
     dir
 }
 
@@ -739,6 +741,7 @@ fn req_vis_001_apex_circuit_player_view_renders_single_winding_walls_from_both_s
         let mut frame = FrameDesc::new(&cam, &lights, &draws);
         frame.environment = Environment::STUDIO;
         let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("apex player view"),
             size: wgpu::Extent3d {
                 width: w,

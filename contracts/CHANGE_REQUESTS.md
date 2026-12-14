@@ -257,3 +257,76 @@ unchanged):
 - **Why:** REQ-VIS-001 lists stand-up targets among the mechanisms that have a collider and a visual, but the schema has no collider owner for one (a `[[switches]]` of kind `target` is a sensor with no collider; DECISIONS "#106 — Stand-up targets are not drawn"). A new `MechKind` is the smallest owner (DECISIONS "#282 — standup_target is a mech kind reusing the drop_target size defaults").
 - **Affected crates:** pin_core (`schema/table.rs`, `schema/parts.rs` and its kind-table test), pin_physics (`src/mech/spec.rs` `resolve`), pin_tablegen (`src/parts/mechs/mod.rs` `moving_parts`, `static_details`, `contact_parts`, `resolve_mech`; the test helper `tests/mech_kit_common.rs` `kind_parts`). `cargo check --workspace --all-targets` is otherwise clean (pin_sim's `load/mod.rs` match has a catch-all arm and needs no change; pin_app lists kinds in an array, no exhaustive match; its SDL3 build script cannot configure in the agent environment, checked by grep).
 - **Workaround meanwhile:** none; the change lands first in its own commit.
+
+### CR-018 — Height of a cabinet point with body roll
+- **Requested by** #217 / KP-103 (task executor).
+- **Status** Pending integration in the isolated contract commit for #217 with its affected callers.
+- **Kind** Breaking. Both public functions gain a leading cabinet-frame x coordinate in millimetres.
+- **Items** `CabinetGeometry::body_bottom_height_mm(x, y)` and `CabinetGeometry::floor_height_mm(x, y, z)` in `pin_core::schema::cabinet`.
+- **Change** Evaluate the body-bottom plane through the mean leg contact point with the longitudinal and lateral slopes from REQ-CAB-008. Keep the old longitudinal arithmetic when roll is zero.
+- **Reason** REQ-BUILD-002 now specifies the mean plane even with four independent, non-coplanar levelers. A y-only function cannot locate controls or cabinet corners on it.
+- **Callers** `pin_core`, `pin_tablegen`, `pin_app` and their dimensional checks migrate together. No schema field, units, serialized data or attitude calculation changes.
+- **Workaround meanwhile** Existing code remains correct for unrolled presets.
+
+### CR-019 — opt-in telemetry session identity (#12)
+
+- Requested by the telemetry reconnect investigation for #12.
+- Status pending, in the contract-only commit preceding the app changes.
+- Kind additive APIs with a separately versioned, incompatible v2 datagram.
+- Items include pin_core/src/telemetry.rs and docs/TELEMETRY_PROTOCOL.md §9.
+- V1 remains the default with its original header, codec, limits and validation.
+  V2 extends the header by an ordered little-endian u64 session id.
+- A real v1 encoder emitted identical bytes for a delayed old full-state
+  lamp chunk and a restart at tick zero. After tick 1000 this causes a
+  stale lamp rollback. The listener needs an explicit generation.
+- Consumers include pin_audio, pin_app and tools/dof_bridge.
+- Existing installations keep v1 until the listener supports v2.
+
+### CR-020 — Flipper calibration on the reference physics profile
+
+- **Requested by** #277 / KP-128 for REQ-FEEL-001.
+- **Status** Open for the combined integration in #458. The owner authorized one PR covering the remaining work. CR-018 and CR-019 are integrated in 396c860c and 862a2a05 with callers on the same branch.
+- **Kind** Breaking for trajectory fixtures. All previous TOML keys, limits, units and schema versions remain valid. Explicit parameter values are preserved.
+- **Items** `physics_defaults.toml` and the corresponding `pin_core` default-value checks. Inertia becomes 0.000102 kg·m², power 3.0 N·m, return 0.05 N·m and rise time 10.2 ms.
+- **Rationale** The stroke and cradle measurements in DECISIONS.md for #277 depend on the calibrated profile and the position-dependent pull. Either change alone would require a separate set of short-lived replay baselines.
+- **Callers** Physics, simulation, desktop, web and their trajectory fixtures use the same profile. Existing recordings requiring exact former trajectories need the prior engine build.
+- **Verification** Independent desktop and browser self-tests measured the same new 10,000-tick state hash. The table illustration change in `pin_core/tests/kp010_tables.rs` only updates artwork assertions and leaves the schema intact.
+
+### CR-021 — Optional driven playfield discs (#461)
+
+- **Status** Staged for the owner-authorized combined delivery in #458, isolated contract commit.
+- **Kind** Additive. Optional `motors.toml` (SPEC A.3b) adds a schema without changing existing manifests or snapshot layouts.
+- **Items** `pin_core::schema::motors::{MOTORS_FILE, MotorManifest, Disc}`. Coil-controlled angular speed and spin-up time. File lengths are mm. Runtime length, angle and speed use SI.
+- **Callers** Asset validation resolves coil names, the solver presents powered contact surfaces, and the renderer reads poses from unused dynamic mesh slots after ordinary mechs. Absence adds no slots.
+- **Verification** Round-trip v1, invalid count, bounds and free-slot limits. Verify opposite rotation, stopped and airborne contacts and unchanged legacy replay.
+
+### CR-022 — Four-sided indexing target (#461)
+
+- **Status** Staged for the owner-authorized combined delivery in #458, isolated contract commit.
+- **Kind** Additive. A second optional array in CR-021 specifies the square body, its drive and one switch per face.
+- **Items** `pin_core::schema::motors::IndexedTarget`, SPEC A.3b. The coil advances by one quarter turn on a rising edge. No new host import or event type.
+- **Callers** Asset validation, kinematic collision, script switch edges and rendering share manifest order. Target poses follow the discs in the same slot budget.
+- **Verification** Check width, height, timing, single ownership of switches, visible and physical angle agreement, detent order and wraparound.
+
+### CR-023 — Recessed playfield and longitudinal slope
+
+- **Requested by** #461 / KP-198 for REQ-TBL-005. Open for combined integration.
+- **Classification** Additive optional on-disk keys in Appendix A.3. Existing v1 files parse and serialize identically. The Rust struct literal change is source-breaking for direct constructors. This contract batch updates each such caller with the legacy defaults.
+- **Items** `pin_core::schema::layout::Deck` gains `slope_y` (vertical mm per longitudinal mm, default 0) and `window` (default false). Both defaults are omitted on serialization. An explicit window identifies a rectangular lower deck on its own collision layer. Its `z` is the surface elevation in mm at the outline's smallest y. Height at y is `z + slope_y * (y - min_y)`.
+- **Rationale** A transparent aperture reveals the same physical ball on a surface pitched in the opposite direction. Orienting geometry rather than reversing gravity preserves normal play on every other surface.
+- **Consumers** Table generator and clearance, renderer, layer validation, native and web table loaders. Keep legacy decks level, above the main playfield, with the existing validation limits. The generator checks the window and travel envelope.
+- **Verification** Round-trip a legacy deck with no new keys and an opted-in sloped deck. Exercise surface heights, clearance and rolling direction on generated geometry.
+
+### Integration record for CR-018 through CR-023
+
+The owner authorized combined delivery through #458. The contract changes and dependent
+callers are isolated in commits within this branch. The final merge and checks govern
+acceptance of these requests.
+
+| Request | Contract evidence |
+|---|---|
+| CR-018 | 396c860c, cabinet point with body roll |
+| CR-019 | 862a2a05, optional session identity for telemetry |
+| CR-020 | c29e00c4 and baf5f9e7, measured flipper defaults and corresponding expectation |
+| CR-021 and CR-022 | a8369501, optional motor schema. ca30fb09 includes the public `MotorManifest::check()` validation wrapper and the physics and simulation consumers. |
+| CR-023 | d3bad1b6, signed deck pitch and window, with 579b2011 for direct Rust literals |

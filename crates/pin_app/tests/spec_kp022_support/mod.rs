@@ -44,7 +44,7 @@ const GREYBOX_COPIED: [&str; 8] = [
 ];
 
 /// Files copied unchanged into the Apex Circuit bundle (as its `build.sh`).
-const APEX_COPIED: [&str; 15] = [
+const APEX_COPIED: [&str; 17] = [
     "rules.lua",
     "backglass.toml",
     "layout.toml",
@@ -60,6 +60,8 @@ const APEX_COPIED: [&str; 15] = [
     "display/scene_skill_shot.toml",
     "display/scene_firewall_save.toml",
     "display/scene_apex_jackpot.toml",
+    "display/scene_extra_ball.toml",
+    "display/scene_ball_saved.toml",
 ];
 
 /// Two grey-box `[[inserts]]` (lamps `powerball_lamp` and `backglass_logo`),
@@ -122,6 +124,7 @@ pub fn build_bundle(
         seed: 0,
     };
     generate_kit(&meta, out_dir).expect("placeholder kit");
+    pin_assetgen::media::write_scene_media(&base, out_dir).expect("display media");
 }
 
 /// The `[[lamps]]` entry with `id` (panics when absent).

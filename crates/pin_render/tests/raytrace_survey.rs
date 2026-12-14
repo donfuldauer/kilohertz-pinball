@@ -2,7 +2,7 @@
 //! `Features::EXPERIMENTAL_RAY_QUERY` on the pinned wgpu (gpu-tests; prints
 //! one line per adapter, skips with a note when there is none unless
 //! `PIN_REQUIRE_GPU=1`). The result is recorded in the `raytrace` module
-//! docs and DECISIONS "5.4 — ray-query support on wgpu 30.0.1".
+//! docs and DECISIONS "5.4 — ray-query support on wgpu 31.0.0".
 #![cfg(feature = "gpu-tests")]
 
 use pin_render::gpu::{create_instance, require_gpu, wgpu};
@@ -10,7 +10,7 @@ use pin_render::raytrace::{RAY_QUERY_FEATURE, WGPU_VERSION, adapter_supports_ray
 
 #[test]
 fn raytrace_survey_ray_query_support_per_backend() {
-    assert_eq!(WGPU_VERSION, "30.0.1");
+    assert_eq!(WGPU_VERSION, "31.0.0");
     let mut seen = 0;
     for (name, backend) in [
         ("vulkan", wgpu::Backends::VULKAN),

@@ -32,6 +32,19 @@ class CfgTestTextTest(unittest.TestCase):
         p.write_text(text, encoding="utf-8")
         return rc.ids_in_test_code(p)
 
+    def test_browser_and_server_modules_count_without_production_or_dependencies(self):
+        root = self.src.parent
+        for path, n in (("crates/a/tests/browser/player.cjs", 1), ("crates/a/tests/browser/probe.js", 2),
+                        ("crates/a/www/loader.test.mjs", 3), ("scripts/web/tests/serve.test.cjs", 4),
+                        ("scripts/gate_a3/test_gate.py", 5), ("scripts/web/serve.cjs", 6),
+                        ("crates/a/www/main.js", 7), ("crates/a/tests/node_modules/a/test.js", 8),
+                        ("scripts/target/tests/generated.js", 9)):
+            p = root / path
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(f"// REQ-EXAMPLE-{n:03}", encoding="utf-8")
+        self.assertEqual(rc.ids_in_tree(root / folder for folder in rc.DEFAULT_TEST_ROOTS),
+                         {f"REQ-EXAMPLE-{n:03}" for n in range(1, 6)})
+
     def test_text_after_closing_brace_is_production(self):
         text = '#[cfg(test)] mod tests { /* REQ-AAA-001 */ } const NOTE: &str = "REQ-AAA-002";\n'
         self.assertEqual(self.ids(text), {"REQ-AAA-001"})

@@ -53,7 +53,7 @@ fn check_bundle(dir: &'static std::path::Path) -> Vec<MaterialKind> {
         .iter()
         .filter(|m| !m.positions.is_empty() && m.indices.len() >= 3)
         .collect();
-    assert_eq!(drawn.len(), v.meshes.len());
+    support::check_greybox_apron(&v, drawn.len());
     let mut kinds = Vec::new();
     for (m, vm) in drawn.iter().zip(&v.meshes) {
         assert_eq!(m.name, vm.name);

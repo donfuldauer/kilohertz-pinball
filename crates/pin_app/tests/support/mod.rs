@@ -39,7 +39,7 @@ fn parse_hex(c: &str) -> [u8; 3] {
 /// Builds the grey-box bundle into `out_dir` (what `tables/greybox/build.sh`
 /// does): `pin_tablegen` generates `playfield.glb` and the merged
 /// `table.toml` from `layout.toml` + `table.toml`, the rules, backglass,
-/// layout, glass and display scenes are copied, and the 4.6 placeholder kit
+/// layout, glass, optional cabinet and display scenes are copied, and the 4.6 placeholder kit
 /// (`pin_assetgen::generate_kit_for_layout`) adds the sounds, fonts and backglass art.
 pub fn build_greybox_bundle(out_dir: &Path) {
     build_greybox_bundle_with_layout_extra(out_dir, "");
@@ -49,7 +49,11 @@ pub fn build_greybox_bundle(out_dir: &Path) {
 /// `pin_tablegen` generates the glTF from (the copied `layout.toml` stays the
 /// grey box's: the extra only adds visual elements such as `[[inserts]]`).
 pub fn build_greybox_bundle_with_layout_extra(out_dir: &Path, layout_extra: &str) {
-    let src = greybox_src();
+    build_greybox_from(&greybox_src(), out_dir, layout_extra);
+}
+
+/// Build from private source fixtures without changing the checked-in table.
+pub fn build_greybox_from(src: &Path, out_dir: &Path, layout_extra: &str) {
     let mut layout_text = std::fs::read_to_string(src.join("layout.toml")).expect("layout.toml");
     layout_text.push('\n');
     layout_text.push_str(layout_extra);
@@ -63,6 +67,10 @@ pub fn build_greybox_bundle_with_layout_extra(out_dir: &Path, layout_extra: &str
         let to = out_dir.join(f);
         std::fs::create_dir_all(to.parent().unwrap()).unwrap();
         std::fs::copy(src.join(f), &to).unwrap_or_else(|e| panic!("copy {f}: {e}"));
+    }
+    let cabinet = src.join("cabinet.toml");
+    if cabinet.try_exists().expect("check cabinet.toml") {
+        std::fs::copy(cabinet, out_dir.join("cabinet.toml")).expect("copy cabinet.toml");
     }
     let meta = TableMeta {
         title: base.meta.name.clone(),
@@ -133,4 +141,24 @@ pub fn greybox_inserts_bundle() -> &'static Path {
         build_greybox_bundle_with_layout_extra(&d, GREYBOX_INSERTS);
         d
     })
+}
+
+/// The grey box appends the separately mounted score and instruction
+/// cards to the source GLB primitives. Keep the exact count and order of
+/// both groups under test when comparing library material mappings.
+pub fn check_greybox_apron(visuals: &pin_app::orchestrator::TableVisuals, source_count: usize) {
+    let extras = &visuals.meshes[source_count..];
+    assert_eq!(
+        extras.iter().map(|m| m.name.as_str()).collect::<Vec<_>>(),
+        [
+            "apron_clips",
+            "apron_bezel",
+            "img_apron_score",
+            "img_apron_instructions"
+        ]
+    );
+    for (i, mesh) in extras.iter().enumerate() {
+        assert!(!mesh.positions.is_empty() && mesh.indices.len() >= 3);
+        assert_eq!(mesh.is_textured(), i >= 2);
+    }
 }

@@ -376,6 +376,8 @@ fn vertical_start_is_an_error() {
 
 fn deck(layer: u8, outline: &[[f32; 2]]) -> Deck {
     Deck {
+        slope_y: 0.0,
+        window: false,
         layer,
         z: 0.1,
         outline: outline.to_vec(),

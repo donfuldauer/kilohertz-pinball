@@ -6,7 +6,7 @@
 //!   the adapter's timestamp features and nothing it lacks.
 //! * (e) GPU frame time: frames bracketed by [`GpuFrameTimer`] on that
 //!   device. With `TIMESTAMP_QUERY`, samples reach the profiler once the
-//!   readback ring drains (a bounded poll loop, no sleeps), each above 0 ns
+//!   readback ring drains (a bounded device wait, no sleeps), each above 0 ns
 //!   and below 10 s; without it, no timer, no samples, no panic. The test
 //!   prints which branch ran. Every submission of a timed frame is
 //!   bracketed by its own start/end pair (3 command buffers); a frame that
@@ -117,6 +117,18 @@ fn app_device_enables_the_adapters_timestamp_features() {
     assert_eq!(enabled & timestamp_features(), offered);
 }
 
+/// A collect call advances the timer by one frame. A tight poll loop
+/// would age a pending map past its 120-frame timeout in microseconds
+/// under contention (#265). Finish the queued work and its map callbacks
+/// before collecting once, as in the timer's own device tests.
+fn drain_readbacks(ctx: &GpuContext, timer: &mut GpuFrameTimer) {
+    pin_render::gpu::wait_for_device(ctx.device(), pin_render::gpu::READBACK_WAIT_TIMEOUT)
+        .expect("GPU frame timer readback wait");
+    timer.collect();
+    assert_eq!(timer.in_flight(), 0, "readback ring never drained");
+    assert_eq!(timer.timed_out(), 0, "a pending readback was abandoned");
+}
+
 #[test]
 fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
     let _serial = serial();
@@ -127,6 +139,7 @@ fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
     let mut r = renderer(ctx, size, false);
     let snap = FrameStateSnapshot::default();
     let target = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("timed frame"),
         size: wgpu::Extent3d {
             width: size.0,
@@ -188,17 +201,10 @@ fn gpu_frame_time_comes_from_timestamp_queries_or_not_at_all() {
             // A frame that submitted nothing is not timed.
             timer.begin_frame();
             timer.end_frame(&mut submit);
-            // Drain the ring: a bounded count of non-blocking polls.
-            let mut polls = 0u64;
-            while timer.in_flight() > 0 && polls < 50_000_000 {
-                timer.collect();
-                polls += 1;
-                std::thread::yield_now();
-            }
-            assert_eq!(timer.in_flight(), 0, "readback ring never drained");
+            drain_readbacks(ctx, &mut timer);
             let s = p.reader.snapshot();
             println!(
-                "[profiler_gpu] {} samples recorded, {} discarded, after {polls} polls: {}",
+                "[profiler_gpu] {} samples recorded, {} discarded after readback: {}",
                 timer.recorded(),
                 timer.discarded(),
                 hud_lines(&s)[2]
@@ -276,15 +282,9 @@ fn submissions_beyond_the_cap_go_untimed() {
     assert!(!timer.is_timing());
     // Outside a frame, a command buffer goes alone.
     assert_eq!(timer.bracket(empty()).len(), 1);
-    let mut polls = 0u64;
-    while timer.in_flight() > 0 && polls < 50_000_000 {
-        timer.collect();
-        polls += 1;
-        std::thread::yield_now();
-    }
-    assert_eq!(timer.in_flight(), 0, "readback ring never drained");
+    drain_readbacks(ctx, &mut timer);
     println!(
-        "[profiler_gpu] cap {cap}: {} recorded, {} discarded after {polls} polls",
+        "[profiler_gpu] cap {cap}: {} recorded, {} discarded after readback",
         timer.recorded(),
         timer.discarded()
     );

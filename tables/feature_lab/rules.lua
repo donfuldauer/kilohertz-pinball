@@ -6,9 +6,15 @@
 -- Game flow (as the grey-box): attract -> START -> a 3-ball game -> game
 -- over -> attract 4 s later. The player's ball is served into the shooter
 -- lane (dispenser `feed`). A ball ends when the last ball in play has
--- drained through a trough switch (main trough_1 / trough_2, or the XL
+-- drained through a trough switch (centre or outlane troughs, or the XL
 -- area's xl_trough): extra balls (XL, Glo-Ball, comparison balls) never
 -- end the player's ball by themselves.
+--
+-- The first outlane drain within five seconds of launch is saved once
+-- per ball. Each award banks 10 bonus points per full 100 points.
+-- Two made orbits earn one extra ball per game. A winning match on the
+-- tens digit awards a replay. During NEW RECORD, ACTION edits the stored
+-- two-digit player ID until the display returns to attract.
 --
 -- Mode selector `mode_sel` (0..4, persist key): advances by one (mod 5) at
 -- the start of every ball and on every ACTION press during a game. It is
@@ -111,6 +117,11 @@ local cmp_phase, cmp_which, cmp_deadline, cmp_hold_until, cmp_off = 0, 0, -1, -1
 -- The player's ball served into the shooter lane has not been plunged yet
 -- (it may still be rolling down to the plunger tip).
 local lane_ball = false
+local save_end, saved, outlane = -1, false, false
+local orbits, extra, bonus = 0, false, 0
+local record, player_id, replays = false, 0, 0
+local arrows, gi = {}, {}
+local key_bonus, key_player, key_replays
 
 local sw, coil, scene, snd = {}, {}, {}, {}
 local shot_a, shot_b, shot_win = {}, {}, {}
@@ -128,7 +139,8 @@ local function bind_ids()
   sw.start, sw.launch, sw.action = s.start, s.launch, s.action
   sw.trough_1, sw.trough_2, sw.xl_trough = s.trough_1, s.trough_2, s.xl_trough
   sw.b1, sw.b2, sw.b3 = s.bumper_1_ring, s.bumper_2_ring, s.bumper_3_ring
-  sw.sl = s.sling_left_sw
+  sw.sl, sw.sr = s.sling_left_sw, s.sling_right_sw
+  sw.out_l, sw.out_r = s.outlane_left, s.outlane_right
   sw.orbit_entry, sw.orbit_top = s.orbit_entry, s.orbit_top
   sw.vuk_lane, sw.bb_vuk = s.vuk_lane, s.bb_vuk_sw
   sw.magnet = s.magnet_opto
@@ -143,7 +155,7 @@ local function bind_ids()
   shot_a[5], shot_b[5], shot_win[5] = s.bumper_2_ring, s.bumper_3_ring, 5000
   local c = pinball.coil
   coil.b1, coil.b2, coil.b3 = c.bumper_1_coil, c.bumper_2_coil, c.bumper_3_coil
-  coil.sl = c.sling_left_coil
+  coil.sl, coil.sr = c.sling_left_coil, c.sling_right_coil
   coil.vuk, coil.plunger = c.bb_vuk_coil, c.plunger_coil
   coil.gate = c.lane_gate_coil
   local sc = pinball.scene
@@ -153,6 +165,16 @@ local function bind_ids()
     sc.scene_banana_shots, sc.scene_backbox_play, sc.scene_xl_ball,
     sc.scene_magnet_compare, sc.scene_glo_ball
   snd.bumper, snd.sling = pinball.sound.sfx_bumper, pinball.sound.sfx_sling
+  snd.shot, snd.launch = pinball.sound.sfx_spinner, pinball.sound.sfx_launch
+  snd.saved, snd.extra = pinball.sound.callout_ball_saved, pinball.sound.callout_extra_ball
+  snd.mode, snd.match = pinball.sound.callout_mode_start, pinball.sound.callout_replay
+  snd.high, snd.drain = pinball.sound.callout_high_score, pinball.sound.sfx_drain
+  scene.saved, scene.extra, scene.bonus = sc.scene_saved, sc.scene_extra, sc.scene_bonus
+  scene.high, scene.match = sc.scene_high, sc.scene_match
+  local l = pinball.lamp
+  arrows[1], arrows[2], arrows[3], arrows[4], arrows[5] = l.orbit, l.vuk, l.pops, l.magnet, l.skill
+  gi[1], gi[2], gi[3], gi[4], gi[5], gi[6] =
+    l.gi_sling_left, l.gi_sling_right, l.gi_apron_left, l.gi_apron_right, l.gi_orbit, l.gi_vuk
   local d = pinball.dispenser
   disp.feed, disp.magnet, disp.xl, disp.glo = d.feed, d.magnet_feed, d.xl_feed, d.glo_feed
   local pr = pinball.profile
@@ -161,6 +183,7 @@ local function bind_ids()
   mag = pinball.magnet.hold_magnet
   lamp_mode = pinball.lamp.mode_lamp
   local p = pinball.persist_key
+  key_bonus, key_player, key_replays = p.last_bonus, p.player_id, p.replays
   k_games, k_high, k_ball, k_state, k_sel = p.games_played, p.high_score, p.ball, p.game_state, p.mode_sel
   k_cmp_std, k_cmp_low = p.cmp_release_ms_standard, p.cmp_release_ms_low_rem
   mode_key[1], mode_key[2], mode_key[3], mode_key[4], mode_key[5] =
@@ -172,6 +195,9 @@ function on_init()
   bind_ids()
   ticks = pinball.tick()
   games = pinball.persist_get(k_games)
+  player_id, replays = pinball.persist_get(key_player), pinball.persist_get(key_replays)
+  for i = 1, 6 do pinball.set_lamp(gi[i], 1) end
+  pinball.set_lamp(pinball.lamp.backglass_logo, 1)
   high = pinball.persist_get(k_high)
   mode_sel = pinball.random(0, MODES - 1)
   -- Mode start counts continue from the stored values (a fresh store
@@ -199,6 +225,9 @@ function on_save_state()
     cmp_phase = cmp_phase, cmp_which = cmp_which, cmp_deadline = cmp_deadline,
     cmp_hold_until = cmp_hold_until, cmp_off = cmp_off,
     lane_ball = lane_ball,
+    save_end = save_end, saved = saved, outlane = outlane,
+    orbits = orbits, extra = extra, bonus = bonus,
+    record = record, player_id = player_id, replays = replays,
   }
 end
 
@@ -218,12 +247,16 @@ function on_restore_state(v)
   cmp_phase, cmp_which, cmp_deadline = v.cmp_phase, v.cmp_which, v.cmp_deadline
   cmp_hold_until, cmp_off = v.cmp_hold_until, v.cmp_off
   lane_ball = v.lane_ball == true
+  save_end, saved, outlane = v.save_end or -1, v.saved == true, v.outlane == true
+  orbits, extra, bonus = v.orbits or 0, v.extra == true, v.bonus or 0
+  record, player_id, replays = v.record == true, v.player_id or 0, v.replays or 0
   -- The new state redraws the score on its first tick.
   dirty = true
 end
 
 local function add(points)
   score = score + points
+  bonus = bonus + (points // 100) * 10
   dirty = true
 end
 
@@ -258,6 +291,7 @@ local function end_modes()
 end
 
 local function serve_ball()
+  save_end, saved, outlane, bonus = -1, false, false, 0
   set_sel(mode_sel + 1)
   pinball.persist_set(k_ball, ball)
   spawn(disp.feed, prof.steel)
@@ -267,6 +301,8 @@ end
 local function start_game()
   state = GAME
   score, ball = 0, 1
+  orbits, extra, record = 0, false, false
+  pinball.play_sound(snd.launch, 1)
   attract_at = -1
   dirty = true
   end_modes()
@@ -276,7 +312,25 @@ local function start_game()
 end
 
 local function end_ball()
+  if outlane and not saved and ticks <= save_end then
+    saved, outlane, lane_ball = true, false, true
+    pinball.show_scene(scene.saved)
+    pinball.play_sound(snd.saved, 1)
+    spawn(disp.feed, prof.steel)
+    return
+  end
   end_modes()
+  score, dirty = score + bonus, true
+  pinball.persist_set(key_bonus, bonus)
+  pinball.show_scene(scene.bonus)
+  pinball.play_sound(snd.drain, 1)
+  if orbits >= 2 and not extra then
+    extra = true
+    pinball.show_scene(scene.extra)
+    pinball.play_sound(snd.extra, 1)
+    serve_ball()
+    return
+  end
   if ball < BALLS_PER_GAME then
     ball = ball + 1
     serve_ball()
@@ -285,12 +339,23 @@ local function end_ball()
   state = OVER
   ball = 0
   games = games + 1
-  if score > high then high = score end
+  record = score > high
+  if record then high = score end
   pinball.persist_set(k_games, games)
   pinball.persist_set(k_high, high)
   pinball.persist_set(k_ball, 0)
   pinball.persist_set(k_state, OVER)
   pinball.show_scene(scene.over)
+  if (score // 10) % 10 == ticks % 10 then
+    replays = replays + 1
+    pinball.persist_set(key_replays, replays)
+    pinball.show_scene(scene.match)
+    pinball.play_sound(snd.match, 1)
+  end
+  if record then
+    pinball.show_scene(scene.high)
+    pinball.play_sound(snd.high, 1)
+  end
   attract_at = ticks + GAME_OVER_TICKS
 end
 
@@ -323,6 +388,7 @@ local function start_mode(i)
   starts[i] = starts[i] + 1
   pinball.persist_set(mode_key[i], starts[i])
   pinball.show_scene(mode_scene[i])
+  pinball.play_sound(snd.mode, 1)
   pinball.set_lamp(lamp_mode, 1)
   add(MODE_START_POINTS)
   if i == 1 then
@@ -407,10 +473,20 @@ function on_switch(id, closed)
     xl_on = false
     xl_end = -1
   end
+  if state == OVER and record and id == sw.action then
+    player_id = (player_id + 1) % 100
+    pinball.persist_set(key_player, player_id)
+  end
   if state ~= GAME then return end
+  if id == sw.out_l or id == sw.out_r then outlane = true end
+  if id == sw.trough_1 or id == sw.trough_2 then outlane = false end
   if id == sw.action then
     set_sel(mode_sel + 1)
     return
+  end
+  if id == sw.orbit_entry or id == sw.orbit_top or id == sw.vuk_lane or id == sw.bb_vuk
+      or id == sw.bb_drain or id == sw.magnet or id == sw.xl_lane or (id == sw.bb_eos and backbox_on) then
+    pinball.play_sound(snd.shot, 1)
   end
   shot_edge(id)
   if (id == sw.orbit_entry or id == sw.vuk_lane or id == sw.magnet
@@ -428,7 +504,9 @@ function on_switch(id, closed)
     -- let balls kicked up the right re-enter the lane, where a stack of
     -- them is too heavy for one plunge to clear the gate (Gate A2, #271).
     if lane_ball or pinball.switch(sw.plunger_tip) then
+      if lane_ball then save_end = ticks + 5000 end
       lane_ball = false
+      pinball.play_sound(snd.launch, 1)
       pinball.pulse_coil(coil.gate, 1500)
       pinball.pulse_coil(coil.plunger, 300)
     end
@@ -442,13 +520,21 @@ function on_switch(id, closed)
     end
     pinball.play_sound(snd.bumper, 1)
     if glo_on then add(20) else add(10) end
-  elseif id == sw.sl then
-    pinball.pulse_coil(coil.sl, 25); pinball.play_sound(snd.sling, 1); add(10)
+  elseif id == sw.sl or id == sw.sr then
+    pinball.pulse_coil(id == sw.sl and coil.sl or coil.sr, 25)
+    pinball.play_sound(snd.sling, 1)
+    add(10)
   elseif id == sw.orbit_entry then
     last_entry = ticks
     add(100)
   elseif id == sw.orbit_top then
-    if ticks - last_entry <= ORBIT_TICKS then add(ORBIT_POINTS) else add(500) end
+    if ticks - last_entry <= ORBIT_TICKS then
+      orbits = orbits + 1
+      last_entry = NEVER
+      add(ORBIT_POINTS)
+    else
+      add(500)
+    end
   elseif id == sw.vuk_lane then
     add(100)
   elseif id == sw.bb_vuk then
@@ -507,6 +593,20 @@ function on_tick()
       state = ATTRACT
       pinball.persist_set(k_state, ATTRACT)
       pinball.show_scene(scene.attract)
+    end
+  end
+  -- Running chase in attract. Pulse the selected shot above a dim
+  -- background, with the skill arrow lit during the plunge.
+  if ticks % 160 == 0 then
+    local phase = ticks // 160
+    local target = mode_sel < 2 and 2 or (mode_sel == 3 and 4 or 3)
+    for i = 1, 5 do
+      local lit = i == phase % 5 + 1
+      if state == GAME then
+        lit = (i == target and phase % 2 == 0) or (i == 5 and lane_ball)
+            or (i == 1 and not extra and orbits < 2)
+      end
+      pinball.set_lamp(arrows[i], lit and 1 or 0.25)
     end
   end
   if dirty then

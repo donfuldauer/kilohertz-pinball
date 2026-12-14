@@ -289,8 +289,12 @@ fn req_cam_005_no_balls_is_finite_and_rests() {
 
 // ------------------------------------------------------- recorded replay
 
-/// Ticks of the recorded grey-box game.
-const PLAYED_TICKS: u64 = 40_000;
+/// Keep the full 40 s sample and finish the game in progress. Start
+/// again on the first tick after game over, just as the cabinet allows.
+const MIN_PLAYED_TICKS: u64 = 40_000;
+const MAX_PLAYED_TICKS: u64 = 120_000;
+/// Grey Box persistence slot for completed games, as in greybox_game.rs.
+const GAMES_PLAYED: u16 = 0;
 
 /// Shooter lane of the grey box (`tables/greybox/layout.toml`: lane x =
 /// 470..514 mm): a ball resting there waits for a launch.
@@ -299,14 +303,14 @@ const SHOOTER_LANE_X: f32 = 0.470;
 /// The inputs of tick `t` of the recorded game: start, a launch 50 ms after
 /// a ball comes to rest in the shooter lane (`launch_at`), flippers in a
 /// fixed rhythm (the shape of `apex_replay.rs`).
-fn played_inputs(t: u64, launch_at: Option<u64>, out: &mut Vec<InputEvent>) {
+fn played_inputs(t: u64, start_at: u64, launch_at: Option<u64>, out: &mut Vec<InputEvent>) {
     out.clear();
     let ts = t * TICK_NS;
     let mut b = |i: CabinetInput, p: bool| out.push(InputEvent::button(ts, i, p));
-    match t {
-        10 => b(CabinetInput::Start, true),
-        40 => b(CabinetInput::Start, false),
-        _ => {}
+    if t == start_at {
+        b(CabinetInput::Start, true);
+    } else if t == start_at + 30 {
+        b(CabinetInput::Start, false);
     }
     if let Some(l) = launch_at {
         if t == l {
@@ -407,9 +411,20 @@ fn recorded_frames() -> &'static [Frame] {
                 "the grey box has a newton_ball mech"
             );
             let mut captive_seen = 0usize;
-            for t in 1..=PLAYED_TICKS {
-                played_inputs(t, launch_at, &mut buf);
+            let mut start_at = 10;
+            let mut games = 0;
+            for t in 1..=MAX_PLAYED_TICKS {
+                played_inputs(t, start_at, launch_at, &mut buf);
                 rec.step(&buf);
+                let completed = rec.sim().persist(GAMES_PLAYED);
+                if completed > games {
+                    games = completed;
+                    if t >= MIN_PLAYED_TICKS && games >= 2 {
+                        println!("Recorded {games} complete Grey Box games over {t} ticks");
+                        break;
+                    }
+                    start_at = t + 1;
+                }
                 if launch_at.is_none_or(|l| t > l + 30) {
                     let s = rec.sim().snapshot();
                     let n = usize::from(s.ball_count).min(s.balls.len());
@@ -432,6 +447,10 @@ fn recorded_frames() -> &'static [Frame] {
                 }
             }
             let (sim, _recording) = rec.finish();
+            assert!(
+                games >= 2 && sim.balls_in_play() == 0,
+                "incomplete Grey Box session"
+            );
             assert!(!sim.script_faulted(), "{:?}", sim.script_error());
             assert!(
                 captive_seen > 0,
@@ -758,16 +777,20 @@ fn ndc_max(cam: &PbrCamera, p: [f64; 3]) -> f64 {
 struct Scenario {
     far: [f32; 2],
     drift: [f32; 2],
+    /// A third ball beside the flippers also drains at t0. The rig can
+    /// anticipate the next-lowest ball, but this skips that handoff.
+    double_drain: bool,
 }
 
 /// The drain to a static ball near the top.
 const DRAIN: Scenario = Scenario {
     far: [0.55, 0.85],
     drift: [0.0, 0.0],
+    double_drain: false,
 };
 
 /// The balls of the re-target scenario `sc` at `tick` (`t0` is the drain):
-/// a ball at the flippers and the far ball before, the far ball alone after;
+/// one or two balls at the flippers and the far ball before, the far ball alone after;
 /// it drifts at `sc.drift` m/s from `t0` on (clamped 2 cm inside the plan).
 fn retarget_balls(f: &MachineFrame, tick: u64, t0: u64, sc: Scenario) -> Vec<BallState> {
     let drift = sc.drift;
@@ -779,7 +802,10 @@ fn retarget_balls(f: &MachineFrame, tick: u64, t0: u64, sc: Scenario) -> Vec<Bal
         (lo[0] + sc.far[0] * w + drift[0] * s).clamp(lo[0] + 0.02, hi[0] - 0.02),
         (lo[1] + sc.far[1] * l + drift[1] * s).clamp(lo[1] + 0.02, hi[1] - 0.02),
     );
-    if tick < t0 {
+    if tick < t0 && sc.double_drain {
+        let second = ball_at(lo[0] + 0.55 * w, lo[1] + 0.09 * l);
+        vec![flippers, second, far]
+    } else if tick < t0 {
         vec![flippers, far]
     } else {
         vec![far]
@@ -902,7 +928,7 @@ fn retarget_check(
 /// NDC ±0.975 on every frame; no non-extreme frame moves more than 3 %;
 /// the drain frame, when the far ball is outside the kept area, moves at
 /// most the minimal correction plus 3 %; and some case exercises that
-/// extreme frame.
+/// extreme frame. Run both a single drain and a simultaneous double drain.
 #[test]
 fn req_cam_005_retarget_drain_to_far_ball() {
     let mut extremes = 0;
@@ -911,6 +937,14 @@ fn req_cam_005_retarget_drain_to_far_ball() {
         for p in FOLLOWING {
             for (an, a) in RETARGET_ASPECTS {
                 let s = retarget_check(&f, p, a, DRAIN, &format!("{name} {p:?} {an} drain"));
+                extremes += s.extreme;
+                // Preserve the two-ball case and also force a genuine sudden
+                // handoff when both lower balls drain within one update.
+                let sc = Scenario {
+                    double_drain: true,
+                    ..DRAIN
+                };
+                let s = retarget_check(&f, p, a, sc, &format!("{name} {p:?} {an} double drain"));
                 extremes += s.extreme;
             }
         }
@@ -952,7 +986,11 @@ fn req_cam_005_retarget_slow_outward_drift_at_edge() {
                         [0.4, 0.9],
                         [-0.4, 0.9],
                     ] {
-                        let sc = Scenario { far, drift };
+                        let sc = Scenario {
+                            far,
+                            drift,
+                            ..DRAIN
+                        };
                         let s = retarget_check(&f, p, a, sc, &format!("{name} {p:?} {an} {sc:?}"));
                         edge += s.edge;
                     }

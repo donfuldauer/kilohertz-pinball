@@ -259,7 +259,7 @@ fn for_capsule(
 
 /// Fills (exact colour) every pixel whose centre is inside `poly` (pixel
 /// space; even-odd, [`inside`]), clipped.
-fn fill_poly(img: &mut Image, poly: &[[f64; 2]], rgb: [u8; 3], xs: &mut Vec<f64>) {
+pub(super) fn fill_poly(img: &mut Image, poly: &[[f64; 2]], rgb: [u8; 3], xs: &mut Vec<f64>) {
     if poly.len() < 3 || poly.iter().any(|p| !(p[0].is_finite() && p[1].is_finite())) {
         return;
     }
@@ -693,6 +693,34 @@ fn label_text(lamp: &str) -> String {
         .collect()
 }
 
+// Registration marks outside the live lens. Draw under the exact lane
+// strokes, inserts and captions. Bound work even on user-authored layouts.
+fn bezel(img: &mut Image, f: Frame, c: [f64; 2], size: f64, ink: [u8; 3]) {
+    let [x, y] = f.px(c);
+    let radius = 0.5 * size * f.s;
+    if !(4.0..=30.0).contains(&radius)
+        || !(0.0..f64::from(img.width)).contains(&x)
+        || !(0.0..f64::from(img.height)).contains(&y)
+    {
+        return;
+    }
+    let (x, y, r) = (x as i64, y as i64, libm::ceil(radius) as i64);
+    let edge = mix(ink, WHITE, 112);
+    // The shaded metal dial and tick marks sit behind the lens. Reserve
+    // the full lamp colour for its luminous outline, even under a label.
+    let ink = mix(ink, BLACK, 72);
+    for (off, color) in [(11, BLACK), (9, edge), (7, BLACK), (4, ink), (3, BLACK)] {
+        img.circle(x, y, r + off, 0, color, 255);
+    }
+    for i in 0..18 {
+        let a = f64::from(i) * core::f64::consts::TAU / 18.;
+        let d = (r + 6) as f64;
+        let u = x + libm::round(d * libm::cos(a)) as i64;
+        let v = y + libm::round(d * libm::sin(a)) as i64;
+        img.circle(u, v, 1, 0, if i % 3 == 0 { WHITE } else { ink }, 255);
+    }
+}
+
 /// e: an insert's label, centred on `cx` (mm) below `bottom_mm` (the
 /// lowest `y` of its outline). A label that would overlap one already in
 /// `placed` (pixel boxes `[x0, y0, x1, y1)`) moves down a line, at most
@@ -707,8 +735,20 @@ fn label(
     bottom_mm: f64,
     stroke: [u8; 3],
     placed: &mut Vec<[i64; 4]>,
+    illustration: Option<InsertShape>,
 ) {
-    let t = label_text(lamp);
+    let illustrated = illustration.is_some();
+    let right_edge = illustration == Some(InsertShape::Triangle);
+    // The printed lens already conveys whether it is an arrow or lamp.
+    // Keep the shot name and remove redundant device tags on illustrated boards.
+    let caption = if illustrated {
+        let name = lamp.strip_prefix("arrow_").unwrap_or(lamp);
+        let name = name.strip_suffix("_lamp").unwrap_or(name);
+        if name.is_empty() { lamp } else { name }
+    } else {
+        lamp
+    };
+    let t = label_text(caption);
     if t.is_empty() {
         return;
     }
@@ -726,13 +766,20 @@ fn label(
     // one-pixel outline and one pixel of rounding.
     let top = f.px([cx, bottom_mm - INSERT_LABEL_GAP_MM]);
     let y = libm::ceil(top[1]) + 2.0;
-    let tw = f64::from(FONT_5X7.text_width(&t));
-    let x = libm::round(top[0] - 0.5 * tw);
+    let scale = if illustrated && t.len() <= 11 && !lamp.starts_with("lane_") {
+        2
+    } else {
+        1
+    };
+    let tw = f64::from(FONT_5X7.text_width(&t) * scale);
+    // The triangle points to the shot from one side. Hang its tag
+    // to the left of that centreline to clear the following arrow.
+    let x = libm::round(top[0] - if right_edge { tw } else { 0.5 * tw });
     let to_i = |v: f64| -> Option<i64> { (v.is_finite() && v.abs() < 1.0e15).then_some(v as i64) };
     if let (Some(x), Some(mut y)) = (to_i(x), to_i(y)) {
         let (w, h) = (
-            i64::from(FONT_5X7.text_width(&t)) + 2,
-            i64::from(FONT_5X7.height()) + 2,
+            i64::from(FONT_5X7.text_width(&t) * scale) + 2,
+            i64::from(FONT_5X7.height() * scale) + 2,
         );
         let hits = |y: i64, placed: &[[i64; 4]]| {
             let b = [x - 1, y - 1, x - 1 + w, y - 1 + h];
@@ -747,7 +794,18 @@ fn label(
             y += h;
         }
         placed.push([x - 1, y - 1, x - 1 + w, y - 1 + h]);
-        text_clipped(img, FONT_5X7, &t, x, y, 1, fg, outline);
+        if illustrated {
+            let edge = mix(stroke, WHITE, 80);
+            img.fill_rect(x - 6, y - 3, x + w + 4, y + h + 2, outline, 255);
+            img.fill_rect(x - 5, y - 2, x - 3, y + h, edge, 255);
+            img.fill_rect(x + w + 1, y - 2, x + w + 3, y + h, edge, 255);
+            fg = if stroke == WHITE {
+                [242, 242, 240]
+            } else {
+                WHITE
+            };
+        }
+        text_clipped(img, FONT_5X7, &t, x, y, scale, fg, outline);
     }
 }
 
@@ -816,16 +874,37 @@ pub fn playfield_from_layout(
     let mut rng = Pcg32::new(layout_seed(meta, &motif), STREAM_LAYOUT_PLAYFIELD);
     let mut img = Image::new(w, h, ColorType::Rgb);
     background(&mut img, meta, &motif, f.s, &mut rng);
+    let print = super::poster::Print::for_motif(&motif);
+    if let Some(print) = print {
+        let ink = TableMeta {
+            palette: theme.palette.clone(),
+            ..meta.clone()
+        };
+        print.playfield(&mut img, &ink, layout);
+    }
     let mut bufs = LaneBufs::default();
     let lane_colors = (palette_color(meta, 1), palette_color(meta, 2));
-    for l in &layout.lanes {
-        lane(&mut img, f, &l.points, l.width, lane_colors, &mut bufs);
-    }
     let shapes = layout.inserts.iter().filter_map(|ins| {
         let c = finite2(ins.position)?;
         let size = f64::from(ins.size);
         (size.is_finite() && size > 0.0).then_some((ins, c, size))
     });
+    // Route stripes terminate behind the dial. A stripe sharing the
+    // lamp colour must never visually extend the arrow into its lane.
+    for l in &layout.lanes {
+        lane(&mut img, f, &l.points, l.width, lane_colors, &mut bufs);
+    }
+    if print.is_some() {
+        for (ins, c, size) in shapes.clone() {
+            // A triangular insert is specified at its centroid. Its visible
+            // bounding box is higher by one sixth of its full height.
+            let mut socket = c;
+            if ins.shape == InsertShape::Triangle {
+                socket[1] += size * libm::sqrt(0.75) / 6.;
+            }
+            bezel(&mut img, f, socket, size, lamp_rgb(table, &ins.lamp));
+        }
+    }
     for (ins, c, size) in shapes.clone() {
         let rgb = lamp_rgb(table, &ins.lamp);
         insert(&mut img, f, ins.shape, c, size, rgb, &mut bufs);
@@ -834,9 +913,43 @@ pub fn playfield_from_layout(
     for (ins, c, size) in shapes {
         let rgb = lamp_rgb(table, &ins.lamp);
         let bottom = insert_min_y(ins.shape, c, size) - INSERT_STROKE_MM;
-        label(&mut img, f, meta, &ins.lamp, c[0], bottom, rgb, &mut placed);
+        let labels = match motif.as_str() {
+            "penny_fair" => ["10", "25", "50"],
+            "bell_garden" => ["BELL 1", "BELL 2", "BELL 3"],
+            "solar_relay" => ["A", "B", "C"],
+            "night_post" => ["DEPOT", "LINE", "POST"],
+            _ => ["", "", ""],
+        };
+        let caption = match (ins.lamp.as_str(), labels[0].is_empty()) {
+            ("starboard", _) if motif == "deep_current" => "R",
+            ("port", _) if motif == "deep_current" => "L",
+            ("lamp01", false) => labels[0],
+            ("lamp02", false) => labels[1],
+            ("lamp03", false) => labels[2],
+            _ => &ins.lamp,
+        };
+        let side_tag = print.is_some() && ins.shape == InsertShape::Triangle;
+        label(
+            &mut img,
+            f,
+            meta,
+            caption,
+            c[0],
+            if side_tag { bottom - 7.0 } else { bottom },
+            rgb,
+            &mut placed,
+            print.map(|_| ins.shape),
+        );
     }
-    title_band(&mut img, f, meta, &theme.title, title_band_mm(layout));
+    let band = title_band_mm(layout);
+    if let Some(print) = print {
+        let top = f.px([0.0, f64::from(band[3])])[1];
+        let bottom = f.px([0.0, f64::from(band[1])])[1];
+        let (r0, r1) = centre_range(top, bottom, img.height);
+        print.mark(&mut img, meta, &theme.title, [r0, r1]);
+    } else {
+        title_band(&mut img, f, meta, &theme.title, band);
+    }
     img
 }
 

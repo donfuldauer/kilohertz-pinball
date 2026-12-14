@@ -10,7 +10,7 @@
 #[path = "fixtures/spec_6_2/common.rs"]
 mod common;
 
-use common::{DECK_Z_M, big_stack, bundle, layout, table};
+use common::{DECK_Z_M, big_stack, bundle, table};
 use pin_app::orchestrator::load_validated;
 use pin_assets::{FlipperStageHint, Vfs, load_gltf};
 use pin_core::input::CabinetInput;
@@ -152,14 +152,7 @@ fn c2_flippers() {
 /// generated bundle (its `layout.toml` and its `playfield.glb` collider).
 #[test]
 fn c2_upper_deck() {
-    let decks: Vec<_> = layout()
-        .decks
-        .iter()
-        .enumerate()
-        .filter(|(_, d)| d.layer == 1)
-        .collect();
-    assert!(!decks.is_empty(), "a layer-1 deck");
-    let (i, d) = decks[0];
+    let (i, d) = common::upper_deck();
     assert!(close(d.z, 65.0, 1e-3), "deck z {} mm", d.z);
     assert_eq!(d.material, Material::Acrylic, "deck material");
     // The generated collider node.

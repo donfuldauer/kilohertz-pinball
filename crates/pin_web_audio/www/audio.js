@@ -9,7 +9,7 @@
 //
 // The controller: { mode: 'worklet' | 'fallback', node,
 //   register(id, bus, channels, Float32Array) -> Promise<code>,
-//   trigger(id, gain, at?), stats() -> Promise<number[]>,
+//   trigger(id, gain, at?), tracks(Uint8Array), stats() -> Promise<number[]>,
 //   latency() -> { baseLatency, outputLatency }, prerender(nQuanta) -> Promise,
 //   close() }.
 //
@@ -28,6 +28,17 @@ const PUMP_AHEAD = 8;
 const STATS = 9;
 
 /** Encodes one 16-byte trigger record (little-endian op, id, gain, at). */
+// The worklet and the synchronous fallback receive the exact same bytes.
+// 8 scene selections × (8 track releases + 16 cues) × 50 simulation ticks.
+const TRACK_BYTES = 40, TRACK_BATCH = TRACK_BYTES * 100;
+function trackPackets(bytes, send) {
+  if (!(bytes instanceof Uint8Array) || bytes.length % TRACK_BYTES ||
+      bytes.length > TRACK_BYTES * 9600) throw new RangeError('invalid scene audio packet');
+  for (let i = 0; i < bytes.length; i += TRACK_BATCH) {
+    send(bytes.subarray(i, i + TRACK_BATCH));
+  }
+}
+
 export function encodeTrigger(id, gain, at = NEXT_QUANTUM) {
   const buf = new ArrayBuffer(16);
   const v = new DataView(buf);
@@ -137,6 +148,12 @@ async function createWorklet(ctx, o) {
       );
       return done;
     },
+    tracks(bytes) {
+      trackPackets(bytes, chunk => {
+        const buffer = chunk.slice().buffer;
+        node.port.postMessage({ type: 'tracks', buffer }, [buffer]);
+      });
+    },
     trigger(id, gain, at) {
       const buffer = encodeTrigger(id, gain, at);
       node.port.postMessage({ type: 'cmds', buffer }, [buffer]);
@@ -222,6 +239,13 @@ async function createFallback(ctx, o) {
       if (p === 0) return Promise.resolve(-5);
       new Float32Array(x.memory.buffer, p, n).set(pcm);
       return Promise.resolve(x.pwa_register(e, id >>> 0, bus >>> 0, channels >>> 0, Math.floor(n / channels) >>> 0));
+    },
+    tracks(bytes) {
+      trackPackets(bytes, chunk => {
+        const p = x.pwa_cmd_buffer(e) >>> 0;
+        new Uint8Array(x.memory.buffer, p, chunk.length).set(chunk);
+        x.pwa_tracks(e, chunk.length);
+      });
     },
     trigger(id, gain, at) {
       const p = x.pwa_cmd_buffer(e) >>> 0;

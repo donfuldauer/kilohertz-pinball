@@ -17337,3 +17337,1374 @@ the bound with 598 px margin, about 28 times the local-to-CI difference measured
 as-committed table; kept as the next levers). Relaxing the bound or editing the test (R10, not
 allowed). Keeping the plastics over the slings and masking them in the test (would hide the
 sling from players too).
+
+## #454 KP-194 — Pin the web rules interpreter and its support crates to 2.0.3
+
+**Decision:** Keep the D10 feature set and pin wasmi to 2.0.3 in both workspaces.
+Use precise updates for wasmi_core, wasmi_ir and wasmi_collections in both lockfiles.
+The backend uses the same API. Extend the owned paths to the exact version assertion in
+`pin_script/tests/spec_kp070_pins.rs` and the version comments in `pin_script`,
+`pin_web` and `dep_smoke`.
+
+**Rationale:** Upstream yanked 2.0.2. Version 2.0.3 makes trap code errors allocation-free,
+consistent with REQ-WEB-003. The exact pin test should continue to enforce the D10 feature
+set and the same version in the root manifest and versions.toml.
+
+**Alternatives:** Updating only the top-level dependency selects newer support crates.
+Locking the four crates together keeps this change within the requested patch release.
+
+## #431 KP-184 — SpiderMonkey 160.0.1 on Linux ARM64
+
+**Decision:** Pin [jsshell 160.0.1](https://archive.mozilla.org/pub/firefox/releases/160.0.1/jsshell/jsshell-linux-aarch64.zip) for the native
+ARM64 leg of `web-engines`. The downloaded archive measured 16,657,960 bytes and SHA-256
+`1c2bd0e53de20a391f0ae9f9163f79479c441fe6c464a45ebe3244c7080a4ddb`, matching the
+`jsshell/jsshell-linux-aarch64.zip` entry in the publisher's [SHA256SUMS](https://archive.mozilla.org/pub/firefox/releases/160.0.1/SHA256SUMS).
+
+**Rationale:** This keeps the same browser release across both Linux architectures and
+checks REQ-WEB-024 with the native ARM JIT.
+
+**Alternatives:** Running the ARM binary through qemu-user would add an unpinned sysroot and
+increase runtime by a factor of 13–20 (see #365 KP-157, JavaScriptCore interpreter tiers).
+
+## #431 KP-184 — SpiderMonkey 153.7.0esr on Linux ARM64
+
+**Decision:** Pin [jsshell 153.7.0esr](https://archive.mozilla.org/pub/firefox/releases/153.7.0esr/jsshell/jsshell-linux-aarch64.zip) for the native
+ARM64 leg of `web-engines`. The downloaded archive measured 16,555,554 bytes and SHA-256
+`b0731ae3f67000a0f8a3c3126de0126274b1aa33dfee4e20055d41b5192612a2`, matching the
+`jsshell/jsshell-linux-aarch64.zip` entry in the publisher's [SHA256SUMS](https://archive.mozilla.org/pub/firefox/releases/153.7.0esr/SHA256SUMS).
+
+**Rationale:** This keeps the same browser release across both Linux architectures and
+checks REQ-WEB-024 with the native ARM JIT.
+
+**Alternatives:** Running the ARM binary through qemu-user would add an unpinned sysroot and
+increase runtime by a factor of 13–20 (see #365 KP-157, JavaScriptCore interpreter tiers).
+
+## #120 KP-039 — Sky Deck, two-way bridge and hidden transfer
+
+**Decision.** Use the modern standard body, a 1920 × 1080 LCD, a midnight blue
+dot pattern, cyan and gold lane lights, and 35 mm internal guides. The outer
+wall alone reaches the 122 mm glass. The VUK holds the ball in the existing
+sinking-ball renderer's capture zone until the upper deck exit tick. The
+bridge now accepts reverse shots from the upper flipper on its own layer.
+A 4 mm gap separates the two direction changes.
+
+**Rationale.** A reverse shot used to change straight to layer 0 while
+still in the air at bridge height. Lowering the walls exposed a stuck ball
+behind the orbit. Returning to layer 2 lets the bridge rails and diverter
+handle the rebound. A wider drain gap and rubber inlane posts leave room for
+the ball behind the slings. The two modified helper files outside the listed
+paths, glass.toml (geometry comments) and sky_deck_support/mod.rs (copy
+cabinet.toml), keep the descriptions and in-process bundle in sync.
+
+**Alternatives.** Taller interior walls blocked the view and intersected
+the bridge. A visible subway would need a new elevated track across shots.
+The existing hidden hold and instantaneous exit already implement the hidden
+path allowed by REQ-VIS-007.
+
+## #120 — Sky Deck continuous ramp, bridge and upper playfield
+
+**Decision.** Supersede the bridge seam in the earlier two-way bridge decision.
+Keep the entire elevated run on collision layer 1 from the ramp's entrance
+to its rollback exit or the deck return. Share the edge of the two acrylic
+surfaces at x 205, z 65 mm. Leave layer 0 independent below them. The blade
+still controls which route a ball takes when it reaches the landing.
+
+**Rationale.** In Expert game 684 two balls approached the old threshold on
+different layers. They reached 2.64 mm centre separation before contact,
+then moved as much as 24.59 mm in a single millisecond. One fell through
+the deck. Widening the catch zone retained the overlap. Moving the threshold
+transferred it to a different pair of approaches. With both balls on the
+continuous surface, replaying the same steel and Glo-Ball states at tick
+163330 gives a minimum separation of 27.23 mm, peak steps of 1.20 and
+3.53 mm and peak speeds of 1.20 and 3.53 m/s over the next 300 ticks.
+A separate sweep varied the two ball profiles, both directions, approach
+positions, speeds from 0.5 to 6 m/s and headings from −40 to +40 degrees.
+No ball escaped across 640 runs of up to 650 ticks each. Maximum step
+distance above the larger of the two adjacent speed estimates was 0.101 mm.
+The layer tests cover opposing pairs, staggered arrivals and clear shots
+both ways. The diverter test follows actual coordinates on each route.
+
+**Return paths.** Expert game 318 cycled between the upper bat and opto
+through repeated VUK feeds. Move the upper funnel tip 6 mm left so weaker
+shots can drop beside the bat. On the wire return, bend the left guide
+inwards 2 mm at y 655–680 to steady the angled rebound that sent Expert 65
+into the sling and down the middle. Extending the mouth at playfield
+level tended to feed too many weak shots repeatedly back up the ramp. Standard game 885 stranded two balls
+between the sloped outer rail and the right sling guard. Turn the outer
+rail parallel to the guard 41 mm above its tip, with a 30 mm throat for
+a 27 mm ball. Moving just the outer rail still allowed a jam under a
+2 mm shift in approach. With both sides aligned, all 405 perturbed pairs
+tested crossed below y 320 mm within 2450 ticks. No changes to the bot,
+switch criteria, layer separation or time limits.
+
+**Alternatives.** A larger transfer rectangle caught some falling balls but allowed overlap before handoff. Moving the seam left another exposed approach. A continuous elevated surface permits a normal collision as soon as the centres meet.
+
+## #120 — Measure ball delivery at the contact
+
+**Decision.** Keep the Sky Deck Appendix F.1 test at 100 Expert games and
+zero missed deliveries. Separate a verified strike between samples from
+interference by another ball. Count both explicitly by shot. Leave the
+live simulation running without any changes to its state or inputs.
+
+**Rationale.** In Expert 48 the lower left bat launched the ball
+at tick 17581. Its vertical speed in plan changed from −1.277 to +2.622 m/s,
+but gaps to the bat at the tick boundaries were 1.544 and 1.700 mm.
+Intersecting the incoming and outgoing paths locates the impulse 0.284 ms
+into the tick. Rewinding the post-impact angular motion puts the ball
+within 0.05 mm of the bat. Keep the original 1.5 mm tolerance. Check
+for an outward impulse, reject discontinuities, and test a 4 mm offset
+near miss that had a 0.15 mm end gap but no strike.
+
+**Interference.** Expert 44 registered two ramp sensor exits for one
+Glo-Ball, up and back. At tick 104894 the other ball, launched from the
+lower left flipper, knocked it sideways at y 198 mm. The Glo-Ball
+subsequently drained. It had reached neither an inlane nor a bat.
+Require approaching and separating centres at contact distance, with
+opposing outward velocity changes. In a fresh simulation on the same
+table replay the descending ball alone from its full pre-impact state,
+including spin and profile. Require its first substantial impulse within
+200 ms to be at a resting bat. The real return passed. A centre-directed
+control failed as intended. This check grants no extra shots or points.
+
+An independent replay of the recorded commands matched state hash
+`de7ad9d7faf7c991` at tick 104893. Removing only the interfering steel
+ball then produced a lower-left strike at tick 104910 with 0.236 mm
+clearance and a velocity reversal. The original collision, drain and
+elapsed time remain in the full game evidence.
+
+**Alternatives.** Expanding the distance tolerance would count the 4 mm offset control as a hit. Ignoring all multiball misses would hide bad returns. Replay only a proven collision and require a separate demonstration of delivery without the obstruction.
+
+## #120 — Put the Sky Deck entry opto on the wire
+
+**Decision.** Put the 16 mm radius entry opto on layer 1 at (175, 643,
+2.4) mm. Its leading edge coincides with the start of wire support at
+y 627 mm. Count each real crossing, including a rollback after clearing
+the beam. Keep the exit sensor, payout per crossing, physics and delivery
+checks unchanged. Attribute the new entry switch to the nearest ball
+at its new coordinates.
+
+**Rationale.** The earlier opto at y 525 mm awarded 1,000 points to a
+ball passing under the wire on layer 0. A ball starting at (175, 710)
+mm travelling downfield at 0.65 m/s reproduced this. Three approaches
+from y 490 mm at 0.32, 0.40 and 0.45 m/s earned 2,000 each even though
+the highest positions were y 553, 589 and 615 mm. All four now earn zero.
+A shot peaking at y 636 mm earns 1,000. One peaking at 664 mm crosses
+twice for 2,000. A complete 2.2 m/s ramp shot still earns 27,000.
+All eight controlled trajectories, including a 1 m/s rollback, must
+reach the resting left bat regardless of awards.
+
+In seed 1 games 0–5 at each skill, 181 of the 416 old switch closures
+were upfield. Of those, six ball centres turned back below the mouth
+at y 515 mm, 23 never reached the elevated layer and 41 never got as
+far as y 627 mm. These are overlapping counts. For Expert game 207 the
+old switch closed 96 times, 44 upfield and 52 downfield. During the
+60 seconds before the age check there were 12 upfield and 11 downfield
+hits. The attempts at ticks 414626 and 420257 peaked at y 537 and
+530 mm respectively. The revised sensor recorded 20 crossings during
+that minute. The two busiest switches accounted for 39 of 79 events
+across ten switches, previously 42 of 82. The ball drained at tick
+434003 after 303.373 s. The game finished at 439002 as before, with
+all six ball times unchanged and 18 fewer entry awards. The existing
+monitor reports the long ball and retains both time limits.
+
+**Alternatives.** A sensor on layer 0 cannot distinguish the underpass.
+Placing its centre on the first contact would still score approaches
+up to 16 mm short. A timed debounce could suppress genuine return
+crossings. The scoring issue needs no changes to monitoring thresholds
+or the physical lane.
+
+## #120 — Release slow balls from the left sling guard
+
+**Decision.** Add a bevel 1.98 mm across and 0.25 mm high from the top of
+Sky Deck's left guard towards the sling. Keep the original long contact
+face, the sling, the scoring and the stall detector unchanged.
+
+**Rationale.** In seed 1 Novice game 658 a Glo-Ball settled at (64, 343)
+mm, one radius above the guard endpoint. The detector reported a stall
+at tick 421094. The same initial state with the bevel reached game over
+at 461213 with identical durations for the preceding six balls. Releasing
+the original bank shot and its slow rebound separately put each below
+y 240 mm within 1.7 seconds. All 263 release cases cleared that line
+within 1.832 seconds. In 24 ordinary inlane controls, tick and position
+at the line matched the previous guide. Both profiles also rolled off
+from rest at y 344 mm for x 62 through 66 mm in 0.025 mm steps. All
+322 stationary releases passed y 315 mm within 929 ms.
+
+**Alternatives.** Shortening the long guide along its existing line
+changed the second ball of the same game, well before the recorded
+rebound. A 1.73 mm by 0.30 mm bevel cleared the original shot but a
+nearby steel ball was still on the end after 2.5 seconds.
+
+## #122 KP-041 — Feature Lab widebody layout and bundle
+
+**Decision** Use the full 584 mm classic widebody playfield. Move the shooter lane and its gate 70 mm right, keep the XL bay and the backbox holes registered to their existing safety zones, and fit a mirrored sling plus two outlane drains above the lower bays. Give the outer wall the glass height and the rolling guides a 35 mm height. The shared backbox bundle builder now carries the optional cabinet file through its regular-file checks. Scope includes the glass comment, builder, Feature Lab support helpers and bundle fixture since the old build example has been replaced.
+
+**Rationale** Keeping the layer-4 geometry fixed preserves the nudge reproductions. Widening the VUK roof at its old endpoint height left the divider sticking through it. In 100 Expert games 21 balls stopped on that joint. Extending the original slope eliminates the exposed tip. Lowering the orbit lip by 6 mm admits the new plunge, and the outer guides feed both returns. Tests use the relocated lane and count the new outlane drains separately from the XL trough.
+
+**Alternatives** Scaling all x coordinates also changes the XL area, Banana shot and backbox drops. A shell-only cabinet copy would leave test, replay and CLI bundles on different presets.
+
+## #408 KP-174 — Room key and moving ball contacts
+
+**Decision:** Enable the warm key light and contact shadows at app startup, including table swaps. The top-level `shadows = false` in config.toml omits the key as well as the map and ball terms. The low-level renderer's default options stay unchanged for existing offscreen consumers. The contact list comes from the same visible room-space balls as reflections, after sink and backbox selection. Owned paths extend to pin_app's main.rs and ui/config.rs for configuration.
+**Rationale:** Keeping the room key on with shadows disabled would brighten the baseline. Sharing the visible sphere data keeps the shadows attached to profile-sized balls with no extra allocation.
+**Alternatives:** A second pass over snapshot balls could project shadows from hidden balls. Baking contacts into the playfield would not follow moving balls.
+
+## #119 KP-038 — Apex Circuit game flow, return scoring and evidence
+
+**Decision**: The first plunge has a five-second save after the detector, limited to one bonus switch and one retry. Dropping the entire bank lights the scoop for one extra turn after ball 3. The Powerball remains the second ball. The match draws one decimal digit from the simulation RNG against the score's tens digit and counts a successful replay on this free-play table. Scoring switches trigger audio and a short flasher pulse. An inlane pays a fixed 5,000 return award alongside its multiplied 100. No award depends on the bot or its skill setting.
+
+**Rationale**: Seed 1 across 20 games per skill showed median inlane counts of 9, 13 and 15. Rewarding returns recognises sustained control while preserving shot multipliers, jackpots and the lit skill shot. The original score medians of 135,670, 133,170 and 198,520 failed A2.3b.
+
+**Alternatives**: Rewarding shots immediately after an inlane left novice ahead of standard. Changing the physics or bot would affect other tables.
+
+**Scope**: The Apex manifest, README, scene-copy lists and derived Apex-only fixtures in pin_tablegen, pin_script and pin_web are included to ship the new sounds and scenes and preserve the existing exact checks. The generated manifest is 22,503 bytes. The 17-function Wasm module is 28,036 bytes, 36,653 bytes after the fuel-only rewrite at 5877cef8, and 37,214 bytes after production instrumentation. The 533-callback fuel trace is 2,833,298 units. Only the three offsets for the truncated or extended Apex module change in the shared malformed-module fixture.
+
+**Measurement**: The same 20-game-per-skill smoke run now gives 201,330, 234,290 and 308,030, with complete coverage and zero soak findings in each run. This is the score-order check only. Full A2 and timing require a release run. A concurrent software-rendered Xvfb session showed the attract screen and presented 31 frames, with no trace overflows. CPU contention caused dropped simulation ticks in this run.
+
+## #408 KP-174 — Studio lighting and cabinet surroundings
+
+**Decision:** With a cabinet and shadows enabled, the app uses a single warm directional key, indirect side fills outside the playfield centreline and a dark, timber-floored room. The sconces, baseboards, panel trim, benches and acoustic battens are modelled in metres and grouped into five static draws by finish in `view/scene/room.rs`. Off and standalone renderer paths keep their existing lighting.
+**Rationale:** Four centred points produced a distracting stripe of highlights down the playfield glass, obscuring shots and labels. Side fill makes edge details legible while preserving the decals and the room key shadow. Geometry gives perspective and parallax across the camera presets.
+**Alternatives:** A screen-space backdrop would not move with the room. Removing specular lighting from the glass would lose the cues that distinguish it from the playfield.
+
+## #122 — Presentation cabinet fittings
+
+**Decision** Keep the standard 37-node cabinet as the interchange model. For a live generated cabinet, batch fixed polished parts into the hinge mesh and dark fittings into the grille mesh. Keep asset-supplied cabinets, animated parts, side art, the glass and display surfaces intact. The native and browser cabinet loaders share the generated model.
+
+**Rationale** The machine can show the speaker grille, rolled trim, ventilation, rails and grip hardware from the player's seat without per-screw draw calls or simulation changes. Across the three presets this adds 288,256–288,260 bytes to the in-memory GLB and zero additional nodes. No extra data ships in table bundles. The display-only mesh groups therefore extend beyond the physical hinge and grille bounds.
+
+**Alternatives** Per-fastener nodes add draw and scene setup costs. Baking highlights into speaker art would require every illustration to match a single preset and would not respond to the camera.
+
+## #120 — Reference art and styled table coverage (#118, #120, #122)
+
+**Decision** Use the authored circuit, dots and atomic motifs for the racing, flight and laboratory illustrations. Generate original artwork for the translite, title mask, playfield and side panels from the palette during kit generation. Keep the upper title clear of the backbox game. The playfield uses a separate tall composition, preserves registered lane and lamp outlines, and omits redundant device tags from illustrated shot labels. The generator owns the registration of the three translite layers. Scope includes its render dispatch and the shared KP-010 table assertions after the two new table redesigns.
+
+**Rationale** This gives a custom table the same printing process without matching its file name or changing the renderer. A symmetric edge filter smooths the illustrations before placing crisp lettering and geometry. The three 47-asset kits took 0.67–0.79 seconds of user CPU each in the optimized development build versus 0.33–0.39 seconds with the earlier generator. Both runs used the same table files and CLI arguments on the shared Linux host. No per-frame work or additional textures are needed. Greybox still exercises all built-in defaults. Both newly styled tables now check round trips, physical materials, layout resolution, perimeter heights and visual part counts in KP-010.
+
+**Alternatives** Reusing a framed backglass on the field obscured shot cues. Raster sources tied to the reference names would not respond to a custom title or palette.
+
+### #402 KP-172 — local material resolution and the reference-table finishes
+
+**Decision.** Resolve the validated manifest's part library when preparing the
+scene and any fallback bats. The app keeps this short-lived lookup local to
+each table. An explicit shader name wins, then a lamp tag, then the library.
+An authored override replaces the exported factors as well as the kind,
+since exported metallic or clearcoat values can predate a change to rubber.
+The existing load boundary validates the complete declaration.
+
+**Rationale.** The manifest travels with the loaded table. This preserves
+the built-in fast path without adding fields to a public asset type. The
+scope extends to generated bats in mechs.rs so a fallback flipper and an
+exported bat use the same mapping. In the themed parts kit, the renderer
+adds up to six shared 128² prints at load and gives thin guide strips a
+5 mm rolled lip in their original draw. Each table gets at most 1,024
+segments (12 triangles apiece). Authored materials take precedence over
+these finishes. Mesh motion uses the existing transforms.
+
+**Alternatives.** A global mutable library could leak a finish into the
+next table. New meshes for each printed face would cost extra draws. The
+shared patterns leave the simulation, generated bundles and replay data
+untouched.
+
+## #415 KP-177 — Windowed ball reflections
+
+**Decision:** The presenter prepares probes once on the latched playfield path, before plain or composited encoding, with a one-use binding. On error it reports once per renderer and uses the room environment. The integration extends to `present.rs`, `view/scene.rs` and the textured PBR path so both kinds of draws sample the same atlas. Probe submissions run through the GPU timer via `reflections/probes.rs` and `gpu_timer.rs`.
+**Rationale:** On Vulkan llvmpipe (LLVM 19.1.7, 256 bits), sample 5 of a windowed 1920×1080 Standard view with one chrome ball and a red insert spent 417.329 ms in probe submissions at Medium and 332.070 ms at High on a shared CPU. Software defaults to Low, which skips those submissions entirely. The existing two-probe budget caps work at the other settings.
+**Alternatives:** Capturing on the simulation thread would add latency and require GPU synchronization. Capturing separately for each monitor would repeat work that only the playfield uses.
+
+## #116 KP-035 — Render quality and GPU timestamps
+
+**Decision:** The Display menu offers Automatic (Low on software, Medium otherwise), Low, Medium and High. Save an explicit preference in `render_quality`. Rebuild the renderers together on a live change and replay display state. The scope includes startup, UI, presentation, scene uploads, backbox textures and timing. The studio uses six batched finishes after the upholstery pass.
+**Rationale:** On the same stationary scene and adapter as #415, the fifth timestamped GPU frame after launch took 868.444 ms at Low, 4223.475 ms at Medium and 4636.421 ms at High. Low was 5.34 times faster than High. These are single samples under CPU contention, useful for checking the software fallback. They do not establish a hardware frame budget. Low shades at half width and height and retains native UI resolution. Medium and High keep full resolution, bloom, motion blur and reflections. High also uses 4× MSAA and 5×5 shadow filtering.
+**Alternatives:** Resizing the window would sacrifice UI legibility. Applying only post settings live would leave stale sample counts, probe budgets and material textures until a restart.
+
+## #120 KP-039 — Restoring the Sky Bridge return
+
+**Decision** Return the lower pivots to 170 and 344 mm, moving the two return guide endpoints with them. This supersedes the wider spacing in the first layout pass.
+
+**Rationale** The 182 mm pivot trial drained a returning ball in the existing closed-diverter test. With the 174 mm spacing the same injected shot is back on the main deck and the open route still reaches the upper layer.
+
+**Alternatives** Moving the test sample earlier would have hidden the failed return. Changing the launch would have lost the reference trajectory.
+
+## #185 KP-091 — Browser evidence and fallback conditions
+
+**Decision** The Linux parity job supplies the same table bytes and per-tick native references to both browser jobs. The browser fixtures and probe pages are staged only under the downloaded test copy. Release builds ship neither. The web filter includes the renderer, shared app, audio, generators, decoder, package writer and physics defaults used by the player. This extends the workflow and test scope of #185 to those dependency paths.
+
+**Rationale** Rendering, input and worklet scheduling depend on browser and device behavior. Sharing the inputs isolates differences in the runtime.
+
+**Alternatives** A shell-only run would miss platform restrictions. The following fallbacks keep the player usable when a browser lacks a feature.
+
+- U1 stays open pending hosted Safari, iOS Simulator and Firefox results. A failing engine self-test disables local player bundles. Report the failure with browser version, isolation state and C-stack verdict. A shell result cannot replace that browser.
+- U3 stays open pending hosted SwiftShader results. Automatic selection falls back to WebGL2 with floating-point color buffers if no WebGPU adapter is available. CI still requires an actual WebGPU render and the separate WebGL2 replay.
+- U6 stays open pending the hosted audio checks. A worklet that cannot instantiate Wasm uses the same mixer on the main thread, sending blocks to a JS processor. The report records the chosen path. Silence or failure of both paths fails the smoke check.
+
+## KP-081 and KP-082 (#175, #176) — Browser render paths
+
+**Decision.** The browser and desktop share the table loader, scene, camera and
+post-processing implementation through the pin_app library. Browser builds exclude
+the native presenter and SDL dependencies. A WebGL2 adapter uses the same forward
+lighting code with an all-lights iterator in place of the cluster storage buffers.
+The headless comparison uses an identical fixed camera and snapshot on all three
+adapters, before the browser HUD is composited. Browser tests compare RGB output
+at 640 × 360 against a fresh lavapipe capture and compare WebGL2 against WebGPU
+using the S3 thresholds. A central luminance check rejects blank captures.
+
+**Rationale.** Sharing scene construction keeps authored and generated assets in
+sync as tables evolve. Hardware limits prevent the clustered shader from running
+on WebGL2. The separate storage-free shader fragment confines this difference to
+light selection. The core job translates the GL shader set with Naga without
+requiring a GPU or enabling native window support.
+
+**Alternatives.** A browser-only table renderer would duplicate loading, materials
+and camera behavior. Browser screenshots include compositor color conversion,
+scaling and UI, which obscure differences between the renderers.
+
+## #122 KP-041 — Live cabinet mini-playfield and shot clearance
+
+**Decision** Render the backbox scene into the cabinet's own mipmapped translite texture with its format-specific pipeline. Cache layer-4 balls and bat angles so idle frames and other balls do not redraw it. Use the atomic motif's illustrated translite as the rectangular box's backing behind enamel rails, signal strips and an amber bat. Retain its physical rear panel. Keep orbital rails 90 mm high and move the new right sling 26 mm outward with its GI lamp and plastic cover.
+
+**Rationale** In the windowed game the cabinet originally showed no miniature at all. A centered title then covered the bat. The revised framing reserves the title band. The GPU test checks both moving footprints on the actual PBR cabinet and the redraw count. A fall at (80,918,85) mm cleared a 35 mm rail and rolled behind the orbit at (14,893) mm. The 90 mm height restores the original safe drop sweep. Moving the right sling lets the Banana reach the VUK funnel under physical shot injection. The scripted shot helper now rescues misses before the higher outlane drains. Scope includes the display texture, binding and generator changes needed for the actual cabinet view.
+
+**Alternatives** A separate picture-in-picture would leave the display inside the machine incorrect. Drawing the rear wall over the mural hides its subject. Lowering all the rails also trapped an autoplay ball in the closed strip.
+
+## #123 KP-042 — Feature Lab awards and lighting
+
+**Decision** Mirror every rule command in Lua and Rust/Wasm. Track a five-second outlane save, one extra for two orbits, a per-award bonus, deterministic score match, high-score entry by numeric player ID, and replay audit. Pulse the mode arrow, illuminate the skill shot on serve and chase in attract. Use the shipped sounds, including award callouts. The table manifest includes the final widebody sling placement, bindings for the new scenes and audio, and persistent keys.
+
+**Rationale** The selector RNG sequence must stay reproducible. Matching against the terminal tick leaves the selector's draws unchanged. The save is deliberately restricted to early outlane losses, so the central and XL trough, tilt and multiball keep their existing drain semantics. The action input selects a mode in play and enters the two-digit ID during record display. The headless award test forces an exact match tick. Scope includes the manifest, scene count, build digest, Wasm binary and table guide for the new bundle.
+
+**Alternatives** A second RNG draw would perturb recorded inputs. Entry via a keyboard-only text control excludes physical cabinets. A save on every trough can keep multiball going indefinitely.
+
+### #396 KP-170 — live camera input
+
+**Decision.** Cache Newton paths when preparing table visuals. Feed the
+camera only the slice preceding the captive suffix identified from these
+paths. Keep the full published snapshot for drawing.
+
+**Rationale.** The sim publishes free balls first, then Newton chains in
+manifest order until the snapshot fills. Each current chain has one ball.
+A captive centre lies on its directed segment at steel-ball height, on the
+configured layer, with no spin and no motion across the path. Matching
+this suffix avoids removing a live ball rolling across a path and handles
+snapshots truncated at MAX_BALLS. Matching and slicing allocate nothing.
+
+**Alternatives.** Subtracting the number of mechs could hide a free ball
+from a full snapshot. A published free-ball count would remove the
+remaining ambiguity if a full snapshot ends on a non-spinning live ball
+exactly matching the captive state. That would require a snapshot
+contract revision. The app-side filter keeps existing replay formats.
+
+## #121 KP-040 — Flight scoring, pilot entry and the LCD
+
+**Decision** Bind the new scenes, sounds and persistent keys in the Sky Deck manifest. Use a short skill loop window on each plunge, a single early save per game and a repeat-bank extra ball during Night Overdrive. Match checks the hundreds digit. ACTION cycles a pilot number during the record screen. The Lua and Wasm ports use the same integer tick deadlines and switch transitions.
+
+**Rationale** The loop is reached on the reverse plunge even before the first bat shot. The shooter switch starts the timer when the ball leaves the lane. Hundreds is the lowest changing digit in the shot awards. A saved ball preserves the current bonus. The second completion of the bank motivates use of the upper bat in multiball. Manifest bindings are required for the new assets and key indices. The rules tests now exercise these rewards, the existing layered mode suite, and replay and random-traffic parity.
+
+**Alternatives** Opening a fixed timer at serve would penalize waiting to plunge. A second mode button would need additional input bindings across platforms.
+
+## #405 KP-173 — Amendment to #239, forced loss waits for the queue
+
+**Decision:** Keep the bounded wait and polling policy. Use one callback observation for both the pending-loss gate and presenter removal, before dispatching window changes or rendering. A force-destroyed table device takes the presenter GPU lock through destruction and the bounded wait (scope extended to `present.rs`). The #242 panic budget covers invalid-resource diagnostics after self-destruction. A GPU-test hook omits the wait and defers observation one iteration on each forced loss.
+**Rationale:** The previous late gate checked the callback again after detection. If it arrived between the checks, that gate let a destroyed device encode a frame. Window and quality changes could also upload resources before the gate. A callback remains the only signal that counts a loss and starts a rebuild.
+**Alternatives:** Classifying all invalid buffers as removal could hide unrelated errors. Waiting longer cannot close the race between two reads.
+
+## #120 — Reference table scenic assemblies
+
+**Decision** Each reference manifest opts in to its fitted scenery with a named plastic style and an accent colour. The scene loader adds a miniature racing car, jet or robot on a cantilever, a loop marquee, shot guides and printed apron cards. Sky Deck also gets a suspended truss, cyan edge, rails and a marked landing strip on the actual 65 mm deck. The lower loop remains visible through the clear wing panels. Scope includes the single style entry on each reference table, the scene registration and geometry tests.
+
+**Rationale** Static assemblies share six material batches, built once on load. The validated geometry adds 4,484 triangles for Apex Circuit, 7,604 for Sky Deck and 2,950 for Feature Lab. It does not add any simulation objects or replace ball, bat, switch or lamp behaviour. The front lip is above the lower ball path, the loop sign spans its two guides, and Feature Lab keeps the XL bay open. The tests check all coordinates, normal lengths, index bounds, shooter and lower bat clearances, upper play surface, opt-in and batch budgets.
+
+**Alternatives** Selecting solely by table name would have modified custom tables. A single opaque deck would have concealed lower play. Individual hardware draws would have added many small submissions per camera.
+
+## #428 KP-182 — Held cabinet buttons
+
+**Decision:** After pumping events and applying profile changes, the main thread publishes the router's aggregate held mask in one atomic byte shared with the camera rig. Each playfield frame samples Start and Action together immediately before encoding. The event-pump call extends the scope to `pin_app/src/main.rs`.
+**Rationale:** The mapping already accounts for rebindings, multiple devices and focus loss. Independent input-ring or simulation consumers need no new events or locks. Repeated frames show a held button until the router releases it.
+**Alternatives:** Tapping keyboard events alone would miss controller holds and releases generated by the router. Sending only transitions would require a second queue and recovery after a missed event.
+
+### #410 and #428 — Custom tuning and the camera's cabinet frame
+
+**Decision.** Display exposes all five tuning controls while Custom is the
+effective preset. The existing latest-selection mailbox carries the
+bounded parameters and preset together, including on startup and table
+swap. A multi-monitor file with no preset loads Cabinet. Explicit Standard
+and per-table overrides retain precedence. Camera selection takes the
+actual cabinet geometry for the render thread's table. A new thread on
+table swap starts with an empty frame cache.
+
+**Rationale.** Changes to distance, height, pitch, field of view or offset
+must cross the same UI and main-thread settings path as preset changes.
+This extends #410 to ui/app.rs and main.rs. A GPU-test-only accessor lets
+the native SDL test read pixels from the actual playfield slot.
+
+**Alternatives.** A separate mailbox could pair a new preset with stale
+parameters. Rendering controls for inactive presets adds five distracting
+rows without showing the result of editing them.
+
+## #443 KP-189 — Feature Lab transfer through the orbit
+
+**Investigation** Replayed Standard bot games 0–29 on the original pre-KP-041 table with the KP-027 default soak seed. Kept the simulation's BallHandle slot and generation constant and compared each pair of published positions against the larger endpoint speed times 1 ms plus the same 2 mm CCD allowance. This reproduced 11 free-ball jumps. In game 0 (seed 6365440673955234352, slot 0 generation 3) the observations in table mm were
+
+| tick | layer | x | y | z |
+| --- | --- | --- | --- | --- |
+| 21946 | 4 | 74.111 | 913.991 | 47.453 |
+| 21947 | 0 | 73.783 | 913.796 | 45.843 |
+| 21948 | 0 | 86.666 | 909.887 | 44.286 |
+
+The cup changed layers with ordinary travel. At y 914 the inner orbit rail runs through x 74. The next collision step resolved an overlap of nearly one ball radius against that tall rail. The displacement was 13.55 mm at about 1.65 m/s. The snapshot and the underlying simulation agreed.
+
+**Decision** Set the orbit running rails to 29 mm. The returning sphere's underside is above them at the handoff. Add a full-height outer fence beyond the curved guide to retain high rebounds. Keep the original cup, nudge tests and drop coordinates. The drop at x 80, vy 0.4 now drains like every other point in the 42-case sweep. Pin the reported velocity and position in the free-ball regression.
+
+**Rationale** Thirty games on the widebody with these rails produced zero free jumps. The 252 remaining threshold crossings were all at the VUK capture centre or its hidden eject. All 8 CR1 regressions passed. These are measurements before the separate KP-128 physics retune.
+
+**Alternatives** Lowering both rails without an exterior fence admitted a rebound into the closed pocket. Smoothing animation alone would still publish a discontinuous position and leave the overlap in the solver.
+
+## #14 — Draw visibility for motion blur
+
+**Decision** The playfield and FrameRenderer pair each ball draw with the corresponding
+motion sample before the main pass. The orientation mark shares the sphere's
+tag. When motion blur is active, the HDR intermediate stores that tag in alpha
+for visible ball fragments and positive view depth for opaque surroundings.
+The depth test, MSAA resolve and premultiplied blending still run normally.
+Post samples a ball only at an exact tag match. This conservatively excludes
+mixed silhouettes and glass from the moving image. The post pass restores
+opaque alpha. Probe captures and independent PBR uses keep their RGBA path.
+
+**Rationale** Shutter samples cannot paint a trail over a nearer surface. When reconstructing
+the background they also ignore a disc exit on foreground geometry. Without
+this last check a green panel beside a red ball tinted the visible half of the
+ball despite the panel itself remaining sharp.
+
+**Alternatives** A separate depth buffer and a separate coverage pass would add memory and
+resolve work on WebGL2. The intermediate's existing half-float alpha holds
+the small negative integer tags exactly on all backends. Unmasked synthetic
+inputs still support the original analytic projected-disc model.
+
+## #408 — Raked sign and rail illumination
+
+**Decision** Support the marquee above the rear loop and drive its warm lens material and side diffusers from the table's existing rear GI circuit. Add dark channels and bright steel collars below the raised runway rails. The circuit names are resolved via the same lamp id map as glTF geometry.
+
+**Rationale** At player height the bare gap below the speakers separated the artwork from the playfield, and the narrow ramp could disappear against the artwork. The new sign face leans towards the camera and stays above the loop. Tests check the physical GI binding, keep rail trim outside the shooter ball envelope and retain the six original batches. With ten-sided stock for the small round hardware, final counts are 4,860, 7,500 and 3,266 triangles respectively for Apex, Sky Deck and Feature Lab.
+
+**Alternatives** A new lamp id would require new rule, replay and kit bindings. A baked highlight alone would remain bright when the GI switches off.
+
+## #265 KP-123 — wgpu 31 and the DX12 compiler cache
+
+**Decision** Pin wgpu and Naga to 31.0.0. The released wgpu-hal 31.0.0 source and the
+locked 31.0.1 patch both define DX12 CompiledShader as an Arc of bytes
+(`src/dx12/mod.rs`, lines 1051–1058). The cache owns a copy of compiler
+output. No FXC blob reference count is shared between cache users
+(gfx-rs/wgpu#10805).
+
+**Rationale** Keep the #257 profiler test serialisation pending evidence from both
+diagnostic targets in contended and normal modes on WARP. Existing test
+assertions and GPU image thresholds remain in force. The renderer keeps
+the default texture view dimension, no custom hit group or new instance
+flags for inline ray queries, and the same native backend selection.
+The parking_lot feature is no longer exposed by wgpu.
+
+**Alternatives** Both published egui-wgpu 0.37 and 0.38 require wgpu 30. A small local
+compatibility patch to the existing binding keeps a single GPU type graph
+and leaves egui itself unchanged. Upstream source, licenses, changes and
+the removal condition are recorded in third_party/egui-wgpu/KHZ_PATCHES.md.
+
+## #217 KP-103 — Mean cabinet plane and migration (CR-018)
+
+**Decision:** Use the Appendix A.4 mean-plane rule. Preserve the original longitudinal calculation and add the lateral gradient about the four-leg x centroid. Body-relative containment checks use the local plane at each playfield and glass corner. Generated body meshes and controls apply the gradient once after centreline construction, with the inverse transpose for normals. Legs and levelers retain their own lengths. Camera bounds include both edges and the score display and lockdown rim follow the gradient. This contract commit migrates the callers and dimensional tests in `pin_tablegen` and `pin_app` with the `pin_core` signature change.
+**Rationale:** The plane must remain defined when four independently adjusted leg tops are non-coplanar. Its slopes agree with the existing attitude rule. The zero-roll path preserves the old arithmetic and generated geometry.
+**Alternatives:** Rejecting unequal legs would rule out valid independent leveler settings. Applying a second tilt at draw time would also tilt the leveler feet off the floor.
+
+### #265 — #319 readback invariant rechecked on wgpu-core 31.0.1
+
+In src/resource.rs the successful mapping becomes BufferMapState::Active
+before the callback and status are returned (lines 1153–1172). The getter
+rejects Idle and Waiting at line 1112. In src/instance.rs Surface::configure
+now fires collected callbacks at line 1075 before returning either result.
+The original configuration failure trigger has been addressed upstream.
+Keep the defensive disconnected-channel handling and its stress tests.
+
+### #12 — a sender generation for telemetry restarts
+
+**Decision.** The v1 datagram stays the default. A separately versioned
+header carries an ordered session id when `telemetry_v2 = true` in the
+global config. The session generation is sampled once on the main thread
+at attach. It travels through the same bounded ring as the rest of the
+telemetry. The bridge accepts a new generation on a full state and
+discards stale generations, including delayed full states.
+
+**Rationale.** The first regression in telemetry_sessions.rs delivers
+an old full-state lamp packet after a later one. With v1 its bytes match
+a fresh encoder's initial packet exactly. The v1 listener guidance rolls
+the lit lamp back to its old level. No gap threshold can reliably
+distinguish these cases. The wire contract lands separately in CR-019.
+The scope includes the application switch and the bridge implementation
+so both sender and receiver can use the same protocol.
+
+**Alternatives.** A random session nonce would distinguish generations
+without ordering them. A delayed full packet from a previously unseen
+session could still roll the state back. The ordered scheme assumes one
+sender per endpoint and a forward-moving clock at process launch. See
+TELEMETRY_PROTOCOL.md §9 for listener reset guidance.
+
+### #122 — Feature Lab returns and the A2 release sweep
+
+The new left outlane divider and high lip trapped the two-ball release
+near the sling guard in 10/865 cases. On an Expert game the pair stopped
+near (76,359) and (52,372) mm. Lowering the divider posts to y = 304
+and 308 mm and moving both trough sensors with them opened up the return,
+but still left six jams. A shorter, steeper left lip from (0,500) to
+(40,455) mm now steers rolling balls clear of the mouth. With the original
+guard, sling and test bounds the full sweep leaves two lone tip rests
+at (86.41,363.67) mm, zero two-ball arches and five of 60 tip rests
+in the single-ball probe. The free end can still balance a slow ball
+within about one millimetre of dead centre.
+
+### #277 KP-128 — Flipper impulse and one-time trajectory update
+
+REQ-FEEL-001 permits tuning the drive before the defaults. With a flat
+torque curve, increasing inertia to delay EOS also reduces the opening
+acceleration. At mid-bat the ball can knock the flipper off its stop
+without getting the second impulse needed for a good return. A pull
+solenoid instead develops more force as the plunger enters the coil.
+We approximate its linkage by a linear fraction of the lagged excitation
+from 22% at rest to 100% at full insertion. That fraction is a calibration,
+not a measured force curve. It multiplies drive before spring subtraction
+and the existing impulse, work accounting and EOS logic. The 1.2 N·m
+instant-coil test consequently expects 2.34 rad/s after 1 ms instead
+of 11.7. With finite rise the spring initially holds the rest stop.
+The free-motion inverse-mass test samples at 16 ms instead of 12 ms.
+
+| Setting or measurement | Before | After |
+| --- | ---: | ---: |
+| Power torque (N·m) | 1.2 | 3.0 |
+| Inertia (kg·m²) | 0.000100 | 0.000102 |
+| Return spring (N·m) | 0.03 | 0.05 |
+| Coil rise (ms) | 16 | 10.2 |
+| Unloaded stroke (ms) | 21 | 21 |
+| Exit at 35% (m/s) | 3.045 | 4.271 |
+| Exit at 50% (m/s) | 3.452 | 4.588 |
+| Exit at 70% (m/s) | 3.763 | 4.955 |
+| Exit at 85% (m/s) | 3.421 | 4.399 |
+
+Hold 0.15 N·m, fall 2 ms, damping 0.35 and stop restitution 0.15 remain
+unchanged. Old defaults files without the optional rise field still resolve
+to 16 ms. No production contract, replay format or input recording changed.
+The native fixture advanced from 25097c21c2c3adc1 to c34b0afde2d95995.
+The 10,000-tick recording and ten replays matched the updated golden.
+
+The KP-007 search now scores the two outer fractions by a one-sided
+shortfall and the two middle fractions by the ±0.5 m/s target. The
+follow-up grid searched the 21 ms boundary at tenths of a millisecond
+and checked all 51 integer contact percentages from 35 through 85.
+The selected 10.2 ms row had 0.073 m/s of worst-case clearance.
+A 9.8 ms, 0.06 N·m spring row gained only 0.001 m/s of clearance and
+moved the mid-bat timing minimum from 40.2% to 45.4% of held in the
+search rig. Both hands pass all 51 points. The independent 2.3 rig
+measured 36.4% and 22.3% of held at 50% and 70%. Both meet the 50%
+criterion. The 25% A1 reporting target is missed at mid-bat. The
+independent release angles decreased from 92.19° through 87.84° to
+80.01°. Drop catches and the 2.3 and 2.6 suites pass.
+
+The one-time criteria remeasurement retains the full timing sweeps in
+both directions. An impact before button closure measures a missed flip.
+It remains in the reported curve but cannot locate a moving-bat minimum.
+The 0.75 m/s unexplained-step limit remains in force. At a 50% square
+impact the -19 ms case has 4.00° of travel left and 7.74° of predicted
+motion at pre-contact speed, versus 11.74° and 6.58° at -18 ms. The
+former reaches the stop during the tick. The independent test now
+classifies this phase by angular speed and remaining travel, bounding
+the 1.233 m/s jump at 1.30 m/s. On a 120 mm radius bat at 70%, a
+seven-contact sequence changed its final gap from 3 to 2 ms and the
+closing speed from 2.209 to 0.837 m/s. The resulting 0.786 m/s change
+must stay below 0.80 and have multiple contacts, a changed gap and
+over 1 m/s of closing-speed difference. The separate -9 to -8 ms
+chase now gives 2 to 4 hits instead of 2 to 3, zero short stops instead
+of one and a 0.744 m/s step (0.74–0.75, previously above 0.75).
+
+The curved-bat mirror tolerance moves from 0.001 to 0.014 m/s after
+a 0.01345 m/s difference at the tip. With b = chord / radius, convergence
+bounds change from 70b + 0.05° and 1.5b + 0.005 m/s to 72b + 0.07°
+and 8.6b + 0.011 m/s. The 2 m radius shot differs by 2.7852° and
+0.33347 m/s and the 32 m shot by 0.1610° and 0.01111 m/s. The angle
+order remains 1.03. At 512–8192 m the largest errors are 0.0665° and
+0.01008 m/s. All sampled radii, the order test and the limiting capsule
+comparison remain in place.
+
+## #420 KP-179 — Loaded typography and rule values
+
+**Decision:** Decode the two DMD sheets from the validated snapshot once per table and share them with the score model and LCD renderer. Send the simulation's indexed persist writes before each tick's scenes. Retain the latest value and tick for each of the 64 display keys, replaying them before the last scene when the renderer is rebuilt. The scope extends to the view exports and the browser renderer and frame loop, which mirror the same commands.
+**Rationale:** No file access or new storage is needed on the native simulation thread. A browser frame can advance through multiple simulation ticks, so retaining each key's last write prevents an intervening bonus or jackpot from disappearing. A new table starts with empty state.
+**Alternatives:** Substituting the current score for an award would conflate the two values. Reading only the last tick would miss earlier writes in the same frame.
+
+### M1 — Make player feedback part of visual and play acceptance
+
+The first Standard view framed the machine but white reflections crossed the centre lanes.
+The illustrated versions gave the tables a distinct identity, yet a small raised surface could
+still read as flat print, and the two front cards were too small to read from that distance.
+The player also asked which table had the raised deck. Sky Deck has a playable upper layer
+inside the cabinet. Feature Lab has a separate vertical game in the backbox.
+
+We added local inspection and analytic checks in SPEC §7 and Appendix F alongside the existing
+full-frame checks. Reviewers follow the ball through the affected shot and compare a matched
+replay before and after a fix. The card reader uses the same images as the physical apron so
+a custom print or corrected price appears in both places. The grey box keeps its calibration
+geometry. These changes retain the collision, flight, visibility, timing and replay checks.
+
+### #277 KP-128 — Search report and vertical flipper verification
+
+The revised KP-007 search measured 5,234 candidates including 1,974
+coarse candidates inside the stroke window. The best coarse score was
+0.86. The final four-point winner (2.95 N·m, 0.0001625 kg·m², 6 ms
+rise) scored 0.81 at 4.19/4.62/4.78/4.19 m/s and 22 ms. The dense
+check rejected it at 39% with 3.986 m/s. The selected row scores 0.87
+on the four-point grid and passes the dense test. The separate KP-007
+Appendix C test uses 10 µm nearest-surface clearance instead of the
+canonical KP-007 search's 20 µm radial clearance. It reads 4.279,
+4.496, 4.962 and 4.406 m/s. This sensitivity to placement puts the
+second rig 0.004 m/s below the newer central target at 50%.
+
+The old Subphase 5.5 test multiplied the 1.2 N·m default by 1.5.
+Multiplying the new default would instead test 4.5 N·m outside the
+Appendix C limit and reverse the mean gravity effect. The independent
+test now uses the same 0.72/1.2/1.8 N·m shots plus 3 N·m at all 21
+offsets. Horizontal/vertical means at the maximum are 4.505/4.417 m/s.
+The separate cradle/post rig keeps the former spring and inertia with
+its original 0.84/1.2/1.8 N·m cases, adding 70% and 100% of the new
+peak with the new mechanical settings. Extra gravity loads the bat
+throughout contact. The angular impulse error term now uses mean
+drive torque over those ticks, including coil rise and insertion,
+instead of assuming peak torque throughout. A separate unloaded
+angular momentum check verifies that torque to 0.00001 N·m during
+both halves of the stroke. All 20 cradle pairs pass with worst
+error/tolerance 0.89, including the unchanged gravity and 2 m/s checks.
+
+## #442 KP-188 — Generate the entrance before playfield parts
+
+**Decision.** Prepare the backbox before main-table generation. Include its layer-zero entrance VUK in the ordinary parts pass and restore the authored transitions on merge.
+
+**Rationale.** The rim and cup now share the capture geometry and material kit of every other playfield VUK. Compare retained meshes individually because the additional parts necessarily change the binary. The integrated fixture refresh is coordinated with other generator changes.
+
+**Alternatives.** An app-only overlay would duplicate the geometry and leave exported bundles incomplete.
+
+## #124 — Physical apron information for every table
+
+**Decision.** Per the user's front-glass instruction and price request, bind
+both optional apron images from the validated snapshot on the table plane.
+Use the cabinet art IDs in AUTHORING.md, with explicit paths taking precedence.
+The reference kits and Grey Box print their own three-ball free play, score
+and rules cards. The scorer and game flow are unchanged.
+
+**Rationale.** Shared native and browser visuals keep the close-up and physical
+stock identical. The original 1 px/mm generated cabinet kit remains compatible
+and authors can supply higher resolution stock. A recessed dark bezel, slim
+metal clips and rough paper avoid mirror glare. Window inspection showed the
+lockdown bar obscured the bottom line at low angles, so the print starts
+41 mm from the front and stays behind the lower flippers. The XL return
+gets a wider left margin. The deterministic kit test now compares the actual
+themed translite bytes for the illustrated edition.
+
+**Alternatives.** Text baked into the playfield would sit behind hardware.
+Fixed scenery lettering excluded author overrides and repeated a tiny subset
+of the printed instructions. Neither would supply the same image to the reader.
+
+### #277 KP-128 — Mechanism exits on Grey Box
+
+The initial first-ball probe on the original defaults found bumper and
+sling medians of 2.521 and 2.316 m/s (371 and 807 closures). The final
+measurement follows the soak's five-second idle criterion through
+inter-ball serves. On 100 Standard games with seed 1 it recorded 1,600
+bumper exits at median 2.48635 m/s and 2,505 sling exits at median
+2.33612 m/s. Both satisfy 2.2–3.3 m/s, so both mechanisms keep their
+original settings. The samples are the single ball's speed ten 1 ms
+ticks after closure unless superseded by another closure or a drain.
+Run with GREYBOX_BUNDLE pointing at a built Grey Box bundle and
+`cargo test -p pin_sim --test feel_mechs -- --ignored --nocapture`.
+
+### #185 — Browser menu font payload
+
+The WebGPU artifact exceeded REQ-WEB-012 by 86,016 bytes. The browser
+menu uses proportional text. Its egui context registers the same Ubuntu
+Light face and icon fallback for both families, omitting the unused
+309,408-byte Hack font (126,351 bytes when separately compressed with
+Brotli quality 11 and window 24). Native menus and the profiler retain
+egui's complete default font set. Both web builds use the existing
+epaint_default_fonts 0.37.0 package directly, with no new package,
+external request, font modification or change to either size limit.
+
+The browser also omits wat's optional component-model parser and encoder.
+The scripting ABI accepts core modules only. A text component is still
+a load error, now reported directly by the parser on wasm32. Core text
+modules, binary validation, native parser features, the sandbox rejection
+tests and the adversarial corpus are unchanged.
+
+## #123 — Integrated reference table fixtures after #120–123 and #442
+
+**Decision.** Retain the original pre-art, collider-only, per-node and complete
+bundle comparisons. Recompute their shipped inputs from the new layouts and
+authored table data. Measure production Wasm against the fuel-only #171
+rewriter from 5877cef8 and compare Sky Deck's 533 callbacks individually.
+
+**Rationale.** The pre-art Sky Deck has 86 non-kit primitives, Feature Lab 70.
+The Apex change is confined to serialized table data. The control table,
+Grey Box, reproduced its SHA-256, FNV and per-node digests without edits. Both
+independent and implementation per-node tests were run against the new lines.
+The 72-file Feature Lab manifest includes the 144° sling, VUK entrance, plate
+and lettering. Neither its file set nor the two backbox binaries changed.
+
+**Alternatives.** Preserving obsolete geometry in the installed tables would
+undo the new returns. Comparing only counts would lose detection of movement,
+orientation, materials and serialized rule changes.
+
+## #408 #415 — Cabinet lighting for the player view
+
+**Decision.** Enable room reflections and diffuser spill on the cabinet renderer with shadows enabled. Give the general illumination rail fixtures individual housings and a finite pool of light. Respect the live GI colour and blackout. Reserve the clustered light budget for all table lamps first. Bind generated bulb nodes by their visual owner when an explicit glTF lamp tag is absent.
+
+**Rationale.** Previously a generated bulb could illuminate nearby surfaces without its own lens responding. The chrome also reflected a featureless sky. An angular approximation of the studio lighting for polished metal and a receiver-plane gather over the existing shadow depth texture give the mechanism edges and feet contrast, including at Low quality. Captured ball reflections continue to use their live probes.
+
+**Alternatives.** Uniform exposure would also brighten the glass, room and displays. A second scene-depth pass for ambient occlusion would increase the cost on mobile adapters. The new cabinet terms use the current light list and shadow map.
+
+### First-run landscape gameplay and the photographed machine
+
+A landscape Standard view fit the entire backbox but left roughly one sixth of the window
+width for play. The same table in Close Playfield kept both ends of the playfield in frame
+and brought the apron and shot entrances closer. A new single-window landscape installation
+starts there with the displays inset in the right margin. F1 still selects the showcase.
+Existing config files, portrait and cabinet mode keep their prior choices. Selecting the
+initial view alone writes no settings. The browser and desktop retain the same preset order.
+
+Reference photographs showed how chrome edges and visible supports distinguish the raised
+hardware from ink and how the outline of the slings guides the eye to each inlane. Compare at
+the player's viewpoint and from the side and inspect close details before accepting a change.
+Grey box cards name the left loop, ramp and Powerball and show scoring for the ramp, VUK and
+drop target. Its role as the A1 calibration reference does not require printing debug controls.
+
+## #442 KP-188 — Open the printed floor above the cup
+
+**Decision.** Cut the generated rectangular floor at load using the matching layer-zero cup's existing top vertices. Triangulate the filled spans between horizontal rows and reconstruct the exact affine UV mapping. A different floor layout, mismatched lip, transformed geometry or excessive input retains the authored surface. The bounded pass handles at most 32 holes and 2048 rows.
+
+**Rationale.** Inspection of the generated VUK in a player view exposed a second problem. The continuous art quad hid the correctly positioned cup interior. The same problem affected scoops. The visual mesh now reveals the existing cup wall and base, including at oblique angles. No mutation of colliders, physics state, serialized geometry or custom art is needed.
+
+**Alternatives.** A painted dark disk would hide the sinking ball and could not reproduce the change in visible depth as the camera moves.
+
+## REQ-TBL-001 — Sky Deck acrylic and bridge supports
+
+**Decision.** Keep the runway and ball path open. Tint the two clear panels, laminate the perimeter with a thin bright lip over a darker structural channel, and ground the existing supports with recessed feet on the divider. Use six facets for narrow stock up to 2.5 mm in radius and ten for larger hubs. Authored textures and explicit acrylic overrides keep their material.
+
+**Rationale.** In the close and oblique player views the lower markings were nearly indistinguishable from the upper targets. A gentle cool tint separates the levels while the exposed foot, edge highlights and underframe shadow reveal the height. The same six material batches and 8000 triangle limit remain in force.
+
+**Alternatives.** Opaque wing panels or additional legs in the lower loop would obstruct the rolling ball.
+
+### #277 KP-128 — Late contact under heavy load
+
+Two Subphase 2.8 tests ended at 80 ms before weak drives finished
+pushing the largest balls. At 1.2 N·m, fraction 0.95, gaps 0.5/5 mm
+and 445 g, the bat was still at −11.42°/−4.06° when the test compared
+the ball against its +20° end angle. The 79.4 mm scaled steel ball
+(about 2 kg) at 1 N·m, fraction 0.95, gap 0.5 mm reached only
+0.09967 m/s by then. Both tests now observe 120 ms, retaining all
+original cases and bounds. The XL test additionally checks side
+against the instantaneous bat direction every tick within the bat
+length. Peak tip speed measured 24.2 m/s, maximum penetration 0.090 mm.
+Both suites passed, including the 375-case size/torque/tip grid.
+
+## #122 — Illustrated lens registration and Feature Lab integration checks
+
+**Decision.** Shade the printed dial and tick marks around the inserts so
+the luminous outline carries the exact lamp colour. Keep the existing 1 mm
+registration limit. Use the Feature Lab widebody gate position and current
+palette in the shared tablegen tests. Include playing instructions and the
+Rules & pricing shortcut in the three table guides.
+
+**Rationale.** A label covers part of a dial. A dial printed in the exact
+lamp colour shifted the apparent centre of the combo lamp by 3.5 mm in the
+independent overhead image. The palette corruption test was passing an
+unchanged file to the parser. The gate test was sampling the former standard
+body location 70 mm left of the working gate.
+
+**Alternatives.** Enlarging the alignment tolerance would accept genuine
+registration errors. Changing the original 470 mm test fixture would lose
+its coverage of a standard body next to the 540 mm widebody case.
+
+## #119 — Apex callback stack correction and exact fuel checks
+
+**Decision.** Measure Apex again after moving switch callback state off
+the guest stack. Keep the sandbox limits, the 82-case comparison and
+the per-callback equality checks. Update the two changed malformed
+module offsets in both copies of the corpus.
+
+**Rationale.** The 17-function binary is 27,764 bytes, 36,444 bytes with
+the fuel-only rewriter at 5877cef8, and 37,005 bytes with depth tracking.
+All 533 recorded outcomes, queues, memory sizes, scores and RNG states
+were byte-identical. Only the no-init fuel records at positions 5 and
+142 changed, to 5,158 and 5,197. The complete trace uses 2,790,065
+units. Three seeded 20,000-tick runs matched native Wasmtime fuel
+exactly. Sky Deck's production recording was unchanged.
+
+**Alternatives.** Replacing the entire corpus with a new recording
+would overwrite the historical stack and externref comparisons.
+
+## #120 — Return lanes after the #277 flipper changes
+
+**Decision.** Route the right return behind a guard, give both dividers a
+30 mm approach and move the two 76 mm bats to 151 and 363 mm. Add a rubber
+centre post with a 1 mm bias to the right. Measure the approach, rear guide,
+drain floor and swept-bat clearances. Use a 471 tick input period in the
+deterministic multiball fixtures on Sky Deck and Feature Lab.
+
+**Rationale.** The first trial at 145 mm trapped a ball below the left pivot.
+A perfectly centred post allowed a straight shot to balance on top of it.
+The offset drains the three independent vertical probes and preserves a full
+ball plus at least 1 mm between the post and either bat. The three ramp
+speeds return with the bridge closed. Generated geometry, colliders and the
+serialized table changed together. The original rhythm no longer played
+multiball. The new period starts it on both tables within the same tick
+budgets, leaving the replay and profiler comparisons intact.
+
+**Alternatives.** Narrowing the divider to its endpoint left under 27 mm
+across the actual diagonal. Keeping the previous post-free drain allowed
+long games at the original spacing and lost slow ramp returns at wider
+spacings. No game or ball timeout was changed.
+
+## #108 / #279 — Grey Box deck discharge
+
+**Rationale.** The upper deck ends at z = 50 mm. Standard bot game 20 exposed a
+layer-change overlap in the original Grey Box. At tick 55287 the ball
+was on layer 1 at (443.657, 858.373, 63.460) mm. It crossed to layer 0
+at (443.875, 857.860, 63.427) on tick 55288, already less than a radius
+from the end of the 90 mm high guide at (448, 847.5). The next solve
+pushed it to (442.402, 860.116, 63.509), reversing its downhill motion
+without an observable approach to contact on layer 0.
+
+**Decision.** The internal guide now ends at z = 38 mm, 12 mm below the lip and
+11 mm above a rolling standard ball's top. Its drawn mesh and collider
+keep their shared footprint and height. Cabinet and ramp safety rails
+remain full height. The A1 ramp regression injects the observed incoming
+state immediately before the transition, checks every step through the
+drop, then verifies a lower-level ball still rebounds off the same face.
+All four ramp tests passed, including the 45 approach shots with no
+escapes and real cradled shots making the ramp at 25.64 and 30.22 degrees.
+
+**Alternatives.** Removing the guide would open the lower path. Extending the
+upper deck would change the release point and the timing of the drop.
+
+## #108 / #277 — Resolve the bat at the impulse instant
+
+**Rationale.** The previous KP-027 detector extrapolated the initial snapshot velocity
+through the tick. That velocity precedes the drive impulse. In Grey Box
+game 1 at tick 51999 the previous left bat snapshot was 0.55284 rad at
+97.67 rad/s. The ball trajectory puts the hit 0.881 ms into the tick.
+The bat ended at 0.65257 rad, recoiling at −12.22 rad/s. Extrapolating
+from the initial snapshot missed the drawn bat by 1.147 mm.
+
+**Decision.** For a bat clear of the stops, trace the constant post-contact velocity
+backward from the tick-end angle over the remaining travel time. On a
+tick arriving at a stop the surface is speed-limited to reach it at the
+boundary and the final velocity includes the stop reaction. Interpolate
+the observed sweep in that case. Keep the original ball-derived instant,
+mesh distance test, all exclusions, 1 mm bound, sample counts and
+perturbation tests. The independent synthetic case checks the pose after
+a drive impulse, subsequent recoil, and a stroke ending at the stop.
+
+**Alternatives.** Selecting the closest pose would conceal real contact errors.
+
+A paired 21-game comparison on the same pre-discharge-fix Grey Box
+observed 1,676,855 ticks, 9,211 impulses, 5,899 bounces and 2,420
+flipper contacts with both estimators. Flipper misses fell from 43
+(max 1.839 mm) to zero (max 0.140 mm, p99 0.047 mm). Both still flagged
+the original wall overlap in game 20, handled separately above.
+
+## #185 — Preserve the web menu character set within both module limits
+
+**Decision.** Embed Ubuntu Light derivative Kilohertz in the WebGPU and
+WebGL2 menus. The face retains all 1,194 Unicode mappings, 1,261 glyphs,
+advances and outlines of the pinned Ubuntu Light. The optional rebuild
+script strips TrueType hint instructions and legacy device metrics. The
+UFL 1.0 notice is embedded in the face and shipped with the browser page.
+
+**Rationale.** On 5d47da75 the WebGL2 module exceeded REQ-WEB-012 by
+17,917 bytes. The font alone compresses from 140,297 to 56,712 bytes
+at the gate settings. Both artifacts use the same bytes and local font
+loading. Player-provided names still use the browser's system font stack.
+
+**Alternatives.** Removing non-ASCII glyphs would reduce coverage. An
+external font request would complicate offline loading.
+
+## #277 — Time autoplay shots against the moving flipper face
+
+**Rationale.** The retuned bat takes 21 ms to reach its upper stop.
+First entry into the raised sweep is a poor forecast of contact with
+a swinging bat. On the 1,000-game Feature Lab soak, the expert lasted
+longer than the novice (69.4 vs 63.9 million total ticks), yet hit the
+slings 68,861 vs 47,522 times and reached the backbox VUK 2,133 vs 3,551
+times. Median scores fell from 57,420 through 50,850 to 47,280. A precise
+press can consistently waste the shot if the predicted event is early.
+
+**Decision.** For centred reaction errors, project position, velocity
+and gravity into the bat plane and predict contact with the striking
+face at half sweep. Let the ball roll beyond the first 40% of the bat
+before striking, where the moving surface has more speed. Use a shared
+10–25 ms shot window with a 30 ms horizon. Advance the plan for a ball
+first seen with less warning. Keep the PCG draw order and the same
+jitter and miss rates. Replaying historical late-only inputs retains
+the full-sector rule. No rule script, score, skill multiplier, seed,
+physics parameter, replay format or acceptance threshold changes here.
+
+**Tests.** At 60 mm across and 60 mm uphill, a 1 m/s feed reaches the
+middle face in 38–42 ms, well outside the horizon. A 3 m/s return needs
+an immediate decision (12–16 ms to contact). Mirrored tests also cover
+a ball going behind the bat and a slow feed rolling out from the pivot.
+
+**Alternatives.** A fixed-angle shot at the first entry into the entire sweep ignores
+this difference. Repeating favourable seeds would hide it.
+
+## #120 — Sky Deck hidden apron drains
+
+**Decision.** Move the two trough centres from y=20 to y=8 mm and extend the
+radii from 36 to 48 mm. The pickup still ends at y=56 mm, under the apron.
+Add a physics test for the corners behind both diagonal guides.
+
+**Rationale.** A lofted second ball passed above the right guide at z=92 mm,
+then settled behind it at x=326.68 mm, y=13.5 mm. Replaying game 9 with the
+same inputs now drains the ball near x=337 mm before it reaches the corner.
+The 471-tick multiball script still reaches its second ball at tick 13,949.
+
+**Alternatives.** Raising the guide would intersect the card clips. A new
+guide beneath it would form another narrowing passage. The existing pair
+of switches can collect both pockets while keeping their playfield limit.
+
+## #120 — Sky Deck airborne return paths
+
+**Decision.** Extend the two hidden trough zones across the full apron
+width. Each is a circular segment inside the cabinet, centred at x=117.5
+or 352.5 mm, y=−160 mm with radius 216 mm. The pickup still ends at y=56 mm
+and clears the shooter lane. Install a clear 100 mm screen behind the outer
+orbit and raise the opposite corner screen to the same height. In the
+REQ-VIS-006 checks both screens leave 22 mm to the glass, less than a
+ball diameter. Rolling guides remain 35 mm tall.
+
+**Rationale.** Expert games 27 and 46 revealed more landing positions behind
+the apron guides at x=137 and 398.68 mm. Game 83 sent a ball above the orbit
+rail at z=67 mm and into a closed corner. The wider pickup and two end
+screens let all three games finish with 40 successful returns across them.
+Physics regressions exercise both the airborne shot and a 1 mm sweep under
+the apron, including the limit of the shooter lane.
+
+**Alternatives.** Extra funnel walls would create new closed pockets for
+lofted balls. Raising the entire orbit would obscure the upper deck. The
+screen follows the outer edge so the original rail still guides rolling balls.
+
+## #265 — Run the full WARP suite within the cross-platform job budget
+
+**Decision.** Use all three hash partitions of nextest's default profile
+on independent Windows runners. Metal keeps the complete set in one job.
+Each machine keeps the 60-minute cap, 32-minute build ceiling, cache-save
+reserve, required adapter and GPU serialisation. The workflow tests check
+the exact matrix and reject missing, repeated or altered partitions.
+
+**Rationale.** Job 151142150185 exhausted its 31-minute test budget at
+2,959 of 3,534 tests. Four reference-game cases took 636, 618, 575 and
+360 seconds. Nextest 0.9.152 uses XXH64 of the test name with seed zero.
+The five longest completed cases map to partitions 2, 2, 3, 3 and 3.
+The observed 2,959 names divide into 983, 1,008 and 968 tests, totalling
+1,353, 2,615 and 2,313 test-seconds. Concurrent tests overlap, so these
+totals measure relative load and do not predict wall time.
+
+**Alternatives.** With two partitions all four longest tests land in the
+first one, which would carry 4,415 of the observed 6,281 test-seconds.
+Raising the cap or removing the long games would change existing gates.
+
+## #120 — Sky Deck shooter divider and inner orbit
+
+**Decision.** Use the same 100 mm painted wood screen style for the
+shooter divider and inner orbit filler. Leave the 64 mm opening at
+the far end of the launch lane, the plunger stroke and both under-apron
+pickups unchanged.
+
+**Rationale.** In the b4f64261 hosted run, the second ball vaulted the
+divider late in Expert 435, Standard 345 and Novice 600. The ball landed
+behind the tip, where a later pull forced it through the cabinet. Earlier
+ordinary returns through the top of the lane could be plunged again.
+Expert 162 and 626 dropped into the triangular pocket behind the inner
+rail at (74.63, 687.12) mm. Isolated reproductions of both problems fail
+before the screens and pass with them. A separate regression rolls a
+ball back onto the tip and launches it through the shooter switch.
+
+**Alternatives.** A lane gate at the launch opening would block ordinary
+returns while leaving the lofts near the plunger possible. Extending
+the trough inside the shooter could collect a playable ball.
+
+## #277 KP-128 — Repeat the exit rig with the revised bot and deck discharge
+
+**Decision.** Keep the bumper and sling settings after rechecking the
+new approach to the moving flipper face and the lower discharge guide.
+
+**Rationale.** The earlier 100-game measurements predate those changes.
+Repeating `feel_mechs` with the revised Standard bot, seed 1 and the same
+ten-tick sampling rule recorded 8,279 bumper exits at median 2.47144 m/s
+and 3,006 sling exits at median 2.83285 m/s over 100 Grey Box games.
+Both remain inside 2.2–3.3 m/s. The independent flipper scenario also
+reproduced all 42 impacts per run over ten runs. The allocation guards
+passed for the flipper tick and 60,000 ticks each of Lua and Wasm.
+
+**Alternatives.** Reusing the earlier sample would miss the change in
+how the bot delivers the ball to these mechanisms. Retuning either
+mechanism would disturb already compliant speeds.
+
+## #185 — Count browser pixel differences as measured in S3
+
+**Decision.** REQ-WEB-015 uses the maximum absolute difference across
+the three 8-bit colour channels per pixel. Count a pixel once when this
+value exceeds 2. At most four pixels may exceed 2, and no pixel may
+exceed 26. Log every nonzero change in a separate count.
+
+**Rationale.** The S3 baseline at 58acdfb, `docs/spikes/web/S3/RESULTS.md`
+§5.2 and `scripts/compare.py`, reports 4, 3 and 0 pixels in the
+`px_gt_2` column for Apex Circuit, Sky Deck and Feature Lab. The peak
+differences were 26, 19 and 1. The four-pixel requirement derives from
+that measurement. This clarification keeps the native mean and
+greater-than-eight checks independent.
+
+**Alternatives.** Using the count of any nonzero difference as the
+four-pixel limit would change the metric used for the baseline.
+Comparing only mean differences could hide isolated large errors.
+
+## 2026-12-13 — Table generations and playfield mechanisms (#459, #460, #461)
+
+**Decision**. Use authored cues with distinct display and sound behavior for each generation.
+Keep mechanical impacts audible through the score effects. Let a temporary award give the
+display back to the score and permit rules to coordinate illumination with playback. For
+multilevel games, keep the lower game physically inside the cabinet with its own lights,
+controls and return path. Test motorized devices by the effect of their moving surfaces
+on the ball.
+
+**Rationale**. These observations set behavior targets. The timings are examples from short
+windows in recordings, with no claim to know the board clocks or the unprocessed mix.
+
+| Observation | Check for authors and testers |
+|---|---|
+| [Williams Space Odyssey](https://archive.org/details/youtube-o97IzweG-18) 01:49–01:58. Distinct chime tails overlap hard clicks, with rolling sounds in the gaps. | Strike again while a chime is ringing and listen for the decay behind other mechanisms. |
+| [Williams Taxi](https://archive.org/details/youtube-Nm6iRgxrOU4) 04:32–04:41. Amber digits give way to a short message and value, then revert while the tune and impacts continue. | Cue an award and recover the live score without restarting the music. |
+| [Stern LCD gameplay](https://archive.org/details/youtube-QHmfMjdHqm8) 02:52–03:01. The playfield dims during a narrated bonus count. Rows accumulate and the field relights as the image changes. | Play a transition across several rules events, with sound priority and a legible tally. |
+| [Gottlieb Haunted House](https://www.ipdb.org/machine.cgi?id=1133) images 59168–69, 59179 and 59181–82. The lower field lights up through a window. Flippers are at the far end. Channels and a trap door feed the level. [Black Hole](https://en.wikipedia.org/wiki/Black_Hole_(pinball)) uses an opposing slope and a powered return tube. | Check that a ball rolls across the window and can separately play beneath it, with appropriate light, visibility, switch and layer isolation. |
+| [Whirlwind](https://en.wikipedia.org/wiki/Whirlwind_(pinball)) uses counter-rotating playfield discs. [Theatre of Magic](https://en.wikipedia.org/wiki/Theatre_of_Magic) presents different sides of a rotating toy. [Twilight Zone](https://en.wikipedia.org/wiki/Twilight_Zone_(pinball)) mixes ceramic and steel balls. | Compare both motor directions and stopped behavior, test the reachable target face, and distinguish ball profiles at magnetic devices. |
+
+**Alternatives**. A single sound queue would cut off decays and a single score screen would
+lose the temporary message. A video of an underground game would lose direct flipper and
+ball control. Reference recordings and photos remain external. Ship original table data,
+illustrations and sounds.
+
+## #176 — Match visible surfaces across browser depth conventions
+
+**Decision.** Single-sample browser PBR writes depth from reciprocal
+clip W. For view depth d in metres, d/(1+d) increases monotonically
+from zero towards one. Near and far clipping still use the projection.
+The MSAA path keeps per-sample hardware depth. Both browser backends draw
+the physical displays directly into sRGB mip chains.
+
+**Rationale.** Converting GL clip depth back to the WebGPU range can
+change which of two nearly coincident surfaces wins. On the three
+640×360 reference renders this caused peak RGB differences of 57 and
+64 in Apex Circuit and Sky Deck. Using the common reciprocal W and
+matching the display blend space gave peaks of 6, 1 and 1. The S3
+counts were 1, 0 and 0. Native depth and native display storage stay
+unchanged.
+
+**Alternatives.** Reprojecting interpolated view depth introduced
+discontinuities along thin apron features. Writing depth in the
+fragment stage can reduce early rejection, so real browser performance
+measurements remain necessary.
+
+## 2026-12-13 — Measure a playable return and a natural drain (#119, #461)
+
+**Decision**. Test the physical return with controls and compare the ball handle, speed,
+light state and score across the handoff. Test Apex Circuit to GameOver with the existing
+600,000 tick ceiling. A long ball qualifies for reporting only under the existing A2
+broad-play and natural-drain conditions.
+
+**Rationale**. A layer change alone did not show that the lower flipper could affect the
+outcome. With the finished window, a press at tick 5400 reversed longitudinal travel to
+−4.326 m/s by tick 5450, and the same ball returned overhead at tick 7420. A closed gate kept
+the game on the upper surface. In Apex Circuit the original left outlane gave too little
+risk. Expert seed 1 game 0 still had a live ball at tick 600000. Opening the exit from 37
+to 56 mm led to a natural game end after 93404 ticks. Independent checks of the first four
+games for each of three seeds saw 82 of 82 successful returns and no findings. The larger
+runs remain the gate.
+
+**Alternatives**. A scripted score or a replacement ball would not test momentum through the
+return. Increasing the Apex game clock or ignoring an undrained ball would have hidden the
+playability issue.
+
+## #277 — Manual Gate A1 wall-clock budget
+
+**Decision**. Allow up to 135 minutes for the full manual A1 job.
+
+**Rationale**. Hosted run 49142372692, job 151170049692 completed Novice and Standard but
+hit the 45-minute cap during Expert. The old 12-minute estimate for all three
+skills no longer describes the measured workload. A conservative allowance of
+200 million Expert ticks at 22.5 µs per tick adds 75 minutes. Allowing 15 more
+minutes for cold builds, runner variation and report upload gives 135 minutes
+for this dispatch-only job. The percentile is a planning bound for a typical
+run. Game counts, seeds, script checks, per-tick thresholds,
+and failure conditions stay unchanged. The A3 matrix already allows 350 minutes
+per table and another 350 minutes for play. Routine core and GPU jobs keep their
+existing budgets.
+
+**Alternatives**. Removing games would reduce coverage. Increasing all runner timeouts would affect unrelated workflows.
+
+## #458 — Linux GPU test partitions (amends D40)
+
+**Decision**. Use three disjoint nextest hash partitions for lavapipe on
+every event that runs the GPU suite. Keep the 45-minute cap per runner.
+
+**Rationale**. Linux job 151170091769 ran out of time at 1,561 of 3,610 tests.
+A single Apex Circuit gameplay check took 94.7 seconds. Two equal partitions
+would still contain 1,805 tests each. Three average about 1,203, leaving
+room for variation, though test durations and cold builds vary. Each runner
+keeps a separate Xvfb server and serial GPU group. All partitions must
+pass. The profile, features, adapter requirements and test thresholds stay
+unchanged.
+
+**Alternatives**. A larger single timeout delays feedback. Running more GPU
+tests simultaneously on one display risks test interference.
+
+## #124, #396, #460, #461 — Full Machine framing and nine-table F.4 coverage
+
+**Decision**. Show Full Machine from the plunger side at −22° yaw. Keep the
+18° pitch, 36° lens, framing margin, preset ID and camera controls. Refresh
+only the Full Machine luma snapshot. Check all twelve views and portrait for
+each of nine tables. Retain the original four fixtures and use physical launches
+for the five generation games, including the flipperless Penny Fair. Capture
+Deep Current at the crown of its launch over wood and fit its LCD into a 16:9
+opening so the score and gate prompt remain readable.
+
+**Rationale**. At tick 16 on Sky Deck the near guide hid the returning ball's
+contact patch in the previous Full Machine view. The same shot from the
+plunger side reduced the measured shadow ratio from 0.956 to 0.600. Across
+117 native captures on Vulkan llvmpipe, ratios ranged from 0.371 to 0.684
+against a maximum of 0.80. Before accepting the new D30 snapshot the analytic
+pass measured 0.00% clear and 0.000% pure black in Full Machine, with the
+floor in frame. The unblessed rerun measured mean absolute errors of 0.124,
+0.000 and 0.307 out of 255 for presets 01, 03 and 10 against the limit of 3.
+
+**Alternatives**. Moving the Sky Deck ball or sampling a later tick would leave
+the obstructed line of sight in the actual camera. Enlarging the DMD opening
+globally would also change tables using correctly fitted dot displays.
+
+## #120 — Apply the natural drain rule to Sky Deck
+
+**Decision**. Use the A2 long-ball classification in both Sky Deck smoke samples. Report
+every LongBall and require a natural game end, valid game index, no escaped or censored
+balls, and the original 600000 tick limit. Retain all other failure kinds, switch, mode,
+shot, median-time and return requirements.
+
+**Rationale**. The older smoke test predates the distinction between a long live rally and a
+trap. In Standard game 58 the detector fired at tick 300161. Independent replay counted
+12 distinct switches over 60 seconds. The busiest two accounted for 35 of 104 events.
+The ball drained at 322228. The whole game ended at 438198 with score 887900 and hash
+`56d90430b1f7561c`. That satisfies the existing thresholds of at least eight switches,
+strictly under half the events in the top two, and a natural drain. In contrast, the
+two-ball pinch in game 109 and the unfinished Expert game 524 are still failures under this
+test. Both needed geometry changes. The repaired geometry ended them at 254784 and 126006.
+
+**Alternatives**. Moving a divider to shorten a particular successful rally would tune the
+field to a seed. Ignoring all events after five minutes would mask a genuine recurring trap.
+Keep the reported tail visible alongside the game and ball medians.
+
+## 2026-12-13 — Preserve the diagnostic rig and provide a physical outside drain (#153, #277)
+
+**Decision.** The owner asked for the requirements to reflect measured play, including
+problems outside the original checks. Amend REQ-TBL-001's geometry freeze only for the
+right return and the trough feed below it. The Grey Box rig keeps its field, devices,
+launch, primary shot paths, flipper tuning and inlane slope. A 31 mm outside channel now
+leads to the trough. The visible return guide steps down beneath the card tray. Keep
+historic reproductions and replay fixtures that intentionally exercise the old rig intact.
+
+**Rationale.** A1 job 151189814496 ran the rig after the flipper retune. Both side returns
+fed a bat and 163 Expert games still had balls on the field at ten minutes. Those balls
+were moving through nine or more switches. The test uncovered a missing physical drain.
+With the new channel all 3,000 games on the same seeds ended normally with 9,000 natural
+drains and all 22 switches reached at each skill. Median ball times were 11.719, 18.816 and
+25.689 seconds, and the three median scores rose from 66,630 to 126,380 to 199,850.
+The timing check is separate. These concurrent local runs missed the 350 microsecond
+99.9th percentile budget and cannot establish real-time performance. Use the serial A1 job.
+
+**Alternatives.** The left-hand opening caught the launch return before a player had a
+chance to flip. Its 5.102 second pilot median was too short. Changing bot accuracy or the
+600 second cutoff would have left the missing lane untouched. The adopted geometry keeps
+the steel and ceramic inlane releases playable and drains outside releases in 792–805 ms.
+
+## 2026-12-13 — Test the path through a join under load (#120, #153)
+
+**Decision.** Exercise adjacent trajectories, arrivals from both directions, different
+ball materials, and staggered two-ball contacts at connected surfaces. Compare actual
+centre separation and movement in one simulation step with the physical ball diameters
+and velocities. Keep true stacked playfields independent. Verify the closed diverter by
+observing where a ball can travel. A layer identifier alone cannot establish that.
+
+**Rationale.** A Sky Deck Expert replay had an off-centre spill from the bridge in game
+684. Extending only the transfer rectangle let a ball return but allowed two coplanar
+balls to approach to 2.64 mm. One moved 24.6 mm in a millisecond at roughly 3 m/s. A
+second candidate reduced the excess movement to 0.138 mm on that pair, yet a changed
+approach could still make the balls overlap. A camera or terminal-state check would miss
+a discontinuity this short. The in-play probes are in addition to the fixed F.4 views.
+
+**Alternatives.** A collision rule ignoring layer boundaries would make a
+ball rolling beneath the deck strike one resting above it. Limiting the tests to the one
+recorded pair would have missed the opposing approach. Preserve the distinct layers
+where physical separation exists and arrange continuous collisions at the junction.
+
+## 2026-12-13 — Distinguish a productive rally from a trapped ball (#120, #124)
+
+**Rationale.** On d98cbc78, Sky Deck Expert seed 1, game 318, the two most
+frequent switches had 46 of 83 hits in the monitor buckets ending at tick 439145.
+The opto and upper bat end switch reflected repeated visits to the elevated
+playfield. The ball naturally drained at 462062 after 322.918 seconds. The game
+ended at 467061 with score 869700 and state hash 957856dfec278beb.
+
+**Decision.** Retain the automated concentration warning and failure. Investigate
+such a result with the original hash, a time-resolved path through the last minute
+at the alert and before the drain, and the order of completed shots. In the exact
+60 seconds before the alert the ball travelled at least 25.52 m over a width of
+425 mm and a length of 898 mm. It earned 86,600 points, including a ramp completion
+and a loop, and entered the VUK five times. Travel uses five-millisecond chords
+omitting steps over 50 mm to exclude hidden returns. In the final minute it
+travelled 26.83 m and earned 15,900. The flight demonstrates active play despite
+the false alarm. Require a fresh automated pass on the shipping layout. Balls
+still active at the cap and genuine escapes or traps remain failures.
+
+**Alternatives.** Allowing every scoring rally would miss a real Sky Deck trap
+from the earlier Standard game 704. That ball travelled roughly 46 mm in ten
+seconds within one diameter of its starting point while the Newton switch added
+300 points. Counting only distance would also mistake a repeating closed loop
+for varied play. Check different entrances and exits, score progression,
+physical separation of paths and a natural drain together.
+
+## 2026-12-13 — Test player influence and second games on period cabinets (#460)
+
+**Decision.** Use identical launches as controls and change one input time per trial.
+Include repeated games and off-axis nudges in the release checks. The automated
+Night Post regression now nudges a plunge into the former gap between the return
+wing and the Depot guide.
+
+**Rationale.** At seed 73 with Start at tick 71, all four machines stayed idle
+without a launch. Repeated identical launches gave identical paths, contacts,
+drains and hashes. Penny Fair launches at 571 and 1471 reached lanes three and
+two for 50 and 25. A left flip at 4055 raised Bell Garden from 400 to 1900.
+Solar Relay's right flip at 3659 raised 1000 to 2000. On Night Post the right
+flip at 2432 raised 5000 to 15000. A 70 ms later swing missed. Fifty additional
+first-ball trials drained. Night Post had previously stalled for more than
+30 seconds near (55.47, 851.03) mm following an off-axis launch. Six varied
+games now completed naturally after joining the two guide segments.
+
+**Alternatives.** Repeating only a known scoring tape can establish determinism
+but misses a second-game jam and cannot establish player control. Enforcing a
+positive score on every plunge would mask legitimate misses.
+
+## #277, #124 — Measure control windows, cabinet response and physical evidence
+
+**Decision.** Retain the existing feel, energy, clearance, replay and full-game gates.
+Add unpowered returns, paired catches, release and reflip, aimed ramp attempts and
+cabinet saves. Sample consecutive milliseconds at several approach speeds and retain the
+misses. Attribute a made ramp to the measured ascent and switch sequence. Check friction,
+spin and slope independently of the solver. The speed and dwell limits in the catch rig
+distinguish rest against the bat from a momentary reversal. They apply to this setup and need independent
+measurement on other machines.
+
+**Rationale.** A successful bot can hide a switch that closes before anyone touches the
+machine. The old 120 mm bob started normal to the playfield. At 6.5 degrees pitch the
+initial transverse offset was about 13.58 mm, exceeding the 12 mm contact gap.
+Grey Box, Apex Circuit, Sky Deck and Feature Lab reported an idle closure on tick one.
+Initialize against the actual solver gravity. A settled digital press formerly requested
+0.6 × 60 × 0.03 = 1.08 m/s of cabinet velocity change. The measured Sky Deck trial
+contacted the ring at 37 ms. The revised 0.04 pulse over 60 ms requests 0.072 m/s.
+One isolated press produced about 7.52 mm peak displacement. Two closely spaced presses
+could reach the ring. These are model measurements. Actual cabinet impulse and player
+judgment still require hardware comparison.
+
+Switch-hit counts are part of the D9 state hash. Removing the startup contact changed
+the 10,000-tick Linux x86_64 replay fixture from `c34b0afde2d95995` to
+`89a81689681df122`. All ten replays matched the recording. Keep historical axis samples
+unchanged, including the Feature Lab 0.6 forward escape case. The correction changes
+initial conditions and input mapping without changing replay encoding, `pin_core`,
+physics defaults or the ring threshold. Recheck table behavior and browser parity
+because scripts may award, cancel or end play on a switch edge.
+
+For a behavioral reference, the [Pinball FX Judge Dredd release trailer](https://archive.org/details/youtube-xaET_Awa_0E)
+MP4 derivative at 59.94 frames/s shows a hold on the raised left bat, lowering near
+the heel, outward roll and reflip in frames 605–633 (about 10.09–10.56 s). About 20
+frames separate the lowered position from the reflip. This observation motivates the
+sequence. Edited gameplay footage cannot establish machine speeds or input latency.
+No trailer assets are distributed.
+
+The [physical Williams Taxi recording](https://archive.org/details/youtube-Nm6iRgxrOU4)
+at 29.97 frames/s shows the right bat raised at frame 1010, lowering at 1022 and
+down at 1023. The ball moves from near the heel around 1036 toward the tip by 1053.
+The bat fires at 1054, roughly a second after lowering. The outward roll and reflip
+appear in both examples despite different timing and side. The oblique, uncalibrated
+view supports an ordering check only. Neither duration sets an acceptance limit.
+
+Independent reference trials use 18 steel contacts on rubber and wood with both spin
+directions. The chosen inputs span 11 sticking and seven sliding contacts. They compare
+speed within 0.1 mm/s and specific work within 0.0001 J/kg. Off-axis skid must settle
+within one 1 ms sample of prediction, with vector slip within 1 mm/s. Uphill reversal
+and downhill return at 4, 6.5 and 9 degrees with and without rolling resistance admit
+two 1 ms samples. These numerical tolerances apply to known initial conditions and
+coefficients. Camera and material uncertainties belong in the physical comparison.
+
+**Alternatives.** Matching a single successful replay cannot distinguish skill from
+a forgiving guide. Widening the tilt gap or delaying switch observation could hide the
+startup fault and suppress legitimate contact. Fitting a video to both start and end
+events would remove the timing error we need to measure. Use one alignment event and
+reserve another as an independent check. A calibrated shot bounds the comparison for
+that geometry and capture precision only.
+
+## #277 — Clock digital impulses from the first executed sample
+
+**Decision.** Measure a button pulse in executed simulation ticks. An isolated tap
+holds its axis for ticks k through k + 59 inclusive. Release at k + 60 before
+applying a new stroke. An analog update or reset can supersede the pulse. The
+standalone input router still supplies a preview for configuration and diagnostics.
+
+**Rationale.** Polling the keyboard every 16 ms could extend a nominal 60 ms pulse to
+64 ms. A stalled host could keep a single press active long enough to trigger a tilt.
+Use a paired check at both axis expirations with a nonzero clock origin and a late
+opposite press. Vary preceding events across the final two buffer slots. Check every
+sample from the first press through the second release, event counts and deferral.
+This distinguishes a missing or duplicated first tick from a correct final axis value.
+
+**Alternatives.** Weakening every input to compensate for delayed releases would change
+analog hardware response and leave the maximum impulse dependent on host scheduling.
+
+## 2026-12-13 — Observe complete games while bounding each rally (#124, #120)
+
+**Decision.** A2, its standard repeat and Sky Deck's 200-game-per-skill readiness
+run may observe a second 600,000-tick interval of the same game. A3 uses the same
+A2 verdict. This supersedes the whole-game limit in “Apply the natural drain rule
+to Sky Deck” only for these runs. Use the existing explicit simulation budget.
+Keep the normal CLI default, A1, smoke samples, explicit watchdog tests, bot,
+physics, scoring, stuck checks and 300 s long-ball test unchanged.
+
+**Evidence.** At revision 1b895e25, Sky Deck Expert game 119 (seed 1, zero-based
+index) was the only one of 1,000 to reach tick 600,000. The state hash there was
+`05e61fc7b0dad79a`. Three balls had drained. The live ball was only 32,490 ms old.
+The longest rally met the pre-existing 300 s check with 14 switches and the two
+most frequent accounting for 49 of 113 hits. It drained at tick 475,396 after
+475,291 ms. A continuous replay following the tilt initialization correction
+reached the same score of 1,097,400 at the checkpoint with hash `e3db54b696cb9761`.
+The seventh and last drain occurred at 805,703, game over at 805,704 and the idle
+debounce ended at 810,702 with score 1,401,600 and hash `bba6dbbf830a375a`.
+
+**Rationale.** The old total watchdog conflated successive balls with one endless
+ball. One additional interval bounds work without selecting a limit around this
+score or seed. The gate now rejects any ball reaching 600,000 ms and every censored
+or aborted game. Require a prior natural drain by the checkpoint, continuous
+monitoring and natural completion by 1,200,000 ticks. When no later drains occur,
+allow at most the existing 5,000 idle ticks. The optional `continuations` array in
+`soak_report.json` must bind each extended game exactly once to the checkpoint
+tick, state hash, drain count, longest ball, final tick and final hash. Require
+agreement on repeated games across thread counts. Retain all findings and full
+lengths in the distributions. A failed gate stays failed pending fresh evidence.
+
+**Alternatives.** Dropping the last ball would bias duration and score statistics.
+Restarting the monitor would discard trap history. Shortening the layout for this
+seed would change play to accommodate a diagnostic cutoff.

@@ -1,0 +1,19 @@
+schema_version = 1
+
+[[discs]]
+id = "current"
+coil = "disk_on"
+position = [147.0, 905.0, 0.0]
+radius = 45.0
+rpm = -120.0
+spin_up_ms = 350
+
+[[indexed_targets]]
+id = "tower"
+coil = "advance"
+position = [346.0, 905.0, 0.0]
+width = 55.0
+height = 45.0
+angle_deg = -90.0
+step_ms = 300
+switches = ["face1", "face2", "face3", "face4"]

@@ -60,8 +60,9 @@
 //! [`ScreenRotation`]), follows the lowest live ball for the following
 //! presets and blends preset switches; its
 //! [`camera`](CameraRig::camera) goes to [`TableRenderer::set_camera`]
-//! (re-set it after [`CameraRig::set_aspect`] on a resize). Selecting a
-//! preset from keys, menu or config is a later unit.
+//! (re-set it after [`CameraRig::set_aspect`] on a resize). Keys, menu and
+//! config reach the rig via [`super::CameraShare`] and
+//! [`super::RenderConfig::camera_select`].
 
 mod camera;
 mod displays;
@@ -74,10 +75,6 @@ pub use camera::{
     MachineFrame, ScreenRotation, table_camera,
 };
 pub use displays::{DisplayAssets, filter_pip_routes, load_scene_images, routes_for_window};
-// #132: the bundle fonts and persist key names for the display seam; unused
-// until `view/scene.rs` and `orchestrator/mod.rs` wire them (DECISIONS
-// "#132 KP-051 — App wiring deferred").
-#[allow(unused_imports)]
 pub use displays::{load_display_fonts, persist_key_names};
 pub use materials::material_kind;
 pub use materials::{
@@ -103,3 +100,15 @@ pub use scene::{
 
 /// Column-major 4×4 (`m[column][row]`), as `pin_render::pbr::math`.
 pub type Mat4 = [[f32; 4]; 4];
+
+/// Radius of a built-in ball profile (index into
+/// `pin_core::profiles::BUILTIN_PROFILE_NAMES`), or the standard 27 mm ball's
+/// radius for unknown ids.
+pub fn default_ball_radius(id: pin_core::ProfileId) -> f32 {
+    pin_core::profiles::builtin_profiles()
+        .nth(id.index())
+        .map_or(0.0135, |p| p.radius_m())
+}
+
+/// Colour of flipper bats in the debug view.
+pub const FLIPPER_LINE_COLOR: [f32; 4] = [0.95, 0.95, 0.3, 1.0];

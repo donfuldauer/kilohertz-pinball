@@ -20,7 +20,7 @@ lua = ["dep:mlua", "dep:libm"]
 # file watcher hot reload uses.
 wasmtime = ["dep:wasmtime", "dep:wat", "dep:notify"]
 # The web Wasm backend (`wasm::wasmi::WasmiBackend`, #174 KP-080): the same
-# instrumented rules module run by wasmi 2.0.2.
+# instrumented rules module run by wasmi 2.0.3.
 wasmi = ["dep:wasmi"]
 
 [dependencies]
@@ -37,7 +37,7 @@ notify = { workspace = true, optional = true }
 wasmtime = { workspace = true, features = ["reexport-wasmparser"], optional = true }
 # 4.5 fix B1: WAT text -> binary before the size pre-scan. The exact version
 # wasmtime 50 already pulls in (Cargo.lock).
-wat = { workspace = true, optional = true }
+wat = { workspace = true, optional = true, features = ["component-model"] }
 wasmi = { workspace = true, optional = true }
 
 [dev-dependencies]

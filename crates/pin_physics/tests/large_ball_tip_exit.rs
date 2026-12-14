@@ -19,7 +19,9 @@ use pin_physics::ball::{Ball, BallSolver, MovingBodies};
 use pin_physics::flipper::FlipperSet;
 use pin_physics::world::StaticWorldBuilder;
 
-const TICKS: u32 = 80;
+// Include the late impulse on the 2 kg scaled steel ball under the
+// weakest drive. Check overlap and crossing on every tick throughout.
+const TICKS: u32 = 120;
 
 struct Outcome {
     speed: f32,

@@ -15,7 +15,7 @@
 //! bottom edge, both in the face plane, and `w` the depth behind the face
 //! along its inward normal. A flat front is the plane `y = front_y`; an
 //! angled one leans back [`FRONT_LEAN_DEG`] from vertical about its bottom
-//! edge. The backbox bottom is level at `zb = floor_height_mm(front_y,
+//! edge. The backbox centreline starts at `zb = floor_height_mm(0, front_y,
 //! bottom_z)`.
 
 use super::mesh::{MeshMm, P3};
@@ -105,7 +105,7 @@ impl Face {
             d: f64::from(bb.depth),
             t: f64::from(g.body.wall_thickness),
             y0,
-            zb: g.floor_height_mm(y0, f64::from(bb.bottom_z)),
+            zb: g.floor_height_mm(0.0, y0, f64::from(bb.bottom_z)),
             s,
             c,
             k: match bb.top_profile {
@@ -414,7 +414,7 @@ pub(crate) fn grilles(g: &CabinetGeometry) -> Part {
 /// rear wall top up to [`HINGE_REACH`] above the backbox bottom.
 pub(crate) fn hinge(g: &CabinetGeometry) -> Part {
     let f = Face::new(g);
-    let rear_top = g.floor_height_mm(f64::from(g.body.length), f64::from(g.body.rear_height));
+    let rear_top = g.floor_height_mm(0.0, f64::from(g.body.length), f64::from(g.body.rear_height));
     let (z0, z1) = (min_f64(f.zb, rear_top), f.zb + HINGE_REACH);
     let yr = f.rear();
     let y0 = max_f64(f.y0, yr - HINGE_THICKNESS);
@@ -444,8 +444,8 @@ fn blade_edges(g: &CabinetGeometry) -> impl Fn(f64) -> (f64, f64) + '_ {
     move |y: f64| {
         let w_top = fh + (rh - fh) * y / l;
         (
-            g.floor_height_mm(y, mh + (y - inset) * tp),
-            g.floor_height_mm(y, w_top - 2.0 * cw),
+            g.floor_height_mm(0.0, y, mh + (y - inset) * tp),
+            g.floor_height_mm(0.0, y, w_top - 2.0 * cw),
         )
     }
 }

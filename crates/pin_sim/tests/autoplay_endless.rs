@@ -395,8 +395,8 @@ fn greybox_game(
 /// Test e: before/after proof. One game per loop class from the
 /// investigator's Gate A1 standard soak on the 452eedf grey-box (which
 /// passed Gate A1 with these games ending at `max_ticks` and no finding):
-/// game 6 (steel ball VUK <-> deck loop), game 21 (powerball bumper_1 <->
-/// orbit guide ping-pong) and game 29 (powerball wedged against the
+/// game 6 (steel ball VUK <-> deck loop), game 76 (powerball bumper_1 <->
+/// orbit guide ping-pong) and game 186 (powerball wedged against the
 /// refiring left sling). History: the sling case moved from game 44 to 334
 /// when the receding-captive fix (6cdb26d) changed simulation output; variant B
 /// of the guide cast contact fix (fix-wireform-flake, user ruling 2026-11-18)
@@ -414,10 +414,12 @@ fn greybox_game(
 /// bound (#330) moved game 6's end tick 84_586 -> 53_534, the bumper loop
 /// from game 82 to 21 and the sling pocket from game 756 to 29 (the old
 /// games 82 and 756 now end game_over with no findings; DECISIONS.md
-/// "KP-147").
+/// "KP-147"). With the calibrated flipper stroke (#277), games 21 and
+/// 29 drain at ticks 45_734 and 81_631. In the same seed-1 legacy soak,
+/// game 76 repeats the bumper loop and game 186 wedges in the sling.
 #[test]
 fn the_pre_fix_greybox_traps_are_caught_and_named() {
-    let runs = [(6u32, 320_000u64), (21, 330_000), (29, 120_000)];
+    let runs = [(6u32, 320_000u64), (76, 330_000), (186, 120_000)];
     let handles: Vec<_> = runs
         .iter()
         .map(|&(g, cap)| {
@@ -447,7 +449,8 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
             6 => {
                 // End tick was 72_764 before variant B of the guide cast fix,
                 // 82_935 before the #211 Newton end-stop rest rule, 84_586
-                // before the KP-147 in-skin guide cast step bound.
+                // before the KP-147 in-skin guide cast step bound and 53_534
+                // before the #277 coil retune.
                 // Changed by user ruling A3 (VUK eject scatter, DECISIONS
                 // "w7pre-vuk-scatter"). Before the scatter, every eject was
                 // identical, the steel ball looped VUK <-> deck to the cap
@@ -456,7 +459,7 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 // breaks, and the game drains to game_over well before the
                 // cap with no EndlessBall and nothing naming the VUK.
                 assert_eq!(summary.end, GameEnd::GameOver, "game 6: {findings:?}");
-                assert_eq!(summary.ticks, 53_534, "game 6 end tick");
+                assert_eq!(summary.ticks, 97_843, "game 6 end tick");
                 assert!(
                     findings.iter().all(|f| f.kind != FindingKind::EndlessBall),
                     "game 6: {findings:?}"
@@ -468,7 +471,7 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                     "game 6: {findings:?}"
                 );
             }
-            21 => {
+            76 => {
                 // As before the fix, the game runs on to the cap; now the
                 // trapped ball is named on the way.
                 assert_eq!(summary.end, GameEnd::MaxTicks);
@@ -476,16 +479,16 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                     .iter()
                     .filter(|f| f.kind == FindingKind::EndlessBall)
                     .collect();
-                assert_eq!(e.len(), 1, "game 21: {findings:?}");
+                assert_eq!(e.len(), 1, "game 76: {findings:?}");
                 assert!(e[0].detail.contains("longer than the 300000 ms limit"));
                 assert_eq!(e[0].subject, "bumper_1_ring");
             }
-            29 => {
+            186 => {
                 let s: Vec<_> = findings
                     .iter()
                     .filter(|f| f.kind == FindingKind::StuckBall)
                     .collect();
-                assert_eq!(s.len(), 1, "game 29: {findings:?}");
+                assert_eq!(s.len(), 1, "game 186: {findings:?}");
                 assert!(
                     s[0].detail.contains("within one ball diameter"),
                     "{}",
@@ -493,10 +496,10 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 );
                 // Named at the pocket between sling_left and the left
                 // inlane wall (`walls[3]`); the investigator found it first
-                // at (110, 243) mm; the contact point named is now (110, 246) mm
-                // (game 29; it was (107, 241) mm in the old game 756 and
+                // at (110, 243) mm; the contact point named is now (107, 241) mm
+                // (game 186; it was (110, 246) mm in game 29 and
                 // (112, 247) mm in the old game 763).
-                assert_eq!(s[0].subject, "walls[3] @ (110, 246, 14) mm");
+                assert_eq!(s[0].subject, "walls[3] @ (107, 241, 14) mm");
                 assert_eq!(summary.end, GameEnd::Stuck);
             }
             _ => unreachable!(),

@@ -90,12 +90,13 @@ use crate::ui::{MenuOverlay, MenuState};
 use arrayvec::ArrayVec;
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::triple_buffer::TripleReader;
-use pin_render::displays::{DisplayRoute, MAX_PLAYERS};
+use pin_render::displays::{DisplayRoute, MAX_PERSIST_KEYS, MAX_PLAYERS};
 use pin_render::gpu::{
     GpuContext, LayerCompositor, LayerTarget, PRESENTER_JOIN_TIMEOUT, SurfaceOptions,
     SurfaceSource, SurfaceStatus, WindowGuard, choose_present_mode, frame_latency_for,
     lean_quality_for, wgpu,
 };
+use pin_render::post::RenderQuality;
 use pin_render::topology::{Rect, SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
@@ -208,6 +209,7 @@ fn render_options_for_adapter(
 ) -> TableRenderOptions {
     match lean_quality_for(info, warn) {
         Some(q) => TableRenderOptions {
+            quality: Some(RenderQuality::Low),
             post: q.apply_to_post(render.post),
             ..render
         },
@@ -507,6 +509,8 @@ pub struct AppSurfaces {
     skipped: usize,
     /// GPU frame timing (7.1 hook 3), when the device supports it.
     timer: Option<GpuFrameTimer>,
+    adapter_quality: RenderQuality,
+    quality: RenderQuality,
     /// The in-game menu, painted over the playfield (issue #84).
     menu: Option<Box<MenuOverlay>>,
     /// Sources [`slot_decision`] skipped (no 8-bit format): kept, never
@@ -527,6 +531,9 @@ pub struct AppSurfaces {
 /// ([`AppSurfaces::set_camera_rig`]).
 struct PlayfieldCamera {
     rig: CameraRig,
+    buttons: Option<super::threads::CabinetButtons>,
+    /// Consumed only when the first frame of the new view actually draws.
+    cut: bool,
     /// The renderer size the rig's aspect was last set for.
     size: (u32, u32),
 }
@@ -543,9 +550,16 @@ impl PlayfieldCamera {
             self.rig.set_aspect(size.0 as f32 / size.1 as f32);
             self.size = size;
         }
-        let n = usize::from(snap.ball_count).min(snap.balls.len());
-        self.rig.update(snap.tick, &snap.balls[..n]);
-        renderer.set_camera(self.rig.camera());
+        self.rig.update(snap.tick, renderer.camera_balls(snap));
+        if std::mem::take(&mut self.cut) {
+            renderer.set_camera(self.rig.camera());
+        } else {
+            renderer.advance_camera(self.rig.camera());
+        }
+        if let Some(buttons) = &self.buttons {
+            let (start, action) = buttons.read();
+            renderer.set_cabinet_buttons(start, action);
+        }
     }
 }
 
@@ -558,15 +572,26 @@ struct SlotError {
 
 /// The display state the sim's [`DisplayCommand`]s built, in the least
 /// commands that rebuild it: the last scene shown (with its start time)
-/// and every player's latest score. Replaying it into a fresh renderer
+/// and the latest player scores and rule values. Replaying it into a fresh renderer
 /// reproduces the scene and score state of one that applied every command
-/// (a renderer keeps only the last scene and the latest score per player,
+/// (a renderer keeps the last scene, latest value per key and score per player,
 /// for players below [`MAX_PLAYERS`]). Pure; carried across a device-loss
 /// rebuild (#133).
-#[derive(Clone, Debug, Default, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct DisplayMemory {
     scene: Option<(DisplayCommand, u64)>,
     scores: [Option<(i64, u64)>; MAX_PLAYERS],
+    persist: [Option<(i64, u64)>; MAX_PERSIST_KEYS],
+}
+
+impl Default for DisplayMemory {
+    fn default() -> Self {
+        Self {
+            scene: None,
+            scores: [None; MAX_PLAYERS],
+            persist: [None; MAX_PERSIST_KEYS],
+        }
+    }
 }
 
 impl DisplayMemory {
@@ -574,6 +599,12 @@ impl DisplayMemory {
     pub fn record(&mut self, cmd: DisplayCommand, now_ms: u64) {
         match cmd {
             DisplayCommand::Scene(_) => self.scene = Some((cmd, now_ms)),
+            DisplayCommand::SceneAt { tick, .. } => self.scene = Some((cmd, tick)),
+            DisplayCommand::Persist { key, value } => {
+                if let Some(slot) = self.persist.get_mut(usize::from(key.0)) {
+                    *slot = Some((value, now_ms));
+                }
+            }
             DisplayCommand::Score { player, score } => {
                 if let Some(slot) = self.scores.get_mut(usize::from(player)) {
                     *slot = Some((score, now_ms));
@@ -584,11 +615,13 @@ impl DisplayMemory {
 
     /// `true` when nothing was recorded.
     pub fn is_empty(&self) -> bool {
-        self.scene.is_none() && self.scores.iter().all(Option::is_none)
+        self.scene.is_none()
+            && self.scores.iter().all(Option::is_none)
+            && self.persist.iter().all(Option::is_none)
     }
 
     /// The commands that rebuild the state, in order: every recorded
-    /// player's score (player order), then the last scene.
+    /// player's score, then rule values in key order, then the last scene.
     pub fn replay(&self) -> impl Iterator<Item = (DisplayCommand, u64)> + '_ {
         let scores = self.scores.iter().enumerate().filter_map(|(p, s)| {
             s.map(|(score, t)| {
@@ -601,7 +634,18 @@ impl DisplayMemory {
                 )
             })
         });
-        scores.chain(self.scene)
+        let persist = self.persist.iter().enumerate().filter_map(|(key, entry)| {
+            entry.map(|(value, t)| {
+                (
+                    DisplayCommand::Persist {
+                        key: pin_core::PersistKey(key as u16),
+                        value,
+                    },
+                    t,
+                )
+            })
+        });
+        scores.chain(persist).chain(self.scene)
     }
 }
 
@@ -699,6 +743,13 @@ pub struct AppSurfacesError {
 }
 
 impl AppSurfaces {
+    /// Exclude presenter submits while the render thread destroys its own
+    /// device. The callback must not acquire the GPU lock or join a thread.
+    pub(super) fn with_gpu_lock(&self, f: impl FnOnce()) {
+        let _guard = lock_gpu(&self.gpu_lock);
+        f();
+    }
+
     /// The plan of every source, in source order ([`plan_surface`] on the
     /// surface's capabilities).
     pub fn plan(
@@ -752,10 +803,30 @@ impl AppSurfaces {
         render: TableRenderOptions,
     ) -> Result<AppSurfaces, Box<AppSurfacesError>> {
         // REQ-LAT-006: one warning per call; a software adapter starts lean.
-        let render = render_options_for_adapter(&ctx.adapter_info(), render, &mut |m| {
-            eprintln!("pin_app: warning: {m}")
-        });
+        // Keep automatic selection independent of an explicit preference
+        // so switching back to Automatic restores the adapter budget.
+        let automatic = render_options_for_adapter(
+            &ctx.adapter_info(),
+            TableRenderOptions {
+                quality: None,
+                ..render
+            },
+            &mut |m| match render.quality {
+                Some(q) => eprintln!(
+                    "pin_app: warning: software graphics adapter, using configured {q:?} quality (Automatic selects Low)"
+                ),
+                None => eprintln!("pin_app: warning: {m}"),
+            },
+        );
+        let adapter_quality = automatic.quality.unwrap_or_default();
+        let quality = render.quality.unwrap_or(adapter_quality);
+        let render = TableRenderOptions {
+            quality: Some(quality),
+            ..render
+        };
         let mut out = AppSurfaces {
+            adapter_quality,
+            quality,
             device: ctx.device().clone(),
             queue: ctx.queue().clone(),
             gpu_lock: Arc::new(Mutex::new(())),
@@ -1299,6 +1370,52 @@ impl AppSurfaces {
         }
     }
 
+    /// Rebuild only the renderers when a preset changes. Keep the windows,
+    /// presenter threads, camera rig, display commands and simulation live.
+    /// Stage all replacements before switching so a failed upload keeps
+    /// the previous quality on every monitor.
+    pub(super) fn apply_quality(
+        &mut self,
+        ctx: &GpuContext,
+        visuals: &TableVisuals,
+        options: TableRenderOptions,
+        preference: Option<RenderQuality>,
+    ) {
+        let quality = preference.unwrap_or(self.adapter_quality);
+        if quality == self.quality {
+            return;
+        }
+        let _guard = lock_gpu(&self.gpu_lock);
+        let mut replacements = Vec::with_capacity(self.slots.len());
+        for s in &self.slots {
+            let mut r = match TableRenderer::with_layer_format(
+                ctx,
+                s.renderer.format(),
+                s.renderer.layer_format(),
+                s.renderer.size(),
+                visuals,
+                TableRenderOptions {
+                    quality: Some(quality),
+                    ..options
+                },
+            ) {
+                Ok(r) => r,
+                Err(e) => {
+                    eprintln!("pin_app: could not apply {quality:?} render quality: {e}");
+                    return;
+                }
+            };
+            for (cmd, t) in self.displays.replay() {
+                r.apply_display_command(cmd, t);
+            }
+            replacements.push(r);
+        }
+        for (s, r) in self.slots.iter_mut().zip(replacements) {
+            s.renderer = r;
+        }
+        self.quality = quality;
+    }
+
     /// Draws the picture-in-picture rectangles of displays that are shown
     /// on the 3D backbox (`show_pip`, #115 KP-034, REQ-VIEW-002) or not
     /// (the default): re-filters the routes of every window at once
@@ -1347,6 +1464,15 @@ impl AppSurfaces {
             .map(|s| s.renderer.size())
     }
 
+    /// Access the live slot for analytic GPU readbacks after presentation.
+    #[cfg(feature = "gpu-tests")]
+    pub fn playfield_renderer(&mut self) -> Option<&mut TableRenderer> {
+        self.slots
+            .iter_mut()
+            .find(|slot| slot.role == SurfaceRole::Playfield)
+            .map(|slot| &mut slot.renderer)
+    }
+
     /// Drives the first playfield slot's camera with `rig` from now on
     /// (issue #101, SPEC §7.2 REQ-CAM-002, REQ-CAM-006): before each
     /// playfield frame is encoded the rig's aspect follows the playfield
@@ -1359,7 +1485,19 @@ impl AppSurfaces {
         if size.0 > 0 && size.1 > 0 {
             rig.set_aspect(size.0 as f32 / size.1 as f32);
         }
-        self.camera = Some(Box::new(PlayfieldCamera { rig, size }));
+        self.camera = Some(Box::new(PlayfieldCamera {
+            rig,
+            size,
+            cut: true,
+            buttons: None,
+        }));
+    }
+
+    /// Connect the event thread's held-state mask to this rig.
+    pub(super) fn attach_buttons(&mut self, buttons: super::threads::CabinetButtons) {
+        if let Some(camera) = &mut self.camera {
+            camera.buttons = Some(buttons);
+        }
     }
 
     /// The playfield camera rig, if one was set.
@@ -1367,11 +1505,20 @@ impl AppSurfaces {
         self.camera.as_deref().map(|c| &c.rig)
     }
 
+    pub(super) fn set_custom_camera(&mut self, custom: super::view::CustomCameraParams) {
+        if let Some(camera) = &mut self.camera {
+            camera.cut |=
+                camera.rig.preset() == CameraPreset::Custom && camera.rig.custom() != custom;
+            camera.rig.set_custom(custom);
+        }
+    }
+
     /// Switches the camera rig to `preset` ([`CameraRig::set_preset`]: an
     /// eased blend; the same preset is a no-op). `false` without a rig.
     pub fn select_camera(&mut self, preset: CameraPreset) -> bool {
         match &mut self.camera {
             Some(c) => {
+                c.cut |= c.rig.preset() != preset;
                 c.rig.set_preset(preset);
                 true
             }
@@ -1442,6 +1589,17 @@ impl AppSurfaces {
         latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
         on_playfield: &mut dyn FnMut(SurfaceStatus),
     ) -> Vec<SurfaceStatus> {
+        self.render_latched_with_probes(None, latch, on_playfield)
+    }
+
+    /// The live engine lends the original context for captures. Wait until
+    /// the playfield has a frame, camera and late latch before using it.
+    pub(super) fn render_latched_with_probes(
+        &mut self,
+        ctx: Option<&GpuContext>,
+        latch: &mut SnapshotLatch<dyn SnapshotSource + '_>,
+        on_playfield: &mut dyn FnMut(SurfaceStatus),
+    ) -> Vec<SurfaceStatus> {
         let (queue, gpu_lock) = (&self.queue, &self.gpu_lock);
         let mut submit = |cb: wgpu::CommandBuffer| {
             let _g = lock_gpu(gpu_lock);
@@ -1450,6 +1608,7 @@ impl AppSurfaces {
         if let Some(t) = &mut self.timer {
             t.collect();
             t.begin_frame();
+            t.tag_quality(self.quality);
         }
         let mut out = Vec::with_capacity(self.slots.len());
         let mut playfield_latched = false;
@@ -1464,6 +1623,7 @@ impl AppSurfaces {
                     None
                 };
                 let status = Self::render_slot(
+                    ctx,
                     &self.device,
                     &self.queue,
                     &self.gpu_lock,
@@ -1482,6 +1642,7 @@ impl AppSurfaces {
                 status
             } else {
                 Self::render_slot(
+                    None,
                     &self.device,
                     &self.queue,
                     &self.gpu_lock,
@@ -1518,6 +1679,7 @@ impl AppSurfaces {
     /// reconfigure); it is not called on any other path.
     #[allow(clippy::too_many_arguments)]
     fn render_slot(
+        ctx: Option<&GpuContext>,
         device: &wgpu::Device,
         queue: &wgpu::Queue,
         gpu_lock: &Mutex<()>,
@@ -1536,6 +1698,7 @@ impl AppSurfaces {
             return SurfaceStatus::Hidden;
         }
         let target = FrameTarget {
+            ctx,
             role: s.role,
             window: s.window,
             routes: &s.routes,
@@ -1587,7 +1750,7 @@ impl Drop for AppSurfaces {
     /// together, then joins every presenter thread (each bounded by
     /// `PRESENTER_JOIN_TIMEOUT`, detaching a stuck one, which keeps its
     /// window through its guard) before any slot drops
-    /// ([`retire_presenters`]). So a direct surface's drop (wgpu-hal runs
+    /// (`retire_presenters`). So a direct surface's drop (wgpu-hal runs
     /// `vkDeviceWaitIdle` there) never overlaps a presenter thread's submit
     /// or present (D19, #430), as in [`into_sources`](Self::into_sources).
     /// No lock is held while joining. After `into_sources` the slots are
@@ -1624,6 +1787,7 @@ fn retire_presenters<'a, T: 'a, C: JoinClock>(
 /// What a frame is drawn for (disjoint from the slot's renderer and kind).
 #[derive(Copy, Clone)]
 struct FrameTarget<'a> {
+    ctx: Option<&'a GpuContext>,
     role: SurfaceRole,
     window: usize,
     routes: &'a [DisplayRoute],
@@ -1637,6 +1801,7 @@ struct FrameTarget<'a> {
 /// caller's submit).
 #[allow(clippy::too_many_arguments)]
 fn encode_frame(
+    mut timer: Option<&mut GpuFrameTimer>,
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
@@ -1649,12 +1814,22 @@ fn encode_frame(
     snap: &FrameStateSnapshot,
 ) {
     let playfield = target.role == SurfaceRole::Playfield;
-    if playfield && renderer.backbox_shows_displays() != (false, false) {
-        // The backbox display textures redraw with their own submit (#115
-        // KP-034): under the lock that serialises submits with the
-        // presenter threads' configures, before this frame is recorded.
+    if playfield {
+        // Both paths (direct and threaded) converge here after latching.
+        // Probe faces and backbox displays submit their own work. As with
+        // the main submit, serialise them with presenter configures (D19).
         let _g = lock_gpu(gpu_lock);
-        renderer.update_backbox_displays(snap);
+        if let Some(ctx) = target.ctx {
+            renderer.prepare_frame_reflections(ctx, snap, &mut |cb| {
+                if let Some(t) = timer.as_deref_mut() {
+                    t.mark_probe_submit();
+                }
+                queue.submit(frame_command_buffers(timer.as_deref_mut(), cb));
+            });
+        }
+        if renderer.backbox_shows_displays() != (false, false) {
+            renderer.update_backbox_displays(snap);
+        }
     }
     if !playfield {
         // Backglass / score window: clear, then its displays.
@@ -2043,7 +2218,7 @@ fn render_direct(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
-    timer: Option<&mut GpuFrameTimer>,
+    mut timer: Option<&mut GpuFrameTimer>,
     d: &mut Direct,
     renderer: &mut TableRenderer,
     target: FrameTarget<'_>,
@@ -2082,6 +2257,7 @@ fn render_direct(
         label: Some("table frame"),
     });
     encode_frame(
+        timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
@@ -2124,7 +2300,7 @@ fn render_threaded(
     device: &wgpu::Device,
     queue: &wgpu::Queue,
     gpu_lock: &Mutex<()>,
-    timer: Option<&mut GpuFrameTimer>,
+    mut timer: Option<&mut GpuFrameTimer>,
     t: &mut Threaded,
     renderer: &mut TableRenderer,
     target: FrameTarget<'_>,
@@ -2160,6 +2336,7 @@ fn render_threaded(
         label: Some("presenter-thread frame"),
     });
     encode_frame(
+        timer.as_deref_mut(),
         device,
         queue,
         gpu_lock,
@@ -2232,6 +2409,23 @@ mod tests {
 
     /// REQ-LAT-003: the present-time hook runs after the present and
     /// before a suboptimal surface's reconfigure.
+    #[test]
+    fn display_rebuild_preserves_author_tick_after_skipped_frames() {
+        let mut memory = DisplayMemory::default();
+        let cmd = DisplayCommand::SceneAt {
+            id: pin_core::SceneId(7),
+            tick: 23,
+        };
+        memory.record(cmd, 200);
+        assert_eq!(memory.replay().collect::<Vec<_>>(), [(cmd, 23)]);
+        let restart = DisplayCommand::SceneAt {
+            id: pin_core::SceneId(7),
+            tick: 234,
+        };
+        memory.record(restart, 285);
+        assert_eq!(memory.replay().collect::<Vec<_>>(), [(restart, 234)]);
+    }
+
     #[test]
     fn req_lat_003_hook_runs_after_present_before_reconfigure() {
         for (suboptimal, want) in [
@@ -2553,7 +2747,7 @@ mod tests {
                     assert_eq!(lt, LayerTarget::for_target(f, d, u), "{ctx}");
                     assert_eq!(lt.target_format(), f, "{ctx}");
                     assert_eq!(usage, U::RENDER_ATTACHMENT | lt.extra_usages(), "{ctx}");
-                    if f.is_srgb() {
+                    if f.has_srgb_suffix() {
                         let want = if d.contains(D::SURFACE_VIEW_FORMATS) {
                             LayerTarget::TwinView { target: f, twin }
                         } else if u.contains(COPY) {
@@ -2564,7 +2758,7 @@ mod tests {
                         };
                         if want != LayerTarget::Direct(f) {
                             assert_eq!(lt.layer_format(), twin, "{ctx}");
-                            assert!(!lt.layer_format().is_srgb(), "{ctx}");
+                            assert!(!lt.layer_format().has_srgb_suffix(), "{ctx}");
                         }
                         assert_eq!(lt, want, "{ctx}");
                         match want {
@@ -2610,7 +2804,7 @@ mod tests {
         for formats in FORMAT_SETS {
             if let Some(f) = pick_format(formats) {
                 let o = offscreen_format(f);
-                assert!(!o.is_srgb(), "{f:?}");
+                assert!(!o.has_srgb_suffix(), "{f:?}");
                 assert_eq!(o.remove_srgb_suffix(), f.remove_srgb_suffix());
             }
         }
@@ -2675,6 +2869,7 @@ mod tests {
         let out =
             render_options_for_adapter(&test_info(wgpu::DeviceType::Cpu), input, &mut |_| n += 1);
         assert_eq!(n, 1);
+        assert_eq!(out.quality, Some(RenderQuality::Low));
         assert_eq!(out.post.aa, pin_render::post::AaMode::Off);
         assert!(!out.post.bloom.enabled && !out.post.motion_blur.enabled);
         assert!(out.debug_overlay && out.profiler_hud);
@@ -2730,6 +2925,27 @@ mod tests {
     // -----------------------------------------------------------------
 
     use pin_core::SceneId;
+
+    #[test]
+    fn kp179_display_memory_restores_latest_values_before_scene() {
+        let write = |key, value| DisplayCommand::Persist {
+            key: pin_core::PersistKey(key),
+            value,
+        };
+        let scene = DisplayCommand::Scene(pin_core::SceneId(4));
+        let mut memory = DisplayMemory::default();
+        memory.record(write(64, -1), 0);
+        assert!(memory.is_empty());
+        memory.record(write(63, 33), 1);
+        assert!(!memory.is_empty());
+        memory.record(scene, 2);
+        memory.record(write(0, 4500), 3);
+        memory.record(write(63, -32), 4);
+        assert_eq!(
+            memory.replay().collect::<Vec<_>>(),
+            [(write(0, 4500), 3), (write(63, -32), 4), (scene, 2)]
+        );
+    }
 
     /// SPEC §4 Subphase 6.0 / #133: replaying the memory reproduces the
     /// last scene (with its start time) and each player's latest score;

@@ -119,6 +119,7 @@ pub enum DisplayContent {
 pub struct ScoreDisplayModel {
     config: ScoreDisplayConfig,
     scores: ScoreState,
+    advances: [Option<super::instrument::Advance>; super::MAX_PLAYERS],
     persist: PersistValues,
     fonts: DisplayFonts,
     player: ScenePlayer,
@@ -138,11 +139,15 @@ impl ScoreDisplayModel {
         ScoreDisplayModel {
             config,
             scores: ScoreState::default(),
+            advances: [None; super::MAX_PLAYERS],
             persist: PersistValues::default(),
             fonts: DisplayFonts::builtin(),
             player: ScenePlayer::new(),
+            images: ImageSet {
+                videos: library.videos.clone(),
+                ..ImageSet::default()
+            },
             library,
-            images: ImageSet::new(),
             score_scene,
         }
     }
@@ -160,6 +165,33 @@ impl ScoreDisplayModel {
     /// Scores (ball, credits and players are set by the game layer).
     pub fn scores_mut(&mut self) -> &mut ScoreState {
         &mut self.scores
+    }
+
+    /// Set a score at a simulated tick, starting any moving score wheels.
+    /// Repeated reports of the same score never restart an advance.
+    pub fn set_score_at(&mut self, player: u8, score: i64, tick: u64) {
+        let i = usize::from(player);
+        let Some(value) = self.scores.scores.get_mut(i) else {
+            return;
+        };
+        self.scores.players = self.scores.players.max(player + 1);
+        if *value != score {
+            let before = self.advances[i]
+                .filter(|a| a.tick == tick)
+                .map_or(*value, |a| a.before);
+            self.advances[i] = Some(super::instrument::Advance {
+                before,
+                after: score,
+                tick,
+            });
+            *value = score;
+        }
+    }
+
+    fn advance(&self, now: u64) -> Option<(i64, u64)> {
+        let player = usize::from(self.scores.current_player).min(self.scores.player_count() - 1);
+        let a = self.advances[player]?;
+        (a.after == self.scores.current_score()).then(|| (a.before, now.saturating_sub(a.tick)))
     }
 
     /// The scene player.
@@ -214,7 +246,9 @@ impl ScoreDisplayModel {
     /// Applies one tick's rules commands (`scores`, `persist_writes`,
     /// `display_scenes`).
     pub fn apply_commands(&mut self, q: &HostCommandQueue, now_ms: u64) {
-        self.scores.apply_commands(q);
+        for &(player, score) in &q.scores {
+            self.set_score_at(player, score, now_ms);
+        }
         self.persist.apply_commands(q);
         self.player.apply_commands(q, now_ms);
     }
@@ -259,13 +293,14 @@ impl ScoreDisplayModel {
                 &self.fonts,
                 &self.persist,
             )),
-            ScoreDisplayConfig::Lcd(spec) => DisplayContent::Lcd(LcdDrawList::compose_with(
+            ScoreDisplayConfig::Lcd(spec) => DisplayContent::Lcd(LcdDrawList::compose_rolling(
                 spec,
                 scene,
                 elapsed,
                 &self.scores,
                 &self.images,
                 &self.persist,
+                self.advance(now_ms),
             )),
         }
     }

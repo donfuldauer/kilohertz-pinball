@@ -12,17 +12,28 @@ use std::path::Path;
 use spec_ci::*;
 use yaml_rust2::{Yaml, YamlLoader};
 
-const WEB_JOBS: [&str; 5] = [
+const WEB_JOBS: [&str; 7] = [
     "changes",
     "web-build",
     "web-build-macos",
     "web-parity",
     "web-engines",
+    "web-browser",
+    "web-safari-firefox",
 ];
 
 /// The web path list of the brief (deliverable 1).
-const WEB_PATHS: [&str; 14] = [
+const WEB_PATHS: [&str; 23] = [
     "crates/pin_web/**",
+    "crates/pin_web_audio/**",
+    "crates/pin_audio/**",
+    "crates/pin_render/**",
+    "crates/pin_app/**",
+    "crates/pin_assetgen/**",
+    "crates/pin_tablegen/**",
+    "third_party/lewton/**",
+    "scripts/package.py",
+    "physics_defaults.toml",
     "crates/pin_core/**",
     "crates/pin_physics/**",
     "crates/pin_input/**",
@@ -314,7 +325,7 @@ fn check_pr_checks(ci_text: &str) -> Check {
     let ci = Workflow::parse(ci_text)?;
     let pr = ci.job("pr-checks").ok_or("ci.yml has no pr-checks")?;
     let needs = pr.needs();
-    // `changes` is ci.yml's own job of that name; the web jobs are the other four.
+    // `changes` is ci.yml's own job of that name; the web jobs are the other six.
     for web in &WEB_JOBS[1..] {
         if needs.iter().any(|n| n == web) {
             return Err(format!("pr-checks needs {web}"));
@@ -765,7 +776,7 @@ fn check_entry_points(text: &str) -> Check {
 /// (i) needs, and job conditions that skip (not fail) when the web paths did not change.
 fn check_needs(text: &str) -> Check {
     let wf = wf_of(text);
-    for id in ["web-build", "web-build-macos", "web-parity", "web-engines"] {
+    for id in WEB_JOBS.iter().copied().skip(1) {
         let j = wf.job(id).ok_or(format!("no {id}"))?;
         let needs = j.needs();
         if !needs.iter().any(|n| n == "changes") {
@@ -905,7 +916,12 @@ fn check_changes_behaviour(text: &str) -> Check {
         "versions.toml",
         ".github/workflows/web.yml",
     ];
-    for f in samples {
+    for f in samples.into_iter().chain([
+        "crates/pin_web_audio/src/lib.rs",
+        "crates/pin_render/src/lib.rs",
+        "crates/pin_app/src/lib.rs",
+        "third_party/lewton/src/lib.rs",
+    ]) {
         let (web, args) = run_changes(text, "pull_request", Some(&[f]), "x");
         if web != "true" {
             return Err(format!("pull request changing {f}: web={web}"));
@@ -916,9 +932,8 @@ fn check_changes_behaviour(text: &str) -> Check {
     }
     for unrelated in [
         &["docs/SPEC.md"][..],
-        &["docs/DEVELOPMENT.md", "crates/pin_render/src/lib.rs"][..],
+        &["docs/DEVELOPMENT.md", "crates/pin_editor/src/lib.rs"][..],
         &[".github/workflows/ci.yml", "crates/pin_webx/a.rs"][..],
-        &["crates/pin_web_audio/src/lib.rs"][..],
     ] {
         let (web, _) = run_changes(text, "pull_request", Some(unrelated), "x");
         if web != "false" {
@@ -1394,23 +1409,99 @@ fn engine_shell_pins_are_the_s10_pins_req_web_024() {
             "jsc",
             "327409@main",
             "c21a415deebd6e3eb867037d4ca290b9dd21bec12cc9c71f13403da7d8d042f0",
+            "34718105",
+            "linux-x86_64",
         ),
         (
             "sm160",
             "160.0.1",
             "b547d9ed0bc564ba4387a32cc09aa7aa490c4bdc32998a807c38d36a8078ad69",
+            "18259420",
+            "linux-x86_64",
         ),
         (
             "sm153",
             "153.7.0esr",
             "b453f9a0cf38a7d5087d51710b9d260effff11d09b7a89282897de7f06440f5c",
+            "18200225",
+            "linux-x86_64",
+        ),
+        (
+            "sm160",
+            "160.0.1",
+            "1c2bd0e53de20a391f0ae9f9163f79479c441fe6c464a45ebe3244c7080a4ddb",
+            "16657960",
+            "linux-aarch64",
+        ),
+        (
+            "sm153",
+            "153.7.0esr",
+            "b0731ae3f67000a0f8a3c3126de0126274b1aa33dfee4e20055d41b5192612a2",
+            "16555554",
+            "linux-aarch64",
         ),
     ];
     assert_eq!(rows.len(), want.len(), "engines.lock rows: {rows:?}");
-    for (row, (name, ver, sha)) in rows.iter().zip(want) {
-        assert_eq!(row.len(), 8, "{row:?}");
-        assert_eq!((row[0], row[1], row[2]), (name, ver, sha));
+    for (row, (name, ver, sha, bytes, host)) in rows.iter().zip(want) {
+        assert_eq!(row.len(), 9, "{row:?}");
+        assert_eq!(
+            (row[0], row[1], row[2], row[3], row[8]),
+            (name, ver, sha, bytes, host)
+        );
         assert!(row[4].starts_with("https://") && row[5].starts_with("https://"));
+        if name.starts_with("sm") {
+            let base = format!("https://archive.mozilla.org/pub/firefox/releases/{ver}");
+            assert_eq!(row[6], format!("jsshell/jsshell-{host}.zip"));
+            assert_eq!(row[4], format!("{base}/{}", row[6]));
+            assert_eq!(row[5], format!("{base}/SHA256SUMS"));
+            assert_eq!(row[7], "sm");
+        }
+    }
+}
+
+/// KP-184 (#431), REQ-WEB-024: the native ARM64 leg exercises all SpiderMonkey
+/// tiers on the same Linux artifact as x86_64. Each leg keeps its own results.
+#[test]
+fn engine_matrix_runs_native_linux_arm64_and_x86_64_req_web_024() {
+    let source = text();
+    let root = root_of(&source);
+    let job = &root["jobs"]["web-engines"];
+    assert_eq!(job["strategy"]["fail-fast"].as_bool(), Some(false));
+    let arch = &job["strategy"]["matrix"]["arch"];
+    assert_eq!(arch.as_vec().unwrap().len(), 2);
+    assert_eq!(arch[0].as_str(), Some("x86_64"));
+    assert_eq!(arch[1].as_str(), Some("aarch64"));
+    assert!(job["strategy"]["matrix"]["exclude"].is_badvalue());
+    assert_eq!(
+        job["runs-on"].as_str(),
+        Some("${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}")
+    );
+    let steps = steps_of(&root, "web-engines");
+    assert!(
+        steps
+            .iter()
+            .any(|s| s["with"]["name"].as_str() == Some("web-engines-summary-${{ matrix.arch }}"))
+    );
+    assert!(steps.iter().any(|s| {
+        s["if"].as_str() == Some("matrix.arch == 'aarch64'")
+            && s["run"].as_str().is_some_and(|cmd| {
+                cmd.contains("scripts/web/tools.lock")
+                    && cmd.contains("cargo install --locked")
+                    && cmd.contains("wasm-tools")
+            })
+    }));
+    let script = std::fs::read_to_string(repo_root().join("scripts/web/run_engines.sh")).unwrap();
+    assert!(script.contains("Linux:aarch64 | Linux:arm64)"));
+    assert!(script.contains("if ($9 == host) print"));
+    let arm = script
+        .split_once("platform=linux-aarch64")
+        .unwrap()
+        .1
+        .split_once(";;")
+        .unwrap()
+        .0;
+    for tier in ENGINE_TIERS {
+        assert_eq!(arm.contains(tier), !tier.starts_with("jsc:"), "{tier}");
     }
 }
 
@@ -1469,7 +1560,7 @@ fn mutation_path_list_is_detected() {
     assert!(check_web_paths(&m).is_err());
     assert!(
         check_changes_behaviour(&m).is_err(),
-        "crates/** matches pin_render"
+        "crates/** matches pin_editor"
     );
     let m = mutate(&t, "web=false\n", "web=true\n");
     assert!(
@@ -1667,8 +1758,8 @@ fn mutation_needs_are_detected() {
     let t = text();
     let m = mutate(
         &t,
-        "  web-engines:\n    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)\n    needs: [changes, web-build]",
-        "  web-engines:\n    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)\n    needs: [changes]",
+        "  web-engines:\n    name: web-engines (${{ matrix.arch }})\n    needs: [changes, web-build]",
+        "  web-engines:\n    name: web-engines (${{ matrix.arch }})\n    needs: [changes]",
     );
     assert!(check_needs(&m).is_err());
 }
@@ -1763,4 +1854,48 @@ fn mutation_engine_plan_is_detected() {
     );
     assert_ne!(j_mut, j);
     assert!(check_engine_plan(&t, &r, &j_mut).is_err());
+}
+
+#[test]
+fn browser_gates_use_the_same_linux_build_and_references() {
+    let root = root_of(&text());
+    for (id, os, arg) in [
+        ("web-browser", "ubuntu-latest", "chromium"),
+        ("web-safari-firefox", "macos-latest", "macos"),
+    ] {
+        let job = &root["jobs"][id];
+        assert_eq!(job["runs-on"].as_str(), Some(os));
+        assert_eq!(job["defaults"]["run"]["shell"].as_str(), Some("sh"));
+        assert!(
+            job["needs"]
+                .as_vec()
+                .unwrap()
+                .iter()
+                .any(|n| n.as_str() == Some("web-parity"))
+        );
+        for artifact in ["web-dist-linux", "web-browser-fixtures"] {
+            assert!(steps_of(&root, id).iter().any(|s| s["uses"].as_str()
+                == Some("actions/download-artifact@v4")
+                && s["with"]["name"].as_str() == Some(artifact)));
+        }
+        let run = format!("node crates/pin_web/tests/browser/runner.cjs {arg}");
+        assert!(
+            steps_of(&root, id)
+                .iter()
+                .any(|s| s["run"].as_str() == Some(&run))
+        );
+    }
+}
+
+/// REQ-WEB-015. A new release table must get a native reference without
+/// updating a second list in the browser job.
+#[test]
+fn browser_references_render_the_shipping_archives() {
+    let root = root_of(&text());
+    assert!(steps_of(&root, "web-parity").iter().any(|step| {
+        let cmd = step["run"].as_str().unwrap_or_default();
+        cmd.contains("for bundle in target/web/dist/tables/*.pinbundle; do")
+            && cmd.contains(r#"table=$(basename "$bundle" .pinbundle)"#)
+            && cmd.contains(r#"target/release/examples/web_reference "$bundle" "$dir/$table.rgba""#)
+    }));
 }

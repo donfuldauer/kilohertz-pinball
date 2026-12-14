@@ -459,6 +459,7 @@ fn configure_loop(
     let device = ctx.device();
     let mut stats = ConfigureStats::default();
     let offscreen = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("stress offscreen"),
         size: wgpu::Extent3d {
             width: 16,

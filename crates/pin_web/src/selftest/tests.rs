@@ -135,7 +135,7 @@ fn sim_check_and_text_req_web_009() {
     assert_eq!(sim_check(&ok), Check::Pass);
     assert_eq!(
         fixture_text(&ok),
-        "ticks=10000 state_hash=25097c21c2c3adc1 ext_hash=282eb5e2d66104e8 ok=true"
+        "ticks=10000 state_hash=89a81689681df122 ext_hash=151ea322d6b0e008 ok=true"
     );
     let bad = Ok((1, EXPECTED_EXT_HASH));
     assert_eq!(

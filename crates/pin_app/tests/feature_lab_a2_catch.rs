@@ -76,7 +76,7 @@ fn drop_layer_4(dir: &Path, p: [f32; 3], v: [f32; 3]) -> Drop {
         }
     }
     d.alive_on_0 = s.ball(h).is_some_and(|b| b.layer == 0);
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     d.drained = troughs >= 1 && s.ball(h).is_none();
     d.escaped = s.counters().balls_escaped;
     d
@@ -279,7 +279,7 @@ fn run_layer_4(
         }
     }
     r.alive_on_0 = s.ball(h).is_some_and(|b| b.layer == 0);
-    let troughs = s.switch_hits("trough_1").unwrap() + s.switch_hits("trough_2").unwrap();
+    let troughs = main_drains(&s);
     r.drained = troughs >= 1 && s.ball(h).is_none();
     r.escaped = s.counters().balls_escaped;
     r
@@ -310,7 +310,7 @@ fn layer_4_ball_nudged_toward_the_back_is_not_returned_into_the_pocket() {
 /// bounce off backbox walls[1], position (128, 927, 165) mm, velocity
 /// (-0.324, -0.217, -1.90) m/s, and one keyboard forward nudge 20 ms
 /// later, through the app's input router (the X-Arcade keyboard profile's
-/// Up arrow, scancode 82: NudgeY 0.6 for 60 ms). No zone used to fire and
+/// Up arrow, scancode 82). No zone used to fire and
 /// the ball left the table at (16.2, 832.9, -49.3) mm.
 #[test]
 fn layer_4_ball_after_a_keyboard_forward_nudge_does_not_escape() {
@@ -344,5 +344,59 @@ fn layer_4_ball_after_a_keyboard_forward_nudge_does_not_escape() {
         );
         assert!(nudged, "the router sent the forward nudge");
         assert!(r.ok(), "{r:?}");
+    });
+}
+
+/// Preserve the exact old keyboard impulse from PR #142 even after the
+/// standard button became gentler. A replay supplies axis samples directly.
+#[test]
+fn layer_4_ball_with_historical_nudge_does_not_escape() {
+    on_big_stack(|| {
+        let r = run_layer_4(
+            bundle(),
+            [128.0, 927.0, 165.0],
+            [-0.324, -0.217, -1.90],
+            |k, ns, out| {
+                let value = match k {
+                    21 => 0.6,
+                    81 => 0.0,
+                    _ => return,
+                };
+                out.push(InputEvent::axis(ns, CabinetAxis::NudgeY, value));
+            },
+        );
+        assert!(r.ok(), "{r:?}");
+    });
+}
+
+/// KP-041, Gate A2. The autoplay bot only nudges sideways. Sweep a full
+/// front/back pulse across the falling ball's flight as well, both at the
+/// edges of the entry and below the sloped return to the drain.
+#[test]
+fn layer_4_drop_sweep_with_front_and_back_nudges() {
+    on_big_stack(|| {
+        for x in [70.0, 87.0, 102.0, 128.0, 137.0, 387.0] {
+            for speed in [-0.3, 0.0, 0.3] {
+                for start in [1, 20, 41] {
+                    for axis in [-0.75, 0.6] {
+                        let r = run_layer_4(
+                            bundle(),
+                            [x, 917.5, 150.0],
+                            [speed, 0.0, -1.9],
+                            |k, ns, inputs| {
+                                if k == start || k == start + 60 {
+                                    inputs.push(InputEvent::axis(
+                                        ns,
+                                        CabinetAxis::NudgeY,
+                                        if k == start { axis } else { 0.0 },
+                                    ));
+                                }
+                            },
+                        );
+                        assert!(r.ok(), "x={x} vx={speed} start={start} axis={axis}: {r:?}");
+                    }
+                }
+            }
+        }
     });
 }

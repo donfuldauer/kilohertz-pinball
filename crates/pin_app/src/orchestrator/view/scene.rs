@@ -14,22 +14,23 @@ pub use super::displays::{
 };
 use super::displays::{
     BackboxDisplays, DisplayAssets, backbox_display_material, compositor_matches, decode_image,
-    layer_format_allowed, load_scene_images, offscreen_layer_target,
+    layer_format_allowed, load_display_fonts, load_scene_images, offscreen_layer_target,
+    persist_key_names,
 };
 use super::materials::{
-    LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, ball_material, key_lights,
-    lamp_default_color, lamp_parse_color, lamp_position_is_valid, lamp_radius_is_valid,
-    render_kind, room_key_light, room_material,
+    LAMP_INSERT_LIFT_M, LampLighting, ROOM_CLEAR, ROOM_ENVIRONMENT, TableMaterials, ball_material,
+    key_lights, lamp_default_color, lamp_parse_color, lamp_position_is_valid, lamp_radius_is_valid,
+    override_factors, room_key_light, room_material,
 };
 use super::mechs::{
     BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, rest_height_m,
     transform,
 };
+use super::{FLIPPER_LINE_COLOR, default_ball_radius};
 use crate::orchestrator::hud::HudOverlay;
 use crate::orchestrator::table::{
     DisplayCommand, FlipperOutline, ValidatedTable, load_cabinet, table_lines,
 };
-use crate::orchestrator::threads::{FLIPPER_LINE_COLOR, default_ball_radius};
 use cabinet::{CabinetMotion, CabinetPart, LIT_BUTTON_EMISSIVE, part_of, translated};
 use pin_assets::{IdKind, ImageData};
 use pin_core::LampId;
@@ -47,17 +48,24 @@ use pin_render::gpu::LayerTarget;
 use pin_render::gpu::{GpuContext, GpuError, LayerCompositor, wgpu};
 use pin_render::pbr::math::{IDENTITY, mul, transform_point};
 use pin_render::pbr::{
-    DrawItem, Environment, FrameDesc, MaterialKind, MaterialParams, MaterialTexturesId,
-    MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight, TextureImage, TextureWrap,
+    DrawItem, Environment, FrameDesc, KeyLight, MAX_SHADOW_SPHERES, MaterialKind, MaterialParams,
+    MaterialTexturesId, MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight, ShadowSettings,
+    ShadowSphere, TextureImage, TextureWrap,
 };
-use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame};
+use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame, RenderQuality};
 use pin_render::reflections::{
     EnvironmentReflections, OctahedralProbes, ProbeConfig, ProbeStats, ReflectionSource,
     ReflectiveBall,
 };
 use pin_render::topology::SurfaceRole;
 
+mod apertures;
 mod cabinet;
+mod dressing;
+mod finishes;
+mod front;
+mod legs;
+mod room;
 
 /// One mesh of the table.
 #[derive(Clone, Debug, PartialEq)]
@@ -341,6 +349,16 @@ pub fn vertex_normals(positions: &[[f32; 3]], indices: &[u32]) -> Vec<[f32; 3]> 
 pub const MAX_OVERLAY_TABLE_LINES: usize = 8192;
 
 impl TableVisuals {
+    /// Actual apron prints, left (score) then right (instructions).
+    /// Both readers follow the table's selected image, including overrides.
+    #[must_use]
+    pub fn apron_cards(&self) -> [Option<&ImageData>; 2] {
+        ["img_apron_score", "img_apron_instructions"].map(|name| {
+            let mesh = self.meshes.iter().find(|mesh| mesh.name == name)?;
+            self.images.get(mesh.base_color_image?)
+        })
+    }
+
     /// Builds the visuals of `checked` (meshes from its glTF, displays from
     /// its snapshot).
     pub fn of(checked: &ValidatedTable) -> TableVisuals {
@@ -359,6 +377,12 @@ impl TableVisuals {
         let mut meshes = Vec::new();
         let mut images = Vec::new();
         let mut image_map = Vec::new();
+        let library = TableMaterials::new(&table.manifest);
+        let mut finishes = table
+            .manifest
+            .theme
+            .as_ref()
+            .map(|_| finishes::Finishes::new(&table.manifest.effective_theme().palette));
         for m in &scene.meshes {
             if m.positions.is_empty() || m.indices.len() < 3 {
                 continue;
@@ -373,19 +397,20 @@ impl TableVisuals {
                 }
             }
             let mat = m.material.and_then(|i| scene.materials.get(i));
-            let kind = match mat {
-                Some(g) => render_kind(&g.name, m.extras.lamp.is_some()),
-                None => MaterialKind::PlayfieldWood,
+            let (kind, authored) = match mat {
+                Some(g) => library.resolve(&g.name, m.extras.lamp.is_some()),
+                None => (MaterialKind::PlayfieldWood, None),
             };
-            let mut material = match mat {
-                Some(g) => MaterialParams::from_gltf_factors(
+            let mut material = match (mat, authored) {
+                (_, Some(def)) => override_factors(def),
+                (Some(g), None) => MaterialParams::from_gltf_factors(
                     kind,
                     g.base_color,
                     Some(g.metallic),
                     Some(g.roughness),
                     g.emissive,
                 ),
-                None => kind.params(),
+                (None, None) => kind.params(),
             };
             // REQ-VIS-003: a material that carries an image is drawn with
             // it (only a mesh with UVs can be textured).
@@ -413,14 +438,31 @@ impl TableVisuals {
             } else {
                 vertex_normals(&m.positions, &m.indices)
             };
+            // Generated GI bulbs and flasher domes carry the visual owner
+            // in their node name. An explicit glTF lamp binding wins.
+            let bulb = m.name.strip_prefix("visual:lamp:");
             let lamp = m
                 .extras
                 .lamp
                 .as_deref()
+                .or(bulb)
                 .and_then(lamp_of)
                 .map(|&(_, i)| usize::from(i));
+            if authored.is_none()
+                && m.extras.lamp.is_none()
+                && let Some(id) = bulb
+                && let Some(def) = table.manifest.lamps.iter().find(|def| def.id == id)
+            {
+                let color = def
+                    .color
+                    .as_deref()
+                    .and_then(lamp_parse_color)
+                    .unwrap_or_else(|| lamp_default_color(def.kind));
+                material.base_color[..3].copy_from_slice(&color);
+                material.lamp_emissive = 5.0;
+            }
             let double_sided = mat.is_some_and(|g| g.double_sided);
-            meshes.push(VisualMesh {
+            let mut visual = VisualMesh {
                 name: m.name.clone(),
                 positions: m.positions.clone(),
                 normals,
@@ -433,8 +475,15 @@ impl TableVisuals {
                 uvs,
                 base_color_image,
                 emissive_image,
-            });
+            };
+            if let (Some(finish), Some(g), None) = (&mut finishes, mat, authored) {
+                finish.apply(&mut visual, &g.name, &mut images);
+            }
+            meshes.push(visual);
         }
+        dressing::append(&table.manifest, &mut meshes, |id| {
+            lamp_of(id).map(|&(_, index)| usize::from(index))
+        });
         for f in &table.flippers {
             let p = f.base_position_mm.map(|v| v * 1.0e-3);
             for k in 0..3 {
@@ -459,7 +508,7 @@ impl TableVisuals {
         let displays = match ScoreDisplayConfig::from_manifest(&table.backglass.score_display) {
             Ok(score) => {
                 let snap = &checked.snapshot;
-                let scenes = match SceneLibrary::load(&table.manifest.scenes, |f| {
+                let mut scenes = match SceneLibrary::load(&table.manifest.scenes, |f| {
                     snap.read(f).map_err(|e| e.to_string())
                 }) {
                     Ok(l) => l,
@@ -468,6 +517,18 @@ impl TableVisuals {
                         SceneLibrary::new()
                     }
                 };
+                scenes.load_videos(
+                    |file, remaining| {
+                        let size = snap.vfs().file_size(file).map_err(|e| e.to_string())?;
+                        if size > remaining as u64 {
+                            return Err(format!(
+                                "{size} bytes exceeds remaining video budget {remaining}"
+                            ));
+                        }
+                        snap.read(file).map_err(|e| e.to_string())
+                    },
+                    &mut warnings,
+                );
                 let scene_images = load_scene_images(
                     &scenes,
                     table.manifest.scenes.len(),
@@ -500,6 +561,11 @@ impl TableVisuals {
                     }
                 };
                 Some(DisplayAssets {
+                    fonts: load_display_fonts(
+                        |f| snap.read(f).map_err(|e| e.to_string()),
+                        &mut warnings,
+                    ),
+                    persist_names: persist_key_names(&table.manifest),
                     score,
                     scenes,
                     scene_images,
@@ -520,7 +586,7 @@ impl TableVisuals {
         // The cabinet (#114 KP-033): the bundle's model or the generated
         // one, with its art read from the same snapshot.
         let source = load_cabinet(checked.snapshot.vfs(), &mut warnings);
-        let cabinet_meshes = match (&source.geometry, &source.scene) {
+        let mut cabinet_meshes = match (&source.geometry, &source.scene) {
             (Some(g), Some(s)) => cabinet::cabinet_meshes(
                 s,
                 g,
@@ -530,8 +596,47 @@ impl TableVisuals {
             ),
             _ => Vec::new(),
         };
+        // The kit's exterior has a dark painted shell. Inside, the
+        // unprinted base board is matte birch ply, visible through open
+        // mechanisms. Keep the authored materials of a bundled model.
+        if !checked
+            .snapshot
+            .vfs()
+            .exists(pin_tablegen::cabinet::CABINET_GLB_FILE)
+            && let Some(base) = cabinet_meshes
+                .iter_mut()
+                .find(|m| m.name == "cabinet.body.bottom" && !m.is_textured())
+        {
+            base.material.base_color = [0.34, 0.22, 0.13, 1.0];
+            base.material.roughness = 0.85;
+        }
+        dressing::apron::mount(
+            checked,
+            source.geometry.as_ref(),
+            (min, max),
+            &mut meshes,
+            &mut images,
+            &mut warnings,
+        );
         let flippers = FlipperOutline::of(table);
-        let parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
+        let mut parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
+        if parts.generated_cabinet
+            && let Some(geometry) = source.geometry.as_ref()
+            && let Some(kind) = dressing::period::style(displays.as_ref())
+        {
+            dressing::period::fit(kind, geometry, &mut cabinet_meshes, &mut images);
+        }
+        dressing::well::install(checked, &mut meshes, &parts.holes, &mut warnings);
+        match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
+            Ok(Some(motors)) => dressing::motors::attach(
+                &motors,
+                table.manifest.mechs.len(),
+                &mut parts,
+                &mut meshes,
+            ),
+            Ok(None) => {}
+            Err(error) => warnings.push(format!("motors: {error}")),
+        }
         TableVisuals {
             parts,
             cabinet_geometry: source.geometry,
@@ -578,6 +683,11 @@ impl TableVisuals {
 pub struct TableRenderOptions {
     /// 5.2 post settings (MSAA, bloom, tone map).
     pub post: PostConfig,
+    /// Room key light and contact shadows. The app enables these unless
+    /// config.toml opts out. The bare renderer keeps its unlit-key baseline.
+    pub shadows: ShadowSettings,
+    /// App preset. None preserves manually configured offscreen options.
+    pub quality: Option<RenderQuality>,
     /// Draw the 1.4 debug lines (collider outlines, balls, flippers) over
     /// the PBR image. Default off.
     pub debug_overlay: bool,
@@ -601,10 +711,19 @@ impl Default for TableRenderOptions {
     fn default() -> Self {
         TableRenderOptions {
             post: PostConfig::default(),
+            shadows: ShadowSettings::OFF,
+            quality: None,
             debug_overlay: false,
             profiler_hud: false,
             backbox_displays: true,
         }
+    }
+}
+
+fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
+    match quality {
+        Some(RenderQuality::Low) => (width.div_ceil(2), height.div_ceil(2)),
+        _ => (width, height),
     }
 }
 
@@ -701,9 +820,98 @@ struct CabinetDraw {
     uv: bool,
 }
 
+/// Walnut floorboards or blue acoustic wall panels, tiled in room space.
+/// The fixed grain follows the plank. Stagger the end joints so the
+/// floor reads at both the full-machine and close camera distances.
+fn room_finish(
+    pbr: &mut PbrRenderer,
+    g: &MeshGeometry,
+    floor: bool,
+) -> Result<(MeshId, MaterialTexturesId), GpuError> {
+    const SIDE: u32 = 512;
+    let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
+    for y in 0..SIDE {
+        for x in 0..SIDE {
+            let board = x / 64;
+            let joint = (y + board * 179) % SIDE;
+            let seed = (board * 37 + 19) % 31;
+            let grain = (x * 7289 + seed * 17 + (y / 32) * 5) % 29;
+            let v = if floor {
+                if x % 64 < 2 || joint < 2 {
+                    93
+                } else {
+                    158 + seed + grain
+                }
+            } else if x % 128 < 3 || y < 2 {
+                96
+            } else {
+                185 + grain / 4
+            };
+            pixels.extend_from_slice(&[v as u8, v as u8, v as u8, 255]);
+        }
+    }
+    let id = pbr.create_material_textures(
+        Some(TextureImage {
+            width: SIDE,
+            height: SIDE,
+            rgba8: &pixels,
+            wrap: TextureWrap::Repeat,
+        }),
+        None,
+        1.0,
+    )?;
+    let uv = g
+        .positions
+        .iter()
+        .map(|p| [p[0] / 1.6, if floor { p[1] / 1.6 } else { p[2] / 1.6 }])
+        .collect::<Vec<_>>();
+    Ok((
+        pbr.upload_mesh_data_uv(&g.positions, &g.normals, &uv, &g.indices)?,
+        id,
+    ))
+}
+
 /// Material textures created so far, by `(base colour, emissive)` image
 /// pair (`None`: creation failed).
 type TextureCache = Vec<((Option<usize>, Option<usize>), Option<MaterialTexturesId>)>;
+
+/// Bound GPU memory at upload time, without modifying the decoded
+/// bundle. The next quality change can reuse its full resolution.
+fn capped_images(images: &[ImageData], cap: u32) -> std::borrow::Cow<'_, [ImageData]> {
+    if images.iter().all(|img| img.width.max(img.height) <= cap) {
+        return std::borrow::Cow::Borrowed(images);
+    }
+    std::borrow::Cow::Owned(
+        images
+            .iter()
+            .map(|img| {
+                let long = img.width.max(img.height);
+                if long <= cap {
+                    return img.clone();
+                }
+                let Some(rgba) = image::ImageBuffer::<image::Rgba<u8>, _>::from_raw(
+                    img.width,
+                    img.height,
+                    img.rgba8.as_slice(),
+                ) else {
+                    return img.clone();
+                };
+                let side = |n| (u64::from(n) * u64::from(cap) / u64::from(long)).max(1) as u32;
+                let small = image::imageops::resize(
+                    &rgba,
+                    side(img.width),
+                    side(img.height),
+                    image::imageops::FilterType::Triangle,
+                );
+                ImageData {
+                    width: small.width(),
+                    height: small.height(),
+                    rgba8: small.into_raw(),
+                }
+            })
+            .collect(),
+    )
+}
 
 /// The material textures of `m` (created once per distinct image pair in
 /// `cache`); `None` for an untextured mesh or when they cannot be created
@@ -768,10 +976,19 @@ fn cabinet_draws(
     pbr: &mut PbrRenderer,
     visuals: &TableVisuals,
     room_from_cabinet: &Mat4,
+    images: &[ImageData],
     cache: &mut TextureCache,
+    studio: bool,
 ) -> Vec<CabinetDraw> {
     let mut out = Vec::with_capacity(visuals.cabinet_meshes.len());
     for m in &visuals.cabinet_meshes {
+        // At upload only. Keep the authored mesh and replay data intact.
+        let detail = visuals
+            .cabinet_geometry
+            .as_ref()
+            .filter(|_| studio)
+            .and_then(|g| legs::finish(m, g).or_else(|| front::finish(m, g, visuals)));
+        let m = detail.as_ref().unwrap_or(m);
         let (mesh, uv) = match upload_visual_mesh(pbr, m, true) {
             Ok(x) => x,
             Err(e) => {
@@ -780,12 +997,26 @@ fn cabinet_draws(
             }
         };
         let texture = if uv {
-            mesh_textures(pbr, m, &visuals.images, cache)
+            mesh_textures(pbr, m, images, cache)
         } else {
             None
         };
         let (part, axis, _) = part_of(&m.name);
         let mut material = m.material;
+        // The stock stainless hand rest is polished brighter than the
+        // side channels. Preserve custom tints, wood and authored GLBs.
+        if m.name == "cabinet.lockdown_bar"
+            && visuals.parts.generated_cabinet
+            && m.base_color_image.is_none()
+            && material.metallic > 0.75
+            && visuals
+                .cabinet_geometry
+                .as_ref()
+                .is_some_and(|g| g.trim.rail_colour == "#c0c0c0")
+            && !dressing::period::active(&visuals.cabinet_meshes)
+        {
+            material.base_color[..3].copy_from_slice(&[0.76, 0.82, 0.89]);
+        }
         if matches!(part, CabinetPart::StartButton | CabinetPart::ActionButton) {
             material.lamp_emissive = LIT_BUTTON_EMISSIVE;
         }
@@ -808,13 +1039,13 @@ fn cabinet_draws(
     out
 }
 
-/// Draws a table frame into any colour target (see the [module
-/// docs](super)).
+/// Draws a table frame into any colour target.
 pub struct TableRenderer {
     format: wgpu::TextureFormat,
     layer_format: wgpu::TextureFormat,
     size: (u32, u32),
     pbr: PbrRenderer,
+    quality: Option<RenderQuality>,
     post: PostChain,
     /// The camera as set (room frame).
     room_camera: PbrCamera,
@@ -840,6 +1071,7 @@ pub struct TableRenderer {
     /// for by [`prepare_reflections`](Self::prepare_reflections), until the
     /// next playfield frame consumes it.
     prepared: Option<(u64, usize)>,
+    probe_error_logged: bool,
     /// Room-frame table draws (`model` already composed with
     /// `room_from_table`).
     table_draws: Vec<(DrawItem, Option<usize>)>,
@@ -863,6 +1095,7 @@ pub struct TableRenderer {
     ambient: Environment,
     /// The floor and back wall (room frame).
     room_draws: Vec<DrawItem>,
+    room_textures: [Option<MaterialTexturesId>; 2],
     ball_mesh: MeshId,
     /// The balls' marks (REQ-VIS-002: rotation shows).
     mark_mesh: MeshId,
@@ -883,13 +1116,21 @@ pub struct TableRenderer {
     /// The tick and lamps the backbox textures were last brought up to date
     /// for (`None` after a display command or an override change): a
     /// second update for the same snapshot composes nothing.
-    backbox_key: Option<(u64, [f32; pin_core::snapshot::MAX_LAMPS])>,
+    backbox_key: Option<(u64, u32, [f32; pin_core::snapshot::MAX_LAMPS])>,
     overlay: Option<(DebugRenderer, DebugLines, Vec<DebugLine>, Camera)>,
     hud: Option<HudOverlay>,
     display_commands: u64,
 }
 
 impl TableRenderer {
+    /// Live balls for the camera, excluding inactive slots and stored balls.
+    pub fn camera_balls<'a>(
+        &self,
+        snapshot: &'a FrameStateSnapshot,
+    ) -> &'a [pin_core::snapshot::BallState] {
+        self.parts.camera_feed.live(snapshot)
+    }
+
     /// Uploads `visuals` for `width`×`height` targets of `format` (8-bit
     /// RGBA / BGRA, sRGB or not); the displays are drawn in `format` too.
     ///
@@ -931,12 +1172,43 @@ impl TableRenderer {
                  (equal formats, or an *Srgb target with its non-sRGB twin)"
             )));
         }
-        let mut pbr = PbrRenderer::new(ctx, width, height)?;
+        let mut opts = opts;
+        let quality = opts.quality.map(RenderQuality::settings);
+        if let Some(q) = quality {
+            opts.post = PostConfig {
+                exposure: opts.post.exposure,
+                tone_map: opts.post.tone_map,
+                ..q.post
+            };
+            if opts.shadows.enabled {
+                opts.shadows = q.shadows;
+            }
+        }
+        let (rw, rh) = scene_size(opts.quality, width, height);
+        let mut pbr = PbrRenderer::new(ctx, rw, rh)?;
         pbr.set_msaa_samples(opts.post.aa.samples())?;
-        let mut post = PostChain::new(ctx, width, height, format)?;
+        let mut post = PostChain::new(ctx, rw, rh, format)?;
         post.set_config(opts.post);
+        let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
+        if opts.shadows.enabled {
+            // A warm light from above the player's left shoulder. Centre
+            // the footprint in room space, including the floor and legs.
+            let (min, max) = plan;
+            let center = transform_point(
+                &room_from_table,
+                [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, 0.0],
+            );
+            pbr.set_key_light(Some(KeyLight {
+                direction: [0.55, 0.35, -1.0],
+                color: [1.0, 0.94, 0.86],
+                irradiance: 2.65,
+                center,
+                radius: (max[1] - min[1]).max(max[0] - min[0]).max(1.5),
+            }));
+            pbr.set_shadow_settings(opts.shadows);
+        }
         let mut table_draws = Vec::with_capacity(visuals.meshes.len());
         let mut table_textures = Vec::with_capacity(visuals.meshes.len());
         let mut texture_cache = Vec::new();
@@ -950,7 +1222,7 @@ impl TableRenderer {
             }
             let (id, uv) = upload_visual_mesh(&mut pbr, m, false)?;
             let texture = if uv {
-                mesh_textures(&mut pbr, m, &visuals.images, &mut texture_cache)
+                mesh_textures(&mut pbr, m, &images, &mut texture_cache)
             } else {
                 None
             };
@@ -970,7 +1242,7 @@ impl TableRenderer {
                 }
             }
         }
-        let ball_mesh = pbr.upload_mesh(&MeshGeometry::uv_sphere(1.0, 24, 12))?;
+        let ball_mesh = pbr.upload_ball_sphere(&MeshGeometry::uv_sphere(1.0, 24, 12))?;
         let mark_mesh = pbr.upload_mesh(&ball_marks())?;
         let room = room_geometry(&room_from_table, visuals.bounds);
         let mut room_draws = Vec::with_capacity(2);
@@ -978,6 +1250,8 @@ impl TableRenderer {
         // machine, #114 KP-033); without one the room is as before.
         let has_cabinet =
             visuals.room_from_cabinet().is_some() && !visuals.cabinet_meshes.is_empty();
+        let studio = has_cabinet && opts.shadows.enabled;
+        let mut room_textures = [None; 2];
         for (i, g) in [&room.floor, &room.wall].into_iter().enumerate() {
             let mut material = room_material();
             if has_cabinet && i == 0 {
@@ -988,8 +1262,23 @@ impl TableRenderer {
                     1.0,
                 ];
             }
+            let mesh = if studio {
+                material.base_color = if i == 0 {
+                    [0.125, 0.075, 0.061, 1.0]
+                } else {
+                    [0.044, 0.076, 0.14, 1.0]
+                };
+                if i == 0 {
+                    material.roughness = 0.45;
+                }
+                let (mesh, texture) = room_finish(&mut pbr, g, i == 0)?;
+                room_textures[i] = Some(texture);
+                mesh
+            } else {
+                pbr.upload_mesh(g)?
+            };
             room_draws.push(DrawItem {
-                mesh: pbr.upload_mesh(g)?,
+                mesh,
                 model: IDENTITY,
                 material,
                 transparent: false,
@@ -999,9 +1288,14 @@ impl TableRenderer {
         }
         // The cabinet is uploaded last: every earlier mesh keeps its id.
         let mut cabinet_draws = match visuals.room_from_cabinet() {
-            Some(room_from_cabinet) => {
-                cabinet_draws(&mut pbr, visuals, &room_from_cabinet, &mut texture_cache)
-            }
+            Some(room_from_cabinet) => cabinet_draws(
+                &mut pbr,
+                visuals,
+                &room_from_cabinet,
+                &images,
+                &mut texture_cache,
+                studio && visuals.parts.generated_cabinet,
+            ),
             None => Vec::new(),
         };
         // Bats generated for flippers without a bat node, after the
@@ -1034,20 +1328,48 @@ impl TableRenderer {
                 rest_height_m(&g.mesh),
             );
         }
+        parts.camera_feed = visuals.parts.camera_feed.clone();
         parts.finish(&visuals.parts.holes);
         // The displays on the backbox quads (#115 KP-034, REQ-VIEW-002):
         // their materials are created after every other one, so earlier
         // ids are unchanged; without them nothing here changes the frame.
+        let period =
+            visuals.parts.generated_cabinet && dressing::period::active(&visuals.cabinet_meshes);
         let backbox_displays = match (&visuals.displays, &visuals.cabinet_geometry) {
             (Some(assets), Some(geometry))
                 if opts.backbox_displays && !cabinet_draws.is_empty() =>
             {
-                let b = BackboxDisplays::new(ctx, &mut pbr, assets, geometry, |name| {
-                    cabinet_draws
-                        .iter()
-                        .position(|c| c.name == name)
-                        .map(|i| (i, cabinet_draws[i].uv))
-                });
+                // A 16:9 meter fills the period fascia in place of
+                // the standard 4:1 score slot. Cabinet metadata is unchanged.
+                let meter;
+                let geometry = if period {
+                    meter = dressing::period::meter_geometry(geometry);
+                    &meter
+                } else {
+                    geometry
+                };
+                let mut b = BackboxDisplays::new(
+                    ctx,
+                    &mut pbr,
+                    assets,
+                    geometry,
+                    quality.map_or(u32::MAX, |q| q.display_cap),
+                    |name| {
+                        cabinet_draws
+                            .iter()
+                            .position(|c| c.name == name)
+                            .map(|i| (i, cabinet_draws[i].uv))
+                    },
+                );
+                if let Some(translite) = &b.translite
+                    && let Some(scene) = &visuals.parts.backbox
+                {
+                    b.bind_scene(BackboxDraw::new(
+                        ctx,
+                        translite.texture.texture().format(),
+                        scene,
+                    ));
+                }
                 let bound = [
                     b.translite.as_ref().map(|q| (q.draw, q.material)),
                     b.score.as_ref().map(|q| (q.draw, q.material)),
@@ -1076,15 +1398,63 @@ impl TableRenderer {
                 l
             })
             .collect();
-        lights.push(room_key_light());
-        let lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
-        let probes = match OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()) {
-            Ok(p) => Some(p),
-            Err(e) => {
-                eprintln!(
-                    "pin_app: ball reflection probes unavailable ({e}); balls reflect the environment only"
-                );
-                None
+        if studio {
+            // The old four centreline lights reflected as a row of white
+            // discs down the glass. Move the fill outside the side rails,
+            // using the warm directional key for the central playfield.
+            let center = transform_point(
+                &room_from_table,
+                [
+                    (plan.0[0] + plan.1[0]) * 0.5,
+                    (plan.0[1] + plan.1[1]) * 0.5,
+                    0.0,
+                ],
+            );
+            for (i, l) in lights.iter_mut().enumerate() {
+                let left = i % 2 == 0;
+                l.position[0] = center[0] + if left { -0.96 } else { 0.96 };
+                l.position[2] = center[2] + 0.52;
+                l.intensity = 0.85;
+                l.color = if left {
+                    [1., 0.72, 0.48]
+                } else {
+                    [0.48, 0.72, 1.]
+                };
+            }
+        } else {
+            if has_cabinet {
+                // The unshadowed path still has a glass cover. Keep
+                // the four neutral fills just outside the cabinet so
+                // their specular images leave the central shots clear.
+                for (i, light) in lights.iter_mut().enumerate() {
+                    light.position[0] += if i % 2 == 0 { -0.70 } else { 0.70 };
+                }
+            }
+            lights.push(room_key_light());
+        }
+        if studio {
+            room::furnish(&mut pbr, &room.wall, &mut room_draws, &mut lights)?;
+        }
+        let mut lamps = LampLighting::new(&visuals.lamp_sources, &room_from_table);
+        if studio {
+            pbr.set_cabinet_lighting(true);
+            if period {
+                lamps.incandescent_rails(plan, &room_from_table);
+            } else {
+                room::rail_fixtures(&mut pbr, &mut room_draws, &mut lamps, plan, room_from_table)?;
+            }
+        }
+        let probes = if quality.is_some_and(|q| !q.probe_captures) {
+            None
+        } else {
+            match OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()) {
+                Ok(p) => Some(p),
+                Err(e) => {
+                    eprintln!(
+                        "pin_app: ball reflection probes unavailable ({e}); balls reflect the environment only"
+                    );
+                    None
+                }
             }
         };
         let environment = EnvironmentReflections::new(ctx, &pbr);
@@ -1096,6 +1466,11 @@ impl TableRenderer {
                 displays.backglass = Some(BackglassRenderer::new(ctx, layer_format, b)?);
             }
             let mut model = ScoreDisplayModel::new(d.score, d.scenes.clone());
+            model.set_fonts(d.fonts.clone());
+            model.set_persist_names(&d.persist_names);
+            if let Some(ScoreRenderer::Lcd(lcd)) = &mut displays.score {
+                lcd.set_fonts(ctx, &d.fonts);
+            }
             for (file, img) in &d.scene_images {
                 model.images_mut().insert(file, img.clone());
                 if let Some(ScoreRenderer::Lcd(lcd)) = &mut displays.score
@@ -1135,6 +1510,7 @@ impl TableRenderer {
             camera_set: false,
             room_from_table,
             pbr,
+            quality: opts.quality,
             post,
             plan,
             lights,
@@ -1143,6 +1519,7 @@ impl TableRenderer {
             environment,
             balls: Vec::with_capacity(pin_core::snapshot::MAX_BALLS),
             prepared: None,
+            probe_error_logged: false,
             table_draws,
             table_textures,
             cabinet_draws,
@@ -1151,12 +1528,19 @@ impl TableRenderer {
             cabinet_buttons: (false, false),
             cabinet_motion: CabinetMotion::default(),
             frame_textures: Vec::new(),
-            ambient: if has_cabinet {
+            ambient: if studio {
+                Environment {
+                    sky: [0.09, 0.11, 0.18],
+                    horizon: [0.45, 0.53, 0.68],
+                    ground: [0.13, 0.09, 0.07],
+                }
+            } else if has_cabinet {
                 CABINET_ROOM_ENVIRONMENT
             } else {
                 ROOM_ENVIRONMENT
             },
             room_draws,
+            room_textures,
             ball_mesh,
             mark_mesh,
             parts,
@@ -1218,7 +1602,14 @@ impl TableRenderer {
     /// [`camera`](Self::camera) returns it in the table frame. From now on
     /// [`resize`](Self::resize) keeps it as set (re-set it for a new
     /// aspect).
+    /// A direct replacement is a cut. The live rig advances continuous
+    /// motion with the previous view retained between adjacent frames.
     pub fn set_camera(&mut self, camera: PbrCamera) {
+        self.post.reset_camera_history();
+        self.advance_camera(camera);
+    }
+
+    pub(in crate::orchestrator) fn advance_camera(&mut self, camera: PbrCamera) {
         self.camera_set = true;
         self.room_camera = camera;
         self.update_cameras();
@@ -1252,8 +1643,9 @@ impl TableRenderer {
         if (width, height) == self.size {
             return Ok(());
         }
-        self.pbr.resize(width, height)?;
-        self.post.resize(width, height)?;
+        let (rw, rh) = scene_size(self.quality, width, height);
+        self.pbr.resize(rw, rh)?;
+        self.post.resize(rw, rh)?;
         self.size = (width, height);
         if !self.camera_set {
             self.room_camera = default_room_camera(
@@ -1283,14 +1675,11 @@ impl TableRenderer {
         };
         match cmd {
             DisplayCommand::Scene(id) => model.scenes_mut().show(id, now_ms),
-            DisplayCommand::Score { player, score } => {
-                let p = usize::from(player);
-                let s = model.scores_mut();
-                if p < s.scores.len() {
-                    s.scores[p] = score;
-                    s.players = s.players.max(player + 1);
-                }
+            DisplayCommand::SceneAt { id, tick } => model.scenes_mut().show(id, tick),
+            DisplayCommand::Persist { key, value } => {
+                model.persist_mut().set(key.0, value);
             }
+            DisplayCommand::Score { player, score } => model.set_score_at(player, score, now_ms),
         }
     }
 
@@ -1369,15 +1758,15 @@ impl TableRenderer {
     /// submissions (the app's presenter threads) calls it first under its
     /// lock, which leaves the frame's own call nothing to do.
     pub fn update_backbox_displays(&mut self, snap: &FrameStateSnapshot) -> (bool, bool) {
+        let revision = self.score.as_ref().map_or(0, |m| m.video_revision());
         if self.backbox_displays.shown() == (false, false)
-            || self
-                .backbox_key
-                .as_ref()
-                .is_some_and(|(tick, lamps)| *tick == snap.tick && *lamps == snap.lamps)
+            || self.backbox_key.as_ref().is_some_and(|(tick, rev, lamps)| {
+                *tick == snap.tick && *rev == revision && *lamps == snap.lamps
+            })
         {
             return (false, false);
         }
-        self.backbox_key = Some((snap.tick, snap.lamps));
+        self.backbox_key = Some((snap.tick, revision, snap.lamps));
         let composed;
         let content = match (&self.content_override, &self.score) {
             (Some(c), _) => Some(c),
@@ -1387,7 +1776,7 @@ impl TableRenderer {
             }
             _ => None,
         };
-        self.backbox_displays.update(content, &snap.lamps)
+        self.backbox_displays.update(content, snap)
     }
 
     /// Redraws of the backbox display textures since construction
@@ -1455,8 +1844,7 @@ impl TableRenderer {
     /// the displays drawn.
     ///
     /// # Panics
-    /// If `layers`' target formats are not this renderer's
-    /// ([`compositor_matches`]): a wiring error, never a runtime condition.
+    /// If the target formats of `layers` differ from this renderer's formats.
     #[allow(clippy::too_many_arguments)]
     pub fn encode_composited(
         &mut self,
@@ -1516,15 +1904,14 @@ impl TableRenderer {
         for ((d, lamp), t) in self.table_draws.iter().zip(&self.table_textures) {
             let mut d = *d;
             if let Some(l) = lamp {
-                d.emission = self.lamps.level(*l);
+                self.lamps.illuminate(*l, snap.gi, &mut d);
             }
             self.draws.push(d);
             self.frame_textures.push(*t);
         }
         self.draws.extend_from_slice(&self.room_draws);
-        for _ in &self.room_draws {
-            self.frame_textures.push(None);
-        }
+        self.frame_textures.extend_from_slice(&self.room_textures);
+        self.frame_textures.resize(self.draws.len(), None);
         // The cabinet (#114 KP-033): its moving nodes from this snapshot,
         // computed in the same call as the bats below (REQ-VIEW-005).
         let (start, action) = self.cabinet_buttons;
@@ -1577,11 +1964,16 @@ impl TableRenderer {
                 radius: r,
                 draw: self.draws.len(),
             });
-            self.draws.push(DrawItem::new(
-                self.ball_mesh,
-                model,
-                ball_material(b.profile),
-            ));
+            let kind = ball_material(b.profile);
+            let mut ball = DrawItem::new(self.ball_mesh, model, kind);
+            if kind == MaterialKind::UvEmissive {
+                // The polished resin shell reflects the live table lights
+                // independently of the GI-driven fluorescent core.
+                ball.material.roughness = 0.22;
+                ball.material.clearcoat = 1.0;
+                ball.material.clearcoat_roughness = 0.12;
+            }
+            self.draws.push(ball);
             self.frame_textures.push(None);
             let mut mark = DrawItem::new(self.mark_mesh, model, MaterialKind::Rubber);
             mark.material.base_color = BALL_MARK_COLOR;
@@ -1593,6 +1985,22 @@ impl TableRenderer {
             mb.position = transform_point(&m, at);
             mb.velocity = transform_dir(&m, mb.velocity);
             self.motion.push(mb);
+        }
+        if self.pbr.shadow_settings().enabled {
+            // Exactly the visible balls (including the sink animation)
+            // in the same room frame and with the same profile radii.
+            const _: () = assert!(pin_core::snapshot::MAX_BALLS <= MAX_SHADOW_SPHERES);
+            let mut spheres = [ShadowSphere {
+                center: [0.0; 3],
+                radius: 0.0,
+            }; MAX_SHADOW_SPHERES];
+            for (sphere, ball) in spheres.iter_mut().zip(&self.balls) {
+                *sphere = ShadowSphere {
+                    center: ball.position,
+                    radius: ball.radius,
+                };
+            }
+            self.pbr.set_contact_spheres(&spheres[..self.balls.len()]);
         }
         // The bats last: details, then one body per flipper (`FlipperId`
         // order), each at its published angle and zipper offset.
@@ -1624,6 +2032,28 @@ impl TableRenderer {
         ctx: &GpuContext,
         snap: &FrameStateSnapshot,
     ) -> Result<(), GpuError> {
+        self.prepare_with_submit(ctx, snap, &mut |cb| {
+            ctx.queue().submit([cb]);
+        })
+    }
+
+    /// Bracket each probe submission separately for diagnostic GPU timestamps.
+    #[cfg(feature = "gpu-tests")]
+    pub fn benchmark_reflections(
+        &mut self,
+        ctx: &GpuContext,
+        snap: &FrameStateSnapshot,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        self.prepare_with_submit(ctx, snap, submit)
+    }
+
+    fn prepare_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        snap: &FrameStateSnapshot,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
         self.prepared = None;
         self.build_frame(snap);
         let Some(probes) = &mut self.probes else {
@@ -1636,9 +2066,37 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
-        probes.prepare(ctx, &mut self.pbr, &frame, &self.balls)?;
+        probes.prepare_with_submit(ctx, &mut self.pbr, &frame, &self.balls, submit)?;
         self.prepared = Some((snap.tick, self.balls.len()));
         Ok(())
+    }
+
+    /// An error invalidates the prepared binding before encoding. Retry
+    /// on the next frame, reporting only the first failure per renderer.
+    pub(in crate::orchestrator) fn prepare_frame_reflections(
+        &mut self,
+        ctx: &GpuContext,
+        snap: &FrameStateSnapshot,
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) {
+        self.prepare_live(
+            |r| r.prepare_with_submit(ctx, snap, submit),
+            |e| eprintln!("pin_app: ball reflection probes: {e}; using room environment"),
+        );
+    }
+
+    fn prepare_live(
+        &mut self,
+        capture: impl FnOnce(&mut Self) -> Result<(), GpuError>,
+        warn: impl FnOnce(GpuError),
+    ) {
+        if let Err(error) = capture(self) {
+            // Even a partially completed capture must not be sampled.
+            self.prepared = None;
+            if !std::mem::replace(&mut self.probe_error_logged, true) {
+                warn(error);
+            }
+        }
     }
 
     /// The name of the reflection source the next prepared frame binds:
@@ -1760,19 +2218,27 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
+        // Each ball and its orientation mark share one motion sample.
+        self.post.set_motion_draws(
+            &mut self.pbr,
+            self.balls
+                .iter()
+                .enumerate()
+                .flat_map(|(i, ball)| [(ball.draw, i), (ball.draw + 1, i)]),
+        );
         let binding = match &self.probes {
             Some(p) if prepared == Some((snap.tick, self.balls.len())) => p.binding(),
             _ => self.environment.binding(),
         };
-        // Textured draws (REQ-VIS-003, REQ-CAB-002) go through
-        // `encode_textured`, which binds no reflection probes (the balls
-        // then mirror the room environment); a frame without textures is
-        // encoded exactly as before.
+        // A textured playfield, cabinet or backbox must not disconnect
+        // the balls from their reflection atlas (REQ-VIS-004).
         let textured = self.frame_textures.iter().any(Option::is_some)
-            && match self
-                .pbr
-                .encode_textured(encoder, &frame, &self.frame_textures)
-            {
+            && match self.pbr.encode_textured_reflected(
+                encoder,
+                &frame,
+                &self.frame_textures,
+                Some(&binding),
+            ) {
                 Ok(()) => true,
                 Err(e) => {
                     eprintln!("pin_app: textured frame: {e}; drawn untextured");
@@ -1893,23 +2359,91 @@ impl TableRenderer {
 
     /// Renders one frame of `snap` offscreen (playfield + the displays of
     /// `routes` on window 0) and reads it back: RGBA8 (the stored bytes),
-    /// row 0 at the top. The displays go through
-    /// [`encode_composited`](Self::encode_composited) with
-    /// [`offscreen_layer_target`]: when the layer format differs from the
-    /// target format, a twin-format scratch texture
-    /// ([`LayerTarget::Intermediate`]).
+    /// row 0 at the top. [`encode_composited`](Self::encode_composited) draws
+    /// displays into a twin-format scratch texture ([`LayerTarget::Intermediate`])
+    /// when the layer format differs from the target format.
     ///
     /// # Errors
     /// Readback failures.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_to_image(
         &mut self,
         ctx: &GpuContext,
         routes: &[DisplayRoute],
         snap: &FrameStateSnapshot,
     ) -> Result<RgbaImage, GpuError> {
+        let tex = self.render_to_texture(ctx, routes, snap);
+        read_rgba8(ctx, &tex, self.format)
+    }
+
+    /// Browser counterpart of the native readback. Mapping yields to the event loop.
+    #[cfg(target_arch = "wasm32")]
+    pub async fn render_to_image_async(
+        &mut self,
+        ctx: &GpuContext,
+        routes: &[DisplayRoute],
+        snap: &FrameStateSnapshot,
+    ) -> Result<RgbaImage, GpuError> {
+        let tex = self.render_to_texture(ctx, routes, snap);
+        let (buffer, padded) = copy_for_readback(ctx, &tex);
+        let bytes = pin_render::gpu::read_buffer_async(ctx.device(), &buffer).await?;
+        unpack_rgba8(&tex, self.format, padded, &bytes)
+    }
+
+    /// D30 / REQ-WEB-015 comparison frame. Identical, unscripted state on all
+    /// backends, rendered by the regular camera and scene paths. This never
+    /// executes player scripts and does not depend on the frame clock.
+    pub fn comparison_frame(
+        ctx: &GpuContext,
+        checked: &ValidatedTable,
+    ) -> Result<(Self, FrameStateSnapshot), GpuError> {
+        let visuals = TableVisuals::of(checked);
+        let mut opts = TableRenderOptions::default();
+        opts.post.aa = pin_render::post::AaMode::Off;
+        let mut renderer = Self::new(
+            ctx,
+            wgpu::TextureFormat::Rgba8Unorm,
+            (640, 360),
+            &visuals,
+            opts,
+        )?;
+        let plan = visuals.plan_bounds();
+        let cabinet = visuals
+            .cabinet_geometry
+            .as_ref()
+            .ok_or_else(|| GpuError::InvalidArgument("missing cabinet".into()))?;
+        let frame = super::MachineFrame::from_table(plan, visuals.pitch_deg, cabinet);
+        renderer.set_camera(super::CameraRig::static_camera(
+            &frame,
+            super::CameraPreset::Standard,
+            640. / 360.,
+        ));
+        let mut snap = FrameStateSnapshot {
+            tick: 1000,
+            ball_count: 1,
+            ..Default::default()
+        };
+        snap.balls[0].position_m = [
+            (plan.0[0] + plan.1[0]) * 0.5,
+            plan.0[1] + (plan.1[1] - plan.0[1]) * 0.28,
+            0.0135,
+        ];
+        for (i, lamp) in snap.lamps.iter_mut().enumerate() {
+            *lamp = if i % 3 == 0 { 0.6 } else { 0.0 }
+        }
+        Ok((renderer, snap))
+    }
+
+    fn render_to_texture(
+        &mut self,
+        ctx: &GpuContext,
+        routes: &[DisplayRoute],
+        snap: &FrameStateSnapshot,
+    ) -> wgpu::Texture {
         let (w, h) = self.size;
         let layers = offscreen_layer_target(self.format, self.layer_format);
         let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("table frame"),
             size: wgpu::Extent3d {
                 width: w,
@@ -1931,10 +2465,13 @@ impl TableRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("table frame"),
             });
-        if let Err(e) = self.prepare_reflections(ctx, snap) {
-            eprintln!("pin_app: ball reflection probes: {e}");
-        }
+        self.prepare_frame_reflections(ctx, snap, &mut |cb| {
+            ctx.queue().submit([cb]);
+        });
         let mut comp = LayerCompositor::new(layers);
+        // An isolated still has no preceding camera. Do not let this
+        // readback become a previous view for a later frame either.
+        self.post.reset_camera_history();
         self.encode_composited(
             ctx.device(),
             ctx.queue(),
@@ -1947,8 +2484,9 @@ impl TableRenderer {
             routes,
             snap,
         );
+        self.post.reset_camera_history();
         ctx.queue().submit([enc.finish()]);
-        read_rgba8(ctx, &tex, self.format)
+        tex
     }
 }
 
@@ -1968,12 +2506,8 @@ fn scene_frame<'a>(
     frame
 }
 
-/// Reads an 8-bit RGBA / BGRA texture back as RGBA (bounded wait).
-fn read_rgba8(
-    ctx: &GpuContext,
-    tex: &wgpu::Texture,
-    format: wgpu::TextureFormat,
-) -> Result<RgbaImage, GpuError> {
+/// Submit the same copy on every backend, then map on its own schedule.
+fn copy_for_readback(ctx: &GpuContext, tex: &wgpu::Texture) -> (wgpu::Buffer, usize) {
     let device = ctx.device();
     let (w, h) = (tex.width(), tex.height());
     let row = w as usize * 4;
@@ -2010,6 +2544,18 @@ fn read_rgba8(
         },
     );
     ctx.queue().submit([enc.finish()]);
+    (buffer, padded)
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+/// Reads an 8-bit RGBA / BGRA texture back as RGBA (bounded wait).
+fn read_rgba8(
+    ctx: &GpuContext,
+    tex: &wgpu::Texture,
+    format: wgpu::TextureFormat,
+) -> Result<RgbaImage, GpuError> {
+    let device = ctx.device();
+    let (buffer, padded) = copy_for_readback(ctx, tex);
     let (tx, rx) = std::sync::mpsc::channel();
     buffer.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
@@ -2019,26 +2565,38 @@ fn read_rgba8(
     rx.recv_timeout(std::time::Duration::from_secs(5))
         .map_err(|e| GpuError::Readback(format!("map: {e}")))?
         .map_err(|e| GpuError::Readback(format!("map: {e:?}")))?;
+    let image = {
+        let mapped = buffer
+            .get_mapped_range(..)
+            .map_err(|e| GpuError::Readback(format!("get_mapped_range: {e:?}")))?;
+        unpack_rgba8(tex, format, padded, &mapped)
+    };
+    buffer.unmap();
+    image
+}
+
+fn unpack_rgba8(
+    tex: &wgpu::Texture,
+    format: wgpu::TextureFormat,
+    padded: usize,
+    mapped: &[u8],
+) -> Result<RgbaImage, GpuError> {
+    let (w, h) = (tex.width(), tex.height());
+    let row = w as usize * 4;
     let bgra = matches!(
         format,
         wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
     );
     let mut out = Vec::with_capacity(row * h as usize);
-    {
-        let mapped = buffer
-            .get_mapped_range(..)
-            .map_err(|e| GpuError::Readback(format!("get_mapped_range: {e:?}")))?;
-        for y in 0..h as usize {
-            for p in mapped[y * padded..y * padded + row].chunks_exact(4) {
-                if bgra {
-                    out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
-                } else {
-                    out.extend_from_slice(p);
-                }
+    for y in 0..h as usize {
+        for p in mapped[y * padded..y * padded + row].chunks_exact(4) {
+            if bgra {
+                out.extend_from_slice(&[p[2], p[1], p[0], p[3]]);
+            } else {
+                out.extend_from_slice(p);
             }
         }
     }
-    buffer.unmap();
     RgbaImage::from_rgba(w, h, out).ok_or_else(|| GpuError::Readback("image size".into()))
 }
 
@@ -2285,6 +2843,32 @@ mod tests {
         }
     }
 
+    proptest::proptest! {
+        #[test]
+        fn req_vis_005_low_half_scale_rounds_up(w in 1u32..=u32::MAX,h in 1u32..=u32::MAX) {
+            let (a,b)=scene_size(Some(RenderQuality::Low),w,h);
+            proptest::prop_assert_eq!(a,w/2+w%2);
+            proptest::prop_assert_eq!(b,h/2+h%2);
+            proptest::prop_assert_eq!(scene_size(Some(RenderQuality::High),w,h),(w,h));
+        }
+    }
+
+    #[test]
+    fn req_vis_005_texture_cap_preserves_aspect() {
+        let images = [ImageData {
+            width: 8,
+            height: 2,
+            rgba8: vec![255; 64],
+        }];
+        assert!(matches!(
+            capped_images(&images, 8),
+            std::borrow::Cow::Borrowed(_)
+        ));
+        let capped = capped_images(&images, 4);
+        assert_eq!((capped[0].width, capped[0].height), (4, 1));
+        assert_eq!(capped[0].rgba8, vec![255; 16]);
+    }
+
     /// GPU tests of the room frame (feature `gpu-tests`).
     #[cfg(feature = "gpu-tests")]
     mod gpu {
@@ -2432,6 +3016,256 @@ mod tests {
                 .expect("render")
         }
 
+        /// REQ-VIS-004. Inspect the actual contact list, then the receiver
+        /// just beyond the silhouette and a patch of floor in the projected
+        /// shadow of the playfield. Both views use the same key direction.
+        #[test]
+        fn req_vis_004_room_key_and_visible_ball_contacts() {
+            use pin_core::snapshot::BallState;
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            let mut r = TableRenderer::new(
+                ctx,
+                wgpu::TextureFormat::Rgba8Unorm,
+                (W, H),
+                &v,
+                TableRenderOptions {
+                    shadows: ShadowSettings {
+                        enabled: true,
+                        ..ShadowSettings::OFF
+                    },
+                    post: PostConfig::neutral(),
+                    ..TableRenderOptions::default()
+                },
+            )
+            .unwrap();
+            let m = r.room_from_table();
+            let light = r.pbr.key_light().unwrap();
+            assert!(r.pbr.shadow_settings().enabled);
+            let mut snap = FrameStateSnapshot::default();
+            let radius = default_ball_radius(pin_core::ProfileId(0));
+            let ball = [0.26, 0.535, radius];
+            snap.push_ball(BallState {
+                position_m: ball,
+                ..BallState::default()
+            });
+            snap.push_ball(BallState {
+                position_m: [0.2, 0.3, 0.04],
+                profile: pin_core::ProfileId(2),
+                ..BallState::default()
+            });
+            r.build_frame(&snap);
+            for (sphere, b) in r.pbr.contact_spheres().iter().zip(snap.balls()) {
+                assert_eq!(sphere.center, transform_point(&m, b.position_m));
+                assert_eq!(sphere.radius, default_ball_radius(b.profile));
+            }
+            assert_eq!(r.pbr.contact_spheres().len(), 2);
+            snap.ball_count = 1;
+            let top = |center: [f32; 3]| {
+                PbrCamera::look_at(
+                    [center[0], center[1], center[2] + 0.2],
+                    center,
+                    [0., 1., 0.],
+                    25f32.to_radians(),
+                    W as f32 / H as f32,
+                    0.01,
+                    40.,
+                )
+            };
+            let at = transform_point(&m, ball);
+            r.set_camera(top(at));
+            let on = r.render_to_image(ctx, &[], &snap).unwrap();
+            assert_eq!(r.pbr.contact_spheres().len(), 1);
+            let settings = r.pbr.shadow_settings();
+            r.pbr.set_shadow_settings(ShadowSettings::OFF);
+            r.pbr.set_key_light(None);
+            let off = r.render_to_image(ctx, &[], &snap).unwrap();
+            let mean = |img: &RgbaImage, x: u32, y: u32| {
+                let mut sum = 0.;
+                for j in y - 2..=y + 2 {
+                    for i in x - 2..=x + 2 {
+                        sum += luma(pixel(img, i, j));
+                    }
+                }
+                sum / 25.
+            };
+            // Radius ~19.5 pixels, key travels to image right and up.
+            let patch = |img| mean(img, W / 2 + 19, H / 2 - 12);
+            assert!(
+                patch(&on) < patch(&off),
+                "contact {} vs {}",
+                patch(&on),
+                patch(&off)
+            );
+            let mut baseline = renderer(ctx, &v, false);
+            assert_eq!(baseline.pbr.key_light(), None);
+            assert_eq!(baseline.pbr.shadow_settings(), ShadowSettings::OFF);
+            baseline.build_frame(&snap);
+            assert!(baseline.pbr.contact_spheres().is_empty());
+            r.pbr.set_key_light(Some(light));
+            let floor = [
+                light.center[0] + 0.55 * light.center[2],
+                light.center[1] + 0.35 * light.center[2],
+                0.,
+            ];
+            r.set_camera(top(floor));
+            let bare = render(&mut r, ctx);
+            r.pbr.set_shadow_settings(settings);
+            let shaded = render(&mut r, ctx);
+            assert!(r.pbr.contact_spheres().is_empty());
+            assert!(mean(&shaded, W / 2, H / 2) < mean(&bare, W / 2, H / 2));
+        }
+
+        /// REQ-VIS-004. A texture anywhere in the scene used to drop the
+        /// probe binding. The ball should still mirror the red insert.
+        #[test]
+        fn req_vis_004_textured_scene_binds_prepared_probes() {
+            let Some(ctx) = ctx() else { return };
+            let mut v = visuals(false);
+            let wood = &mut v.meshes[0];
+            let mut insert = wood.clone();
+            wood.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            wood.base_color_image = Some(0);
+            v.images.push(ImageData {
+                width: 1,
+                height: 1,
+                rgba8: vec![255; 4],
+            });
+            insert.positions = vec![
+                [0.21, 0.52, 0.001],
+                [0.24, 0.52, 0.001],
+                [0.24, 0.55, 0.001],
+                [0.21, 0.55, 0.001],
+            ];
+            insert.material = MaterialKind::LightInsert.params();
+            insert.material.base_color = [0.15, 0., 0., 1.];
+            insert.lamp = Some(0);
+            v.meshes.push(insert);
+            v.lamp_sources.push(LampSource {
+                lamp: 0,
+                kind: LampKind::Insert,
+                position: [0.225, 0.535, 0.004],
+                color: [1., 0., 0.],
+                radius_m: None,
+                incandescent: false,
+            });
+            let mut r = renderer(ctx, &v, false);
+            let m = r.room_from_table();
+            let at = [0.26, 0.535, 0.0135];
+            r.set_camera(PbrCamera::look_at(
+                transform_point(&m, [0.17, 0.465, 0.1135]),
+                transform_point(&m, at),
+                [0., 0., 1.],
+                30f32.to_radians(),
+                W as f32 / H as f32,
+                0.01,
+                10.,
+            ));
+            let mut snap = FrameStateSnapshot::default();
+            snap.push_ball(pin_core::snapshot::BallState {
+                position_m: at,
+                ..Default::default()
+            });
+            snap.lamps[0] = 1.;
+            let mut paint = |r: &mut TableRenderer| {
+                snap.tick += 100;
+                r.render_to_image(ctx, &[], &snap).unwrap()
+            };
+            let _ = paint(&mut r);
+            let lit = paint(&mut r);
+            assert_eq!(r.reflection_stats().frames, 2);
+            assert_eq!(r.probe_slot(0), Some(0));
+            assert!(r.prepared.is_none());
+            assert_eq!(r.frame_textured_draws(), 1);
+            // A failed live capture retries each frame but never reuses
+            // stale probe data, even when the simulation tick is unchanged.
+            let (mut attempts, mut warnings) = (0, 0);
+            for _ in 0..2 {
+                r.prepared = Some((100, 1));
+                r.prepare_live(
+                    |_| {
+                        attempts += 1;
+                        Err(GpuError::InvalidArgument("capture failed".into()))
+                    },
+                    |_| warnings += 1,
+                );
+                assert!(r.prepared.is_none());
+            }
+            assert_eq!((attempts, warnings), (2, 1));
+            r.probes = None;
+            let env = paint(&mut r);
+            let red = |img: &RgbaImage| {
+                let mut n = 0;
+                // Ball radius ~21 pixels. Stay inside the silhouette.
+                for j in -19_i32..=19 {
+                    for i in -19_i32..=19 {
+                        if i * i + j * j > 19 * 19 {
+                            continue;
+                        }
+                        let p = pixel(img, (W as i32 / 2 + i) as u32, (H as i32 / 2 + j) as u32);
+                        n += usize::from(p[0].saturating_sub(p[1].max(p[2])) > 60);
+                    }
+                }
+                n
+            };
+            assert!(
+                red(&lit) > red(&env) + 4,
+                "probe {} environment {}",
+                red(&lit),
+                red(&env)
+            );
+        }
+
+        /// REQ-VIS-005. Scene resolution can differ from the window. The
+        /// floor and both horizontal edges must survive the final upscale.
+        #[test]
+        fn req_vis_005_every_preset_renders_and_resizes() {
+            let Some(ctx) = ctx() else { return };
+            let v = visuals(false);
+            for quality in RenderQuality::ALL {
+                let settings = quality.settings();
+                let mut r = TableRenderer::new(
+                    ctx,
+                    wgpu::TextureFormat::Rgba8Unorm,
+                    (W, H),
+                    &v,
+                    TableRenderOptions {
+                        quality: Some(quality),
+                        shadows: settings.shadows,
+                        ..TableRenderOptions::default()
+                    },
+                )
+                .unwrap();
+                assert_eq!(r.post.config(), &settings.post);
+                assert_eq!(r.pbr.shadow_settings(), settings.shadows);
+                assert_eq!(r.probes.is_some(), settings.probe_captures);
+                for (w, h) in [(W, H), (H + 1, W + 1)] {
+                    r.resize(w, h).unwrap();
+                    let size = scene_size(Some(quality), w, h);
+                    assert_eq!(r.post.size(), size);
+                    assert_eq!(r.pbr.size(), size);
+                    let img = render(&mut r, ctx);
+                    assert_eq!((img.width, img.height), (w, h));
+                    for x in [0, w - 1] {
+                        for y in [0, h - 1] {
+                            assert!(luma(pixel(&img, x, y)) >= 16.);
+                        }
+                    }
+                    if quality == RenderQuality::Low {
+                        // Sampling the small source with full-size pixel
+                        // coordinates would clamp the lower right quarter.
+                        let mut values = std::collections::BTreeSet::new();
+                        for y in h / 2..h {
+                            for x in w / 2..w {
+                                values.insert(pixel(&img, x, y)[0]);
+                            }
+                        }
+                        assert!(values.len() > 4, "upscaled quadrant is flat");
+                    }
+                }
+            }
+        }
+
         /// REQ-VIEW-004: with nothing but the room in view (an oblique
         /// player view and a high far view), every pixel shows lit floor,
         /// wall or the room background: luma at least 16, never black.
@@ -2485,6 +3319,7 @@ mod tests {
             let frame = scene_frame(&r.room_camera, &r.lights, &r.draws, snap.gi, r.ambient);
             let (w, h) = r.size;
             let tex = ctx.device().create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("legacy frame"),
                 size: wgpu::Extent3d {
                     width: w,

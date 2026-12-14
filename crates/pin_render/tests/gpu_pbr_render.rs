@@ -400,6 +400,50 @@ fn golden_uv_emissive() {
 }
 
 #[test]
+fn fluorescent_core_tracks_chord_only_on_ball_meshes() {
+    let Some(ctx) = ctx() else { return };
+    let mut sc = scene(ctx);
+    let ball = sc
+        .renderer
+        .upload_ball_sphere(&MeshGeometry::uv_sphere(SPHERE_R, 96, 64))
+        .expect("ball");
+    // Subtract the unlit GI pass to isolate the fluorescent contribution
+    // from the real highlights, even with a custom surface finish.
+    let tint = [0.3, 0.1, 1.0, 0.8];
+    for mesh in [ball, sc.sphere] {
+        let mut draw = DrawItem::new(mesh, IDENTITY, MaterialKind::UvEmissive);
+        draw.material.clearcoat = 1.0;
+        draw.material.roughness = 0.22;
+        let mut shot = |gi| {
+            render(
+                ctx,
+                &mut sc.renderer,
+                &[draw],
+                &[golden_light()],
+                Environment::STUDIO,
+                gi,
+            )
+        };
+        let dark = shot([0.0; 4]);
+        let lit = shot(tint);
+        assert_clean(&lit, "UV core");
+        for x in [64, 80, 96] {
+            let (hit, n) = sphere_hit(&camera(), x, 64, SPHERE_R, 0.0).unwrap();
+            let v = norm(sub([0.0, -3.0, 0.0], hit));
+            let depth = if mesh == ball { dot(n, v).powi(3) } else { 1.0 };
+            for (channel, value) in tint[..3].iter().enumerate() {
+                let observed = lit.at(x, 64)[channel] - dark.at(x, 64)[channel];
+                let expected = depth * value * tint[3] * draw.material.gi_emissive;
+                assert!(
+                    (observed - expected).abs() < 0.015,
+                    "{mesh:?} x={x} got {observed} expected {expected}"
+                );
+            }
+        }
+    }
+}
+
+#[test]
 fn golden_playfield_wood() {
     let Some(ctx) = ctx() else { return };
     let img = golden(ctx, MaterialKind::PlayfieldWood, [1.0; 4], 0.0);

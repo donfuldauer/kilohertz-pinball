@@ -1,7 +1,7 @@
 //! The web Wasm rules backend (#174 KP-080, D10 amended, SPEC §3.4,
 //! REQ-WEB-003, REQ-WEB-006): [`WasmiBackend`] runs the same load-time
 //! instrumented rules module as the native `WasmScriptBackend`,
-//! in wasmi 2.0.2 instead of wasmtime.
+//! in wasmi 2.0.3 instead of wasmtime.
 //!
 //! # What decides a kill point
 //!
@@ -109,7 +109,7 @@ fn backstop(budget: u64) -> u64 {
 /// (backstop), eager compilation (nothing is translated, and no fuel is
 /// charged for translation, during a callback), the pre-sized value stack,
 /// the backstop stack limits, and the proposals the native engine refuses
-/// switched off (wasmi 2.0.2 without its `simd` feature has no SIMD).
+/// switched off (wasmi 2.0.3 without its `simd` feature has no SIMD).
 fn config() -> Config {
     let mut c = Config::default();
     c.consume_fuel(true)
@@ -350,7 +350,7 @@ fn warm_up(engine: &Engine) -> Result<(), Error> {
 /// fault texts equal native ones.
 fn trap_text(t: TrapCode) -> String {
     let msg = match t {
-        // wasmi 2.0.2 appends " 2" to this one.
+        // wasmi 2.0.3 appends " 2" to this one.
         TrapCode::IndirectCallToNull => "uninitialized element",
         other => other.trap_message(),
     };

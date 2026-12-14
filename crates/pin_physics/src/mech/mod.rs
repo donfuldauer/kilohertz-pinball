@@ -133,6 +133,7 @@
 //! fixed (mechs by index, balls by handle, switches by number).
 
 mod geom;
+mod motor;
 mod slider;
 mod spec;
 pub mod spinner;
@@ -311,6 +312,7 @@ impl Mech {
 /// The playfield mechs and the cabinet tilt bob (see the [module
 /// documentation](self)).
 pub struct MechSet {
+    motors: Vec<motor::Motor>,
     mechs: Vec<Mech>,
     pairs: Vec<MaterialPair>,
     tilt: TiltBob,
@@ -471,6 +473,7 @@ impl MechSet {
             .map(|i| scatter_rng(DEFAULT_SCATTER_SEED, i))
             .collect();
         Ok(MechSet {
+            motors: Vec::new(),
             mechs,
             pairs: defaults.material_pairs.clone(),
             tilt: TiltBob::new(TiltBobParams::from_defaults(defaults)),
@@ -498,13 +501,13 @@ impl MechSet {
         }
     }
 
-    /// Number of mechs (the body count).
+    /// Number of ordinary mechs, excluding optional motor bodies.
     #[must_use]
     pub fn len(&self) -> usize {
         self.mechs.len()
     }
 
-    /// Whether the set has no mechs.
+    /// Whether the set has no ordinary mechs.
     #[must_use]
     pub fn is_empty(&self) -> bool {
         self.mechs.is_empty()
@@ -554,6 +557,11 @@ impl MechSet {
     /// is already longer is kept; 0 ms does nothing; unknown coils are
     /// ignored.
     pub fn fire_coil(&mut self, coil: CoilId, duration_ms: u16) {
+        for m in &mut self.motors {
+            if m.coil == coil {
+                m.pulse_ns = m.pulse_ns.max(u64::from(duration_ms) * 1_000_000);
+            }
+        }
         let ns = u64::from(duration_ms) * 1_000_000;
         for m in &mut self.mechs {
             if m.coil == Some(coil) {
@@ -565,6 +573,14 @@ impl MechSet {
     /// Holds `coil` on (`true`) until released (`false`, which also ends a
     /// running pulse).
     pub fn hold_coil(&mut self, coil: CoilId, on: bool) {
+        for m in &mut self.motors {
+            if m.coil == coil {
+                m.held = on;
+                if !on {
+                    m.pulse_ns = 0;
+                }
+            }
+        }
         for m in &mut self.mechs {
             if m.coil == Some(coil) {
                 m.coil_held = on;
@@ -578,6 +594,9 @@ impl MechSet {
     /// Whether `coil` is on (pulsed or held) for the next tick.
     #[must_use]
     pub fn coil_on(&self, coil: CoilId) -> bool {
+        if self.motors.iter().any(|m| m.coil == coil && m.on()) {
+            return true;
+        }
         self.mechs
             .iter()
             .any(|m| m.coil == Some(coil) && m.coil_on())
@@ -936,6 +955,11 @@ impl MechSet {
         }
         // Switch states and edges.
         let mut states = [0u64; 4];
+        for m in &self.motors {
+            if let Some(id) = m.hit {
+                set_bit(&mut states, id);
+            }
+        }
         for m in &self.mechs {
             if m.closed
                 && let Some(s) = m.switch
@@ -1119,10 +1143,13 @@ fn zone_update(zone: &LayerTransition, layer: u8, from: Vec3, to: Vec3) -> u8 {
 
 impl MovingBodies for MechSet {
     fn body_count(&self) -> usize {
-        self.mechs.len()
+        self.mechs.len() + self.motors.len()
     }
 
     fn begin_tick(&mut self, dt: f32) {
+        for m in &mut self.motors {
+            m.begin(dt);
+        }
         let pull = self.plunger;
         for m in &mut self.mechs {
             let on = m.coil_on();
@@ -1167,6 +1194,9 @@ impl MovingBodies for MechSet {
     }
 
     fn end_tick(&mut self, dt: f32) {
+        for m in &mut self.motors {
+            m.end(dt);
+        }
         for m in &mut self.mechs {
             match &mut m.part {
                 Part::Slider { s, .. } => s.end_tick(dt),
@@ -1187,14 +1217,26 @@ impl MovingBodies for MechSet {
     }
 
     fn layer_mask(&self, body: usize) -> u8 {
+        if body >= self.mechs.len() {
+            let m = &self.motors[body - self.mechs.len()];
+            return m.mask;
+        }
         self.mechs[body].mask
     }
 
     fn material(&self, body: usize) -> Material {
+        if body >= self.mechs.len() {
+            let m = &self.motors[body - self.mechs.len()];
+            return m.material;
+        }
         self.mechs[body].material
     }
 
     fn swept_bounds(&self, body: usize) -> (Vec3, Vec3) {
+        if body >= self.mechs.len() {
+            let m = &self.motors[body - self.mechs.len()];
+            return m.bounds();
+        }
         match &self.mechs[body].part {
             Part::Bumper { ring, .. } => ring.aabb(),
             Part::Slider { s, .. } => s.swept_bounds(),
@@ -1209,6 +1251,10 @@ impl MovingBodies for MechSet {
     }
 
     fn max_surface_speed(&self, body: usize) -> f32 {
+        if body >= self.mechs.len() {
+            let m = &self.motors[body - self.mechs.len()];
+            return m.radius * m.omega.abs();
+        }
         match &self.mechs[body].part {
             Part::Slider { s, .. } => s.max_surface_speed(),
             Part::Spinner(s) => s.max_surface_speed(),
@@ -1218,6 +1264,10 @@ impl MovingBodies for MechSet {
     }
 
     fn closest_point(&self, body: usize, time: f32, point: Vec3) -> Option<BodyPoint> {
+        if body >= self.mechs.len() {
+            let m = &self.motors[body - self.mechs.len()];
+            return Some(m.closest(time, point));
+        }
         match &self.mechs[body].part {
             Part::Bumper { ring, .. } => Some(ring.closest(point)),
             Part::Slider { s, .. } => Some(s.closest(time, point)),
@@ -1232,6 +1282,10 @@ impl MovingBodies for MechSet {
     }
 
     fn velocity_at(&self, body: usize, time: f32, point: Vec3) -> Vec3 {
+        if body >= self.mechs.len() {
+            let m = &self.motors[body - self.mechs.len()];
+            return Vec3::Z.cross(point - m.pivot) * m.omega;
+        }
         match &self.mechs[body].part {
             Part::Slider { s, .. } => s.velocity(time),
             Part::Spinner(s) => s.velocity(point),
@@ -1241,6 +1295,9 @@ impl MovingBodies for MechSet {
     }
 
     fn inverse_mass_at(&self, body: usize, time: f32, point: Vec3, direction: Vec3) -> f32 {
+        if body >= self.mechs.len() {
+            return 0.;
+        }
         match &self.mechs[body].part {
             Part::Slider { s, .. } => s.inverse_mass(time, direction),
             Part::Spinner(s) => s.inverse_mass(point, direction),
@@ -1249,6 +1306,9 @@ impl MovingBodies for MechSet {
     }
 
     fn apply_impulse(&mut self, body: usize, time: f32, point: Vec3, impulse: Vec3) {
+        if body >= self.mechs.len() {
+            return;
+        }
         let m = &mut self.mechs[body];
         m.touched = true;
         match &mut m.part {
@@ -1259,7 +1319,12 @@ impl MovingBodies for MechSet {
         }
     }
 
-    fn impact(&mut self, body: usize, _time: f32, _point: Vec3, impulse: Vec3, approach: f32) {
+    fn impact(&mut self, body: usize, _time: f32, point: Vec3, impulse: Vec3, approach: f32) {
+        if body >= self.mechs.len() {
+            let m = &mut self.motors[body - self.mechs.len()];
+            m.impact(point, impulse);
+            return;
+        }
         // The drop condition belongs to one impact: on a face *and* at the
         // threshold (a slow face push and a fast landing on the top in the
         // same tick do not add up to a drop).

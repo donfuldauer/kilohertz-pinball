@@ -45,7 +45,9 @@ use super::present::{
 };
 use super::table::{DisplayCommand, FlipperOutline};
 use super::trace::{FrameTraceWriter, SimTraceWriter};
-use super::view::{CameraPreset, CameraRig, MachineFrame, TableRenderOptions, TableVisuals};
+use super::view::{
+    CameraPreset, CameraRig, CustomCameraParams, MachineFrame, TableRenderOptions, TableVisuals,
+};
 use super::{HybridTimer, SimClock, SimLoop};
 use crate::profiler::{
     CommandQueueOverflows, FrameRateMeter, HudRates, LoopProfiler, PresentProfiler, ProfiledSim,
@@ -56,7 +58,7 @@ use pin_audio::ssf::{CHANNELS, SsfConfig};
 use pin_core::haptics::HapticEvent;
 use pin_core::input::HapticsTelemetryEvent;
 use pin_core::spsc::SpscConsumer;
-use pin_core::{FrameStateSnapshot, InputEvent, ProfileId, SimStep, TripleBuffer, TripleReader};
+use pin_core::{FrameStateSnapshot, InputEvent, SimStep, TripleBuffer, TripleReader};
 use pin_input::haptics::HapticsConsumer;
 use pin_render::debug::{Camera, DebugLine, DebugLines, snapshot_lines};
 use pin_render::gpu::{
@@ -78,14 +80,7 @@ pub fn monotonic_now_ns() -> u64 {
     u64::try_from(base.elapsed().as_nanos()).unwrap_or(u64::MAX)
 }
 
-/// Radius of a built-in ball profile (index into
-/// `pin_core::profiles::BUILTIN_PROFILE_NAMES`), or the standard 27 mm ball's
-/// radius for unknown ids.
-pub fn default_ball_radius(id: ProfileId) -> f32 {
-    pin_core::profiles::builtin_profiles()
-        .nth(id.index())
-        .map_or(0.0135, |p| p.radius_m())
-}
+pub use super::view::{FLIPPER_LINE_COLOR, default_ball_radius};
 
 /// What a window's `CloseRequested` does (DECISIONS "1.4 — close policy").
 #[derive(Copy, Clone, Debug, Default, PartialEq, Eq)]
@@ -194,6 +189,10 @@ pub struct RenderConfig {
     /// (`wgpu::Device::destroy`) and handles the loss exactly like a real
     /// one (counted, logged, rebuilt). Read only on the render thread.
     pub force_device_loss: Option<Arc<AtomicBool>>,
+    /// Test-only: destroy without polling, and defer the first callback
+    /// observation by one iteration. Counts iterations held at the gate.
+    #[cfg(feature = "gpu-tests")]
+    pub force_loss_unpolled: Option<Arc<AtomicU8>>,
     /// Test hook (default `None`, #242): a fault-injection cell for a
     /// panic inside the render thread's unwind-guarded frame. Just before
     /// the playfield present path runs, the render thread swaps the cell
@@ -224,9 +223,6 @@ impl RenderConfig {
 /// How often the render thread refreshes the profiler HUD text (250 ms:
 /// four layouts per second; the snapshot is cheap, the text layout is not).
 pub const HUD_REFRESH_NS: u64 = 250_000_000;
-
-/// Colour of flipper bats in the debug view.
-pub const FLIPPER_LINE_COLOR: [f32; 4] = [0.95, 0.95, 0.3, 1.0];
 
 /// Audio thread configuration.
 pub struct AudioConfig {
@@ -311,6 +307,8 @@ impl Default for RenderConfig {
             menu: None,
             camera_select: None,
             force_device_loss: None,
+            #[cfg(feature = "gpu-tests")]
+            force_loss_unpolled: None,
             inject_present_panic: None,
         }
     }
@@ -325,7 +323,23 @@ impl Default for RenderConfig {
 /// (R4); a poisoned mutex is used as is (never a panic).
 #[derive(Clone, Debug, Default)]
 pub struct CameraShare {
-    slot: Arc<Mutex<Option<CameraPreset>>>,
+    slot: Arc<Mutex<Option<(CameraPreset, CustomCameraParams)>>>,
+    buttons: CabinetButtons,
+}
+
+/// Held input state sampled at the last possible moment by the playfield
+/// presenter. Both buttons come from one event-pump pass, independent of
+/// camera preset changes, sim ticks and input-ring capacity.
+#[derive(Clone, Debug, Default)]
+pub(super) struct CabinetButtons(Arc<AtomicU8>);
+
+impl CabinetButtons {
+    pub(super) fn read(&self) -> (bool, bool) {
+        use pin_core::input::CabinetInput;
+        let mask = self.0.load(Ordering::Acquire);
+        let down = |button: CabinetInput| mask & (1 << button.index()) != 0;
+        (down(CabinetInput::Start), down(CabinetInput::Action))
+    }
 }
 
 impl CameraShare {
@@ -335,20 +349,31 @@ impl CameraShare {
         CameraShare::default()
     }
 
+    /// Publishes the router's aggregate held state after an event pump.
+    /// A missing router releases both buttons.
+    pub fn publish_buttons(&self, held: Option<&crate::platform::HeldInputs>) {
+        let mask = held.map_or(0, crate::platform::HeldInputs::pressed_mask);
+        self.buttons.0.store(mask, Ordering::Release);
+    }
+
     /// Puts `preset` in the slot, replacing an untaken selection.
     pub fn select(&self, preset: CameraPreset) {
-        match self.slot.lock() {
-            Ok(mut g) => *g = Some(preset),
-            Err(p) => *p.into_inner() = Some(preset),
-        }
+        self.select_with_custom(preset, CustomCameraParams::default());
+    }
+
+    /// Send one coherent selection, including edits to the active Custom view.
+    pub fn select_with_custom(&self, preset: CameraPreset, custom: CustomCameraParams) {
+        *self.slot.lock().unwrap_or_else(|p| p.into_inner()) = Some((preset, custom.clamped()));
     }
 
     /// The selection made since the last `take` (emptying the slot), if any.
     pub fn take(&self) -> Option<CameraPreset> {
-        match self.slot.lock() {
-            Ok(mut g) => g.take(),
-            Err(p) => p.into_inner().take(),
-        }
+        self.take_with_custom().map(|(preset, _)| preset)
+    }
+
+    /// Take the preset and its camera settings in the same poll.
+    pub fn take_with_custom(&self) -> Option<(CameraPreset, CustomCameraParams)> {
+        self.slot.lock().unwrap_or_else(|p| p.into_inner()).take()
     }
 }
 
@@ -358,6 +383,7 @@ impl CameraShare {
 struct CameraSelection {
     share: CameraShare,
     preset: CameraPreset,
+    custom: CustomCameraParams,
     /// `None` until the first rig is wanted; `Some(None)` when the frame
     /// could not be built (no rig, logged once).
     frame: Option<Option<MachineFrame>>,
@@ -368,6 +394,7 @@ impl CameraSelection {
         CameraSelection {
             share,
             preset: CameraPreset::Standard,
+            custom: CustomCameraParams::default(),
             frame: None,
         }
     }
@@ -375,7 +402,8 @@ impl CameraSelection {
     /// Takes the latest selection: `Some(preset)` when one was made since
     /// the last poll (then also the remembered preset).
     fn poll(&mut self) -> Option<CameraPreset> {
-        let p = self.share.take()?;
+        let (p, custom) = self.share.take_with_custom()?;
+        self.custom = custom;
         self.preset = p;
         Some(p)
     }
@@ -384,15 +412,19 @@ impl CameraSelection {
     /// a 16:9 aspect until the first frame sets the real one) for the table
     /// whose plan bounds are `plan` and pitch `pitch_deg`. The machine frame
     /// is built on the first call (later calls reuse it) with the default
-    /// cabinet preset; `None` (with one stderr line) when that preset is
-    /// unavailable.
+    /// cabinet preset only if the loaded table has no cabinet. Reloading
+    /// a table starts a new render thread and hence a new selection cache.
     fn rig(
         &mut self,
         plan: ([f32; 2], [f32; 2]),
         pitch_deg: f32,
+        cabinet: Option<&pin_core::schema::cabinet::CabinetGeometry>,
         size: (u32, u32),
     ) -> Option<CameraRig> {
         let frame = *self.frame.get_or_insert_with(|| {
+            if let Some(geometry) = cabinet {
+                return Some(MachineFrame::from_table(plan, pitch_deg, geometry));
+            }
             match pin_core::schema::cabinet::CabinetGeometry::default_preset() {
                 Ok(cabinet) => Some(MachineFrame::from_table(plan, pitch_deg, &cabinet)),
                 Err(e) => {
@@ -406,7 +438,11 @@ impl CameraSelection {
         } else {
             16.0 / 9.0
         };
-        frame.map(|f| CameraRig::new(f, self.preset, aspect))
+        frame.map(|f| {
+            let mut rig = CameraRig::new(f, self.preset, aspect);
+            rig.set_custom(self.custom);
+            rig
+        })
     }
 }
 
@@ -424,10 +460,17 @@ fn apply_camera_selection(
     };
     if s.camera_rig().is_none() {
         let size = s.playfield_size().unwrap_or((0, 0));
-        if let Some(rig) = sel.rig(table.plan_bounds(), table.pitch_deg, size) {
+        if let Some(rig) = sel.rig(
+            table.plan_bounds(),
+            table.pitch_deg,
+            table.cabinet_geometry.as_ref(),
+            size,
+        ) {
             s.set_camera_rig(rig);
+            s.attach_buttons(sel.share.buttons.clone());
         }
     } else if let Some(p) = selected {
+        s.set_custom_camera(sel.custom);
         s.select_camera(p);
     }
 }
@@ -438,6 +481,8 @@ pub struct ThreadsConfig {
     pub sim: Box<dyn SimStep>,
     /// Input events from the main thread.
     pub input: SpscConsumer<InputEvent>,
+    /// Optional sim-clock digital presses paired with the input FIFO.
+    pub timed_nudges: Option<super::TimedNudges>,
     /// Clock of the input timestamps (SDL's ns clock in the app).
     pub now_ns: fn() -> u64,
     /// Sim thread wait strategy.
@@ -476,6 +521,7 @@ impl ThreadsConfig {
         Self {
             sim,
             input,
+            timed_nudges: None,
             now_ns: monotonic_now_ns,
             timer: HybridTimer::default(),
             render: RenderConfig::default(),
@@ -932,6 +978,7 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
         audio,
         loop_profiler,
         latency_trace,
+        timed_nudges,
     } = cfg;
 
     let spawn = |threads: &mut Threads, name: &'static str, f: Box<dyn FnOnce() + Send>| {
@@ -951,6 +998,9 @@ pub fn spawn_threads(cfg: ThreadsConfig) -> Result<Threads, String> {
     };
 
     let mut sim_loop = SimLoop::new(sim, input, writer);
+    if let Some(n) = timed_nudges {
+        sim_loop.set_timed_nudges(n);
+    }
     let traced = latency_trace.is_some();
     if let Some(t) = latency_trace {
         sim_loop.set_latency_trace(t);
@@ -1213,7 +1263,7 @@ enum Presenter {
     /// The table renderer, drawn on the render thread and presented from it
     /// or from per-surface presenter threads ([`AppSurfaces`]: per-surface
     /// plans).
-    Table(GpuContext, AppSurfaces),
+    Table(GpuContext, Box<AppSurfaces>),
 }
 
 impl Presenter {
@@ -1542,8 +1592,20 @@ const FORCED_LOSS_POLLS: u32 = 64;
 /// loss and a real one take the same callback path. Should the callback
 /// still be missing, the render loop keeps polling and skips the frame
 /// ([`frame_blocked`]).
-fn force_device_loss(ctx: &GpuContext) {
-    force_device_loss_with(ctx, wait_for_device);
+fn force_device_loss(p: &Presenter, unpolled: bool) {
+    let destroy = || {
+        if unpolled {
+            p.ctx().device().destroy();
+        } else {
+            force_device_loss_with(p.ctx(), wait_for_device);
+        }
+    };
+    // Never race destruction against a secondary window's submission.
+    // The caller holds no GPU lock, including after unwinding a frame.
+    match p {
+        Presenter::Table(_, surfaces) => surfaces.with_gpu_lock(destroy),
+        Presenter::Debug(..) => destroy(),
+    }
 }
 
 /// [`force_device_loss`] with the blocking wait as a parameter (the test
@@ -1603,9 +1665,15 @@ fn panic_text(payload: &(dyn std::any::Any + Send)) -> Option<&str> {
 /// removal (#242, pure): its text contains `Lost` (wgpu-core's
 /// `Result::unwrap()` on `Err(Lost)`, [`DEVICE_REMOVED_PANIC`]), or the
 /// presenter's device reported lost (`device_lost`, read after the unwind).
-/// Anything else is not: the render thread re-raises it.
-fn is_device_removal_panic(payload: &(dyn std::any::Any + Send), device_lost: bool) -> bool {
-    device_lost || panic_text(payload).is_some_and(|t| t.contains("Lost"))
+/// A device we destroyed ourselves can also panic before its callback
+/// with an invalid buffer diagnostic. Unrelated panics still propagate
+/// on a live device.
+fn is_device_removal_panic(
+    payload: &(dyn std::any::Any + Send),
+    device_lost: bool,
+    destroyed_by_us: bool,
+) -> bool {
+    destroyed_by_us || device_lost || panic_text(payload).is_some_and(|t| t.contains("Lost"))
 }
 
 /// Runs one render-loop frame (the work that can reach `Queue::submit` and
@@ -1783,7 +1851,7 @@ fn rebuild_presenter(
     match AppSurfaces::try_new(&ctx, sources, inputs.surface_options, visuals, table_render) {
         Ok(mut s) => {
             s.restore_state(&pending.recovery.state);
-            Ok(Presenter::Table(ctx, s))
+            Ok(Presenter::Table(ctx, Box::new(s)))
         }
         Err(e) => {
             let SurfaceRecovery {
@@ -1904,7 +1972,7 @@ fn build_presenter(
     match (table, choose_presenter(table.is_some(), &plans)) {
         (Some(visuals), PresenterKind::Table) => {
             AppSurfaces::new(&ctx, surfaces, surface_options, visuals, table_render)
-                .map(|s| Presenter::Table(ctx, s))
+                .map(|s| Presenter::Table(ctx, Box::new(s)))
         }
         (other, _) => {
             if other.is_some() {
@@ -2093,6 +2161,8 @@ fn render_thread(
         menu,
         camera_select,
         force_device_loss: force_loss,
+        #[cfg(feature = "gpu-tests")]
+        force_loss_unpolled,
         inject_present_panic,
     } = cfg;
     let mut camera_select = camera_select.map(CameraSelection::new);
@@ -2190,7 +2260,8 @@ fn render_thread(
     if menu.is_some() {
         match presenter.as_mut() {
             Some(Presenter::Table(ctx, s)) => {
-                if let Some(o) = crate::ui::menu_overlay_for(ctx, s.playfield_format()) {
+                if let Some(mut o) = crate::ui::menu_overlay_for(ctx, s.playfield_format()) {
+                    o.attach_table(table.clone());
                     s.set_menu_overlay(o);
                 }
             }
@@ -2222,25 +2293,45 @@ fn render_thread(
     let mut panic_loss: Option<String> = None;
     let inject = inject_present_panic.as_deref();
     while !shutdown.load(Ordering::Acquire) {
-        // Test hook: destroy the current device (then handled as a loss).
-        if let (Some(flag), Some(p)) = (force_loss.as_ref(), presenter.as_ref())
+        // Destroy without polling only in the deterministic callback-delay
+        // test. Some backends report loss synchronously during destroy.
+        let defer_callback = if let (Some(flag), Some(p)) =
+            (force_loss.as_ref(), presenter.as_ref())
             && flag.swap(false, Ordering::AcqRel)
         {
-            force_device_loss(p.ctx());
+            #[cfg(feature = "gpu-tests")]
+            let defer = force_loss_unpolled.is_some();
+            #[cfg(not(feature = "gpu-tests"))]
+            let defer = false;
+            force_device_loss(p, defer);
             forced_loss_pending = true;
+            defer
+        } else {
+            false
+        };
+        if forced_loss_pending
+            && !defer_callback
+            && let Some(p) = presenter.as_ref()
+            && !p.ctx().device_lost()
+        {
+            let _ = p.ctx().device().poll(wgpu::PollType::Poll);
         }
-        // Keep polling a force-destroyed device until wgpu delivers the
-        // callback; the loss is still detected only through it (#239).
-        if forced_loss_pending {
-            match presenter.as_ref() {
-                Some(p) if !p.ctx().device_lost() => {
-                    let _ = p.ctx().device().poll(wgpu::PollType::Poll);
-                }
-                _ => forced_loss_pending = false,
+        // One observation controls both the gate and detection. Re-reading
+        // after detection could unblock the old device if the callback
+        // arrived between those two reads (#405). Gate *before* window
+        // events and menu changes, which can also create GPU resources.
+        let lost = !defer_callback && presenter.as_ref().is_some_and(|p| p.ctx().device_lost());
+        if frame_blocked(forced_loss_pending, lost) {
+            #[cfg(feature = "gpu-tests")]
+            if defer_callback && let Some(held) = &force_loss_unpolled {
+                held.fetch_add(1, Ordering::Release);
             }
+            stats.render_iterations.fetch_add(1, Ordering::Relaxed);
+            std::thread::park_timeout(idle_period);
+            continue;
         }
-        // Detection: a lost device is never drawn on.
-        if let Some(p) = presenter.take_if(|p| p.ctx().device_lost()) {
+        if lost && let Some(p) = presenter.take() {
+            forced_loss_pending = false;
             let reason = p.ctx().device_lost_reason().unwrap_or_default();
             if rebuild.lost() {
                 stats.device_losses.fetch_add(1, Ordering::Relaxed);
@@ -2276,12 +2367,21 @@ fn render_thread(
                     match &mut np {
                         Presenter::Table(ctx, s) => {
                             if menu.is_some()
-                                && let Some(o) =
+                                && let Some(mut o) =
                                     crate::ui::menu_overlay_for(ctx, s.playfield_format())
                             {
+                                o.attach_table(table.clone());
                                 s.set_menu_overlay(o);
                             }
                             if let Some(state) = last_menu.clone() {
+                                if let Some(v) = table.as_deref() {
+                                    s.apply_quality(
+                                        ctx,
+                                        v,
+                                        table_render,
+                                        state.config().render_quality,
+                                    );
+                                }
                                 s.set_menu_state(state);
                             }
                             resume_table_timing(ctx, s, &mut present_profiler);
@@ -2339,7 +2439,7 @@ fn render_thread(
         if let Some(rx) = displays.as_mut() {
             match (presenter.as_mut(), pending.as_mut()) {
                 (Some(Presenter::Table(_, s)), _) => {
-                    drain_display_commands(rx, Some(s), last_tick);
+                    drain_display_commands(rx, Some(s.as_mut()), last_tick);
                 }
                 // While a rebuild is pending, the commands are remembered
                 // for the rebuilt presenter.
@@ -2357,7 +2457,12 @@ fn render_thread(
                 last_menu = Some(state.clone());
             }
             match presenter.as_mut() {
-                Some(Presenter::Table(_, s)) => s.set_menu_state(state),
+                Some(Presenter::Table(ctx, s)) => {
+                    if let Some(v) = table.as_deref() {
+                        s.apply_quality(ctx, v, table_render, state.config().render_quality);
+                    }
+                    s.set_menu_state(state);
+                }
                 _ => {
                     if let Some(m) = debug_menu.as_mut() {
                         m.set_state(state);
@@ -2369,7 +2474,7 @@ fn render_thread(
         // only; the debug view keeps its camera.
         if let Some(sel) = camera_select.as_mut() {
             let surfaces = match presenter.as_mut() {
-                Some(Presenter::Table(_, s)) => Some(s),
+                Some(Presenter::Table(_, s)) => Some(s.as_mut()),
                 _ => None,
             };
             apply_camera_selection(sel, table.as_deref(), surfaces);
@@ -2379,18 +2484,7 @@ fn render_thread(
         // at `Surface::present` or `Queue::submit`. Such a panic is handled
         // as a device loss; any other panic is re-raised and still ends the
         // render thread.
-        //
-        // A forced loss whose callback is still outstanding skips the frame
-        // (the device is destroyed): the iteration is still counted and
-        // still parks below (`paced` is false).
-        let blocked = frame_blocked(
-            forced_loss_pending,
-            presenter.as_ref().is_some_and(|p| p.ctx().device_lost()),
-        );
         let frame = guarded_frame(|| {
-            if blocked {
-                return (false, false);
-            }
             let mut paced = false;
             let mut presented = false;
             match presenter.as_mut() {
@@ -2483,7 +2577,7 @@ fn render_thread(
                     ));
                     presented = st.contains(&pin_render::gpu::SurfaceStatus::Presented);
                 }
-                Some(Presenter::Table(_, s)) => {
+                Some(Presenter::Table(ctx, s)) => {
                     if let Some(lines) = refresh_hud(hud.as_mut(), &mut fps, stats) {
                         s.set_hud_lines(&lines);
                     }
@@ -2500,10 +2594,12 @@ fn render_thread(
                     // path, inside the unwind guard.
                     inject_frame_panic(inject);
                     let st = match latency_trace.as_ref() {
-                        Some(t) => s.render_latched(&mut latch, &mut |status| {
-                            t.stamp_playfield(&mut stamp, status);
-                        }),
-                        None => s.render_latched(&mut latch, &mut |_| {}),
+                        Some(t) => {
+                            s.render_latched_with_probes(Some(ctx), &mut latch, &mut |status| {
+                                t.stamp_playfield(&mut stamp, status);
+                            })
+                        }
+                        None => s.render_latched_with_probes(Some(ctx), &mut latch, &mut |_| {}),
                     };
                     record_latch(stats, &mut latch);
                     paced = s.frame_paced(&st);
@@ -2530,7 +2626,7 @@ fn render_thread(
             }
             Err(payload) => {
                 let lost = presenter.as_ref().is_some_and(|p| p.ctx().device_lost());
-                if !is_device_removal_panic(&*payload, lost) {
+                if !is_device_removal_panic(&*payload, lost, forced_loss_pending) {
                     std::panic::resume_unwind(payload);
                 }
                 let text = panic_text(&*payload).unwrap_or("non-string panic payload");
@@ -2543,7 +2639,7 @@ fn render_thread(
                         // destroy, bounded wait, then per-iteration polls.
                         if let Some(p) = presenter.as_ref() {
                             if !p.ctx().device_lost() {
-                                force_device_loss(p.ctx());
+                                force_device_loss(p, false);
                             }
                             forced_loss_pending = true;
                             panic_loss = Some(text.to_owned());
@@ -3334,24 +3430,27 @@ mod tests {
     /// reports lost after the unwind.
     #[test]
     fn device_removal_panic_classifier() {
+        let quad = "Buffer with 'display quad globals' label is invalid";
+        assert!(!is_device_removal_panic(&quad, false, false));
+        assert!(is_device_removal_panic(&quad, false, true));
         let s: Box<dyn std::any::Any + Send> = Box::new(DEVICE_REMOVED_PANIC);
-        assert!(is_device_removal_panic(&*s, false));
+        assert!(is_device_removal_panic(&*s, false, false));
         assert_eq!(panic_text(&*s), Some(DEVICE_REMOVED_PANIC));
         let owned: Box<dyn std::any::Any + Send> = Box::new(String::from(
             "called `Result::unwrap()` on an `Err` value: Lost",
         ));
-        assert!(is_device_removal_panic(&*owned, false));
+        assert!(is_device_removal_panic(&*owned, false, false));
         let other: Box<dyn std::any::Any + Send> = Box::new(UNRELATED_PANIC);
-        assert!(!is_device_removal_panic(&*other, false));
+        assert!(!is_device_removal_panic(&*other, false, false));
         let other_owned: Box<dyn std::any::Any + Send> =
             Box::new(String::from("index out of bounds"));
-        assert!(!is_device_removal_panic(&*other_owned, false));
+        assert!(!is_device_removal_panic(&*other_owned, false, false));
         let non_string: Box<dyn std::any::Any + Send> = Box::new(42_u32);
         assert_eq!(panic_text(&*non_string), None);
-        assert!(!is_device_removal_panic(&*non_string, false));
+        assert!(!is_device_removal_panic(&*non_string, false, false));
         // A lost device makes any payload a device removal.
-        assert!(is_device_removal_panic(&*other, true));
-        assert!(is_device_removal_panic(&*non_string, true));
+        assert!(is_device_removal_panic(&*other, true, false));
+        assert!(is_device_removal_panic(&*non_string, true, false));
     }
 
     /// #242: the guarded frame returns the frame's value, and turns a
@@ -3365,7 +3464,7 @@ mod tests {
         let cell = AtomicU8::new(RenderConfig::INJECT_PANIC_DEVICE_REMOVED);
         let err = guarded_frame(|| inject_frame_panic(Some(&cell))).unwrap_err();
         assert_eq!(panic_text(&*err), Some(DEVICE_REMOVED_PANIC));
-        assert!(is_device_removal_panic(&*err, false));
+        assert!(is_device_removal_panic(&*err, false, false));
         assert_eq!(
             cell.load(Ordering::Acquire),
             RenderConfig::INJECT_PANIC_NONE
@@ -3375,7 +3474,7 @@ mod tests {
         cell.store(RenderConfig::INJECT_PANIC_OTHER, Ordering::Release);
         let err = guarded_frame(|| inject_frame_panic(Some(&cell))).unwrap_err();
         assert_eq!(panic_text(&*err), Some(UNRELATED_PANIC));
-        assert!(!is_device_removal_panic(&*err, false));
+        assert!(!is_device_removal_panic(&*err, false, false));
         assert_eq!(
             cell.load(Ordering::Acquire),
             RenderConfig::INJECT_PANIC_NONE
@@ -3396,7 +3495,7 @@ mod tests {
         let joined = std::thread::spawn(|| {
             let cell = AtomicU8::new(RenderConfig::INJECT_PANIC_OTHER);
             if let Err(p) = guarded_frame(|| inject_frame_panic(Some(&cell)))
-                && !is_device_removal_panic(&*p, false)
+                && !is_device_removal_panic(&*p, false, false)
             {
                 std::panic::resume_unwind(p);
             }
@@ -3404,6 +3503,33 @@ mod tests {
         .join()
         .unwrap_err();
         assert_eq!(panic_text(&*joined), Some(UNRELATED_PANIC));
+    }
+
+    /// REQ-VIEW-005. The render thread samples a level, not an edge.
+    /// A second device can hold Start through a keyboard release.
+    #[test]
+    fn req_view_005_button_mask_tracks_holds_and_releases() {
+        use pin_core::input::CabinetInput::{Action, Start};
+        let main = CameraShare::new();
+        let renderer = main.buttons.clone();
+        let mut held = crate::platform::HeldInputs::new();
+        assert_eq!(renderer.read(), (false, false));
+        for (source, button, pressed, expected) in [
+            (1, Start, true, (true, false)),
+            (2, Start, true, (true, false)),
+            (1, Action, true, (true, true)),
+            (1, Start, false, (true, true)),
+            (2, Start, false, (false, true)),
+            (1, Action, false, (false, false)),
+            (1, Start, true, (true, false)),
+        ] {
+            held.set(source, button, pressed);
+            main.publish_buttons(Some(&held));
+            assert_eq!(renderer.read(), expected);
+            assert_eq!(renderer.read(), expected);
+        }
+        main.publish_buttons(None);
+        assert_eq!(renderer.read(), (false, false));
     }
 
     /// #242 seam: distinct constants, `None` by default.
@@ -3431,6 +3557,60 @@ mod tests {
         assert_eq!(s.take(), None);
     }
 
+    #[test]
+    fn custom_camera_and_cabinet_geometry_survive_presenter_rebuild() {
+        let share = CameraShare::new();
+        let mut selected = CameraSelection::new(share.clone());
+        let plan = ([0.0, 0.0], [0.52, 1.07]);
+        let mut cabinet = pin_core::schema::cabinet::CabinetGeometry::default_preset().unwrap();
+        let default = MachineFrame::from_table(plan, 6.5, &cabinet);
+        cabinet.body.lockdown_bar.depth += 9.0;
+        let expected = MachineFrame::from_table(plan, 6.5, &cabinet);
+        assert_ne!(expected.front_rim, default.front_rim);
+        let custom = CustomCameraParams {
+            height_m: 2.1,
+            pitch_deg: 34.0,
+            ..Default::default()
+        };
+        share.select_with_custom(CameraPreset::Custom, custom);
+        assert_eq!(selected.poll(), Some(CameraPreset::Custom));
+        let rig = selected
+            .rig(plan, 6.5, Some(&cabinet), (1600, 900))
+            .unwrap();
+        assert_eq!(rig.custom(), custom);
+        assert_eq!(*rig.frame(), expected);
+        share.select(CameraPreset::FullMachine);
+        selected.poll();
+        for size in [(1600, 900), (900, 1600)] {
+            let rig = selected.rig(plan, 6.5, Some(&cabinet), size).unwrap();
+            assert_eq!(*rig.frame(), expected);
+            let m = rig.camera().view_proj();
+            for (lo, hi) in [expected.cabinet_box, expected.backbox_box] {
+                for x in [lo[0], hi[0]] {
+                    for y in [lo[1], hi[1]] {
+                        for z in [lo[2], hi[2]] {
+                            let clip = |i: usize| m[0][i] * x + m[1][i] * y + m[2][i] * z + m[3][i];
+                            // The rig defines its margin in NDC units.
+                            let limit = (1.0 - CameraRig::MARGIN) + 1e-5;
+                            assert!(
+                                clip(3) > 0.0
+                                    && clip(0).abs().max(clip(1).abs()) <= limit * clip(3)
+                            );
+                        }
+                    }
+                }
+            }
+        }
+        let mut next_table = CameraSelection::new(share);
+        assert_eq!(
+            *next_table
+                .rig(plan, 6.5, None, (900, 1600))
+                .unwrap()
+                .frame(),
+            default
+        );
+    }
+
     /// #101 REQ-CAM-002 / REQ-CAM-006: the render thread's selection
     /// remembers the last preset (for a rebuilt presenter), reports each
     /// new selection once, and builds rigs on it from tick time only.
@@ -3440,7 +3620,7 @@ mod tests {
         let mut sel = CameraSelection::new(share.clone());
         assert_eq!(sel.poll(), None);
         let plan = ([0.0, 0.0], [0.52, 1.07]);
-        let rig = sel.rig(plan, 6.5, (0, 0)).expect("default cabinet");
+        let rig = sel.rig(plan, 6.5, None, (0, 0)).expect("default cabinet");
         assert_eq!(rig.preset(), CameraPreset::Standard);
         assert!((rig.aspect() - 16.0 / 9.0).abs() < 1e-6);
         share.select(CameraPreset::HighOverhead);
@@ -3448,15 +3628,17 @@ mod tests {
         assert_eq!(sel.poll(), Some(CameraPreset::FlipperZone));
         assert_eq!(sel.poll(), None);
         // A rebuilt presenter gets the remembered preset, at its size.
-        let rig = sel.rig(plan, 6.5, (300, 600)).expect("frame reused");
+        let rig = sel.rig(plan, 6.5, None, (300, 600)).expect("frame reused");
         assert_eq!(rig.preset(), CameraPreset::FlipperZone);
         assert!((rig.aspect() - 0.5).abs() < 1e-6);
         // Same frame both times (built once).
-        let again = sel.rig(([0.0, 0.0], [9.0, 9.0]), 0.0, (1, 1)).unwrap();
+        let again = sel
+            .rig(([0.0, 0.0], [9.0, 9.0]), 0.0, None, (1, 1))
+            .unwrap();
         assert_eq!(again.frame(), rig.frame());
         // Deterministic: the same tick sequence gives the same camera.
-        let mut a = sel.rig(plan, 6.5, (640, 360)).unwrap();
-        let mut b = sel.rig(plan, 6.5, (640, 360)).unwrap();
+        let mut a = sel.rig(plan, 6.5, None, (640, 360)).unwrap();
+        let mut b = sel.rig(plan, 6.5, None, (640, 360)).unwrap();
         a.set_preset(CameraPreset::TopDown);
         b.set_preset(CameraPreset::TopDown);
         for t in [10u64, 10, 50, 400] {

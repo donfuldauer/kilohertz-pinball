@@ -1,14 +1,5 @@
-//! KP-007 cradled full shot and stroke time on the shipped defaults, with
-//! the measurement definitions of `feel_util.rs` (DECISIONS "#87 KP-007 —
-//! Measurement definitions").
-//!
-//! These tests hold the Appendix C feel windows (stroke 20–35 ms, exit
-//! 3–7 m/s) and the mirror symmetry of the rig. The KP-007 target of a
-//! 5.0 ± 0.5 m/s shot at every contact from 35 % to 85 % is not asserted
-//! here: no flipper defaults inside the Appendix C bounds reach it (see
-//! `feel_search.rs` and DECISIONS "#87 KP-007 — REQ-FEEL-001 cradled-shot
-//! target is infeasible").
-
+//! KP-128, REQ-FEEL-001. Use the KP-007 cradle and stroke measurements
+//! from `feel_util.rs` and sample the full restated contact range.
 #[path = "feel_util.rs"]
 mod feel;
 
@@ -74,4 +65,23 @@ fn the_rig_builds_the_loader_flipper() {
     };
     assert!(stroke_ms(&quick, Side::Left) < stroke_ms(&c, Side::Left));
     assert!(cradle_shot(&quick, Side::Left, 0.5) > cradle_shot(&c, Side::Left, 0.5));
+}
+
+/// Sweep both bats at one-percent intervals, including the endpoints
+/// of the wide power range and of the narrower target range.
+#[test]
+fn cradled_full_shot_meets_the_restated_feel_window() {
+    let c = Candidate::shipped();
+    for pct in 35..=85 {
+        let contact = pct as f32 / 100.0;
+        let left = cradle_shot(&c, Side::Left, contact);
+        let right = cradle_shot(&c, Side::Right, contact);
+        assert!((left - right).abs() <= 0.01, "{pct}%: {left} vs {right}");
+        for speed in [left, right] {
+            assert!((4.0..=7.0).contains(&speed), "{pct}%: {speed}");
+            if (50..=70).contains(&pct) {
+                assert!((4.5..=5.5).contains(&speed), "{pct}%: {speed}");
+            }
+        }
+    }
 }

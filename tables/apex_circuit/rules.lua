@@ -1,4 +1,4 @@
--- Apex Circuit rules (v2, #118 KP-037). Integer arithmetic only (the
+-- Apex Circuit rules (v2, #119 KP-038). Integer arithmetic only (the
 -- parity rule: no computed floats; lamp and magnet powers are the integer
 -- literals 0 and 1). After on_init the
 -- callbacks create no Lua objects (no strings, tables or closures), so the
@@ -98,13 +98,19 @@ local NEVER = -1000000
 local GATE_OPEN = 1500
 local GATE_AFTER = 30
 
--- Points per switch (multiplied).
+-- Points per switch (multiplied). RETURN_VALUE is a fixed inlane award.
 local P_BUMPER, P_SLING, P_SPINNER = 100, 10, 50
 local P_ORBIT_TOP, P_RO_ENTRY, P_MAGNET = 2000, 1000, 2500
 local P_RAMP_ENTRY, P_RAMP_MADE = 500, 10000
 local P_DROP, P_BANK = 750, 10000
 local P_LOCK_LANE, P_SCOOP = 100, 5000
 local P_INLANE = 100
+local RETURN_VALUE = 5000
+
+local SAVE_TICKS = 5000
+local save_used, retry = false, false
+local bank_done, extra, extra_used = false, false, false
+local flash_until, replays = -1, 0
 
 local state = ATTRACT
 local score, ball, games, high = 0, 0, 0, 0
@@ -168,6 +174,20 @@ local function bind_ids()
   scene.bonus, scene.high, scene.skill = sc.scene_bonus, sc.scene_high_score, sc.scene_skill_shot
   scene.fw, scene.jp = sc.scene_firewall_save, sc.scene_apex_jackpot
   snd.bumper, snd.sling = pinball.sound.sfx_bumper, pinball.sound.sfx_sling
+  snd.spinner = pinball.sound.sfx_spinner
+  snd.drop = pinball.sound.sfx_drop_target
+  snd.knock = pinball.sound.sfx_knocker
+  snd.launch = pinball.sound.sfx_launch
+  snd.drain = pinball.sound.sfx_drain
+  snd.extra = pinball.sound.callout_extra_ball
+  snd.save = pinball.sound.callout_ball_saved
+  snd.jp = pinball.sound.callout_jackpot
+  snd.mode = pinball.sound.callout_mode_start
+  snd.complete = pinball.sound.callout_mode_complete
+  snd.high = pinball.sound.callout_high_score
+  snd.over = pinball.sound.callout_game_over
+  scene.extra = sc.scene_extra_ball
+  scene.save = sc.scene_ball_saved
   local l = pinball.lamp
   lamp.pb, lamp.od, lamp.combo = l.powerball_lamp, l.overdrive_lamp, l.combo_lamp
   lane_lamp[1], lane_lamp[2], lane_lamp[3] = l.lane_1_lamp, l.lane_2_lamp, l.lane_3_lamp
@@ -189,6 +209,7 @@ local function bind_ids()
   key.pb, key.chain = p["mode:powerball_mania"], p["mode:combo_chain"]
   key.combo, key.od, key.bonus = p.combo_level, p.overdrive_ready, p.last_bonus
   key.jpval = p.last_jackpot
+  key.match_digit, key.replays = p.match_digit, p.replays
   -- One cache slot per key (filled here, so later writes add no entry).
   for _, k in pairs(key) do written[k] = NEVER end
 end
@@ -204,6 +225,7 @@ end
 
 function on_init()
   bind_ids()
+  replays = pinball.persist_get(key.replays)
   games = pinball.persist_get(key.games)
   high = pinball.persist_get(key.high)
   fw_count = pinball.persist_get(key.fw)
@@ -244,6 +266,8 @@ function on_save_state()
     fw_count = fw_count, jp_count = jp_count, skill_count = skill_count,
     plunge_req = plunge_req, plunge_at = plunge_at, tip_closed = tip_closed,
     tip_at = tip_at, gate_close_at = gate_close_at,
+    save_used = save_used, retry = retry, bank_done = bank_done,
+    extra = extra, extra_used = extra_used, flash_until = flash_until, replays = replays,
   }
 end
 
@@ -266,6 +290,13 @@ function on_restore_state(v)
   plunge_req, plunge_at, tip_closed = v.plunge_req, v.plunge_at, v.tip_closed
   tip_at = v.tip_at
   gate_close_at = v.gate_close_at or -1
+  save_used = v.save_used or false
+  retry = v.retry or false
+  bank_done = v.bank_done or false
+  extra = v.extra or false
+  extra_used = v.extra_used or false
+  flash_until = v.flash_until or -1
+  replays = v.replays or 0
   dirty = true
 end
 
@@ -280,6 +311,7 @@ end
 -- Playfield scoring (multiplied); only while a ball is in play.
 local function add(points)
   if state ~= GAME or not ball_live then return end
+  flash_until = ticks + 80
   score = score + points * multiplier()
   dirty = true
 end
@@ -308,6 +340,7 @@ local function arm_overdrive()
   pinball.set_lamp(lamp.od, 1)
   pset(key.od, 1)
   pinball.show_scene(scene.od)
+  pinball.play_sound(snd.complete, 1)
 end
 
 local function clear_overdrive()
@@ -331,6 +364,19 @@ end
 
 -- The shot arrows, the magnet's insert and the flashers (once per tick).
 local function update_lamps()
+  if state == ATTRACT then
+    -- Chase the shot arrows, then flash the two orbits together.
+    local phase = (ticks // 180) % 6
+    lamp_set(lamp.a_lo, phase == 0 and 1 or 0)
+    lamp_set(lamp.a_ro, phase == 1 and 1 or 0)
+    lamp_set(lamp.a_ramp, phase == 2 and 1 or 0)
+    lamp_set(lamp.a_drops, phase == 3 and 1 or 0)
+    lamp_set(lamp.a_scoop, phase == 4 and 1 or 0)
+    lamp_set(lamp.magnet, 0)
+    lamp_set(lamp.fl_orbit, phase == 5 and 1 or 0)
+    lamp_set(lamp.fl_ramp, phase == 5 and 1 or 0)
+    return
+  end
   local live = state == GAME and ball_live
   local v = 0
   if live then v = 1 end
@@ -347,9 +393,9 @@ local function update_lamps()
   lamp_set(lamp.a_drops, v)
   v = 0
   if live and od_ready then v = 1 end
-  lamp_set(lamp.a_scoop, v)
+  lamp_set(lamp.a_scoop, (live and bank_done and not extra_used) and 1 or v)
   lamp_set(lamp.magnet, v)
-  lamp_set(lamp.fl_ramp, v)
+  lamp_set(lamp.fl_ramp, (live and ticks < flash_until) and 1 or v)
 end
 
 local function start_chain()
@@ -357,6 +403,7 @@ local function start_chain()
   chain_starts = chain_starts + 1
   pset(key.chain, chain_starts)
   pinball.show_scene(scene.chain)
+  pinball.play_sound(snd.mode, 1)
 end
 
 local function combo_step()
@@ -388,6 +435,7 @@ local function start_powerball()
   pset(key.pb, pb_starts)
   pinball.set_lamp(lamp.pb, 1)
   pinball.show_scene(scene.pb)
+  pinball.play_sound(snd.mode, 1)
 end
 
 local function reset_ball_state()
@@ -396,6 +444,7 @@ local function reset_ball_state()
   feed_tick, combo_tick, decay_tick = NEVER, NEVER, NEVER
   ramps_ball, od_ramps, od_steps = 0, 0, 0
   counters = 0
+  bank_done, flash_until = false, -1
   skill_open, launch_tick = false, NEVER
   inlane_tick = NEVER
   opto_pending = false
@@ -422,6 +471,7 @@ end
 local function start_game()
   state = GAME
   score, ball = 0, 1
+  retry, save_used, extra, extra_used = false, false, false, false
   end_at, over_at, attract_at = -1, -1, -1
   dirty = true
   pset(key.state, GAME)
@@ -432,10 +482,21 @@ end
 local function drain()
   ball_live = false
   opto_pending = false
+  -- Protect an early first drain after the detector. Allow one rollover
+  -- on the way down. A saved ball cannot earn another save.
+  retry = ball == 1 and not save_used and launch_tick > NEVER
+      and opto_tick >= launch_tick and ticks - launch_tick <= SAVE_TICKS and counters <= 1
   local bonus = counters * BONUS_UNIT * combo
   award(bonus)
   pset(key.bonus, bonus)
-  pinball.show_scene(scene.bonus)
+  if retry then
+    save_used = true
+    pinball.show_scene(scene.save)
+    pinball.play_sound(snd.save, 1)
+  else
+    pinball.show_scene(scene.bonus)
+    pinball.play_sound(snd.drain, 1)
+  end
   -- Mania and the combo end with the ball.
   pb_mode = false
   combo = 1
@@ -455,19 +516,33 @@ local function game_over()
   pset(key.games, games)
   pset(key.ball, 0)
   pset(key.state, OVER)
+  -- Scores end in zero. Draw the tens digit and award a replay credit.
+  local digit = pinball.random(0, 9)
+  pset(key.match_digit, digit)
+  if (score // 10) % 10 == digit then
+    replays = replays + 1
+    pset(key.replays, replays)
+    pinball.play_sound(snd.knock, 1)
+  end
   if score > high then
     high = score
     pset(key.high, high)
     pinball.show_scene(scene.high)
+    pinball.play_sound(snd.high, 1)
     over_at = ticks + HIGH_SCORE_TICKS
   else
     pinball.show_scene(scene.over)
+    pinball.play_sound(snd.over, 1)
     attract_at = ticks + GAME_OVER_TICKS
   end
 end
 
 local function next_ball()
-  if ball < BALLS_PER_GAME then
+  if retry or (ball == BALLS_PER_GAME and extra) then
+    if retry then retry = false else extra = false end
+    pinball.show_scene(scene.score)
+    serve_ball()
+  elseif ball < BALLS_PER_GAME then
     ball = ball + 1
     pinball.show_scene(scene.score)
     serve_ball()
@@ -478,6 +553,8 @@ end
 
 local function lane(i)
   counters = counters + 1
+  pinball.play_sound(snd.spinner, 1)
+  flash_until = ticks + 80
   if skill_open and ticks - launch_tick <= SKILL_WINDOW then
     skill_open = false
     if i == lit_lane then
@@ -485,6 +562,7 @@ local function lane(i)
       skill_count = skill_count + 1
       pset(key.skill, skill_count)
       pinball.show_scene(scene.skill)
+      pinball.play_sound(snd.complete, 1)
     else
       award(LANE_VALUE)
     end
@@ -504,6 +582,7 @@ local function action()
     fw_count = fw_count + 1
     pset(key.fw, fw_count)
     pinball.show_scene(scene.fw)
+    pinball.play_sound(snd.save, 1)
   else
     local v = JACKPOT_START - JACKPOT_STEP * ((ticks - od_armed_tick) // JACKPOT_STEP_TICKS)
     if v < JACKPOT_FLOOR then v = JACKPOT_FLOOR end
@@ -512,12 +591,14 @@ local function action()
     pset(key.jp, jp_count)
     pset(key.jpval, v)
     pinball.show_scene(scene.jp)
+    pinball.play_sound(snd.jp, 1)
   end
 end
 
 -- The bank is complete when all three targets are down: reset it 1 s later.
 local function bank_check()
   if d1 and d2 and d3 then
+    bank_done = true
     add(P_BANK)
     drop_at = ticks + DROP_RESET_DELAY
   end
@@ -547,8 +628,16 @@ function on_switch(id, closed)
     pinball.pulse_coil(coil.sr, 25); pinball.play_sound(snd.sling, 1); add(P_SLING)
   elseif id == sw.scoop then
     scoop_at = ticks + SCOOP_HOLD
+    pinball.play_sound(snd.drop, 1)
     add(P_SCOOP)
-    if state == GAME and ball_live then shot_hit() end
+    if state == GAME and ball_live then
+      shot_hit()
+      if bank_done and not extra_used then
+        extra, extra_used = true, true
+        pinball.show_scene(scene.extra)
+        pinball.play_sound(snd.extra, 1)
+      end
+    end
   elseif id == sw.launch then
     if not plunge_req then
       plunge_req = true
@@ -561,6 +650,7 @@ function on_switch(id, closed)
   elseif id == sw.opto then
     opto_tick = ticks
     opto_pending = true
+    pinball.play_sound(snd.spinner, 1)
     add(P_MAGNET)
     -- The ball is past the right-orbit gate: close it behind the ball.
     if gate_close_at >= 0 and gate_close_at > ticks + GATE_AFTER then
@@ -578,23 +668,30 @@ function on_switch(id, closed)
     action()
   elseif id == sw.spinner then
     feed_tick = ticks
+    pinball.play_sound(snd.spinner, 1)
     add(P_SPINNER)
   elseif id == sw.orbit_top then
+    pinball.play_sound(snd.spinner, 1)
     add(P_ORBIT_TOP); shot_hit()
   elseif id == sw.ro_entry then
+    pinball.play_sound(snd.launch, 1)
     add(P_RO_ENTRY); shot_hit()
   elseif id == sw.ramp_entry then
+    pinball.play_sound(snd.launch, 1)
     add(P_RAMP_ENTRY)
   elseif id == sw.ramp_made then
+    pinball.play_sound(snd.complete, 1)
     add(P_RAMP_MADE)
     ramps_ball = ramps_ball + 1
     od_ramps = od_ramps + 1
     shot_hit()
     if od_ramps >= OD_RAMPS then arm_overdrive() end
   elseif id == sw.d1 or id == sw.d2 or id == sw.d3 then
+    pinball.play_sound(snd.drop, 1)
     add(P_DROP); shot_hit()
     bank_check()
   elseif id == sw.lock_lane then
+    pinball.play_sound(snd.spinner, 1)
     add(P_LOCK_LANE)
     -- The armed Apex Magnet (its insert lit) pulls the ball into the scoop.
     if od_ready then
@@ -611,7 +708,9 @@ function on_switch(id, closed)
     set_lane_lamps()
   elseif id == sw.left_inlane or id == sw.right_inlane then
     inlane_tick = ticks
+    pinball.play_sound(snd.spinner, 1)
     add(P_INLANE)
+    award(RETURN_VALUE)
   end
 end
 
@@ -671,6 +770,7 @@ function on_tick()
     over_at = -1
     if state == OVER then
       pinball.show_scene(scene.over)
+      pinball.play_sound(snd.over, 1)
       attract_at = ticks + GAME_OVER_TICKS
     end
   end

@@ -17,7 +17,7 @@
 //! | layout element | node(s) | collider | `table.toml` |
 //! |---|---|---|---|
 //! | `[playfield]` | `floor`: the playfield rectangle at z = 0 as one triangle mesh (layer 0, material `wood`) | yes | — |
-//! | `[[decks]]` | `decks[i]`: the outline at `z`, one triangle mesh, layer `layer` | yes | — |
+//! | `[[decks]]` | `decks[i]`: the outline at `z` (window decks follow `slope_y`), one triangle mesh, layer `layer` | yes | — |
 //! | `[[walls]]` | `walls[i]`: the polyline extruded from z = 0 to `wall_height` (zero-thickness, two-sided) | yes | — |
 //! | `[[posts]]` | `posts[i]`: a cylinder to `wall_height`, material `rubber` or `steel` | yes | — |
 //! | `[[lanes]]` | `tablegen:lanes[i].left` / `.right`: visual walls of the two rails | no | two level guide `[[splines]]` with those ids |
@@ -216,9 +216,8 @@ pub fn write_bundle(generated: &GeneratedTable, dir: &Path) -> std::io::Result<(
         .truncate(false)
         .open(dir.join(LOCK_FILE))?;
     lock.lock()?;
-    let result = write_bundle_locked(generated, dir);
-    drop(lock); // releases the lock
-    result
+    // The file guard releases the lock on return.
+    write_bundle_locked(generated, dir)
 }
 
 /// The lock file [`write_bundle`] holds while writing into a bundle folder.
@@ -373,6 +372,71 @@ fn collider(layer: u8, material: Material) -> Extras {
         lamp: None,
         strings: vec![("material", material.name().to_owned())],
     }
+}
+
+/// A recessed playfield must match the rectangular opening in the upper
+/// board. Emit the very same inclined triangles for rendering and collision.
+/// The 30 mm headroom includes 3 mm clearance over a standard steel ball.
+fn window_mesh(
+    e: &str,
+    outline: &[[f32; 2]],
+    z: f32,
+    slope: f32,
+    bounds: [f32; 2],
+    pitch: f32,
+) -> Result<Mesh, GenError> {
+    use pin_core::fmath::{max_f32, min_f32};
+    if outline.len() != 4
+        || outline.iter().enumerate().any(|(i, &[x, y])| {
+            let [nx, ny] = outline[(i + 1) % 4];
+            x <= 0.0 || y <= 0.0 || x >= bounds[0] || y >= bounds[1] || (x != nx && y != ny)
+        })
+    {
+        return Err(GenError::new(
+            e,
+            "window requires an axis-aligned rectangle inside the playfield",
+        ));
+    }
+    let [mut x0, mut y0] = outline[0];
+    let [mut x1, mut y1] = outline[0];
+    for &[x, y] in outline {
+        x0 = min_f32(x0, x);
+        x1 = max_f32(x1, x);
+        y0 = min_f32(y0, y);
+        y1 = max_f32(y1, y);
+    }
+    if x1 - x0 < 30.0 || y1 - y0 < 30.0 || !z.is_finite() || z > -30.0 {
+        return Err(GenError::new(
+            e,
+            "window needs 30 mm ball clearance along each axis, including below z=0",
+        ));
+    }
+    // At table pitch p, the y tangent in world-up coordinates is
+    // sin(p) + slope * cos(p). A reverse deck must fall towards +y.
+    if !slope.is_finite() || !pitch.is_finite() || slope >= -libm::tanf(pitch.to_radians()) {
+        return Err(GenError::new(
+            e,
+            "window slope_y must reverse the table pitch",
+        ));
+    }
+    let far = z + slope * (y1 - y0);
+    // Keep 20 mm below the surface for the backing board at the
+    // classic cabinet's 220 mm mount, even discounting the pitch rise.
+    if far < -200.0 {
+        return Err(GenError::new(
+            e,
+            "window floor extends below the 200 mm cabinet depth budget",
+        ));
+    }
+    let mut mesh = Mesh::default();
+    let point = |x, y, z| [mm_to_m(x), mm_to_m(y), mm_to_m(z)];
+    mesh.quad(
+        point(x0, y0, z),
+        point(x1, y0, z),
+        point(x1, y1, far),
+        point(x0, y1, far),
+    );
+    Ok(mesh)
 }
 
 struct Builder<'a> {
@@ -606,6 +670,18 @@ impl Builder<'_> {
         mm_to_m(self.layout.playfield.wall_height)
     }
 
+    /// Match the loader's guide heights. On a window layer the highest
+    /// end of the floor determines the room beneath the upper board.
+    fn guide_height_m(&self, layer: u8) -> f32 {
+        let mut h = self.layout.playfield.wall_height;
+        for deck in &self.layout.decks {
+            if deck.window && deck.layer == layer {
+                h = pin_core::fmath::min_f32(h, -deck.z - 2.0);
+            }
+        }
+        mm_to_m(h)
+    }
+
     /// The resolved part named `name` (a layout element such as
     /// `posts[3]`).
     fn part(&self, name: &str) -> Option<&ResolvedPart> {
@@ -832,7 +908,7 @@ impl Builder<'_> {
                 continue;
             };
             let samples = mesh::spline_samples(&spline);
-            let mesh = mesh::ribbon(&samples, false, self.wall_height_m());
+            let mesh = mesh::ribbon(&samples, false, self.guide_height_m(s.layer));
             // A generated rail looks like its lane; a hand-written guide
             // like the part bound to it (or to the layout ramp using it).
             let lane =
@@ -1021,7 +1097,12 @@ impl Builder<'_> {
                 ),
             ));
         }
-        in_range(&e, "z", d.z, true, MAX_SIZE_MM)?;
+        if !d.window {
+            in_range(&e, "z", d.z, true, MAX_SIZE_MM)?;
+            if d.slope_y != 0.0 {
+                return Err(GenError::new(&e, "slope_y requires a window deck"));
+            }
+        }
         let mut outline = d.outline.clone();
         if outline.len() > 3 && outline.first() == outline.last() {
             outline.pop();
@@ -1044,7 +1125,19 @@ impl Builder<'_> {
         let tris = geom::triangulate(&poly)
             .ok_or_else(|| GenError::new(&e, "the outline cannot be triangulated"))?;
         let mut mesh = Mesh::default();
-        mesh.flat(&poly, &tris, mm_to_m(d.z));
+        if d.window {
+            let pf = &self.layout.playfield;
+            mesh = window_mesh(
+                &e,
+                &outline,
+                d.z,
+                d.slope_y,
+                [pf.width, pf.length],
+                self.base.meta.pitch_deg,
+            )?;
+        } else {
+            mesh.flat(&poly, &tris, mm_to_m(d.z));
+        }
         let mat = self.materials.physical(d.material);
         self.push(e, mesh, mat, collider(d.layer, d.material))?;
         Ok(())
@@ -1223,7 +1316,7 @@ impl Builder<'_> {
                 GuideCurve::new(centre.clone(), 0.0)
                     .map_err(|err| bad(format!("does not construct: {err}")))?;
                 let samples = mesh::spline_samples(&centre);
-                mesh::ribbon(&samples, false, self.wall_height_m())
+                mesh::ribbon(&samples, false, self.guide_height_m(spline.layer))
             }
         };
         let extras = Extras {
@@ -1375,7 +1468,7 @@ impl Builder<'_> {
             };
             return Err(GenError::new(kind, message));
         }
-        let warnings = entry::layer_exit_warnings(&table.layer_transitions, &self.nodes);
+        let warnings = entry::layer_exit_warnings(&table, &self.nodes);
         let art = self.art.then(|| glb::PlayfieldArt {
             image_uri: PLAYFIELD_ART_FILE.to_owned(),
             width_m: mm_to_m(self.layout.playfield.width),
@@ -1580,23 +1673,23 @@ mod art_tests {
         // fix: lamp colours, `gi_top_left` and the sling plastics moved).
         (
             "apex_circuit",
-            "b41dea4b937fa0267b959281c8b4018b5718ddc6e70fd0aef4675697fb39cab6",
-            "efc8d155e39ec86f68715d8392fec8ea91c0b522447dbedc7a112b3aacad5167",
+            "ccd998e42d640d4a25b47c5d3696fa0f5369f56430ea52db10863a87f43dc6bc",
+            "6d1b13f8492bec7668616d29e9551f519a6f0d719386085b4067a990a9b8a351",
         ),
         (
             "sky_deck",
-            "66f87eb73931ee08378d3b1c51df02fe322c6424d570248bbbaa3600a166ee11",
-            "43e90fb9a23caf311660ae3a5da36bb6197a5f207275b1bee02a3fe9bb2fe732",
+            "43a990d1b6eb3002e521b0e6615d182e2e8fc8a1ead72be41cacca8c059cae5b",
+            "d94cca260199148b78efa62614ebc601cf84d911889e3be3298852482e501a9b",
         ),
         (
             "greybox",
-            "bf28ef2b5be0e7a613d68fd768cd7e7626ba3c04465381c34f4a225982891f8d",
-            "fe5b22106459d4c21ecd5d20b787baeb7ddbd9bf2448be399e01d890bb43250e",
+            "3b5c4beaa5e563b6b17cf653b21cdd18cdd536ddf36ce1bac301fcd2a71d672e",
+            "50d5e272ffc0922d31b114f46b18db0c0a7e809252e947523d8859cd736c4d0d",
         ),
         (
             "feature_lab",
-            "b583c9fb2a4c0c7df787dcac594516fd1dada435d63ce1a9257ccc7f566625f0",
-            "75ca5653efc661c0edf7f0130d96234ed1028c82acac8594b16e056eb2bd011d",
+            "eb9c39d48b67a3bee5eef69bdd3ad78ff51326d7fcc89b182fae66f5bcb98917",
+            "19364ad95f7e94e791acdff77a8520ddcf3103de6d92a0ff2718a051f0ade365",
         ),
     ];
 
@@ -1929,7 +2022,14 @@ mod art_tests {
         let dir = scratch("build");
         crate::backbox::build_from(&src, &dir).unwrap();
         let (layout, base) = shipped("feature_lab");
-        let g = generate_with_art(&layout, &base).unwrap();
+        // The physical entrance cup and its rim are part of the playfield
+        // only when the backbox VUK has been resolved (#442).
+        let bb = crate::backbox::parse_backbox_layout(
+            &std::fs::read_to_string(src.join("backbox_layout.toml")).unwrap(),
+        )
+        .unwrap();
+        let merged = crate::backbox::generate_backbox(&bb.backbox, &base).unwrap();
+        let g = generate_with_art(&layout, &merged.table).unwrap();
         assert_eq!(std::fs::read(dir.join(PLAYFIELD_FILE)).unwrap(), g.glb);
         let art = pin_assetgen::art::playfield_from_layout(&meta_of(&base), &layout, &base);
         assert_eq!(

@@ -1,0 +1,428 @@
+//! Original spot-colour illustrations. The print is chosen by theme motif,
+//! never the table id. Each plate has the same 512 × 384 registration grid
+//! as the translite. The logo, light mask and smaller cabinet impressions
+//! come from the same drawing as the playfield.
+mod engraving;
+mod history;
+use history::Era;
+mod field;
+mod lettering;
+pub(super) use lettering::paths;
+mod scenes;
+
+use super::{BLACK, ColorType, Image, WHITE, mix, palette_color};
+use crate::TableMeta;
+
+type Ink = [u8; 3];
+type Point = (i64, i64);
+
+#[derive(Copy, Clone)]
+pub(crate) enum Print {
+    Race,
+    Flight,
+    Lab,
+    Historical(Era),
+}
+
+impl Print {
+    pub(crate) fn for_motif(id: &str) -> Option<Self> {
+        match id {
+            "circuit" => Some(Self::Race),
+            "dots" => Some(Self::Flight),
+            "atomic" => Some(Self::Lab),
+            "penny_fair" => Some(Self::Historical(Era::Fair)),
+            "bell_garden" => Some(Self::Historical(Era::Garden)),
+            "solar_relay" => Some(Self::Historical(Era::Solar)),
+            "night_post" => Some(Self::Historical(Era::Post)),
+            "deep_current" => Some(Self::Historical(Era::Ocean)),
+            _ => None,
+        }
+    }
+    fn inks(self, meta: &TableMeta) -> Palette {
+        let c = |i| palette_color(meta, i);
+        let (shade, key, spot, light) = match self {
+            Self::Race | Self::Flight => (c(1), c(2), c(3), c(4)),
+            Self::Lab => (c(3), c(1), c(2), c(4)),
+            Self::Historical(era) => return era.inks(),
+        };
+        Palette {
+            dark: mix(c(0), BLACK, 116),
+            shade,
+            key,
+            spot,
+            light,
+        }
+    }
+}
+
+#[derive(Copy, Clone)]
+struct Palette {
+    dark: Ink,
+    shade: Ink,
+    key: Ink,
+    spot: Ink,
+    light: Ink,
+}
+
+struct Plate {
+    img: Image,
+    pal: Palette,
+}
+
+impl Plate {
+    fn new(pal: Palette, color: ColorType) -> Self {
+        Self {
+            img: Image::new(512, 384, color),
+            pal,
+        }
+    }
+    fn poly(&mut self, ink: Ink, outline: &[Point]) {
+        let p: Vec<_> = outline.iter().map(|&(x, y)| [x as f64, y as f64]).collect();
+        super::layout::fill_poly(&mut self.img, &p, ink, &mut Vec::new());
+    }
+    fn line(&mut self, ink: Ink, sz: i64, pts: &[Point]) {
+        for pair in pts.windows(2) {
+            let [(a, b), (c, d)] = [pair[0], pair[1]];
+            self.img.line(a, b, c, d, sz, ink, 255);
+        }
+    }
+    fn rect(&mut self, ink: Ink, x: i64, y: i64, w: i64, h: i64) {
+        self.img.fill_rect(x, y, x + w, y + h, ink, 255)
+    }
+    fn ellipse(&mut self, ink: Ink, x: i64, y: i64, rx: i64, ry: i64) {
+        for dy in -ry..=ry {
+            let half = libm::sqrt((ry * ry - dy * dy) as f64) * rx as f64 / ry as f64;
+            self.rect(ink, x - half as i64, y + dy, 2 * half as i64 + 1, 1);
+        }
+    }
+    fn disc(&mut self, ink: Ink, x: i64, y: i64, r: i64) {
+        self.ellipse(ink, x, y, r, r)
+    }
+    fn spark(&mut self, x: i64, y: i64, r: i64) {
+        self.poly(
+            WHITE,
+            &[
+                (x, y - r),
+                (x + 2, y - 2),
+                (x + r, y),
+                (x + 2, y + 2),
+                (x, y + r),
+                (x - 2, y + 2),
+                (x - r, y),
+                (x - 2, y - 2),
+            ],
+        )
+    }
+    fn sky(&mut self, top: Ink, horizon: Ink, edge: i64) {
+        for y in 0..edge {
+            self.rect(mix(top, horizon, (y * 255 / edge) as u8), 0, y, 512, 1);
+        }
+        // Fine halftone on a staggered grid, concentrated at the edges.
+        for row in 0..edge / 7 {
+            for col in 0..74 {
+                let x = col * 7 + row % 2 * 3;
+                let y = row * 7;
+                if (x - 256i64).abs() + y / 4 > 160 {
+                    self.img.circle(x, y, 2, 0, WHITE, 36);
+                }
+            }
+        }
+    }
+
+    // A small, symmetric filter at plate resolution softens stairsteps
+    // on raked edges. Apply it before registration marks and lettering.
+    fn soften(&mut self) {
+        let stride = self.img.width as usize * 3;
+        let src = &self.img.data;
+        let mut dst = src.clone();
+        for (i, pixel) in dst
+            .iter_mut()
+            .enumerate()
+            .take(src.len() - stride)
+            .skip(stride)
+        {
+            let a = |j: usize| u16::from(src[j]);
+            *pixel =
+                ((8 * a(i) + a(i - 3) + a(i + 3) + a(i - stride) + a(i + stride) + 6) / 12) as u8;
+        }
+        self.img.data = dst;
+    }
+
+    fn scenery(&mut self, print: Print) {
+        match print {
+            Print::Race => self.race(),
+            Print::Flight => self.flight(),
+            Print::Lab => self.lab(),
+            Print::Historical(era) => self.vignette(era),
+        }
+        self.soften();
+    }
+}
+
+pub(crate) fn translite(print: Print, meta: &TableMeta, title: &str, layer: ColorType) -> Image {
+    let mut p = Plate::new(print.inks(meta), layer);
+    if layer == ColorType::Rgb {
+        p.scenery(print);
+        for (inset, ink) in [(0, p.pal.dark), (3, p.pal.key), (5, p.pal.dark)] {
+            let (r, b) = (511 - inset, 383 - inset);
+            p.line(
+                ink,
+                if inset == 0 { 5 } else { 2 },
+                &[
+                    (inset, inset),
+                    (r, inset),
+                    (r, b),
+                    (inset, b),
+                    (inset, inset),
+                ],
+            );
+        }
+    }
+    p.wordmark(print, title);
+    p.img
+}
+
+/// Scale a rectangular impression of the plate. Coordinates are design
+/// constants; destination clips against the generated surface bounds.
+fn stamp(img: &mut Image, plate: &Image, region: [i64; 4], dest: [i64; 4], opacity: u8) {
+    let [sx, sy, sw, sh] = region;
+    let [dx, dy, dw, dh] = dest;
+    for y in dy.max(0)..(dy + dh).min(img.height.into()) {
+        for x in dx.max(0)..(dx + dw).min(img.width.into()) {
+            let u = sx + (x - dx) * sw / dw;
+            let v = sy + (y - dy) * sh / dh;
+            let off = ((u + v * 512) * 3) as usize;
+            let rgb = [plate.data[off], plate.data[off + 1], plate.data[off + 2]];
+            img.blend(x, y, rgb, opacity);
+        }
+    }
+}
+
+impl Print {
+    pub(super) fn mark(self, img: &mut Image, meta: &TableMeta, title: &str, band: [i64; 2]) {
+        let mut p = Plate::new(self.inks(meta), ColorType::Rgb);
+        let [top, bottom] = band;
+        let w = i64::from(img.width);
+        p.rect(p.pal.dark, 0, 0, 512, 104);
+        p.wordmark(self, title);
+        let h = bottom - top;
+        if matches!(self, Self::Historical(Era::Ocean)) {
+            // The centre of the submerged playfield remains visible between
+            // the funnel walls, even at a shallow playing angle.
+            let x = w * 128 / 512;
+            let width = w * 236 / 512;
+            let y = i64::from(img.height) * 465 / 1070;
+            let h = width * 100 / 512;
+            stamp(img, &p.img, [0, 6, 512, 100], [x, y, width, h], 255);
+            for r in [y, y + h - 2] {
+                img.fill_rect(x, r, x + width, r + 2, p.pal.key, 255);
+            }
+            return;
+        }
+        // Register ribbons on each plate's 514 × 1070 mm grid. Keep
+        // Penny Fair between the final pegs and the scoring guides,
+        // and Solar Relay between the two outside posts.
+        let ribbon = |row, margin, height| {
+            let left = w * margin / 514;
+            let right = w * (470 - margin) / 514;
+            (
+                i64::from(img.height) * row / 1070,
+                left,
+                right,
+                right - left,
+                height,
+            )
+        };
+        let (top, left, right, width, height) = match self {
+            Self::Historical(Era::Fair) => ribbon(580, 107, h * 3 / 5),
+            Self::Historical(Era::Garden) => ribbon(234, 85, h * 3 / 4),
+            Self::Historical(Era::Solar) => ribbon(385, 85, h * 3 / 4),
+            Self::Historical(Era::Post) => ribbon(737, 85, h * 3 / 4),
+            _ => (top, w / 12, w * 53 / 60, w * 4 / 5, h),
+        };
+        stamp(
+            img,
+            &p.img,
+            [0, 6, 512, 100],
+            [left, top, width, height],
+            255,
+        );
+        for y in [top, top + height - 2] {
+            img.fill_rect(left, y, right, y + 2, p.pal.key, 255);
+        }
+    }
+
+    pub(super) fn side(self, img: &mut Image, meta: &TableMeta, title: &str, left: bool) {
+        let mut p = Plate::new(self.inks(meta), ColorType::Rgb);
+        p.scenery(self);
+        let w = i64::from(img.width);
+        let h = i64::from(img.height);
+        let half = w / 2;
+        let x = if left { 0 } else { half };
+        let text_x = half - x;
+        let Palette {
+            key,
+            spot,
+            light,
+            dark,
+            ..
+        } = p.pal;
+        // Mirror the layout of the panels, keeping lettering left-to-right.
+        stamp(img, &p.img, [0, 94, 512, 290], [x, 0, half, h], 255);
+        let y = h * 54 / 100;
+        for (i, ink) in [(0, key), (4, light), (8, spot), (12, key)] {
+            for sign in [-1, 1] {
+                let y0 = y + sign * h * (24 + i) / 100;
+                img.line(text_x, y0, text_x + half, y0 - h / 7, 7, ink, 220);
+            }
+        }
+        p.rect(dark, 0, 0, 512, 105);
+        p.wordmark(self, title);
+        stamp(
+            img,
+            &p.img,
+            [0, 0, 512, 104],
+            [text_x, y - h / 6, half, h / 3],
+            255,
+        );
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::art::playfield_from_layout;
+    use pin_core::{LayoutManifest, TableManifest};
+
+    #[test]
+    fn illuminated_type_registers_on_all_posters() {
+        let meta = TableMeta {
+            title: "Custom".into(),
+            palette: vec![[17, 71, 22], [247, 230, 100]],
+            seed: 5,
+        };
+        for (style, name) in [
+            (Print::Race, "Apex Circuit"),
+            (Print::Flight, "Sky Deck"),
+            (Print::Lab, "Feature Lab"),
+            (Print::Lab, &"A long custom title · ".repeat(40)[..]),
+        ] {
+            let mask = translite(style, &meta, name, ColorType::Gray);
+            let layer = translite(style, &meta, name, ColorType::Rgba);
+            let mut total = 0;
+            for (i, (&light, pixel)) in mask.data.iter().zip(layer.data.chunks_exact(4)).enumerate()
+            {
+                assert!(matches!(light, 0 | 255));
+                if light == 255 {
+                    assert_eq!(pixel, [255; 4]);
+                    assert!(i < 512 * 104);
+                    total += 1;
+                }
+            }
+            assert!(total > 100);
+            let poster = translite(style, &meta, name, ColorType::Rgb);
+            assert_eq!(
+                poster.to_png().unwrap(),
+                translite(style, &meta, name, ColorType::Rgb)
+                    .to_png()
+                    .unwrap()
+            );
+            let mut changed = meta.clone();
+            changed.palette[0] = [177, 8, 25];
+            assert_ne!(
+                poster.data,
+                translite(style, &changed, name, ColorType::Rgb).data
+            );
+        }
+    }
+
+    #[test]
+    fn era_titles_leave_lamp_surrounds_and_captions_clear() {
+        macro_rules! board {
+            ($era:ident, $id:literal) => {
+                (
+                    Era::$era,
+                    include_str!(concat!(
+                        "../../../../../tables/generations/",
+                        $id,
+                        "/layout.toml"
+                    )),
+                )
+            };
+        }
+        for (era, source) in [
+            board!(Fair, "penny_fair"),
+            board!(Garden, "bell_garden"),
+            board!(Solar, "solar_relay"),
+            board!(Post, "night_post"),
+        ] {
+            let layout = LayoutManifest::from_toml_str(source).unwrap();
+            let band = crate::art::title_band_mm(&layout);
+            let mut mask = Image::new(514, 1070, ColorType::Rgb);
+            let meta = TableMeta {
+                title: "Title".into(),
+                palette: vec![],
+                seed: 0,
+            };
+            Print::Historical(era).mark(
+                &mut mask,
+                &meta,
+                &meta.title,
+                [(1070. - band[3]) as i64, (1070. - band[1]) as i64],
+            );
+            assert!(mask.data.iter().any(|&v| v != 0));
+            for lamp in layout.inserts {
+                // The plates are printed at one pixel per mm. Reserve the
+                // bezel above and the label below each circular insert.
+                let row = 1070 - lamp.position[1] as usize;
+                let area = &mask.data[(row - 22) * 514 * 3..(row + 38) * 514 * 3];
+                assert!(area.iter().all(|&v| v == 0), "title obscures {}", lamp.lamp);
+            }
+        }
+    }
+
+    #[test]
+    fn labels_and_layout_visible_on_illustrated_boards() {
+        macro_rules! pair {
+            ($name:literal) => {
+                (
+                    include_str!(concat!("../../../../../tables/", $name, "/table.toml")),
+                    include_str!(concat!("../../../../../tables/", $name, "/layout.toml")),
+                )
+            };
+        }
+        for (table, layout) in [
+            pair!("apex_circuit"),
+            pair!("sky_deck"),
+            pair!("feature_lab"),
+        ] {
+            let table = TableManifest::from_toml_str(table).unwrap();
+            let mut layout = LayoutManifest::from_toml_str(layout).unwrap();
+            let theme = table.effective_theme();
+            let meta = TableMeta {
+                title: theme.title,
+                palette: theme.palette,
+                seed: 0,
+            };
+            let a = playfield_from_layout(&meta, &layout, &table);
+            assert_eq!(
+                a.to_png().unwrap(),
+                playfield_from_layout(&meta, &layout, &table)
+                    .to_png()
+                    .unwrap()
+            );
+            for band in a.data.chunks(a.data.len().div_ceil(3)) {
+                let n = band
+                    .chunks_exact(3)
+                    .filter(|c| c.iter().any(|&k| k > 128))
+                    .count();
+                assert!(n > band.len() / 100);
+            }
+            layout.inserts[0].lamp = "first".into();
+            let b = playfield_from_layout(&meta, &layout, &table);
+            layout.inserts[0].lamp = "other".into();
+            let c = playfield_from_layout(&meta, &layout, &table);
+            assert!(b.data.iter().zip(&c.data).filter(|(x, y)| x != y).count() > 50);
+        }
+    }
+}

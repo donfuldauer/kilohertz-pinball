@@ -225,16 +225,26 @@ fn macos_runner_is_apple_silicon() {
     }
 }
 
-/// SPEC §8: every ci.yml job has a cap of at most 45 minutes, except the main-only
-/// `gpu-tests-cross` job, which issue #433 (KP-185) raised to 60 for its cold-cache path
-/// (DECISIONS.md "#433 KP-185"). The exemption names that one job only.
+/// Keep both exceptional budgets tied to the exact jobs that require them.
+/// Gate A1 runs three complete soaks and must remain manual.
 #[test]
-fn every_job_has_a_timeout_of_at_most_45_minutes() {
+fn every_job_has_a_bounded_timeout_and_only_manual_a1_gets_135_minutes() {
     for j in ci().jobs() {
         let t = j
             .timeout_minutes()
             .unwrap_or_else(|| panic!("job `{}` lacks integer timeout-minutes", j.id));
-        let max = if j.id == "gpu-tests-cross" { 60 } else { 45 };
+        let max = match j.id.as_str() {
+            "gpu-tests-cross" => 60,
+            "gate-a1" => {
+                assert_eq!(
+                    j.condition().as_deref(),
+                    Some("github.event_name == 'workflow_dispatch'")
+                );
+                assert_eq!(t, 135, "manual Gate A1 must budget all three full soaks");
+                135
+            }
+            _ => 45,
+        };
         assert!(
             (1..=max).contains(&t),
             "job `{}` timeout-minutes = {t} (cap {max})",
@@ -322,8 +332,25 @@ fn core_tests_job_runs_every_gpu_free_crate(j: &Job) {
         j.id
     );
 
+    // KP-082: this one target translates shader source with Naga, without
+    // an adapter, SDL or the gpu-tests feature. Require it on every Linux
+    // event, and keep the workspace commands and cross jobs unchanged.
+    const WEBGL: &str =
+        "cargo test --locked --manifest-path crates/pin_render/Cargo.toml --test glsl_es300";
+    if j.id == "core-tests" {
+        let checks: Vec<_> = j
+            .step_infos()
+            .into_iter()
+            .filter(|s| s.run == WEBGL)
+            .collect();
+        assert_eq!(checks.len(), 1, "one exact GLSL ES 3.00 translation step");
+        assert_eq!(checks[0].condition, None, "GLSL must run on every event");
+    }
     let mut covered: Vec<String> = Vec::new();
     for l in &lines {
+        if j.id == "core-tests" && *l == WEBGL {
+            continue;
+        }
         if l.contains("--manifest-path") {
             // A standalone package outside the root workspace (e.g. this spec crate).
             assert!(
@@ -1369,9 +1396,23 @@ fn pr_checks_script_requires_changes_to_succeed() {
 
 /// Run the extracted script with a NEEDS fixture; the exit code.
 fn run_pr_checks(results: [(&str, &str); 9]) -> Option<i32> {
+    run_pr_checks_with_trace(
+        results,
+        r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
+    )
+}
+
+fn run_pr_checks_with_trace(results: [(&str, &str); 9], traces: &str) -> Option<i32> {
     let body: Vec<String> = results
         .iter()
-        .map(|(k, v)| format!("\"{k}\": {{\"result\": \"{v}\", \"outputs\": {{}}}}"))
+        .map(|&(k, v)| {
+            let outputs = if k == "gpu-tests" && v == "success" {
+                traces
+            } else {
+                "{}"
+            };
+            format!(r#""{k}": {{"result": "{v}", "outputs": {outputs}}}"#)
+        })
         .collect();
     let needs = format!("{{{}}}", body.join(","));
     std::process::Command::new("bash")
@@ -1394,6 +1435,27 @@ fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str
         out[i] = (id, Box::leak(r.to_owned().into_boxed_str()));
     }
     out
+}
+
+#[test]
+fn real_shot_trace_must_come_from_exactly_one_linux_shard() {
+    let success = fixture(&[], "success");
+    for outputs in [
+        r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"valid","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"absent","trace3":"valid"}"#,
+    ] {
+        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(0));
+    }
+    for outputs in [
+        "{}",
+        r#"{"trace1":"valid","trace2":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"absent","trace3":"absent"}"#,
+        r#"{"trace1":"valid","trace2":"valid","trace3":"absent"}"#,
+        r#"{"trace1":"absent","trace2":"invalid","trace3":"valid"}"#,
+    ] {
+        assert_eq!(run_pr_checks_with_trace(success, outputs), Some(1));
+    }
 }
 
 #[test]
@@ -1585,6 +1647,45 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
             "job timeout-minutes is {cap}, must be 60 (issue #433)"
         ));
     }
+    // Each binary runs on every OS. Nextest hashes the test name, so
+    // checking the entire set of partition indices proves no gaps or overlap.
+    let matrix = &j["strategy"]["matrix"];
+    if matrix.as_hash().map(|m| m.len()) != Some(1) {
+        return Some("unexpected GPU matrix selector".into());
+    }
+    let mut partitions = Vec::new();
+    for leg in matrix["include"].as_vec().into_iter().flatten() {
+        let platform = (
+            leg["os"].as_str(),
+            leg["target"].as_str(),
+            leg["adapter"].as_str(),
+            leg["wgpu_backend"].as_str(),
+        );
+        let system = match platform {
+            (
+                Some("windows-latest"),
+                Some("x86_64-pc-windows-msvc"),
+                Some("WARP"),
+                Some("dx12"),
+            ) => "windows",
+            (Some("macos-latest"), Some("aarch64-apple-darwin"), Some("Metal"), Some("metal")) => {
+                "macos"
+            }
+            _ => return Some("unexpected GPU platform".into()),
+        };
+        partitions.push((system, leg["shard"].as_str().unwrap_or_default()));
+    }
+    partitions.sort_unstable();
+    if partitions
+        != [
+            ("macos", "1/1"),
+            ("windows", "1/3"),
+            ("windows", "2/3"),
+            ("windows", "3/3"),
+        ]
+    {
+        return Some(format!("incomplete GPU test partitions: {partitions:?}"));
+    }
     let steps = j["steps"].as_vec()?;
     for name in ["Build-step budget", "Test-step budget"] {
         let step = steps.iter().find(|s| s["name"].as_str() == Some(name))?;
@@ -1594,7 +1695,7 @@ fn gpu_tests_cross_headroom_violation(text: &str) -> Option<String> {
             ));
         }
     }
-    let test_cmd = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app";
+    let test_cmd = "cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}";
     let build_cmd =
         "cargo nextest run --no-run -p pin_render --features gpu-tests -p pin_audio -p pin_app"
             .to_owned();
@@ -1650,6 +1751,19 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     );
     let at = text.find("\n  gpu-tests-cross:").expect("job present");
     let (head, tail) = text.split_at(at);
+    for (from, to) in [
+        (r#"shard: "2/3""#, r#"shard: "1/3""#),
+        (r#"shard: "3/3""#, ""),
+        (r#"shard: "1/1""#, r#"shard: "1/2""#),
+        (r#"shard: "1/3""#, r#"shard: "1/3 --skip x""#),
+    ] {
+        let m = format!("{head}{}", tail.replacen(from, to, 1));
+        assert_ne!(m, text, "cross partition mutation applied");
+        assert!(
+            gpu_tests_cross_headroom_violation(&m).is_some(),
+            "partition mutation {from} -> {to}"
+        );
+    }
     // Issue #433: lowering the cap back to 45 or raising it to 90 is caught, and so is a
     // JOB_TIMEOUT_MIN of 45 in either budget step alone.
     for (from, to) in [
@@ -1683,8 +1797,8 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
     let m = format!(
         "{head}{}",
         tail.replacen(
-            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app\n",
-            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --skip x\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }}\n",
+            "run: cargo nextest run --profile default -p pin_render --features gpu-tests -p pin_audio -p pin_app --partition hash:${{ matrix.shard }} --skip x\n",
             1,
         )
     );
@@ -1696,16 +1810,12 @@ fn gpu_tests_cross_headroom_debug_zero_cap_and_full_test_run_kp169() {
 
 /// PROCESS.md P5 unit gate item 1, KP-059 / DEVELOPMENT.md CI: the clippy job (whose Linux leg
 /// installs the SDL3 build prerequisites) builds the rustdoc with warnings denied, twice, on
-/// Linux only. The workspace command excludes only `pin_app` until #292 (KP-135) fixes its five
-/// rustdoc warnings in files held by other units.
+/// Linux only. KP-135 (#292) requires the entire workspace, including pin_app.
 #[test]
 fn clippy_job_builds_rustdoc_with_warnings_denied_on_linux_only() {
     let j = job("clippy");
     for (cmd, name) in [
-        (
-            "cargo doc --workspace --exclude pin_app --no-deps",
-            "workspace",
-        ),
+        ("cargo doc --workspace --no-deps", "workspace"),
         (
             "cargo doc -p pin_audio --no-deps --no-default-features",
             "pin_audio no default features",
@@ -1723,10 +1833,9 @@ fn clippy_job_builds_rustdoc_with_warnings_denied_on_linux_only() {
             "`{cmd}` must be Linux-only"
         );
     }
-    assert_eq!(
-        j.script().matches("--exclude").count(),
-        1,
-        "only pin_app may be excluded from the rustdoc build"
+    assert!(
+        !j.script().contains("--exclude"),
+        "the rustdoc build must cover the entire workspace"
     );
     assert!(
         !j.script().contains("--document-private-items"),

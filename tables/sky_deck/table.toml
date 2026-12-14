@@ -2,7 +2,7 @@
 # A two-level table on a standard-body playfield (514 x 1070 mm): the main
 # deck (layer 0, z 0), a clear-acrylic upper deck (layer 1, z 65 mm) with
 # its own flipper and a 3-bank of drop targets, a centre VUK that lifts the
-# ball onto the upper deck, a left wireform ramp (layer 2) ending in the Sky
+# ball onto the upper deck, a left wireform ramp (layer 1) ending in the Sky
 # Bridge (a diverter that sends the ball onto the upper deck), a captive
 # Newton ball ("Reactor Core" guard) and an upper-left wrap-around loop.
 # Lengths mm, angles degrees. Build: tables/sky_deck/build.sh <out_dir>
@@ -18,7 +18,13 @@ script_entry = "rules.lua"
 playfield_mesh = "playfield.glb"
 pitch_deg = 6.5
 players_max = 1
-palette = ["#0b1d3a", "#3fa7d6", "#b388ff"]
+palette = ["#091532", "#203973", "#58e7ff", "#ae8cff", "#ffcc66"]
+
+[theme]
+title = "Sky Deck"
+palette = ["#091532", "#203973", "#58e7ff", "#ae8cff", "#ffcc66"]
+motif = "dots"
+fonts = { title = "Kilohertz Display", label = "DejaVu Sans" }
 
 [balls]
 profiles = ["standard_steel", "uv_globall"]
@@ -39,24 +45,26 @@ tilt = 8
 # z = 65 on the upper deck); the loader lifts each zone to ball-centre
 # height.
 
-# The two trough zones overlap and span the drain funnel's bottom: a ball
-# resting in either bottom corner of the funnel (layout.toml) has its
-# centre within 8 mm of a zone centre.
+# Two circular segments form a continuous pickup across the bottom
+# of the apron. Only the portion inside the cabinet is reachable. Each
+# circle extends to y=56 mm, with half-width 119.4 mm at y=20 mm.
+# Both meet before the centreline. The shooter lane starts at x=470 mm
+# and a ball on it (centre x>=483.5, y>=13.5) cannot touch the pickup.
 [[switches]]
 id = "trough_1"
 number = 10
 kind = "trough"
 layer = 0
-position = [225.0, 20.0, 0.0]
-radius = 36.0
+position = [117.5, -160.0, 0.0]
+radius = 216.0
 
 [[switches]]
 id = "trough_2"
 number = 11
 kind = "trough"
 layer = 0
-position = [289.0, 20.0, 0.0]
-radius = 36.0
+position = [352.5, -160.0, 0.0]
+radius = 216.0
 
 [[switches]]
 id = "lower_left_eos"
@@ -136,23 +144,25 @@ layer = 0
 position = [170.0, 1040.0, 0.0]
 radius = 15.0
 
-# In the ramp's entry lane, below the generated entry zone (y 560..600).
+# The wire first supports the ball at y 627. Place the leading edge
+# of the 16 mm opto there, at the rolling centre height on the wire.
+# A ball under the ramp stays on the main playfield and cannot trip it.
 [[switches]]
 id = "ramp_entry"
 number = 25
 kind = "opto"
-layer = 0
-position = [175.0, 525.0, 0.0]
+layer = 1
+position = [175.0, 643.0, 2.4]
 radius = 16.0
 
-# On the wire (layer 2) near its top, before the landing (common to both
+# On the wire (layer 1) near its top, before the landing (common to both
 # diverter positions): z is the ball-centre height there (rails ~63.7 mm +
 # 11.8 mm) minus the 13.5 mm the loader adds.
 [[switches]]
 id = "ramp_made"
 number = 26
 kind = "opto"
-layer = 2
+layer = 1
 position = [175.0, 885.0, 62.0]
 radius = 10.0
 
@@ -242,22 +252,14 @@ response = "led"
 
 # --- Flippers ----------------------------------------------------------------
 
-# Lower flippers: 76 mm StraightCapsule bats like the grey-box pair, pivots
-# 174 mm apart (x 170 and 344), resting 30 degrees below horizontal and
-# sweeping 50 degrees up to +20 degrees, the rest angle and sweep of every
-# other table's lower pair: about 29 mm clear between the resting tips (a
-# ball just fits through), 18 mm between the raised tips (a ball rests on
-# two raised bats instead of wedging). #328 (Gate A2 A2.3b, docs/DECISIONS.md
-# "#328 KP-146"): with the earlier flatter bats (-25 / 45 degrees, pivots
-# 167 / 347, the same tip gap; "6.2-tuning") a press at the autoplay bot's
-# planned time met the ball near the pivot, a weak shot wide of the ramp,
-# so the steadier the play, the lower the score.
+# 76 mm bats, 212 mm between pivots. The centre post splits the drain.
+# This retains the tuned bat angles and the shot from each inlane.
 [[flippers]]
 id = "lower_left"
 coil = "left_flipper_coil"
 eos_switch = "lower_left_eos"
 collision_layer = 0
-base_position = [170.0, 150.0, 0.0]
+base_position = [151.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
 rest_angle_deg = -30.0
 sweep_angle_deg = 50.0
@@ -270,7 +272,7 @@ id = "lower_right"
 coil = "right_flipper_coil"
 eos_switch = "lower_right_eos"
 collision_layer = 0
-base_position = [344.0, 150.0, 0.0]
+base_position = [363.0, 150.0, 0.0]
 surface_normal = [0.0, 0.0, 1.0]
 rest_angle_deg = 210.0
 sweep_angle_deg = -50.0
@@ -296,40 +298,41 @@ eos_angle_fraction = 0.92
 shape = { type = "StraightCapsule", length = 52.0, base_radius = 9.0, tip_radius = 5.5 }
 staging = { type = "DedicatedButton", input = "right_upper" }
 
-# --- Left wireform ramp (layer 2) ----------------------------------------------
+# --- Left wireform ramp (layer 1) ----------------------------------------------
 
 # Climbs straight up the left of centre (x = 175) from the entry lane
 # (layout.toml) to the landing at the deck height. Point heights are the
 # rails' height: with the 13 mm gauge a 27 mm ball rides 11.8 mm above them
 # (contact 29 degrees from vertical). The rails start 6 mm below the
-# playfield and rise through the layer-2 floor of the entry lane (they reach
+# playfield and rise through the layer-1 floor of the entry lane (they reach
 # a floor-rolling ball's contact height, 1.8 mm, at y ~627). The last two
 # points (66.3, 66.7 mm), level over the landing, put the ball centre at the
 # landing's rest height (65 + 13.5 mm).
 [[splines]]
 id = "ramp_wire"
 kind = "wireform"
-layer = 2
+layer = 1
 gauge = 13.0
 points = [[175.0, 560.0, -6.0], [175.0, 615.0, 0.0], [175.0, 670.0, 8.0], [175.0, 725.0, 20.0], [175.0, 780.0, 36.0], [175.0, 835.0, 51.0], [175.0, 870.0, 61.0], [175.0, 900.0, 66.3], [175.0, 925.0, 66.7]]
 
-# Side rails of the wire (layer 2, wall_height walls whose bottom edge runs
+# Side rails of the wire (layer 1, wall_height walls whose bottom edge runs
 # 6 mm below the rails), 0.5 mm inside the entry lane's walls (x 155.5 and
 # 194.5; #279, REQ-VIS-006: on the walls' line they passed over them in
-# plan).
+# plan). Just above the entry, bring the left rail in by 2 mm at y 655
+# and 680 to centre descending shots before they reach the left sling.
 [[splines]]
 id = "ramp_side_left"
 kind = "guide"
-layer = 2
-points = [[155.5, 530.0, -12.0], [155.5, 555.0, -12.0], [155.5, 580.0, -9.8], [155.5, 605.0, -7.1], [155.5, 630.0, -3.8], [155.5, 655.0, -0.2], [155.5, 680.0, 4.2], [155.5, 705.0, 9.6], [155.5, 730.0, 15.5], [155.5, 755.0, 22.7], [155.5, 780.0, 30.0], [155.5, 805.0, 36.8], [155.5, 830.0, 43.6], [155.5, 855.0, 50.7], [155.5, 880.0, 56.8], [155.5, 905.0, 60.4]]
+layer = 1
+points = [[155.5, 530.0, -12.0], [155.5, 555.0, -12.0], [155.5, 580.0, -9.8], [155.5, 605.0, -7.1], [155.5, 630.0, -3.8], [157.5, 655.0, -0.2], [157.5, 680.0, 4.2], [155.5, 705.0, 9.6], [155.5, 730.0, 15.5], [155.5, 755.0, 22.7], [155.5, 780.0, 30.0], [155.5, 805.0, 36.8], [155.5, 830.0, 43.6], [155.5, 855.0, 50.7], [155.5, 880.0, 56.8], [155.5, 905.0, 60.4]]
 
 [[splines]]
 id = "ramp_side_right"
 kind = "guide"
-layer = 2
+layer = 1
 points = [[194.5, 530.0, -12.0], [194.5, 555.0, -12.0], [194.5, 580.0, -9.8], [194.5, 605.0, -7.1], [194.5, 630.0, -3.8], [194.5, 655.0, -0.2], [194.5, 680.0, 4.2], [194.5, 705.0, 9.6], [194.5, 730.0, 15.5], [194.5, 755.0, 22.7], [194.5, 780.0, 30.0], [194.5, 805.0, 36.8], [194.5, 830.0, 43.6], [194.5, 855.0, 50.7], [194.5, 880.0, 56.8], [194.5, 905.0, 60.4]]
 
-# Landing rails (layer 2, on the landing surface at z 65). Left side and
+# Landing rails (layer 1, on the landing surface at z 65). Left side and
 # top closed; the right side opens onto the Sky Bridge above y 930. #279
 # (Gate A2): the wire's rail ends (y 925, z 66.7, 1.7 mm above the
 # landing) can stop a slow ball coming back down the landing with its
@@ -343,34 +346,34 @@ points = [[194.5, 530.0, -12.0], [194.5, 555.0, -12.0], [194.5, 580.0, -9.8], [1
 [[splines]]
 id = "landing_left"
 kind = "guide"
-layer = 2
+layer = 1
 points = [[155.0, 905.0, 65.0], [157.0, 925.0, 65.0], [157.0, 975.0, 65.0]]
 
 [[splines]]
 id = "landing_top"
 kind = "guide"
-layer = 2
-points = [[158.0, 1000.0, 65.0], [181.0, 1000.0, 65.0], [204.0, 1000.0, 65.0]]
+layer = 1
+points = [[158.0, 1000.0, 65.0], [181.5, 1000.0, 65.0], [205.0, 1000.0, 65.0]]
 
 [[splines]]
 id = "landing_right"
 kind = "guide"
-layer = 2
+layer = 1
 points = [[195.0, 905.0, 65.0], [195.0, 917.5, 65.0], [195.0, 930.0, 65.0]]
 
-# Sky Bridge rails: the lower one falls 18 mm towards the deck, so a slow
+# Sky Bridge rails: the lower one falls 15 mm towards the deck, so a slow
 # ball on the bridge rolls on onto the deck instead of resting on it.
 [[splines]]
 id = "bridge_rail_lower"
 kind = "guide"
-layer = 2
-points = [[195.0, 930.0, 65.0], [234.5, 921.0, 65.0], [274.0, 912.0, 65.0]]
+layer = 1
+points = [[195.0, 930.0, 65.0], [205.0, 927.0, 65.0], [227.5, 921.0, 65.0], [250.0, 915.0, 65.0]]
 
 [[splines]]
 id = "bridge_rail_upper"
 kind = "guide"
-layer = 2
-points = [[204.0, 1000.0, 65.0], [239.0, 1000.0, 65.0], [274.0, 1000.0, 65.0]]
+layer = 1
+points = [[205.0, 1000.0, 65.0], [227.5, 1000.0, 65.0], [250.0, 1000.0, 65.0]]
 
 # --- Upper-deck rails (layer 1, on the deck surface at z = 65) ---------------
 
@@ -410,7 +413,7 @@ kind = "guide"
 layer = 1
 points = [[465.0, 860.0, 65.0], [456.0, 836.0, 65.0], [447.0, 812.0, 65.0]]
 
-# Deck funnel: from the left rail down to the right, ending 38 mm (more than
+# Deck funnel: from the left rail down to the right, ending 43 mm (more than
 # a ball) left of the resting flipper's tip. A ball that passes the flipper
 # goes through that gap to the deck's lower edge: the acrylic return funnel
 # (transition `deck_return`).
@@ -418,80 +421,78 @@ points = [[465.0, 860.0, 65.0], [456.0, 836.0, 65.0], [447.0, 812.0, 65.0]]
 id = "deck_funnel"
 kind = "guide"
 layer = 1
-points = [[250.0, 880.0, 65.0], [302.5, 838.5, 65.0], [355.0, 797.0, 65.0]]
+points = [[250.0, 880.0, 65.0], [299.5, 841.0, 65.0], [349.0, 802.0, 65.0]]
 
 # --- Layer transitions -------------------------------------------------------------
 
-# Sky Bridge onto the upper deck (2 -> 1), inside the deck's outline.
-[[layer_transitions]]
-id = "bridge_exit"
-from_layer = 2
-to_layer = 1
-zone = { min = [253.0, 905.0, 55.0], max = [274.0, 1005.0, 140.0] }
+# The generated ramp entry lifts a rolling ball into layer 1. The wire,
+# landing, bridge and upper playfield remain on that layer throughout.
+# Opposing balls can meet anywhere along the path, including at either
+# end of the bridge. There is no change of layer under a contact.
 
-# A layer-2 ball rolling back down the wire past the entry zone returns to
+# A layer-1 ball rolling back down the wire past the entry zone returns to
 # layer 0 in the entry lane (below the generated entry zone y 560..600).
 [[layer_transitions]]
 id = "ramp_fallback"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [140.0, 340.0, -50.0], max = [210.0, 539.0, 150.0] }
 
 # Catch zones beside the wire (from the entry lane to the side rails' end):
-# a layer-2 ball outside the side rails returns to layer 0 at once.
+# a layer-1 ball outside the side rails returns to layer 0 at once.
 [[layer_transitions]]
 id = "ramp_catch_left"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [90.0, 540.0, -50.0], max = [153.0, 880.0, 200.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_right"
-from_layer = 2
+from_layer = 1
 to_layer = 0
-zone = { min = [197.0, 540.0, -50.0], max = [260.0, 880.0, 200.0] }
+zone = { min = [197.0, 540.0, -50.0], max = [239.9, 880.0, 200.0] }
 
 # Below the floor and the wire (x 153..197, y 540..880, z under 9 mm), in
 # parts around the generated entry zone (x 155..195, y 560..~600, z -6..20),
 # which a 2 -> 0 zone may not overlap: 1 mm clear of it on every side.
 [[layer_transitions]]
 id = "ramp_catch_below_mouth"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 540.0, -50.0], max = [197.0, 559.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 601.0, -50.0], max = [197.0, 880.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_side_left"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 540.0, -50.0], max = [154.0, 880.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_side_right"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [196.0, 540.0, -50.0], max = [197.0, 880.0, 9.0] }
 
 [[layer_transitions]]
 id = "ramp_catch_below_under"
-from_layer = 2
+from_layer = 1
 to_layer = 0
 zone = { min = [153.0, 540.0, -50.0], max = [197.0, 880.0, -7.0] }
 
-# Below the top of the wire, the landing and the bridge: a layer-2 ball that
+# Below the top of the wire and its landing: a layer-1 ball that
 # falls off them (ball centre under 40 mm; on the wire there it is above
 # 68 mm) returns to layer 0.
 [[layer_transitions]]
 id = "landing_catch"
-from_layer = 2
+from_layer = 1
 to_layer = 0
-zone = { min = [120.0, 881.0, -50.0], max = [280.0, 1030.0, 40.0] }
+zone = { min = [120.0, 881.0, -50.0], max = [189.9, 1030.0, 40.0] }
 
 # The acrylic return funnel: over the upper deck's lower edge (y 770) back to
 # the main deck. Every ball that leaves the deck flipper's area through the
@@ -502,13 +503,12 @@ from_layer = 1
 to_layer = 0
 zone = { min = [240.0, 690.0, -50.0], max = [475.0, 769.0, 200.0] }
 
-# Safety exits on the railed edges (a ball can only get there over a rail
-# or out of the Sky Bridge's opening).
+# Safety exits on the railed edges.
 [[layer_transitions]]
 id = "deck_exit_left"
 from_layer = 1
 to_layer = 0
-zone = { min = [190.0, 771.0, -50.0], max = [248.0, 1100.0, 200.0] }
+zone = { min = [190.0, 771.0, -50.0], max = [248.0, 914.9, 200.0] }
 
 [[layer_transitions]]
 id = "deck_exit_right"
@@ -559,11 +559,12 @@ id = "sling_right"
 kind = "sling"
 coil = "sling_right_coil"
 switch = "sling_right_sw"
-position = [375.0, 290.0, 0.0]
+position = [367.0, 290.0, 0.0]
 angle_deg = 145.0
 
 # Centre VUK at the apex of the V pocket (layout.toml), 15 mm clear of its
-# walls; capture radius 18 mm. Ejects onto the upper deck (layer 1) at
+# walls; capture radius 18 mm. The held ball sinks out of sight in the
+# pocket, hidden during the subway trip. It reappears on layer 1 at
 # (450, 960), beside the right rail just above deck_opto, the ball centre
 # 1.5 mm above its rest height on the deck (65 + 13.5 mm), kicked gently
 # down the deck towards the upper_right flipper.
@@ -663,7 +664,7 @@ kind = "guide"
 layer = 1
 points = [[374.0, 1002.3, 65.0], [364.0, 1021.15, 65.0], [354.0, 1040.0, 65.0]]
 
-# Sky Bridge Diverter (on the landing, layer 2). The engine binds a
+# Sky Bridge Diverter (on the landing, layer 1). The engine binds a
 # diverter's colliders by glTF node name (`bridge_diverter` /
 # `bridge_diverter.on` / `.off`), which pin_tablegen cannot name; the
 # physical blade is the kickback `bridge_blade` on the same coil
@@ -674,10 +675,10 @@ id = "bridge_diverter"
 kind = "diverter"
 coil = "bridge_coil"
 position = [175.0, 950.0, 65.0]
-layer = 2
+layer = 1
 
 # The Sky Bridge Diverter's blade: a 50 mm x 12 mm rubber blade on the
-# landing (layer 2, z 65) that slides 50 mm along 315 degrees. Retracted
+# landing (layer 1, z 65) that slides 50 mm along 315 degrees. Retracted
 # (coil off) it sits up and left of the ball's path up the landing (x
 # 161.5..188.5); held out (coil on) its face crosses the path at 45 degrees
 # and turns a ball coming up the landing to the right, onto the Sky Bridge.
@@ -689,7 +690,7 @@ kind = "kickback"
 coil = "bridge_coil"
 position = [132.4, 1004.6, 65.0]
 angle_deg = 315.0
-layer = 2
+layer = 1
 length = 50.0
 thickness = 12.0
 height = 25.0
@@ -750,4 +751,381 @@ id = "scene_night_overdrive"
 file = "display/scene_night_overdrive.toml"
 
 [persist]
-keys = ["games_played", "high_score", "ball", "game_state", "mode:night_overdrive", "bridge_open", "overdrive_ready"]
+keys = ["games_played", "high_score", "ball", "game_state", "mode:night_overdrive", "bridge_open", "overdrive_ready", "last_bonus", "ball_saves", "extra_balls", "match_digit", "replays", "pilot", "skill_shots"]
+
+[[lamps]]
+id = "arrow_loop"
+number = 43
+kind = "insert"
+color = "#58e7ff"
+response = "led"
+
+[[lamps]]
+id = "arrow_vuk"
+number = 44
+kind = "insert"
+color = "#ffcc66"
+response = "led"
+
+[[lamps]]
+id = "arrow_core"
+number = 45
+kind = "insert"
+color = "#ae8cff"
+response = "led"
+
+[[lamps]]
+id = "arrow_drops"
+number = 46
+kind = "insert"
+color = "#ffcc66"
+response = "led"
+
+[[lamps]]
+id = "skill_loop"
+number = 47
+kind = "insert"
+color = "#58e7ff"
+response = "led"
+
+[[lamps]]
+id = "gi_port"
+number = 48
+kind = "gi"
+color = "#d2f6ff"
+position = [75.0, 306.0, 10.0]
+
+[[parts]]
+id = "bulb_port"
+kind = "gi_bulb"
+bind = "lamps:gi_port"
+
+[[lamps]]
+id = "gi_starboard"
+number = 49
+kind = "gi"
+color = "#d2f6ff"
+position = [400.0, 306.0, 10.0]
+
+[[parts]]
+id = "bulb_starboard"
+kind = "gi_bulb"
+bind = "lamps:gi_starboard"
+
+[[lamps]]
+id = "gi_left"
+number = 50
+kind = "gi"
+color = "#d2f6ff"
+position = [38.0, 60.0, 10.0]
+
+[[parts]]
+id = "bulb_left"
+kind = "gi_bulb"
+bind = "lamps:gi_left"
+
+[[lamps]]
+id = "gi_right"
+number = 51
+kind = "gi"
+color = "#d2f6ff"
+position = [432.0, 60.0, 10.0]
+
+[[parts]]
+id = "bulb_right"
+kind = "gi_bulb"
+bind = "lamps:gi_right"
+
+[[lamps]]
+id = "gi_loop"
+number = 52
+kind = "gi"
+color = "#d2f6ff"
+position = [95.0, 710.0, 10.0]
+
+[[parts]]
+id = "bulb_loop"
+kind = "gi_bulb"
+bind = "lamps:gi_loop"
+
+[[lamps]]
+id = "gi_bow"
+number = 53
+kind = "gi"
+color = "#d2f6ff"
+position = [22.0, 1010.0, 10.0]
+
+[[parts]]
+id = "bulb_bow"
+kind = "gi_bulb"
+bind = "lamps:gi_bow"
+
+[[lamps]]
+id = "gi_bridge"
+number = 54
+kind = "gi"
+color = "#d2f6ff"
+position = [479.0, 1036.0, 10.0]
+
+[[parts]]
+id = "bulb_bridge"
+kind = "gi_bulb"
+bind = "lamps:gi_bridge"
+
+# An indigo cabinet with cyan slings and gold targets. Only the perimeter
+# is as high as the glass, including in the collision model.
+[[part_styles]]
+id = "wall"
+kind = "wall"
+material = "wood_painted"
+height = 35.0
+color = "#203973"
+
+[[part_styles]]
+id = "sky_perimeter"
+kind = "wall"
+material = "wood_painted"
+height = 122.0
+color = "#091532"
+
+[[parts]]
+id = "cabinet_wall"
+kind = "wall"
+style = "sky_perimeter"
+bind = "walls[0]"
+
+[[part_styles]]
+id = "post"
+kind = "post"
+material = "rubber_white"
+
+[[part_styles]]
+id = "lane_guide"
+kind = "lane_guide"
+material = "chrome"
+
+[[part_styles]]
+id = "slingshot"
+kind = "slingshot"
+material = "rubber_white"
+trim_material = "plastic_white"
+color = "#58e7ff"
+
+[[part_styles]]
+id = "drop_target"
+kind = "drop_target"
+color = "#ffcc66"
+
+[[part_styles]]
+id = "wireform"
+kind = "wireform"
+material = "chrome"
+
+[[part_styles]]
+id = "sky_bat"
+kind = "flipper_bat"
+material = "plastic_white"
+color = "#ae8cff"
+
+[[part_styles]]
+id = "sky_wing"
+kind = "plastic"
+material = "plastic_translucent"
+color = "#58e7ff"
+thickness = 3.0
+
+[[parts]]
+id = "port_wing"
+kind = "plastic"
+style = "sky_wing"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[122.1, 244.5], [64.8, 326.4], [46.7, 313.8], [104.1, 231.8]] }
+
+[[parts]]
+id = "starboard_wing"
+kind = "plastic"
+style = "sky_wing"
+position = [0.0, 0.0, 36.0]
+overrides = { shape = "polygon", outline = [[410.2, 326.4], [352.9, 244.5], [370.9, 231.8], [428.3, 313.8]] }
+
+[[parts]]
+id = "lower_left_bat"
+kind = "flipper_bat"
+style = "sky_bat"
+bind = "flippers:lower_left"
+
+[[parts]]
+id = "lower_right_bat"
+kind = "flipper_bat"
+style = "sky_bat"
+bind = "flippers:lower_right"
+
+[[parts]]
+id = "upper_right_bat"
+kind = "flipper_bat"
+style = "sky_bat"
+bind = "flippers:upper_right"
+
+[[sounds]]
+id = "callout_mode_start"
+file = "audio/callout_mode_start.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_mode_complete"
+file = "audio/callout_mode_complete.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_high_score"
+file = "audio/callout_high_score.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_extra_ball"
+file = "audio/callout_extra_ball.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_replay"
+file = "audio/callout_replay.wav"
+bus = "callout"
+
+[[sounds]]
+id = "callout_ball_saved"
+file = "audio/callout_ball_saved.wav"
+bus = "callout"
+
+[[sounds]]
+id = "sfx_drop_target"
+file = "audio/sfx_drop_target.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_spinner"
+file = "audio/sfx_spinner.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_knocker"
+file = "audio/sfx_knocker.wav"
+bus = "sfx"
+
+[[scenes]]
+id = "scene_bonus"
+file = "display/scene_bonus.toml"
+
+[[scenes]]
+id = "scene_high"
+file = "display/scene_high.toml"
+
+[[scenes]]
+id = "scene_save"
+file = "display/scene_save.toml"
+
+[[scenes]]
+id = "scene_extra"
+file = "display/scene_extra.toml"
+
+[[scenes]]
+id = "scene_skill"
+file = "display/scene_skill.toml"
+
+# Explicit opt-in to the scenic plastics fitted to this layout.
+[[part_styles]]
+id = "scenery_sky_deck"
+kind = "plastic"
+material = "plastic_white"
+color = "#725adc"
+
+# The glass is 122 mm above the floor. The 22 mm slot above these
+# guards is lower than the 27 mm ball diameter.
+[[part_styles]]
+id = "orbit_screen"
+kind = "wall"
+height = 100.0
+material = "acrylic_clear"
+
+[[parts]]
+id = "orbit_lip"
+kind = "wall"
+style = "orbit_screen"
+bind = "walls[20]"
+
+[[part_styles]]
+id = "launch_screen"
+kind = "wall"
+height = 100.0
+material = "wood_painted"
+
+[[parts]]
+id = "launch_lip"
+kind = "wall"
+style = "launch_screen"
+bind = "walls[2]"
+
+# A second ball can clear a normal guide and land behind the plunger
+# tip. Protect the divider but leave its top end open for a weak plunge
+# to roll back onto the face of the plunger.
+[[parts]]
+id = "launcher_divider"
+kind = "wall"
+style = "launch_screen"
+bind = "walls[1]"
+
+# Close the triangular space between the orbit filler and the inside
+# of the rolling rail against lofted cross shots.
+[[parts]]
+id = "orbit_back"
+kind = "wall"
+style = "launch_screen"
+bind = "walls[14]"
+
+# Seal the outside of the orbit as high as the inside backstop.
+[[parts]]
+id = "orbit_outer"
+kind = "wall"
+style = "orbit_screen"
+bind = "walls[15]"
+
+# Show reel generated by pin_assetgen. Append IDs to keep existing rule bindings stable.
+
+[[sounds]]
+id = "music_theme"
+file = "media/sky_deck/music_theme.wav"
+bus = "music"
+
+[[sounds]]
+id = "music_intro"
+file = "media/sky_deck/music_intro.wav"
+bus = "music"
+
+[[sounds]]
+id = "sfx_mode"
+file = "media/sky_deck/sfx_mode.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_award"
+file = "media/sky_deck/sfx_award.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_pass"
+file = "media/sky_deck/sfx_pass.wav"
+bus = "sfx"
+
+[[sounds]]
+id = "sfx_final"
+file = "media/sky_deck/sfx_final.wav"
+bus = "sfx"
+
+# Draw 2.5 mm polished rods around the zero-thickness wire contacts. At
+# the landing, a falling ball can compress into the contact by 0.6 mm
+# before the solver lifts it back onto the rail (Standard game 15).
+[[parts]]
+id = "wire_rails"
+kind = "wireform"
+style = "wireform"
+bind = "splines:ramp_wire"
+overrides = { tube_radius = 1.25 }

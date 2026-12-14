@@ -219,6 +219,7 @@ fn build_generated(src: &Path, out: &Path) {
         seed: 0,
     };
     generate_kit(&meta, out).expect("placeholder kit");
+    pin_assetgen::media::write_scene_media(&base, out).expect("display media");
 }
 
 fn build_lua_bundle(t: Table, out: &Path) {

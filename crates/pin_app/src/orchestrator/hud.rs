@@ -14,21 +14,29 @@
 //!   `SurfaceSet` debug view (no table, or a playfield surface without an
 //!   8-bit format), through `SurfaceSet::render_with`.
 
+#[cfg(not(target_arch = "wasm32"))]
 use super::gpu_timer::GpuFrameTimer;
+#[cfg(not(target_arch = "wasm32"))]
 use crate::profiler::{ProfilerReader, hud_lines};
+#[cfg(not(target_arch = "wasm32"))]
 use arrayvec::ArrayVec;
-use pin_render::gpu::{SurfaceFrameHooks, wgpu};
+#[cfg(not(target_arch = "wasm32"))]
+use pin_render::gpu::SurfaceFrameHooks;
+use pin_render::gpu::wgpu;
+#[cfg(not(target_arch = "wasm32"))]
 use pin_render::topology::SurfaceRole;
 use pin_render::ui::{OverlayFrame, OverlayPainter, egui, raw_input};
 
 /// The HUD text of `reader`, refreshed at most once per `period_ns`.
 #[derive(Debug)]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct HudFeed {
     reader: ProfilerReader,
     period_ns: u64,
     last_ns: Option<u64>,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl HudFeed {
     /// A feed of `reader` refreshed every `period_ns` (the render thread
     /// uses [`HUD_REFRESH_NS`](super::threads::HUD_REFRESH_NS)).
@@ -256,12 +264,14 @@ pub fn hud_format_supported(
 /// painted. The render thread uses plain `SurfaceSet::render` when it has
 /// neither, so default debug frames are unchanged.
 #[derive(Default)]
+#[cfg(not(target_arch = "wasm32"))]
 pub struct DebugViewHooks {
     timer: Option<GpuFrameTimer>,
     hud: Option<HudOverlay>,
     hud_paints: u64,
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl std::fmt::Debug for DebugViewHooks {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         f.debug_struct("DebugViewHooks")
@@ -272,6 +282,7 @@ impl std::fmt::Debug for DebugViewHooks {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl DebugViewHooks {
     /// Hooks timing frames with `timer` (if any) and painting `hud` (if
     /// any; build it for the playfield surface's draw format).
@@ -331,6 +342,7 @@ impl DebugViewHooks {
     }
 }
 
+#[cfg(not(target_arch = "wasm32"))]
 impl SurfaceFrameHooks for DebugViewHooks {
     fn begin_frame(&mut self) {
         if let Some(t) = &mut self.timer {

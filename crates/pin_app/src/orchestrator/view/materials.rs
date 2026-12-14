@@ -14,18 +14,63 @@ use pin_render::pbr::{
     build_light_list,
 };
 
-/// The render material of a glTF material.
-///
-/// An exact `pbr_*` shader name wins (the 13 kinds of
-/// [`MaterialKind::ALL`]); otherwise a lamp-tagged mesh (glTF extras
-/// `lamp`, e.g. a generated insert) is a [`MaterialKind::LightInsert`] so it
-/// brightens with its lamp; otherwise the name is looked up exactly (`==`)
-/// as a material id of the built-in material library
-/// ([`pin_core::schema::PartLibrary::builtin`]; the generator names a part's glTF
-/// material after its library id) and mapped with [`material_kind`]; an
-/// unknown name is printed wood. If the built-in library cannot be loaded,
-/// the physical material the name denotes picks acrylic and steel as before
-/// #95. Names are never matched by prefix (REQ-BUILD-004).
+/// Resolve a glTF material against this validated table. Explicit shader
+/// names and lamp tags retain precedence over library ids (REQ-BUILD-004).
+/// A bare glTF keeps its own factors. Generated geometry with no material
+/// block uses the same built-in library as the table generator.
+pub(super) struct TableMaterials<'a> {
+    library: Option<pin_core::schema::PartLibrary>,
+    overrides: &'a [pin_core::schema::MaterialDef],
+}
+
+impl<'a> TableMaterials<'a> {
+    pub(super) fn new(manifest: &'a pin_core::schema::table::TableManifest) -> Self {
+        Self {
+            library: if manifest.materials.is_empty() {
+                None
+            } else {
+                manifest.part_library().ok()
+            },
+            overrides: &manifest.materials,
+        }
+    }
+
+    pub(super) fn resolve(
+        &self,
+        name: &str,
+        lamp: bool,
+    ) -> (MaterialKind, Option<&pin_core::schema::MaterialDef>) {
+        if !lamp
+            && MaterialKind::from_shader_name(name).is_none()
+            && let Some(def) = self.library.as_ref().and_then(|lib| lib.material(name))
+        {
+            return (
+                material_kind(def),
+                self.overrides.iter().any(|m| m.id == name).then_some(def),
+            );
+        }
+        (render_kind(name, lamp), None)
+    }
+}
+
+/// Apply explicit table overrides even when the glTF was exported before
+/// the author changed the finish. The material id replaces the whole entry.
+pub(super) fn override_factors(def: &pin_core::schema::MaterialDef) -> MaterialParams {
+    let mut p = material_kind(def).params();
+    if let Some(rgb) = def.base_rgb() {
+        p.base_color[..3].copy_from_slice(&rgb.map(lamp_srgb_to_linear));
+    }
+    p.base_color[3] = def.alpha;
+    p.metallic = def.metallic;
+    p.roughness = def.roughness;
+    p.clearcoat = def.clearcoat.unwrap_or(0.0);
+    if let Some(emissive) = def.emissive.as_deref().and_then(lamp_parse_color) {
+        p.emissive = emissive.map(|x| x * def.emissive_strength.unwrap_or(1.0));
+    }
+    p
+}
+
+/// Built-in fallback for meshes without a table material override.
 pub(crate) fn render_kind(gltf_name: &str, lamp_tagged: bool) -> MaterialKind {
     if let Some(k) = MaterialKind::from_shader_name(gltf_name) {
         return k;
@@ -409,6 +454,8 @@ pub fn lamp_light(source: &LampSource, room_from_table: &Mat4) -> Option<LampLig
 #[derive(Clone, Debug)]
 pub struct LampLighting {
     lamps: Vec<LampLight>,
+    rails: Vec<PointLight>,
+    gi: [bool; pin_core::snapshot::MAX_LAMPS],
     bank: LampBank,
     lamp_lights: LightList,
     lights: LightList,
@@ -425,8 +472,10 @@ impl LampLighting {
     /// for equal indices).
     pub fn new(sources: &[LampSource], room_from_table: &Mat4) -> LampLighting {
         let mut kinds = [pin_render::pbr::LampKind::Led; pin_core::snapshot::MAX_LAMPS];
+        let mut gi = [false; pin_core::snapshot::MAX_LAMPS];
         for s in sources {
             if let Some(k) = kinds.get_mut(s.lamp) {
+                gi[s.lamp] = s.kind == LampKind::Gi;
                 *k = if s.incandescent {
                     pin_render::pbr::LampKind::Incandescent
                 } else {
@@ -441,11 +490,63 @@ impl LampLighting {
         lamps.sort_by_key(|l| l.lamp);
         LampLighting {
             lamps,
+            rails: Vec::new(),
+            gi,
             bank: Self::bank_of(&kinds),
             lamp_lights: LightList::new(),
             lights: LightList::new(),
             last: None,
             kinds,
+        }
+    }
+
+    /// Recessed washes below the glass along both inside rails. The
+    /// front pair illuminates the flippers. Use a warmer light at the
+    /// slings and a cool return over the upper lanes. All dimensions in m.
+    pub(super) fn fit_rails(
+        &mut self,
+        (min, max): ([f32; 2], [f32; 2]),
+        room_from_table: &Mat4,
+        mut socket: impl FnMut([f32; 3], f32),
+    ) {
+        self.rails.clear();
+        let width = max[0] - min[0];
+        let length = max[1] - min[1];
+        // The last 42 mm lens needs 21 mm clear to the rear edge.
+        if width < 0.15 || length < 0.70 {
+            return;
+        }
+        let warm = [1.0, 0.22, 0.045];
+        let ice = [0.06, 0.47, 1.0];
+        let pearl = [0.80, 0.92, 1.0];
+        for (y, left, right) in [
+            (0.175, ice, warm),
+            (0.295, warm, ice),
+            (0.495, ice, warm),
+            (0.705, warm, ice),
+            (0.90, ice, warm),
+            (0.97, pearl, pearl),
+        ] {
+            for (x, color, inward) in [(min[0], left, 1.), (max[0], right, -1.)] {
+                let pos = [x + 0.013 * inward, min[1] + y * length, 0.054];
+                socket(pos, inward);
+                self.rails.push(PointLight::new(
+                    transform_point(room_from_table, pos),
+                    color,
+                    0.018,
+                    0.275,
+                ));
+            }
+        }
+    }
+
+    /// In early cabinets the lamps sit behind the wooden side
+    /// mouldings. Warm, indirect spill follows GI without exposed LEDs.
+    pub(super) fn incandescent_rails(&mut self, plan: ([f32; 2], [f32; 2]), model: &Mat4) {
+        self.fit_rails(plan, model, |_, _| {});
+        for light in &mut self.rails {
+            light.color = [1.0, 0.54, 0.22];
+            light.intensity = 0.009;
         }
     }
 
@@ -492,15 +593,46 @@ impl LampLighting {
         self.bank.level(lamp)
     }
 
+    /// Match the bulb to its light, including a GI blackout. Fold the
+    /// per-channel tint into emission, leaving the unlit lens colour intact.
+    pub(super) fn illuminate(
+        &self,
+        lamp: usize,
+        gi: [f32; 4],
+        draw: &mut pin_render::pbr::DrawItem,
+    ) {
+        draw.emission = self.level(lamp);
+        if self.gi.get(lamp).copied().unwrap_or(false) {
+            let m = &mut draw.material;
+            let power = m.lamp_emissive * draw.emission * gi[3];
+            for ((channel, base), tint) in m.emissive.iter_mut().zip(m.base_color).zip(gi) {
+                *channel += base * tint * power;
+            }
+            m.lamp_emissive = 0.0;
+        }
+    }
+
     /// Rebuilds the frame's light list: `fixed` first (the key lights),
     /// then each lamp light at its warmed-up level (lamps below
     /// [`LIGHT_OFF_LEVEL`](pin_render::pbr::LIGHT_OFF_LEVEL) skipped), GI
-    /// strings tinted by `gi` (`rgb · a`).
+    /// strings tinted by `gi` (`rgb · a`). Rail washes use any free slots.
     pub fn build(&mut self, fixed: &[PointLight], gi: [f32; 4]) {
         build_light_list(&self.lamps, &self.bank, gi, &mut self.lamp_lights);
         self.lights.clear();
         for l in fixed.iter().chain(self.lamp_lights.as_slice()) {
             self.lights.push(*l);
+        }
+        // Scripted lights have priority over decorative rail lighting.
+        for mut light in self.rails.iter().copied() {
+            if self.lights.is_full() {
+                break;
+            }
+            for (v, c) in light.color.iter_mut().zip(gi) {
+                *v *= c * gi[3];
+            }
+            if light.is_active() {
+                self.lights.push(light);
+            }
         }
     }
 
@@ -520,6 +652,17 @@ impl LampLighting {
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn incandescent_rails_provide_only_warm_fill() {
+        let mut lights = LampLighting::new(&[], &IDENTITY);
+        lights.incandescent_rails(([0., 0.], [0.5, 1.]), &IDENTITY);
+        assert!(!lights.rails.is_empty());
+        for light in lights.rails {
+            let [red, green, blue] = light.color;
+            assert!(red > green && green > blue && blue > 0. && light.intensity > 0.);
+        }
+    }
+
     use super::*;
 
     use pin_core::snapshot::MAX_LAMPS;
@@ -704,6 +847,31 @@ mod tests {
         assert_eq!(l.level(3), 0.25);
         assert_eq!(l.level(MAX_LAMPS), 0.0);
         assert_eq!(l.level(usize::MAX), 0.0);
+    }
+
+    #[test]
+    fn req_vis_004_cabinet_rails_follow_gi_after_scripted_lamps() {
+        let mut lights = LampLighting::new(&[source(3, LampKind::Insert, [0.; 3])], &IDENTITY);
+        lights.fit_rails(([0., 0.], [0.5, 1.]), &IDENTITY, |_, _| {});
+        lights.update(&snap_at(0, &[]));
+        lights.update(&snap_at(50, &[(3, 1.)]));
+        lights.build(&[], [0.; 4]);
+        assert_eq!(lights.lights().len(), 1);
+        let insert = lights.lights()[0];
+        lights.build(&[], [0., 0., 1., 0.5]);
+        assert_eq!(lights.lights()[0], insert);
+        let rails = &lights.lights()[1..];
+        assert_eq!(rails.len(), 12);
+        for light in rails {
+            assert_eq!(&light.color[..2], &[0.; 2]);
+            assert!(light.color[2] > 0. && light.color[2] <= 0.5);
+            let [x, y, z] = light.position;
+            assert!((0.0..0.5).contains(&x) && (0.0..1.0).contains(&y));
+            assert!((0.0..0.09).contains(&z));
+        }
+        lights.build(&[insert; pin_render::pbr::MAX_LIGHTS - 1], [1.; 4]);
+        assert_eq!(lights.lights().last(), Some(&insert));
+        assert_eq!(lights.rejected(), 0);
     }
 
     /// REQ-VIS-004: the frame's lights are the fixed lights, then the lit

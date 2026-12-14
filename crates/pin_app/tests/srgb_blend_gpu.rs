@@ -71,6 +71,8 @@ fn visuals() -> TableVisuals {
         flippers: Vec::new(),
         bounds: ([0.0; 3], [0.52, 1.07, 0.0]),
         displays: Some(DisplayAssets {
+            fonts: Default::default(),
+            persist_names: Vec::new(),
             score: ScoreDisplayConfig::Dmd(DMD_128X32),
             scenes: SceneLibrary::new(),
             scene_images: Vec::new(),
@@ -264,6 +266,7 @@ fn presenter_frames_reach_an_srgb_image_without_a_second_encode() {
         assert_display_encoded(&format!("{twin:?} offscreen"), &src_px);
         for path in [CopyPath::CopyDst, CopyPath::Blit] {
             let dst = device.create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("stand-in sRGB swap-chain image"),
                 size: src.size(),
                 mip_level_count: 1,

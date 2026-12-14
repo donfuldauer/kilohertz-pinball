@@ -347,7 +347,7 @@ fn sanitize_plan(plan: ([f32; 2], [f32; 2])) -> ([f32; 2], [f32; 2]) {
 /// (metres) unless stated.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MachineFrame {
-    /// The rigid table → room transform ([`room_from_plan`] of the
+    /// The rigid table → room transform (`room_from_plan` of the
     /// sanitised pitch and plan).
     pub room_from_table: Mat4,
     /// The playfield rectangle `(min_xy, max_xy)` in the **table** frame
@@ -393,7 +393,7 @@ fn finite_or(v: f32, default: f64) -> f64 {
 impl MachineFrame {
     /// The machine frame of a playfield `plan` (table frame, `(min_xy,
     /// max_xy)`, m) pitched by `pitch_deg` (sanitised like
-    /// [`room_from_plan`]) in `cabinet`.
+    /// `room_from_plan`) in `cabinet`.
     ///
     /// The playfield is placed as the renderer places it (front-edge centre
     /// at room `(0, 0, 0.80)`); the cabinet is placed around it (docs/
@@ -459,7 +459,7 @@ impl MachineFrame {
         // above the body bottom; the default body bottom (490 mm) when the
         // legs give no finite value.
         let floor = |y: f64, z: f64| -> f64 {
-            let h = c.floor_height_mm(y, z);
+            let h = c.floor_height_mm(0.0, y, z);
             let h = if h.is_finite() && h.abs() < 1e5 {
                 h
             } else {
@@ -467,7 +467,11 @@ impl MachineFrame {
             };
             h * mm
         };
-        let pf_front = floor(inset, mount_h);
+        // All former profiles give heights at cabinet x=0. Enclose both
+        // raised and lowered edges, pivoting about the playfield centre.
+        let slope = (c.body_bottom_height_mm(1000., 0.) - c.body_bottom_height_mm(0., 0.)) * mm;
+        let slope = if slope.is_finite() { slope } else { 0. };
+        let pf_front = floor(inset, mount_h) + slope * offset_x;
         let delta = f64::from(PLAYFIELD_FRONT_HEIGHT_M) - pf_front;
         let rear_nom_y = (inset + glass_l * libm::cos(mount_pitch)) * mm;
         let rear_nom_z = pf_front + glass_l * mm * libm::sin(mount_pitch);
@@ -481,8 +485,12 @@ impl MachineFrame {
         let (bb_y0, bb_z0) = at_rear(bb_front_y, floor(bb_front_y, bb_bottom));
         let bb_x0 = -0.5 * bb_w - offset_x;
         let backbox_box = (
-            [bb_x0, bb_y0, bb_z0],
-            [bb_x0 + bb_w, bb_y0 + bb_d, bb_z0 + bb_h],
+            [bb_x0, bb_y0, bb_z0 - 0.5 * bb_w * slope.abs()],
+            [
+                bb_x0 + bb_w,
+                bb_y0 + bb_d,
+                bb_z0 + bb_h + 0.5 * bb_w * slope.abs(),
+            ],
         );
         let body_front_y = -inset * mm;
         let front_top = floor(0.0, front_h + bar_h) + delta;
@@ -496,26 +504,41 @@ impl MachineFrame {
         let x1 = fold(f64::max, 0, 0.5 * body_w - offset_x);
         let y0 = fold(f64::min, 1, body_front_y);
         let y1 = fold(f64::max, 1, body_rear_y);
-        let z1 = fold(f64::max, 2, front_top.max(rear_top) - 0.02) + 0.02;
+        let z1 = fold(
+            f64::max,
+            2,
+            front_top.max(rear_top) + 0.5 * body_w * slope.abs() - 0.02,
+        ) + 0.02;
         let z1 = z1.max(0.05);
         let cabinet_box = ([x0, y0, 0.0], [x1, y1, z1]);
-        let side_z0 = front_bottom.min(rear_bottom).clamp(0.0, z1);
+        let side_z0 = (front_bottom.min(rear_bottom) - 0.5 * body_w * slope.abs()).clamp(0.0, z1);
         let left_side = ([x0, y0, side_z0], [x0 + wall, y1, z1]);
         let right_side = ([x1 - wall, y0, side_z0], [x1, y1, z1]);
         let sd_x0 = bb_x0 + 0.5 * bb_w - 0.5 * sd_w;
         let sd_z0 = bb_z0 + sd_cv - 0.5 * sd_h;
-        let score_display = [
+        let mut score_display = [
             [sd_x0, bb_y0, sd_z0],
             [sd_x0 + sd_w, bb_y0, sd_z0],
             [sd_x0 + sd_w, bb_y0, sd_z0 + sd_h],
             [sd_x0, bb_y0, sd_z0 + sd_h],
         ];
+        for corner in &mut score_display {
+            corner[2] += slope * (corner[0] + offset_x);
+        }
         // The bar's rear top edge, across the body (the bar spans the
         // interior; the body width is a superset), never behind the body.
         let rim_y = (body_front_y + bar_d).min(body_rear_y);
         let front_rim = [
-            [-0.5 * body_w - offset_x, rim_y, front_top],
-            [0.5 * body_w - offset_x, rim_y, front_top],
+            [
+                -0.5 * body_w - offset_x,
+                rim_y,
+                front_top - 0.5 * body_w * slope,
+            ],
+            [
+                0.5 * body_w - offset_x,
+                rim_y,
+                front_top + 0.5 * body_w * slope,
+            ],
         ];
         let clean = |v: f64| if v.is_finite() { v as f32 } else { 0.0 };
         let b32 = |b: (V3, V3)| (b.0.map(clean), b.1.map(clean));
@@ -620,10 +643,12 @@ pub const FOLLOW_CLOSE_RADIUS_M: f32 = 0.300;
 /// [`FOLLOW_CLOSE_RADIUS_M`] keep ring).
 const FOLLOW_WINDOW_CLOSE_M: f64 = 0.55;
 
-/// Radius of the follow window of Flipper Zone (m).
-const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = 0.5;
+/// Give Flipper Zone the same longitudinal travel allowance as Follow
+/// Close. A half-length launch needs room for the ball and the spring lag
+/// while the lower flippers stay in view (REQ-CAM-005).
+const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = FOLLOW_WINDOW_CLOSE_M;
 
-/// Radius of the follow window of Follow Wide (m).
+/// Minimum radius of the follow window of Follow Wide (m).
 const FOLLOW_WINDOW_WIDE_M: f64 = 0.6;
 
 /// Number of points sampled on the Follow Close ring (a circumscribed
@@ -844,7 +869,9 @@ const PRESET_DEFS: [PresetDef; 12] = [
         Align::Centre,
         Some(20.5),
     ),
-    room_def(0.0, 16.0, 36.0, KeepSet::Machine, Align::Centre, None),
+    // Look from the plunger side to keep the returning ball clear of
+    // the central VUK guide in the low, whole-machine view.
+    room_def(-22.0, 18.0, 36.0, KeepSet::Machine, Align::Centre, None),
     room_def(0.0, 66.0, 38.0, KeepSet::Playfield, Align::Top, Some(7.5)),
     PresetDef {
         view: ViewDir::PlayfieldNormal,
@@ -1128,7 +1155,9 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Optio
     let radius = match keep {
         KeepSet::FollowRing => FOLLOW_WINDOW_CLOSE_M,
         KeepSet::FlipperZone => FOLLOW_WINDOW_FLIPPER_ZONE_M,
-        KeepSet::FollowHalf => FOLLOW_WINDOW_WIDE_M,
+        // Keep half a playfield diagonal available on wide and long tables.
+        // A transfer can switch the tracked ball across both axes in one tick.
+        KeepSet::FollowHalf => FOLLOW_WINDOW_WIDE_M.max(0.5 * libm::hypot(hi[0] - lo[0], l)),
         _ => 0.0,
     };
     if let (Some(aspect), true) = (window, radius > 0.0) {
@@ -1497,8 +1526,20 @@ fn desktop_eye(frame: &MachineFrame, def: &PresetDef, aspect: f32, at: &FollowAt
     let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
     let lens = Lens {
         tan_half,
-        aspect: f64::from(aspect),
-        margin: f64::from(CameraRig::MARGIN),
+        // Reserve extra width in portrait for the feet which extend
+        // 64 mm beyond the body on each side. This changes fit only,
+        // never the projection's true aspect.
+        aspect: if def.keep == KeepSet::Machine {
+            f64::from(aspect) * 0.82
+        } else {
+            f64::from(aspect)
+        },
+        // Keep some floor around the feet and their contact shadows.
+        margin: if def.keep == KeepSet::Machine {
+            0.09
+        } else {
+            f64::from(CameraRig::MARGIN)
+        },
     };
     let eye = fit_eye(
         pts.as_slice(),
@@ -1688,7 +1729,8 @@ fn rim_raise(
     }
 }
 
-/// Follow Close keeps the backbox out of frame (REQ-CAM-001 #8) while the
+/// For playfield shots Follow Close excludes the backbox (REQ-CAM-001 #8).
+/// An elevated game at the backbox keeps its own play area in view. The
 /// follow point stays near the frame centre (REQ-CAM-005), from the
 /// centred fit `eye`:
 ///
@@ -1771,7 +1813,19 @@ fn follow_close_exclusion(
             need = need.max(ex * d - (v_dot(*q, b.u) - eu));
         }
     }
-    let mut drop = need.max(0.0);
+    // An elevated game can occupy the front of the backbox. When a live
+    // ball is above the cabinet and its 300 mm neighbourhood reaches that
+    // box, keep the zoom and centre the aim instead of panning the game
+    // itself out of view. The regular spring and per-tick movement cap
+    // still apply both on entry and on the return to the playfield.
+    let in_backbox = at.ball.is_some_and(|ball| {
+        let p = frame.room(ball);
+        let (lo, hi) = (v64(frame.backbox_box.0), v64(frame.backbox_box.1));
+        let r = f64::from(FOLLOW_CLOSE_RADIUS_M);
+        p[2] > f64::from(frame.cabinet_box.1[2])
+            && (0..3).all(|i| (lo[i] - r..=hi[i] + r).contains(&p[i]))
+    });
+    let mut drop = if in_backbox { 0.0 } else { need.max(0.0) };
     // Never so far that a ring point (or the ball) leaves the top margin.
     for p in ring.as_slice() {
         let d = v_dot(*p, b.f) - ef - zoom;
@@ -2241,6 +2295,8 @@ pub struct CameraRig {
     cabinet: CabinetCameraParams,
     last_tick: Option<u64>,
     follow: Follow,
+    /// Next target if the current lowest ball drains during multiball.
+    handoff: Option<V3>,
     /// The (speed-capped) eye of the current following preset.
     follow_eye: V3,
     /// Movement the in-frame guarantee made beyond the per-tick allowance,
@@ -2279,6 +2335,7 @@ impl CameraRig {
                 target: rest,
                 ball: None,
             },
+            handoff: None,
             follow_eye: [0.0; 3],
             move_debt: 0.0,
             blend: None,
@@ -2380,6 +2437,15 @@ impl CameraRig {
                 self.follow.ball = None;
             }
         }
+        self.handoff = if balls.len() > 1 {
+            balls
+                .iter()
+                .map(|b| v64(b.position_m))
+                .filter(|p| Some(*p) != self.follow.ball && p.iter().all(|v| v.is_finite()))
+                .min_by(|a, b| a[1].total_cmp(&b[1]))
+        } else {
+            None
+        };
         let dt = match self.last_tick {
             Some(t) if tick > t => tick - t,
             _ => 0,
@@ -2453,7 +2519,21 @@ impl CameraRig {
     fn desired_follow_eye(&self) -> V3 {
         match self.preset.def() {
             Some(def) if self.preset.is_following() => {
-                desktop_eye(&self.frame, def, self.aspect, &self.follow.at())
+                let eye = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+                // Leave Follow Close's backbox exclusion intact. For the wider
+                // views, ease back along the optical axis while two balls are
+                // live. This preserves the primary aim and the fitted keep set.
+                // No extra movement allowance is spent on the secondary ball.
+                let Some(next) = self.handoff.filter(|_| def.keep != KeepSet::FollowRing) else {
+                    return eye;
+                };
+                let b = preset_basis(&self.frame, def);
+                let q = v_sub(self.frame.room(next), eye);
+                let extent = v_dot(q, b.u)
+                    .abs()
+                    .max(v_dot(q, b.r).abs() / f64::from(self.aspect));
+                let required = extent / (0.89 * libm::tan(0.5 * def.fov_deg.to_radians()));
+                v_sub(eye, v_scale(b.f, (required - v_dot(q, b.f)).max(0.)))
             }
             _ => [0.0; 3],
         }
@@ -2622,7 +2702,7 @@ impl CameraRig {
     /// the guarantee; it is `guaranteed_eye(ec)` when no part of the step
     /// fits.
     fn budget_step(&self, def: &PresetDef, e0: V3, ec: V3, cap_t: f64) -> V3 {
-        let desired = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+        let desired = self.desired_follow_eye();
         let b = preset_basis(&self.frame, def);
         let tan_half = libm::tan(0.5 * def.fov_deg.to_radians());
         let aspect = f64::from(self.aspect);
@@ -2673,7 +2753,7 @@ impl CameraRig {
         let Some(def) = self.preset.def() else {
             return;
         };
-        let desired = desktop_eye(&self.frame, def, self.aspect, &self.follow.at());
+        let desired = self.desired_follow_eye();
         let e0 = self.follow_eye;
         let step = v_sub(desired, e0);
         if v_dot(step, step) <= 1e-24 {
@@ -3675,6 +3755,33 @@ mod rig_tests {
         assert!(split > 0, "no tick exercised the budget split");
     }
 
+    /// A drain at the foot of the table can hand off to another ball on
+    /// a raised deck. The handoff should need no emergency correction.
+    #[test]
+    fn req_cam_005_wide_multiball_handoff_stays_in_budget() {
+        let f = frame(DEFAULT_PLAN, 6.5);
+        let low = BallState {
+            position_m: [0.30, 0.05, 0.0135],
+            ..BallState::default()
+        };
+        let high = BallState {
+            position_m: [0.42, 0.84, 0.079],
+            layer: 1,
+            ..BallState::default()
+        };
+        for preset in [CameraPreset::FlipperZone, CameraPreset::FollowWide] {
+            let mut rig = CameraRig::new(f, preset, 16. / 9.);
+            rig.update(0, &[low, high]);
+            rig.update(1500, &[high, low]);
+            assert_eq!(rig.tracked_ball(), Some(low.position_m));
+            let before = rig.follow_eye;
+            rig.update(1517, &[high]);
+            assert_eq!(rig.tracked_ball(), Some(high.position_m));
+            assert!(rig.eye_shift(preset.def().unwrap(), before, rig.follow_eye) <= 0.03);
+            assert_eq!(rig.move_debt, 0.);
+        }
+    }
+
     /// REQ-CAM-005 (#456): the movement debt is bounded, repaid and cleared.
     /// An extreme re-target (a move larger than one frame's cap) is not
     /// owed; a debt of one frame's cap is repaid within
@@ -3820,7 +3927,11 @@ mod rim_tests {
             let y = (f64::from(c.body.lockdown_bar.depth) - inset) * mm;
             let z = 0.80
                 + (c.lockdown_bar_top_height_mm()
-                    - c.floor_height_mm(inset, f64::from(c.mount.height)))
+                    - c.floor_height_mm(
+                        f64::from(c.mount.offset_x),
+                        inset,
+                        f64::from(c.mount.height),
+                    ))
                     * mm;
             let hw = 0.5 * f64::from(c.body.width) * mm;
             let ox = f64::from(c.mount.offset_x) * mm;

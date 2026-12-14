@@ -21,7 +21,7 @@ use spec_kp023_support::*;
 static GLOBAL: CountingAlloc = CountingAlloc;
 
 /// Committed golden of the replay fixture (10 000 ticks, default seed).
-const GOLDEN_HASH: u64 = 0x25097c21c2c3adc1;
+const GOLDEN_HASH: u64 = 0x89a81689681df122;
 
 fn load(b: &Bundle) -> Simulation {
     Simulation::load(&b.path(), SimConfig::default()).expect("load bundle")

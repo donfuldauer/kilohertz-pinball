@@ -148,6 +148,26 @@ pub fn layout() -> &'static LayoutManifest {
     })
 }
 
+/// The wire entry, landing and upper playfield share layer 1. Only
+/// the playable acrylic deck carries the upper flipper pivot.
+pub fn upper_deck() -> (usize, &'static pin_core::schema::layout::Deck) {
+    let [x, y, _] = table()
+        .manifest
+        .flippers
+        .iter()
+        .find(|f| f.id == "upper_right")
+        .expect("upper_right flipper")
+        .base_position;
+    let mut candidates = layout()
+        .decks
+        .iter()
+        .enumerate()
+        .filter(|(_, d)| d.layer == 1 && inside(&d.outline, [x, y]));
+    let deck = candidates.next().expect("layer-1 deck under upper_right");
+    assert!(candidates.next().is_none(), "overlapping upper decks");
+    deck
+}
+
 /// A fresh simulation of the bundle with simulation seed `seed`.
 pub fn load_seeded(seed: u64) -> Simulation {
     Simulation::load(

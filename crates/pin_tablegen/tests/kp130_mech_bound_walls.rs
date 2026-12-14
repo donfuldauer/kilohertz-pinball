@@ -25,7 +25,7 @@ use proptest::prelude::*;
 
 /// The sweep layout (border wall `walls[0]`) plus walls `walls[1..n]`:
 /// short vertical walls in a row, `walls[16]` (when `n > 16`) at the
-/// Feature Lab gate's place, (470, 930) to (470, 1000) mm.
+/// original Feature Lab gate position, (470, 930) to (470, 1000) mm.
 fn layout_with(n: usize) -> LayoutManifest {
     let mut l = sweep_layout();
     for i in 1..n {
@@ -211,10 +211,10 @@ fn drawn_over_wall(scene: &GltfScene, x: f64, y0: f64, y1: f64, top: f64) -> Vec
 }
 
 /// Asserts the acceptance criterion for gate `walls[16]` on `scene`
-/// (collider `walls[16]` from (470, 930) to (470, 1000) mm): no static
+/// (collider `walls[16]` at x = gate_x, y = 930..1000 mm): no static
 /// visual, exactly one `mech:walls[16].flap` (the only node drawn above
 /// flush over the wall), its bounds the collider's within 0.1 mm.
-fn assert_gate_wall_drawn_once(scene: &GltfScene, what: &str) {
+fn assert_gate_wall_drawn_once(scene: &GltfScene, gate_x: f64, what: &str) {
     assert!(
         static_visuals(scene, 16).is_empty(),
         "{what}: a static visual of the gate-bound wall"
@@ -225,7 +225,7 @@ fn assert_gate_wall_drawn_once(scene: &GltfScene, what: &str) {
     assert_eq!(collider.len(), 1, "{what}");
     let top = bounds_mm(&world_mm(collider[0])).hi[2];
     assert_eq!(
-        drawn_over_wall(scene, 470.0, 930.0, 1000.0, top),
+        drawn_over_wall(scene, gate_x, 930.0, 1000.0, top),
         vec!["mech:walls[16].flap".to_owned()],
         "{what}: the drawn nodes over the gate-bound wall"
     );
@@ -258,7 +258,7 @@ fn req_vis_002_gate_bound_wall_is_drawn_only_by_its_flap() {
     let l = layout_with(17);
     let (_, ta, a) = build(&l, vec![bound_mech(16, MechKind::Gate)], "gate");
     let (_, _, b) = build(&l, Vec::new(), "nogate");
-    assert_gate_wall_drawn_once(&a, "fixture");
+    assert_gate_wall_drawn_once(&a, 470.0, "fixture");
     assert_eq!(static_visuals(&b, 16).len(), 1, "unbound: drawn statically");
     // The collider is unchanged (every byte the loader exposes).
     let (ca, cb) = (nodes(&a, "walls[16]")[0], nodes(&b, "walls[16]")[0]);
@@ -292,7 +292,7 @@ fn req_vis_002_feature_lab_gate_wall_has_one_drawn_node() {
     let (l, t) = shipped("feature_lab");
     let g = gen_ok(&l, &t);
     let scene = scene_of(&g.glb, "feature_lab");
-    assert_gate_wall_drawn_once(&scene, "feature_lab");
+    assert_gate_wall_drawn_once(&scene, 540.0, "feature_lab");
 }
 
 /// REQ-VIS-001 (#281 deliverable 1 and 3): a diverter whose id is a wall's

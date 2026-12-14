@@ -13,7 +13,7 @@ name: web
 #                    Linux is reported, not gated.
 #   web-parity       Node: the 20 parity cases per artifact against the committed goldens, the
 #                    corpora and probes, the startup self-test (Linux artifact).
-#   web-engines      JavaScriptCore and SpiderMonkey shells (x86_64, fast tiers) on the Linux
+#   web-engines      SpiderMonkey (x86_64 and aarch64) and JavaScriptCore (x86_64) on the Linux
 #                    artifact: scripts/web/run_engines.sh.
 # Path filter: the `changes` job (DECISIONS.md "#184 KP-090 — path filter"): pull requests and
 # pushes to main run the web jobs only when a file of WEB_PATHS changed (fail closed: any doubt
@@ -71,6 +71,15 @@ jobs:
           # The web path list (one glob per line; `dir/**` = everything below dir/).
           WEB_PATHS: |
             crates/pin_web/**
+            crates/pin_web_audio/**
+            crates/pin_audio/**
+            crates/pin_render/**
+            crates/pin_app/**
+            crates/pin_assetgen/**
+            crates/pin_tablegen/**
+            third_party/lewton/**
+            scripts/package.py
+            physics_defaults.toml
             crates/pin_core/**
             crates/pin_physics/**
             crates/pin_input/**
@@ -381,11 +390,46 @@ jobs:
             echo "web-parity $a: parity 20/20 (goldens and native), probes, self-test" >> "$GITHUB_STEP_SUMMARY"
           done
 
+      - name: Build and capture native table references on software Vulkan
+        env:
+          PIN_FORCE_FALLBACK_ADAPTER: "1"
+          WGPU_BACKEND: vulkan
+        run: |
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            mesa-vulkan-drivers libvulkan1 cmake \
+            libx11-dev libxext-dev libxrandr-dev libxcursor-dev libxfixes-dev \
+            libxi-dev libxss-dev libxtst-dev libxkbcommon-dev libwayland-dev \
+            libegl-dev libdrm-dev libgbm-dev libudev-dev libdbus-1-dev \
+            libasound2-dev libpulse-dev
+          cargo build --locked --release -p pin_app --example web_reference
+          dir=target/pin_web_node_fixtures/bundles
+          # Render the very same shipping archives the browser will open.
+          for bundle in target/web/dist/tables/*.pinbundle; do
+            table=$(basename "$bundle" .pinbundle)
+            target/release/examples/web_reference "$bundle" "$dir/$table.rgba"
+          done
+
+      - name: Linux per-tick references and browser fixtures
+        run: python3 -I crates/pin_web/tests/browser/fixtures.py
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: web-browser-fixtures
+          path: target/pin_web_node_fixtures/
+          if-no-files-found: error
+          retention-days: 2
+
   web-engines:
-    name: web-engines (JavaScriptCore, SpiderMonkey; x86_64)
+    name: web-engines (${{ matrix.arch }})
     needs: [changes, web-build]
     if: needs.changes.outputs.web == 'true'
-    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    runs-on: ${{ matrix.arch == 'aarch64' && 'ubuntu-24.04-arm' || 'ubuntu-latest' }}
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@v5
@@ -397,7 +441,7 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           save-if: ${{ github.ref == 'refs/heads/main' }}
-          key: web-native-helpers
+          key: web-native-helpers-${{ matrix.arch }}
 
       - uses: actions/setup-node@v4
         with:
@@ -422,7 +466,17 @@ jobs:
           path: target/web
 
       - name: Fetch and verify the pinned tools (wasm-tools for the micro-test)
+        if: matrix.arch == 'x86_64'
         run: sh scripts/web/fetch_tools.sh
+
+      # ARM consumes the built artifact. Only the native WAT parser is needed.
+      - name: Install the pinned wasm-tools on Linux ARM64
+        if: matrix.arch == 'aarch64'
+        shell: bash
+        run: |
+          version=$(awk '$1 == "wasm-tools" && $2 == "any" && $3 == "cargo" { print $4 }' scripts/web/tools.lock)
+          test -n "$version"
+          cargo install --locked --root target/web-tools/cargo wasm-tools --version "=$version"
 
       - name: Fetch and verify the engine shells
         run: sh scripts/web/run_engines.sh fetch
@@ -445,9 +499,101 @@ jobs:
         if: always()
         uses: actions/upload-artifact@v4
         with:
-          name: web-engines-summary
+          name: web-engines-summary-${{ matrix.arch }}
           path: |
             target/web-engines/summary.md
             target/web-engines/log
+          if-no-files-found: warn
+          retention-days: 14
+
+  web-browser:
+    name: web-browser
+    needs: [changes, web-build, web-parity]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist-linux
+          path: target/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-browser-fixtures
+          path: target/web/dist/test
+
+      - uses: actions/cache@v4
+        with:
+          path: ~/.cache/ms-playwright
+          key: chromium-1.65.2-${{ runner.os }}-${{ hashFiles('crates/pin_web/tests/browser/package-lock.json') }}
+      - name: Install locked Playwright and SwiftShader
+        working-directory: crates/pin_web/tests/browser
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          python3 -I "$GITHUB_WORKSPACE/scripts/ci/prepare_apt.py"
+          ./node_modules/.bin/playwright install --with-deps --only-shell chromium
+      - name: Cabinet switches, touch and loader tests
+        run: node --test crates/pin_web/tests/browser/*.test.mjs
+
+      - name: Browser checks
+        run: node crates/pin_web/tests/browser/runner.cjs chromium
+      - name: Browser verdicts and presented canvases
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-browser-evidence
+          path: |
+            target/browser.jsonl
+            target/*.png
+          if-no-files-found: warn
+          retention-days: 14
+
+  web-safari-firefox:
+    name: web-safari-firefox
+    needs: [changes, web-build, web-parity]
+    if: needs.changes.outputs.web == 'true'
+    runs-on: macos-latest
+    timeout-minutes: 45
+    defaults:
+      run:
+        shell: sh
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22.23.5
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-dist-linux
+          path: target/web
+      - uses: actions/download-artifact@v4
+        with:
+          name: web-browser-fixtures
+          path: target/web/dist/test
+
+      - name: Enable real Safari, iOS Simulator and Firefox release
+        run: |
+          sudo safaridriver --enable
+          xcrun simctl list devices available
+          test -x /Applications/Firefox.app/Contents/MacOS/firefox || brew install --cask firefox
+          command -v geckodriver || brew install geckodriver
+
+      - name: Browser checks
+        run: node crates/pin_web/tests/browser/runner.cjs macos
+      - name: Browser verdicts and presented canvases
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: web-safari-firefox-evidence
+          path: |
+            target/browser.jsonl
+            target/*.png
           if-no-files-found: warn
           retention-days: 14

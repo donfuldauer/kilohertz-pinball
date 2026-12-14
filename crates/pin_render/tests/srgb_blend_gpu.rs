@@ -164,6 +164,7 @@ fn render(
     let target = comp.target();
     let view_formats = target.view_formats();
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("srgb blend target"),
         size: wgpu::Extent3d {
             width: w,

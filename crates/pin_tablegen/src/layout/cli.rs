@@ -166,13 +166,24 @@ pub fn run_cli(args: &[String]) -> Result<String, CliError> {
     }
     let base = TableManifest::from_toml_str(&table_text)
         .map_err(|e| CliError::Failed(format!("{}: {e}", args.table.display())))?;
-    let generated = if args.art {
-        generate_with_art(&layout, &base)
+    let backbox = if let Some(path) = &args.backbox {
+        let fail = |m: String| CliError::Failed(format!("{}: {m}", path.display()));
+        let bb = crate::backbox::parse_backbox_layout_bytes(&read(path)?)
+            .map_err(|e| fail(e.to_string()))?;
+        let generated = crate::backbox::generate_backbox(&bb.backbox, &base)
+            .map_err(|e| fail(e.to_string()))?;
+        Some((path, generated))
     } else {
-        generate(&layout, &base)
+        None
+    };
+    let visual_base = backbox.as_ref().map_or(&base, |(_, bb)| &bb.table);
+    let generated = if args.art {
+        generate_with_art(&layout, visual_base)
+    } else {
+        generate(&layout, visual_base)
     }
     .map_err(|e| CliError::Failed(format!("{}: {e}", args.layout.display())))?;
-    let mut out = match &args.backbox {
+    let mut out = match backbox {
         None => {
             write_bundle(&generated, &args.out)
                 .map_err(|e| CliError::Failed(format!("{}: {e}", args.out.display())))?;
@@ -184,7 +195,7 @@ pub fn run_cli(args: &[String]) -> Result<String, CliError> {
                 args.out.display()
             )
         }
-        Some(path) => write_with_backbox(&generated, path, &args.out)?,
+        Some((path, bb)) => write_with_backbox(&generated, &bb, path, &args.out)?,
     };
     for w in &generated.warnings {
         out.push_str("\nwarning: ");
@@ -193,25 +204,17 @@ pub fn run_cli(args: &[String]) -> Result<String, CliError> {
     Ok(out)
 }
 
-/// The `--backbox` path: parses `path` (bounded read), generates the
-/// backbox on the merged manifest, aims its VUK and writes the playfield,
-/// the backbox and one merged `table.toml` into `out`. Nothing is written
-/// when any step fails.
+/// Write both models and the merged manifest together.
 fn write_with_backbox(
     generated: &super::GeneratedTable,
+    bb: &crate::backbox::GeneratedBackbox,
     path: &Path,
     out: &Path,
 ) -> Result<String, CliError> {
     use crate::backbox::{self, cli as bcli};
-    let fail = |m: String| CliError::Failed(format!("{}: {m}", path.display()));
-    let layout =
-        backbox::parse_backbox_layout_bytes(&read(path)?).map_err(|e| fail(e.to_string()))?;
-    let bb = backbox::generate_backbox(&layout.backbox, &generated.table)
-        .map_err(|e| fail(e.to_string()))?;
-    let mut table = bb.table.clone();
-    bcli::aim_backbox_vuk(&mut table, &bb.frame).map_err(fail)?;
-    let text = bcli::backbox_table_toml(&table).map_err(fail)?;
-    bcli::write_bundle_with_backbox(generated, &bb, &text, out)
+    let text = bcli::merged_table_toml(generated, bb)
+        .map_err(|e| CliError::Failed(format!("{}: {e}", path.display())))?;
+    bcli::write_bundle_with_backbox(generated, bb, &text, out)
         .map_err(|e| CliError::Failed(format!("{}: {e}", out.display())))?;
     Ok(format!(
         "wrote {} ({} bytes), {} ({} bytes), {} ({} bytes) and {} to {}",

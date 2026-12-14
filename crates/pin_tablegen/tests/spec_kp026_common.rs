@@ -12,7 +12,7 @@
 #![allow(dead_code)]
 
 use glam::Vec3;
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, cli::parse_palette, generate_kit_for_layout};
 use pin_assets::{GltfScene, LoadedTable, MeshData, Vfs, load_gltf, load_table};
 use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::table::{SplineDef, SplineKind};
@@ -1490,21 +1490,24 @@ pub fn fixture_bundle(tag: &str) -> (Bundle, GeneratedTable, LoadedTable, GltfSc
 
 /// A whole bundle of shipped table `name` in `out`: `build_from` when the
 /// table has a backbox layout, else its `build.sh` steps in process
-/// (`generate` + `write_bundle`, the copied sources and `display/*.toml`,
-/// the `pin_assetgen` placeholder kit), as `mech_kit_shipped.rs` does.
+/// (`generate_with_art` + `write_bundle`, the copied sources and `display/*.toml`,
+/// the layout-aware asset kit and scene media), as `mech_kit_shipped.rs` does.
 pub fn build_shipped(name: &str, out: &Path) {
     let src = shipped_dir(name);
     if src.join("backbox_layout.toml").is_file() {
         build_from(&src, out).unwrap_or_else(|e| panic!("{name}: build: {e}"));
         return;
     }
-    let g = shipped_generated(name);
+    let (layout, base) = shipped(name);
+    let g = pin_tablegen::generate_with_art(&layout, &base)
+        .unwrap_or_else(|e| panic!("{name}: generate_with_art: {e}"));
     write_bundle(&g, out).unwrap_or_else(|e| panic!("{name}: write_bundle: {e}"));
     for f in [
         "rules.lua",
         "backglass.toml",
         "layout.toml",
         "glass.toml",
+        "cabinet.toml",
         "rules.wasm",
     ] {
         if src.join(f).is_file() {
@@ -1522,11 +1525,12 @@ pub fn build_shipped(name: &str, out: &Path) {
         std::fs::copy(&p, out.join("display").join(p.file_name().unwrap())).unwrap();
     }
     let meta = TableMeta {
-        title: g.table.meta.name.clone(),
-        palette: Vec::new(),
+        title: base.meta.name.clone(),
+        palette: parse_palette(&base.meta.palette.join(",")).unwrap(),
         seed: 0,
     };
-    generate_kit(&meta, out).unwrap_or_else(|e| panic!("{name}: pin_assetgen: {e}"));
+    generate_kit_for_layout(&meta, &layout, &base, out)
+        .unwrap_or_else(|e| panic!("{name}: pin_assetgen: {e}"));
 }
 
 // ------------------------------------------------------------------ digests

@@ -82,6 +82,26 @@ pub enum LcdItem {
         /// Tint and opacity.
         color: [u8; 4],
     },
+    /// A video sample in a reusable GPU slot.
+    Video {
+        /// Zero-based video layer index.
+        slot: usize,
+        /// Shared decoded pixels.
+        frame: super::VideoFrame,
+        /// Canvas rectangle.
+        rect: [f32; 4],
+        /// Tint and opacity.
+        color: [u8; 4],
+    },
+    /// One driven cell in a historical score panel.
+    Instrument {
+        /// Number wheel, dial or segment state.
+        cell: super::InstrumentCell,
+        /// Cell rectangle.
+        rect: [f32; 4],
+        /// Paper or emitter tint and opacity.
+        color: [u8; 4],
+    },
     /// One line of vector text.
     Text {
         /// Text.
@@ -142,7 +162,7 @@ fn text_item(
 
 impl LcdDrawList {
     /// Composes `scene` at `elapsed_ms` on a `spec` canvas. Text is shrunk to
-    /// [`TEXT_FIT`] of the canvas width (score text: of its box width, or of its
+    /// [`TEXT_FIT`] of the text box width (default canvas width, score text: of its box width, or of its
     /// column in the multi-player grid). Images with `h = 0`
     /// keep their aspect (from `images`; skipped when missing). No persist
     /// values: [`compose_with`](Self::compose_with) with empty
@@ -174,10 +194,25 @@ impl LcdDrawList {
         images: &ImageSet,
         persist: &PersistValues,
     ) -> LcdDrawList {
+        Self::compose_rolling(spec, scene, elapsed_ms, scores, images, persist, None)
+    }
+
+    pub(super) fn compose_rolling(
+        spec: &LcdSpec,
+        scene: &Scene,
+        elapsed_ms: u64,
+        scores: &ScoreState,
+        images: &ImageSet,
+        persist: &PersistValues,
+        advance: Option<(i64, u64)>,
+    ) -> Self {
         let (fw, fh) = (spec.width as f32, spec.height as f32);
         let mut items = Vec::new();
+        let mut video_count = 0;
         for layer in &scene.layers {
-            let Some(st) = layer.state_at(elapsed_ms, scene.duration_ms) else {
+            let slot = video_count;
+            video_count += usize::from(matches!(layer.kind, LayerKind::Video(_)));
+            let Some((st, age)) = scene.presentation(layer, elapsed_ms) else {
                 continue;
             };
             let bx = |bw: f32, bh: f32| {
@@ -194,7 +229,7 @@ impl LcdDrawList {
                     layer.align,
                     layer.valign,
                     color,
-                    fw * TEXT_FIT,
+                    fw * TEXT_FIT * layer.w.min(1.0),
                 )),
                 LayerKind::Rect => items.push(LcdItem::Rect {
                     rect: bx(layer.w * fw, layer.h * fh),
@@ -216,6 +251,36 @@ impl LcdDrawList {
                         color,
                     });
                 }
+                LayerKind::Video(file) => {
+                    let Some(frame) = images.videos.sample(slot, file, age) else {
+                        continue;
+                    };
+                    let bw = layer.w * fw;
+                    let bh = if layer.h > 0.0 {
+                        layer.h * fh
+                    } else {
+                        bw * frame.image().height as f32 / frame.image().width as f32
+                    };
+                    items.push(LcdItem::Video {
+                        slot,
+                        frame,
+                        rect: bx(bw, bh),
+                        color,
+                    });
+                }
+                LayerKind::Instrument { kind, digits, text } => super::instrument::draw_cells(
+                    &mut items,
+                    *kind,
+                    *digits,
+                    text.as_deref(),
+                    super::instrument::Readout {
+                        scores,
+                        persist,
+                        advance,
+                    },
+                    bx(layer.w * fw, layer.h * fh),
+                    color,
+                ),
                 LayerKind::Score => {
                     let b = bx(layer.w * fw, layer.h * fh);
                     let (bw, bh) = (b[2] - b[0], b[3] - b[1]);
@@ -257,9 +322,12 @@ fn premul(c: [u8; 4]) -> [f32; 4] {
 
 /// Draws [`LcdDrawList`]s.
 pub struct LcdRenderer {
-    quads: QuadRenderer,
+    // Keep ScoreRenderer compact on DX12, where the quad pipeline has
+    // larger native handles. Allocate once at display creation.
+    quads: Box<QuadRenderer>,
     spec: LcdSpec,
     images: BTreeMap<String, usize>,
+    videos: [Option<usize>; super::video::SLOTS],
     list: Option<LcdDrawList>,
     dirty: bool,
 }
@@ -268,9 +336,10 @@ impl LcdRenderer {
     /// A renderer of a `spec` canvas for targets of `format`.
     pub fn new(ctx: &GpuContext, format: wgpu::TextureFormat, spec: LcdSpec) -> LcdRenderer {
         LcdRenderer {
-            quads: QuadRenderer::new(ctx, format),
+            quads: Box::new(QuadRenderer::new(ctx, format)),
             spec,
             images: BTreeMap::new(),
+            videos: [None; super::video::SLOTS],
             list: None,
             dirty: true,
         }
@@ -346,12 +415,38 @@ impl LcdRenderer {
     /// or [`mark_dirty`](Self::mark_dirty) was called since the last call.
     ///
     /// `queue` must belong to the context the renderer was created with; it
-    /// is not used (an LCD uploads nothing per draw list, and image uploads
+    /// is not used (video and image uploads
     /// use the renderer's own queue).
     pub fn set_draw_list(&mut self, _queue: &wgpu::Queue, list: &LcdDrawList) -> bool {
         let dirty = core::mem::take(&mut self.dirty);
         if self.list.as_ref() == Some(list) {
             return dirty;
+        }
+        for item in &list.items {
+            let LcdItem::Video { slot, frame, .. } = item else {
+                continue;
+            };
+            let Some(texture) = self.videos.get_mut(*slot) else {
+                continue;
+            };
+            if self.list.as_ref().is_some_and(|old| {
+                old.items
+                    .iter()
+                    .any(|it| matches!(it,LcdItem::Video{slot:i,frame:f,..} if i==slot && f==frame))
+            }) {
+                continue;
+            }
+            if let Some(index) = *texture {
+                self.quads
+                    .update_video(index, frame.image())
+                    .expect("validated video dimensions");
+            } else {
+                *texture = Some(
+                    self.quads
+                        .add_image(frame.image())
+                        .expect("validated video dimensions"),
+                );
+            }
         }
         self.list = Some(list.clone());
         true
@@ -388,8 +483,15 @@ impl LcdRenderer {
                     LcdItem::Rect { rect, color } => {
                         draws.push(QuadDraw::solid(map(*rect), premul(*color)));
                     }
-                    LcdItem::Image { file, rect, color } => {
-                        let Some(&tex) = self.images.get(file) else {
+                    LcdItem::Image { rect, color, .. } | LcdItem::Video { rect, color, .. } => {
+                        let texture = match item {
+                            LcdItem::Image { file, .. } => self.images.get(file).copied(),
+                            LcdItem::Video { slot, .. } => {
+                                self.videos.get(*slot).copied().flatten()
+                            }
+                            _ => None,
+                        };
+                        let Some(tex) = texture else {
                             continue;
                         };
                         draws.push(QuadDraw {
@@ -400,6 +502,27 @@ impl LcdRenderer {
                                 params: [1.0, 0.0, 0.0, 0.0],
                             },
                             tex: (tex, WHITE),
+                            blend: super::quad::Blend::Over,
+                        });
+                    }
+                    LcdItem::Instrument { cell, rect, color } => {
+                        let rect = map(*rect);
+                        let uv = if cell.kind == super::Instrument::Tally {
+                            let (w, h) = (rect[2] - rect[0], rect[3] - rect[1]);
+                            let side = w.min(h).max(0.01);
+                            let (x, y) = (0.5 * w / side, 0.5 * h / side);
+                            [0.5 - x, 0.5 - y, 0.5 + x, 0.5 + y]
+                        } else {
+                            [0.0, 0.0, 1.0, 1.0]
+                        };
+                        draws.push(QuadDraw {
+                            inst: QuadInstance {
+                                rect,
+                                uv,
+                                color: premul(*color),
+                                params: cell.params(rect[3] - rect[1]),
+                            },
+                            tex: (WHITE, WHITE),
                             blend: super::quad::Blend::Over,
                         });
                     }

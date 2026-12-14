@@ -195,3 +195,24 @@ fn req_vis_004_apex_lamp_sources() {
         );
     }
 }
+
+/// The generated lenses carry their visual owner in the node name,
+/// without requiring a second explicit lamp field in the glTF.
+#[test]
+fn req_vis_004_generated_bulbs_share_their_light() {
+    let v = visuals_of(apex_support::apex_bundle().to_path_buf());
+    for kind in [LampKind::Gi, LampKind::Flasher] {
+        let mut seen = false;
+        for source in v.lamp_sources.iter().filter(|s| s.kind == kind) {
+            let bulb = v
+                .meshes
+                .iter()
+                .find(|m| m.name.starts_with("visual:lamp:") && m.lamp == Some(source.lamp))
+                .unwrap_or_else(|| panic!("no bulb for {source:?}"));
+            assert_eq!(&bulb.material.base_color[..3], &source.color);
+            assert!(bulb.material.lamp_emissive > 1.);
+            seen = true;
+        }
+        assert!(seen, "missing {kind:?} bulbs");
+    }
+}

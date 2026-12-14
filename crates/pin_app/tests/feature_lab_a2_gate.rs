@@ -1,13 +1,13 @@
 //! 6.4-a2fix Fix 2 (Gate A2 run 1, classes C+D EndlessBall): the
 //! shooter-lane gate. Bumper kicks sent balls up the right through the
-//! 70 mm gap between the lane wall's top (470, 930) and the corner wall at
-//! (470, 1000); they rolled down to the plunger and the bot relaunched the
+//! 70 mm gap between the lane wall's top (540, 930) and the corner wall at
+//! (540, 1000); they rolled down to the plunger and the bot relaunched the
 //! same ball 9..24 times. layout.toml walls[16] closes the gap as the gate
 //! mech "walls[16]" on lane_gate_coil (11), opened for 1.5 s with every
 //! plunger pulse (rules.lua).
 //!
-//! * (a) a ball at (454, 973) mm moving (+0.24, -0.42) m/s (and a sweep
-//!   around it) never crosses x > 470 mm with no plunge; with the gate held
+//! * (a) a ball at (524, 973) mm moving (+0.24, -0.42) m/s (and a sweep
+//!   around it) never crosses x > 540 mm with no plunge; with the gate held
 //!   open the reported ball does cross (control);
 //! * (b) a plunge still takes the ball round to `orbit_top`;
 //! * (c) the Glo-Ball's own plunge (glo_ball mode) opens the gate too: the
@@ -23,7 +23,7 @@ use pin_sim::{BallHandle, SimConfig, Simulation};
 use std::path::Path;
 
 /// The shooter-lane wall line (layout.toml walls[1] and walls[16]), m.
-const LANE_X: f32 = 0.470;
+const LANE_X: f32 = 0.540;
 
 /// A ball at `p` (mm, layer 0) with velocity `v` (m/s) in a sim of `dir`
 /// in attract mode (no game, no plunge); returns the largest x (m) the
@@ -46,7 +46,7 @@ fn max_x(dir: &Path, p: [f32; 2], v: [f32; 2]) -> f32 {
 #[test]
 fn a_kicked_ball_cannot_re_enter_the_shooter_lane_from_the_top() {
     on_big_stack(|| {
-        let reported = max_x(bundle(), [454.0, 973.0], [0.24, -0.42]);
+        let reported = max_x(bundle(), [524.0, 973.0], [0.24, -0.42]);
         assert!(
             reported <= LANE_X,
             "reported ball crossed into the lane: max x {reported}"
@@ -54,7 +54,7 @@ fn a_kicked_ball_cannot_re_enter_the_shooter_lane_from_the_top() {
         for y in [940.0f32, 955.0, 973.0, 990.0] {
             for vx in [0.1f32, 0.24, 0.5, 0.8] {
                 for vy in [-0.42f32, 0.0, 0.3] {
-                    let x = max_x(bundle(), [454.0, y], [vx, vy]);
+                    let x = max_x(bundle(), [524.0, y], [vx, vy]);
                     assert!(x <= LANE_X, "y {y} v ({vx}, {vy}): max x {x}");
                 }
             }
@@ -67,7 +67,7 @@ fn a_kicked_ball_cannot_re_enter_the_shooter_lane_from_the_top() {
             "function on_init()\n  pinball.hold_coil(pinball.coil.lane_gate_coil, true)\nend\nfunction on_tick() end\n",
         )
         .unwrap();
-        let x = max_x(&open, [454.0, 973.0], [0.24, -0.42]);
+        let x = max_x(&open, [524.0, 973.0], [0.24, -0.42]);
         assert!(x > LANE_X, "open gate: the ball crosses, max x {x}");
     });
 }
@@ -210,5 +210,55 @@ fn expert_soak_150_games_no_ball_over_300_s() {
         println!("expert x{games}: max ball {max_ball} ms");
         assert!(bad.is_empty(), "findings:\n{}", bad.join("\n"));
         assert!(long.is_empty(), "balls over 300 s:\n{}", long.join("\n"));
+    });
+}
+
+/// REQ-TBL-001. Airborne multiball can clear the funnel guides (Standard
+/// games 26, 292, 674). Check the full pickup including the gap between
+/// zones. A ball resting over the plunger must remain in its own lane.
+#[test]
+fn apron_collects_either_side_of_the_guides_and_spares_the_shooter() {
+    on_big_stack(|| {
+        let mut s = load();
+        let shooter = s
+            .spawn_ball("standard_steel", mm(562., 90.), [0.; 3])
+            .unwrap();
+        for x in [14., 116., 181., 257., 270., 277., 354., 372., 526.] {
+            let before = main_drains(&s);
+            let h = s.spawn_ball("standard_steel", mm(x, 14.), [0.; 3]).unwrap();
+            s.advance(3);
+            assert!(s.ball(h).is_none(), "apron x={x}");
+            assert!(main_drains(&s) > before, "apron switch x={x}");
+            assert!(s.ball(shooter).is_some());
+        }
+    });
+}
+
+/// Standard game 629, tick 53500. A bouncing backbox return used to
+/// vault the VUK roof and stop behind the right wall at (527,422).
+#[test]
+fn airborne_return_cannot_enter_the_blind_side_of_the_vuk() {
+    on_big_stack(|| {
+        let mut s = load();
+        let h = s
+            .spawn_ball(
+                "standard_steel",
+                [0.391584, 0.686042, 0.062278],
+                [0.93128616, -0.76312137, -0.22954547],
+            )
+            .unwrap();
+        for _ in 0..3000 {
+            s.advance(1);
+            let Some(b) = s.ball(h) else { break };
+            let [x, y, _] = b.position_m;
+            assert!(
+                !(0.445..0.54).contains(&x)
+                    || !(0.404..0.652).contains(&y)
+                    || y < 0.404 + (0.540 - x) * 26. / 95.,
+                "entered VUK pocket at {:?}",
+                b.position_m
+            );
+        }
+        healthy(&s);
     });
 }

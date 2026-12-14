@@ -38,8 +38,11 @@
 //!   saucer, VUK) is drawn sinking into the hole and is hidden once below
 //!   the playfield, until it leaves the hole.
 
+mod camera_feed;
+use camera_feed::CameraFeed;
+
 use super::Mat4;
-use super::materials::render_kind;
+use super::materials::{TableMaterials, override_factors};
 use super::scene::{VisualMesh, vertex_normals};
 use crate::orchestrator::table::{FlipperOutline, ValidatedTable, unit3};
 use pin_assets::{GltfScene, IdKind, LoadedTable};
@@ -48,7 +51,7 @@ use pin_core::schema::table::{MechDef, MechKind};
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::snapshot::{BallState, MAX_BALLS, MAX_DYNAMIC_MESHES, MeshTransform};
 use pin_render::backbox::{
-    BackboxMesh, BackboxRenderer, BackboxScene, BackboxView, DEFAULT_PLANE_DEPTH,
+    BackboxLighting, BackboxMesh, BackboxRenderer, BackboxScene, BackboxView, DEFAULT_PLANE_DEPTH,
 };
 use pin_render::gpu::{GpuContext, wgpu};
 use pin_render::pbr::math::{IDENTITY, mul};
@@ -371,6 +374,11 @@ pub struct BackboxAssets {
 /// The moving and hidden parts of a table (GPU-free; see the module docs).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TableParts {
+    /// Stock cabinet geometry can receive studio trim on upload.
+    /// User-supplied cabinet.glb meshes always keep their authored form.
+    pub generated_cabinet: bool,
+    /// Distinguish live and captive balls for camera tracking.
+    pub camera_feed: CameraFeed,
     /// Table meshes that move or are hidden (every other mesh is static),
     /// in mesh order.
     pub bindings: Vec<PartBinding>,
@@ -401,6 +409,11 @@ impl TableParts {
             backbox_assets(scene, bb, table, flippers, pitch_deg, warnings)
         });
         TableParts {
+            generated_cabinet: !checked
+                .snapshot
+                .vfs()
+                .exists(pin_tablegen::cabinet::CABINET_GLB_FILE),
+            camera_feed: CameraFeed::new(&table.manifest.mechs),
             bindings: part_bindings(table, meshes),
             generated: generated_bats(table, meshes, warnings),
             holes: holes_of(&table.manifest.mechs),
@@ -509,6 +522,7 @@ fn generated_bats(
     warnings: &mut Vec<String>,
 ) -> Vec<GeneratedPart> {
     let mut out = Vec::new();
+    let library = TableMaterials::new(&table.manifest);
     for (name, idx) in table.ids.entries(IdKind::Flipper) {
         if name.starts_with(BACKBOX_ID_PREFIX)
             || meshes
@@ -538,7 +552,7 @@ fn generated_bats(
             if part.positions.is_empty() || part.indices.len() < 3 {
                 continue;
             }
-            let kind = render_kind(&part.material, false);
+            let (kind, authored) = library.resolve(&part.material, false);
             let normals = if part.normals.len() == part.positions.len() {
                 part.normals
             } else {
@@ -551,7 +565,7 @@ fn generated_bats(
                     normals,
                     indices: part.indices,
                     model: IDENTITY,
-                    material: kind.params(),
+                    material: authored.map_or_else(|| kind.params(), override_factors),
                     transparent: kind.is_transparent(),
                     lamp: None,
                     double_sided: true,
@@ -669,7 +683,7 @@ fn backbox_assets(
     pitch_deg: f32,
     warnings: &mut Vec<String>,
 ) -> Option<BackboxAssets> {
-    let scene = match scene {
+    let mut scene = match scene {
         Ok(s) => sanitize_backbox(&s),
         Err(e) => {
             warnings.push(format!(
@@ -679,6 +693,14 @@ fn backbox_assets(
             return None;
         }
     };
+    // The kit's luminous trim sits in front of the illustrated
+    // translite. A white core in the edge diffuser keeps the moving
+    // hardware distinct from the painted graphics behind it.
+    for mesh in &mut scene.meshes {
+        if mesh.name == "backbox.trim.edge" {
+            mesh.color = [0.58, 1.0, 0.98, 1.0];
+        }
+    }
     if scene.meshes.is_empty() {
         warnings.push(format!(
             "backbox: scene {} has no drawable mesh; it is not drawn",
@@ -1099,6 +1121,7 @@ pub(super) struct PartDraw {
 /// without allocating.
 #[derive(Clone, Debug, Default)]
 pub(super) struct PartDraws {
+    pub camera_feed: CameraFeed,
     /// Moving mech nodes.
     pub mechs: Vec<PartDraw>,
     /// Bat rubbers and shafts.
@@ -1261,14 +1284,29 @@ impl BackboxDraw {
         assets: &BackboxAssets,
     ) -> Option<BackboxDraw> {
         match BackboxRenderer::new(ctx, format, &assets.scene, assets.view) {
-            Ok(renderer) => Some(BackboxDraw {
-                renderer,
-                behind: assets.behind,
-                layer: assets.layer,
-                bats: assets.bats.clone(),
-                placement: assets.placement,
-                balls: Vec::with_capacity(MAX_BALLS),
-            }),
+            Ok(mut renderer) => {
+                if assets
+                    .scene
+                    .indices_of("backbox.trim.edge")
+                    .next()
+                    .is_some()
+                {
+                    // A frontal strip inside the trim illuminates the
+                    // flipper without flattening the side walls.
+                    renderer.set_lighting(BackboxLighting {
+                        key_dir: [-0.08, -1.0, 0.13],
+                        ambient: 0.45,
+                    });
+                }
+                Some(BackboxDraw {
+                    renderer,
+                    behind: assets.behind,
+                    layer: assets.layer,
+                    bats: assets.bats.clone(),
+                    placement: assets.placement,
+                    balls: Vec::with_capacity(MAX_BALLS),
+                })
+            }
             Err(e) => {
                 eprintln!("pin_app: backbox scene: {e}; it is not drawn");
                 None

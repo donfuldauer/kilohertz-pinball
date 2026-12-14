@@ -405,6 +405,7 @@ fi
 tables/greybox/build.sh target/greybox
 tables/apex_circuit/build.sh target/apex_circuit        # likewise sky_deck, feature_lab
 tables/<table>/rules-wasm/rebuild.sh [<out.wasm>]      # rebuild rules.wasm (needs the wasm32 target)
+tables/generations/rules-wasm/rebuild.sh              # shared guest for the four historical games
 
 # Running
 cargo run --release -p pin_sim -- target/greybox --ticks 10000 --record-inputs /tmp/run.khzrec   # prints state_hash=<hex>
@@ -499,7 +500,7 @@ gated. Safari through `safaridriver` belongs to the `web-safari-firefox` job (W2
 which uses the Linux artifact.
 
 **Engine shells (`web-engines`; REQ-WEB-024).** `scripts/web/run_engines.sh` runs the web
-artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned x86_64 shells
+artifact's own `pin_web.js` and `pin_web_bg.wasm` in pinned Linux shells
 (`scripts/web/engines/engines.lock`): JavaScriptCore of the WebKitGTK JSC CLI bundle, WebKit trunk
 **327409@main** (tiers default, `bbq`, `omg`, and the interpreter tiers `ipint`, the in-place Wasm
 interpreter alone, and `nojit`, no JIT at all), SpiderMonkey jsshell **160.0.1** and **153.7.0esr**
@@ -519,6 +520,15 @@ build is gone and the cache is cold, `fetch` fails and the pin moves to a newer 
 ported, and why, is in DECISIONS "#184 KP-090 — web-engines subset" and the "#365 KP-157"
 entries (op-level probes, EH variants and separate probe units covered elsewhere; aarch64
 SpiderMonkey under qemu not ported).
+
+The Linux ARM64 leg (#431) runs natively on `ubuntu-24.04-arm` using the Linux x86_64
+web artifact. It runs both SpiderMonkey releases at all three tiers and Node as the
+control (245 units). JavaScriptCore runs only on x86_64. The shells are selected by the
+host column of `engines.lock`. This leg needs only the native `wasm-tools` CLI from
+`tools.lock` for WAT conversion. To run locally with the Linux web artifact and Node 22,
+install `wasm-tools` at that version with `cargo install --locked`, then run
+`sh scripts/web/run_engines.sh fetch` and `PAR=2 sh scripts/web/run_engines.sh run`.
+The full web build's host requirements are unchanged.
 
 ## CI
 
@@ -545,6 +555,10 @@ pin_web's shared bundle cache), no retries (a flaky or nondeterministic test fai
 The `harness = false` targets of pin_app, pin_render and pin_audio list themselves through
 `crates/pin_testmain`, which prints libtest's exact terse list under `--list --format terse`, so
 nextest lists them directly (no list wrapper).
+The lavapipe and WARP matrices each run three disjoint partitions of the full default profile.
+Append `--partition hash:1/3`, `--partition hash:2/3` or `--partition hash:3/3`
+to the GPU nextest command to reproduce one leg. Metal uses `hash:1/1`.
+The GPU group still serialises adapter tests on each runner.
 nextest does not run doctests, so `core-tests` also runs `cargo test --doc` for the same crate
 set (the GPU crates have no runnable doctests). On pull requests `core-tests` runs the `pr`
 profile, which leaves out the **slow tier**: a short list of long tests in `.config/nextest.toml`,
@@ -571,14 +585,15 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
 | `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`, `web-audio-browser`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
 | `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `human_acceptance.py --check` as a warning, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
-| `rules-wasm.yml` | PRs and main pushes touching rule ports, `pin_script` or the parity tests | Rebuilds each `tables/*/rules.wasm` twice and compares it with the committed binary; fmt, clippy and tests of each `rules-wasm` crate; the Lua/Wasm parity tests. |
+| `rules-wasm.yml` | PRs and main pushes touching rule ports, `pin_script` or the parity tests | Builds every guest twice in fresh directories and checks both copies against committed bytes, including shared and game-specific guests in `tables/generations/`. Runs guest formatting, Clippy and tests, checks the assembled games and compares Lua and Wasm play. |
 | `soak.yml` | weekly, dispatch, main pushes touching sim, physics, script, app or tables | `cargo test --release -p pin_app --test profiler_soak -- --ignored` on each OS: 10-minute multiball replays per table, `SOAK_HASH` lines compared across OSes (report only). |
 | `windowed.yml` | PRs touching `crates/`, `Cargo.toml`, `Cargo.lock`, `tables/`, `scripts/windowed/` or the workflow; every push to `main`; dispatch | The windowed latency harness (KP-002): the release `pin_app` with the grey-box table for 60 s under Xvfb on lavapipe (`LP_NUM_THREADS=2`), flipper presses through XTest, checks a to d on its latency trace (see "Windowed latency harness"). Artifact `windowed-latency`. Not in `pr-checks`: it becomes required only when the owner makes it a required check (P8 setting). |
 | `web.yml` `changes` | every PR, push to `main`, weekly schedule, dispatch | The web path filter (#184): `web=true` when a PR (merge base, three dots) or a push to `main` (`before..after`) changes `crates/pin_web/**`, `crates/pin_core/**`, `crates/pin_physics/**`, `crates/pin_input/**`, `crates/pin_sim/**`, `crates/pin_script/**`, `crates/pin_assets/**`, `third_party/lua-src/**`, `tables/**`, `scripts/web/**`, `Cargo.toml`, `Cargo.lock`, `versions.toml` or `.github/workflows/web.yml`; fail closed (any doubt is `true`); always `true` on schedule (Monday 03:41 UTC) and dispatch. `web.yml` is outside `pr-checks`. |
 | `web.yml` `web-build` | web paths | Linux x86_64 (REQ-WEB-026, -011, -012): rustc 1.97.0 with `wasm32-unknown-unknown`, Node 22.23.5, `target/web-tools` cached by `hashFiles('scripts/web/tools.lock')`, `fetch_tools.sh`, `build_web.sh --artifact both`, `check_module.sh` (`--webgpu`, `--webgl`), `size_report.sh` budgets. Artifact `web-dist-linux` (`target/web/dist` with `SHA256SUMS`, and `dist.log`). |
 | `web.yml` `web-build-macos` | arm64 (`macos-15`): web-path PRs, web-path pushes to `main`, dispatch. Intel (`macos-26-intel`): web-path pushes to `main`, the weekly schedule, dispatch; never on PRs | REQ-WEB-026, -002, -003: every script through `/bin/sh`; Xcode CLT present, `fetch_tools.sh` (sha256 and smoke lines), `build_web.sh`, `check_module.sh`, Node parity in golden mode (20/20 per artifact, no SKIPPED), `size_report.sh`, then "Module sha256 vs Linux (report)" (`equal`/`different` with both sums in the job summary, a notice or warning, never a failure). Uploads `SHA256SUMS` and the build log. `fail-fast: false`; a leg excluded for the event does not exist (not failed). |
 | `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
-| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary`). |
+| `web.yml` `web-browser` | web paths | REQ-WEB-015. For each shipped `.pinbundle`, `web-parity` captures a native 640×360 frame on lavapipe. Chromium renders the same archive through WebGPU and WebGL2, checks playfield detail and compares each frame with its native reference. The two browser frames may differ by more than 2 in an RGB channel on at most 4 pixels, with a peak difference of 26. |
+| `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary-x86_64` and `web-engines-summary-aarch64`). |
 | `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow, `docs/DECISIONS.md` or `docs/HUMAN_QUEUE.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision and queue files. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.
@@ -614,15 +629,22 @@ gate.
   (analytic checks, feel windows, 1,000-game soak at three skill levels, tick time). Environment:
   `OUT` (default `target/gate_a1`), `GAMES` (default 1000), `SEED` (default 1); the criteria and
   the test targets behind them are in the script header. CI: `ci.yml` job `gate-a1`
-  (`workflow_dispatch`).
+  (`workflow_dispatch`, 135-minute limit for all three serial soaks).
 - **Gate A2** (SPEC §4 Phase 6): `scripts/gate_a2.sh`, verdict computed by
   `scripts/gate_a2_verdict.py` into `$OUT/gate_a2_verdict.txt`. Every table with a `build.sh`
   except the grey box, 1,000 games at each skill level, sampled replays. Environment: `OUT`,
   `GAMES`, `SEED`, `THREADS`, `TABLES`, `REPLAYS`, `PATTERN_TICKS`, `DRY=1` (smoke run, never a
   pass), `READINESS=0`; `scripts/gate_a2.sh --verdict-only OUT` recomputes the verdict. Only a run
   with `GAMES>=1000`, `REPLAYS>=20` and no `DRY` prints `GATE A2: PASS`.
-- **Gate A3** (SPEC §7.7, REQ-GATE-001): to come with KP-043 (#124): `scripts/gate_a3.sh`, a
-  workflow on `main` and on demand, the SPEC Appendix F.4 screenshot set as an artifact. Its
+- **Gate A3** (SPEC §7.7, REQ-GATE-001): run `scripts/gate_a3.sh` on Linux or dispatch
+  `gate-a3.yml`. The gate validates each shipped bundle from the release manifest and checks
+  117 screenshots under `target/gate_a3/screenshots/<table>/` (12 landscape presets and
+  portrait Standard per table, SPEC Appendix F.4). A2 still runs the full soak for Apex
+  Circuit, Feature Lab and Sky Deck. The workflow runs the three soaks in parallel with
+  presentation checks and the four Sky Deck readiness tests. The final job verifies all
+  revisions, views, latency and readiness results, recomputes the Sky Deck partial verdict
+  and judges the combined A2 reports. Only the complete `gate-a3-<sha>` artifact contains
+  the final verdict. A play artifact alone cannot pass A3. Its
   latency part reuses the windowed harness (`windowed.yml`, `scripts/windowed/run.sh` and the
   `--latency-trace` file; see "Windowed latency harness").
 - **Windowed latency harness** (KP-002, SPEC §7.5): `scripts/windowed/run.sh [<out_dir>]`, run
@@ -931,6 +953,19 @@ current run: older ones are removed when a run starts (a failed removal leaves a
 `windowed setup: cleanup` summary), and a failed run still writes `pin_app_stderr.log` and a
 failure `summary.txt`.
 
+### Presentation coverage (P5)
+
+Manually dispatch `windowed.yml` with the boolean input
+`presentation_coverage=true` for one Linux coverage run. The default
+dispatch, push and PR paths still run the latency and validation jobs.
+The coverage run uses Xvfb, lavapipe and nextest's full default profile
+with the GPU tests enabled. It reports `src/` line totals by crate and
+module in the job summary and uploads `presentation-lines` for seven
+days. A missing or below-60% crate fails the job. This measures the
+host builds of `pin_render`, `pin_audio`, `pin_app`, `pin_web` and
+`pin_web_audio`. The browser workflow separately exercises Wasm and
+JavaScript on actual browser engines.
+
 ## Owned paths and shared files
 
 Each issue lists its owned paths (PROCESS.md R1); change nothing outside them. A gate-review fix brief may own paths outside the gate issue's owned paths; the Orchestrator records them as `fix paths` in the gate's `docs/RUN_LOG.md` round rows, and the owned-path check of the gate's verifier runs allows them (P5 unit gate item 8). The shared
@@ -977,7 +1012,7 @@ are work-unit issues.
 | Soak workflow | `.github/workflows/soak.yml` | 7.1 |
 | Final acceptance generator | `scripts/human_acceptance.py` | 7.2; new layout KP-044 (#125) |
 | Gate A2 runner and verdict | `scripts/gate_a2.sh`, `scripts/gate_a2_verdict.py` | Gate A2 runner (PR #61) |
-| Gate A3 runner | `scripts/gate_a3.sh` (to come) | KP-043 (#124) |
+| Gate A3 runner | `scripts/gate_a3.sh`, `scripts/gate_a3/run.py` | KP-043 (#124) |
 | Plan traceability check | `scripts/req_coverage.py` | process migration; advisory CI job `req-coverage` (KP-045, #126) |
 
 ## Cache and fixture paths

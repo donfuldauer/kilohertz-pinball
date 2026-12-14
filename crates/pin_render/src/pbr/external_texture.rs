@@ -167,6 +167,7 @@ mod gpu_tests {
         ctx.device().create_texture_with_data(
             ctx.queue(),
             &wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("kp115 external emissive"),
                 size: wgpu::Extent3d {
                     width: side,

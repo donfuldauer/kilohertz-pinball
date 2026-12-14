@@ -256,6 +256,9 @@ struct InputPath {
     retained: ArrayVec<InputEvent, MAX_RETAINED_RELEASES>,
     /// The receipt stamps (`None`: stamping disabled, the default).
     stamper: Option<Stamper>,
+    // Exactly one marker per accepted event. Never guess digital origin
+    // from an axis value (an analog device can report the same number).
+    presses: Option<SpscProducer<Option<pin_input::NudgeDirection>>>,
 }
 
 impl InputPath {
@@ -264,6 +267,7 @@ impl InputPath {
             ring,
             retained: ArrayVec::new(),
             stamper: None,
+            presses: None,
         }
     }
 
@@ -272,19 +276,25 @@ impl InputPath {
     /// input ring has room, and after the event push the publish stamp (the
     /// clock read again) goes into the publish ring (module docs). `false`
     /// when the ring took nothing.
-    fn send(&mut self, ev: InputEvent) -> bool {
-        let Some(st) = self.stamper.as_mut() else {
-            return self.ring.push(ev).is_ok();
-        };
+    fn send(&mut self, ev: InputEvent, press: Option<pin_input::NudgeDirection>) -> bool {
         // `is_full` can only err towards "full" (the consumer may be
         // popping), never towards room: this producer is the ring's only
         // writer, so with room here the event push below cannot fail.
-        if self.ring.is_full() || st.ring.push((st.clock)()).is_err() {
+        if self.ring.is_full()
+            || self.presses.as_ref().is_some_and(SpscProducer::is_full)
+            || self
+                .stamper
+                .as_mut()
+                .is_some_and(|st| st.ring.push((st.clock)()).is_err())
+        {
             return false;
+        }
+        if let Some(tags) = &mut self.presses {
+            let _ = tags.push(press);
         }
         let pushed = self.ring.push(ev).is_ok();
         debug_assert!(pushed, "input ring had room for the stamped event");
-        if pushed {
+        if pushed && let Some(st) = &mut self.stamper {
             // The publish stamp (#374): read after the event is visible, so
             // it bounds the event's publication from above. Never block: a
             // full publish ring drops it (the trace writer treats a missing
@@ -300,7 +310,7 @@ impl InputPath {
         let mut sent = 0;
         for i in 0..self.retained.len() {
             let ev = self.retained[i];
-            if !self.send(ev) {
+            if !self.send(ev, None) {
                 break;
             }
             stats.input_forwarded += 1;
@@ -325,9 +335,14 @@ impl InputPath {
     /// cannot go yet is retained, anything else that cannot go is dropped.
     /// `true` when this call enqueued `ev` into the ring (`false`: retained
     /// or dropped).
-    fn push(&mut self, stats: &mut ForwardStats, ev: InputEvent) -> bool {
+    fn push(
+        &mut self,
+        stats: &mut ForwardStats,
+        ev: InputEvent,
+        press: Option<pin_input::NudgeDirection>,
+    ) -> bool {
         let clear = self.retry(stats);
-        if clear && self.send(ev) {
+        if clear && self.send(ev, press) {
             stats.input_forwarded += 1;
             return true;
         }
@@ -377,7 +392,7 @@ impl EventForwarder {
     }
 
     /// Starts stamping (#147, REQ-LAT-003): creates a receipt-stamp ring of
-    /// [`RECEIPT_STAMP_RING_CAPACITY`] and, from now on, reads `clock` (the
+    /// `RECEIPT_STAMP_RING_CAPACITY` and, from now on, reads `clock` (the
     /// app passes `SDL_GetTicksNS`) at each push into the input ring and
     /// pushes that stamp into the side ring first (module docs). Its
     /// consumer is handed out once by
@@ -451,10 +466,19 @@ impl EventForwarder {
         }
     }
 
-    /// Puts the in-game menu between the router and the input ring (see
-    /// the [module docs](self)): `Esc` / the controller menu button toggle
-    /// it, and while it is open cabinet events drive it and never reach
-    /// the simulation.
+    /// Pair a fresh input FIFO with the sim clock. Install the returned
+    /// scheduler on its SimLoop before pumping events, also after a swap.
+    /// A tag is published before its event and popped immediately after it,
+    /// so one extra slot covers the consumer between those two pops.
+    pub fn clock_nudges(&mut self) -> crate::orchestrator::TimedNudges {
+        let (tx, rx) = pin_core::spsc::channel(self.input.ring.capacity() + 1);
+        self.input.presses = Some(tx);
+        crate::orchestrator::TimedNudges::new(rx)
+    }
+
+    /// Puts the in-game menu between the router and the input ring.
+    /// `Esc` and the controller menu button toggle the menu. While it is
+    /// open, cabinet events drive the menu and never reach the simulation.
     pub fn set_menu(&mut self, menu: MenuController) {
         self.menu = Some(menu);
     }
@@ -528,15 +552,28 @@ impl EventForwarder {
         true
     }
 
-    /// With an open menu: handles the rescan key / button (a non-repeat
+    /// With an open menu, I toggles the apron reader. For rescan a non-repeat
     /// press applies [`MenuInput::Rescan`]; releases and repeats are
-    /// swallowed). `true` when `event` was such an event and the menu is
+    /// swallowed. `true` when `event` was such an event and the menu is
     /// open; with the menu closed (or no menu) nothing is consumed.
-    fn menu_rescan(&mut self, event: &Event) -> bool {
+    fn menu_shortcut(&mut self, event: &Event) -> bool {
         let Some(menu) = self.menu.as_mut().filter(|m| m.is_open()) else {
             return false;
         };
+        let mut action = MenuInput::Rescan;
         let press = match *event {
+            Event::KeyDown {
+                scancode: Some(sdl3::keyboard::Scancode::I),
+                repeat,
+                ..
+            } => {
+                action = MenuInput::Apron;
+                !repeat
+            }
+            Event::KeyUp {
+                scancode: Some(sdl3::keyboard::Scancode::I),
+                ..
+            } => false,
             Event::KeyDown {
                 scancode: Some(sc),
                 repeat,
@@ -559,7 +596,7 @@ impl EventForwarder {
         };
         if press {
             let (input, stats) = (&mut self.input, &mut self.stats);
-            menu.apply(MenuInput::Rescan, event.get_timestamp(), &mut |e| {
+            menu.apply(action, event.get_timestamp(), &mut |e| {
                 Self::push_input(input, stats, e);
             });
         }
@@ -607,7 +644,7 @@ impl EventForwarder {
     /// Pushes `ev` into the input ring behind any retained releases (see
     /// the [module docs](self)). `true` when `ev` was enqueued.
     fn push_input(input: &mut InputPath, stats: &mut ForwardStats, ev: InputEvent) -> bool {
-        input.push(stats, ev)
+        input.push(stats, ev, None)
     }
 
     /// Releases and axis resets the input ring rejected that are still
@@ -625,8 +662,9 @@ impl EventForwarder {
     }
 
     /// Time-driven input at `now_ns` (SDL ns clock): retries releases the
-    /// input ring rejected (with their original timestamps), then ends
-    /// digital nudges. Called by [`Platform::pump`](super::Platform::pump)
+    /// input ring rejected (with their original timestamps), then handles
+    /// pending inputs and standalone nudge previews. In the app the sim
+    /// clock handles pulse expiry even between polls. Called by [`Platform::pump`](super::Platform::pump)
     /// every iteration.
     pub fn poll(&mut self, now_ns: u64) {
         let Self {
@@ -638,9 +676,17 @@ impl EventForwarder {
         } = self;
         input.retry(stats);
         if let Some(r) = router.as_mut() {
-            r.poll(now_ns, &mut |ev| {
-                Self::deliver(input, stats, menu.as_mut(), ev);
-            });
+            // During play the sim owns digital expirations. Poll the
+            // wall-clock preview only while the menu consumes it.
+            if input.presses.is_some() && !menu.as_ref().is_some_and(|m| m.menu().is_open()) {
+                r.flush_pending(now_ns, &mut |ev| {
+                    Self::deliver(input, stats, menu.as_mut(), ev)
+                });
+            } else {
+                r.poll(now_ns, &mut |ev| {
+                    Self::deliver(input, stats, menu.as_mut(), ev)
+                });
+            }
         }
     }
 
@@ -674,14 +720,15 @@ impl EventForwarder {
     /// ring rejected them: dropped, or a release retained for a retry).
     pub fn forward(&mut self, event: &Event) -> Translated {
         self.input.retry(&mut self.stats);
-        if self.menu_toggle(event) || self.menu_rescan(event) {
+        if self.menu_toggle(event) || self.menu_shortcut(event) {
             return Translated::Ignored;
         }
         let t = translate(event);
         if let Some(router) = self.router.as_mut() {
             let (input, stats, menu) = (&mut self.input, &mut self.stats, &mut self.menu);
             let mut last = None;
-            let handled = router.route(event, &mut |ev| match menu.as_mut() {
+            let clocked = input.presses.is_some();
+            let mut route = |ev| match menu.as_mut() {
                 Some(m) => m.route(ev, &mut |e| {
                     if Self::push_input(input, stats, e) {
                         last = Some(e);
@@ -692,7 +739,25 @@ impl EventForwarder {
                         last = Some(ev);
                     }
                 }
-            });
+            };
+            let handled = if clocked {
+                let (handled, press) = router.route_clocked(event, &mut route);
+                if let Some((ev, dir)) = press {
+                    let mut push = |e| {
+                        if input.push(stats, e, Some(dir)) {
+                            last = Some(e);
+                        }
+                    };
+                    if let Some(m) = menu.as_mut() {
+                        m.route(ev, &mut push);
+                    } else {
+                        push(ev);
+                    }
+                }
+                handled
+            } else {
+                router.route(event, &mut route)
+            };
             // Camera keys and buttons the router consumed (REQ-CAM-002).
             while let Some(action) = router.take_camera_action() {
                 if let Some(m) = menu.as_mut() {
@@ -1878,6 +1943,28 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn apron_reader_is_modal_and_esc_resumes_without_camera_change() {
+        let dir = scratch("apron_reader");
+        let (itx, mut irx) = channel(16);
+        let (wtx, _wrx) = channel(4);
+        let mut f = EventForwarder::new(itx, wtx);
+        f.set_menu(MenuController::load(dir.join("config.toml")).0);
+        let camera = f.menu().unwrap().effective_camera();
+        for (ts, sc) in [(1, Scancode::Escape), (3, Scancode::I)] {
+            f.forward(&key(true, sc, ts, false));
+            f.forward(&key(true, sc, ts, true));
+            f.forward(&key(false, sc, ts + 1, false));
+        }
+        assert!(f.menu().unwrap().menu().reading_apron);
+        f.forward(&key(true, Scancode::Escape, 5, false));
+        let menu = f.menu().unwrap();
+        assert!(!menu.is_open());
+        assert!(!menu.menu().reading_apron);
+        assert_eq!(menu.effective_camera(), camera);
+        assert!(irx.pop().is_none());
     }
 
     /// SPEC §4 4.4 (table browser), REQ-LAT-003, #246 / PR #197 thread

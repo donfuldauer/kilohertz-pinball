@@ -16,6 +16,7 @@
 //!   thread. While a hand-off is in flight, further redraws of that surface
 //!   wait (they stay pending), so the render thread never blocks on it.
 
+use super::LayerTarget;
 use super::blit::Blit;
 use super::{GpuContext, GpuError, PresentChoice, choose_present_mode};
 use crate::debug::{Camera, DebugLine, DebugLines, DebugRenderer};
@@ -636,15 +637,26 @@ impl Presenter {
     /// the surface itself, before its window guard).
     fn stop_and_take_surface(&mut self) -> Option<wgpu::Surface<'static>> {
         self.tx = None;
-        let h = self.handle.take()?;
-        if join_with_timeout(&h, PRESENTER_JOIN_TIMEOUT) {
-            let _ = h.join();
+        if self.join(PRESENTER_JOIN_TIMEOUT) {
             self.handback.take()
         } else {
-            eprintln!(
-                "pin_render: presenter thread did not stop within {PRESENTER_JOIN_TIMEOUT:?}; detaching it"
-            );
             None
+        }
+    }
+
+    /// Consumes the handle once. Leave the hand-back slot intact until
+    /// all other presenters have stopped too.
+    fn join(&mut self, timeout: std::time::Duration) -> bool {
+        let Some(h) = self.handle.take() else {
+            return false;
+        };
+        if join_with_timeout(&h, timeout) {
+            let _ = h.join();
+            true
+        } else {
+            // The detached thread owns its surface and window guard.
+            eprintln!("pin_render: presenter thread did not stop within {timeout:?}; detaching it");
+            false
         }
     }
 }
@@ -663,20 +675,8 @@ pub const PRESENTER_JOIN_TIMEOUT: std::time::Duration = std::time::Duration::fro
 
 impl Drop for Presenter {
     fn drop(&mut self) {
-        self.tx = None; // ends the presenter loop after the current job
-        if let Some(h) = self.handle.take() {
-            if join_with_timeout(&h, PRESENTER_JOIN_TIMEOUT) {
-                let _ = h.join();
-            } else {
-                // A stalled swap chain: detach rather than hang shutdown. The
-                // thread still owns the surface, and its `WindowGuard` keeps
-                // the window alive until it exits (DECISIONS "6.0 — window
-                // lifetime", issue #9a).
-                eprintln!(
-                    "pin_render: presenter thread did not stop within {PRESENTER_JOIN_TIMEOUT:?}; detaching it"
-                );
-            }
-        }
+        self.tx = None;
+        self.join(PRESENTER_JOIN_TIMEOUT);
     }
 }
 
@@ -742,6 +742,34 @@ pub struct SurfaceSet {
     /// for the device to go idle and fails if another thread submits
     /// meanwhile.
     gpu_lock: Arc<Mutex<()>>,
+}
+
+fn threaded(slot: &mut Slot) -> Option<&mut Presenter> {
+    match &mut slot.present {
+        Present::Thread(p) => Some(p),
+        Present::Direct { .. } => None,
+    }
+}
+
+/// A direct surface's destruction may wait for device idle. Close all
+/// hand-offs first so joins cannot depend on a later slot being closed.
+/// Keep every slot and hand-back surface alive throughout both passes.
+fn retire_presenters<T>(slots: &mut [T], get: fn(&mut T) -> Option<&mut Presenter>) -> bool {
+    for p in slots.iter_mut().filter_map(get) {
+        p.tx = None;
+    }
+    let mut joined = true;
+    for p in slots.iter_mut().filter_map(get) {
+        // Always try the remaining handles even if one was detached.
+        joined &= p.join(PRESENTER_JOIN_TIMEOUT);
+    }
+    joined
+}
+
+impl Drop for SurfaceSet {
+    fn drop(&mut self) {
+        retire_presenters(&mut self.slots, threaded);
+    }
 }
 
 /// Failed (re)configurations of one surface (1.4 review N-a): every failed
@@ -889,7 +917,7 @@ pub(crate) fn try_configure_now(
     for _ in 0..CONFIGURE_ATTEMPTS {
         let scope = device.push_error_scope(wgpu::ErrorFilter::Validation);
         surface.configure(device, config);
-        match pollster::block_on(scope.pop()) {
+        match crate::gpu::pop_scope(scope, "configure surface") {
             None => {
                 log.succeeded();
                 return true;
@@ -945,225 +973,6 @@ fn pick_format(caps: &wgpu::SurfaceCapabilities) -> Option<wgpu::TextureFormat> 
             )
         })
         .or_else(|| caps.formats.first().copied())
-}
-
-/// How display layers (DMD, LCD, backglass: [`crate::displays`]) are
-/// composited onto a target texture of a given format (issue #10).
-///
-/// The displays blend in display-encoded (sRGB-valued) space, as 2D art
-/// tools do. On a non-sRGB target that is what fixed-function blending does
-/// already. On an `*Srgb` target the blend unit decodes the destination to
-/// linear, blends and re-encodes, so a half-transparent layer would blend in
-/// linear space; the layers are therefore drawn through the target's
-/// non-sRGB twin format (`Rgba8UnormSrgb` → `Rgba8Unorm`, `Bgra8UnormSrgb`
-/// → `Bgra8Unorm`), which stores the same bytes without conversion.
-///
-/// Build the display renderers for [`layer_format`](Self::layer_format) and
-/// draw them through a [`LayerCompositor`] built from this target.
-#[derive(Copy, Clone, Debug, PartialEq, Eq)]
-pub enum LayerTarget {
-    /// Layers are drawn through the target's own view and the renderers are
-    /// built for this format. Every non-sRGB target; also an `*Srgb` target
-    /// that allows neither a twin view nor copies (then the display shaders
-    /// decode their output and blending happens in linear space: the
-    /// degraded last resort).
-    Direct(wgpu::TextureFormat),
-    /// An `*Srgb` target whose texture lists its non-sRGB twin in
-    /// `view_formats` (surfaces need
-    /// [`wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS`]): layers are drawn
-    /// through a twin-format view of the same texture. No extra pass.
-    TwinView {
-        /// The target (surface) format.
-        target: wgpu::TextureFormat,
-        /// Its non-sRGB twin, the layer format.
-        twin: wgpu::TextureFormat,
-    },
-    /// An `*Srgb` target without twin views but with `COPY_SRC | COPY_DST`:
-    /// the target is copied into a twin-format scratch texture (a raw byte
-    /// copy: the formats differ only in sRGB-ness), the layers are drawn
-    /// there and the result is copied back.
-    Intermediate {
-        /// The target (surface) format.
-        target: wgpu::TextureFormat,
-        /// Its non-sRGB twin, the layer and scratch format.
-        twin: wgpu::TextureFormat,
-    },
-}
-
-impl LayerTarget {
-    /// The layer target for a target texture of `format` on a device with
-    /// `downlevel` flags whose target texture allows `usages`.
-    ///
-    /// A non-sRGB format gives [`Direct`](Self::Direct). An `*Srgb` format
-    /// gives [`TwinView`](Self::TwinView) when `downlevel` has
-    /// [`SURFACE_VIEW_FORMATS`](wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS)
-    /// (DX12, Metal, Vulkan with `VK_KHR_swapchain_mutable_format`), else
-    /// [`Intermediate`](Self::Intermediate) when `usages` has `COPY_SRC` and
-    /// `COPY_DST`, else `Direct` (degraded: linear-space blending).
-    pub fn for_target(
-        format: wgpu::TextureFormat,
-        downlevel: wgpu::DownlevelFlags,
-        usages: wgpu::TextureUsages,
-    ) -> LayerTarget {
-        let twin = format.remove_srgb_suffix();
-        if !format.is_srgb() || twin == format {
-            return LayerTarget::Direct(format);
-        }
-        if downlevel.contains(wgpu::DownlevelFlags::SURFACE_VIEW_FORMATS) {
-            LayerTarget::TwinView {
-                target: format,
-                twin,
-            }
-        } else if usages.contains(wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST) {
-            LayerTarget::Intermediate {
-                target: format,
-                twin,
-            }
-        } else {
-            LayerTarget::Direct(format)
-        }
-    }
-
-    /// The format of the target texture.
-    pub fn target_format(&self) -> wgpu::TextureFormat {
-        match *self {
-            LayerTarget::Direct(f) => f,
-            LayerTarget::TwinView { target, .. } | LayerTarget::Intermediate { target, .. } => {
-                target
-            }
-        }
-    }
-
-    /// The format to build the display renderers for (the twin, except for
-    /// [`Direct`](Self::Direct)).
-    pub fn layer_format(&self) -> wgpu::TextureFormat {
-        match *self {
-            LayerTarget::Direct(f) => f,
-            LayerTarget::TwinView { twin, .. } | LayerTarget::Intermediate { twin, .. } => twin,
-        }
-    }
-
-    /// The `view_formats` the target texture (or surface configuration)
-    /// must list: the twin for [`TwinView`](Self::TwinView), else none.
-    pub fn view_formats(&self) -> Vec<wgpu::TextureFormat> {
-        match *self {
-            LayerTarget::TwinView { twin, .. } => vec![twin],
-            LayerTarget::Direct(_) | LayerTarget::Intermediate { .. } => Vec::new(),
-        }
-    }
-
-    /// Usages the target texture needs on top of `RENDER_ATTACHMENT`:
-    /// `COPY_SRC | COPY_DST` for [`Intermediate`](Self::Intermediate), else
-    /// none.
-    pub fn extra_usages(&self) -> wgpu::TextureUsages {
-        match self {
-            LayerTarget::Intermediate { .. } => {
-                wgpu::TextureUsages::COPY_SRC | wgpu::TextureUsages::COPY_DST
-            }
-            LayerTarget::Direct(_) | LayerTarget::TwinView { .. } => wgpu::TextureUsages::empty(),
-        }
-    }
-}
-
-/// Composites display layers onto frames of a [`LayerTarget`].
-///
-/// Per frame: [`begin`](Self::begin) gives the view to draw the layers
-/// into (`None`: the caller's own view of the frame), the layers are
-/// recorded, then [`end`](Self::end). On a [`LayerTarget::Direct`] target
-/// both calls record and allocate nothing, so the non-sRGB path is
-/// unchanged. The [`LayerTarget::Intermediate`] scratch texture is created
-/// on first use and again only when the frame size changes.
-#[derive(Debug)]
-pub struct LayerCompositor {
-    target: LayerTarget,
-    scratch: Option<wgpu::Texture>,
-}
-
-impl LayerCompositor {
-    /// A compositor for frames of `target`.
-    pub fn new(target: LayerTarget) -> LayerCompositor {
-        LayerCompositor {
-            target,
-            scratch: None,
-        }
-    }
-
-    /// The layer target.
-    pub fn target(&self) -> LayerTarget {
-        self.target
-    }
-
-    /// Prepares `frame` (a texture of the target format, created with the
-    /// target's [`view_formats`](LayerTarget::view_formats) and
-    /// [`extra_usages`](LayerTarget::extra_usages)) for the layers and
-    /// returns the view to draw them into, of format
-    /// [`layer_format`](LayerTarget::layer_format); `None` means "draw
-    /// through your own view of `frame`" ([`LayerTarget::Direct`], or a
-    /// frame whose format is not this target's). Content already recorded
-    /// into `frame` is kept under the layers.
-    pub fn begin(
-        &mut self,
-        device: &wgpu::Device,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &wgpu::Texture,
-    ) -> Option<wgpu::TextureView> {
-        if frame.format() != self.target.target_format() {
-            return None;
-        }
-        match self.target {
-            LayerTarget::Direct(_) => None,
-            LayerTarget::TwinView { twin, .. } => {
-                Some(frame.create_view(&wgpu::TextureViewDescriptor {
-                    label: Some("display layers (twin view)"),
-                    format: Some(twin),
-                    ..Default::default()
-                }))
-            }
-            LayerTarget::Intermediate { twin, .. } => {
-                let size = frame.size();
-                let stale = self.scratch.as_ref().is_none_or(|t| t.size() != size);
-                if stale {
-                    self.scratch = Some(device.create_texture(&wgpu::TextureDescriptor {
-                        label: Some("display layers (scratch)"),
-                        size,
-                        mip_level_count: 1,
-                        sample_count: 1,
-                        dimension: wgpu::TextureDimension::D2,
-                        format: twin,
-                        usage: wgpu::TextureUsages::RENDER_ATTACHMENT
-                            | wgpu::TextureUsages::COPY_SRC
-                            | wgpu::TextureUsages::COPY_DST,
-                        view_formats: &[],
-                    }));
-                }
-                let scratch = self.scratch.as_ref()?;
-                encoder.copy_texture_to_texture(
-                    frame.as_image_copy(),
-                    scratch.as_image_copy(),
-                    size,
-                );
-                Some(scratch.create_view(&wgpu::TextureViewDescriptor::default()))
-            }
-        }
-    }
-
-    /// Finishes the layers of `frame` (the texture given to
-    /// [`begin`](Self::begin)): copies the scratch texture back for
-    /// [`LayerTarget::Intermediate`]; nothing otherwise.
-    pub fn end(&self, encoder: &mut wgpu::CommandEncoder, frame: &wgpu::Texture) {
-        if frame.format() != self.target.target_format() {
-            return;
-        }
-        if let (LayerTarget::Intermediate { .. }, Some(scratch)) = (self.target, &self.scratch)
-            && scratch.size() == frame.size()
-        {
-            encoder.copy_texture_to_texture(
-                scratch.as_image_copy(),
-                frame.as_image_copy(),
-                frame.size(),
-            );
-        }
-    }
 }
 
 fn surface_config(
@@ -1379,11 +1188,16 @@ impl SurfaceSet {
     /// presenter thread, the frames it presented over its life (#313),
     /// read once the thread was stopped, so a per-window present count
     /// kept across a device-loss rebuild loses none of its frames.
-    pub fn dissolve(self) -> DissolvedSet {
+    pub fn dissolve(mut self) -> DissolvedSet {
+        // No surface is released here: each goes into the recovery vector.
+        // Close all the hand-offs before waiting on any presenter.
+        for p in self.slots.iter_mut().filter_map(threaded) {
+            p.tx = None;
+        }
         let mut back = Vec::with_capacity(self.slots.len());
         let mut lost = Vec::new();
         let mut presenter_frames = Vec::new();
-        for slot in self.slots {
+        for slot in std::mem::take(&mut self.slots) {
             let Slot {
                 window,
                 role,
@@ -1751,6 +1565,7 @@ impl SurfaceSet {
                     .is_none_or(|t| (t.width(), t.height()) != (pw, ph));
                 if stale {
                     p.source = Some(device.create_texture(&wgpu::TextureDescriptor {
+                        texture_binding_view_dimension: None,
                         label: Some("presenter source"),
                         size: wgpu::Extent3d {
                             width: pw,
@@ -2158,7 +1973,7 @@ mod layer_target_tests {
                 assert_eq!((t.target_format(), t.layer_format()), (f, twin));
                 assert_eq!(t.view_formats(), vec![twin]);
                 assert!(t.extra_usages().is_empty());
-                assert!(!t.layer_format().is_srgb());
+                assert!(!t.layer_format().has_srgb_suffix());
             }
             let t = LayerTarget::for_target(f, D::VIEW_FORMATS, U::RENDER_ATTACHMENT | COPY);
             assert_eq!(t, LayerTarget::Intermediate { target: f, twin });
@@ -2397,5 +2212,88 @@ mod handback_tests {
         .join()
         .unwrap();
         assert_eq!(drops.load(Ordering::SeqCst), 2);
+    }
+}
+
+#[cfg(test)]
+mod retire_tests {
+    use super::*;
+
+    fn presenter(tx: SyncSender<PresentJob>, handle: JoinHandle<()>) -> Presenter {
+        Presenter {
+            tx: Some(tx),
+            busy: Arc::new(AtomicBool::new(false)),
+            retry: Arc::new(AtomicBool::new(false)),
+            presented: Arc::new(AtomicU64::new(0)),
+            handle: Some(handle),
+            source: None,
+            handback: HandBack::new(),
+        }
+    }
+
+    #[test]
+    fn surface_set_closes_all_then_joins_before_any_slot_drops() {
+        struct SlotProbe {
+            presenter: Option<Presenter>,
+            stopped: Arc<AtomicU64>,
+        }
+        impl Drop for SlotProbe {
+            fn drop(&mut self) {
+                assert_eq!(self.stopped.load(Ordering::Acquire), 2);
+            }
+        }
+        let stopped = Arc::new(AtomicU64::new(0));
+        let (tx1, rx1) = sync_channel::<PresentJob>(1);
+        let (tx2, rx2) = sync_channel::<PresentJob>(1);
+        let (done, wait) = sync_channel(1);
+        let n = stopped.clone();
+        let first = std::thread::spawn(move || {
+            assert!(rx1.recv().is_err());
+            // Joining the first presenter before closing the second
+            // would time out and detach this thread.
+            wait.recv().unwrap();
+            n.fetch_add(1, Ordering::Release);
+        });
+        let n = stopped.clone();
+        let second = std::thread::spawn(move || {
+            assert!(rx2.recv().is_err());
+            n.fetch_add(1, Ordering::Release);
+            done.send(()).unwrap();
+        });
+        let mut slots = [
+            None,
+            Some(presenter(tx1, first)),
+            Some(presenter(tx2, second)),
+        ]
+        .map(|presenter| SlotProbe {
+            presenter,
+            stopped: stopped.clone(),
+        });
+        assert!(retire_presenters(&mut slots, |s| s.presenter.as_mut()));
+        for p in slots.iter().filter_map(|s| s.presenter.as_ref()) {
+            assert!(p.tx.is_none() && p.handle.is_none());
+        }
+        drop(slots);
+    }
+
+    #[test]
+    fn timed_out_presenter_is_detached_only_once() {
+        let (tx, rx) = sync_channel::<PresentJob>(1);
+        let (finish, wait) = sync_channel(1);
+        let (done, finished) = sync_channel(1);
+        let mut p = presenter(
+            tx,
+            std::thread::spawn(move || {
+                assert!(rx.recv().is_err());
+                wait.recv().unwrap();
+                done.send(()).unwrap();
+            }),
+        );
+        p.tx = None;
+        assert!(!p.join(std::time::Duration::ZERO));
+        assert!(p.handle.is_none());
+        drop(p);
+        finish.send(()).unwrap();
+        finished.recv().unwrap();
     }
 }

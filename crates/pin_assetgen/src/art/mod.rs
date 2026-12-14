@@ -17,6 +17,7 @@
 pub mod cabinet;
 pub mod layout;
 pub mod png;
+pub(crate) mod poster;
 
 use crate::TableMeta;
 use crate::fonts::{BitmapFont, FONT_5X7, FONT_8X16, GLYPH_SPACING, blit_text};

@@ -290,9 +290,9 @@ fn nudges_are_bounded_and_never_tilt() {
         ..NudgeConfig::default()
     });
     assert_eq!(off.nudges, 0);
-    // The tilt switch closes no more often with nudges than without (the
-    // bob closes it once while settling after load, nudged or not).
-    assert_eq!(tilts, t_off);
+    // The bob starts in equilibrium under mounted gravity. Neither the
+    // idle control nor the bot's bounded nudges should trip the switch.
+    assert_eq!((tilts, t_off), (0, 0));
 }
 
 #[test]

@@ -642,6 +642,7 @@ fn req_view_006_render_thread_overlay_paints_only_while_open() {
     assert!(format!("{overlay:?}").contains("MenuOverlay"));
     let (w, h) = (320u32, 240u32);
     let tex = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("menu overlay test"),
         size: wgpu::Extent3d {
             width: w,

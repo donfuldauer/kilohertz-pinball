@@ -27,7 +27,7 @@ mod web_mixer;
 
 pub use ffi::{
     Engine, REGISTER_NULL_ENGINE, pwa_cmd_buffer, pwa_free, pwa_new, pwa_register, pwa_render,
-    pwa_stage, pwa_stat, pwa_submit, pwa_trigger,
+    pwa_stage, pwa_stat, pwa_submit, pwa_tracks, pwa_trigger,
 };
 pub use protocol::{
     At, CMD_BUFFER_BYTES, Command, NEXT_QUANTUM, OP_TRIGGER, PENDING_CAPACITY, RECORD_BYTES,

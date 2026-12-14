@@ -95,7 +95,7 @@ use pin_physics::ball::{
 };
 use pin_physics::ball_ext::register_all;
 use pin_physics::flipper::FlipperSet;
-use pin_physics::mech::{MechSet, MechSpec};
+use pin_physics::mech::{MechSet, MechSpec, TiltBob, TiltBobParams};
 use pin_physics::world::{
     ColliderHandle, CubicSpline, GuideCurve, LayerTransition, StaticShape, StaticWorld,
     StaticWorldBuilder, TransitionSet, Wireform, layers,
@@ -349,11 +349,77 @@ impl Simulation {
     }
 }
 
-/// The playfield wall height of the bundle's `layout.toml`, m.
-fn layout_wall_height(vfs: &Vfs) -> Result<f32, SimError> {
+/// Flight on a lower playfield stops against the transparent upper board.
+/// Apertures are the swept footprint of each incoming centre-position zone.
+/// Split the remaining pane into nonoverlapping rectangles once at load.
+#[derive(Clone, Copy)]
+struct Pane {
+    x0: f32,
+    y0: f32,
+    x1: f32,
+    y1: f32,
+}
+impl Pane {
+    fn cut(self, hole: Self, pieces: &mut Vec<Self>) {
+        let x0 = max_f32(self.x0, hole.x0);
+        let x1 = min_f32(self.x1, hole.x1);
+        let y0 = max_f32(self.y0, hole.y0);
+        let y1 = min_f32(self.y1, hole.y1);
+        if x0 >= x1 || y0 >= y1 {
+            pieces.push(self);
+            return;
+        }
+        pieces.extend(
+            [
+                Self { x1: x0, ..self },
+                Self { x0: x1, ..self },
+                Self {
+                    x0,
+                    x1,
+                    y1: y0,
+                    ..self
+                },
+                Self {
+                    x0,
+                    x1,
+                    y0: y1,
+                    ..self
+                },
+            ]
+            .into_iter()
+            .filter(|p| p.x0 < p.x1 && p.y0 < p.y1),
+        );
+    }
+    fn shape(self) -> StaticShape {
+        let lo = Vec3::new(self.x0, self.y0, -0.002);
+        let hi = Vec3::new(self.x1, self.y1, 0.0);
+        StaticShape::Cuboid {
+            center: (lo + hi) * 0.5,
+            half_extents: (hi - lo) * 0.5,
+            rotation: Quat::IDENTITY,
+        }
+    }
+}
+
+struct LayerGeometry {
+    guide_heights: [f32; 8],
+    ceilings: Vec<(u8, Pane)>,
+}
+
+/// Per-layer guide heights, m. A window layer leaves 2 mm between the
+/// highest end of a vertical guide and the underside of the upper field,
+/// matching the visible ribbon in pin_tablegen.
+fn layer_geometry(
+    vfs: &Vfs,
+    table: &LoadedTable,
+    cabinet: &CabinetGeometry,
+) -> Result<LayerGeometry, SimError> {
     const LAYOUT: &str = "layout.toml";
     if !vfs.exists(LAYOUT) {
-        return Ok(DEFAULT_WALL_HEIGHT_MM * 1.0e-3);
+        return Ok(LayerGeometry {
+            guide_heights: [DEFAULT_WALL_HEIGHT_MM * 1.0e-3; 8],
+            ceilings: Vec::new(),
+        });
     }
     let bytes = vfs.read(LAYOUT)?;
     let text = String::from_utf8(bytes).map_err(|e| build_err(format!("{LAYOUT}: {e}")))?;
@@ -365,7 +431,95 @@ fn layout_wall_height(vfs: &Vfs) -> Result<f32, SimError> {
             "{LAYOUT}: playfield.wall_height {h} must be positive"
         )));
     }
-    Ok(h * 1.0e-3)
+    let mut heights = [h; 8];
+    let mut ceilings = Vec::new();
+    for d in layout.decks.iter().filter(|d| d.window) {
+        if ceilings.len() >= 256 {
+            return Err(build_err(format!("{LAYOUT}: too many window panels")));
+        }
+        if !(1..=7).contains(&d.layer) || !d.z.is_finite() || d.z > -30.0 {
+            return Err(build_err(format!(
+                "{LAYOUT}: invalid window layer or depth"
+            )));
+        }
+        let pitch = playfield_attitude(cabinet).pitch_rad;
+        if !d.slope_y.is_finite() || f64::from(d.slope_y) >= -libm::tan(pitch) {
+            return Err(build_err(format!(
+                "{LAYOUT}: window slope must oppose the mounted pitch"
+            )));
+        }
+        let bounds = |k: usize| {
+            let values = d.outline.iter().map(|p| p[k]);
+            (
+                values.clone().fold(f32::INFINITY, min_f32),
+                values.fold(f32::NEG_INFINITY, max_f32),
+            )
+        };
+        let (x0, x1) = bounds(0);
+        let (y0, y1) = bounds(1);
+        if x1 - x0 < 30.0 || y1 - y0 < 30.0 || ![x0, x1, y0, y1].into_iter().all(f32::is_finite) {
+            return Err(build_err(format!("{LAYOUT}: invalid window corners")));
+        }
+        // Use the actual mount (leg extension changes gravity but not
+        // clearance inside the cabinet). The floor is affine, so its
+        // least available depth occurs at one of the four vertices.
+        let m = &cabinet.mount;
+        let mp = f64::from(m.pitch_deg).to_radians();
+        let mr = f64::from(m.roll_deg).to_radians();
+        for &[x, y] in &d.outline {
+            let z = d.z + d.slope_y * (y - y0);
+            let depth = f64::from(m.height)
+                + f64::from(x) * libm::sin(mr)
+                + f64::from(y) * libm::sin(mp)
+                + f64::from(z) * libm::cos(mp) * libm::cos(mr);
+            if !depth.is_finite() || depth < 20.0 {
+                return Err(build_err(format!(
+                    "{LAYOUT}: window backing would cross the cabinet bottom"
+                )));
+            }
+        }
+        let mut panes = vec![Pane {
+            x0: x0 * 0.001,
+            x1: x1 * 0.001,
+            y0: y0 * 0.001,
+            y1: y1 * 0.001,
+        }];
+        let radius = table
+            .manifest
+            .balls
+            .profiles
+            .iter()
+            .filter_map(|name| builtin_profile(name))
+            .map(|p| p.radius_m())
+            .fold(SENSOR_LIFT_M, max_f32);
+        for t in table
+            .transitions
+            .iter()
+            .filter(|t| t.from_layer == 0 && t.to_layer == d.layer)
+        {
+            let aperture = Pane {
+                x0: t.zone_min_m[0] - radius,
+                y0: t.zone_min_m[1] - radius,
+                x1: t.zone_max_m[0] + radius,
+                y1: t.zone_max_m[1] + radius,
+            };
+            let mut pieces = Vec::new();
+            for pane in panes {
+                pane.cut(aperture, &mut pieces);
+            }
+            if pieces.len() + ceilings.len() > 256 {
+                return Err(build_err(format!("{LAYOUT}: too many window openings")));
+            }
+            panes = pieces;
+        }
+        ceilings.extend(panes.into_iter().map(|p| (d.layer, p)));
+        let height = &mut heights[usize::from(d.layer)];
+        *height = pin_core::fmath::min_f32(*height, -d.z - 2.0);
+    }
+    Ok(LayerGeometry {
+        guide_heights: heights.map(|mm| mm * 1.0e-3),
+        ceilings,
+    })
 }
 
 /// The glass underside height of the bundle's optional `glass.toml`, m
@@ -670,7 +824,11 @@ impl Simulation {
         let table_hash = bundle_hash(vfs)?;
         let table = load_table(vfs)?;
         let scene = load_gltf(vfs, &table.manifest.meta.playfield_mesh)?;
-        let wall_height = layout_wall_height(vfs)?;
+        let cabinet_geom = cabinet_geometry(vfs)?;
+        let LayerGeometry {
+            guide_heights,
+            ceilings,
+        } = layer_geometry(vfs, &table, &cabinet_geom)?;
         let glass_m = glass_height_m(vfs)?;
         let mut bounds = Bounds::new();
 
@@ -739,7 +897,7 @@ impl Simulation {
             .map_err(|e| build_err(format!("spline {}: {e}", s.name)))?;
             match s.kind {
                 SplineKind::Guide => {
-                    let g = GuideCurve::new(spline, wall_height)
+                    let g = GuideCurve::new(spline, guide_heights[usize::from(s.layer)])
                         .map_err(|e| build_err(format!("guide {}: {e}", s.name)))?;
                     reject_backbox_overlap(backbox_mask, layers::layer_bit(s.layer), || {
                         format!("guide {:?}", s.name)
@@ -769,7 +927,7 @@ impl Simulation {
         // --- Solver: gravity first, then the 2.7 hooks. ---
         let defaults = PhysicsDefaults::builtin();
         let mut solver_cfg = BallSolverConfig::from_defaults(&defaults);
-        let attitude = playfield_attitude(&cabinet_geometry(vfs)?);
+        let attitude = playfield_attitude(&cabinet_geom);
         solver_cfg.gravity = attitude_gravity(attitude);
         solver_cfg.rolling_resistance = table.physics.rolling_resistance;
         solver_cfg.magnet_remanence_tau_s = table.physics.magnet_remanence_tau_ms * 1.0e-3;
@@ -982,6 +1140,13 @@ impl Simulation {
             }
         }
         let mut mechs = MechSet::new(&specs, &defaults).map_err(|e| build_err(format!("{e:?}")))?;
+        // Hang the bob at equilibrium in the mounted cabinet. Changing
+        // gravity on its first tick would swing a 120 mm rod by 13.6 mm
+        // at the standard pitch, already outside the 12 mm contact ring.
+        mechs.set_tilt_bob(TiltBob::new(TiltBobParams {
+            gravity: solver.config().gravity,
+            ..TiltBobParams::from_defaults(&defaults)
+        }));
         // Spinner pivots and axes come from the mech set (its own defaults).
         for (i, slot) in slots.iter_mut().enumerate() {
             if slot.source == SlotSource::Spinner {
@@ -993,6 +1158,46 @@ impl Simulation {
                     None => slot.source = SlotSource::Fixed,
                 }
             }
+        }
+        if let Some(motors) = pin_assets::validate::load_motors(vfs, &table).map_err(build_err)? {
+            for name in motors.indexed_targets.iter().flat_map(|t| &t.switches) {
+                if scene
+                    .meshes
+                    .iter()
+                    .any(|m| m.extras.switch.as_ref() == Some(name))
+                {
+                    return Err(build_err(format!(
+                        "motors.toml switch {name} also bound to a static sensor"
+                    )));
+                }
+            }
+            for (layer, position, height, radius) in motors
+                .discs
+                .iter()
+                .map(|d| (d.layer, d.position, 0.3, d.radius))
+                .chain(motors.indexed_targets.iter().map(|t| {
+                    (
+                        t.layer,
+                        t.position,
+                        t.height,
+                        t.width * core::f32::consts::FRAC_1_SQRT_2,
+                    )
+                }))
+            {
+                reject_backbox_overlap(backbox_mask, layers::layer_bit(layer), || {
+                    "motor assembly".to_owned()
+                })?;
+                let pivot = Vec3::from_array(position);
+                bounds.add((pivot - Vec3::new(radius, radius, 0.)) * 0.001);
+                bounds.add((pivot + Vec3::new(radius, radius, height)) * 0.001);
+            }
+            mechs
+                .install_motors(
+                    &motors,
+                    |name| table.ids.coil(name),
+                    |name| table.ids.switch(name),
+                )
+                .map_err(build_err)?;
         }
         // Eject scatter: one Pcg32 per mech derived from the sim seed (only
         // VUKs draw; the sim's own generator is untouched).
@@ -1043,6 +1248,12 @@ impl Simulation {
         for c in backbox {
             let h = builder.add_collider(c.shape, c.layer_mask, true);
             solver.set_collider_material(h, c.material);
+        }
+        for (layer, pane) in ceilings {
+            let mask = layers::layer_bit(layer);
+            reject_backbox_overlap(backbox_mask, mask, || format!("window layer {layer}"))?;
+            let handle = builder.add_collider(pane.shape(), mask, true);
+            solver.set_collider_material(handle, Material::Acrylic);
         }
         let mut world = builder.build();
         for &h in &disabled_at_load {

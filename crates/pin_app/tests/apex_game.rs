@@ -444,6 +444,7 @@ fn scripted_game() -> (i64, u64) {
     // (v2: the Powerball's own plunge may already have rolled into its lit
     // lane, a skill shot of its own; count from here.)
     let skills = g.p("skill_shot_count");
+    let third_plunge = g.scenes.len();
     g.launch();
     g.until_hit("shooter_lane", 500);
     let before = g.score();
@@ -481,11 +482,9 @@ fn scripted_game() -> (i64, u64) {
     assert_eq!(g.s.counters().balls_drained, 3);
     g.healthy();
 
-    // The scene sequence of the game (first occurrences, in order). #118 fix
-    // round 2: the Powerball's plunge now makes the left orbit (the lip at
-    // the orbit's mouth, layout.toml walls[25]) instead of rolling into its
-    // lit top lane, so the first skill shot is ball 3's lit lane, after the
-    // Firewall Save.
+    // A lit lane during the ceramic ball's plunge may have shown a
+    // skill shot already. Check the actual ball-three award after the
+    // firewall, and the first occurrence of every other scene.
     let order = [
         "scene_attract",
         "scene_score",
@@ -503,7 +502,12 @@ fn scripted_game() -> (i64, u64) {
         .iter()
         .map(|n| {
             let id = g.scene(n);
-            g.scenes.iter().position(|x| *x == id).expect(n)
+            let from = if *n == "scene_skill_shot" {
+                third_plunge
+            } else {
+                0
+            };
+            from + g.scenes[from..].iter().position(|x| *x == id).expect(n)
         })
         .collect();
     assert!(first.windows(2).all(|w| w[0] < w[1]), "{order:?} {first:?}");
@@ -549,6 +553,89 @@ fn lower_score_shows_game_over_without_entry() {
             g.step(7100);
             assert_eq!(g.p("game_state"), 0);
         }
+        g.healthy();
+    });
+}
+
+/// REQ-TBL-001, Appendix F.2. The attract chase is visible without a
+/// credit. Scoring sounds, return value, save and extra ball are all
+/// exercised through switch edges, including the one-per-game limits.
+#[test]
+fn lights_returns_and_shoot_again() {
+    on_big_stack(|| {
+        let mut g = Game::new();
+        let lamp = |s: &Simulation, name: &str| {
+            s.snapshot().lamps[s.ids().get(pin_assets::IdKind::Lamp, name).unwrap() as usize]
+        };
+        g.step(1);
+        assert_eq!(lamp(&g.s, "arrow_left_orbit"), 1.0);
+        assert_eq!(lamp(&g.s, "arrow_right_orbit"), 0.0);
+        g.step(180);
+        assert_eq!(lamp(&g.s, "arrow_left_orbit"), 0.0);
+        assert_eq!(lamp(&g.s, "arrow_right_orbit"), 1.0);
+        g.press("start");
+        g.wait_served(1);
+        for attempt in 0..2 {
+            g.press("shooter_lane");
+            g.press("magnet_eddy");
+            g.press("magnet_opto");
+            g.put(mm(257.0, 120.0), [0.0, -0.5, 0.0]);
+            for _ in 0..1000 {
+                g.step(1);
+                if g.s.balls_in_play() == 0 {
+                    break;
+                }
+            }
+            g.step(5);
+            if attempt == 0 {
+                assert_eq!(g.last_scene(), g.scene("scene_ball_saved"));
+                g.wait_served(1);
+            } else {
+                assert_eq!(g.last_scene(), g.scene("scene_bonus"));
+                g.wait_served(2);
+            }
+        }
+        let since = hits(&g.s);
+        let start = g.score();
+        g.s.set_switch("left_inlane", true).unwrap();
+        g.step(1);
+        assert_eq!(g.score() - start, 5100);
+        assert!(!g.s.last_commands().sounds.is_empty());
+        assert_eq!(lamp(&g.s, "flash_ramp"), 1.0);
+        g.s.release_switch("left_inlane").unwrap();
+        g.step(100);
+        assert_eq!(lamp(&g.s, "flash_ramp"), 0.0);
+
+        for sw in ["drop_1_sw", "drop_2_sw", "drop_3_sw"] {
+            g.s.set_switch(sw, true).unwrap();
+            g.step(2);
+        }
+        assert_eq!(lamp(&g.s, "arrow_scoop"), 1.0);
+        g.press("lock_scoop_sw");
+        assert_eq!(g.last_scene(), g.scene("scene_extra_ball"));
+        assert_eq!(lamp(&g.s, "arrow_scoop"), 0.0);
+        g.press("lock_scoop_sw");
+        assert_eq!(
+            g.scenes
+                .iter()
+                .filter(|&&v| v == g.scene("scene_extra_ball"))
+                .count(),
+            1
+        );
+        g.drain(&since);
+        for _ in 0..2 {
+            g.wait_served(3);
+            let since = hits(&g.s);
+            g.drain(&since);
+        }
+        g.step(2100);
+        assert_eq!(g.p("game_state"), 2);
+        let digit = g.s.persist(persist_key(&g.s, "match_digit"));
+        assert!((0..=9).contains(&digit));
+        assert_eq!(
+            g.s.persist(persist_key(&g.s, "replays")),
+            i64::from(g.score() / 10 % 10 == digit)
+        );
         g.healthy();
     });
 }

@@ -533,7 +533,9 @@ fn run() -> pin_testmain::Outcome {
     println!("[device_loss_window] playfield-only scenario ok");
 
     // e. #232: presenter-thread windows (D19).
-    presenter_thread_windows(&video, &mut pump);
+    presenter_thread_windows(&video, &mut pump, false);
+    // #405: repeat the full recovery checks without waiting at destroy.
+    presenter_thread_windows(&video, &mut pump, true);
     // f. #232: the debug presenter and GPU frame timing.
     debug_presenter_gpu_timing(&video, &mut pump);
     println!("[device_loss_window] ok");
@@ -570,7 +572,12 @@ fn assert_guards_held(guards: &[WindowGuard], what: &str) {
 /// the render thread hands `SECONDARY_HANDOFFS` frames to the
 /// presenter-thread surfaces again; every window is still held by a surface;
 /// shutdown releases every guard and destroys every window.
-fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::EventPump) {
+fn presenter_thread_windows(
+    video: &sdl3::VideoSubsystem,
+    pump: &mut sdl3::EventPump,
+    unpolled: bool,
+) {
+    let held = Arc::new(std::sync::atomic::AtomicU8::new(0));
     let tag = "[device_loss_window/presenter_thread]";
     let mk = |title: &str, x: i32, w: u32, h: u32| {
         let mut win = video
@@ -619,6 +626,7 @@ fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Event
         }),
         table: Some(Arc::new(visuals)),
         force_device_loss: Some(flag.clone()),
+        force_loss_unpolled: unpolled.then(|| held.clone()),
         ..RenderConfig::default()
     };
     let threads = spawn_threads(cfg).expect("spawn");
@@ -703,6 +711,14 @@ fn presenter_thread_windows(video: &sdl3::VideoSubsystem, pump: &mut sdl3::Event
     // thread's surface and the presenter threads' surfaces), every window is
     // destroyed after the last guard.
     threads.shutdown().expect("shutdown");
+    if unpolled {
+        assert_eq!(
+            held.load(Ordering::Acquire),
+            2,
+            "each forced loss must block before detection"
+        );
+        println!("{tag} pending callbacks held at both losses");
+    }
     let after: Vec<usize> = guards.iter().map(WindowGuard::strong_count).collect();
     assert_eq!(
         after, baseline,

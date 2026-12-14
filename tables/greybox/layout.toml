@@ -37,19 +37,22 @@ material = "wood"
 points = [[0.0, 330.0], [152.0, 172.0]]
 material = "wood"
 
+# Split the right return at y = 334. The outer 31 mm between the tip
+# and the shooter wall is an outlane. Inside, the guide rejoins the old
+# slope at x = 439 so the approach to the flipper is unchanged.
 [[walls]]
-points = [[470.0, 330.0], [362.0, 172.0]]
+points = [[439.0, 334.0], [439.0, 284.648], [362.0, 172.0]]
 material = "wood"
 
-# Drain funnel below the flippers into the trough. The right wall meets the
-# cabinet bottom at x = 335 (Gate A1 fix): no pocket beside trough_2 below
-# its lower end; the trough switches cover the whole funnel bottom.
+# Drain funnel. The right floor collects the outlane below the flipper
+# and meets the cabinet bottom at x = 325. A ball at rest in that corner
+# has its centre near (319.5, 13.5), inside trough_2 (289, 20), r = 36.
 [[walls]]
 points = [[157.0, 150.0], [215.0, 10.0]]
 material = "wood"
 
 [[walls]]
-points = [[357.0, 150.0], [335.0, 0.0]]
+points = [[470.0, 140.0], [325.0, 0.0]]
 material = "wood"
 
 # Orbit: from the left side up and around the top (switches orbit_entry,

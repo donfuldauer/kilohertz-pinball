@@ -2,7 +2,7 @@
 """Release packaging for Kilohertz Pinball (PLAN 7.2).
 
 Builds one platform package: the engine executable (renamed
-``kilohertz-pinball[.exe]``), the four tables as deterministic ``.pinbundle``
+``kilohertz-pinball[.exe]``), all shipped tables as deterministic ``.pinbundle``
 zip archives in ``tables/`` beside the executable, the licences, the README,
 ``docs/HUMAN_ACCEPTANCE.md`` (when present) and, for Windows only, the DOF
 bridge in ``dof_bridge/`` marked "unverified on hardware" (D33).
@@ -101,8 +101,9 @@ MACOS = "universal-apple-darwin"
 MACOS_ARCHES = ("aarch64-apple-darwin", "x86_64-apple-darwin")
 
 # The four shipped tables, in packaging order, and the ones with a Wasm port (6.3).
-TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab")
-PORTED = frozenset(("apex_circuit", "sky_deck", "feature_lab"))
+GENERATIONS = ("penny_fair", "bell_garden", "solar_relay", "night_post", "deep_current")
+TABLES = ("greybox", "apex_circuit", "sky_deck", "feature_lab") + GENERATIONS
+PORTED = frozenset(TABLES) - {"greybox"}
 REQUIRED_BUNDLE_FILES = ("table.toml", "rules.lua")
 
 APP_NAME = "Kilohertz Pinball.app"
@@ -502,6 +503,14 @@ def build_exe(target, tmp):
     return exe
 
 
+def table_builder(name):
+    """Resolve only shipped tables. Both native and browser releases use this list."""
+    if name not in TABLES:
+        raise PackagingError(f"Unknown table: {name}")
+    base = Path("tables/generations") if name in GENERATIONS else Path("tables")
+    return base / name / "build.sh"
+
+
 def build_bundles(tmp):
     """Runs every table's build.sh into ``tmp/bundles/<name>``."""
     shell = "sh"
@@ -511,10 +520,11 @@ def build_bundles(tmp):
             raise PackagingError("bash: not found on PATH (Git for Windows provides it)")
     out = tmp / "bundles"
     for name in TABLES:
-        script = REPO / "tables" / name / "build.sh"
+        relative = table_builder(name)
+        script = REPO / relative
         if not script.is_file():
             raise PackagingError(f"{script}: table build script is missing")
-        run([shell, f"tables/{name}/build.sh", (out / name).as_posix()])
+        run([shell, relative.as_posix(), (out / name).as_posix()])
     return out
 
 

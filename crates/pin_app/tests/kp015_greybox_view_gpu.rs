@@ -73,7 +73,7 @@ fn before(c: &ValidatedTable, v: &TableVisuals) -> (TableVisuals, usize) {
         .iter()
         .filter(|m| !m.positions.is_empty() && m.indices.len() >= 3)
         .collect();
-    assert_eq!(drawn.len(), b.meshes.len());
+    support::check_greybox_apron(&b, drawn.len());
     let mut changed = 0;
     for (m, vm) in drawn.iter().zip(&mut b.meshes) {
         let Some(g) = m.material.and_then(|i| c.scene.materials.get(i)) else {
