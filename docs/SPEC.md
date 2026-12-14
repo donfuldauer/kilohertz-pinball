@@ -880,7 +880,9 @@ Appendix F the table-design and visual rules these requirements point to.
   card independently and table changes. A table without prints remains playable.
 - **REQ-VIEW-005** Moving cabinet parts follow the inputs: the flipper buttons press in with the
   flipper switches, the plunger rod pulls back and releases with the launch input or analog
-  plunger, and the start and action buttons light and press.
+  plunger, and the start and action buttons light and press. On a stock lockdown bar
+  the action cap moves down into its fixed bezel along cabinet −Z and returns on release.
+  The start button retains its front-panel travel.
 
 ### 7.2 Cameras (`CAM`)
 
@@ -933,7 +935,10 @@ Appendix F the table-design and visual rules these requirements point to.
   levelers and leg brackets, lockdown bar, side rails, playfield glass, coin door with coin slots
   and lit buttons, start button, flipper buttons on both sides, action button, plunger with knob,
   rod and housing, backbox with its hinge/bracket, translite frame and speaker panel with two
-  speaker grilles and the score-display window.
+  speaker grilles and the score-display window. Where the generated preset includes
+  an action button, seat its bezel on top of the lockdown bar, midway between the
+  bar's front and rear edges. The face points up (cabinet +Z). Preserve explicit
+  custom placements, authored cabinet models and period cabinets without this control.
 - **REQ-CAB-002** Art on every visible surface, generated from the table's theme (title, palette,
   motif; Subphase 4.6 placeholder kit): cabinet side art (both sides), front art, backbox side
   art, inside art blades on the cabinet walls above the playfield, apron with score and
@@ -1868,7 +1873,10 @@ requires opening the images and playing the game.
    seats and room fixtures remain distinguishable without obscuring the machine. Check
    the side rails, lockdown bar, plunger housing and leg attachments from Full Machine
    and the appropriate side view. Look for seams, depth and highlights consistent with
-   the construction of the actual part.
+   the construction of the actual part. From above and from the side, compare the
+   stock action button at rest, held and released. Check for one top-facing cap, a
+   stationary bezel, downward travel and illumination, a clear view of the apron
+   cards and no duplicate front-facing cap.
 3. In Close Playfield, trace the left ramp to the diverter. With the bridge open,
    follow the route to the raised deck and its return funnel. With the bridge closed,
    identify the rollback route. Distinguish the bat rubber, sling cover and posts, guide

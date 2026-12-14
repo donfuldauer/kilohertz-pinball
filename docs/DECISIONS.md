@@ -18767,3 +18767,21 @@ would lose the showcase view. Adding a global brightness or screen-coverage targ
 would reward some themes and camera angles without demonstrating readable play.
 Retain automatic geometry and image checks as prerequisites. Record the separate
 visual findings and any missing hardware evidence before owner sign-off.
+
+## 2026-12-14 — Put the stock action button on top of the lockdown bar (#472)
+
+**Decision.** The owner specified an upward-facing action button. Apply that
+mount in the shared native and browser presentation for generated cabinets with
+the preset control position. Keep the lateral position and center the bezel on
+the bar's depth at its top surface. Press the cap downward while the bezel stays
+seated. The same control and travel apply at every quality level.
+
+**Rationale.** In the baseline player view the red cap projected toward the player
+below the bar's top edge. A hand resting on the bar should press from above.
+Inspect its face in Close Playfield and its travel in a three-quarter view.
+The start button and plunger still operate on the front face.
+
+**Alternatives.** Reinterpreting every authored control coordinate or rotating
+every matching GLB node would move custom controls. Preserve those placements,
+existing cabinet data, input mappings and the ordinary action switch (D11).
+Keep the control absent on period models that omit it.
