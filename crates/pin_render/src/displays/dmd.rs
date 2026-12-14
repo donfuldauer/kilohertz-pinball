@@ -431,6 +431,14 @@ impl DmdFrame {
             };
             match &layer.kind {
                 LayerKind::Text(t) => {
+                    // A minimum-scale glyph can still exceed the requested
+                    // width. Clip the final raster to the anchored layer.
+                    let [l, _, r, _] = box_px(layer.w * fw, 0.0);
+                    let (x0, _, x1, _) = c.cells([l, 0.0, r, fh]);
+                    if x0 >= x1 {
+                        continue;
+                    }
+                    c.set_clip([x0, 0, x1, i64::from(h)]);
                     let text = expand_text_with(t, scores, persist);
                     c.text(
                         &text,
@@ -444,6 +452,7 @@ impl DmdFrame {
                         (fw * layer.w.min(1.0)).round() as u32,
                         fonts,
                     );
+                    c.clip = full;
                 }
                 LayerKind::Rect => {
                     let (x0, y0, x1, y1) = c.cells(box_px(layer.w * fw, layer.h * fh));

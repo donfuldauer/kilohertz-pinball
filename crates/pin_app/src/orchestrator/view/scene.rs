@@ -1335,12 +1335,12 @@ impl TableRenderer {
                             .map(|i| (i, cabinet_draws[i].uv))
                     },
                 );
-                if let Some(translite) = &b.translite
+                if b.translite.is_some()
                     && let Some(scene) = &visuals.parts.backbox
                 {
                     b.bind_scene(BackboxDraw::new(
                         ctx,
-                        translite.texture.texture().format(),
+                        pin_render::displays::DISPLAY_TEXTURE_FORMAT,
                         scene,
                     ));
                 }
