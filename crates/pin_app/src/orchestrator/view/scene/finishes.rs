@@ -14,6 +14,7 @@ enum Print {
     Bumper,
     Wing,
     Bat,
+    Rim,
     Target,
     Stud,
     Post,
@@ -117,8 +118,22 @@ impl Finishes {
             "chrome" if name.starts_with("visual:") || name.ends_with(".ring") => Print::Rail,
             _ => return,
         };
-        let Some(uvs) = project(&m.positions, print) else {
+        let Some(mut uvs) = project(&m.positions, print) else {
             return;
+        };
+        // The raised lip of the tyre wraps 2.3 mm over the cap, so it
+        // remains visible looking directly down. Only the regular 76 mm
+        // lower bats use this mould. Keep curved and short profiles intact.
+        let print = if print == Print::Bat
+            && matches!(
+                name,
+                "visual:flipper:lower_left" | "visual:flipper:lower_right"
+            )
+            && regular_bat(&m.positions, &mut uvs)
+        {
+            Print::Rim
+        } else {
+            print
         };
         if matches!(print, Print::Stud | Print::Rail) {
             p.base_color = [0.89, 0.92, 0.99, 1.0];
@@ -236,6 +251,26 @@ impl Finishes {
                     [197, 24, 14]
                 }
             }
+            Print::Rim => {
+                let u = (x + 1.) * 46.75 - 11.;
+                let t = u.clamp(0., 76.);
+                let d = 11. - 4.5 * t / 76. - (u - t).hypot(y * 11.);
+                if d < 0.45 {
+                    [120, 16, 18]
+                } else if d < 1.2 {
+                    [249, 74, 43]
+                } else if d < 2.3 {
+                    [190, 21, 17]
+                } else if d < 2.8 {
+                    [147, 119, 108]
+                } else if d < 3.3 {
+                    [255, 255, 252]
+                } else if (10.0..58.0).contains(&u) && b < 0.075 {
+                    [208, 197, 178]
+                } else {
+                    IVORY
+                }
+            }
             Print::Bat => {
                 // Quiet ivory moulding with a narrow, debossed centre rib.
                 // Avoid another bright striped patch over the inlane art.
@@ -275,6 +310,38 @@ impl Finishes {
             }
         }
     }
+}
+
+// A projected straight capsule spans pivot radius + length + tip
+// radius. Orient the wider end at u = 0 regardless of bat handedness.
+fn regular_bat(points: &[[f32; 3]], uvs: &mut [[f32; 2]]) -> bool {
+    let Some((a, b)) = uvs
+        .iter()
+        .position(|p| p[0] == 0.)
+        .zip(uvs.iter().position(|p| p[0] == 1.))
+    else {
+        return false;
+    };
+    let length = (points[a][0] - points[b][0]).hypot(points[a][1] - points[b][1]);
+    if (length - 0.0935).abs() > 0.0003 {
+        return false;
+    }
+    let ends = uvs.iter().fold([0.0_f32; 2], |mut e, [u, v]| {
+        if !(0.17..=0.83).contains(u) {
+            let i = usize::from(*u > 0.5);
+            e[i] = e[i].max((v - 0.5).abs());
+        }
+        e
+    });
+    if (ends[0] - ends[1]).abs() < 0.10 {
+        return false;
+    }
+    if ends[0] < ends[1] {
+        for uv in uvs {
+            uv[0] = 1. - uv[0];
+        }
+    }
+    true
 }
 
 /// Planar projection in the part's own frame. Determine a bat or

@@ -167,3 +167,91 @@ impl Kit {
         }
     }
 }
+
+impl Kit {
+    pub(super) fn threshold(&mut self) {
+        // Two pressed channels and a flush leading rebate. The wires rise
+        // out of this sheet; keep the intervening contact area clear.
+        for x in [161., 189.] {
+            for (dx, w, c) in [(-1., 2., BLACK), (1., 0.8, IVORY)] {
+                let a = x + dx;
+                self.face(
+                    c,
+                    &[
+                        [a, 534., 0.2],
+                        [a + w, 534., 0.2],
+                        [a + w, 649., 0.2],
+                        [a, 649., 0.2],
+                    ],
+                );
+            }
+            for y in [529., 653.] {
+                let cap: [Point; 8] = std::array::from_fn(|i| {
+                    let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                    [x + c * 2.4, y + s * 2.4, 0.23]
+                });
+                self.face(BLACK, &cap);
+                self.face(
+                    STEEL,
+                    &[
+                        [x - 1.8, y - 0.45, 0.25],
+                        [x + 1.8, y - 0.45, 0.25],
+                        [x + 1.8, y + 0.45, 0.25],
+                        [x - 1.8, y + 0.45, 0.25],
+                    ],
+                );
+            }
+        }
+        self.face(
+            STEEL,
+            &[
+                [155.5, 525., 0.11],
+                [194.5, 525., 0.11],
+                [194.5, 526.8, 0.24],
+                [155.5, 526.8, 0.24],
+            ],
+        );
+    }
+    pub(super) fn guard(&mut self) {
+        // The closed loop shield is 100 mm high. Its sealed interior
+        // carries an inset scriptless wing panel and two countersunk
+        // fasteners. Stay inside the polygon clear of the orbit.
+        let wing = [
+            [74., 663.],
+            [87., 716.],
+            [91., 732.],
+            [58., 749.],
+            [61., 714.],
+            [67., 678.],
+        ];
+        self.slab(BLACK, 96., 4., &wing);
+        self.slab(STEEL, 100., 1., &wing);
+        self.slab(
+            PAINT,
+            101.,
+            1.,
+            &[
+                [74., 672.],
+                [88., 730.],
+                [61., 744.],
+                [64., 714.],
+                [69., 680.],
+            ],
+        );
+        self.face(
+            BLACK,
+            &[[74., 684., 102.1], [85., 725., 102.1], [69., 734., 102.1]],
+        );
+        for (x, y) in [(75., 701.), (79., 722.)] {
+            self.stud(x, y, 102.2);
+        }
+        for (a, b) in [
+            ([73.54, 658.23], [111.5, 724.]),
+            ([111.5, 724.], [55.70, 752.34]),
+        ] {
+            for (z, c, r) in [(35., STEEL, 1.6), (89., PAINT, 2.2), (98., STEEL, 2.)] {
+                self.rod(c, r, [a[0], a[1], z], [b[0], b[1], z]);
+            }
+        }
+    }
+}

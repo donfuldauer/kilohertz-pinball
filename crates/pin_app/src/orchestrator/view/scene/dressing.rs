@@ -75,6 +75,26 @@ pub(super) fn append(
                 m.clearcoat_roughness = 0.23;
                 m.roughness = 0.21;
             }
+            // Folded sheet at the mouth is the original collision deck,
+            // down to its 0.1 mm height. Do not bridge the exit below it.
+            if !table.materials.iter().any(|m| m.id == "wood")
+                && let Some(lane) = out
+                    .iter_mut()
+                    .find(|m| m.name == "decks[0]" && !m.is_textured() && !m.transparent)
+            {
+                let p = &mut lane.material;
+                p.base_color = [0.56, 0.62, 0.69, 1.];
+                p.metallic = 0.76;
+                p.roughness = 0.31;
+                kit.threshold();
+            }
+            if !table.materials.iter().any(|m| m.id == "wood_painted")
+                && out
+                    .iter()
+                    .any(|m| m.name == "visual:walls[14]" && m.positions.len() == 28)
+            {
+                kit.guard();
+            }
             kit.jet();
         }
         Model::Lab => kit.robot(),
@@ -396,7 +416,17 @@ impl Kit {
                         [edge, a, base(za) + 2.],
                         [edge, b, base(zb) + 2.],
                     );
-                    self.rod(IVORY, 1.6, [edge, a, za - 2.], [edge, b, zb - 2.]);
+                    let outer = edge + sign * 5.;
+                    self.face(
+                        PAINT,
+                        &[
+                            [edge, a, za - 2.],
+                            [outer, a, za - 3.],
+                            [outer, b, zb - 3.],
+                            [edge, b, zb - 2.],
+                        ],
+                    );
+                    self.rod(IVORY, 1.8, [outer, a, za - 3.], [outer, b, zb - 3.]);
                 }
                 self.rod(STEEL, 2.5, [edge, 900., 69.], [edge, 925., 62.]);
             }
@@ -431,10 +461,28 @@ mod tests {
             (manifest!("sky_deck"), 0.514, 0.122),
             (manifest!("feature_lab"), 0.584, 0.112),
         ] {
-            let mut m = Vec::new();
+            // Exercise the entire eight-insert budget, including the
+            // ceiling for untrusted additional insert nodes.
+            let mut insert = Kit::new([1.; 3]).parts.into_iter().next().unwrap();
+            insert.name = "inserts[0]".into();
+            insert.lamp = Some(0);
+            insert.positions = (0..48)
+                .map(|i| {
+                    let (s, c) = (i as f32 * std::f32::consts::TAU / 48.).sin_cos();
+                    [0.175 + c * 0.008, 0.464 + s * 0.008, 0.0001]
+                })
+                .collect();
+            let mut m = vec![insert.clone(); 9];
+            insert.lamp = None;
+            insert.name = "decks[0]".into();
+            m.push(insert.clone());
+            insert.name = "visual:walls[14]".into();
+            insert.positions.truncate(28);
+            m.push(insert);
             append(&table, &mut m, |name| {
                 table.lamps.iter().position(|l| l.id == name)
             });
+            let m = m.split_off(11);
             let lamp = m[AMBER].lamp.expect("marquee follows the existing GI lamp");
             assert_eq!(
                 table.lamps[lamp].kind,
