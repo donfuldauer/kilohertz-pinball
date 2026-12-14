@@ -3094,6 +3094,52 @@ mod tests {
             assert!(mean(&shaded, W / 2, H / 2) < mean(&bare, W / 2, H / 2));
         }
 
+        /// REQ-CAM-005, REQ-WEB-015. Pan by exactly one shutter's worth of
+        /// travel. A tracked ball stays sharp, while cutting to the same view
+        /// keeps the ball's full untracked streak.
+        #[test]
+        fn req_web_015_tracking_preserves_shutter_history_until_a_cut() {
+            let Some(ctx) = ctx() else { return };
+            let mut r = renderer(ctx, &visuals(false), false);
+            let m = r.room_from_table();
+            let camera = |x| {
+                PbrCamera::look_at(
+                    transform_point(&m, [x, 0.535, 0.3135]),
+                    transform_point(&m, [x, 0.535, 0.0135]),
+                    transform_dir(&m, [0., 1., 0.]),
+                    40f32.to_radians(),
+                    W as f32 / H as f32,
+                    0.01,
+                    10.,
+                )
+            };
+            let dx = 0.02;
+            let velocity = dx / r.post.config().motion_blur.shutter_s;
+            let mut snap = FrameStateSnapshot::default();
+            snap.push_ball(pin_core::snapshot::BallState {
+                position_m: [0.26, 0.535, 0.0135],
+                velocity_m_s: [velocity, 0., 0.],
+                ..Default::default()
+            });
+            let draw = |r: &mut TableRenderer| {
+                let view = r.post.output_view().clone();
+                let mut encoder = ctx.device().create_command_encoder(&Default::default());
+                r.encode_playfield(ctx.queue(), &mut encoder, &view, &snap);
+                ctx.queue().submit([encoder.finish()]);
+                r.post.stats().max_blur_px
+            };
+            r.set_camera(camera(0.26 - dx));
+            let untracked = draw(&mut r);
+            assert!(untracked > 5.);
+            r.advance_camera(camera(0.26));
+            assert_eq!(draw(&mut r), 0.);
+            r.set_camera(camera(0.26 + dx));
+            assert!((draw(&mut r) - untracked).abs() < 0.01);
+            r.resize(W + 30, H + 20).unwrap();
+            r.advance_camera(camera(0.26 + 2. * dx));
+            assert!(draw(&mut r) > 5.);
+        }
+
         /// REQ-VIS-005. Matched geometry, camera, lights and chrome. Only
         /// the albedo or emissive texture changes between each exposure.
         #[test]
