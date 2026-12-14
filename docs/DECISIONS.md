@@ -18873,3 +18873,24 @@ let the author specify the route independently of the list of stocked balls.
 Widening every opening to fit every ball changes the proven Deep Current
 return shot at tick 5400. Explicit layer restrictions preserve that shot and
 avoid changing solver rules or adding per-tick work.
+
+## 2026-12-14 — Preserve moving ball definition under glass (#491)
+
+**Decision.** Transparent passes preserve opaque depth and ball tags in HDR
+alpha when motion coverage is active. Ordinary RGBA passes keep their
+existing alpha blend. Medium and High use a 1/500 s shutter with 8 and 16
+samples respectively. Low still disables motion blur. Manual post settings
+and the 1/120 s library default are unchanged.
+
+**Rationale.** Once the cover glass stopped erasing the motion tags, the
+long exposure spread bright reflections across the ball's contact shadow.
+At 3 m/s a 1/500 s exposure spans 6 mm of a 27 mm ball. In Deep Current
+Follow Close at 1080p, tick 1217, projected travel fell from 12.35 to 2.96
+pixels. The ratio of linear light on the receiver with and without the
+ball fell from 1.049 to 0.708 on Medium and from 1.018 to 0.654 on High.
+The ball silhouette and the darker surface beneath it remain distinct.
+
+**Alternatives.** At 1/240 s the same Medium view still spread the
+highlight over 6.17 pixels and left less than 20% contact contrast. A darker
+playfield would also affect stationary scenes. Disabling blur would lose
+the cue from relative camera and ball motion.
