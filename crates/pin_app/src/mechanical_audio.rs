@@ -9,6 +9,7 @@ struct Bat {
     x: f32,
     energized: bool,
     moved: bool,
+    speed: f32,
 }
 
 /// One observer per loaded table. No allocation on the tick path.
@@ -64,9 +65,15 @@ impl Pickup {
                 if f.angle_rad.abs() > 0.045 {
                     bat.moved = true;
                 } else if bat.moved && !bat.energized && f.angle_rad.abs() < 0.015 {
-                    emit(Cue([2, pan(bat.x), 201, tick as u8]));
+                    // Sample the incident speed, before the stop reverses
+                    // angular velocity. A feathered return makes less noise.
+                    let force = (bat.speed * 7.) as u8;
+                    if force > 0 {
+                        emit(Cue([2, pan(bat.x), force, tick as u8]));
+                    }
                     bat.moved = false;
                 }
+                bat.speed = f.angular_velocity_rad_s.abs();
             }
         }
         // A solver boundary can report more than one contact at the same

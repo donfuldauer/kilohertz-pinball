@@ -22,12 +22,12 @@ impl Cue {
 // Steel armature, spring return, wood, rubber, steel, pop mechanism.
 // Body mode Hz, overtone Hz, decay time in ms, attack texture, amplitude.
 const IMPACT: [[f32; 5]; 6] = [
-    [322., 1672., 17., 0.95, 0.36],
-    [472., 2500., 12., 0.83, 0.24],
-    [279., 835., 18., 0.46, 0.29],
-    [364., 976., 10., 0.31, 0.28],
-    [943., 3170., 20., 0.69, 0.23],
-    [212., 1380., 23., 0.89, 0.38],
+    [166., 721., 5.2, 1.17, 0.39],
+    [197., 987., 4.1, 1.08, 0.26],
+    [228., 659., 6.2, 0.61, 0.35],
+    [281., 827., 4.8, 0.46, 0.33],
+    [584., 2851., 7.6, 0.96, 0.29],
+    [153., 693., 6.4, 1.08, 0.41],
 ];
 
 /// A damped mode excited once. The two-sample recurrence avoids filtering
@@ -74,6 +74,8 @@ struct Tap {
     fade: f32,
     noise: u32,
     prev: f32,
+    box_low: f32,
+    cut: f32,
     delay: u32,
     remaining: u32,
 }
@@ -82,21 +84,26 @@ impl Tap {
     fn strike(Cue([kind, pan, power, seed]): Cue, rate: f32) -> Self {
         let [a, b, ms, grit, gain] = IMPACT[usize::from(kind) - 1];
         let force = f32::from(power) / 255.;
-        let pitch = 0.94 + f32::from(seed) * 0.00036 + 0.03 * force;
+        // Shift coupling with the mounting side and contact speed. Only
+        // the broadband texture varies with the tick, never the pitch.
+        let side = f32::from(pan) / 255.;
+        let pitch = 0.87 + 0.16 * side + 0.09 * force;
         Self {
             modes: [
                 Mode::strike(a * pitch, ms, rate),
                 Mode::strike(b * pitch, ms * 0.5, rate),
             ],
-            pan: f32::from(pan) / 255.,
+            pan: side,
             gain: gain * force,
             noise: u32::from(seed) + 1,
             prev: 0.,
+            box_low: 0.,
+            cut: ((9000. + b * 2.) / rate).min(0.8),
             grit,
-            fade: libm::expf(-370. / rate),
+            fade: libm::expf(-270. / rate),
             // Secondary linkage clack after the armature pulls in.
             delay: if matches!(kind, 1 | 2 | 6) {
-                (0.006 * rate) as u32
+                ((0.012 - force * 0.005 + side * 0.002) * rate) as u32
             } else {
                 0
             },
@@ -108,15 +115,16 @@ impl Tap {
         if self.delay > 0 {
             self.delay -= 1;
             if self.delay == 0 {
-                self.grit += 0.48;
+                self.grit += 0.71;
             }
         }
         let r = grain(&mut self.noise);
         let edge = r - self.prev;
-        self.prev += 0.44 * edge;
-        let value = 0.7 * self.modes[0].sample()
-            + 0.39 * self.modes[1].sample()
-            + self.grit * (0.66 * self.prev + 0.31 * edge);
+        self.prev += self.cut * edge;
+        self.box_low += self.cut * 0.24 * (self.prev - self.box_low);
+        let value = 0.59 * self.modes[0].sample()
+            + 0.22 * self.modes[1].sample()
+            + self.grit * (0.99 * self.prev + 0.68 * self.box_low + 0.14 * edge);
         self.grit *= self.fade;
         self.gain * value
     }

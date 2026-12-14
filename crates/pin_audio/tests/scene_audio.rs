@@ -365,3 +365,34 @@ fn rolling_sustains_releases_and_expires_without_updates() {
         }
     }
 }
+
+#[test]
+fn bat_linkage_impulse_leaves_room_for_the_next_hit() {
+    use pin_audio::mechanics::Cue as Motion;
+    // Keep the stereo linkage transient short enough that pairs of
+    // adjacent cabinet clicks cannot become sustained pitched notes.
+    for kind in [1, 2] {
+        for pan in [0, 80, 155, 255] {
+            for power in [60, 200, 255] {
+                let (mut tx, rx) = trigger_ring(8);
+                let mut mixer = Mixer::new(
+                    MixerConfig {
+                        sample_rate: 48_000,
+                        ..Default::default()
+                    },
+                    rx,
+                );
+                assert!(tx.send_mechanical(Motion([kind, pan, power, 211])));
+                let mut pcm = [0.; 40 * 96];
+                mixer.render(&mut pcm);
+                let energy = |s: &[f32]| s.iter().map(|v| v * v).sum::<f32>();
+                let attack = energy(&pcm[..10 * 96]);
+                let ring = energy(&pcm[24 * 96..34 * 96]);
+                assert!(
+                    attack > 0.001 && ring < attack * 0.01,
+                    "{kind} {pan} {power}: {attack}, {ring}"
+                );
+            }
+        }
+    }
+}
