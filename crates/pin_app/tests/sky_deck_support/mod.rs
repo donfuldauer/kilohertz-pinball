@@ -21,12 +21,13 @@ pub fn sky_deck_src() -> PathBuf {
 /// file of `display/` (as `tables/sky_deck/build.sh` does; `pin_sim` reads
 /// `wall_height` from `layout.toml` and the glass underside from
 /// `glass.toml`).
-pub const COPIED: [&str; 5] = [
+pub const COPIED: [&str; 6] = [
     "rules.lua",
     "backglass.toml",
     "layout.toml",
     "glass.toml",
     "cabinet.toml",
+    "action.toml",
 ];
 
 fn parse_hex(c: &str) -> [u8; 3] {

@@ -138,6 +138,9 @@ pub fn build_table_dir(table: Table, out: &Path) -> Result<(), String> {
             ] {
                 copy(&src.join(f), &out.join(f))?;
             }
+            if table == Table::SkyDeck {
+                copy(&src.join("action.toml"), &out.join("action.toml"))?;
+            }
             let mut scenes: Vec<PathBuf> = std::fs::read_dir(src.join("display"))
                 .map_err(|e| format!("display: {e}"))?
                 .filter_map(Result::ok)

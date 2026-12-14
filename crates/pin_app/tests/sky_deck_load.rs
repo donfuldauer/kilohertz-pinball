@@ -341,6 +341,7 @@ fn build_sh_output_matches_the_helper_bundle() {
         "rules.wasm",
         "layout.toml",
         "glass.toml",
+        "action.toml",
         "backglass.toml",
         "display/scene_score.toml",
         "display/scene_night_overdrive.toml",

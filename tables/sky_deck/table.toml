@@ -1129,3 +1129,12 @@ kind = "wireform"
 style = "wireform"
 bind = "splines:ramp_wire"
 overrides = { tube_radius = 1.25 }
+
+# An unpositioned output drives the front action cap via action.toml.
+# This is not a playfield light or an extra shot indicator.
+[[lamps]]
+id = "action_ready"
+number = 55
+kind = "insert"
+response = "led"
+color = "#ffd250"

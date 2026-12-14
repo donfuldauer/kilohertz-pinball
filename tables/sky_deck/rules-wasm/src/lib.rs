@@ -108,6 +108,7 @@ struct Ids {
     diverter: Option<u16>,
     lamp_od: Option<u16>,
     lamp_bridge: Option<u16>,
+    action_ready: Option<u16>,
     fx_callout_mode_start: Option<u16>,
     fx_callout_mode_complete: Option<u16>,
     fx_callout_high_score: Option<u16>,
@@ -191,6 +192,7 @@ impl Ids {
         diverter: None,
         lamp_od: None,
         lamp_bridge: None,
+        action_ready: None,
         fx_callout_mode_start: None,
         fx_callout_mode_complete: None,
         fx_callout_high_score: None,
@@ -387,6 +389,7 @@ impl SkyDeck {
         i.prof_steel = pin::id_of(Kind::Profile, "standard_steel");
         i.prof_glo = pin::id_of(Kind::Profile, "uv_globall");
         i.diverter = pin::id_of(Kind::Diverter, "bridge_diverter");
+        i.action_ready = pin::lamp("action_ready");
         i.lamp_od = pin::lamp("overdrive_lamp");
         i.lamp_bridge = pin::lamp("bridge_lamp");
         i.fx_callout_mode_start = pin::sound("callout_mode_start");
@@ -434,6 +437,19 @@ impl SkyDeck {
         i.k_ready = p("overdrive_ready");
     }
 
+    fn action_light(&self) {
+        let power = if self.state != GAME || self.od_active {
+            0.0
+        } else if self.od_ready {
+            if self.ticks / 200 % 2 == 0 { 1.0 } else { 0.25 }
+        } else if self.bridge_until < 0 {
+            0.6
+        } else {
+            0.0
+        };
+        pin::set_lamp(id(self.ids.action_ready), power);
+    }
+
     fn lights(&self) {
         let i = self.ids;
         let phase = (self.ticks / 200) % 4;
@@ -473,6 +489,7 @@ impl SkyDeck {
             i.lamp_od,
             (demo && phase == 0) || self.od_ready || self.od_active,
         );
+        self.action_light();
     }
 
     /// Lua `add` (voided while tilted).
@@ -510,6 +527,7 @@ impl SkyDeck {
         pin::hold_coil(id(self.ids.coil_bridge), false);
         pin::set_lamp(id(self.ids.lamp_bridge), 0.0);
         pin::persist_set(id(self.ids.k_bridge), 0);
+        self.action_light();
     }
 
     /// Lua `open_bridge`.
@@ -519,6 +537,7 @@ impl SkyDeck {
         pin::hold_coil(id(self.ids.coil_bridge), true);
         pin::set_lamp(id(self.ids.lamp_bridge), 1.0);
         pin::persist_set(id(self.ids.k_bridge), 1);
+        self.action_light();
     }
 
     /// Lua `set_ready(on)`.
@@ -544,6 +563,7 @@ impl SkyDeck {
             return;
         }
         self.od_active = false;
+        self.action_light();
         pin::play_sound(id(self.ids.fx_callout_mode_complete), 1.0);
         pin::set_gi_tint(1.0, 1.0, 1.0, 1.0);
         pin::set_lamp(id(self.ids.lamp_od), 0.0);
@@ -554,6 +574,7 @@ impl SkyDeck {
     fn start_overdrive(&mut self) {
         self.set_ready(false);
         self.od_active = true;
+        self.action_light();
         self.save_until = 0;
         self.skill_until = -1;
         pin::play_sound(id(self.ids.fx_callout_mode_start), 1.0);
@@ -590,6 +611,7 @@ impl SkyDeck {
     fn check_armed(&mut self) {
         if self.newton_hit && self.drops_done && !self.od_used && !self.od_active {
             self.set_ready(true);
+            self.action_light();
         }
     }
 
@@ -629,6 +651,7 @@ impl SkyDeck {
         self.set_ready(false);
         self.save_until = -1;
         self.skill_until = -1;
+        self.action_light();
         if self.tilted {
             self.bonus = 0;
         }
@@ -666,6 +689,7 @@ impl SkyDeck {
             return;
         }
         self.state = OVER;
+        self.action_light();
         self.ball = 0;
         self.games += 1;
         let digit = (self.ticks + 7 * self.games) % 10;
