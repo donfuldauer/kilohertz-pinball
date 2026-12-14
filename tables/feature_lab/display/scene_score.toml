@@ -1,9 +1,17 @@
-# The score view (5.3): player scores, ball and credits. Shown whenever no
-# other scene is active.
 schema_version = 1
+hardware = "dmd"
 duration_ms = 0
 background = "#000000"
 
 [[layers]]
 kind = "score"
 color = "#ffffff"
+
+[[audio]]
+sound = "music_theme"
+track = 0
+gain = 0.58
+looped = true
+persistent = true
+interrupt = false
+fade_ms = 240

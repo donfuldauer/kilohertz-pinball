@@ -6,7 +6,7 @@
 # `pin_tablegen build` generates the bundle: layout.toml -> playfield.glb,
 # backbox_layout.toml -> backbox.glb + backbox_colliders.glb (with the VUK
 # eject aimed), both merged into one table.toml; the rules, backglass,
-# layout, glass and display scenes are copied and pin_assetgen's placeholder
+# layout, glass, cabinet and display scenes are copied and pin_assetgen's placeholder
 # kit (title = the table's meta.name, "Feature Lab") is written. Then
 # pin_tablegen validate checks the clearances of every declared ball.
 set -eu
