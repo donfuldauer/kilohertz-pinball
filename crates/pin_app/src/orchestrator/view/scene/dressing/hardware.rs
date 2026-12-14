@@ -83,7 +83,16 @@ impl Kit {
         }
         // A fine rolled edge with exposed rubber below. It moves only
         // with the fixed cover, independent of the active kicker.
-        self.rod(STEEL, 1.6, point(-47., -9., 39.4), point(47., -9., 39.4));
+        self.rod(STEEL, 2.35, point(-47., -9., 39.4), point(47., -9., 39.4));
+        self.face(
+            IVORY,
+            &[
+                point(-47., -16., 39.2),
+                point(47., -16., 39.2),
+                point(47., -12., 39.2),
+                point(-47., -12., 39.2),
+            ],
+        );
     }
 
     fn turbine(&mut self, x: f32, y: f32) {

@@ -55,6 +55,32 @@ impl Finishes {
             p.clearcoat_roughness = 0.28;
             return;
         }
+        // Give the generated GI lens a polished rolled shoulder. It
+        // retains its real lamp channel and original footprint. No
+        // additive sprite, light, draw call, or opaque marker.
+        if material == "lamp_lens"
+            && m.name.starts_with("visual:lamp:gi_")
+            && m.positions.len() == 37
+            && m.lamp.is_some()
+            && m.base_color_image.is_none()
+            && m.emissive_image.is_none()
+        {
+            let centre = |axis: usize| {
+                let (lo, hi) = m
+                    .positions
+                    .iter()
+                    .fold((f32::MAX, f32::MIN), |(lo, hi), p| {
+                        (lo.min(p[axis]), hi.max(p[axis]))
+                    });
+                (lo + hi) * 0.5
+            };
+            let (x, y) = (centre(0), centre(1));
+            for (pos, n) in m.positions.iter().zip(&mut m.normals) {
+                *n = super::normalize([pos[0] - x, pos[1] - y, 0.004]);
+            }
+            p.clearcoat = 0.64;
+            p.clearcoat_roughness = 0.16;
+        }
         if m.base_color_image.is_some() || m.emissive_image.is_some() || m.lamp.is_some() {
             return;
         }
@@ -292,9 +318,9 @@ impl Finishes {
                 }
             }
             Print::Stud => {
-                if r2 > 0.86 || (r2 < 0.53 && a.min(b) < 0.12) {
+                if r2 > 0.86 || (0.53..0.69).contains(&r2) || (r2 < 0.38 && a.min(b) < 0.13) {
                     INK
-                } else if y < -0.35 {
+                } else if (x + 0.35 * y).abs() < 0.22 || (r2 > 0.69 && y < 0.) {
                     IVORY
                 } else {
                     SILVER
