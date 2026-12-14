@@ -2084,7 +2084,7 @@ impl PbrRenderer {
             });
         }
         if coverage {
-            for &(index, tag) in &self.motion_draws {
+            for (index, tag) in self.motion_draws.drain(..) {
                 if let Some(draw) = self.draw_data.get_mut(index) {
                     draw.emission[3] = tag;
                 }

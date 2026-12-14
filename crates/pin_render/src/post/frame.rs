@@ -201,7 +201,7 @@ impl FrameRenderer {
         let probes = self.step(ctx, frame, balls)?;
         let ldr = self.post.read_ldr(ctx)?;
         let mut hdr = super::readback::read_hdr_layer(ctx, self.pbr.hdr_texture(), 0)?;
-        if !self.pbr.motion_draws().is_empty() {
+        if self.post.config().motion_blur.enabled && !balls.is_empty() {
             // The post shader consumes signed ball tags and occluder
             // depths in the attachment's alpha lane. The scene is opaque
             // after composition. Restore its alpha on the host copy only.

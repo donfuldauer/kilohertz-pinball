@@ -528,7 +528,7 @@ impl PostChain {
     /// geometry by (draw index, ball index in PostFrame). Multiple draws
     /// may belong to the same ball. This repurposes the intermediate HDR
     /// alpha lane for visibility only, with no extra attachments or samples.
-    /// Pass an empty iterator to restore plain RGBA images.
+    /// The next main PBR encode and post pass consume these tags.
     pub fn set_motion_draws(
         &mut self,
         pbr: &mut crate::pbr::PbrRenderer,
@@ -630,7 +630,9 @@ impl PostChain {
             center_radius: [0.0; 4],
             disp: [0.0; 4],
         }; MAX_BLUR_BALLS];
+        let coverage = core::mem::take(&mut self.coverage);
         let mut n = 0usize;
+        let mut moving = 0u32;
         let mut longest = 0.0f32;
         if mb.enabled && mb.shutter_s.is_finite() && mb.shutter_s > 0.0 {
             let max_len = if mb.max_length_px.is_finite() {
@@ -650,29 +652,27 @@ impl PostChain {
                     d = [d[0] * s, d[1] * s];
                 }
                 let len = len.min(max_len);
-                if len < 1e-3 {
-                    continue;
+                // Tags encode the original ball index. Keep projected depth
+                // even for stationary balls, which may occlude a moving one.
+                if len >= 1e-3 {
+                    longest = longest.max(len);
+                    moving += 1;
+                    n = index + 1;
                 }
-                longest = longest.max(len);
                 let depth =
                     super::project_px(frame.camera, ball.position, w, h).map_or(0.0, |(_, z)| z);
-                balls[n] = BlurBall {
+                balls[index] = BlurBall {
                     center_radius: [m.center_px[0], m.center_px[1], m.radius_px, depth],
                     disp: [
                         d[0],
                         d[1],
-                        if self.coverage {
-                            motion_tag(index)
-                        } else {
-                            0.0
-                        },
+                        if coverage { motion_tag(index) } else { 0.0 },
                         0.0,
                     ],
                 };
-                n += 1;
             }
         }
-        self.stats.blurred_balls = n as u32;
+        self.stats.blurred_balls = moving;
         self.stats.max_blur_px = longest;
         let exposure = if cfg.exposure.is_finite() {
             cfg.exposure.max(0.0)
