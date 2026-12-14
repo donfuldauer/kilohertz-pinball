@@ -399,6 +399,27 @@ the front edge, at a height of 44 mm, inclined with the playfield. Leave
 the area behind the lower flippers clear. Small floors shrink the mounts
 proportionally. The assembly has no physics or switch geometry.
 
+### Clearance at the flipper pivots
+
+For a custom table, leave room for the bat, rubber and guide trim throughout
+the full stroke. Check the resting and raised bat from the side as well as
+from the player’s position. Keep the guide face aligned with its collider
+where the ball can touch it.
+
+Several stock layouts extend a drain divider to the centre of the flipper
+shaft. When loading those layouts, the renderer ends each visible divider
+17 or 20.4 mm short of the pivot and caps its height at 32 mm. On Sky Deck
+it trims 3.5 mm from the lower end of the right inlane guide. These cuts
+leave the bat free to rotate. The collider continues into the heel where
+a rolling 27 mm ball cannot reach the guide face. The renderer retains the
+original contact line and fits the steel edge to the shorter face.
+
+This fitting applies to the generated plain wall meshes at the stock
+pivots on Grey Box, Apex Circuit, Feature Lab, Sky Deck, Bell Garden,
+Solar Relay, Night Post and Deep Current. Use your own table ID when
+adapting a stock layout. The engine does not automatically calculate
+new clearances for custom bat profiles or guides.
+
 ## Sound and video scenes
 
 Use a short movie, an audio recording or a generated chime you have the rights to use.
