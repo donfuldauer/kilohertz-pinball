@@ -1,0 +1,60 @@
+# Parts kit I (issue #104, KP-024) spec-test layout: open and closed walls,
+# steel and rubber posts of several radii, one lane and one insert. The
+# base table (table.toml) binds a 35 mm height to walls[3] and posts[2].
+schema_version = 1
+
+[playfield]
+width = 514.0
+length = 1070.0
+wall_height = 28.0
+
+# walls[0]: an open inner wall the ramp tests cross in plan view.
+[[walls]]
+points = [[120.0, 500.0], [120.0, 800.0]]
+material = "wood"
+
+# walls[1]: a closed plastic triangle.
+[[walls]]
+points = [[300.0, 500.0], [360.0, 520.0], [330.0, 580.0]]
+closed = true
+material = "plastic"
+
+# walls[2]: the outer border (open on the apron side).
+[[walls]]
+points = [[0.0, 0.0], [0.0, 1070.0], [514.0, 1070.0], [514.0, 0.0]]
+material = "wood"
+
+# walls[3]: a short open wall, 35 mm tall through a bound [[parts]] entry.
+[[walls]]
+points = [[400.0, 150.0], [430.0, 200.0], [440.0, 260.0]]
+material = "wood"
+
+[[posts]]
+position = [120.0, 300.0]
+radius = 5.0
+rubber = true
+
+[[posts]]
+position = [400.0, 400.0]
+radius = 12.5
+
+# posts[2]: 35 mm tall through a bound [[parts]] entry.
+[[posts]]
+position = [250.0, 850.0]
+radius = 8.0
+rubber = true
+
+[[posts]]
+position = [200.0, 200.0]
+radius = 3.0
+
+[[lanes]]
+kind = "inlane"
+points = [[40.0, 320.0], [60.0, 180.0]]
+width = 32.0
+
+[[inserts]]
+lamp = "overdrive_ready"
+position = [257.0, 240.0]
+shape = "circle"
+size = 18.0

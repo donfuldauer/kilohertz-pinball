@@ -23,9 +23,9 @@ use super::{
 };
 use crate::layout::{
     CliError, GENERATED_HEADER, GENERATED_PREFIX, GeneratedTable, LOCK_FILE, PLAYFIELD_FILE,
-    TABLE_FILE, generate, parse_layout,
+    TABLE_FILE, generate_with_art, parse_layout,
 };
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;
 use std::path::{Path, PathBuf};
 
@@ -156,6 +156,23 @@ pub fn backbox_table_toml(table: &TableManifest) -> Result<String, String> {
     ))
 }
 
+/// Layout generation refreshes all tablegen transitions. Append the
+/// backbox transitions once, after the playfield has consumed its entrance
+/// mech. Match the historical layout-then-backbox manifest order.
+pub(crate) fn merged_table_toml(
+    playfield: &GeneratedTable,
+    backbox: &GeneratedBackbox,
+) -> Result<String, String> {
+    let mut table = playfield.table.clone();
+    table
+        .layer_transitions
+        .extend(backbox.layer_transitions.iter().cloned());
+    aim_backbox_vuk(&mut table, &backbox.frame)?;
+    let text = backbox_table_toml(&table)?;
+    TableManifest::from_toml_str(&text).map_err(|e| format!("table.toml: {e}"))?;
+    Ok(text)
+}
+
 /// Writes `playfield.glb`, `backbox.glb`, `backbox_colliders.glb` and
 /// `table.toml` (`table_toml`, written once) into `dir` (created if
 /// needed).
@@ -187,9 +204,8 @@ pub fn write_bundle_with_backbox(
         (BACKBOX_COLLIDERS_FILE, backbox.colliders_glb.as_slice()),
         (TABLE_FILE, table_toml.as_bytes()),
     ];
-    let result = write_staged(&files, dir);
-    drop(lock); // releases the lock
-    result
+    // The file guard releases the lock on return.
+    write_staged(&files, dir)
 }
 
 fn write_staged(files: &[(&str, &[u8])], dir: &Path) -> std::io::Result<()> {
@@ -269,7 +285,9 @@ fn is_plain_name(name: &str) -> bool {
 /// warnings, sorted.
 ///
 /// The placeholder kit's title is the base table's `meta.name`, its
-/// palette the table's `meta.palette`, its seed 0.
+/// palette the table's `meta.palette`, its seed 0. The playfield glb maps
+/// the playfield art ([`crate::layout::generate_with_art`]) and the kit draws
+/// that art from the layout (`pin_assetgen::generate_kit_for_layout`).
 ///
 /// # Errors
 /// A message naming the step and the file or element that failed; also
@@ -297,16 +315,15 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         parse_layout(&read_source(src, "layout.toml")?).map_err(|e| format!("layout.toml: {e}"))?;
     let base = TableManifest::from_toml_str(&read_source(src, TABLE_FILE)?)
         .map_err(|e| format!("table.toml: {e}"))?;
-    let playfield = generate(&layout, &base).map_err(|e| format!("pin_tablegen: {e}"))?;
-    let mut warnings: Vec<String> = playfield.warnings.iter().map(|w| w.to_string()).collect();
-
+    // Resolve the entrance before building the playfield. The VUK on
+    // layer zero shares its exact mech definition with the simulator.
     let bb = parse_backbox_layout(&read_source(src, BACKBOX_LAYOUT_FILE)?)
         .map_err(|e| format!("{BACKBOX_LAYOUT_FILE}: {e}"))?;
-    let backbox =
-        generate_backbox(&bb.backbox, &playfield.table).map_err(|e| format!("backbox: {e}"))?;
-    let mut table = backbox.table.clone();
-    aim_backbox_vuk(&mut table, &backbox.frame)?;
-    let text = backbox_table_toml(&table)?;
+    let backbox = generate_backbox(&bb.backbox, &base).map_err(|e| format!("backbox: {e}"))?;
+    let playfield =
+        generate_with_art(&layout, &backbox.table).map_err(|e| format!("pin_tablegen: {e}"))?;
+    let mut warnings: Vec<String> = playfield.warnings.iter().map(|w| w.to_string()).collect();
+    let text = merged_table_toml(&playfield, &backbox)?;
     let palette = base
         .meta
         .palette
@@ -314,6 +331,15 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         .map(|c| parse_hex(c))
         .collect::<Result<Vec<_>, _>>()?;
     let mut copied: Vec<String> = COPIED.iter().map(|s| (*s).to_owned()).collect();
+    // Older bundles without a cabinet use the engine default. Keep the
+    // regular-file check below for an explicitly supplied preset.
+    if src
+        .join("cabinet.toml")
+        .try_exists()
+        .map_err(|e| format!("cabinet.toml: {e}"))?
+    {
+        copied.push("cabinet.toml".to_owned());
+    }
     copied.extend(scene_files(src)?);
 
     write_bundle_with_backbox(&playfield, &backbox, &text, out_dir)
@@ -339,7 +365,8 @@ pub fn build_from(src: &Path, out_dir: &Path) -> Result<Vec<String>, String> {
         palette,
         seed: 0,
     };
-    generate_kit(&meta, out_dir).map_err(|e| format!("pin_assetgen: {e}"))?;
+    generate_kit_for_layout(&meta, &layout, &base, out_dir)
+        .map_err(|e| format!("pin_assetgen: {e}"))?;
     warnings.sort();
     Ok(warnings)
 }

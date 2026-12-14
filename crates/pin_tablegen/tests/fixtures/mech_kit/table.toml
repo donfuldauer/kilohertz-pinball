@@ -1,0 +1,245 @@
+# Parts kit II (issue #106, KP-025) spec-test base table, written by the
+# Independent Tester from the brief: the Parts kit I fixture (a copy of the
+# pin_assets Appendix A example bundle's references, a guide, a rollover,
+# a straight and a curved flipper) plus one `[[mechs]]` entry of every
+# MechKind (two VUKs: a scoop and a saucer), several with angle and size
+# overrides, and one `[[magnets]]` entry. Mechs stand clear of the layout's
+# walls, posts and lanes.
+schema_version = 1
+
+[meta]
+id = "mech_kit"
+name = "Mech Kit"
+author = "Reference"
+version = "1.0.0"
+script_entry = "rules.lua"
+playfield_mesh = "playfield.glb"
+pitch_deg = 6.5
+players_max = 4
+palette = ["#0b1d3a", "#f2a900", "#e63946"]
+
+[balls]
+profiles = ["standard_steel"]
+
+[cabinet_switches]
+left_flipper = 1
+right_flipper = 2
+left_upper = 3
+right_upper = 4
+action = 5
+start = 6
+launch = 7
+tilt = 8
+
+[[switches]]
+id = "right_orbit_opto"
+number = 24
+kind = "opto"
+layer = 0
+position = [410.0, 720.0, 0.0]
+radius = 12.0
+
+[[switches]]
+id = "lower_left_eos"
+number = 25
+kind = "eos"
+
+[[switches]]
+id = "bumper_1_ring"
+number = 26
+kind = "ring"
+
+[[switches]]
+id = "ramp_entry_opto"
+number = 27
+kind = "opto"
+
+[[switches]]
+id = "ramp_made_opto"
+number = 28
+kind = "opto"
+
+[[switches]]
+id = "lower_right_eos"
+number = 29
+kind = "eos"
+
+[[switches]]
+id = "rollover_a"
+number = 30
+kind = "rollover"
+layer = 0
+position = [300.0, 420.0, 0.0]
+radius = 10.0
+
+[[coils]]
+id = "left_flipper_coil"
+number = 1
+kind = "flipper"
+
+[[coils]]
+id = "bumper_1_coil"
+number = 2
+kind = "bumper"
+
+[[coils]]
+id = "right_flipper_coil"
+number = 3
+kind = "flipper"
+
+[[lamps]]
+id = "overdrive_ready"
+number = 40
+kind = "insert"
+color = "#ff7a00"
+response = "led"
+
+[[lamps]]
+id = "backglass_logo"
+number = 41
+kind = "flasher"
+
+[[flippers]]
+id = "lower_left"
+coil = "left_flipper_coil"
+eos_switch = "lower_left_eos"
+collision_layer = 0
+base_position = [180.0, 120.0, 0.0]
+surface_normal = [0.0, 0.0, 1.0]
+rest_angle_deg = -30.0
+sweep_angle_deg = 50.0
+eos_angle_fraction = 0.92
+shape = { type = "StraightCapsule", length = 76.0, base_radius = 11.0, tip_radius = 6.5 }
+staging = { type = "DedicatedButton", input = "left_flipper" }
+
+[[flippers]]
+id = "lower_right"
+coil = "right_flipper_coil"
+eos_switch = "lower_right_eos"
+collision_layer = 0
+base_position = [362.0, 120.0, 0.0]
+surface_normal = [0.0, 0.0, 1.0]
+rest_angle_deg = 210.0
+sweep_angle_deg = -50.0
+eos_angle_fraction = 0.92
+shape = { type = "CurvedBanana", length = 70.0, arc_radius = 120.0, arc_sweep_deg = 20.0, tube_radius = 9.0 }
+staging = { type = "DedicatedButton", input = "right_flipper" }
+
+[[splines]]
+id = "guide_a"
+kind = "guide"
+layer = 0
+points = [[180.0, 620.0, 0.0], [220.0, 660.0, 0.0], [270.0, 680.0, 0.0], [320.0, 690.0, 0.0]]
+
+[[mechs]]
+id = "bumper_1"
+kind = "bumper"
+coil = "bumper_1_coil"
+switch = "bumper_1_ring"
+position = [260.0, 950.0, 0.0]
+
+# mechs[1]: a slingshot turned 30 degrees, longer than the default.
+[[mechs]]
+id = "sling_1"
+kind = "sling"
+position = [215.0, 330.0, 0.0]
+angle_deg = 30.0
+length = 90.0
+
+# mechs[2]: a kickback on the left, kicking up the table (default angle).
+[[mechs]]
+id = "kickback_1"
+kind = "kickback"
+position = [40.0, 450.0, 0.0]
+
+# mechs[3]: a drop target facing 200 degrees, taller than the default.
+[[mechs]]
+id = "drop_1"
+kind = "drop_target"
+position = [450.0, 600.0, 0.0]
+angle_deg = 200.0
+height = 36.0
+
+# mechs[4]: a spinner across the right lane.
+[[mechs]]
+id = "spinner_1"
+kind = "spinner"
+position = [430.0, 850.0, 0.0]
+angle_deg = 135.0
+
+# mechs[5]: the plunger in the shooter lane.
+[[mechs]]
+id = "plunger_1"
+kind = "plunger"
+position = [492.0, 50.0, 0.0]
+angle_deg = 90.0
+
+# mechs[6]: a one-way gate.
+[[mechs]]
+id = "gate_1"
+kind = "gate"
+position = [470.0, 980.0, 0.0]
+angle_deg = 270.0
+
+# mechs[7]: a diverter.
+[[mechs]]
+id = "diverter_1"
+kind = "diverter"
+position = [80.0, 900.0, 0.0]
+angle_deg = 45.0
+
+# mechs[8]: a captive Newton ball.
+[[mechs]]
+id = "newton_1"
+kind = "newton_ball"
+position = [350.0, 280.0, 0.0]
+angle_deg = 90.0
+length = 50.0
+
+# mechs[9]: a scoop (VUK) with a 15 mm capture radius.
+[[mechs]]
+id = "scoop_1"
+kind = "vuk"
+position = [150.0, 1000.0, 0.0]
+radius = 15.0
+
+# mechs[10]: a saucer (VUK, default 12 mm capture radius).
+[[mechs]]
+id = "saucer_1"
+kind = "vuk"
+position = [360.0, 1000.0, 0.0]
+angle_deg = 270.0
+
+[[magnets]]
+id = "hold_magnet"
+number = 1
+position = [240.0, 560.0, 0.0]
+k_coil = 2.0e-6
+d_min = 8.0
+range = 60.0
+tau_ms = 60.0
+
+[[sounds]]
+id = "sfx_bumper"
+file = "audio/bumper.ogg"
+bus = "sfx"
+
+[[scenes]]
+id = "scene_powerball_mania"
+file = "display/powerball_mania.toml"
+
+[[modes]]
+id = "powerball_mania"
+start_scene = "scene_powerball_mania"
+
+[[parts]]
+id = "tall_wall"
+kind = "wall"
+bind = "walls[3]"
+overrides = { height = 35.0 }
+
+[[parts]]
+id = "tall_post"
+kind = "post"
+bind = "posts[2]"
+overrides = { height = 35.0 }

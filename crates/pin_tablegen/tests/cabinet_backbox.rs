@@ -62,7 +62,7 @@ impl Face {
         };
         Face {
             y0: f64::from(bb.front_y),
-            zb: g.floor_height_mm(f64::from(bb.front_y), f64::from(bb.bottom_z)),
+            zb: g.floor_height_mm(0.0, f64::from(bb.front_y), f64::from(bb.bottom_z)),
             s,
             c,
         }
@@ -544,7 +544,7 @@ fn req_cab_001_hinge_bounds() {
         let scene = load(&generate(&g).glb);
         let ps = verts(&scene, "cabinet.backbox.hinge");
         let (lo, hi) = extent(&ps);
-        let rwt = g.floor_height_mm(f64::from(g.body.length), f64::from(g.body.rear_height));
+        let rwt = g.floor_height_mm(0.0, f64::from(g.body.length), f64::from(g.body.rear_height));
         let hw = f64::from(bb.width) / 2.0;
         assert!(lo[0] >= -hw - 1e-3 && hi[0] <= hw + 1e-3);
         assert!(lo[1] >= f64::from(bb.front_y) - 1e-3);
@@ -581,8 +581,12 @@ fn blade_edges(g: &CabinetGeometry, y: f64) -> (f64, f64) {
     let w_top = fh + (rh - fh) * y / f64::from(b.length);
     let pitch = libm::tan(f64::from(m.pitch_deg).to_radians());
     (
-        g.floor_height_mm(y, f64::from(m.height) + (y - f64::from(m.inset)) * pitch),
-        g.floor_height_mm(y, w_top - 2.0 * f64::from(b.glass_channel.width)),
+        g.floor_height_mm(
+            0.0,
+            y,
+            f64::from(m.height) + (y - f64::from(m.inset)) * pitch,
+        ),
+        g.floor_height_mm(0.0, y, w_top - 2.0 * f64::from(b.glass_channel.width)),
     )
 }
 

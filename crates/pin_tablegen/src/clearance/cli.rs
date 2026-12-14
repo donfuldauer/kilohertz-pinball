@@ -1,8 +1,13 @@
 //! `pin_tablegen validate <bundle>`: loads a bundle and runs the clearance
-//! validator.
+//! validator and the parts kit's visual rules (`crate::parts`). Every visual
+//! rule fails the bundle, the REQ-VIS-006 pass-through rule included (a
+//! ramp, wireform or deck that does not clear a drawn layer-0 wall it passes
+//! over by one ball diameter; DECISIONS.md "#279 — `pin_tablegen validate`
+//! enforces REQ-VIS-006").
 
 use super::{ClearanceReport, validate_bundle};
 use crate::layout::CliError;
+use crate::parts::VisualReport;
 use pin_assets::{AssetError, Vfs};
 use std::path::Path;
 
@@ -10,14 +15,20 @@ use std::path::Path;
 pub const VALIDATE_USAGE: &str = "usage: pin_tablegen validate <bundle_dir_or_.pinbundle>";
 
 /// Runs `pin_tablegen validate` with `args` (the arguments after
-/// `validate`). On success (the bundle loads and every declared ball fits)
-/// returns a summary line followed by one `warning: ...` line per
-/// clearance warning.
+/// `validate`). On success (the bundle loads, every declared ball fits and
+/// every covered collider is drawn where it is, `crate::parts`) returns a
+/// summary line followed by one `warning: ...` line per clearance warning.
+/// Every visual rule of `crate::parts` is enforced: an undrawn collider, a
+/// collider/visual mismatch or a drawn pass-through (REQ-VIS-006: a ramp,
+/// wireform or deck below wall top + one ball diameter over a layer-0 wall)
+/// fails the bundle.
 ///
 /// # Errors
 /// [`CliError::Usage`] (exit code 2) for bad arguments;
-/// [`CliError::Failed`] (exit code 1) listing every load error or
-/// clearance error, one `file: path: message` per line.
+/// [`CliError::Failed`] (exit code 1) listing every load error, clearance
+/// error or visual error (merged, sorted by file and path), one
+/// `file: path: message` per line; a pass-through error names the ramp,
+/// wireform or deck and the wall.
 pub fn run_validate_cli(args: &[String]) -> Result<String, CliError> {
     let (mut out, warnings) = validate_cli_output(args)?;
     for w in warnings {
@@ -61,18 +72,31 @@ pub fn validate_cli_output(args: &[String]) -> Result<(String, Vec<String>), Cli
     };
     let vfs = Vfs::open(path).map_err(fail)?;
     let report = validate_bundle(&vfs).map_err(fail)?;
-    summarize(path, report)
+    let visuals = crate::parts::validate_bundle(&vfs).map_err(fail)?;
+    summarize(path, report, visuals)
 }
 
 fn usage(m: &str) -> CliError {
     CliError::Usage(format!("{m}\n{VALIDATE_USAGE}"))
 }
 
-fn summarize(path: &Path, report: ClearanceReport) -> Result<(String, Vec<String>), CliError> {
-    if !report.is_ok() {
+fn summarize(
+    path: &Path,
+    report: ClearanceReport,
+    visuals: VisualReport,
+) -> Result<(String, Vec<String>), CliError> {
+    if !report.is_ok() || !visuals.is_ok() {
+        // Clearance errors first, then visual errors; a stable sort by
+        // (file, path) keeps each validator's own order within one path.
+        let mut errors: Vec<_> = report
+            .errors
+            .iter()
+            .map(|e| e.to_validation_error())
+            .chain(visuals.errors.iter().map(|e| e.to_validation_error()))
+            .collect();
+        errors.sort_by(|a, b| (&a.file, &a.path).cmp(&(&b.file, &b.path)));
         return Err(CliError::Failed(
-            report
-                .errors
+            errors
                 .iter()
                 .map(ToString::to_string)
                 .collect::<Vec<_>>()
