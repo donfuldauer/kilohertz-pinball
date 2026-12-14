@@ -111,6 +111,7 @@ mod tests {
     use crate::orchestrator::table::{stored_zip, validate_snapshot};
     use pin_assets::ZipLimits;
     use pin_sim::load::BundleSnapshot;
+    use proptest::prelude::*;
 
     const CAP: &str = "schema_version = 1\ncolor = '#1aB2fF'\n";
     const LIT: &str = "schema_version = 1\ncolor = '#1aB2fF'\n[led]\nlamp = 'blink_lamp'\ncolor = '#fd3001'\nintensity = 2.0\n";
@@ -166,6 +167,38 @@ mod tests {
             error.contains("replay_fixture: action.toml: led.lamp") && error.contains("missing"),
             "{error}"
         );
+    }
+
+    proptest! {
+        /// R11: exercise UTF-8 rejection, arbitrary TOML text and mutations
+        /// that reach the colour, intensity and lamp validation paths.
+        #[test]
+        fn r11_action_toml_survives_random_bytes(
+            bytes in prop::collection::vec(any::<u8>(), 0..=MAX_BYTES as usize),
+            index in 0..LIT.len(),
+            byte in any::<u8>(),
+        ) {
+            static IDS: std::sync::OnceLock<TableIds> = std::sync::OnceLock::new();
+            let ids = IDS.get_or_init(|| {
+                let snapshot = BundleSnapshot::from_vfs(&bundle(None)).unwrap();
+                validate_snapshot("replay_fixture", snapshot).unwrap().table.ids.clone()
+            });
+            let ascii: Vec<_> = bytes.iter().map(|b| b & 0x7f).collect();
+            let mut edited = LIT.as_bytes().to_vec();
+            edited[index] = byte;
+            for input in [bytes, ascii, edited] {
+                let zip = stored_zip(&[(FILE, &input)]).unwrap();
+                let vfs = Vfs::from_zip_bytes(zip, ZipLimits::default()).unwrap();
+                match load(&vfs, ids) {
+                    Err(error) => prop_assert!(error.starts_with("action.toml: "), "{error}"),
+                    Ok(None) => prop_assert!(false, "present action.toml ignored"),
+                    Ok(Some(cap)) => if let Some(led) = cap.led {
+                        prop_assert!(led.lamp < MAX_LAMPS);
+                        prop_assert!((0.0..=8.0).contains(&led.intensity));
+                    },
+                }
+            }
+        }
     }
 
     #[test]
