@@ -480,17 +480,30 @@ pub(super) fn bundle_stamp(root: &Path, table: &str) -> String {
 }
 
 /// Builds `tables/<table>/build.sh <out>` once per source state into
-/// `<CARGO_TARGET_TMPDIR>/spec_web_bundles/<table>`.
+/// `<CARGO_TARGET_TMPDIR>/spec_web_bundles/<table>-<stamp>`. Published
+/// folders are immutable so another checkout can never remove a reader's kit.
 fn build_lua_dir(table: &str) -> PathBuf {
     let root = repo_root();
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spec_web_bundles");
     std::fs::create_dir_all(&base).expect("bundle cache dir");
-    let out = base.join(table);
     let stamp = bundle_stamp(&root, table);
-    let stamp_file = base.join(format!("{table}.stamp"));
-    if out.join("table.toml").is_file()
-        && std::fs::read_to_string(&stamp_file).is_ok_and(|s| s == stamp)
-    {
+    let out = base.join(format!("{table}-{stamp}"));
+    if out.join("table.toml").is_file() {
+        return out;
+    }
+
+    // Separate nextest processes can miss concurrently. Hold the lock until
+    // rename publishes a complete directory, then let the OS release it on
+    // close. Recheck after waiting in case another builder just finished.
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(base.join(format!("{table}.lock")))
+        .expect("open bundle lock");
+    lock.lock().expect("lock bundle cache");
+    if out.join("table.toml").is_file() {
         return out;
     }
     let tmp = base.join(format!("{table}.tmp{}", std::process::id()));
@@ -508,9 +521,8 @@ fn build_lua_dir(table: &str) -> PathBuf {
         String::from_utf8_lossy(&o.stdout),
         String::from_utf8_lossy(&o.stderr)
     );
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::rename(&tmp, &out).expect("move the built bundle");
-    std::fs::write(&stamp_file, stamp).expect("stamp");
+    assert!(tmp.join("table.toml").is_file(), "build omitted table.toml");
+    std::fs::rename(&tmp, &out).expect("publish the built bundle");
     out
 }
 
