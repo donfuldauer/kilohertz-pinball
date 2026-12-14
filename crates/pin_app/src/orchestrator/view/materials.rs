@@ -725,6 +725,30 @@ mod tests {
         }
     }
 
+    #[test]
+    fn req_vis_004_rail_pools_overlap_while_lenses_clear_on_short_tables() {
+        let mut lamps = LampLighting::new(&[], &IDENTITY);
+        for length in [0.70, 1.07, 1.20] {
+            let mut lenses = Vec::new();
+            let plan = ([0., 0.], [0.514, length]);
+            lamps.fit_rails(plan, &IDENTITY, |pos, _| lenses.push(pos));
+            assert_eq!(lenses.len(), 12);
+            for (light, pos) in lamps.rails.iter().zip(&lenses) {
+                assert_eq!(light.position, *pos);
+                assert!(pos[1] >= 0.021 && pos[1] + 0.021 <= length);
+            }
+            for row in lamps.rails.windows(3) {
+                let gap = row[2].position[1] - row[0].position[1];
+                assert!(gap > 0.042 && gap < row[0].range + row[2].range);
+            }
+            lamps.incandescent_rails(plan, &IDENTITY);
+            for pair in lamps.rails.chunks_exact(2) {
+                assert_eq!(pair[0].position[1], pair[1].position[1]);
+                assert_eq!((pair[0].range, pair[0].intensity), (0.275, 0.009));
+            }
+        }
+    }
+
     use super::*;
 
     use pin_core::snapshot::MAX_LAMPS;
