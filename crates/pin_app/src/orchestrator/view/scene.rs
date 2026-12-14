@@ -1569,7 +1569,9 @@ impl TableRenderer {
         self.advance_camera(camera);
     }
 
-    pub(in crate::orchestrator) fn advance_camera(&mut self, camera: PbrCamera) {
+    /// Update a continuous camera path, retaining the previous presented
+    /// view for motion blur. Use [`Self::set_camera`] on a cut.
+    pub fn advance_camera(&mut self, camera: PbrCamera) {
         self.camera_set = true;
         self.room_camera = camera;
         self.update_cameras();

@@ -19,6 +19,8 @@ use std::sync::{
 pub(crate) struct Table {
     visuals: TableVisuals,
     camera: CameraRig,
+    /// Last submitted view. A new surface, table or renderer starts a cut.
+    presented_tick: Option<u64>,
     renderer: TableRenderer,
     quality: RenderQuality,
     persist: [Option<(i64, u64)>; pin_render::displays::MAX_PERSIST_KEYS],
@@ -60,7 +62,11 @@ impl BrowserRenderer {
     // Keep the live display texture, score and original scene start tick
     // intact while a replay uses a different table.
     pub(crate) fn swap_table(&mut self, table: Option<Table>) -> Option<Table> {
-        std::mem::replace(&mut self.table, table)
+        let previous = std::mem::replace(&mut self.table, table);
+        if let Some(t) = &mut self.table {
+            t.presented_tick = None;
+        }
+        previous
     }
 
     pub(crate) fn load(
@@ -97,6 +103,7 @@ impl BrowserRenderer {
         self.table = Some(Table {
             visuals,
             camera,
+            presented_tick: None,
             renderer,
             quality,
             persist: [None; pin_render::displays::MAX_PERSIST_KEYS],
@@ -207,10 +214,12 @@ impl BrowserRenderer {
             }
             t.renderer = renderer;
             t.quality = quality;
+            t.presented_tick = None;
         } else if t.renderer.size() != size {
             t.renderer
                 .resize(width, height)
-                .map_err(|e| e.to_string())?
+                .map_err(|e| e.to_string())?;
+            t.presented_tick = None;
         }
         let preset = *CameraPreset::DESKTOP
             .get(camera as usize)
@@ -223,12 +232,18 @@ impl BrowserRenderer {
             t.camera.set_aspect(aspect)
         }
         t.camera.update(snap.tick, t.renderer.camera_balls(snap));
-        t.renderer.set_camera(t.camera.camera());
         let frame = match self.target.surface.get_current_texture() {
             Acquire::Success(frame) | Acquire::Suboptimal(frame) => frame,
             Acquire::Timeout | Acquire::Occluded => return Ok(false),
             e => return Err(format!("canvas acquisition: {e:?}")),
         };
+        // A skipped acquisition never advances shutter history. Preset
+        // changes are eased by the rig and use the same path as tracking.
+        if t.presented_tick.is_some_and(|tick| tick <= snap.tick) {
+            t.renderer.advance_camera(t.camera.camera());
+        } else {
+            t.renderer.set_camera(t.camera.camera());
+        }
         let score_aspect = t
             .visuals
             .displays
@@ -282,6 +297,7 @@ impl BrowserRenderer {
         let busy = Arc::clone(&self.busy);
         queue.on_submitted_work_done(move || busy.store(false, Ordering::Release));
         self.target.present(frame);
+        t.presented_tick = Some(snap.tick);
         Ok(true)
     }
 }
