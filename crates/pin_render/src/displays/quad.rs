@@ -688,6 +688,7 @@ pub(super) fn load_pass<'e>(
 
 /// Renders into a fresh `width × height` `Rgba8Unorm` texture (cleared to
 /// transparent black) with `draw` and reads it back.
+#[cfg(not(target_arch = "wasm32"))]
 pub(super) fn render_offscreen(
     ctx: &GpuContext,
     width: u32,
@@ -750,6 +751,7 @@ pub(super) fn render_offscreen(
 
 /// Submits `encoder` after copying the RGBA8 `texture` into a buffer and
 /// returns its tightly packed rows (bounded waits, as 1.4's debug readback).
+#[cfg(not(target_arch = "wasm32"))]
 fn read_texture(
     ctx: &GpuContext,
     mut encoder: wgpu::CommandEncoder,

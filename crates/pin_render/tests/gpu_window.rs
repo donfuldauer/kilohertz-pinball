@@ -103,6 +103,7 @@ fn source(
         viewports.push((SurfaceRole::Backglass, Rect::new(0, 0, lw / 2, lw * 3 / 8)));
     }
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the windows outlive every SurfaceSet built from these
@@ -375,7 +376,11 @@ fn into_sources_returns_every_surface_and_guard_for_a_rebuild(
         let (lw, lh) = w.size();
         let mut viewports = ArrayVec::new();
         viewports.push((role, Rect::new(0, 0, lw, lh)));
+        if role == SurfaceRole::Playfield {
+            viewports.push((SurfaceRole::Backglass, Rect::new(0, 0, 25, 20)));
+        }
         SurfaceSource {
+            original_plan: None,
             window: index,
             viewports,
             // SAFETY: the windows outlive every surface made here (they are
@@ -413,8 +418,25 @@ fn into_sources_returns_every_surface_and_guard_for_a_rebuild(
     set.handle_window_event(&ev(1, WindowEventKind::Restored));
     assert_eq!(set.minimized_windows().count(), 0);
 
-    let (back, lost) = set.into_sources();
-    assert!(lost.is_empty(), "every surface comes back");
+    // Halving and restoring the width rounds 25 to 12 and back to 24
+    // unless the original plan survives the device rebuild.
+    let (w, h) = playfield.size();
+    set.handle_window_event(&ev(0, WindowEventKind::Resized { w: w / 2, h }));
+    let result = set.dissolve();
+    assert!(matches!(
+        result.presenter_frames.as_slice(),
+        [(
+            SurfaceRole::Backglass,
+            pin_render::gpu::PresenterFrames::Complete(_)
+        )]
+    ));
+    let mut back = result.sources;
+    assert!(result.lost.is_empty(), "every surface comes back");
+    assert_eq!(back[0].logical_size, (w / 2, h));
+    assert_eq!(back[0].viewports[1].1.w, 12);
+    back[0].resize_recovered_viewports((w / 4, h));
+    assert_eq!(back[0].logical_size, (w / 4, h));
+    assert_eq!(back[0].viewports[1].1.w, 6);
     assert_eq!(
         back.iter()
             .map(|s| (s.window, s.role()))
@@ -435,7 +457,9 @@ fn into_sources_returns_every_surface_and_guard_for_a_rebuild(
     };
     assert_eq!(again.len(), 2);
     present_once(&mut again, pump);
+    again.handle_window_event(&ev(0, WindowEventKind::Resized { w, h }));
     let (back, lost) = again.into_sources();
+    assert_eq!(back[0].viewports[1].1.w, 25);
     assert_eq!((back.len(), lost.len()), (2, 0));
     drop(back);
     for g in &guards {

@@ -9,6 +9,10 @@
 //!   secondary surface that is only offered `Fifo` gets its own presenter
 //!   thread so it cannot stall the playfield.
 //!
+//! Native image helpers wait for completion on the calling thread. Browser
+//! callers encode and submit their copy to a staging buffer, then await
+//! `gpu::read_buffer_async` so the browser can complete the mapping.
+//!
 //! Adapter selection follows the 0.1 spike (DECISIONS "0.1 — Dependency spike
 //! results", Q5): [`GpuOptions::from_env`] honours `WGPU_BACKEND` and forces
 //! the fallback (software) adapter in CI, so Linux CI gets lavapipe and
@@ -48,7 +52,7 @@ pub use surfaces::{PRESENTER_JOIN_TIMEOUT, WindowGuard, spawn_guarded};
 pub use surfaces::recreate_surface;
 // #313 (KP-142): what a dissolved debug view hands back after a device loss.
 #[cfg(not(target_arch = "wasm32"))]
-pub use surfaces::{DissolvedSet, LostSurface};
+pub use surfaces::{DissolvedSet, LostSurface, PresenterFrames, ViewportPlan};
 // w8g-d: per-frame hooks (GPU timing, overlay) into `SurfaceSet::render_with`
 // and the debug-view frame recorder they wrap.
 #[cfg(not(target_arch = "wasm32"))]
@@ -385,6 +389,7 @@ pub const TEARDOWN_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from
 
 /// Longest wait for submitted work in a readback (offscreen renders on a
 /// software adapter under load can take seconds).
+#[cfg(not(target_arch = "wasm32"))]
 pub const READBACK_WAIT_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(60);
 
 /// Waits until the device finished its submitted work, at most `timeout`
@@ -408,6 +413,7 @@ pub fn wait_for_device(
 /// `max_buffer_size` (a texture the device accepts can still be too large
 /// to read back in one buffer; creating that buffer would be a validation
 /// error).
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn readback_buffer_size(
     device: &wgpu::Device,
     padded_row: usize,
@@ -417,6 +423,7 @@ pub(crate) fn readback_buffer_size(
 }
 
 /// [`readback_buffer_size`] for a given `max_buffer_size`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn checked_readback_size(
     max_buffer_size: u64,
     padded_row: usize,
@@ -433,7 +440,20 @@ pub(crate) fn checked_readback_size(
         })
 }
 
+/// Dropping a browser readback future releases its mapping even during a
+/// timer wait. Unmap cancels pending requests as well as completed maps.
+#[cfg(any(target_arch = "wasm32", all(test, feature = "gpu-tests")))]
+struct ReadMapping<'a>(&'a wgpu::Buffer);
+
+#[cfg(any(target_arch = "wasm32", all(test, feature = "gpu-tests")))]
+impl Drop for ReadMapping<'_> {
+    fn drop(&mut self) {
+        self.0.unmap();
+    }
+}
+
 /// Result channel of a `Buffer::map_async` callback.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) type MapReceiver = std::sync::mpsc::Receiver<Result<(), wgpu::BufferAsyncError>>;
 
 /// Waits (bounded by `timeout` in total) for the device to finish and for
@@ -449,18 +469,6 @@ pub(crate) type MapReceiver = std::sync::mpsc::Receiver<Result<(), wgpu::BufferA
 /// them on both success and failure. The defensive recovery still depends
 /// on the mapping becoming active before its callback is queued. Recheck
 /// this ordering on every wgpu update (DECISIONS #319 and #265).
-#[cfg(target_arch = "wasm32")]
-pub(crate) fn finish_map(
-    _device: &wgpu::Device,
-    _buffer: &wgpu::Buffer,
-    _rx: &MapReceiver,
-    _timeout: std::time::Duration,
-) -> Result<(), GpuError> {
-    Err(GpuError::Readback(
-        "browser readback requires read_buffer_async".into(),
-    ))
-}
-
 #[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn finish_map(
     device: &wgpu::Device,
@@ -574,12 +582,24 @@ pub(crate) fn device_request(
     wanted: wgpu::Features,
 ) -> DeviceRequest {
     let features = device_features(adapter_features, wanted);
-    let base = if adapter_limits.max_storage_buffers_per_shader_stage < 2 {
+    // wgpu 31 also checks separate vertex/fragment limits. Outside of
+    // compatibility mode these counts agree with the per-stage limit.
+    let storage = adapter_limits
+        .max_storage_buffers_per_shader_stage
+        .min(adapter_limits.max_storage_buffers_in_vertex_stage)
+        .min(adapter_limits.max_storage_buffers_in_fragment_stage);
+    let base = if storage < 2 {
         wgpu::Limits::downlevel_webgl2_defaults()
     } else {
         wgpu::Limits::downlevel_defaults()
     };
     let mut limits = base.using_resolution(adapter_limits.clone());
+    // Clustered lighting needs two bindings. Downlevel defaults ask for
+    // four, which would reject capable two- and three-binding adapters.
+    let requested = limits.max_storage_buffers_per_shader_stage.min(storage);
+    limits.max_storage_buffers_per_shader_stage = requested;
+    limits.max_storage_buffers_in_vertex_stage = requested;
+    limits.max_storage_buffers_in_fragment_stage = requested;
     if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
         limits = limits.using_acceleration_structure_values(adapter_limits.clone());
     }
@@ -656,7 +676,7 @@ impl GpuContext {
         wanted: wgpu::Features,
     ) -> Result<GpuContext, GpuError> {
         let _g = lifecycle_lock();
-        pollster::block_on(Self::request_async(
+        pollster::block_on(Self::request_inner(
             instance,
             opts,
             compatible_surface,
@@ -667,8 +687,18 @@ impl GpuContext {
 
 impl GpuContext {
     /// Request an adapter and a device without blocking the browser event loop.
-    /// Native synchronous entry points additionally serialize driver setup.
+    #[cfg(target_arch = "wasm32")]
     pub async fn request_async(
+        instance: wgpu::Instance,
+        opts: &GpuOptions,
+        compatible_surface: Option<&wgpu::Surface<'_>>,
+        wanted: wgpu::Features,
+    ) -> Result<GpuContext, GpuError> {
+        Self::request_inner(instance, opts, compatible_surface, wanted).await
+    }
+
+    // Native entry is exclusively through build, under lifecycle_lock.
+    async fn request_inner(
         instance: wgpu::Instance,
         opts: &GpuOptions,
         compatible_surface: Option<&wgpu::Surface<'_>>,

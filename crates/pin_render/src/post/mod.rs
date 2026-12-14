@@ -36,6 +36,7 @@ mod quality;
 pub use quality::{QualitySettings, RenderQuality};
 mod chain;
 mod frame;
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) mod readback;
 
 pub use chain::{HdrInput, MAX_BLUR_BALLS, PostChain, PostStats, shader_sources};

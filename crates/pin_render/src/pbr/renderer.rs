@@ -259,6 +259,7 @@ pub(crate) fn sanitize_non_negative(x: f32) -> f32 {
 }
 
 /// IEEE half → single.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn f16_to_f32(h: u16) -> f32 {
     let sign = if h & 0x8000 != 0 { -1.0f32 } else { 1.0 };
     let exp = u32::from((h >> 10) & 0x1f);
@@ -1000,7 +1001,7 @@ fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffe
 /// Owns an HDR colour target ([`HDR_FORMAT`]) and a depth target of the
 /// size given at construction ([`resize`](Self::resize) changes it). Each
 /// frame: [`encode`](Self::encode) into a command encoder and submit it, or
-/// [`render_to_image`](Self::render_to_image) to render and read back
+/// `render_to_image` for native readback
 /// (tests, tools). Uploads use `queue.write_buffer`, which takes effect at
 /// the next submit: encode at most one frame per submitted command buffer.
 pub struct PbrRenderer {
@@ -2413,6 +2414,7 @@ impl PbrRenderer {
 
     /// Renders `frame`, submits, waits (bounded) and reads the HDR target
     /// back as linear RGBA `f32` (row 0 = top). For tests and tools.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_to_image(
         &mut self,
         ctx: &GpuContext,
@@ -2421,8 +2423,9 @@ impl PbrRenderer {
         self.render_reflected_to_image(ctx, frame, None)
     }
 
-    /// [`render_to_image`](Self::render_to_image) with a reflection source
+    /// `render_to_image` with a reflection source
     /// bound (see [`encode_reflected`](Self::encode_reflected)).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_reflected_to_image(
         &mut self,
         ctx: &GpuContext,
@@ -2437,9 +2440,10 @@ impl PbrRenderer {
         self.read_back(ctx, encoder)
     }
 
-    /// [`render_to_image`](Self::render_to_image) with material textures
+    /// `render_to_image` with material textures
     /// (see [`encode_textured`](Self::encode_textured); the same errors,
     /// checked before anything is recorded or submitted).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_textured_to_image(
         &mut self,
         ctx: &GpuContext,
@@ -2458,6 +2462,7 @@ impl PbrRenderer {
 
     /// Copies the HDR target after the recorded frame, submits `encoder`,
     /// waits (bounded) and decodes the image.
+    #[cfg(not(target_arch = "wasm32"))]
     fn read_back(
         &mut self,
         ctx: &GpuContext,

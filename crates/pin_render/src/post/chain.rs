@@ -1,6 +1,8 @@
 //! GPU side of the post chain.
 
-use super::{LdrImage, PostConfig, PostFrame, ToneMap, screen_motion_between};
+#[cfg(not(target_arch = "wasm32"))]
+use super::LdrImage;
+use super::{PostConfig, PostFrame, ToneMap, screen_motion_between};
 use crate::gpu::{GpuContext, GpuError};
 use crate::pbr::{HDR_FORMAT, HdrImage, PbrCamera};
 
@@ -559,7 +561,7 @@ impl PostChain {
     }
 
     /// The chain's own output texture (output format; what
-    /// [`render_to_ldr`](Self::render_to_ldr) reads back).
+    /// `render_to_ldr` reads back).
     pub fn output_texture(&self) -> &wgpu::Texture {
         &self.targets.ldr.texture
     }
@@ -714,8 +716,8 @@ impl PostChain {
     ///
     /// This is the presented-frame path: after the frame's uniform is built
     /// the frame's camera becomes the previous camera for the next frame's
-    /// motion blur. The readback paths ([`render_to_ldr`](Self::render_to_ldr),
-    /// [`render_to_hdr`](Self::render_to_hdr)) do not advance that history.
+    /// motion blur. The native readback paths (`render_to_ldr`,
+    /// `render_to_hdr`) do not advance that history.
     pub fn encode(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -798,6 +800,7 @@ impl PostChain {
 
     /// Runs the chain on `input` into the chain's own output and reads it
     /// back (display image; BGRA outputs are swizzled to RGBA).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_to_ldr(
         &mut self,
         ctx: &GpuContext,
@@ -815,6 +818,7 @@ impl PostChain {
     }
 
     /// Reads the chain's own output texture back.
+    #[cfg(not(target_arch = "wasm32"))]
     pub(crate) fn read_ldr(&self, ctx: &GpuContext) -> Result<LdrImage, GpuError> {
         let bytes = super::readback::read_layer(ctx, &self.targets.ldr.texture, 0, 4)?;
         let bgra = output_kind(self.output_format).is_some_and(|(_, b)| b);
@@ -838,6 +842,7 @@ impl PostChain {
 
     /// Runs the chain on `input` up to (not including) tone mapping and
     /// reads the linear composite back: exposure · motion blur · bloom.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_to_hdr(
         &mut self,
         ctx: &GpuContext,

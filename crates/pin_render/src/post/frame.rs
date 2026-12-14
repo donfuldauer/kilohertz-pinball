@@ -35,7 +35,7 @@ pub struct RenderedFrame {
     /// and tone mapping happen in the [`PostChain`]; anything that shows
     /// or encodes the frame (display, screenshots, 8-bit goldens) must go
     /// through the chain ([`ldr`](Self::ldr), or
-    /// [`PostChain::render_to_hdr`] for a linear composite). Use this field
+    /// `PostChain::render_to_hdr` for a linear composite). Use this field
     /// only for analytic radiance checks.
     pub hdr: HdrImage,
     /// Reflection budget counters after this frame.
@@ -192,6 +192,7 @@ impl FrameRenderer {
 
     /// [`step`](Self::step), then reads back the display image and the
     /// PBR output.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render(
         &mut self,
         ctx: &GpuContext,

@@ -5,9 +5,11 @@ use super::{
     ReflectionSource, ReflectiveBall, face_basis, face_camera,
 };
 use crate::gpu::{GpuContext, GpuError};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pbr::HdrImage;
 use crate::pbr::{
-    DEPTH_FORMAT, ExternalTarget, FrameDesc, HDR_FORMAT, HdrImage, MaterialTexturesId, NO_PROBE,
-    PbrRenderer, ReflectionBinding,
+    DEPTH_FORMAT, ExternalTarget, FrameDesc, HDR_FORMAT, MaterialTexturesId, NO_PROBE, PbrRenderer,
+    ReflectionBinding,
 };
 
 /// The remap module: the octahedral helpers of the PBR reflection include,
@@ -75,6 +77,7 @@ struct FaceBasisUniform {
 pub struct OctahedralProbes {
     config: ProbeConfig,
     scheduler: ProbeScheduler,
+    #[cfg(not(target_arch = "wasm32"))]
     atlas: wgpu::Texture,
     layer_views: Vec<wgpu::TextureView>,
     atlas_bind: wgpu::BindGroup,
@@ -316,6 +319,7 @@ impl OctahedralProbes {
         Ok(OctahedralProbes {
             config,
             scheduler: ProbeScheduler::new(config.budget),
+            #[cfg(not(target_arch = "wasm32"))]
             atlas,
             layer_views,
             atlas_bind,
@@ -348,6 +352,7 @@ impl OctahedralProbes {
 
     /// Reads probe `slot` back as a `PROBE_RESOLUTION`² linear image (pixel
     /// `(x, y)` holds direction `oct_decode([(x + ½)/R, (y + ½)/R])`).
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_probe(&self, ctx: &GpuContext, slot: usize) -> Result<HdrImage, GpuError> {
         if slot >= MAX_PROBES {
             return Err(GpuError::InvalidArgument(format!(

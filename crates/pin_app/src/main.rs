@@ -1125,6 +1125,7 @@ fn render_gpu(
         let surface = unsafe { create_surface(&instance, &w.window) }.map_err(|e| e.to_string())?;
         let (pw, ph) = w.window.size_in_pixels();
         surfaces.push(SurfaceSource {
+            original_plan: None,
             window: w.plan_index,
             viewports: w.plan.viewports.clone(),
             surface,

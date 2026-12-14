@@ -4,7 +4,9 @@
 
 use super::scene::{BackboxScene, BackboxView, compose};
 use super::toys::ToyRig;
-use crate::displays::{BackglassDesc, BackglassRenderer, RgbaImage, fit_aspect};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::displays::{BackglassDesc, RgbaImage};
+use crate::displays::{BackglassRenderer, fit_aspect};
 use crate::gpu::{GpuContext, GpuError};
 use crate::pbr::MeshGeometry;
 use crate::pbr::math::{IDENTITY, Mat4, mul, normal_matrix, scale_translation};
@@ -215,6 +217,7 @@ fn upload(device: &wgpu::Device, name: &str, g: &MeshGeometry) -> Result<GpuMesh
 
 struct Offscreen {
     size: (u32, u32),
+    #[cfg(not(target_arch = "wasm32"))]
     color: wgpu::Texture,
     color_view: wgpu::TextureView,
     depth_view: wgpu::TextureView,
@@ -567,6 +570,7 @@ impl BackboxRenderer {
         });
         self.target = Some(Offscreen {
             size,
+            #[cfg(not(target_arch = "wasm32"))]
             color,
             color_view,
             depth_view: depth.create_view(&wgpu::TextureViewDescriptor::default()),
@@ -732,6 +736,7 @@ impl BackboxRenderer {
 
     /// Renders the scene alone into a `width × height` image (transparent
     /// where nothing was drawn) and reads it back.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render_scene_to_image(
         &mut self,
         ctx: &GpuContext,
@@ -814,6 +819,7 @@ pub fn encode_backglass_with_backbox(
 
 /// Renders `desc` with its backbox (see [`encode_backglass_with_backbox`])
 /// filling a `width × height` `Rgba8Unorm` image and reads it back.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_backglass_with_backbox_to_image(
     ctx: &GpuContext,
     desc: &BackglassDesc,
@@ -890,6 +896,7 @@ pub fn render_backglass_with_backbox_to_image(
 
 /// Submits `encoder` after copying the RGBA8 `texture` into a buffer and
 /// returns its tightly packed rows (bounded waits).
+#[cfg(not(target_arch = "wasm32"))]
 fn read_rgba8(
     ctx: &GpuContext,
     mut encoder: wgpu::CommandEncoder,
