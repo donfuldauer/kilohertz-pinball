@@ -122,3 +122,54 @@ fn review497_motion_resolves_stationary_tags_and_expires_after_render() {
     let plain = fr.pbr_mut().render_to_image(ctx, &f).unwrap();
     assert_eq!(plain.at(64, 64)[3], 1.);
 }
+
+#[test]
+fn glass_preserves_motion_tags_and_blends_normal_rgba() {
+    let Some(ctx) = shared_context_for_tests("glass over rolling ball") else {
+        return;
+    };
+    let mut cfg = PostConfig::neutral();
+    cfg.motion_blur = MotionBlurConfig {
+        enabled: true,
+        shutter_s: 1. / 60.,
+        samples: 24,
+        max_length_px: 64.,
+    };
+    let mut fr = FrameRenderer::new(ctx, 128, 128, cfg).unwrap();
+    let cam = camera();
+    let sphere = fr
+        .pbr_mut()
+        .upload_mesh(&MeshGeometry::uv_sphere(0.12, 48, 24))
+        .unwrap();
+    let mut red = DrawItem::new(sphere, IDENTITY, MaterialKind::Rubber);
+    red.material.emissive = [0.9, 0., 0.];
+    let plane = fr.pbr_mut().upload_mesh(&MeshGeometry::quad(2.)).unwrap();
+    let glass = DrawItem::new(
+        plane,
+        [
+            [1., 0., 0., 0.],
+            [0., 0., 1., 0.],
+            [0., -1., 0., 0.],
+            [0., -0.3, 0., 1.],
+        ],
+        MaterialKind::Glass,
+    );
+    let draws = [red, glass];
+    let mut frame = FrameDesc::new(&cam, &[], &draws);
+    frame.environment = Environment::BLACK;
+    frame.clear[3] = 0.;
+    let moving = SceneBall {
+        position: [0.; 3],
+        velocity: [18., 0., 0.],
+        radius: 0.12,
+        draw: 0,
+    };
+    let img = fr.render(ctx, &frame, &[moving]).unwrap();
+    // A glass pane must leave the opaque sphere's tag intact so the
+    // post pass can sample its colour outside the instantaneous disc.
+    assert!(img.ldr.at(78, 64)[0] > 20, "{:?}", img.ldr.at(78, 64));
+    let plain = fr.pbr_mut().render_to_image(ctx, &frame).unwrap();
+    let alpha = plain.at(78, 64)[3];
+    assert!(alpha > 0. && alpha < 1., "ordinary glass opacity {alpha}");
+    assert_eq!(plain.at(78, 64)[0], 0.);
+}

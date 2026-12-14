@@ -415,14 +415,19 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
 }
 
 /// The pipelines of one sample count. Transparent draws use two passes per
-/// draw (5.1 review note on acrylic): back faces first (`blended_back`,
-/// front faces culled), then front faces (`blended_front`), so the far side
+/// draw (5.1 review note on acrylic): back faces first (`back`,
+/// front faces culled), then front faces (`front`), so the far side
 /// of a closed transparent mesh is always under its near side.
 struct PipelineSet {
     opaque: wgpu::RenderPipeline,
     opaque_double_sided: wgpu::RenderPipeline,
-    blended_back: wgpu::RenderPipeline,
-    blended_front: wgpu::RenderPipeline,
+    blended: Blended,
+    over_motion: Blended,
+}
+
+struct Blended {
+    back: wgpu::RenderPipeline,
+    front: wgpu::RenderPipeline,
 }
 
 /// Both windings of one sample count: a model matrix with a negative
@@ -513,7 +518,8 @@ fn make_layout_pipelines(
                 entry: &str,
                 front_face: wgpu::FrontFace,
                 cull_mode: Option<wgpu::Face>,
-                blended: bool| {
+                blend_mask: Option<wgpu::ColorWrites>| {
+        let blended = blend_mask.is_some();
         let label = format!("{prefix}{label}");
         device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
             label: Some(&label),
@@ -552,36 +558,36 @@ fn make_layout_pipelines(
                 targets: &[Some(wgpu::ColorTargetState {
                     format: HDR_FORMAT,
                     blend: blended.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: wgpu::ColorWrites::ALL,
+                    write_mask: blend_mask.unwrap_or(wgpu::ColorWrites::ALL),
                 })],
             }),
             multiview_mask: None,
             cache: None,
         })
     };
-    let set = |front: wgpu::FrontFace| PipelineSet {
-        opaque: make(
-            "pbr opaque",
-            fs_opaque,
-            front,
-            Some(wgpu::Face::Back),
-            false,
-        ),
-        opaque_double_sided: make("pbr opaque double-sided", fs_opaque, front, None, false),
-        blended_back: make(
+    let blended = |front, mask| Blended {
+        back: make(
             "pbr blended back",
             fs_blended,
             front,
             Some(wgpu::Face::Front),
-            true,
+            Some(mask),
         ),
-        blended_front: make(
+        front: make(
             "pbr blended front",
             fs_blended,
             front,
             Some(wgpu::Face::Back),
-            true,
+            Some(mask),
         ),
+    };
+    let set = |front: wgpu::FrontFace| PipelineSet {
+        opaque: make("pbr opaque", fs_opaque, front, Some(wgpu::Face::Back), None),
+        opaque_double_sided: make("pbr opaque double-sided", fs_opaque, front, None, None),
+        blended: blended(front, wgpu::ColorWrites::ALL),
+        // Glass uses source alpha for colour blending, but the destination
+        // alpha stores exact visibility tags/depth until the motion pass.
+        over_motion: blended(front, wgpu::ColorWrites::COLOR),
     };
     Pipelines {
         ccw: set(wgpu::FrontFace::Ccw),
@@ -2310,9 +2316,14 @@ impl PbrRenderer {
             };
             let set = family.for_model(&d.model);
             bind_material(&mut pass, i as usize);
-            pass.set_pipeline(&set.blended_back);
+            let blend = if coverage {
+                &set.over_motion
+            } else {
+                &set.blended
+            };
+            pass.set_pipeline(&blend.back);
             if draw(&mut pass, i as usize, d) {
-                pass.set_pipeline(&set.blended_front);
+                pass.set_pipeline(&blend.front);
                 draw(&mut pass, i as usize, d);
             }
         }
