@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 15
 - Resolved queue lines: 14
-- Decision entries: 1275
-- Run-log rows: 1505
+- Decision entries: 1276
+- Run-log rows: 1507
 
 ## 2. Blocked and open items
 
@@ -1334,6 +1334,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-14: Judge the cabinet and the playable view separately (#472) (docs/DECISIONS.md)
 - 2026-12-14: Put the stock action button on top of the lockdown bar (#472) (docs/DECISIONS.md)
 - 2026-12-14: Let the table invite an action (#472) (docs/DECISIONS.md)
+- 2026-12-14: Treat apron cards as printed game instructions (#472) (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
