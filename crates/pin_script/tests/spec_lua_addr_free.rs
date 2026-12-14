@@ -436,7 +436,10 @@ fn d9_pairs_order_digest_regression_pin() {
 
 /// Regression pin, recorded from the first run on the patched tree (KP-068).
 /// Change it only together with a deliberate change to the Lua table code.
-const PAIRS_ORDER_PIN: u64 = 17_527_598_892_468_026_563;
+/// Re-pinned by #167 KP-073: without `collectgarbage` (SPEC §3.4) the sandbox
+/// creates fewer objects per state, so every later object's creation id (KHZ
+/// 34) shifts (was 17_527_598_892_468_026_563).
+const PAIRS_ORDER_PIN: u64 = 10_791_117_521_971_644_283;
 
 /// KHZ 34: the order transcript actually exercises every section: each key
 /// visited exactly once and found again by lookup.

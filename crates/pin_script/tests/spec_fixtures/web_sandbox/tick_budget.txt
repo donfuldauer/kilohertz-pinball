@@ -1,0 +1,5 @@
+tick_budget a=5 d=12 K=5832 F(K)=69989 init_n=7499 F(init)=89993 F(tick)=89993
+tick_budget same_tick nstar=5000 kill_draws=5001
+tick_budget init_in_tick_not_counted nstar=5000 kill_draws=5001
+tick_budget next_tick_full_allowance nstar=5000 kill_draws=5001
+tick_budget on_tick_third kill_draws=5001

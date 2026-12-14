@@ -37,6 +37,33 @@ fn run_case(case: u16) -> pin_core::HostCommandQueue {
     h.cmd
 }
 
+/// Runs `case` from `on_init` instead of a switch edge. D45 (SPEC §3.4)
+/// caps every `on_switch_edge` and `on_tick` at the tick's 200 000 units,
+/// and the probe sets of cases 1 (201 888 units) and 3 (222 790 units) are
+/// each one function of the fixture, so no switch callback can run them to
+/// the end; `on_init` is not counted against the allowance (D45) and runs
+/// under the per-callback budget (1 000 000 here). The fixture bytes are
+/// unchanged: the test appends an `on_init` that dispatches the case (#169
+/// KP-075).
+fn run_case_in_init(case: u16) -> pin_core::HostCommandQueue {
+    let mut b = backend(&in_init(case));
+    let mut h = Host::new(1);
+    h.init(&mut b);
+    assert!(
+        !b.is_faulted(),
+        "case {case}: probes are pcall-protected and must not fault: {:?}",
+        b.last_error()
+    );
+    h.cmd
+}
+
+/// The fixture followed by an `on_init` that runs `case`.
+fn in_init(case: u16) -> Vec<u8> {
+    let mut src = HARDENING.to_vec();
+    src.extend_from_slice(format!("\nfunction on_init() on_switch({case}, true) end\n").as_bytes());
+    src
+}
+
 fn assert_probe(cmd: &pin_core::HostCommandQueue, id: u16, what: &str) {
     assert_eq!(lamp(cmd, id), Some(1.0), "probe {id} failed: {what}");
 }
@@ -57,9 +84,11 @@ fn assert_faults(body: &str) {
 // ---------------------------------------------------------------------------
 // 64 KiB string cap.
 
+/// 64 KiB string cap (Orchestrator decision "4.2 review: patched vendored
+/// Lua"); run from `on_init` under D45 (see [`run_case_in_init`]).
 #[test]
 fn strings_up_to_64_kib_work_and_longer_ones_cannot_be_created() {
-    let cmd = run_case(1);
+    let cmd = run_case_in_init(1);
     for (id, what) in [
         (0, "string.rep('x', 65536) works"),
         (1, "string.rep('x', 65537) raises"),
@@ -191,9 +220,11 @@ fn pairs_over_a_name_table_yields_every_name_and_id() {
     }
 }
 
+/// `__pairs` on the read-only tables hands out nothing writable; run from
+/// `on_init` under D45 (see [`run_case_in_init`]).
 #[test]
 fn pairs_hands_out_nothing_writable() {
-    let cmd = run_case(3);
+    let cmd = run_case_in_init(3);
     for (i, t) in TABLES.iter().enumerate() {
         assert_probe(
             &cmd,
@@ -220,12 +251,19 @@ fn pairs_over_pinball_cannot_replace_api_functions() {
     );
 }
 
+/// Tampering in one callback does not reach later callbacks. Under D45
+/// (#169 KP-075) case 3 (222 790 units, more than one tick's allowance) runs
+/// as the `on_init` callback (see [`run_case_in_init`]) and cases 4 and 2
+/// each get their own `view.tick`; the order 3, 4, 2 and every assertion
+/// are unchanged.
 #[test]
 fn tampering_in_one_callback_does_not_affect_later_callbacks() {
-    let mut b = backend(HARDENING);
+    let mut b = backend(&in_init(3));
     let mut h = Host::new(1);
-    h.case(&mut b, 3);
+    h.init(&mut b);
+    h.view.tick += 1;
     h.case(&mut b, 4);
+    h.view.tick += 1;
     h.case(&mut b, 2);
     assert!(!b.is_faulted());
     for (i, t) in TABLES.iter().enumerate() {
