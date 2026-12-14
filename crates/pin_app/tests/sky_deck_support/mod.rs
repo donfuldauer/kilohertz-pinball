@@ -3,11 +3,11 @@
 //! the small simulation helpers the suites share.
 #![allow(dead_code)]
 
-use pin_assetgen::{TableMeta, generate_kit};
+use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;
 use pin_sim::{BallHandle, SimConfig, Simulation};
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate, write_bundle};
+use pin_tablegen::{generate_with_art, write_bundle};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -21,7 +21,13 @@ pub fn sky_deck_src() -> PathBuf {
 /// file of `display/` (as `tables/sky_deck/build.sh` does; `pin_sim` reads
 /// `wall_height` from `layout.toml` and the glass underside from
 /// `glass.toml`).
-pub const COPIED: [&str; 4] = ["rules.lua", "backglass.toml", "layout.toml", "glass.toml"];
+pub const COPIED: [&str; 5] = [
+    "rules.lua",
+    "backglass.toml",
+    "layout.toml",
+    "glass.toml",
+    "cabinet.toml",
+];
 
 fn parse_hex(c: &str) -> [u8; 3] {
     let h = c.trim_start_matches('#');
@@ -45,14 +51,15 @@ pub fn display_files() -> Vec<PathBuf> {
 /// `table.toml` from `layout.toml` + `table.toml`, the rules, backglass,
 /// layout, glass and display scenes are copied (plus `rules.wasm` when it is
 /// committed, as build.sh does; `table.toml` still selects `rules.lua`), and the 4.6 placeholder kit
-/// (`pin_assetgen::generate_kit`) adds the sounds, fonts and backglass art.
+/// (`pin_assetgen::generate_kit_for_layout`) adds the sounds, fonts and backglass art.
 pub fn build_sky_deck_bundle(out_dir: &Path) {
     let src = sky_deck_src();
     let layout_text = std::fs::read_to_string(src.join("layout.toml")).expect("layout.toml");
     let table_text = std::fs::read_to_string(src.join("table.toml")).expect("table.toml");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated = generate(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated =
+        generate_with_art(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out_dir).expect("write bundle");
     for f in COPIED {
         std::fs::copy(src.join(f), out_dir.join(f)).unwrap_or_else(|e| panic!("copy {f}: {e}"));
@@ -71,7 +78,7 @@ pub fn build_sky_deck_bundle(out_dir: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit(&meta, out_dir).expect("placeholder kit");
+    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir (tests never share one).
@@ -219,7 +226,7 @@ pub fn balls_of(s: &Simulation, profile: &str) -> Vec<BallHandle> {
         .collect()
 }
 
-/// Moves ball `h` to the drain (layer 0, at rest over both trough zones);
+/// Moves ball `h` to the drain (layer 0, at rest over the right trough zone);
 /// it drains in the next tick.
 pub fn drain(s: &mut Simulation, h: BallHandle) {
     let mut b = s.ball(h).expect("ball to drain");

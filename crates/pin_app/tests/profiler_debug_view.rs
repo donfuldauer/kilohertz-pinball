@@ -89,6 +89,7 @@ fn scene() -> Scene {
 
 fn target(ctx: &GpuContext) -> wgpu::Texture {
     ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("debug view frame"),
         size: wgpu::Extent3d {
             width: W,

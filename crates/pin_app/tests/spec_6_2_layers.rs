@@ -615,12 +615,7 @@ fn pick_point(candidates: &[[f32; 2]], layer_a: u8, za: f32, layer_b: u8, zb: f3
 #[test]
 fn c3c_deck_and_floor_balls_never_collide() {
     big_stack(|| {
-        let deck = layout()
-            .decks
-            .iter()
-            .find(|d| d.layer == 1)
-            .expect("layer-1 deck")
-            .clone();
+        let (_, deck) = common::upper_deck();
         let (min, max) = deck.outline.iter().fold(
             ([f32::INFINITY; 2], [f32::NEG_INFINITY; 2]),
             |(lo, hi), p| {
@@ -630,6 +625,16 @@ fn c3c_deck_and_floor_balls_never_collide() {
                 )
             },
         );
+        // Keep the crossing grid on the original full-depth playfield.
+        // Including the short bridge extension shifts the 3 m/s control
+        // start outside the deck (x 245 at y 905 mm).
+        let left = deck
+            .outline
+            .iter()
+            .filter(|p| p[1] <= min[1])
+            .map(|p| p[0])
+            .fold(f32::INFINITY, f32::min);
+        let min = [left, min[1]];
         // Grid points inside the deck, at least 60 mm from its edge (mm),
         // in fixed order, nearest the deck's centre first.
         let centre = [(min[0] + max[0]) / 2.0, (min[1] + max[1]) / 2.0];
@@ -672,12 +677,7 @@ fn c3c_deck_and_floor_balls_never_collide() {
 fn c3c_overlapping_bodies_on_different_layers_never_collide() {
     big_stack(|| {
         let (lo, hi) = plan_extents();
-        let deck = layout()
-            .decks
-            .iter()
-            .find(|d| d.layer == 1)
-            .expect("layer-1 deck")
-            .clone();
+        let surfaces = &layout().decks;
         // Points on the open lower playfield, outside the deck (no layer-1
         // floor under the Glo-Ball), fixed order.
         let mut cands = Vec::new();
@@ -685,7 +685,11 @@ fn c3c_overlapping_bodies_on_different_layers_never_collide() {
             for fx in [0.5f32, 0.4, 0.6, 0.3, 0.7] {
                 let q = [lo[0] + (hi[0] - lo[0]) * fx, lo[1] + (hi[1] - lo[1]) * fy];
                 let qmm = [q[0] * 1e3, q[1] * 1e3];
-                if !inside(&deck.outline, qmm) && edge_distance(&deck.outline, qmm) > 60.0 {
+                if surfaces
+                    .iter()
+                    .filter(|d| d.layer == 1)
+                    .all(|d| !inside(&d.outline, qmm) && edge_distance(&d.outline, qmm) > 60.0)
+                {
                     cands.push(q);
                 }
             }

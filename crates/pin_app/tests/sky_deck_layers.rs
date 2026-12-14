@@ -36,14 +36,23 @@ fn vuk_lifts_the_ball_onto_the_upper_deck() {
         assert_eq!(s.switch_closed("vuk_sw"), Some(true), "captured");
         assert_eq!(s.switch_hits("vuk_sw").unwrap(), vuk0 + 1);
         // Held for the rules' hold time, then ejected onto the deck.
+        // REQ-VIS-007. The drawer hides the ball after 50 ms at rest in
+        // the pocket (spec_kp027_balls_gpu). Keep it at the inlet right
+        // through the tick before ejection. No intermediate pose can
+        // draw a streak from the centre scoop across the field.
+        let inlet = s.ball(h).unwrap().position_m;
         let mut lifted_at = None;
         for t in 0..(VUK_HOLD_TICKS as u32 + 3000) {
             s.advance(1);
             let b = s.ball(h).expect("ball on the table");
             if b.layer == 1 {
+                assert!((b.position_m[0] - 0.450).abs() < 0.001);
+                assert!((b.position_m[1] - 0.960).abs() < 0.001);
                 lifted_at = Some(t);
                 break;
             }
+            assert_eq!(b.layer, 0);
+            assert_eq!(b.position_m, inlet, "moving before release at {t}");
         }
         assert!(
             lifted_at.is_some_and(|t| u64::from(t) + 100 > VUK_HOLD_TICKS),
@@ -322,4 +331,520 @@ fn a_ball_on_the_deck_passes_over_a_ball_below() {
         let _ = key::BALL;
         healthy(&s);
     });
+}
+
+/// Recreate the flight just before impact. Retain the measured spin because
+/// friction at the rail changes which side of the guide a loft lands on.
+fn launch_with_spin(
+    s: &mut Simulation,
+    profile: &str,
+    position: [f32; 3],
+    velocity: [f32; 3],
+    spin: [f32; 3],
+) -> pin_sim::BallHandle {
+    let h = s.spawn_ball(profile, position, velocity).unwrap();
+    let mut ball = s.ball(h).unwrap();
+    ball.angular_velocity_rad_s = spin;
+    assert!(s.set_ball_state(h, &ball));
+    h
+}
+
+#[test]
+fn opposing_multiball_returns_cannot_bridge_the_right_inlane() {
+    // Seed 1, Standard 109, tick 71240. The descending steel ball and
+    // ascending Glo-Ball formed a stationary arch at y=424 and 420 mm.
+    on_big_stack(|| {
+        let mut s = load();
+        let steel = launch_with_spin(
+            &mut s,
+            "standard_steel",
+            [0.39172083, 0.46800482, 0.0135],
+            [0.056544915, -0.3630261, 0.0],
+            [26.890821, 4.188512, 5.1149263],
+        );
+        let glo = launch_with_spin(
+            &mut s,
+            "uv_globall",
+            [0.42154583, 0.3853808, 0.0135],
+            [0.0013771827, 0.39199442, 1.5521984e-10],
+            [-29.036621, 0.10201352, 34.24543],
+        );
+        for h in [steel, glo] {
+            assert!(s.ball(h).unwrap().position_m[1] > 0.32);
+        }
+        assert_both_pass_the_sling(&mut s, [steel, glo]);
+    });
+}
+
+/// Standard 6, tick 66100. These balls are moving in the same direction.
+/// The steel ball drops from the upper deck while the Glo-Ball rolls
+/// beside it. A tapered throat used to let them bridge the two guards
+/// side by side, at (415, 563) and (440, 553) mm.
+#[test]
+fn simultaneous_deck_and_orbit_returns_clear_the_right_guards() {
+    on_big_stack(|| {
+        let mut s = load();
+        let steel = launch_with_spin(
+            &mut s,
+            "standard_steel",
+            [0.3968776, 0.70713603, 0.04203667],
+            [0.10942146, -0.77614486, -0.8382378],
+            [14.093233, 11.667402, 7.1484895],
+        );
+        let glo = launch_with_spin(
+            &mut s,
+            "uv_globall",
+            [0.4533992, 0.6643413, 0.0135376565],
+            [-0.039139796, -0.49863684, 0.04279346],
+            [36.93606, -2.899244, 7.496331],
+        );
+        assert_both_pass_the_sling(&mut s, [steel, glo]);
+    });
+}
+
+/// Standard 885 at tick 43200. A falling Glo-Ball strikes rolling steel
+/// before the guard. They wedged on the guide tip and the opposing bevel
+/// at (409.2, 544.9) and (436.2, 545.4) mm with both velocities zero.
+#[test]
+fn glancing_deck_drop_cannot_bridge_the_sling_guide() {
+    on_big_stack(|| {
+        // Earlier deflection alone still jammed with a small shift of
+        // the falling ball and 10 mm/s less horizontal steel speed.
+        for (dx, dy, dv) in [(0., 0., 0.), (-0.002, 0.001, -0.010)] {
+            let mut s = load();
+            let steel = launch_with_spin(
+                &mut s,
+                "standard_steel",
+                [0.37749052, 0.6388731, 0.0135],
+                [0.20085676 + dv, 0.008512025, 0.0],
+                [-0.63052034, 14.878278, -37.390606],
+            );
+            let glo = launch_with_spin(
+                &mut s,
+                "uv_globall",
+                [0.38884044 + dx, 0.7255121 + dy, 0.07235623],
+                [0.07431402, -1.2599139, -0.34132102],
+                [9.333613, 8.583342, 3.1657002],
+            );
+            assert_both_pass_the_sling(&mut s, [steel, glo]);
+        }
+    });
+}
+
+fn assert_both_pass_the_sling(s: &mut Simulation, balls: [pin_sim::BallHandle; 2]) {
+    // Track each ball separately through the shoulder of the sling,
+    // before either can disappear into the trough.
+    let mut passed = [false; 2];
+    for _ in 0..2000 {
+        s.advance(1);
+        for (i, h) in balls.into_iter().enumerate() {
+            if !passed[i] {
+                passed[i] = s.ball(h).unwrap().position_m[1] < 0.32;
+            }
+        }
+        if passed == [true; 2] {
+            break;
+        }
+    }
+    healthy(s);
+    assert_eq!(passed, [true; 2], "both balls must clear the divider");
+}
+
+#[test]
+fn airborne_glo_ball_cannot_land_behind_either_orbit_rail() {
+    // Seed 1. Standard 704 at tick 75085 entered the inner triangle.
+    // Expert 873 at tick 134480 fell behind the outer rail by the cabinet.
+    on_big_stack(|| {
+        for (p, v, spin) in [
+            (
+                [0.05911113, 0.66348165, 0.06290389],
+                [1.1579007, 1.1054692, 0.24023373],
+                [-19.14891, 91.81203, 129.09602],
+            ),
+            (
+                [0.05289035, 0.66325104, 0.08055276],
+                [-0.61519814, -0.6144583, -0.6517351],
+                [-8.895583, -26.420189, 60.124596],
+            ),
+        ] {
+            let mut s = load();
+            let h = launch_with_spin(&mut s, "uv_globall", p, v, spin);
+            for _ in 0..2000 {
+                s.advance(1);
+                if s.ball(h).unwrap().position_m[1] < 0.55 {
+                    break;
+                }
+            }
+            let end = s.ball(h).unwrap();
+            assert!(end.position_m[1] < 0.55, "loft from {p:?}: {end:?}");
+            healthy(&s);
+        }
+    });
+}
+
+fn guide_layer(id: &str) -> u8 {
+    bundle_manifest()
+        .splines
+        .iter()
+        .find(|s| s.id == id)
+        .expect("guide in bundle")
+        .layer
+}
+
+fn distance(a: [f32; 3], b: [f32; 3]) -> f32 {
+    a.into_iter()
+        .zip(b)
+        .map(|(x, y)| (x - y) * (x - y))
+        .sum::<f32>()
+        .sqrt()
+}
+
+// A 1 ms tick at v m/s covers v mm. Allow 1 mm for contact correction
+// and rounding, less than 4% of the ball diameter. A bad handoff once
+// moved a 2.9 m/s ball 24.6 mm in a single tick.
+fn assert_bridge_step(before: pin_core::snapshot::BallState, after: pin_core::snapshot::BallState) {
+    let speed = distance(before.velocity_m_s, [0.; 3]).max(distance(after.velocity_m_s, [0.; 3]));
+    let step_mm = 1000. * distance(before.position_m, after.position_m);
+    assert!(
+        step_mm <= speed + 1.,
+        "step {step_mm} mm at {speed} m/s: {before:?} -> {after:?}"
+    );
+    assert!(
+        after.position_m[2] > DECK_Z_MM * 0.001,
+        "fell below the bridge: {after:?}"
+    );
+}
+
+/// Expert 684 at tick 163330. A Glo-Ball rolls back onto the bridge while
+/// steel is crossing in the other direction. An overlap at the seam used
+/// to push the Glo-Ball clear of both rails, through the floor in 216 ms.
+/// Vary the approaching balls' offsets and relative speed independently.
+#[test]
+fn bridge_collision_keeps_the_returning_ball_on_the_deck() {
+    on_big_stack(|| {
+        let layer = guide_layer("bridge_rail_lower");
+        let mut s = load();
+        for dx in [-0.003, 0., 0.003] {
+            for dy in [-0.003, 0., 0.003] {
+                for dv in [-0.1, 0., 0.1] {
+                    let steel = s
+                        .spawn_ball_on_layer(
+                            "standard_steel",
+                            layer,
+                            [0.2479743 + dx, 0.93177587, 0.078499995],
+                            [0.0148655865, -0.0033870742, -6.6564315e-10],
+                        )
+                        .unwrap();
+                    let mut a = s.ball(steel).unwrap();
+                    a.angular_velocity_rad_s = [0.25089607, 1.1011544, -0.40163836];
+                    assert!(s.set_ball_state(steel, &a));
+                    let glo = s
+                        .spawn_ball_on_layer(
+                            "uv_globall",
+                            1,
+                            [0.2908002, 0.9423933 + dy, 0.078499995],
+                            [-3.3412898 + dv, -1.1432898, -1.430891e-10],
+                        )
+                        .unwrap();
+                    let mut b = s.ball(glo).unwrap();
+                    b.angular_velocity_rad_s = [-4.283486, -16.800318, -113.47508];
+                    assert!(s.set_ball_state(glo, &b));
+
+                    let mut crossed = false;
+                    let mut returned = false;
+                    for _ in 0..250 {
+                        s.advance(1);
+                        let steel_next = s.ball(steel).expect("steel lost at the bridge");
+                        let glo_next = s.ball(glo).expect("Glo-Ball lost at the bridge");
+                        assert_bridge_step(a, steel_next);
+                        assert_bridge_step(b, glo_next);
+                        a = steel_next;
+                        b = glo_next;
+                        // Both surfaces are at the same height, so neither
+                        // centre can pass through the other at a layer change.
+                        assert!(
+                            distance(a.position_m, b.position_m) >= 0.026,
+                            "overlap at dx={dx} dy={dy} dv={dv}: {a:?} {b:?}"
+                        );
+                        crossed |=
+                            b.layer == layer && distance(a.position_m, b.position_m) <= 0.031;
+                        returned |= crossed
+                            && b.layer == 1
+                            && b.position_m[0] > 0.284
+                            && b.velocity_m_s[0] > 0.;
+                    }
+                    assert!(returned, "no rebound at dx={dx} dy={dy} dv={dv}: {b:?}");
+                    // Follow the recorded collision all the way through the
+                    // open edge. The adjacent cases exercise contact only.
+                    if dx == 0. && dy == 0. && dv == 0. {
+                        for _ in 250..4000 {
+                            s.advance(1);
+                            let b = s.ball(glo).expect("lost before deck return");
+                            if b.layer == 0 {
+                                assert!(b.position_m[1] < 0.770, "fell through deck: {b:?}");
+                                break;
+                            }
+                            assert!(b.position_m[2] > DECK_Z_MM * 0.001);
+                        }
+                        assert_eq!(s.ball(glo).unwrap().layer, 0);
+                    }
+                    healthy(&s);
+                    for h in s.ball_handles() {
+                        assert!(s.remove_ball(h));
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// A clear bridge must carry shots in either direction, including shallow
+/// diagonals that pass near the rail ends. Exercise both ball profiles.
+#[test]
+fn bridge_is_continuous_in_both_directions() {
+    on_big_stack(|| {
+        let mut s = load();
+        let landing = guide_layer("landing_top");
+        for profile in ["standard_steel", "uv_globall"] {
+            for (from, to, x, sign) in [(landing, 1, 190., 1.), (1, landing, 300., -1.)] {
+                for y in [950., 970.] {
+                    for speed in [1.5, 3.5] {
+                        for slope in [-0.125, 0., 0.125] {
+                            let h = s
+                                .spawn_ball_on_layer(
+                                    profile,
+                                    from,
+                                    at(x, y, DECK_Z_MM),
+                                    [sign * speed, slope * speed, 0.],
+                                )
+                                .unwrap();
+                            let mut b = s.ball(h).unwrap();
+                            for _ in 0..120 {
+                                s.advance(1);
+                                let next = s.ball(h).expect("lost at rail end");
+                                assert_eq!(next.layer, 1);
+                                assert_bridge_step(b, next);
+                                b = next;
+                                if (b.position_m[0] - x * 0.001) * sign > 0.100 {
+                                    break;
+                                }
+                            }
+                            assert!(
+                                (b.position_m[0] - x * 0.001) * sign > 0.100,
+                                "blocked crossing: {x}, {y}, {speed}, {slope}, {b:?}"
+                            );
+                            assert_eq!(b.layer, to);
+                            healthy(&s);
+                            assert!(s.remove_ball(h));
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// Moving a handoff away from the recorded impact can simply move the
+/// overlap to the landing. Catch up from either side and meet head-on,
+/// swapping the profiles so both balls take each role.
+#[test]
+fn bridge_landing_resolves_staggered_and_opposing_pairs() {
+    on_big_stack(|| {
+        let mut s = load();
+        let landing = guide_layer("landing_top");
+        let bridge = guide_layer("bridge_rail_lower");
+        for (left, right) in [
+            ("standard_steel", "uv_globall"),
+            ("uv_globall", "standard_steel"),
+        ] {
+            for (vl, vr) in [(0.25, -2.2), (3.2, 0.25), (-0.25, -3.2)] {
+                for x in [191., 204.] {
+                    for y in [952., 968.] {
+                        for dy in [-3., 0., 3.] {
+                            let l = s
+                                .spawn_ball_on_layer(
+                                    left,
+                                    landing,
+                                    at(x, y, DECK_Z_MM),
+                                    [vl, 0., 0.],
+                                )
+                                .unwrap();
+                            let r = s
+                                .spawn_ball_on_layer(
+                                    right,
+                                    bridge,
+                                    at(x + 43., y + dy, DECK_Z_MM),
+                                    [vr, 0., 0.],
+                                )
+                                .unwrap();
+                            let mut a = s.ball(l).unwrap();
+                            let mut b = s.ball(r).unwrap();
+                            let mut closest = f32::INFINITY;
+                            let mut separated = false;
+                            for _ in 0..20 {
+                                s.advance(1);
+                                let next_a = s.ball(l).expect("lost on landing");
+                                let next_b = s.ball(r).expect("lost on bridge");
+                                assert_bridge_step(a, next_a);
+                                assert_bridge_step(b, next_b);
+                                a = next_a;
+                                b = next_b;
+                                assert!(a.layer > 0 && b.layer > 0);
+                                let gap = distance(a.position_m, b.position_m);
+                                closest = closest.min(gap);
+                                separated |= a.velocity_m_s[0] < b.velocity_m_s[0];
+                            }
+                            assert!(
+                                (0.026..=0.031).contains(&closest) && separated,
+                                "gap {closest} m at {x} {y} {dy} {vl} {vr}: {a:?} {b:?}"
+                            );
+                            healthy(&s);
+                            assert!(s.remove_ball(l));
+                            assert!(s.remove_ball(r));
+                        }
+                    }
+                }
+            }
+        }
+    });
+}
+
+/// The two acrylic triangles abut along the full landing seam. Check the
+/// indexed, transformed faces used by the renderer, including the chrome
+/// edges where independently generated guides meet.
+#[test]
+fn landing_material_faces_meet_the_bridge_at_collision_height() {
+    let vfs = pin_assets::Vfs::open(sky_deck_support::sky_deck_bundle()).unwrap();
+    let scene = pin_assets::load_gltf(&vfs, "playfield.glb").unwrap();
+    let faces = |name: &str, material: &str, collider: bool, edge: [[f32; 3]; 2]| {
+        let mesh = scene.meshes.iter().find(|m| m.name == name).unwrap();
+        assert_eq!(mesh.extras.collision_layer, Some(1));
+        assert_eq!(mesh.extras.collider, collider);
+        assert_eq!(scene.materials[mesh.material.unwrap()].name, material);
+        let world_mm = |index: u32| {
+            let [x, y, z] = mesh.positions[index as usize];
+            let [a, b, c, t] = mesh.transform;
+            std::array::from_fn(|i| 1000. * (x * a[i] + y * b[i] + z * c[i] + t[i]))
+        };
+        assert!(
+            mesh.indices.chunks_exact(3).any(|tri| {
+                edge.iter()
+                    .all(|endpoint| tri.iter().any(|&i| distance(world_mm(i), *endpoint) < 0.01))
+            }),
+            "{name} missing seam edge {edge:?}"
+        );
+    };
+    for name in ["decks[1]", "decks[2]"] {
+        faces(
+            name,
+            "acrylic",
+            true,
+            [[205., 910., DECK_Z_MM], [205., 1002., DECK_Z_MM]],
+        );
+    }
+    let table = bundle_manifest();
+    for (end, start, y) in [
+        ("landing_right", "bridge_rail_lower", 927.),
+        ("landing_top", "bridge_rail_upper", 1000.),
+    ] {
+        // Guides can meet before the acrylic seam. Verify both the joint
+        // and the point where the rail crosses between the two surfaces.
+        let guide = |id: &str| table.splines.iter().find(|rail| rail.id == id).unwrap();
+        let contact = *guide(end).points.last().unwrap();
+        assert_eq!(guide(start).points.first(), Some(&contact));
+        assert_eq!(contact[2], DECK_Z_MM);
+        for id in [end, start] {
+            faces(
+                &format!("visual:{id}"),
+                "chrome",
+                false,
+                [contact, [contact[0], contact[1], 100.]],
+            );
+        }
+        let seam = [205., y, DECK_Z_MM];
+        assert!(guide(start).points.contains(&seam));
+        if contact != seam {
+            faces(
+                &format!("visual:{start}"),
+                "chrome",
+                false,
+                [seam, [205., y, 100.]],
+            );
+        }
+    }
+}
+
+/// Novice 658. The Glo-Ball banked off the left divider, rolled back
+/// uphill, then balanced over the end of the sling guard for 10 seconds.
+/// Keep both the recorded bank and slow approach. The latter also probes
+/// a nearby steel-ball rest observed with an earlier guard bevel.
+#[test]
+fn banked_and_slow_returns_clear_the_left_sling_guard() {
+    on_big_stack(|| {
+        let mut s = load();
+        for profile in ["uv_globall", "standard_steel"] {
+            // Tick 411050. Include the recorded spin and vary the amount
+            // of spin carried into the bank by a quarter in either direction.
+            for scale in [1., 0.75, 1.25] {
+                let h = launch_with_spin(
+                    &mut s,
+                    profile,
+                    [0.092246525, 0.39042804, 0.0135],
+                    [-3.1836855, 1.7529439, 5.5777605e-11],
+                    [9.054053, -30.62905, 21.099277].map(|w| w * scale),
+                );
+                assert_left_inlane_return(&mut s, h);
+            }
+            // Tick 411300. Offset across the approach by ±2.5 mm and
+            // vary horizontal speed by ±5 mm/s independently.
+            for dx in [0., -0.0025, 0.0025] {
+                for dv in [0., -0.005, 0.005] {
+                    let h = launch_with_spin(
+                        &mut s,
+                        profile,
+                        [0.055022433 + dx, 0.35800463, 0.0135],
+                        [0.039467704 + dv, -0.008560918, 2.8133706e-10],
+                        [0.6341421, 2.9235334, 0.0],
+                    );
+                    assert_left_inlane_return(&mut s, h);
+                }
+            }
+            // Ordinary rolling deliveries through the narrow part of
+            // the lane must pass behind the sling on the same route.
+            for x in [0.0475, 0.0485, 0.0495] {
+                for speed in [0.25, 0.65, 1., 1.5] {
+                    let h = launch_with_spin(
+                        &mut s,
+                        profile,
+                        [x, 0.380, 0.0135],
+                        [0., -speed, 0.],
+                        [speed / 0.0135, 0., 0.],
+                    );
+                    assert_left_inlane_return(&mut s, h);
+                }
+            }
+        }
+    });
+}
+
+fn assert_left_inlane_return(s: &mut Simulation, h: pin_sim::BallHandle) {
+    let initial = s.ball(h).unwrap();
+    for _ in 0..2500 {
+        s.advance(1);
+        let b = s.ball(h).expect("lost at left guard");
+        let [x, y, _] = b.position_m;
+        assert_eq!(b.layer, 0);
+        if y < 0.240 {
+            // At the bottom of the guard the ball centre runs between
+            // the inlane guide and the end of the guard behind the sling.
+            assert!(
+                (0.096..0.114).contains(&x),
+                "missed inlane: {initial:?} -> {b:?}"
+            );
+            healthy(s);
+            assert!(s.remove_ball(h));
+            return;
+        }
+    }
+    panic!("failed to clear the sling: {initial:?} -> {:?}", s.ball(h));
 }
