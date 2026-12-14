@@ -420,7 +420,7 @@ impl BackboxRenderer {
             composite_pipeline,
             composite_layout,
             composite_uniform,
-            srgb: format.is_srgb(),
+            srgb: format.has_srgb_suffix(),
             draw_buffer,
             draw_bind,
             draw_capacity,
@@ -527,6 +527,7 @@ impl BackboxRenderer {
             depth_or_array_layers: 1,
         };
         let color = self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("backbox colour"),
             size: extent,
             mip_level_count: 1,
@@ -539,6 +540,7 @@ impl BackboxRenderer {
             view_formats: &[],
         });
         let depth = self.device.create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
             label: Some("backbox depth"),
             size: extent,
             mip_level_count: 1,
@@ -830,6 +832,7 @@ pub fn render_backglass_with_backbox_to_image(
     }
     let mut backglass = BackglassRenderer::new(ctx, format, desc)?;
     let texture = ctx.device().create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("backbox composite image"),
         size: wgpu::Extent3d {
             width,
@@ -926,7 +929,7 @@ fn read_rgba8(
     readback.map_async(wgpu::MapMode::Read, .., move |r| {
         let _ = tx.send(r);
     });
-    crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
+    crate::gpu::finish_map(device, &readback, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
     let mut out = Vec::with_capacity(row * height as usize);
     {
         let mapped = readback

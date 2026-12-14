@@ -1,15 +1,17 @@
 //! DMD mode: dot frames composed from scenes on the CPU, drawn as a
 //! procedural dot grid on the GPU.
 
-use super::quad::{OUTPUT_WGSL, load_pass, render_offscreen, scissor, upload_rgba8, write_rgba8};
+use super::fonts::DisplayFonts;
+use super::quad::{
+    OUTPUT_WGSL, UniformPool, load_pass, render_offscreen, scissor, upload_rgba8, write_rgba8,
+};
 use super::scene::{Align, FontChoice, LayerKind, Scene, VAlign};
-use super::score::{ScoreState, expand_text, score_view_layout};
+use super::score::{PersistValues, ScoreState, expand_text_with, score_view_layout};
 use super::{DisplayError, ImageSet, RgbaImage};
 use crate::gpu::{GpuContext, GpuError};
 use crate::topology::Rect;
-use pin_assetgen::fonts::{BitmapFont, FONT_5X7, FONT_8X16, GLYPH_SPACING, render_text};
+use pin_assetgen::fonts::{BitmapFont, GLYPH_SPACING, render_text};
 use pin_core::schema::backglass::DmdColor;
-use wgpu::util::DeviceExt;
 
 /// DMD size and dot colour.
 #[derive(Copy, Clone, Debug, PartialEq, Eq)]
@@ -124,17 +126,27 @@ pub enum DmdFont {
 }
 
 impl DmdFont {
-    fn bitmap(self) -> &'static BitmapFont {
+    fn bitmap(self, fonts: &DisplayFonts) -> &BitmapFont {
         match self {
-            DmdFont::Font5x7 => FONT_5X7,
-            DmdFont::Font8x16 => FONT_8X16,
+            DmdFont::Font5x7 => fonts.font_5x7(),
+            DmdFont::Font8x16 => fonts.font_8x16(),
         }
     }
 }
 
-/// Size in dots of `text` in `font` at integer `scale`.
+/// Size in dots of `text` in the built-in `font` at integer `scale`.
 pub fn dmd_text_dots(text: &str, font: DmdFont, scale: u32) -> (u32, u32) {
-    let f = font.bitmap();
+    dmd_text_dots_with(text, font, scale, &DisplayFonts::builtin())
+}
+
+/// Size in dots of `text` in `font` of `fonts` at integer `scale`.
+pub fn dmd_text_dots_with(
+    text: &str,
+    font: DmdFont,
+    scale: u32,
+    fonts: &DisplayFonts,
+) -> (u32, u32) {
+    let f = font.bitmap(fonts);
     (
         f.text_width(text).saturating_mul(scale),
         f.height().saturating_mul(scale),
@@ -142,8 +154,14 @@ pub fn dmd_text_dots(text: &str, font: DmdFont, scale: u32) -> (u32, u32) {
 }
 
 /// Font and scale for text `size` dots tall that should fit `max_w` dots.
-fn pick_font(text: &str, size: f32, choice: FontChoice, max_w: u32) -> (DmdFont, u32) {
-    let fits = |font, s| dmd_text_dots(text, font, s).0 <= max_w;
+fn pick_font(
+    text: &str,
+    size: f32,
+    choice: FontChoice,
+    max_w: u32,
+    fonts: &DisplayFonts,
+) -> (DmdFont, u32) {
+    let fits = |font, s| dmd_text_dots_with(text, font, s, fonts).0 <= max_w;
     if choice != FontChoice::Dmd5x7 {
         let mut s = (size / 16.0).floor().max(0.0) as u32;
         if choice == FontChoice::Dmd8x16 {
@@ -243,9 +261,10 @@ impl Canvas {
         col: [f32; 3],
         a: f32,
         max_w: u32,
+        fonts: &DisplayFonts,
     ) {
-        let (font, scale) = pick_font(text, size_dots, font, max_w);
-        let (fw_dots, th) = dmd_text_dots(text, font, scale);
+        let (font, scale) = pick_font(text, size_dots, font, max_w, fonts);
+        let (fw_dots, th) = dmd_text_dots_with(text, font, scale, fonts);
         let s = i64::from(scale);
         let (w, h) = (i64::from(fw_dots), i64::from(th));
         let left = align.left_of(anchor[0], w as f32).round() as i64;
@@ -255,13 +274,13 @@ impl Canvas {
             return;
         }
         // Rasterise only the characters that reach the clip.
-        let cell = i64::from(font.bitmap().width() + GLYPH_SPACING) * s;
+        let cell = i64::from(font.bitmap(fonts).width() + GLYPH_SPACING) * s;
         let first = ((x0 - left) / cell).max(0) as usize;
         let last = ((x1 - 1 - left) / cell).max(0) as usize;
         let visible: String = text.chars().skip(first).take(last + 1 - first).collect();
         let left = left + first as i64 * cell;
         let mut bits = Vec::new();
-        let (tw, th) = render_text(font.bitmap(), &visible, &mut bits);
+        let (tw, th) = render_text(font.bitmap(fonts), &visible, &mut bits);
         let (x1, y1) = (
             x1.min(left + i64::from(tw) * s),
             y1.min(top + i64::from(th) * s),
@@ -320,18 +339,27 @@ impl DmdFrame {
         }
     }
 
-    /// Drive of dot `(x, y)` (`[0; 3]` outside).
+    /// Drive of dot `(x, y)`; `[0; 3]` (an off dot) outside the frame or when
+    /// `dots` is shorter than `width * height`. Never panics.
     pub fn get(&self, x: u32, y: u32) -> [u8; 3] {
         if x >= self.width || y >= self.height {
             return [0; 3];
         }
-        self.dots[y as usize * self.width as usize + x as usize]
+        let idx = u64::from(y) * u64::from(self.width) + u64::from(x);
+        usize::try_from(idx)
+            .ok()
+            .and_then(|i| self.dots.get(i))
+            .copied()
+            .unwrap_or([0; 3])
     }
 
     /// Sets dot `(x, y)` (ignored outside).
     pub fn set(&mut self, x: u32, y: u32, drive: [u8; 3]) {
         if x < self.width && y < self.height {
-            self.dots[y as usize * self.width as usize + x as usize] = drive;
+            let idx = u64::from(y) * u64::from(self.width) + u64::from(x);
+            if let Some(d) = usize::try_from(idx).ok().and_then(|i| self.dots.get_mut(i)) {
+                *d = drive;
+            }
         }
     }
 
@@ -345,13 +373,38 @@ impl DmdFrame {
 
     /// Composes `scene` at `elapsed_ms` for `spec`: background, then each
     /// visible layer back to front ("over" with the layer's opacity), then
-    /// quantised (mono modes: brightest channel to 16 levels).
+    /// quantised (mono modes: brightest channel to 16 levels). Text uses the
+    /// built-in fonts and no persist values: [`compose_with`](Self::compose_with)
+    /// with [`DisplayFonts::builtin`] and empty [`PersistValues`].
     pub fn compose(
         spec: &DmdSpec,
         scene: &Scene,
         elapsed_ms: u64,
         scores: &ScoreState,
         images: &ImageSet,
+    ) -> DmdFrame {
+        DmdFrame::compose_with(
+            spec,
+            scene,
+            elapsed_ms,
+            scores,
+            images,
+            &DisplayFonts::builtin(),
+            &PersistValues::default(),
+        )
+    }
+
+    /// [`compose`](Self::compose) with the table's `fonts` (a bundle's
+    /// `font_dmd_*` sheets, D32) and `persist` values for the
+    /// `{persist:<key>}` text placeholder (SPEC §4 5.3).
+    pub fn compose_with(
+        spec: &DmdSpec,
+        scene: &Scene,
+        elapsed_ms: u64,
+        scores: &ScoreState,
+        images: &ImageSet,
+        fonts: &DisplayFonts,
+        persist: &PersistValues,
     ) -> DmdFrame {
         let (w, h) = (spec.width, spec.height);
         let (fw, fh) = (w as f32, h as f32);
@@ -362,8 +415,11 @@ impl DmdFrame {
             clip: [0, 0, i64::from(w), i64::from(h)],
         };
         let full = c.full();
+        let mut video_count = 0;
         for layer in &scene.layers {
-            let Some(st) = layer.state_at(elapsed_ms, scene.duration_ms) else {
+            let slot = video_count;
+            video_count += usize::from(matches!(layer.kind, LayerKind::Video(_)));
+            let Some((st, age)) = scene.presentation(layer, elapsed_ms) else {
                 continue;
             };
             let col = rgb01(layer.color);
@@ -375,7 +431,7 @@ impl DmdFrame {
             };
             match &layer.kind {
                 LayerKind::Text(t) => {
-                    let text = expand_text(t, scores);
+                    let text = expand_text_with(t, scores, persist);
                     c.text(
                         &text,
                         [st.x * fw, st.y * fh],
@@ -385,7 +441,8 @@ impl DmdFrame {
                         layer.font,
                         col,
                         a,
-                        w,
+                        (fw * layer.w.min(1.0)).round() as u32,
+                        fonts,
                     );
                 }
                 LayerKind::Rect => {
@@ -396,8 +453,15 @@ impl DmdFrame {
                         }
                     }
                 }
-                LayerKind::Image(file) => {
-                    let Some(img) = images.get(file).filter(|i| i.is_valid()) else {
+                LayerKind::Image(file) | LayerKind::Video(file) => {
+                    let frame;
+                    let source = if matches!(layer.kind, LayerKind::Video(_)) {
+                        frame = images.videos.sample(slot, file, age);
+                        frame.as_ref().map(super::VideoFrame::image)
+                    } else {
+                        images.get(file)
+                    };
+                    let Some(img) = source.filter(|i| i.is_valid()) else {
                         continue;
                     };
                     let bw = layer.w * fw;
@@ -436,7 +500,9 @@ impl DmdFrame {
                         }
                     }
                 }
-                LayerKind::Score => {
+                // Physical instruments live on LCD canvases. Keep the
+                // live score legible if a host substitutes a dot panel.
+                LayerKind::Score | LayerKind::Instrument { .. } => {
                     // The layout box is the layer box ∩ the display, so a huge or
                     // off-screen box cannot blow up text sizes (D25).
                     let b = box_px(layer.w * fw, layer.h * fh);
@@ -460,6 +526,7 @@ impl DmdFrame {
                             tc,
                             a,
                             (bw * t.max_w).max(0.0) as u32,
+                            fonts,
                         );
                     }
                     c.clip = full;
@@ -537,16 +604,28 @@ pub(super) fn dmd_shader_source() -> String {
 /// goes through that context's queue (kept here), never a caller's (#163
 /// round 12, finding 21).
 pub struct DmdRenderer {
+    // Keep ScoreRenderer compact even where wgpu handles are large.
+    // Allocate once at display creation, just like the LCD quad renderer.
+    gpu: Box<DmdResources>,
+    spec: DmdSpec,
+    frame: Option<DmdFrame>,
+    dirty: bool,
+    srgb: bool,
+}
+
+struct DmdResources {
     device: wgpu::Device,
     queue: wgpu::Queue,
-    spec: DmdSpec,
     pipeline: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     dots: wgpu::Texture,
     dots_view: wgpu::TextureView,
-    frame: Option<DmdFrame>,
-    dirty: bool,
-    srgb: bool,
+    /// Per-viewport uniform slots (persistent, DECISIONS "#132 —
+    /// Persistent display buffers").
+    uniforms: UniformPool<48>,
+    /// Bind group of the uniform pool and the dot texture, and the pool
+    /// generation it was built for.
+    group: (wgpu::BindGroup, u64),
 }
 
 impl DmdRenderer {
@@ -565,7 +644,7 @@ impl DmdRenderer {
                     visibility: wgpu::ShaderStages::FRAGMENT,
                     ty: wgpu::BindingType::Buffer {
                         ty: wgpu::BufferBindingType::Uniform,
-                        has_dynamic_offset: false,
+                        has_dynamic_offset: true,
                         min_binding_size: wgpu::BufferSize::new(48),
                     },
                     count: None,
@@ -618,18 +697,56 @@ impl DmdRenderer {
             &blank,
         );
         let dots_view = dots.create_view(&Default::default());
+        let uniforms = UniformPool::new(device, ctx.queue(), "dmd uniform");
+        let group = (
+            Self::bind_group(device, &layout, &uniforms, &dots_view),
+            uniforms.generation(),
+        );
         DmdRenderer {
-            device: device.clone(),
-            queue: ctx.queue().clone(),
+            gpu: Box::new(DmdResources {
+                device: device.clone(),
+                queue: ctx.queue().clone(),
+                pipeline,
+                layout,
+                dots,
+                dots_view,
+                uniforms,
+                group,
+            }),
             spec,
-            pipeline,
-            layout,
-            dots,
-            dots_view,
             frame: None,
             dirty: true,
-            srgb: format.is_srgb(),
+            srgb: format.has_srgb_suffix(),
         }
+    }
+
+    fn bind_group(
+        device: &wgpu::Device,
+        layout: &wgpu::BindGroupLayout,
+        uniforms: &UniformPool<48>,
+        dots_view: &wgpu::TextureView,
+    ) -> wgpu::BindGroup {
+        device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("dmd"),
+            layout,
+            entries: &[
+                wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: uniforms.binding(),
+                },
+                wgpu::BindGroupEntry {
+                    binding: 1,
+                    resource: wgpu::BindingResource::TextureView(dots_view),
+                },
+            ],
+        })
+    }
+
+    /// Uniform slots in use (one per distinct viewport drawn since the pool
+    /// was last replaced); for tests of the persistent buffers.
+    #[doc(hidden)]
+    pub fn uniform_slots_in_use(&self) -> usize {
+        self.gpu.uniforms.len()
     }
 
     /// The display spec.
@@ -667,7 +784,7 @@ impl DmdRenderer {
                 data[o + 3] = 255;
             }
         }
-        write_rgba8(&self.queue, &self.dots, &data);
+        write_rgba8(&self.gpu.queue, &self.gpu.dots, &data);
         self.frame = Some(frame.clone());
         true
     }
@@ -700,31 +817,18 @@ impl DmdRenderer {
             tint[2],
             1.0,
         ];
-        let buf = self
-            .device
-            .create_buffer_init(&wgpu::util::BufferInitDescriptor {
-                label: Some("dmd uniform"),
-                contents: bytemuck::cast_slice(&uniform),
-                usage: wgpu::BufferUsages::UNIFORM,
-            });
-        let group = self.device.create_bind_group(&wgpu::BindGroupDescriptor {
-            label: Some("dmd"),
-            layout: &self.layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: buf.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: wgpu::BindingResource::TextureView(&self.dots_view),
-                },
-            ],
-        });
+        let gpu = &mut *self.gpu;
+        let offset = gpu.uniforms.slot(bytemuck::cast(uniform));
+        if gpu.group.1 != gpu.uniforms.generation() {
+            gpu.group = (
+                Self::bind_group(&gpu.device, &gpu.layout, &gpu.uniforms, &gpu.dots_view),
+                gpu.uniforms.generation(),
+            );
+        }
         let mut pass = load_pass(encoder, view, "dmd");
         pass.set_scissor_rect(sx, sy, sw, sh);
-        pass.set_pipeline(&self.pipeline);
-        pass.set_bind_group(0, &group, &[]);
+        pass.set_pipeline(&gpu.pipeline);
+        pass.set_bind_group(0, &gpu.group.0, &[offset]);
         pass.draw(0..3, 0..1);
     }
 }
@@ -748,4 +852,53 @@ pub fn render_dmd_to_image(
             Rect::new(0, 0, width, height),
         );
     })
+}
+
+#[cfg(test)]
+mod frame_get_tests {
+    use super::DmdFrame;
+    use proptest::prelude::*;
+
+    /// SPEC section 4 displays: `get` returns the off dot for a missing
+    /// entry (short or empty `dots`) and for out-of-range coordinates, equal
+    /// to an unlit in-range dot, and never panics.
+    #[test]
+    fn spec_4_dmd_frame_get_short_dots_is_off() {
+        let off = DmdFrame::new(4, 3).get(1, 1);
+        assert_eq!(off, [0; 3]);
+        let mut f = DmdFrame::new(4, 3);
+        f.dots.truncate(5);
+        f.dots[4] = [9, 8, 7];
+        assert_eq!(f.get(0, 1), [9, 8, 7]);
+        assert_eq!(f.get(1, 1), off);
+        assert_eq!(f.get(3, 2), off);
+        f.dots.clear();
+        assert_eq!(f.get(0, 0), off);
+        assert_eq!(f.get(4, 0), off);
+        assert_eq!(f.get(0, 3), off);
+        f.set(1, 1, [1, 1, 1]);
+        assert_eq!(f.get(1, 1), off);
+        let big = DmdFrame {
+            width: u32::MAX,
+            height: u32::MAX,
+            dots: Vec::new(),
+        };
+        assert_eq!(big.get(u32::MAX - 1, u32::MAX - 1), off);
+    }
+
+    proptest! {
+        /// `get` and `set` never panic for any geometry, length and index.
+        #[test]
+        fn spec_4_dmd_frame_get_never_panics(
+            w in any::<u32>(), h in any::<u32>(), len in 0usize..64,
+            x in any::<u32>(), y in any::<u32>(),
+        ) {
+            let mut f = DmdFrame { width: w, height: h, dots: vec![[1, 2, 3]; len] };
+            let _ = f.get(x, y);
+            f.set(x, y, [4, 5, 6]);
+            if x >= w || y >= h || (y as u64 * w as u64 + x as u64) >= len as u64 {
+                prop_assert_eq!(f.get(x, y), if x < w && y < h && ((y as u64 * w as u64 + x as u64) < len as u64) { [4,5,6] } else { [0; 3] });
+            }
+        }
+    }
 }

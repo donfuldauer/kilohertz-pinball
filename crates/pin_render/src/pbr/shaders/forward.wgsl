@@ -13,6 +13,7 @@ struct Frame {
     proj: mat4x4<f32>,
     view_proj: mat4x4<f32>,
     camera_pos: vec4<f32>,
+    // w enables cabinet lighting.
     env_sky: vec4<f32>,
     env_horizon: vec4<f32>,
     env_ground: vec4<f32>,
@@ -48,14 +49,54 @@ struct Draw {
     // transmission, subsurface, gi_emissive, lamp_emissive.
     extra: vec4<f32>,
     // x: lamp emission level (0..1); y: reflection probe (0 = placeholder
-    // environment, k + 1 = probe layer k, 5.2); zw unused.
+    // environment, k + 1 = probe layer k, 5.2); z: motion coverage enabled; w: ball tag.
     emission: vec4<f32>,
+    // x: fluorescent sphere, yzw: reserved.
+    sphere: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
 @group(0) @binding(1) var<uniform> lights: Lights;
-@group(0) @binding(2) var<storage, read> cluster_ranges: array<vec2<u32>>;
-@group(0) @binding(3) var<storage, read> cluster_indices: array<u32>;
+// Shadows (#96 KP-016, REQ-VIS-004): the room key light (a directional
+// light through the same BRDF as the point lights), its orthographic
+// shadow map with box PCF, and the analytic ball contact shadows. Mirrors
+// pin_render::pbr::shadows (the CPU reference) term for term.
+const MAX_SHADOW_SPHERES: u32 = 16u;
+const CONTACT_FADE_START: f32 = 2.0;
+const CONTACT_CUTOFF: f32 = 4.0;
+const CONTACT_PENUMBRA_SLOPE: f32 = 0.5;
+const CONTACT_MIN_PENUMBRA: f32 = 0.1;
+const MAX_RECEIVER_SLOPE: f32 = 4.0;
+// Bits of shadow.flags.x.
+const SHADOW_KEY_LIGHT: u32 = 1u;
+const SHADOW_MAP: u32 = 2u;
+const SHADOW_CONTACT: u32 = 4u;
+
+struct ShadowUniform {
+    // World -> light clip (x, y in -1..1 over the footprint, depth 0..1).
+    light_view_proj: mat4x4<f32>,
+    // xyz: unit direction toward the key light.
+    key_dir: vec4<f32>,
+    // rgb: key-light radiance (colour x irradiance).
+    key_radiance: vec4<f32>,
+    // Light-space axes (world, unit): right, up, forward (travel).
+    right: vec4<f32>,
+    up: vec4<f32>,
+    forward: vec4<f32>,
+    // x: depth bias, y: normal bias (metres), z: contact strength,
+    // w: map texel edge (metres).
+    params: vec4<f32>,
+    // x: clip depth per metre, y: texel edge in uv, z: PCF kernel radius.
+    map: vec4<f32>,
+    // x: SHADOW_* bits (0 = shadows and key light off); w: sphere count.
+    flags: vec4<u32>,
+    // xyz: ball centre, w: radius (metres).
+    spheres: array<vec4<f32>, 16>,
+};
+
+@group(0) @binding(4) var<uniform> shadow: ShadowUniform;
+@group(0) @binding(5) var shadow_map: texture_depth_2d;
+@group(0) @binding(6) var shadow_sampler: sampler_comparison;
 @group(1) @binding(0) var<uniform> draw: Draw;
 
 struct VsIn {
@@ -72,6 +113,29 @@ struct VsOut {
 
 @vertex
 fn vs_main(in: VsIn) -> VsOut {
+    var out: VsOut;
+    let world = draw.model * vec4<f32>(in.position, 1.0);
+    let view = frame.view * world;
+    out.clip = frame.proj * view;
+    out.world_pos = world.xyz;
+    out.world_normal = (draw.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
+    out.view_depth = -view.z;
+    return out;
+}
+
+// UV0 + tangent vertex (#92 KP-012; 48-byte stride, locations 0..3): the
+// tangent is xyz plus the handedness w (bitangent = w * cross(n, t)). The
+// shading does not read uv or tangent yet, so this entry point computes
+// exactly what vs_main computes (meshes render the same in either layout).
+struct VsInUv {
+    @location(0) position: vec3<f32>,
+    @location(1) normal: vec3<f32>,
+    @location(2) uv: vec2<f32>,
+    @location(3) tangent: vec4<f32>,
+};
+
+@vertex
+fn vs_main_uv(in: VsInUv) -> VsOut {
     var out: VsOut;
     let world = draw.model * vec4<f32>(in.position, 1.0);
     let view = frame.view * world;
@@ -111,6 +175,21 @@ fn env_irradiance(n: vec3<f32>) -> vec3<f32> {
     return mix(lower, upper, t);
 }
 
+// Two luminous strips above the rails, a dark ceiling and the bright
+// seam between the side panels and the floor. Convolve with an angular
+// window for rough metal. Keep the existing captured probes on balls.
+fn cabinet_reflection(dir: vec3<f32>, roughness: f32, env: vec3<f32>) -> vec3<f32> {
+    let wide = 0.05 + 0.18 * roughness;
+    let x = abs(dir.x);
+    let stripe = (1.0 - smoothstep(0.02, wide, abs(x - 0.56)))
+        * smoothstep(0.04, 0.26, dir.z);
+    let trim = 1.0 - smoothstep(0.015, wide, abs(dir.z + 0.19));
+    let band = 1.0 - smoothstep(0.0, 0.08 + wide, abs(dir.z - 0.33));
+    let tint = mix(vec3<f32>(1.0, 0.64, 0.31), vec3<f32>(0.26, 0.65, 1.0),
+                   smoothstep(-0.36, 0.36, dir.x));
+    return env * (0.24 + 1.5 * band) + (stripe * 5.0 + trim * 2.5) * tint;
+}
+
 // Cluster of a fragment (pixel position, view depth); same formulas as
 // ClusterGrid::cluster_of on the CPU.
 fn cluster_index(frag_xy: vec2<f32>, depth: f32) -> u32 {
@@ -125,6 +204,154 @@ fn cluster_index(frag_xy: vec2<f32>, depth: f32) -> u32 {
     return tx + dims.x * (ty + dims.y * tz);
 }
 
+// The BRDF inputs of one fragment, shared by every direct light.
+struct SurfaceBrdf {
+    n: vec3<f32>,
+    v: vec3<f32>,
+    n_o_v: f32,
+    f0: vec3<f32>,
+    f90: f32,
+    f_view: vec3<f32>,
+    fc_view: f32,
+    diffuse: vec3<f32>,
+    alpha: f32,
+    cc_alpha: f32,
+    clearcoat: f32,
+    wrap: f32,
+};
+
+// Reflected radiance per unit incident radiance from unit direction `l`
+// (toward the light): Cook-Torrance + wrapped Lambert under a clear coat.
+// Every direct light (the clustered point lights and the key light) goes
+// through this one function.
+fn direct_lobe(s: SurfaceBrdf, l: vec3<f32>) -> vec3<f32> {
+    let n_o_l_signed = dot(s.n, l);
+    let n_o_l = clamp(n_o_l_signed, 0.0, 1.0);
+    let hv = l + s.v;
+    let h = hv / max(length(hv), 1e-6);
+    let n_o_h = clamp(dot(s.n, h), 0.0, 1.0);
+    let v_o_h = clamp(dot(s.v, h), 0.0, 1.0);
+
+    let f = f_schlick(s.f0, s.f90, v_o_h);
+    let spec = f * (d_ggx(n_o_h, s.alpha) * v_smith_ggx(s.n_o_v, n_o_l, s.alpha) * n_o_l);
+    let diff = (vec3<f32>(1.0) - s.f_view) * s.diffuse * (wrapped_n_o_l(n_o_l_signed, s.wrap) / PI);
+    var lobe = diff + spec;
+    let fc = f_schlick_scalar(0.04, 1.0, v_o_h) * s.clearcoat;
+    let spec_c = d_ggx(n_o_h, s.cc_alpha) * v_smith_ggx(s.n_o_v, n_o_l, s.cc_alpha) * fc * n_o_l;
+    lobe = lobe * (1.0 - s.fc_view) + vec3<f32>(spec_c);
+    return lobe;
+}
+
+// The fade of the contact terms with distance `x` from a sphere of
+// radius `r` (1 up to CONTACT_FADE_START r, 0 from CONTACT_CUTOFF r).
+fn contact_window(x: f32, r: f32) -> f32 {
+    return 1.0 - smoothstep(CONTACT_FADE_START * r, CONTACT_CUTOFF * r, x);
+}
+
+// Key-light occlusion (0..1) of receiver `p` (unit normal `n`) by the
+// sphere `sph` (xyz centre, w radius); `l` points toward the light. No
+// occlusion when the sphere is not between p and the light (t <= 0) or
+// its centre is behind the receiver's tangent plane (its own surface,
+// surfaces above it); a penumbra of width max(0.5 t, 0.1 r) outside the
+// silhouette.
+fn sphere_key_occlusion(p: vec3<f32>, n: vec3<f32>, l: vec3<f32>, sph: vec4<f32>) -> f32 {
+    let r = sph.w;
+    let pc = sph.xyz - p;
+    let d2 = dot(pc, pc);
+    let t = dot(pc, l);
+    if (!(t > 0.0) || !(dot(n, pc) > 0.0)) {
+        return 0.0;
+    }
+    let s = sqrt(max(d2 - t * t, 0.0));
+    let w = max(CONTACT_PENUMBRA_SLOPE * t, CONTACT_MIN_PENUMBRA * r);
+    return (1.0 - smoothstep(r, r + w, s)) * contact_window(t, r);
+}
+
+// Sphere ambient occlusion (0..1): (r^2 / d^2) max(n . dir_to_centre, 0),
+// faded by contact_window(d).
+fn sphere_ambient_occlusion(p: vec3<f32>, n: vec3<f32>, sph: vec4<f32>) -> f32 {
+    let r = sph.w;
+    let pc = sph.xyz - p;
+    let d2 = dot(pc, pc);
+    if (!(d2 > 1e-12)) {
+        return 0.0;
+    }
+    let d = sqrt(d2);
+    let cosine = max(dot(n, pc) / d, 0.0);
+    return clamp((r * r / d2) * cosine * contact_window(d, r), 0.0, 1.0);
+}
+
+// Shadow-map visibility (0..1) of receiver `p` with unit geometric normal
+// `n`: box PCF of (2k + 1)^2 bilinear comparison taps at texel steps. Each
+// tap compares the receiver plane's own depth at that tap (receiver-plane
+// depth bias, slopes clamped to MAX_RECEIVER_SLOPE) minus the depth bias,
+// the normal offset's component along the light and one texel of slope
+// for the bilinear footprint. Taps outside the map or its depth range are
+// lit; nothing outside the map is read. Return direct visibility and
+// the broader receiver footprint for cabinet fill, respectively.
+fn shadow_map_visibility(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
+    let clip = shadow.light_view_proj * vec4<f32>(p, 1.0);
+    let uv = vec2<f32>(0.5 + 0.5 * clip.x, 0.5 - 0.5 * clip.y);
+    let ns = dot(n, shadow.right.xyz);
+    let nu = dot(n, shadow.up.xyz);
+    let nd = dot(n, shadow.forward.xyz);
+    let nd_safe = select(select(1e-6, -1e-6, nd < 0.0), nd, abs(nd) >= 1e-6);
+    let g = clamp(
+        vec2<f32>(-ns / nd_safe, -nu / nd_safe),
+        vec2<f32>(-MAX_RECEIVER_SLOPE),
+        vec2<f32>(MAX_RECEIVER_SLOPE),
+    );
+    let texel = shadow.params.w;
+    let scale = shadow.map.x;
+    let margin = (abs(g.x) + abs(g.y)) * texel;
+    let base = clip.z + (shadow.params.y * nd - shadow.params.x - margin) * scale;
+    let k = i32(shadow.map.z);
+    let step_uv = shadow.map.y;
+    var sum = 0.0;
+    for (var j = -k; j <= k; j = j + 1) {
+        for (var i = -k; i <= k; i = i + 1) {
+            let o = vec2<f32>(f32(i), f32(j));
+            let tuv = uv + o * step_uv;
+            // Light-space metres: +i along right, +j along -up (v down).
+            let ref_depth = base + (g.x * o.x - g.y * o.y) * texel * scale;
+            var v = 1.0;
+            let inside = all(tuv >= vec2<f32>(0.0)) && all(tuv <= vec2<f32>(1.0)) && ref_depth >= 0.0 && ref_depth <= 1.0;
+            if (inside) {
+                v = textureSampleCompareLevel(shadow_map, shadow_sampler, tuv, ref_depth);
+            }
+            sum = sum + v;
+        }
+    }
+    let side = f32(2 * k + 1);
+    let direct = sum / (side * side);
+    // The floor receives the direct projected shadow only. The cabinet
+    // deck starts at 0.80 m, well above the legs.
+    if (frame.env_sky.w < 0.5 || p.z < 0.45 || n.z < 0.72 || draw.extra.x > 0.5) {
+        return vec2<f32>(direct, 1.0);
+    }
+
+    // Estimate blocked side light on upward-facing receivers. The opaque
+    // geometry in the key depth map already includes the moving mechanisms.
+    // Gather a soft 16 mm footprint around their feet, displaced towards
+    // the projection of the casing. Apply the same receiver-plane bias
+    // as PCF to keep sloped playfields from darkening themselves.
+    var fill = direct * 3.0;
+    var axis = vec2<f32>(1.0, 0.0);
+    let offset = vec2<f32>(dot(n, shadow.right.xyz), -dot(n, shadow.up.xyz)) * 0.021;
+    for (var i = 0; i < 8; i++) {
+        let o = (offset + axis * select(0.008, 0.016, i % 2 == 0)) / max(texel, 1e-6);
+        let tuv = uv + o * step_uv;
+        let ref_depth = base + (g.x * o.x - g.y * o.y) * texel * scale;
+        var vis = 1.0;
+        if (all(tuv >= vec2<f32>(0.0)) && all(tuv <= vec2<f32>(1.0)) && ref_depth >= 0.0 && ref_depth <= 1.0) {
+            vis = textureSampleCompareLevel(shadow_map, shadow_sampler, tuv, ref_depth);
+        }
+        fill += vis;
+        axis = vec2<f32>(axis.x - axis.y, axis.x + axis.y) * 0.70710678;
+    }
+    return vec2<f32>(direct, fill / 11.0);
+}
+
 struct Shaded {
     color: vec3<f32>,
     // Coverage for blended output (1 for opaque materials).
@@ -132,19 +359,65 @@ struct Shaded {
 };
 
 fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
-    var n = in.world_normal;
-    let n_len = length(n);
-    n = select(vec3<f32>(0.0, 0.0, 1.0), n / n_len, n_len > 1e-8);
+    let n_geo = geometric_normal(in.world_normal);
+    return shade_surface(
+        in,
+        front,
+        frag_xy,
+        max(draw.base_color.rgb, vec3<f32>(0.0)),
+        max(draw.emissive_metallic.rgb, vec3<f32>(0.0)),
+        draw.emissive_metallic.w,
+        draw.surface.x,
+        n_geo,
+        n_geo,
+        1.0,
+    );
+}
+
+// The unit interpolated normal (+z when degenerate), before any back-face
+// flip.
+fn geometric_normal(world_normal: vec3<f32>) -> vec3<f32> {
+    let n_len = length(world_normal);
+    return select(vec3<f32>(0.0, 0.0, 1.0), world_normal / n_len, n_len > 1e-8);
+}
+
+// The shading of one fragment with the surface's linear base colour
+// (`base`, >= 0: diffuse, F0 of metals, lamp emission) and constant
+// emitted radiance (`emissive`, >= 0) given: untextured draws pass the
+// draw's own values (shade), textured draws multiply / add their texture
+// samples first (#93 KP-013). `metallic_in` and `roughness_in` are
+// clamped here (the draw's values, or the draw's values times the
+// metallic-roughness texture, #94 KP-014); `n_front` is the unit shading
+// normal of the front face (the geometric normal, or the normal-mapped
+// one), flipped here for back faces; `n_geo_front` is the unit geometric
+// normal of the front face (the shadow receiver normal, #96 KP-016);
+// `occlusion` (0..1) scales the
+// ambient / environment term only (diffuse irradiance, specular and
+// clear-coat environment), never direct light or emission.
+fn shade_surface(
+    in: VsOut,
+    front: bool,
+    frag_xy: vec2<f32>,
+    base: vec3<f32>,
+    emissive: vec3<f32>,
+    metallic_in: f32,
+    roughness_in: f32,
+    n_front: vec3<f32>,
+    n_geo_front: vec3<f32>,
+    occlusion: f32,
+) -> Shaded {
+    var n = n_front;
+    var n_geo = n_geo_front;
     if (!front) {
         n = -n;
+        n_geo = -n_geo;
     }
     let to_eye = frame.camera_pos.xyz - in.world_pos;
     let v = to_eye / max(length(to_eye), 1e-8);
     let n_o_v = clamp(dot(n, v), 1e-4, 1.0);
 
-    let base = max(draw.base_color.rgb, vec3<f32>(0.0));
-    let metallic = clamp(draw.emissive_metallic.w, 0.0, 1.0);
-    let roughness = clamp(draw.surface.x, MIN_ROUGHNESS, 1.0);
+    let metallic = clamp(metallic_in, 0.0, 1.0);
+    let roughness = clamp(roughness_in, MIN_ROUGHNESS, 1.0);
     let alpha = roughness * roughness;
     let specular = max(draw.surface.y, 0.0);
     let clearcoat = clamp(draw.surface.z, 0.0, 1.0);
@@ -163,12 +436,26 @@ fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
     let f_view = f_schlick(f0, f90, n_o_v);
     let fc_view = f_schlick_scalar(0.04, 1.0, n_o_v) * clearcoat;
 
+    var brdf: SurfaceBrdf;
+    brdf.n = n;
+    brdf.v = v;
+    brdf.n_o_v = n_o_v;
+    brdf.f0 = f0;
+    brdf.f90 = f90;
+    brdf.f_view = f_view;
+    brdf.fc_view = fc_view;
+    brdf.diffuse = diffuse;
+    brdf.alpha = alpha;
+    brdf.cc_alpha = cc_alpha;
+    brdf.clearcoat = clearcoat;
+    brdf.wrap = wrap;
+
+    let cabinet = frame.env_sky.w > 0.5;
     var color = vec3<f32>(0.0);
-    let ci = cluster_index(frag_xy, in.view_depth);
-    let range = cluster_ranges[ci];
+    let range = light_range(frag_xy, in.view_depth);
     let count = min(range.y, MAX_LIGHTS);
     for (var k = 0u; k < count; k = k + 1u) {
-        let li = cluster_indices[range.x + k];
+        let li = light_index(range.x + k);
         if (li >= min(frame.cluster_dims.w, MAX_LIGHTS)) {
             continue;
         }
@@ -184,38 +471,108 @@ fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
         let ratio = d / r;
         let w = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
         let radiance = light.color_intensity.rgb * (light.color_intensity.w * w * w / max(d2, 1e-4));
+        color = color + direct_lobe(brdf, l) * radiance;
+        // A small bulb is surrounded by a translucent diffuser. Unlike
+        // the bare point source, this also illuminates a surface at grazing
+        // incidence. Integrate over a finite footprint with a soft edge.
+        // The glass transmits the field below, so do not light it twice.
+        if (cabinet && r <= 0.65 && d < 0.145 && transmission < 0.5) {
+            let edge = 1.0 - smoothstep(0.045, 0.145, d);
+            let fade = 0.0016 / (0.0016 + d2);
+            let scatter = light.color_intensity.rgb * (light.color_intensity.w * 145.0 * edge * w * w);
+            let exposure = 0.13 + 0.87 * smoothstep(-0.55, 0.30, dot(n, l));
+            color += scatter * (fade * fade * exposure) * (vec3<f32>(0.46) + diffuse * 2.2);
+        }
+    }
 
-        let n_o_l_signed = dot(n, l);
-        let n_o_l = clamp(n_o_l_signed, 0.0, 1.0);
-        let hv = l + v;
-        let h = hv / max(length(hv), 1e-6);
-        let n_o_h = clamp(dot(n, h), 0.0, 1.0);
-        let v_o_h = clamp(dot(v, h), 0.0, 1.0);
-
-        let f = f_schlick(f0, f90, v_o_h);
-        let spec = f * (d_ggx(n_o_h, alpha) * v_smith_ggx(n_o_v, n_o_l, alpha) * n_o_l);
-        let diff = (vec3<f32>(1.0) - f_view) * diffuse * (wrapped_n_o_l(n_o_l_signed, wrap) / PI);
-        var lobe = diff + spec;
-        let fc = f_schlick_scalar(0.04, 1.0, v_o_h) * clearcoat;
-        let spec_c = d_ggx(n_o_h, cc_alpha) * v_smith_ggx(n_o_v, n_o_l, cc_alpha) * fc * n_o_l;
-        lobe = lobe * (1.0 - fc_view) + vec3<f32>(spec_c);
-        color = color + lobe * radiance;
+    // The key light and the contact shadows (#96 KP-016): one flag test
+    // when shadows and the key light are off.
+    var contact_ambient = 1.0;
+    let shadow_bits = shadow.flags.x;
+    if (shadow_bits != 0u) {
+        let p = in.world_pos;
+        let l = shadow.key_dir.xyz;
+        let key_on = (shadow_bits & SHADOW_KEY_LIGHT) != 0u;
+        var map_vis = 1.0;
+        if (key_on && (shadow_bits & SHADOW_MAP) != 0u) {
+            let visibility = shadow_map_visibility(p, n_geo);
+            map_vis = visibility.x;
+            color *= mix(0.45, 1.0, visibility.y);
+            contact_ambient = mix(0.28, 1.0, visibility.y);
+        }
+        var key_vis = 1.0;
+        if ((shadow_bits & SHADOW_CONTACT) != 0u) {
+            let strength = clamp(shadow.params.z, 0.0, 1.0);
+            var key_occ = 0.0;
+            var amb_occ = 0.0;
+            let count = min(shadow.flags.w, MAX_SHADOW_SPHERES);
+            for (var k = 0u; k < count; k = k + 1u) {
+                let sph = shadow.spheres[k];
+                if (key_on) {
+                    key_occ = max(key_occ, sphere_key_occlusion(p, n_geo, l, sph));
+                }
+                amb_occ = amb_occ + sphere_ambient_occlusion(p, n_geo, sph);
+            }
+            key_vis = 1.0 - strength * key_occ;
+            // The room's broad fill and the cluster of playfield bulbs
+            // see less of the receiver next to a ball. Reuse the projected
+            // solid angle for the cluster rather than tracing every light.
+            // Weight the indirect fill more strongly in the tight crevice.
+            // Both terms disappear smoothly at the contact cutoff. Emission
+            // and the explicitly shadowed key are added independently below.
+            let visible = 1.0 - clamp(amb_occ, 0.0, 1.0);
+            color *= mix(1.0, visible, strength);
+            contact_ambient *= mix(1.0, visible * visible * visible, strength);
+            if (cabinet) {
+                // The cabinet's broad strip lights illuminate both the
+                // lacquer and the adjacent field it reflects. Approximate
+                // the loss of this local fill by the visibility of both
+                // legs of the bounce. For the key, bound the penumbra
+                // instead of multiplying overlapping shadow terms.
+                let fill = mix(1.0, visible * visible, strength);
+                color *= fill;
+                contact_ambient *= fill;
+                key_vis = min(key_vis, fill);
+            }
+        }
+        if (key_on) {
+            // Map and analytic visibility combine with min, not a product.
+            let vis = min(map_vis, key_vis);
+            color = color + direct_lobe(brdf, l) * (max(shadow.key_radiance.rgb, vec3<f32>(0.0)) * vis);
+        }
     }
 
     // Ambient from the placeholder environment.
     let refl = reflect(-v, n);
     let f_amb = f_schlick_roughness(f0, f90, n_o_v, roughness);
-    let spec_env = mix(mirror_radiance(refl), env_irradiance(refl), roughness);
+    var spec_env = mix(mirror_radiance(refl), env_irradiance(refl), roughness);
+    if (cabinet && metallic > 0.3 && draw.emission.y == 0.0) {
+        spec_env = mix(spec_env, cabinet_reflection(refl, roughness, spec_env),
+                       metallic * (1.0 - roughness));
+    }
     var ambient = diffuse * env_irradiance(n) * (vec3<f32>(1.0) - f_amb) + spec_env * f_amb;
     let fc_amb = f_schlick_scalar(0.04, 1.0, n_o_v) * clearcoat;
     let cc_env = mix(mirror_radiance(refl), env_irradiance(refl), cc_roughness);
     ambient = ambient * (1.0 - fc_amb) + cc_env * fc_amb;
-    color = color + ambient;
+    var occ = occlusion;
+    if (shadow_bits != 0u) {
+        // The contact ambient term scales what the occlusion texture
+        // scales (the ambient / environment light).
+        occ = occlusion * contact_ambient;
+    }
+    color = color + ambient * occ;
 
     // Emission: constant, GI-tint driven (UV), lamp driven (inserts).
     let gi = max(frame.gi.rgb, vec3<f32>(0.0)) * max(frame.gi.w, 0.0);
-    color = color + max(draw.emissive_metallic.rgb, vec3<f32>(0.0));
-    color = color + gi * max(draw.extra.z, 0.0);
+    color = color + emissive;
+    var fluorescence = max(draw.extra.z, 0.0);
+    if (draw.sphere.x > 0.0) {
+        // In a unit sphere the half-chord along the view ray is N.V.
+        // Integrating a fluorescent core fading as (1 - radius²)
+        // along that chord gives (N.V)³ relative to the centre.
+        fluorescence *= n_o_v * n_o_v * n_o_v;
+    }
+    color = color + gi * fluorescence;
     color = color + base * (max(draw.extra.w, 0.0) * clamp(draw.emission.x, 0.0, 1.0));
 
     // NaN and overflow guard (the HDR target is 16-bit float).
@@ -229,15 +586,156 @@ fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
     return out;
 }
 
+// In a motion frame, only fragments which passed the scene depth test
+// publish a ball tag. Positive values are opaque occluder depths in metres.
+fn scene_alpha(depth: f32) -> f32 {
+    let coverage = select(depth, draw.emission.w, draw.emission.w < 0.0);
+    return select(1.0, coverage, draw.emission.z > 0.0);
+}
+
 @fragment
 fn fs_opaque(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front, in.clip.xy);
-    return vec4<f32>(s.color, 1.0);
+    return vec4<f32>(s.color, scene_alpha(in.view_depth));
 }
 
 // Premultiplied output: blend with src One, dst OneMinusSrcAlpha.
 @fragment
 fn fs_blended(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
     let s = shade(in, front, in.clip.xy);
+    return vec4<f32>(s.color, s.alpha);
+}
+
+// Material textures (group 3; #93 KP-013, #94 KP-014). Colour data:
+// base colour and emissive, each an sRGB texture (Rgba8UnormSrgb view:
+// samples are linear RGB). Non-colour data (Rgba8Unorm, values sampled
+// as stored): a tangent-space normal map, a glTF metallic-roughness
+// texture (G = roughness, B = metallic) and an occlusion texture
+// (R = occlusion, 1 = unoccluded). Every texture has a full mip chain and
+// a trilinear sampler. Only the *_tex entry points read group 3.
+struct MaterialTex {
+    // x: emissive scale; y: normal scale; z: occlusion strength; w unused.
+    scale: vec4<f32>,
+};
+
+@group(3) @binding(0) var base_color_tex: texture_2d<f32>;
+@group(3) @binding(1) var base_color_sampler: sampler;
+@group(3) @binding(2) var emissive_tex: texture_2d<f32>;
+@group(3) @binding(3) var emissive_sampler: sampler;
+@group(3) @binding(4) var<uniform> material_tex: MaterialTex;
+@group(3) @binding(5) var normal_tex: texture_2d<f32>;
+@group(3) @binding(6) var normal_sampler: sampler;
+@group(3) @binding(7) var metallic_roughness_tex: texture_2d<f32>;
+@group(3) @binding(8) var metallic_roughness_sampler: sampler;
+@group(3) @binding(9) var occlusion_tex: texture_2d<f32>;
+@group(3) @binding(10) var occlusion_sampler: sampler;
+
+// VsOut plus UV0 (glTF convention: (0, 0) = top-left of the image) and
+// the world tangent (xyz = the vertex tangent through the model matrix,
+// w = handedness, negated for mirroring models so that w * cross(n, t)
+// stays the direction of increasing v in world space).
+struct VsOutTex {
+    @builtin(position) clip: vec4<f32>,
+    @location(0) world_pos: vec3<f32>,
+    @location(1) world_normal: vec3<f32>,
+    @location(2) view_depth: f32,
+    @location(3) uv: vec2<f32>,
+    @location(4) world_tangent: vec4<f32>,
+};
+
+@vertex
+fn vs_main_tex(in: VsInUv) -> VsOutTex {
+    var out: VsOutTex;
+    let world = draw.model * vec4<f32>(in.position, 1.0);
+    let view = frame.view * world;
+    out.clip = frame.proj * view;
+    out.world_pos = world.xyz;
+    out.world_normal = (draw.normal_matrix * vec4<f32>(in.normal, 0.0)).xyz;
+    out.view_depth = -view.z;
+    out.uv = in.uv;
+    let m = mat3x3<f32>(draw.model[0].xyz, draw.model[1].xyz, draw.model[2].xyz);
+    let det = dot(m[0], cross(m[1], m[2]));
+    let w = select(1.0, -1.0, in.tangent.w < 0.0) * select(1.0, -1.0, det < 0.0);
+    out.world_tangent = vec4<f32>(m * in.tangent.xyz, w);
+    return out;
+}
+
+// Tangent-space normal of a normal-map sample `c` (values 0..1 of bytes):
+// byte 128 decodes to exactly 0 and 255 to exactly 1, so the identity
+// texel (128, 128, 255) is exactly (0, 0, 1). x, y are scaled by
+// `normal_scale` (glTF); the result is unit length ((0, 0, 1) when the
+// decoded vector is degenerate). Offsets within 1/64 of a byte step of
+// 128 snap to 0, so filtering of a constant identity map cannot leave a
+// rounding residue.
+fn decode_normal(c: vec3<f32>, normal_scale: f32) -> vec3<f32> {
+    var d = c.xy * 255.0 - vec2<f32>(128.0);
+    d = select(d, vec2<f32>(0.0), abs(d) < vec2<f32>(1.0 / 64.0));
+    let xy = clamp(d / 127.0, vec2<f32>(-1.0), vec2<f32>(1.0)) * normal_scale;
+    let z = clamp((c.z * 255.0 - 128.0) / 127.0, 0.0, 1.0);
+    let v = vec3<f32>(xy, z);
+    let len = length(v);
+    return select(vec3<f32>(0.0, 0.0, 1.0), v / len, len >= 1e-6);
+}
+
+// The front-face shading normal of a textured fragment: the unit
+// geometric normal `n` when the decoded tangent-space normal `n_ts` has
+// x = y = 0 exactly (bit-identical to the untextured path), else
+// normalize(n_ts.x T + n_ts.y B + n_ts.z N) in the world frame N = n,
+// T = the tangent Gram-Schmidt orthogonalised against N (any
+// perpendicular when degenerate), B = w cross(N, T).
+fn perturb_normal(n: vec3<f32>, tangent: vec4<f32>, n_ts: vec3<f32>) -> vec3<f32> {
+    let t_raw = tangent.xyz - n * dot(n, tangent.xyz);
+    let t_len = length(t_raw);
+    let axis = select(vec3<f32>(1.0, 0.0, 0.0), vec3<f32>(0.0, 1.0, 0.0), abs(n.x) > 0.9);
+    let t_fallback = normalize(axis - n * dot(n, axis));
+    let t = select(t_fallback, t_raw / t_len, t_len > 1e-6);
+    let w = select(1.0, -1.0, tangent.w < 0.0);
+    let b = w * cross(n, t);
+    let p = n_ts.x * t + n_ts.y * b + n_ts.z * n;
+    let p_len = length(p);
+    let perturbed = select(n, p / p_len, p_len > 1e-6);
+    let identity = n_ts.x == 0.0 && n_ts.y == 0.0;
+    return select(perturbed, n, identity);
+}
+
+// Samples the draw's textures (in uniform control flow, before any
+// branch) and shades: base = draw base colour x base texture RGB,
+// emissive = draw emissive + emissive texture RGB x scale, metallic =
+// draw metallic x MR.b, roughness = draw roughness x MR.g, the normal
+// from the normal map, occlusion = 1 + strength (occlusion.r - 1).
+fn shade_textured(in: VsOutTex, front: bool) -> Shaded {
+    let base_sample = textureSample(base_color_tex, base_color_sampler, in.uv).rgb;
+    let emissive_sample = textureSample(emissive_tex, emissive_sampler, in.uv).rgb;
+    let normal_sample = textureSample(normal_tex, normal_sampler, in.uv).rgb;
+    let mr_sample = textureSample(metallic_roughness_tex, metallic_roughness_sampler, in.uv);
+    let occlusion_sample = textureSample(occlusion_tex, occlusion_sampler, in.uv).r;
+    let base = max(draw.base_color.rgb, vec3<f32>(0.0)) * max(base_sample, vec3<f32>(0.0));
+    let scale = max(material_tex.scale.x, 0.0);
+    let emissive = max(draw.emissive_metallic.rgb, vec3<f32>(0.0)) + max(emissive_sample, vec3<f32>(0.0)) * scale;
+    let metallic = draw.emissive_metallic.w * mr_sample.b;
+    let roughness = draw.surface.x * mr_sample.g;
+    let n_ts = decode_normal(normal_sample, max(material_tex.scale.y, 0.0));
+    let n_geo = geometric_normal(in.world_normal);
+    let n = perturb_normal(n_geo, in.world_tangent, n_ts);
+    let strength = clamp(material_tex.scale.z, 0.0, 1.0);
+    let occlusion = clamp(1.0 + strength * (occlusion_sample - 1.0), 0.0, 1.0);
+    var v: VsOut;
+    v.clip = in.clip;
+    v.world_pos = in.world_pos;
+    v.world_normal = in.world_normal;
+    v.view_depth = in.view_depth;
+    return shade_surface(v, front, in.clip.xy, base, emissive, metallic, roughness, n, n_geo, occlusion);
+}
+
+@fragment
+fn fs_opaque_tex(in: VsOutTex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let s = shade_textured(in, front);
+    return vec4<f32>(s.color, scene_alpha(in.view_depth));
+}
+
+// Premultiplied output, as fs_blended.
+@fragment
+fn fs_blended_tex(in: VsOutTex, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    let s = shade_textured(in, front);
     return vec4<f32>(s.color, s.alpha);
 }

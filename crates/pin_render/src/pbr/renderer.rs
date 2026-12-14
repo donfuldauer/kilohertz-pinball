@@ -1,10 +1,16 @@
 //! GPU side: the clustered forward renderer drawing into a linear HDR target.
 
-use super::cluster::{ClusterAssignment, ClusterGrid, DEFAULT_CLUSTER_DIMS, assign_lights};
+use super::cluster::{ClusterAssignment, ClusterGrids, DEFAULT_CLUSTER_DIMS, assign_lights};
 use super::light::{LightList, PointLight};
 use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
-use super::mesh::MeshGeometry;
+use super::mesh::{MeshGeometry, generate_tangents, validate_mesh, validate_uv_mesh};
+use super::shadow_gpu::{SHADOW_UNIFORM_BYTES, ShadowResources, build_frame};
+use super::shadows::{KeyLight, ShadowSettings, ShadowSphere};
+use super::texture::{
+    MAX_TEXTURE_SIDE, MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap,
+    generate_mips, validate_rgba8, validate_set_scalars,
+};
 use super::{FORWARD_SOURCE, MAX_LIGHTS};
 use crate::gpu::{GpuContext, GpuError};
 use wgpu::util::DeviceExt;
@@ -84,7 +90,8 @@ pub struct ExternalTarget<'a> {
     pub height: u32,
 }
 
-/// A mesh uploaded with [`PbrRenderer::upload_mesh`].
+/// A mesh uploaded with [`PbrRenderer::upload_mesh`],
+/// [`PbrRenderer::upload_mesh_data`] or [`PbrRenderer::upload_mesh_data_uv`].
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub struct MeshId(u32);
 
@@ -103,10 +110,13 @@ pub struct DrawItem {
     /// Warmed-up lamp level `0..=1` driving `lamp_emissive` (light inserts;
     /// from [`LampBank`](super::LampBank)).
     pub emission: f32,
+    /// Whether opaque draws render both front and back faces (`cull_mode: None`).
+    /// Back faces are shaded with the flipped interpolated normal (`-n`).
+    pub double_sided: bool,
 }
 
 impl DrawItem {
-    /// `mesh` at `model` with the default parameters of `kind`.
+    /// `mesh` at `model` with the default parameters of `kind` (`double_sided: false`).
     pub fn new(mesh: MeshId, model: Mat4, kind: MaterialKind) -> DrawItem {
         DrawItem {
             mesh,
@@ -114,7 +124,15 @@ impl DrawItem {
             material: kind.params(),
             transparent: kind.is_transparent(),
             emission: 0.0,
+            double_sided: false,
         }
+    }
+
+    /// Sets [`double_sided`](Self::double_sided) (whether opaque draws disable
+    /// back-face culling).
+    pub fn with_double_sided(mut self, double_sided: bool) -> Self {
+        self.double_sided = double_sided;
+        self
     }
 }
 
@@ -276,16 +294,57 @@ struct DrawUniform {
     normal_matrix: Mat4,
     material: MaterialParams,
     emission: [f32; 4],
-    _pad: [[f32; 4]; 3],
+    sphere: [f32; 4],
+    _pad: [[f32; 4]; 2],
 }
 
 const _: () = assert!(core::mem::size_of::<DrawUniform>() as u64 == DRAW_STRIDE);
 const _: () = assert!(core::mem::size_of::<FrameUniform>() == 320);
 
+/// The vertex format of an uploaded mesh; each has its own pipelines.
+#[derive(Copy, Clone, Debug, PartialEq, Eq)]
+enum VertexLayout {
+    /// Position + normal, 24-byte stride, entry point `vs_main`
+    /// ([`PbrRenderer::upload_mesh_data`]).
+    PositionNormal,
+    /// Position + normal + UV0 + tangent, 48-byte stride, entry point
+    /// `vs_main_uv` ([`PbrRenderer::upload_mesh_data_uv`], #92 KP-012).
+    PositionNormalUvTangent,
+}
+
+/// Floats per vertex of [`VertexLayout::PositionNormalUvTangent`].
+const UV_VERTEX_FLOATS: usize = 3 + 3 + 2 + 4;
+
 struct GpuMesh {
+    ball: bool,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
+    layout: VertexLayout,
+    /// Object-space bounding box `(min, max)` of the positions (fits the
+    /// shadow map's depth range, #96 KP-016).
+    bounds: ([f32; 3], [f32; 3]),
+}
+
+/// The world bounding box of `bounds` (object space) under the affine
+/// `model`: the box of its eight transformed corners.
+fn world_bounds(model: &Mat4, bounds: &([f32; 3], [f32; 3])) -> ([f32; 3], [f32; 3]) {
+    let (lo, hi) = bounds;
+    let mut out_lo = [f32::INFINITY; 3];
+    let mut out_hi = [f32::NEG_INFINITY; 3];
+    for k in 0..8 {
+        let corner = [
+            if k & 1 == 0 { lo[0] } else { hi[0] },
+            if k & 2 == 0 { lo[1] } else { hi[1] },
+            if k & 4 == 0 { lo[2] } else { hi[2] },
+        ];
+        let p = transform_point(model, corner);
+        for a in 0..3 {
+            out_lo[a] = out_lo[a].min(p[a]);
+            out_hi[a] = out_hi[a].max(p[a]);
+        }
+    }
+    (out_lo, out_hi)
 }
 
 struct Targets {
@@ -308,6 +367,7 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
     let msaa_view = (samples > 1).then(|| {
         device
             .create_texture(&wgpu::TextureDescriptor {
+                texture_binding_view_dimension: None,
                 label: Some("pbr hdr msaa"),
                 size,
                 mip_level_count: 1,
@@ -320,6 +380,7 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
             .create_view(&wgpu::TextureViewDescriptor::default())
     });
     let hdr = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("pbr hdr"),
         size,
         mip_level_count: 1,
@@ -332,6 +393,7 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
         view_formats: &[],
     });
     let depth = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
         label: Some("pbr depth"),
         size,
         mip_level_count: 1,
@@ -357,6 +419,7 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
 /// of a closed transparent mesh is always under its near side.
 struct PipelineSet {
     opaque: wgpu::RenderPipeline,
+    opaque_double_sided: wgpu::RenderPipeline,
     blended_back: wgpu::RenderPipeline,
     blended_front: wgpu::RenderPipeline,
 }
@@ -388,74 +451,134 @@ pub(crate) fn is_mirrored(model: &Mat4) -> bool {
     det < 0.0
 }
 
+/// The pipelines of the position + normal layout (24-byte stride, `vs_main`).
 fn make_pipelines(
     device: &wgpu::Device,
     layout: &wgpu::PipelineLayout,
     module: &wgpu::ShaderModule,
     samples: u32,
 ) -> Pipelines {
+    make_layout_pipelines(
+        device,
+        layout,
+        module,
+        samples,
+        VertexLayout::PositionNormal,
+        false,
+    )
+}
+
+/// The pipelines of `vertex` (identical except for the vertex stage).
+/// `textured` (UV layout only, #93 KP-013) selects the entry points that
+/// sample the material textures of group 3 (`vs_main_tex`,
+/// `fs_opaque_tex`, `fs_blended_tex`).
+fn make_layout_pipelines(
+    device: &wgpu::Device,
+    layout: &wgpu::PipelineLayout,
+    module: &wgpu::ShaderModule,
+    samples: u32,
+    vertex: VertexLayout,
+    textured: bool,
+) -> Pipelines {
     const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
         wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-    let make =
-        |label: &str, entry: &str, front_face: wgpu::FrontFace, cull: wgpu::Face, blended: bool| {
-            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-                label: Some(label),
-                layout: Some(layout),
-                vertex: wgpu::VertexState {
-                    module,
-                    entry_point: Some("vs_main"),
-                    compilation_options: Default::default(),
-                    buffers: &[Some(wgpu::VertexBufferLayout {
-                        array_stride: 24,
-                        step_mode: wgpu::VertexStepMode::Vertex,
-                        attributes: &ATTRIBUTES,
-                    })],
-                },
-                primitive: wgpu::PrimitiveState {
-                    topology: wgpu::PrimitiveTopology::TriangleList,
-                    front_face,
-                    cull_mode: Some(cull),
-                    ..Default::default()
-                },
-                depth_stencil: Some(wgpu::DepthStencilState {
-                    format: DEPTH_FORMAT,
-                    depth_write_enabled: Some(!blended),
-                    depth_compare: Some(wgpu::CompareFunction::Less),
-                    stencil: Default::default(),
-                    bias: Default::default(),
-                }),
-                multisample: wgpu::MultisampleState {
-                    count: samples,
-                    ..Default::default()
-                },
-                fragment: Some(wgpu::FragmentState {
-                    module,
-                    entry_point: Some(entry),
-                    compilation_options: Default::default(),
-                    targets: &[Some(wgpu::ColorTargetState {
-                        format: HDR_FORMAT,
-                        blend: blended.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                        write_mask: wgpu::ColorWrites::ALL,
-                    })],
-                }),
-                multiview_mask: None,
-                cache: None,
-            })
-        };
+    const UV_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+        0 => Float32x3,
+        1 => Float32x3,
+        2 => Float32x2,
+        3 => Float32x4
+    ];
+    let (vs_entry, stride, attributes, prefix): (_, u64, &[wgpu::VertexAttribute], _) = match vertex
+    {
+        VertexLayout::PositionNormal => ("vs_main", 24, &ATTRIBUTES, ""),
+        VertexLayout::PositionNormalUvTangent => (
+            "vs_main_uv",
+            (UV_VERTEX_FLOATS * 4) as u64,
+            &UV_ATTRIBUTES,
+            "uv ",
+        ),
+    };
+    let (vs_entry, fs_opaque, fs_blended, prefix) = if textured {
+        ("vs_main_tex", "fs_opaque_tex", "fs_blended_tex", "tex ")
+    } else {
+        (vs_entry, "fs_opaque", "fs_blended", prefix)
+    };
+    let (fs_opaque, fs_blended) = match (cfg!(target_arch = "wasm32") && samples == 1, textured) {
+        (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
+        (true, false) => ("fs_browser_opaque", "fs_browser_blended"),
+        (false, _) => (fs_opaque, fs_blended),
+    };
+    let make = |label: &str,
+                entry: &str,
+                front_face: wgpu::FrontFace,
+                cull_mode: Option<wgpu::Face>,
+                blended: bool| {
+        let label = format!("{prefix}{label}");
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(&label),
+            layout: Some(layout),
+            vertex: wgpu::VertexState {
+                module,
+                entry_point: Some(vs_entry),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: stride,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes,
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                front_face,
+                cull_mode,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(!blended),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: wgpu::MultisampleState {
+                count: samples,
+                ..Default::default()
+            },
+            fragment: Some(wgpu::FragmentState {
+                module,
+                entry_point: Some(entry),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: HDR_FORMAT,
+                    blend: blended.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
     let set = |front: wgpu::FrontFace| PipelineSet {
-        opaque: make("pbr opaque", "fs_opaque", front, wgpu::Face::Back, false),
+        opaque: make(
+            "pbr opaque",
+            fs_opaque,
+            front,
+            Some(wgpu::Face::Back),
+            false,
+        ),
+        opaque_double_sided: make("pbr opaque double-sided", fs_opaque, front, None, false),
         blended_back: make(
             "pbr blended back",
-            "fs_blended",
+            fs_blended,
             front,
-            wgpu::Face::Front,
+            Some(wgpu::Face::Front),
             true,
         ),
         blended_front: make(
             "pbr blended front",
-            "fs_blended",
+            fs_blended,
             front,
-            wgpu::Face::Back,
+            Some(wgpu::Face::Back),
             true,
         ),
     };
@@ -490,14 +613,20 @@ fn reflection_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// The "no probes" reflection bind group: a black 1×1×1 array texture.
+fn clustered(device: &wgpu::Device) -> bool {
+    device.limits().max_storage_buffers_per_shader_stage >= 2
+}
+
+/// The placeholder is sampled as a D2 array. Even a storage-capable GL
+/// adapter treats a single layer as D2, so reserve a second 1×1 layer.
 fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> wgpu::BindGroup {
     let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: Some(wgpu::TextureViewDimension::D2Array),
         label: Some("pbr no probes"),
         size: wgpu::Extent3d {
             width: 1,
             height: 1,
-            depth_or_array_layers: 1,
+            depth_or_array_layers: 2,
         },
         mip_level_count: 1,
         sample_count: 1,
@@ -530,10 +659,332 @@ fn empty_reflections(device: &wgpu::Device, layout: &wgpu::BindGroupLayout) -> w
     })
 }
 
+/// The bind group layout of the material textures (group 3, #93 KP-013,
+/// #94 KP-014): binding 0 the base-colour texture, 1 its sampler, 2 the
+/// emissive texture, 3 its sampler, 4 the [`MaterialTexUniform`], 5 the
+/// normal map, 6 its sampler, 7 the metallic-roughness texture, 8 its
+/// sampler, 9 the occlusion texture, 10 its sampler (all
+/// fragment-visible; textures filterable float).
+fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
+    let texture = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Texture {
+            sample_type: wgpu::TextureSampleType::Float { filterable: true },
+            view_dimension: wgpu::TextureViewDimension::D2,
+            multisampled: false,
+        },
+        count: None,
+    };
+    let sampler = |binding| wgpu::BindGroupLayoutEntry {
+        binding,
+        visibility: wgpu::ShaderStages::FRAGMENT,
+        ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Filtering),
+        count: None,
+    };
+    device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
+        label: Some("pbr material textures"),
+        entries: &[
+            texture(0),
+            sampler(1),
+            texture(2),
+            sampler(3),
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(
+                        core::mem::size_of::<MaterialTexUniform>() as u64,
+                    ),
+                },
+                count: None,
+            },
+            texture(5),
+            sampler(6),
+            texture(7),
+            sampler(8),
+            texture(9),
+            sampler(10),
+        ],
+    })
+}
+
+/// Sampled textures the forward fragment stage binds: the shadow map
+/// (group 0, #96 KP-016), the reflection atlas (group 2) and the five
+/// material textures (group 3).
+pub(crate) const FRAGMENT_SAMPLED_TEXTURES: u32 = 7;
+
+/// Samplers the forward fragment stage binds: the shadow comparison
+/// sampler (group 0, #96 KP-016), the reflection sampler (group 2) and
+/// the five material samplers (group 3).
+pub(crate) const FRAGMENT_SAMPLERS: u32 = 7;
+
+/// Checks that the device's per-stage texture and sampler limits fit the
+/// forward pass ([`FRAGMENT_SAMPLED_TEXTURES`], [`FRAGMENT_SAMPLERS`];
+/// the downlevel defaults allow 16 of each).
+pub(crate) fn check_stage_limits(limits: &wgpu::Limits) -> Result<(), GpuError> {
+    if limits.max_sampled_textures_per_shader_stage < FRAGMENT_SAMPLED_TEXTURES {
+        return Err(GpuError::InvalidArgument(format!(
+            "the device allows {} sampled textures per shader stage; the PBR pass needs {}",
+            limits.max_sampled_textures_per_shader_stage, FRAGMENT_SAMPLED_TEXTURES
+        )));
+    }
+    if limits.max_samplers_per_shader_stage < FRAGMENT_SAMPLERS {
+        return Err(GpuError::InvalidArgument(format!(
+            "the device allows {} samplers per shader stage; the PBR pass needs {}",
+            limits.max_samplers_per_shader_stage, FRAGMENT_SAMPLERS
+        )));
+    }
+    Ok(())
+}
+
+/// The uniform of group 3: `scale[0]` = emissive scale, `scale[1]` =
+/// normal scale, `scale[2]` = occlusion strength, `scale[3]` unused.
+#[repr(C)]
+#[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
+struct MaterialTexUniform {
+    scale: [f32; 4],
+}
+
+/// The format of the colour material textures (base colour, emissive): an
+/// sRGB view, so the shader samples linear RGB.
+const MATERIAL_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8UnormSrgb;
+
+/// The format of the data material textures (normal, metallic-roughness,
+/// occlusion; #94 KP-014): the stored values, no sRGB decode.
+const DATA_TEXTURE_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba8Unorm;
+
+/// The 1×1 texel of a missing normal map: the tangent-space identity
+/// `(0, 0, 1)`.
+const FLAT_NORMAL_TEXEL: [u8; 4] = [128, 128, 255, 255];
+
+/// Creates a material texture of `format` with every level of `levels`
+/// (level 0 first) written.
+fn create_mipped_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    levels: &[MipLevel],
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    let (width, height) = levels.first().map_or((1, 1), |l| (l.width, l.height));
+    let texture = device.create_texture(&wgpu::TextureDescriptor {
+        texture_binding_view_dimension: None,
+        label: Some(label),
+        size: wgpu::Extent3d {
+            width,
+            height,
+            depth_or_array_layers: 1,
+        },
+        mip_level_count: levels.len().max(1) as u32,
+        sample_count: 1,
+        dimension: wgpu::TextureDimension::D2,
+        format,
+        usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
+        view_formats: &[],
+    });
+    for (k, level) in levels.iter().enumerate() {
+        queue.write_texture(
+            wgpu::TexelCopyTextureInfo {
+                texture: &texture,
+                mip_level: k as u32,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            &level.rgba8,
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(level.width * 4),
+                rows_per_image: Some(level.height),
+            },
+            wgpu::Extent3d {
+                width: level.width,
+                height: level.height,
+                depth_or_array_layers: 1,
+            },
+        );
+    }
+    texture.create_view(&wgpu::TextureViewDescriptor::default())
+}
+
+/// A 1×1 material texture of one RGBA8 texel.
+fn solid_texture(
+    device: &wgpu::Device,
+    queue: &wgpu::Queue,
+    label: &str,
+    texel: [u8; 4],
+    format: wgpu::TextureFormat,
+) -> wgpu::TextureView {
+    create_mipped_texture(
+        device,
+        queue,
+        label,
+        &[MipLevel {
+            width: 1,
+            height: 1,
+            rgba8: texel.to_vec(),
+        }],
+        format,
+    )
+}
+
+/// The material sampler of `wrap`: linear magnification, minification and
+/// mip filtering, no anisotropy.
+fn material_sampler(device: &wgpu::Device, wrap: TextureWrap) -> wgpu::Sampler {
+    let mode = match wrap {
+        TextureWrap::Repeat => wgpu::AddressMode::Repeat,
+        TextureWrap::Clamp => wgpu::AddressMode::ClampToEdge,
+    };
+    device.create_sampler(&wgpu::SamplerDescriptor {
+        label: Some("pbr material sampler"),
+        address_mode_u: mode,
+        address_mode_v: mode,
+        address_mode_w: mode,
+        mag_filter: wgpu::FilterMode::Linear,
+        min_filter: wgpu::FilterMode::Linear,
+        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        ..Default::default()
+    })
+}
+
+/// The shared resources of group 3: the default textures (white base
+/// colour, black emissive; flat normal, white metallic-roughness and
+/// white occlusion data textures), one sampler per [`TextureWrap`] and
+/// the layout.
+pub(crate) struct TextureDefaults {
+    pub(crate) layout: wgpu::BindGroupLayout,
+    pub(crate) white: wgpu::TextureView,
+    black: wgpu::TextureView,
+    pub(crate) flat_normal: wgpu::TextureView,
+    pub(crate) white_data: wgpu::TextureView,
+    repeat: wgpu::Sampler,
+    pub(crate) clamp: wgpu::Sampler,
+    /// Group 3 of untextured draws: the default textures, emissive scale
+    /// 0, normal scale 1, occlusion strength 1.
+    none: wgpu::BindGroup,
+}
+
+impl TextureDefaults {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> TextureDefaults {
+        let layout = texture_layout(device);
+        let colour = MATERIAL_TEXTURE_FORMAT;
+        let data = DATA_TEXTURE_FORMAT;
+        let white = solid_texture(device, queue, "pbr default base colour", [255; 4], colour);
+        let black = solid_texture(
+            device,
+            queue,
+            "pbr default emissive",
+            [0, 0, 0, 255],
+            colour,
+        );
+        let flat_normal =
+            solid_texture(device, queue, "pbr default normal", FLAT_NORMAL_TEXEL, data);
+        let white_data = solid_texture(device, queue, "pbr default data", [255; 4], data);
+        let repeat = material_sampler(device, TextureWrap::Repeat);
+        let clamp = material_sampler(device, TextureWrap::Clamp);
+        let none = material_bind_group(
+            device,
+            &layout,
+            [
+                (&white, &clamp),
+                (&black, &clamp),
+                (&flat_normal, &clamp),
+                (&white_data, &clamp),
+                (&white_data, &clamp),
+            ],
+            [0.0, 1.0, 1.0, 0.0],
+        );
+        TextureDefaults {
+            layout,
+            white,
+            black,
+            flat_normal,
+            white_data,
+            repeat,
+            clamp,
+            none,
+        }
+    }
+
+    fn sampler(&self, wrap: TextureWrap) -> &wgpu::Sampler {
+        match wrap {
+            TextureWrap::Repeat => &self.repeat,
+            TextureWrap::Clamp => &self.clamp,
+        }
+    }
+}
+
+/// One group 3: `[(view, sampler); 5]` in the order base colour,
+/// emissive, normal, metallic-roughness, occlusion, and the
+/// [`MaterialTexUniform`] `scale`.
+pub(crate) fn material_bind_group(
+    device: &wgpu::Device,
+    layout: &wgpu::BindGroupLayout,
+    textures: [(&wgpu::TextureView, &wgpu::Sampler); 5],
+    scale: [f32; 4],
+) -> wgpu::BindGroup {
+    let uniform = MaterialTexUniform { scale };
+    let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
+        label: Some("pbr material textures"),
+        contents: bytemuck::bytes_of(&uniform),
+        usage: wgpu::BufferUsages::UNIFORM,
+    });
+    let [
+        (base, base_sampler),
+        (emissive, emissive_sampler),
+        (normal, normal_sampler),
+        (mr, mr_sampler),
+        (occlusion, occlusion_sampler),
+    ] = textures;
+    let tex = |binding, view| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::TextureView(view),
+    };
+    let smp = |binding, sampler| wgpu::BindGroupEntry {
+        binding,
+        resource: wgpu::BindingResource::Sampler(sampler),
+    };
+    device.create_bind_group(&wgpu::BindGroupDescriptor {
+        label: Some("pbr material textures"),
+        layout,
+        entries: &[
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: wgpu::BindingResource::TextureView(base),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: wgpu::BindingResource::Sampler(base_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: wgpu::BindingResource::TextureView(emissive),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: wgpu::BindingResource::Sampler(emissive_sampler),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: buffer.as_entire_binding(),
+            },
+            tex(5, normal),
+            smp(6, normal_sampler),
+            tex(7, mr),
+            smp(8, mr_sampler),
+            tex(9, occlusion),
+            smp(10, occlusion_sampler),
+        ],
+    })
+}
+
 /// Where [`PbrRenderer::encode_impl`] draws.
 enum Dest<'a> {
     Main,
     External(&'a ExternalTarget<'a>),
+    Probe(&'a ExternalTarget<'a>),
 }
 
 fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
@@ -554,13 +1005,28 @@ fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffe
 /// (tests, tools). Uploads use `queue.write_buffer`, which takes effect at
 /// the next submit: encode at most one frame per submitted command buffer.
 pub struct PbrRenderer {
-    device: wgpu::Device,
+    pub(crate) device: wgpu::Device,
     queue: wgpu::Queue,
     targets: Targets,
     module: wgpu::ShaderModule,
     pipeline_layout: wgpu::PipelineLayout,
     pipelines: Pipelines,
     msaa_pipelines: Option<Pipelines>,
+    /// Pipelines of the UV + tangent layout, built on the first
+    /// [`upload_mesh_data_uv`](Self::upload_mesh_data_uv) (single sample)
+    /// and when MSAA is enabled with UV meshes present (multisampled).
+    uv_pipelines: Option<Pipelines>,
+    uv_msaa_pipelines: Option<Pipelines>,
+    /// Pipelines of textured draws (UV layout, group 3 read; #93 KP-013),
+    /// built on the first
+    /// [`create_material_textures`](Self::create_material_textures) and
+    /// when MSAA is enabled with material textures present.
+    tex_pipelines: Option<Pipelines>,
+    tex_msaa_pipelines: Option<Pipelines>,
+    /// Group 3 defaults and shared samplers.
+    pub(crate) textures: TextureDefaults,
+    /// Group 3 of each [`MaterialTexturesId`] (index = id).
+    pub(crate) materials: Vec<wgpu::BindGroup>,
     samples: u32,
     reflection_layout: wgpu::BindGroupLayout,
     no_reflections: wgpu::BindGroup,
@@ -575,12 +1041,16 @@ pub struct PbrRenderer {
     draw_capacity: u64,
     draw_bind: wgpu::BindGroup,
     meshes: Vec<GpuMesh>,
-    grid: Option<ClusterGrid>,
+    grids: ClusterGrids,
     assignment: ClusterAssignment,
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
+    motion_draws: Vec<(usize, f32)>,
+    cabinet_lighting: bool,
     blend_order: Vec<(f32, u32)>,
     stats: PbrStats,
+    /// Key light, shadow map and contact spheres (#96 KP-016).
+    shadows: ShadowResources,
 }
 
 fn check_size(device: &wgpu::Device, width: u32, height: u32) -> Result<(), GpuError> {
@@ -596,11 +1066,49 @@ fn check_size(device: &wgpu::Device, width: u32, height: u32) -> Result<(), GpuE
 impl PbrRenderer {
     /// A renderer with `width`×`height` HDR and depth targets.
     pub fn new(ctx: &GpuContext, width: u32, height: u32) -> Result<PbrRenderer, GpuError> {
+        Self::build(
+            ctx,
+            width,
+            height,
+            if clustered(ctx.device()) {
+                FORWARD_SOURCE
+            } else {
+                super::FORWARD_GL_SOURCE
+            },
+        )
+    }
+
+    /// Like [`PbrRenderer::new`] but with `forward_source` as the forward
+    /// shader module (the shadows-off byte-identity oracle of REQ-VIS-004).
+    #[cfg(all(test, feature = "gpu-tests"))]
+    pub(crate) fn with_forward_source(
+        ctx: &GpuContext,
+        width: u32,
+        height: u32,
+        forward_source: &str,
+    ) -> Result<PbrRenderer, GpuError> {
+        Self::build(ctx, width, height, forward_source)
+    }
+
+    fn build(
+        ctx: &GpuContext,
+        width: u32,
+        height: u32,
+        forward_source: &str,
+    ) -> Result<PbrRenderer, GpuError> {
         let device = ctx.device();
         check_size(device, width, height)?;
+        // Groups 0..=3 (frame, draw, reflections, material textures).
+        let max_groups = device.limits().max_bind_groups;
+        if max_groups < 4 {
+            return Err(GpuError::InvalidArgument(format!(
+                "the device allows {max_groups} bind groups; the PBR pass needs 4"
+            )));
+        }
+        check_stage_limits(&device.limits())?;
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("pbr_forward"),
-            source: wgpu::ShaderSource::Wgsl(FORWARD_SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(forward_source.into()),
         });
         let uniform = |binding, bytes| wgpu::BindGroupLayoutEntry {
             binding,
@@ -623,14 +1131,45 @@ impl PbrRenderer {
             count: None,
         };
         let light_bytes = (MAX_LIGHTS * core::mem::size_of::<PointLight>()) as u64;
+        let mut entries = arrayvec::ArrayVec::from([
+            uniform(0, core::mem::size_of::<FrameUniform>() as u64),
+            uniform(1, light_bytes),
+            storage(2, 8),
+            storage(3, 4),
+            // Shadows (#96 KP-016): uniform, map, comparison sampler.
+            wgpu::BindGroupLayoutEntry {
+                binding: 4,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Buffer {
+                    ty: wgpu::BufferBindingType::Uniform,
+                    has_dynamic_offset: false,
+                    min_binding_size: wgpu::BufferSize::new(SHADOW_UNIFORM_BYTES),
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 5,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 6,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
+                count: None,
+            },
+        ]);
+        if !clustered(device) {
+            entries.retain(|e| !matches!(e.binding, 2 | 3));
+        }
         let frame_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pbr frame"),
-            entries: &[
-                uniform(0, core::mem::size_of::<FrameUniform>() as u64),
-                uniform(1, light_bytes),
-                storage(2, 8),
-                storage(3, 4),
-            ],
+            entries: &entries,
         });
         let draw_layout = device.create_bind_group_layout(&wgpu::BindGroupLayoutDescriptor {
             label: Some("pbr draw"),
@@ -647,12 +1186,14 @@ impl PbrRenderer {
         });
         let reflection_layout = reflection_layout(device);
         let no_reflections = empty_reflections(device, &reflection_layout);
+        let textures = TextureDefaults::new(device, ctx.queue());
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pbr"),
             bind_group_layouts: &[
                 Some(&frame_layout),
                 Some(&draw_layout),
                 Some(&reflection_layout),
+                Some(&textures.layout),
             ],
             immediate_size: 0,
         });
@@ -670,8 +1211,17 @@ impl PbrRenderer {
             mapped_at_creation: false,
         });
         let clusters = DEFAULT_CLUSTER_DIMS.iter().product::<u32>() as u64;
-        let ranges_buffer = storage_buffer(device, "pbr cluster ranges", clusters * 8);
-        let indices_buffer = storage_buffer(device, "pbr cluster indices", clusters * 4 * 8);
+        // In the GL layout neither handle is bound or written. Reuse existing
+        // handles instead of creating unsupported storage buffers.
+        let (ranges_buffer, indices_buffer) = if clustered(device) {
+            (
+                storage_buffer(device, "pbr cluster ranges", clusters * 8),
+                storage_buffer(device, "pbr cluster indices", clusters * 4 * 8),
+            )
+        } else {
+            (frame_buffer.clone(), light_buffer.clone())
+        };
+        let shadows = ShadowResources::new(device);
         let frame_bind = Self::frame_bind_group(
             device,
             &frame_layout,
@@ -679,6 +1229,7 @@ impl PbrRenderer {
             &light_buffer,
             &ranges_buffer,
             &indices_buffer,
+            &shadows,
         );
         let draw_capacity = 16;
         let draw_buffer = Self::draw_buffer(device, draw_capacity);
@@ -691,6 +1242,12 @@ impl PbrRenderer {
             pipeline_layout,
             pipelines,
             msaa_pipelines: None,
+            uv_pipelines: None,
+            uv_msaa_pipelines: None,
+            tex_pipelines: None,
+            tex_msaa_pipelines: None,
+            textures,
+            materials: Vec::new(),
             samples: 1,
             reflection_layout,
             no_reflections,
@@ -705,12 +1262,15 @@ impl PbrRenderer {
             draw_capacity,
             draw_bind,
             meshes: Vec::new(),
-            grid: None,
+            grids: ClusterGrids::default(),
             assignment: ClusterAssignment::new(),
             light_list: LightList::new(),
             draw_data: Vec::new(),
+            motion_draws: Vec::new(),
+            cabinet_lighting: false,
             blend_order: Vec::new(),
             stats: PbrStats::default(),
+            shadows,
         })
     }
 
@@ -721,29 +1281,130 @@ impl PbrRenderer {
         lights: &wgpu::Buffer,
         ranges: &wgpu::Buffer,
         indices: &wgpu::Buffer,
+        shadows: &ShadowResources,
     ) -> wgpu::BindGroup {
+        let mut entries = arrayvec::ArrayVec::from([
+            wgpu::BindGroupEntry {
+                binding: 0,
+                resource: frame.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 1,
+                resource: lights.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 2,
+                resource: ranges.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 3,
+                resource: indices.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 4,
+                resource: shadows.buffer.as_entire_binding(),
+            },
+            wgpu::BindGroupEntry {
+                binding: 5,
+                resource: wgpu::BindingResource::TextureView(shadows.bound_view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 6,
+                resource: wgpu::BindingResource::Sampler(&shadows.sampler),
+            },
+        ]);
+        if !clustered(device) {
+            entries.retain(|e| !matches!(e.binding, 2 | 3));
+        }
         device.create_bind_group(&wgpu::BindGroupDescriptor {
             label: Some("pbr frame"),
             layout,
-            entries: &[
-                wgpu::BindGroupEntry {
-                    binding: 0,
-                    resource: frame.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 1,
-                    resource: lights.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 2,
-                    resource: ranges.as_entire_binding(),
-                },
-                wgpu::BindGroupEntry {
-                    binding: 3,
-                    resource: indices.as_entire_binding(),
-                },
-            ],
+            entries: &entries,
         })
+    }
+
+    /// Rebuilds group 0 (after a storage buffer grew or the shadow map
+    /// changed).
+    fn rebuild_frame_bind(&mut self) {
+        self.frame_bind = Self::frame_bind_group(
+            &self.device,
+            &self.frame_layout,
+            &self.frame_buffer,
+            &self.light_buffer,
+            &self.ranges_buffer,
+            &self.indices_buffer,
+            &self.shadows,
+        );
+    }
+
+    /// Include elongated room light reflections on metal and the diffuse
+    /// spill of nearby bulbs. Disabled by default for neutral scenes.
+    pub fn set_cabinet_lighting(&mut self, enabled: bool) {
+        self.cabinet_lighting = enabled;
+    }
+
+    /// Sets the shadow quality knobs and the off switch (REQ-VIS-004,
+    /// #96 KP-016). Stores `settings.`[`clamped`](ShadowSettings::clamped)`()`.
+    /// Enabled, the renderer owns one square `Depth32Float` shadow map of
+    /// [`effective_map_size`](ShadowSettings::effective_map_size) texels
+    /// (at most the device's `max_texture_dimension_2d`, rounded down to a
+    /// power of two), (re)created only when that size changes; disabled,
+    /// the map is released and a 1×1 dummy is bound, no shadow pass runs
+    /// and the contact shadows are off.
+    pub fn set_shadow_settings(&mut self, settings: ShadowSettings) {
+        let settings = settings.clamped();
+        let max_side = self.device.limits().max_texture_dimension_2d;
+        if self
+            .shadows
+            .apply(&self.device, &self.draw_layout, settings, max_side)
+        {
+            self.rebuild_frame_bind();
+        }
+    }
+
+    /// The current (clamped) shadow settings; [`ShadowSettings::OFF`]
+    /// until [`set_shadow_settings`](Self::set_shadow_settings).
+    pub fn shadow_settings(&self) -> ShadowSettings {
+        self.shadows.settings
+    }
+
+    /// Sets the room key light (REQ-VIS-004, REQ-VIEW-004): one
+    /// directional light shaded through the same BRDF as the point lights
+    /// for every material, with radiance `color · irradiance · visibility`.
+    /// Visibility is 1 unless shadows are enabled (then the shadow map's
+    /// PCF visibility, `min`-combined with the contact term). `None` (the
+    /// default), or a light whose direction is zero or not finite: no key
+    /// light. Probe faces ([`encode_to_target`](Self::encode_to_target))
+    /// get the key light unshadowed.
+    pub fn set_key_light(&mut self, light: Option<KeyLight>) {
+        self.shadows.key_light = light;
+    }
+
+    /// The key light set with [`set_key_light`](Self::set_key_light).
+    pub fn key_light(&self) -> Option<KeyLight> {
+        self.shadows.key_light
+    }
+
+    /// Sets the balls that cast analytic contact shadows (REQ-VIS-004:
+    /// "the ball casts a visible contact shadow"); only the first
+    /// [`MAX_SHADOW_SPHERES`](super::MAX_SHADOW_SPHERES) are used, and
+    /// spheres with a non-finite centre or a radius that is not finite and
+    /// positive are skipped. Active only when shadows are enabled with
+    /// `contact_shadows`. The list persists until the next call.
+    pub fn set_contact_spheres(&mut self, spheres: &[ShadowSphere]) {
+        self.shadows.set_spheres(spheres);
+    }
+
+    /// The contact spheres in use (at most
+    /// [`MAX_SHADOW_SPHERES`](super::MAX_SHADOW_SPHERES)).
+    pub fn contact_spheres(&self) -> &[ShadowSphere] {
+        self.shadows.spheres()
+    }
+
+    /// The edge in texels of the allocated shadow map, or `None` while
+    /// shadows are disabled (only the 1×1 dummy exists).
+    pub fn shadow_map_size(&self) -> Option<u32> {
+        self.shadows.map.as_ref().map(|m| m.size)
     }
 
     fn draw_buffer(device: &wgpu::Device, capacity: u64) -> wgpu::Buffer {
@@ -811,9 +1472,243 @@ impl PbrRenderer {
             ));
         }
         self.samples = samples;
+        self.ensure_uv_pipelines();
+        self.ensure_tex_pipelines();
         let (w, h) = self.size();
         self.targets = make_targets(&self.device, w, h, samples);
         Ok(())
+    }
+
+    /// Builds the UV-layout pipelines the current sample count needs, once
+    /// a UV mesh exists (renderers without UV meshes never build them).
+    fn ensure_uv_pipelines(&mut self) {
+        let has_uv = self
+            .meshes
+            .iter()
+            .any(|m| m.layout == VertexLayout::PositionNormalUvTangent);
+        if !has_uv {
+            return;
+        }
+        let make = |samples| {
+            make_layout_pipelines(
+                &self.device,
+                &self.pipeline_layout,
+                &self.module,
+                samples,
+                VertexLayout::PositionNormalUvTangent,
+                false,
+            )
+        };
+        if self.uv_pipelines.is_none() {
+            self.uv_pipelines = Some(make(1));
+        }
+        if self.samples > 1 && self.uv_msaa_pipelines.is_none() {
+            self.uv_msaa_pipelines = Some(make(self.samples));
+        }
+    }
+
+    /// Builds the textured pipelines the current sample count needs, once
+    /// a material texture set exists (#93 KP-013).
+    pub(crate) fn ensure_tex_pipelines(&mut self) {
+        if self.materials.is_empty() {
+            return;
+        }
+        let make = |samples| {
+            make_layout_pipelines(
+                &self.device,
+                &self.pipeline_layout,
+                &self.module,
+                samples,
+                VertexLayout::PositionNormalUvTangent,
+                true,
+            )
+        };
+        if self.tex_pipelines.is_none() {
+            self.tex_pipelines = Some(make(1));
+        }
+        if self.samples > 1 && self.tex_msaa_pipelines.is_none() {
+            self.tex_msaa_pipelines = Some(make(self.samples));
+        }
+    }
+
+    /// Checks one [`TextureImage`]: [`generate_mips`]'s rules plus each
+    /// side at most the device's `max_texture_dimension_2d`.
+    fn check_texture_image(&self, image: &TextureImage<'_>) -> Result<(), GpuError> {
+        validate_rgba8(image.rgba8, image.width, image.height)?;
+        let max = self
+            .device
+            .limits()
+            .max_texture_dimension_2d
+            .min(MAX_TEXTURE_SIDE);
+        if image.width > max || image.height > max {
+            return Err(GpuError::InvalidArgument(format!(
+                "texture size {}x{} (the device allows at most {max} per side)",
+                image.width, image.height
+            )));
+        }
+        Ok(())
+    }
+
+    /// Creates the material textures of textured draws (REQ-VIS-003,
+    /// REQ-CAB-002; #93 KP-013): an optional base-colour texture (its
+    /// linear RGB multiplies the material's base colour: diffuse, metal F0
+    /// and lamp emission), an optional emissive texture (its linear RGB ×
+    /// `emissive_scale` is added to the material's emissive radiance) and
+    /// the scale.
+    ///
+    /// Each present image is uploaded as `Rgba8UnormSrgb` (the shader
+    /// samples linear RGB) with the full mip chain of
+    /// [`generate_mips`]`(.., srgb = true)` and a trilinear sampler
+    /// (linear magnification, minification and mip filter, no anisotropy)
+    /// with the image's [`TextureWrap`] on both axes. A missing base colour
+    /// is a 1×1 white texture, a missing emissive a 1×1 black one.
+    ///
+    /// The same as [`create_material_textures_pbr`](Self::create_material_textures_pbr)
+    /// with a [`MaterialTextureSet`] holding only these three fields (no
+    /// normal, metallic-roughness or occlusion texture).
+    ///
+    /// Errors ([`GpuError::InvalidArgument`]; nothing is created): an image
+    /// [`generate_mips`] rejects, a side above the device's
+    /// `max_texture_dimension_2d`, or an `emissive_scale` that is negative
+    /// or not finite. Ids are never reused. Use the id in
+    /// [`encode_textured`](Self::encode_textured).
+    pub fn create_material_textures(
+        &mut self,
+        base_color: Option<TextureImage<'_>>,
+        emissive: Option<TextureImage<'_>>,
+        emissive_scale: f32,
+    ) -> Result<MaterialTexturesId, GpuError> {
+        self.create_material_textures_pbr(&MaterialTextureSet {
+            base_color,
+            emissive,
+            emissive_scale,
+            ..MaterialTextureSet::default()
+        })
+    }
+
+    /// Creates the full material texture set of textured draws
+    /// (REQ-VIS-004; #94 KP-014): base colour and emissive as in
+    /// [`create_material_textures`](Self::create_material_textures), plus
+    /// a tangent-space normal map, a glTF metallic-roughness texture
+    /// (G = roughness, B = metallic) and an occlusion texture (R), with
+    /// the conventions documented on [`MaterialTextureSet`].
+    ///
+    /// Formats: base colour and emissive are `Rgba8UnormSrgb` with the mip
+    /// chain of [`generate_mips`]`(.., srgb = true)`; normal,
+    /// metallic-roughness and occlusion are data textures, `Rgba8Unorm`
+    /// with [`generate_mips`]`(.., srgb = false)` (normal-map mips are
+    /// averaged in value space; the shader renormalises after sampling).
+    /// Every texture has a trilinear sampler (no anisotropy) with its
+    /// image's [`TextureWrap`]. Missing images are 1×1 defaults that leave
+    /// the uniform material unchanged: white base colour, black emissive,
+    /// normal `(128, 128, 255, 255)`, metallic-roughness and occlusion
+    /// white.
+    ///
+    /// Shading (textured fragment path only): the normal map perturbs the
+    /// shading normal in the world frame (tangent from the vertex, through
+    /// the model matrix, Gram-Schmidt against the interpolated normal;
+    /// bitangent `w · cross(n, t)`); metallic = material metallic × B and
+    /// roughness = material roughness × G (before the shader's clamps);
+    /// the ambient / environment light is multiplied by
+    /// `1 + occlusion_strength · (R − 1)`, direct light and emission are
+    /// not occluded. Constant textures reproduce the uniform-parameter
+    /// result: an identity normal map, a white metallic-roughness texture
+    /// and a white occlusion texture (or strength 0) render like none.
+    ///
+    /// Errors ([`GpuError::InvalidArgument`], checked before anything is
+    /// created): an image [`generate_mips`] rejects, a side above the
+    /// device's `max_texture_dimension_2d`, an `emissive_scale` or
+    /// `normal_scale` that is negative or not finite, or an
+    /// `occlusion_strength` that is not finite or outside `0..=1`. Ids are
+    /// never reused. Use the id in [`encode_textured`](Self::encode_textured).
+    pub fn create_material_textures_pbr(
+        &mut self,
+        set: &MaterialTextureSet<'_>,
+    ) -> Result<MaterialTexturesId, GpuError> {
+        validate_set_scalars(set)?;
+        let images = [
+            &set.base_color,
+            &set.emissive,
+            &set.normal,
+            &set.metallic_roughness,
+            &set.occlusion,
+        ];
+        for image in images.into_iter().flatten() {
+            self.check_texture_image(image)?;
+        }
+        let id = u32::try_from(self.materials.len())
+            .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
+        let upload = |image: &Option<TextureImage<'_>>, label: &str, srgb: bool| {
+            image
+                .as_ref()
+                .map(|i| {
+                    let levels = generate_mips(i.rgba8, i.width, i.height, srgb)?;
+                    let format = if srgb {
+                        MATERIAL_TEXTURE_FORMAT
+                    } else {
+                        DATA_TEXTURE_FORMAT
+                    };
+                    Ok::<_, GpuError>(create_mipped_texture(
+                        &self.device,
+                        &self.queue,
+                        label,
+                        &levels,
+                        format,
+                    ))
+                })
+                .transpose()
+        };
+        let base_view = upload(&set.base_color, "pbr base colour texture", true)?;
+        let emissive_view = upload(&set.emissive, "pbr emissive texture", true)?;
+        let normal_view = upload(&set.normal, "pbr normal texture", false)?;
+        let mr_view = upload(
+            &set.metallic_roughness,
+            "pbr metallic-roughness texture",
+            false,
+        )?;
+        let occlusion_view = upload(&set.occlusion, "pbr occlusion texture", false)?;
+        let defaults = &self.textures;
+        fn pair<'v>(
+            defaults: &'v TextureDefaults,
+            view: &'v Option<wgpu::TextureView>,
+            image: &Option<TextureImage<'_>>,
+            default: &'v wgpu::TextureView,
+        ) -> (&'v wgpu::TextureView, &'v wgpu::Sampler) {
+            (
+                view.as_ref().unwrap_or(default),
+                image.map_or(&defaults.clamp, |i| defaults.sampler(i.wrap)),
+            )
+        }
+        let group = material_bind_group(
+            &self.device,
+            &defaults.layout,
+            [
+                pair(defaults, &base_view, &set.base_color, &defaults.white),
+                pair(defaults, &emissive_view, &set.emissive, &defaults.black),
+                pair(defaults, &normal_view, &set.normal, &defaults.flat_normal),
+                pair(
+                    defaults,
+                    &mr_view,
+                    &set.metallic_roughness,
+                    &defaults.white_data,
+                ),
+                pair(
+                    defaults,
+                    &occlusion_view,
+                    &set.occlusion,
+                    &defaults.white_data,
+                ),
+            ],
+            [
+                set.emissive_scale,
+                set.normal_scale,
+                set.occlusion_strength,
+                0.0,
+            ],
+        );
+        self.materials.push(group);
+        self.ensure_tex_pipelines();
+        Ok(MaterialTexturesId(id))
     }
 
     /// The MSAA sample count of the main pass (1 = off).
@@ -854,6 +1749,15 @@ impl PbrRenderer {
         self.upload_mesh_data(&mesh.positions, &mesh.normals, &mesh.indices)
     }
 
+    /// Uploads a ball sphere. Its GI-driven fluorescence, if present,
+    /// follows the optical thickness of the ball. Other surfaces keep
+    /// the uniform emission of their authored materials.
+    pub fn upload_ball_sphere(&mut self, mesh: &MeshGeometry) -> Result<MeshId, GpuError> {
+        let id = self.upload_mesh(mesh)?;
+        self.meshes[id.0 as usize].ball = true;
+        Ok(id)
+    }
+
     /// Uploads a triangle mesh (`normals.len() == positions.len()`, indices
     /// a non-empty multiple of 3, each `< positions.len()`), e.g. from a
     /// `pin_assets` `MeshData`.
@@ -863,34 +1767,73 @@ impl PbrRenderer {
         normals: &[[f32; 3]],
         indices: &[u32],
     ) -> Result<MeshId, GpuError> {
-        if positions.is_empty() || normals.len() != positions.len() {
-            return Err(GpuError::InvalidArgument(format!(
-                "mesh: {} positions, {} normals",
-                positions.len(),
-                normals.len()
-            )));
-        }
-        if indices.is_empty()
-            || !indices.len().is_multiple_of(3)
-            || indices.iter().any(|&i| i as usize >= positions.len())
-            || u32::try_from(indices.len()).is_err()
-        {
-            return Err(GpuError::InvalidArgument(format!(
-                "mesh: {} indices over {} vertices (need a non-empty triangle list in range)",
-                indices.len(),
-                positions.len()
-            )));
-        }
+        validate_mesh(positions, normals, indices)?;
         let mut vertices = Vec::with_capacity(positions.len() * 6);
         for (p, n) in positions.iter().zip(normals) {
             vertices.extend_from_slice(p);
             vertices.extend_from_slice(n);
         }
+        Ok(self.push_mesh(&vertices, indices, VertexLayout::PositionNormal))
+    }
+
+    /// Uploads a UV-mapped triangle mesh with per-vertex tangents computed
+    /// on the CPU by [`generate_tangents`](super::generate_tangents)
+    /// (REQ-VIS-003, REQ-VIS-004: the vertex data for textured and
+    /// normal-mapped materials).
+    ///
+    /// Inputs are checked like [`upload_mesh_data`](Self::upload_mesh_data)
+    /// plus `uvs.len() == positions.len()`; a violation is a
+    /// [`GpuError::InvalidArgument`]. The vertex is position, normal, UV0
+    /// and tangent `[x, y, z, w]` (48 bytes, shader locations 0..=3). The
+    /// returned [`MeshId`] is used in a [`DrawItem`] like any other (opaque,
+    /// double-sided, transparent, mirrored). Untextured, such a mesh
+    /// renders exactly like the same mesh uploaded with
+    /// [`upload_mesh_data`](Self::upload_mesh_data) (the tangent is not
+    /// shaded yet); only these meshes can be textured
+    /// ([`encode_textured`](Self::encode_textured), UV0 sampled, #93
+    /// KP-013).
+    pub fn upload_mesh_data_uv(
+        &mut self,
+        positions: &[[f32; 3]],
+        normals: &[[f32; 3]],
+        uvs: &[[f32; 2]],
+        indices: &[u32],
+    ) -> Result<MeshId, GpuError> {
+        validate_uv_mesh(positions, normals, uvs, indices)?;
+        let tangents = generate_tangents(positions, normals, uvs, indices)?;
+        let mut vertices = Vec::with_capacity(positions.len() * UV_VERTEX_FLOATS);
+        for (((p, n), uv), t) in positions.iter().zip(normals).zip(uvs).zip(&tangents) {
+            vertices.extend_from_slice(p);
+            vertices.extend_from_slice(n);
+            vertices.extend_from_slice(uv);
+            vertices.extend_from_slice(t);
+        }
+        let id = self.push_mesh(&vertices, indices, VertexLayout::PositionNormalUvTangent);
+        self.ensure_uv_pipelines();
+        Ok(id)
+    }
+
+    /// Creates the GPU buffers of a validated mesh and registers it.
+    fn push_mesh(&mut self, vertices: &[f32], indices: &[u32], layout: VertexLayout) -> MeshId {
+        let floats = match layout {
+            VertexLayout::PositionNormal => 6,
+            VertexLayout::PositionNormalUvTangent => UV_VERTEX_FLOATS,
+        };
+        let mut lo = [f32::INFINITY; 3];
+        let mut hi = [f32::NEG_INFINITY; 3];
+        for v in vertices.chunks_exact(floats) {
+            for a in 0..3 {
+                if v[a].is_finite() {
+                    lo[a] = lo[a].min(v[a]);
+                    hi[a] = hi[a].max(v[a]);
+                }
+            }
+        }
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
                 label: Some("pbr mesh vertices"),
-                contents: bytemuck::cast_slice(&vertices),
+                contents: bytemuck::cast_slice(vertices),
                 usage: wgpu::BufferUsages::VERTEX,
             });
         let index_buffer = self
@@ -902,16 +1845,97 @@ impl PbrRenderer {
             });
         let id = MeshId(self.meshes.len() as u32);
         self.meshes.push(GpuMesh {
+            ball: false,
             vertices,
             indices: index_buffer,
             index_count: indices.len() as u32,
+            layout,
+            bounds: (lo, hi),
         });
-        Ok(id)
+        id
+    }
+
+    // Post uses the alpha lane of the main pass only. Keep probes and
+    // standalone PBR draws on their original RGBA path.
+    pub(crate) fn motion_draws(&mut self) -> &mut Vec<(usize, f32)> {
+        &mut self.motion_draws
     }
 
     /// Records `frame` into the HDR target (cleared to `frame.clear`).
     pub fn encode(&mut self, encoder: &mut wgpu::CommandEncoder, frame: &FrameDesc<'_>) {
-        self.encode_impl(encoder, frame, None, Dest::Main);
+        self.encode_impl(encoder, frame, None, None, Dest::Main);
+    }
+
+    /// Checks the `materials` slice of a textured frame: one entry per
+    /// draw, every `Some` a known id on a mesh from
+    /// [`upload_mesh_data_uv`](Self::upload_mesh_data_uv).
+    fn check_materials(
+        &self,
+        frame: &FrameDesc<'_>,
+        materials: &[Option<MaterialTexturesId>],
+    ) -> Result<(), GpuError> {
+        if materials.len() != frame.draws.len() {
+            return Err(GpuError::InvalidArgument(format!(
+                "{} material entries for {} draws",
+                materials.len(),
+                frame.draws.len()
+            )));
+        }
+        for (i, (d, m)) in frame.draws.iter().zip(materials).enumerate() {
+            let Some(id) = m else { continue };
+            if id.0 as usize >= self.materials.len() {
+                return Err(GpuError::InvalidArgument(format!(
+                    "draw {i}: unknown material textures {id:?}"
+                )));
+            }
+            let uv = self
+                .meshes
+                .get(d.mesh.0 as usize)
+                .is_some_and(|m| m.layout == VertexLayout::PositionNormalUvTangent);
+            if !uv {
+                return Err(GpuError::InvalidArgument(format!(
+                    "draw {i}: textured draws need a mesh from upload_mesh_data_uv"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// [`encode`](Self::encode) with material textures (REQ-VIS-003,
+    /// REQ-CAB-002; #93 KP-013): `materials[i]` applies to
+    /// `frame.draws[i]` (`None` = untextured, rendered exactly as by
+    /// [`encode`](Self::encode)).
+    ///
+    /// Errors ([`GpuError::InvalidArgument`], nothing recorded):
+    /// `materials.len() != frame.draws.len()`, an unknown id, or a `Some`
+    /// on a draw whose mesh is not from
+    /// [`upload_mesh_data_uv`](Self::upload_mesh_data_uv) (only that
+    /// vertex has UVs). Opaque, double-sided, mirrored, transparent and
+    /// MSAA draws are all supported.
+    pub fn encode_textured(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        materials: &[Option<MaterialTexturesId>],
+    ) -> Result<(), GpuError> {
+        self.encode_textured_reflected(encoder, frame, materials, None)
+    }
+
+    /// Records a textured scene with an optional ball reflection atlas.
+    /// Materials and probe layers both use indices into the same draw list.
+    ///
+    /// # Errors
+    /// As for [`Self::encode_textured`]. No commands are recorded on error.
+    pub fn encode_textured_reflected(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        materials: &[Option<MaterialTexturesId>],
+        reflections: Option<&ReflectionBinding<'_>>,
+    ) -> Result<(), GpuError> {
+        self.check_materials(frame, materials)?;
+        self.encode_impl(encoder, frame, reflections, Some(materials), Dest::Main);
+        Ok(())
     }
 
     /// [`encode`](Self::encode) with a reflection source bound (5.2):
@@ -923,7 +1947,7 @@ impl PbrRenderer {
         frame: &FrameDesc<'_>,
         reflections: Option<&ReflectionBinding<'_>>,
     ) {
-        self.encode_impl(encoder, frame, reflections, Dest::Main);
+        self.encode_impl(encoder, frame, reflections, None, Dest::Main);
     }
 
     /// Records `frame` into an external single-sample target (probe faces,
@@ -936,7 +1960,18 @@ impl PbrRenderer {
         frame: &FrameDesc<'_>,
         target: &ExternalTarget<'_>,
     ) {
-        self.encode_impl(encoder, frame, None, Dest::External(target));
+        self.encode_impl(encoder, frame, None, None, Dest::External(target));
+    }
+
+    /// Records one reflection face with a compact light grid. Ordinary
+    /// external targets keep the main grid even at the same resolution.
+    pub(crate) fn encode_probe_face(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        target: &ExternalTarget<'_>,
+    ) {
+        self.encode_impl(encoder, frame, None, None, Dest::Probe(target));
     }
 
     fn encode_impl(
@@ -944,6 +1979,7 @@ impl PbrRenderer {
         encoder: &mut wgpu::CommandEncoder,
         frame: &FrameDesc<'_>,
         reflections: Option<&ReflectionBinding<'_>>,
+        materials: Option<&[Option<MaterialTexturesId>]>,
         dest: Dest<'_>,
     ) {
         let camera = frame.camera;
@@ -959,24 +1995,23 @@ impl PbrRenderer {
         self.stats.frames += 1;
 
         // Clusters.
-        if !self
-            .grid
-            .as_ref()
-            .is_some_and(|g| g.matches(DEFAULT_CLUSTER_DIMS, camera))
-        {
-            self.grid = Some(ClusterGrid::for_camera(camera));
+        let grid = self.grids.for_view(camera, matches!(dest, Dest::Probe(_)));
+        if clustered(&self.device) {
+            assign_lights(
+                grid,
+                &camera.view,
+                self.light_list.as_slice(),
+                &mut self.assignment,
+            );
         }
-        let grid = self.grid.as_ref().expect("grid");
-        assign_lights(
-            grid,
-            &camera.view,
-            self.light_list.as_slice(),
-            &mut self.assignment,
-        );
         let dims = grid.dims();
         let cluster_params = [grid.near(), grid.far(), grid.slice_scale(), 0.0];
-        self.stats.max_cluster_lights = self.assignment.max_count();
-        self.upload_clusters();
+        if clustered(&self.device) {
+            self.stats.max_cluster_lights = self.assignment.max_count();
+            self.upload_clusters();
+        } else {
+            self.stats.max_cluster_lights = self.stats.frame_lights;
+        }
 
         let env = frame.environment;
         let v4 = |c: [f32; 3]| {
@@ -985,14 +2020,18 @@ impl PbrRenderer {
         };
         let (w, h) = match dest {
             Dest::Main => self.size(),
-            Dest::External(t) => (t.width.max(1), t.height.max(1)),
+            Dest::External(t) | Dest::Probe(t) => (t.width.max(1), t.height.max(1)),
         };
         let uniform = FrameUniform {
             view: camera.view,
             proj: camera.proj,
             view_proj: camera.view_proj(),
             camera_pos: [camera.eye[0], camera.eye[1], camera.eye[2], 1.0],
-            env_sky: v4(env.sky),
+            env_sky: {
+                let mut sky = v4(env.sky);
+                sky[3] = f32::from(self.cabinet_lighting);
+                sky
+            },
             env_horizon: v4(env.horizon),
             env_ground: v4(env.ground),
             gi: frame.gi.map(sanitize_non_negative),
@@ -1010,6 +2049,7 @@ impl PbrRenderer {
             );
         }
 
+        let coverage = matches!(dest, Dest::Main) && !self.motion_draws.is_empty();
         // Per-draw uniforms.
         self.draw_data.clear();
         for (i, d) in frame.draws.iter().enumerate() {
@@ -1022,9 +2062,25 @@ impl PbrRenderer {
                 model: d.model,
                 normal_matrix: normal_matrix(&d.model),
                 material: d.material,
-                emission: [d.emission, slot, 0.0, 0.0],
-                _pad: [[0.0; 4]; 3],
+                emission: [d.emission, slot, f32::from(coverage), 0.0],
+                sphere: [
+                    f32::from(
+                        d.material.gi_emissive > 0.0
+                            && self.meshes.get(d.mesh.0 as usize).is_some_and(|m| m.ball),
+                    ),
+                    0.0,
+                    0.0,
+                    0.0,
+                ],
+                _pad: [[0.0; 4]; 2],
             });
+        }
+        if coverage {
+            for &(index, tag) in &self.motion_draws {
+                if let Some(draw) = self.draw_data.get_mut(index) {
+                    draw.emission[3] = tag;
+                }
+            }
         }
         let needed = self.draw_data.len() as u64;
         if needed > self.draw_capacity {
@@ -1036,6 +2092,54 @@ impl PbrRenderer {
         if !self.draw_data.is_empty() {
             self.queue
                 .write_buffer(&self.draw_buffer, 0, bytemuck::cast_slice(&self.draw_data));
+        }
+
+        // Shadows (#96 KP-016): the uniform, then the depth-only pass of
+        // the opaque draws from the key light (camera passes only).
+        let main = matches!(dest, Dest::Main);
+        let wants_map = main
+            && self.shadows.settings.enabled
+            && self.shadows.map.is_some()
+            && self.shadows.key_light.is_some();
+        let mut bounds: Option<([f32; 3], [f32; 3])> = None;
+        if wants_map {
+            for d in frame.draws.iter().filter(|d| !d.transparent) {
+                let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
+                    continue;
+                };
+                // Never NaN; an empty box (no finite position) is inverted.
+                if (0..3).any(|a| mesh.bounds.0[a] > mesh.bounds.1[a]) {
+                    continue;
+                }
+                let (lo, hi) = world_bounds(&d.model, &mesh.bounds);
+                if !lo.iter().chain(hi.iter()).all(|c| c.is_finite()) {
+                    continue;
+                }
+                bounds = Some(match bounds {
+                    None => (lo, hi),
+                    Some((a, b)) => (
+                        [a[0].min(lo[0]), a[1].min(lo[1]), a[2].min(lo[2])],
+                        [b[0].max(hi[0]), b[1].max(hi[1]), b[2].max(hi[2])],
+                    ),
+                });
+            }
+        }
+        let map_size = self.shadows.map.as_ref().map_or(0, |m| m.size);
+        let shadow_frame = build_frame(
+            &self.shadows.settings,
+            self.shadows.key_light.as_ref(),
+            self.shadows.spheres(),
+            main,
+            map_size,
+            bounds,
+        );
+        self.queue.write_buffer(
+            &self.shadows.buffer,
+            0,
+            bytemuck::bytes_of(&shadow_frame.uniform),
+        );
+        if shadow_frame.pass.is_some() {
+            self.encode_shadow_pass(encoder, frame);
         }
 
         // Blended draws back to front (by the view depth of the origin).
@@ -1051,22 +2155,59 @@ impl PbrRenderer {
             .sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
 
         let [r, g, b, a] = frame.clear.map(|c| f64::from(sanitize_non_negative(c)));
-        let (color_view, resolve, depth_view, pipelines) = match dest {
-            Dest::External(t) => (t.color, None, t.depth, &self.pipelines),
+        // No surface at the clear colour: a trail can cross it.
+        let a = if coverage { 65504.0 } else { a };
+        let (color_view, resolve, depth_view, pipelines, uv_pipelines, tex_pipelines) = match dest {
+            Dest::External(t) | Dest::Probe(t) => (
+                t.color,
+                None,
+                t.depth,
+                &self.pipelines,
+                self.uv_pipelines.as_ref(),
+                self.tex_pipelines.as_ref(),
+            ),
             Dest::Main => match (&self.targets.msaa_view, &self.msaa_pipelines) {
                 (Some(ms), Some(p)) if self.samples > 1 => (
                     ms,
                     Some(&self.targets.hdr_view),
                     &self.targets.depth_view,
                     p,
+                    self.uv_msaa_pipelines.as_ref(),
+                    self.tex_msaa_pipelines.as_ref(),
                 ),
                 _ => (
                     &self.targets.hdr_view,
                     None,
                     &self.targets.depth_view,
                     &self.pipelines,
+                    self.uv_pipelines.as_ref(),
+                    self.tex_pipelines.as_ref(),
                 ),
             },
+        };
+        // The material textures of draw `i` (`None`: untextured).
+        let material_groups = &self.materials;
+        let material_of = |i: usize| -> Option<usize> {
+            let id = materials?.get(i).copied().flatten()?;
+            let index = id.0 as usize;
+            (index < material_groups.len()).then_some(index)
+        };
+        // The pipeline family of a draw: its mesh's vertex layout and
+        // whether it is textured (`None`: unknown mesh, or no pipelines for
+        // its layout; the draw is skipped).
+        let meshes = &self.meshes;
+        let family = |i: usize, d: &DrawItem| -> Option<((VertexLayout, bool), &Pipelines)> {
+            let layout = meshes.get(d.mesh.0 as usize)?.layout;
+            match (layout, material_of(i).is_some()) {
+                (VertexLayout::PositionNormalUvTangent, true) => {
+                    tex_pipelines.map(|p| ((layout, true), p))
+                }
+                (_, true) => None,
+                (VertexLayout::PositionNormal, false) => Some(((layout, false), pipelines)),
+                (VertexLayout::PositionNormalUvTangent, false) => {
+                    uv_pipelines.map(|p| ((layout, false), p))
+                }
+            }
         };
         let reflection_group = match (&dest, reflections) {
             (Dest::Main, Some(r)) => r.bind_group,
@@ -1101,9 +2242,23 @@ impl PbrRenderer {
         });
         pass.set_bind_group(0, &self.frame_bind, &[]);
         pass.set_bind_group(2, reflection_group, &[]);
+        // Group 3: the untextured defaults (read only by textured
+        // pipelines), replaced per textured draw.
+        pass.set_bind_group(3, &self.textures.none, &[]);
+        let mut bound_material: Option<usize> = None;
+        let mut bind_material = |pass: &mut wgpu::RenderPass<'_>, i: usize| {
+            if let Some(index) = material_of(i)
+                && bound_material != Some(index)
+            {
+                bound_material = Some(index);
+                pass.set_bind_group(3, &material_groups[index], &[]);
+            }
+        };
         let mut skipped = 0u64;
+        // Draws skipped before binding a pipeline (unknown mesh).
+        let mut unbound = 0u64;
         let mut draw = |pass: &mut wgpu::RenderPass<'_>, i: usize, d: &DrawItem| {
-            let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
+            let Some(mesh) = meshes.get(d.mesh.0 as usize) else {
                 skipped += 1;
                 return false;
             };
@@ -1113,21 +2268,39 @@ impl PbrRenderer {
             pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             true
         };
-        // Opaque draws: the pipeline changes only when the winding does.
-        let mut winding = None;
+        // Opaque draws: the pipeline changes only when the vertex layout,
+        // winding or double-sided state does.
+        let mut state: Option<((VertexLayout, bool), bool, bool)> = None;
         for (i, d) in frame.draws.iter().enumerate() {
             if !d.transparent {
+                let Some((layout, family)) = family(i, d) else {
+                    unbound += 1;
+                    continue;
+                };
                 let mirrored = is_mirrored(&d.model);
-                if winding != Some(mirrored) {
-                    winding = Some(mirrored);
-                    pass.set_pipeline(&pipelines.for_model(&d.model).opaque);
+                let next = (layout, mirrored, d.double_sided);
+                if state != Some(next) {
+                    state = Some(next);
+                    let set = family.for_model(&d.model);
+                    let pipeline = if d.double_sided {
+                        &set.opaque_double_sided
+                    } else {
+                        &set.opaque
+                    };
+                    pass.set_pipeline(pipeline);
                 }
+                bind_material(&mut pass, i);
                 draw(&mut pass, i, d);
             }
         }
         for &(_, i) in &self.blend_order {
             let d = &frame.draws[i as usize];
-            let set = pipelines.for_model(&d.model);
+            let Some((_, family)) = family(i as usize, d) else {
+                unbound += 1;
+                continue;
+            };
+            let set = family.for_model(&d.model);
+            bind_material(&mut pass, i as usize);
             pass.set_pipeline(&set.blended_back);
             if draw(&mut pass, i as usize, d) {
                 pass.set_pipeline(&set.blended_front);
@@ -1135,7 +2308,57 @@ impl PbrRenderer {
             }
         }
         drop(pass);
-        self.stats.draws_skipped = self.stats.draws_skipped.saturating_add(skipped);
+        self.stats.draws_skipped = self
+            .stats
+            .draws_skipped
+            .saturating_add(skipped)
+            .saturating_add(unbound);
+    }
+
+    /// Records the depth-only shadow pass of `frame`'s opaque draws into
+    /// the shadow map (cleared to 1), with the light view-projection of
+    /// the shadow uniform and each draw's model matrix (group 1, the
+    /// forward pass's dynamic offsets).
+    fn encode_shadow_pass(&self, encoder: &mut wgpu::CommandEncoder, frame: &FrameDesc<'_>) {
+        let (Some(map), Some(pipelines)) = (&self.shadows.map, &self.shadows.pipelines) else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("pbr shadow"),
+            color_attachments: &[],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &map.view,
+                depth_ops: Some(wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(1.0),
+                    store: wgpu::StoreOp::Store,
+                }),
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &self.shadows.pass_bind, &[]);
+        let mut bound: Option<VertexLayout> = None;
+        for (i, d) in frame.draws.iter().enumerate() {
+            if d.transparent {
+                continue;
+            }
+            let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
+                continue;
+            };
+            if bound != Some(mesh.layout) {
+                bound = Some(mesh.layout);
+                pass.set_pipeline(match mesh.layout {
+                    VertexLayout::PositionNormal => &pipelines.position_normal,
+                    VertexLayout::PositionNormalUvTangent => &pipelines.uv_tangent,
+                });
+            }
+            pass.set_bind_group(1, &self.draw_bind, &[(i as u64 * DRAW_STRIDE) as u32]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+        }
     }
 
     /// Uploads the cluster lists, growing the storage buffers as needed.
@@ -1169,6 +2392,7 @@ impl PbrRenderer {
                 &self.light_buffer,
                 &self.ranges_buffer,
                 &self.indices_buffer,
+                &self.shadows,
             );
         }
         self.queue
@@ -1202,6 +2426,36 @@ impl PbrRenderer {
             label: Some("pbr offscreen"),
         });
         self.encode_reflected(&mut encoder, frame, reflections);
+        self.read_back(ctx, encoder)
+    }
+
+    /// [`render_to_image`](Self::render_to_image) with material textures
+    /// (see [`encode_textured`](Self::encode_textured); the same errors,
+    /// checked before anything is recorded or submitted).
+    pub fn render_textured_to_image(
+        &mut self,
+        ctx: &GpuContext,
+        frame: &FrameDesc<'_>,
+        materials: &[Option<MaterialTexturesId>],
+    ) -> Result<HdrImage, GpuError> {
+        self.check_materials(frame, materials)?;
+        let mut encoder = ctx
+            .device()
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("pbr offscreen"),
+            });
+        self.encode_textured(&mut encoder, frame, materials)?;
+        self.read_back(ctx, encoder)
+    }
+
+    /// Copies the HDR target after the recorded frame, submits `encoder`,
+    /// waits (bounded) and decodes the image.
+    fn read_back(
+        &mut self,
+        ctx: &GpuContext,
+        mut encoder: wgpu::CommandEncoder,
+    ) -> Result<HdrImage, GpuError> {
+        let device = ctx.device();
         let (width, height) = self.size();
         let row = width as usize * 8;
         let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT as usize;
@@ -1234,7 +2488,7 @@ impl PbrRenderer {
         readback.map_async(wgpu::MapMode::Read, .., move |r| {
             let _ = tx.send(r);
         });
-        crate::gpu::finish_map(device, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
+        crate::gpu::finish_map(device, &readback, &rx, crate::gpu::READBACK_WAIT_TIMEOUT)?;
         let mut pixels = Vec::with_capacity(width as usize * height as usize);
         {
             let mapped = readback
@@ -1303,5 +2557,18 @@ mod tests {
         assert_eq!(b[5], 0);
         assert_eq!(b[6], 3);
         assert_eq!(Environment::default(), Environment::STUDIO);
+    }
+
+    #[test]
+    fn draw_item_double_sided_defaults_and_builder() {
+        let d = DrawItem::new(
+            MeshId(0),
+            super::super::math::IDENTITY,
+            MaterialKind::PlayfieldWood,
+        );
+        assert!(!d.double_sided);
+        let d2 = d.with_double_sided(true);
+        assert!(d2.double_sided);
+        assert!(!d2.with_double_sided(false).double_sided);
     }
 }

@@ -205,7 +205,7 @@ fn req_view_002_texture_size_check_edges() {
 #[test]
 fn req_view_002_display_texture_format_is_non_srgb_rgba8() {
     assert_eq!(DISPLAY_TEXTURE_FORMAT, wgpu::TextureFormat::Rgba8Unorm);
-    assert!(!DISPLAY_TEXTURE_FORMAT.is_srgb());
+    assert!(!DISPLAY_TEXTURE_FORMAT.has_srgb_suffix());
 }
 
 /// REQ-VIEW-002: the mip generator WGSL validates and translates.

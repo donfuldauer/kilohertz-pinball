@@ -8,9 +8,9 @@
 const MAX_BLUR_BALLS: u32 = 16u;
 
 struct BlurBall {
-    // Centre (px), radius (px), unused.
+    // Centre (px), radius (px), view depth (m).
     center_radius: vec4<f32>,
-    // Displacement over the shutter (px), unused.
+    // Displacement over the shutter (px), visibility tag (0 for unmasked input), unused.
     disp: vec4<f32>,
 };
 
@@ -21,7 +21,7 @@ struct Post {
     bloom: vec4<f32>,
     // bloom radius, encode sRGB (0/1), output HDR (0/1), bloom on (0/1).
     flags: vec4<f32>,
-    // image width, height (px), unused, unused.
+    // scene width and height, inverse output size when upscaling.
     image: vec4<f32>,
     balls: array<BlurBall, 16>,
 };
@@ -64,24 +64,35 @@ fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
 
 // Background behind a ball disc at `p`: the image where the line through
 // `p` along `dir` leaves the disc, averaged over both exits.
-fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>) -> vec3<f32> {
+fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>, depth: f32) -> vec3<f32> {
     let pc = p - c;
     let d2 = dot(pc, pc);
     if (d2 >= r * r) {
         return load_a(vec2<i32>(floor(p)));
     }
-    let b = dot(pc, dir);
-    let s = sqrt(max(b * b - (d2 - r * r), 0.0));
-    let e1 = p + dir * (-b + s + 1.5);
-    let e2 = p + dir * (-b - s - 1.5);
-    return 0.5 * (load_a(vec2<i32>(floor(e1))) + load_a(vec2<i32>(floor(e2))));
+    let projection = dot(pc, dir);
+    let s = sqrt(max(projection * projection - (d2 - r * r), 0.0));
+    let e1 = p + dir * (-projection + s + 1.5);
+    let e2 = p + dir * (-projection - s - 1.5);
+    let hi = vec2<i32>(textureDimensions(tex_a)) - vec2<i32>(1);
+    let a = textureLoad(tex_a, clamp(vec2<i32>(floor(e1)), vec2<i32>(0), hi), 0);
+    let b = textureLoad(tex_a, clamp(vec2<i32>(floor(e2)), vec2<i32>(0), hi), 0);
+    if (depth > 0.0) {
+        // Never spread an occluder's colour onto the visible half of a
+        // ball. With both exits blocked keep this fragment sharp.
+        if (a.a <= depth && b.a <= depth) { return load_a(vec2<i32>(floor(p))); }
+        if (a.a <= depth) { return b.rgb; }
+        if (b.a <= depth) { return a.rgb; }
+    }
+    return 0.5 * (a.rgb + b.rgb);
 }
 
 @fragment
 fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = frag.xy;
     let exposure = post.params.x;
-    var color = load_a(vec2<i32>(floor(p)));
+    let scene = textureLoad(tex_a, vec2<i32>(floor(p)), 0);
+    var color = scene.rgb;
     let count = min(u32(post.params.y), MAX_BLUR_BALLS);
     let samples = max(u32(post.params.z), 1u);
     // Every ball whose swept capsule covers `p` contributes (in any order:
@@ -106,13 +117,22 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         if (segment_distance(p, c - 0.5 * d, c + 0.5 * d) > r + 1.0) {
             continue;
         }
+        // Never smear the scene under a projected disc. A destination
+        // inside the disc must belong to the actual ball. Outside it, a
+        // trail may land on more distant geometry but never on the front
+        // rail, a closer ball, or a mixed silhouette sample.
+        let tag = ball.disp.z;
+        if (tag != 0.0 && scene.a != tag &&
+            (scene.a <= ball.center_radius.w || distance(p, c) <= r)) {
+            continue;
+        }
         hits[n] = k;
         n = n + 1u;
         let pc = p - c;
         let rank = dot(pc, pc) / (r * r);
         if (rank < bg_rank) {
             bg_rank = rank;
-            bg = background(p, c, r, d / len);
+            bg = background(p, c, r, d / len, select(0.0, ball.center_radius.w, tag != 0.0));
         }
     }
     if (n > 0u) {
@@ -139,6 +159,12 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 // in wins (there is no depth here), whatever their order.
                 let rank = d2 / (r * r);
                 if (d2 < r * r && rank < best) {
+                    // The shutter may sample only visible fragments of
+                    // this ball. Fully hidden draws have no such samples.
+                    if (ball.disp.z != 0.0 &&
+                        textureLoad(tex_a, vec2<i32>(qp), 0).a != ball.disp.z) {
+                        continue;
+                    }
                     on_ball = true;
                     best = rank;
                     src = qp;
@@ -310,7 +336,12 @@ fn srgb_encode(x: vec3<f32>) -> vec3<f32> {
 @fragment
 fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(floor(frag.xy));
-    let scene = load_a(p);
+    var scene = load_a(p);
+    // Low disables bloom and shades at half resolution. Filter the
+    // linear scene at output pixel centres before tone mapping.
+    if (post.image.z > 0.0) {
+        scene = textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb;
+    }
     var c = scene;
     if (post.flags.w > 0.5) {
         let k = clamp(post.bloom.w, 0.0, 1.0);
