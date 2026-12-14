@@ -18860,7 +18860,8 @@ of each incoming transition reaching its pane, including entries from another
 nonzero layer. Expand the centre zone by the largest built-in ball radius
 allowed on both layers under `balls.restrict`. Keep a solid pane over transfers
 entirely below it. Deep Current reserves its diving bell and return route for
-the normal size range and keeps both oversized profiles on the upper field.
+the normal size range. Its main flippers leave just 31.3 mm at rest, so neither
+oversized profile has an eligible layer on this table.
 
 **Rationale.** A layer changes after the solver step. On the next step the
 new ceiling used to bounce a descending ball back out. Hosts can spawn a

@@ -15,14 +15,14 @@ palette = ["#040e2a", "#39ead8", "#ff613e"]
 profiles = ["standard_steel"]
 
 # The diving bell and return path are built for the 27 mm ball.
-# Larger profiles may use the main field only.
+# The 31.3 mm main flipper gap also excludes both jumbo profiles.
 [[balls.restrict]]
 profile = "jumbo_steel"
-layers = [0]
+layers = []
 
 [[balls.restrict]]
 profile = "jumbo_xl_resin"
-layers = [0]
+layers = []
 
 # Cabinet inputs: switch numbers 1..8.
 [cabinet_switches]
