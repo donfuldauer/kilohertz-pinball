@@ -232,6 +232,9 @@ pub fn plane_axes(normal: Vec3) -> (Vec3, Vec3) {
     (zero, normal.cross(zero))
 }
 
+/// Fraction of rated torque available at the rest stop.
+const REST_PULL: f32 = 0.22;
+
 /// Coil torque difference (N·m) below which the lag has reached its target.
 const COIL_TORQUE_EPSILON: f32 = 1.0e-6;
 
@@ -471,7 +474,7 @@ impl Flipper {
         // near the end of the stroke. Normalize by the swept angle so
         // the peak power torque remains the table's specified limit.
         let pull = if self.travel > 0.0 {
-            0.22 + 0.78 * (self.q / self.travel).clamp(0.0, 1.0)
+            REST_PULL + 0.78 * (self.q / self.travel).clamp(0.0, 1.0)
         } else {
             1.0
         };
@@ -817,6 +820,31 @@ impl FlipperSet {
             edges: ArrayVec::new(),
             dt: 0.0,
         })
+    }
+
+    /// Validate the starting torque of an authored powered stroke. A fixed
+    /// bat or a disabled winding is allowed. Raw solver experiments can
+    /// still instantiate arbitrary nonnegative torques with [`Self::new`].
+    ///
+    /// # Errors
+    /// The flipper is unknown, or the winding selected at rest cannot
+    /// overcome the return spring even after the coil has fully charged.
+    pub fn check_rest_drive(&self, id: FlipperId) -> Result<(), String> {
+        let f = self
+            .get(id)
+            .ok_or_else(|| format!("unknown flipper {}", id.0))?;
+        let (winding, torque) = if eos_is_closed(0.0, f.eos_travel) {
+            ("power_torque_nm", f.power_torque)
+        } else {
+            ("hold_torque_nm", f.hold_torque)
+        };
+        if f.travel > 0.0 && torque > 0.0 && REST_PULL * torque <= f.spring_torque {
+            return Err(format!(
+                "cannot start the stroke at rest: {REST_PULL} × {winding} ({torque}) must exceed return_spring_torque_nm ({}). Increase {winding} or reduce the spring torque",
+                f.spring_torque
+            ));
+        }
+        Ok(())
     }
 
     /// The model constants in use.
@@ -1199,6 +1227,51 @@ mod tests {
             zipper_slide_axis_mm: None,
             zipper_slide_speed_mm_s: 0.0,
         }
+    }
+
+    /// SPEC §4, KP-206. Loading diagnoses an immobile powered stroke
+    /// instead of changing the drive curve to make it move.
+    #[test]
+    fn kp206_nonpositive_starting_torque_is_diagnosed_at_load() {
+        let mut c = config();
+        c.power_torque_nm = 0.60;
+        c.hold_torque_nm = 0.20;
+        c.return_spring_torque_nm = 0.14;
+        for spring in [0.14, 0.22 * c.power_torque_nm] {
+            c.return_spring_torque_nm = spring;
+            let mut s = FlipperSet::new(&[c.clone()]).unwrap();
+            let error = s.check_rest_drive(ID).unwrap_err();
+            assert!(error.contains("power_torque_nm") && error.contains("return_spring_torque_nm"));
+            s.set_energised(ID, true);
+            for _ in 0..100 {
+                s.advance(DT);
+            }
+            assert_eq!(s.relative_angle_rad(ID), 0.);
+            assert!(s.eos_closed(ID));
+        }
+        c.return_spring_torque_nm = 0.14;
+        c.power_torque_nm = 0.65;
+        let mut s = FlipperSet::new(&[c.clone()]).unwrap();
+        s.check_rest_drive(ID).unwrap();
+        s.set_energised(ID, true);
+        for _ in 0..100 {
+            s.advance(DT);
+        }
+        assert!(s.relative_angle_rad(ID) > 0.);
+        c.eos_angle_fraction = 0.;
+        let err = FlipperSet::new(&[c.clone()])
+            .unwrap()
+            .check_rest_drive(ID)
+            .unwrap_err();
+        assert!(err.contains("hold_torque_nm"));
+        c.hold_torque_nm = 0.;
+        FlipperSet::new(&[c.clone()])
+            .unwrap()
+            .check_rest_drive(ID)
+            .unwrap();
+        c.hold_torque_nm = 0.20;
+        c.sweep_angle_deg = 0.;
+        FlipperSet::new(&[c]).unwrap().check_rest_drive(ID).unwrap();
     }
 
     fn set() -> FlipperSet {

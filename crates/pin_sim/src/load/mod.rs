@@ -1019,15 +1019,21 @@ impl Simulation {
         let mut drives = ArrayVec::new();
         let mut staging = Vec::new();
         for (i, c) in table.flippers.iter().enumerate() {
+            let flipper_name = || {
+                table
+                    .manifest
+                    .flippers
+                    .get(i)
+                    .map_or_else(|| format!("{:?}", c.id), |d| d.id.clone())
+            };
+            flippers
+                .check_rest_drive(c.id)
+                .map_err(|reason| build_err(format!("flipper {:?}: {reason}", flipper_name())))?;
             let base = Vec3::from_array(c.base_position_mm) * 1.0e-3;
             if layers::layer_bit(c.collision_layer) & backbox_mask != 0 {
                 let inside = base.cmpge(backbox_box.0).all() && base.cmple(backbox_box.1).all();
                 if !inside {
-                    let name = table
-                        .manifest
-                        .flippers
-                        .get(i)
-                        .map_or_else(|| format!("{:?}", c.id), |d| d.id.clone());
+                    let name = flipper_name();
                     return Err(backbox_err(format!(
                         "backbox layer {} is also used by flipper {name:?} whose base is \
                          outside the backbox geometry",

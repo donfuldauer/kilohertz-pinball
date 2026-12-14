@@ -524,7 +524,10 @@ impl MechSet {
     pub fn set_tilt_switch(&mut self, switch: Option<SwitchId>) {
         if let Some(old) = self.tilt_switch {
             let n = old.index();
-            if n < 256 && !self.mechs.iter().any(|m| m.switch == Some(old)) {
+            if n < 256
+                && !self.mechs.iter().any(|m| m.switch == Some(old))
+                && !self.motors.iter().any(|m| m.owns_switch(old))
+            {
                 self.own[n / 64] &= !(1u64 << (n % 64));
                 self.states[n / 64] &= !(1u64 << (n % 64));
             }
