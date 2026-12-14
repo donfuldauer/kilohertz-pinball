@@ -836,6 +836,9 @@ pub fn app_shaders(webgl: bool) -> Vec<(&'static str, std::borrow::Cow<'static, 
     let mut sources: Vec<_> = crate::pbr::shader_sources()
         .iter()
         .copied()
+        // The offline inventory validates both variants. Each live device
+        // gets just its own variant under the canonical pbr_forward name.
+        .filter(|(name, _)| *name != "pbr_forward_gl")
         .chain(crate::post::shader_sources().iter().copied())
         .chain(crate::backbox::shader_sources())
         .chain([

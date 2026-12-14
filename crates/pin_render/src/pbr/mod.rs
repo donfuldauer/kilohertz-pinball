@@ -350,6 +350,19 @@ mod tests {
         assert!(shader_sources().iter().any(|(n, _)| *n == "pbr_shadow"));
     }
 
+    #[test]
+    fn browser_selects_one_forward_shader_for_its_device() {
+        for (webgl, expected) in [(false, FORWARD_SOURCE), (true, FORWARD_GL_SOURCE)] {
+            let shaders = crate::gpu::app_shaders(webgl);
+            let forward: Vec<_> = shaders
+                .iter()
+                .filter(|(name, _)| name.starts_with("pbr_forward"))
+                .map(|(name, src)| (*name, src.as_ref()))
+                .collect();
+            assert_eq!(forward, [("pbr_forward", expected)]);
+        }
+    }
+
     /// REQ-VIS-004: the per-stage texture / sampler counts fit the
     /// downlevel defaults; fewer are refused.
     #[test]
