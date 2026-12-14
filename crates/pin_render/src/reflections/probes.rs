@@ -431,7 +431,7 @@ impl OctahedralProbes {
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("probe capture"),
                     });
-            pbr.encode_to_target(
+            pbr.encode_probe_face(
                 &mut encoder,
                 &face_frame,
                 &ExternalTarget {

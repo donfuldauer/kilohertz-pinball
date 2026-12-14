@@ -1,6 +1,6 @@
 //! GPU side: the clustered forward renderer drawing into a linear HDR target.
 
-use super::cluster::{ClusterAssignment, ClusterGrid, DEFAULT_CLUSTER_DIMS, assign_lights};
+use super::cluster::{ClusterAssignment, ClusterGrids, DEFAULT_CLUSTER_DIMS, assign_lights};
 use super::light::{LightList, PointLight};
 use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
@@ -984,6 +984,7 @@ pub(crate) fn material_bind_group(
 enum Dest<'a> {
     Main,
     External(&'a ExternalTarget<'a>),
+    Probe(&'a ExternalTarget<'a>),
 }
 
 fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
@@ -1040,7 +1041,7 @@ pub struct PbrRenderer {
     draw_capacity: u64,
     draw_bind: wgpu::BindGroup,
     meshes: Vec<GpuMesh>,
-    grid: Option<ClusterGrid>,
+    grids: ClusterGrids,
     assignment: ClusterAssignment,
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
@@ -1261,7 +1262,7 @@ impl PbrRenderer {
             draw_capacity,
             draw_bind,
             meshes: Vec::new(),
-            grid: None,
+            grids: ClusterGrids::default(),
             assignment: ClusterAssignment::new(),
             light_list: LightList::new(),
             draw_data: Vec::new(),
@@ -1962,6 +1963,17 @@ impl PbrRenderer {
         self.encode_impl(encoder, frame, None, None, Dest::External(target));
     }
 
+    /// Records one reflection face with a compact light grid. Ordinary
+    /// external targets keep the main grid even at the same resolution.
+    pub(crate) fn encode_probe_face(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        target: &ExternalTarget<'_>,
+    ) {
+        self.encode_impl(encoder, frame, None, None, Dest::Probe(target));
+    }
+
     fn encode_impl(
         &mut self,
         encoder: &mut wgpu::CommandEncoder,
@@ -1983,14 +1995,7 @@ impl PbrRenderer {
         self.stats.frames += 1;
 
         // Clusters.
-        if !self
-            .grid
-            .as_ref()
-            .is_some_and(|g| g.matches(DEFAULT_CLUSTER_DIMS, camera))
-        {
-            self.grid = Some(ClusterGrid::for_camera(camera));
-        }
-        let grid = self.grid.as_ref().expect("grid");
+        let grid = self.grids.for_view(camera, matches!(dest, Dest::Probe(_)));
         if clustered(&self.device) {
             assign_lights(
                 grid,
@@ -2015,7 +2020,7 @@ impl PbrRenderer {
         };
         let (w, h) = match dest {
             Dest::Main => self.size(),
-            Dest::External(t) => (t.width.max(1), t.height.max(1)),
+            Dest::External(t) | Dest::Probe(t) => (t.width.max(1), t.height.max(1)),
         };
         let uniform = FrameUniform {
             view: camera.view,
@@ -2153,7 +2158,7 @@ impl PbrRenderer {
         // No surface at the clear colour: a trail can cross it.
         let a = if coverage { 65504.0 } else { a };
         let (color_view, resolve, depth_view, pipelines, uv_pipelines, tex_pipelines) = match dest {
-            Dest::External(t) => (
+            Dest::External(t) | Dest::Probe(t) => (
                 t.color,
                 None,
                 t.depth,

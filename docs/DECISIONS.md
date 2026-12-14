@@ -18708,3 +18708,19 @@ lengths in the distributions. A failed gate stays failed pending fresh evidence.
 **Alternatives.** Dropping the last ball would bias duration and score statistics.
 Restarting the monitor would discard trap history. Shortening the layout for this
 seed would change play to accommodate a diagnostic cutoff.
+
+## #467 KP-199 — Cluster lighting separately for reflection faces
+
+**Decision** Use 4 × 4 screen tiles and 12 logarithmic slices for the 64 × 64 cube
+faces in the reflection pass. Keep a separate cache of their view-space boxes.
+The main view and general external targets retain the default grid. Reassign
+lights in input order on every view.
+
+**Rationale** Each face now has 192 candidate lists in place of 3,456. Larger
+boxes can admit extra candidates, so measure GPU time alongside CPU submission.
+The shader checks the exact distance to each light before shading. The projection
+and near and far planes still determine when to rebuild each grid.
+
+**Alternatives** A single cache would rebuild the main grid after each capture.
+Inferring probe use from resolution could change unrelated external views.
+Reducing capture frequency could delay visible lighting changes.
