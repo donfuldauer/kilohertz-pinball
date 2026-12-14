@@ -112,7 +112,7 @@ async function main() {
       check(r.frames === 600 * 128 && r.channels === 2 && r.sampleRate === 48000, label + ': buffer shape');
       check(JSON.stringify(r.codes) === '[0,0,0]', label + ': register codes');
       check(r.imports === 0, label + ': wasm has no imports');
-      check(JSON.stringify(r.exports) === JSON.stringify(['memory', 'pwa_cmd_buffer', 'pwa_free', 'pwa_new',
+      check(JSON.stringify(r.exports) === JSON.stringify(['memory', 'pwa_cmd_buffer', 'pwa_free', 'pwa_mechanics', 'pwa_new',
         'pwa_register', 'pwa_render', 'pwa_stage', 'pwa_stat', 'pwa_submit', 'pwa_tracks', 'pwa_trigger']), label + ': exports');
       check(r.stats[5] === 600 && r.stats[4] === 600 * 128, label + ': 600 quanta of 128 frames rendered');
       check(r.stats[0] === 0 && r.stats[1] === 0 && r.stats[2] === 1, label + ': drops/rejects/unknown');

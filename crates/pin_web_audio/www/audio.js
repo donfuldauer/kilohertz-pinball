@@ -9,7 +9,7 @@
 //
 // The controller: { mode: 'worklet' | 'fallback', node,
 //   register(id, bus, channels, Float32Array) -> Promise<code>,
-//   trigger(id, gain, at?), tracks(Uint8Array), stats() -> Promise<number[]>,
+//   trigger(id, gain, at?), tracks(Uint8Array), mechanics(Uint8Array), stats() -> Promise<number[]>,
 //   latency() -> { baseLatency, outputLatency }, prerender(nQuanta) -> Promise,
 //   close() }.
 //
@@ -37,6 +37,11 @@ function trackPackets(bytes, send) {
   for (let i = 0; i < bytes.length; i += TRACK_BATCH) {
     send(bytes.subarray(i, i + TRACK_BATCH));
   }
+}
+
+function checkMechanics(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length % 4 || bytes.length > 256 * 4)
+    throw new RangeError('invalid mechanical cue packet');
 }
 
 export function encodeTrigger(id, gain, at = NEXT_QUANTUM) {
@@ -148,6 +153,11 @@ async function createWorklet(ctx, o) {
       );
       return done;
     },
+    mechanics(bytes) {
+      checkMechanics(bytes);
+      const buffer = bytes.slice().buffer;
+      node.port.postMessage({ type: 'mechanics', buffer }, [buffer]);
+    },
     tracks(bytes) {
       trackPackets(bytes, chunk => {
         const buffer = chunk.slice().buffer;
@@ -240,6 +250,12 @@ async function createFallback(ctx, o) {
       if (p === 0) return Promise.resolve(-5);
       new Float32Array(x.memory.buffer, p, n).set(pcm);
       return Promise.resolve(x.pwa_register(e, id >>> 0, bus >>> 0, channels >>> 0, Math.floor(n / channels) >>> 0));
+    },
+    mechanics(bytes) {
+      checkMechanics(bytes);
+      const p = x.pwa_cmd_buffer(e) >>> 0;
+      new Uint8Array(x.memory.buffer, p, bytes.length).set(bytes);
+      x.pwa_mechanics(e, bytes.length);
     },
     tracks(bytes) {
       trackPackets(bytes, chunk => {

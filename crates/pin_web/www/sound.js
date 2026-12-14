@@ -48,6 +48,8 @@ export function audio(report) {
     const tracks=game.tracks(false);
     if(tracks.length) mixer.tracks(tracks);
     trigger(mixer,game.cues());
+    const mechanics=game.mechanics();
+    if(mechanics.length) mixer.mechanics(mechanics);
   }
   function trigger(player,cues) {
     if(!cues.length) return;

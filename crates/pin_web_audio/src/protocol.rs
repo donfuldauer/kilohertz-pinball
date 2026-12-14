@@ -187,6 +187,11 @@ impl Scheduler {
         self.rejected
     }
 
+    /// The pending list or the output ring could not accept a cue.
+    pub(crate) fn note_drop(&mut self) {
+        self.dropped = self.dropped.saturating_add(1);
+    }
+
     /// Counts one rejected record.
     pub fn reject(&mut self) {
         self.rejected = self.rejected.saturating_add(1);
@@ -196,7 +201,7 @@ impl Scheduler {
     /// [`dropped`](Self::dropped)) when the pending list is full.
     pub fn push(&mut self, cmd: Command) -> bool {
         if self.pending.len() >= PENDING_CAPACITY {
-            self.dropped = self.dropped.saturating_add(1);
+            self.note_drop();
             return false;
         }
         let quantum = cmd.at.effective(self.quantum);

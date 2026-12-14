@@ -222,6 +222,30 @@ impl WebMixer {
         }
     }
 
+    /// REQ-WEB-022. Up to 256 four-byte cues (kind, pan, power, variant).
+    /// The player supplies at most one batch per animation frame. Unknown
+    /// cue types are rejected individually, without aliasing any sample ID.
+    pub fn submit_mechanics(&mut self, n_bytes: u32) -> u32 {
+        use pin_audio::mechanics::Cue;
+        let n = n_bytes as usize;
+        if n > 256 * 4 || !n.is_multiple_of(4) {
+            self.sched.reject();
+            return 0;
+        }
+        let mut accepted = 0;
+        for &bytes in self.cmd[..n].as_chunks::<4>().0 {
+            let cue = Cue(bytes);
+            if !cue.is_valid() {
+                self.sched.reject();
+            } else if self.tx.send_mechanical(cue) {
+                accepted += 1;
+            } else {
+                self.sched.note_drop();
+            }
+        }
+        accepted
+    }
+
     /// Apply resolved scene commands before the next render quantum, in
     /// wire order. Partial batches have no effect. No allocation or decoding
     /// of audio occurs here.
