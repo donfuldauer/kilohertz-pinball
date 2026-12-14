@@ -132,6 +132,13 @@ two commands. The build produces both browser modules, nine table bundles and
 `SHA256SUMS`. Use the supplied server so WebAssembly gets the right MIME
 type and security policy.
 
+For reproducible sizes, use `sh scripts/web/build_web.sh --dry-run` to
+inspect the Cargo commands. The WebGL2 build uses `opt-level="s"` only for
+`wast`, which parses text-format WebAssembly rules at load time. Simulation,
+rendering, audio and rules execution keep the standard release settings.
+The same module checks enforce the 3 MiB WebGL2 and 2.5 MiB WebGPU Brotli
+limits on every build.
+
 The player tries WebGPU first on Chrome/Edge 113+, Firefox 141+ on Windows
 or 145+ on macOS, Safari/iOS 26+, and Chrome 121+ on Android 12+. The WebGL2
 fallback requires `EXT_color_buffer_float` on Chrome 96+, Firefox 100+ or

@@ -161,6 +161,20 @@ cargo_features() {
   if [ "$1" = default ]; then echo ""; else echo "--no-default-features --features $1"; fi
 }
 
+# REQ-WEB-012. The GL renderer includes its graphics implementation in
+# Wasm. Optimise only the WAT text parser for size there. `cargo tree -i
+# wast` for this target shows it is used solely through wat by pin_web
+# during rules loading. Keep simulation, render, audio and the Wasm rule
+# interpreter at the common release settings. Historical headless
+# reproductions (--features default) do not include the GL renderer.
+parser_profile='profile.release.package.wast.opt-level="s"'
+compact_parser() {
+  case "$1:,$2," in
+    webgl:*,webgl,*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # --- output directory -------------------------------------------------------------------------
 mkdir -p "$out"
 out=$(khz_abs_dir "$out")
@@ -238,7 +252,9 @@ if [ "$dry" = 1 ]; then
   rm -f "$log.head"
   for a in $artifacts; do
     eval "f=\$features_$a"
-    echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
+    args=
+    if compact_parser "$a" "$f"; then args=" --config '$parser_profile'"; fi
+    echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build$args --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
   done
   echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz --reorder-functions, check_module.sh -> $out"
   [ "$tables" = 1 ] && echo "== then table builders + scripts/package.py -> $out/tables"
@@ -256,8 +272,13 @@ for a in $artifacts; do
   echo "== artifact $a: features $f" | tee -a "$log"
   t0=$(date +%s)
   fargs=$(cargo_features "$f")
+  set --
+  if compact_parser "$a" "$f"; then
+    set -- --config "$parser_profile"
+    echo "== $a: cargo $*" >> "$log"
+  fi
   # shellcheck disable=SC2086  # unset_args and fargs are lists of words without spaces
-  (cd "$KHZ_WEB_REPO" && env $unset_args cargo build --locked --release --target wasm32-unknown-unknown \
+  (cd "$KHZ_WEB_REPO" && env $unset_args cargo build "$@" --locked --release --target wasm32-unknown-unknown \
     -p pin_web $fargs) >> "$log" 2>&1 ||
     { grep -E '^error' -A 15 "$log" | head -n 60 >&2; khz_die "cargo build failed for $a (log $log)"; }
   t1=$(date +%s)
