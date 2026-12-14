@@ -1,0 +1,43 @@
+tostring 1 table table table err '%p' is not allowed
+concat 1 err rules.lua:32: attempt to concatenate a table value (upvalue 'v')
+tostring 2 function function function err '%p' is not allowed
+concat 2 err rules.lua:32: attempt to concatenate a function value (upvalue 'v')
+tostring 3 function function function err '%p' is not allowed
+concat 3 err rules.lua:32: attempt to concatenate a function value (upvalue 'v')
+tostring 4 function function function err '%p' is not allowed
+concat 4 err rules.lua:32: attempt to concatenate a function value (upvalue 'v')
+tostring 5 function function function err '%p' is not allowed
+concat 5 err rules.lua:32: attempt to concatenate a function value (upvalue 'v')
+tostring 6 userdata runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:28: in function 'on_tick'
+ runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:28: in function 'on_tick'
+ err '%p' is not allowed
+concat 6 err rules.lua:32: attempt to concatenate a userdata value (upvalue 'v')
+tostring 7 table table table err '%p' is not allowed
+concat 7 err rules.lua:32: attempt to concatenate a table value (upvalue 'v')
+tostring 8 table table table err '%p' is not allowed
+concat 8 err rules.lua:32: attempt to concatenate a table value (upvalue 'v')
+tostring 9 table N N err '%p' is not allowed
+concat 9 err rules.lua:32: attempt to concatenate a N value (upvalue 'v')
+err_type userdata runtime error: pinball.pulse_coil: coil must be an integer
+stack traceback:
+	[C]: in ?
+	[C]: in upvalue '_pcall'
+	prelude:48: in function 'pcall'
+	rules.lua:28: in function 'on_tick'
+
+print ok 
+tostring_nil nil true 12 1.5
+index_err err rules.lua:37: attempt to index a nil value (local 't')
+call_err err rules.lua:38: attempt to call a table value (local 't')
+arith_err err rules.lua:39: attempt to perform arithmetic on a table value
+compare_err err rules.lua:40: attempt to compare two table values

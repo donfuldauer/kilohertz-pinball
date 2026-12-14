@@ -218,7 +218,7 @@ fn sandbox_escapes_fail() {
         "return io == nil and os == nil and debug == nil and package == nil and coroutine == nil",
         "return load == nil and dofile == nil and loadfile == nil and require == nil",
         "return string.dump == nil",
-        "return not pcall(collectgarbage, 'collect') and type(collectgarbage('count')) == 'number'",
+        "return collectgarbage == nil",
         "return getmetatable('') == 'locked'",
         "return not pcall(setmetatable, pinball, {})",
         "return not pcall(setmetatable, pinball.sw, {})",
@@ -290,12 +290,20 @@ fn finite_work_within_budget_passes() {
     assert!(!b.is_faulted());
 }
 
+// D45 (#169 KP-075): a callback gets at most the tick's 200 000 units, so
+// each bomb must reach the 2 MiB cap within them to show `MemoryLimit`
+// rather than `BudgetExceeded`. Measured units to the cap: 64-byte strings
+// built per iteration 1 121 637 and 60 000-byte strings built per iteration
+// 308 097 (both over the allowance); one small table per iteration 120 909;
+// a 60 000-byte string built once and concatenated per iteration 67 858
+// (69 033 under the retrying `pcall`). The cap, the loops (unbounded) and
+// the assertions are unchanged.
 #[test]
 fn memory_bombs_are_aborted() {
     for src in [
-        "function on_tick() local t = {} for i = 1, 1e8 do t[i] = string.rep('x', 64) .. i end end",
-        "function on_tick() local t = {} for i = 1, 1e8 do t[i] = string.rep('x', 60000) .. i end end",
-        "function on_tick() local t = {} while true do pcall(function() for i = 1, 1e9 do t[#t + 1] = string.rep('x', 60000) .. i end end) end end",
+        "function on_tick() local t = {} for i = 1, 1e8 do t[i] = {} end end",
+        "function on_tick() local s = string.rep('x', 60000) local t = {} for i = 1, 1e8 do t[i] = s .. i end end",
+        "function on_tick() local s = string.rep('x', 60000) local t = {} while true do pcall(function() for i = 1, 1e9 do t[#t + 1] = s .. i end end) end end",
     ] {
         let mut b = small(src, 100_000_000, 2 << 20);
         let mut h = Host::new(0);
@@ -307,13 +315,17 @@ fn memory_bombs_are_aborted() {
 
 // Review (PR #5): the outer `pcall` of `pcall(pcall, f)` catches the error
 // `memabort` raises for the inner one, so the callback returns normally. The
-// recorded memory hit must still fault it and drop what it queued.
+// recorded memory hit must still fault it and drop what it queued. D45
+// (#169 KP-075): the 60 000-byte string is built once, so the bomb reaches
+// the 2 MiB cap in 69 071 units, inside the tick's 200 000 (built per
+// iteration it needs 309 358).
 #[test]
 fn memory_error_swallowed_by_nested_pcall_still_faults() {
     let src = "function on_tick()
       pinball.pulse_coil(1, 10)
       pcall(pcall, function()
-        local t = {} for i = 1, 1e9 do t[i] = string.rep('x', 60000) .. i end
+        local s = string.rep('x', 60000)
+        local t = {} for i = 1, 1e9 do t[i] = s .. i end
       end)
     end";
     let mut b = small(src, 100_000_000, 2 << 20);
@@ -407,11 +419,14 @@ fn library_loops_are_charged() {
         "64 KiB",
     );
     // Backtracking patterns: the budget stops them first; with a huge budget
-    // the per-call step limit does.
+    // the per-call step limit does. The step limit (1 000 000 steps, 2 units
+    // each) lies beyond the 200 000 units D45 grants a tick's callbacks, so
+    // the huge-budget run is the uncounted `on_init` (D45; #169 KP-075).
     let pat = "function on_tick() string.find(string.rep('a', 30000), '.-.-.-.-b') end";
     assert_budget_fault(pat);
-    let mut b = small(pat, u32::MAX, 16 << 20);
-    Host::new(0).tick(&mut b);
+    let mut b = small(&format!("{pat} on_init = on_tick"), u32::MAX, 16 << 20);
+    let mut h = Host::new(0);
+    b.on_init(&mut h.ctx());
     assert!(
         matches!(b.last_error(), Some(ScriptError::Runtime(m)) if m.contains("pattern too complex")),
         "{:?}",
@@ -1032,20 +1047,33 @@ fn next_charges_skipped_slots() {
 //
 // Sizing (real-byte accounting by the capped allocator; KHZ 34 made the Lua
 // Table header 64 B instead of 56 B on 64-bit targets). Phase 0 adds 2000
-// one-element tables per tick; the live heap is ~1 419 345 B after tick 7 and
-// ~1 579 451 B after tick 8 (16 000 tables), so the 1450 KiB (1 484 800 B)
-// threshold switches at tick 8 with ~65 KB / ~95 KB margin either side. The
-// live heap at the switch sits ~517 KB (517 701 B) below the 2 MiB cap: room
-// for several 60 KB strings plus GC slack, so the cap (MemoryLimit) is never
-// hit. Past 16 384 tables `keep`'s array part doubles and the heap jumps to
-// ~2.0 MB, which trips the cap; hence the switch must come before that. With
-// the default 200% pause the next normal GC would be due at ~3.2 MB, beyond
-// the cap, so every collection the 60 KB strings force is an emergency full
-// collection; measured, the same attack faults with BudgetExceeded from a live
-// heap of ~1.1 MB up and runs clean at ~0.65 MB and below (and on an empty
-// heap). The old sizing (3000 per tick, > 1700 KB) reached ~2.0 MB with the
-// 64 B header and hit MemoryLimit. KHZ 33 logical accounting (W10 / #168)
-// will remove the dependence on the real header size; re-check this then.
+// one-element tables per tick to `keep`; phase 1 (the attack) starts once
+// `keep` holds 14 000 of them (#167 KP-073: `collectgarbage` is gone (SPEC
+// §3.4), so the switch is the entry count instead of the old
+// `collectgarbage('count') > 1450`, which switched at 16 000 entries).
+// Calibration, measured with `LuaScriptBackend::used_memory` after the
+// switching tick (x86_64-linux, LuaConfig::engine(), 2 MiB cap):
+//
+//   switch at   live heap    result
+//    2 000 -     229 272 B    runs clean (200 ticks)
+//    4 000 -     422 040 B    runs clean
+//    6 000 -     647 576 B    runs clean
+//    8 000 -     807 576 B    runs clean
+//   10 000 -   1 098 648 B    BudgetExceeded
+//   12 000 -   1 258 648 B    BudgetExceeded
+//   14 000 -   1 418 648 B    BudgetExceeded  <- used here (tick 7, fault at tick 8)
+//   16 000 -   1 578 648 B    BudgetExceeded  (the old switch point)
+//   18 000 -   2 000 792 B    MemoryLimit (past 16 384 entries `keep`'s array
+//                             part doubles and the heap trips the cap)
+//
+// 14 000 is the middle of the faulting band, 679 KB below the cap: room for
+// several 60 KB strings plus GC slack, so the cap (MemoryLimit) is never hit.
+// With the default 200% pause the next normal GC would be due beyond the cap,
+// so every collection the 60 KB strings force is an emergency full
+// collection, which must be charged. The guard below fails if the live heap
+// at the switch leaves the faulting band. KHZ 33 logical accounting (W10 /
+// #168) will remove the dependence on the real header size; re-check this
+// then.
 #[test]
 fn emergency_gc_is_charged() {
     let setup = "keep = keep or {} for i = 1, 2000 do keep[#keep + 1] = {i} end";
@@ -1053,7 +1081,7 @@ fn emergency_gc_is_charged() {
     let mut b = LuaScriptBackend::new(
         format!(
             "phase = 0 function on_tick() if phase == 0 then {setup} \
-             if collectgarbage('count') > 1450 then phase = 1 end \
+             if #keep >= 14000 then phase = 1 end \
              else for i = 1, 30 do local s = string.rep('x', 60000) end end end"
         )
         .as_bytes(),
@@ -1062,8 +1090,18 @@ fn emergency_gc_is_charged() {
     )
     .unwrap();
     let mut h = Host::new(0);
-    for _ in 0..200 {
+    for tick in 1..=200 {
         h.tick(&mut b);
+        if tick == 7 {
+            // Calibration guard: the switching tick's live heap is in the band
+            // where the attack faults (1.1 MB .. 1.58 MB measured) and well
+            // below the 2 MiB cap.
+            let live = b.used_memory();
+            assert!(
+                (1_000_000..1_700_000).contains(&live),
+                "live heap at the switch {live} B left the calibrated band"
+            );
+        }
         if b.is_faulted() {
             break;
         }

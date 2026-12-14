@@ -128,13 +128,54 @@ fn colliding_hash_chain_lookups_fault() {
     ));
 }
 
+/// Runs `body` as `on_tick` for `ticks` consecutive ticks (each its own
+/// `view.tick`); returns the tick (1-based) at which the script faulted, if
+/// any, checking that a fault aborted that callback and that every other
+/// tick completed.
+fn faults_over_ticks(setup: &str, body: &str, ticks: u32, budget: u32) -> Option<u32> {
+    let src = format!("{setup}\nfunction on_tick() {body} pinball.show_scene(1) end");
+    let mut b = backend_with(src.as_bytes(), cfg(16 * MIB, budget));
+    let mut h = Host::new(1);
+    for t in 1..=ticks {
+        h.tick(&mut b);
+        if b.is_faulted() {
+            assert!(
+                h.cmd.display_scenes.is_empty(),
+                "`{body}` faulted without aborting the callback"
+            );
+            assert_eq!(b.fault_count(), 1);
+            return Some(t);
+        }
+        assert_eq!(h.cmd.display_scenes.len(), 1, "tick {t}");
+    }
+    None
+}
+
+/// The 200 000 absent-key lookups of `plain` (600 032 units in one
+/// callback) are spread over 5 ticks of 40 000 (about 120 000 units each),
+/// because D45 (SPEC §3.4) caps one tick's callbacks at 200 000 units (#169
+/// KP-075; the lookups and their total are unchanged). The control: the
+/// same chunk on the colliding table still faults, in its first tick.
 #[test]
 fn ordinary_hash_lookups_do_not_fault() {
-    assert!(!faults(
-        COLLIDING,
-        "for i = 1, 200000 do local x = plain[0] end",
-        1_000_000
-    ));
+    assert_eq!(
+        faults_over_ticks(
+            COLLIDING,
+            "for i = 1, 40000 do local x = plain[0] end",
+            5,
+            1_000_000
+        ),
+        None
+    );
+    assert_eq!(
+        faults_over_ticks(
+            COLLIDING,
+            "for i = 1, 40000 do local x = t[0] end",
+            5,
+            1_000_000
+        ),
+        Some(1)
+    );
 }
 
 // xpcall: stock Lua runs the message handler at the error point, and for the

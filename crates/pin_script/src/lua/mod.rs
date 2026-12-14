@@ -10,10 +10,27 @@
 //! inside `on_init`, `on_tick` and `on_switch` (the host context exists only
 //! there); calling it at top level or from the reload hooks raises an error.
 //!
+//! # Budgets
+//!
+//! Every call into the script runs under an instruction budget counted by the
+//! patched Lua (VM instructions plus KHZ charges, see
+//! `third_party/lua-src/KHZ_PATCHES.md`). `on_init`, the reload hooks and the
+//! host's fixed GC step after `on_tick` each get a fresh
+//! [`LuaConfig::instruction_budget`]. The `on_switch` calls and the `on_tick`
+//! of one sim tick (the same [`pin_core::HostView::tick`]) also share the
+//! per-tick allowance of [`crate::budget::TICK_BUDGET_UNITS`] units (D45,
+//! SPEC §3.4): each runs with the smaller of its own budget and what is left
+//! this tick, and what it used, exactly (the instructions the count hook
+//! charged, the KHZ charges and the instructions since the last hook call),
+//! is subtracted. A callback that runs out, or that finds nothing left (it is
+//! then not called), is a [`ScriptError::BudgetExceeded`] fault. The
+//! allowance refills when `HostView::tick` changes and after a successful
+//! reload.
+//!
 //! # Faults ("tilt")
 //!
-//! A runtime error, an exhausted instruction budget or the memory cap aborts
-//! the callback, and the commands it had queued are dropped (all-or-nothing).
+//! A runtime error, an exhausted instruction budget or per-tick allowance, or
+//! the memory cap aborts the callback, and the commands it had queued are dropped (all-or-nothing).
 //! The backend then queues `(coil, false)` for every coil the
 //! script holds (continuing on later callbacks if the queue is full, also
 //! after a successful reload clears the fault), stops
@@ -44,15 +61,25 @@
 //! queues, as long as rules do not depend on `pairs` order over string keys or
 //! on `tostring` of tables (Lua seeds its string hash per state).
 
+// #168 KP-074: no `unwrap`, `expect` or `panic!` in the Lua backend (it runs
+// untrusted tables on the sim thread; every failure is a `ScriptError`). The
+// unit-test modules opt out below, only when built for tests.
+#![deny(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
+
+#[cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 pub(crate) mod api;
+#[cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 mod bridge;
+pub mod libm_abi;
 // #164 KP-070: hot reload watches files with notify, which the `wasmtime`
 // feature brings in; the web build has no file system to watch.
 #[cfg(feature = "wasmtime")]
 pub mod reload;
 mod sandbox;
+#[cfg_attr(test, allow(clippy::unwrap_used, clippy::expect_used, clippy::panic))]
 mod saved;
 
+use crate::budget::TickBudget;
 use bridge::Bridge;
 use mlua::{Function, IntoLuaMulti, Value};
 use pin_core::ids::SwitchId;
@@ -62,6 +89,19 @@ use std::fmt;
 use std::rc::Rc;
 
 use crate::NameTables;
+
+/// True when the calling thread holds no Lua state's budget ownership (KHZ
+/// patches 28 and 40): the patched Lua's thread-local `luaS_khzowner` is
+/// null. A pure read, for tests.
+///
+/// Every [`LuaScriptBackend`] method releases the ownership it claimed before
+/// it returns, so after any call on a thread this is true on that thread;
+/// that is what lets the backend be dropped on another thread without leaving
+/// a dangling owner behind (#437 KP-186).
+#[doc(hidden)]
+pub fn budget_owner_is_released() -> bool {
+    sandbox::owner_is_released()
+}
 
 /// The Lua backend's limits, defined in [`crate::config`] (built with every
 /// feature set).
@@ -92,6 +132,8 @@ pub struct LuaScriptBackend {
     bridge: Rc<Bridge>,
     names: NameTables,
     cfg: LuaConfig,
+    /// The per-tick allowance shared by a tick's callbacks (D45).
+    tick_budget: TickBudget,
     faulted: bool,
     fault_count: u32,
     last_error: Option<ScriptError>,
@@ -104,7 +146,15 @@ pub struct LuaScriptBackend {
 // the raw `HostCtx` pointers are cleared before each callback returns. Moving
 // the backend therefore moves the whole reference graph at once, and it is only
 // ever used through `&mut self` from one thread at a time. mlua (lua54, not
-// luau) keeps no thread-local state.
+// luau) keeps no thread-local state, but the patched Lua does: KHZ patch 28
+// keeps a thread-local budget owner (`luaS_khzowner`, a pointer to the state
+// that last entered the core on that thread). Every VM entry here holds a
+// `sandbox::ReleaseOnExit` guard (KHZ patch 40, `lua_khzrelease`), so when any
+// method (and `new`) returns, on any exit path, the calling thread owns no
+// state; dropping the `Vm` releases and `lua_close` clears the dropping
+// thread's owner. No thread therefore keeps a pointer to this state between
+// calls, and the backend may be moved to and dropped on another thread
+// (#437 KP-186).
 unsafe impl Send for LuaScriptBackend {}
 
 impl fmt::Debug for LuaScriptBackend {
@@ -114,6 +164,7 @@ impl fmt::Debug for LuaScriptBackend {
             .field("faulted", &self.faulted)
             .field("fault_count", &self.fault_count)
             .field("overflow_count", &self.overflow_count())
+            .field("tick_budget_left", &self.tick_budget.left())
             .field("last_error", &self.last_error)
             .finish_non_exhaustive()
     }
@@ -173,6 +224,28 @@ impl QueueMark {
     }
 }
 
+/// Exact units one callback used (D45): the budget the count hook and the
+/// KHZ charges took (`budget - left`, at least 0) plus the instructions run
+/// since the last hook call (`base - hook_left`, clamped to `0..=base`).
+///
+/// `budget` is what [`Vm::reset_budget`] set, `left` what is left of it
+/// afterwards (negative once it ran out), `base` the hook interval the call
+/// was armed with and `hook_left` the count hook's remaining countdown. When
+/// the budget ran out (`left < 0`) or the hook raised the abort (`hit`), the
+/// hook interval was lowered to every instruction and the charge already
+/// covers what ran, so the partial interval is 0. Pure integer arithmetic,
+/// the same on every target (R3).
+fn exact_units(budget: u32, left: i64, base: u32, hook_left: i32, hit: bool) -> u64 {
+    let charged = i64::from(budget).saturating_sub(left).max(0).unsigned_abs();
+    let partial = if left < 0 || hit {
+        0
+    } else {
+        let base = i64::from(base);
+        (base - i64::from(hook_left)).clamp(0, base).unsigned_abs()
+    };
+    charged.saturating_add(partial)
+}
+
 /// Which script entry point to call.
 #[derive(Copy, Clone)]
 enum Entry {
@@ -196,6 +269,7 @@ impl LuaScriptBackend {
             bridge,
             names: names.clone(),
             cfg,
+            tick_budget: TickBudget::new(),
             faulted: false,
             fault_count: 0,
             last_error: None,
@@ -228,9 +302,23 @@ impl LuaScriptBackend {
         self.cfg
     }
 
-    /// Bytes currently used by the Lua heap.
+    /// Bytes currently used by the Lua heap, in logical (LP64) sizes.
+    ///
+    /// This is the heap the memory cap ([`LuaConfig::memory_limit_bytes`])
+    /// and the garbage collector's pacing count (KHZ 33, D25): every Lua
+    /// object is accounted at the size it has in an x86_64 build of Lua
+    /// 5.4.9, so the number is identical on every target (x86_64, aarch64,
+    /// wasm32) for the same script and inputs. On 64-bit targets it equals
+    /// the real bytes Lua allocated, except that each full userdata's payload
+    /// counts a constant 64 bytes and the engine's bookkeeping words are not
+    /// counted (the 8-byte creation id of each table and thread, 24 bytes of
+    /// the main state). It is not the real byte count of mlua's allocator
+    /// (whose limit is a backstop at twice the cap). Always > 0 for a live
+    /// state. Allocation-free.
     pub fn used_memory(&self) -> usize {
-        self.vm.lua.used_memory()
+        // SAFETY: the guard is a local and drops before `self.vm` can.
+        let _release = unsafe { self.vm.release_on_exit() };
+        self.vm.used_memory()
     }
 
     fn fault(&mut self, err: ScriptError, ctx: &mut HostCtx) {
@@ -240,7 +328,9 @@ impl LuaScriptBackend {
         self.bridge.release_holds(ctx.cmd);
     }
 
-    /// Calls `f(args)` with `ctx` visible to the API, under a fresh budget.
+    /// Calls `f(args)` with `ctx` visible to the API, under a fresh budget
+    /// of `budget`. Returns the outcome and the exact units the call used
+    /// (see [`exact_units`]).
     fn call_with_ctx(
         vm: &Vm,
         bridge: &Bridge,
@@ -248,16 +338,27 @@ impl LuaScriptBackend {
         f: &Function,
         args: impl IntoLuaMulti,
         ctx: &mut HostCtx,
-    ) -> Result<(), ScriptError> {
+    ) -> (Result<(), ScriptError>, u64) {
         vm.reset_budget(bridge, budget);
         let r = {
             let _guard = bridge.enter(ctx);
             f.call::<()>(args)
         };
-        vm.check(bridge, r).map_or(Ok(()), Err)
+        let units = exact_units(
+            budget,
+            vm.budget_left(),
+            bridge.hook_interval,
+            vm.hook_left(),
+            bridge.budget_hit(),
+        );
+        (vm.check(bridge, r).map_or(Ok(()), Err), units)
     }
 
     fn run(&mut self, entry: Entry, switch: SwitchId, closed: bool, ctx: &mut HostCtx) {
+        // KHZ 40: release this thread's budget ownership on every exit path.
+        // Declared first so it drops after every mlua handle made below.
+        // SAFETY: a local; `self.vm` is not replaced or dropped in `run`.
+        let _release = unsafe { self.vm.release_on_exit() };
         // Tilt releases still owed from a fault keep draining even after a
         // reload has cleared `faulted`; they go ahead of the callback's own
         // commands and outside its rollback mark.
@@ -273,12 +374,28 @@ impl LuaScriptBackend {
             Entry::Tick => &keys.on_tick,
             Entry::Switch => &keys.on_switch,
         };
-        let budget = self.cfg.instruction_budget;
+        let per_callback = self.cfg.instruction_budget;
+        // D45: `on_switch` and `on_tick` share the tick's allowance;
+        // `on_init` is not counted.
+        let counted = !matches!(entry, Entry::Init);
+        let mut budget = per_callback;
+        if counted {
+            self.tick_budget.begin_tick(ctx.view.tick);
+            if self.tick_budget.is_exhausted() {
+                // Nothing left this tick: a budget fault without running the
+                // callback (it queued nothing, so there is nothing to drop).
+                self.fault(ScriptError::BudgetExceeded, ctx);
+                return;
+            }
+            // `grant` is at most `per_callback`, so it fits a `u32`.
+            let granted = self.tick_budget.grant(u64::from(per_callback));
+            budget = u32::try_from(granted).unwrap_or(per_callback);
+        }
         let mark = QueueMark::new(ctx.cmd, &self.bridge);
         let (vm, bridge) = (&self.vm, &*self.bridge);
-        let result = match vm.entry(key) {
-            Err(e) => Err(ScriptError::Runtime(e.to_string())),
-            Ok(None) => Ok(()),
+        let (result, units) = match vm.entry(key) {
+            Err(e) => (Err(ScriptError::Runtime(e.to_string())), 0),
+            Ok(None) => (Ok(()), 0),
             Ok(Some(f)) => match entry {
                 Entry::Switch => {
                     Self::call_with_ctx(vm, bridge, budget, &f, (i64::from(switch.0), closed), ctx)
@@ -286,6 +403,9 @@ impl LuaScriptBackend {
                 Entry::Init | Entry::Tick => Self::call_with_ctx(vm, bridge, budget, &f, (), ctx),
             },
         };
+        if counted {
+            self.tick_budget.consume(units);
+        }
         if let Err(e) = result {
             // An aborted callback is all-or-nothing: drop what it queued.
             mark.rollback(ctx.cmd, &self.bridge);
@@ -293,9 +413,10 @@ impl LuaScriptBackend {
             return;
         }
         if let Entry::Tick = entry {
-            // Fixed GC step under a fresh budget (scripts cannot register
-            // finalizers, so no script code runs here).
-            self.vm.reset_budget(&self.bridge, budget);
+            // Fixed GC step under a fresh per-callback budget, outside the
+            // tick's allowance (scripts cannot register finalizers, so no
+            // script code runs here).
+            self.vm.reset_budget(&self.bridge, per_callback);
             let r = sandbox::gc_step(&self.vm.lua, GC_STEP_KBYTES);
             if let Some(err) = self.vm.check(&self.bridge, r) {
                 self.fault(err, ctx);
@@ -309,6 +430,8 @@ impl LuaScriptBackend {
         if self.faulted {
             return None;
         }
+        // SAFETY: a local; `self.vm` outlives it (`&self`).
+        let _release = unsafe { self.vm.release_on_exit() };
         let f = self.vm.entry(&self.vm.keys.on_save_state).ok()??;
         self.vm
             .reset_budget(&self.bridge, self.cfg.instruction_budget);
@@ -316,6 +439,32 @@ impl LuaScriptBackend {
         let aborted = self.vm.exhausted(&self.bridge) || self.bridge.memory_hit();
         let v = r.ok().filter(|_| !aborted)?;
         saved::save(&v, self.cfg.memory_limit_bytes).ok().flatten()
+    }
+}
+
+impl LuaScriptBackend {
+    /// Reload step: passes the old script's `on_save_state` result to the
+    /// new script's `on_restore_state` (when both exist). The error of the
+    /// restore call, if any, rejects the reload.
+    fn carry_state(&self, new_vm: &Vm) -> Result<(), ScriptError> {
+        // KHZ 40: both states are released on every exit path; declared
+        // before every handle made below so they drop last.
+        // SAFETY: locals; `self.vm` and `new_vm` outlive this call.
+        let _release_old = unsafe { self.vm.release_on_exit() };
+        // SAFETY: as above.
+        let _release_new = unsafe { new_vm.release_on_exit() };
+        let state = self.save_state();
+        let restore = new_vm
+            .entry(&new_vm.keys.on_restore_state)
+            .map_err(|e| ScriptError::Runtime(e.to_string()))?;
+        if let (Some(state), Some(restore)) = (state, restore) {
+            new_vm.reset_budget(&self.bridge, self.cfg.instruction_budget);
+            let r = saved::restore(&new_vm.lua, &state).and_then(|arg| restore.call::<()>(arg));
+            if let Some(e) = new_vm.check(&self.bridge, r) {
+                return Err(e);
+            }
+        }
+        Ok(())
     }
 }
 
@@ -339,24 +488,18 @@ impl TableScriptBackend for LuaScriptBackend {
     /// releases still pending from a fault keep draining).
     fn apply_reload(&mut self, source: &[u8]) -> Result<(), ScriptError> {
         let new_vm = Vm::build(source, &self.names, &self.cfg, &self.bridge)?;
-        let state = self.save_state();
-        let restore = new_vm
-            .entry(&new_vm.keys.on_restore_state)
-            .map_err(|e| ScriptError::Runtime(e.to_string()))?;
-        if let (Some(state), Some(restore)) = (state, restore) {
-            new_vm.reset_budget(&self.bridge, self.cfg.instruction_budget);
-            let r = saved::restore(&new_vm.lua, &state).and_then(|arg| restore.call::<()>(arg));
-            if let Some(e) = new_vm.check(&self.bridge, r) {
-                return Err(e);
-            }
-        }
+        self.carry_state(&new_vm)?;
         drop(std::mem::replace(&mut self.vm, new_vm));
         self.faulted = false;
+        // The new script starts with a full allowance, also when the swap
+        // happens inside a tick whose allowance the old one used up (D45).
+        self.tick_budget = TickBudget::new();
         Ok(())
     }
 }
 
 #[cfg(test)]
+#[allow(clippy::unwrap_used, clippy::expect_used, clippy::panic)]
 mod tests {
     use super::*;
     use pin_core::ids::CoilId;
@@ -431,6 +574,373 @@ mod tests {
         assert_eq!(q.scores.len(), 1);
     }
 
+    // ---- D45 per-tick budget (#169 KP-075, REQ-WEB-005) ----
+
+    use crate::budget::TICK_BUDGET_UNITS;
+    use pin_core::ids::SwitchId;
+    use proptest::prelude::*;
+
+    /// `on_switch(id)` runs an empty loop of `id` iterations (one FORLOOP
+    /// instruction each, no KHZ charge); `on_switch(0, true)` holds coil 3;
+    /// `on_tick` counts its calls into `t`; `on_init` loops `init` times.
+    const COST: &str = "n = 0 t = 0 init = 0 \
+        function on_init() for i = 1, init do end end \
+        function on_switch(id, closed) n = n + 1 \
+          if closed then pinball.hold_coil(3, true) end \
+          for i = 1, id do end end \
+        function on_tick() t = t + 1 pinball.pulse_coil(1, 2) end";
+
+    fn cost_backend(cfg: LuaConfig) -> LuaScriptBackend {
+        LuaScriptBackend::new(COST.as_bytes(), &NameTables::default(), cfg).unwrap()
+    }
+
+    /// Reads global `name` (under a fresh budget: the last callback may
+    /// have left none, and mlua's read is a charged C call).
+    fn global(b: &LuaScriptBackend, name: &str) -> i64 {
+        b.vm.reset_budget(&b.bridge, 1_000_000);
+        b.vm.globals.raw_get(name).unwrap()
+    }
+
+    /// Runs `f` with a context at sim tick `tick`, appending to `cmd`.
+    fn at(
+        b: &mut LuaScriptBackend,
+        tick: u64,
+        cmd: &mut HostCommandQueue,
+        f: impl FnOnce(&mut LuaScriptBackend, &mut HostCtx),
+    ) {
+        let view = HostView {
+            tick,
+            ..HostView::default()
+        };
+        let mut rng = Pcg32::seed_from_u64(1);
+        f(
+            b,
+            &mut HostCtx {
+                view: &view,
+                rng: &mut rng,
+                cmd,
+            },
+        );
+    }
+
+    fn edge(b: &mut LuaScriptBackend, tick: u64, id: u16, closed: bool) -> HostCommandQueue {
+        let mut cmd = HostCommandQueue::default();
+        let e = if closed {
+            SwitchEdge::Closed
+        } else {
+            SwitchEdge::Opened
+        };
+        at(b, tick, &mut cmd, |b, ctx| {
+            b.on_switch_edge(SwitchId(id), e, ctx)
+        });
+        cmd
+    }
+
+    fn tick_at(b: &mut LuaScriptBackend, tick: u64) -> HostCommandQueue {
+        let mut cmd = HostCommandQueue::default();
+        at(b, tick, &mut cmd, |b, ctx| b.on_tick(ctx));
+        cmd
+    }
+
+    /// Exact units of `on_switch(id, false)`, measured alone in a fresh tick.
+    fn units_of(b: &mut LuaScriptBackend, tick: u64, id: u16) -> u64 {
+        edge(b, tick, id, false);
+        assert!(!b.is_faulted(), "{:?}", b.last_error());
+        TICK_BUDGET_UNITS - b.tick_budget.left()
+    }
+
+    /// D45: the exact-units arithmetic, including the final partial hook
+    /// interval and the cases where the budget ran out.
+    #[test]
+    fn d45_exact_units_arithmetic() {
+        // Fresh countdown, nothing charged: nothing used.
+        assert_eq!(exact_units(5000, 5000, 1000, 1000, false), 0);
+        // 2 hook calls charged 2000, 337 instructions since the last one.
+        assert_eq!(exact_units(5000, 3000, 1000, 663, false), 2337);
+        // KHZ charges count as well.
+        assert_eq!(exact_units(5000, 2968, 1000, 1000, false), 2032);
+        // Ran out: the charge covers everything, no partial interval.
+        assert_eq!(exact_units(5000, -700, 1000, 1, false), 5700);
+        assert_eq!(exact_units(5000, 0, 1000, 1, true), 5000);
+        // Out-of-range countdowns are clamped to 0..=base.
+        assert_eq!(exact_units(10, 10, 1000, -5, false), 1000);
+        assert_eq!(exact_units(10, 10, 1000, 4000, false), 0);
+        // Never negative, never overflowing.
+        assert_eq!(exact_units(10, 20, 1000, 1000, false), 0);
+        assert_eq!(
+            exact_units(u32::MAX, i64::MIN, 1000, 0, false),
+            i64::MAX.unsigned_abs()
+        );
+    }
+
+    /// D45, REQ-WEB-005: units are exact instructions, including the final
+    /// partial hook interval: one more loop iteration costs exactly one more
+    /// unit, across hook boundaries, and the count does not depend on what
+    /// earlier callbacks did.
+    #[test]
+    fn d45_units_are_exact_instructions_req_web_005() {
+        let mut b = cost_backend(LuaConfig::engine());
+        let base = units_of(&mut b, 1, 1);
+        assert!(base > 1 && base < 100, "{base}");
+        let mut t = 2;
+        for id in [
+            1u16, 2, 3, 500, 997, 998, 999, 1000, 1001, 1999, 2000, 2001, 54_321,
+        ] {
+            t += 1;
+            assert_eq!(units_of(&mut b, t, id), base + u64::from(id) - 1, "id {id}");
+        }
+        // Same callback, different history: same units.
+        edge(&mut b, 100, 777, false);
+        let before = b.tick_budget.left();
+        edge(&mut b, 100, 1234, false);
+        assert_eq!(before - b.tick_budget.left(), base + 1233);
+    }
+
+    /// D45 (a), REQ-WEB-005: 512 cheap edges plus `on_tick` in one tick are
+    /// not refused, and the allowance resets on the next tick.
+    #[test]
+    fn d45_cheap_tick_is_not_refused_and_resets_req_web_005() {
+        let mut b = cost_backend(LuaConfig::engine());
+        for tick in [10u64, 11, 12] {
+            for i in 0..512u16 {
+                edge(&mut b, tick, i % 8, false);
+            }
+            let q = tick_at(&mut b, tick);
+            assert!(!b.is_faulted(), "{:?}", b.last_error());
+            assert_eq!(q.coil_pulses.len(), 1, "on_tick ran");
+            let used = TICK_BUDGET_UNITS - b.tick_budget.left();
+            assert!(used > 512 && used < 40_000, "{used}");
+        }
+        assert_eq!(global(&b, "n"), 3 * 512);
+        assert_eq!(global(&b, "t"), 3);
+        // The first callback of a new tick sees a full allowance again.
+        let one = units_of(&mut b, 13, 0);
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS - one);
+        assert_eq!(b.fault_count(), 0);
+    }
+
+    /// D45 (b), REQ-WEB-005: callbacks whose total passes 200 000 fault on
+    /// the first one that crosses it: its commands are rolled back, held
+    /// coils are released, and the tick's later callbacks are ignored
+    /// without touching the allowance.
+    #[test]
+    fn d45_crossing_callback_faults_with_rollback_req_web_005() {
+        let mut b = cost_backend(LuaConfig::engine());
+        let u = units_of(&mut b, 1, 60_000);
+        assert!(u > 60_000 && u < 61_000);
+        // The same edge closing also holds coil 3 (a charged C call).
+        edge(&mut b, 2, 60_000, true);
+        let u_closed = TICK_BUDGET_UNITS - b.tick_budget.left();
+        assert!(u_closed > u);
+        // Three fit (about 180 000), the fourth crosses.
+        let q = edge(&mut b, 3, 60_000, true);
+        assert_eq!(q.coil_holds.as_slice(), &[(CoilId(3), true)]);
+        for _ in 0..2 {
+            edge(&mut b, 3, 60_000, false);
+        }
+        assert!(!b.is_faulted());
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS - 2 * u - u_closed);
+        let q = edge(&mut b, 3, 60_000, true);
+        assert!(b.is_faulted());
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        assert_eq!(b.fault_count(), 1);
+        assert_eq!(
+            q.coil_holds.as_slice(),
+            &[(CoilId(3), false)],
+            "its own hold is dropped and the earlier hold is released"
+        );
+        assert_eq!(b.tick_budget.left(), 0);
+        let n = global(&b, "n");
+        // Later edges and on_tick of the tick are ignored ...
+        for _ in 0..5 {
+            assert!(edge(&mut b, 3, 1, true).is_empty());
+        }
+        assert!(tick_at(&mut b, 3).is_empty());
+        // ... and so are the next tick's, until a reload: the allowance is
+        // not touched while faulted.
+        assert!(tick_at(&mut b, 4).is_empty());
+        assert_eq!(global(&b, "n"), n);
+        assert_eq!(global(&b, "t"), 0);
+        assert_eq!(b.tick_budget.left(), 0);
+        assert_eq!(b.fault_count(), 1);
+    }
+
+    /// D45 (c), REQ-WEB-005: `on_init` is not counted. An `on_init` above
+    /// 200 000 units that fits the per-callback budget loads, and the same
+    /// tick's `on_tick` and edges still get the full allowance.
+    #[test]
+    fn d45_on_init_is_not_counted_req_web_005() {
+        let src = format!("{COST} init = 300000");
+        let mut b =
+            LuaScriptBackend::new(src.as_bytes(), &NameTables::default(), LuaConfig::default())
+                .unwrap();
+        let mut cmd = HostCommandQueue::default();
+        at(&mut b, 0, &mut cmd, |b, ctx| b.on_init(ctx));
+        assert!(!b.is_faulted(), "{:?}", b.last_error());
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS);
+        // Same tick: three callbacks of about 60 000 each still fit.
+        for _ in 0..3 {
+            edge(&mut b, 0, 60_000, false);
+        }
+        tick_at(&mut b, 0);
+        assert!(!b.is_faulted(), "{:?}", b.last_error());
+        assert_eq!(global(&b, "t"), 1);
+    }
+
+    /// D45 (d), REQ-WEB-005: a callback that finds the allowance at exactly
+    /// 0 faults without running.
+    #[test]
+    fn d45_zero_allowance_faults_without_running_req_web_005() {
+        let mut b = cost_backend(LuaConfig::engine());
+        let base = units_of(&mut b, 1, 1) - 1;
+        // Four edges of exactly 50 000 units each use the whole allowance.
+        let id = u16::try_from(50_000 - base).unwrap();
+        assert_eq!(units_of(&mut b, 2, id), 50_000);
+        let q = edge(&mut b, 3, 0, true);
+        assert_eq!(q.coil_holds.as_slice(), &[(CoilId(3), true)]);
+        for _ in 0..4 {
+            edge(&mut b, 4, id, false);
+        }
+        assert!(!b.is_faulted(), "{:?}", b.last_error());
+        assert_eq!(b.tick_budget.left(), 0);
+        let n = global(&b, "n");
+        let q = tick_at(&mut b, 4);
+        assert!(b.is_faulted());
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        assert_eq!(global(&b, "t"), 0, "on_tick did not run");
+        assert_eq!(global(&b, "n"), n);
+        assert!(q.coil_pulses.is_empty());
+        assert_eq!(q.coil_holds.as_slice(), &[(CoilId(3), false)]);
+        assert_eq!(b.fault_count(), 1);
+    }
+
+    /// D45 (e), REQ-WEB-005: a budget fault in tick N followed by a
+    /// successful `apply_reload` restores service; the reload refills the
+    /// allowance and the next tick has a full one.
+    #[test]
+    fn d45_reload_after_budget_fault_restores_service_req_web_005() {
+        let mut b = cost_backend(LuaConfig::engine());
+        for _ in 0..4 {
+            edge(&mut b, 7, 60_000, false);
+        }
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        // A failed reload keeps the fault.
+        assert!(b.apply_reload(b"function (").is_err());
+        assert!(tick_at(&mut b, 7).is_empty());
+        b.apply_reload(COST.as_bytes()).unwrap();
+        assert!(!b.is_faulted());
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS);
+        // Still in tick 7: the new script runs.
+        assert_eq!(tick_at(&mut b, 7).coil_pulses.len(), 1);
+        // Tick 8: full allowance, three large callbacks fit again.
+        let u = units_of(&mut b, 8, 60_000);
+        for _ in 0..2 {
+            edge(&mut b, 8, 60_000, false);
+        }
+        assert!(!b.is_faulted());
+        assert_eq!(b.tick_budget.left(), TICK_BUDGET_UNITS - 3 * u);
+        assert_eq!(b.fault_count(), 1);
+    }
+
+    /// D45, REQ-WEB-005: the adversarial tick (callbacks of 99 % of the
+    /// engine's per-callback budget) stops after the third callback, which
+    /// runs with what is left and is killed; about 200 000 units ran.
+    #[test]
+    fn d45_adversarial_tick_stops_after_three_callbacks_req_web_005() {
+        let mut b = cost_backend(LuaConfig::engine());
+        let base = units_of(&mut b, 1, 1) - 1;
+        let id = u16::try_from(99_000 - base - 40_000).unwrap();
+        // A two-step loop: 40 000 more units on a second loop (ids are u16).
+        let src = format!(
+            "{COST} function on_switch(id, closed) n = n + 1 \
+             for i = 1, id do end for i = 1, 39999 do end end"
+        );
+        b.apply_reload(src.as_bytes()).unwrap();
+        let u = units_of(&mut b, 2, id);
+        assert!((98_990..=99_010).contains(&u), "{u}");
+        let n0 = global(&b, "n");
+        let mut ran = 0;
+        for _ in 0..512 {
+            edge(&mut b, 3, id, false);
+            if !b.is_faulted() {
+                ran += 1;
+            }
+        }
+        tick_at(&mut b, 3);
+        assert_eq!(ran, 2, "two full callbacks, the third is killed");
+        assert_eq!(global(&b, "n") - n0, 3, "three callbacks entered Lua");
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        assert_eq!(b.fault_count(), 1);
+    }
+
+    /// Model of one counted callback of `cost` exact instructions (no KHZ
+    /// charges) granted `grant` units with hook interval `HOOK_INTERVAL`:
+    /// `None` when it is killed, else the units it uses.
+    fn model(cost: u64, grant: u64) -> Option<u64> {
+        let interval = u64::from(HOOK_INTERVAL);
+        // The hook fires before every `interval`-th instruction and spends
+        // `interval`; it kills once the budget went negative.
+        if cost / interval * interval > grant {
+            None
+        } else {
+            Some(cost)
+        }
+    }
+
+    proptest! {
+        #![proptest_config(ProptestConfig::with_cases(24))]
+
+        /// D45, REQ-WEB-005: over random sequences of (callback cost, tick
+        /// advance), each callback runs with min(per-callback budget, left),
+        /// is killed exactly as the hook model says, the units the tick's
+        /// callbacks ran never exceed 200 000 plus one hook interval, and a
+        /// new tick restores the full allowance.
+        #[test]
+        fn d45_tick_allowance_model_req_web_005(
+            ops in proptest::collection::vec((0u16..=60_000, proptest::bool::weighted(0.2)), 1..40)
+        ) {
+            let mut b = cost_backend(LuaConfig::engine());
+            let base = units_of(&mut b, 0, 1) - 1;
+            let mut tick = 1u64;
+            let mut left = TICK_BUDGET_UNITS;
+            let mut ran_this_tick = 0u64;
+            for (id, advance) in ops {
+                if advance {
+                    tick += 1;
+                    left = TICK_BUDGET_UNITS;
+                    ran_this_tick = 0;
+                }
+                let cost = base + u64::from(id);
+                let grant = left.min(u64::from(LuaConfig::engine().instruction_budget));
+                edge(&mut b, tick, id, false);
+                if left == 0 {
+                    prop_assert!(b.is_faulted());
+                } else {
+                    match model(cost, grant) {
+                        Some(units) => {
+                            prop_assert!(!b.is_faulted(), "{:?}", b.last_error());
+                            ran_this_tick += units;
+                            left = left.saturating_sub(units);
+                            prop_assert_eq!(b.tick_budget.left(), left);
+                        }
+                        None => {
+                            prop_assert!(b.is_faulted());
+                            prop_assert_eq!(b.tick_budget.left(), 0);
+                        }
+                    }
+                }
+                prop_assert!(ran_this_tick <= TICK_BUDGET_UNITS + u64::from(HOOK_INTERVAL));
+                if b.is_faulted() {
+                    prop_assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+                    b.apply_reload(COST.as_bytes()).unwrap();
+                    // The reload refilled the allowance.
+                    left = TICK_BUDGET_UNITS;
+                    ran_this_tick = 0;
+                }
+            }
+        }
+    }
+
     #[test]
     fn finalizers_are_refused() {
         let mut b = backend(
@@ -448,5 +958,148 @@ mod tests {
             tick(&mut b);
         }
         assert!(!b.is_faulted());
+    }
+
+    /// R11 / KP-186 (KHZ patch 40): `lua_khzrelease` gives up ownership only
+    /// when the calling thread's owner is that state; releasing another state
+    /// leaves the owner alone, and releasing does not itself claim.
+    #[test]
+    fn kp186_release_is_a_no_op_for_a_state_that_is_not_the_owner_r11() {
+        let a = backend("x = 1");
+        let b = backend("y = 2");
+        assert!(budget_owner_is_released());
+        // `lua_khzspend` claims ownership for `a`.
+        a.vm.budget_left();
+        assert!(!budget_owner_is_released());
+        // SAFETY: the guard drops at the end of the statement; `b` lives on.
+        drop(unsafe { b.vm.release_on_exit() });
+        assert!(
+            !budget_owner_is_released(),
+            "releasing `b` dropped `a`'s ownership"
+        );
+        // Releasing the owner clears it, and a second release claims nothing.
+        // SAFETY: as above.
+        drop(unsafe { a.vm.release_on_exit() });
+        assert!(budget_owner_is_released());
+        // SAFETY: as above.
+        drop(unsafe { a.vm.release_on_exit() });
+        assert!(budget_owner_is_released());
+    }
+
+    /// R11 / KP-186 (KHZ patch 40): after every public entry into the VM
+    /// returns (`new` Ok and Err, each callback kind, a faulted and a
+    /// budget-exhausted callback, a successful and a failed reload with
+    /// save/restore hooks, `used_memory`, drop), the thread owns no state.
+    #[test]
+    fn kp186_every_vm_entry_leaves_the_thread_without_a_budget_owner_r11() {
+        let src = "n = 0 \
+            function on_init() n = 1 end \
+            function on_tick() n = n + 1 end \
+            function on_switch(id, closed) if id == 7 then error('boom') end \
+              if id == 8 then while true do end end n = n + id end \
+            function on_save_state() return { n = n } end \
+            function on_restore_state(s) n = s.n end";
+        let released = |what: &str| assert!(budget_owner_is_released(), "owner kept after {what}");
+        assert!(
+            LuaScriptBackend::new(b"x = ", &NameTables::default(), LuaConfig::default()).is_err()
+        );
+        released("new (syntax error)");
+        assert!(
+            LuaScriptBackend::new(
+                b"error('top')",
+                &NameTables::default(),
+                LuaConfig::default()
+            )
+            .is_err()
+        );
+        released("new (top-level error)");
+        assert!(
+            LuaScriptBackend::new(
+                b"while true do end",
+                &NameTables::default(),
+                LuaConfig::default()
+            )
+            .is_err()
+        );
+        released("new (top-level budget)");
+        let mut b = backend(src);
+        released("new");
+        at(&mut b, 1, &mut HostCommandQueue::default(), |b, ctx| {
+            b.on_init(ctx)
+        });
+        released("on_init");
+        tick_at(&mut b, 1);
+        released("on_tick");
+        edge(&mut b, 2, 3, true);
+        released("on_switch_edge");
+        assert!(b.used_memory() > 0);
+        released("used_memory");
+        edge(&mut b, 3, 7, true);
+        assert!(matches!(b.last_error(), Some(ScriptError::Runtime(_))));
+        released("a faulted callback");
+        b.apply_reload(src.as_bytes()).unwrap();
+        released("apply_reload");
+        assert!(!b.is_faulted());
+        edge(&mut b, 4, 8, true);
+        assert_eq!(b.last_error(), Some(&ScriptError::BudgetExceeded));
+        released("a budget-exhausted callback");
+        tick_at(&mut b, 5);
+        released("a callback skipped while faulted");
+        assert!(b.apply_reload(b"x = ").is_err());
+        released("apply_reload (syntax error)");
+        b.apply_reload(src.as_bytes()).unwrap();
+        tick_at(&mut b, 6);
+        b.apply_reload(src.as_bytes()).unwrap();
+        released("apply_reload (save and restore)");
+        let failing_restore = "function on_restore_state(s) error('no') end";
+        assert!(b.apply_reload(failing_restore.as_bytes()).is_err());
+        released("apply_reload (restore error)");
+        // The test helper reads through a handle and claims ownership; the
+        // drop must still leave the thread without an owner.
+        assert_eq!(global(&b, "n"), 1, "the state was carried over");
+        drop(b);
+        released("drop");
+    }
+
+    /// R11 / KP-186 (#437): a backend run on thread A and dropped on thread
+    /// B must not leave A's budget owner pointing into the freed state. A
+    /// then builds and runs new backends (churning the heap so the freed
+    /// block is reused): before KHZ patch 40 A's next claim wrote through the
+    /// dangling owner (use-after-free, a Windows access violation in CI).
+    #[test]
+    fn kp186_backend_dropped_on_another_thread_leaves_no_dangling_owner_r11() {
+        let src = "n = 0 s = '' \
+            function on_tick() n = n + 1 s = string.rep('k', 200) .. n end";
+        std::thread::scope(|scope| {
+            scope
+                .spawn(|| {
+                    for round in 0..10u64 {
+                        let mut b = backend(src);
+                        tick_at(&mut b, round);
+                        assert!(budget_owner_is_released());
+                        // Hand the backend to another thread and drop it there.
+                        let handle = std::thread::spawn(move || {
+                            tick_at(&mut b, round + 1);
+                            drop(b);
+                            budget_owner_is_released()
+                        });
+                        assert!(handle.join().unwrap(), "dropping thread kept an owner");
+                        // Churn: new states reuse the freed blocks.
+                        let mut c = backend(src);
+                        for t in 0..20 {
+                            tick_at(&mut c, t);
+                        }
+                        assert!(!c.is_faulted(), "{:?}", c.last_error());
+                        assert!(budget_owner_is_released());
+                        // `global` claims ownership through a handle; the
+                        // drop below must release it.
+                        assert_eq!(global(&c, "n"), 20);
+                        drop(c);
+                        assert!(budget_owner_is_released());
+                    }
+                })
+                .join()
+                .unwrap();
+        });
     }
 }

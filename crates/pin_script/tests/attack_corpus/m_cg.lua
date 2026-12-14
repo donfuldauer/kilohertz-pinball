@@ -1,1 +1,1 @@
-local c = collectgarbage function on_tick() while true do c("count") end end
+local c = select function on_tick() while true do c("#") end end
