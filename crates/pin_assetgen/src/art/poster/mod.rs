@@ -7,7 +7,7 @@ mod history;
 use history::Era;
 mod field;
 mod lettering;
-pub(super) use lettering::{caption, paths};
+pub(super) use lettering::caption;
 mod scenes;
 
 use super::{BLACK, ColorType, Image, WHITE, mix, palette_color};

@@ -4,7 +4,7 @@ use super::*;
 use crate::fonts::FONT_5X7;
 
 // Each pair encodes x and y in hexadecimal. A break starts a new stroke.
-pub(in super::super) fn paths(c: char) -> &'static str {
+fn paths(c: char) -> &'static str {
     match c {
         'A' => "0e042080a4ae 08a8",
         'B' => "000e8eaca9870787a5a28000",
