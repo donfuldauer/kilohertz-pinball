@@ -227,16 +227,13 @@ fn build_script(
 #[cfg(not(feature = "native-backends"))]
 fn build_script(
     entry: &str,
-    source: &[u8],
-    names: &NameTables,
-    cfg: &SimConfig,
+    _source: &[u8],
+    _names: &NameTables,
+    _cfg: &SimConfig,
 ) -> Result<Script, ScriptError> {
-    match pin_script::load_backend_with(entry, source, names, cfg.lua, cfg.wasm) {
-        Err(e) => Err(e),
-        // pin_script's backend features can be switched on by another crate
-        // in the build; pin_sim still holds no built-in variant to keep it in.
-        Ok(_) => Err(ScriptError::UnsupportedBackend(entry.to_owned())),
-    }
+    // Another crate can enable pin_script features via Cargo unification.
+    // The host-only sim must reject the entry before constructing any VM.
+    Err(ScriptError::UnsupportedBackend(entry.to_owned()))
 }
 
 /// The ball profiles the solver knows, indexed by `ProfileId` (every
@@ -349,6 +346,8 @@ impl Simulation {
     }
 }
 
+const WINDOW_UNDERSIDE_M: f32 = -0.002;
+
 /// Flight on a lower playfield stops against the transparent upper board.
 /// Apertures are the swept footprint of each incoming centre-position zone.
 /// Split the remaining pane into nonoverlapping rectangles once at load.
@@ -391,7 +390,7 @@ impl Pane {
         );
     }
     fn shape(self) -> StaticShape {
-        let lo = Vec3::new(self.x0, self.y0, -0.002);
+        let lo = Vec3::new(self.x0, self.y0, WINDOW_UNDERSIDE_M);
         let hi = Vec3::new(self.x1, self.y1, 0.0);
         StaticShape::Cuboid {
             center: (lo + hi) * 0.5,
@@ -399,6 +398,42 @@ impl Pane {
             rotation: Quat::IDENTITY,
         }
     }
+}
+
+// Spawn calls and dispenser contents may select any built-in, even a
+// profile absent from balls.profiles. Apply the same union of allowed
+// layers as the asset clearance lint. A transition needs both endpoints.
+fn entry_radii(table: &LoadedTable, destination: u8) -> [f32; 8] {
+    let mut radii = [0.0; 8];
+    for name in BUILTIN_PROFILE_NAMES {
+        let Some(profile) = builtin_profile(name) else {
+            continue;
+        };
+        let mut allowed = [true; 8];
+        let mut restrictions = table
+            .manifest
+            .balls
+            .restrict
+            .iter()
+            .filter(|r| r.profile == name)
+            .peekable();
+        if restrictions.peek().is_some() {
+            allowed.fill(false);
+            for r in restrictions {
+                for &layer in &r.layers {
+                    allowed[usize::from(layer)] = true;
+                }
+            }
+        }
+        if allowed[usize::from(destination)] {
+            for (r, eligible) in radii.iter_mut().zip(allowed) {
+                if eligible {
+                    *r = max_f32(*r, profile.radius_m());
+                }
+            }
+        }
+    }
+    radii
 }
 
 struct LayerGeometry {
@@ -457,8 +492,26 @@ fn layer_geometry(
         };
         let (x0, x1) = bounds(0);
         let (y0, y1) = bounds(1);
-        if x1 - x0 < 30.0 || y1 - y0 < 30.0 || ![x0, x1, y0, y1].into_iter().all(f32::is_finite) {
-            return Err(build_err(format!("{LAYOUT}: invalid window corners")));
+        // A bounding box cannot represent a notch, a skew or a repeated
+        // corner. Require four alternating nonzero axis-aligned edges.
+        if d.outline.len() != 4
+            || !(x0 > 0.0
+                && x1 < layout.playfield.width
+                && y0 > 0.0
+                && y1 < layout.playfield.length)
+            || x1 - x0 < 30.0
+            || y1 - y0 < 30.0
+            || d.outline.iter().enumerate().any(|(i, &[x, y])| {
+                let [nx, ny] = d.outline[(i + 1) % 4];
+                !x.is_finite()
+                    || !y.is_finite()
+                    || (x == nx) == (y == ny)
+                    || (x == nx) == (x == d.outline[(i + 3) % 4][0])
+            })
+        {
+            return Err(build_err(format!(
+                "{LAYOUT}: invalid rectangular window corners"
+            )));
         }
         // Use the actual mount (leg extension changes gravity but not
         // clearance inside the cabinet). The floor is affine, so its
@@ -484,19 +537,18 @@ fn layer_geometry(
             y0: y0 * 0.001,
             y1: y1 * 0.001,
         }];
-        let radius = table
-            .manifest
-            .balls
-            .profiles
-            .iter()
-            .filter_map(|name| builtin_profile(name))
-            .map(|p| p.radius_m())
-            .fold(SENSOR_LIFT_M, max_f32);
+        let radii = entry_radii(table, d.layer);
         for t in table
             .transitions
             .iter()
-            .filter(|t| t.from_layer == 0 && t.to_layer == d.layer)
+            .filter(|t| t.to_layer == d.layer && t.from_layer != d.layer)
         {
+            let radius = radii[usize::from(t.from_layer)];
+            // The layer changes after physics. A descending ball can still
+            // be above the entire pane when it first takes the target layer.
+            if radius == 0.0 || t.zone_max_m[2] + radius < WINDOW_UNDERSIDE_M {
+                continue;
+            }
             let aperture = Pane {
                 x0: t.zone_min_m[0] - radius,
                 y0: t.zone_min_m[1] - radius,

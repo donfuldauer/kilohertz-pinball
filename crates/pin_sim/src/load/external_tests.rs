@@ -404,7 +404,14 @@ fn without_native_backends_lua_entry_is_unsupported_req_web_001() {
         Ok(_) => panic!("a .lua entry loaded without native-backends"),
     }
     for entry in ["rules.lua", "rules.wasm", "rules.LUA", "rules.py", "rules"] {
-        match build_script(entry, b"", &NameTables::default(), &SimConfig::default()) {
+        // Malformed source catches accidental VM construction when
+        // pin_script features have been enabled by a different consumer.
+        match build_script(
+            entry,
+            b"invalid source!",
+            &NameTables::default(),
+            &SimConfig::default(),
+        ) {
             Err(ScriptError::UnsupportedBackend(m)) => assert!(m.contains(entry), "{m}"),
             Err(e) => panic!("{entry}: wrong error {e:?}"),
             Ok(_) => panic!("{entry}: built without native-backends"),
@@ -496,6 +503,8 @@ fn factory_path_matches_built_in_path_req_web_001() {
         }
         assert_eq!(a.score(0), b.score(0));
         assert!(a.score(0).is_some_and(|s| s > 0));
+        // Only the concrete Lua variant exposes the underlying VM fault.
+        assert!(!a.script_faulted());
         assert!(!b.script_faulted());
     });
 }

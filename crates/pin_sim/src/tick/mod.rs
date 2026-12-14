@@ -788,6 +788,7 @@ end
     /// userdata on the first host-function call; 880 bytes: the collector's
     /// first `luaD_shrinkstack`) are Lua VM allocations and land in the
     /// exempt bucket here.
+    #[cfg(feature = "native-backends")]
     #[test]
     fn step_1ms_allocates_nothing_outside_the_lua_scope_from_tick_one() {
         use crate::alloc_guard::{count_allocs_split, is_installed};

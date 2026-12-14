@@ -18852,3 +18852,23 @@ bounds and previous-size results. Rejecting growth would break valid games.
 The pinned API supports static host memory but has no paired reservation
 API for guest-defined memories and tables. A small patch to the storage
 constructors keeps the original growth and fuel paths.
+
+## 2026-12-14 — Size lower deck entry openings by the allowed profiles (#495)
+
+**Decision.** A recessed window is a rectangle. At load, subtract the footprint
+of each incoming transition reaching its pane, including entries from another
+nonzero layer. Expand the centre zone by the largest built-in ball radius
+allowed on both layers under `balls.restrict`. Keep a solid pane over transfers
+entirely below it. Deep Current reserves its diving bell and return route for
+the normal size range and keeps both oversized profiles on the upper field.
+
+**Rationale.** A layer changes after the solver step. On the next step the
+new ceiling used to bounce a descending ball back out. Hosts can spawn a
+built-in profile absent from `balls.profiles`. The 39.7 mm radius of the
+largest resin ball matters at a zone edge. The existing clearance declarations
+let the author specify the route independently of the list of stocked balls.
+
+**Alternatives.** Cutting only layer-zero entries misses elevated approaches.
+Widening every opening to fit every ball changes the proven Deep Current
+return shot at tick 5400. Explicit layer restrictions preserve that shot and
+avoid changing solver rules or adding per-tick work.
