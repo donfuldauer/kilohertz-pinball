@@ -18951,10 +18951,11 @@ impulse in place.
 The [seven observations](bumper-observations.tsv) include frame indices,
 source links, point measurements and sensitivity bounds. Estimate the
 distance from a 26.99 mm ball and the apparent aspect ratio of the
-round bumper, then divide by elapsed frame time. The three Williams
-Taxi reversals with score changes gave 0.86–1.30 m/s. Four Little Chief
-reversals gave 0.77–0.90 m/s. Little Chief has no visible score in the
-sample. Neither recording includes coil telemetry. These are selected
+round bumper, then divide by elapsed frame time. Three reversals with
+score changes on the electronic machine gave 0.86–1.30 m/s. Four on the
+electromechanical machine gave 0.77–0.90 m/s. The latter recording has no
+visible score in the sample. Neither recording includes coil telemetry.
+These are selected
 short paths in two older machines at about 30 fps. Perspective and
 sampling limit their precision. They cannot establish the maximum speed
 or the strength of a modern coil.
