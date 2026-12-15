@@ -68,10 +68,10 @@
 //!   kickback switch closes on contact. The sling's leaf closes when
 //!   the ball presses the front rubber at rest. Rubber contacts during
 //!   extension and return still transfer momentum, but cannot retrigger
-//!   the coil or score again. Latency matters: with the defaults (60 N,
+//!   the coil or score again. Latency matters: with the defaults (24 N,
 //!   60 g, 12 mm) and the coil fired on the tick of the switch edge or the
 //!   next one (the engine's script latency), approaches of 0.1–3 m/s exit
-//!   at 1.80–3.35 m/s; a coil fired several ticks later can miss a fast
+//!   within 1.15–2.75 m/s; a coil fired several ticks later can miss a fast
 //!   rebound (the ball has left the stroke) and the exit is the passive
 //!   rebound (e.g. 1.2–1.5 m/s at 4 ticks). On a flat table the kick of a
 //!   resting ball is the same in every orientation (bit-identical);

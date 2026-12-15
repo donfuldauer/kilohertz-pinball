@@ -82,7 +82,7 @@ fn greybox_mechanism_exit_medians() {
         medians[0]
     );
     assert!(
-        (2.2..=3.3).contains(&medians[1]),
+        (1.35..=2.40).contains(&medians[1]),
         "sling {} m/s",
         medians[1]
     );

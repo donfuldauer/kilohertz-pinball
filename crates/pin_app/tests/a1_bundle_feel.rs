@@ -9,7 +9,7 @@
 //!   both lower flippers;
 //! * (c) bumper kick exit speed, 1.0–2.25 m/s, for the three bumpers, each
 //!   approached at 1, 2 and 3 m/s from three directions;
-//! * (d) slingshot kick exit speed, 1.5–4 m/s, for both slings, likewise.
+//! * (d) slingshot kick exit speed, 1.15–2.75 m/s, for both slings, likewise.
 //!
 //! The bumper and sling coils are fired by the bundle's own `rules.lua` (a
 //! game is started so that its switch handlers run). The window is
@@ -496,6 +496,8 @@ fn sling_kicks_are_in_the_window() {
                 let reach = (BALL_R_MM + 20.0) / off.to_radians().cos();
                 let start = mm3(face.0 + ux * reach, face.1 + uy * reach);
                 for speed in [1.0f32, 2.0, 3.0] {
+                    let score = s.score(0).unwrap();
+                    let edges = s.switch_hits(&switch).unwrap();
                     let mut best = (f32::NEG_INFINITY, 0.0f32);
                     let k = kick_trial(
                         &mut s,
@@ -511,6 +513,10 @@ fn sling_kicks_are_in_the_window() {
                             (since == 40).then_some(best.1)
                         },
                     );
+                    // A single physical hit can produce several impulses
+                    // as the kicker catches the rubber. It pays once.
+                    assert_eq!(s.switch_hits(&switch), Some(edges + 1), "{id}");
+                    assert_eq!(s.score(0), Some(score + 10), "{id}");
                     println!(
                         "sling {id}: {off:+}° off the normal at {speed} m/s -> exit {:.3} m/s \
                          (coil on {} tick after the edge)",

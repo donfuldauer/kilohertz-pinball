@@ -148,7 +148,7 @@ fn sling_exit_speed_is_in_the_feel_window() {
             let out = sling_shot(inc, speed);
             println!("sling: approach {speed} m/s at {inc} rad -> exit {out:.3} m/s");
             assert!(
-                (1.5..=4.0).contains(&out),
+                (1.15..=2.75).contains(&out),
                 "exit {out} (approach {speed}, {inc} rad)"
             );
         }
@@ -190,7 +190,7 @@ fn sling_window_over_approach_speed_phase_and_latency() {
             for delay in 0..2 {
                 let out = sling_phase(speed, 0.002 + g as f32 * 0.00037, delay);
                 assert!(
-                    (1.5..=4.0).contains(&out),
+                    (1.15..=2.75).contains(&out),
                     "exit {out} (approach {speed}, gap {g}, delay {delay})"
                 );
                 lo = min_f32(lo, out);
@@ -340,3 +340,6 @@ fn calibrated_strokes_match_slow_reversals_and_preserve_authored_power() {
         assert!((0.75..=2.25).contains(&exit), "EM exit {exit}");
     }
 }
+
+#[path = "mech_bumper/sling.rs"]
+mod sling;
