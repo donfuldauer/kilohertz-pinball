@@ -19307,3 +19307,23 @@ captures were byte-identical. Accept this rounding-scale difference for
 the visual comparison. Keep all existing image thresholds and simulation
 checks unchanged. The earlier transient attachment trial missed the
 performance target and is excluded.
+
+## #501 — Establish a stable Metal comparison before testing winding
+
+The Metal leg of main run 49499822170 changed 323 of 320000 HDR pixels
+for both reversed-winding variants on the Apple Paravirtual device. Even
+an unchanged draw list and uploads on a physical M2 changed 13 LDR and
+14 HDR pixels from the second to third frame. Frames three through nine
+matched. The exact driver mechanism is unknown.
+
+Before measuring winding on macOS Metal, render the original scene four
+times. Use a fixed count independent of the images. Require a second
+identical original to have zero differing pixels under the existing
+metric. Keep all winding comparisons and negative controls. In ten
+separate M2 trial processes the warmed comparisons had no differing
+pixels. This affects test setup only.
+
+The M2 also exposed ray queries. Record the three missing Metal references
+from the pre-optimization renderer after the analytic checks. Keep the
+existing Vulkan limits for Metal. The baseline and optimized diagnostics
+matched byte for byte. These checks run when the adapter supports queries.
