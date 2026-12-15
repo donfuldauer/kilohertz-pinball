@@ -65,7 +65,7 @@ fn bumper_kick_is_in_the_feel_window_and_symmetric() {
     for k in 0..16 {
         let a = k as f32 * core::f32::consts::TAU / 16.0 + 0.1;
         let (_, out, radial) = bumper_shot(a, 1.0);
-        assert!((1.5..=4.0).contains(&out), "exit {out} at angle {a}");
+        assert!((1.0..=2.25).contains(&out), "exit {out} at angle {a}");
         assert!(radial > 0.97 * out, "leaves radially: {radial} of {out}");
         speeds.push(out);
     }
@@ -80,7 +80,10 @@ fn bumper_exit_speed_over_approach_speeds() {
     for speed in [0.3f32, 0.6, 1.0, 1.5, 2.0] {
         let (_, out, _) = bumper_shot(0.7, speed);
         println!("bumper: approach {speed} m/s -> exit {out:.3} m/s");
-        assert!((1.5..=4.0).contains(&out), "exit {out} at approach {speed}");
+        assert!(
+            (1.0..=2.25).contains(&out),
+            "exit {out} at approach {speed}"
+        );
     }
 }
 
@@ -251,7 +254,12 @@ fn pulse_and_held_bumper_have_the_same_return_as_a_single_impulse() {
     };
     let impulse = path(1, false);
     assert!(impulse[0].1.x > 1.0);
-    assert!(impulse.iter().any(|s| s.1.x < -0.5));
+    // Steel on wood returns at e = 0.25, with minor rolling losses.
+    assert!(
+        impulse
+            .iter()
+            .any(|s| (s.1.x / impulse[0].1.x + 0.25).abs() < 0.01)
+    );
     assert!(impulse[1..].iter().any(|s| s.2), "ball returns to ring");
     for hold in [false, true] {
         for (i, (sample, expected)) in path(20, hold).iter().zip(&impulse).enumerate() {
@@ -298,4 +306,37 @@ fn a_fast_glance_keeps_its_tangential_speed_and_can_outrun_the_ring() {
         run(0),
         "no impulse or speed limiter beyond the stroke"
     );
+}
+
+#[test]
+fn calibrated_strokes_match_slow_reversals_and_preserve_authored_power() {
+    // Compare travel over the observed interval, rather than instantaneous
+    // velocity at the point of contact. See #499 in DECISIONS for the
+    // frame measurements, camera scale and endpoint uncertainty.
+    let travel = |approach: f32, stroke: Option<f32>, ticks: u16| {
+        let mut spec = pop();
+        spec.params.kick_speed_m_s = stroke;
+        let mut t = Table::new(&[spec], world(&[]), 0.);
+        let h = t.ball(0.030 + radius(STEEL) + 0.0002, 0., -Vec3::X * approach);
+        t.tick();
+        assert!(t.closed(RING));
+        let x = t.get(h).position.x;
+        t.mechs.fire_coil(COIL, 20);
+        for _ in 0..ticks {
+            t.tick();
+        }
+        (t.get(h).position.x - x) / (DT * f32::from(ticks))
+    };
+    let standard = travel(0.7, None, 100);
+    let electromechanical = travel(0.45, Some(0.85), 67);
+    let aftermarket = travel(0.7, Some(1.7), 100);
+    println!("mean outward m/s: default {standard}, EM {electromechanical}, custom {aftermarket}");
+    assert!((0.96..=1.92).contains(&standard));
+    assert!((0.56..=1.42).contains(&electromechanical));
+    assert!(electromechanical < standard);
+    assert!(aftermarket > 2.25, "no clipping of explicit ring speed");
+    for i in 2..=30 {
+        let exit = travel(i as f32 * 0.1, Some(0.85), 6);
+        assert!((0.75..=2.25).contains(&exit), "EM exit {exit}");
+    }
 }

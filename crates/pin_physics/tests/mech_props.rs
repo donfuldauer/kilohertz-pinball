@@ -228,7 +228,7 @@ proptest! {
         prop_assert!(fired.is_some());
         let b = t.get(h);
         let out = b.velocity.truncate().length();
-        prop_assert!((1.5..=4.0).contains(&out), "{}", out);
+        prop_assert!((1.0..=2.25).contains(&out), "{}", out);
         // Leaves along the line it came in (radially).
         let n = b.position.truncate().normalize();
         prop_assert!(n.dot(dir.truncate()) > 0.99);

@@ -408,9 +408,9 @@ fn bumper_ring_scores_and_the_scripted_coil_kicks_the_ball() {
         assert!(s >= 100, "the script scores 100 per ring hit: {s}");
         // A passive rebound of a 1.0-1.2 m/s ball off steel (e = 0.6) leaves at
         // < 0.8 m/s; the coil the script pulses on the ring edge kicks it to
-        // the bumper window (>= 1.5 m/s, Appendix C).
+        // the bumper window (1.0–2.25 m/s, Appendix C).
         assert!(
-            max_speed_after >= 1.5,
+            (1.0..=2.25).contains(&max_speed_after),
             "bumper coil pulsed by the script did not kick the ball: max speed {max_speed_after} m/s"
         );
     });

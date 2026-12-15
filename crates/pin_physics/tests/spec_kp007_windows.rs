@@ -21,7 +21,7 @@ use support::{CONTACT_FRACTIONS, cradled_exit_speed, left_cfg, right_cfg, unload
 /// Appendix C feel windows (SPEC, verbatim data).
 const STROKE_MS: (f32, f32) = (20.0, 35.0);
 const FLIPPER_EXIT_M_S: (f32, f32) = (3.0, 7.0);
-const BUMPER_EXIT_M_S: (f32, f32) = (1.5, 4.0);
+const BUMPER_EXIT_M_S: (f32, f32) = (1.0, 2.25);
 const SLING_EXIT_M_S: (f32, f32) = (1.5, 4.0);
 
 /// REQ-FEEL-001: cradled full shots on the shipped defaults, left flipper
