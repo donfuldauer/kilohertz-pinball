@@ -134,9 +134,10 @@ two commands. The build produces both browser modules, nine table bundles and
 type and security policy.
 
 For reproducible sizes, use `sh scripts/web/build_web.sh --dry-run` to
-inspect the Cargo commands. The WebGL2 build uses `opt-level="s"` only for
-`wast`, which parses text-format WebAssembly rules at load time. Simulation,
-rendering, audio and rules execution keep the standard release settings.
+inspect the Cargo commands. The WebGL2 build uses `opt-level="s"` for
+`wast` (text-format WebAssembly rules) and `opt-level="z"` for `naga`
+(shader translation) and `pin_assets` (asset loading). Simulation, the
+render loop, audio and rules execution keep the standard release settings.
 The same module checks enforce the 3 MiB WebGL2 and 2.5 MiB WebGPU Brotli
 limits on every build.
 

@@ -19270,7 +19270,7 @@ bat, then measures its motion after a normal cabinet input.
 
 **Alternatives** A second pitch control would conflict with the levelers. Reconstructing editable solids from triangle meshes would invent design constraints the source geometry does not encode. Authors can retain the parametric master in their modeling application.
 
-## Common part finishes
+## Table customization — Common part finishes
 
 **Decision** Apply the authored colour, finish and trim to generated parts, including
 table-wide kind defaults. Bind mechanism sizes to explicitly authored style values
@@ -19306,13 +19306,16 @@ from 370900 bytes (FNV-1a-64 `2461caa2db228e8a`) to 371636 bytes
 change, including the four Apex deck additions. Keep all manifest and
 collider rows pinned to their original values.
 
-## Guided springs and multi-axis suspensions
+## Table customization — Guided springs and multi-axis suspensions
 
-A guided spring moves its owner along one table-space axis. A suspension combines up to three translation axes and three torsion springs. The authored pose is
-the installed equilibrium, including any preload that balances gravity.
-The guide absorbs transverse loads. All material groups share the same moving mass, pivot and joint state. It computes contact against moving
-triangles and transfers momentum along the guide. Damping and inelastic
-stops dissipate energy. An undamped spring can keep oscillating.
+**Decision** A guided spring moves its owner along one table-space axis.
+A suspension combines up to three translation axes and three torsion
+springs. The authored pose is the installed equilibrium, including any
+preload that balances gravity. The guide absorbs transverse loads. All
+material groups share the same moving mass, pivot and joint state. The
+solver computes contact against moving triangles and transfers momentum
+along the guide. Damping and inelastic stops dissipate energy. An undamped
+spring can keep oscillating.
 
 Store the attachment on the generated nodes so the loader, CAD export and
 renderer can agree on ownership. Use one snapshot slot after the existing
@@ -19320,16 +19323,20 @@ mechanisms and motors. Keep fixed geometry in the static world. Reject
 conflicting drives and combinations too stiff for the time step. Extend
 glass clearance checks through both stops, including attached trim.
 
-A visual-only wobble would leave the ball bouncing off the original surface.
-The constrained model keeps contact and rendering together at a bounded cost.
-Use rigid assemblies with linear springs. Flexible deformation and spring buckling remain outside this model.
-Check the swept dimensions against neighbouring equipment before fabrication.
 Lamp lenses and light positions inferred from them travel with the assembly.
 Explicitly positioned lights remain at their authored positions.
 
-## Sky Deck Falcon
+**Rationale** A rigid assembly with linear springs keeps contact and
+rendering together at a bounded cost. Check the swept dimensions against
+neighbouring equipment before fabrication.
 
-Install the Falcon as a layer-zero target in Sky Deck. A single new switch
+**Alternatives** A visual-only wobble would leave the ball bouncing off the
+original surface. Flexible deformation and spring buckling remain outside
+this model.
+
+## Table customization — Sky Deck Falcon
+
+**Decision** Install the Falcon as a layer-zero target in Sky Deck. A single new switch
 `falcon_hit` (29) supplies real impact edges to both rules backends. The
 source-aware CLI, native table helpers and web fixture builder read the OBJ
 and attachment from the same directory. The layout-only manifest gains
@@ -19337,10 +19344,12 @@ exactly that switch. The layout-only GLB stays
 byte-identical. The full bundle adds the moving model and its finishes.
 
 For a pivot p, displacement d and rotation R, publish the pose (p + d − R p, R).
-This transforms any rest point x into p + d + R (x − p). Hash every joint
-coordinate and rate so replay can distinguish two states with the same
-instantaneous pose. CAD and simulation use the same point sweep for angular
-extrema and linear limits.
+Hash every joint coordinate and rate. CAD and simulation use the same
+point sweep for angular extrema and linear limits.
+
+**Rationale** The published pose transforms any rest point x into
+p + d + R (x − p). The joint coordinates and rates distinguish replay
+states that share the same instantaneous pose.
 
 The Falcon rules extend the Wasm save state with the game hit count. To
 check the fuel and sandbox fixtures independently, run the updated rules
@@ -19351,6 +19360,9 @@ because it samples a list with one more switch. Use the reference backend's
 transcript for the sandbox fixture. The fuel-only rewriter from 5877cef8
 produces 26,087 bytes. Keep the same per-function depth budget.
 
+**Alternatives** Reusing the previous sandbox transcript would compare
+callbacks drawn from different switch lists. Hashing only the displayed
+pose would miss differences in joint rates.
 
 ### Coupled rotation and contact between suspended assemblies
 
