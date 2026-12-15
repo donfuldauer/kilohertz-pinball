@@ -239,6 +239,20 @@ inside. The player does not need the build scripts.
   as before.
   (DECISIONS.md "4.3 — Procedural table generator (`pin_tablegen::layout`)")
 
+## Tuning pop bumpers
+
+A bumper fires once when its coil energizes. Hold time keeps the ring down.
+An unpowered simulation step lets it rearm. A longer pulse cannot deliver
+additional blows to a ball that returns during that pulse.
+
+Set `kick_speed_m_s` on the bumper's `[[mechs]]` entry to choose the
+effective radial speed of its moving ring. The default is 1.10 m/s. Bell
+Garden uses 0.85 m/s for a softer kick. A ball approaching squarely at
+0.70 m/s with restitution 0.60 leaves at about 1.51 m/s on the default
+ring and 1.11 m/s on Bell Garden. A glancing shot retains its sideways
+velocity, so it can leave faster. Adjust the coil setting against several
+recorded shots, including slow entries and returns from adjacent bumpers.
+
 ## Linking an upper flipper
 
 To fire two bats with one side button, keep the lower bat's normal

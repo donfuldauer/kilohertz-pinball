@@ -389,7 +389,8 @@ Each subphase lists target, dependencies, deliverables and verification, as the 
   3. Rotating-capsule vs. sphere CCD. Use `parry3d`'s nonlinear shape-cast if the pinned version provides it; otherwise conservative advancement in the flipper's local frame.
   4. Two-body ball-bat impulse with rubber restitution and damping.
   5. Zipper slides along `zipper_slide_axis_mm`; Thing Flips scheduled from a trigger switch.
-  6. A `BatShape` trait (closest point, surface velocity, swept test) implemented for `StraightCapsule`, with a pre-stubbed `flipper_banana/` module for Subphase 2.6. Loading a `CurvedBanana` flipper before 2.6 lands is a validation error.
+  6. Standard side controls fire the same-side auxiliary flippers on Apex Circuit, Sky Deck and Deep Current. Each bat keeps its own coil and end-of-stroke switch. A linked bat may specify `upper = true` in its `ParallelLinked` staging to mark the upper stage even on layer zero. This setting leaves the collision layer unchanged. Dedicated, two-stage and automatic controls remain available. Grey Box exercises a separate upper button.
+  7. A `BatShape` trait (closest point, surface velocity, swept test) implemented for `StraightCapsule`, with a pre-stubbed `flipper_banana/` module for Subphase 2.6. Loading a `CurvedBanana` flipper before 2.6 lands is a validation error.
 * **Verification:**
   1. **Timing sweep:** ball arriving at $3.5\text{ m/s}$, flip timed from −20 ms to +20 ms in 1 ms steps. Rebound speed is continuous across the sweep, and its minimum is at most 25 % of the rebound from a held flipper.
   2. **Drop catch:** releasing the button just before impact yields lower rebound than a held flipper.
@@ -401,6 +402,7 @@ Each subphase lists target, dependencies, deliverables and verification, as the 
 * **Target:** `pin_physics/mech/` · **Dependencies:** 2.2
 * **Deliverables:**
   1. Pop bumpers, slingshots, drop-target banks, kickbacks, spinners (one switch pulse per $180^\circ$), VUK scoops.
+     Each pop ring delivers a single stroke on the first energized tick, even when no ball is in reach. Apply that stroke to all eligible balls at once. The passive cylinder still collides during a held pulse. Re-arm after an unpowered step. Preserve tangential momentum and allow balls already outrunning the stroke to escape.
   2. Spring plunger ($F = -kx$) with analog position input.
   3. Cabinet nudge impulses and a damped spherical-pendulum tilt bob inside a contact ring.
 * **Verification:** Bumper ring response, spinner pulse counts against known spin-down, VUK transfer from layer 0 to layer 1, tilt closure above a nudge threshold and none below it.
@@ -1039,8 +1041,10 @@ Appendix F the table-design and visual rules these requirements point to.
   contacts between 50 % and 70 % of the bat and at least 4.0 m/s for contacts between 35 % and
   85 % (it measured 3.2–3.7 m/s at 35–85 % in Wave 4, at the floor of the 3–7 m/s window; the
   first target, 5.0 ± 0.5 m/s at every contact from 35 % to 85 %, cannot be met by any flipper
-  model whose spread between contacts exceeds 1 m/s, KP-007); stroke time stays inside 20–35 ms; bumper and slingshot exit
-  medians in play lie between 2.2 and 3.3 m/s. The coil rise and fall time constants become
+  model whose spread between contacts exceeds 1 m/s, KP-007); stroke time stays inside 20–35 ms; the default pop bumper exit
+  median in play is 1.35–2.30 m/s. The slingshot median remains 2.2–3.3 m/s.
+  Measure ten ticks after switch closure in the standard Grey Box run. These
+  population targets do not cap individual shots. The coil rise and fall time constants become
   Appendix C tunables with bounds. Retuning is data-only (`physics_defaults.toml`) and changes
   simulation output for every table (very-high blast radius): the unit re-baselines replay
   digests and re-runs Gates A1 and A2. The retune may change the flipper model (coil, EOS hold,
@@ -1745,7 +1749,7 @@ Stand-up targets (`[[mechs]]` kind `standup_target`) have no defaults table of t
 |---|---|
 | Unloaded flipper stroke time (rest to EOS) | 20–35 ms |
 | Exit speed, full shot from a cradled standard ball | 3–7 m/s |
-| Bumper kick exit speed | 1.5–4 m/s |
+| Bumper kick exit speed (default ring, controlled radial approach) | 1.0–2.25 m/s |
 | Slingshot kick exit speed | 1.5–4 m/s |
 
 ## Appendix D: Subphase Brief Template

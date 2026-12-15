@@ -7,7 +7,7 @@
 //!   `lower_left`, `lower_right` and `upper_left`;
 //! * (b) exit speed of a full shot from a cradled standard ball, 3–7 m/s, for
 //!   both lower flippers;
-//! * (c) bumper kick exit speed, 1.5–4 m/s, for the three bumpers, each
+//! * (c) bumper kick exit speed, 1.0–2.25 m/s, for the three bumpers, each
 //!   approached at 1, 2 and 3 m/s from three directions;
 //! * (d) slingshot kick exit speed, 1.5–4 m/s, for both slings, likewise.
 //!
