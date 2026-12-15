@@ -647,7 +647,7 @@ pub fn mech_visual(
 ) -> Result<Vec<MechNode>, PartsError> {
     let m = resolve_mech(def, defaults)?;
     let id = def.id.as_str();
-    let pieces = match m.dims {
+    let mut pieces = match m.dims {
         MechDims::Bumper { radius, height } => bumper(&m, radius, height, parts, id),
         MechDims::Slider {
             length,
@@ -686,6 +686,32 @@ pub fn mech_visual(
         }
         MechDims::NewtonBall { path, ball_radius } => newton(&m, path, ball_radius),
     };
+    // Secondary finishes stay independent of the material of the face.
+    // Kinds with no dedicated part style accept a bound decoration.
+    if let Some(style) = parts.iter().find(|p| {
+        p.bind
+            .as_deref()
+            .is_some_and(|b| b == id || b.strip_prefix("mechs:") == Some(id))
+    }) {
+        for piece in &mut pieces {
+            let material = match (style.kind, piece.part) {
+                (PartKind::PopBumper, "cap") | (PartKind::Slingshot, "cover") => {
+                    &style.trim_material
+                }
+                (PartKind::PopBumper, "skirt") => &style.material,
+                (PartKind::Decoration, "tip" | "rubber" | "blade" | "cradle" | "cup") => {
+                    &style.material
+                }
+                (PartKind::Decoration, "rod" | "arm" | "hinge" | "rail" | "rim") => {
+                    &style.trim_material
+                }
+                _ => continue,
+            };
+            if let Some(m) = material {
+                piece.material.clone_from(&m.def.id);
+            }
+        }
+    }
     let owner = format!("{MECH_PREFIX}{id}");
     let nodes: Vec<MechNode> = pieces
         .into_iter()

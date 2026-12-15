@@ -31,7 +31,7 @@ pub mod scene;
 use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate_with_art, write_bundle};
+use pin_tablegen::write_bundle;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -102,8 +102,8 @@ fn parse_hex(c: &str) -> [u8; 3] {
 }
 
 /// Builds the bundle of `t` into `out_dir`, as `tables/<name>/build.sh`
-/// does: Feature Lab through `pin_tablegen::backbox::build_from_hd` (the
-/// `pin_tablegen build` command); the others through `generate_with_art`
+/// does. Feature Lab uses `pin_tablegen::backbox::build_from_hd`
+/// (the `pin_tablegen build` command). The others use `generate_from_dir`
 /// and `write_bundle`, the rules, backglass, layout, glass and display
 /// scenes copied (and `rules.wasm` when committed), then the placeholder
 /// kit.
@@ -118,8 +118,8 @@ pub fn build_bundle(t: Shipped, out_dir: &Path) {
     let table_text = std::fs::read_to_string(src.join("table.toml")).expect("table.toml");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated =
-        generate_with_art(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated = pin_tablegen::layout::generate_from_dir(&layout, &base, &src, true)
+        .unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out_dir).expect("write bundle");
     for f in ["rules.lua", "backglass.toml", "layout.toml", "glass.toml"] {
         std::fs::copy(src.join(f), out_dir.join(f)).unwrap_or_else(|e| panic!("copy {f}: {e}"));

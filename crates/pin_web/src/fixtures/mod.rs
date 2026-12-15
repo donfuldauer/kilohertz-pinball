@@ -4,7 +4,7 @@
 //! Node parity check reads).
 //!
 //! * Bundles are built from `tables/<name>/` the way each table's
-//!   `build.sh` does (Apex Circuit and Sky Deck: `pin_tablegen::generate_with_art`
+//!   `build.sh` does (Apex Circuit and Sky Deck: `pin_tablegen::layout::generate_from_dir`
 //!   and `write_bundle`, the copied files and layout-aware art; Feature
 //!   Lab: `pin_tablegen::backbox::build_from_hd`), plus the committed
 //!   `rules.wasm`; the Wasm variant rewrites `table.toml`'s
@@ -125,7 +125,7 @@ pub fn build_table_dir(table: Table, out: &Path) -> Result<(), String> {
                 .map_err(|e| format!("layout.toml: {e}"))?;
             let base = pin_core::schema::table::TableManifest::from_toml_str(&read("table.toml")?)
                 .map_err(|e| format!("table.toml: {e}"))?;
-            let generated = pin_tablegen::generate_with_art(&layout, &base)
+            let generated = pin_tablegen::layout::generate_from_dir(&layout, &base, &src, true)
                 .map_err(|e| format!("pin_tablegen: {e}"))?;
             pin_tablegen::write_bundle(&generated, out)
                 .map_err(|e| format!("write bundle: {e}"))?;

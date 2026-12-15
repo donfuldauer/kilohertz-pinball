@@ -768,7 +768,9 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
         (
             "sky_deck",
             (183_500, 0x5bc8_3aea_f9fa_6eef),
-            Some((20_500, 0x37ea_f7de_de50_95ad)),
+            // The Falcon adds one target switch to the 2694c433 manifest.
+            // Plain generation does not read the optional model file.
+            Some((20_570, 0x09d2_57b5_6a7e_b6ab)),
         ),
         // The bundle's table.toml also has the backbox's entries.
         ("feature_lab", (70_976, 0x98a5_65b1_736a_ebee), None),
@@ -2339,5 +2341,269 @@ fn req_vis_006_recessed_passage_needs_headroom_across_the_whole_run() {
     assert_eq!(
         names(&validate_visuals(&close.table, &close.scene)),
         vec![(VisualRule::DrawnPassThrough, "kit_ramp".to_owned())]
+    );
+}
+
+/// SPEC A.5, REQ-VIS-006. Material and size edits go through the complete
+/// manifest -> GLB -> bundle loader path. A style-only change must not
+/// introduce any of the kit's nominal dimensions into the physics model.
+#[test]
+fn part_styles_drive_solver_dimensions_and_independent_finishes() {
+    let text = format!(
+        r##"
+{}
+{KIT_TABLE}
+{MECH_TABLE}
+[[materials]]
+id = "coated"
+base_color = "#000000"
+metallic = 0.65
+roughness = 0.27
+physical = "plastic"
+
+[[part_styles]]
+id = "wireform"
+kind = "wireform"
+tube_radius = 2.45
+tube_sides = 16
+material = "brushed_steel"
+
+[[part_styles]]
+kind = "pop_bumper"
+id = "tower"
+material = "coated"
+color = "#ff0080"
+diameter = 60.0
+height = 44.0
+trim_material = "chrome"
+
+[[parts]]
+id = "jet"
+kind = "pop_bumper"
+style = "tower"
+bind = "mechs:bumper_1"
+overrides = {{ height = 41.0 }}
+
+[[part_styles]]
+id = "slingshot"
+kind = "slingshot"
+trim_material = "plastic_black"
+
+[[parts]]
+id = "flap"
+kind = "spinner"
+bind = "kit_spinner"
+overrides = {{ width = 42.0, height = 16.0, thickness = 2.0 }}
+
+[[parts]]
+id = "launcher"
+kind = "decoration"
+bind = "mechs:kit_plunger"
+material = "rubber_red"
+overrides = {{ trim_material = "brushed_steel" }}
+
+[[parts]]
+id = "lane"
+kind = "lane_guide"
+bind = "lanes[0]"
+overrides = {{ height = 42.0, color = "#008000" }}
+"##,
+        std::fs::read_to_string(apex_dir().join("table.toml")).unwrap()
+    );
+    let mut base = TableManifest::from_toml_str(&text).unwrap();
+    base.balls.profiles = vec!["standard_steel".into()];
+    base.balls.restrict.clear();
+    let generated = generate(&kit_layout(), &base).unwrap();
+    let loaded = load_generated(&generated, "part_custom");
+    let scene = &loaded.scene;
+    let mat = |node: &str| &scene.materials[mesh(scene, node).material.unwrap()];
+    let def = |id: &str| {
+        loaded
+            .table
+            .manifest
+            .mechs
+            .iter()
+            .find(|m| m.id == id)
+            .unwrap()
+    };
+    assert_eq!(mat("visual:return_wireform").name, "brushed_steel");
+    let jet = def("bumper_1");
+    assert_eq!((jet.radius, jet.height), (Some(30.), Some(41.)));
+    let (lo, hi) = node_bounds(mesh(scene, "mech:bumper_1.ring"));
+    assert!((hi.x - lo.x - 0.060).abs() < 1e-4);
+    assert!((hi.z - 0.041).abs() < 1e-6);
+    let finish = mat("visual:mech:bumper_1#body");
+    assert_eq!(finish.metallic, 0.65);
+    assert_eq!(finish.roughness, 0.27);
+    assert_eq!(finish.base_color[..2], [1., 0.]);
+    assert!((finish.base_color[2] - 0.21586).abs() < 1e-5);
+    assert_eq!(mat("visual:mech:bumper_1#cap").name, "chrome");
+    assert_eq!(mat("visual:mech:kit_sling#cover").name, "plastic_black");
+    assert_eq!(def("kit_sling").length, None);
+    assert_eq!(mat("mech:kit_plunger.tip").name, "rubber_red");
+    assert_eq!(mat("mech:kit_plunger.rod").name, "brushed_steel");
+    let spinner = def("kit_spinner");
+    assert_eq!(
+        (spinner.length, spinner.radius, spinner.thickness),
+        (Some(34.), Some(16.), Some(2.))
+    );
+    assert_eq!(spinner.height, None);
+    for side in ["left", "right"] {
+        let name = format!("tablegen:lanes[0].{side}");
+        for id in [&name, &format!("visual:{name}")] {
+            assert!((top(mesh(scene, id)) - 0.042).abs() < 1e-6);
+        }
+        let color = mat(&format!("visual:{name}")).base_color;
+        assert!((color[1] - 0.21586).abs() < 1e-5);
+    }
+    let report = validate_visuals(&loaded.table, scene);
+    assert!(report.is_ok(), "{:#?}", report.errors);
+    let jet = base.parts.iter_mut().find(|p| p.id == "jet").unwrap();
+    jet.rotation_deg[0] = 35.;
+    assert!(
+        generate(&kit_layout(), &base)
+            .unwrap_err()
+            .to_string()
+            .contains("z axis")
+    );
+}
+
+/// SPEC A.5 and REQ-VIS-006. A free part owns a single set of triangles,
+/// in world coordinates, and can be hit without any second proxy.
+#[test]
+fn standalone_solids_and_switch_bound_mechanisms() {
+    let text = format!(
+        r##"
+{}
+{KIT_TABLE}
+[[parts]]
+id = "stud"
+kind = "post"
+position = [100.0, 400.0, 2.0]
+rotation_deg = [0.0, 0.0, 45.0]
+overrides = {{ shape = "rectangle", diameter = 10.0, height = 20.0, color = "#123456" }}
+
+[[parts]]
+id = "spacer"
+kind = "star_post"
+position = [250.0, 400.0, 0.0]
+overrides = {{ diameter = 24.0, star_points = 6 }}
+
+[[parts]]
+id = "loop"
+kind = "rubber_ring"
+position = [340.0, 400.0, 10.0]
+rotation_deg = [90.0, 0.0, 0.0]
+overrides = {{ inner_diameter = 12.0, section = 4.0 }}
+
+[[parts]]
+id = "ring_trigger"
+kind = "pop_bumper"
+position = [260.0, 820.0, 0.0]
+bind = "switches:bumper_1_ring"
+overrides = {{ trim_material = "brushed_steel", height = 41.0 }}
+"##,
+        std::fs::read_to_string(apex_dir().join("table.toml")).unwrap()
+    );
+    let mut base = TableManifest::from_toml_str(&text).unwrap();
+    base.balls.profiles = vec!["standard_steel".into()];
+    base.balls.restrict.clear();
+    let generated = generate(&kit_layout(), &base).unwrap();
+    let loaded = load_generated(&generated, "standalone_solids");
+    let scene = &loaded.scene;
+    for (name, physical, size) in [
+        ("stud", pin_core::Material::Steel, [14.142, 14.142, 20.]),
+        ("spacer", pin_core::Material::Plastic, [20.785, 24., 25.]),
+        ("loop", pin_core::Material::Rubber, [20., 4., 20.]),
+    ] {
+        let m = mesh(scene, &format!("part:{name}"));
+        assert!(m.extras.collider);
+        assert_eq!(m.extras.material, Some(physical));
+        let (lo, hi) = node_bounds(m);
+        assert!(
+            ((hi - lo) * 1000. - DVec3::from_array(size))
+                .to_array()
+                .into_iter()
+                .all(|v| v.abs() < 0.06),
+            "{name}: {lo:?}..{hi:?}"
+        );
+        assert_eq!(m.positions.len(), m.normals.len());
+    }
+    let cap = mesh(scene, "visual:mech:bumper_1#cap");
+    assert_eq!(scene.materials[cap.material.unwrap()].name, "brushed_steel");
+    assert_eq!(loaded.table.manifest.mechs[0].height, Some(41.));
+    let report = validate_visuals(&loaded.table, scene);
+    assert!(report.is_ok(), "{:#?}", report.errors);
+}
+
+/// REQ-VIS-006. Turn surfaces into finite solids without moving the
+/// playfield-relative centreline or rolling face. Back faces are contacts.
+#[test]
+fn wall_and_deck_thickness_use_the_collision_mesh() {
+    let mut base = kit_base();
+    let style = |id: &str, t: f32| {
+        toml::from_str(&format!("id='{id}'\nkind='{id}'\nthickness={t}")).unwrap()
+    };
+    base.part_styles.push(style("wall", 6.0));
+    base.part_styles.push(style("deck", 4.0));
+    let mut layout = kit_layout();
+    layout.decks.push(pin_core::schema::layout::Deck {
+        layer: 1,
+        z: 90.,
+        slope_y: 0.,
+        window: false,
+        material: pin_core::Material::Acrylic,
+        outline: vec![[400., 200.], [400., 400.], [500., 400.], [500., 200.]],
+    });
+    layout.walls.push(pin_core::schema::layout::Wall {
+        points: vec![[30., 30.], [100., 30.], [100., 100.], [30., 100.]],
+        closed: true,
+        material: pin_core::Material::Wood,
+    });
+    let g = generate(&layout, &base).unwrap();
+    let loaded = load_generated(&g, "thick");
+    let scene = &loaded.scene;
+    for (id, span) in [
+        ("walls[0]", [6., 400., 28.]),
+        ("walls[2]", [76., 76., 28.]),
+        ("decks[0]", [100., 200., 4.]),
+    ] {
+        let c = mesh(scene, id);
+        assert!(c.extras.collider);
+        let (lo, hi) = node_bounds(c);
+        assert!(
+            ((hi - lo) * 1000. - DVec3::from_array(span))
+                .to_array()
+                .iter()
+                .all(|v| v.abs() < 0.001),
+            "{id}: {lo:?}..{hi:?}"
+        );
+        if id.starts_with("walls") {
+            let v = mesh(scene, &format!("visual:{id}"));
+            assert_eq!(c.positions, v.positions);
+            assert_eq!(c.indices, v.indices);
+        } else {
+            assert!((hi.z - 0.090).abs() < 1e-6);
+            assert!(c.normals.contains(&[0., 0., -1.]));
+        }
+    }
+    let report = validate_visuals(&loaded.table, scene);
+    assert!(report.is_ok(), "{:#?}", report.errors);
+    // At 57 mm above a 28 mm wall only the former zero-thickness deck would clear this wall.
+    layout.decks[0].z = 57.;
+    let thin_gap = load_generated(&generate(&layout, &base).unwrap(), "no_headroom");
+    assert!(
+        validate_visuals(&thin_gap.table, &thin_gap.scene)
+            .errors
+            .iter()
+            .any(|e| e.rule == VisualRule::DrawnPassThrough)
+    );
+    layout.walls[2].points[1] = [31., 30.];
+    layout.walls[2].points[2] = [31., 100.];
+    assert!(
+        generate(&layout, &base)
+            .unwrap_err()
+            .to_string()
+            .contains("thickness")
     );
 }

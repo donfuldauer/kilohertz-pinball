@@ -6,7 +6,7 @@ with a 514 × 1070 mm main playfield.
 * **Main deck** (layer 0, z 0): two 76 mm lower flippers, two slingshots,
   inlanes and guarded outlanes, a rubber centre post between the drain
   channels, a two-switch trough, a shooter lane with plunger and auto-plunger, a centre VUK in a V pocket,
-  the captive Newton ball ("Reactor Core" guard) and an upper-left
+  the suspended Falcon, the captive Newton ball ("Reactor Core" guard) and an upper-left
   wrap-around loop.
 * **Upper deck** (layer 1, z 65 mm, clear acrylic) at the upper right: a
   52 mm `upper_right` flipper, an elevated 3-bank of drop targets, deck
@@ -55,6 +55,7 @@ committed.
 
 | File | What |
 | --- | --- |
+| `models.toml`, `falcon.obj` | Falcon geometry, finishes, suspension and impact switch binding |
 | `layout.toml` | `pin_tablegen` layout: walls, loop lane, ramp, landing, upper deck |
 | `glass.toml` | playfield glass underside, 122 mm, with 35 mm interior guides and 100 mm shooter and orbit screens |
 | `cabinet.toml` | body, mount and playfield preset |
@@ -106,6 +107,31 @@ play, **T** triggers tilt.
 Press **A** to open the bridge or start Night Overdrive when ready. On a new
 record, press **A** to cycle your pilot number from 0 to 9.
 
+## The Falcon
+
+Aim at the gold wings above the Reactor Core, to the right of the centre
+VUK. The tail sits across x = 338…398 mm at y = 660 mm. A central hit
+pushes the aircraft upfield. Hit the left and right ends to see it turn
+in opposite directions. A glance off a wing can push it sideways.
+
+The [model source](falcon.obj) is a closed delta wing with a blue canopy,
+white nose, gold wing panels and dark exhausts. The shape measures
+60 × 64 × 32 mm. Its four finishes move together on one carriage.
+The [suspension](models.toml) uses a 280 g moving mass and a pivot at
+[368, 684, 15] mm on layer 0. The nose is at y = 724 mm at rest, well
+below the upper deck entrance at y = 770 mm.
+
+| Axis | Travel each way | Stiffness | Damping |
+| --- | --- | --- | --- |
+| Upfield Y | 8 mm | 360 N/m | 10 N·s/m |
+| Across X | 6 mm | 400 N/m | 12 N·s/m |
+| Yaw about Z | 12° | 0.6 N·m/rad | 0.012 N·m·s/rad |
+
+Yaw inertia is 0.0002 kg·m². To compare with a rigidly installed
+aircraft, replace the `mount` line with `mount = { kind = "surface" }`
+and rebuild in a separate output folder. Keep the ball contact material
+and restitution unchanged. See [Customizing a table](../../docs/CUSTOM_PARTS.md).
+
 ## Rules
 
 * START begins a 3-ball game; each ball is a steel ball served into the
@@ -113,6 +139,10 @@ record, press **A** to cycle your pilot number from 0 to 9.
 * **Skill shot.** Reach the top of the loop within 1.6 seconds of the
   plunge for 5,000 extra points. A drain within the five-second save
   window earns a replacement ball once per game, unless tilted.
+* **Falcon.** Each impact earns 500 points. The third hit of the game
+  earns an immediate extra 10,000 and sounds the knocker. Hits carry
+  across balls. A tilt suspends both counting and scoring until the
+  next ball. Night Overdrive leaves this main-deck award unchanged.
 * **Bonus.** Bank 1,000 points for every made ramp and 2,000 for each
   completed bank of drops. Collect the bonus when all live balls drain.
   A tilt forfeits it. Completing the bank in Night Overdrive earns an
@@ -152,7 +182,7 @@ record, press **A** to cycle your pilot number from 0 to 9.
 | table id | `sky_deck` |
 | flippers | `lower_left`, `lower_right`, `upper_right` (layer 1) |
 | mechs | `vuk`, `newton`, `drop_1`, `drop_2`, `drop_3`, `bridge_diverter`, `sling_left`, `sling_right`, `plunger` (and the blade `bridge_blade`) |
-| switches | `trough_1`, `trough_2`, `vuk_sw`, `newton_sw`, `drop_1_sw`, `drop_2_sw`, `drop_3_sw`, `deck_opto` (layer 1), `loop_entry`, `loop_top`, `ramp_entry`, `ramp_made`, `shooter_lane`, `sling_left_sw`, `sling_right_sw`, `lower_left_eos`, `lower_right_eos`, `upper_right_eos`, `plunger_tip` |
+| switches | `trough_1`, `trough_2`, `vuk_sw`, `newton_sw`, `drop_1_sw`, `drop_2_sw`, `drop_3_sw`, `deck_opto` (layer 1), `loop_entry`, `loop_top`, `ramp_entry`, `ramp_made`, `shooter_lane`, `sling_left_sw`, `sling_right_sw`, `lower_left_eos`, `lower_right_eos`, `upper_right_eos`, `plunger_tip`, `falcon_hit` |
 | dispensers | `feed` (steel), `glo_feed` (Glo-Balls) |
 | scenes | `scene_attract`, `scene_score`, `scene_game_over`, `scene_night_overdrive`, `scene_bonus`, `scene_high`, `scene_save`, `scene_extra`, `scene_skill` |
 | shots | `loop` (`loop_entry` → `loop_top`), `ramp` (`ramp_entry` → `ramp_made`), `deck` (`vuk_sw` → `deck_opto`) |

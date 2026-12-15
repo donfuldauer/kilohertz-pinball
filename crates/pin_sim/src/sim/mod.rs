@@ -22,7 +22,7 @@ use pin_input::{FlipperStagingRouter, InputIngest};
 use pin_physics::ball::{BallEvents, BallSolver};
 use pin_physics::ball_ext::Remanence;
 use pin_physics::flipper::FlipperSet;
-use pin_physics::mech::MechSet;
+use pin_physics::mech::{MechSet, SpringSet};
 use pin_physics::world::{ColliderHandle, GuideCurve, StaticWorld, TransitionSet, Wireform};
 use pin_script::lua::LuaConfig;
 #[cfg(feature = "native-backends")]
@@ -415,6 +415,7 @@ pub struct Simulation {
     pub(crate) flippers: FlipperSet,
     pub(crate) drives: ArrayVec<FlipperDrive, MAX_FLIPPERS>,
     pub(crate) mechs: MechSet,
+    pub(crate) springs: SpringSet,
     pub(crate) remanence: Remanence,
     /// Table magnet id → solver magnet id.
     pub(crate) magnets: Vec<(MagnetId, MagnetId)>,
@@ -872,6 +873,13 @@ impl Simulation {
         &self.mechs
     }
 
+    /// Suspended owners in playfield mesh order. Linear displacement is in
+    /// metres and angular displacement in radians from installed equilibrium.
+    #[must_use]
+    pub fn spring_set(&self) -> &SpringSet {
+        &self.springs
+    }
+
     /// The table's interned names.
     #[must_use]
     pub fn ids(&self) -> &TableIds {
@@ -891,7 +899,8 @@ impl Simulation {
     /// bits of position, velocity, angular velocity and orientation, its
     /// layer and profile; the 256 switch-hit counts; the switch bitset;
     /// every reported score (queue player index and value, ascending); every
-    /// flipper's relative angle and angular velocity (body order); and the
+    /// flipper's relative angle and angular velocity (body order), each suspension's
+    /// linear then angular coordinates and rates (first mesh order), and the
     /// RNG state (the next `u64` a clone of the sim's `Pcg32` would draw).
     #[must_use]
     pub fn state_hash(&self) -> u64 {
@@ -931,6 +940,17 @@ impl Simulation {
         for d in &self.drives {
             h.write_f32(self.flippers.relative_angle_rad(d.id));
             h.write_f32(self.flippers.angular_velocity(d.id));
+        }
+        for i in 0..self.springs.len() {
+            // Include every generalized coordinate and its velocity, even
+            // when different combinations give the same instantaneous pose.
+            for axis in 0..6 {
+                let Some((position, speed)) = self.springs.axis_state(i, axis) else {
+                    break;
+                };
+                h.write_f32(position);
+                h.write_f32(speed);
+            }
         }
         h.write_u64(self.rng.clone().next_u64());
         h.finish()

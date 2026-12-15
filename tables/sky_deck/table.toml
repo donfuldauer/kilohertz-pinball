@@ -40,7 +40,7 @@ start = 6
 launch = 7
 tilt = 8
 
-# --- Switches (numbers 10..28, all unique) ---------------------------------
+# --- Switches (numbers 10..29, all unique) ---------------------------------
 # Switch zones are given at the surface they sit on (z = 0 for layer 0,
 # z = 65 on the upper deck); the loader lifts each zone to ball-centre
 # height.
@@ -180,6 +180,13 @@ radius = 15.0
 id = "plunger_tip"
 number = 28
 kind = "leaf"
+
+# Collision switch for the Falcon carriage in models.toml.
+[[switches]]
+id = "falcon_hit"
+number = 29
+kind = "target"
+layer = 0
 
 # --- Coils -------------------------------------------------------------------
 

@@ -19261,3 +19261,137 @@ in 7.674 seconds with the lower bats at rest.
 generic unsticking impulse would conceal a real failure away from the
 bat. The regression checks for a stationary ball in contact with the
 bat, then measures its motion after a normal cabinet input.
+
+## Table customization — physical adjustments and CAD exchange
+
+**Decision** Keep authoring inputs beside the existing table source. Compile model placement, appearance and static contact bindings into the playfield GLB. Read optional mechanism, spline and tilt settings from a bounded tuning.toml through the bundle VFS as optional overrides of the manifest contact and tilt settings in CR-026. Use actual foot extension and thread pitch for leg adjustments. Export the built playfield meshes and their measured bounds in millimetres at rest.
+
+**Rationale** A shared placed mesh lets the author compare the rendered model with the collision geometry and CAD drawings. The mounted cabinet already supplies the gravity vector. Tilt clearance and mechanism rebound can change independently without editing solver defaults. The replay hash includes the bundle files.
+
+**Alternatives** A second pitch control would conflict with the levelers. Reconstructing editable solids from triangle meshes would invent design constraints the source geometry does not encode. Authors can retain the parametric master in their modeling application.
+
+## Common part finishes
+
+**Decision** Apply the authored colour, finish and trim to generated parts, including
+table-wide kind defaults. Bind mechanism sizes to explicitly authored style values
+only where the mechanism leaves a dimension unset. Built-in nominal style sizes
+do not change solver defaults. A free-standing post or ring uses one triangle mesh
+for rendering and collisions.
+
+**Rationale** The themed tables already declare colours and trim which the old
+generator discarded. The following comparison records the initial finish
+change against 67b76567, before the updated bumper and flipper geometry
+in #500. For the combined build use the fixtures under pin_tablegen/tests. The
+indices, vertex attributes and extras of all 506 existing meshes across the four
+tables are byte-equivalent. Apex Circuit gains four visual nodes for its four
+explicitly styled deck surfaces. The table manifests, collider-only digests and
+Greybox GLB stay unchanged. The following visual SHA-256 fixtures change.
+
+| Table | Previous GLB | Styled GLB |
+| --- | --- | --- |
+| `apex_circuit` | `ccd998e42d640d4a25b47c5d3696fa0f5369f56430ea52db10863a87f43dc6bc` | `5b03a604a3a86785f639ae564eb560022404bda8d2626cc6d785ffc851e1201f` |
+| `sky_deck` | `43a990d1b6eb3002e521b0e6615d182e2e8fc8a1ead72be41cacca8c059cae5b` | `45067ff6ae6c5196f3302d2ae7e5684e569671e273b4b6dab4590409518cfa0b` |
+| `feature_lab` | `eb9c39d48b67a3bee5eef69bdd3ad78ff51326d7fcc89b182fae66f5bcb98917` | `de168ddd7b25a66cc70cbc58162c1f1a81d38aaf03cb1d2f434d1afcfbd02982` |
+
+**Alternatives** Applying these finishes only in the application would leave exported
+models and other viewers inconsistent. Using built-in style dimensions for every
+binding would resize mechanisms when an author changed only a colour.
+
+Also compare the complete art-enabled Feature Lab bundle with a clean build
+of 67b76567. Only `playfield.glb` differs. All 114 nodes and the entire
+binary chunk are identical. The JSON changes are material assignments and
+four additional finishes. The Feature Lab bundle fixture therefore changes
+from 370900 bytes (FNV-1a-64 `2461caa2db228e8a`) to 371636 bytes
+(`bb3a091449fac6d1`). In `mech_kit/main_nodes.digests` only visual rows
+change, including the four Apex deck additions. Keep all manifest and
+collider rows pinned to their original values.
+
+## Guided springs and multi-axis suspensions
+
+A guided spring moves its owner along one table-space axis. A suspension combines up to three translation axes and three torsion springs. The authored pose is
+the installed equilibrium, including any preload that balances gravity.
+The guide absorbs transverse loads. All material groups share the same moving mass, pivot and joint state. It computes contact against moving
+triangles and transfers momentum along the guide. Damping and inelastic
+stops dissipate energy. An undamped spring can keep oscillating.
+
+Store the attachment on the generated nodes so the loader, CAD export and
+renderer can agree on ownership. Use one snapshot slot after the existing
+mechanisms and motors. Keep fixed geometry in the static world. Reject
+conflicting drives and combinations too stiff for the time step. Extend
+glass clearance checks through both stops, including attached trim.
+
+A visual-only wobble would leave the ball bouncing off the original surface.
+The constrained model keeps contact and rendering together at a bounded cost.
+Use rigid assemblies with linear springs. Flexible deformation and spring buckling remain outside this model.
+Check the swept dimensions against neighbouring equipment before fabrication.
+Lamp lenses and light positions inferred from them travel with the assembly.
+Explicitly positioned lights remain at their authored positions.
+
+## Sky Deck Falcon
+
+Install the Falcon as a layer-zero target in Sky Deck. A single new switch
+`falcon_hit` (29) supplies real impact edges to both rules backends. The
+source-aware CLI, native table helpers and web fixture builder read the OBJ
+and attachment from the same directory. The layout-only manifest gains
+exactly that switch. The layout-only GLB stays
+byte-identical. The full bundle adds the moving model and its finishes.
+
+For a pivot p, displacement d and rotation R, publish the pose (p + d − R p, R).
+This transforms any rest point x into p + d + R (x − p). Hash every joint
+coordinate and rate so replay can distinguish two states with the same
+instantaneous pose. CAD and simulation use the same point sweep for angular
+extrema and linear limits.
+
+The Falcon rules extend the Wasm save state with the game hit count. To
+check the fuel and sandbox fixtures independently, run the updated rules
+and switch list through the uninstrumented backend from 0c254b6. Its
+533 callbacks cost 1,863,634 fuel (digest `0de6855f3b0ee98b`), matching
+the current instrumented backend. The seeded callback sequence changes
+because it samples a list with one more switch. Use the reference backend's
+transcript for the sandbox fixture. The fuel-only rewriter from 5877cef8
+produces 26,087 bytes. Keep the same per-function depth budget.
+
+
+### Coupled rotation and contact between suspended assemblies
+
+Treat the authored angular axes at rest as principal directions through
+the pivot. For two or three rotations, let J map coordinate rates to
+angular velocity and I denote the oriented inertia tensor. Solve with
+Jᵀ I J, including the projected gyroscopic torque ω × (I ω) and the
+acceleration from the changing basis. Use the same mass matrix for
+contact mobility and impulse response. At gimbal lock constrain the
+redundant direction. A two-axis mount can specify the locked transverse
+moment or use the perpendicular-axis theorem for a thin lamina. Validate
+the physical triangle inequalities at load. A single torsion axle retains
+its scalar inertia. Linear coordinates use the assembly mass independently
+of rotation, so a travelling pivot does not model offset centre-of-mass
+coupling.
+
+Place swept mesh contacts between distinct suspension owners on the ball
+solver timeline. A ball can start a collision and the struck owner can
+then drive another ball within one tick. Invalidate predictions after
+impulses. Use shared layers, deterministic traversal and two-sided
+triangles. Resolve at the contact point with equal and opposite normal
+impulses followed by Coulomb-limited friction. Supports and hard stops
+can exchange momentum with the table. Limit overlap recovery to the
+approach speed and at most 0.05 m/s. Leave stationary initial overlaps
+to the installer.
+
+Bound the search and sequential response for real-time stepping.
+A surface pair has a budget of 65,536 bounding-volume node visits.
+A triangle pair gets up to 128 conservative advances per motion interval.
+Dense overlaps or grazing rotation can exhaust those budgets and miss
+a contact. For concave meshes, overlap recovery uses an upper bound.
+`BallSolver::assembly_events_last_step()` returns the processed count
+and whether it reached the 128-event cap. Dense or simultaneous contacts
+can depend on resolution order. Test such mechanisms in their installed
+configuration. The mesh path is scoped to independent owners in one
+SpringSet. Existing dedicated mechanisms retain their ball interaction
+paths.
+
+Use the gyroscopic_motion tests for comparison with independent rigid
+body integration and torsion convergence. The assembly_contacts suites
+exercise momentum, energy, thin surfaces, switches, layer isolation,
+allocation and replay. The assembly_timeline test checks three consecutive
+transfers within 1 ms. These numerical checks do not establish material
+coefficients for a specific machine.

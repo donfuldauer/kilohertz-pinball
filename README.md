@@ -252,6 +252,8 @@ The project is built by AI coding agents under [`docs/PROCESS.md`](docs/PROCESS.
 | [`docs/RUN_LOG.md`](docs/RUN_LOG.md) | Every work attempt, review round, gate result and merge. |
 | [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md) | Items only a person can do or decide. |
 | [`docs/HUMAN_ACCEPTANCE.md`](docs/HUMAN_ACCEPTANCE.md) | The final human acceptance checklist (generated). |
+| [`docs/CUSTOM_PARTS.md`](docs/CUSTOM_PARTS.md) | Customize parts, import models, compare surface, spring and multi-axis mounts, score hits, level the cabinet and tune the tilt bob with Sky Deck. |
+| [`docs/CAD.md`](docs/CAD.md) | Export the built playfield to DXF and inspect dimensions and spring travel in a CSV inventory. |
 | [`docs/AUTHORING.md`](docs/AUTHORING.md) | How to author tables with `layout.toml` and `pin_tablegen`. |
 | [`docs/TELEMETRY_PROTOCOL.md`](docs/TELEMETRY_PROTOCOL.md) | UDP telemetry wire protocol. |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Threat model for untrusted bundles and accepted risks. |

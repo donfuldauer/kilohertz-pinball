@@ -445,14 +445,6 @@ impl Checker<'_> {
     }
 }
 
-/// The table's own resolved parts (empty when they do not resolve).
-fn table_parts(table: &LoadedTable) -> Vec<ResolvedPart> {
-    let m = &table.manifest;
-    m.part_library()
-        .and_then(|lib| m.resolve_parts(&lib))
-        .unwrap_or_default()
-}
-
 /// The kit-III findings of `scene` (the table's `glb`) against `table`.
 pub(crate) fn check(table: &LoadedTable, scene: &GltfScene, glb: &str) -> Vec<VisualFinding> {
     let manifest = &table.manifest;
@@ -471,7 +463,7 @@ pub(crate) fn check(table: &LoadedTable, scene: &GltfScene, glb: &str) -> Vec<Vi
     for (i, m) in scene.meshes.iter().enumerate() {
         by_name.entry(m.name.as_str()).or_insert(i);
     }
-    let parts = table_parts(table);
+    let parts = super::super::validate::table_parts(table);
     // (a) every wireform drawn; (b) its tubes on the rails.
     for &(i, def) in &wireforms {
         let name = format!("{VISUAL_PREFIX}{}", def.id);

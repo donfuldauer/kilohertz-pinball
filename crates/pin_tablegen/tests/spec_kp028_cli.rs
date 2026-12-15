@@ -56,8 +56,9 @@ fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
             "{name}: plain glb names the art"
         );
         assert!(!jwo.contains("TEXCOORD_0"), "{name}: plain glb has UVs");
-        let lib_art = pin_tablegen::layout::generate_with_art(&layout, &table).unwrap();
-        let lib_plain = pin_tablegen::layout::generate(&layout, &table).unwrap();
+        let lib_art = pin_tablegen::layout::generate_from_dir(&layout, &table, &src, true).unwrap();
+        let lib_plain =
+            pin_tablegen::layout::generate_from_dir(&layout, &table, &src, false).unwrap();
         // A table with a backbox_layout.toml beside it may get the backbox
         // merged by the command line; the library comparison is for the
         // others.

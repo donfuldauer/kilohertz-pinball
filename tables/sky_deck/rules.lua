@@ -38,7 +38,8 @@
 -- loop shot bonus of 50000 when it follows loop_entry within 3 s (the shot
 -- up the left leg; a plunge rides the loop the other way), ramp entry 1000,
 -- ramp made 25000 (once per pass), VUK 100, upper deck 100, Newton ball
--- 100, drop target 100, drop bank complete 1000. A tilt voids
+-- 100, drop target 100, drop bank complete 1000. Each Falcon hit scores
+-- 500, plus 10000 once on the third hit of the game. A tilt voids
 -- scoring until the ball ends.
 --
 -- Persistent values (`[persist]` keys, readable by the host):
@@ -89,6 +90,7 @@ local bridge_until = -1
 local last_ramp_made = -1000000
 local last_loop_entry = -1000000
 local newton_hit = false
+local falcon_hits = 0
 local drops = 0 -- bit 1, 2, 4: drop_1..3 down
 local drops_done = false
 local od_ready, od_active, od_used = false, false, false
@@ -131,6 +133,7 @@ local function bind_ids()
   sw.ramp_entry, sw.ramp_made = s.ramp_entry, s.ramp_made
   sw.vuk, sw.deck = s.vuk_sw, s.deck_opto
   sw.newton = s.newton_sw
+  sw.falcon = s.falcon_hit
   sw.d1, sw.d2, sw.d3 = s.drop_1_sw, s.drop_2_sw, s.drop_3_sw
   local c = pinball.coil
   coil.sl, coil.sr = c.sling_left_coil, c.sling_right_coil
@@ -248,6 +251,7 @@ function on_save_state()
     vuk_at = vuk_at, drop_at = drop_at, attract_at = attract_at,
     bridge_until = bridge_until, last_ramp_made = last_ramp_made,
     last_loop_entry = last_loop_entry,
+    falcon_hits = falcon_hits,
     newton_hit = newton_hit, drops = drops, drops_done = drops_done,
     od_ready = od_ready, od_active = od_active, od_used = od_used,
     od_starts = od_starts, glo_at = glo_at, glo_after_eject = glo_after_eject,
@@ -275,6 +279,7 @@ function on_restore_state(v)
   vuk_at, drop_at, attract_at = v.vuk_at, v.drop_at, v.attract_at
   bridge_until, last_ramp_made = v.bridge_until, v.last_ramp_made
   last_loop_entry = v.last_loop_entry
+  falcon_hits = v.falcon_hits or 0
   newton_hit, drops, drops_done = v.newton_hit, v.drops, v.drops_done
   od_ready, od_active, od_used = v.od_ready, v.od_active, v.od_used
   od_starts, glo_at, glo_after_eject = v.od_starts, v.glo_at, v.glo_after_eject
@@ -402,6 +407,7 @@ end
 local function start_game()
   state = GAME
   score, ball = 0, 1
+  falcon_hits = 0
   tilted = false
   saves, extras, skill_shots, bonus = 0, 0, 0, 0
   record, extra_pending = false, false
@@ -594,6 +600,15 @@ function on_switch(id, closed)
   elseif id == sw.deck then
     pinball.play_sound(snd.bumper, 1)
     add_deck(100)
+  elseif id == sw.falcon and not tilted then
+    falcon_hits = falcon_hits + 1
+    add(500)
+    if falcon_hits == 3 then
+      add(10000)
+      pinball.play_sound(fx.sfx_knocker, 1)
+    else
+      pinball.play_sound(snd.bumper, 1)
+    end
   elseif id == sw.newton then
     pinball.play_sound(snd.bumper, 1)
     add(100)

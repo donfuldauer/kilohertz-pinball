@@ -28,13 +28,15 @@ pub struct FlatMaterial {
 /// Node `extras` (the Blender custom properties `pin_assets` reads).
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Extras {
+    /// Owner and attachment shared by the visual and collider nodes.
+    pub mount: Option<(String, pin_assets::validate::Mount)>,
     /// `collider`.
     pub collider: bool,
     /// `collision_layer`.
     pub collision_layer: u8,
     /// `lamp`.
     pub lamp: Option<String>,
-    /// Further string-valued keys (ignored by `pin_assets`), in order.
+    /// Extra properties, in order. Restitution is serialized as a JSON number.
     pub strings: Vec<(&'static str, String)>,
 }
 
@@ -173,6 +175,22 @@ pub(crate) fn write_with_art(
     materials: &[FlatMaterial],
     art: Option<&PlayfieldArt>,
 ) -> Vec<u8> {
+    write_textured(nodes, materials, art, &ModelTextures::default())
+}
+
+/// Embedded model images by material index and little-endian UVs by node.
+#[derive(Default)]
+pub(super) struct ModelTextures {
+    pub images: std::collections::BTreeMap<usize, Vec<u8>>,
+    pub uvs: std::collections::BTreeMap<String, Vec<u8>>,
+}
+
+pub(super) fn write_textured(
+    nodes: &[Node],
+    materials: &[FlatMaterial],
+    art: Option<&PlayfieldArt>,
+    models: &ModelTextures,
+) -> Vec<u8> {
     let mut bin: Vec<u8> = Vec::new();
     let mut views = String::new();
     let mut accessors = String::new();
@@ -217,8 +235,14 @@ pub(crate) fn write_with_art(
         let vp = add_view(&mut bin, &pos, 34962, &mut views);
         let vn = add_view(&mut bin, &nrm, 34962, &mut views);
         let vi = add_view(&mut bin, &idx, 34963, &mut views);
-        let vt =
-            uv_art.map(|a| add_view(&mut bin, &planar_uvs(&m.positions, a), 34962, &mut views));
+        let vt = uv_art
+            .map(|a| add_view(&mut bin, &planar_uvs(&m.positions, a), 34962, &mut views))
+            .or_else(|| {
+                models
+                    .uvs
+                    .get(&node.name)
+                    .map(|bytes| add_view(&mut bin, bytes, 34962, &mut views))
+            });
         let (lo, hi) = bounds(&m.positions);
         if i > 0 {
             accessors.push(',');
@@ -287,15 +311,29 @@ pub(crate) fn write_with_art(
             json_nodes.push_str(",\"lamp\":");
             json_str(&mut json_nodes, lamp);
         }
+        if let Some((owner, mount)) = &node.extras.mount {
+            json_nodes.push_str(r#","mount_owner":"#);
+            json_str(&mut json_nodes, owner);
+            json_nodes.push_str(r#","mount":"#);
+            json_nodes.push_str(&mount.gltf_json());
+        }
         for (k, v) in &node.extras.strings {
             json_nodes.push(',');
             json_str(&mut json_nodes, k);
             json_nodes.push(':');
-            json_str(&mut json_nodes, v);
+            if *k == "restitution"
+                && let Ok(value) = v.parse::<f32>()
+                && value.is_finite()
+            {
+                json_f32(&mut json_nodes, value);
+            } else {
+                json_str(&mut json_nodes, v);
+            }
         }
         json_nodes.push_str("}}");
     }
     let mut mats = String::new();
+    let mut texture_index = usize::from(art.is_some());
     for (i, mat) in materials.iter().enumerate() {
         if i > 0 {
             mats.push(',');
@@ -304,6 +342,10 @@ pub(crate) fn write_with_art(
         json_str(&mut mats, &mat.name);
         mats.push_str(",\"pbrMetallicRoughness\":{\"baseColorFactor\":");
         json_f32s(&mut mats, &mat.base_color);
+        if models.images.contains_key(&i) {
+            let _ = write!(mats, r#","baseColorTexture":{{"index":{texture_index}}}"#);
+            texture_index += 1;
+        }
         mats.push_str(",\"metallicFactor\":");
         json_f32(&mut mats, mat.metallic);
         mats.push_str(",\"roughnessFactor\":");
@@ -315,7 +357,7 @@ pub(crate) fn write_with_art(
         mats.push_str(",\"doubleSided\":true}");
     }
     let mut textures = String::new();
-    if let Some(art) = art {
+    if art.is_some() {
         if !materials.is_empty() {
             mats.push(',');
         }
@@ -328,10 +370,41 @@ pub(crate) fn write_with_art(
         mats.push_str(",\"roughnessFactor\":");
         json_f32(&mut mats, ART_ROUGHNESS);
         mats.push_str("},\"doubleSided\":true}");
-        textures.push_str("\"textures\":[{\"sampler\":0,\"source\":0}],\"images\":[{\"uri\":");
-        json_str(&mut textures, &art.image_uri);
+    }
+    if texture_index > 0 {
+        textures.push_str(r#""textures":["#);
+        for index in 0..texture_index {
+            if index > 0 {
+                textures.push(',');
+            }
+            let _ = write!(textures, r#"{{"sampler":0,"source":{index}}}"#);
+        }
+        textures.push_str(r#"],"images":["#);
+        if let Some(art) = art {
+            textures.push_str(r#"{"uri":"#);
+            json_str(&mut textures, &art.image_uri);
+            textures.push('}');
+        }
+        for (i, bytes) in models.images.values().enumerate() {
+            if art.is_some() || i > 0 {
+                textures.push(',');
+            }
+            pad4(&mut bin, 0);
+            let _ = write!(
+                textures,
+                r#"{{"bufferView":{},"mimeType":"image/png"}}"#,
+                view_count + i
+            );
+            let _ = write!(
+                views,
+                r#",{{"buffer":0,"byteOffset":{},"byteLength":{}}}"#,
+                bin.len(),
+                bytes.len()
+            );
+            bin.extend_from_slice(bytes);
+        }
         textures.push_str(
-            "}],\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":33071,\"wrapT\":33071}],",
+            r#"],"samplers":[{"magFilter":9729,"minFilter":9987,"wrapS":33071,"wrapT":33071}],"#,
         );
     }
     pad4(&mut bin, 0);
@@ -395,6 +468,7 @@ mod tests {
             collider: true,
             collision_layer: layer,
             lamp: None,
+            mount: None,
             strings: vec![("material", m.into())],
         };
         let nodes = vec![
@@ -424,6 +498,7 @@ mod tests {
                     collider: false,
                     collision_layer: 0,
                     lamp: Some("l\"1".into()),
+                    mount: None,
                     strings: vec![],
                 },
             },
@@ -685,6 +760,7 @@ mod tests {
                 collider: true,
                 collision_layer: 3,
                 lamp: Some("l".into()),
+                mount: None,
                 strings: vec![("material", "wood".into())],
             },
         };
