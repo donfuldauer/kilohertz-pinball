@@ -401,6 +401,31 @@ fn scattered(p: vec2<i32>, scene: vec3<f32>) -> vec3<f32> {
     return clean(scene - k * bloom_bright(scene) + k * upsample_b(p));
 }
 
+fn composite_output(c: vec3<f32>) -> vec4<f32> {
+    if (post.flags.z > 0.5) {
+        return vec4<f32>(c, 1.0);
+    }
+    var mapped: vec3<f32>;
+    if (post.params.w > 0.5) {
+        mapped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else {
+        mapped = aces_film(c);
+    }
+    if (post.flags.y > 0.5) {
+        mapped = srgb_encode(mapped);
+    }
+    return vec4<f32>(mapped, 1.0);
+}
+
+// The Metal no-bloom pipeline has no reachable bloom sampling code.
+@fragment
+fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
+    if (post.image.z > 0.0) {
+        return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb);
+    }
+    return composite_output(load_a(vec2<i32>(floor(frag.xy))));
+}
+
 // tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
 @fragment
 fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
@@ -422,17 +447,5 @@ fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     } else if (post.flags.w > 0.5) {
         c = scattered(p, c);
     }
-    if (post.flags.z > 0.5) {
-        return vec4<f32>(c, 1.0);
-    }
-    var mapped: vec3<f32>;
-    if (post.params.w > 0.5) {
-        mapped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
-    } else {
-        mapped = aces_film(c);
-    }
-    if (post.flags.y > 0.5) {
-        mapped = srgb_encode(mapped);
-    }
-    return vec4<f32>(mapped, 1.0);
+    return composite_output(c);
 }

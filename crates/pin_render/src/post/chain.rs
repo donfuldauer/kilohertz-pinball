@@ -25,8 +25,12 @@ const METAL_POST_SOURCE: &str = concat!(
     include_str!("shaders/post.wgsl")
 );
 
+fn metal_post(macos: bool, backend: wgpu::Backend) -> bool {
+    macos && backend == wgpu::Backend::Metal
+}
+
 fn post_source(macos: bool, backend: wgpu::Backend) -> &'static str {
-    if macos && backend == wgpu::Backend::Metal {
+    if metal_post(macos, backend) {
         METAL_POST_SOURCE
     } else {
         POST_SOURCE
@@ -286,6 +290,24 @@ fn make_targets(
     }
 }
 
+// On Metal keep the larger bloom kernel out of the no-bloom fragment
+// program. Quality can change between encodes without recreating the chain.
+struct Composite<T> {
+    ldr: T,
+    hdr: T,
+}
+
+impl<T> Composite<T> {
+    fn select<'a>(&'a self, no_bloom: Option<&'a Self>, bloom_on: bool, hdr_out: bool) -> &'a T {
+        let pair = if bloom_on {
+            self
+        } else {
+            no_bloom.unwrap_or(self)
+        };
+        if hdr_out { &pair.hdr } else { &pair.ldr }
+    }
+}
+
 /// The HDR post chain (see the [module docs](super)).
 ///
 /// [`encode`](Self::encode) records the whole chain from an [`HDR_FORMAT`]
@@ -306,8 +328,8 @@ pub struct PostChain {
     prefilter: wgpu::RenderPipeline,
     down: wgpu::RenderPipeline,
     up: wgpu::RenderPipeline,
-    composite_ldr: wgpu::RenderPipeline,
-    composite_hdr: wgpu::RenderPipeline,
+    composite: Composite<wgpu::RenderPipeline>,
+    no_bloom: Option<Composite<wgpu::RenderPipeline>>,
     targets: Targets,
     stats: PostStats,
     /// The camera of the previous presented frame (see [`PostChain::encode`]).
@@ -468,8 +490,16 @@ impl PostChain {
             prefilter: pipeline("post prefilter", "fs_prefilter", HDR_FORMAT),
             down: pipeline("post down", "fs_down", HDR_FORMAT),
             up: pipeline("post up", "fs_up", HDR_FORMAT),
-            composite_ldr: pipeline("post composite", "fs_composite", output_format),
-            composite_hdr: pipeline("post composite hdr", "fs_composite", HDR_FORMAT),
+            composite: Composite {
+                ldr: pipeline("post composite", "fs_composite", output_format),
+                hdr: pipeline("post composite hdr", "fs_composite", HDR_FORMAT),
+            },
+            no_bloom: metal_post(cfg!(target_os = "macos"), ctx.adapter_info().backend).then(
+                || Composite {
+                    ldr: pipeline("post no bloom", "fs_no_bloom", output_format),
+                    hdr: pipeline("post no bloom hdr", "fs_no_bloom", HDR_FORMAT),
+                },
+            ),
             targets: make_targets(
                 device,
                 width,
@@ -807,10 +837,13 @@ impl PostChain {
             &t.up[0].view
         };
         let g = self.bind(&t.scene.view, finest);
-        let (pipeline, target) = if hdr_out {
-            (&self.composite_hdr, &t.hdr.view)
+        let pipeline = self
+            .composite
+            .select(self.no_bloom.as_ref(), bloom_on, hdr_out);
+        let target = if hdr_out {
+            &t.hdr.view
         } else {
-            (&self.composite_ldr, output.unwrap_or(&t.ldr.view))
+            output.unwrap_or(&t.ldr.view)
         };
         self.pass(encoder, "post composite", pipeline, &g, target);
     }
@@ -897,6 +930,32 @@ mod tests {
             .unwrap();
         naga::back::msl::write_string(&module, &info, &Default::default(), &Default::default())
             .unwrap();
+    }
+
+    // SPEC 5.2, REQ-VIS-005. Changing quality must not latch a composite.
+    #[test]
+    fn metal_composite_tracks_bloom_and_output() {
+        use wgpu::Backend::{Metal, Vulkan};
+        let normal = Composite { ldr: 1, hdr: 2 };
+        for (macos, backend, specialized) in [
+            (true, Metal, true),
+            (false, Metal, false),
+            (true, Vulkan, false),
+        ] {
+            let plain = metal_post(macos, backend).then_some(Composite { ldr: 3, hdr: 4 });
+            for bloom in [false, true, false] {
+                let offset = if specialized && !bloom { 2 } else { 0 };
+                assert_eq!(*normal.select(plain.as_ref(), bloom, false), 1 + offset);
+                assert_eq!(*normal.select(plain.as_ref(), bloom, true), 2 + offset);
+            }
+        }
+        let module = naga::front::wgsl::parse_str(METAL_POST_SOURCE).unwrap();
+        assert!(
+            module
+                .entry_points
+                .iter()
+                .any(|e| e.name == "fs_no_bloom" && e.stage == naga::ShaderStage::Fragment)
+        );
     }
 
     // SPEC 5.2. Check both kernel footprints against the mirror boundary,
