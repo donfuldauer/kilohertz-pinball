@@ -19107,6 +19107,23 @@ remained in flight, then bounced on the main playfield by tick 38710.
 The new tests vary both velocity components and check the boundaries
 and direction of the transfer.
 
+The release simulation of bundle `49957151c4c853b5` used seed 1, one
+worker per skill, 1,000 games per skill and a 1,200,000-tick limit.
+All 3,000 games ended naturally, with 12,851 balls over 233,993,277
+ticks. The longest game lasted 251.546 s. Each skill reached all 22
+switches, five shots and five modes with zero findings. These shared
+host runs checked gameplay only and disabled the tick-time budget.
+
+| Skill | Median game | Median score |
+|---|---:|---:|
+| Novice | 61.150 s | 70,260 |
+| Standard | 74.144 s | 97,000 |
+| Expert | 83.641 s | 117,580 |
+
+The runs included all 73 Novice and 159 Standard games that had lost
+a ball before the receiver was added. The 20 Standard recordings at
+indices 0, 50, …, 950 reproduced their final hashes and scores.
+
 **Alternatives.** A tall outlane divider trapped a pair against the
 sling. Bending the right return changed the approach angle to the Banana.
 Moving the whole sling keeps that angle and its existing rubber force.
