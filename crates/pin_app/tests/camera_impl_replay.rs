@@ -568,7 +568,16 @@ fn check_preset(
                     Some(reason) => {
                         match reason {
                             Exempt::Identity => n_identity += 1,
-                            Exempt::Fast => n_fast += 1,
+                            Exempt::Fast => {
+                                n_fast += 1;
+                                // On these shipped replays even a rapid launch
+                                // after a handoff must stay smooth in Flipper Zone.
+                                if p == CameraPreset::FlipperZone && sh > SHIFT_LIMIT {
+                                    failures.push(format!(
+                                        "{name} aspect={aspect}: fast Flipper Zone shift {sh} (tick {tick})"
+                                    ));
+                                }
+                            }
                         }
                         run += 1;
                         max_run = max_run.max(run);
@@ -669,16 +678,9 @@ fn check_preset(
 /// 0 exempt frames on every view).
 const MAX_EXEMPT_GREYBOX: u32 = 0;
 
-/// Most exempt frames per preset and aspect on Apex Circuit: 3, the
-/// measured count of the views that see the most (Flipper Zone and Follow
-/// Wide at 16:9: the Identity re-targets at ticks 10626, 34501 and 54021;
-/// Follow Close sees one, 54021 at 16:9 and 40227 at 9:16; Flipper Zone
-/// and Follow Wide at 9:16 none) in the deterministic (R3) recording, with
-/// no margin. Tightened from 4 (one view seeing all four distinct
-/// re-targets) after the rig's per-tick budget (#456) and re-measured
-/// (DECISIONS.md "#118 KP-037 — Camera rig re-target absorbed from
-/// #456"). The Identity frames stay exempt where the hard guarantee wins:
-/// the new lowest ball is outside the previous camera's kept area.
+/// Keep the three-frame ceiling established by #456. The newer stream
+/// includes a handoff from a draining ball to a fast launch on the other
+/// side, which must also meet the Flipper Zone shift check above.
 const MAX_EXEMPT_APEX_CIRCUIT: u32 = 3;
 
 /// Most exempt frames per preset and aspect on Sky Deck: 0 (measured: 0
