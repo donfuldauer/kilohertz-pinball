@@ -91,7 +91,7 @@ With a release archive, extract `kilohertz-web-<version>.zip` and run
 `node serve.cjs dist 8790` in the extracted directory on any OS with Node 22.
 Open [the local player](http://127.0.0.1:8790/) and press **Start game**.
 Use **Shift** on either side to flip, **Space** to launch, **V/B** to switch
-camera, **A** for Action and **M** for the menu. Choose among nine tables.
+camera, **A** for Action and **M** for the menu. Choose among eight games.
 
 | Table | What to try |
 | --- | --- |
@@ -103,11 +103,12 @@ camera, **A** for Action and **M** for the menu. Choose among nine tables.
 | Sky Deck | Press Action to open the bridge, then shoot the left ramp to the upper flipper. |
 | Feature Lab | Play the vertical game in the backbox. |
 | Deep Current | Open the dive gate with Action and play the lower field through the window. |
-| Grey Box | Use this diagnostic table to check basic shots and controls. |
 
 Together the games cover six generations, from a pin field without bats to
 a modern LCD machine. The eight games include both Lua and Wasm rules.
-Grey Box uses Lua. To play a
+For a stripped-down Lua fixture, open **Diagnostics → Grey Box** in the browser
+menu or start the desktop player with `--table tables/greybox.pinbundle` from
+the installation folder. To play a
 [custom table](docs/AUTHORING.md#bundles), choose **Load bundle** or drop one
 `.pinbundle` or ZIP file onto the page. The browser accepts up to 32 MiB per
 archive. Only settings and the last built-in table selection persist on the device.

@@ -1159,7 +1159,9 @@ Appendix F the table-design and visual rules these requirements point to.
   short bats, chimes and rolling electromechanical score reels, Solar Relay demonstrates
   early electronic tones and seven-segment scoring, and Night Post displays alphanumeric
   instructions and awards. Apex Circuit demonstrates DMD play and Sky Deck demonstrates
-  a modern LCD. Keep Feature Lab and the Grey Box fixture available. Each era must be
+  a modern LCD. Keep Feature Lab in the eight-game catalog. Retain Grey Box for
+  diagnostics outside the game list. Verify camera visibility on populated
+  playfields as well as the isolated fixture. Each era must be
   recognizable from its layout, physical controls, scoring, display, sound, cabinet, glass
   and instruction and price cards. Verify real launch, player influence, scoring, natural
   drain, game over and restart from each packaged table. For a pre-flipper machine test

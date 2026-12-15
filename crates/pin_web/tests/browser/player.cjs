@@ -209,9 +209,15 @@ async function catalog(page,mode) {
     ['solar_relay','Solar Relay'],['night_post','Night Post'],
     ['greybox','Grey Box'],['deep_current','Deep Current'],
   ];
+  assert.equal(await page.locator('#tables [data-table]').count(),8);
+  assert.equal(await page.locator('#tables [data-table="greybox"]').count(),0);
   for(const [name,title] of entries) {
     await page.click('#menu');
     const button=page.locator('[data-table="'+name+'"]');
+    if(name==='greybox') {
+      assert.equal(await button.isVisible(),false);
+      await page.click('#diagnostics summary');
+    }
     assert.ok((await button.textContent()).startsWith(title),name);
     // The first rendered scene must precede any playing time. Observe
     // every animation turn, including while Playwright waits for click().
