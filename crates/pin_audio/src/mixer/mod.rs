@@ -33,9 +33,15 @@
 //!   the output uses `d(k)` and [`Mixer::duck_level`] after `k` frames reads
 //!   `d(k)` — and release mirrors it. `d` is kept in `f64`. A ramp of 0 ms
 //!   (or a non-positive one) jumps in one step.
-//! * **Mix.** `out[ch] = clip(master · (Σ_music s·gain·d + Σ_callout s·gain +
+//! * **Sample mix.** `out[ch] = clip(master · (Σ_music s·gain·d + Σ_callout s·gain +
 //!   Σ_sfx s·gain·d))` per channel; channels are independent; no voices ⇒
-//!   exact silence.
+//!   exact silence in the sample mix.
+//! * **Mechanical layer.** A separate ring of up to 256 compact
+//!   [cues](crate::mechanics::Cue) drives eight impact slots and one rolling
+//!   contact. They cannot take over sample voices. Zero SFX slots mutes them.
+//!   Before master gain, the layer uses SFX ducking and only the remaining
+//!   headroom per channel. In SSF it stays on the stereo front pair, separate
+//!   from the exciters.
 //! * **Clipping.** The master stage hard-clips to `[−1, 1]` (NaN → 0). Hard
 //!   clipping was chosen over a soft limiter because it is exact and
 //!   stateless (mixing tests see the plain sum below full scale) and costs

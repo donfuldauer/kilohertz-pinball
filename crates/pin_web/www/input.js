@@ -30,6 +30,24 @@ export function cabinetControl(name,hasBats) {
   return name;
 }
 
+// Only shipped tables have a trusted id. Custom bundles may use any staging.
+export function sideGuide(id,hasBats,profile) {
+  const sides=profile?'C / 5':'Left / Right Shift';
+  if(!hasBats)return sides+' nudge · Tap either side of the pin-board to steer';
+  const flip=sides+' flip';
+  switch(id) {
+    case 'apex_circuit': return flip+' · The left button moves both left flippers';
+    case 'sky_deck': return flip+' · The right button moves both right flippers';
+    case 'feature_lab': return flip+' · Left Ctrl flips the backbox bat';
+    case 'greybox': return flip+' · Left Ctrl flips the upper bat';
+    case 'deep_current': return flip+' on both levels';
+    case 'bell_garden':
+    case 'solar_relay':
+    case 'night_post': return flip;
+    default: return flip+' · '+(profile?'Left Ctrl / A':'Left / Right Ctrl')+' for separately wired upper flippers';
+  }
+}
+
 // Release a switch only when the last physical source lets go.
 export function switches(deliver) {
   const held = new Map();
@@ -65,12 +83,24 @@ export function inputs(options) {
   });
   function key(e) {
     const down=e.type==='keydown';
-    if (!down) edge('key'+e.code,null,false,e.timeStamp);
+    if (!down) {
+      edge('key'+e.code,null,false,e.timeStamp);
+      edge('pad:'+e.code,null,false,e.timeStamp);
+    }
     if (e.isComposing || document.querySelector('dialog[open]')) return;
     if (ui('key',e,down)) return;
     if (e.metaKey || (e.ctrlKey && !e.code.startsWith('Control'))) return;
+    // Cabinet pads are momentary switches. Ordinary UI buttons still
+    // receive their native keyboard click, including on the numeric keypad.
+    if (e.target instanceof HTMLButtonElement && ['Enter','NumpadEnter','Space'].includes(e.code)) {
+      const pad=e.target.dataset.pad;
+      if (!pad || !playing()) return;
+      e.preventDefault();
+      if (down && !e.repeat) edge('pad:'+e.code,pad,true,e.timeStamp);
+      return;
+    }
     const name = ({KeyV:'next',KeyB:'previous',KeyM:'menu'})[e.code] || profiles[config.profile][HID[e.code]];
-    if (!name || (e.target instanceof HTMLButtonElement && ['Enter','Space'].includes(e.code))) return;
+    if (!name) return;
     e.preventDefault();
     if (down && !e.repeat) edge('key'+e.code,name,true,e.timeStamp);
   }
@@ -79,6 +109,9 @@ export function inputs(options) {
   window.addEventListener('blur',e=>{ clear(e.timeStamp); ui('focus',e,false); });
   window.addEventListener('focus',e=>ui('focus',e,true));
   const stage=document.getElementById('stage');
+  stage.addEventListener('focusout',e=>{
+    if (e.target.dataset.pad) clear(e.timeStamp,'pad:');
+  });
   stage.addEventListener('pointerdown',e=>{
     if (ui('pointer',e,true)) return;
     const pad=e.target.closest('[data-pad]');

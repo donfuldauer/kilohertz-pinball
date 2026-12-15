@@ -16,11 +16,12 @@
 //!   frame ([`OverlayFrame`]) onto a given texture view, loading (not
 //!   clearing) what is already there, so it composites over the rendered
 //!   playfield;
-//! * [`paint_offscreen`]: paints a frame over a solid background into an
+//! * Native `paint_offscreen`: paints a frame over a solid background into an
 //!   offscreen texture and reads it back (tests).
 //!
 //! The painter runs on the render thread (it owns wgpu, PLAN §2.2).
 
+#[cfg(not(target_arch = "wasm32"))]
 use crate::gpu::{GpuContext, GpuError};
 pub use egui;
 pub use egui_wgpu;
@@ -345,6 +346,7 @@ impl Drop for OverlayPainter {
 /// Uses a fresh [`OverlayPainter`], so it only suits the *first* frame of
 /// an `egui::Context` (later frames do not resend the font atlas); paint a
 /// sequence of frames with [`paint_offscreen_with`] and one painter.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn paint_offscreen(
     ctx: &GpuContext,
     width: u32,
@@ -356,7 +358,7 @@ pub fn paint_offscreen(
     paint_offscreen_with(ctx, &mut painter, width, height, background, frame)
 }
 
-/// [`paint_offscreen`] with a caller-kept `painter` (of format
+/// `paint_offscreen` with a caller-kept `painter` (of format
 /// `Rgba8Unorm`), which holds the textures of earlier frames: use the same
 /// painter for every frame of one `egui::Context`.
 ///
@@ -366,6 +368,7 @@ pub fn paint_offscreen(
 /// paint of the same context still has e.g. the font atlas. After a refusal
 /// for the painter's format, move them to an `Rgba8Unorm` painter with
 /// [`OverlayPainter::take_deferred`] and [`OverlayPainter::defer`].
+#[cfg(not(target_arch = "wasm32"))]
 pub fn paint_offscreen_with(
     ctx: &GpuContext,
     painter: &mut OverlayPainter,
@@ -444,6 +447,7 @@ pub fn paint_offscreen_with(
 
 /// Submits `encoder` after copying the RGBA8 `texture` into a buffer, and
 /// returns its pixels tightly packed.
+#[cfg(not(target_arch = "wasm32"))]
 fn read_rgba8(
     ctx: &GpuContext,
     mut encoder: wgpu::CommandEncoder,

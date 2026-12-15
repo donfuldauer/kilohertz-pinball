@@ -1,14 +1,18 @@
 //! DMD mode: dot frames composed from scenes on the CPU, drawn as a
 //! procedural dot grid on the GPU.
 
+#[cfg(not(target_arch = "wasm32"))]
+use super::RgbaImage;
 use super::fonts::DisplayFonts;
-use super::quad::{
-    OUTPUT_WGSL, UniformPool, load_pass, render_offscreen, scissor, upload_rgba8, write_rgba8,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use super::quad::render_offscreen;
+use super::quad::{OUTPUT_WGSL, UniformPool, load_pass, scissor, upload_rgba8, write_rgba8};
 use super::scene::{Align, FontChoice, LayerKind, Scene, VAlign};
 use super::score::{PersistValues, ScoreState, expand_text_with, score_view_layout};
-use super::{DisplayError, ImageSet, RgbaImage};
-use crate::gpu::{GpuContext, GpuError};
+use super::{DisplayError, ImageSet};
+use crate::gpu::GpuContext;
+#[cfg(not(target_arch = "wasm32"))]
+use crate::gpu::GpuError;
 use crate::topology::Rect;
 use pin_assetgen::fonts::{BitmapFont, GLYPH_SPACING, render_text};
 use pin_core::schema::backglass::DmdColor;
@@ -431,6 +435,14 @@ impl DmdFrame {
             };
             match &layer.kind {
                 LayerKind::Text(t) => {
+                    // A minimum-scale glyph can still exceed the requested
+                    // width. Clip the final raster to the anchored layer.
+                    let [l, _, r, _] = box_px(layer.w * fw, 0.0);
+                    let (x0, _, x1, _) = c.cells([l, 0.0, r, fh]);
+                    if x0 >= x1 {
+                        continue;
+                    }
+                    c.set_clip([x0, 0, x1, i64::from(h)]);
                     let text = expand_text_with(t, scores, persist);
                     c.text(
                         &text,
@@ -444,6 +456,7 @@ impl DmdFrame {
                         (fw * layer.w.min(1.0)).round() as u32,
                         fonts,
                     );
+                    c.clip = full;
                 }
                 LayerKind::Rect => {
                     let (x0, y0, x1, y1) = c.cells(box_px(layer.w * fw, layer.h * fh));
@@ -835,6 +848,7 @@ impl DmdRenderer {
 
 /// Renders `frame` on a `spec` DMD filling a `width × height` image
 /// (`Rgba8Unorm`, viewport = whole image) and reads it back.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_dmd_to_image(
     ctx: &GpuContext,
     spec: DmdSpec,

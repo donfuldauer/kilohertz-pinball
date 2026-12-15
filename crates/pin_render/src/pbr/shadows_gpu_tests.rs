@@ -813,3 +813,45 @@ fn req_vis_004_visual_checklist_ball_on_playfield() {
     assert!(s_on < 0.6 * s_off, "{s_on} vs {s_off}");
     assert!((f_on - f_off).abs() <= 0.01 * f_off, "{f_on} vs {f_off}");
 }
+
+#[test]
+fn review497_half_strength_is_midway_for_cabinet_lighting() {
+    let Some(ctx) = gpu("review497_half_strength") else {
+        return;
+    };
+    let mut r = PbrRenderer::new(ctx, BALL_W, BALL_H).unwrap();
+    r.set_cabinet_lighting(true);
+    let floor = r.upload_mesh(&MeshGeometry::quad(1.0)).unwrap();
+    let cam = ball_camera();
+    let draws = [opaque(floor, IDENTITY)];
+    let s = ShadowSphere {
+        center: [0., 0., R],
+        radius: R,
+    };
+    let mut spheres = vec![ShadowSphere { radius: 0., ..s }; super::MAX_SHADOW_SPHERES];
+    spheres.push(s);
+    r.set_contact_spheres(&spheres);
+    assert_eq!(r.contact_spheres(), &[s]);
+    let lights = [super::PointLight::new([0., 0., 0.25], [1.; 3], 0.5, 0.6)];
+    let [x, y] = project(&cam, BALL_W, BALL_H, [0.; 3]).map(|v| v as u32);
+    for direct in [false, true] {
+        let mut f = black_frame(&cam, &draws);
+        if direct {
+            f.lights = &lights;
+        } else {
+            f.environment = Environment::STUDIO;
+        }
+        let [off, half, full] = [0.0, 0.5, 1.0].map(|contact_strength| {
+            r.set_shadow_settings(ShadowSettings {
+                contact_strength,
+                ..enabled(ShadowFilter::Hard, 512)
+            });
+            lum(r.render_to_image(ctx, &f).unwrap().at(x, y))
+        });
+        assert!(off > 0.01 && full < off * 0.1);
+        assert!(
+            (half - 0.5 * (off + full)).abs() < 0.005 * off,
+            "{off} {half} {full}"
+        );
+    }
+}

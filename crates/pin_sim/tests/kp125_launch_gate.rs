@@ -35,7 +35,7 @@ fn lua_bundle() -> &'static Path {
     static DIR: OnceLock<PathBuf> = OnceLock::new();
     DIR.get_or_init(|| {
         let d = support::scratch("kp125_lua");
-        pin_tablegen::backbox::build_from(&feature_lab_src(), &d)
+        pin_tablegen::backbox::build_from_hd(&feature_lab_src(), &d)
             .unwrap_or_else(|e| panic!("build Feature Lab: {e}"));
         d
     })

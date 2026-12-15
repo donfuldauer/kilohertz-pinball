@@ -10,6 +10,7 @@ use crate::input::pulse::Nudges;
 use crate::renderer::BrowserRenderer;
 use crate::ui::{Menu, SoundBank};
 use arrayvec::ArrayVec;
+use pin_app::mechanical_audio::Pickup;
 use pin_assets::Vfs;
 use pin_core::{FrameStateSnapshot, InputEvent, SimStep, SoundId};
 use pin_sim::{SimConfig, Simulation};
@@ -26,9 +27,43 @@ fn err(e: impl std::fmt::Display) -> JsValue {
     JsValue::from_str(&e.to_string())
 }
 
+// Keep contact transients in tick order. Rolling is a control, not a
+// one-shot: only the most recent update (including a stop) is useful when
+// the browser catches up multiple ticks before delivering the next quantum.
+#[derive(Default)]
+struct Mechanics {
+    roll: Option<[u8; 4]>,
+    impacts: ArrayVec<[u8; 4], 255>,
+}
+
+impl Mechanics {
+    fn observe(&mut self, pickup: &mut Pickup, sim: &Simulation) {
+        pickup.observe(sim, |cue| {
+            if cue.0[0] == 0 {
+                self.roll = Some(cue.0);
+            } else {
+                let _ = self.impacts.try_push(cue.0);
+            }
+        });
+    }
+
+    fn take(&mut self) -> Vec<u8> {
+        let mut packet =
+            Vec::with_capacity(4 * (self.impacts.len() + usize::from(self.roll.is_some())));
+        if let Some(roll) = self.roll.take() {
+            packet.extend_from_slice(&roll);
+        }
+        packet.extend_from_slice(self.impacts.as_slice().as_flattened());
+        self.impacts.clear();
+        packet
+    }
+}
+
 // Preserve the per-tick sound commands even when many ticks precede one draw.
 struct Ticks<'a> {
     sim: &'a mut Simulation,
+    pickup: &'a mut Pickup,
+    mechanics: &'a mut Mechanics,
     nudges: &'a mut Nudges,
     tracks: &'a mut Tracks,
     sounds: ArrayVec<(SoundId, f32), 1024>,
@@ -42,6 +77,7 @@ impl SimStep for Ticks<'_> {
         self.sim
             .step_1ms(tick, self.nudges.route(tick, inputs), out);
         let tick = self.sim.tick();
+        self.mechanics.observe(self.pickup, self.sim);
         self.tracks.tick(tick, self.sim.display_scenes());
         for &(player, score) in self.sim.score_reports() {
             let _ = self.scores.try_push((player, score, tick));
@@ -64,6 +100,8 @@ impl SimStep for Ticks<'_> {
 
 struct Table {
     engine: Engine,
+    pickup: Pickup,
+    mechanics: Mechanics,
     tracks: Tracks,
     initial: Vec<f32>,
     timing: FrameLoop,
@@ -130,13 +168,15 @@ impl BrowserGame {
             }
         }
         let engine = Engine::from_vfs(&vfs, SimConfig::default()).map_err(err)?;
-        let title = pin_assets::load_table(&vfs)
-            .map_err(err)?
-            .manifest
-            .meta
-            .name;
+        let manifest = pin_assets::load_table(&vfs).map_err(err)?.manifest;
+        let mut pickup = Pickup::new(&manifest);
+        let title = manifest.meta.name;
         let timing = FrameLoop::live_cabinet(now()).map_err(err)?;
         let mut tracks = Tracks::new(self.renderer.load(&vfs).map_err(err)?);
+        if let Some(visuals) = self.renderer.visuals() {
+            let (lo, hi) = visuals.plan_bounds();
+            pickup = pickup.with_bounds(lo[0], hi[0]);
+        }
         let sim = engine.sim();
         tracks.tick(sim.tick(), sim.display_scenes());
         let initial = sim
@@ -147,6 +187,8 @@ impl BrowserGame {
         display_tick(&mut self.renderer, sim);
         self.table = Some(Table {
             engine,
+            pickup,
+            mechanics: Mechanics::default(),
             tracks,
             initial,
             timing,
@@ -183,6 +225,7 @@ impl BrowserGame {
         if let Some(t) = &mut self.table {
             if !visible {
                 t.nudges.cancel();
+                t.mechanics = Mechanics::default();
             }
             t.timing.set_visible(visible, time);
         }
@@ -200,10 +243,15 @@ impl BrowserGame {
         let Some(t) = &mut self.table else {
             return Ok(false);
         };
+        // Discard any cues left over while the audio context was muted.
+        t.mechanics.roll = None;
+        t.mechanics.impacts.clear();
         t.tracks.begin_frame();
         let mut ticks = Ticks {
             tracks: &mut t.tracks,
             sim: t.engine.sim_mut(),
+            pickup: &mut t.pickup,
+            mechanics: &mut t.mechanics,
             nudges: &mut t.nudges,
             sounds: ArrayVec::new(),
             scores: ArrayVec::new(),
@@ -318,6 +366,14 @@ impl BrowserGame {
         self.table
             .as_ref()
             .map(|t| t.tracks.packet(t.engine.sim().tick(), resume))
+            .unwrap_or_default()
+    }
+
+    /// Drain one batch of packed mechanical cues. Draw retries never play them twice.
+    pub fn mechanics(&mut self) -> Vec<u8> {
+        self.table
+            .as_mut()
+            .map(|t| t.mechanics.take())
             .unwrap_or_default()
     }
 

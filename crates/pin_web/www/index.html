@@ -60,7 +60,6 @@
       <button data-table="bell_garden">Bell Garden<span>Electromechanical</span></button>
       <button data-table="solar_relay">Solar Relay<span>Early solid state</span></button>
       <button data-table="night_post">Night Post<span>Alphanumeric</span></button>
-      <button data-table="greybox">Grey Box<span>Test fixture</span></button>
       <button id="open">Load bundle…</button>
       <small>Choose or drop a local table file up to 32 MiB. It stays on this device.</small>
     </fieldset>
@@ -76,6 +75,11 @@
       <details id="padmap"><summary>Map gamepad buttons</summary><div id="mappings"></div></details>
       <small id="keys"></small>
     </fieldset>
+    <details id="diagnostics">
+      <summary>Diagnostics</summary>
+      <button data-table="greybox">Grey Box</button>
+      <small>Plain test fixture for checking controls and ball paths.</small>
+    </details>
     <div class="dialog-footer"><button id="newgame">Restart table</button><button id="resume">Resume</button></div>
   </dialog>
   <dialog id="reader" aria-labelledby="cards-title">

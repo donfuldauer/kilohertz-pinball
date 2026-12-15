@@ -1,9 +1,9 @@
 //! LCD mode: a 16:9 compositor of rectangles, sprites and vector text.
 
 use super::fonts::DisplayFonts;
-use super::quad::{
-    QuadDraw, QuadInstance, QuadRenderer, STROKE_HALF_WIDTH, WHITE, glyph_slot, render_offscreen,
-};
+#[cfg(not(target_arch = "wasm32"))]
+use super::quad::render_offscreen;
+use super::quad::{QuadDraw, QuadInstance, QuadRenderer, STROKE_HALF_WIDTH, WHITE, glyph_slot};
 use super::routing::fit_aspect;
 use super::scene::{LayerKind, Scene};
 use super::score::{PersistValues, ScoreState, expand_text_with, score_view_layout};
@@ -565,6 +565,7 @@ impl LcdRenderer {
 /// Renders `list` on a `spec` LCD filling a `width × height` image
 /// (`Rgba8Unorm`, viewport = whole image) and reads it back. `images`
 /// supplies the image items; an invalid or oversized one is an error.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_lcd_to_image(
     ctx: &GpuContext,
     spec: LcdSpec,

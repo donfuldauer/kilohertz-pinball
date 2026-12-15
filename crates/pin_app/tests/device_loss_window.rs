@@ -128,6 +128,7 @@ fn source_as(
     let mut viewports = ArrayVec::new();
     viewports.push((role, Rect::new(0, 0, lw, lh)));
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the keeper destroys the window only after the last guard

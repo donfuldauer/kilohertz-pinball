@@ -8,9 +8,10 @@ impl Print {
         img: &mut Image,
         meta: &TableMeta,
         layout: &pin_core::LayoutManifest,
+        density: u32,
     ) {
         let mut p = Plate {
-            img: Image::new(512, 1070, ColorType::Rgb),
+            img: Image::new(512 * density, 1070 * density, ColorType::Rgb),
             pal: self.inks(meta),
         };
         if let Print::Historical(era) = self {
@@ -335,8 +336,15 @@ impl Plate {
         self.line(WHITE, 5, &[(235, 531), (235, 554)]);
         self.line(spot, 7, &[(244, 619), (244, 702)]);
         for y in 0..5 {
-            self.img
-                .chevron(244, 776 + y * 25, 45 - y * 6, 4, light, 255);
+            let d = self.density();
+            self.img.chevron(
+                244 * d,
+                (776 + y * 25) * d,
+                (45 - y * 6) * d,
+                4 * d,
+                light,
+                255,
+            );
         }
     }
 

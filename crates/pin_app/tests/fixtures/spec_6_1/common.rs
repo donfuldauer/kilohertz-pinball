@@ -13,7 +13,7 @@
 #![allow(dead_code)]
 
 use pin_app::orchestrator::{ValidatedTable, load_checked, validate_table};
-use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_assets::{LoadedTable, SwitchSi};
 use pin_core::input::{CabinetInput, InputEvent};
 use pin_core::schema::LayoutManifest;
@@ -128,7 +128,7 @@ pub fn build_fallback(out: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out).expect("placeholder kit");
 }
 
 /// Outcome of the documented build script in this process.

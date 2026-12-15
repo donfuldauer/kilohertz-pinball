@@ -34,6 +34,7 @@
 #include "lprefix.h"
 
 #include <float.h>
+#include <limits.h>
 #include <locale.h>
 #include <math.h>
 #include <string.h>
@@ -54,9 +55,12 @@ lua_Number khz_strx2number (const char *s, char **endptr) {
   const char *p = s;
   int neg = 0, any = 0, dot = 0, sticky = 0;
   unsigned long long m = 0;  /* significant bits read (< 2^61) */
-  long e = 0;  /* binary exponent of the last digit of 'm' */
+  /* Keep mantissa shifts wide even on targets with 32-bit long. Leave
+     room for the last decimal step and the addition below. */
+  const long long shiftmax = LLONG_MAX / 16;
+  long long e = 0;  /* binary exponent of the last digit of 'm' */
   int nb, keep, drop;
-  long top;
+  long long top;
   while (lisspace(cast_uchar(*p))) p++;
   if (*p == '-') { neg = 1; p++; }
   else if (*p == '+') p++;
@@ -77,11 +81,11 @@ lua_Number khz_strx2number (const char *s, char **endptr) {
     any = 1;
     if (m < (1ULL << 57)) {
       m = m * 16 + (unsigned)d;
-      if (dot) e -= 4;
+      if (dot && e > -shiftmax) e -= 4;
     }
     else {  /* beyond 57 bits: only whether anything is nonzero matters */
       sticky |= (d != 0);
-      if (!dot) e += 4;
+      if (!dot && e < shiftmax) e += 4;
     }
   }
   if (!any) {  /* "0x" with no digit: no hexadecimal conversion */
@@ -91,12 +95,17 @@ lua_Number khz_strx2number (const char *s, char **endptr) {
   if (*p == 'p' || *p == 'P') {  /* optional binary exponent */
     const char *q = p + 1;
     int eneg = 0;
-    long x = 0;
+    /* A long mantissa may cancel either sign of exponent. Once x
+       exceeds the whole shift by two binary64 exponent ranges, even
+       cancellation plus all 61 mantissa bits cannot affect the result.
+       Keep consuming digits so the end pointer is still exact. */
+    const long long limit = (e < 0 ? -e : e) + 2 * DBL_MAX_EXP;
+    long long x = 0;
     if (*q == '-') { eneg = 1; q++; }
     else if (*q == '+') q++;
     if (lisdigit(cast_uchar(*q))) {
       while (lisdigit(cast_uchar(*q))) {
-        if (x < 100000) x = x * 10 + (*q - '0');  /* saturate */
+        if (x < limit) x = x * 10 + (*q - '0');
         q++;
       }
       e += eneg ? -x : x;

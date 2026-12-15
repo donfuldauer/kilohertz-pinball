@@ -1,15 +1,18 @@
 //! Opt-in Standard-camera swapchain benchmark. See scripts/windows_gpu.
 //! Replays identical snapshots at every preset. No sim or disk IO in the timed loop.
 
+mod controls;
 #[path = "../sky_deck_support/mod.rs"]
 mod sky_deck_support;
 mod timing;
+
+use controls::inputs;
 
 use pin_app::orchestrator::{
     CameraPreset, CameraRig, DisplayCommand, MachineFrame, TableRenderOptions, TableRenderer,
     TableVisuals, load_checked, validate_table,
 };
-use pin_core::{CabinetInput, FrameStateSnapshot, InputEvent, SimStep, TICK_NS};
+use pin_core::{FrameStateSnapshot, SimStep};
 use pin_render::gpu::{self, GpuContext, GpuOptions, wgpu};
 use pin_render::post::RenderQuality;
 use pin_sim::SimConfig;
@@ -26,33 +29,6 @@ struct Clip {
     hash: u64,
     warm: usize,
     capture: usize,
-}
-
-// Same deterministic Sky Deck input train as spec_7_1_soak.
-fn inputs(t: u64, out: &mut Vec<InputEvent>) {
-    out.clear();
-    let mut push = |button, down| out.push(InputEvent::button(t * TICK_NS, button, down));
-    if t == 10 || t == 40 {
-        push(CabinetInput::Start, t == 10);
-    }
-    if matches!(t % 2500, 1600 | 1630) {
-        push(CabinetInput::Launch, t % 2500 == 1600);
-    }
-    for (i, button) in [
-        CabinetInput::LeftFlipper,
-        CabinetInput::RightFlipper,
-        CabinetInput::LeftUpper,
-        CabinetInput::RightUpper,
-        CabinetInput::Action,
-    ]
-    .into_iter()
-    .enumerate()
-    {
-        let on = (i as u64 + 1) * (319 / 8);
-        if t % 319 == on || t % 319 == on + 38 {
-            push(button, t % 319 == on);
-        }
-    }
 }
 
 fn clip(hz: usize, smoke: bool) -> Clip {

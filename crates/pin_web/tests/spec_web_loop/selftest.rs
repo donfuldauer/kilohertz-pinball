@@ -55,8 +55,8 @@ fn req_web_009_expected_constants_equal_golden() {
     let (tick, state, ext, _queue) = golden_last();
     assert_eq!(FIXTURE_TICKS, 10_000);
     assert_eq!(tick, FIXTURE_TICKS);
-    assert_eq!(EXPECTED_STATE_HASH, 0x89a8_1689_681d_f122);
-    assert_eq!(EXPECTED_EXT_HASH, 0x151e_a322_d6b0_e008);
+    assert_eq!(EXPECTED_STATE_HASH, 0x80d1_13cd_80dd_bf48);
+    assert_eq!(EXPECTED_EXT_HASH, 0x7270_8bc1_bf6e_dad8);
     assert_eq!((EXPECTED_STATE_HASH, EXPECTED_EXT_HASH), (state, ext));
 }
 

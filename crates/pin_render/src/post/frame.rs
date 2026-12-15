@@ -35,7 +35,7 @@ pub struct RenderedFrame {
     /// and tone mapping happen in the [`PostChain`]; anything that shows
     /// or encodes the frame (display, screenshots, 8-bit goldens) must go
     /// through the chain ([`ldr`](Self::ldr), or
-    /// [`PostChain::render_to_hdr`] for a linear composite). Use this field
+    /// `PostChain::render_to_hdr` for a linear composite). Use this field
     /// only for analytic radiance checks.
     pub hdr: HdrImage,
     /// Reflection budget counters after this frame.
@@ -187,6 +187,8 @@ impl FrameRenderer {
             &mut self.pbr,
             balls.iter().enumerate().map(|(i, ball)| (ball.draw, i)),
         );
+        // Main PBR encoding drains the tags into the per-draw uniforms.
+        let coverage = !self.pbr.motion_draws().is_empty();
         let binding = self.reflections.binding();
         self.pbr
             .encode_reflected(&mut encoder, frame, Some(&binding));
@@ -199,7 +201,6 @@ impl FrameRenderer {
             .encode(&mut encoder, self.pbr.hdr_view(), &post_frame, &out);
         // The uniforms now own the tags. Standalone draws via pbr_mut()
         // and post_mut() must start with ordinary RGBA.
-        let coverage = !self.pbr.motion_draws().is_empty();
         self.post.set_motion_draws(&mut self.pbr, []);
         ctx.queue().submit([encoder.finish()]);
         Ok((self.reflections.stats(), coverage))
@@ -207,6 +208,7 @@ impl FrameRenderer {
 
     /// [`step`](Self::step), then reads back the display image and the
     /// PBR output.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render(
         &mut self,
         ctx: &GpuContext,

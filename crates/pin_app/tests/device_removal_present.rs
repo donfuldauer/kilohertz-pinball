@@ -136,6 +136,7 @@ fn rig(
     let mut viewports = ArrayVec::new();
     viewports.push((SurfaceRole::Playfield, Rect::new(0, 0, lw, lh)));
     let source = SurfaceSource {
+        original_plan: None,
         window: 0,
         viewports,
         // SAFETY: the keeper destroys the window only after the last guard.

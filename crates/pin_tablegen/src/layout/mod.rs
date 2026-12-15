@@ -1673,23 +1673,23 @@ mod art_tests {
         // fix: lamp colours, `gi_top_left` and the sling plastics moved).
         (
             "apex_circuit",
-            "ccd998e42d640d4a25b47c5d3696fa0f5369f56430ea52db10863a87f43dc6bc",
-            "6d1b13f8492bec7668616d29e9551f519a6f0d719386085b4067a990a9b8a351",
+            "371a45f14fce0e12c5f928818bcf3e1574e57db12ae5a86093f807f872379264",
+            "6fe520170de8ce8100af97144ee2a2cbab705571627e57295e24bfd59712cfa1",
         ),
         (
             "sky_deck",
-            "43a990d1b6eb3002e521b0e6615d182e2e8fc8a1ead72be41cacca8c059cae5b",
-            "d94cca260199148b78efa62614ebc601cf84d911889e3be3298852482e501a9b",
+            "6755d52260f899e9a9d0338ca3d90dcda63b199eea6ce79d555289e352e491d3",
+            "db25e4d7cdd4e49f0ad1148d4235bf30a237d0332159e79f1bc5ed1d71d9ce9e",
         ),
         (
             "greybox",
-            "3b5c4beaa5e563b6b17cf653b21cdd18cdd536ddf36ce1bac301fcd2a71d672e",
+            "e96d65f6e68f815627dca1d7d5be27cb131c8443ecf10ebac6d122ea90c7a0ff",
             "50d5e272ffc0922d31b114f46b18db0c0a7e809252e947523d8859cd736c4d0d",
         ),
         (
             "feature_lab",
-            "eb9c39d48b67a3bee5eef69bdd3ad78ff51326d7fcc89b182fae66f5bcb98917",
-            "19364ad95f7e94e791acdff77a8520ddcf3103de6d92a0ff2718a051f0ade365",
+            "c00cb61487820926d0d34744127f2b3fdc83847fb5e94803b96fb650aba2aa18",
+            "95eda848aaca3eff794a101539843396134a55e597fe18d73e316117c2af8517",
         ),
     ];
 

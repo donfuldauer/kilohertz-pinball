@@ -433,7 +433,7 @@ impl Plate {
         let blue = mix(key, dark, 135);
         self.sky(dark, blue, 384);
         for r in (32..210).step_by(26) {
-            self.img.circle(256, 232, r, 2, key, 128);
+            self.circle(256, 232, r, 2, key, 128);
         }
         for side in [0, 1] {
             let x = if side == 0 { 58 } else { 454 };

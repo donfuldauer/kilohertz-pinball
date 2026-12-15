@@ -12,6 +12,8 @@ name = "pin_assetgen"
 path = "src/main.rs"
 
 [dependencies]
+epaint_default_fonts.workspace = true
+skrifa = { version = "=0.44.0", default-features = false, features = ["std"] }
 pin_core.workspace = true
 hound.workspace = true
 libm.workspace = true

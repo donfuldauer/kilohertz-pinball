@@ -45,6 +45,8 @@ struct Slot {
     pending: Option<Request>,
     #[cfg(not(target_arch = "wasm32"))]
     latest: Option<Request>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pause: Option<WorkerPause>,
 }
 
 #[cfg(not(target_arch = "wasm32"))]
@@ -108,13 +110,18 @@ impl Cache {
         {
             // Even a hit supersedes queued work and any decode outside the lock.
             state.latest = Some(request.clone());
-            state.pending = None;
         }
         if let Some(hit) = state
             .current
             .as_ref()
             .filter(|s| s.request.matches(&request))
         {
+            // Returning to the displayed frame cancels both queued and
+            // in-flight seeks. Their results must never evict this hit.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                state.pending = None;
+            }
             return hit.frame.clone();
         }
         #[cfg(target_arch = "wasm32")]
@@ -165,14 +172,19 @@ fn decode_pair(
         {
             return;
         }
-        if state
+        let ready = state
             .next
             .as_ref()
-            .is_some_and(|s| s.request.matches(&request))
-        {
+            .is_some_and(|s| s.request.matches(&request));
+        if ready {
             state.current = state.next.take();
+            state.pending = None;
         } else {
+            #[cfg(test)]
+            let pause = state.pause.take();
             drop(guard);
+            #[cfg(test)]
+            let _completion = pause.map(WorkerPause::wait);
             let sample = decode(request.clone());
             let mut guard = slots.lock().expect("video slots");
             let state = &mut guard[slot];
@@ -180,6 +192,7 @@ fn decode_pair(
                 return;
             }
             state.current = Some(sample);
+            state.pending = None;
         }
     }
     revision.fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -191,6 +204,47 @@ fn decode_pair(
         if state.wants(&request) || state.wants(&sample.request) {
             state.next = Some(sample);
             revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+        }
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::sync::mpsc::{self, Receiver, Sender};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+struct WorkerPause {
+    started: Sender<()>,
+    resume: Receiver<()>,
+    finished: Sender<()>,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl WorkerPause {
+    fn wait(self) -> Sender<()> {
+        self.started.send(()).unwrap();
+        let _ = self.resume.recv();
+        // Dropping the sender signals completion, including a stale result.
+        self.finished
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl Cache {
+    /// Pause a cold miss after the worker picks it up but before decoding.
+    pub(super) fn pause_miss(&self, slot: usize) -> impl FnOnce(&mut dyn FnMut()) {
+        let (started, ready) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        self.slots.lock().unwrap()[slot].pause = Some(WorkerPause {
+            started,
+            resume,
+            finished,
+        });
+        move |during| {
+            ready.recv().unwrap();
+            during();
+            release.send(()).unwrap();
+            assert!(done.recv().is_err());
         }
     }
 }

@@ -149,8 +149,8 @@ material = "acrylic"
 # upper_right flipper and the drop-target bank are in table.toml. Its lower
 # edge (y 770) is the acrylic return funnel's mouth (transition
 # `deck_return`). #279 (REQ-VIS-006): its upper-left corner is cut from
-# (250, 1002) to (268, 1040), clear of the orbit-top ramp wall (walls[16],
-# to (262, 1034)), which it used to cover.
+# (250, 1002) to (268, 1040), clear of the crest of the orbit-top ramp (walls[16],
+# to (262, 1034)). The new descending return continues below the deck.
 [[decks]]
 layer = 1
 z = 65.0
@@ -183,8 +183,13 @@ material = "acrylic"
 
 # Ramp on the loop's lower rail at its right end (grey-box "a1-endless-table
 # — orbit top dead spot"): no flat ledge where a slow ball can stop.
+# The descending 35 mm guide carries slow rollovers and catches faster
+# corner rebounds under the 65 mm deck. Continue the lower edge to catch
+# slower glances off the shooter corner before they hit the right sling.
+# Leave 58 mm between its tip and the shooter divider at x 470:
+# two balls abreast must have room to split instead of wedging there.
 [[walls]]
-points = [[221.73027, 1024.4989], [262.0, 1034.0]]
+points = [[221.73027, 1024.4989], [262.0, 1034.0], [343.0, 929.0], [397.0, 829.0], [412.0, 801.0]]
 material = "wood"
 
 # End the orbit guard directly above the outlane divider. Keep a 32 mm
@@ -204,11 +209,11 @@ radius = 5.0
 rubber = true
 
 # A straight centre rebound can still strike the rubber post. The post
-# is one ball diameter below the resting tips (y 112) so a glancing
-# drain clears the bats instead of repeatedly returning to them.
+# sits 12 mm below the resting tips (y 112), close enough to return a
+# glancing ball to either bat while leaving both drain lanes open.
 [[posts]]
 # Offset 1 mm to deflect a straight centre drain instead of balancing it.
-position = [258.0, 85.0]
+position = [258.0, 100.0]
 radius = 5.0
 rubber = true
 
@@ -259,11 +264,11 @@ size = 16.0
 points = [[300.0, 1070.0], [258.67, 1065.96]]
 material = "wood"
 
-# The right sling rail ends opposite the orbit guard. Keep its tip below
-# the wider funnel so two balls approaching together cannot bridge the
-# converging guides. A forward orbit feeds the right inlane.
+# After the open relief above the right sling, collect the orbit in a
+# single-file entrance 31 mm wide against the shooter divider. The bend
+# follows the opposing orbit guard into the right inlane.
 [[walls]]
-points = [[409.0, 535.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
+points = [[439.0, 700.0], [423.0, 644.0], [397.0, 569.0], [397.0, 558.0], [409.0, 535.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"
 
 # Acrylic lip behind the orbit's outer steel guide. The rail still carries

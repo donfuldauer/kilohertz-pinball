@@ -294,7 +294,16 @@ fn vuk_spawn() -> (u8, [f32; 3]) {
 
 #[test]
 fn c_vuk_feeds_the_backbox_and_the_drain_returns_the_ball() {
-    big_stack(|| {
+    backbox_round_trip(true);
+}
+
+#[test]
+fn c_unassisted_backbox_return_cradles_on_the_banana_and_flips_free() {
+    backbox_round_trip(false);
+}
+
+fn backbox_round_trip(play_upper: bool) {
+    big_stack(move || {
         let mut sim = load();
         start_game(&mut sim);
         clear_table(&mut sim);
@@ -309,13 +318,33 @@ fn c_vuk_feeds_the_backbox_and_the_drain_returns_the_ball() {
             s.ball(h).is_some_and(|b| b.layer == 4)
         });
         assert!(on4, "the VUK put the ball on collision layer 4");
-        let left = 60_000 - (sim.tick() - t0);
+        if play_upper {
+            // Change the return path using only the backbox button. Leave
+            // the lower bats untouched all the way to the trough.
+            pulse(&mut sim, "left_upper", 50);
+        }
+        let left = 60_000_u64.saturating_sub(sim.tick() - t0);
         let back = run_until(&mut sim, left, |s| s.ball(h).is_none_or(|b| b.layer == 0));
         assert!(
             back && sim.ball(h).is_some(),
             "the ball came back to layer 0 through the backbox drain"
         );
-        let left = 60_000 - (sim.tick() - t0);
+        if !play_upper {
+            // The untouched return rolls into the concave lower bat.
+            // Require actual contact and a playable catch before flipping.
+            sim.advance(15_000);
+            let caught = sim.ball(h).expect("the same ball settled on the Banana");
+            assert_eq!(caught.layer, 0);
+            let bat = banana_frame(&sim, "lower_right");
+            let gap = bat.side_clearance(caught.position_m) - radius_m(STEEL);
+            assert!(gap.abs() < 0.000_05, "bat clearance {gap} m");
+            assert!(len3(caught.velocity_m_s) < 0.001);
+            pulse(&mut sim, "right_flipper", 50);
+            let shot = sim.ball(h).expect("the ball left the bat in play");
+            assert!(shot.velocity_m_s[1] > 1.0, "upfield shot: {shot:?}");
+            assert!(shot.position_m[1] > caught.position_m[1] + 0.05);
+        }
+        let left = 60_000_u64.saturating_sub(sim.tick() - t0);
         let gone = run_until(&mut sim, left, |s| s.ball(h).is_none());
         assert!(gone, "the ball reached a trough within 60 s");
         assert!(trough_hits(&sim) > troughs, "through a trough switch");

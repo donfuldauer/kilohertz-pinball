@@ -70,8 +70,8 @@ impl fmt::Display for ValidationError {
 impl std::error::Error for ValidationError {}
 
 /// Which flipper button stage a flipper belongs to (Orchestrator Wave 2
-/// decision): `Upper` if staged from `left_upper` / `right_upper` or on a
-/// collision layer other than 0.
+/// decision): `Upper` for an upper input, an explicitly upper linked bat
+/// or a collision layer other than 0.
 #[derive(Copy, Clone, Debug, PartialEq, Eq, Hash)]
 pub enum FlipperStageHint {
     /// Lower (main) flippers.

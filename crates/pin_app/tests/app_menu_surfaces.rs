@@ -101,6 +101,7 @@ fn run() -> pin_testmain::Outcome {
     viewports.push((SurfaceRole::Playfield, Rect::new(0, 0, lw, lh)));
     let window_ref = keeper.windows().next().expect("window");
     let source = SurfaceSource {
+        original_plan: None,
         window: 0,
         viewports,
         // SAFETY: the keeper destroys the window only after the guard

@@ -27,9 +27,12 @@ use pin_physics::world::{StaticShape, StaticWorld, StaticWorldBuilder, layers};
 pub const DT: f32 = 0.001;
 /// Radius of the standard steel ball.
 pub const R: f32 = 0.0135;
-/// Appendix C feel window of bumper and sling exit speeds, m/s.
-pub const EXIT_MIN: f32 = 1.5;
-pub const EXIT_MAX: f32 = 4.0;
+/// Appendix C feel window for pop bumpers, m/s.
+pub const POP_MIN: f32 = 1.0;
+pub const POP_MAX: f32 = 2.25;
+/// Appendix C feel window for slingshots, m/s.
+pub const EXIT_MIN: f32 = 1.15;
+pub const EXIT_MAX: f32 = 2.75;
 
 pub fn profiles() -> Vec<BallProfile> {
     builtin_profiles().collect()

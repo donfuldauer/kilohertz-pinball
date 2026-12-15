@@ -181,7 +181,8 @@ material = "wood"
 # the inlane corridor at least 29 mm wide (ball 27 mm) and does not touch
 # the sling, so the sling and its kick are unchanged.
 [[walls]]
-points = [[63.87, 329.40], [124.67, 242.57]]
+# A short bevel feeds slow returns into the lane without moving the long face.
+points = [[65.85, 329.65], [63.87, 329.40], [124.67, 242.57]]
 material = "wood"
 
 # Gate A1 endless-ball fix (docs/DECISIONS.md "a1-endless-table — orbit

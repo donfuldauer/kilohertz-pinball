@@ -972,6 +972,15 @@ fn req_cam_005_retarget_slow_outward_drift_at_edge() {
         let f = table_frame(name);
         for p in FOLLOWING {
             for (an, a) in RETARGET_ASPECTS {
+                // With the wider launch window a single drain may leave
+                // room for every slow drift. Also lose both low balls at
+                // once, with the remaining ball still rolling up the field.
+                let pair = Scenario {
+                    far: [0.55, 0.95],
+                    drift: [0.0, 0.5],
+                    double_drain: true,
+                };
+                edge += retarget_check(&f, p, a, pair, &format!("{name} {p:?} {an} {pair:?}")).edge;
                 for far in [
                     [0.55f32, 0.85],
                     [0.1, 0.85],

@@ -226,10 +226,10 @@ fn build_lua_bundle(t: Table, out: &Path) {
     match t {
         Table::Apex | Table::SkyDeck => build_generated(&t.src(), out),
         Table::FeatureLab => {
-            // The Feature Lab build (`pin_tablegen::backbox::build_from`, the
+            // The Feature Lab build (`pin_tablegen::backbox::build_from_hd`, the
             // implementation `tables/feature_lab/build.sh` runs as
             // `pin_tablegen build`).
-            pin_tablegen::backbox::build_from(&t.src(), out)
+            pin_tablegen::backbox::build_from_hd(&t.src(), out)
                 .unwrap_or_else(|e| panic!("feature_lab build: {e}"));
         }
     }

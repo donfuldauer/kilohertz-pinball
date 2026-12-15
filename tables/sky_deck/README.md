@@ -30,6 +30,15 @@ with a 514 × 1070 mm main playfield.
   without excessive overlap at the landing. The contact curves, gauge
   and ball dynamics are independent of this visual setting.
 
+Both slings use 20 N coils on this wide lower playfield. The rubber
+centre post sits at (258, 100) mm, 12 mm below the resting bat tips.
+Glancing hits can rebound onto the tips. The narrower of the two
+drain paths still has 28.8 mm of clearance across the full bat sweep.
+
+A 35 mm guide beneath the upper deck carries shallow corner rebounds
+to the right return. Its lower end stops 58 mm short of the shooter
+divider, enough for two balls to pass side by side.
+
 The outer guard turns parallel to the right return 41 mm above its entrance.
 The return runs single file between the back of the sling and the
 outlane divider. The channel widens from 30 to 32 mm as it feeds the bat,
@@ -51,7 +60,8 @@ committed.
 | `cabinet.toml` | body, mount and playfield preset |
 | `rules-wasm/`, `rules.wasm` | matching WebAssembly rules and rebuild script |
 | `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, ramp and rail splines, layer transitions, dispensers, shots, mode, sounds, scenes, persist keys |
-| `rules.lua` | rules (integer only): attract → 3-ball game → game over, Sky Bridge, Night Overdrive |
+| `action.toml` | front button cap and its unpositioned `action_ready` lamp |
+| `rules.lua` | rules with integer scoring for attract → 3-ball game → game over, Sky Bridge, Night Overdrive |
 | `backglass.toml` | illustrated jet translite and 1920 × 1080 LCD |
 | `display/*.toml` | LCD scoring, mode, award and record scenes |
 | `build.sh` | the one-command build |
@@ -66,7 +76,7 @@ tables/sky_deck/build.sh target/sky_deck-bundle
 
 It runs `pin_tablegen` (layout → `playfield.glb` + merged `table.toml`),
 copies `rules.lua`, `rules.wasm`, `backglass.toml`, `layout.toml`,
-`glass.toml`, `cabinet.toml` and every
+`glass.toml`, `cabinet.toml`, `action.toml` and every
 file of `display/` unchanged into the bundle, runs `pin_assetgen` (illustrated
 playfield and cabinet, sounds, fonts, backglass art; title "Sky Deck", the
 table's palette, seed 0) and finally `pin_tablegen validate` (ball
@@ -87,13 +97,13 @@ cargo run --release -p pin_sim --bin pin_sim -- soak target/sky_deck-bundle \
 
 Start a free three-ball game with **1**. Press **Space** or **Enter** to
 launch and use **Left Shift** and **Right Shift** for the lower flippers.
+**Right Shift** also fires the flipper on the elevated deck.
 In the menu, press **I** or choose **Rules & pricing** to read the cards
 under the front glass. The left card lists scoring values and the right
 card explains the objectives. Press **Esc** to return to the menu. During
 play, **T** triggers tilt.
 
-Use **Right Ctrl** for the flipper on the elevated clear deck. Press
-**A** to open the bridge or start Night Overdrive when ready. On a new
+Press **A** to open the bridge or start Night Overdrive when ready. On a new
 record, press **A** to cycle your pilot number from 0 to 9.
 
 ## Rules
@@ -110,6 +120,10 @@ record, press **A** to cycle your pilot number from 0 to 9.
 * **Match.** A match on the hundreds digit of a nonzero final score
   increments the replay counter. The table saves the high score and
   pilot number and returns to attract after four seconds.
+* **Action button.** A steady glow means the bridge can open. The light
+  pulses every 200 ms when Night Overdrive is ready, even if the bridge
+  is already open. It goes dark when the action is spent and during
+  multiball. The pilot-number control after game over stays unlit.
 * **Sky Bridge:** in normal play `action` opens the Sky Bridge Diverter for
   exactly 8.0 s (`bridge_open` = 1); a press while it is open is ignored.
   Open, a ball that makes the left ramp is carried over the bridge onto the

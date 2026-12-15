@@ -93,6 +93,7 @@ fn source(
         viewports.push((SurfaceRole::Score, Rect::new(0, 0, lw / 2, lw / 8)));
     }
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the windows live until the end of `main`, after every

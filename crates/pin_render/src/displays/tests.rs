@@ -422,3 +422,29 @@ proptest! {
         prop_assert_eq!(mip_split_divide(&rows, wx[3], wy[3]).map(u64::from), Some(want));
     }
 }
+
+#[test]
+fn dmd_minimum_glyph_stays_inside_anchored_width() {
+    for (align, lo) in [("left", 64), ("center", 63), ("right", 62)] {
+        for width in [0., 2. / 128.] {
+            let scene = Scene::from_toml_str(&format!(
+                "schema_version=1\n[[layers]]\nkind='text'\ntext='H'\nsize=0.2\nx=0.5\ny=0.5\nalign='{align}'\nw={width}\n"
+            )).unwrap();
+            let frame = DmdFrame::compose(
+                &DMD_128X32,
+                &scene,
+                0,
+                &ScoreState::default(),
+                &ImageSet::new(),
+            );
+            assert_eq!(frame.lit_count() == 0, width == 0.);
+            for y in 0..32 {
+                for x in 0..128 {
+                    if !(lo..lo + 2).contains(&x) {
+                        assert_eq!(frame.get(x, y), [0; 3]);
+                    }
+                }
+            }
+        }
+    }
+}

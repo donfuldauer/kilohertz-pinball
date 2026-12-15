@@ -1,6 +1,7 @@
 // Run from repo root: node crates/pin_web/tests/browser/runner.cjs chromium|macos
 // Inputs: the Linux dist under target/web/, fixtures.py's output copied under dist/test/.
 const {start}=require('../../../../scripts/web/serve.cjs');
+const {launchIOS}=require('./ios.cjs');
 const fs=require('node:fs');
 const path=require('node:path');
 const os=require('node:os');
@@ -9,16 +10,21 @@ const {setTimeout:delay}=require('node:timers/promises');
 const root=path.resolve('target/web/dist');
 const results=path.join(fs.mkdtempSync(path.join(os.tmpdir(),'pinball-')),'report.jsonl');
 
+function reportFor(name) {
+  if(!fs.existsSync(results)) return;
+  for(const line of fs.readFileSync(results,'utf8').trim().split('\n').filter(Boolean)) {
+    const report=JSON.parse(line);
+    if(report.name===name) return report;
+  }
+}
+
 async function waitForReport(name) {
   for(let n=0;n<300;n++) {
-    if(fs.existsSync(results)) {
-      for(const line of fs.readFileSync(results,'utf8').trim().split('\n').filter(Boolean)) {
-        const report=JSON.parse(line);
-        if(report.name!==name) continue;
-        console.log(report);
-        if(!report.ok) throw Error(name+': '+report.error);
-        return;
-      }
+    const report=reportFor(name);
+    if(report) {
+      console.log(report);
+      if(report.ok!==true) throw Error(name+': '+report.error);
+      return;
     }
     await delay(1000);
   }
@@ -56,7 +62,7 @@ async function drive(name,url,port) {
   }
 }
 
-async function ios(url) {
+async function ios(url,server) {
   const sim=(...args)=>execFileSync('xcrun',['simctl',...args],{encoding:'utf8',timeout:240000});
   const {devices}=JSON.parse(sim('list','devices','available','--json'));
   const phone=Object.keys(devices).filter(k=>k.includes('.iOS-')).sort((a,b)=>b.localeCompare(a,'en',{numeric:true}))
@@ -66,8 +72,7 @@ async function ios(url) {
   console.log('iOS Simulator',phone.name);
   try {
     sim('bootstatus',id,'-b');
-    sim('openurl',id,url+'probe.html?name=ios');
-    await waitForReport('ios');
+    await launchIOS({id,url,server,reportFor,waitForReport});
   } catch(error) {
     sim('io',id,'screenshot','target/ios.png');
     throw error;
@@ -80,7 +85,7 @@ async function run() {
   try {
     if(process.argv[2]==='macos') {
       const failures=[];
-      for(const check of [()=>drive('safari',url,4444),()=>ios(url),()=>drive('firefox',url,4445)]) {
+      for(const check of [()=>drive('safari',url,4444),()=>ios(url,server),()=>drive('firefox',url,4445)]) {
         try {await check();} catch(error) {failures.push(error);}
       }
       if(failures.length) throw new AggregateError(failures);

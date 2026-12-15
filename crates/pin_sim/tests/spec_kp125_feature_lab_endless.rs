@@ -30,7 +30,7 @@ fn build_bundle() -> PathBuf {
         BUILDS.fetch_add(1, Ordering::SeqCst);
         let out = support::scratch("kp125_feature_lab");
         let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/feature_lab");
-        pin_tablegen::backbox::build_from(&src, &out).expect("build Feature Lab bundle");
+        pin_tablegen::backbox::build_from_hd(&src, &out).expect("build Feature Lab bundle");
         out
     })
     .clone()

@@ -107,3 +107,4 @@ egui-wgpu = { path = "third_party/egui-wgpu" } # #265: match wgpu 31 pending ups
 lua-src = { path = "third_party/lua-src" }
 lewton = { path = "third_party/lewton" }
 sdl3-sys = { path = "third_party/sdl3-sys" }
+wasmi_core = { path = "third_party/wasmi_core" } # #492: reserve backing before callbacks (R4)

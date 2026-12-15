@@ -34,7 +34,7 @@
 //!
 //! | kind | `position` | collider | kick model |
 //! |---|---|---|---|
-//! | bumper | ring axis on the playfield | upright steel cylinder, kinematic, static | impulse in `pre_step` while the coil is on |
+//! | bumper | ring axis on the playfield | upright steel cylinder, kinematic, static | impulse in `pre_step` on the first powered step |
 //! | sling, kickback | centre of the kicker footprint at rest; `u` = kick direction (face normal) | rubber box `thickness × length × height`, 1-DOF finite-mass slider | coil force on the slider (moving body via the seam) |
 //! | drop target | centre of the footprint | plastic box, kinematic | dropped by an impact event ≥ threshold; reset rises it kinematically |
 //! | standup target | centre of the footprint; `u` = face normal | plastic box `thickness × length × height`, static | none (switch on contact) |
@@ -45,7 +45,10 @@
 //!
 //! * **Bumper.** The ring switch is closed on every tick in which a ball
 //!   touches the ring (an impulse on the cylinder, or a gap ≤ 0.1 mm after
-//!   the step). While the coil is on, every ball on the bumper's layer whose
+//!   the step). The first powered step is one outward stroke, even if
+//!   empty. Extending a pulse or holding the coil keeps the ring down;
+//!   the cylinder still collides, but another stroke needs an unpowered
+//!   step to rearm. On the stroke every ball on the bumper's layer whose
 //!   gap to the ring is at most `kick_reach` gets the radial velocity of a
 //!   collision with a ring moving outward at `V = kick_speed`:
 //!   `v_r' = V + e·(V − u)` (`e`: ball–steel restitution from the pair
@@ -53,7 +56,7 @@
 //!   for a ball still closing in (it rebounds off the ring first; the skirt
 //!   switch can close a tick before the ball touches). A ball with
 //!   `u ≥ V` only rebounds. The radial exit speed is therefore
-//!   `max(u, (1 + e)·V − e·u)`: between `V` and `(1 + e)·V` (1.7 and 2.72
+//!   `max(u, (1 + e)·V − e·u)`: between `V` and `(1 + e)·V` (1.10 and 1.76
 //!   m/s with the defaults and a steel ball), or the plain rebound `u` when
 //!   that is faster. It depends only on the radial
 //!   speed, so every approach angle behaves alike.
@@ -62,10 +65,13 @@
 //!   force `F` drives it; the ball is pushed by the two-body contact of the
 //!   seam, so the exit speed emerges from `F`, `m`, `stroke` and the
 //!   restitution. At rest the kicker is locked (static geometry). The
-//!   switch closes on contact. Latency matters: with the defaults (60 N,
+//!   kickback switch closes on contact. The sling's leaf closes when
+//!   the ball presses the front rubber at rest. Rubber contacts during
+//!   extension and return still transfer momentum, but cannot retrigger
+//!   the coil or score again. Latency matters: with the defaults (24 N,
 //!   60 g, 12 mm) and the coil fired on the tick of the switch edge or the
 //!   next one (the engine's script latency), approaches of 0.1–3 m/s exit
-//!   at 1.80–3.35 m/s; a coil fired several ticks later can miss a fast
+//!   within 1.15–2.75 m/s; a coil fired several ticks later can miss a fast
 //!   rebound (the ball has left the stroke) and the exit is the passive
 //!   rebound (e.g. 1.2–1.5 m/s at 4 ticks). On a flat table the kick of a
 //!   resting ball is the same in every orientation (bit-identical);
@@ -94,7 +100,10 @@
 //! * **VUK.** A ball on the capture `layer` whose centre is within `radius`
 //!   (horizontally) of the scoop, not below its floor and at most 3 mm above
 //!   the rest height (`position.z + r`) is captured when no other ball
-//!   overlaps that hold point: held at rest there, switch closed.
+//!   overlaps that hold point. The switch closes on capture and opens on
+//!   the first powered tick. A [through-floor lift](pin_core::schema::physics::through_playfield_lift)
+//!   guides the ball to rest and back up under gravity before releasing it at
+//!   the lip. Other scoops hold at rest and eject immediately.
 //!   While the coil is on, the held ball is moved to `position +
 //!   exit_offset` with velocity `eject_speed·z + kick_speed·u`, on
 //!   `exit_layer` (the move enters the scoop's [`LayerTransition`], listed in
@@ -133,6 +142,7 @@
 //! fixed (mechs by index, balls by handle, switches by number).
 
 mod geom;
+mod lift;
 mod motor;
 mod slider;
 mod spec;
@@ -251,6 +261,7 @@ impl Drop {
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Vuk {
+    scatter_scale: f32,
     position: Vec3,
     dir: Vec3,
     radius: f32,
@@ -260,6 +271,8 @@ struct Vuk {
     exit_offset: Vec3,
     zone: LayerTransition,
     held: Option<BallHandle>,
+    through: bool,
+    lift: Option<lift::Lift>,
 }
 
 #[derive(Copy, Clone, Debug, PartialEq)]
@@ -269,6 +282,7 @@ enum Part {
         ring: Cylinder,
         kick_speed: f32,
         kick_reach: f32,
+        down: bool,
     },
     Slider {
         s: Slider,
@@ -306,6 +320,23 @@ struct Mech {
 impl Mech {
     fn coil_on(&self) -> bool {
         self.coil_held || self.coil_ns > 0
+    }
+
+    /// A sling leaf sits behind the forward rubber, not the ends or back
+    /// of the slider. Test the surface point in both CCD and proximity
+    /// paths, including the front corners. The band must return to its
+    /// rest stop between strokes, even if a pulse ends before full travel.
+    fn senses_contact(&self, time: f32, point: Vec3) -> bool {
+        if self.kind == MechKind::Sling
+            && let Part::Slider { s, .. } = &self.part
+        {
+            let half = s.rest_box.half.x;
+            return !self.coil_on()
+                && s.x_at(time) == s.rest
+                && (point - s.rest_box.center).dot(s.axis)
+                    >= half - min_f32(CONTACT_GAP, half * 0.5);
+        }
+        true
     }
 }
 
@@ -374,6 +405,7 @@ impl MechSet {
                     },
                     kick_speed: b.kick_speed,
                     kick_reach: b.kick_reach,
+                    down: false,
                 },
                 KindP::Sling(p) | KindP::Kickback(p) | KindP::Plunger(p) => {
                     let plunger = matches!(kp, KindP::Plunger(_));
@@ -430,14 +462,27 @@ impl MechSet {
                 }
                 KindP::Vuk(v) => {
                     let exit = pos + v.exit_offset;
-                    let zone = LayerTransition {
+                    let through = pin_core::schema::physics::through_playfield_lift(
+                        c.layer,
+                        pos.z,
+                        v.radius,
+                        v.exit_layer,
+                        v.exit_offset.to_array(),
+                        v.eject_speed,
+                    );
+                    let mut zone = LayerTransition {
                         from_layer: c.layer,
                         to_layer: v.exit_layer,
                         min: exit - Vec3::splat(VUK_ZONE),
                         max: exit + Vec3::splat(VUK_ZONE),
                     };
+                    if through {
+                        // Do not enter the destination layer while approaching the lip.
+                        zone.min.z = exit.z;
+                    }
                     zones.push(zone);
                     Part::Vuk(Vuk {
+                        scatter_scale: v.scatter_scale,
                         position: pos,
                         dir: u,
                         radius: v.radius,
@@ -447,6 +492,8 @@ impl MechSet {
                         exit_offset: v.exit_offset,
                         zone,
                         held: None,
+                        through,
+                        lift: None,
                     })
                 }
                 KindP::Inert => Part::None,
@@ -524,7 +571,10 @@ impl MechSet {
     pub fn set_tilt_switch(&mut self, switch: Option<SwitchId>) {
         if let Some(old) = self.tilt_switch {
             let n = old.index();
-            if n < 256 && !self.mechs.iter().any(|m| m.switch == Some(old)) {
+            if n < 256
+                && !self.mechs.iter().any(|m| m.switch == Some(old))
+                && !self.motors.iter().any(|m| m.owns_switch(old))
+            {
                 self.own[n / 64] &= !(1u64 << (n % 64));
                 self.states[n / 64] &= !(1u64 << (n % 64));
             }
@@ -739,6 +789,7 @@ impl MechSet {
                 && v.held == Some(h)
             {
                 v.held = None;
+                v.lift = None;
             }
         }
     }
@@ -814,15 +865,37 @@ impl MechSet {
                     ring,
                     kick_speed,
                     kick_reach,
-                } if m.coil_on() => {
-                    self.kick_bumper(solver, &m, ring, kick_speed, kick_reach);
+                    down,
+                } if down != m.coil_on() => {
+                    if !down {
+                        self.kick_bumper(solver, &m, ring, kick_speed, kick_reach);
+                    }
+                    self.mechs[mi].part = Part::Bumper {
+                        ring,
+                        kick_speed,
+                        kick_reach,
+                        down: m.coil_on(),
+                    };
                 }
                 Part::Vuk(mut v) => {
                     if let Some(h) = v.held {
                         if solver.ball(h).is_none() {
                             v.held = None;
+                            v.lift = None;
+                        } else if let Some(mut lift) = v.lift {
+                            solver.guide_for_step(h);
+                            if m.coil_on() && lift.exit.is_none() {
+                                lift.exit = Some(scatter_exit(&v, &mut self.scatter[mi]));
+                            }
+                            if lift.step(solver, h, v.exit_layer, dt) {
+                                v.held = None;
+                                v.lift = None;
+                            } else {
+                                v.lift = Some(lift);
+                            }
                         } else if m.coil_on() {
-                            eject(solver, &v, h, &mut self.scatter[mi]);
+                            let exit = scatter_exit(&v, &mut self.scatter[mi]);
+                            eject(solver, &v, h, exit);
                             v.held = None;
                         } else {
                             hold(solver, &v, h);
@@ -848,7 +921,7 @@ impl MechSet {
             let Some(b) = solver.ball(h).copied() else {
                 continue;
             };
-            if layer_bit(b.layer) & m.mask == 0 {
+            if solver.guided(h) || layer_bit(b.layer) & m.mask == 0 {
                 continue;
             }
             let Some(prof) = solver.profiles().get(b.profile.index()) else {
@@ -940,15 +1013,23 @@ impl MechSet {
                 Part::Vuk(mut v) => {
                     if v.held.is_some_and(|h| solver.ball(h).is_none()) {
                         v.held = None;
+                        v.lift = None;
                     }
                     if v.held.is_none() {
                         v.held = self.capture(solver, &v, self.mechs[mi].layer);
+                        if v.through
+                            && let Some(h) = v.held
+                        {
+                            v.lift = lift::Lift::capture(solver, h, v.position);
+                        }
                     }
-                    if let Some(h) = v.held {
+                    if v.lift.is_none()
+                        && let Some(h) = v.held
+                    {
                         hold(solver, &v, h);
                     }
                     self.mechs[mi].part = Part::Vuk(v);
-                    v.held.is_some()
+                    v.held.is_some() && v.lift.is_none_or(|l| l.exit.is_none())
                 }
             };
             self.mechs[mi].closed = closed;
@@ -1009,8 +1090,10 @@ impl MechSet {
         solver.balls().any(|(_, b)| {
             layer_bit(b.layer) & mask != 0
                 && solver.profiles().get(b.profile.index()).is_some_and(|p| {
-                    self.closest_point(mi, 0.0, b.position)
-                        .is_some_and(|c| c.distance - p.radius_m() <= CONTACT_GAP)
+                    self.closest_point(mi, 0.0, b.position).is_some_and(|c| {
+                        c.distance - p.radius_m() <= CONTACT_GAP
+                            && self.mechs[mi].senses_contact(0., c.point)
+                    })
                 })
         })
     }
@@ -1099,27 +1182,30 @@ fn signed_unit(rng: &mut Pcg32) -> f32 {
     ((rng.next_u32() >> 8) as f32) * (2.0 / 16_777_216.0) - 1.0
 }
 
-/// Ejects the held ball to the (scattered) exit point and layer: three
-/// draws from `rng` (lateral shift, direction turn, speed factor).
-fn eject(solver: &mut BallSolver, v: &Vuk, h: BallHandle, rng: &mut Pcg32) {
-    if solver.ball(h).is_none() {
-        return;
-    }
+/// Three draws on the first powered tick, regardless of transit duration.
+fn scatter_exit(v: &Vuk, rng: &mut Pcg32) -> lift::Exit {
     let lateral = min_f32(
         min_f32(VUK_SCATTER_LATERAL, 0.25 * v.radius),
         0.25 * VUK_ZONE,
     );
-    let shift = signed_unit(rng) * lateral;
-    let turn = signed_unit(rng) * VUK_SCATTER_ANGLE_DEG.to_radians();
-    let gain = 1.0 + signed_unit(rng) * VUK_SCATTER_SPEED_FRAC;
+    let shift = signed_unit(rng) * lateral * v.scatter_scale;
+    let turn = signed_unit(rng) * VUK_SCATTER_ANGLE_DEG.to_radians() * v.scatter_scale;
+    let gain = 1.0 + signed_unit(rng) * VUK_SCATTER_SPEED_FRAC * v.scatter_scale;
     let side = Vec3::Z.cross(v.dir);
     let (sin, cos) = (libm::sinf(turn), libm::cosf(turn));
     let dir = v.dir * cos + side * sin;
+    lift::Exit {
+        position: v.position + v.exit_offset + side * shift,
+        velocity: (Vec3::Z * v.eject_speed + dir * v.kick_speed) * gain,
+    }
+}
+
+fn eject(solver: &mut BallSolver, v: &Vuk, h: BallHandle, exit: lift::Exit) {
     if let Some(b) = solver.ball_mut(h) {
         let from = b.position;
-        let to = v.position + v.exit_offset + side * shift;
+        let to = exit.position;
         b.position = to;
-        b.velocity = (Vec3::Z * v.eject_speed + dir * v.kick_speed) * gain;
+        b.velocity = exit.velocity;
         b.angular_velocity = Vec3::ZERO;
         // Through the scoop's zone; a zone that cannot fire (exit point
         // inside the hold zone) still moves the ball to its exit layer.
@@ -1310,7 +1396,7 @@ impl MovingBodies for MechSet {
             return;
         }
         let m = &mut self.mechs[body];
-        m.touched = true;
+        m.touched |= m.senses_contact(time, point);
         match &mut m.part {
             Part::Slider { s, .. } => s.apply_impulse(time, impulse),
             Part::Spinner(s) => s.apply_impulse(time, point, impulse),

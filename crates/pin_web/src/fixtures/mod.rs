@@ -6,7 +6,7 @@
 //! * Bundles are built from `tables/<name>/` the way each table's
 //!   `build.sh` does (Apex Circuit and Sky Deck: `pin_tablegen::generate_with_art`
 //!   and `write_bundle`, the copied files and layout-aware art; Feature
-//!   Lab: `pin_tablegen::backbox::build_from`), plus the committed
+//!   Lab: `pin_tablegen::backbox::build_from_hd`), plus the committed
 //!   `rules.wasm`; the Wasm variant rewrites `table.toml`'s
 //!   `script_entry` to `rules.wasm`. They are zipped (stored, sorted
 //!   paths) and never committed: the repository already builds them in
@@ -116,7 +116,7 @@ pub fn build_table_dir(table: Table, out: &Path) -> Result<(), String> {
     let src = table.src();
     match table {
         Table::FeatureLab => {
-            pin_tablegen::backbox::build_from(&src, out)?;
+            pin_tablegen::backbox::build_from_hd(&src, out)?;
         }
         Table::ApexCircuit | Table::SkyDeck => {
             let read =
@@ -138,6 +138,9 @@ pub fn build_table_dir(table: Table, out: &Path) -> Result<(), String> {
             ] {
                 copy(&src.join(f), &out.join(f))?;
             }
+            if table == Table::SkyDeck {
+                copy(&src.join("action.toml"), &out.join("action.toml"))?;
+            }
             let mut scenes: Vec<PathBuf> = std::fs::read_dir(src.join("display"))
                 .map_err(|e| format!("display: {e}"))?
                 .filter_map(Result::ok)
@@ -155,7 +158,7 @@ pub fn build_table_dir(table: Table, out: &Path) -> Result<(), String> {
                 palette: theme.palette,
                 seed: 0,
             };
-            pin_assetgen::generate_kit_for_layout(&meta, &layout, &base, out)
+            pin_assetgen::generate_kit_for_layout_hd(&meta, &layout, &base, out)
                 .map_err(|e| format!("layout art: {e}"))?;
         }
     }

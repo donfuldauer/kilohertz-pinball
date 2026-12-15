@@ -1211,6 +1211,7 @@ jobs:
               --test spec_kp125_feature_lab_endless
               --test spec_kp131_standup_sim
               --test vuk_remove_ball
+              --test window_descent
     env:
       SDL_VIDEO_DRIVER: dummy
     steps:

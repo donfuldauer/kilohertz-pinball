@@ -12,14 +12,14 @@
 #![allow(dead_code)]
 
 use glam::Vec3;
-use pin_assetgen::{TableMeta, cli::parse_palette, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, cli::parse_palette, generate_kit_for_layout_hd};
 use pin_assets::{GltfScene, LoadedTable, MeshData, Vfs, load_gltf, load_table};
 use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::table::{SplineDef, SplineKind};
 use pin_core::schema::{LayoutManifest, TableManifest};
 use pin_core::units::{mm_to_m, mm3_to_m};
 use pin_physics::world::{CubicSpline, Wireform};
-use pin_tablegen::backbox::build_from;
+use pin_tablegen::backbox::build_from_hd;
 use pin_tablegen::layout::{GenError, GeneratedTable, generate, parse_layout, write_bundle};
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -1488,14 +1488,14 @@ pub fn fixture_bundle(tag: &str) -> (Bundle, GeneratedTable, LoadedTable, GltfSc
     (b, g, t, s)
 }
 
-/// A whole bundle of shipped table `name` in `out`: `build_from` when the
+/// A whole bundle of shipped table `name` in `out`: `build_from_hd` when the
 /// table has a backbox layout, else its `build.sh` steps in process
 /// (`generate_with_art` + `write_bundle`, the copied sources and `display/*.toml`,
 /// the layout-aware asset kit and scene media), as `mech_kit_shipped.rs` does.
 pub fn build_shipped(name: &str, out: &Path) {
     let src = shipped_dir(name);
     if src.join("backbox_layout.toml").is_file() {
-        build_from(&src, out).unwrap_or_else(|e| panic!("{name}: build: {e}"));
+        build_from_hd(&src, out).unwrap_or_else(|e| panic!("{name}: build: {e}"));
         return;
     }
     let (layout, base) = shipped(name);
@@ -1529,7 +1529,7 @@ pub fn build_shipped(name: &str, out: &Path) {
         palette: parse_palette(&base.meta.palette.join(",")).unwrap(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out)
+    generate_kit_for_layout_hd(&meta, &layout, &base, out)
         .unwrap_or_else(|e| panic!("{name}: pin_assetgen: {e}"));
 }
 

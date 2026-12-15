@@ -394,11 +394,14 @@ fn f1_flippers_lanes_and_entrances() {
         470.0 - (rp.position[0] + rp.radius) >= D + 1.0,
         "right outlane"
     );
-    let guard_top = [63.87f32, 329.40];
-    let gap = ((guard_top[0] - lp.position[0]).powi(2) + (guard_top[1] - lp.position[1]).powi(2))
-        .sqrt()
+    // Include the beveled end as well as the original straight face.
+    let gap = l.walls[18]
+        .points
+        .windows(2)
+        .map(|w| seg_dist(lp.position, w[0], w[1]))
+        .fold(f32::INFINITY, f32::min)
         - lp.radius;
-    assert!(gap >= D + 1.0, "left inlane mouth {gap}");
+    assert!(gap.is_finite() && gap >= D + 1.0, "left inlane mouth {gap}");
     // Entrances: the orbit lane, the ramp lane, the right-orbit corridor.
     assert!(l.lanes[0].width >= 40.0);
     assert!(l.ramps[0].entry_width >= 40.0);

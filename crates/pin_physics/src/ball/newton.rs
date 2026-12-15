@@ -423,12 +423,27 @@ impl NewtonChain {
         Some(hi)
     }
 
+    /// Only the outermost ball can seat against its stop. Moving another
+    /// ball there would collapse overlapping neighbours onto a single
+    /// point, leaving no centre line along which to separate them.
+    /// A tolerance contact can dissipate speed, but must not lift a ball.
+    fn settle(&mut self, i: usize, u: f32, gravity: Vec3) {
+        self.speed[i] = 0.0;
+        if (u < 0.0 && i == 0) || (u > 0.0 && i + 1 == self.len()) {
+            let end = self.stop_t(u);
+            if end != self.t[i] && gravity.dot(self.path.point(end) - self.ball_position(i)) >= 0.0
+            {
+                self.t[i] = end;
+            }
+        }
+    }
+
     /// Moves every ball for `tau` seconds along the path (midpoint rule in
     /// the curve parameter, [`Self::travel`]); balls reaching an end of the
     /// path bounce off it with the chain restitution, except that a ball
     /// reaching it no faster than its rest speed `rest[i]` stops exactly on
-    /// it (the rest rule of [`Self::advance`]).
-    fn drift(&mut self, tau: f32, rest: &[f32; MAX_CHAIN_BALLS]) {
+    /// it when safe (the rest rule of [`Self::advance`]).
+    fn drift(&mut self, tau: f32, rest: &[f32; MAX_CHAIN_BALLS], gravity: Vec3) {
         let max_t = self.path.max_t();
         for (i, &rest_i) in rest.iter().enumerate().take(self.len()) {
             let u = self.speed[i];
@@ -442,8 +457,7 @@ impl NewtonChain {
             // search stopped the step there, up to rounding).
             if self.at_stop(t1, len, u) {
                 if u.abs() <= rest_i {
-                    self.speed[i] = 0.0;
-                    self.t[i] = self.stop_t(u);
+                    self.settle(i, u, gravity);
                     continue;
                 }
                 self.speed[i] = -self.restitution * u;
@@ -459,12 +473,12 @@ impl NewtonChain {
     ///
     /// Rest rule: a ball at a stop whose speed into it is at most its rest
     /// speed `rest[i]` (see [`Self::advance`]) is not reflected; its speed
-    /// is set to 0 and it is placed exactly on the stop. Gravity pressing a
+    /// is set to 0 and [`Self::settle`] seats it when safe. Gravity pressing a
     /// ball on the stop is a contact force, not an impact: reflecting the
     /// speed it adds in one step made a ball at rest hop off the stop and
     /// creep (docs/DECISIONS.md, "#211 — Newton captive ball rests at an
     /// end stop under gravity").
-    fn bounce_at_stops(&mut self, rest: &[f32; MAX_CHAIN_BALLS]) -> bool {
+    fn bounce_at_stops(&mut self, rest: &[f32; MAX_CHAIN_BALLS], gravity: Vec3) -> bool {
         let mut any = false;
         for (i, &rest_i) in rest.iter().enumerate().take(self.len()) {
             let u = self.speed[i];
@@ -478,8 +492,7 @@ impl NewtonChain {
             }
             if self.at_stop(t, len, u) {
                 if u.abs() <= rest_i {
-                    self.speed[i] = 0.0;
-                    self.t[i] = self.stop_t(u);
+                    self.settle(i, u, gravity);
                 } else {
                     self.speed[i] = -self.restitution * u;
                 }
@@ -593,7 +606,8 @@ impl NewtonChain {
     /// [`CHAIN_TOUCH`]) with its speed pointing into it, no faster than its
     /// rest speed `REST_SPEED + |5/7 g_along dt|` (the speed gravity gives it
     /// along the path in this step, plus [`REST_SPEED`]) gets speed 0 and is
-    /// placed exactly on the stop. A ball at rest on a stop under gravity so
+    /// placed exactly on the stop unless that would lift it or break the
+    /// order of the chain. A ball at rest on a stop under gravity so
     /// stays at rest, and a bouncing ball settles there once its bounces have
     /// decayed (SPEC §3, Subphase 2.2; KP-102).
     pub(crate) fn advance(&mut self, dt: f32, gravity: Vec3, rolling_resistance: f32) {
@@ -628,7 +642,7 @@ impl NewtonChain {
         // "issue-8 — advance() zero-time stop/contact cycles (CodeRabbit G)").
         let mut zero_time = 0;
         for _ in 0..6 * n {
-            if self.bounce_at_stops(&rest) {
+            if self.bounce_at_stops(&rest, gravity) {
                 self.resolve_touching();
             }
             // Earliest time at which two neighbours come into contact, or a
@@ -655,7 +669,7 @@ impl NewtonChain {
             if tau == 0.0 {
                 zero_time += 1;
             }
-            self.drift(tau, &rest);
+            self.drift(tau, &rest, gravity);
             self.resolve_touching();
             remaining -= tau;
             if remaining.is_nan() || remaining <= 0.0 {
@@ -665,7 +679,7 @@ impl NewtonChain {
         // Event budget spent (many contacts in one step): the rest of the
         // step is integrated without events rather than dropped.
         if remaining > 0.0 {
-            self.drift(remaining, &rest);
+            self.drift(remaining, &rest, gravity);
             self.resolve_touching();
         }
         self.separate();
@@ -1297,6 +1311,65 @@ mod tests {
         let mut c = NewtonChain::new(table_path(angle_deg), ProfileId(0), &[t]).unwrap();
         c.bind(R, 0.08, e);
         c
+    }
+
+    /// SPEC §4, KP-206: a slow uphill approach cannot gain gravitational
+    /// potential from the tolerance used for detecting the stop.
+    #[test]
+    fn kp206_uphill_contact_does_not_supply_energy() {
+        let g = table_gravity(6.5);
+        for (angle, start, sign) in [(90., 1.0 - 0.0002, 1.), (-90., 0.0002, -1.)] {
+            let mut c = table_chain(angle, start, 0.5);
+            let p = c.ball_position(0);
+            let speed = sign * 0.0009;
+            c.strike(0, speed);
+            c.advance(0.001, g, RR);
+            let rise = -g.dot(c.ball_position(0) - p);
+            assert!(rise <= 0.7 * speed * speed, "rise {rise} J/kg");
+            assert_eq!(c.ball_speed(0), 0.0);
+            c.advance(0.001, g, RR);
+            assert!(sign * c.ball_speed(0) < 0., "must roll back down");
+        }
+    }
+
+    #[test]
+    fn kp206_stop_contact_keeps_overlapping_centres_distinct() {
+        for (start, direction) in [([0., 0.0001], -1.), ([0.9999, 1.], 1.)] {
+            let path = CubicSpline::interpolate(&[Vec3::ZERO, Vec3::X * 0.1]).unwrap();
+            let mut c = NewtonChain::new(path, ProfileId(0), &start).unwrap();
+            c.bind(R, 0.08, 0.5);
+            for _ in 0..10 {
+                c.advance(0.001, direction * Vec3::X, 0.0);
+                assert!(c.ball_t(0) < c.ball_t(1), "{:?}", c.t);
+            }
+            assert!(c.gap(0) >= -CHAIN_TOUCH);
+        }
+    }
+
+    proptest::proptest! {
+        #![proptest_config(proptest::prelude::ProptestConfig::with_cases(64))]
+        #[test]
+        fn kp206_drift_preserves_order_and_never_lifts_a_slow_contact(
+            gap in 0.00002f32..0.00018, reverse in proptest::bool::ANY,
+        ) {
+            let (start, direction) = if reverse {
+                ([0., gap], -1.)
+            } else {
+                ([1. - gap, 1.], 1.)
+            };
+            let path = CubicSpline::interpolate(&[Vec3::ZERO, Vec3::X * 0.1]).unwrap();
+            let mut c = NewtonChain::new(path, ProfileId(0), &start).unwrap();
+            let rest = [REST_SPEED; MAX_CHAIN_BALLS];
+            for i in 0..2 {
+                c.strike(i, direction * REST_SPEED);
+            }
+            c.drift(0.001, &rest, direction * Vec3::X);
+            proptest::prop_assert!(c.ball_t(0) < c.ball_t(1));
+            let mut uphill = table_chain(90.0, 1.0 - gap, 0.5);
+            uphill.strike(0, REST_SPEED);
+            uphill.drift(0.001, &rest, table_gravity(6.5));
+            proptest::prop_assert_eq!(uphill.ball_t(0), 1.0 - gap);
+        }
     }
 
     /// SPEC §3 / Subphase 2.2 deliverable 4 (captive Newton balls), KP-102:

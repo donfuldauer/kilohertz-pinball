@@ -9,7 +9,7 @@
 //
 // The controller: { mode: 'worklet' | 'fallback', node,
 //   register(id, bus, channels, Float32Array) -> Promise<code>,
-//   trigger(id, gain, at?), tracks(Uint8Array), stats() -> Promise<number[]>,
+//   trigger(id, gain, at?), tracks(Uint8Array), mechanics(Uint8Array), stats() -> Promise<number[]>,
 //   latency() -> { baseLatency, outputLatency }, prerender(nQuanta) -> Promise,
 //   close() }.
 //
@@ -19,8 +19,8 @@
 // the JS-only `pin-web-audio-fallback` processor by transferred
 // postMessage (no SharedArrayBuffer; no COOP/COEP is needed). prerender(n)
 // renders n quanta ahead (how an OfflineAudioContext is driven
-// deterministically); a realtime context is kept at least 8 blocks ahead by
-// a setInterval pump.
+// deterministically); a realtime pump targets 8 blocks or the configured
+// queue capacity, whichever is smaller.
 
 const QUANTUM = 128;
 const NEXT_QUANTUM = 0xffffffff;
@@ -37,6 +37,11 @@ function trackPackets(bytes, send) {
   for (let i = 0; i < bytes.length; i += TRACK_BATCH) {
     send(bytes.subarray(i, i + TRACK_BATCH));
   }
+}
+
+function checkMechanics(bytes) {
+  if (!(bytes instanceof Uint8Array) || bytes.length % 4 || bytes.length > 256 * 4)
+    throw new RangeError('invalid mechanical cue packet');
 }
 
 export function encodeTrigger(id, gain, at = NEXT_QUANTUM) {
@@ -148,6 +153,11 @@ async function createWorklet(ctx, o) {
       );
       return done;
     },
+    mechanics(bytes) {
+      checkMechanics(bytes);
+      const buffer = bytes.slice().buffer;
+      node.port.postMessage({ type: 'mechanics', buffer }, [buffer]);
+    },
     tracks(bytes) {
       trackPackets(bytes, chunk => {
         const buffer = chunk.slice().buffer;
@@ -181,7 +191,8 @@ async function createWorklet(ctx, o) {
 async function createFallback(ctx, o) {
   await ctx.audioWorklet.addModule(o.base + 'fallback-worklet.js');
   const offline = isOffline(ctx);
-  const maxBlocks = o.maxBlocks || (offline ? Math.max(64, Math.ceil(ctx.length / QUANTUM)) : 64);
+  const maxBlocks = Number.isFinite(o.maxBlocks) && o.maxBlocks >= 1
+    ? Math.floor(o.maxBlocks) : (offline ? Math.max(64, Math.ceil(ctx.length / QUANTUM)) : 64);
   const node = new AudioWorkletNode(ctx, 'pin-web-audio-fallback', {
     numberOfInputs: 0,
     numberOfOutputs: 1,
@@ -202,8 +213,8 @@ async function createFallback(ctx, o) {
     node.port.postMessage({ type: 'stats' });
     return done;
   };
-  let posted = 0;
-  let startQuantum = -1;
+  let ahead = 0;
+  let lastQuantum = null;
   let closed = false;
   const postBlock = () => {
     const p = x.pwa_render(e, QUANTUM) >>> 0;
@@ -214,20 +225,20 @@ async function createFallback(ctx, o) {
       block[QUANTUM + i] = h[2 * i + 1];
     }
     node.port.postMessage({ type: 'block', buffer: block.buffer }, [block.buffer]);
-    if (startQuantum < 0) startQuantum = Math.floor((ctx.currentTime * ctx.sampleRate) / QUANTUM);
-    posted++;
+    ahead++;
   };
   let timer = null;
   if (!offline) {
+    const target = Math.min(PUMP_AHEAD, maxBlocks);
     timer = setInterval(() => {
       if (closed) return;
       const now = Math.floor((ctx.currentTime * ctx.sampleRate) / QUANTUM);
-      const consumed = startQuantum < 0 ? 0 : Math.max(0, now - startQuantum);
-      let ahead = posted - consumed;
-      while (ahead < PUMP_AHEAD && ahead < maxBlocks) {
-        postBlock();
-        ahead++;
-      }
+      // The processor emitted silence once the queue ran out. Rebase at
+      // this poll so subsequent pumps never replay that missed interval.
+      const elapsed = lastQuantum === null ? 0 : Math.max(0, now - lastQuantum);
+      lastQuantum = now;
+      ahead = Math.max(0, ahead - elapsed);
+      while (ahead < target) postBlock();
     }, 10);
   }
   return {
@@ -239,6 +250,12 @@ async function createFallback(ctx, o) {
       if (p === 0) return Promise.resolve(-5);
       new Float32Array(x.memory.buffer, p, n).set(pcm);
       return Promise.resolve(x.pwa_register(e, id >>> 0, bus >>> 0, channels >>> 0, Math.floor(n / channels) >>> 0));
+    },
+    mechanics(bytes) {
+      checkMechanics(bytes);
+      const p = x.pwa_cmd_buffer(e) >>> 0;
+      new Uint8Array(x.memory.buffer, p, bytes.length).set(bytes);
+      x.pwa_mechanics(e, bytes.length);
     },
     tracks(bytes) {
       trackPackets(bytes, chunk => {

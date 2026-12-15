@@ -8,9 +8,10 @@ use super::plan::{
 use super::select::FallbackReason;
 use super::{RAY_QUERY_FEATURE, RayQueryConfig, ReflectionQuality, TRACE_SOURCE, validate_config};
 use crate::gpu::{GpuContext, GpuError, LossFlag};
+#[cfg(not(target_arch = "wasm32"))]
+use crate::pbr::HdrImage;
 use crate::pbr::{
-    FrameDesc, HDR_FORMAT, HdrImage, MAX_LIGHTS, MeshGeometry, MeshId, PbrRenderer,
-    ReflectionBinding,
+    FrameDesc, HDR_FORMAT, MAX_LIGHTS, MeshGeometry, MeshId, PbrRenderer, ReflectionBinding,
 };
 use crate::reflections::{
     MAX_PROBES, OctahedralProbes, ProbeStats, ReflectionSource, ReflectiveBall,
@@ -210,7 +211,7 @@ struct StaticMesh {
 /// is merely dropped, so normal teardown raises no false alarm),
 /// [`device_lost`](Self::device_lost) is true with no polling by the
 /// caller, and [`ReflectionSource::prepare`],
-/// [`add_mesh`](Self::add_mesh) and [`read_layer`](Self::read_layer)
+/// [`add_mesh`](Self::add_mesh) and native `read_layer`
 /// check the loss before any other work and return
 /// `Err(GpuError::DeviceLost(reason))` (the reason only, e.g.
 /// `"Destroyed"`) without touching a GPU object. `prepare` also records
@@ -226,6 +227,7 @@ pub struct RayQueryReflections {
     config: RayQueryConfig,
     quality: ReflectionQuality,
     probes: OctahedralProbes,
+    #[cfg(not(target_arch = "wasm32"))]
     atlas: wgpu::Texture,
     atlas_bind: wgpu::BindGroup,
     storage_view: wgpu::TextureView,
@@ -495,6 +497,7 @@ impl RayQueryReflections {
             config: *config,
             quality,
             probes,
+            #[cfg(not(target_arch = "wasm32"))]
             atlas,
             atlas_bind,
             storage_view,
@@ -684,7 +687,7 @@ impl RayQueryReflections {
     /// that learns of the loss another way; the context's own loss is seen
     /// without it). From then on [`device_lost`](Self::device_lost) is
     /// true, and [`prepare`](ReflectionSource::prepare),
-    /// [`add_mesh`](Self::add_mesh) and [`read_layer`](Self::read_layer)
+    /// [`add_mesh`](Self::add_mesh) and native `read_layer`
     /// return the loss without touching the GPU (`prepare` also falls back
     /// for good). The first reason is kept.
     pub fn mark_device_lost(&mut self, reason: &str) {
@@ -735,6 +738,7 @@ impl RayQueryReflections {
     /// octahedral layout of [`oct_decode`](crate::reflections::oct_decode)).
     /// On a lost device it returns [`GpuError::DeviceLost`] first, before
     /// any other check, without touching a GPU object.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn read_layer(&self, ctx: &GpuContext, layer: u32) -> Result<HdrImage, GpuError> {
         if let Some(e) = self.loss_error() {
             return Err(e);

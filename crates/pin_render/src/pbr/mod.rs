@@ -30,7 +30,7 @@
 //!   [`PbrRenderer::upload_mesh_data_uv`] (position + normal + UV0 + tangent
 //!   `[x, y, z, w]`, 48 bytes, shader locations 0..=3; #92 KP-012),
 //!   [`PbrRenderer::encode`] (into a
-//!   command encoder) and [`PbrRenderer::render_to_image`] (render, submit
+//!   command encoder) and native `PbrRenderer::render_to_image` (render, submit
 //!   and read the HDR target back as linear `f32` RGBA, for tests).
 //! * 5.2 hooks: a reflection source in bind group 2
 //!   ([`ReflectionBinding`], [`PbrRenderer::encode_reflected`]), rendering
@@ -42,7 +42,7 @@
 //!   repeat or clamp sampler), [`PbrRenderer::create_material_textures`]
 //!   (base colour + emissive + emissive scale → [`MaterialTexturesId`]),
 //!   [`PbrRenderer::encode_textured`] and
-//!   [`PbrRenderer::render_textured_to_image`] (a `materials` slice
+//!   native `PbrRenderer::render_textured_to_image` (a `materials` slice
 //!   parallel to [`FrameDesc::draws`]; `None` = untextured). Textured draws
 //!   need a mesh from [`PbrRenderer::upload_mesh_data_uv`].
 //! * The full material texture set (#94 KP-014, REQ-VIS-004):
@@ -348,6 +348,19 @@ mod tests {
         assert_eq!(shadow.entry_points.len(), 1);
         assert_eq!(shadow.entry_points[0].name, "vs_shadow");
         assert!(shader_sources().iter().any(|(n, _)| *n == "pbr_shadow"));
+    }
+
+    #[test]
+    fn browser_selects_one_forward_shader_for_its_device() {
+        for (webgl, expected) in [(false, FORWARD_SOURCE), (true, FORWARD_GL_SOURCE)] {
+            let shaders = crate::gpu::app_shaders(webgl);
+            let forward: Vec<_> = shaders
+                .iter()
+                .filter(|(name, _)| name.starts_with("pbr_forward"))
+                .map(|(name, src)| (*name, src.as_ref()))
+                .collect();
+            assert_eq!(forward, [("pbr_forward", expected)]);
+        }
     }
 
     /// REQ-VIS-004: the per-stage texture / sampler counts fit the

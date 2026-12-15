@@ -279,3 +279,87 @@ fn every_import_guest_makes_0_allocations_over_60000_ticks_req_web_003() {
         assert!(w.cmd.gi_tint.is_some());
     }
 }
+
+/// #492: no warm-up can pre-grow a guest's *logical* memory or table.
+/// Grow them in distinct callbacks so each allocation counter is independent.
+/// The guest checks every previous-size return, untouched zero pages, retained
+/// writes, initialized funcrefs and rejection past the cap on both engines.
+#[test]
+fn callback_growth_is_allocation_free_req_web_003() {
+    let wat = br#"(module
+        (memory (export "memory") 1)
+        (table $t 0 funcref)
+        (table $small 0 1 funcref)
+        (func $f (result i32) i32.const 17)
+        (elem declare func $f)
+        (global $i (mut i32) (i32.const 0))
+        (func (export "on_init")
+          (if (i32.ne (memory.size) (i32.const 1)) (then unreachable))
+          (if (table.size $t) (then unreachable))
+          (if (table.grow $small (ref.null func) (i32.const 1)) (then unreachable))
+          (if (i32.ne (table.grow $small (ref.null func) (i32.const 1)) (i32.const -1))
+            (then unreachable))
+          (i32.store (i32.const 0) (i32.const 42)))
+        (func (export "on_switch_edge") (param i32 i32) (local $n i32)
+          (local.set $n (i32.mul (global.get $i) (i32.const 2048)))
+          (if (i32.eq (global.get $i) (i32.const 32))
+            (then
+              (if (i32.ne (table.grow $t (ref.null func) (i32.const 1)) (i32.const -1))
+                (then unreachable))
+              (if (i32.ne (table.size $t) (local.get $n)) (then unreachable))
+              return))
+          (if (i32.ne (table.grow $t (ref.func $f) (i32.const 2048)) (local.get $n))
+            (then unreachable))
+          (if (i32.ne (call_indirect $t (result i32) (i32.add (local.get $n) (i32.const 2047)))
+                      (i32.const 17)) (then unreachable)))
+        (func (export "on_tick") (local $n i32)
+          (local.set $n (i32.add (global.get $i) (i32.const 1)))
+          (if (i32.le_u (local.get $n) (i32.const 31))
+            (then
+              (if (i32.ne (memory.grow (i32.const 1)) (local.get $n)) (then unreachable))
+              (if (i32.load (i32.shl (local.get $n) (i32.const 16))) (then unreachable)))
+            (else
+              (if (i32.ne (memory.grow (i32.const 1)) (i32.const -1)) (then unreachable))
+              (if (i32.ne (memory.size) (i32.const 32)) (then unreachable))))
+          (if (i32.ne (i32.load (i32.const 0)) (i32.const 42)) (then unreachable))
+          (global.set $i (local.get $n))))"#;
+    let names = NameTables::default();
+    let cfg = WasmConfig::engine();
+    let mut web = WasmiBackend::new(wat, &names, cfg).unwrap();
+    let mut native = pin_script::wasm::WasmScriptBackend::new(wat, &names, cfg).unwrap();
+    let mut growth = [0; 3];
+    for (index, b) in [&mut web as &mut dyn TableScriptBackend, &mut native]
+        .into_iter()
+        .enumerate()
+    {
+        let mut w = world(&names, 492);
+        for tick in 0..=33 {
+            w.view.tick = tick;
+            let mut ctx = HostCtx {
+                view: &w.view,
+                rng: &mut w.rng,
+                cmd: &mut w.cmd,
+            };
+            let before = allocs();
+            if tick == 0 {
+                b.on_init(&mut ctx);
+                if index == 0 {
+                    growth[0] = allocs() - before;
+                }
+            } else {
+                b.on_switch_edge(SwitchId(1), SwitchEdge::Closed, &mut ctx);
+                let between = allocs();
+                b.on_tick(&mut ctx);
+                if index == 0 {
+                    growth[1] += between - before;
+                    growth[2] += allocs() - between;
+                }
+            }
+        }
+    }
+    assert_eq!(web.last_error(), None);
+    assert_eq!(native.last_error(), None);
+    assert_eq!(native.memory_size(), cfg.memory_limit_bytes);
+    assert_eq!(web.memory_size(), cfg.memory_limit_bytes);
+    assert_eq!(growth, [0; 3], "init, table.grow, memory.grow allocations");
+}

@@ -5,7 +5,7 @@
 //!
 //! * Bundles: each included table is built with its own `build.sh`
 //!   (`tables/<table>/build.sh <out>`, the table contract), once per source
-//!   state (a stamp of the table's files), and zipped by the tiny zip writer
+//!   state (table and generator inputs), and zipped by the tiny zip writer
 //!   below ([`ZipBuilder`]). The `rules.wasm` variant is the same folder with
 //!   `script_entry` set to `rules.wasm`.
 //! * Recordings: bot games ([`bot_recording`], `pin_sim::autoplay::Bot`),
@@ -443,28 +443,67 @@ pub fn zip_dir(dir: &Path) -> Vec<u8> {
 
 // ---------------------------------------------------------------- bundles
 
-fn stamp_of(src: &Path) -> String {
+pub(super) const GENERATOR_CRATES: [&str; 5] = [
+    "pin_tablegen",
+    "pin_assetgen",
+    "pin_core",
+    "pin_assets",
+    "pin_physics",
+];
+
+/// A table's inputs include both generators, their local dependencies, and
+/// the TOML data compiled into pin_core. Cargo can rebuild a changed tool
+/// only if this cache lets build.sh run in the first place.
+pub(super) fn bundle_stamp(root: &Path, table: &str) -> String {
     let mut h = Fnv64::new();
-    for (rel, p) in files_under(src) {
-        h.write(rel.as_bytes());
-        h.write(&std::fs::read(p).expect("read table source"));
+    let mut add = |name: &str| {
+        let bytes = std::fs::read(root.join(name)).expect("read bundle input");
+        h.write(name.as_bytes());
+        h.write_u8(0);
+        h.write_u64(bytes.len() as u64);
+        h.write(&bytes);
+    };
+    for path in ["Cargo.toml", "Cargo.lock", "physics_defaults.toml"] {
+        add(path);
+    }
+    let mut trees = vec![format!("tables/{table}"), "crates/pin_core/data".to_owned()];
+    for dependency in GENERATOR_CRATES {
+        add(&format!("crates/{dependency}/Cargo.toml"));
+        trees.push(format!("crates/{dependency}/src"));
+    }
+    for tree in trees {
+        for (rel, _) in files_under(&root.join(&tree)) {
+            add(&format!("{tree}/{rel}"));
+        }
     }
     format!("{:016x}", h.finish())
 }
 
 /// Builds `tables/<table>/build.sh <out>` once per source state into
-/// `<CARGO_TARGET_TMPDIR>/spec_web_bundles/<table>`.
+/// `<CARGO_TARGET_TMPDIR>/spec_web_bundles/<table>-<stamp>`. Published
+/// folders are immutable so another checkout can never remove a reader's kit.
 fn build_lua_dir(table: &str) -> PathBuf {
     let root = repo_root();
-    let src = root.join("tables").join(table);
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spec_web_bundles");
     std::fs::create_dir_all(&base).expect("bundle cache dir");
-    let out = base.join(table);
-    let stamp = stamp_of(&src);
-    let stamp_file = base.join(format!("{table}.stamp"));
-    if out.join("table.toml").is_file()
-        && std::fs::read_to_string(&stamp_file).is_ok_and(|s| s == stamp)
-    {
+    let stamp = bundle_stamp(&root, table);
+    let out = base.join(format!("{table}-{stamp}"));
+    if out.join("table.toml").is_file() {
+        return out;
+    }
+
+    // Separate nextest processes can miss concurrently. Hold the lock until
+    // rename publishes a complete directory, then let the OS release it on
+    // close. Recheck after waiting in case another builder just finished.
+    let lock = std::fs::File::options()
+        .create(true)
+        .truncate(false)
+        .read(true)
+        .write(true)
+        .open(base.join(format!("{table}.lock")))
+        .expect("open bundle lock");
+    lock.lock().expect("lock bundle cache");
+    if out.join("table.toml").is_file() {
         return out;
     }
     let tmp = base.join(format!("{table}.tmp{}", std::process::id()));
@@ -482,9 +521,8 @@ fn build_lua_dir(table: &str) -> PathBuf {
         String::from_utf8_lossy(&o.stdout),
         String::from_utf8_lossy(&o.stderr)
     );
-    let _ = std::fs::remove_dir_all(&out);
-    std::fs::rename(&tmp, &out).expect("move the built bundle");
-    std::fs::write(&stamp_file, stamp).expect("stamp");
+    assert!(tmp.join("table.toml").is_file(), "build omitted table.toml");
+    std::fs::rename(&tmp, &out).expect("publish the built bundle");
     out
 }
 

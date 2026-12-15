@@ -26,10 +26,10 @@
 #
 # Steps (the W20 build recipe): source wasm_env.sh; per artifact `cargo build --locked --release
 # --target wasm32-unknown-unknown -p pin_web --no-default-features --features <list>`;
-# `wasm-bindgen --target web --out-name pin_web`; `wasm-opt -Oz ...`; check_module.sh with the
-# artifact's brotli budget; the table bundles (tables/<name>/build.sh, then scripts/package.py's
-# deterministic bundle writer); everything into <out>/ and <out>/SHA256SUMS (sha256 through
-# lib.sh: Node, shasum -a 256 or sha256sum). Layout:
+# `wasm-bindgen --target web --out-name pin_web`; `wasm-opt -Oz --reorder-functions ...`;
+# check_module.sh with the artifact's brotli budget; the table bundles (tables/<name>/build.sh,
+# then scripts/package.py's deterministic bundle writer); everything into <out>/ and
+# <out>/SHA256SUMS (sha256 through lib.sh: Node, shasum -a 256 or sha256sum). Layout:
 #   <out>/webgpu/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}
 #   <out>/webgl/{pin_web.js,pin_web_bg.wasm,pin_web.d.ts}
 #   <out>/tables/<name>.pinbundle
@@ -161,6 +161,20 @@ cargo_features() {
   if [ "$1" = default ]; then echo ""; else echo "--no-default-features --features $1"; fi
 }
 
+# REQ-WEB-012. The GL renderer includes its graphics implementation in
+# Wasm. Optimise only the WAT text parser for size there. `cargo tree -i
+# wast` for this target shows it is used solely through wat by pin_web
+# during rules loading. Keep simulation, render, audio and the Wasm rule
+# interpreter at the common release settings. Historical headless
+# reproductions (--features default) do not include the GL renderer.
+parser_profile='profile.release.package.wast.opt-level="s"'
+compact_parser() {
+  case "$1:,$2," in
+    webgl:*,webgl,*) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 # --- output directory -------------------------------------------------------------------------
 mkdir -p "$out"
 out=$(khz_abs_dir "$out")
@@ -238,9 +252,11 @@ if [ "$dry" = 1 ]; then
   rm -f "$log.head"
   for a in $artifacts; do
     eval "f=\$features_$a"
-    echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
+    args=
+    if compact_parser "$a" "$f"; then args=" --config '$parser_profile'"; fi
+    echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build$args --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
   done
-  echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz, check_module.sh -> $out"
+  echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz --reorder-functions, check_module.sh -> $out"
   [ "$tables" = 1 ] && echo "== then table builders + scripts/package.py -> $out/tables"
   exit 0
 fi
@@ -256,8 +272,13 @@ for a in $artifacts; do
   echo "== artifact $a: features $f" | tee -a "$log"
   t0=$(date +%s)
   fargs=$(cargo_features "$f")
+  set --
+  if compact_parser "$a" "$f"; then
+    set -- --config "$parser_profile"
+    echo "== $a: cargo $*" >> "$log"
+  fi
   # shellcheck disable=SC2086  # unset_args and fargs are lists of words without spaces
-  (cd "$KHZ_WEB_REPO" && env $unset_args cargo build --locked --release --target wasm32-unknown-unknown \
+  (cd "$KHZ_WEB_REPO" && env $unset_args cargo build "$@" --locked --release --target wasm32-unknown-unknown \
     -p pin_web $fargs) >> "$log" 2>&1 ||
     { grep -E '^error' -A 15 "$log" | head -n 60 >&2; khz_die "cargo build failed for $a (log $log)"; }
   t1=$(date +%s)
@@ -269,7 +290,9 @@ for a in $artifacts; do
     khz_die "wasm-bindgen failed for $a (log $log)"
   t2=$(date +%s)
   cp "$raw/pin_web.js" "$raw/pin_web.d.ts" "$out/$a/"
-  "$WO" -Oz --enable-simd --enable-exception-handling --enable-bulk-memory \
+  # Place frequently referenced functions first after size optimisation. This
+  # gives Brotli shorter recurring call indices without changing the public ABI.
+  "$WO" -Oz --reorder-functions --enable-simd --enable-exception-handling --enable-bulk-memory \
     --enable-nontrapping-float-to-int --enable-sign-ext --enable-mutable-globals \
     --enable-reference-types --enable-multivalue --strip-debug --strip-producers \
     "$raw/pin_web_bg.wasm" -o "$out/$a/pin_web_bg.wasm" >> "$log" 2>&1 ||

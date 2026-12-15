@@ -124,3 +124,18 @@ fn bank_senses_only_the_front_panel_at_a_detent_and_wraps() {
         table.mechs.hold_coil(STEP, false);
     }
 }
+
+/// SPEC §4, KP-206. Tilt temporarily shares a face switch. Both rebinding
+/// to another switch and disabling the bob must retain tower ownership.
+#[test]
+fn kp206_rebinding_tilt_preserves_indexed_target_switch() {
+    for next in [None, Some(SwitchId(240))] {
+        let mut table = machine(120.);
+        table.mechs.set_tilt_switch(Some(SwitchId(11)));
+        table.mechs.set_tilt_switch(next);
+        assert_eq!(shoot(&mut table, 1.), [false; 4]);
+        assert_eq!(shoot(&mut table, -1.), [true, false, false, false]);
+        table.tick();
+        assert!(!table.closed(11));
+    }
+}

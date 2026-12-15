@@ -3,11 +3,15 @@
 //! glTF PBR material name decides (wood when absent or not a physics
 //! material). An unknown extra fails the bundle load naming the node.
 
+#[cfg(not(feature = "native-backends"))]
+#[path = "sim_support/geometry.rs"]
+mod geometry;
 mod sim_support;
 
 use pin_assets::{GltfScene, Vfs, load_gltf};
 use pin_core::Material;
 use pin_sim::load::mesh_collider;
+#[cfg(feature = "native-backends")]
 use pin_sim::{SimConfig, Simulation};
 use proptest::prelude::*;
 use serde_json::{Value, json};
@@ -168,7 +172,11 @@ fn edited_bundle(tag: &str, edit: impl FnOnce(&mut Value)) -> ScratchDir {
 fn try_load(dir: &ScratchDir) -> Result<usize, String> {
     let path = dir.to_path_buf();
     on_sim_thread(move || {
-        Simulation::load(&path, SimConfig::default())
+        #[cfg(feature = "native-backends")]
+        let loaded = Simulation::load(&path, SimConfig::default());
+        #[cfg(not(feature = "native-backends"))]
+        let loaded = geometry::load(&path);
+        loaded
             .map(|s| s.static_world().collider_count())
             .map_err(|e| e.to_string())
     })

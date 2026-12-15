@@ -144,8 +144,10 @@ angle_deg = 90.0
 auto_pull = 0.9
 
 [[mechs]]
+# Softer pop rings for this electromechanical kit. Speed is radial, in m/s.
 id = "bumper_1"
 kind = "bumper"
+kick_speed_m_s = 0.85
 coil = "bumper_1_coil"
 switch = "score01"
 position = [135.0, 608.0, 0.0]
@@ -153,6 +155,7 @@ position = [135.0, 608.0, 0.0]
 [[mechs]]
 id = "bumper_2"
 kind = "bumper"
+kick_speed_m_s = 0.85
 coil = "bumper_2_coil"
 switch = "score02"
 position = [235.0, 728.0, 0.0]
@@ -160,6 +163,7 @@ position = [235.0, 728.0, 0.0]
 [[mechs]]
 id = "bumper_3"
 kind = "bumper"
+kick_speed_m_s = 0.85
 coil = "bumper_3_coil"
 switch = "score03"
 position = [335.0, 608.0, 0.0]

@@ -1,5 +1,5 @@
 //! Shared helpers of the Feature Lab (6.4) tests: the bundle (built once
-//! per test binary through `pin_tablegen::backbox::build_from`, the
+//! per test binary through `pin_tablegen::backbox::build_from_hd`, the
 //! implementation `tables/feature_lab/build.sh` runs as `pin_tablegen
 //! build`), scratch directories, a big-stack thread, persist-key lookup and
 //! small state-injection helpers.
@@ -11,7 +11,7 @@
 pub mod build {
     #[allow(unused_imports)]
     pub use pin_tablegen::backbox::{
-        VUK_LATERAL_M_S, VUK_RISE_M_S, build_from, parse_hex, vuk_eject,
+        VUK_LATERAL_M_S, VUK_RISE_M_S, build_from_hd as build_from, parse_hex, vuk_eject,
     };
     use std::path::{Path, PathBuf};
 

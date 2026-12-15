@@ -476,9 +476,9 @@ fn drive_mech(sim: &mut Simulation, name: &str) {
             let coil = coil.expect("bumper coil");
             assert!(w.coil_fired(coil, edge), "{what}: bumper coil fired");
             // A 1 m/s approach rebounds passively at < 1 m/s; the kick
-            // throws it out at >= the ring speed (1.7 m/s).
+            // starts at 1.10 m/s and stays inside the controlled window.
             assert!(
-                out >= 1.5,
+                (1.10..=2.25).contains(&out),
                 "{what}: the ring kicked the ball out radially ({out} m/s)"
             );
         }

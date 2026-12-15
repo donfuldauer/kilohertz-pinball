@@ -671,3 +671,56 @@ proptest! {
         }
     }
 }
+
+#[test]
+fn req_vis_003_supersampled_print_keeps_mm_registration_and_bounds() {
+    let style = table_with_motif("dots");
+    for (w, width) in [(514., 984), (584., 1118)] {
+        let mut lay = layout(w, 1070.);
+        for pos in [[130., 440.], [w - 1., 1069.]] {
+            lay.inserts.push(Insert {
+                lamp: "probe_lamp".into(),
+                position: pos,
+                shape: InsertShape::Circle,
+                size: 20.,
+            });
+        }
+        let print = playfield_from_layout_hd(&meta(), &lay, &style);
+        assert_eq!((print.width, print.height), (width, 2048));
+        // Probe the exact saturated ink inside an antialiased 3 mm outline.
+        let s = 2048. / 1070.;
+        let [x, y] = [130. * s, 630. * s];
+        let [l, t, r, b] = bbox_of(
+            &print,
+            PROBE,
+            [x as i64 - 28, y as i64 - 28, x as i64 + 28, y as i64 + 28],
+        )
+        .unwrap();
+        for (lo, hi, mid) in [(l, r, x), (t, b, y)] {
+            assert!(((lo + hi + 1) as f64 / 2. - mid).abs() < 1.);
+            assert!(((hi - lo + 1) as f64 - 26. * s).abs() < 2.);
+        }
+        // The cropped corner still retains the visible part of its ring.
+        assert!(
+            bbox_of(
+                &print,
+                PROBE,
+                [i64::from(width) - 30, 0, i64::from(width), 30]
+            )
+            .is_some()
+        );
+        assert!(print.data.len() < 7 * 1024 * 1024);
+        if width == 984 {
+            assert_eq!(
+                print.to_png(),
+                playfield_from_layout_hd(&meta(), &lay, &style).to_png()
+            );
+            let original = playfield_from_layout(&meta(), &lay, &style);
+            assert_eq!((original.width, original.height), (514, 1070));
+            assert_eq!(
+                playfield_from_layout_hd(&meta(), &lay, &table()),
+                playfield_from_layout(&meta(), &lay, &table())
+            );
+        }
+    }
+}

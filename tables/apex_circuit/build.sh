@@ -31,6 +31,6 @@ if [ -f "$src/rules.wasm" ]; then
 else
   rm -f "$out/rules.wasm"
 fi
-cargo run -q -p pin_assetgen -- --title "Apex Circuit" --palette "#0b132b,#1c2541,#ff6b35,#40c0ff,#ffd040" --out "$out" --layout "$src/layout.toml" --table "$src/table.toml"
+cargo run -q -p pin_assetgen -- --title "Apex Circuit" --palette "#0b132b,#1c2541,#ff6b35,#40c0ff,#ffd040" --out "$out" --layout "$src/layout.toml" --table "$src/table.toml" --print-density high
 cargo run -q -p pin_tablegen -- validate "$out"
 echo "apex_circuit bundle: $out"

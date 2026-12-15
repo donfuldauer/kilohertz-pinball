@@ -250,6 +250,16 @@ fn vs(@builtin(vertex_index) vi: u32) -> @builtin(position) vec4<f32> {
     return vec4<f32>(x, y, 0.0, 1.0);
 }
 
+// Browser backends store the sampled chain directly in sRGB. Convert the
+// finished UNORM composition once, after all encoded-space OVER/ADD blends.
+@fragment
+fn copy_base(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
+    let c = textureLoad(src, vec2<i32>(pos.xy), 0);
+    let rgb = select(pow((c.rgb + 0.055) / 1.055, vec3<f32>(2.4)),
+                     c.rgb / 12.92, c.rgb <= vec3<f32>(0.04045));
+    return vec4<f32>(rgb, c.a);
+}
+
 fn axis_weights(s: u32, d: u32) -> vec4<u32> {
     if (s == 1u) {
         return vec4<u32>(1u, 0u, 0u, 1u);
@@ -378,6 +388,7 @@ pub(super) fn mip_split_divide(rows: &[(u32, u32)], dx: u32, dy: u32) -> Option<
 /// of the context the texture was created with (kept here), never a
 /// caller's (#163 round 12, finding 21).
 struct MipTexture {
+    encoded: Option<Box<EncodedBase>>,
     device: wgpu::Device,
     queue: wgpu::Queue,
     texture: wgpu::Texture,
@@ -403,6 +414,12 @@ struct MipTexture {
     redraws: u64,
 }
 
+struct EncodedBase {
+    view: wgpu::TextureView,
+    group: wgpu::BindGroup,
+    pipeline: wgpu::RenderPipeline,
+}
+
 impl MipTexture {
     /// A `width × height` texture with a full chain, every level transparent
     /// black. `linear` asks for linear-light mips; it is honoured only when
@@ -414,6 +431,24 @@ impl MipTexture {
         height: u32,
         linear: bool,
     ) -> Result<MipTexture, GpuError> {
+        Self::build(
+            ctx,
+            label,
+            width,
+            height,
+            linear,
+            linear && cfg!(target_arch = "wasm32"),
+        )
+    }
+
+    fn build(
+        ctx: &GpuContext,
+        label: &str,
+        width: u32,
+        height: u32,
+        linear: bool,
+        direct_srgb: bool,
+    ) -> Result<Self, GpuError> {
         let device = ctx.device();
         check_texture_size(width, height, device.limits().max_texture_dimension_2d)?;
         let levels = mip_level_count(width, height);
@@ -424,11 +459,8 @@ impl MipTexture {
             .get_downlevel_capabilities()
             .flags
             .contains(wgpu::DownlevelFlags::VIEW_FORMATS);
-        // WebGL2 exposes sRGB render targets but cannot reinterpret UNORM as
-        // sRGB. For 3D displays use sRGB throughout, including level 0. The
-        // display shaders then linearize their output before hardware encode.
-        // Use the same blending space on WebGPU and WebGL2.
-        let direct_srgb = linear && cfg!(target_arch = "wasm32");
+        // WebGL2 cannot reinterpret UNORM as sRGB. Both browsers render
+        // to a temporary UNORM level before populating the sampled chain.
         let sampled_srgb = view_formats_supported || direct_srgb;
         let view_formats: &[wgpu::TextureFormat] = if view_formats_supported && !direct_srgb {
             &[DISPLAY_TEXTURE_SRGB_FORMAT]
@@ -527,46 +559,71 @@ impl MipTexture {
             bind_group_layouts: &[Some(&layout)],
             immediate_size: 0,
         });
-        let mip_pipeline = device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some("display mips"),
-            layout: Some(&pipeline_layout),
-            vertex: wgpu::VertexState {
-                module: &module,
-                entry_point: Some("vs"),
-                compilation_options: Default::default(),
-                buffers: &[],
-            },
-            primitive: wgpu::PrimitiveState::default(),
-            depth_stencil: None,
-            multisample: wgpu::MultisampleState::default(),
-            fragment: Some(wgpu::FragmentState {
-                module: &module,
-                entry_point: Some("fs"),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: mip_format,
-                    blend: None,
-                    write_mask: wgpu::ColorWrites::ALL,
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        });
+        let pipeline = |entry| {
+            device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some("display mips"),
+                layout: Some(&pipeline_layout),
+                vertex: wgpu::VertexState {
+                    module: &module,
+                    entry_point: Some("vs"),
+                    compilation_options: Default::default(),
+                    buffers: &[],
+                },
+                primitive: wgpu::PrimitiveState::default(),
+                depth_stencil: None,
+                multisample: wgpu::MultisampleState::default(),
+                fragment: Some(wgpu::FragmentState {
+                    module: &module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: mip_format,
+                        blend: None,
+                        write_mask: wgpu::ColorWrites::ALL,
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+        };
+        let mip_pipeline = pipeline("fs");
+        let bind = |v: &wgpu::TextureView| {
+            device.create_bind_group(&wgpu::BindGroupDescriptor {
+                label: Some("display mips"),
+                layout: &layout,
+                entries: &[wgpu::BindGroupEntry {
+                    binding: 0,
+                    resource: wgpu::BindingResource::TextureView(v),
+                }],
+            })
+        };
         let mip_groups = mip_views
             .iter()
             .take(mip_views.len().saturating_sub(1))
-            .map(|v| {
-                device.create_bind_group(&wgpu::BindGroupDescriptor {
-                    label: Some("display mips"),
-                    layout: &layout,
-                    entries: &[wgpu::BindGroupEntry {
-                        binding: 0,
-                        resource: wgpu::BindingResource::TextureView(v),
-                    }],
-                })
-            })
+            .map(bind)
             .collect();
+        let encoded = direct_srgb.then(|| {
+            let base = device.create_texture(&wgpu::TextureDescriptor {
+                label: Some("encoded display composition"),
+                size: texture.size(),
+                dimension: wgpu::TextureDimension::D2,
+                mip_level_count: 1,
+                sample_count: 1,
+                format: DISPLAY_TEXTURE_FORMAT,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT
+                    | wgpu::TextureUsages::TEXTURE_BINDING,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            });
+            let view = base.create_view(&Default::default());
+            Box::new(EncodedBase {
+                group: bind(&view),
+                pipeline: pipeline("copy_base"),
+                view,
+            })
+        });
         let t = MipTexture {
+            encoded,
             device: device.clone(),
             queue: ctx.queue().clone(),
             texture,
@@ -611,19 +668,27 @@ impl MipTexture {
         let (w, h) = self.size;
         // Clearing first makes level 0 match `render_*_to_image`, which draws
         // into a freshly cleared texture.
-        clear_pass(&mut encoder, &self.level_views[0]);
-        draw(
-            &mut encoder,
-            &self.level_views[0],
-            self.size,
-            Rect::new(0, 0, w, h),
-        );
+        let base = self
+            .encoded
+            .as_ref()
+            .map_or(&self.level_views[0], |e| &e.view);
+        clear_pass(&mut encoder, base);
+        draw(&mut encoder, base, self.size, Rect::new(0, 0, w, h));
         let mip_targets = if self.linear_mips {
             &self.srgb_level_views
         } else {
             &self.level_views
         };
-        for (dst, group) in mip_targets.iter().skip(1).zip(&self.mip_groups) {
+        let copy = self
+            .encoded
+            .iter()
+            .map(|e| (&mip_targets[0], &e.group, &e.pipeline));
+        let levels = mip_targets
+            .iter()
+            .skip(1)
+            .zip(&self.mip_groups)
+            .map(|(dst, group)| (dst, group, &self.mip_pipeline));
+        for (dst, group, pipeline) in copy.chain(levels) {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("display mip"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -640,7 +705,7 @@ impl MipTexture {
                 occlusion_query_set: None,
                 multiview_mask: None,
             });
-            pass.set_pipeline(&self.mip_pipeline);
+            pass.set_pipeline(pipeline);
             pass.set_bind_group(0, group, &[]);
             pass.draw(0..3, 0..1);
         }
@@ -672,6 +737,7 @@ fn clear_pass(encoder: &mut wgpu::CommandEncoder, view: &wgpu::TextureView) {
 /// The translite (layers, lamp masks, flashers) rendered into a sampleable
 /// mip-mapped texture for the 3D backbox (REQ-VIEW-002).
 pub struct BackglassTexture {
+    composite_behind: Option<usize>,
     renderer: BackglassRenderer,
     target: MipTexture,
 }
@@ -731,8 +797,12 @@ impl BackglassTexture {
         )?;
         check_backglass_images(desc, ctx.device().limits().max_texture_dimension_2d)?;
         let target = MipTexture::new(ctx, "backglass texture", width, height, linear)?;
-        let renderer = BackglassRenderer::new(ctx, target.texture.format(), desc)?;
-        Ok(BackglassTexture { renderer, target })
+        let renderer = BackglassRenderer::new(ctx, DISPLAY_TEXTURE_FORMAT, desc)?;
+        Ok(BackglassTexture {
+            renderer,
+            target,
+            composite_behind: None,
+        })
     }
 
     /// Redraws level 0 with `lamps` (indexed by `LampId`) and regenerates
@@ -757,7 +827,7 @@ impl BackglassTexture {
     /// an owner that keeps only those (the table renderer's frame path has
     /// a queue, not the [`GpuContext`]).
     pub fn update_on_owner(&mut self, lamps: &[f32]) -> bool {
-        if !self.renderer.needs_redraw(lamps) {
+        if self.composite_behind.take().is_none() && !self.renderer.needs_redraw(lamps) {
             return false;
         }
         let renderer = &mut self.renderer;
@@ -769,7 +839,7 @@ impl BackglassTexture {
 
     /// Composites a mini-playfield between the translite layers, then
     /// regenerates the complete mip chain for sampling by the cabinet.
-    /// Construct `scene` on the same device for `self.texture().format()`.
+    /// Construct `scene` on the same device for [`DISPLAY_TEXTURE_FORMAT`].
     /// The caller tracks moving parts and passes `moved` when they change.
     /// If allocating the 3D target fails, keep the ordinary translite.
     pub fn update_with_backbox(
@@ -779,7 +849,7 @@ impl BackglassTexture {
         behind: usize,
         moved: bool,
     ) -> bool {
-        if !moved && !self.renderer.needs_redraw(lamps) {
+        if !moved && self.composite_behind == Some(behind) && !self.renderer.needs_redraw(lamps) {
             return false;
         }
         let renderer = &mut self.renderer;
@@ -787,8 +857,11 @@ impl BackglassTexture {
             if let Err(e) = crate::backbox::encode_backglass_with_backbox(
                 encoder, view, size, viewport, lamps, renderer, behind, scene,
             ) {
+                self.composite_behind = None;
                 eprintln!("backbox texture: {e}");
                 renderer.encode(encoder, view, size, viewport, lamps);
+            } else {
+                self.composite_behind = Some(behind);
             }
         });
         true
@@ -931,7 +1004,7 @@ impl ScoreTexture {
         check_texture_size(width, height, max)?;
         check_score_config(&config, max)?;
         let target = MipTexture::new(ctx, "score texture", width, height, linear)?;
-        let renderer = ScoreRenderer::new(ctx, target.texture.format(), config);
+        let renderer = ScoreRenderer::new(ctx, DISPLAY_TEXTURE_FORMAT, config);
         Ok(ScoreTexture { renderer, target })
     }
 
@@ -1447,6 +1520,63 @@ mod gpu_tests {
         assert_mips_preserve_means(ctx, t.texture(), t.mip_level_count());
         let _ = t.view();
         assert_eq!(t.size(), (w, h));
+    }
+
+    #[test]
+    fn encoded_composition_survives_direct_srgb_storage_and_mode_switches() {
+        use crate::backbox::{BackboxRenderer, BackboxScene, BackboxView};
+        let Some(ctx) = crate::gpu::shared_context_for_tests("display composition") else {
+            return;
+        };
+        let white = RgbaImage::from_rgb(16, 16, vec![255; 16 * 16 * 3]).unwrap();
+        let desc = BackglassDesc {
+            layers: vec![
+                BackglassLayer {
+                    image: white.clone(),
+                    lamp: None,
+                },
+                BackglassLayer {
+                    image: white.clone(),
+                    lamp: Some(LayerLamp {
+                        lamp: LampId(0),
+                        mask: white,
+                        blend: LayerBlend::Over,
+                    }),
+                },
+            ],
+        };
+        let mut t = BackglassTexture {
+            target: MipTexture::build(ctx, "direct sRGB", 16, 16, true, true).unwrap(),
+            renderer: BackglassRenderer::new(ctx, DISPLAY_TEXTURE_FORMAT, &desc).unwrap(),
+            composite_behind: None,
+        };
+        let mut scene = BackboxRenderer::new(
+            ctx,
+            DISPLAY_TEXTURE_FORMAT,
+            &BackboxScene::default(),
+            BackboxView {
+                eye: [0., -1., 0.],
+                target: [0.; 3],
+                fov_y: 1.,
+            },
+        )
+        .unwrap();
+        let lamps = [0.5];
+        assert!(t.update_on_owner(&lamps));
+        assert!(!t.update_on_owner(&lamps));
+        for level in 0..t.mip_level_count() {
+            let image = read_level(ctx, t.texture(), level);
+            assert!(
+                image.pixels.iter().all(|&c| c >= 254),
+                "mip {level}: {:?}",
+                image.pixel(0, 0)
+            );
+        }
+        assert!(t.update_with_backbox(&lamps, &mut scene, 1, false));
+        assert!(!t.update_with_backbox(&lamps, &mut scene, 1, false));
+        assert!(t.update_with_backbox(&lamps, &mut scene, 2, false));
+        assert!(t.update_on_owner(&lamps));
+        assert!(!t.update_on_owner(&lamps));
     }
 
     const LAMP_EPS_HALF: f32 = crate::displays::LAMP_REDRAW_EPSILON / 2.0;

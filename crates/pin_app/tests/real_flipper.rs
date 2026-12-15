@@ -66,59 +66,70 @@ fn dead_contact(a: &Frame, b: &Frame, pivot_x: f32) -> bool {
 fn launch_dead_bounce() {
     on_big_stack(|| {
         use CabinetInput::{Launch, RightFlipper, Start};
-        for flip in [false, true] {
-            let mut s = load_seeded(SEED);
-            for (t, key, down) in [
-                (10, Start, true),
-                (40, Start, false),
-                (1600, Launch, true),
-                (1630, Launch, false),
-            ] {
-                s.advance(t - s.tick() - 1);
-                edge(&mut s, key, down);
-            }
-            s.advance(5959 - s.tick());
-            let h = only_ball(&s);
-            let mut right = None;
-            let mut left = None;
-            let mut last = sample(&s);
-            assert!(last.v[1] < -0.6 && last.v[0] > 0.1, "{last:?}");
-            for t in 5960..=6480 {
-                if t == 5960 && flip {
-                    edge(&mut s, RightFlipper, true)
-                } else {
-                    s.advance(1)
+        // Repeat with the launch button and a manual plunge. Neither run
+        // touches a bat until 25 ms before the predicted passive impact.
+        for (manual, decision, transfer) in [(false, 2694, 333), (true, 7290, 356)] {
+            for flip in [false, true] {
+                let mut s = load_seeded(SEED);
+                for (t, down) in [(10, true), (40, false)] {
+                    s.advance(t - s.tick() - 1);
+                    edge(&mut s, Start, down);
                 }
-                let next = sample(&s);
-                assert_eq!(only_ball(&s), h);
-                if flip {
-                    if t == 6100 {
-                        assert!(next.p[1] > 260., "powered counterfactual: {next:?}");
-                        break;
+                if manual {
+                    for (t, pull) in [(500, 0.632), (1100, 0.)] {
+                        s.advance(t - s.tick() - 1);
+                        let axis = pin_core::input::CabinetAxis::Plunger;
+                        let e = InputEvent::axis(t * TICK_NS, axis, pull);
+                        s.step_1ms(t, &[e], &mut Default::default());
                     }
                 } else {
-                    assert!(
-                        next.omega.abs() < 0.01 && next.right_omega.abs() < 0.01,
-                        "bat moving t={t}: {next:?}"
+                    for (t, down) in [(176, true), (206, false)] {
+                        s.advance(t - s.tick() - 1);
+                        edge(&mut s, Launch, down);
+                    }
+                }
+                s.advance(decision - 1 - s.tick());
+                let h = only_ball(&s);
+                let mut right = None;
+                let mut left = None;
+                let mut last = sample(&s);
+                assert!(last.v[1] < -0.6 && last.v[0] > 0.1, "{last:?}");
+                for t in 0..=520 {
+                    if t == 0 && flip {
+                        edge(&mut s, RightFlipper, true)
+                    } else {
+                        s.advance(1)
+                    }
+                    let next = sample(&s);
+                    assert_eq!(only_ball(&s), h);
+                    if flip {
+                        if t == 140 {
+                            assert!(next.p[1] > 260., "powered counterfactual: {next:?}");
+                            break;
+                        }
+                    } else {
+                        assert!(
+                            next.omega.abs() < 0.01 && next.right_omega.abs() < 0.01,
+                            "bat moving t={t}: {next:?}"
+                        );
+                        if t < 240 && dead_contact(&last, &next, 363.) {
+                            assert!(next.v[0] < -0.25 && next.v[1] < 0.5, "{next:?}");
+                            right = Some(t);
+                        }
+                        if t > 240 && dead_contact(&last, &next, 151.) {
+                            left = Some(t);
+                        }
+                    }
+                    last = next;
+                }
+                if !flip {
+                    eprintln!(
+                        "manual={manual} from t={decision}: passive right=+{right:?} left=+{left:?}"
                     );
-                    if t < 6200 && dead_contact(&last, &next, 363.) {
-                        assert!(next.v[0] < -0.25 && next.v[1] < 0.5, "{next:?}");
-                        right = Some(t);
-                    }
-                    if t > 6200 && dead_contact(&last, &next, 151.) {
-                        left = Some(t);
-                    }
+                    assert_eq!((right, left), (Some(25), Some(transfer)));
                 }
-                last = next;
+                healthy(&s);
             }
-            if !flip {
-                eprintln!("passive bounce right={right:?} left={left:?}");
-                assert!(matches!(
-                    (right, left),
-                    (Some(5960..=6050), Some(6350..=6480))
-                ));
-            }
-            healthy(&s);
         }
     });
 }

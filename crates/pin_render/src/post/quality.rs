@@ -55,6 +55,11 @@ impl RenderQuality {
             }
             Self::High => (2048, ShadowFilter::Pcf5x5, 4096, 1024),
         };
+        // Keep the moving ball distinct from its contact shadow. At
+        // 3 m/s a 2 ms exposure spans 6 mm, less than a quarter diameter.
+        if post.motion_blur.enabled {
+            post.motion_blur.shutter_s = 1.0 / 500.0;
+        }
         QualitySettings {
             post,
             shadows: ShadowSettings {
@@ -83,6 +88,15 @@ mod tests {
         assert_eq!(low.probe_captures, lean.probe_captures);
         assert_eq!(low.post, lean.apply_to_post(PostConfig::default()));
         assert!(medium.post.bloom.enabled && medium.post.motion_blur.enabled);
+        for preset in [medium, high] {
+            let blur = preset.post.motion_blur;
+            assert!(blur.enabled);
+            assert_eq!(blur.shutter_s, 1.0 / 500.0);
+            assert!(3.0 * blur.shutter_s < 0.027 / 4.0);
+        }
+        assert_eq!(PostConfig::default().motion_blur.shutter_s, 1.0 / 120.0);
+        assert_eq!(medium.post.motion_blur.samples, 8);
+        assert_eq!(high.post.motion_blur.samples, 16);
         assert!(medium.probe_captures && high.probe_captures);
         assert_eq!(high.post.aa.samples(), 4);
         for [a, b] in [[low, medium], [medium, high]] {

@@ -5,12 +5,17 @@
 use super::{IDENTITY, MaterialKind, VisualMesh, cross, lamp_parse_color, normalize, sub};
 use pin_core::{TableManifest, schema::parts::PartKind};
 pub(super) mod apron;
+pub(super) mod bats;
 mod cards;
 mod hardware;
+mod occlusion;
+pub(super) use occlusion::contact_shade;
 pub(in super::super) mod motors;
 pub(in super::super) mod period;
 mod rails;
+mod returns;
 mod toys;
+mod trough;
 pub(in super::super) mod well;
 
 type Point = [f32; 3];
@@ -50,7 +55,11 @@ pub(super) fn append(
     };
     let mut kit = Kit::new(paint);
     kit.apron(model);
+    if model == Model::Lab {
+        kit.lab_returns(table);
+    }
     kit.hardware(table);
+    kit.ferrules(out);
     kit.orbit(model);
     match model {
         Model::Circuit => kit.car(),
@@ -66,11 +75,31 @@ pub(super) fn append(
                     && !authored
             }) {
                 let m = &mut mesh.material;
-                m.base_color = [0.07, 0.41, 0.72, 0.30];
+                m.base_color = [0.035, 0.25, 0.43, 0.39];
                 m.transmission = 0.72;
                 m.clearcoat = 0.38;
                 m.clearcoat_roughness = 0.23;
                 m.roughness = 0.21;
+            }
+            // Folded sheet at the mouth is the original collision deck,
+            // down to its 0.1 mm height. Do not bridge the exit below it.
+            if !table.materials.iter().any(|m| m.id == "wood")
+                && let Some(lane) = out
+                    .iter_mut()
+                    .find(|m| m.name == "decks[0]" && !m.is_textured() && !m.transparent)
+            {
+                let p = &mut lane.material;
+                p.base_color = [0.56, 0.62, 0.69, 1.];
+                p.metallic = 0.76;
+                p.roughness = 0.31;
+                kit.threshold();
+            }
+            if !table.materials.iter().any(|m| m.id == "wood_painted")
+                && out
+                    .iter()
+                    .any(|m| m.name == "visual:walls[14]" && m.positions.len() == 28)
+            {
+                kit.guard();
             }
             kit.jet();
         }
@@ -92,7 +121,7 @@ struct Kit {
 impl Kit {
     fn new(paint: Point) -> Self {
         let colors = [
-            [0.73, 0.77, 0.85],
+            [0.57, 0.61, 0.69],
             [0.011, 0.016, 0.036],
             [0.94, 0.91, 0.79],
             paint,
@@ -109,7 +138,7 @@ impl Kit {
                 .params();
                 material.base_color[..3].copy_from_slice(&colors[i]);
                 material.roughness = match i {
-                    STEEL => 0.19,
+                    STEEL => 0.47,
                     BLACK => 0.43,
                     _ => 0.26,
                 };
@@ -174,7 +203,7 @@ impl Kit {
     fn rod(&mut self, c: usize, r: f32, a: Point, b: Point) {
         // The truss uses narrow hexagonal stock. Reserve more facets
         // for the larger round feet and hubs.
-        if r <= 2.5 {
+        if r <= 3. {
             self.prism::<6>(c, r, a, b);
         } else {
             self.prism::<10>(c, r, a, b);
@@ -196,19 +225,55 @@ impl Kit {
                 std::array::from_fn(|k| p[k] + r * (u[k] * t + v[k] * s))
             })
         };
+        // Share radial shading normals at the seams while retaining
+        // the original stock silhouette and flat end faces.
         let mut l = ring(a);
         let h = ring(b);
         for i in 0..N {
             let j = (i + 1) % N;
             self.face(c, &[l[i], l[j], h[j], h[i]]);
+            let n = normalize(sub(l[i], a));
+            let next = normalize(sub(l[j], a));
+            let normals = &mut self.parts[c].normals;
+            let start = normals.len() - 4;
+            normals[start..].copy_from_slice(&[n, next, next, n]);
         }
         self.face(c, &h);
         l.reverse();
         self.face(c, &l);
     }
     fn stud(&mut self, x: f32, y: f32, z: f32) {
-        self.rod(STEEL, 4., [x, y, z], [x, y, z + 1.5]);
-        self.block(BLACK, [x, y, z + 1.5], [5., 1., 0.4]);
+        // Rolled edge and shallow chamfer over a black washer. Omit
+        // hidden underside faces; the screw always sits on its base.
+        let ring = |r: f32, h: f32| -> [Point; 8] {
+            std::array::from_fn(|i| {
+                let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
+                [x + r * c, y + r * s, z + h]
+            })
+        };
+        let a = ring(4.6, 0.);
+        let b = ring(3.3, 1.5);
+        self.face(BLACK, &ring(5.5, 0.15));
+        self.face(STEEL, &b);
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            self.face(STEEL, &[a[i], a[j], b[j], b[i]]);
+            let n = |p: Point| normalize([p[0] - x, p[1] - y, 4.]);
+            let normals = &mut self.parts[STEEL].normals;
+            let start = normals.len() - 4;
+            normals[start..].copy_from_slice(&[n(a[i]), n(a[j]), n(a[j]), n(a[i])]);
+        }
+        for (w, d) in [(5.0, 1.2), (1.2, 5.0)] {
+            self.face(
+                BLACK,
+                &[
+                    [x - w / 2., y - d / 2., z + 1.6],
+                    [x + w / 2., y - d / 2., z + 1.6],
+                    [x + w / 2., y + d / 2., z + 1.6],
+                    [x - w / 2., y + d / 2., z + 1.6],
+                ],
+            );
+        }
     }
     fn apron(&mut self, model: Model) {
         // Return behind the lower flippers. The overhang clears the
@@ -228,7 +293,7 @@ impl Kit {
                 }
             }
         }
-        self.block(BLACK, [257., 30., 35.], [122., 56., 5.]);
+        self.centre_return(model);
         self.block(STEEL, [257., 57., 40.], [122., 4., 2.]);
         for i in -4..=4 {
             let x = 257. + i as f32 * 11.;
@@ -336,6 +401,52 @@ impl Kit {
             }
         }
         if deck {
+            // The throat curves into a pair of separate raised tracks.
+            // Fold a shoe over each guide; leave the running surface,
+            // rollover switch and artwork between the walls exposed.
+            for x in [155., 195.] {
+                let sign = if x < 175. { -1. } else { 1. };
+                let edge = x + sign * 3.;
+                self.rod(STEEL, 2., [x, 516., 35.], [x, 558., 35.]);
+                self.block(BLACK, [edge, 535., 32.], [6., 40., 6.]);
+                self.block(IVORY, [edge, 535., 35.], [5., 40., 1.]);
+                self.stud(edge, 523., 36.);
+                self.stud(edge, 547., 36.);
+                // A box girder along the outside of each wire. The
+                // front end rests on the guide, the back on the raised
+                // bridge. Keep a clear 30 mm under the whole span.
+                for w in rails.windows(2) {
+                    let [(a, za), (b, zb)] = [w[0], w[1]];
+                    let base = |z: f32| (z - 18.).max(30.);
+                    self.face(
+                        BLACK,
+                        &[
+                            [edge, a, base(za)],
+                            [edge, b, base(zb)],
+                            [edge, b, zb - 2.],
+                            [edge, a, za - 2.],
+                        ],
+                    );
+                    self.rod(
+                        STEEL,
+                        1.75,
+                        [edge, a, base(za) + 2.],
+                        [edge, b, base(zb) + 2.],
+                    );
+                    let outer = edge + sign * 5.;
+                    self.face(
+                        PAINT,
+                        &[
+                            [edge, a, za - 2.],
+                            [outer, a, za - 3.],
+                            [outer, b, zb - 3.],
+                            [edge, b, zb - 2.],
+                        ],
+                    );
+                    self.rod(IVORY, 1.8, [outer, a, za - 3.], [outer, b, zb - 3.]);
+                }
+                self.rod(STEEL, 2.5, [edge, 900., 69.], [edge, 925., 62.]);
+            }
             for x in [250., 465.] {
                 self.rod(STEEL, 2., [x, 775., 66.], [x, 1000., 66.]);
                 for y in [788., 850., 912., 974.] {
@@ -349,6 +460,39 @@ impl Kit {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn rolled_guide_closes_only_the_exposed_ends() {
+        let mut kit = Kit::new([1.; 3]);
+        for (a, b) in [(0., 60.), (60., 120.)] {
+            kit.face(
+                STEEL,
+                &[[a, 0., 0.], [b, 0., 0.], [b, 0., 35.], [a, 0., 35.]],
+            );
+        }
+        let m = &mut kit.parts[STEEL];
+        m.name = "visual:walls[0]".into();
+        let original = m.positions.clone();
+        let mut finish = super::super::finishes::Finishes::new(&[]);
+        finish.apply(m, "wood_painted", &mut Vec::new());
+        assert!(m.positions.starts_with(&original));
+        assert!(m.is_textured());
+        let mut ends = [0; 2];
+        for tri in m.indices.chunks_exact(3) {
+            let i = tri[0] as usize;
+            let nx = m.normals[i][0];
+            if nx.abs() == 1. {
+                let end = usize::from(nx > 0.);
+                ends[end] += 1;
+                let [a, b, c] = [0, 1, 2].map(|j| m.positions[tri[j] as usize]);
+                assert!(cross(sub(b, a), sub(c, a))[0] * nx > 0.);
+                for p in [a, b, c] {
+                    assert_eq!(p[0], [original[0][0], original[5][0]][end]);
+                    assert!(p[1].abs() <= 0.0025 && p[2] <= original[2][2]);
+                }
+            }
+        }
+        assert_eq!(ends, [7, 7]);
+    }
     #[test]
     fn req_tbl_001_static_scenery_stays_in_the_cabinet() {
         macro_rules! manifest {
@@ -367,10 +511,28 @@ mod tests {
             (manifest!("sky_deck"), 0.514, 0.122),
             (manifest!("feature_lab"), 0.584, 0.112),
         ] {
-            let mut m = Vec::new();
+            // Exercise the entire eight-insert budget, including the
+            // ceiling for untrusted additional insert nodes.
+            let mut insert = Kit::new([1.; 3]).parts.into_iter().next().unwrap();
+            insert.name = "inserts[0]".into();
+            insert.lamp = Some(0);
+            insert.positions = (0..48)
+                .map(|i| {
+                    let (s, c) = (i as f32 * std::f32::consts::TAU / 48.).sin_cos();
+                    [0.175 + c * 0.008, 0.464 + s * 0.008, 0.0001]
+                })
+                .collect();
+            let mut m = vec![insert.clone(); 9];
+            insert.lamp = None;
+            insert.name = "decks[0]".into();
+            m.push(insert.clone());
+            insert.name = "visual:walls[14]".into();
+            insert.positions.truncate(28);
+            m.push(insert);
             append(&table, &mut m, |name| {
                 table.lamps.iter().position(|l| l.id == name)
             });
+            let m = m.split_off(11);
             let lamp = m[AMBER].lamp.expect("marquee follows the existing GI lamp");
             assert_eq!(
                 table.lamps[lamp].kind,
@@ -380,6 +542,14 @@ mod tests {
             let tris = m.iter().map(|v| v.indices.len() / 3).sum::<usize>();
             eprintln!("{}: {tris} scenic triangles", table.meta.id);
             assert!(tris < 8000);
+            // Keep 3 mm between the feed sphere and every part of the XL
+            // hood. Read both centre and radius from the shipping design.
+            let xl_limit = (table.meta.id == "feature_lab").then(|| {
+                let feed = table.dispensers.iter().find(|d| d.id == "xl_feed").unwrap();
+                assert_eq!(feed.contents[0], "jumbo_xl_resin");
+                let ball = pin_core::builtin_profile(&feed.contents[0]).unwrap();
+                feed.exit_position[1] * 0.001 - ball.radius_m() - 0.003
+            });
             for part in &m {
                 assert!(!part.positions.is_empty());
                 assert_eq!(part.normals.len(), part.positions.len());
@@ -408,7 +578,11 @@ mod tests {
                             || (x >= width - 0.006 && z >= 0.036)
                             || (y > 1.032 && z > 0.045)
                     );
-                    assert!(!(0.104..0.235).contains(&y));
+                    // Feature Lab has a walled 130 mm XL bay outside the left pivot.
+                    let xl_hood = xl_limit.is_some_and(|limit| y <= limit)
+                        && x < 0.132
+                        && (z >= 0.084 || (x >= 0.130 && z >= 0.035));
+                    assert!(xl_hood || !(0.104..0.235).contains(&y));
                     if y < 0.100 {
                         assert!(z > 0.030);
                     }

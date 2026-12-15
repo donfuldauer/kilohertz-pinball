@@ -9,6 +9,7 @@
 //! N-c). Lines of [`JOINT_POINT_MAX_PX`] pixels or more are unchanged.
 
 use super::{Camera, DebugLine, DebugLines};
+#[cfg(not(target_arch = "wasm32"))]
 use crate::gpu::{GpuContext, GpuError};
 
 pub(crate) fn shader_source() -> String {
@@ -290,6 +291,7 @@ impl DebugRenderer {
 /// Renders `lines` with `camera` over a `clear` background into a
 /// `width`×`height` RGBA8 (unorm, not sRGB) image and reads it back: tightly
 /// packed rows of `width · 4` bytes, row 0 = top of the image.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_offscreen(
     ctx: &GpuContext,
     width: u32,
@@ -334,6 +336,7 @@ pub fn render_offscreen(
 
 /// Copies an RGBA8 `texture` (usage `COPY_SRC`) into a tightly packed byte
 /// vector after submitting `encoder`.
+#[cfg(not(target_arch = "wasm32"))]
 pub(crate) fn read_texture(
     ctx: &GpuContext,
     mut encoder: wgpu::CommandEncoder,

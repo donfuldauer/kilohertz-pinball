@@ -206,6 +206,7 @@ pub(crate) struct SpinnerP {
 /// Resolved VUK parameters (SI).
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub(crate) struct VukP {
+    pub scatter_scale: f32,
     pub radius: f32,
     pub eject_speed: f32,
     pub kick_speed: f32,
@@ -374,7 +375,8 @@ pub(crate) fn resolve(
                 thickness: c.positive("thickness", or(o.thickness, MM, s.thickness))?,
                 inertia: c.positive("inertia_kg_m2", or(o.inertia_kg_m2, 1.0, s.inertia))?,
                 damping: c.non_negative("damping_per_s", or(o.damping_per_s, 1.0, s.damping))?,
-                friction: c.non_negative("friction", s.friction)?,
+                friction: c
+                    .non_negative("friction_rad_s2", o.friction_rad_s2.unwrap_or(s.friction))?,
             };
             KindP::Spinner(p)
         }
@@ -389,7 +391,15 @@ pub(crate) fn resolve(
                     name: "exit_offset",
                 });
             }
+            let scatter_scale = o.scatter_scale.unwrap_or(1.0);
+            if !(0.0..=1.0).contains(&scatter_scale) {
+                return Err(MechError::BadParameter {
+                    mech,
+                    name: "scatter_scale",
+                });
+            }
             KindP::Vuk(VukP {
+                scatter_scale,
                 radius: c.positive("radius", or(o.radius, MM, v.radius))?,
                 eject_speed: c
                     .non_negative("eject_speed_m_s", or(o.eject_speed_m_s, 1.0, v.eject_speed))?,

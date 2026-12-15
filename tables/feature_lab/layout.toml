@@ -106,7 +106,8 @@ material = "wood"
 
 # walls[11]: fill outside the orbit's right rail (grey-box endless-ball
 # fix "loop 2"): its lower face sends a ball kicked left by bumper_1 down
-# and right instead of back into the bumper.
+# and right instead of back into the bumper. The screen over this
+# guide also sheds airborne returns from the backbox onto the field.
 [[walls]]
 points = [[73.53804, 658.2306], [111.5, 724.0], [55.695015, 752.3393]]
 material = "wood"
@@ -119,7 +120,8 @@ material = "wood"
 # wedge across the mouth (Gate A2 run 1 StuckBall,
 # docs/decisions/2026-11-19-6.4-a2fix.md "6.4-a2-inlane").
 [[walls]]
-points = [[85.49, 350.20], [146.29, 263.37]]
+# A short bevel feeds slow returns into the lane without moving the long face.
+points = [[87.47, 350.45], [85.49, 350.20], [146.29, 263.37]]
 material = "wood"
 
 # walls[13]: ramp on the orbit's lower rail at its right end (grey-box
@@ -176,7 +178,7 @@ material = "wood"
 
 # walls[19]: keep the ball off the back of the right sling.
 [[walls]]
-points = [[447.51, 340.20], [393.71, 263.37]]
+points = [[447.51, 354.2], [393.71, 277.37]]
 material = "wood"
 
 [[posts]]
@@ -186,6 +188,16 @@ rubber = true
 
 [[posts]]
 position = [500.0, 308.0]
+radius = 5.0
+rubber = true
+
+# A rolling return from bumper_1 used to feed the left trough before
+# the player could react. The upper rubber post turns those returns
+# across the slings. Leave the gap to the lower post open so two balls
+# can pass beside the sling guard without forming an arch. The outside
+# channel still has 33 mm of clearance for a true outlane drain.
+[[posts]]
+position = [38.0, 415.0]
 radius = 5.0
 rubber = true
 
