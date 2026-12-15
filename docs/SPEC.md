@@ -1218,7 +1218,7 @@ script_entry = "rules.lua"            # or "rules.wasm"
 playfield_mesh = "playfield.glb"
 pitch_deg = 6.5
 players_max = 4
-palette = ["#0b1d3a", "#f2a900", "#e63946"]   # used by the generated asset kit
+palette = ["#0b1d3a", "#f2a900", "#e63946"]   # used by the placeholder asset kit
 
 [balls]
 profiles = ["standard_steel", "ceramic_powerball"]
