@@ -15,7 +15,7 @@ Counts:
 - Open queue lines: 16
 - Resolved queue lines: 14
 - Decision entries: 1281
-- Run-log rows: 1572
+- Run-log rows: 1577
 
 ## 2. Blocked and open items
 
