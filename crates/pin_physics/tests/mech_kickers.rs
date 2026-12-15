@@ -85,7 +85,8 @@ fn ball_rests_on_a_held_kicker() {
         }
         println!("{kind:?}: ball on the held kicker, max speed {max_speed:.2e} m/s");
         assert!(max_speed < 2e-3, "no chatter on a held kicker: {max_speed}");
-        assert!(t.closed(SW));
+        // The held sling is still solid but cannot retrigger its leaf.
+        assert_eq!(t.closed(SW), kind == MechKind::Kickback);
         t.mechs.hold_coil(COIL, false);
         for _ in 0..300 {
             t.tick();

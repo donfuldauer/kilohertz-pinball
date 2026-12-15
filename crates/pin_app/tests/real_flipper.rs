@@ -66,21 +66,27 @@ fn dead_contact(a: &Frame, b: &Frame, pivot_x: f32) -> bool {
 fn launch_dead_bounce() {
     on_big_stack(|| {
         use CabinetInput::{Launch, RightFlipper, Start};
-        // The softer slings send the fully settled serve across the tips.
-        // Launch at two phases of the incoming serve instead. Both balls
-        // return to the right bat without intervention. Branch 25 ms
-        // before the first passive touch, retaining the same time windows.
-        for (launch, decision) in [(218, 9379), (260, 5364)] {
+        // Repeat with the launch button and a manual plunge. Neither run
+        // touches a bat until 25 ms before the predicted passive impact.
+        for (manual, decision, transfer) in [(false, 2694, 333), (true, 7290, 356)] {
             for flip in [false, true] {
                 let mut s = load_seeded(SEED);
-                for (t, key, down) in [
-                    (10, Start, true),
-                    (40, Start, false),
-                    (launch, Launch, true),
-                    (launch + 30, Launch, false),
-                ] {
+                for (t, down) in [(10, true), (40, false)] {
                     s.advance(t - s.tick() - 1);
-                    edge(&mut s, key, down);
+                    edge(&mut s, Start, down);
+                }
+                if manual {
+                    for (t, pull) in [(500, 0.632), (1100, 0.)] {
+                        s.advance(t - s.tick() - 1);
+                        let axis = pin_core::input::CabinetAxis::Plunger;
+                        let e = InputEvent::axis(t * TICK_NS, axis, pull);
+                        s.step_1ms(t, &[e], &mut Default::default());
+                    }
+                } else {
+                    for (t, down) in [(176, true), (206, false)] {
+                        s.advance(t - s.tick() - 1);
+                        edge(&mut s, Launch, down);
+                    }
                 }
                 s.advance(decision - 1 - s.tick());
                 let h = only_ball(&s);
@@ -118,9 +124,9 @@ fn launch_dead_bounce() {
                 }
                 if !flip {
                     eprintln!(
-                        "launch={launch} from t={decision}: passive right=+{right:?} left=+{left:?}"
+                        "manual={manual} from t={decision}: passive right=+{right:?} left=+{left:?}"
                     );
-                    assert!(matches!((right, left), (Some(0..=90), Some(390..=520))));
+                    assert_eq!((right, left), (Some(25), Some(transfer)));
                 }
                 healthy(&s);
             }
