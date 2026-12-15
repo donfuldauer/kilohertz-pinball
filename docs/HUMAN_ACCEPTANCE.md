@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1284
-- Run-log rows: 1587
+- Decision entries: 1285
+- Run-log rows: 1590
 
 ## 2. Blocked and open items
 
@@ -1344,6 +1344,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #499: One pop stroke per firing and one standard button per side (docs/DECISIONS.md)
 - #499: Sense a resting sling once and calibrate its moving face (docs/DECISIONS.md)
 - #499: Calibrate individual parts and cabinet contacts at load time (docs/DECISIONS.md)
+- #499: Slow returns at the left slingshot guard (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
