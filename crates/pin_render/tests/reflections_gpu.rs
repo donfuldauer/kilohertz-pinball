@@ -644,6 +644,8 @@ mod probe_visibility {
     use pin_render::pbr::{DEFAULT_CLUSTER_DIMS, DEPTH_FORMAT, ExternalTarget, HDR_FORMAT};
     use pin_render::reflections::CUBE_FACE_RESOLUTION;
 
+    mod submission;
+
     const RED: V3 = [1.0, 0.0, 0.0];
     const GREEN: V3 = [0.0, 1.0, 0.0];
     const BLUE: V3 = [0.0, 0.0, 1.0];
