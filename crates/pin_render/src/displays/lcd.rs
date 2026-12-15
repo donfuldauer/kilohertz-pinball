@@ -437,8 +437,11 @@ impl LcdRenderer {
                 continue;
             }
             if let Some(index) = *texture {
+                // A recorded draw may still sample this slot. Queue writes
+                // run before all pending draws, so even a same-size change
+                // needs a new texture. Unchanged frames reuse the old one.
                 self.quads
-                    .update_video(index, frame.image())
+                    .replace_image(index, frame.image())
                     .expect("validated video dimensions");
             } else {
                 *texture = Some(

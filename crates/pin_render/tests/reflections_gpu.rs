@@ -575,3 +575,448 @@ fn neighbouring_balls_reflect_each_other_deterministically() {
     assert_eq!(second.probes.total_updates, 4);
     save_ldr("reflections_two_balls", &second.ldr);
 }
+
+/// #467, SPEC §§5.1–5.2, REQ-VIS-005. A local light must reach both
+/// faces at a cube edge and leave the main view unchanged after capture.
+#[test]
+fn moving_light_crosses_probe_faces_without_changing_the_main_view() {
+    let Some(ctx) = ctx() else { return };
+    let mut pbr = PbrRenderer::new(ctx, 64, 64).unwrap();
+    let (sphere, quad) = upload(&mut pbr);
+    let sc = insert_scene(sphere, quad);
+    let mut probes = OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()).unwrap();
+    let balls = [ReflectiveBall {
+        position: BALL,
+        radius: BALL_R,
+        draw: 0,
+    }];
+    let cam = PbrCamera::look_at(
+        [0.0, 0.0, 0.032],
+        [0.0; 3],
+        [0.0, 1.0, 0.0],
+        core::f32::consts::FRAC_PI_2,
+        1.0,
+        0.001,
+        1.0,
+    );
+    // No insert, ambient lighting or other emitter. The main view looks
+    // straight at the floor (1 mm/pixel), with the light above (45, 26).
+    let light = |side: f32| PointLight::new([side * BALL_R, 0.0055, 0.007], [1.0; 3], 0.001, 0.012);
+    let main_lights = [light(1.0)];
+    let mut main = FrameDesc::new(&cam, &main_lights, &sc.draws[1..2]);
+    main.environment = Environment::BLACK;
+    main.gi = [0.0; 4];
+    let before = pbr.render_to_image(ctx, &main).unwrap();
+    assert!(before.at(45, 26)[0] > 0.1);
+    assert!(before.at(18, 26)[0].abs() < 0.001);
+
+    for side in [1.0, -1.0] {
+        let lights = [light(side)];
+        let mut frame = FrameDesc::new(&cam, &lights, &sc.draws[..2]);
+        frame.environment = Environment::BLACK;
+        frame.gi = [0.0; 4];
+        probes.prepare(ctx, &mut pbr, &frame, &balls).unwrap();
+        assert_eq!(probes.stats().last_frame_updates, 1);
+        let map = probes.read_probe(ctx, 0).unwrap();
+        // From the ball centre the -Z and ±X faces meet at |x| = BALL_R
+        // on the floor. Both patches are 3 mm from the light's foot,
+        // well inside its 12 mm range. Their mirror images are outside.
+        let patch = |x| {
+            let uv = oct_encode(norm(sub([x, 0.0055, 0.0], BALL)));
+            let [u, v] = uv.map(|t| (t * PROBE_RESOLUTION as f32) as u32);
+            map.region_mean(u - 1, v - 1, u + 2, v + 2)[0]
+        };
+        for x in [side * (BALL_R - 0.003), side * (BALL_R + 0.003)] {
+            let lit = patch(x);
+            let dark = patch(-x);
+            assert!(lit > 0.1, "missing light at x={x}: {lit}");
+            assert!(dark.abs() < 0.001, "unexpected light at x={}: {dark}", -x);
+        }
+        let after = pbr.render_to_image(ctx, &main).unwrap();
+        assert_eq!(before.pixels, after.pixels, "probe light on side {side}");
+    }
+}
+
+// #467 / KP-199, SPEC §§5.1–5.2, REQ-VIS-005. The oracle is the colour
+// along a world-space ray. No bounds, clip planes or face selection code.
+mod probe_visibility {
+    use super::*;
+    use pin_render::pbr::{DEFAULT_CLUSTER_DIMS, DEPTH_FORMAT, ExternalTarget, HDR_FORMAT};
+    use pin_render::reflections::CUBE_FACE_RESOLUTION;
+
+    #[cfg(target_os = "windows")]
+    mod cube_batch;
+    mod submission;
+
+    const RED: V3 = [1.0, 0.0, 0.0];
+    const GREEN: V3 = [0.0, 1.0, 0.0];
+    const BLUE: V3 = [0.0, 0.0, 1.0];
+    const BLACK: V3 = [0.0; 3];
+
+    fn card(mesh: MeshId, centre: V3, size: f32, colour: V3) -> DrawItem {
+        DrawItem {
+            mesh,
+            model: scale_translation(size, centre),
+            material: MaterialParams {
+                emissive: colour,
+                ..MaterialParams::lambert(BLACK)
+            },
+            transparent: false,
+            double_sided: true,
+            emission: 0.0,
+        }
+    }
+
+    fn dark_frame<'a>(
+        camera: &'a PbrCamera,
+        lights: &'a [PointLight],
+        draws: &'a [DrawItem],
+    ) -> FrameDesc<'a> {
+        let mut frame = FrameDesc::new(camera, lights, draws);
+        frame.environment = Environment::BLACK;
+        frame.gi = [0.0; 4];
+        frame
+    }
+
+    fn capture(
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        probes: &mut OctahedralProbes,
+        sphere: MeshId,
+        scene: &FrameDesc<'_>,
+    ) -> HdrImage {
+        let mut draws = vec![DrawItem::new(sphere, IDENTITY, MaterialKind::ChromeSteel)];
+        draws.extend_from_slice(scene.draws);
+        let ball = ReflectiveBall {
+            draw: 0,
+            position: [0.0; 3],
+            radius: BALL_R,
+        };
+        let before = pbr.stats();
+        let updates = probes.stats().total_updates;
+        let frame = FrameDesc {
+            draws: &draws,
+            ..*scene
+        };
+        probes.prepare(ctx, pbr, &frame, &[ball]).unwrap();
+        assert_eq!(probes.stats().total_updates, updates + 1);
+        assert_eq!(probes.stats().last_frame_updates, 1);
+        let after = pbr.stats();
+        assert_eq!(after.frames, before.frames + 6);
+        // A valid draw outside a face isn't an unknown mesh.
+        assert_eq!(after.draws_skipped, before.draws_skipped);
+        assert_eq!(after.frame_lights, scene.lights.len() as u32);
+        assert_eq!(after.lights_rejected, before.lights_rejected);
+        // Only Windows probe captures opt into a smaller grid (#467).
+        // Assert the distinction without pinning its tuning parameters.
+        #[cfg(target_os = "windows")]
+        {
+            let count = pbr.cluster_assignment().ranges().len();
+            assert!(
+                count > 0 && count < DEFAULT_CLUSTER_DIMS.into_iter().product::<u32>() as usize,
+                "expected a reduced probe grid, got {count} clusters"
+            );
+        }
+        probes.read_probe(ctx, 0).unwrap()
+    }
+
+    fn sample(map: &HdrImage, ray: V3) -> [f32; 4] {
+        // Cardinal directions can land on the outermost row or column.
+        let [x, y] = oct_encode(norm(ray))
+            .map(|t| ((t * PROBE_RESOLUTION as f32) as u32).min(PROBE_RESOLUTION - 1));
+        map.at(x, y)
+    }
+
+    fn expect_colour(map: &HdrImage, ray: V3, expected: V3) {
+        let actual = sample(map, ray);
+        assert!(
+            actual
+                .iter()
+                .zip(expected)
+                .all(|(a, e)| (a - e).abs() < 0.01),
+            "ray {ray:?} expected {expected:?}, got {actual:?}"
+        );
+    }
+
+    #[test]
+    fn six_distinct_cards_inside_an_enclosing_surface() {
+        let Some(ctx) = ctx() else { return };
+        let mut pbr = PbrRenderer::new(ctx, 64, 64).unwrap();
+        let (sphere, quad) = upload(&mut pbr);
+        let mut probes = OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()).unwrap();
+        let shell = [0.25; 3];
+        let mut draws = vec![card(sphere, [0.0; 3], 0.4 / BALL_R, shell)];
+        let colours = [
+            RED,
+            GREEN,
+            BLUE,
+            [1.0, 1.0, 0.0],
+            [0.0, 1.0, 1.0],
+            [1.0, 0.0, 1.0],
+        ];
+        for (i, colour) in colours.into_iter().enumerate() {
+            // A 60 mm square perpendicular to each axis, 100 mm from the eye.
+            let axis = i / 2;
+            let mut centre = [0.0; 3];
+            centre[axis] = if i % 2 == 0 { 0.1 } else { -0.1 };
+            let mut panel = card(quad, centre, 0.06, colour);
+            panel.model.swap(axis, 2);
+            draws.push(panel);
+        }
+        let camera = insert_camera();
+        let frame = dark_frame(&camera, &[], &draws);
+        let map = capture(ctx, &mut pbr, &mut probes, sphere, &frame);
+        for (i, colour) in colours.into_iter().enumerate() {
+            let mut ray = [0.0; 3];
+            ray[i / 2] = if i % 2 == 0 { 1.0 } else { -1.0 };
+            expect_colour(&map, ray, colour);
+            // At 60 mm off axis the ray misses the card, hitting the
+            // inside of the sphere whose bounds contain the probe.
+            ray[(i / 2 + 1) % 3] = 0.6;
+            expect_colour(&map, ray, shell);
+        }
+    }
+
+    #[test]
+    fn tilted_near_plane_intersection_reveals_oversized_backdrop() {
+        let Some(ctx) = ctx() else { return };
+        let mut pbr = PbrRenderer::new(ctx, 64, 64).unwrap();
+        let (sphere, quad) = upload(&mut pbr);
+        let config = ProbeConfig {
+            far: 1.0,
+            ..ProbeConfig::default()
+        };
+        let mut probes = OctahedralProbes::new(ctx, &pbr, config).unwrap();
+        let near = config.near_factor * BALL_R;
+        // z = 0.9 near + x/2. The centre is clipped. At x/z = +0.5
+        // the hit is at 1.2 near, at -0.5 it would be at 0.72 near.
+        let mut tilted = card(quad, [0.0, 0.0, 0.9 * near], 4.0 * near, RED);
+        tilted.model[0][2] = 2.0 * near;
+        // Every corner lies outside the +Z face. Even the centre is off it.
+        let backdrop = card(quad, [0.3, 0.0, 0.1], 1.0, BLUE);
+        let beyond_far = card(quad, [0.0, 0.0, -2.0], 0.5, GREEN);
+        let camera = insert_camera();
+        let draws = [tilted, backdrop, beyond_far];
+        let frame = dark_frame(&camera, &[], &draws);
+        let map = capture(ctx, &mut pbr, &mut probes, sphere, &frame);
+        expect_colour(&map, [0.5, 0.0, 1.0], RED);
+        expect_colour(&map, [-0.5, 0.0, 1.0], BLUE);
+        expect_colour(&map, [-0.8, 0.8, 1.0], BLUE);
+        expect_colour(&map, [0.0, 0.0, -1.0], BLACK);
+    }
+
+    #[test]
+    fn moving_sheared_strip_crosses_both_sides_of_a_face_seam() {
+        let Some(ctx) = ctx() else { return };
+        let mut pbr = PbrRenderer::new(ctx, 64, 64).unwrap();
+        let (sphere, _) = upload(&mut pbr);
+        // Off-centre local geometry makes the model translation a poor
+        // proxy for the actual position of this moving part.
+        let mut geometry = MeshGeometry::quad(1.0);
+        for p in &mut geometry.positions {
+            p[0] += 2.0;
+        }
+        let mesh = pbr.upload_mesh(&geometry).unwrap();
+        let mut probes = OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()).unwrap();
+        let camera = insert_camera();
+        for (y, expected) in [
+            (0.03, [RED, BLACK, BLACK, BLACK, BLACK]),
+            (0.105, [BLACK, RED, RED, RED, BLACK]),
+            (0.18, [BLACK, BLACK, BLACK, BLACK, RED]),
+        ] {
+            // Rotated, mirrored and sheared 80 × 20 mm strip in x = 100 mm.
+            // At z = 0 it spans y ± 40 mm. The +X/+Y seam is y = 100 mm.
+            let mut strip = card(mesh, [0.1, y - 0.16, 0.0], 1.0, RED);
+            strip.model[0] = [0.0, 0.08, 0.0, 0.0];
+            strip.model[1] = [0.0, 0.012, 0.02, 0.0];
+            strip.model[2] = [-0.04, 0.0, 0.0, 0.0];
+            let draws = [strip];
+            let frame = dark_frame(&camera, &[], &draws);
+            let map = capture(ctx, &mut pbr, &mut probes, sphere, &frame);
+            for (mm, colour) in [50.0, 83.0, 100.0, 120.0, 170.0].into_iter().zip(expected) {
+                expect_colour(&map, [100.0, mm, 0.0], colour);
+            }
+            expect_colour(&map, [0.1, y, 0.025], BLACK);
+        }
+
+        // Only the shear carries this strip onto +X. Without it even
+        // the nearest edge would be at y = 120 mm, entirely on +Y.
+        // At z = 40 mm the span is [56, 136] mm. At -40 mm it is
+        // [184, 264] mm, so the lower control ray must miss.
+        let mut strip = card(mesh, [0.1, 0.0, 0.0], 1.0, GREEN);
+        strip.model[0] = [0.0, 0.08, 0.0, 0.0];
+        strip.model[1] = [0.0, -0.16, 0.10, 0.0];
+        strip.model[2] = [-0.04, 0.0, 0.0, 0.0];
+        let draws = [strip];
+        let frame = dark_frame(&camera, &[], &draws);
+        let map = capture(ctx, &mut pbr, &mut probes, sphere, &frame);
+        expect_colour(&map, [100.0, 85.0, 40.0], GREEN);
+        expect_colour(&map, [100.0, 85.0, -40.0], BLACK);
+    }
+
+    // Use exactly the probe face size and projection for an ordinary target.
+    // The destination must determine the grid, even with identical dimensions.
+    const N: u32 = CUBE_FACE_RESOLUTION;
+
+    fn external(ctx: &GpuContext, pbr: &mut PbrRenderer, frame: &FrameDesc<'_>) -> wgpu::Texture {
+        let device = ctx.device();
+        let attachment = |format, usage: wgpu::TextureUsages| {
+            device.create_texture(&wgpu::TextureDescriptor {
+                label: None,
+                size: wgpu::Extent3d {
+                    width: N,
+                    height: N,
+                    depth_or_array_layers: 1,
+                },
+                mip_level_count: 1,
+                sample_count: 1,
+                dimension: wgpu::TextureDimension::D2,
+                format,
+                usage: wgpu::TextureUsages::RENDER_ATTACHMENT | usage,
+                view_formats: &[],
+                texture_binding_view_dimension: None,
+            })
+        };
+        let color = attachment(HDR_FORMAT, wgpu::TextureUsages::COPY_SRC);
+        let depth = attachment(DEPTH_FORMAT, wgpu::TextureUsages::empty());
+        let target = ExternalTarget {
+            color: &color.create_view(&Default::default()),
+            depth: &depth.create_view(&Default::default()),
+            width: N,
+            height: N,
+        };
+        let mut encoder = device.create_command_encoder(&Default::default());
+        pbr.encode_to_target(&mut encoder, frame, &target);
+        ctx.queue().submit([encoder.finish()]);
+        color
+    }
+
+    // Compare raw RGBA16F bytes without another render or a half-float conversion.
+    fn hdr_bytes(ctx: &GpuContext, texture: &wgpu::Texture) -> Vec<u8> {
+        let device = ctx.device();
+        let buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: None,
+            size: u64::from(N * N * 8),
+            usage: wgpu::BufferUsages::MAP_READ | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut encoder = device.create_command_encoder(&Default::default());
+        encoder.copy_texture_to_buffer(
+            texture.as_image_copy(),
+            wgpu::TexelCopyBufferInfo {
+                buffer: &buffer,
+                layout: wgpu::TexelCopyBufferLayout {
+                    offset: 0,
+                    bytes_per_row: Some(N * 8),
+                    rows_per_image: Some(N),
+                },
+            },
+            texture.size(),
+        );
+        ctx.queue().submit([encoder.finish()]);
+        buffer.map_async(wgpu::MapMode::Read, .., |result| result.unwrap());
+        pin_render::gpu::wait_for_device(device, pin_render::gpu::READBACK_WAIT_TIMEOUT).unwrap();
+        buffer.get_mapped_range(..).unwrap().to_vec()
+    }
+
+    fn check_stack(pixel: [f32; 4]) {
+        let [r, g, b, _] = pixel;
+        // Equal-emission panes. The green emission passes through
+        // the nearer red pane. Blue comes from behind both panes.
+        assert!(r > 1.5 * g && g > 0.05 && b > 0.05, "blend {pixel:?}");
+    }
+
+    fn check_view(pbr: &PbrRenderer, frames: u64) {
+        let stats = pbr.stats();
+        assert_eq!(stats.frames, frames);
+        assert_eq!(stats.frame_lights, 1);
+        assert_eq!(stats.max_cluster_lights, 1);
+        assert_eq!(stats.frame_lights_rejected, 0);
+        assert_eq!(stats.lights_rejected, 0);
+        assert_eq!(stats.draws_skipped, 0);
+        assert_eq!(
+            pbr.cluster_assignment().ranges().len(),
+            DEFAULT_CLUSTER_DIMS.into_iter().product::<u32>() as usize
+        );
+    }
+
+    #[test]
+    fn main_probe_and_general_target_keep_their_lights_depth_and_blend_order() {
+        let Some(ctx) = ctx() else { return };
+        let mut pbr = PbrRenderer::new(ctx, N, N).unwrap();
+        let (sphere, quad) = upload(&mut pbr);
+        let config = ProbeConfig::default();
+        let mut probes = OctahedralProbes::new(ctx, &pbr, config).unwrap();
+        let camera = PbrCamera::look_at(
+            [0.0; 3],
+            [0.0, 0.0, -1.0],
+            [0.0, 1.0, 0.0],
+            core::f32::consts::FRAC_PI_2,
+            1.0,
+            config.near_factor * BALL_R,
+            config.far,
+        );
+        let pane = |z, colour| {
+            let mut draw = card(quad, [0.0, 0.0, z], 0.036, colour);
+            draw.transparent = true;
+            draw.material.transmission = 0.5;
+            draw
+        };
+        let mut floor = card(quad, [0.0, 0.0, -0.12], 0.3, BLACK);
+        floor.material = MaterialParams::lambert([1.0; 3]);
+        let mut draws = [
+            pane(-0.05, RED),
+            card(quad, [0.0, 0.0, -0.09], 0.10, BLUE),
+            pane(-0.07, GREEN),
+            card(quad, [0.0, 0.0, -0.11], 0.10, [4.0; 3]),
+            floor,
+        ];
+        let lamp = |x| PointLight::new([x, 0.0, -0.09], [1.0; 3], 0.003, 0.05);
+        let left = [lamp(-0.078)];
+        let right = [lamp(0.078)];
+        // On the floor each pixel spans 3.75 mm. At x/|z| = 0.45 only
+        // the blue card is visible, hiding the brighter white card.
+        let main = dark_frame(&camera, &left, &draws);
+        let before = pbr.render_to_image(ctx, &main).unwrap();
+        check_view(&pbr, 1);
+        check_stack(before.at(32, 32));
+        assert_eq!(before.at(46, 32)[..3], BLUE);
+        assert!(before.at(11, 32)[0] > 0.1 && before.at(52, 32)[0] < 0.001);
+        let original = hdr_bytes(ctx, pbr.hdr_texture());
+
+        let other = dark_frame(&camera, &right, &draws);
+        let map = capture(ctx, &mut pbr, &mut probes, sphere, &other);
+        check_stack(sample(&map, [0.0, 0.0, -1.0]));
+        expect_colour(&map, [0.45, 0.0, -1.0], BLUE);
+        assert!(sample(&map, [0.65, 0.0, -1.0])[0] > 0.1);
+        expect_colour(&map, [-0.65, 0.0, -1.0], BLACK);
+        assert!(
+            hdr_bytes(ctx, pbr.hdr_texture()) == original,
+            "probe overwrote main"
+        );
+
+        let after = pbr.render_to_image(ctx, &main).unwrap();
+        check_view(&pbr, 8);
+        assert!(before == after, "main changed after capture");
+
+        draws.reverse();
+        let reversed = dark_frame(&camera, &right, &draws);
+        let again = capture(ctx, &mut pbr, &mut probes, sphere, &reversed);
+        check_stack(sample(&again, [0.0, 0.0, -1.0]));
+        assert!(map == again, "probe depends on input order");
+        let color = external(ctx, &mut pbr, &reversed);
+        check_view(&pbr, 15);
+        assert!(
+            hdr_bytes(ctx, pbr.hdr_texture()) == original,
+            "external overwrote main"
+        );
+        let reference = pbr.render_to_image(ctx, &reversed).unwrap();
+        check_view(&pbr, 16);
+        check_stack(reference.at(32, 32));
+        assert!(reference.at(52, 32)[0] > 0.1 && reference.at(11, 32)[0] < 0.001);
+        assert!(
+            hdr_bytes(ctx, &color) == hdr_bytes(ctx, pbr.hdr_texture()),
+            "general external target differs from the main render"
+        );
+    }
+}

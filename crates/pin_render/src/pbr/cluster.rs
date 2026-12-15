@@ -32,6 +32,32 @@ use arrayvec::ArrayVec;
 /// Default grid: 16 × 9 tiles, 24 depth slices (3 456 clusters).
 pub const DEFAULT_CLUSTER_DIMS: [u32; 3] = [16, 9, 24];
 
+// A 64x64 probe face needs only four 16-pixel tiles per axis. Each
+// candidate still passes the fragment shader's exact light range check.
+const PROBE_CLUSTER_DIMS: [u32; 3] = [4, 4, 12];
+
+/// Keep both projections warm across the main view and the six cube faces.
+/// Only the boxes are cached. Each view assigns its current lights anew.
+#[derive(Default)]
+pub(super) struct ClusterGrids {
+    main: Option<ClusterGrid>,
+    probe: Option<ClusterGrid>,
+}
+
+impl ClusterGrids {
+    pub(super) fn for_view(&mut self, camera: &PbrCamera, probe: bool) -> &ClusterGrid {
+        let (slot, dims) = if probe {
+            (&mut self.probe, PROBE_CLUSTER_DIMS)
+        } else {
+            (&mut self.main, DEFAULT_CLUSTER_DIMS)
+        };
+        if !slot.as_ref().is_some_and(|g| g.matches(dims, camera)) {
+            *slot = Some(ClusterGrid::build(dims, Frustum::of_camera(camera)));
+        }
+        slot.as_ref().expect("grid initialized")
+    }
+}
+
 /// Largest number of tiles or slices along one axis.
 pub const MAX_CLUSTER_DIM: u32 = 64;
 
@@ -819,6 +845,93 @@ mod tests {
         lit
     }
 
+    /// SPEC 5.1/5.2, REQ-VIS-005: same projection, distinct grids, fresh
+    /// light lists on every pass. The main grid survives a probe shift.
+    #[test]
+    fn probe_grid_switches_without_changing_main_view() {
+        let cam = shifted_camera(1.0, 1.0, [0.0; 2]);
+        let mut grids = ClusterGrids::default();
+        let mut out = ClusterAssignment::new();
+        let p = [0.0, 0.0, -1.0];
+        let mut lights = [PointLight::new(p, [1.0; 3], 1.0, 0.1); MAX_LIGHTS];
+        let expected: Vec<_> = (0..MAX_LIGHTS as u32).collect();
+        for probe in [false, true, false] {
+            let g = grids.for_view(&cam, probe);
+            assert_eq!(g.dims(), if probe { [4, 4, 12] } else { [16, 9, 24] });
+            let c = g.cluster_of(p).unwrap();
+            for z in [-1.0, 1.0] {
+                lights[0].position[2] = z;
+                assign_lights(g, &crate::pbr::math::IDENTITY, &lights, &mut out);
+                assert_eq!(out.ranges().len(), g.cluster_count());
+                assert_eq!(out.lights_of(c), &expected[usize::from(z > 0.0)..]);
+            }
+            if probe {
+                let mut changed = cam;
+                changed.proj[2][0] = 0.25;
+                let shifted = grids.for_view(&changed, true);
+                assert!(shifted.matches(PROBE_CLUSTER_DIMS, &changed));
+                assert!(!shifted.matches(PROBE_CLUSTER_DIMS, &cam));
+                assert!(
+                    grids
+                        .main
+                        .as_ref()
+                        .unwrap()
+                        .matches(DEFAULT_CLUSTER_DIMS, &cam)
+                );
+            }
+        }
+    }
+
+    /// SPEC 5.1/5.2, REQ-VIS-005: the fallback alternates projections
+    /// in the original single cache. Only compact probes retain two grids.
+    #[test]
+    fn probe_projection_cache_tracks_the_selected_path() {
+        let main = shifted_camera(0.8, 16.0 / 9.0, [0.25, 0.0]);
+        let face = shifted_camera(core::f32::consts::FRAC_PI_2, 1.0, [0.0; 2]);
+        for compact in [false, true] {
+            let mut grids = ClusterGrids::default();
+            assert!(
+                grids
+                    .for_view(&main, false)
+                    .matches(DEFAULT_CLUSTER_DIMS, &main)
+            );
+            assert!(grids.probe.is_none());
+
+            let dims = if compact {
+                PROBE_CLUSTER_DIMS
+            } else {
+                DEFAULT_CLUSTER_DIMS
+            };
+            assert!(grids.for_view(&face, compact).matches(dims, &face));
+            let cached = if compact { &main } else { &face };
+            assert!(
+                grids
+                    .main
+                    .as_ref()
+                    .unwrap()
+                    .matches(DEFAULT_CLUSTER_DIMS, cached)
+            );
+            assert_eq!(grids.probe.is_some(), compact);
+
+            assert!(
+                grids
+                    .for_view(&main, false)
+                    .matches(DEFAULT_CLUSTER_DIMS, &main)
+            );
+            if compact {
+                assert!(
+                    grids
+                        .probe
+                        .as_ref()
+                        .unwrap()
+                        .matches(PROBE_CLUSTER_DIMS, &face)
+                );
+            } else {
+                assert!(grids.probe.is_none());
+            }
+        }
+    }
+
     /// REQ-CAM-004: under an off-axis projection (9:16 and 16:9) a light
     /// near each screen edge is listed in every cluster it can reach.
     #[test]
@@ -971,6 +1084,27 @@ mod tests {
 
     proptest! {
         #![proptest_config(ProptestConfig::with_cases(64))]
+
+        /// SPEC 5.1/5.2: a light just across a tile or cube face boundary
+        /// must reach a fragment inside the face, including at slice edges.
+        #[test]
+        fn probe_boundary_lights_are_conservative(
+            tile in 0u32..=4,
+            slice in 1u32..12,
+            y in -0.999f32..0.999,
+            side in prop::bool::ANY,
+        ) {
+            let cam = shifted_camera(core::f32::consts::FRAC_PI_2, 1.0, [0.0; 2]);
+            let mut grids = ClusterGrids::default();
+            let g = grids.for_view(&cam, true);
+            let d = g.slice_near(slice);
+            let edge = tile as f32 * 0.5 - 1.0;
+            let sign = if tile == 0 || (tile < 4 && side) { 1.0 } else { -1.0 };
+            let p = unproject(&cam.proj, [edge + sign * 0.001, y], d);
+            let pos = unproject(&cam.proj, [edge - sign * 0.001, y], d * 1.001);
+            let light = PointLight::new(pos, [1.0; 3], 1.0, 0.01 * d);
+            prop_assert_eq!(assert_conservative(g, &crate::pbr::math::IDENTITY, &[light], &[p]), 1);
+        }
 
         /// REQ-CAM-004: for random shift, aspect, fov and point, the point
         /// lies in the box of its cluster and a light reaching it is listed

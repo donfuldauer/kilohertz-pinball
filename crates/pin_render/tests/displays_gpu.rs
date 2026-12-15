@@ -1046,6 +1046,48 @@ fn offscreen_many(
         .collect()
 }
 
+/// SPEC 5.3: four batches fill 256 slots. The fifth must leave the
+/// first draw intact, even though none has been submitted yet.
+#[test]
+fn recorded_lcd_quads_survive_ring_wrap() {
+    let Some(ctx) = ctx("recorded_lcd_quads_survive_ring_wrap") else {
+        return;
+    };
+    let spec = LcdSpec::new(16, 16).unwrap();
+    let mut renderer = LcdRenderer::new(ctx, wgpu::TextureFormat::Rgba8Unorm, spec);
+    let colors = [
+        [255, 0, 0, 255],
+        [0, 255, 0, 255],
+        [0, 0, 255, 255],
+        [255, 255, 0, 255],
+        [0, 255, 255, 255],
+    ];
+    let images = offscreen_many(ctx, &[(16, 16); 5], |enc, views| {
+        for (view, color) in views.iter().zip(colors) {
+            // Letterbox + background + 62 rectangles = 64 instances.
+            let list = LcdDrawList {
+                width: 16,
+                height: 16,
+                background: [0; 3],
+                items: vec![
+                    LcdItem::Rect {
+                        rect: [2.0, 2.0, 14.0, 14.0],
+                        color
+                    };
+                    62
+                ],
+            };
+            assert!(renderer.set_draw_list(ctx.queue(), &list));
+            renderer.encode(enc, view, (16, 16), Rect::new(0, 0, 16, 16));
+        }
+    });
+    for (image, color) in images.iter().zip(colors) {
+        assert_eq!(image.pixel(8, 8), color);
+        assert_eq!(image.pixel(0, 0), [0, 0, 0, 255]);
+    }
+    assert_eq!(renderer.buffer_stats().1, 256);
+}
+
 /// The kit sheet of `font` with glyph `c` replaced by `shape(x, y)`, parsed.
 fn bundle_font(
     font: &pin_assetgen::fonts::BitmapFont,

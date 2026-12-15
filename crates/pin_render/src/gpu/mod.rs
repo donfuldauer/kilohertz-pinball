@@ -565,8 +565,8 @@ pub fn device_features(adapter: wgpu::Features, wanted: wgpu::Features) -> wgpu:
 pub(crate) struct DeviceRequest {
     /// [`device_features`] of the adapter's features and `wanted`.
     pub(crate) features: wgpu::Features,
-    /// Downlevel defaults at the adapter's resolution limits, plus the
-    /// adapter's acceleration-structure limits with ray queries.
+    /// Downlevel defaults at the adapter's resolution, with storage buffer
+    /// counts capped by the adapter and its acceleration limits for ray queries.
     pub(crate) limits: wgpu::Limits,
     /// The experimental-features opt-in is needed (an experimental feature
     /// such as [`wgpu::Features::EXPERIMENTAL_RAY_QUERY`] is requested).
@@ -582,11 +582,10 @@ pub(crate) fn device_request(
     wanted: wgpu::Features,
 ) -> DeviceRequest {
     let features = device_features(adapter_features, wanted);
-    // wgpu 31 also checks separate vertex/fragment limits. Outside of
-    // compatibility mode these counts agree with the per-stage limit.
+    // Cluster ranges and indices need two fragment storage buffers. Some
+    // adapters support both but fewer than the four downlevel defaults.
     let storage = adapter_limits
         .max_storage_buffers_per_shader_stage
-        .min(adapter_limits.max_storage_buffers_in_vertex_stage)
         .min(adapter_limits.max_storage_buffers_in_fragment_stage);
     let base = if storage < 2 {
         wgpu::Limits::downlevel_webgl2_defaults()
@@ -594,12 +593,12 @@ pub(crate) fn device_request(
         wgpu::Limits::downlevel_defaults()
     };
     let mut limits = base.using_resolution(adapter_limits.clone());
-    // Clustered lighting needs two bindings. Downlevel defaults ask for
-    // four, which would reject capable two- and three-binding adapters.
     let requested = limits.max_storage_buffers_per_shader_stage.min(storage);
     limits.max_storage_buffers_per_shader_stage = requested;
-    limits.max_storage_buffers_in_vertex_stage = requested;
     limits.max_storage_buffers_in_fragment_stage = requested;
+    // The vertex stage does not read either cluster buffer.
+    limits.max_storage_buffers_in_vertex_stage =
+        requested.min(adapter_limits.max_storage_buffers_in_vertex_stage);
     if features.contains(wgpu::Features::EXPERIMENTAL_RAY_QUERY) {
         limits = limits.using_acceleration_structure_values(adapter_limits.clone());
     }
