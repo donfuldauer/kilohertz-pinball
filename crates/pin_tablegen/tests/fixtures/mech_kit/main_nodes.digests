@@ -58,7 +58,7 @@ mech_kit node 32 visual:flipper:lower_left#shaft 274d1cdba0a16a14
 mech_kit node 33 visual:flipper:lower_right a15ab9ff85c39ef7
 mech_kit node 34 visual:flipper:lower_right#rubber 45dc4c006758deac
 mech_kit node 35 visual:flipper:lower_right#shaft 3077d65cb9bee1b0
-apex_circuit table.toml 23118 64cd51f11decb94a
+apex_circuit table.toml 23132 0254173c19371faa
 apex_circuit node 0 floor 0187673fd508dc00
 apex_circuit node 1 decks[0] 0f71c30d151b8aae
 apex_circuit node 2 decks[1] 004083a97ce28cb2
@@ -82,7 +82,7 @@ apex_circuit node 19 walls[14] a4309423ec5d91f4
 apex_circuit node 20 walls[15] 07fdb488b713c5fd
 apex_circuit node 21 walls[16] f389db556ce0c696
 apex_circuit node 22 walls[17] 063072d91e0a36c1
-apex_circuit node 23 walls[18] 98a6812fa76c7030
+apex_circuit node 23 walls[18] 2bf8a0f06424ee26
 apex_circuit node 24 walls[19] 4b5dc1710f562b5b
 apex_circuit node 25 walls[20] 1b56bcfdd3704625
 apex_circuit node 26 walls[21] 4368f99ac86c465c
@@ -125,7 +125,7 @@ apex_circuit node 62 visual:walls[14] ab58c82b1cd67639
 apex_circuit node 63 visual:walls[15] 61f62d4904268bea
 apex_circuit node 64 visual:walls[16] 01377de34231f8bf
 apex_circuit node 65 visual:walls[17] 466d83acf8ff86d6
-apex_circuit node 66 visual:walls[18] 3a4f9d9438dc3d35
+apex_circuit node 66 visual:walls[18] 2c45d22df0cf1f97
 apex_circuit node 67 visual:walls[19] 46d5269400e2b0ec
 apex_circuit node 68 visual:walls[20] 2c27f7ee66b411aa
 apex_circuit node 69 visual:walls[21] 875cacb884d6d299
@@ -254,7 +254,7 @@ greybox node 13 walls[8] a653e15795602eb7
 greybox node 14 walls[9] ba0d89b370082634
 greybox node 15 walls[10] 3167482f7e7416b0
 greybox node 16 walls[11] 299578770b06c5d3
-greybox node 17 walls[12] b3645b5ed0fa2b02
+greybox node 17 walls[12] c259ea99c223d7b4
 greybox node 18 walls[13] f1fde798f1800a33
 greybox node 19 walls[14] 0caef3713fceb010
 greybox node 20 tablegen:lanes[0].left 20e975d7fc1a8a1f
@@ -272,7 +272,7 @@ greybox node 31 visual:walls[8] 03a2ca2218271240
 greybox node 32 visual:walls[9] 424d27500624a069
 greybox node 33 visual:walls[10] 54a9d6e9a8ce5da5
 greybox node 34 visual:walls[11] 3de9174350f16d1c
-greybox node 35 visual:walls[12] 007c19af95ca58d7
+greybox node 35 visual:walls[12] cfd451f76a1685c1
 greybox node 36 visual:walls[13] 0e787d591eb4f11c
 greybox node 37 visual:walls[14] a5c56029a1f38dad
 greybox node 38 visual:ramp_side_left aaf3c67079320a01
@@ -292,7 +292,7 @@ greybox node 51 visual:flipper:lower_right#shaft 52ccac659595f4ff
 greybox node 52 visual:flipper:upper_left 9950dbcd5a199fe1
 greybox node 53 visual:flipper:upper_left#rubber bf19756c6a8f1a32
 greybox node 54 visual:flipper:upper_left#shaft 5270176e6c63e804
-sky_deck table.toml 20456 83d5dcf883294cbb
+sky_deck table.toml 20500 37eaf7dede5095ad
 sky_deck node 0 floor 0187673fd508dc00
 sky_deck node 1 decks[0] dbdeb3804366ee25
 sky_deck node 2 decks[1] 6263a7881dd9e7d4
@@ -313,14 +313,14 @@ sky_deck node 16 walls[12] 10fab2351d72320a
 sky_deck node 17 walls[13] cbddcc885c29e455
 sky_deck node 18 walls[14] 79a26484266cf2e4
 sky_deck node 19 walls[15] 7730053973c21c36
-sky_deck node 20 walls[16] 53ff8571bd2b899e
+sky_deck node 20 walls[16] c08ad97022929426
 sky_deck node 21 walls[17] 3df5ee645ef3de61
 sky_deck node 22 walls[18] f21fc92bd9d7e5a4
-sky_deck node 23 walls[19] 6d387364d37d5cc1
+sky_deck node 23 walls[19] acb5f6713bd61071
 sky_deck node 24 walls[20] ffb9b6e2fd8513fe
 sky_deck node 25 posts[0] f3f72fab156377bd
 sky_deck node 26 posts[1] 21a5caaf19d1b153
-sky_deck node 27 posts[2] e0984432b84db3d7
+sky_deck node 27 posts[2] 6dc3ecbb1031d260
 sky_deck node 28 tablegen:lanes[0].left 969c8b3d968bd0ef
 sky_deck node 29 tablegen:lanes[0].right 30cef56bd908ede8
 sky_deck node 30 ramps[0] 5dab9534e8b7bcd6
@@ -347,10 +347,10 @@ sky_deck node 50 visual:walls[12] 2636709a22812893
 sky_deck node 51 visual:walls[13] f19c12374bc563da
 sky_deck node 52 visual:walls[14] 51348a5d66349429
 sky_deck node 53 visual:walls[15] 51dd0a2862dc01c8
-sky_deck node 54 visual:walls[16] 843597d97eea45d7
+sky_deck node 54 visual:walls[16] ca8600b5865b4fdf
 sky_deck node 55 visual:walls[17] 4b03afb9e3a67fd6
 sky_deck node 56 visual:walls[18] 122e3f2ecd871781
-sky_deck node 57 visual:walls[19] af56ee6860dbb74e
+sky_deck node 57 visual:walls[19] 4f1cea9d299cea8e
 sky_deck node 58 visual:walls[20] f66fd4c9c9cde858
 sky_deck node 59 visual:posts[0] eb6c88e0a900f2e9
 sky_deck node 60 visual:posts[0]#ring 091564f2e1b68403
@@ -358,9 +358,9 @@ sky_deck node 61 visual:posts[0]#cap fc5509fb3139d82f
 sky_deck node 62 visual:posts[1] e6a4a6b0ac735683
 sky_deck node 63 visual:posts[1]#ring 2c2c00686519522a
 sky_deck node 64 visual:posts[1]#cap 7eebb804bbd3d81c
-sky_deck node 65 visual:posts[2] a6be923ab978751f
-sky_deck node 66 visual:posts[2]#ring a6178cef2f1b54ff
-sky_deck node 67 visual:posts[2]#cap 27c99e6f806f5fc9
+sky_deck node 65 visual:posts[2] 0152104dc1213356
+sky_deck node 66 visual:posts[2]#ring 283a448d8d874131
+sky_deck node 67 visual:posts[2]#cap 6bb206774ed64410
 sky_deck node 68 visual:ramp_side_left c2902f4da05c4428
 sky_deck node 69 visual:ramp_side_right 4f02fcfb2525e8f5
 sky_deck node 70 visual:landing_left b0dd1e37b9e6ca05

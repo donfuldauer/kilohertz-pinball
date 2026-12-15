@@ -752,7 +752,7 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     let shipped: [(&str, Digest, Option<Digest>); 4] = [
         (
             "greybox",
-            (143_772, 0x0a16_e6e8_d58f_f134),
+            (143_896, 0xe3df_d499_9591_acd8),
             Some((13_032, 0x1714_428c_24cc_fc0a)),
         ),
         (
@@ -762,13 +762,13 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // its coil; CI fix: lamp colours, `gi_top_left` and the sling
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
-            (178_824, 0x7dc5_0a52_cbdb_b8fd),
-            Some((23_118, 0x64cd_51f1_1dec_b94a)),
+            (178_948, 0x89b8_dc20_8398_84e0),
+            Some((23_132, 0x0254_173c_1937_1faa)),
         ),
         (
             "sky_deck",
-            (182_652, 0x64d1_3d1e_506a_50a2),
-            Some((20_456, 0x83d5_dcf8_8329_4cbb)),
+            (183_380, 0xcffd_49a0_b615_e08f),
+            Some((20_500, 0x37ea_f7de_de50_95ad)),
         ),
         // The bundle's table.toml also has the backbox's entries.
         ("feature_lab", (70_976, 0x16fe_504f_7caf_1756), None),
