@@ -88,13 +88,13 @@ cargo run --release -p pin_sim --bin pin_sim -- soak target/sky_deck-bundle \
 
 Start a free three-ball game with **1**. Press **Space** or **Enter** to
 launch and use **Left Shift** and **Right Shift** for the lower flippers.
+**Right Shift** also fires the flipper on the elevated deck.
 In the menu, press **I** or choose **Rules & pricing** to read the cards
 under the front glass. The left card lists scoring values and the right
 card explains the objectives. Press **Esc** to return to the menu. During
 play, **T** triggers tilt.
 
-Use **Right Ctrl** for the flipper on the elevated clear deck. Press
-**A** to open the bridge or start Night Overdrive when ready. On a new
+Press **A** to open the bridge or start Night Overdrive when ready. On a new
 record, press **A** to cycle your pilot number from 0 to 9.
 
 ## Rules

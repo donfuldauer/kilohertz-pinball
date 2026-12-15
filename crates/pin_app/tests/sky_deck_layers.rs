@@ -4,7 +4,7 @@
 //!   (layer 1) and rolls on the deck at deck height; `vuk_sw` and
 //!   `deck_opto` count it.
 //! * (b) A ball on the upper deck shot by the `upper_right` flipper (button
-//!   `right_upper`) leaves up the deck towards the drop-target bank, over a
+//!   `right_flipper`) leaves up the deck towards the drop-target bank, over a
 //!   sweep of start positions along the bat.
 //! * (c) Balls on different layers never collide: a layer-0 steel ball and
 //!   a layer-1 Glo-Ball driven through the same point (offsets, speeds and
@@ -172,7 +172,7 @@ fn upper_right_flipper_shoots_up_the_deck_towards_the_drop_bank() {
             // Let it settle against the bat for a moment (it rolls slowly
             // towards the tip).
             s.advance(10);
-            s.set_switch("right_upper", true).unwrap();
+            s.set_switch("right_flipper", true).unwrap();
             s.advance(40);
             let b = s.ball(h).unwrap();
             let v = b.velocity_m_s;
@@ -190,7 +190,7 @@ fn upper_right_flipper_shoots_up_the_deck_towards_the_drop_bank() {
                 (0.360..0.465).contains(&x_at_bank),
                 "d {d}: reaches the bank line at x {x_at_bank}"
             );
-            s.release_switch("right_upper").unwrap();
+            s.release_switch("right_flipper").unwrap();
             healthy(&s);
         }
     });

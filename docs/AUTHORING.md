@@ -239,6 +239,25 @@ inside. The player does not need the build scripts.
   as before.
   (DECISIONS.md "4.3 — Procedural table generator (`pin_tablegen::layout`)")
 
+## Linking an upper flipper
+
+To fire two bats with one side button, keep the lower bat's normal
+`DedicatedButton` binding and give the upper bat its own coil and end-of-stroke
+switch. In the upper bat's `[[flippers]]` entry, use the same cabinet input.
+
+```toml
+staging = { type = "ParallelLinked", input = "left_flipper", upper = true }
+```
+
+Apex Circuit uses this arrangement on the left. Sky Deck uses
+`right_flipper` on the right. Both bats respond on press and release.
+The `upper` flag identifies the upper stage for calibration and table
+metadata even when both bats are on the same surface. Collision layers
+still describe physical surfaces. Existing linked entries can omit the
+flag. An upper input or a nonzero layer still implies an upper stage.
+For independent buttons, keep `DedicatedButton` with `left_upper` or
+`right_upper`, as on the Grey Box diagnostic.
+
 ## Geometry
 
 - **Rolling surfaces are single colliders or triangle meshes.** Never build a

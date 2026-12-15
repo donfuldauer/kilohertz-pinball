@@ -574,7 +574,7 @@ fn live_view(table: profiler_support::Table) -> (TableVisuals, FrameStateSnapsho
             let reached = match table {
                 // On the actual raised acrylic at 65 mm, not on the ramp.
                 profiler_support::Table::SkyDeck => {
-                    tick == 18_306
+                    tick == 18_132
                         && b.layer == 1
                         && (0.265..0.45).contains(&x)
                         && (0.785..0.905).contains(&y)

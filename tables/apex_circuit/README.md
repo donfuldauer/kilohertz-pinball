@@ -195,11 +195,12 @@ at 10.
 
 Start a free three-ball game with **1**. Press **Space** or **Enter** to
 launch and use **Left Shift** and **Right Shift** for the lower flippers.
+**Left Shift** also fires the upper-left flipper.
 In the menu, press **I** or choose **Rules & pricing** to read the cards
 under the front glass. The left card lists scoring values and the right
 card explains the objectives. Press **Esc** to return to the menu. During
 play, **T** triggers tilt.
 
-Use **Left Ctrl** for the upper flipper. When Overdrive Ready lights,
+When Overdrive Ready lights,
 press **A** to activate Firewall Save after an inlane rollover or collect
 the jackpot outside the save window.
