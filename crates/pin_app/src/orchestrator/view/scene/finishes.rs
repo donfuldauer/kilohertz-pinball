@@ -22,6 +22,7 @@ enum Print {
     Post,
     Band,
     Rail,
+    Guard,
     Guide(period::Era),
     Pillar(period::Era),
 }
@@ -42,6 +43,55 @@ impl Finishes {
             // Bound extra geometry even for untrusted custom tables.
             remaining_lips: 1024,
         }
+    }
+
+    // Form the exposed ends and top of stock sheet-metal guards.
+    // The cabinet perimeter reaches the glass and gets no additional lip.
+    pub(super) fn guard(
+        &mut self,
+        m: &mut VisualMesh,
+        table: &pin_core::TableManifest,
+        images: &mut Vec<ImageData>,
+    ) -> bool {
+        let Some(wall) = m.name.strip_prefix("visual:walls[") else {
+            return false;
+        };
+        let motif = table.theme.as_ref().and_then(|t| t.motif.as_deref());
+        let (height, narrow) = match (table.meta.id.as_str(), motif, wall) {
+            ("feature_lab", Some("atomic"), "1]" | "7]" | "8]" | "9]") => (0.092, false),
+            ("deep_current", Some("deep_current"), "1]") => (0.100, false),
+            ("sky_deck", Some("dots"), "1]" | "2]" | "14]") => (0.100, wall == "2]"),
+            ("apex_circuit", Some("circuit"), "1]") => (0.035, false),
+            _ => return false,
+        };
+        if m.model != super::IDENTITY
+            || !period::ribbon(m, self.remaining_lips)
+            || !m.positions.len().is_multiple_of(4)
+            || !m
+                .positions
+                .chunks_exact(4)
+                .all(|p| (p[2][2] - height).abs() < 1e-6)
+        {
+            return false;
+        }
+        // The shortened diagonal fold only fits the stock 45° cabinet exit.
+        if narrow
+            && (m.positions.len() != 8
+                || m.positions[1] != m.positions[4]
+                || (m.positions[4][0] - 0.466).abs() > 1e-6
+                || (m.positions[4][1] - 1.004).abs() > 1e-6
+                || (m.positions[5][0] - 0.514).abs() > 1e-6
+                || (m.positions[5][1] - 0.956).abs() > 1e-6)
+        {
+            return false;
+        }
+        period::trim(m, &mut self.remaining_lips, narrow);
+        m.material.base_color = [1.; 4];
+        m.material.metallic = 0.68;
+        m.material.roughness = 0.38;
+        m.material.clearcoat = 0.12;
+        self.bind(m, images, Print::Guard);
+        true
     }
 
     pub(super) fn apply(
@@ -197,7 +247,7 @@ impl Finishes {
         }
         m.uvs = uvs;
         if print == Print::Rail {
-            roll_lips(m, &mut self.remaining_lips, 0.080, false);
+            roll_lips(m, &mut self.remaining_lips, 0.080, false, false);
         }
         self.bind(m, images, print);
     }
@@ -350,6 +400,21 @@ impl Finishes {
                     SILVER
                 }
             }
+            Print::Guard => {
+                // The same atlas covers the satin face, recessed crease
+                // below the fold, polished crown and returned end hems.
+                let h = (1. - y) * 0.5;
+                if x > 0.56 {
+                    SILVER.map(|v| (v as f32 * (0.22 + 0.95 * h)) as u8)
+                } else if (0.888..0.922).contains(&h) || h < 0.06 {
+                    INK
+                } else if (0.86..0.888).contains(&h) || (0.085..0.105).contains(&h) {
+                    SILVER
+                } else {
+                    let shade = 76. + 55. * h + 3. * (155. * y + 2. * x).sin();
+                    [shade as u8, (shade + 14.) as u8, (shade + 28.) as u8]
+                }
+            }
             Print::Rail => {
                 // Steel fading toward the shadowed foot. Leave the
                 // specular lobe to the lighting, even on narrow tubes.
@@ -462,7 +527,13 @@ fn project(points: &[[f32; 3]], print: Print) -> Option<Vec<[f32; 2]>> {
 /// low A, low B, high B, high A. Roll a narrow steel lip over the top
 /// edge. Keep its crown within the wall height and the original strip in
 /// place, so the ball clearance and collision surfaces stay unchanged.
-fn roll_lips(m: &mut VisualMesh, remaining: &mut usize, max_height: f32, fitted: bool) {
+fn roll_lips(
+    m: &mut VisualMesh,
+    remaining: &mut usize,
+    max_height: f32,
+    fitted: bool,
+    narrow: bool,
+) {
     // Profile offsets in units of the 2.5 mm radius. Use symmetric
     // texture coordinates, with the same tint at both crowns.
     const SECTION: [(f32, f32, f32); 9] = [
@@ -488,6 +559,7 @@ fn roll_lips(m: &mut VisualMesh, remaining: &mut usize, max_height: f32, fitted:
             b = m.positions[n + 1];
             low_b = [b[0], b[1], low_a[2]];
         }
+        let radius = if narrow { 0.00075 } else { 0.0025 };
         let dx = b[0] - a[0];
         let dy = b[1] - a[1];
         let length = (dx * dx + dy * dy).sqrt();
@@ -498,15 +570,23 @@ fn roll_lips(m: &mut VisualMesh, remaining: &mut usize, max_height: f32, fitted:
         {
             continue;
         }
+        // Sky Deck's launch lip at x=466 is just 1 mm from the raised
+        // x=465 guard. A folded 1.5 mm section leaves 0.25 mm clear.
+        // Set its last diagonal cut back along the rail so the roll and
+        // mounting foot end inside x=514. The actual face stays untouched.
+        if narrow && i + 4 == n {
+            b[0] -= 0.00075;
+            b[1] += 0.00075;
+        }
         let start = m.positions.len() as u32;
         for (j, (radial, height, v)) in SECTION.iter().copied().enumerate() {
             let nx = -dy / length * radial;
             let ny = dx / length * radial;
             for [x, y, z] in [a, b] {
                 m.positions.push([
-                    x + 0.0025 * nx,
-                    y + 0.0025 * ny,
-                    z + 0.0025 * (height - 1.0),
+                    x + radius * nx,
+                    y + radius * ny,
+                    z + radius * (height - 1.0),
                 ]);
                 m.normals.push([nx, ny, height.max(0.)]);
                 m.uvs.push([0.5, v]);
@@ -551,6 +631,7 @@ fn roll_lips(m: &mut VisualMesh, remaining: &mut usize, max_height: f32, fitted:
                     (0.002, 0.0014, 0.95),
                     (0.003, 0.0003, 0.35),
                 ] {
+                    let w = if narrow { w * 0.25 } else { w };
                     for [x, y, _] in [a, b] {
                         m.positions.push([
                             x - dy / length * w * hand,

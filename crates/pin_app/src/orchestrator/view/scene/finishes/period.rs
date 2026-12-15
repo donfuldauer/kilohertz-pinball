@@ -54,7 +54,7 @@ impl Era {
             && factors == ([0.58, 0.37, 0.18, 1.], 0., 0.55)
             && ribbon(m, kit.remaining_lips)
         {
-            trim(m, &mut kit.remaining_lips);
+            trim(m, &mut kit.remaining_lips, false);
             kit.bind(m, images, Print::Guide(self));
         } else if stock("visual:posts[")
             && ((g.name == "steel" && factors == ([0.62, 0.62, 0.64, 1.], 1., 0.25))
@@ -145,7 +145,7 @@ impl Era {
 
 // Validate the generated ribbon and lathed mesh topology before changing
 // either the material or geometry. Hand-modelled replacements pass through.
-fn ribbon(m: &VisualMesh, remaining: usize) -> bool {
+pub(super) fn ribbon(m: &VisualMesh, remaining: usize) -> bool {
     let n = m.positions.len() / 4;
     let fitted = m.positions.len() % 4 == 2;
     if n == 0
@@ -209,7 +209,7 @@ fn cylinder(m: &VisualMesh) -> bool {
     })
 }
 
-fn trim(m: &mut VisualMesh, remaining: &mut usize) {
+pub(super) fn trim(m: &mut VisualMesh, remaining: &mut usize, narrow: bool) {
     let n = m.positions.len();
     for _ in 0..n / 4 {
         m.uvs
@@ -221,7 +221,7 @@ fn trim(m: &mut VisualMesh, remaining: &mut usize) {
         m.uvs[n - 4][1] = v;
         m.uvs.extend([[0.4, v], [0.4, 0.01]]);
     }
-    super::roll_lips(m, remaining, 0.1, fitted);
+    super::roll_lips(m, remaining, 0.1, fitted, narrow);
     for uv in &mut m.uvs[n..] {
         uv[0] = 0.89;
     }

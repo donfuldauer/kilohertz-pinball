@@ -507,7 +507,26 @@ impl TableVisuals {
                 {
                     hardware.push((meshes.len(), g));
                 }
-                finish.apply(&mut visual, &g.name, &mut images);
+                if !(g.name == "wood_painted"
+                    && g.normal_image.is_none()
+                    && g.metallic_roughness_image.is_none()
+                    && g.base_color == [0.024157632, 0.026241222, 0.054480277, 1.]
+                    && g.metallic == 0.
+                    && g.roughness == 0.5
+                    && g.emissive == [0.; 3]
+                    && g.base_color_image.is_none()
+                    && g.emissive_image.is_none()
+                    && double_sided
+                    && m.uvs.is_empty()
+                    && !m.extras.collider
+                    && m.extras.collision_layer == Some(0)
+                    && m.extras.lamp.is_none()
+                    && m.extras.switch.is_none()
+                    && m.extras.material.is_none()
+                    && finish.guard(&mut visual, &table.manifest, &mut images))
+                {
+                    finish.apply(&mut visual, &g.name, &mut images);
+                }
             }
             meshes.push(visual);
         }
