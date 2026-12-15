@@ -130,7 +130,9 @@ fn play(mount: Option<&str>, wasm: bool) -> f32 {
     assert!((g.y + 9.81 * libm::sinf(6.5_f32.to_radians())).abs() < 1e-5);
     let mut first_speed = 0.;
     for (hits, (x, score)) in [
-        (0.425, 0),
+        // Miss to the left. The mirrored shot at x=425 mm intersects
+        // the right orbit guide near its bend at (423, 644) mm.
+        (0.311, 0),
         (0.350, 500),
         (0.386, 1000),
         (0.350, 11500),
