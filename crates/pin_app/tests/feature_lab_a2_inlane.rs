@@ -342,3 +342,112 @@ fn staggered_pair_can_pass_below_the_upper_post() {
         }
     });
 }
+
+/// Standard game 108, tick 57500. A simultaneous return from the upper bat
+/// and the sloping floor used to bridge the 40 mm opening. Keep each ball's
+/// own handle through the descent, even when the opto stays closed.
+#[test]
+fn backbox_drain_passes_parallel_arrivals() {
+    on_big_stack(|| {
+        for dx in [0., -0.001, 0.001] {
+            for dz in [0., -0.001, 0.001] {
+                let mut s = Simulation::load(bundle(), SimConfig::default()).unwrap();
+                let pair = [
+                    (
+                        "standard_steel",
+                        [0.31449142 + dx, 0.93271524, 0.20721336 + dz],
+                        [1.0400518, -0.07883775, -0.6919503],
+                        [-0.002679501, 59.89347, -6.82079],
+                    ),
+                    (
+                        "low_rem_steel",
+                        [0.3404799, 0.92580247, 0.14654121],
+                        [0.23137815, -0.03176162, -0.27876744],
+                        [-8.953187e-6, 8.309027, -0.94669145],
+                    ),
+                ]
+                .map(|(profile, p, v, spin)| {
+                    let h = s.spawn_ball_on_layer(profile, 4, p, v).unwrap();
+                    let mut b = s.ball(h).unwrap();
+                    b.angular_velocity_rad_s = spin;
+                    assert!(s.set_ball_state(h, &b));
+                    h
+                });
+                let mut returned = [false; 2];
+                for _ in 0..1000 {
+                    s.advance(1);
+                    for (i, h) in pair.iter().enumerate() {
+                        if !returned[i] {
+                            let b = s.ball(*h).expect("return must preserve the handle");
+                            if b.layer == 0 {
+                                assert!((0.366..=0.432).contains(&b.position_m[0]));
+                                returned[i] = true;
+                            }
+                        }
+                    }
+                    if returned == [true; 2] {
+                        break;
+                    }
+                }
+                assert_eq!(returned, [true; 2], "backbox arch at {dx},{dz}");
+                assert!(s.switch_hits("bb_drain").unwrap() > 0);
+                healthy(&s);
+            }
+        }
+    });
+}
+
+/// Expert game 944, tick 89300. A Glo-Ball and a steel ball stopped
+/// shoulder to shoulder between the right guard and return rail. Include
+/// the same arrivals rolling back uphill before gravity turns them around.
+#[test]
+fn right_return_passes_staggered_arrivals() {
+    on_big_stack(|| {
+        for direction in [1., -1.] {
+            for dx in [0., -0.0005, 0.0005] {
+                for dy in [0., -0.0005, 0.0005] {
+                    let mut s = Simulation::load(bundle(), SimConfig::default()).unwrap();
+                    let pair = [
+                        (
+                            "standard_steel",
+                            [0.4509192, 0.26897952, R],
+                            [-0.08905045, -0.079044774, -2.3551688e-10],
+                            [5.855168, -6.59633, 8.669038],
+                        ),
+                        (
+                            "uv_globall",
+                            [0.43612322 + dx, 0.29855007 + dy, R],
+                            [-0.09376889, -0.18540296, -4.8512305e-12],
+                            [13.733552, -6.945843, -13.535942],
+                        ),
+                    ]
+                    .map(|(profile, p, v, spin)| {
+                        let h = s.spawn_ball(profile, p, v.map(|u| u * direction)).unwrap();
+                        let mut b = s.ball(h).unwrap();
+                        b.angular_velocity_rad_s = spin.map(|u| u * direction);
+                        assert!(s.set_ball_state(h, &b));
+                        h
+                    });
+                    let mut passed = [false; 2];
+                    for _ in 0..2000 {
+                        s.advance(1);
+                        for (i, h) in pair.iter().enumerate() {
+                            if !passed[i] {
+                                let b = s.ball(*h).expect("missing right return");
+                                passed[i] = b.position_m[0] < 0.380 && b.position_m[1] < 0.22;
+                            }
+                        }
+                        if passed == [true; 2] {
+                            break;
+                        }
+                    }
+                    assert_eq!(
+                        passed, [true; 2],
+                        "right arch at {dx},{dy}, direction {direction}"
+                    );
+                    healthy(&s);
+                }
+            }
+        }
+    });
+}

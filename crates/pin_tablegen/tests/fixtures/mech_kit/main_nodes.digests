@@ -159,7 +159,7 @@ apex_circuit node 96 visual:flipper:right_flipper#shaft b15e4bc7e29e61bf
 apex_circuit node 97 visual:flipper:left_upper f951179fa8f09027
 apex_circuit node 98 visual:flipper:left_upper#rubber c6b07b39aa427ab5
 apex_circuit node 99 visual:flipper:left_upper#shaft 8bdfc4097ed41e9b
-feature_lab table.toml 16222 4fc16eac6a9c78bb
+feature_lab table.toml 16222 a7d4cad17f213d86
 feature_lab node 0 floor 98a9a0eceeb81b94
 feature_lab node 1 walls[0] 0a5dce692b4a5c4d
 feature_lab node 2 walls[1] 79cff0f019ac4f04
@@ -180,7 +180,7 @@ feature_lab node 16 walls[15] fe31b98539732b59
 feature_lab node 17 walls[16] 9b1ef57b5f6fc982
 feature_lab node 18 walls[17] bc9ad01325b071c7
 feature_lab node 19 walls[18] 05f1b959af835854
-feature_lab node 20 walls[19] 96d6fa77bae781ad
+feature_lab node 20 walls[19] 5883364dc8b643b1
 feature_lab node 21 walls[20] ba41239f7f29c709
 feature_lab node 22 walls[21] c5f4a50ccefac3dc
 feature_lab node 23 walls[22] 255ba708fe35827d
@@ -214,7 +214,7 @@ feature_lab node 50 visual:walls[14] 59cf71cc76631f85
 feature_lab node 51 visual:walls[15] 673916e483aa3f2e
 feature_lab node 52 visual:walls[17] 744cc0bd125ecdd8
 feature_lab node 53 visual:walls[18] 5d80718793b3d371
-feature_lab node 54 visual:walls[19] 4a8d39cba8e84f82
+feature_lab node 54 visual:walls[19] 577c7b32db67e50e
 feature_lab node 55 visual:walls[20] 8d069a06973f3586
 feature_lab node 56 visual:walls[21] 650baef2ff8c25a9
 feature_lab node 57 visual:walls[22] b12ae59ee2280c82

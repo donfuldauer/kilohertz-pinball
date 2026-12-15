@@ -178,7 +178,7 @@ material = "wood"
 
 # walls[19]: keep the ball off the back of the right sling.
 [[walls]]
-points = [[447.51, 340.20], [393.71, 263.37]]
+points = [[447.51, 354.2], [393.71, 277.37]]
 material = "wood"
 
 [[posts]]
