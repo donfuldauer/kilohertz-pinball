@@ -170,6 +170,8 @@ kilohertz-pinball/
 │   ├── pin_render/     # topology/ · gpu/ · debug/ · pbr/ · reflections/ · raytrace/ · post/ · displays/ · backbox/ · ui/
 │   ├── pin_audio/      # mixer/ · ssf/ · telemetry/
 │   ├── pin_web_audio/  # Browser audio cdylib: pwa_* C ABI · trigger records · www/ (AudioWorklet glue)
+│   ├── pin_engine/     # Public game and CAD API
+│   ├── pin_web/        # Browser reference implementation
 │   ├── pin_app/        # Binary: platform/ · orchestrator/ · ui/ · dof/ · profiler/
 │   └── pin_testmain/   # Dev-only: libtest-compatible arguments for `harness = false` test targets
 ├── tests/
@@ -201,12 +203,16 @@ kilohertz-pinball/
 | `pin_render` | no | 60 % | feature `gpu-tests` | Adapter-dependent tests behind the feature. |
 | `pin_audio` | no | 60 % | feature `sdl` (default) | SDL output stream behind `sdl`. |
 | `pin_web_audio` | no (one test needs a browser) | 60 % | cdylib | Browser audio (D43, REQ-WEB-022): `pin_audio::Mixer` without SDL in an AudioWorklet wasm module (cdylib); `pwa_*` C ABI and trigger record protocol; main-thread fallback. `www/` holds `worklet.js`, `fallback-worklet.js` and `audio.js`. The Chromium parity test `tests/wa_browser.rs` needs node, Playwright, Chromium and the wasm32 target; `PIN_REQUIRE_BROWSER=1` turns a missing one into a failure instead of a skip (same convention as `PIN_REQUIRE_GPU`). |
-| `pin_app` | no | 60 % | `pin_app`; feature `gpu-tests` | The application. |
+| `pin_engine` | yes | none set | `native-backends` (default), `lua`, `wasmi` | [Embedding API](EMBEDDING.md). |
+| `pin_web` | browser host | none set | cdylib, rlib | Browser reference player. |
+| `pin_app` | no | 60 % | `pin_app`; feature `gpu-tests` | Desktop reference player. |
 | `pin_testmain` | yes | none set | — | Dev-only test helper. |
 | `pin_guest_sdk` | yes | none set | — | Built for `wasm32-unknown-unknown` by the rule ports. |
 
-Dependency direction: `pin_core` at the bottom; physics, input, script, assets, tablegen and
-assetgen on top of it; `pin_sim` on those; render and audio beside them; `pin_app` on everything.
+The simulation and table generators build on `pin_core` and the domain libraries.
+`pin_engine` exposes them to any host. Run `bash scripts/check_engine.sh` to check
+transitive dependencies and exercise CAD and portable play in isolation.
+The reference players add rendering, audio and device integration.
 Only `pin_app` (and `pin_render`'s window tests) use SDL video.
 
 ## Tests

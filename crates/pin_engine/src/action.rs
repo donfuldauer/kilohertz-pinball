@@ -111,7 +111,19 @@ pub(super) fn load(vfs: &Vfs, ids: &TableIds) -> Result<Option<ActionCap>, Strin
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::orchestrator::table::{stored_zip, validate_snapshot};
+    use crate::validate_snapshot;
+    use std::io::{Cursor, Write};
+
+    fn stored_zip(files: &[(&str, &[u8])]) -> zip::result::ZipResult<Vec<u8>> {
+        let mut zip = zip::ZipWriter::new(Cursor::new(Vec::new()));
+        let options = zip::write::SimpleFileOptions::default()
+            .compression_method(zip::CompressionMethod::Stored);
+        for &(name, bytes) in files {
+            zip.start_file(name, options)?;
+            zip.write_all(bytes)?;
+        }
+        Ok(zip.finish()?.into_inner())
+    }
     use pin_assets::ZipLimits;
     use pin_sim::load::BundleSnapshot;
     use proptest::prelude::*;

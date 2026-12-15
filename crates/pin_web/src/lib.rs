@@ -1,4 +1,4 @@
-//! `pin_web`: the browser engine module (D43, SPEC §0, §1, §2.2; REQ-WEB-001,
+//! `pin_web`: the browser reference player using `pin_engine` (D43, SPEC §0, §1, §2.2; REQ-WEB-001,
 //! REQ-WEB-002, REQ-WEB-003, REQ-WEB-005, REQ-WEB-006, REQ-WEB-007).
 //!
 //! One `wasm32-unknown-unknown` module runs the same `pin_sim`,

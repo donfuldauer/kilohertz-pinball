@@ -19468,3 +19468,7 @@ for callers that render faces individually. With batching, CPU timing
 markers around individual faces cannot isolate submission cost per face
 or measure GPU completion. Marker overhead can affect small differences,
 so compare whole frames and check incremental savings with markers off.
+
+## Public game and CAD library
+
+Expose the existing domain crates through `pin_engine` so custom hosts can use one Rust dependency and the same contract types as the reference players. Shared bundle validation and portable rules construction live there. The default retains native rules support. Disabling defaults lets editors validate physical designs without executing rules and lets portable hosts select their runtimes. Keep the desktop and web presentation code outside this dependency graph.

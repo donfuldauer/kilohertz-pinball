@@ -1,14 +1,18 @@
 //! Engineering interchange from the built scene, with part placement applied.
+use crate::layout::CliError;
 use glam::Vec3;
 use pin_assets::{GltfScene, MeshData, Vfs, load_gltf, load_table};
 use pin_core::fmath::{max_f32, min_f32};
-use pin_tablegen::layout::CliError;
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs::{self, File};
 use std::io::{self, BufWriter, Write};
 use std::path::Path;
 
-pub(super) fn run(args: &[String]) -> Result<String, CliError> {
+/// Run the CAD export command with the arguments following `cad`.
+///
+/// # Errors
+/// Returns usage, input validation or export errors.
+pub fn run(args: &[String]) -> Result<String, CliError> {
     let [bundle, flag, dest] = args else {
         return Err(usage());
     };
@@ -151,7 +155,12 @@ fn export_axes(out: &Path, mounts: &[pin_assets::validate::SpringMount]) -> io::
     w.flush()
 }
 
-fn export(scene: &GltfScene, out: &Path, driven: &BTreeSet<String>) -> io::Result<()> {
+/// Export a scene in millimetres to a new directory with DXF views and CSV reports.
+/// Pass the set from `pin_assets::validate::driven_colliders` for the same table.
+///
+/// # Errors
+/// Returns an error for invalid geometry, exceeded budgets or filesystem failures.
+pub fn export(scene: &GltfScene, out: &Path, driven: &BTreeSet<String>) -> io::Result<()> {
     // Limit both output expansion and per-primitive edge set storage.
     let count: usize = scene.meshes.iter().map(|m| m.indices.len() / 3).sum();
     if !(1..=500_000).contains(&count) {

@@ -1,6 +1,8 @@
 # Kilohertz Pinball
 
-A cross-platform pinball simulation engine for Windows, Linux, macOS and local browsers, written in Rust. The name comes from its 1,000 Hz fixed-timestep simulation loop.
+Kilohertz Pinball is a reusable Rust engine for standalone virtual pinball games and physical table design. Its simulation advances in fixed 1 ms steps. The Windows, Linux, macOS and browser players are reference implementations.
+
+**[Build your own front end](docs/EMBEDDING.md)** with [`pin_engine`](crates/pin_engine). Generate and check table geometry, run rules and physics, and read game state without a window, GPU, audio device or reference player.
 
 The desktop and [browser](#browser-version) builds include eight playable games and the Grey Box test table. [Author your own table](docs/AUTHORING.md) or start with one of the included designs. For the original v5 build and subsequent play testing, see [Implemented](#implemented) and [Plan and open work](#plan-and-open-work).
 
@@ -20,6 +22,8 @@ The engine is specified in [`docs/SPEC.md`](docs/SPEC.md) (formerly `docs/PLAN.m
 
 | Path | Purpose |
 |---|---|
+| `crates/pin_engine` | Public game and CAD API, validated bundle loading and portable rules runner. |
+| `crates/pin_web` | Browser reference implementation with wasm-bindgen exports, browser input, timing and presentation. |
 | `crates/pin_core` | Shared contracts (IDs, units, ball profiles, flipper and script contracts, input events, TOML schemas, `FrameStateSnapshot`, triple buffer, SPSC ring). Changes only through [`contracts/CHANGE_REQUESTS.md`](contracts/CHANGE_REQUESTS.md). |
 | `crates/pin_physics` | Collision world and C2 splines (`world`), ball solver with CCD, spin, friction, magnets and Newton balls (`ball`), Magnus and remanence (`ball_ext`), flipper solver (`flipper`), Banana flipper (`flipper_banana`), bumpers, slingshots, targets, plunger and tilt (`mech`), debug geometry (`debug`). |
 | `crates/pin_input` | Input ingestion (`events`), flipper staging (`staging`), X-Arcade and device profiles (`profiles`), plunger and nudge calibration (`calibration`), rumble/haptics mapping (`haptics`). |
@@ -30,7 +34,7 @@ The engine is specified in [`docs/SPEC.md`](docs/SPEC.md) (formerly `docs/PLAN.m
 | `crates/pin_sim` | Headless deterministic `Simulation`, tick order, command application, record/replay, state hash, autoplay bot and soak harness. Has a `pin_sim` binary. |
 | `crates/pin_render` | Display topology, `wgpu` context and layer compositor, debug renderer, PBR, reflection probes, HDR post, ray-query reflections, backglass and score displays, backbox renderer, UI overlay. Feature `gpu-tests` enables adapter-dependent tests. |
 | `crates/pin_audio` | Three-bus mixer with decoding and SDL output (`mixer`), SSF channel mixer (`ssf`), UDP telemetry (`telemetry`). Feature `sdl` (default) enables the SDL output stream. |
-| `crates/pin_app` | The application binary: SDL platform shell, thread orchestrator, menu UI, DOF launcher, latency profiler. Feature `gpu-tests` enables window and GPU tests. |
+| `crates/pin_app` | Desktop reference implementation: SDL platform shell, thread orchestrator, menu UI, DOF launcher, latency profiler. Feature `gpu-tests` enables window and GPU tests. |
 | `contracts/` | [`CHANGE_REQUESTS.md`](contracts/CHANGE_REQUESTS.md): queue for changes to `pin_core` contracts. |
 | `spikes/` | Subphase 0.1 dependency probes (separate workspace; wgpu, SDL3, mlua, wasmtime, parry3d). |
 | `tables/apex_circuit/`, `tables/sky_deck/`, `tables/feature_lab/` | The original three reference games for Gate A2. |
