@@ -19294,3 +19294,23 @@ in 7.674 seconds with the lower bats at rest.
 generic unsticking impulse would conceal a real failure away from the
 bat. The regression checks for a stationary ball in contact with the
 bat, then measures its motion after a normal cabinet input.
+
+## #467 KP-199 — Prepare and submit compact reflection probes per cube
+
+**Decision.** Keep this experiment confined to native Windows DX12 and
+Vulkan compact probes. Reject a draw only when its bounds lie wholly
+outside the face view. Keep intersecting and uncertain bounds. Prepare
+camera-independent inputs once per capture and rebuild them for the next
+cube. Compute visibility and lighting separately for each face.
+
+**Rationale.** The application records all six passes and submits once
+per cube. Separate compact resources keep later face updates from
+overwriting data needed by earlier passes before submission. All six
+faces retain their resolution, shading quality and refresh cadence.
+Main views, external views and fallback backends keep their existing paths.
+
+**Alternatives.** The per-face API still submits each face immediately
+for callers that render faces individually. With batching, CPU timing
+markers around individual faces cannot isolate submission cost per face
+or measure GPU completion. Marker overhead can affect small differences,
+so compare whole frames and check incremental savings with markers off.
