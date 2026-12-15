@@ -36,6 +36,37 @@ fn fixtures_are_the_appendix_examples_verbatim() {
 }
 
 #[test]
+fn parallel_link_upper_role_is_optional_and_local_to_that_binding() {
+    let linked = TABLE.replace("DedicatedButton", "ParallelLinked");
+    for upper in [false, true] {
+        let input = if upper {
+            linked.replace(
+                "input = \"left_flipper\"",
+                "input = \"left_flipper\", upper = true",
+            )
+        } else {
+            linked.clone()
+        };
+        let manifest = TableManifest::from_toml_str(&input).unwrap();
+        assert_eq!(
+            manifest.flippers[0].staging,
+            FlipperStagingDef::ParallelLinked {
+                input: CabinetInput::LeftFlipper,
+                upper,
+            }
+        );
+        let text = manifest.to_toml_string().unwrap();
+        assert_eq!(text.lines().any(|line| line.starts_with("upper = ")), upper);
+        assert_eq!(manifest, TableManifest::from_toml_str(&text).unwrap());
+    }
+    let bad = TABLE.replace(
+        "input = \"left_flipper\"",
+        "input = \"left_flipper\", upper = true",
+    );
+    assert!(TableManifest::from_toml_str(&bad).is_err());
+}
+
+#[test]
 fn table_fixture_parses_with_expected_content() {
     let t = TableManifest::from_toml_str(TABLE).unwrap();
     assert_eq!(t.schema_version, SCHEMA_VERSION);
