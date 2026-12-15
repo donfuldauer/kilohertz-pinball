@@ -19142,3 +19142,20 @@ through the right inlane to the resting bat in under 1.5 s. The first
 **Alternatives.** Raising the left guard also caught both glances, but
 another shallow rebound then escaped through the left outlane. Guiding
 the original return avoids dependence on a subsequent sling kick.
+
+## #499 — Preserve live gameplay in regression and camera captures
+
+**Evidence.** The old inputs could leave just one ball on the table during
+the multiball benchmark. Some historical diagnostic seeds now drain.
+The quicker return to the shooter also revealed abrupt changes in framing.
+
+**Decision.** Use the same sequence on desktop and in the browser and check
+for multiple live balls throughout ticks 16,900 through 17,000. Keep the
+historical drains as positive examples. Isolate the old high-power bumper
+loop in a test variant and retain a naturally stuck game as a negative
+control. Give Flipper Zone more room during launch. Include the far rail in
+Follow Close portrait framing near the outlane to accommodate a rapid serve.
+
+**Alternatives.** A wider tolerance for camera jumps would hide the
+discontinuity. Accepting a single active ball would leave the benchmark
+unclear about the workload it measured.
