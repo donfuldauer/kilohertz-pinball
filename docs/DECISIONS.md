@@ -18985,3 +18985,8 @@ wall separately from three unobstructed drops, retaining the original
 flight and restitution tolerances. Regenerate adaptive recordings only
 when bot decisions change. Compare both rules engines with fixed input
 and check replay identities against the built archives.
+
+**Alternatives.** Reducing ring speed alone leaves the double strike
+possible. A speed cap would also slow a fast ball grazing the ring.
+Mirroring key presses in the player would leave bots and replays with
+different controls and would break tables with independent switches.

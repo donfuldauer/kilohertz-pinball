@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1281
-- Run-log rows: 1580
+- Decision entries: 1282
+- Run-log rows: 1582
 
 ## 2. Blocked and open items
 
@@ -1341,6 +1341,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-14: Preserve moving ball definition under glass (#491) (docs/DECISIONS.md)
 - 2026-12-14: Guide exposed lower playfield returns through the surface (#472) (docs/DECISIONS.md)
 - #108 KP-027 follow-up: Rolling into a concealed scoop (docs/DECISIONS.md)
+- #499: One pop stroke per firing and one standard button per side (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
