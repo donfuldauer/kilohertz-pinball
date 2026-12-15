@@ -325,6 +325,26 @@ struct GpuMesh {
     /// Object-space bounding box `(min, max)` of the positions (fits the
     /// shadow map's depth range, #96 KP-016).
     bounds: ([f32; 3], [f32; 3]),
+    /// The shadow fit skips nonfinite components. Such a partial box must
+    /// never be used to discard a draw.
+    finite_positions: bool,
+}
+
+fn mesh_bounds(vertices: &[f32], floats: usize) -> ([f32; 3], [f32; 3], bool) {
+    let mut lo = [f32::INFINITY; 3];
+    let mut hi = [f32::NEG_INFINITY; 3];
+    let mut finite = true;
+    for v in vertices.chunks_exact(floats) {
+        for a in 0..3 {
+            if v[a].is_finite() {
+                lo[a] = lo[a].min(v[a]);
+                hi[a] = hi[a].max(v[a]);
+            } else {
+                finite = false;
+            }
+        }
+    }
+    (lo, hi, finite)
 }
 
 /// The world bounding box of `bounds` (object space) under the affine
@@ -450,11 +470,13 @@ impl Pipelines {
 
 /// `true` when the upper 3×3 block of `model` has a negative determinant.
 pub(crate) fn is_mirrored(model: &Mat4) -> bool {
-    let m = model;
-    let det = m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
+    determinant(model) < 0.0
+}
+
+fn determinant(m: &Mat4) -> f32 {
+    m[0][0] * (m[1][1] * m[2][2] - m[1][2] * m[2][1])
         - m[1][0] * (m[0][1] * m[2][2] - m[0][2] * m[2][1])
-        + m[2][0] * (m[0][1] * m[1][2] - m[0][2] * m[1][1]);
-    det < 0.0
+        + m[2][0] * (m[0][1] * m[1][2] - m[0][2] * m[1][1])
 }
 
 /// The pipelines of the position + normal layout (24-byte stride, `vs_main`).
@@ -1010,6 +1032,123 @@ impl<T> Dest<T> {
 
     fn compact_grid(&self) -> bool {
         matches!(self, Self::Probe(_))
+    }
+
+    fn probe_clip(&self, camera: &PbrCamera) -> Option<ProbeClip> {
+        match self {
+            Self::Probe(_) => ProbeClip::new(camera),
+            Self::External(_) | Self::Main => None,
+        }
+    }
+}
+
+/// SPEC 5.1–5.2, #467. Each cube view row selects one signed world
+/// coordinate. Keep the actual WGSL projection coefficients, including
+/// the rounded depth terms, instead of reconstructing planes from the FOV.
+struct ProbeClip {
+    axes: [(usize, f32); 3],
+    translation: [f32; 4],
+    focal: f32,
+    depth: f32,
+    offset: f32,
+}
+
+impl ProbeClip {
+    fn new(camera: &PbrCamera) -> Option<Self> {
+        let v = &camera.view;
+        let p = &camera.proj;
+        let (focal, depth, offset) = (p[0][0], -p[2][2], p[3][2]);
+        // Only the centred square perspective used by face_camera.
+        if !(0.5..=2.0).contains(&focal)
+            || !(1.0 < depth && depth <= 2.0)
+            || !(-1e10..0.0).contains(&offset)
+            || *p
+                != [
+                    [focal, 0.0, 0.0, 0.0],
+                    [0.0, focal, 0.0, 0.0],
+                    [0.0, 0.0, -depth, -1.0],
+                    [0.0, 0.0, offset, 0.0],
+                ]
+            || v[3][3] != 1.0
+            || !v[3].iter().chain(&camera.eye).all(|x| x.abs() <= 1e10)
+        {
+            return None;
+        }
+        let mut axes = [(0, 0.0); 3];
+        for (col, column) in v[..3].iter().enumerate() {
+            let row = column[..3].iter().position(|x| x.abs() == 1.0)?;
+            let mut expected = [0.0; 4];
+            expected[row] = column[row];
+            if *column != expected || axes[row].1 != 0.0 {
+                return None;
+            }
+            axes[row] = (col, column[row]);
+        }
+        Some(Self {
+            axes,
+            translation: v[3],
+            focal,
+            depth,
+            offset,
+        })
+    }
+
+    fn outside(&self, model: &Mat4, bounds: &([f32; 3], [f32; 3])) -> bool {
+        let (lo, hi) = bounds;
+        if model[3][3] != 1.0
+            || model[..3].iter().any(|c| c[3] != 0.0)
+            || !(0..3).all(|i| lo[i] < hi[i] && lo[i] >= -1e10 && hi[i] <= 1e10)
+        {
+            return false;
+        }
+
+        // Interval image of the entire box under view * (model * position).
+        // Each term takes its own extrema, including for shear and reflection.
+        let mut min = [0.0; 3];
+        let mut max = [0.0; 3];
+        let mut largest = 0.0_f32;
+        let mut scale = 1.0 + self.offset.abs();
+        for (row, &(axis, sign)) in self.axes.iter().enumerate() {
+            let t = model[3][axis] * sign;
+            min[row] = t + self.translation[row];
+            max[row] = min[row];
+            scale += t.abs() + self.translation[row].abs();
+            for i in 0..3 {
+                let m = model[i][axis] * sign;
+                largest = largest.max(m.abs());
+                let a = m * lo[i];
+                let b = m * hi[i];
+                min[row] += a.min(b);
+                max[row] += a.max(b);
+                scale += a.abs() + b.abs();
+            }
+        }
+        // Also rejects NaNs, overflow, extreme coordinates and determinants
+        // within the rounding error of the six signed triple products.
+        if !(1.0..=1e10).contains(&scale)
+            || largest > 1e10
+            || determinant(model).abs()
+                <= (32.0 * f32::EPSILON * largest * largest * largest).max(1e-20)
+        {
+            return false;
+        }
+
+        // Bound cancellation by the sum of absolute terms BEFORE translation.
+        // Each CPU/GPU path has at most one product and four adds to view,
+        // then projection (coefficients <= 2) and a plane difference. Allow
+        // 64 eps for both paths, contraction, and rounding of scale itself.
+        // The unit floor covers flushed subnormals with the input caps above.
+        let margin = 64.0 * f32::EPSILON * scale;
+        let w_min = -max[2];
+        let w_max = -min[2];
+        // wgpu: -w <= x,y <= w and 0 <= depth*w + offset <= w.
+        // Reject only on a strict separating plane, even across w = 0.
+        self.focal * min[0] > w_max + margin
+            || self.focal * max[0] < -w_max - margin
+            || self.focal * min[1] > w_max + margin
+            || self.focal * max[1] < -w_max - margin
+            || self.depth * w_max + self.offset < -margin
+            || (self.depth - 1.0) * w_min + self.offset > margin
     }
 }
 
@@ -1850,16 +1989,7 @@ impl PbrRenderer {
             VertexLayout::PositionNormal => 6,
             VertexLayout::PositionNormalUvTangent => UV_VERTEX_FLOATS,
         };
-        let mut lo = [f32::INFINITY; 3];
-        let mut hi = [f32::NEG_INFINITY; 3];
-        for v in vertices.chunks_exact(floats) {
-            for a in 0..3 {
-                if v[a].is_finite() {
-                    lo[a] = lo[a].min(v[a]);
-                    hi[a] = hi[a].max(v[a]);
-                }
-            }
-        }
+        let (lo, hi, finite_positions) = mesh_bounds(vertices, floats);
         let vertices = self
             .device
             .create_buffer_init(&wgpu::util::BufferInitDescriptor {
@@ -1882,6 +2012,7 @@ impl PbrRenderer {
             index_count: indices.len() as u32,
             layout,
             bounds: (lo, hi),
+            finite_positions,
         });
         id
     }
@@ -2242,6 +2373,15 @@ impl PbrRenderer {
                 }
             }
         };
+        // Check only after family selection so unknown meshes and missing
+        // pipelines still count as skipped. Keep original draw indices.
+        let clip = dest.probe_clip(camera);
+        let outside_probe = |d: &DrawItem| {
+            clip.as_ref().is_some_and(|clip| {
+                let mesh = &meshes[d.mesh.0 as usize];
+                mesh.finite_positions && clip.outside(&d.model, &mesh.bounds)
+            })
+        };
         let reflection_group = match (&dest, reflections) {
             (Dest::Main, Some(r)) => r.bind_group,
             _ => &self.no_reflections,
@@ -2310,6 +2450,9 @@ impl PbrRenderer {
                     unbound += 1;
                     continue;
                 };
+                if outside_probe(d) {
+                    continue;
+                }
                 let mirrored = is_mirrored(&d.model);
                 let next = (layout, mirrored, d.double_sided);
                 if state != Some(next) {
@@ -2332,6 +2475,9 @@ impl PbrRenderer {
                 unbound += 1;
                 continue;
             };
+            if outside_probe(d) {
+                continue;
+            }
             let set = family.for_model(&d.model);
             bind_material(&mut pass, i as usize);
             let blend = if coverage {
@@ -2582,6 +2728,8 @@ mod tests {
         ] {
             let compact = compact_probes(native_windows, backend);
             let face = Dest::probe_face((), compact);
+            let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
+            assert_eq!(face.probe_clip(&camera).is_some(), expected);
             assert_eq!(
                 face.compact_grid(),
                 expected,
@@ -2591,6 +2739,120 @@ mod tests {
         }
         assert!(!Dest::External(()).compact_grid());
         assert!(!Dest::<()>::Main.compact_grid());
+        let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
+        assert!(Dest::External(()).probe_clip(&camera).is_none());
+        assert!(Dest::<()>::Main.probe_clip(&camera).is_none());
+    }
+
+    /// SPEC 5.1–5.2, REQ-VIS-005. Face 5 looks down -Z with +Y up.
+    #[test]
+    fn probe_rejection_requires_a_common_separating_plane() {
+        use super::super::math::translation;
+        let camera = crate::reflections::face_camera([0.0; 3], 5, 0.25, 4.0);
+        let clip = ProbeClip::new(&camera).unwrap();
+        let bounds = ([-0.125; 3], [0.125; 3]);
+        for t in [
+            [1.5, 0.0, -1.0],
+            [-1.5, 0.0, -1.0],
+            [0.0, 1.5, -1.0],
+            [0.0, -1.5, -1.0],
+            [0.0, 0.0, 0.0],
+            [0.0, 0.0, -5.0],
+            [0.0, 0.0, 1.0],
+        ] {
+            assert!(clip.outside(&translation(t), &bounds), "{t:?}");
+        }
+        for t in [
+            [0.0, 0.0, -1.0],
+            [1.25, 0.0, -1.0],
+            [1.250_001, 0.0, -1.0],
+            [0.0, 0.0, -0.125],
+            [0.0, 0.0, -4.125],
+        ] {
+            assert!(!clip.outside(&translation(t), &bounds), "{t:?}");
+        }
+        // The face cuts the box even though every corner is out of view.
+        assert!(!clip.outside(&translation([0.0; 3]), &([-8.0; 3], [8.0; 3])));
+        let mut model = translation([2.0, 0.0, -1.0]);
+        model[0][0] = -2.0;
+        model[1][0] = 6.0;
+        assert!(!clip.outside(&model, &bounds));
+        model[3][0] = 3.0;
+        assert!(clip.outside(&model, &bounds));
+    }
+
+    /// SPEC 5.2: incomplete shadow bounds, invalid transforms and cancellation.
+    #[test]
+    fn probe_retains_uncertain_draws() {
+        use super::super::math::translation;
+        let mut camera = crate::reflections::face_camera([0.0; 3], 5, 0.25, 4.0);
+        let clip = ProbeClip::new(&camera).unwrap();
+        let model = translation([3.0, 0.0, -1.0]);
+        let bounds = ([-0.125; 3], [0.125; 3]);
+        let (lo, hi, finite) =
+            mesh_bounds(&[-1.0, -1.0, -1.0, 1.0, 1.0, 1.0, f32::NAN, 0.0, 0.0], 3);
+        assert_eq!((lo, hi), ([-1.0; 3], [1.0; 3]));
+        assert!(!finite);
+        for bad in [0.0, -1.0, f32::NAN, f32::INFINITY, f32::MAX] {
+            assert!(!clip.outside(&model, &([0.0; 3], [bad, 1.0, 1.0])));
+        }
+        for (col, row, value) in [
+            (0, 0, 0.0),
+            (0, 0, 1e-12),
+            (0, 3, 0.01),
+            (3, 3, 0.0),
+            (1, 1, f32::NAN),
+            (3, 2, f32::INFINITY),
+            (2, 0, f32::MAX),
+        ] {
+            let mut bad = model;
+            bad[col][row] = value;
+            assert!(!clip.outside(&bad, &bounds));
+        }
+        camera.view[0][3] = 0.5;
+        assert!(ProbeClip::new(&camera).is_none());
+        camera.view[0][3] = 0.0;
+        camera.proj[2][0] = f32::NAN;
+        assert!(ProbeClip::new(&camera).is_none());
+
+        let eye = [1_000_000.0, 0.0, 0.0];
+        let camera = crate::reflections::face_camera(eye, 5, 0.25, 4.0);
+        let clip = ProbeClip::new(&camera).unwrap();
+        assert!(!clip.outside(&translation([eye[0] + 1.5, 0.0, -1.0]), &bounds));
+    }
+
+    proptest::proptest! {
+        /// SPEC 5.1–5.2: independently evaluate all corners with the shader's
+        /// three matrix products. Every rejection needs one shared outside bit.
+        #[test]
+        fn probe_rejections_separate_all_corners(
+            face in 0usize..6,
+            coefficients in proptest::array::uniform12(-3.0_f32..3.0),
+        ) {
+            let camera = crate::reflections::face_camera([0.75, -0.25, 0.5], face, 0.1, 4.0);
+            let clip = ProbeClip::new(&camera).unwrap();
+            let mut model = super::super::math::IDENTITY;
+            for (col, values) in model.iter_mut().zip(coefficients.chunks_exact(3)) {
+                col[..3].copy_from_slice(values);
+            }
+            let bounds = ([-0.2, -0.1, 0.0], [0.3, 0.5, 0.1]);
+            if clip.outside(&model, &bounds) {
+                let mut common = [true; 6];
+                for k in 0..8 {
+                    let point = std::array::from_fn(|i| {
+                        if k & (1 << i) == 0 { bounds.0[i] } else { bounds.1[i] }
+                    });
+                    let world = transform_point(&model, point);
+                    let view = transform_point(&camera.view, world);
+                    let [x, y, z] = transform_point(&camera.proj, view);
+                    let w = -view[2];
+                    for (outside, distance) in common.iter_mut().zip([w+x, w-x, w+y, w-y, z, w-z]) {
+                        *outside &= distance < 0.0;
+                    }
+                }
+                proptest::prop_assert!(common.into_iter().any(|outside| outside));
+            }
+        }
     }
 
     #[test]
