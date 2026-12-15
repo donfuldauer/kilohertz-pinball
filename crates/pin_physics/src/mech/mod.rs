@@ -45,7 +45,10 @@
 //!
 //! * **Bumper.** The ring switch is closed on every tick in which a ball
 //!   touches the ring (an impulse on the cylinder, or a gap ≤ 0.1 mm after
-//!   the step). While the coil is on, every ball on the bumper's layer whose
+//!   the step). The first powered step is one outward stroke, even if
+//!   empty. Extending a pulse or holding the coil keeps the ring down;
+//!   the cylinder still collides, but another stroke needs an unpowered
+//!   step to rearm. On the stroke every ball on the bumper's layer whose
 //!   gap to the ring is at most `kick_reach` gets the radial velocity of a
 //!   collision with a ring moving outward at `V = kick_speed`:
 //!   `v_r' = V + e·(V − u)` (`e`: ball–steel restitution from the pair
@@ -275,6 +278,7 @@ enum Part {
         ring: Cylinder,
         kick_speed: f32,
         kick_reach: f32,
+        down: bool,
     },
     Slider {
         s: Slider,
@@ -380,6 +384,7 @@ impl MechSet {
                     },
                     kick_speed: b.kick_speed,
                     kick_reach: b.kick_reach,
+                    down: false,
                 },
                 KindP::Sling(p) | KindP::Kickback(p) | KindP::Plunger(p) => {
                     let plunger = matches!(kp, KindP::Plunger(_));
@@ -838,8 +843,17 @@ impl MechSet {
                     ring,
                     kick_speed,
                     kick_reach,
-                } if m.coil_on() => {
-                    self.kick_bumper(solver, &m, ring, kick_speed, kick_reach);
+                    down,
+                } if down != m.coil_on() => {
+                    if !down {
+                        self.kick_bumper(solver, &m, ring, kick_speed, kick_reach);
+                    }
+                    self.mechs[mi].part = Part::Bumper {
+                        ring,
+                        kick_speed,
+                        kick_reach,
+                        down: m.coil_on(),
+                    };
                 }
                 Part::Vuk(mut v) => {
                     if let Some(h) = v.held {

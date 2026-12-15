@@ -197,3 +197,105 @@ fn sling_window_over_approach_speed_phase_and_latency() {
     }
     println!("sling exit over 0.2–3 m/s, 6 phases, coil 0–1 ticks late: {lo:.3}..{hi:.3} m/s");
 }
+
+fn pop() -> MechSpec {
+    MechSpec::new(MechKind::Bumper, Vec3::ZERO)
+        .with_coil(COIL)
+        .with_switch(SwitchId(RING))
+}
+
+#[test]
+fn a_single_stroke_reaches_both_balls_but_not_a_late_arrival() {
+    let mut t = Table::new(&[pop()], world(&[]), 0.0);
+    let d = 0.030 + radius(STEEL);
+    let left = t.ball(-d, 0., Vec3::ZERO);
+    let right = t.ball(d, 0., Vec3::ZERO);
+    let late = t.ball(0., d + 0.012, -Vec3::Y);
+    t.mechs.fire_coil(COIL, 20);
+    t.tick();
+    assert!(t.get(right).velocity.x > 1.0 && t.get(left).velocity.x < -1.0);
+    let mut contact = false;
+    for _ in 0..16 {
+        t.tick();
+        assert!(t.mechs.coil_on(COIL));
+        contact |= t.closed(RING);
+    }
+    assert!(contact, "a late ball should reach the actual ring");
+    assert!(
+        (0.0..1.0).contains(&t.get(late).velocity.y),
+        "passive rebound"
+    );
+}
+
+#[test]
+fn pulse_and_held_bumper_have_the_same_return_as_a_single_impulse() {
+    // Four mm of free travel, as in a tight rebound against a post. A
+    // stroke drives the ball out, the wall returns it during the pulse.
+    let path = |ms, hold| {
+        let wall = (v(0.066, 0., 0.), v(0.005, 0.1, 0.05), 1);
+        let mut t = Table::new(&[pop()], world(&[wall]), 0.);
+        let h = t.ball(0.030 + radius(STEEL), 0., Vec3::ZERO);
+        t.mechs.fire_coil(COIL, ms);
+        if hold {
+            t.mechs.hold_coil(COIL, true);
+        }
+        let mut samples = Vec::new();
+        for tick in 0..40 {
+            if tick == 5 && ms > 1 {
+                t.mechs.fire_coil(COIL, 20);
+            }
+            t.tick();
+            samples.push((t.get(h).position, t.get(h).velocity, t.closed(RING)));
+        }
+        samples
+    };
+    let impulse = path(1, false);
+    assert!(impulse[0].1.x > 1.0);
+    assert!(impulse.iter().any(|s| s.1.x < -0.5));
+    assert!(impulse[1..].iter().any(|s| s.2), "ball returns to ring");
+    for hold in [false, true] {
+        for (i, (sample, expected)) in path(20, hold).iter().zip(&impulse).enumerate() {
+            assert_eq!(
+                sample,
+                expected,
+                "powered again at tick {}, held={hold}",
+                i + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn held_empty_stroke_cannot_kick_until_released_and_rearmed() {
+    let mut t = Table::new(&[pop()], world(&[]), 0.);
+    t.mechs.hold_coil(COIL, true);
+    t.tick();
+    let h = t.ball(0.030 + radius(STEEL), 0., Vec3::ZERO);
+    t.mechs.fire_coil(COIL, 20);
+    t.tick();
+    assert!(t.get(h).velocity.length() < 0.01);
+    assert!(t.closed(RING));
+    t.mechs.hold_coil(COIL, false);
+    t.tick();
+    t.mechs.fire_coil(COIL, 20);
+    t.tick();
+    assert!(t.get(h).velocity.x > 1.0);
+}
+
+#[test]
+fn a_fast_glance_keeps_its_tangential_speed_and_can_outrun_the_ring() {
+    let run = |pulse| {
+        let mut t = Table::new(&[pop()], world(&[]), 0.);
+        let h = t.ball(0.030 + radius(STEEL), 0., v(3., 5., 0.));
+        t.mechs.fire_coil(COIL, pulse);
+        t.tick();
+        t.get(h).velocity
+    };
+    let fast = run(20);
+    assert!(fast.y > 4.99);
+    assert_eq!(
+        fast,
+        run(0),
+        "no impulse or speed limiter beyond the stroke"
+    );
+}
