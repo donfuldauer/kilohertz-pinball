@@ -663,17 +663,14 @@ proptest! {
 #[test]
 fn table_contact_overrides_merge_once_in_either_order_and_roundtrip() {
     use pin_core::Material::{Rubber, Steel, Wood};
-    let text = format!(
-        "{TABLE}\n[physics]
-tilt_bob_gap_mm = 9.0
-tilt_bob_length_mm = 150.0
-tilt_bob_damping_per_s = 0.8
-tilt_bob_restitution = 0.25
-[[material_pairs]]
-materials = ['rubber', 'steel']
-friction = 0.41
-restitution = 0.55"
-    );
+    let example = include_str!("../../../docs/PARTS.md")
+        .split_once("```toml\n")
+        .unwrap()
+        .1
+        .split_once("```")
+        .unwrap()
+        .0;
+    let text = TABLE.replace("[physics]", example);
     let table = TableManifest::from_toml_str(&text).unwrap();
     assert_eq!(
         TableManifest::from_toml_str(&table.to_toml_string().unwrap()).unwrap(),
@@ -711,7 +708,10 @@ fn table_rejects_invalid_contacts_before_loading_the_solver() {
         "tilt_bob_gap_mm = nan",
     ] {
         assert!(
-            TableManifest::from_toml_str(&format!("{TABLE}\n[physics]\n{bad}")).is_err(),
+            TableManifest::from_toml_str(
+                &TABLE.replace("[physics]", &format!("[physics]\n{bad}\n"))
+            )
+            .is_err(),
             "{bad}"
         );
     }

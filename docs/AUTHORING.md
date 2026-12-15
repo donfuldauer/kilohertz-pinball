@@ -1,5 +1,7 @@
 # Table authoring rules
 
+See [Choosing and tuning pinball parts](PARTS.md) for the hardware cross-reference, contact coefficients, tilt settings and per-device controls.
+
 ## `layout.toml` (input to `pin_tablegen`, PLAN.md Appendix A.3)
 
 Run `pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>`. The

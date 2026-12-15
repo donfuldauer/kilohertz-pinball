@@ -1709,6 +1709,18 @@ rotation_deg = [0.0, 0.0, 15.0]
 
 ## Appendix C: Provisional Physics Defaults
 
+A table may override contact pairs with `[[material_pairs]]` in `table.toml`.
+Use unordered pairs with at least one ball material, finite nonnegative
+friction and restitution in 0..=1. Reject reversed duplicates. A specific
+bat setting takes precedence over steel–rubber restitution. The optional
+`[physics]` fields `tilt_bob_length_mm`, `tilt_bob_gap_mm`,
+`tilt_bob_damping_per_s` and `tilt_bob_restitution` apply to the cabinet.
+Require a positive gap below the length, nonnegative damping and
+restitution in 0..=1. A spinner may set `friction_rad_s2` and a lift
+may scale its deterministic scatter with `scatter_scale` in 0..=1.
+Omitting these settings preserves the original defaults and seeded
+stream. See [part settings and hardware references](PARTS.md).
+
 These populate `physics_defaults.toml`. They are engineering starting points, not measurements: Gate A1 holds the analytic checks fixed and may search within the bounds below; final acceptance may retune any of them.
 
 **Material pairs**

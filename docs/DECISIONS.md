@@ -18963,7 +18963,7 @@ In the controlled rig a ball arriving at 0.70 m/s travels outward at
 an average of 1.41 m/s over 100 ms on the revised default, compared with
 2.37 m/s on the old setting. A 0.45 m/s arrival on the softer ring gives
 1.13 m/s over 67 ms. Across 580 phase and latency cases, default radial
-exits ranged from 1.090 to 1.775 m/s. The independent 100-game Grey Box
+exits ranged from 1.090 to 1.775 m/s. Before the sling revision, the independent 100-game Grey Box
 run (Standard, seed 1, ten ticks after closure) measured 4,206 bumper
 exits at median 1.686 m/s and 1,666 sling exits at median 2.692 m/s.
 Keep distinct checks for these populations. The 10,000-tick CLI replay
@@ -19043,3 +19043,27 @@ the live median interval is 1.35–2.40 m/s.
 physical rearm. A speed ceiling would remove incoming tangential velocity
 on fast grazing shots. Shorter drive pulses alone had no effect on the
 three measured trajectories once the slider completed its stroke.
+
+## #499 — Calibrate individual parts and cabinet contacts at load time
+
+**Decision.** Allow optional spinner pivot friction, lift scatter scale,
+tilt bob length, gap, damping and restitution, and unordered contact
+material pairs in the table design. Preserve defaults when absent.
+Resolve contacts before constructing the simulation and before deriving
+flipper defaults. An explicit bat coefficient still takes precedence.
+Reversed duplicates and invalid physical values fail validation. A lift
+at zero scatter still consumes its seeded draws. The input changes are
+additive for TOML. Rust code using exhaustive public struct literals must
+supply the new fields.
+
+**Rationale.** The [parts cross-reference](PARTS.md) identifies real
+hardware, design controls and checks for each family. Measurements of
+ball travel have a different meaning from ratings of electrical parts.
+Separate mechanical response from appearance and pulse timing. Check a
+matched drop, a sliding contact, an identical nudge at two sensitivities,
+opposite spinner directions and lifts at three scatter settings.
+
+**Alternatives.** Hardcoding example machines would couple physics to
+table names. Assigning impact coefficients from the visual finish would
+make an art edit alter replay. Changing a global file for one custom
+table would also change every other design.

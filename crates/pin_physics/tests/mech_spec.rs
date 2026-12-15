@@ -314,3 +314,41 @@ fn reject_nonphysical_bearing_and_scatter_values_by_field() {
         }
     }
 }
+
+#[test]
+fn table_contacts_change_bounce_sliding_and_nudge_sensitivity() {
+    use pin_physics::ball::{BallSolver, BallSolverConfig};
+    let trial = |gap: f32, restitution: f32, friction: f32| {
+        let table = TableManifest::from_toml_str(&format!(
+            "{}\n[physics]
+tilt_bob_gap_mm = {gap}
+[[material_pairs]]
+materials = ['wood', 'steel']
+restitution = {restitution}
+friction = {friction}",
+            fixture().replace("[physics]", "")
+        ))
+        .unwrap();
+        let d = table.contact_defaults();
+        let mut bob = TiltBob::new(TiltBobParams::from_defaults(&d));
+        for _ in 0..200 {
+            bob.step(DT);
+            assert!(!bob.closed());
+        }
+        bob.nudge(v(0.10, 0.0, 0.0));
+        let tilt = (0..500).any(|_| {
+            bob.step(DT);
+            bob.closed()
+        });
+        let mut rig = Table::new(&[], world(&[]), 0.0);
+        rig.solver = BallSolver::new(BallSolverConfig::from_defaults(&d), &profiles());
+        let h = rig.ball(0.0, 0.0, v(1.0, 0.0, -1.0));
+        rig.tick();
+        (rig.get(h).velocity, tilt)
+    };
+    let (smooth, sensitive) = trial(5.0, 0.7, 0.0);
+    let (rough, forgiving) = trial(20.0, 0.2, 0.5);
+    assert!(sensitive && !forgiving);
+    assert!(smooth.z > rough.z + 0.4, "{smooth:?} vs {rough:?}");
+    assert!(smooth.x > rough.x + 0.1, "{smooth:?} vs {rough:?}");
+}
