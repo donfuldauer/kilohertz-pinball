@@ -19469,6 +19469,17 @@ markers around individual faces cannot isolate submission cost per face
 or measure GPU completion. Marker overhead can affect small differences,
 so compare whole frames and check incremental savings with markers off.
 
-## Public game and CAD library
+## PR #505 — Public game and CAD library
 
-Expose the existing domain crates through `pin_engine` so custom hosts can use one Rust dependency and the same contract types as the reference players. Shared bundle validation and portable rules construction live there. The default retains native rules support. Disabling defaults lets editors validate physical designs without executing rules and lets portable hosts select their runtimes. Keep the desktop and web presentation code outside this dependency graph.
+**Decision.** Expose the domain crates through `pin_engine`. Share bundle
+validation and portable rules construction across hosts. Keep device I/O,
+rendering and application UI in the reference players.
+
+**Rationale.** A custom host can use one Rust dependency and the same
+contract types as the reference players. Native rules are enabled by
+default. Editors can disable all rules runtimes and still check geometry
+and ball clearance.
+
+**Alternatives.** Hosts could assemble the lower-level crates directly.
+That would require each host to reproduce the validation sequence and
+backend selection, increasing the risk of inconsistent results.
