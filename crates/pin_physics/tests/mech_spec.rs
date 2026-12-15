@@ -198,3 +198,59 @@ fn coils_and_accessors() {
     set.pre_step(&mut sol, 0.0);
     set.post_step(&mut sol, &[], f32::NAN);
 }
+
+#[test]
+fn author_can_tune_neighboring_pops_and_slings_independently() {
+    let text = fixture().replace(
+        "# kind-specific parameters default from physics_defaults.toml",
+        r#"kick_speed_m_s = 0.85
+kick_reach = 8.0
+
+[[mechs]]
+id = "pop_fast"
+kind = "bumper"
+kick_speed_m_s = 1.4
+
+[[mechs]]
+id = "sling_soft"
+kind = "sling"
+mass_g = 60.0
+force_n = 16.0
+stroke = 12.0
+spring_k_n_m = 200.0
+
+[[mechs]]
+id = "sling_firm"
+kind = "sling"
+mass_g = 60.0
+force_n = 40.0
+stroke = 12.0
+spring_k_n_m = 200.0"#,
+    );
+    let manifest = TableManifest::from_toml_str(&text).unwrap();
+    // Isolate each authored part on the same flat rig. Strike the middle
+    // of the face at the same speed and let the actual switch fire the coil.
+    let exit = |index: usize| {
+        let mut spec =
+            MechSpec::from_def(&manifest.mechs[index], Some(CoilId(0)), Some(SwitchId(0)));
+        spec.position = Vec3::ZERO;
+        let mut t = Table::new(&[spec], world(&[]), 0.0);
+        let h = t.ball(0.0, 0.060, v(0.0, -0.7, 0.0));
+        for _ in 0..100 {
+            t.tick();
+            if t.closed(0) {
+                t.mechs.fire_coil(CoilId(0), 25);
+                for _ in 0..30 {
+                    t.tick();
+                }
+                return t.get(h).velocity.y;
+            }
+        }
+        panic!("mechanism {index} never closed");
+    };
+    for (soft, firm) in [(0, 1), (2, 3)] {
+        let a = exit(soft);
+        let b = exit(firm);
+        assert!(a > 0.0 && b > a + 0.3, "part {soft}: {a} vs {b} m/s");
+    }
+}
