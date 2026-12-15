@@ -189,14 +189,14 @@ number = 32
 kind = "eos"
 
 # The backbox drain opto (layer 4), just above the drain hole (plane
-# u = 130, v = 12, mid-depth): every ball leaving the backbox closes it.
+# u = 142, v = 12, mid-depth): every ball leaving the backbox closes it.
 # Position = the ball centre there, table frame, minus the 13.5 mm lift.
 [[switches]]
 id = "bb_drain"
 number = 33
 kind = "opto"
 layer = 4
-position = [387.0, 918.75, 106.44]
+position = [399.0, 918.75, 106.44]
 radius = 22.0
 
 # --- Coils -------------------------------------------------------------------
