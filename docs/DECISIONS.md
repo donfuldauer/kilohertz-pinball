@@ -19069,6 +19069,71 @@ table names. Assigning impact coefficients from the visual finish would
 make an art edit alter replay. Changing a global file for one custom
 table would also change every other design.
 
+## #499 — Feature Lab returns after bumper and slingshot calibration
+
+**Decision.** Give the left orbit deflector a 92 mm face, leaving a
+20 mm gap under the glass. Place a 5 mm rubber post at (38, 415) mm to
+steer oblique pop returns toward the flippers while leaving 33 mm for
+an outside drain. Move the right sling, guard, plastic and GI bulb
+14 mm upfield together. The narrowest part of that return now measures
+57.75 mm between the two guide faces, enough for two 27 mm balls.
+
+Keep the left edge of the backbox drain at x = 367 mm and move the
+right edge to 431 mm. Recenter the opto at x = 399 mm. The adjoining
+`bb_drain_right` zone covers x = 431.5–485, y = 870–955, z = 25–80 mm
+and transfers only from layer 4 to layer 0. Keep the velocity and
+position at transfer. The receiving area ends before the shooter lane.
+
+**Rationale.** After calibration the Standard median fell to 49.987 s.
+The first pop frequently returned a ball straight to the left outlane.
+In seed 1 Expert game 317 a descending ball cleared the low orbit guide
+and settled beside the cabinet at (75, 687) mm. The new screen keeps
+those returns out of the closed pocket.
+
+Two more failures involved pairs. In Standard game 108 the vertical
+flipper and sloping floor delivered two steel balls together. They
+bridged the original 40 mm opening. In Expert game 944 a steel ball
+and a Glo-Ball wedged behind the right sling where the return narrowed
+to 47.28 mm. Both jams reproduced from measured positions, velocities
+and spin. The wider drain alone fixed the first. Moving the sling
+assembly also cleared the second, including reverse approaches. The
+regression covers nine backbox and eighteen inlane arrivals.
+
+Widening the hole let fast balls travel beyond its right edge before
+they reached the transfer plane. Novice game 2 crossed x = 433 mm at
+tick 38650 with 1.029 m/s of lateral speed. The ball missed the original
+receiver and fell below the playfield. With the adjoining receiver it
+remained in flight, then bounced on the main playfield by tick 38710.
+The new tests vary both velocity components and check the boundaries
+and direction of the transfer.
+
+**Alternatives.** A tall outlane divider trapped a pair against the
+sling. Bending the right return changed the approach angle to the Banana.
+Moving the whole sling keeps that angle and its existing rubber force.
+Extending the lower safety catch alone would let the ball cross the
+normal transfer height without changing layers.
+
+## #499 — Camera handoffs at the outlanes
+
+**Decision.** Increase the Flipper Zone follow window from 550 to 600 mm.
+For Follow Close, include the opposite rail in the fit as the aim nears
+either side. Keep the existing 300 mm ring and frame travel limits.
+
+**Rationale.** An Apex Circuit drain handed focus to a fast launch on
+the other side of the table. The previous framing required four
+consecutive fast corrections, peaking at 5.79% of frame height. With
+the larger window the same recording needed two, at 2.66% and 2.51%.
+In portrait a Feature Lab outlane drain at tick 39435 gave way to a
+fresh serve 546 mm away at tick 39451. Accounting for the far rail kept
+the new ball in the previous view. A mirrored replay checks both sides.
+The drift sweep also covers a simultaneous double drain so the wider
+window still exercises ordinary corrections at the edge of the frame.
+
+**Alternatives.** Increasing the spring lead left the original run of
+four fast frames. A uniformly wider Follow Close window would also
+reduce magnification when the ball is near the middle. Relaxing the
+exemption count would leave the visible jumps in place.
+
 ## #499 — Slow returns at the left slingshot guard
 
 **Decision.** Give the exposed guard end the same short bevel as Sky
