@@ -55,6 +55,10 @@ fn check_lift(samples: &[(u64, BallState, bool)]) {
         pos(1).distance(seat) > 0.015,
         "capture must preserve approach"
     );
+    eprintln!(
+        "seat {}",
+        tick((1..launch).find(|&i| pos(i).distance(seat) < 1e-6).unwrap())
+    );
     assert!(tick(launch) - tick(1) >= 399);
     assert!(pos(launch - 1).distance(seat) < 1e-6);
     assert_eq!(ball(launch - 1).velocity_m_s, [0.; 3]);
@@ -110,7 +114,9 @@ fn check_lift(samples: &[(u64, BallState, bool)]) {
     );
 }
 
-fn play(dir: &Path, action: bool) -> Vec<u64> {
+const LOWER_SHOT: u64 = 4224;
+
+fn play(dir: &Path, action: bool, flip_below: bool) -> Vec<u64> {
     use CabinetInput::*;
     let mut sim = Simulation::load(
         dir,
@@ -123,7 +129,7 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
     let mut frame = FrameStateSnapshot::default();
     let mut trace = Vec::new();
     let mut first = None;
-    let mut reached = [false; 5];
+    let mut reached = [false; 6];
     let mut landed = false;
     let mut cup = None;
     let mut samples = Vec::new();
@@ -134,12 +140,14 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
             (1, Start),
             (500, Launch),
             (650, Action),
-            (2650, RightFlipper),
-            (5400, RightFlipper),
+            (2676, RightFlipper),
+            (LOWER_SHOT, RightFlipper),
         ]
         .into_iter()
         .find_map(|(tick, key)| {
-            ((key != Action || action) && (t == tick || t == tick + 65))
+            ((key != Action || action)
+                && (tick != LOWER_SHOT || flip_below)
+                && (t == tick || t == tick + 65))
                 .then(|| InputEvent::button((t - 1) * TICK_NS, key, t == tick))
         });
         sim.step_1ms(t, event.as_slice(), &mut frame);
@@ -191,16 +199,26 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
                 assert_eq!(sim.persist(6), 1);
                 landed = true;
             }
-            if t == 5400 {
+            if t == LOWER_SHOT {
                 assert!((0.25..0.31).contains(&x) && y > 0.65);
                 assert_eq!(sim.score(0), Some(2500));
                 reached[1] = true;
             }
-            if (5401..5500).contains(&t) && b.velocity_m_s[1] < -2.0 {
+            if (LOWER_SHOT + 1..LOWER_SHOT + 100).contains(&t) && b.velocity_m_s[1] < -2.0 {
                 reached[2] = true;
             }
-            if t == 5500 {
+            if t == LOWER_SHOT + 100 {
+                // Omit only the second press. The upper shot and the first
+                // coral bell must not produce a second award on their own.
+                if !flip_below {
+                    assert!(landed && reached[1] && !reached[2]);
+                    assert_eq!(sim.score(0), Some(2500));
+                    return trace;
+                }
                 assert_eq!(sim.score(0), Some(5000));
+            }
+            if sim.score(0) == Some(42500) {
+                reached[5] = true;
             }
             if closed {
                 cup.get_or_insert(t);
@@ -210,7 +228,7 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
             assert!(t - cup.expect("cup precedes ascent") >= 399);
             assert!(z > 0.013 && b.velocity_m_s[2] > 0.);
             assert_eq!((frame.lamps[46], frame.lamps[48]), (1., 0.));
-            assert_eq!(sim.score(0), Some(42500));
+            assert_eq!(sim.score(0), Some(45000));
             exit = Some(t);
             reached[4] = true;
         }
@@ -286,8 +304,9 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
                 build(&dir);
             }
             upper_guides(&dir);
-            play(&dir, false);
-            let lua = play(&dir, true);
+            play(&dir, false, false);
+            play(&dir, true, false);
+            let lua = play(&dir, true, true);
             let manifest = dir.join("table.toml");
             let text = fs::read_to_string(&manifest).unwrap();
             let wasm = text.replace(
@@ -296,7 +315,7 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
             );
             assert_ne!(text, wasm);
             fs::write(manifest, wasm).unwrap();
-            assert_eq!(lua, play(&dir, true));
+            assert_eq!(lua, play(&dir, true, true));
             fs::remove_dir_all(dir).unwrap();
         })
         .unwrap()

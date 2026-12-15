@@ -38,13 +38,14 @@ as the chamber's exit. A second transition zone would bypass the lift.
 Run `cargo test -p pin_sim --test deep_current` for a real-input replay,
 closed-gate check, lamp handoff, controlled shot from below, lift, drain
 and Lua/Wasm state-hash comparison. With seed 1, press Start at tick 1,
-Launch at 500 and Action at 650. Flip right at 2650 and again at 5400.
+Launch at 500 and Action at 650. Flip right at 2676 and again at 4224.
 Hold each button for 65 ms. The lower shot raises the score from 2,500 to
-5,000 by tick 5500. The cup closes at tick 7019 and the ball rolls to
-its seat by tick 7102. At tick 7420 the coil fires and the landing lights
+5,000 by tick 4324. Without the second press, the score stays at 2,500
+through that tick. The cup closes at tick 9125 and the ball rolls to
+its seat by tick 9355. At tick 9526 the coil fires and the landing lights
 come on. The ball travels 136.5 mm up the clear tube, reaches the lip at
-tick 7505 with 42,500 points and rebounds off the playfield at tick 7749.
-The game advances to ball two at tick 10418.
+tick 9611 with 45,000 points and rebounds off the playfield at tick 9855.
+The game advances to ball two at tick 12524.
 
 Rebuild the browser guest with
 `rules-wasm/rebuild.sh` in this directory after editing its Rust source.
