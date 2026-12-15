@@ -32,6 +32,28 @@ const BOUNDED_TICKS: u64 = 20_000;
 const FULL_TICKS: u64 = 600_000;
 const RUNS: usize = 5;
 
+#[path = "windows_gpu/controls.rs"]
+mod bench_controls;
+
+/// Native and browser benchmarks need two live balls throughout the
+/// screenshot window, including the warm-up delay on a 60 Hz device.
+#[test]
+fn benchmark_capture_is_multiball() {
+    on_stack(|| {
+        let mut sim = sky_deck_support::load();
+        let mut frame = *sim.snapshot();
+        let mut events = Vec::new();
+        for tick in 1..17_000 {
+            bench_controls::inputs(tick, &mut events);
+            sim.step_1ms(tick, &events, &mut frame);
+            if tick >= 16_900 {
+                assert!(sim.balls_in_play() >= 2, "benchmark tick {tick}");
+            }
+        }
+        sky_deck_support::healthy(&sim);
+    });
+}
+
 /// The inputs of tick `t`: start, a launch every 2.5 s, and every flipper
 /// button plus the action button in a fixed rhythm of `period` ticks (five
 /// presses of 80 ticks each, evenly spread over the period). The period is
