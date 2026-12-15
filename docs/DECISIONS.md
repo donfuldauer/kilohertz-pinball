@@ -19232,7 +19232,7 @@ the multiball benchmark. Some historical diagnostic seeds now drain.
 The quicker return to the shooter also revealed abrupt changes in framing.
 
 **Decision.** Use the same sequence on desktop and in the browser and check
-for multiple live balls throughout ticks 16,900 through 17,000. Keep the
+for multiple live balls throughout ticks 16,900 through 16,999. Keep the
 historical drains as positive examples. Isolate the old high-power bumper
 loop in a test variant and retain a naturally stuck game as a negative
 control. Give Flipper Zone more room during launch. Include the far rail in
