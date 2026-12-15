@@ -246,3 +246,99 @@ fn airborne_rebound_returns_to_the_playfield_at_the_launch_corner() {
         panic!("ball did not return from the launch corner");
     });
 }
+
+/// Expert game 317, tick 8940. A backbox return landed on the inner
+/// orbit rail and rolled over the top of walls[11] into the triangle.
+/// The sensor-free pocket trapped the ball at (75, 687) mm. Reproduce
+/// the airborne approach, including spin, and vary the landing point.
+#[test]
+fn backbox_return_clears_the_orbit_deflector() {
+    on_big_stack(|| {
+        for dx in [-0.001, 0., 0.001] {
+            for dz in [-0.001, 0., 0.001] {
+                let mut s = Simulation::load(bundle(), SimConfig::default()).unwrap();
+                // Power the pop that redirects this return into open play.
+                start_game(&mut s);
+                clear_balls(&mut s);
+                let h = s
+                    .spawn_ball(
+                        "standard_steel",
+                        [0.068643525 + dx, 0.757171, 0.045880564 + dz],
+                        [0.20640579, -0.54988486, -0.11079092],
+                    )
+                    .unwrap();
+                let mut b = s.ball(h).unwrap();
+                b.angular_velocity_rad_s = [36.48879, 8.340278, -7.6752443];
+                assert!(s.set_ball_state(h, &b));
+                let mut clear = false;
+                for _ in 0..800 {
+                    s.advance(1);
+                    let [x, y, z] = s.ball(h).expect("return stayed in play").position_m;
+                    assert!(
+                        !(x > 0.060 && x < 0.090 && y > 0.665 && y < 0.710 && z < 0.030),
+                        "fell into the orbit pocket at {x},{y},{z}"
+                    );
+                    if x > 0.150 && z < 0.020 {
+                        clear = true;
+                        break;
+                    }
+                }
+                assert!(clear, "return failed to reach the field at {dx},{dz}");
+                healthy(&s);
+            }
+        }
+    });
+}
+
+/// Standard game 0, tick 3920. A fast oblique rebound used to go
+/// straight to the left outlane. A true outside roll must still drain.
+#[test]
+fn upper_post_returns_the_rebound_and_keeps_the_outlane_open() {
+    on_big_stack(|| {
+        for dx in [-0.001, 0., 0.001] {
+            let mut s = Simulation::load(bundle(), SimConfig::default()).unwrap();
+            let h = s
+                .spawn_ball(
+                    "standard_steel",
+                    [0.061794657 + dx, 0.4520189, R],
+                    [-0.4033993, -1.3749235, 0.],
+                )
+                .unwrap();
+            let mut b = s.ball(h).unwrap();
+            b.angular_velocity_rad_s = [30.639988, -25.02995, -91.307655];
+            assert!(s.set_ball_state(h, &b));
+            s.advance(130);
+            let ball = s.ball(h).expect("deflected ball stayed in play");
+            assert!(
+                ball.position_m[0] > 0.12 && ball.velocity_m_s[0] > 0.5,
+                "{ball:?}"
+            );
+            assert_eq!(s.switch_hits("outlane_left"), Some(0));
+            healthy(&s);
+
+            let mut s = Simulation::load(bundle(), SimConfig::default()).unwrap();
+            let h = s
+                .spawn_ball("standard_steel", [0.0165 + dx, 0.452, R], [0., -0.6, 0.])
+                .unwrap();
+            s.advance(250);
+            assert!(s.ball(h).is_none());
+            assert_eq!(s.switch_hits("outlane_left"), Some(1));
+            healthy(&s);
+        }
+    });
+}
+
+/// Two balls can arch between a tall divider and the left sling guard.
+/// Replay a measured pair just before they touched. Both must clear.
+#[test]
+fn staggered_pair_can_pass_below_the_upper_post() {
+    on_big_stack(|| {
+        for offset in [-0.001, 0., 0.001] {
+            let pair = [
+                ([0.063 + offset, 0.387, R], [0.052, -0.624, 0.]),
+                ([0.078, 0.361, R], [-0.039, -0.027, 0.]),
+            ];
+            assert_eq!(jams(bundle(), &pair), None);
+        }
+    });
+}
