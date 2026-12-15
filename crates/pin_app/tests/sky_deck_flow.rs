@@ -320,6 +320,25 @@ fn forward_orbit_clears_the_newton_ball() {
 fn forward_orbit_routes_corner_rebounds_and_slow_rollovers_to_the_bat() {
     on_big_stack(|| {
         for (position, velocity, spin) in [
+            // 20 at t104250 and 89 at t165750 with the lighter slings,
+            // plus a nearby return observed during a guard trial (15 at
+            // t71250). Each corner rebound missed the guide on the left
+            // and ricocheted off the right sling towards the drain.
+            (
+                [0.4212062, 0.8719068, 0.0135],
+                [-0.030237868, -0.56323946, 0.],
+                [41.72144, -2.239842, 43.014545],
+            ),
+            (
+                [0.4236621, 0.8331258, 0.0135],
+                [-0.037789844, -0.6086631, 0.],
+                [45.08615, -2.7992475, 29.878725],
+            ),
+            (
+                [0.4186985, 0.8648783, 0.0135],
+                [-0.018852511, -0.56701887, 0.],
+                [42.001396, -1.3964822, 55.132496],
+            ),
             (
                 [0.30114807, 1.0523584, 0.0135],
                 [1.7975293, -0.007927207, 0.0],
