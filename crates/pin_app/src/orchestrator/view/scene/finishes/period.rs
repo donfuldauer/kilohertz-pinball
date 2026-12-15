@@ -309,6 +309,97 @@ mod tests {
         )
     }
 
+    fn stock_guard(id: &str, index: usize, height: f32) -> (pin_core::TableManifest, VisualMesh) {
+        let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tables")
+            .join(id);
+        let read = |p: &str| std::fs::read_to_string(root.join(p)).unwrap();
+        let table = pin_core::TableManifest::from_toml_str(&read("table.toml")).unwrap();
+        let layout = pin_core::schema::LayoutManifest::from_toml_str(&read("layout.toml")).unwrap();
+        let mut m = guide().0;
+        m.name = format!("visual:walls[{index}]");
+        m.positions.clear();
+        m.indices.clear();
+        for pair in layout.walls[index].points.windows(2) {
+            let pos = |i: usize, z| [pair[i][0] * 0.001, pair[i][1] * 0.001, z];
+            let start = m.positions.len() as u32;
+            m.positions
+                .extend([pos(0, 0.), pos(1, 0.), pos(1, height), pos(0, height)]);
+            m.indices.extend([0, 1, 2, 0, 2, 3].map(|j| start + j));
+        }
+        m.normals.resize(m.positions.len(), [0., -1., 0.]);
+        (table, m)
+    }
+
+    #[test]
+    fn folded_launch_guard_clears_raised_deck_and_glass() {
+        let (mut table, src) = stock_guard("sky_deck", 2, 0.100);
+        let mut kit = Finishes::new(&[]);
+        let mut images = Vec::new();
+        let mut m = src.clone();
+        assert!(kit.guard(&mut m, &table, &mut images));
+        assert!(m.positions.starts_with(&src.positions) && m.indices.starts_with(&src.indices));
+        let (_, mut wing) = stock_guard("sky_deck", 14, 0.100);
+        assert!(!kit.guard(&mut wing, &table, &mut images));
+        assert_eq!(kit.remaining_lips, 1022);
+        assert_eq!(m.uvs.len(), m.positions.len());
+        assert_eq!(m.normals.len(), m.positions.len());
+        for &[x, y, z] in &m.positions {
+            assert!((0.465249..=0.514001).contains(&x) && y <= 1.070001 && z <= 0.100);
+        }
+        // The crown really exists on the diagonal as well as on the straight.
+        assert!(
+            m.positions
+                .iter()
+                .any(|&[x, _, z]| x > 0.512 && z > 0.098 && z < 0.100)
+        );
+        for variant in 0..5 {
+            let mut other = src.clone();
+            match variant {
+                0 => other.name = "visual:walls[0]".into(),
+                1 => other.indices.swap(1, 2),
+                2 => table.theme.as_mut().unwrap().motif = None,
+                3 => {
+                    table.theme.as_mut().unwrap().motif = Some("dots".into());
+                    table.meta.id = "custom".into();
+                }
+                _ => {
+                    table.meta.id = "sky_deck".into();
+                    kit.remaining_lips = 1;
+                }
+            }
+            assert!(!kit.guard(&mut other, &table, &mut images));
+            assert_eq!(other.positions, src.positions);
+        }
+    }
+
+    #[test]
+    fn lab_vuk_keeps_clearance_around_a_27_mm_ball() {
+        let mut kit = Finishes::new(&[]);
+        let mut images = Vec::new();
+        for i in [7, 8, 9] {
+            let (table, mut m) = stock_guard("feature_lab", i, 0.092);
+            let n = m.positions.len();
+            assert!(kit.guard(&mut m, &table, &mut images));
+            assert!(m.positions.len() > n);
+            assert!(m.material.metallic >= 0.7);
+            assert!(m.positions.iter().all(|p| p[2] <= 0.092));
+            // Keep the entire projected triangle outside the vertical
+            // path plus a 1.5 mm margin on every side. Vertex-only checks
+            // can miss a long face over the cup.
+            for tri in m.indices.chunks_exact(3) {
+                let p = [0, 1, 2].map(|k| m.positions[tri[k] as usize]);
+                assert!((0..2).any(|axis| {
+                    let c = [0.425, 0.622][axis];
+                    [-1., 1.]
+                        .iter()
+                        .any(|sign| p.iter().all(|v| (v[axis] - c) * sign >= 0.015))
+                }));
+            }
+        }
+        assert_eq!(images.len(), 1);
+    }
+
     #[test]
     fn rolled_edges_leave_the_contact_face_and_height_intact() {
         let (src, g) = guide();
