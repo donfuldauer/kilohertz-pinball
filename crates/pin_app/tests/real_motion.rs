@@ -290,6 +290,7 @@ fn inputs(
     period: u64,
     frame: &pin_core::snapshot::FrameStateSnapshot,
     right: &mut u64,
+    deck_delay: u64,
     out: &mut Vec<InputEvent>,
 ) {
     out.clear();
@@ -306,7 +307,11 @@ fn inputs(
             .balls()
             .iter()
             .any(|b| b.layer == 1 && b.position_m[0] > 0.24);
-        *right = slot * if deck { 4 } else { 2 };
+        *right = if deck {
+            4 * slot + deck_delay
+        } else {
+            2 * slot
+        };
     }
     for (on, button) in [
         (slot, CabinetInput::LeftFlipper),
@@ -322,13 +327,17 @@ fn inputs(
 /// warps, hand placement, forced switches or script calls in this trial.
 #[test]
 fn upper_deck_roll_off_is_a_ballistic_drop() {
-    // Three complete steel drops, then another alongside two measurable
-    // spinning Glo-Ball flights during multiball.
-    check_returns(341, 29_000, 3, 0);
-    check_returns(323, 27_000, 1, 2);
+    // With the Falcon below the return, some trajectories hit the
+    // model before the floor. Exercise three distinct clear steel shots,
+    // then two multiball games with opposite signs of Magnus deflection.
+    for period in [329, 340, 341] {
+        check_returns(period, 10_000, 0, 0);
+    }
+    check_returns(325, 20_000, 21, -1);
+    check_returns(325, 20_000, 26, 1);
 }
 
-fn check_returns(period: u64, end: u64, required_steel: u32, required_spin: u32) {
+fn check_returns(period: u64, end: u64, deck_delay: u64, spin_sign: i32) {
     on_big_stack(move || {
         let mut sim = load_seeded(SEED);
         let (gy, gz) = gravity();
@@ -339,7 +348,10 @@ fn check_returns(period: u64, end: u64, required_steel: u32, required_spin: u32)
         let mut magnus = 0;
         let mut right = period / 8 * 2;
         for tick in 1..=end {
-            inputs(tick, period, &frame, &mut right, &mut events);
+            // Keep the opening strokes identical in the multiball trials.
+            // After 12 s delay only the upper-deck right stroke.
+            let delay = if tick >= 12_000 { deck_delay } else { 0 };
+            inputs(tick, period, &frame, &mut right, delay, &mut events);
             let before = sim.ball_handles().into_iter().find_map(|h| {
                 let b = sim.ball(h)?;
                 (b.layer == 1 && (0.76..0.78).contains(&b.position_m[1]) && b.position_m[0] > 0.30)
@@ -394,7 +406,18 @@ fn check_returns(period: u64, end: u64, required_steel: u32, required_spin: u32)
                     eprintln!(
                         "Glo-Ball clear flight {off}→{tick}, Δv=({dx},{dy}), lateral Δv={deflection} m/s"
                     );
-                    assert!(deflection.abs() > 0.0005, "no measurable Magnus response");
+                    assert!(
+                        frame
+                            .balls()
+                            .iter()
+                            .any(|ball| ball.profile
+                                == sky_deck_support::profile_id("standard_steel")),
+                        "expected multiball alongside steel"
+                    );
+                    assert!(
+                        deflection * spin_sign as f32 > 0.0005,
+                        "wrong or insufficient Magnus response"
+                    );
                     magnus += 1;
                     flight = None;
                 }
@@ -445,12 +468,9 @@ fn check_returns(period: u64, end: u64, required_steel: u32, required_spin: u32)
                 );
             }
         }
+        assert_eq!(magnus, spin_sign.abs(), "{period}: spinning returns");
         assert!(
-            magnus >= required_spin,
-            "{period}: {magnus} spinning returns"
-        );
-        assert!(
-            landed >= required_steel && flight.is_none(),
+            landed >= 1 && flight.is_none(),
             "{period}: {landed} complete upper-deck returns"
         );
         healthy(&sim);
@@ -469,7 +489,7 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
         // Delay the right stroke when the ball first reaches the deck.
         let mut right = 80;
         for tick in 1..=8_455 {
-            inputs(tick, 321, &frame, &mut right, &mut events);
+            inputs(tick, 321, &frame, &mut right, 0, &mut events);
             sim.step_1ms(tick, &events, &mut frame);
         }
         let h = only_ball(&sim);
@@ -477,7 +497,7 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
         assert_eq!(exit.layer, 1);
         assert!((exit.position_m[2] - R - 0.065).abs() < 0.0001);
         for tick in 8_456..=8_553 {
-            inputs(tick, 321, &frame, &mut right, &mut events);
+            inputs(tick, 321, &frame, &mut right, 0, &mut events);
             sim.step_1ms(tick, &events, &mut frame);
             let b = sim.ball(h).unwrap();
             assert_eq!(b.layer, 0);
@@ -485,7 +505,7 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
             assert!((b.velocity_m_s[0] - exit.velocity_m_s[0]).abs() < 0.0001);
         }
         let before = sim.ball(h).unwrap();
-        inputs(8_554, 321, &frame, &mut right, &mut events);
+        inputs(8_554, 321, &frame, &mut right, 0, &mut events);
         sim.step_1ms(8_554, &events, &mut frame);
         let after = sim.ball(h).unwrap();
 

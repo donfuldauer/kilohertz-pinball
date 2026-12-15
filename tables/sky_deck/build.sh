@@ -2,7 +2,8 @@
 # Builds the Sky Deck table bundle (Subphase 6.2, variant B) into <out_dir>:
 #   tables/sky_deck/build.sh <out_dir>
 # Run from anywhere inside the repository. Steps: pin_tablegen generates
-# playfield.glb and the merged table.toml, the rules, backglass, layout
+# playfield.glb (including falcon.obj via models.toml) and the merged
+# table.toml, the rules, backglass, layout
 # (pin_sim reads its wall_height), glass.toml (the glass underside height),
 # cabinet.toml and display scenes are copied unchanged, pin_assetgen writes the
 # placeholder kit (sounds, fonts, backglass art), and pin_tablegen validate

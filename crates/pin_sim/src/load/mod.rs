@@ -12,7 +12,9 @@
 //!   `layer_bit(collision_layer)` (default layer 0), with the material of
 //!   its extras `material` when present, else the one named by its glTF
 //!   material (the generator writes the physics material name there;
-//!   unknown names are wood).
+//!   unknown names are wood). A spring owner instead contributes its
+//!   triangle meshes to one translating body with a shared displacement.
+//!   The glass check includes full travel in both directions.
 //! * **Backbox colliders** (optional): when the bundle has
 //!   [`BACKBOX_COLLIDERS_FILE`], its nodes become colliders the same way
 //!   ([`backbox_colliders`], [`mesh_collider`]), each on a backbox layer
@@ -24,7 +26,7 @@
 //!   wireform, or a flipper whose base is outside the backbox geometry on
 //!   one is a load error (it would lose its glass).
 //!   DECISIONS.md "w7pre-backbox-colliders".
-//! * **Splines**: guides become [`GuideCurve`]s with the playfield wall height
+//! * **Splines**: guides become [`GuideCurve`]s with the bound guide height or playfield wall height
 //!   (`[playfield] wall_height` of a `layout.toml` in the bundle, else
 //!   [`DEFAULT_WALL_HEIGHT_MM`]); wireforms become [`Wireform`]s (gauge,
 //!   `roll_deg`, up hint `+z`). Each collides on its own layer only.
@@ -90,11 +92,13 @@ use pin_core::{
 };
 use pin_input::{FlipperStage, FlipperStagingRouter, IngestConfig, InputIngest, StagingEntry};
 use pin_physics::ball::{
-    BallEvents, BallSolver, BallSolverConfig, Magnet, NewtonChain, Sensor, SensorKind,
+    BallEvents, BallSolver, BallSolverConfig, ImpactTarget, Magnet, NewtonChain, Sensor, SensorKind,
 };
 use pin_physics::ball_ext::register_all;
 use pin_physics::flipper::FlipperSet;
-use pin_physics::mech::{MechSet, MechSpec, TiltBob, TiltBobParams};
+use pin_physics::mech::{
+    MechSet, MechSpec, SpringParams, SpringSet, TiltBob, TiltBobParams, TorsionParams,
+};
 use pin_physics::world::{
     ColliderHandle, CubicSpline, GuideCurve, LayerTransition, StaticShape, StaticWorld,
     StaticWorldBuilder, TransitionSet, Wireform, layers,
@@ -143,6 +147,7 @@ pub const DEFAULT_NEWTON_PATH_MM: f32 = 50.0;
 pub const GRAVITY_M_S2: f32 = 9.81;
 
 mod snapshot;
+mod tuning;
 
 pub use snapshot::BundleSnapshot;
 
@@ -436,11 +441,11 @@ fn entry_radii(table: &LoadedTable, destination: u8) -> [f32; 8] {
 }
 
 struct LayerGeometry {
-    guide_heights: [f32; 8],
+    guide_heights: Vec<f32>,
     ceilings: Vec<(u8, Pane)>,
 }
 
-/// Per-layer guide heights, m. A window layer leaves 2 mm between the
+/// Per-spline guide heights, m. A window layer leaves 2 mm between the
 /// highest end of a vertical guide and the underside of the upper field,
 /// matching the visible ribbon in pin_tablegen.
 fn layer_geometry(
@@ -451,7 +456,7 @@ fn layer_geometry(
     const LAYOUT: &str = "layout.toml";
     if !vfs.exists(LAYOUT) {
         return Ok(LayerGeometry {
-            guide_heights: [DEFAULT_WALL_HEIGHT_MM * 1.0e-3; 8],
+            guide_heights: vec![DEFAULT_WALL_HEIGHT_MM * 1.0e-3; table.splines.len()],
             ceilings: Vec::new(),
         });
     }
@@ -465,7 +470,7 @@ fn layer_geometry(
             "{LAYOUT}: playfield.wall_height {h} must be positive"
         )));
     }
-    let mut heights = [h; 8];
+
     let mut ceilings = Vec::new();
     for d in layout.decks.iter().filter(|d| d.window) {
         if ceilings.len() >= 256 {
@@ -564,11 +569,15 @@ fn layer_geometry(
             panes = pieces;
         }
         ceilings.extend(panes.into_iter().map(|p| (d.layer, p)));
-        let height = &mut heights[usize::from(d.layer)];
-        *height = pin_core::fmath::min_f32(*height, -d.z - 2.0);
     }
+    let parts = table.manifest.all_parts(&layout).map_err(build_err)?;
+    let guide_heights = table
+        .splines
+        .iter()
+        .map(|s| pin_assets::validate::guide_height_mm(&layout, &parts, &s.name, s.layer) * 1.0e-3)
+        .collect();
     Ok(LayerGeometry {
-        guide_heights: heights.map(|mm| mm * 1.0e-3),
+        guide_heights,
         ceilings,
     })
 }
@@ -658,6 +667,10 @@ pub struct MeshCollider {
     /// named by its glTF material, and wood when it has none or the name is
     /// not a physics material.
     pub material: Material,
+    /// Optional target switch, pulsed on fresh impacts.
+    pub hit_switch: Option<String>,
+    /// Optional coefficient of restitution for this surface.
+    pub restitution: Option<f32>,
 }
 
 /// Converts collider node `mesh` of `scene` exactly as the loader does for
@@ -688,8 +701,39 @@ pub fn mesh_collider(scene: &GltfScene, mesh: &MeshData) -> MeshCollider {
         name: mesh.name.clone(),
         shape: StaticShape::TriMesh { vertices, indices },
         layer_mask: layers::layer_bit(layer),
+        hit_switch: mesh.extras.hit_switch.clone(),
+        restitution: mesh.extras.restitution,
         material,
     }
+}
+
+/// Only dedicated target switches can be driven by solid surfaces. Resolve
+/// names once, independently of the order of the collider primitives.
+fn impact_targets<'a>(
+    table: &'a LoadedTable,
+    scene: &GltfScene,
+) -> std::collections::BTreeMap<&'a str, (SwitchId, u8)> {
+    let mut available: std::collections::BTreeMap<_, _> = table
+        .switches
+        .iter()
+        .filter(|sw| {
+            sw.kind == SwitchKind::Target
+                && sw.position_m.is_none()
+                && sw.radius_m.is_none()
+                && !CabinetInput::ALL
+                    .iter()
+                    .any(|c| table.ids.switch(c.name()) == Some(sw.id))
+                && !table.mechs.iter().any(|m| m.switch == Some(sw.id))
+                && !table.flippers.iter().any(|f| f.eos_switch == sw.id)
+        })
+        .map(|sw| (sw.name.as_str(), (sw.id, layers::layer_bit(sw.layer))))
+        .collect();
+    for m in &scene.meshes {
+        if let Some(name) = m.extras.switch.as_deref() {
+            available.remove(name);
+        }
+    }
+    available
 }
 
 fn backbox_err(what: impl core::fmt::Display) -> SimError {
@@ -725,6 +769,15 @@ pub fn backbox_colliders(vfs: &Vfs) -> Result<Vec<MeshCollider>, SimError> {
     }
     let mut out = Vec::with_capacity(scene.meshes.len());
     for mesh in &scene.meshes {
+        if matches!(
+            mesh.extras.mount,
+            Some(
+                pin_assets::validate::Mount::Spring { .. }
+                    | pin_assets::validate::Mount::Suspension { .. }
+            )
+        ) {
+            return Err(backbox_err("spring mounts require playfield geometry"));
+        }
         if !mesh.extras.collider {
             return Err(backbox_err(format!(
                 "node {:?} is not a collider (extras.collider must be true)",
@@ -874,6 +927,7 @@ impl Simulation {
     ) -> Result<Simulation, SimError> {
         let table_hash = bundle_hash(vfs)?;
         let table = load_table(vfs)?;
+        let tuning = tuning::load(vfs)?;
         let scene = load_gltf(vfs, &table.manifest.meta.playfield_mesh)?;
         let cabinet_geom = cabinet_geometry(vfs)?;
         let LayerGeometry {
@@ -907,22 +961,112 @@ impl Simulation {
             backbox_bounds.max + Vec3::splat(BOUNDS_MARGIN_M),
         );
 
+        // One carriage per mount, shared by all material primitives. Keep
+        // their geometry out of the fixed world, or the ball would also
+        // rebound off a second, immovable copy at the original position.
+        pin_assets::validate::validate_mount_drives(&scene, &table.manifest).map_err(build_err)?;
+        let mounts = pin_assets::validate::spring_mounts(&scene).map_err(build_err)?;
+        let mut springs = SpringSet::default();
+        let mut mount_index = vec![None; scene.meshes.len()];
+        for mount in &mounts {
+            let linear: Vec<_> = mount
+                .linear
+                .iter()
+                .map(|a| SpringParams {
+                    axis: Vec3::from_array(a.axis),
+                    travel_m: a.travel_mm * 0.001,
+                    mass_kg: mount.mass_kg,
+                    stiffness_n_m: a.stiffness_n_m,
+                    damping_ns_m: a.damping_ns_m,
+                })
+                .collect();
+            let angular: Vec<_> = mount
+                .angular
+                .iter()
+                .map(|a| TorsionParams {
+                    axis: Vec3::from_array(a.axis),
+                    inertia_kg_m2: a.inertia_kg_m2,
+                    stiffness_nm_rad: a.stiffness_nm_rad,
+                    damping_nms_rad: a.damping_nms_rad,
+                    travel_rad: a.travel_deg.to_radians(),
+                })
+                .collect();
+            let index = springs
+                .add_suspension(
+                    Vec3::from_array(mount.pivot_mm) * 0.001,
+                    mount.mass_kg,
+                    &linear,
+                    &angular,
+                )
+                .map_err(|e| build_err(format!("mount {}: {e}", mount.owner)))?;
+            if let Some(inertia) = mount.transverse_inertia_kg_m2 {
+                springs
+                    .set_transverse_inertia(index, inertia)
+                    .map_err(|e| build_err(format!("mount {}: {e}", mount.owner)))?;
+            }
+            for &mesh in &mount.mesh_indices {
+                mount_index[mesh] = Some(index);
+                // Include decorative pieces too. An ornament protruding above
+                // its collider must still clear the glass at both end stops.
+                let piece = &scene.meshes[mesh];
+                let transform = Mat4::from_cols_array_2d(&piece.transform);
+                for &p in &piece.positions {
+                    let v = transform.transform_point3(Vec3::from_array(p));
+                    let (lo, hi) = mount.travel_bounds_mm((v * 1000.).to_array());
+                    bounds.add(Vec3::from_array(lo) * 0.001);
+                    bounds.add(Vec3::from_array(hi) * 0.001);
+                }
+            }
+        }
+
         // --- Static world. ---
         let mut builder = StaticWorldBuilder::new();
-        let mut materials: Vec<(ColliderHandle, Material)> = Vec::new();
+        let targets = impact_targets(&table, &scene);
+        let response = |c: &MeshCollider| -> Result<_, SimError> {
+            let switch = if let Some(name) = c.hit_switch.as_deref() {
+                let &(id, _) = targets.get(name).filter(|(_, layer)| *layer == c.layer_mask)
+                    .ok_or_else(|| build_err(format!("collider {:?}: hit_switch {name:?} requires a dedicated target switch on the same layer, without a sensor volume", c.name)))?;
+                Some(id)
+            } else {
+                None
+            };
+            Ok((switch, c.restitution))
+        };
+        let mut materials = Vec::new();
         let mut named: Vec<(String, ColliderHandle)> = Vec::new();
-        for mesh in scene.meshes.iter().filter(|m| m.extras.collider) {
+        for (i, mesh) in scene
+            .meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.extras.collider)
+        {
             let c = mesh_collider(&scene, mesh);
             reject_backbox_overlap(backbox_mask, c.layer_mask, || {
                 format!("playfield collider {:?}", c.name)
             })?;
-            if let StaticShape::TriMesh { vertices, .. } = &c.shape {
+            if mount_index[i].is_none()
+                && let StaticShape::TriMesh { vertices, .. } = &c.shape
+            {
                 for &v in vertices {
                     bounds.add(v);
                 }
             }
+            let binding = response(&c)?;
+            if let Some(index) = mount_index[i] {
+                springs
+                    .add_mesh(
+                        index,
+                        c.shape,
+                        c.layer_mask,
+                        c.material,
+                        binding.1,
+                        binding.0,
+                    )
+                    .map_err(|e| build_err(format!("mount {}: {e}", c.name)))?;
+                continue;
+            }
             let h = builder.add_collider(c.shape, c.layer_mask, true);
-            materials.push((h, c.material));
+            materials.push((h, c.material, binding));
             named.push((c.name, h));
         }
         // The world is built after the last `bounds.add` (dispensers), so the
@@ -935,7 +1079,7 @@ impl Simulation {
         let mut guide_layers = Vec::new();
         let mut wireforms = Vec::new();
         let mut wireform_layers = Vec::new();
-        for s in &table.splines {
+        for (s, height) in table.splines.iter().zip(guide_heights) {
             let through: Vec<Vec3> = s.points_m.iter().map(|&p| Vec3::from_array(p)).collect();
             for &p in &through {
                 bounds.add(p);
@@ -948,7 +1092,7 @@ impl Simulation {
             .map_err(|e| build_err(format!("spline {}: {e}", s.name)))?;
             match s.kind {
                 SplineKind::Guide => {
-                    let g = GuideCurve::new(spline, guide_heights[usize::from(s.layer)])
+                    let g = GuideCurve::new(spline, height)
                         .map_err(|e| build_err(format!("guide {}: {e}", s.name)))?;
                     reject_backbox_overlap(backbox_mask, layers::layer_bit(s.layer), || {
                         format!("guide {:?}", s.name)
@@ -976,15 +1120,21 @@ impl Simulation {
         }
 
         // --- Solver: gravity first, then the 2.7 hooks. ---
-        let defaults = table.manifest.contact_defaults();
+        let mut defaults = table.manifest.contact_defaults();
+        tuning.apply_pairs(&mut defaults)?;
         let mut solver_cfg = BallSolverConfig::from_defaults(&defaults);
         let attitude = playfield_attitude(&cabinet_geom);
         solver_cfg.gravity = attitude_gravity(attitude);
         solver_cfg.rolling_resistance = table.physics.rolling_resistance;
         solver_cfg.magnet_remanence_tau_s = table.physics.magnet_remanence_tau_ms * 1.0e-3;
         let mut solver = BallSolver::new(solver_cfg, &profiles(&table));
-        for (h, m) in &materials {
-            solver.set_collider_material(*h, *m);
+        for (h, m, (switch, e)) in materials {
+            solver.set_collider_material(h, m);
+            if (switch.is_some() || e.is_some())
+                && !solver.set_surface_response(ImpactTarget::Collider(h), switch, e)
+            {
+                return Err(build_err("invalid playfield collider response"));
+            }
         }
         for (i, &mask) in guide_layers.iter().enumerate() {
             solver.set_guide_layers(i, mask);
@@ -992,6 +1142,7 @@ impl Simulation {
         for (i, &mask) in wireform_layers.iter().enumerate() {
             solver.set_wireform_layers(i, mask);
         }
+        tuning.apply_splines(&table, &mut solver, &targets)?;
         let remanence = register_all(&mut solver);
 
         let mut magnets = Vec::new();
@@ -1062,11 +1213,12 @@ impl Simulation {
         }
 
         // --- Flippers and staging. ---
-        let flippers = FlipperSet::with_tuning(
+        let mut flippers = FlipperSet::with_tuning(
             &table.flippers,
             pin_physics::flipper::FlipperTuning::from_params(&table.physics),
         )
         .map_err(build_err)?;
+        tuning.apply_flippers(&table, &mut flippers, &targets)?;
         let mut drives = ArrayVec::new();
         let mut staging = Vec::new();
         for (i, c) in table.flippers.iter().enumerate() {
@@ -1197,13 +1349,14 @@ impl Simulation {
             }
         }
         let mut mechs = MechSet::new(&specs, &defaults).map_err(|e| build_err(format!("{e:?}")))?;
+        tuning.apply_surfaces(&table, &mut mechs)?;
         // Hang the bob at equilibrium in the mounted cabinet. Changing
         // gravity on its first tick would swing a 120 mm rod by 13.6 mm
         // at the standard pitch, already outside the 12 mm contact ring.
-        mechs.set_tilt_bob(TiltBob::new(TiltBobParams {
+        mechs.set_tilt_bob(TiltBob::new(tuning.tilt_bob.apply(TiltBobParams {
             gravity: solver.config().gravity,
             ..TiltBobParams::from_defaults(&defaults)
-        }));
+        })?));
         // Spinner pivots and axes come from the mech set (its own defaults).
         for (i, slot) in slots.iter_mut().enumerate() {
             if slot.source == SlotSource::Spinner {
@@ -1218,10 +1371,11 @@ impl Simulation {
         }
         if let Some(motors) = pin_assets::validate::load_motors(vfs, &table).map_err(build_err)? {
             for name in motors.indexed_targets.iter().flat_map(|t| &t.switches) {
-                if scene
-                    .meshes
-                    .iter()
-                    .any(|m| m.extras.switch.as_ref() == Some(name))
+                if scene.meshes.iter().any(|m| {
+                    m.extras.switch.as_ref() == Some(name)
+                        || m.extras.hit_switch.as_ref() == Some(name)
+                }) || backbox.iter().any(|m| m.hit_switch.as_ref() == Some(name))
+                    || tuning.uses_switch(name)
                 {
                     return Err(build_err(format!(
                         "motors.toml switch {name} also bound to a static sensor"
@@ -1255,6 +1409,11 @@ impl Simulation {
                     |name| table.ids.switch(name),
                 )
                 .map_err(build_err)?;
+        }
+        if !springs.is_empty()
+            && mechs.len() + mechs.motor_poses().len() + springs.len() > MAX_DYNAMIC_MESHES
+        {
+            return Err(build_err("spring mounts exceed dynamic mesh capacity"));
         }
         // Eject scatter: one Pcg32 per mech derived from the sim seed (only
         // VUKs draw; the sim's own generator is untouched).
@@ -1303,7 +1462,13 @@ impl Simulation {
         // Backbox colliders append after every playfield collider and the
         // glass (glb node order), so every existing handle is unchanged.
         for c in backbox {
+            let (switch, e) = response(&c)?;
             let h = builder.add_collider(c.shape, c.layer_mask, true);
+            if (switch.is_some() || e.is_some())
+                && !solver.set_surface_response(ImpactTarget::Collider(h), switch, e)
+            {
+                return Err(build_err("invalid backbox collider response"));
+            }
             solver.set_collider_material(h, c.material);
         }
         for (layer, pane) in ceilings {
@@ -1338,6 +1503,7 @@ impl Simulation {
             flippers,
             drives,
             mechs,
+            springs,
             remanence,
             magnets,
             dispensers,

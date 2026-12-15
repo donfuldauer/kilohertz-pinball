@@ -134,9 +134,12 @@ two commands. The build produces both browser modules, nine table bundles and
 type and security policy.
 
 For reproducible sizes, use `sh scripts/web/build_web.sh --dry-run` to
-inspect the Cargo commands. The WebGL2 build uses `opt-level="s"` only for
-`wast`, which parses text-format WebAssembly rules at load time. Simulation,
-rendering, audio and rules execution keep the standard release settings.
+inspect the Cargo commands. The WebGL2 build uses `opt-level="s"` for
+`wast` (text-format WebAssembly rules). Shader translation, asset loading
+and selected parsers for modules, models, images, archives and fonts use
+`opt-level="z"`. See `scripts/web/build_web.sh` for the package list.
+Simulation, the render loop, audio and rules execution keep the standard
+release settings.
 The same module checks enforce the 3 MiB WebGL2 and 2.5 MiB WebGPU Brotli
 limits on every build.
 
@@ -252,6 +255,8 @@ The project is built by AI coding agents under [`docs/PROCESS.md`](docs/PROCESS.
 | [`docs/RUN_LOG.md`](docs/RUN_LOG.md) | Every work attempt, review round, gate result and merge. |
 | [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md) | Items only a person can do or decide. |
 | [`docs/HUMAN_ACCEPTANCE.md`](docs/HUMAN_ACCEPTANCE.md) | The final human acceptance checklist (generated). |
+| [`docs/CUSTOM_PARTS.md`](docs/CUSTOM_PARTS.md) | Customize parts, import models, compare surface, spring and multi-axis mounts, score hits, level the cabinet and tune the tilt bob with Sky Deck. |
+| [`docs/CAD.md`](docs/CAD.md) | Export the built playfield to DXF and inspect dimensions and spring travel in a CSV inventory. |
 | [`docs/AUTHORING.md`](docs/AUTHORING.md) | How to author tables with `layout.toml` and `pin_tablegen`. |
 | [`docs/TELEMETRY_PROTOCOL.md`](docs/TELEMETRY_PROTOCOL.md) | UDP telemetry wire protocol. |
 | [`docs/THREAT_MODEL.md`](docs/THREAT_MODEL.md) | Threat model for untrusted bundles and accepted risks. |

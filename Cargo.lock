@@ -2144,7 +2144,9 @@ dependencies = [
  "pin_script",
  "pin_tablegen",
  "proptest",
+ "serde",
  "serde_json",
+ "toml",
 ]
 
 [[package]]
@@ -2152,6 +2154,7 @@ name = "pin_tablegen"
 version = "0.1.0"
 dependencies = [
  "glam",
+ "image",
  "libm",
  "pin_assetgen",
  "pin_assets",

@@ -48,6 +48,10 @@ fn generated_glb_with_two_nodes() {
             lamp: Some("overdrive_ready".into()),
             collider: true,
             material: None,
+            hit_switch: None,
+            restitution: None,
+            mount: None,
+            mount_owner: None,
         }
     );
     assert_eq!(
@@ -58,6 +62,10 @@ fn generated_glb_with_two_nodes() {
             lamp: None,
             collider: false,
             material: None,
+            hit_switch: None,
+            restitution: None,
+            mount: None,
+            mount_owner: None,
         }
     );
     let mat = &scene.materials[0];
@@ -638,4 +646,40 @@ mod double_sided_fuzz {
             }
         }
     }
+}
+
+#[test]
+fn spring_extras_require_complete_consistent_triangle_owners() {
+    let run = |document: &serde_json::Value| {
+        let bytes = serde_json::to_vec(document).unwrap();
+        let bin = tri_bin();
+        let vfs = vfs_of(&[("t.gltf", &bytes), ("b.bin", &bin)]);
+        load_gltf(&vfs, "t.gltf")
+    };
+    let mut doc = tri_gltf("b.bin", json!({}));
+    let node = json!({"name":"model:ship#0","mesh":0,"extras":{"collider":true,"mount_owner":"model:ship","mount":{"kind":"spring","axis":[1.0,0.0,0.0],"mass_kg":0.5,"stiffness_n_m":50.0,"damping_ns_m":5.0,"travel_mm":10.0}}});
+    doc["nodes"] = json!([node]);
+    assert_eq!(
+        pin_assets::validate::spring_mounts(&run(&doc).unwrap())
+            .unwrap()
+            .len(),
+        1
+    );
+    let mut bad = doc.clone();
+    bad["nodes"][0].as_object_mut().unwrap().remove("mesh");
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["meshes"][0]["primitives"][0]["mode"] = json!(1);
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["nodes"][0]["extras"]["mount"]["mass_kg"] = json!(-1);
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["nodes"][0]["name"] = json!("mech:plunger.tip");
+    assert!(run(&bad).is_err());
+    bad = doc.clone();
+    bad["meshes"][0]["extras"] = json!({"mount_owner":"model:ship","mount":{"kind":"surface"}});
+    assert!(run(&bad).is_err());
+    doc["nodes"] = json!([node,{"name":"model:ship#1","mesh":0}]);
+    assert!(run(&doc).is_err());
 }

@@ -625,6 +625,14 @@ impl LampLighting {
         &self.lamps
     }
 
+    /// Move an inferred point light in room space. A black or invalid
+    /// source can have an emission binding without casting light.
+    pub(super) fn move_source(&mut self, lamp: usize, position: [f32; 3]) {
+        if let Ok(i) = self.lamps.binary_search_by_key(&lamp, |light| light.lamp) {
+            self.lamps[i].position = position;
+        }
+    }
+
     /// Advances the warm-up to `snap` (1 tick = 1 ms): the first update
     /// only records the tick (lamps start dark); a later tick moves every
     /// lamp toward its commanded level along its bulb's curve; a tick that

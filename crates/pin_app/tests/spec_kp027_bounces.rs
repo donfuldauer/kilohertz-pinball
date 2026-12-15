@@ -11,7 +11,8 @@
 //! * **Item 1 (acceptance criterion 1, REQ-VIS-001).** Every bounce (an
 //!   impulse `|Δv − g·dt| ≥ 0.1 m/s`) must be off a drawn part: a drawn
 //!   triangle (non-collider `visual:*`, `mech:<id>.<part>` posed by its
-//!   slot, the flipper bat nodes posed by the flipper state, the deck)
+//!   slot, imported `model:*` surfaces at their published pose, flipper
+//!   bat nodes posed by the flipper state, the deck)
 //!   touches the ball within 1 mm at the contact. 0 % undrawn bounces.
 //!   Exclusions (not bounces): flipper contacts (item 2), magnets, bumper
 //!   kicks at a distance (kick reach), VUK capture footprints, ball–ball
@@ -239,6 +240,21 @@ fn req_vis_001_002_detectors_see_a_wrong_drawing() {
     for t in [Shipped::Apex, Shipped::SkyDeck] {
         let base = play(t, 1, Perturb::default());
         println!("[kp027] {} base: {}", t.dir_name(), base.line(t));
+        if t == Shipped::SkyDeck {
+            let hidden = play(
+                t,
+                1,
+                Perturb {
+                    hide_prefix: Some("model:falcon#"),
+                    ..Perturb::default()
+                },
+            );
+            assert_eq!(hidden.bounces, base.bounces);
+            assert!(
+                hidden.undrawn > base.undrawn,
+                "hiding the Falcon must leave its bounces undrawn"
+            );
+        }
         let bats = play(
             t,
             1,
@@ -335,4 +351,41 @@ fn contact_pose_respects_drive_impulse_recoil_and_end_stop() {
         let st = games::bat_at(bat, &arriving, &stop, 0.75);
         assert!((st.angle_rad - (sweep - side * 0.02)).abs() < 1e-6);
     }
+}
+
+/// A probe tangent to the Falcon's tail at rest must cease to touch
+/// after an off-centre hit. Its old face must not remain in the static grid.
+#[test]
+fn mounted_bounce_detector_follows_the_published_falcon() {
+    on_big_stack(|| {
+        use pin_sim::{SimConfig, Simulation};
+        let t = Shipped::SkyDeck;
+        let g = TableGeom::of(t);
+        let mut sim = Simulation::load(t.bundle(), SimConfig::default()).unwrap();
+        // Probe the tail 10 mm to the right of the shot to avoid the trim.
+        let c = [0.360, 0.6465, 0.016];
+        let n = [0., -1., 0.];
+        let r = 0.0135;
+        let rest = *sim.snapshot();
+        let (gap, node) = g.mounted_touch(c, r, n, &rest, None);
+        assert!(g.node_name(node).starts_with("model:falcon#"));
+        assert!(gap < 1e-6);
+        assert!(g.static_touch(c, r, n, None).0 > games::TOL_M);
+
+        sim.spawn_ball("standard_steel", [0.350, 0.6455, 0.016], [0., 2., 0.])
+            .unwrap();
+        sim.advance(12);
+        let moved = sim.snapshot();
+        assert!(g.mounted_touch(c, r, n, moved, None).0 > games::TOL_M);
+        // Sky Deck has one suspension, after all other slots.
+        let pose = moved.dynamic_meshes().last().unwrap();
+        assert!(pose.orientation[2].abs() > 0.01);
+        use spec_kp027_support::geom::{add, quat_rotate, v};
+        let p = add(quat_rotate(pose.orientation, c), v(pose.position_m));
+        let normal = quat_rotate(pose.orientation, n);
+        let (moved_gap, moved_node) = g.mounted_touch(p, r, normal, moved, None);
+        assert_eq!(node, moved_node);
+        assert!(moved_gap < 1e-6);
+        assert!(g.mounted_touch(p, r, normal, &rest, None).0 > games::TOL_M);
+    });
 }

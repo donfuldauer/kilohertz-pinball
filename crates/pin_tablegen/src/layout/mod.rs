@@ -82,11 +82,13 @@
 
 mod cli;
 pub(crate) mod entry;
+pub(crate) mod finishes;
 pub(crate) mod geom;
 pub(crate) mod glb;
 mod guides;
 pub(crate) mod materials;
 pub(crate) mod mesh;
+mod models;
 
 pub use cli::{CliError, run_cli};
 
@@ -146,6 +148,8 @@ const WIRE_SIDES: usize = 8;
 pub struct GeneratedTable {
     /// `playfield.glb` bytes.
     pub glb: Vec<u8>,
+    /// Optional bundle-local simulator settings read by [`generate_from_dir`].
+    pub tuning: Option<Vec<u8>>,
     /// The merged manifest (equal to `table_toml` parsed).
     pub table: TableManifest,
     /// `table.toml` text.
@@ -231,54 +235,7 @@ fn write_bundle_locked(generated: &GeneratedTable, dir: &Path) -> std::io::Resul
         (PLAYFIELD_FILE, generated.glb.as_slice()),
         (TABLE_FILE, generated.table_toml.as_bytes()),
     ];
-    let tmp = |name: &str| dir.join(format!(".{name}.tablegen-tmp"));
-    let bak = |name: &str| dir.join(format!(".{name}.tablegen-bak"));
-    let cleanup = || {
-        for (name, _) in files {
-            let _ = std::fs::remove_file(tmp(name));
-        }
-    };
-    // 1. Stage every output; nothing existing is touched yet.
-    for (name, bytes) in files {
-        if let Err(e) = std::fs::write(tmp(name), bytes) {
-            cleanup();
-            return Err(e);
-        }
-    }
-    // 2. Commit, remembering how to undo each replacement.
-    let mut committed: Vec<(&str, bool)> = Vec::new();
-    let mut result = Ok(());
-    for (name, _) in files {
-        let dest = dir.join(name);
-        // Only a regular file (or link) is moved aside; anything else makes
-        // the rename below fail, which rolls back.
-        let had_old = std::fs::symlink_metadata(&dest).is_ok_and(|m| !m.is_dir());
-        if had_old && let Err(e) = std::fs::rename(&dest, bak(name)) {
-            result = Err(e);
-            break;
-        }
-        if let Err(e) = std::fs::rename(tmp(name), &dest) {
-            if had_old {
-                let _ = std::fs::rename(bak(name), &dest);
-            }
-            result = Err(e);
-            break;
-        }
-        committed.push((name, had_old));
-    }
-    for &(name, had_old) in committed.iter().rev() {
-        if result.is_ok() {
-            if had_old {
-                let _ = std::fs::remove_file(bak(name));
-            }
-        } else if had_old {
-            let _ = std::fs::rename(bak(name), dir.join(name));
-        } else {
-            let _ = std::fs::remove_file(dir.join(name));
-        }
-    }
-    cleanup();
-    result
+    crate::backbox::cli::write_staged(&files, generated.tuning.as_deref(), dir)
 }
 
 /// Checks a finite value lies in `lo..=hi` (`lo` exclusive when
@@ -345,6 +302,7 @@ fn m3(p: [f32; 2], z_mm: f32) -> [f32; 3] {
 /// Material list built in order of first use.
 #[derive(Default)]
 struct Materials {
+    textures: glb::ModelTextures,
     list: Vec<FlatMaterial>,
 }
 
@@ -370,6 +328,7 @@ fn collider(layer: u8, material: Material) -> Extras {
         collider: true,
         collision_layer: layer,
         lamp: None,
+        mount: None,
         strings: vec![("material", material.name().to_owned())],
     }
 }
@@ -440,6 +399,7 @@ fn window_mesh(
 }
 
 struct Builder<'a> {
+    sweep_warnings: Vec<pin_assets::ValidationError>,
     layout: &'a LayoutManifest,
     base: &'a TableManifest,
     nodes: Vec<Node>,
@@ -492,6 +452,7 @@ fn visual_node(
             collider: false,
             collision_layer: layer,
             lamp: None,
+            mount: None,
             strings: vec![("visual_of", owner.to_owned())],
         },
     }
@@ -599,6 +560,43 @@ pub(crate) fn generate_colliders_only(
     generate_inner(layout, base, GltfLimits::default(), false, false)
 }
 
+/// Generates a playfield, applying optional `models.toml` in the source directory.
+/// The plain in-memory generators never access the filesystem.
+///
+/// # Errors
+/// Returns a generation error for invalid layouts, models, bindings or source files.
+pub fn generate_from_dir(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+    src: &Path,
+    art: bool,
+) -> Result<GeneratedTable, GenError> {
+    let mut generated = generate_source(layout, base, GltfLimits::default(), true, art, Some(src))?;
+    let file = src.join("tuning.toml");
+    match std::fs::symlink_metadata(&file) {
+        Ok(m) if m.is_file() => {
+            let bytes = crate::backbox::cli::read_capped(&file, "tuning.toml", 65536)
+                .map_err(|e| GenError::new("tuning.toml", e))?;
+            let text = std::str::from_utf8(&bytes)
+                .map_err(|e| GenError::new("tuning.toml", e.to_string()))?;
+            let config: toml::Table =
+                toml::from_str(text).map_err(|e| GenError::new("tuning.toml", e.to_string()))?;
+            if config
+                .get("schema_version")
+                .and_then(toml::Value::as_integer)
+                != Some(1)
+            {
+                return Err(GenError::new("tuning.toml", "expected schema_version = 1"));
+            }
+            generated.tuning = Some(bytes);
+        }
+        Ok(_) => return Err(GenError::new("tuning.toml", "not a regular file")),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => return Err(GenError::new("tuning.toml", e.to_string())),
+    }
+    Ok(generated)
+}
+
 fn generate_inner(
     layout: &LayoutManifest,
     base: &TableManifest,
@@ -606,11 +604,31 @@ fn generate_inner(
     visuals: bool,
     art: bool,
 ) -> Result<GeneratedTable, GenError> {
-    let (parts, parts_error) = match base.all_parts(layout) {
+    generate_source(layout, base, limits, visuals, art, None)
+}
+
+fn generate_source(
+    layout: &LayoutManifest,
+    base: &TableManifest,
+    limits: GltfLimits,
+    visuals: bool,
+    art: bool,
+    src: Option<&Path>,
+) -> Result<GeneratedTable, GenError> {
+    let (mut parts, parts_error) = match base.all_parts(layout) {
         Ok(p) => (p, None),
         Err(e) => (Vec::new(), Some(parts_gen_error(&e.to_string()))),
     };
+    let prepared;
+    let base = if parts_error.is_none() && (!base.parts.is_empty() || !base.part_styles.is_empty())
+    {
+        prepared = finishes::prepare(layout, base, &mut parts)?;
+        &prepared
+    } else {
+        base
+    };
     let mut b = Builder {
+        sweep_warnings: Vec::new(),
         layout,
         base,
         nodes: Vec::new(),
@@ -648,8 +666,12 @@ fn generate_inner(
     if let Some(e) = b.parts_error.take() {
         return Err(e);
     }
+    b.solids()?;
     if visuals {
         b.visuals()?;
+    }
+    if let Some(src) = src {
+        models::apply(&mut b, src)?;
     }
     b.finish()
 }
@@ -670,16 +692,13 @@ impl Builder<'_> {
         mm_to_m(self.layout.playfield.wall_height)
     }
 
-    /// Match the loader's guide heights. On a window layer the highest
-    /// end of the floor determines the room beneath the upper board.
-    fn guide_height_m(&self, layer: u8) -> f32 {
-        let mut h = self.layout.playfield.wall_height;
-        for deck in &self.layout.decks {
-            if deck.window && deck.layer == layer {
-                h = pin_core::fmath::min_f32(h, -deck.z - 2.0);
-            }
-        }
-        mm_to_m(h)
+    fn guide_height_m(&self, id: &str, layer: u8) -> f32 {
+        mm_to_m(pin_assets::validate::guide_height_mm(
+            self.layout,
+            &self.parts,
+            id,
+            layer,
+        ))
     }
 
     /// The resolved part named `name` (a layout element such as
@@ -810,7 +829,10 @@ impl Builder<'_> {
         if let Some(i) = self.materials.list.iter().position(|m| m.name == id) {
             return i;
         }
-        let flat = lib.material(id).map_or_else(
+        let (key, tint) = id.split_once('#').map_or((id, None), |(key, rgb)| {
+            (key, materials::parse_hex(&format!("#{rgb}")))
+        });
+        let mut flat = lib.material(key).map_or_else(
             || FlatMaterial {
                 name: id.to_owned(),
                 base_color: [0.8, 0.8, 0.8, 1.0],
@@ -819,6 +841,10 @@ impl Builder<'_> {
             },
             kit::flat_material,
         );
+        if let Some(rgb) = tint {
+            flat.name = id.to_owned();
+            flat.base_color[..3].copy_from_slice(&rgb.map(materials::srgb_to_linear));
+        }
         self.materials.index(flat)
     }
 
@@ -908,7 +934,7 @@ impl Builder<'_> {
                 continue;
             };
             let samples = mesh::spline_samples(&spline);
-            let mesh = mesh::ribbon(&samples, false, self.guide_height_m(s.layer));
+            let mesh = mesh::ribbon(&samples, false, self.guide_height_m(&s.id, s.layer));
             // A generated rail looks like its lane; a hand-written guide
             // like the part bound to it (or to the layout ramp using it).
             let lane =
@@ -1138,7 +1164,26 @@ impl Builder<'_> {
         } else {
             mesh.flat(&poly, &tris, mm_to_m(d.z));
         }
+        if let Some(thickness) = self.part(&e).and_then(|p| p.fields.thickness) {
+            if d.window
+                && mesh
+                    .positions
+                    .iter()
+                    .any(|p| p[2] - mm_to_m(thickness) < -0.2)
+            {
+                return Err(GenError::new(
+                    &e,
+                    "deck thickness exceeds the window's 200 mm depth budget",
+                ));
+            }
+            mesh::thicken_deck(&mut mesh, mm_to_m(thickness));
+        }
         let mat = self.materials.physical(d.material);
+        // Retain the physics material on the collider. The renderer hides
+        // it in favour of its styled surface, just as for walls and posts.
+        if self.look(&e, d.material) != d.material.name() {
+            self.stage_visual(&e, d.layer, mesh.clone(), d.material, Vec::new());
+        }
         self.push(e, mesh, mat, collider(d.layer, d.material))?;
         Ok(())
     }
@@ -1165,7 +1210,15 @@ impl Builder<'_> {
         }
         let height = self.part_height_m(&e)?;
         let pts: Vec<[f32; 3]> = points.iter().map(|&p| m3(p, 0.0)).collect();
-        let mesh = mesh::ribbon(&pts, w.closed, height);
+        let mesh = match self.part(&e).and_then(|p| p.fields.thickness) {
+            Some(t) => mesh::solid_wall(&pts, w.closed, height, mm_to_m(t)).ok_or_else(|| {
+                GenError::new(
+                    &e,
+                    "wall thickness produces intersecting faces or an unsafe mitre",
+                )
+            })?,
+            None => mesh::ribbon(&pts, w.closed, height),
+        };
         let mat = self.materials.physical(w.material);
         // A wall a gate or diverter binds is drawn by the mech's moving
         // node only (#281, REQ-VIS-002): a static copy would show the
@@ -1247,11 +1300,12 @@ impl Builder<'_> {
         for (side, rail) in ["left", "right"].into_iter().zip(rails) {
             let id = format!("{GENERATED_PREFIX}{e}.{side}");
             let samples = mesh::spline_samples(&rail.spline_m);
-            let mesh = mesh::ribbon(&samples, false, self.wall_height_m());
+            let mesh = mesh::ribbon(&samples, false, self.guide_height_m(&id, 0));
             let extras = Extras {
                 collider: false,
                 collision_layer: 0,
                 lamp: None,
+                mount: None,
                 strings: vec![
                     ("guide", id.clone()),
                     ("lane_kind", lane_kind(lane.kind).to_owned()),
@@ -1316,13 +1370,18 @@ impl Builder<'_> {
                 GuideCurve::new(centre.clone(), 0.0)
                     .map_err(|err| bad(format!("does not construct: {err}")))?;
                 let samples = mesh::spline_samples(&centre);
-                mesh::ribbon(&samples, false, self.guide_height_m(spline.layer))
+                mesh::ribbon(
+                    &samples,
+                    false,
+                    self.guide_height_m(&spline.id, spline.layer),
+                )
             }
         };
         let extras = Extras {
             collider: false,
             collision_layer: spline.layer,
             lamp: None,
+            mount: None,
             strings: vec![
                 ("spline", spline.id.clone()),
                 ("material", Material::Steel.name().to_owned()),
@@ -1408,12 +1467,22 @@ impl Builder<'_> {
         let tris = geom::triangulate(&outline)
             .ok_or_else(|| GenError::new(&e, "the shape cannot be triangulated"))?;
         let mut mesh = Mesh::default();
-        mesh.flat(&outline, &tris, mm_to_m(INSERT_LIFT_MM));
-        let mat = self.materials.index(materials::insert(rgb));
+        let part = self.part(&e);
+        let lift = part.and_then(|p| p.fields.lift).unwrap_or(INSERT_LIFT_MM);
+        mesh.flat(&outline, &tris, mm_to_m(lift));
+        let mut finish = materials::insert(rgb);
+        if let Some(p) = part
+            && let Some(m) = &p.material
+            && (m.def.id != "insert_lens" || self.base.materials.iter().any(|d| d.id == m.def.id))
+        {
+            finish = kit::flat_material(&m.def);
+        }
+        let mat = self.materials.index(finish);
         let extras = Extras {
             collider: false,
             collision_layer: 0,
             lamp: Some(ins.lamp.clone()),
+            mount: None,
             strings: Vec::new(),
         };
         self.push(e, mesh, mat, extras)?;
@@ -1468,15 +1537,21 @@ impl Builder<'_> {
             };
             return Err(GenError::new(kind, message));
         }
-        let warnings = entry::layer_exit_warnings(&table, &self.nodes);
+        let mut warnings = entry::layer_exit_warnings(&table, &self.nodes);
+        warnings.extend(self.sweep_warnings);
         let art = self.art.then(|| glb::PlayfieldArt {
             image_uri: PLAYFIELD_ART_FILE.to_owned(),
             width_m: mm_to_m(self.layout.playfield.width),
             length_m: mm_to_m(self.layout.playfield.length),
         });
-        let glb = match &art {
-            None => glb::write(&self.nodes, &self.materials.list),
-            Some(a) => glb::write_with_art(&self.nodes, &self.materials.list, Some(a)),
+        let textures = &self.materials.textures;
+        let glb = if textures.images.is_empty() && textures.uvs.is_empty() {
+            match &art {
+                None => glb::write(&self.nodes, &self.materials.list),
+                Some(a) => glb::write_with_art(&self.nodes, &self.materials.list, Some(a)),
+            }
+        } else {
+            glb::write_textured(&self.nodes, &self.materials.list, art.as_ref(), textures)
         };
         let json = glb
             .get(12..16)
@@ -1501,6 +1576,7 @@ impl Builder<'_> {
         }
         Ok(GeneratedTable {
             glb,
+            tuning: None,
             table,
             table_toml,
             warnings,
@@ -1666,20 +1742,22 @@ mod art_tests {
 
     /// SHA-256 of `generate`'s glb and `table_toml` for the shipped tables,
     /// recorded from origin/main 18d6ef8 before #109 changed the writer.
-    /// (A later edit of a table's sources re-records its line.)
+    /// Recomputed for the layouts at 2694c433 with authored finishes
+    /// (DECISIONS.md, "Common part finishes") and Sky Deck's falcon_hit.
+    /// The collider-only GLBs match 2694c433 on all four tables.
     const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
         // #118 KP-037: re-recorded for the Apex Circuit v2 sources (fix
         // round 2: the closed top, the right-orbit gate and its coil; CI
         // fix: lamp colours, `gi_top_left` and the sling plastics moved).
         (
             "apex_circuit",
-            "371a45f14fce0e12c5f928818bcf3e1574e57db12ae5a86093f807f872379264",
+            "9ce008d1bee2bdb3548d4f033e74bc556416d8635f50e65c970de0ebf52868f6",
             "6fe520170de8ce8100af97144ee2a2cbab705571627e57295e24bfd59712cfa1",
         ),
         (
             "sky_deck",
-            "6755d52260f899e9a9d0338ca3d90dcda63b199eea6ce79d555289e352e491d3",
-            "db25e4d7cdd4e49f0ad1148d4235bf30a237d0332159e79f1bc5ed1d71d9ce9e",
+            "e9afe94cdb99763ac18c680e5276021f678a132408a0f7eb3408c0bdf6fb68fc",
+            "012751052c7765bbce30868ba9f1b2797ac8c2e49f8bd8745dbd410c7c5ba1cd",
         ),
         (
             "greybox",
@@ -1688,7 +1766,7 @@ mod art_tests {
         ),
         (
             "feature_lab",
-            "c00cb61487820926d0d34744127f2b3fdc83847fb5e94803b96fb650aba2aa18",
+            "4e41d4520165139aaca06a1723b1adaf9b53d07f918408e7af9a7e21c34ce493",
             "95eda848aaca3eff794a101539843396134a55e597fe18d73e316117c2af8517",
         ),
     ];
@@ -1749,7 +1827,7 @@ mod art_tests {
         (dir, g, scene, layout, base)
     }
 
-    /// `generate` is byte-identical to before #109 for every shipped table.
+    /// Plain generation matches the recorded GLB and manifest for every shipped table.
     #[test]
     fn generate_is_unchanged() {
         for (t, glb, toml) in PRE_ART_DIGESTS {

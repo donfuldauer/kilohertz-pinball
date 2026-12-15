@@ -42,7 +42,7 @@ mod camera_feed;
 use camera_feed::CameraFeed;
 
 use super::Mat4;
-use super::materials::{TableMaterials, override_factors};
+use super::materials::{LampLighting, TableMaterials, override_factors};
 use super::scene::{VisualMesh, vertex_normals};
 use crate::orchestrator::table::{FlipperOutline, ValidatedTable, unit3};
 use pin_assets::{GltfScene, IdKind, LoadedTable};
@@ -85,9 +85,12 @@ pub const HOLE_BAND_M: f32 = 3.5e-3;
 /// Hysteresis (m): a held ball stays held until it leaves the capture zone
 /// grown by this much, or moves more than this between two frames.
 pub const HOLE_HYSTERESIS_M: f32 = 2.0e-3;
-/// Largest translation (m) a slot may apply; a larger or non-finite one is
+/// Largest ordinary mechanism translation (m); a larger or non-finite one is
 /// drawn at rest.
 pub const MAX_SLOT_TRANSLATION_M: f32 = 10.0;
+/// A suspension publishes p + displacement − R p. With pivot components
+/// up to 10 m and three 250 mm travel axes, 2 |p| + |displacement| < 36 m.
+const MAX_MOUNT_TRANSLATION_M: f32 = 36.0;
 /// View-only extra sink (m) of a fully dropped drop-target face (#108
 /// KP-027 fix 1, REQ-VIS-002): the generated face's top is coplanar with
 /// the deck when it is lowered by its published depth, so it is drawn this
@@ -121,9 +124,12 @@ pub enum SlotMotion {
         /// Unit kick / launch axis (table frame).
         axis: [f32; 3],
     },
-    /// `bumper`: the ring translated by the slot's translation (an
-    /// offset; 0 at rest).
+    /// Bumper ring translated by the slot's offset
+    /// (table frame, metres, zero at rest).
     Offset,
+    /// Mounted body, including all material groups. The solver has already
+    /// folded its pivot into the translation. Apply R x + t in table space.
+    Mounted,
     /// `spinner`, `gate`, `diverter`: rotation by the slot's orientation
     /// about the slot's translation (the pivot or hinge, absolute).
     Hinge,
@@ -166,10 +172,9 @@ pub enum PartMotion {
     /// Not drawn: another node draws the same surface (a collider with its
     /// own `visual:<name>` node, or a collider a gate or diverter binds).
     Hidden,
-    /// A moving mech node `mech:<id>.<part>`, following dynamic-mesh slot
-    /// `slot` (the mech's index in `[[mechs]]`).
+    /// A moving mechanism, motor or spring-mounted part.
     Mech {
-        /// Dynamic-mesh slot (`[[mechs]]` index).
+        /// Snapshot slot: mechs, discs, indexed targets, then springs.
         slot: usize,
         /// The per-kind meaning of the slot.
         motion: SlotMotion,
@@ -186,7 +191,7 @@ pub enum PartMotion {
 }
 
 impl PartMotion {
-    /// The dynamic-mesh slot of a mech node.
+    /// The dynamic-mesh slot of a mechanism, motor or spring-mounted part.
     pub fn slot(self) -> Option<usize> {
         match self {
             PartMotion::Mech { slot, .. } => Some(slot),
@@ -382,6 +387,8 @@ pub struct TableParts {
     /// Table meshes that move or are hidden (every other mesh is static),
     /// in mesh order.
     pub bindings: Vec<PartBinding>,
+    /// Inferred point lights with moving, lamp-tagged geometry.
+    pub(super) mounted_lamps: Vec<super::scene::MountedLamp>,
     /// Bats generated for playfield flippers without a bat node.
     pub generated: Vec<GeneratedPart>,
     /// Concealed holes that need sink/hide animation (REQ-VIS-007), `[[mechs]]` order.
@@ -415,10 +422,47 @@ impl TableParts {
                 .exists(pin_tablegen::cabinet::CABINET_GLB_FILE),
             camera_feed: CameraFeed::new(&table.manifest.mechs),
             bindings: part_bindings(table, meshes),
+            mounted_lamps: Vec::new(),
             generated: generated_bats(table, meshes, warnings),
             holes: holes_of(&table.manifest.mechs, true),
             backbox,
         }
+    }
+
+    /// The solver publishes one table-frame transform per mount, after all
+    /// mechs, discs and indexed targets. Material groups and part details
+    /// share that slot. Keep redundant colliders hidden.
+    pub(super) fn bind_springs(
+        &mut self,
+        scene: &GltfScene,
+        visual_indices: &[Option<usize>],
+        first: usize,
+        warnings: &mut Vec<String>,
+    ) {
+        let mounts = match pin_assets::validate::spring_mounts(scene) {
+            Ok(mounts) if mounts.is_empty() => return,
+            Ok(mounts) => mounts,
+            Err(error) => {
+                warnings.push(format!("spring mounts: {error}"));
+                return;
+            }
+        };
+        let mut moving = Vec::new();
+        for (i, mount) in mounts.iter().enumerate() {
+            let motion = PartMotion::Mech {
+                slot: first + i,
+                motion: SlotMotion::Mounted,
+            };
+            for &source in &mount.mesh_indices {
+                if let Some(&Some(mesh)) = visual_indices.get(source)
+                    && self.binding(mesh).is_none()
+                {
+                    moving.push(PartBinding { mesh, motion });
+                }
+            }
+        }
+        self.bindings.extend(moving);
+        self.bindings.sort_unstable_by_key(|b| b.mesh);
     }
 
     /// The table-frame pose (applied before the mesh's own `model`) of
@@ -867,10 +911,12 @@ pub fn slot_pose(motion: SlotMotion, slot: usize, slots: &[MeshTransform]) -> Ma
         return IDENTITY;
     };
     let t = s.position_m;
-    if !t
-        .iter()
-        .all(|v| v.is_finite() && v.abs() <= MAX_SLOT_TRANSLATION_M)
-    {
+    let limit = if motion == SlotMotion::Mounted {
+        MAX_MOUNT_TRANSLATION_M
+    } else {
+        MAX_SLOT_TRANSLATION_M
+    };
+    if !t.iter().all(|v| v.is_finite() && v.abs() <= limit) {
         return IDENTITY;
     }
     match motion {
@@ -884,6 +930,7 @@ pub fn slot_pose(motion: SlotMotion, slot: usize, slots: &[MeshTransform]) -> Ma
             translation(u.map(|c| c * along))
         }
         SlotMotion::Offset => translation(t),
+        SlotMotion::Mounted => rotate_about(&quat_rotation(s.orientation), [0.0; 3], t),
         SlotMotion::Hinge => rotate_about(&quat_rotation(s.orientation), t, t),
         SlotMotion::Full { rest_m } => {
             rotate_about(&quat_rotation(s.orientation), finite3(rest_m), t)
@@ -1195,6 +1242,8 @@ pub(super) struct PartDraw {
     pub table_model: Mat4,
     /// Its material textures.
     pub texture: Option<MaterialTexturesId>,
+    /// Optional lamp index, as on a static mesh.
+    pub lamp: Option<usize>,
     /// What moves it.
     pub motion: PartMotion,
     /// Its table-frame `z` extent at rest ([`rest_height_m`]).
@@ -1224,22 +1273,21 @@ pub(super) struct PartDraws {
 }
 
 impl PartDraws {
-    /// Adds the part `motion` drawn by `draw` (room frame at rest), with
-    /// rest height `rest_height_m` ([`rest_height_m`]).
+    /// Adds the part `motion` drawn by `draw` (room frame at rest).
     pub fn add(
         &mut self,
         draw: DrawItem,
-        table_model: Mat4,
+        mesh: &VisualMesh,
         texture: Option<MaterialTexturesId>,
         motion: PartMotion,
-        rest_height_m: f32,
     ) {
         let d = PartDraw {
             draw,
-            table_model,
+            table_model: mesh.model,
             texture,
+            lamp: mesh.lamp,
             motion,
-            rest_height_m,
+            rest_height_m: rest_height_m(mesh),
         };
         match motion {
             PartMotion::Hidden => {}
@@ -1266,6 +1314,7 @@ impl PartDraws {
     pub fn push_mechs(
         &self,
         snap: &FrameStateSnapshot,
+        lamps: &LampLighting,
         room_from_table: &Mat4,
         flippers: &[FlipperOutline],
         draws: &mut Vec<DrawItem>,
@@ -1274,6 +1323,7 @@ impl PartDraws {
         Self::push(
             &self.mechs,
             snap,
+            lamps,
             room_from_table,
             flippers,
             draws,
@@ -1286,6 +1336,7 @@ impl PartDraws {
     pub fn push_bats(
         &self,
         snap: &FrameStateSnapshot,
+        lamps: &LampLighting,
         room_from_table: &Mat4,
         flippers: &[FlipperOutline],
         draws: &mut Vec<DrawItem>,
@@ -1294,6 +1345,7 @@ impl PartDraws {
         Self::push(
             &self.bat_details,
             snap,
+            lamps,
             room_from_table,
             flippers,
             draws,
@@ -1302,6 +1354,7 @@ impl PartDraws {
         Self::push(
             &self.bat_bodies,
             snap,
+            lamps,
             room_from_table,
             flippers,
             draws,
@@ -1312,6 +1365,7 @@ impl PartDraws {
     fn push(
         list: &[PartDraw],
         snap: &FrameStateSnapshot,
+        lamps: &LampLighting,
         room_from_table: &Mat4,
         flippers: &[FlipperOutline],
         draws: &mut Vec<DrawItem>,
@@ -1322,6 +1376,9 @@ impl PartDraws {
                 continue;
             };
             let mut d = p.draw;
+            if let Some(lamp) = p.lamp {
+                lamps.illuminate(lamp, snap.gi, &mut d);
+            }
             d.model = mul(room_from_table, &mul(&pose, &p.table_model));
             draws.push(d);
             textures.push(p.texture);
@@ -1760,6 +1817,7 @@ mod tests {
                 axis: [0.0, 1.0, 0.0],
             },
             SlotMotion::Offset,
+            SlotMotion::Mounted,
             SlotMotion::Fixed,
         ] {
             assert_eq!(slot_pose(m, 0, &[MeshTransform::default()]), IDENTITY);
@@ -1787,7 +1845,11 @@ mod tests {
             [0.0, 0.0, 0.0, 7.0],
             [1e-30, 0.0, 0.0, 0.0],
         ] {
-            for m in [SlotMotion::Hinge, SlotMotion::Full { rest_m: [0.1; 3] }] {
+            for m in [
+                SlotMotion::Hinge,
+                SlotMotion::Mounted,
+                SlotMotion::Full { rest_m: [0.1; 3] },
+            ] {
                 let p = slot_pose(m, 0, &[slot([0.1; 3], q)]);
                 assert!(p.iter().flatten().all(|v| v.is_finite()), "{q:?}");
             }

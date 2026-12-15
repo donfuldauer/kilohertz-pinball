@@ -145,6 +145,8 @@ mod geom;
 mod lift;
 mod motor;
 mod slider;
+mod spring;
+pub use spring::{SpringParams, SpringSet, TorsionParams};
 mod spec;
 pub mod spinner;
 pub mod tilt;
@@ -307,6 +309,7 @@ struct Mech {
     layer: u8,
     mask: u8,
     material: Material,
+    restitution_override: Option<f32>,
     part: Part,
     /// Remaining coil pulse, ns.
     coil_ns: u64,
@@ -508,6 +511,7 @@ impl MechSet {
                 layer: c.layer,
                 mask: layer_bit(c.layer),
                 material: material(spec.kind),
+                restitution_override: None,
                 part,
                 coil_ns: 0,
                 coil_held: false,
@@ -564,6 +568,31 @@ impl MechSet {
     #[must_use]
     pub fn kind(&self, index: usize) -> Option<MechKind> {
         self.mechs.get(index).map(|m| m.kind)
+    }
+
+    /// Select a contact material and/or constant normal restitution for a
+    /// solid mechanism. A missing restitution uses the material pair again.
+    /// Bumper coil kicks use the same coefficient as passive ring contacts.
+    ///
+    /// # Errors
+    /// Rejects unknown indices, non-contact devices and values outside [0, 1].
+    pub fn set_contact_surface(
+        &mut self,
+        mech: usize,
+        surface: Option<Material>,
+        restitution: Option<f32>,
+    ) -> Result<(), MechError> {
+        let bad = |name| MechError::BadParameter { mech, name };
+        let m = self.mechs.get_mut(mech).ok_or_else(|| bad("index"))?;
+        if matches!(m.part, Part::None | Part::Vuk(_)) {
+            return Err(bad("surface"));
+        }
+        if restitution.is_some_and(|e| !(0.0..=1.0).contains(&e)) {
+            return Err(bad("restitution"));
+        }
+        m.material = surface.unwrap_or_else(|| material(m.kind));
+        m.restitution_override = restitution;
+        Ok(())
     }
 
     /// The tilt switch (the `tilt` cabinet switch); `None` (default) keeps the
@@ -937,7 +966,9 @@ impl MechSet {
                 continue;
             }
             let vr = b.velocity.dot(n);
-            let e = self.restitution(prof.material, m.material, prof.restitution);
+            let e = m
+                .restitution_override
+                .unwrap_or_else(|| self.restitution(prof.material, m.material, prof.restitution));
             // A ball still closing in on the ring rebounds first (the skirt
             // is part of the ring's contact zone): u = −e·v_r.
             let u = if vr < 0.0 { -e * vr } else { vr };
@@ -1142,18 +1173,29 @@ impl MechSet {
         dt: f32,
         events: &mut BallEvents,
     ) {
+        self.step_with_springs(solver, geo, flippers, dt, events, &mut SpringSet::default());
+    }
+
+    /// As [Self::step], with movable mesh surfaces appended after the
+    /// existing body sets. An empty set keeps the original body ordering.
+    pub fn step_with_springs(
+        &mut self,
+        solver: &mut BallSolver,
+        geo: &Geometry<'_>,
+        flippers: Option<&mut dyn MovingBodies>,
+        dt: f32,
+        events: &mut BallEvents,
+        springs: &mut SpringSet,
+    ) {
         self.pre_step(solver, dt);
         let first = events.as_slice().len();
         let lost = events.dropped();
-        match flippers {
-            Some(f) => {
-                self.body_set = 1;
-                solver.step_with_bodies(geo, &mut [f, self], dt, events);
-            }
-            None => {
-                self.body_set = 0;
-                solver.step_with_bodies(geo, &mut [self], dt, events);
-            }
+        self.body_set = usize::from(flippers.is_some());
+        match (flippers, springs.is_empty()) {
+            (Some(f), true) => solver.step_with_bodies(geo, &mut [f, self], dt, events),
+            (None, true) => solver.step_with_bodies(geo, &mut [self], dt, events),
+            (Some(f), false) => solver.step_with_bodies(geo, &mut [f, self, springs], dt, events),
+            (None, false) => solver.step_with_bodies(geo, &mut [self, springs], dt, events),
         }
         if events.dropped() > lost {
             self.events_lost = true;
@@ -1316,6 +1358,11 @@ impl MovingBodies for MechSet {
             return m.material;
         }
         self.mechs[body].material
+    }
+
+    fn restitution(&self, body: usize, _: f32, _: Vec3, _: f32) -> Option<f32> {
+        // Motor bodies follow the mechanism slots and keep their pair response.
+        self.mechs.get(body)?.restitution_override
     }
 
     fn swept_bounds(&self, body: usize) -> (Vec3, Vec3) {
