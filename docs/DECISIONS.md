@@ -19097,3 +19097,28 @@ sling closures. Both remained in the specified ranges.
 **Alternatives.** Moving the whole guard changes the lane width and
 ordinary return angles. A forced kick or a longer stuck-ball timeout
 would leave the physical balance point in place.
+
+## #499 — Sky Deck lower playfield after shared upper buttons and sling calibration
+
+**Decision.** Use 20 N on both Sky Deck slings. Raise the 5 mm radius
+rubber centre post from y = 85 to 100 mm, retaining the 1 mm offset.
+Keep the pivots, 76 mm bats, 6.5° pitch and 24 N engine default. The
+right pivot is 116.3 mm from the post centre. Subtracting bat length,
+6.5 mm tip radius and post radius leaves 28.8 mm for a 27 mm ball,
+even at the closest point of the full sweep.
+
+**Rationale.** With the new shared controls and sling calibration the
+seed-1 Novice median over 200 games fell to 15.169 s. Standard over
+40 games measured 17.659 s. Most early losses passed between the bats.
+Placing the post just below the tips helps return glancing hits, and
+a lighter kick reduces the risk of crossing straight into an outlane.
+The same cohorts now measure 24.534 s (692 Novice balls) and 31.526 s
+(151 Standard balls), with complete coverage and every ball drained.
+The camera samples the same raised-deck feed at its new arrival time.
+
+**Alternatives.** Raising the post alone produced a Novice median of
+18.221 s in a 40-game pilot. Wider rubber and a narrower left outlane
+were insufficient. Moving each pivot inward by 9 mm also prolonged
+games but changed the lines of established shots and yielded five
+balls longer than 300 s in just 40 Expert games. Keep the original
+aiming geometry and the same autoplay, drain and monitoring criteria.

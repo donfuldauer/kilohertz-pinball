@@ -30,6 +30,11 @@ with a 514 × 1070 mm main playfield.
   without excessive overlap at the landing. The contact curves, gauge
   and ball dynamics are independent of this visual setting.
 
+Both slings use 20 N coils on this wide lower playfield. The rubber
+centre post sits at (258, 100) mm, 12 mm below the resting bat tips.
+Glancing hits can rebound onto the tips. The narrower of the two
+drain paths still has 28.8 mm of clearance across the full bat sweep.
+
 The outer guard turns parallel to the right return 41 mm above its entrance.
 The return runs single file between the back of the sling and the
 outlane divider. The channel widens from 30 to 32 mm as it feeds the bat,
