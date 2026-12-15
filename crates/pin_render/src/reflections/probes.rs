@@ -477,30 +477,23 @@ impl OctahedralProbes {
         };
         let near = (self.config.near_factor * radius).max(1e-4);
         let far = self.config.far.max(near * 2.0);
+        let mut encode_face = pbr.probe_capture(*scene.frame, scene.materials);
         for face in 0..6 {
             let cam = face_camera(ball.position, face, near, far);
-            // Transparent black: the remap fills uncovered texels with the
-            // environment.
-            let face_frame = FrameDesc {
-                camera: &cam,
-                clear: [0.0; 4],
-                ..*scene.frame
-            };
             let mut encoder =
                 ctx.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("probe capture"),
                     });
-            pbr.encode_probe_face(
+            encode_face(
                 &mut encoder,
-                &face_frame,
+                &cam,
                 &ExternalTarget {
                     color: &self.face_views[face],
                     depth: &self.face_depth,
                     width: CUBE_FACE_RESOLUTION,
                     height: CUBE_FACE_RESOLUTION,
                 },
-                scene.materials,
             );
             if face == 5 {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {

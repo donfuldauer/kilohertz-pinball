@@ -1018,25 +1018,29 @@ fn compact_probes(native_windows: bool, backend: wgpu::Backend) -> bool {
 enum Dest<T> {
     Main,
     External(T),
-    Probe(T),
+    Probe { target: T, first: bool },
 }
 
 impl<T> Dest<T> {
-    fn probe_face(target: T, compact: bool) -> Self {
+    fn probe_face(target: T, compact: bool, first: bool) -> Self {
         if compact {
-            Self::Probe(target)
+            Self::Probe { target, first }
         } else {
             Self::External(target)
         }
     }
 
     fn compact_grid(&self) -> bool {
-        matches!(self, Self::Probe(_))
+        matches!(self, Self::Probe { .. })
+    }
+
+    fn reuse_probe_scene(&self) -> bool {
+        matches!(self, Self::Probe { first: false, .. })
     }
 
     fn probe_clip(&self, camera: &PbrCamera) -> Option<ProbeClip> {
         match self {
-            Self::Probe(_) => ProbeClip::new(camera),
+            Self::Probe { .. } => ProbeClip::new(camera),
             Self::External(_) | Self::Main => None,
         }
     }
@@ -2124,18 +2128,27 @@ impl PbrRenderer {
         self.encode_impl(encoder, frame, None, None, Dest::External(target));
     }
 
-    /// Records a reflection face without sampling the atlas being updated.
-    /// Material indices refer to the original draw list, including blended
-    /// draws. Validate them once before scheduling the six views.
-    pub(crate) fn encode_probe_face(
-        &mut self,
-        encoder: &mut wgpu::CommandEncoder,
-        frame: &FrameDesc<'_>,
-        target: &ExternalTarget<'_>,
-        materials: Option<&[Option<MaterialTexturesId>]>,
-    ) {
-        let dest = Dest::probe_face(target, self.compact_probes);
-        self.encode_impl(encoder, frame, None, materials, dest);
+    /// One capture owns the renderer borrow and one validated scene. The
+    /// submit hook gets a command buffer, never handles to the private light,
+    /// draw or shadow buffers. Encoded passes only read them. The existing
+    /// immediate queue submit orders the first uploads before every later face.
+    pub(crate) fn probe_capture<'a>(
+        &'a mut self,
+        frame: FrameDesc<'a>,
+        materials: Option<&'a [Option<MaterialTexturesId>]>,
+    ) -> impl FnMut(&mut wgpu::CommandEncoder, &PbrCamera, &ExternalTarget<'_>) + 'a {
+        let mut first = true;
+        move |encoder, camera, target| {
+            // Transparent black lets the remap fill uncovered texels.
+            let face = FrameDesc {
+                camera,
+                clear: [0.0; 4],
+                ..frame
+            };
+            let dest = Dest::probe_face(target, self.compact_probes, first);
+            self.encode_impl(encoder, &face, None, materials, dest);
+            first = false;
+        }
     }
 
     fn encode_impl(
@@ -2147,10 +2160,14 @@ impl PbrRenderer {
         dest: Dest<&ExternalTarget<'_>>,
     ) {
         let camera = frame.camera;
-        // Lights: at most MAX_LIGHTS, the rest counted.
-        self.light_list.clear();
-        for l in frame.lights {
-            self.light_list.push(*l);
+        // World-space lights and the overflow count are common to the
+        // capture. Charge the same overflow to every face as before.
+        let reuse = dest.reuse_probe_scene();
+        if !reuse {
+            self.light_list.clear();
+            for l in frame.lights {
+                self.light_list.push(*l);
+            }
         }
         let rejected = self.light_list.rejected();
         self.stats.lights_rejected = self.stats.lights_rejected.saturating_add(rejected);
@@ -2184,7 +2201,7 @@ impl PbrRenderer {
         };
         let (w, h) = match dest {
             Dest::Main => self.size(),
-            Dest::External(t) | Dest::Probe(t) => (t.width.max(1), t.height.max(1)),
+            Dest::External(t) | Dest::Probe { target: t, .. } => (t.width.max(1), t.height.max(1)),
         };
         let uniform = FrameUniform {
             view: camera.view,
@@ -2205,6 +2222,24 @@ impl PbrRenderer {
         };
         self.queue
             .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniform));
+        let main = matches!(dest, Dest::Main);
+        let coverage = main && !self.motion_draws.is_empty();
+        if !reuse {
+            self.upload_scene(encoder, frame, reflections, main, coverage);
+        }
+        self.encode_forward(encoder, frame, reflections, materials, dest, coverage);
+    }
+
+    // Probes have no atlas slots or motion tags, and their shadow uniform
+    // carries the same unshadowed key light for all six cameras.
+    fn upload_scene(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        reflections: Option<&ReflectionBinding<'_>>,
+        main: bool,
+        coverage: bool,
+    ) {
         if !self.light_list.is_empty() {
             self.queue.write_buffer(
                 &self.light_buffer,
@@ -2213,7 +2248,6 @@ impl PbrRenderer {
             );
         }
 
-        let coverage = matches!(dest, Dest::Main) && !self.motion_draws.is_empty();
         // Per-draw uniforms.
         self.draw_data.clear();
         for (i, d) in frame.draws.iter().enumerate() {
@@ -2260,7 +2294,6 @@ impl PbrRenderer {
 
         // Shadows (#96 KP-016): the uniform, then the depth-only pass of
         // the opaque draws from the key light (camera passes only).
-        let main = matches!(dest, Dest::Main);
         let wants_map = main
             && self.shadows.settings.enabled
             && self.shadows.map.is_some()
@@ -2305,7 +2338,18 @@ impl PbrRenderer {
         if shadow_frame.pass.is_some() {
             self.encode_shadow_pass(encoder, frame);
         }
+    }
 
+    fn encode_forward(
+        &mut self,
+        encoder: &mut wgpu::CommandEncoder,
+        frame: &FrameDesc<'_>,
+        reflections: Option<&ReflectionBinding<'_>>,
+        materials: Option<&[Option<MaterialTexturesId>]>,
+        dest: Dest<&ExternalTarget<'_>>,
+        coverage: bool,
+    ) {
+        let camera = frame.camera;
         // Blended draws back to front (by the view depth of the origin).
         self.blend_order.clear();
         for (i, d) in frame.draws.iter().enumerate() {
@@ -2322,7 +2366,7 @@ impl PbrRenderer {
         // No surface at the clear colour: a trail can cross it.
         let a = if coverage { 65504.0 } else { a };
         let (color_view, resolve, depth_view, pipelines, uv_pipelines, tex_pipelines) = match dest {
-            Dest::External(t) | Dest::Probe(t) => (
+            Dest::External(t) | Dest::Probe { target: t, .. } => (
                 t.color,
                 None,
                 t.depth,
@@ -2727,7 +2771,11 @@ mod tests {
             (false, Gl, false),
         ] {
             let compact = compact_probes(native_windows, backend);
-            let face = Dest::probe_face((), compact);
+            let face = Dest::probe_face((), compact, true);
+            assert!(!face.reuse_probe_scene());
+            let next = Dest::probe_face((), compact, false);
+            assert_eq!(next.reuse_probe_scene(), expected);
+            assert_eq!(next.compact_grid(), expected);
             let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
             assert_eq!(face.probe_clip(&camera).is_some(), expected);
             assert_eq!(
@@ -2739,6 +2787,8 @@ mod tests {
         }
         assert!(!Dest::External(()).compact_grid());
         assert!(!Dest::<()>::Main.compact_grid());
+        assert!(!Dest::External(()).reuse_probe_scene());
+        assert!(!Dest::<()>::Main.reuse_probe_scene());
         let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
         assert!(Dest::External(()).probe_clip(&camera).is_none());
         assert!(Dest::<()>::Main.probe_clip(&camera).is_none());
