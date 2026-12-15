@@ -19067,3 +19067,32 @@ opposite spinner directions and lifts at three scatter settings.
 table names. Assigning impact coefficients from the visual finish would
 make an art edit alter replay. Changing a global file for one custom
 table would also change every other design.
+
+## #499 — Slow returns at the left slingshot guard
+
+**Decision.** Give the exposed guard end the same short bevel as Sky
+Deck. Extend Apex Circuit wall 18 and the corresponding Grey Box guard
+from (63.87, 329.40) to (65.85, 329.65) mm. Feature Lab wall 12 retains
+its wider inlane, with the same bevel translated by (21.62, 20.80) mm.
+The existing straight face, rubber, posts and outlane stay in place.
+Measure the Apex inlane gap against every segment of the finished guard.
+
+**Rationale.** In the calibrated machine, seed 1 Standard games 306,
+535 and 861 on Apex Circuit left the steel ball balanced on the guard
+for ten seconds. All three original games now end by natural drain.
+The regression replays the measured position, velocity and spin just
+before contact at ticks 41630, 48230 and 43240, respectively. It also
+checks nearby approaches on all four tables, requiring the ball to
+reach the inlane below y = 240 mm within 2.5 seconds.
+
+A separate sweep used 11 lateral offsets from −1.25 to +1.25 mm and
+five horizontal speed offsets from −5 to +5 mm/s per approach. Each
+unbeveled guard held 25 of 165 balls. All 165 cleared each revised guard
+within 2.119 seconds, including the translated Feature Lab approaches.
+In the 100-game Grey Box run after this edit, median exit speed at ten
+ticks was 1.690 m/s for 2,955 bumper closures and 1.941 m/s for 885
+sling closures. Both remained in the specified ranges.
+
+**Alternatives.** Moving the whole guard changes the lane width and
+ordinary return angles. A forced kick or a longer stuck-ball timeout
+would leave the physical balance point in place.
