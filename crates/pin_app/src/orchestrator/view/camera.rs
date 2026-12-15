@@ -1168,8 +1168,15 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Optio
         // follow point, led for Follow Close), wide enough that the speed
         // cap rarely binds in play. Centred on the aim, it keeps the fit
         // distance independent of the lead.
-        let [rx, ry] = follow_window_radii(keep, radius, aspect);
+        let [mut rx, ry] = follow_window_radii(keep, radius, aspect);
         let c = follow_aim(keep, at);
+        if keep == KeepSet::FollowRing {
+            // A drain can hand focus straight to the opposite shooter
+            // lane. Near either side, include the far rail in the fit
+            // without widening the view in the middle of the playfield.
+            let x = c[0].clamp(lo[0], hi[0]);
+            rx = rx.max((hi[0] - x).max(x - lo[0]));
+        }
         let k = 1.0 / libm::cos(core::f64::consts::PI / RING_POINTS as f64);
         for i in 0..RING_POINTS {
             let a = 2.0 * core::f64::consts::PI * i as f64 / RING_POINTS as f64;

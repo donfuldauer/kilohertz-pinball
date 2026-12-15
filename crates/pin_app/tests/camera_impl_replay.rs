@@ -808,6 +808,35 @@ fn ball_at(x: f32, y: f32) -> BallState {
     moving_ball([x, y, 0.0135], [0.0; 3])
 }
 
+/// The Feature Lab left outlane at tick 39435 handed off to a ball in
+/// the opposite shooter lane at tick 39451. A fresh serve must already
+/// be visible in portrait before the spring starts to pan. Mirror the
+/// handoff so neither side gets special treatment.
+#[test]
+fn req_cam_005_portrait_outlane_to_opposite_serve() {
+    let f = MachineFrame::from_table(
+        ([0.0, 0.0], [0.584, 1.07]),
+        6.5,
+        &CabinetGeometry::default_preset().unwrap(),
+    );
+    for (drain, serve) in [(0.016, 0.562), (0.568, 0.022)] {
+        let mut rig = CameraRig::new(f, CameraPreset::FollowClose, 9.0 / 16.0);
+        for k in 0..=120u64 {
+            rig.update(k * 1000 / 60, &[ball_at(drain, 0.336)]);
+        }
+        let mut prev = rig.camera();
+        let point = [f64::from(serve), 0.158, 0.0135];
+        assert!(ndc_max(&f, &prev, point) <= BALL_GUARANTEE_NDC);
+        for k in 121..=180u64 {
+            rig.update(k * 1000 / 60, &[ball_at(serve, 0.158)]);
+            let cam = rig.camera();
+            assert!(ndc_max(&f, &cam, point) <= BALL_GUARANTEE_NDC);
+            assert!(frame_shift(&f, &prev, &cam) <= SHIFT_LIMIT);
+            prev = cam;
+        }
+    }
+}
+
 /// REQ-CAM-005 extreme case "a new lowest ball far away": the tracked ball
 /// drains (it is gone from the current sample) and the other ball, near
 /// the top and outside the previous Flipper Zone camera's kept area,
