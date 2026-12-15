@@ -245,7 +245,7 @@ impl Default for MechDefaults {
                 height: 0.025,
                 thickness: 0.010,
                 mass: 0.06,
-                force: 60.0,
+                force: 24.0,
                 stroke: 0.012,
                 spring_k: 200.0,
             },

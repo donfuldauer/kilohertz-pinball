@@ -82,7 +82,7 @@ flipper_coil_fall_ms         = { default = 2.0,    min = 0.5,    max = 8.0 }    
 flipper_stroke_time_ms = { min = 20.0, max = 35.0 }   # unloaded, rest to EOS
 flipper_exit_speed_m_s = { min = 3.0,  max = 7.0 }    # full shot, cradled standard ball
 bumper_exit_speed_m_s  = { min = 1.0,  max = 2.25 }
-sling_exit_speed_m_s   = { min = 1.5,  max = 4.0 }
+sling_exit_speed_m_s   = { min = 1.15, max = 2.75 }
 
 # Kind-specific mech defaults (CR-004, Subphase 2.4), SI. A [[mechs]] entry of
 # a table overrides them with the same quantities in table units (lengths mm,
@@ -99,7 +99,7 @@ length          = 0.10      # m
 height          = 0.025     # m
 thickness       = 0.010     # m
 mass            = 0.06      # kg
-force           = 60.0      # N
+force           = 24.0      # N
 stroke          = 0.012     # m
 spring_k        = 200.0     # N/m
 
