@@ -19279,3 +19279,31 @@ timing source before recording keeps all repeats and presets comparable.
 **Alternatives.** Disabling timestamps on all Metal devices would discard
 usable data. Dropping invalid samples or substituting zeros would distort
 percentiles and counts of frames over budget.
+
+## #465 — Metal probe visibility and bloom after #500
+
+Use the updated table and 305-tick input cycle for both sides of each
+performance comparison. The earlier scene has different lighting, geometry
+and replay inputs. On the M2, compare the same physical drawable, FIFO,
+Standard camera, sample counts and capture tick. Treat measured host
+intervals as a pacing metric. They include waits for presentation.
+
+On macOS Metal, skip a reflection draw only when the entire transformed
+mesh bound is outside a common side plane. Keep uncertain cases. Retain
+the order and original indices of surviving draws, every probe update,
+and the existing submissions. Main views and general external targets
+keep their original draw lists.
+
+Use a Metal bloom specialization for interior taps, keeping the original
+mirror logic at the edges and the kernel weights and order throughout.
+Select a separate composite when bloom is off. The first combined trial
+had a native Low repeat at 33.15 ms with the expanded composite. The
+separate composite brought all three repeat medians below 16.65 ms.
+Do not lower resolution, change antialiasing or queue more frames.
+
+The 1080p Medium capture differed in one channel by one 8-bit level
+at (821, 1051). This also occurred with bloom alone. All other matched
+captures were byte-identical. Accept this rounding-scale difference for
+the visual comparison. Keep all existing image thresholds and simulation
+checks unchanged. The earlier transient attachment trial missed the
+performance target and is excluded.
