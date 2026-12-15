@@ -217,10 +217,20 @@ fn check_view(
     r.set_camera(cam);
     room_r.set_camera(cam);
     let mut with_ball = *snap;
-    with_ball.push_ball(BallState {
-        position_m: ball.map(|v| v as f32),
-        ..BallState::default()
-    });
+    let mut empty = *snap;
+    if snap.ball_count == 0 {
+        with_ball.push_ball(BallState {
+            position_m: ball.map(|v| v as f32),
+            ..BallState::default()
+        });
+    } else {
+        // Live snapshots contain the tracked ball first, followed by any
+        // captive Newton balls. Remove only the tracked ball for comparison.
+        assert_eq!(snap.balls[0].position_m.map(f64::from), ball);
+        empty.balls.copy_within(1..snap.ball_count as usize, 0);
+        empty.ball_count -= 1;
+    }
+    let snap = &empty;
     // Render the no-ball frame first: the post chain keeps the previous camera
     // for motion blur and `set_camera` does not reset it, so the first frame
     // after a camera change is blurred by the jump. `plain` absorbs that, and
@@ -419,36 +429,7 @@ fn req_cam_001_follow_close_renders_top_and_flippers() {
             }
             let cam = rig.camera();
             let name = format!("greybox_follow_close_{an}_{at}");
-            let (w, h) = (f64::from(size.0), f64::from(size.1));
-            let bp = pixel(&cam, room(&f, ball), size.0, size.1).expect("ball in front");
-            assert!(
-                (bp[0] - 0.5 * w).abs() <= 0.25 * w && (bp[1] - 0.5 * h).abs() <= 0.25 * h,
-                "{name}: ball at pixel {bp:?}, outside the central 50 %"
-            );
-            let (bl, bh) = (f.backbox_box.0, f.backbox_box.1);
-            let centre = [
-                0.5 * f64::from(bl[0] + bh[0]),
-                f64::from(bl[1]),
-                0.5 * f64::from(bl[2] + bh[2]),
-            ];
-            let c = pixel(&cam, centre, size.0, size.1);
-            assert!(
-                c.is_none_or(|q| q[0] < 0.0 || q[0] >= w || q[1] < 0.0 || q[1] >= h),
-                "{name}: backbox front-face centre at pixel {c:?}"
-            );
-            for i in 0..8 {
-                let q = [
-                    f64::from(if i & 1 == 0 { bl[0] } else { bh[0] }),
-                    f64::from(if i & 2 == 0 { bl[1] } else { bh[1] }),
-                    f64::from(if i & 4 == 0 { bl[2] } else { bh[2] }),
-                ];
-                if let Some(px) = pixel(&cam, q, size.0, size.1) {
-                    assert!(
-                        px[1] <= 0.05 * h + 1e-6,
-                        "{name}: backbox corner at pixel {px:?}"
-                    );
-                }
-            }
+            follow_framing(&f, &cam, size, ball, &name);
             paths.push(check_view(
                 ctx,
                 &mut r,
@@ -511,5 +492,142 @@ fn req_cam_007_standard_renders_on_every_table() {
             &format!("{name}_standard"),
         );
         println!("CAMERA_IMAGE {}", p.display());
+    }
+}
+
+fn follow_framing(f: &MachineFrame, cam: &PbrCamera, size: (u32, u32), ball: [f64; 3], name: &str) {
+    let (w, h) = (f64::from(size.0), f64::from(size.1));
+    let bp = pixel(cam, room(f, ball), size.0, size.1).expect("ball in front");
+    assert!(
+        (bp[0] - 0.5 * w).abs() <= 0.25 * w && (bp[1] - 0.5 * h).abs() <= 0.25 * h,
+        "{name}: ball at pixel {bp:?}, outside the central 50 %"
+    );
+    let (bl, bh) = (f.backbox_box.0, f.backbox_box.1);
+    let centre = [
+        0.5 * f64::from(bl[0] + bh[0]),
+        f64::from(bl[1]),
+        0.5 * f64::from(bl[2] + bh[2]),
+    ];
+    let c = pixel(cam, centre, size.0, size.1);
+    assert!(
+        c.is_none_or(|q| q[0] < 0.0 || q[0] >= w || q[1] < 0.0 || q[1] >= h),
+        "{name}: backbox front-face centre at pixel {c:?}"
+    );
+    for i in 0..8 {
+        let q = [
+            f64::from(if i & 1 == 0 { bl[0] } else { bh[0] }),
+            f64::from(if i & 2 == 0 { bl[1] } else { bh[1] }),
+            f64::from(if i & 4 == 0 { bl[2] } else { bh[2] }),
+        ];
+        if let Some(px) = pixel(cam, q, size.0, size.1) {
+            assert!(
+                px[1] <= 0.05 * h + 1e-6,
+                "{name}: backbox corner at pixel {px:?}"
+            );
+        }
+    }
+}
+
+/// Run the 319 ms button sequence after 3.5 s of attract, as in the Sky
+/// Deck video. Only physical start, launch and flipper/action inputs.
+fn live_view(table: profiler_support::Table) -> (TableVisuals, FrameStateSnapshot) {
+    use pin_core::{CabinetInput as Key, InputEvent, SimStep, TICK_NS};
+    support::on_big_stack(move || {
+        let checked = validate_table(table.bundle()).unwrap();
+        let mut sim = load_checked(&checked, SimConfig::default()).unwrap();
+        let visuals = TableVisuals::of(&checked);
+        let mut snap = *sim.snapshot();
+        let mut edges = Vec::new();
+        for tick in 1..=18_306u64 {
+            edges.clear();
+            if tick > 3500 {
+                let t = tick - 3500;
+                let mut edge =
+                    |button, down| edges.push(InputEvent::button(tick * TICK_NS, button, down));
+                if matches!(t, 10 | 40) {
+                    edge(Key::Start, t == 10);
+                }
+                if matches!(t % 2500, 1600 | 1630) {
+                    edge(Key::Launch, t % 2500 == 1600);
+                }
+                for (i, k) in [
+                    Key::LeftFlipper,
+                    Key::RightFlipper,
+                    Key::LeftUpper,
+                    Key::RightUpper,
+                    Key::Action,
+                ]
+                .into_iter()
+                .enumerate()
+                {
+                    let on = (i as u64 + 1) * (319 / 8);
+                    if t % 319 == on || t % 319 == on + 38 {
+                        edge(k, t % 319 == on);
+                    }
+                }
+            }
+            sim.step_1ms(tick, &edges, &mut snap);
+            let [b] = visuals.parts.camera_feed.live(&snap) else {
+                continue;
+            };
+            let [x, y, z] = b.position_m;
+            let reached = match table {
+                // On the actual raised acrylic at 65 mm, not on the ramp.
+                profiler_support::Table::SkyDeck => {
+                    tick == 18_306
+                        && b.layer == 1
+                        && (0.265..0.45).contains(&x)
+                        && (0.785..0.905).contains(&y)
+                        && (z - 0.0785).abs() < 0.0001
+                }
+                _ => {
+                    b.layer == 0
+                        && (0.15..0.36).contains(&x)
+                        && (0.25..0.54).contains(&y)
+                        && (z - 0.0135).abs() < 0.0001
+                }
+            };
+            if reached {
+                println!("{} t={tick} ball={:?}", table.name(), b.position_m);
+                return (visuals, snap);
+            }
+        }
+        panic!("{} never reached the physical follow probe", table.name())
+    })
+}
+
+#[test]
+fn req_cam_005_follow_close_live_balls_on_populated_tables() {
+    let ctx = gpu();
+    for table in profiler_support::Table::ALL {
+        let (v, snap) = live_view(table);
+        let f = frame_of(&v);
+        let live = v.parts.camera_feed.live(&snap);
+        let ball = live[0].position_m.map(f64::from);
+        for (size, an) in [((W, H), "16x9"), ((H, W), "9x16")] {
+            let mut r = renderer(ctx, &v, size);
+            let mut room_r = renderer(ctx, &room_only(&v), size);
+            let mut rig =
+                CameraRig::new(f, CameraPreset::FollowClose, size.0 as f32 / size.1 as f32);
+            // The framing limits apply after settling, as on the grey box.
+            for t in 0..=3000 {
+                rig.update(t, live);
+            }
+            let cam = rig.camera();
+            let name = format!("{}_follow_close_{an}_live", table.name());
+            follow_framing(&f, &cam, size, ball, &name);
+            let p = check_view(
+                ctx,
+                &mut r,
+                &mut room_r,
+                &f,
+                &snap,
+                cam,
+                CameraPreset::FollowClose,
+                ball,
+                &name,
+            );
+            println!("CAMERA_IMAGE {}", p.display());
+        }
     }
 }
