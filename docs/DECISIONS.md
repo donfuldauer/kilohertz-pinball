@@ -18990,3 +18990,56 @@ and check replay identities against the built archives.
 possible. A speed cap would also slow a fast ball grazing the ring.
 Mirroring key presses in the player would leave bots and replays with
 different controls and would break tables with independent switches.
+
+## #499 — Sense a resting sling once and calibrate its moving face
+
+**Decision.** Only the resting front rubber and its forward corners can
+close the sling switch. Contact during a powered stroke continues to
+transfer momentum. The leaf rearms when the slider returns to rest and
+power is off. Set the default actuator force to 24 N, retaining the 60 g
+slider, 200 N/m spring and 12 mm stroke. An explicitly configured force
+still takes precedence. Kickbacks keep their independent drive.
+
+**Rationale.** At revision 21550838 an Expert Grey Box replay with seed 1,
+game 0, registered the same left encounter at ticks 8407, 8410 and 8412.
+The score went from 11,950 to 11,980. A rear encounter on the right at
+12091 also fired the coil. With the corrected sensor the first encounter
+scores ten once. At the old force of 60 N the slider still drove every
+controlled exit faster than the upper estimate from the corresponding
+[recorded reversal](sling-observations.tsv).
+
+For comparison, launch a standard steel ball without spin at a flat
+rubber face. Match the observed approach speed and angle from the face
+normal. Use the median across six initial gaps of 0.101 to 2 mm. Average
+horizontal travel speed from 33 to 100 ms after the first closure, close
+to two video frame intervals at 29.97 frames/s. Speeds are in m/s.
+
+| Shot | Entry | Angle | Video estimate (sensitivity) | 60 N | 24 N |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| TR874 | 0.54 | 82.8° | 1.78 (1.31–2.45) | 2.962 | 1.836 |
+| TL878 | 1.78 | 5.6° | 1.56 (1.17–2.14) | 2.833 | 1.880 |
+| TL1421 | 0.16 | 5.7° | 1.54 (1.13–2.13) | 2.988 | 1.720 |
+
+The camera gives approximate ball positions. Perspective, contact time,
+incoming spin and linkage geometry limit this comparison. The sensitivity
+ranges vary the image calibration. Coil current was unavailable. Four
+reversals on the older electromechanical machine measured 0.67–1.03 m/s
+with less certain actuation. Authors can tune each mechanism independently.
+
+**Verification.** In `mech_bumper/sling.rs` both 15 and 25 ms pulses
+complete the same stroke for these approaches. Exercise grazing contact,
+rear contact, return and rearm separately. Across three Expert games each
+on Grey Box, Apex Circuit, Feature Lab and Sky Deck the earlier build had
+610 switch rises in 313 encounters. The revised run had 175 in 175.
+The trajectories diverge, so these samples have different incoming speeds.
+For front hits the median horizontal speed 10 ms after closure changed from
+3.113 to 1.955 m/s. The revised 114 front hits had median entry 0.796,
+95th percentile exit 2.595 and fastest exit 3.154 m/s. In a separate
+100-game Grey Box Standard run the median sling exit was 1.935 m/s over
+869 closures. The controlled acceptance interval is 1.15–2.75 m/s and
+the live median interval is 1.35–2.40 m/s.
+
+**Alternatives.** A fixed debounce timer can discard a fresh hit after
+physical rearm. A speed ceiling would remove incoming tangential velocity
+on fast grazing shots. Shorter drive pulses alone had no effect on the
+three measured trajectories once the slider completed its stroke.

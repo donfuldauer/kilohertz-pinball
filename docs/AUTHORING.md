@@ -253,6 +253,28 @@ ring and 1.11 m/s on Bell Garden. A glancing shot retains its sideways
 velocity, so it can leave faster. Adjust the coil setting against several
 recorded shots, including slow entries and returns from adjacent bumpers.
 
+## Spinner drag and vertical up-kicker accuracy
+
+Set these optional fields on the individual `[[mechs]]` entry.
+
+- For `kind = "spinner"`, try `friction_rad_s2 = 25.0` to model freer
+  bearings. The default is 60 rad/s². A finite nonnegative value sets
+  the constant deceleration opposing either direction of rotation.
+  The separate `damping_per_s` term removes speed in proportion to
+  angular velocity. To isolate bearing drag, set damping to zero and
+  measure the speed loss as the blade passes its hanging position.
+- For `kind = "vuk"`, try `scatter_scale = 0.5` to halve the variation
+  in lateral exit position, horizontal aim and launch speed. Use a finite
+  value from 0 (repeatable exit) to 1 (default). At full scale the limits
+  are 3 mm sideways, 4° either way and ±4% speed. Lateral variation is
+  also limited to a quarter of the cup radius before scaling. Each release
+  consumes the same three seeded draws even at zero. Check several
+  releases for clearance and unintended loops, especially at zero.
+
+Existing TOML files need no edits. Rust callers constructing `MechDef`
+or `MechParams` with full literals can use `None` for both fields to
+retain the stock settings.
+
 ## Tuning slingshots and bumpers independently
 
 Edit the existing `[[mechs]]` blocks in the table source. Keep each

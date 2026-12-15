@@ -314,3 +314,29 @@ fn kp206_independent_ejects_replay_at_the_selected_ticks() {
     assert_eq!(reference, run([2, 2]));
     assert_eq!(run([2, 12]), [reference[0], None]);
 }
+
+#[test]
+fn scale_controls_all_three_variations_without_changing_their_sequence() {
+    let series = |scale| {
+        let mut spec = vuk(Vec3::ZERO, 1, None);
+        spec.params.scatter_scale = scale;
+        let mut t = Table::new(&[spec], world(&[]), 0.);
+        t.mechs.set_scatter_seed(42);
+        (0..8)
+            .map(|_| eject_once(&mut t, 0, Vec3::ZERO, 1))
+            .collect::<Vec<_>>()
+    };
+    let original = ejects(Some(42), 8, None);
+    assert_eq!(series(Some(1.)), original);
+    let fixed = series(Some(0.));
+    assert!(fixed.windows(2).all(|p| p[0] == p[1]));
+    let (x, angle, gain) = decompose(&fixed[0]);
+    assert!(x.abs() < SLACK_M && angle.abs() < 0.001 && (gain - 1.).abs() < SLACK_M_S);
+    for (half, full) in series(Some(0.5)).iter().zip(&original) {
+        let (hx, ha, hg) = decompose(half);
+        let (x, a, g) = decompose(full);
+        assert!((hx - x * 0.5).abs() < SLACK_M);
+        assert!((ha - a * 0.5).abs() < 0.001);
+        assert!((hg - (1. + g) * 0.5).abs() < SLACK_M_S);
+    }
+}
