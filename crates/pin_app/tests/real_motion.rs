@@ -301,7 +301,7 @@ fn inputs(
         push(CabinetInput::Launch, t % 2500 == 1600);
     }
     let slot = period / 8;
-    if t % period == 0 {
+    if t.is_multiple_of(period) {
         let deck = frame
             .balls()
             .iter()
