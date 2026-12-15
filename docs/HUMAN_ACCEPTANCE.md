@@ -15,7 +15,7 @@ Counts:
 - Open queue lines: 16
 - Resolved queue lines: 14
 - Decision entries: 1291
-- Run-log rows: 1599
+- Run-log rows: 1601
 
 ## 2. Blocked and open items
 
@@ -1501,6 +1501,8 @@ Mentions of D33 in the run log, queue and decisions:
 | 15-acceptance | #474 | work-classifier | Codex | 1 | routed | Main Gate A3 run 49332763779 restored stale evidence in target/gate_a3_partial for Sky Deck and target/gate_a3 for play. | P4 routine T2, REQ-GATE-001. Isolate cached builds and preserve refusal of prior evidence. |
 
 | 13-machine | #499 | Implementer | Codex | 7 | **fail** | Gate A3 passed at 4e10f44c. The separate backbox test expected a passive drain. The ball returned to the main field after 940 ms and settled on the curved flipper. | Reproduced the catch locally and measured the gap to the curved surface. |
+
+| 13-machine | #499 | Implementer | Codex | 9 | **fail** | The full hosted runs at a4c826ff passed Gate A3 and exposed two stale tests. The parts check expected a rolling rail at the airborne deflector. The four existing camera paths no longer exceeded the updated framing allowance. | Check the declared glass-height guard and sample a wider range of far-orbit handoffs. |
 
 ## 6. Phase 8 checklist
 

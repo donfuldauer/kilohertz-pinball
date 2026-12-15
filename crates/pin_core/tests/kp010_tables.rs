@@ -330,12 +330,12 @@ fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
         assert_eq!(t.effective_theme().title, t.meta.name);
         assert_eq!(l.playfield.wall_height, wall_height);
         // The lab's 29 mm guides clear a transferred ball. The wall style
-        // raises rolling barriers to 35 mm, with a glass-height orbit guard
+        // raises rolling barriers to 35 mm, with glass-height orbit guards
         // and cabinet. Posts and lanes still inherit the layout default.
         let mut styled = vec![(0, height)];
         if name == "feature_lab" {
             styled.extend((1..22).map(|index| {
-                let screen = matches!(index, 1 | 7..=9);
+                let screen = matches!(index, 1 | 7..=9 | 11);
                 (index, if screen { 92.0 } else { 35.0 })
             }));
             styled.push((22, height));

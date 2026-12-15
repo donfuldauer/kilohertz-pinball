@@ -3695,7 +3695,7 @@ mod rig_tests {
     }
 
     /// REQ-CAM-005 / #456: a drain re-target from a ball at the flippers to
-    /// a ball near the top, which then drifts (up at 1 m/s, or diagonally)
+    /// a ball near the top, which then drifts (up or down at 1 m/s, or diagonally)
     /// and is seen every 17 ms (so each frame's travel arrives at one
     /// tick), every 5 ms or every tick. On every following preset at 16:9
     /// and 9:16: every tick satisfies `check_follow_tick`; after the first
@@ -3721,14 +3721,19 @@ mod rig_tests {
                 let mut rig = CameraRig::new(f, p, aspect);
                 rig.update(0, &[low]);
                 rig.update(3_000, &[low]);
-                for (every, drift) in [
-                    (17u32, [0.0, 1.0]),
-                    (1, [0.0, 1.0]),
-                    (1, [0.6, 0.3]),
-                    (5, [-0.6, 0.6]),
+                for (every, start_y, drift) in [
+                    (17u32, 0.80, [0.0, 1.0]),
+                    (1, 0.80, [0.0, 1.0]),
+                    (1, 0.80, [0.6, 0.3]),
+                    (5, 0.80, [-0.6, 0.6]),
+                    // The widened Flipper Zone can absorb the 0.80 m handoff.
+                    // Sample the budget split on approach and a larger correction
+                    // on the return from the far orbit.
+                    (17, 0.928, [0.0, 1.0]),
+                    (17, 1.00, [0.0, -1.0]),
                 ] {
                     let mut rig = rig.clone();
-                    let mut ball: V3 = [0.05, 0.80, 0.0135];
+                    let mut ball: V3 = [0.05, start_y, 0.0135];
                     let mut seen = ball;
                     let (mut frame_moved, mut debt_start) = (0.0f64, rig.move_debt);
                     for k in 0..1700u32 {
