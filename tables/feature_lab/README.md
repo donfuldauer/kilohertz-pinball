@@ -93,6 +93,13 @@ start the selected mode. During record entry, **A** changes your player ID.
   on the playfield cannot drop back into the lane. The divider, VUK roof
   and the two sides enclosing its blind pocket stand 92 mm tall. Their
   20 mm gap to the glass stops a 27 mm ball bouncing off the backbox return.
+  The 92 mm orbit deflector at `walls[11]` also keeps airborne returns
+  out of the enclosed pocket beside the left orbit.
+* **Ball returns** use an upper rubber post at (38, 415) to redirect
+  oblique rebounds from the first pop toward the flippers. The left
+  outlane still has a 33 mm opening along the cabinet side. On the right,
+  the sling and its guard sit 14 mm higher up the field, leaving 57.75 mm
+  at the narrow end of the return for two 27 mm balls to pass together.
 * **Apron pickup** spans the full floor behind the drain guides. A multiball
   rebound over either guide still reaches the trough. The pickup stops short
   of the plunger channel and the XL chamber has its own raised trough.
@@ -118,7 +125,9 @@ start the selected mode. During record entry, **A** changes your player ID.
   backbox plane plus 0.35 m/s across it; it rises out of the entry channel,
   lands on the vertical flipper (`left_upper`) or the floor, and leaves down
   the sloping floor through the drain (opto `bb_drain`) back onto the
-  playfield above `bumper_2`. It drains on its own without a flip. Safety
+  playfield above `bumper_2`. The 64 mm opening at table x 367–431 mm
+  clears two simultaneous arrivals with 10 mm to spare. The opto is
+  centred at x 399 mm. The mini-playfield drains without a flip. Safety
   transitions (4 -> 0) return a ball that falls back through the entry
   hole (a flipped ball that drops into the entry channel) to the
   playfield, also when it drifts towards the player or the back as it
