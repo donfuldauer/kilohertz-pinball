@@ -19112,8 +19112,9 @@ seed-1 Novice median over 200 games fell to 15.169 s. Standard over
 40 games measured 17.659 s. Most early losses passed between the bats.
 Placing the post just below the tips helps return glancing hits, and
 a lighter kick reduces the risk of crossing straight into an outlane.
-The same cohorts now measure 24.534 s (692 Novice balls) and 31.526 s
-(151 Standard balls), with complete coverage and every ball drained.
+Before extending the orbit guide, the same cohorts measured 24.534 s
+(692 Novice balls) and 31.526 s (151 Standard balls), with complete
+coverage and every ball drained.
 The camera samples the same raised-deck feed at its new arrival time.
 
 **Alternatives.** Raising the post alone produced a Novice median of
@@ -19122,3 +19123,22 @@ were insufficient. Moving each pivot inward by 9 mm also prolonged
 games but changed the lines of established shots and yielded five
 balls longer than 300 s in just 40 Expert games. Keep the original
 aiming geometry and the same autoplay, drain and monitoring criteria.
+
+## #499 — Guide the orbit into the right return beneath Sky Deck
+
+**Decision.** Extend the descending 35 mm guide from (397, 829) to
+(412, 801) mm beneath the acrylic. Preserve its slope and leave 58 mm
+to the shooter divider. Two 27 mm balls fit abreast at this opening.
+
+**Rationale.** After the lower playfield adjustment, Expert games 20
+and 89 rebounded off the shooter corner, missed the descending guide
+and crossed from the right sling to the left guard before draining.
+Replaying both approaches with the extended guide delivers each ball
+through the right inlane to the resting bat in under 1.5 s. The first
+100 Expert games delivered all 361 orbit and 597 ramp returns. Over
+40 games at each skill, median ball times were 25.916, 32.040 and
+33.921 s for Novice, Standard and Expert respectively.
+
+**Alternatives.** Raising the left guard also caught both glances, but
+another shallow rebound then escaped through the left outlane. Guiding
+the original return avoids dependence on a subsequent sling kick.

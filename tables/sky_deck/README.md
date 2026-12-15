@@ -35,6 +35,10 @@ centre post sits at (258, 100) mm, 12 mm below the resting bat tips.
 Glancing hits can rebound onto the tips. The narrower of the two
 drain paths still has 28.8 mm of clearance across the full bat sweep.
 
+A 35 mm guide beneath the upper deck carries shallow corner rebounds
+to the right return. Its lower end stops 58 mm short of the shooter
+divider, enough for two balls to pass side by side.
+
 The outer guard turns parallel to the right return 41 mm above its entrance.
 The return runs single file between the back of the sling and the
 outlane divider. The channel widens from 30 to 32 mm as it feeds the bat,
