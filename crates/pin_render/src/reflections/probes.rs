@@ -71,9 +71,9 @@ struct FaceBasisUniform {
 ///
 /// Memory: a `PROBE_RESOLUTION`² × [`MAX_PROBES`] `Rgba16Float` atlas
 /// (2 MiB) plus one capture cube (six `CUBE_FACE_RESOLUTION`² faces and a
-/// depth buffer). Each capture renders six faces with the PBR renderer, one
-/// submitted command buffer per face (the renderer's uploads apply at the
-/// next submit), the last one followed by the octahedral remap.
+/// depth buffer). Each capture renders six faces followed by the octahedral
+/// remap. By default each face has its own submission. The application can
+/// opt into a single submission with [`Self::prepare_cube_with_submit`].
 pub struct OctahedralProbes {
     config: ProbeConfig,
     scheduler: ProbeScheduler,
@@ -95,6 +95,7 @@ pub struct OctahedralProbes {
 struct CaptureScene<'a> {
     frame: &'a FrameDesc<'a>,
     materials: Option<&'a [Option<MaterialTexturesId>]>,
+    batch: bool,
 }
 
 impl OctahedralProbes {
@@ -383,6 +384,7 @@ impl OctahedralProbes {
             CaptureScene {
                 frame,
                 materials: None,
+                batch: false,
             },
             balls,
             submit,
@@ -411,6 +413,41 @@ impl OctahedralProbes {
             CaptureScene {
                 frame,
                 materials: Some(materials),
+                batch: false,
+            },
+            balls,
+            submit,
+        );
+        Ok(())
+    }
+
+    /// Application capture with one submission per scheduled cube on
+    /// supported Windows DX12/Vulkan devices. Otherwise submits per face,
+    /// like [`Self::prepare_with_submit`]. Submit each command buffer
+    /// immediately on `ctx`'s queue before returning from the callback.
+    /// Optional textures follow the original frame's draw order.
+    ///
+    /// # Errors
+    /// Invalid material bindings fail before scheduling or submitting work.
+    pub fn prepare_cube_with_submit(
+        &mut self,
+        ctx: &GpuContext,
+        pbr: &mut PbrRenderer,
+        frame: &FrameDesc<'_>,
+        materials: Option<&[Option<MaterialTexturesId>]>,
+        balls: &[ReflectiveBall],
+        submit: &mut dyn FnMut(wgpu::CommandBuffer),
+    ) -> Result<(), GpuError> {
+        if let Some(bindings) = materials {
+            pbr.check_materials(frame, bindings)?;
+        }
+        self.prepare_scene(
+            ctx,
+            pbr,
+            CaptureScene {
+                frame,
+                materials,
+                batch: true,
             },
             balls,
             submit,
@@ -477,25 +514,35 @@ impl OctahedralProbes {
         };
         let near = (self.config.near_factor * radius).max(1e-4);
         let far = self.config.far.max(near * 2.0);
-        let mut encode_face = pbr.probe_capture(*scene.frame, scene.materials);
-        for face in 0..6 {
-            let cam = face_camera(ball.position, face, near, far);
+        let first = face_camera(ball.position, 0, near, far);
+        let batch = scene.batch && pbr.prepare_cube_views(&first);
+        let mut encode_face = pbr.probe_capture(*scene.frame, scene.materials, batch);
+        let faces_per_submit = if batch { 6 } else { 1 };
+        for start in (0..6).step_by(faces_per_submit) {
+            let end = start + faces_per_submit;
             let mut encoder =
                 ctx.device()
                     .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                         label: Some("probe capture"),
                     });
-            encode_face(
-                &mut encoder,
-                &cam,
-                &ExternalTarget {
-                    color: &self.face_views[face],
-                    depth: &self.face_depth,
-                    width: CUBE_FACE_RESOLUTION,
-                    height: CUBE_FACE_RESOLUTION,
-                },
-            );
-            if face == 5 {
+            for face in start..end {
+                let cam = if face == 0 {
+                    first
+                } else {
+                    face_camera(ball.position, face, near, far)
+                };
+                encode_face(
+                    &mut encoder,
+                    &cam,
+                    &ExternalTarget {
+                        color: &self.face_views[face],
+                        depth: &self.face_depth,
+                        width: CUBE_FACE_RESOLUTION,
+                        height: CUBE_FACE_RESOLUTION,
+                    },
+                );
+            }
+            if end == 6 {
                 let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("probe remap"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {

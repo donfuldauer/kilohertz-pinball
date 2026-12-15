@@ -1018,13 +1018,21 @@ fn compact_probes(native_windows: bool, backend: wgpu::Backend) -> bool {
 enum Dest<T> {
     Main,
     External(T),
-    Probe { target: T, first: bool },
+    Probe {
+        target: T,
+        first: bool,
+        slot: Option<usize>,
+    },
 }
 
 impl<T> Dest<T> {
-    fn probe_face(target: T, compact: bool, first: bool) -> Self {
+    fn probe_face(target: T, compact: bool, face: usize, batch: bool) -> Self {
         if compact {
-            Self::Probe { target, first }
+            Self::Probe {
+                target,
+                first: face == 0,
+                slot: batch.then_some(face),
+            }
         } else {
             Self::External(target)
         }
@@ -1165,6 +1173,42 @@ fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffe
     })
 }
 
+// Queue writes precede the whole submission. Every face in a batched
+// cube therefore needs its own writable group-0 inputs.
+struct ViewBuffers {
+    frame: wgpu::Buffer,
+    ranges: wgpu::Buffer,
+    indices: wgpu::Buffer,
+    bind: wgpu::BindGroup,
+}
+
+enum CubeViews {
+    Uninitialized,
+    Disabled,
+    Ready(Box<[ViewBuffers; 6]>),
+}
+
+const FRAME_BYTES: u64 = core::mem::size_of::<FrameUniform>() as u64;
+
+fn cube_fits(limits: &wgpu::Limits, clusters: u64) -> bool {
+    fn fits(bytes: u64, buffer: u64, binding: impl Into<u64>) -> bool {
+        bytes <= buffer.min(binding.into())
+    }
+    // One [offset, count] and at most MAX_LIGHTS u32 indices per cluster.
+    let storage = (clusters * 8).max(clusters * 4 * MAX_LIGHTS as u64);
+    limits.max_storage_buffers_per_shader_stage >= 2
+        && fits(
+            FRAME_BYTES,
+            limits.max_buffer_size,
+            limits.max_uniform_buffer_binding_size,
+        )
+        && fits(
+            storage,
+            limits.max_buffer_size,
+            limits.max_storage_buffer_binding_size,
+        )
+}
+
 /// The clustered forward PBR renderer.
 ///
 /// Owns an HDR colour target ([`HDR_FORMAT`]) and a depth target of the
@@ -1201,11 +1245,9 @@ pub struct PbrRenderer {
     no_reflections: wgpu::BindGroup,
     frame_layout: wgpu::BindGroupLayout,
     draw_layout: wgpu::BindGroupLayout,
-    frame_buffer: wgpu::Buffer,
+    view: ViewBuffers,
+    cube_views: CubeViews,
     light_buffer: wgpu::Buffer,
-    ranges_buffer: wgpu::Buffer,
-    indices_buffer: wgpu::Buffer,
-    frame_bind: wgpu::BindGroup,
     draw_buffer: wgpu::Buffer,
     draw_capacity: u64,
     draw_bind: wgpu::BindGroup,
@@ -1423,11 +1465,14 @@ impl PbrRenderer {
             no_reflections,
             frame_layout,
             draw_layout,
-            frame_buffer,
+            view: ViewBuffers {
+                frame: frame_buffer,
+                ranges: ranges_buffer,
+                indices: indices_buffer,
+                bind: frame_bind,
+            },
+            cube_views: CubeViews::Uninitialized,
             light_buffer,
-            ranges_buffer,
-            indices_buffer,
-            frame_bind,
             draw_buffer,
             draw_capacity,
             draw_bind,
@@ -1500,13 +1545,13 @@ impl PbrRenderer {
     /// Rebuilds group 0 (after a storage buffer grew or the shadow map
     /// changed).
     fn rebuild_frame_bind(&mut self) {
-        self.frame_bind = Self::frame_bind_group(
+        self.view.bind = Self::frame_bind_group(
             &self.device,
             &self.frame_layout,
-            &self.frame_buffer,
+            &self.view.frame,
             &self.light_buffer,
-            &self.ranges_buffer,
-            &self.indices_buffer,
+            &self.view.ranges,
+            &self.view.indices,
             &self.shadows,
         );
     }
@@ -1533,6 +1578,10 @@ impl PbrRenderer {
             .apply(&self.device, &self.draw_layout, settings, max_side)
         {
             self.rebuild_frame_bind();
+            // Every cube bind group also references the old shadow view.
+            if matches!(self.cube_views, CubeViews::Ready(_)) {
+                self.cube_views = CubeViews::Uninitialized;
+            }
         }
     }
 
@@ -2128,16 +2177,94 @@ impl PbrRenderer {
         self.encode_impl(encoder, frame, None, None, Dest::External(target));
     }
 
+    /// Decide once before encoding any face. Only the application path
+    /// requests these resources, and only when a cube was scheduled.
+    pub(crate) fn prepare_cube_views(&mut self, camera: &PbrCamera) -> bool {
+        if !self.compact_probes {
+            return false;
+        }
+        match self.cube_views {
+            CubeViews::Ready(_) => return true,
+            CubeViews::Disabled => return false,
+            CubeViews::Uninitialized => {}
+        }
+        // Compact dimensions are fixed across all projections.
+        let clusters = self.grids.for_view(camera, true).cluster_count() as u64;
+        if !cube_fits(&self.device.limits(), clusters) {
+            self.cube_views = CubeViews::Disabled;
+            return false;
+        }
+        let device = &self.device;
+        let validation = device.push_error_scope(wgpu::ErrorFilter::Validation);
+        let memory = device.push_error_scope(wgpu::ErrorFilter::OutOfMemory);
+        let internal = device.push_error_scope(wgpu::ErrorFilter::Internal);
+        let views = Box::new(std::array::from_fn(|_| {
+            let frame = device.create_buffer(&wgpu::BufferDescriptor {
+                label: Some("probe frame"),
+                size: FRAME_BYTES,
+                usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+                mapped_at_creation: false,
+            });
+            let ranges = storage_buffer(device, "probe ranges", clusters * 8);
+            let indices = storage_buffer(device, "probe indices", clusters * 4 * MAX_LIGHTS as u64);
+            let bind = Self::frame_bind_group(
+                device,
+                &self.frame_layout,
+                &frame,
+                &self.light_buffer,
+                &ranges,
+                &indices,
+                &self.shadows,
+            );
+            ViewBuffers {
+                frame,
+                ranges,
+                indices,
+                bind,
+            }
+        }));
+
+        // Pop all three in reverse order. Fall back permanently on this
+        // renderer if allocation fails or validation would require waiting.
+        let mut context = std::task::Context::from_waker(std::task::Waker::noop());
+        let mut ready = true;
+        for scope in [internal, memory, validation] {
+            ready &= matches!(
+                std::pin::pin!(scope.pop()).poll(&mut context),
+                std::task::Poll::Ready(None)
+            );
+        }
+        self.cube_views = if ready {
+            CubeViews::Ready(views)
+        } else {
+            CubeViews::Disabled
+        };
+        ready
+    }
+
+    fn view_buffers<T>(&self, dest: &Dest<T>) -> &ViewBuffers {
+        match dest {
+            Dest::Probe { slot: Some(i), .. } => {
+                let CubeViews::Ready(views) = &self.cube_views else {
+                    unreachable!("cube resources prepared before capture");
+                };
+                &views[*i]
+            }
+            _ => &self.view,
+        }
+    }
+
     /// One capture owns the renderer borrow and one validated scene. The
     /// submit hook gets a command buffer, never handles to the private light,
-    /// draw or shadow buffers. Encoded passes only read them. The existing
-    /// immediate queue submit orders the first uploads before every later face.
+    /// draw or shadow buffers. Encoded passes only read them. Face zero's
+    /// uploads precede all six passes in either submission mode.
     pub(crate) fn probe_capture<'a>(
         &'a mut self,
         frame: FrameDesc<'a>,
         materials: Option<&'a [Option<MaterialTexturesId>]>,
+        batch: bool,
     ) -> impl FnMut(&mut wgpu::CommandEncoder, &PbrCamera, &ExternalTarget<'_>) + 'a {
-        let mut first = true;
+        let mut index = 0;
         move |encoder, camera, target| {
             // Transparent black lets the remap fill uncovered texels.
             let face = FrameDesc {
@@ -2145,9 +2272,9 @@ impl PbrRenderer {
                 clear: [0.0; 4],
                 ..frame
             };
-            let dest = Dest::probe_face(target, self.compact_probes, first);
+            let dest = Dest::probe_face(target, self.compact_probes, index, batch);
             self.encode_impl(encoder, &face, None, materials, dest);
-            first = false;
+            index += 1;
         }
     }
 
@@ -2189,7 +2316,7 @@ impl PbrRenderer {
         let cluster_params = [grid.near(), grid.far(), grid.slice_scale(), 0.0];
         if clustered(&self.device) {
             self.stats.max_cluster_lights = self.assignment.max_count();
-            self.upload_clusters();
+            self.upload_clusters(&dest);
         } else {
             self.stats.max_cluster_lights = self.stats.frame_lights;
         }
@@ -2220,8 +2347,11 @@ impl PbrRenderer {
             cluster_params,
             screen: [w as f32, h as f32, 1.0 / w as f32, 1.0 / h as f32],
         };
-        self.queue
-            .write_buffer(&self.frame_buffer, 0, bytemuck::bytes_of(&uniform));
+        self.queue.write_buffer(
+            &self.view_buffers(&dest).frame,
+            0,
+            bytemuck::bytes_of(&uniform),
+        );
         let main = matches!(dest, Dest::Main);
         let coverage = main && !self.motion_draws.is_empty();
         if !reuse {
@@ -2457,7 +2587,7 @@ impl PbrRenderer {
             occlusion_query_set: None,
             multiview_mask: None,
         });
-        pass.set_bind_group(0, &self.frame_bind, &[]);
+        pass.set_bind_group(0, &self.view_buffers(&dest).bind, &[]);
         pass.set_bind_group(2, reflection_group, &[]);
         // Group 3: the untextured defaults (read only by textured
         // pipelines), replaced per textured draw.
@@ -2589,23 +2719,21 @@ impl PbrRenderer {
         }
     }
 
-    /// Uploads the cluster lists, growing the storage buffers as needed.
-    fn upload_clusters(&mut self) {
-        let ranges = self.assignment.ranges();
-        let indices = self.assignment.indices();
-        let ranges_bytes = core::mem::size_of_val(ranges) as u64;
-        let indices_bytes = (core::mem::size_of_val(indices) as u64).max(4);
+    /// Grow the ordinary view only. Cube slots already fit the worst case.
+    fn ensure_cluster_capacity(&mut self) {
+        let ranges_bytes = core::mem::size_of_val(self.assignment.ranges()) as u64;
+        let indices_bytes = (core::mem::size_of_val(self.assignment.indices()) as u64).max(4);
         let mut rebind = false;
-        if ranges_bytes > self.ranges_buffer.size() {
-            self.ranges_buffer = storage_buffer(
+        if ranges_bytes > self.view.ranges.size() {
+            self.view.ranges = storage_buffer(
                 &self.device,
                 "pbr cluster ranges",
                 ranges_bytes.next_power_of_two(),
             );
             rebind = true;
         }
-        if indices_bytes > self.indices_buffer.size() {
-            self.indices_buffer = storage_buffer(
+        if indices_bytes > self.view.indices.size() {
+            self.view.indices = storage_buffer(
                 &self.device,
                 "pbr cluster indices",
                 indices_bytes.next_power_of_two(),
@@ -2613,21 +2741,24 @@ impl PbrRenderer {
             rebind = true;
         }
         if rebind {
-            self.frame_bind = Self::frame_bind_group(
-                &self.device,
-                &self.frame_layout,
-                &self.frame_buffer,
-                &self.light_buffer,
-                &self.ranges_buffer,
-                &self.indices_buffer,
-                &self.shadows,
-            );
+            self.rebuild_frame_bind();
         }
-        self.queue
-            .write_buffer(&self.ranges_buffer, 0, bytemuck::cast_slice(ranges));
+    }
+
+    fn upload_clusters<T>(&mut self, dest: &Dest<T>) {
+        if !matches!(dest, Dest::Probe { slot: Some(_), .. }) {
+            self.ensure_cluster_capacity();
+        }
+        let view = self.view_buffers(dest);
+        let indices = self.assignment.indices();
+        self.queue.write_buffer(
+            &view.ranges,
+            0,
+            bytemuck::cast_slice(self.assignment.ranges()),
+        );
         if !indices.is_empty() {
             self.queue
-                .write_buffer(&self.indices_buffer, 0, bytemuck::cast_slice(indices));
+                .write_buffer(&view.indices, 0, bytemuck::cast_slice(indices));
         }
     }
 
@@ -2771,9 +2902,9 @@ mod tests {
             (false, Gl, false),
         ] {
             let compact = compact_probes(native_windows, backend);
-            let face = Dest::probe_face((), compact, true);
+            let face = Dest::probe_face((), compact, 0, false);
             assert!(!face.reuse_probe_scene());
-            let next = Dest::probe_face((), compact, false);
+            let next = Dest::probe_face((), compact, 1, false);
             assert_eq!(next.reuse_probe_scene(), expected);
             assert_eq!(next.compact_grid(), expected);
             let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
@@ -2792,6 +2923,27 @@ mod tests {
         let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
         assert!(Dest::External(()).probe_clip(&camera).is_none());
         assert!(Dest::<()>::Main.probe_clip(&camera).is_none());
+    }
+
+    /// SPEC 5.2, REQ-VIS-004/005: all lights may touch every compact cluster.
+    #[test]
+    fn cube_views_require_six_distinct_slots_and_full_capacity() {
+        let mut limits = wgpu::Limits {
+            max_storage_buffer_binding_size: 98_304,
+            ..wgpu::Limits::default()
+        };
+        assert!(cube_fits(&limits, 192));
+        limits.max_storage_buffer_binding_size -= 1;
+        assert!(!cube_fits(&limits, 192));
+        for i in 0..6 {
+            let dest = Dest::probe_face((), true, i, true);
+            assert!(matches!(dest, Dest::Probe { slot: Some(s), .. } if s == i));
+            assert_eq!(dest.reuse_probe_scene(), i != 0);
+            assert!(matches!(
+                Dest::probe_face((), true, i, false),
+                Dest::Probe { slot: None, .. }
+            ));
+        }
     }
 
     /// SPEC 5.1–5.2, REQ-VIS-005. Face 5 looks down -Z with +Y up.
