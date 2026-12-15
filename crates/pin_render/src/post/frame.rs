@@ -35,7 +35,7 @@ pub struct RenderedFrame {
     /// and tone mapping happen in the [`PostChain`]; anything that shows
     /// or encodes the frame (display, screenshots, 8-bit goldens) must go
     /// through the chain ([`ldr`](Self::ldr), or
-    /// [`PostChain::render_to_hdr`] for a linear composite). Use this field
+    /// `PostChain::render_to_hdr` for a linear composite). Use this field
     /// only for analytic radiance checks.
     pub hdr: HdrImage,
     /// Reflection budget counters after this frame.
@@ -192,6 +192,7 @@ impl FrameRenderer {
 
     /// [`step`](Self::step), then reads back the display image and the
     /// PBR output.
+    #[cfg(not(target_arch = "wasm32"))]
     pub fn render(
         &mut self,
         ctx: &GpuContext,
@@ -201,7 +202,7 @@ impl FrameRenderer {
         let probes = self.step(ctx, frame, balls)?;
         let ldr = self.post.read_ldr(ctx)?;
         let mut hdr = super::readback::read_hdr_layer(ctx, self.pbr.hdr_texture(), 0)?;
-        if !self.pbr.motion_draws().is_empty() {
+        if self.post.config().motion_blur.enabled && !balls.is_empty() {
             // The post shader consumes signed ball tags and occluder
             // depths in the attachment's alpha lane. The scene is opaque
             // after composition. Restore its alpha on the host copy only.

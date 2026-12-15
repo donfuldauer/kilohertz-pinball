@@ -1,6 +1,6 @@
 .tablegen-lock 0 cbf29ce484222325
-art/apron/instructions.png 4588 02b79fcffd7b9fcd
-art/apron/score.png 4554 2921e5fc639e27ad
+art/apron/instructions.png 16621 97a0386b15e68821
+art/apron/score.png 13725 3f15fd21524cf409
 art/backbox/side_left.png 11673 4d0c31895674c9b5
 art/backbox/side_right.png 11909 b96a6562f8106602
 art/backbox/speaker_panel.png 3282 20eacc8d2f84cebf
@@ -21,7 +21,7 @@ art/inserts/x2.png 364 d66bae86f2864631
 art/inserts/x3.png 372 79de30574f5607da
 art/inserts/x5.png 360 fbaccdd97d246d51
 art/playfield.png 261166 9b87c57364b401af
-assets.toml 9190 845f0c002df3ff2a
+assets.toml 9190 e3f6f84ae5df012a
 audio/callout_ball_saved.wav 62444 769d803cd204f44a
 audio/callout_extra_ball.wav 62444 332c2e56d8ff7bf3
 audio/callout_game_over.wav 127244 ea6c104165f591f1

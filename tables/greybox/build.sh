@@ -18,6 +18,6 @@ cargo run -q -p pin_tablegen -- "$src/layout.toml" --table "$src/table.toml" --o
 mkdir -p "$out/display"
 cp "$src/rules.lua" "$src/backglass.toml" "$src/layout.toml" "$src/glass.toml" "$src/cabinet.toml" "$out/"
 cp "$src"/display/*.toml "$out/display/"
-cargo run -q -p pin_assetgen -- --title "Grey Box" --palette "#2b2d42,#8d99ae,#ef233c" --out "$out" --layout "$src/layout.toml" --table "$src/table.toml"
+cargo run -q -p pin_assetgen -- --title "Grey Box" --palette "#2b2d42,#8d99ae,#ef233c" --out "$out" --layout "$src/layout.toml" --table "$src/table.toml" --print-density high
 cargo run -q -p pin_tablegen -- validate "$out"
 echo "greybox bundle: $out"

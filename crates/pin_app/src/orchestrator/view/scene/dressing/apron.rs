@@ -51,7 +51,12 @@ pub(in super::super) fn mount(
         .part_styles
         .iter()
         .any(|s| s.id == "scenery_feature_lab");
-    place(lo, hi, xl_lane, slots, meshes);
+    let custom = SLOTS.map(|(key, _)| geometry.is_some_and(|g| g.art.contains_key(key)));
+    let tray_return = matches!(
+        checked.table.manifest.meta.id.as_str(),
+        "greybox" | "penny_fair" | "bell_garden" | "solar_relay" | "night_post" | "deep_current"
+    );
+    place(lo, hi, xl_lane, slots, custom, tray_return, meshes);
 }
 
 fn place(
@@ -59,6 +64,8 @@ fn place(
     hi: Point,
     xl_lane: bool,
     slots: [Option<usize>; 2],
+    custom: [bool; 2],
+    tray_return: bool,
     out: &mut Vec<VisualMesh>,
 ) {
     let [x, y, z] = lo.map(|v| v * 1000.);
@@ -75,6 +82,10 @@ fn place(
     } else {
         [99., width / scale - 129.]
     };
+    if tray_return && (width - 514.).abs() < 0.1 && scale == 1. && slots.iter().all(Option::is_some)
+    {
+        kit.tray_return();
+    }
     let mut cards = Vec::new();
     for (index, image) in slots.into_iter().enumerate() {
         let Some(image) = image else { continue };
@@ -84,16 +95,7 @@ fn place(
         for rail in out.iter_mut() {
             fit_return(rail, lo, center, scale);
         }
-        kit.block(BLACK, [center, 59., 34.], [157., 67., 8.]);
-        kit.block(STEEL, [center, 59., 42.], [155., 65., 1.]);
-        kit.block(BLACK, [center, 59., 43.], [153., 63., 0.6]);
-        for side in [-1., 1.] {
-            let edge = center + side * 76.;
-            kit.block(STEEL, [edge, 59., 43.6], [1.8, 62., 1.2]);
-            for v in [34., 84.] {
-                kit.block(STEEL, [edge, v, 44.8], [2.5, 7., 0.6]);
-            }
-        }
+        sleeve(&mut kit, center, custom[index]);
         kit.face(
             IVORY,
             &[
@@ -109,7 +111,11 @@ fn place(
         kit.parts[IVORY].indices.clear();
         card.name = SLOTS[index].0.into();
         card.material.base_color = [1.; 4];
-        card.material.roughness = 0.9;
+        // A satin cellulose cover on matte paper. Keep the bright
+        // player-side reflection spread low enough to preserve ink.
+        card.material.roughness = 0.88;
+        card.material.clearcoat = 0.12;
+        card.material.clearcoat_roughness = 0.46;
         card.base_color_image = Some(image);
         card.uvs = vec![[0., 1.], [1., 1.], [1., 0.], [0., 0.]];
         cards.push(card);
@@ -117,14 +123,97 @@ fn place(
     let [mut metal, mut bezel, ..] = kit.parts;
     metal.name = "apron_clips".into();
     bezel.name = "apron_bezel".into();
+    bezel.material.base_color = [0.009, 0.013, 0.019, 1.];
+    bezel.material.metallic = 0.35;
+    bezel.material.roughness = 0.51;
+    bezel.material.clearcoat = 0.;
+    metal.material.roughness = 0.32;
     for mut mesh in [metal, bezel].into_iter().chain(cards) {
         for p in &mut mesh.positions {
             p[0] = x * 0.001 + p[0] * scale;
             // The lockdown bar covers the first 36 mm in the low camera.
             p[1] = y * 0.001 + (p[1] + 0.012) * scale;
+            // Keep the tray underside clear of the return and the paper
+            // on its unscaled plane. Only the proud part follows the
+            // print scale, preserving sight lines on narrow custom decks.
+            if p[2] > 0.044 {
+                p[2] = 0.044 + (p[2] - 0.044) * scale;
+            }
             p[2] += z * 0.001;
         }
         out.push(mesh);
+    }
+}
+
+/// Folded return tray. All sections run counter-clockwise around the
+/// same 150 × 60 mm print. Widths are half-extents in mm from the centre.
+fn edge(x: f32, w: f32, h: f32, cut: f32) -> [[f32; 2]; 8] {
+    let y = 59.;
+    [
+        [x - w + cut, y - h],
+        [x + w - cut, y - h],
+        [x + w, y - h + cut],
+        [x + w, y + h - cut],
+        [x + w - cut, y + h],
+        [x - w + cut, y + h],
+        [x - w, y + h - cut],
+        [x - w, y - h + cut],
+    ]
+}
+
+fn sleeve(kit: &mut Kit, center: f32, custom: bool) {
+    // A full-width base supports the print, including the corners
+    // under the diagonal lip. Author overrides keep the entire image.
+    let cut = if custom { 0.7 } else { 4. };
+    kit.slab(BLACK, 34., 9.7, &edge(center, 78.3, 33.5, cut + 2.));
+    let section = |[w, h, z, corner]: [f32; 4]| edge(center, w, h, corner).map(|[x, y]| [x, y, z]);
+    let rings = [
+        [78.3, 33.5, 43.7, cut + 2.],
+        [78.1, 33.1, 44.8, cut + 1.8],
+        [77.5, 32.5, 45.3, cut + 1.5],
+        [76.1, 31.1, 45.3, cut + 0.7],
+        [75.5, 30.5, 44.7, cut],
+        [75.5, 30.5, 44.1, cut],
+    ]
+    .map(section);
+    for pair in rings.windows(2) {
+        for i in 0..8 {
+            let j = (i + 1) % 8;
+            kit.face(BLACK, &[pair[0][i], pair[0][j], pair[1][j], pair[1][i]]);
+        }
+    }
+    // Spring clips wrap over the rolled edge. A narrow bright crease
+    // and two shallow pressed ribs break up the stamped black reveal.
+    for side in [-1., 1.] {
+        let x = center + side * 76.8;
+        for y in [42., 76.] {
+            let profile = [
+                [78., 41.5],
+                [78.5, 42.],
+                [78.5, 45.1],
+                [77.6, 45.9],
+                [76.2, 45.9],
+                [75.3, 45.2],
+                [75.3, 44.5],
+            ];
+            for pair in profile.windows(2) {
+                let at = |[r, z]: [f32; 2], d: f32| [center + r * side, y + d * side, z];
+                kit.face(
+                    STEEL,
+                    &[
+                        at(pair[0], -3.),
+                        at(pair[0], 3.),
+                        at(pair[1], 3.),
+                        at(pair[1], -3.),
+                    ],
+                );
+            }
+            kit.block(BLACK, [x, y, 45.85], [1.1, 1.1, 0.12]);
+        }
+        for offset in [-1., 1.] {
+            let y = 59. + 31.8 * side;
+            kit.block(STEEL, [center + offset * 52., y, 45.28], [16., 0.45, 0.22]);
+        }
     }
 }
 
@@ -178,5 +267,82 @@ fn fit_return(rail: &mut VisualMesh, origin: Point, center: f32, scale: f32) {
         rail.indices.truncate(rail.indices.len() - 3);
         rail.indices
             .extend([0, 2, 4, 0, 4, 5, 0, 5, 3].map(|i| start as u32 + i));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn sleeves_clear_returns_and_do_not_obscure_print() {
+        for (width, xl) in [(514., false), (560., true), (257., false)] {
+            for custom in [true, false] {
+                let mut meshes = Vec::new();
+                place(
+                    [0.; 3],
+                    [width * 0.001, 1.07, 0.],
+                    xl,
+                    [Some(0), Some(1)],
+                    [custom; 2],
+                    true,
+                    &mut meshes,
+                );
+                assert_eq!(meshes.len(), 4);
+                let scale = (width / 514.).min(1.);
+                let mut triangles = 0;
+                for holder in &meshes[..2] {
+                    assert!(!holder.is_textured());
+                    triangles += holder.indices.len() / 3;
+                    for &[_, y, z] in &holder.positions {
+                        assert!(y <= 0.10451 * scale);
+                        assert!((0.03399..0.0461).contains(&z));
+                    }
+                    for tri in holder.indices.chunks_exact(3) {
+                        let pts = [tri[0], tri[1], tri[2]].map(|i| holder.positions[i as usize]);
+                        for card in &meshes[2..] {
+                            let [x, y, z] = card.positions[0];
+                            let [right, back, _] = card.positions[2];
+                            if pts.iter().all(|p| p[2] < z) {
+                                continue;
+                            }
+                            // Test the entire face for custom art viewed head-on.
+                            // Also guard the text-safe area against the raised
+                            // lip and clips at player and three-quarter angles.
+                            for (sx, sy) in [(0., 0.), (0.55, 0.8), (-0.55, 0.8)] {
+                                let inset = if custom && sy == 0. {
+                                    0.
+                                } else {
+                                    0.003 * scale
+                                };
+                                let face = pts.map(|p| {
+                                    let height = (p[2] - z).max(0.);
+                                    [p[0] - height * sx, p[1] + height * sy]
+                                });
+                                // Separating axes of the aperture: its four
+                                // sides and its four diagonal corner cuts.
+                                let outside = [-1., 0., 1.].iter().any(|&a| {
+                                    [-1., 0., 1.].iter().any(|&b| {
+                                        if a == 0. && b == 0. {
+                                            return false;
+                                        }
+                                        let edge = |v: f32, lo: f32, hi: f32| {
+                                            if v > 0. { hi - inset } else { lo + inset }
+                                        };
+                                        let bound = a * edge(a, x, right) + b * edge(b, y, back);
+                                        face.iter().all(|p| a * p[0] + b * p[1] >= bound - 1e-6)
+                                    })
+                                });
+                                assert!(
+                                    outside,
+                                    "{width} mm custom={custom}, {face:?} crosses ink"
+                                );
+                            }
+                        }
+                    }
+                }
+                assert!(triangles < 600);
+            }
+        }
     }
 }

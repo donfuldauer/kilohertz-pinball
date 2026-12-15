@@ -65,12 +65,24 @@ export function inputs(options) {
   });
   function key(e) {
     const down=e.type==='keydown';
-    if (!down) edge('key'+e.code,null,false,e.timeStamp);
+    if (!down) {
+      edge('key'+e.code,null,false,e.timeStamp);
+      edge('pad:'+e.code,null,false,e.timeStamp);
+    }
     if (e.isComposing || document.querySelector('dialog[open]')) return;
     if (ui('key',e,down)) return;
     if (e.metaKey || (e.ctrlKey && !e.code.startsWith('Control'))) return;
+    // Cabinet pads are momentary switches. Ordinary UI buttons still
+    // receive their native keyboard click, including on the numeric keypad.
+    if (e.target instanceof HTMLButtonElement && ['Enter','NumpadEnter','Space'].includes(e.code)) {
+      const pad=e.target.dataset.pad;
+      if (!pad || !playing()) return;
+      e.preventDefault();
+      if (down && !e.repeat) edge('pad:'+e.code,pad,true,e.timeStamp);
+      return;
+    }
     const name = ({KeyV:'next',KeyB:'previous',KeyM:'menu'})[e.code] || profiles[config.profile][HID[e.code]];
-    if (!name || (e.target instanceof HTMLButtonElement && ['Enter','Space'].includes(e.code))) return;
+    if (!name) return;
     e.preventDefault();
     if (down && !e.repeat) edge('key'+e.code,name,true,e.timeStamp);
   }
@@ -79,6 +91,9 @@ export function inputs(options) {
   window.addEventListener('blur',e=>{ clear(e.timeStamp); ui('focus',e,false); });
   window.addEventListener('focus',e=>ui('focus',e,true));
   const stage=document.getElementById('stage');
+  stage.addEventListener('focusout',e=>{
+    if (e.target.dataset.pad) clear(e.timeStamp,'pad:');
+  });
   stage.addEventListener('pointerdown',e=>{
     if (ui('pointer',e,true)) return;
     const pad=e.target.closest('[data-pad]');

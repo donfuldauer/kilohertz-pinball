@@ -1,6 +1,7 @@
 //! Sculpted playfield ornaments. The cantilever over the orbit carries a
 //! miniature racer, aircraft or robot while leaving the ball lane open.
 use super::*;
+mod jet;
 
 impl Kit {
     fn bracket(&mut self, x: f32, y: f32, z: f32) {
@@ -46,51 +47,6 @@ impl Kit {
             }
         }
     }
-    pub(super) fn jet(&mut self) {
-        self.bracket(87., 864., 58.);
-        self.slab(
-            IVORY,
-            65.,
-            5.,
-            &[
-                [27., 895.],
-                [29., 870.],
-                [87., 823.],
-                [145., 870.],
-                [147., 895.],
-            ],
-        );
-        for s in [-1., 1.] {
-            let x = |d: f32| 87. + s * d;
-            self.rod(PAINT, 4., [x(14.), 843., 71.], [x(56.), 878., 71.]);
-            self.rod(
-                if s < 0. { AMBER } else { LENS },
-                3.,
-                [x(58.), 872., 70.],
-                [x(58.), 894., 70.],
-            );
-            self.rod(STEEL, 7., [x(12.), 866., 64.], [x(12.), 913., 64.]);
-            self.rod(AMBER, 5., [x(12.), 912., 64.], [x(12.), 917., 64.]);
-            self.rod(PAINT, 4., [x(4.), 905., 72.], [x(31.), 921., 72.]);
-        }
-        self.slab(
-            IVORY,
-            58.,
-            17.,
-            &[
-                [87., 792.],
-                [100., 837.],
-                [96., 910.],
-                [78., 910.],
-                [74., 837.],
-            ],
-        );
-        self.rod(BLACK, 8., [87., 825., 75.], [87., 856., 75.]);
-        self.rod(LENS, 6., [87., 826., 78.], [87., 853., 78.]);
-        self.rod(IVORY, 2., [84., 830., 83.], [84., 847., 83.]);
-        self.rod(PAINT, 4., [87., 880., 75.], [87., 917., 100.]);
-        self.bridge();
-    }
     fn bridge(&mut self) {
         // The load-bearing feet are on the shooter divider. Across
         // the lower loop use a suspended truss with 43 mm headroom.
@@ -123,12 +79,7 @@ impl Kit {
         for y in [775., 1035.] {
             // The flange mounts to the divider instead of projecting
             // into the shooter. The black gasket grounds the chrome foot.
-            self.rod(BLACK, 10., [466., y, 0.2], [466., y, 2.]);
-            self.rod(STEEL, 9., [466., y, 2.], [466., y, 5.]);
-            self.rod(PAINT, 7., [466., y, 5.], [466., y, 9.]);
-            self.rod(STEEL, 8., [466., y, 54.], [466., y, 63.]);
-            self.rod(STEEL, 5., [466., y, 0.], [466., y, 64.]);
-            self.rod(PAINT, 6., [466., y, 37.], [466., y, 52.]);
+            self.pillar(y);
             let start = if y < 800. { 251. } else { 271. };
             self.block(
                 BLACK,
@@ -143,9 +94,29 @@ impl Kit {
             self.rod(STEEL, 2., [start, y - 4., 62.], [466., y - 4., 62.]);
             for i in 0..6 {
                 let x = start + 12. + i as f32 * 32.;
-                self.stud(x, y, 65.);
-                self.rod(STEEL, 2., [x, y, 52.], [x + 14., y, 45.]);
-                self.rod(STEEL, 2., [x + 14., y, 45.], [x + 28., y, 52.]);
+                self.socket(x, y, 65.);
+                // Continuous folded steel web. Every valley is at least
+                // 43 mm above the lower orbit and both ends enter the beam.
+                for (a, b) in [(x - 2., x + 14.), (x + 30., x + 14.)] {
+                    self.face(
+                        STEEL,
+                        &[
+                            [a, y - 1., 53.5],
+                            [b, y - 1., 43.],
+                            [b, y - 1., 47.],
+                            [a, y - 1., 57.5],
+                        ],
+                    );
+                    self.face(
+                        STEEL,
+                        &[
+                            [a, y - 1., 53.5],
+                            [b, y - 1., 43.],
+                            [b, y + 1., 43.],
+                            [a, y + 1., 53.5],
+                        ],
+                    );
+                }
             }
         }
         // An opaque printed landing strip leaves the clear wing panels
@@ -166,22 +137,22 @@ impl Kit {
         self.block(PAINT, [466., 774., 33.], [13., 16., 8.]);
         for x in [253., 461.] {
             self.block(BLACK, [x, 767., 53.], [11., 12., 11.]);
-            self.stud(x, 767., 64.);
+            self.socket(x, 767., 64.);
         }
         for i in 0..9 {
             let x = 262. + i as f32 * 23.;
-            self.block(AMBER, [x, 776., 65.1], [10., 6., 0.6]);
+            self.ink(AMBER, x, 776., 65.4, 10., 6.);
         }
         // Runway centreline, interrupted at the bridge and upper bat.
         for i in 0..7 {
             let y = 803. + i as f32 * 27.;
-            self.block(IVORY, [326., y, 65.3], [3., 14., 0.45]);
+            self.ink(IVORY, 326., y, 65.75, 3., 14.);
             for x in [286., 366.] {
-                self.block(LENS, [x, y, 65.3], [4., 7., 0.45]);
+                self.ink(LENS, x, y, 65.75, 4., 7.);
             }
         }
         for i in -2..=2 {
-            self.block(IVORY, [326. + i as f32 * 12., 1004., 65.3], [7., 18., 0.45]);
+            self.ink(IVORY, 326. + i as f32 * 12., 1004., 65.75, 7., 18.);
         }
         for x in [195., 250.] {
             self.rod(STEEL, 2., [x, 910., 59.], [x, 997., 59.]);

@@ -62,6 +62,17 @@ fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(p - (a + ab * t));
 }
 
+// HDR alpha stores a positive depth or an exact per-ball tag. Untagged
+// mixed samples and tags without a valid projection block the trail.
+fn receiver_depth(alpha: f32) -> f32 {
+    let index = -128.0 - alpha;
+    if (index >= 0.0 && index < f32(MAX_BLUR_BALLS)) {
+        let b = post.balls[u32(index)];
+        if (b.disp.z == alpha) { return b.center_radius.w; }
+    }
+    return alpha;
+}
+
 // Background behind a ball disc at `p`: the image where the line through
 // `p` along `dir` leaves the disc, averaged over both exits.
 fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>, depth: f32) -> vec3<f32> {
@@ -80,9 +91,11 @@ fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>, depth: f32) ->
     if (depth > 0.0) {
         // Never spread an occluder's colour onto the visible half of a
         // ball. With both exits blocked keep this fragment sharp.
-        if (a.a <= depth && b.a <= depth) { return load_a(vec2<i32>(floor(p))); }
-        if (a.a <= depth) { return b.rgb; }
-        if (b.a <= depth) { return a.rgb; }
+        let a_blocked = receiver_depth(a.a) <= depth;
+        let b_blocked = receiver_depth(b.a) <= depth;
+        if (a_blocked && b_blocked) { return load_a(vec2<i32>(floor(p))); }
+        if (a_blocked) { return b.rgb; }
+        if (b_blocked) { return a.rgb; }
     }
     return 0.5 * (a.rgb + b.rgb);
 }
@@ -123,7 +136,7 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         // rail, a closer ball, or a mixed silhouette sample.
         let tag = ball.disp.z;
         if (tag != 0.0 && scene.a != tag &&
-            (scene.a <= ball.center_radius.w || distance(p, c) <= r)) {
+            (receiver_depth(scene.a) <= ball.center_radius.w || distance(p, c) <= r)) {
             continue;
         }
         hits[n] = k;
@@ -332,21 +345,33 @@ fn srgb_encode(x: vec3<f32>) -> vec3<f32> {
     return select(hi, lo, c <= vec3<f32>(0.0031308));
 }
 
+// When the output size changes, combine bloom and scene in the same
+// grid before filtering. Otherwise the halo stays at the input position.
+fn scattered(p: vec2<i32>, scene: vec3<f32>) -> vec3<f32> {
+    let k = clamp(post.bloom.w, 0.0, 1.0);
+    return clean(scene - k * bloom_bright(scene) + k * upsample_b(p));
+}
+
 // tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
 @fragment
 fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let p = vec2<i32>(floor(frag.xy));
-    var scene = load_a(p);
-    // Low disables bloom and shades at half resolution. Filter the
-    // linear scene at output pixel centres before tone mapping.
+    var c = load_a(p);
     if (post.image.z > 0.0) {
-        scene = textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb;
-    }
-    var c = scene;
-    if (post.flags.w > 0.5) {
-        let k = clamp(post.bloom.w, 0.0, 1.0);
-        let bloom = upsample_b(p);
-        c = clean(scene - k * bloom_bright(scene) + k * bloom);
+        let uv = frag.xy * post.image.zw;
+        if (post.flags.w > 0.5) {
+            let q = clamp(uv * post.image.xy - vec2<f32>(0.5), vec2<f32>(0.0), post.image.xy - vec2<f32>(1.0));
+            let lo = vec2<i32>(floor(q));
+            let hi = vec2<i32>(ceil(q));
+            let f = fract(q);
+            let a = mix(scattered(lo, load_a(lo)), scattered(vec2<i32>(hi.x, lo.y), load_a(vec2<i32>(hi.x, lo.y))), f.x);
+            let b = mix(scattered(vec2<i32>(lo.x, hi.y), load_a(vec2<i32>(lo.x, hi.y))), scattered(hi, load_a(hi)), f.x);
+            c = mix(a, b, f.y);
+        } else {
+            c = textureSampleLevel(tex_a, lin, uv, 0.0).rgb;
+        }
+    } else if (post.flags.w > 0.5) {
+        c = scattered(p, c);
     }
     if (post.flags.z > 0.5) {
         return vec4<f32>(c, 1.0);

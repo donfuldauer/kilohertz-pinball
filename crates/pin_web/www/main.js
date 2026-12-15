@@ -212,7 +212,7 @@ function load(data){
     pad.title=hasBats?label:'Tap to move the cabinet '+side+' without flippers';
   }
   bundle=data;
-  if(data.id)config.table=data.id;
+  if(data.id && data.id!=='greybox')config.table=data.id;
   active=false;
   fault=false;
   warned=false;

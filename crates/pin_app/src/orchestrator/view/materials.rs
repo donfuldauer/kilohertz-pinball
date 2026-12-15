@@ -247,6 +247,44 @@ pub(super) fn key_lights(min: [f32; 3], max: [f32; 3]) -> Vec<PointLight> {
         .collect()
 }
 
+// Cabinet studio, in room coordinates. Keep the ceiling key on the player’s side:
+// the horizontal reflection goes towards the backbox, out of the player’s
+// sight line. Aim along the cabinet to keep the lateral shadow within
+// the footprint of the machine when seen from the front.
+pub(super) const STUDIO_DIRECTION: [f32; 3] = [0.035, 0.68, -1.0];
+pub(super) const STUDIO_COLOR: [f32; 3] = [1.0, 0.91, 0.79];
+pub(super) const STUDIO_IRRADIANCE: f32 = 2.05;
+
+// The cool sky is deliberately darker than the horizon band. Warm floor
+// bounce keeps the underside of the cabinet and the legs legible.
+pub(super) const STUDIO_AMBIENT: Environment = Environment {
+    sky: [0.064, 0.080, 0.12],
+    horizon: [0.36, 0.42, 0.54],
+    ground: [0.108, 0.075, 0.055],
+};
+
+/// Keep the four broad fills outside the glass. Stagger the warm and cool
+/// pairs in height so grazing reflections pick up rounded edges without
+/// flattening the shadows from the overhead key.
+pub(super) fn place_studio_fills(lights: &mut [PointLight], center: [f32; 3]) {
+    let warm = [1.0, 0.77, 0.55];
+    let cool = [0.53, 0.76, 1.0];
+    let fills = [
+        (-0.83, 0.63, warm, 0.84),
+        (0.81, 0.34, cool, 0.42),
+        (-0.77, 0.36, warm, 0.59),
+        (0.86, 0.68, cool, 0.54),
+    ];
+    for (light, (x, z, color, intensity)) in lights.iter_mut().zip(fills) {
+        *light = PointLight::new(
+            [center[0] + x, light.position[1], center[2] + z],
+            color,
+            intensity,
+            1.48,
+        );
+    }
+}
+
 /// Room-frame position of the room's key light (m): 2.5 m above the floor,
 /// between the player and the playfield's front edge.
 pub const ROOM_KEY_LIGHT_POSITION: [f32; 3] = [0.0, -0.6, 2.5];
@@ -507,6 +545,22 @@ impl LampLighting {
         &mut self,
         (min, max): ([f32; 2], [f32; 2]),
         room_from_table: &Mat4,
+        socket: impl FnMut([f32; 3], f32),
+    ) {
+        self.install_rails((min, max), room_from_table, false, socket);
+    }
+
+    /// Early cabinets retain their original warm, indirect GI behind the
+    /// wooden side mouldings without exposed LEDs.
+    pub(super) fn incandescent_rails(&mut self, plan: ([f32; 2], [f32; 2]), model: &Mat4) {
+        self.install_rails(plan, model, true, |_, _| {});
+    }
+
+    fn install_rails(
+        &mut self,
+        (min, max): ([f32; 2], [f32; 2]),
+        room_from_table: &Mat4,
+        incandescent: bool,
         mut socket: impl FnMut([f32; 3], f32),
     ) {
         self.rails.clear();
@@ -516,37 +570,45 @@ impl LampLighting {
         if width < 0.15 || length < 0.70 {
             return;
         }
-        let warm = [1.0, 0.22, 0.045];
-        let ice = [0.06, 0.47, 1.0];
-        let pearl = [0.80, 0.92, 1.0];
-        for (y, left, right) in [
-            (0.175, ice, warm),
-            (0.295, warm, ice),
-            (0.495, ice, warm),
-            (0.705, warm, ice),
-            (0.90, ice, warm),
-            (0.97, pearl, pearl),
-        ] {
-            for (x, color, inward) in [(min[0], left, 1.), (max[0], right, -1.)] {
-                let pos = [x + 0.013 * inward, min[1] + y * length, 0.054];
+        let warm = [1.0, 0.31, 0.088];
+        let ice = [0.085, 0.49, 1.0];
+        let pearl = [0.83, 0.88, 1.0];
+        // Offset the sockets down each side. Overlapping pools follow the
+        // slings, orbits and rear return rather than evenly spaced pairs.
+        // (fraction along the rail, height, colour, intensity at one metre)
+        let left = [
+            (0.177, 0.048, ice, 0.012),
+            (0.259, 0.054, warm, 0.005),
+            (0.468, 0.058, warm, 0.021),
+            (0.633, 0.052, pearl, 0.005),
+            (0.791, 0.046, ice, 0.018),
+            (0.949, 0.054, pearl, 0.009),
+        ];
+        let right = [
+            (0.197, 0.054, warm, 0.014),
+            (0.342, 0.047, warm, 0.006),
+            (0.426, 0.053, ice, 0.019),
+            (0.654, 0.058, ice, 0.012),
+            (0.838, 0.053, warm, 0.007),
+            (0.931, 0.048, pearl, 0.018),
+        ];
+        let indirect = [0.175, 0.295, 0.495, 0.705, 0.90, 0.97];
+        for ((l, r), y) in left.into_iter().zip(right).zip(indirect) {
+            for (x, inward, socket_light) in [(min[0], 1., l), (max[0], -1., r)] {
+                let (along, height, color, intensity) = if incandescent {
+                    (y, 0.054, [1.0, 0.54, 0.22], 0.009)
+                } else {
+                    socket_light
+                };
+                let pos = [x + 0.013 * inward, min[1] + along * length, height];
                 socket(pos, inward);
                 self.rails.push(PointLight::new(
                     transform_point(room_from_table, pos),
                     color,
-                    0.018,
-                    0.275,
+                    intensity,
+                    if incandescent { 0.275 } else { 0.34 },
                 ));
             }
-        }
-    }
-
-    /// In early cabinets the lamps sit behind the wooden side
-    /// mouldings. Warm, indirect spill follows GI without exposed LEDs.
-    pub(super) fn incandescent_rails(&mut self, plan: ([f32; 2], [f32; 2]), model: &Mat4) {
-        self.fit_rails(plan, model, |_, _| {});
-        for light in &mut self.rails {
-            light.color = [1.0, 0.54, 0.22];
-            light.intensity = 0.009;
         }
     }
 
@@ -660,6 +722,30 @@ mod tests {
         for light in lights.rails {
             let [red, green, blue] = light.color;
             assert!(red > green && green > blue && blue > 0. && light.intensity > 0.);
+        }
+    }
+
+    #[test]
+    fn req_vis_004_rail_pools_overlap_while_lenses_clear_on_short_tables() {
+        let mut lamps = LampLighting::new(&[], &IDENTITY);
+        for length in [0.70, 1.07, 1.20] {
+            let mut lenses = Vec::new();
+            let plan = ([0., 0.], [0.514, length]);
+            lamps.fit_rails(plan, &IDENTITY, |pos, _| lenses.push(pos));
+            assert_eq!(lenses.len(), 12);
+            for (light, pos) in lamps.rails.iter().zip(&lenses) {
+                assert_eq!(light.position, *pos);
+                assert!(pos[1] >= 0.021 && pos[1] + 0.021 <= length);
+            }
+            for row in lamps.rails.windows(3) {
+                let gap = row[2].position[1] - row[0].position[1];
+                assert!(gap > 0.042 && gap < row[0].range + row[2].range);
+            }
+            lamps.incandescent_rails(plan, &IDENTITY);
+            for pair in lamps.rails.chunks_exact(2) {
+                assert_eq!(pair[0].position[1], pair[1].position[1]);
+                assert_eq!((pair[0].range, pair[0].intensity), (0.275, 0.009));
+            }
         }
     }
 

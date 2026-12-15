@@ -1997,6 +1997,7 @@ name = "pin_assetgen"
 version = "0.1.0"
 dependencies = [
  "crc32fast",
+ "epaint_default_fonts",
  "flate2",
  "hound",
  "image",
@@ -2006,6 +2007,7 @@ dependencies = [
  "pin_core",
  "proptest",
  "serde",
+ "skrifa",
  "toml",
 ]
 
@@ -3304,8 +3306,6 @@ dependencies = [
 [[package]]
 name = "wasmi_core"
 version = "2.0.3"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "c19f6f7fcf32b9e12cebc8fec606fefac71af3d386bae1472e35d620b5471754"
 dependencies = [
  "libm",
 ]

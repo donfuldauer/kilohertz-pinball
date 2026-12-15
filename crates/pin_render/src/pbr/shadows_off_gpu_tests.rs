@@ -56,6 +56,42 @@ const BASE_FORWARD: &str = concat!(
     include_str!("shaders/fixtures/forward_556aad6.wgsl")
 );
 
+// The frozen shader predates WebGL. Keep its shading equations intact,
+// replacing only the two storage lookups with a full list in draw order.
+fn baseline(storage_slots: u32) -> std::borrow::Cow<'static, str> {
+    if storage_slots >= 2 {
+        return BASE_FORWARD.into();
+    }
+    BASE_FORWARD
+        .replace(
+            "@group(0) @binding(2) var<storage, read> cluster_ranges: array<vec2<u32>>;",
+            "",
+        )
+        .replace(
+            "@group(0) @binding(3) var<storage, read> cluster_indices: array<u32>;",
+            "",
+        )
+        .replace("cluster_ranges[ci]", "vec2<u32>(0u, frame.cluster_dims.w)")
+        .replace("cluster_indices[range.x + k]", "k")
+        .into()
+}
+
+#[test]
+fn review497_baseline_shader_matches_storage_budget() {
+    assert_eq!(baseline(2), BASE_FORWARD);
+    for slots in [0, 1] {
+        let source = baseline(slots);
+        assert!(!source.contains("var<storage"));
+        let m = naga::front::wgsl::parse_str(&source).unwrap();
+        naga::valid::Validator::new(
+            naga::valid::ValidationFlags::all(),
+            naga::valid::Capabilities::empty(),
+        )
+        .validate(&m)
+        .unwrap();
+    }
+}
+
 /// Pinned digests of [`render_scenes`] (untextured, untextured with 4x
 /// MSAA, textured, reflected) keyed by the exact adapter name.
 fn pinned_digests(adapter: &str) -> Option<[u64; 4]> {
@@ -522,7 +558,8 @@ fn req_vis_004_shadows_off_is_byte_identical_to_base() {
     // every scene first, then the assertions.
     let info = ctx.adapter_info();
     let oracle = oracle_for(info.backend);
-    let mut base_renderer = PbrRenderer::with_forward_source(ctx, W, H, BASE_FORWARD).unwrap();
+    let source = baseline(ctx.device().limits().max_storage_buffers_per_shader_stage);
+    let mut base_renderer = PbrRenderer::with_forward_source(ctx, W, H, &source).unwrap();
     let base_shader = render_scenes(ctx, &mut base_renderer);
     let diffs: Vec<ImageDiff> = base
         .iter()

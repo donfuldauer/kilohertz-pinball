@@ -29,6 +29,12 @@ test('REQ-WEB-008 player paths and unrecognised storage values are ignored',()=>
   assert.equal(preferences(()=>{throw Error('private browsing');},{},true).quality,0);
 });
 
+test('A diagnostic session never becomes the default game',()=>{
+  const load=table=>preferences(()=>({getItem:()=>JSON.stringify({table})}),{},false);
+  assert.equal(load('greybox').table,'apex_circuit');
+  assert.equal(load('sky_deck').table,'sky_deck');
+});
+
 test('Automatic zooms during landscape play and honours every saved preset',()=>{
   const load=object=>preferences(()=>({getItem:()=>JSON.stringify(object)}),{},false);
   const first=load(null);

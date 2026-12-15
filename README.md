@@ -2,7 +2,7 @@
 
 A cross-platform pinball simulation engine for Windows, Linux, macOS and local browsers, written in Rust. The name comes from its 1,000 Hz fixed-timestep simulation loop.
 
-**Status:** the v5 build (Waves 0 to 9: subphases 0.1 to 7.2, Gates A1 and A2, the three production tables and the release pipeline) is implemented and merged. The owner's first final-acceptance session found the play experience not yet acceptable; that work is the plan's current milestone, [M1 — Play experience (#79)](https://github.com/donfuldauer/kilohertz-pinball/issues/79). See [Implemented](#implemented) and [Plan and open work](#plan-and-open-work).
+The desktop and [browser](#browser-version) builds include eight playable games and the Grey Box test table. [Author your own table](docs/AUTHORING.md) or start with one of the included designs. For the original v5 build and subsequent play testing, see [Implemented](#implemented) and [Plan and open work](#plan-and-open-work).
 
 ## Overview
 
@@ -26,13 +26,15 @@ The engine is specified in [`docs/SPEC.md`](docs/SPEC.md) (formerly `docs/PLAN.m
 | `crates/pin_script` | Lua 5.4 backend with sandbox, budgets and hot reload (`lua`); `wasmtime` backend with fuel metering (`wasm`); `pin_guest_sdk` for Rust-authored Wasm rules (`guest-sdk`). |
 | `crates/pin_assets` | Bundle VFS, zip hardening, glTF loader, `table.toml` / `backglass.toml` validation and guide lints. |
 | `crates/pin_tablegen` | Procedural table generator (`layout.toml` to `playfield.glb`), clearance validation, backbox generator. Has a `pin_tablegen` binary. |
-| `crates/pin_assetgen` | Code-generated, licence-clean placeholder sounds, fonts and art. Has a `pin_assetgen` binary. |
+| `crates/pin_assetgen` | Generates playfield and cabinet art, apron prints, bitmap fonts, sound effects, music and optional score-display clips. |
 | `crates/pin_sim` | Headless deterministic `Simulation`, tick order, command application, record/replay, state hash, autoplay bot and soak harness. Has a `pin_sim` binary. |
 | `crates/pin_render` | Display topology, `wgpu` context and layer compositor, debug renderer, PBR, reflection probes, HDR post, ray-query reflections, backglass and score displays, backbox renderer, UI overlay. Feature `gpu-tests` enables adapter-dependent tests. |
 | `crates/pin_audio` | Three-bus mixer with decoding and SDL output (`mixer`), SSF channel mixer (`ssf`), UDP telemetry (`telemetry`). Feature `sdl` (default) enables the SDL output stream. |
-| `crates/pin_app` | The application binary: SDL platform shell, thread orchestrator, menu UI, DOF launcher, latency profiler (stub until Subphase 7.1). Feature `gpu-tests` enables window and GPU tests. |
+| `crates/pin_app` | The application binary: SDL platform shell, thread orchestrator, menu UI, DOF launcher, latency profiler. Feature `gpu-tests` enables window and GPU tests. |
 | `contracts/` | [`CHANGE_REQUESTS.md`](contracts/CHANGE_REQUESTS.md): queue for changes to `pin_core` contracts. |
 | `spikes/` | Subphase 0.1 dependency probes (separate workspace; wgpu, SDL3, mlua, wasmtime, parry3d). |
+| `tables/apex_circuit/`, `tables/sky_deck/`, `tables/feature_lab/` | The original three reference games for Gate A2. |
+| `tables/generations/` | Four period games and Deep Current, with its playable lower deck. |
 | `tables/greybox/` | Milestone M1 grey-box table: `table.toml`, `layout.toml`, `rules.lua`, backglass and display scenes, `build.sh` to assemble a bundle. See [`tables/greybox/README.md`](tables/greybox/README.md). |
 | `tests/spec_ci/` | Standalone crate that checks `.github/workflows/*.yml` conform to the CI spec and guards the proptest workaround. |
 | `tools/dof_bridge/` | Windows-only .NET 8 companion that turns UDP telemetry into DirectOutput Framework updates. |
@@ -89,11 +91,27 @@ With a release archive, extract `kilohertz-web-<version>.zip` and run
 `node serve.cjs dist 8790` in the extracted directory on any OS with Node 22.
 Open [the local player](http://127.0.0.1:8790/) and press **Start game**.
 Use **Shift** on either side to flip, **Space** to launch, **V/B** to switch
-camera and **M** for the quick menu. The main menu offers Apex Circuit,
-Sky Deck, Feature Lab, display settings and **Load bundle**. You can also
-drop a local [custom table](docs/AUTHORING.md) onto the page. Pick a ZIP
-bundle up to 32 MiB. Only settings and the last built-in table selection
-persist on the device.
+camera, **A** for Action and **M** for the menu. Choose among eight games.
+
+| Table | What to try |
+| --- | --- |
+| Penny Fair | Steer the plunge through a pre-flipper pin field with a nudge. |
+| Bell Garden | Use the short bats and listen for chimes as the score reels turn. |
+| Solar Relay | Clear the drop bank and watch the score change on the seven-segment display. |
+| Night Post | Follow the delivery route on the alphanumeric display. |
+| Apex Circuit | Make a skill shot and watch the dot-matrix display. |
+| Sky Deck | Press Action to open the bridge, then shoot the left ramp to the upper flipper. |
+| Feature Lab | Play the vertical game in the backbox. |
+| Deep Current | Open the dive gate with Action and play the lower field through the window. |
+
+Together the games cover six generations, from a pin field without bats to
+a modern LCD machine. The eight games include both Lua and Wasm rules.
+For a stripped-down Lua fixture, open **Diagnostics → Grey Box** in the browser
+menu or start the desktop player with `--table tables/greybox.pinbundle` from
+the installation folder. To play a
+[custom table](docs/AUTHORING.md#bundles), choose **Load bundle** or drop one
+`.pinbundle` or ZIP file onto the page. The browser accepts up to 32 MiB per
+archive. Only settings and the last built-in table selection persist on the device.
 
 To build from source, use Linux x86_64 (including WSL2 on Windows) or
 macOS 15+ on Apple silicon or Intel. Install rustup, Python 3, curl, Node
@@ -111,9 +129,16 @@ node scripts/web/serve.cjs target/web/dist 8790
 The first script verifies pinned downloads against [tools.lock](scripts/web/tools.lock)
 and installs the WASI SDK, Binaryen, wasm-bindgen CLI and wasm-tools in
 `target/web-tools`. Use `--node` to fetch Node too. Rebuild with the final
-two commands. The build produces both browser modules, three bundles and
+two commands. The build produces both browser modules, nine table bundles and
 `SHA256SUMS`. Use the supplied server so WebAssembly gets the right MIME
 type and security policy.
+
+For reproducible sizes, use `sh scripts/web/build_web.sh --dry-run` to
+inspect the Cargo commands. The WebGL2 build uses `opt-level="s"` only for
+`wast`, which parses text-format WebAssembly rules at load time. Simulation,
+rendering, audio and rules execution keep the standard release settings.
+The same module checks enforce the 3 MiB WebGL2 and 2.5 MiB WebGPU Brotli
+limits on every build.
 
 The player tries WebGPU first on Chrome/Edge 113+, Firefox 141+ on Windows
 or 145+ on macOS, Safari/iOS 26+, and Chrome 121+ on Android 12+. The WebGL2

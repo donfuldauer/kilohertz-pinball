@@ -175,9 +175,31 @@ impl Band {
                 [(wave(f * t) + 0.32 * wave(2. * f * t)) * env * 0.44; 2]
             }
             "sfx_reel" => {
-                let hit = (pos % 2280) as f32 / 2280.;
-                let pulse = (1. - hit) * (1. - hit);
-                [pulse * (0.31 * wave(t * 174.) + 0.19 * wave(t * 760.) + 0.35 * hiss) * pulse; 2]
+                // One electromechanical step per scoring pulse. The pull,
+                // pawl seating and spring return excite the same wooden box
+                // at different strengths. Keep enough quiet tail for the
+                // award chimes, even when several scores arrive in a row.
+                let mut out = 0.;
+                for (at, force, pitch) in [
+                    (0.003, 0.94, 1.0),
+                    (0.016, 0.61, 1.16),
+                    (0.049, 0.73, 0.93),
+                    (0.055, 0.28, 1.31),
+                ] {
+                    let age = t - at;
+                    if age < 0. {
+                        break;
+                    }
+                    let phase = pitch * age;
+                    let pawl =
+                        0.54 * hiss + 0.27 * wave(2216. * phase) + 0.19 * wave(3694. * phase);
+                    let case = 0.31 * wave(294. * phase)
+                        + 0.18 * wave(647. * phase)
+                        + 0.14 * wave(1001. * phase);
+                    out +=
+                        force * (pawl * libm::expf(-550. * age) + case * libm::expf(-125. * age));
+                }
+                [out; 2]
             }
             "sfx_pass" => {
                 let phase = match show {

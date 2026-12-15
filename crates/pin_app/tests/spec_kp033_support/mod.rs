@@ -28,7 +28,7 @@ use pin_app::orchestrator::{
     MachineFrame, TableRenderOptions, TableRenderer, TableVisuals, ValidatedTable, load_checked,
     validate_table,
 };
-use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_core::schema::cabinet::CabinetGeometry;
 use pin_core::schema::table::TableManifest;
 use pin_core::snapshot::FrameStateSnapshot;
@@ -99,7 +99,7 @@ pub fn build_greybox_bundle(out_dir: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir.

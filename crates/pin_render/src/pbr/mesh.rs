@@ -211,7 +211,7 @@ pub fn generate_tangents(
         let (du1, dv1) = (uv[1][0] - uv[0][0], uv[1][1] - uv[0][1]);
         let (du2, dv2) = (uv[2][0] - uv[0][0], uv[2][1] - uv[0][1]);
         let det = du1 * dv2 - du2 * dv1;
-        if !det.is_finite() || det == 0.0 {
+        if !det.is_finite() || det == 0.0 || unit3(cross3(e1, e2)).is_none() {
             continue;
         }
         // ∂P/∂u = (e1 dv2 − e2 dv1) / det and ∂P/∂v = (e2 du1 − e1 du2) /
@@ -247,7 +247,9 @@ pub fn generate_tangents(
         .iter()
         .zip(tan.iter().zip(&bit))
         .map(|(&n, (&t, &b))| {
-            let n = unit3(d3(n)).unwrap_or([0.0, 0.0, 1.0]);
+            let Some(n) = unit3(d3(n)) else {
+                return [1., 0., 0., 1.];
+            };
             let ortho = sub3(t, scale3(n, dot3(n, t)));
             let t_len = dot3(t, t).sqrt();
             let o_len = dot3(ortho, ortho).sqrt();
@@ -273,6 +275,25 @@ pub fn generate_tangents(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn review497_invalid_normal_or_flat_triangle_ignores_uv_direction() {
+        let uv = [[0., 0.], [1., 0.], [0., 1.]];
+        let n = [0., 0., 1.];
+        let fallback = [1., 0., 0., 1.];
+        let tri = [[0.; 3], [0., 1., 0.], [-1., 0., 0.]];
+        for bad in [[0.; 3], [0., f32::NAN, 0.]] {
+            let t = generate_tangents(&tri, &[bad, n, n], &uv, &[0, 1, 2]).unwrap();
+            assert_eq!(t[0], fallback);
+            assert_eq!(t[1], [0., 1., 0., 1.]);
+        }
+        let line = [[0.; 3], [0., 1., 0.], [0., 2., 0.]];
+        assert_eq!(
+            generate_tangents(&line, &[n; 3], &uv, &[0, 1, 2]).unwrap(),
+            [fallback; 3]
+        );
+    }
+
     use super::*;
 
     fn tri_normal(m: &MeshGeometry, t: &[u32]) -> [f32; 3] {

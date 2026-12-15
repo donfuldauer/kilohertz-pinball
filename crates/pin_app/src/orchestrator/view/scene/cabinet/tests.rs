@@ -750,3 +750,386 @@ fn studio_steel_legs_are_grounded_and_framed_in_full_machine() {
         assert!(super::super::legs::finish(custom, &g).is_none());
     }
 }
+
+/// Project the actual added triangles onto both front openings. The added
+/// leading edges must leave the full aperture, including its outer pixels,
+/// clear head-on and from a raised, off-centre player position.
+fn openings_clear(g: &CabinetGeometry, tri: [[f32; 3]; 3]) {
+    let b = &g.backbox;
+    let z = g.floor_height_mm(0., b.front_y.into(), b.bottom_z.into()) as f32;
+    let o = &b.translite_opening;
+    let d = &b.score_display;
+    for (width, low, high) in [
+        (o.width, o.bottom, o.bottom + o.height),
+        (
+            d.width,
+            d.centre_v - d.height * 0.5,
+            d.centre_v + d.height * 0.5,
+        ),
+    ] {
+        for (side, up) in [(0., 0.), (-0.3, 0.5), (0.3, 0.5)] {
+            let projected = tri.map(|[x, y, h]| {
+                let depth = (b.front_y - y * 1000.).max(0.);
+                [x * 1000. - side * depth, h * 1000. - z - up * depth]
+            });
+            assert!(
+                projected.iter().all(|p| p[0] <= -width * 0.5)
+                    || projected.iter().all(|p| p[0] >= width * 0.5)
+                    || projected.iter().all(|p| p[1] <= low)
+                    || projected.iter().all(|p| p[1] >= high),
+                "trim crosses the {width} mm opening: {projected:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn stock_fittings_have_outward_faces_and_leave_live_displays_clear() {
+    use super::super::{cross, normalize, sub};
+    for id in preset_ids() {
+        let mut g = preset(id);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let mut added = 0;
+        let mut batches = 0;
+        for m in &meshes {
+            let Some(detail) = fittings::fit(m, &g) else {
+                continue;
+            };
+            assert_eq!(detail.model, m.model);
+            assert_eq!(detail.name, m.name);
+            assert_eq!(detail.positions.len(), detail.normals.len());
+            assert!(detail.uvs.is_empty() || detail.uvs.len() == detail.positions.len());
+            if m.name == "cabinet.backbox.translite" {
+                batches += 1;
+                assert_eq!(m.uvs, detail.uvs);
+                assert_eq!(m.indices, detail.indices);
+                let front = detail
+                    .positions
+                    .iter()
+                    .map(|p| p[1] * 1000.)
+                    .fold(f32::INFINITY, f32::min);
+                assert!((front - g.backbox.front_y - 3.).abs() < 0.001);
+                continue;
+            }
+            // The solid turned rod replaces the old GLB rather than
+            // sitting over it. Exercise every triangle of that replacement.
+            let extra = if m.name == "cabinet.plunger.rod" {
+                &detail.indices[..]
+            } else {
+                &detail.indices[m.indices.len()..]
+            };
+            assert!(!extra.is_empty() && extra.len() % 3 == 0);
+            batches += 1;
+            added += extra.len() / 3;
+            for f in extra.chunks_exact(3) {
+                let pts = [f[0], f[1], f[2]].map(|i| detail.positions[i as usize]);
+                let [a, b, c] = pts;
+                let n = cross(sub(b, a), sub(c, a));
+                assert!(n.iter().any(|v| v.abs() > 1e-12));
+                let n = normalize(n);
+                let flat = f
+                    .iter()
+                    .all(|&i| detail.normals[i as usize] == detail.normals[f[0] as usize]);
+                for &i in f {
+                    let v = detail.normals[i as usize];
+                    assert!((v.iter().map(|x| x * x).sum::<f32>() - 1.).abs() < 1e-5);
+                    let agreement = n[0] * v[0] + n[1] * v[1] + n[2] * v[2];
+                    if flat {
+                        assert!(agreement > 0.999, "{id} {} {pts:?} {agreement}", m.name);
+                    } else {
+                        // Interpolated lathe normals: a 41.4° maximum
+                        // profile turn is bisected at the shared ring.
+                        // Include half a 16-sided segment (11.25°) in yaw.
+                        assert!(agreement > 0.91, "{id} {} {pts:?} {agreement}", m.name);
+                    }
+                }
+                openings_clear(&g, pts.map(|p| transform_point(&m.model, p)));
+            }
+        }
+        assert_eq!(batches, 9);
+        eprintln!("{id}: {added} extra stock cabinet triangles");
+        assert!(added < 12_000);
+        g.backbox.front_y -= 1.;
+        assert!(meshes.iter().all(|m| fittings::fit(m, &g).is_none()));
+    }
+}
+
+#[test]
+fn stock_action_button_faces_up_and_presses_down_on_every_bar() {
+    use super::super::transform_dir;
+    use crate::orchestrator::view::{CameraPreset, CameraRig};
+    use pin_render::pbr::math::mul;
+    for id in preset_ids() {
+        let mut g = preset(id);
+        let mut meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let mount = action_mount(true, &meshes, Some(&g)).unwrap();
+        assert!(action_mount(false, &meshes, Some(&g)).is_none());
+        let rest = CabinetMotion::default();
+        let pressed = CabinetMotion {
+            action: true,
+            ..rest
+        };
+        let mut checked = 0;
+        for m in &meshes {
+            let (model, part, axis) = node_mount(m, Some(&mount));
+            let original = node_mount(m, None);
+            if part != CabinetPart::ActionButton {
+                assert_eq!((model, part, axis), original);
+                assert_eq!(pressed.offset_m(part), 0.);
+                continue;
+            }
+            checked += 1;
+            assert_eq!(original.2, [0., 1., 0.]);
+            assert_eq!(axis, [0., 0., -1.]);
+            let center = transform_point(model, [0.; 3]);
+            assert_eq!(center[0], 0.);
+            assert!((center[1] * 2000. - g.body.lockdown_bar.depth).abs() < 0.001);
+            assert!((center[2] * 1000. - g.lockdown_bar_top_height_mm() as f32).abs() < 0.001);
+            let down = translated(model, axis, pressed.offset_m(part));
+            assert_eq!(pressed.emission(part), 1.);
+            assert_eq!(rest.emission(part), 0.);
+            assert_eq!(translated(model, axis, rest.offset_m(part)), *model);
+            let mut lens = m.clone();
+            action_lens(&mut lens);
+            assert_eq!(lens.material.base_color, m.material.base_color);
+            assert!(lens.material.clearcoat > 0. && lens.material.roughness < m.material.roughness);
+            let m = &lens;
+            let mut cap = 0;
+            for (&p, &normal) in m.positions.iter().zip(&m.normals) {
+                let up = transform_point(model, p);
+                let pushed = transform_point(&down, p);
+                assert_eq!(&up[..2], &pushed[..2]);
+                assert!((up[2] - pushed[2] - 0.004).abs() < 1e-6);
+                if transform_dir(model, normal)[2] > 0.999 && up[2] - center[2] > 0.015 {
+                    assert!((up[2] - center[2] - 0.016).abs() < 1e-6);
+                    cap += 1;
+                }
+            }
+            assert!(cap >= 16);
+            let frame = MachineFrame::from_table(
+                glass_plan(&g),
+                playfield_attitude(&g).pitch_deg() as f32,
+                &g,
+            );
+            for preset in [
+                CameraPreset::Standard,
+                CameraPreset::ClosePlayfield,
+                CameraPreset::LeftThreeQuarter,
+                CameraPreset::FullMachine,
+            ] {
+                let cam = CameraRig::static_camera(&frame, preset, 16. / 9.);
+                let vp = mul(&cam.view_proj(), &room_from_cabinet(&g));
+                for at in [model, &down] {
+                    let p = transform_point(at, [0., -0.016, 0.]);
+                    let clip =
+                        |r: usize| vp[0][r] * p[0] + vp[1][r] * p[1] + vp[2][r] * p[2] + vp[3][r];
+                    assert!(
+                        clip(0).abs().max(clip(1).abs()) < clip(3),
+                        "{id} {preset:?} center cropped"
+                    );
+                }
+            }
+        }
+        assert_eq!(checked, 1);
+        let mut rings = 0;
+        for m in &mut meshes {
+            let before = m.positions.len();
+            action_socket(m, &mount);
+            let added = &m.positions[before..];
+            if !added.is_empty() {
+                rings += 1;
+                for [x, y, z] in added {
+                    let radius = (x * x + (y - mount[3][1]).powi(2)).sqrt();
+                    assert!((0.0159..0.0251).contains(&radius));
+                    assert!(*z < mount[3][2] + 0.008);
+                }
+            }
+        }
+        assert_eq!(rings, 2);
+        g.controls.action_button[1] = 0.;
+        assert!(action_mount(true, &meshes, Some(&g)).is_none());
+        meshes.retain(|m| m.name != "cabinet.button.action");
+        assert!(action_mount(true, &meshes, Some(&preset(id))).is_none());
+    }
+}
+
+#[test]
+fn action_cap_led_follows_named_lamp_independent_of_motion() {
+    use crate::orchestrator::table::{ActionCap, ActionLed};
+    let g = preset("modern_standard");
+    let meshes = cabinet_meshes(
+        &generated(&g),
+        &g,
+        &no_files,
+        &mut Vec::new(),
+        &mut Vec::new(),
+    );
+    let button = meshes
+        .iter()
+        .find(|m| m.name == "cabinet.button.action")
+        .unwrap();
+    let opaque = ActionCap {
+        color: [255, 128, 0],
+        led: None,
+    };
+    let illuminated = ActionCap {
+        led: Some(ActionLed {
+            lamp: 5,
+            color: [0, 255, 0],
+            intensity: 3.,
+        }),
+        ..opaque
+    };
+    let mut snap = FrameStateSnapshot::default();
+    snap.lamps[4] = 1.;
+    for action in [None, Some(opaque), Some(illuminated)] {
+        let mut m = button.clone();
+        let mut warnings = Vec::new();
+        configure_action(true, std::slice::from_mut(&mut m), action, &mut warnings);
+        action_lens(&mut m);
+        assert!(warnings.is_empty());
+        if action.is_some() {
+            assert_eq!(m.material.base_color[0], 1.);
+            assert!((m.material.base_color[1] - 0.21586).abs() < 0.0001);
+            assert_eq!(m.material.base_color[2], 0.);
+        }
+        for pressed in [true, false] {
+            for (command, expected) in [
+                (0., 0.),
+                (0.25, 0.25),
+                (1., 1.),
+                (0., 0.),
+                (2., 1.),
+                (-1., 0.),
+                (f32::NAN, 0.),
+            ] {
+                snap.lamps[5] = command;
+                let mut mat = m.material;
+                let level = action_emission(&mut mat, m.lamp, &snap, pressed);
+                if action == Some(illuminated) {
+                    assert_eq!(mat.emissive, [0., 3. * expected, 0.]);
+                    assert_eq!(level, expected);
+                    assert_eq!(mat.lamp_emissive, 0.);
+                } else {
+                    assert_eq!(mat.emissive, [0.; 3]);
+                    let lit = pressed && action.is_none();
+                    assert_eq!(
+                        level * mat.lamp_emissive,
+                        if lit { LIT_BUTTON_EMISSIVE } else { 0. }
+                    );
+                }
+            }
+        }
+    }
+    let mut custom = button.clone();
+    let mut warnings = Vec::new();
+    configure_action(
+        false,
+        std::slice::from_mut(&mut custom),
+        Some(illuminated),
+        &mut warnings,
+    );
+    assert_eq!(custom.material, button.material);
+    assert_eq!(custom.lamp, None);
+    configure_action(true, &mut [], Some(illuminated), &mut warnings);
+    assert_eq!(warnings.len(), 2);
+}
+
+/// Normals must be radial at every sample, including the closing edge.
+/// The ledge normal is separate and parallel to the axis at the same point.
+#[test]
+fn req_view_005_stock_plunger_is_smooth_and_seated_at_full_pull() {
+    for id in preset_ids() {
+        let g = preset(id);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let m = meshes
+            .iter()
+            .find(|m| m.name == "cabinet.plunger.rod")
+            .unwrap();
+        let rod = fittings::fit(m, &g).unwrap();
+        assert_eq!(rod.model, m.model);
+        let mut shaft = 0;
+        let mut lip = 0;
+        for (&[x, y, z], &normal) in rod.positions.iter().zip(&rod.normals) {
+            if (y + 0.054).abs() > 1e-6 {
+                continue;
+            }
+            let radius = (x * x + z * z).sqrt();
+            if (radius - 0.00475).abs() > 1e-6 {
+                continue;
+            }
+            if normal == [0., 1., 0.] {
+                lip += 1;
+            } else {
+                shaft += 1;
+                assert!((x * normal[0] + z * normal[2]) / radius > 0.99999);
+            }
+        }
+        assert!(shaft >= 40 && shaft == lip);
+        let (_, axis, travel) = part_of(&m.name);
+        let moved = translated(&rod.model, axis, travel);
+        let tail = transform_point(&moved, [0., 0.1, 0.]);
+        assert!((tail[1] - rod.model[3][1] - 0.020).abs() < 1e-6);
+        assert!(rod.positions.iter().any(|p| (p[1] - 0.1).abs() < 1e-6));
+        assert!(
+            rod.positions
+                .iter()
+                .all(|p| p[1] >= -0.10201 && p[1] <= 0.10001)
+        );
+    }
+}
+
+#[test]
+fn req_view_005_polished_caps_clear_the_stationary_bezels() {
+    for id in preset_ids() {
+        let mut g = preset(id);
+        let meshes = cabinet_meshes(
+            &generated(&g),
+            &g,
+            &no_files,
+            &mut Vec::new(),
+            &mut Vec::new(),
+        );
+        let mut count = 0;
+        for m in &meshes {
+            let Some(cap) = fittings::button(m, &g) else {
+                continue;
+            };
+            assert_eq!(cap.model, m.model);
+            assert_eq!(cap.material.base_color, m.material.base_color);
+            let (_, axis, travel) = part_of(&m.name);
+            let mut top = 0.0f32;
+            for &[x, y, z] in &cap.positions {
+                let radius = ((x * axis[1] - y * axis[0]).powi(2) + z * z).sqrt();
+                assert!(radius <= 0.015001);
+                let extension = -(x * axis[0] + y * axis[1]);
+                top = top.max(extension);
+                assert!(extension >= 0.);
+            }
+            assert!((top - 0.016).abs() < 1e-6);
+            assert!((top - travel - 0.012).abs() < 1e-6);
+            count += 1;
+        }
+        assert_eq!(count, 3);
+        g.controls.start_button[0] += 1.;
+        assert!(meshes.iter().all(|m| fittings::button(m, &g).is_none()));
+    }
+}

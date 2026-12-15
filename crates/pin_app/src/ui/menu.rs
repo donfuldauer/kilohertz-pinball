@@ -853,7 +853,7 @@ impl MenuState {
         self.visible.get(row).copied()
     }
 
-    /// The scanned tables, in scan order.
+    /// The player catalog, in scan order.
     pub fn tables(&self) -> &[TableEntry] {
         &self.tables
     }
@@ -967,7 +967,17 @@ impl MenuState {
 
     /// Replaces the table list (a scan result). The focused table is kept by
     /// path when it is still listed.
-    pub fn set_tables(&mut self, tables: Vec<TableEntry>) {
+    pub fn set_tables(&mut self, mut tables: Vec<TableEntry>) {
+        // Keep the shipped diagnostic available by path. Match the validated metadata
+        // as well as the archive name so broken entries and custom tables stay visible.
+        tables.retain(|entry| {
+            !(entry.file_name == "greybox.pinbundle"
+                && entry.info().is_some_and(|info| {
+                    info.id == "greybox"
+                        && info.name == "Grey Box"
+                        && info.author == "Kilohertz Pinball"
+                }))
+        });
         let focused = self.focused_table().map(|i| self.tables[i].path.clone());
         self.tables = tables;
         self.refilter(focused.as_deref());
@@ -1553,6 +1563,77 @@ impl MenuState {
 mod tests {
     use super::*;
     use crate::ui::config::DEFAULT_UI_SCALE;
+
+    fn greybox_entry(file: &str, id: &str, name: &str, author: &str) -> TableEntry {
+        use crate::ui::{TableInfo, TableStatus};
+
+        TableEntry {
+            path: Path::new("tables").join(file),
+            file_name: file.into(),
+            status: TableStatus::Ready(TableInfo {
+                id: id.into(),
+                name: name.into(),
+                author: author.into(),
+                version: "1.0.0".into(),
+                players_max: 1,
+                features: Vec::new(),
+                preview: None,
+                preview_error: None,
+                warning_count: 0,
+            }),
+        }
+    }
+
+    #[test]
+    fn spec_4_4_only_the_packaged_diagnostic_is_hidden_from_the_catalog() {
+        const FILE: &str = "greybox.pinbundle";
+        const AUTHOR: &str = "Kilohertz Pinball";
+        let stock = greybox_entry(FILE, "greybox", "Grey Box", AUTHOR);
+        let mut broken = stock.clone();
+        broken.status = crate::ui::TableStatus::Broken("invalid archive".into());
+        let mut menu = MenuState::default();
+        menu.set_tables(vec![stock.clone()]);
+        assert!(menu.tables().is_empty());
+        assert!(menu.visible_tables().is_empty());
+        for entry in [
+            greybox_entry("custom.pinbundle", "greybox", "Grey Box", AUTHOR),
+            greybox_entry(FILE, "custom", "Grey Box", AUTHOR),
+            greybox_entry(FILE, "greybox", "Custom", AUTHOR),
+            greybox_entry(FILE, "greybox", "Grey Box", "Player"),
+            broken,
+        ] {
+            menu.set_tables(vec![entry.clone()]);
+            assert_eq!(menu.tables(), &[entry]);
+        }
+        menu.request_load(&stock.path).unwrap();
+        assert_eq!(menu.drain_commands(), [UiCommand::LoadTable(stock.path)]);
+    }
+
+    #[test]
+    fn spec_4_4_catalog_rescan_preserves_keyboard_selection_past_diagnostic() {
+        let stock = greybox_entry(
+            "greybox.pinbundle",
+            "greybox",
+            "Grey Box",
+            "Kilohertz Pinball",
+        );
+        let custom = greybox_entry("my.pinbundle", "my", "My Table", "Player");
+        let mut menu = MenuState::default();
+        menu.set_tables(vec![stock.clone(), custom.clone()]);
+        menu.apply(MenuInput::Toggle);
+        menu.apply(MenuInput::ShowPanel(Panel::Tables));
+        menu.apply(MenuInput::Down);
+        assert_eq!(menu.focused_table(), Some(0));
+        menu.set_tables(vec![
+            greybox_entry("another.pinbundle", "another", "Another Table", "Player"),
+            stock,
+            custom.clone(),
+        ]);
+        assert_eq!(menu.focused_table(), Some(1));
+        menu.drain_commands();
+        menu.apply(MenuInput::Select);
+        assert_eq!(menu.drain_commands(), [UiCommand::LoadTable(custom.path)]);
+    }
 
     fn display_menu() -> MenuState {
         let mut m = MenuState::default();

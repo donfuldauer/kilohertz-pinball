@@ -93,6 +93,7 @@ fn run() -> pin_testmain::Outcome {
         .collect();
     let window_ref = keeper.windows().next().expect("window");
     let source = SurfaceSource {
+        original_plan: None,
         window: 0,
         viewports,
         // SAFETY: the keeper destroys the window only after the guard

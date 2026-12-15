@@ -114,6 +114,17 @@ pub unsafe extern "C" fn pwa_cmd_buffer(e: *mut Engine) -> *mut u8 {
     }
 }
 
+/// Submit packed mechanical cues from the command staging area. Returns
+/// the number queued for playback. Malformed lengths play nothing.
+///
+/// # Safety
+/// `e` is null or a live pointer from [`pwa_new`].
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn pwa_mechanics(e: *mut Engine, n_bytes: u32) -> u32 {
+    // SAFETY: caller contract.
+    unsafe { engine(e) }.map_or(0, |m| m.submit_mechanics(n_bytes))
+}
+
 /// REQ-MEDIA-001. Submit a batch of 40-byte scene track records from
 /// the same staging area as ordinary triggers. Returns the accepted count.
 ///

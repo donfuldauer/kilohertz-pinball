@@ -22,6 +22,42 @@ use sky_deck_support::{
     on_big_stack, only_ball, press, put_in_vuk, start_game,
 };
 
+fn cap(s: &Simulation) -> f32 {
+    let id = s
+        .ids()
+        .get(pin_assets::IdKind::Lamp, "action_ready")
+        .unwrap();
+    s.snapshot().lamps[usize::from(id)]
+}
+
+#[test]
+fn action_light_tracks_opportunities_even_with_an_open_bridge() {
+    on_big_stack(|| {
+        let mut s = load();
+        s.advance(800);
+        assert_eq!(cap(&s), 0.);
+        start_game(&mut s);
+        assert_eq!(cap(&s), 0.6);
+        hit(&mut s, "action");
+        assert_eq!(cap(&s), 0., "the bridge opportunity was consumed");
+        arm(&mut s);
+        assert_eq!(s.persist(key::BRIDGE), 1);
+        let first = cap(&s);
+        s.advance(200);
+        let second = cap(&s);
+        assert!(
+            matches!((first, second), (1., 0.25) | (0.25, 1.)),
+            "{first} -> {second}"
+        );
+        hit(&mut s, "action");
+        assert_eq!(s.persist(key::MODE), 1);
+        assert_eq!(cap(&s), 0.);
+        s.advance(400);
+        assert_eq!(cap(&s), 0., "no relight during active multiball");
+        healthy(&s);
+    });
+}
+
 /// The Glo-Ball is on the upper deck (layer 1) within this many ticks of
 /// the Night Overdrive start, by either start path (the VUK holds a ball
 /// only 0.5 s until the Glo-Ball is lifted).
@@ -104,6 +140,7 @@ fn full_three_ball_game_by_injection() {
             healthy(&s);
         }
         assert_eq!(s.persist(key::STATE), 2, "game over");
+        assert_eq!(cap(&s), 0.);
         assert_eq!(s.persist(key::BALL), 0);
         assert_eq!(s.balls_in_play(), 0);
         let score = s.score(0).expect("score reported");
@@ -114,6 +151,7 @@ fn full_three_ball_game_by_injection() {
         assert_eq!(s.snapshot().gi, WHITE);
         s.advance(4000);
         assert_eq!(s.persist(key::STATE), 0, "attract again");
+        assert_eq!(cap(&s), 0.);
         // A second, lower game keeps the high score.
         start_game(&mut s);
         for _ in 0..3 {
@@ -195,6 +233,7 @@ fn sky_bridge_opens_for_exactly_8000_ticks_and_ignores_presses() {
             assert!(open < 20_000, "bridge never closed");
         }
         assert_eq!(open, 8000, "bridge open ticks");
+        assert_eq!(cap(&s), 0.6, "the next press can open the bridge");
         // It opens again after closing.
         hit(&mut s, "action");
         assert_eq!(s.persist(key::BRIDGE), 1);

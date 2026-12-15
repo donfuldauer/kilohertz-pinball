@@ -146,6 +146,7 @@ async function desktop(page,mode) {
   await landscapeControls(page);
   await press(page,'left',false);
   await press(page,'right',false);
+  await require('./focused.cjs')(page);
   await poll(page,s=>s.audio==='worklet','audio unlock');
   // CameraRig::TRANSITION_MS = 250. Wait from the actual preset change,
   // even if the simulation clock had been running before Start.
@@ -208,9 +209,15 @@ async function catalog(page,mode) {
     ['solar_relay','Solar Relay'],['night_post','Night Post'],
     ['greybox','Grey Box'],['deep_current','Deep Current'],
   ];
+  assert.equal(await page.locator('#tables [data-table]').count(),8);
+  assert.equal(await page.locator('#tables [data-table="greybox"]').count(),0);
   for(const [name,title] of entries) {
     await page.click('#menu');
     const button=page.locator('[data-table="'+name+'"]');
+    if(name==='greybox') {
+      assert.equal(await button.isVisible(),false);
+      await page.click('#diagnostics summary');
+    }
     assert.ok((await button.textContent()).startsWith(title),name);
     // The first rendered scene must precede any playing time. Observe
     // every animation turn, including while Playwright waits for click().
@@ -399,6 +406,7 @@ module.exports=async (url,waitForReport)=>{
     await probe.close();
     for(const mode of ['webgpu','webgl']) {
       await require('./media.cjs')(browser,url,mode);
+      if(process.env.PIN_WEB_CAMERA_HISTORY==='1') await require('./history.cjs')(browser,url,mode);
       const page=await browser.newPage({viewport:{width:800,height:540}});
       const errors=[];
       page.on('pageerror',e=>errors.push(String(e)));

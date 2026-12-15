@@ -8,6 +8,7 @@ exercised with fake ``cargo`` / ``sh`` / ``lipo`` / ``dotnet`` / ``codesign``
 scripts first on PATH that log their arguments; the real tools are never run.
 """
 
+import contextlib
 import hashlib
 import importlib.util
 import io
@@ -25,6 +26,7 @@ import tempfile
 import unittest
 import zipfile
 from pathlib import Path
+from unittest import mock
 
 HERE = Path(__file__).resolve().parent
 REPO = HERE.parent.parent
@@ -586,6 +588,51 @@ class CheckTest(PackageCase):
                 self._put_macos({}, extra=[(f"{APP}/Contents/MacOS/helper", data)])
                 p = self.check(MAC, 1)
                 self.assertIn("helper: non-Mach-O file under Contents/MacOS", p.stderr)
+
+    def test_hash_stream_checks_actual_length_with_bounded_reads(self):
+        """KP-208: enforce the cap even when the declared size is inaccurate."""
+        stream = io.BytesIO(b"abcdefgh")
+        with self.assertRaisesRegex(ValueError, "member.*cap 5"):
+            pkgmod._hash_stream(stream, 5, "member", 5)
+        self.assertEqual(stream.tell(), 6)
+        with self.assertRaisesRegex(ValueError, "member.*expected 5"):
+            pkgmod._hash_stream(io.BytesIO(b"abcd"), 5, "member", 5)
+        stream.seek(0)
+        with self.assertRaisesRegex(ValueError, "member.*cap 5"):
+            pkgmod._hash_stream(stream, 5, "member", 8)
+        self.assertEqual(stream.tell(), 0)
+
+    def test_check_requires_complete_bounded_members(self):
+        """KP-208: reject both full and prefix-only manifests above the member cap."""
+        for target in (LINUX, WIN, MAC):
+            self.package(target)
+            entries = self.read_entries(target)
+            cap = max(len(data) for _, data, _ in entries) + 1
+            exe = pkgmod.exe_relpath(target)
+            member = f"{self.NAME[target]}/{exe}"
+            for size, listed in ((cap - 1, cap - 1), (cap, cap), (cap + 1, cap + 1),
+                                 (cap + 5, cap + 5), (cap + 5, cap + 1)):
+                with self.subTest(target=target, size=size, listed=listed):
+                    payload = b"x" * size
+                    self.write_entries(target, [(n, payload if n == member else data, mode)
+                                                for n, data, mode in entries])
+                    manifest = self.manifest()
+                    item = next(f for f in manifest["files"] if f["path"] == exe)
+                    item.update(size=listed, sha256=hashlib.sha256(payload[:listed]).hexdigest())
+                    (self.out / "PACKAGE_MANIFEST.json").write_text(json.dumps(manifest))
+                    stdout, stderr = io.StringIO(), io.StringIO()
+                    with mock.patch.object(pkgmod, "CHECK_READ_CAP", cap), \
+                            contextlib.redirect_stdout(stdout), contextlib.redirect_stderr(stderr):
+                        code = pkgmod.main(["--target", target, "--out", str(self.out),
+                                            "--version", "1.2.3", "--check"])
+                    if size <= cap:
+                        self.assertEqual(code, 0, stderr.getvalue())
+                        self.assertIn("CHECK OK", stdout.getvalue())
+                    else:
+                        self.assertEqual(code, 1)
+                        self.assertNotIn("CHECK OK", stdout.getvalue())
+                        self.assertIn(exe, stderr.getvalue())
+                        self.assertIn(str(cap), stderr.getvalue())
 
     def test_tampered_content_is_caught_by_the_manifest(self):
         """KP-060: archive bytes differing from the manifest hash -> exit 1 naming the path."""

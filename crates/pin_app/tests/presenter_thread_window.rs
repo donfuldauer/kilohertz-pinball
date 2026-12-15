@@ -62,6 +62,7 @@ fn source(
     let mut viewports = ArrayVec::new();
     viewports.push((role, Rect::new(0, 0, lw, lh)));
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: every window outlives its surface: the keeper destroys a

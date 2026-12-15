@@ -8,14 +8,16 @@
 //!   [`Camera::ortho_top_down`] maps a world XY rectangle (X right, Y up) onto
 //!   the full viewport.
 //! * [`DebugRenderer`]: draws a [`DebugLines`] list as 1-px lines.
-//! * [`render_offscreen`]: renders a list into an RGBA8 image (tests, tools).
+//! * Native `render_offscreen`: renders a list into an RGBA8 image (tests, tools).
 
 mod renderer;
 pub(crate) use renderer::shader_source;
 
 #[cfg(all(test, feature = "gpu-tests"))]
 pub(crate) use renderer::read_texture;
-pub use renderer::{DebugRenderer, JOINT_POINT_MAX_PX, render_offscreen};
+#[cfg(not(target_arch = "wasm32"))]
+pub use renderer::render_offscreen;
+pub use renderer::{DebugRenderer, JOINT_POINT_MAX_PX};
 
 use pin_core::ProfileId;
 use pin_core::snapshot::{BallState, FrameStateSnapshot};

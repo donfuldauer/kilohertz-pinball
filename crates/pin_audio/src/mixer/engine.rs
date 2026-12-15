@@ -140,6 +140,7 @@ struct Voice {
 pub struct Mixer {
     cfg: MixerConfig,
     triggers: SoundReceiver,
+    mechanics: crate::mechanics::Mechanics,
     tracks: tracks::Tracks,
     pending: Option<crate::scene::TrackCommand>,
     track_frame: u64,
@@ -181,6 +182,7 @@ impl Mixer {
         let span = (1.0 - duck_target).abs();
         Self {
             triggers,
+            mechanics: crate::mechanics::Mechanics::new(cfg.sample_rate),
             tracks: tracks::Tracks::default(),
             pending: None,
             track_frame: 0,
@@ -369,6 +371,15 @@ impl Mixer {
     }
 
     fn drain(&mut self) {
+        for _ in 0..self.triggers.capacity().min(256) {
+            let Some(cue) = self.triggers.motion() else {
+                break;
+            };
+            if self.cfg.max_voices[Bus::Sfx.index()] != 0 {
+                self.mechanics.cue(cue);
+            }
+        }
+
         // Bounded so a producer pushing concurrently cannot keep us here.
         for _ in 0..self.triggers.capacity() {
             match self.triggers.pop() {
@@ -516,6 +527,7 @@ impl Mixer {
                 &self.duck_curve[..n],
             );
         }
+        self.mechanics.render(out, &self.duck_curve[..n]);
         // Master gain, then a hard clip to [-1, 1] (NaN → 0).
         let m = self.cfg.master_gain;
         for o in out.iter_mut() {

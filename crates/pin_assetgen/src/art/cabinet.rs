@@ -10,7 +10,9 @@
 //!
 //! # Theme
 //!
-//! Every image starts from the playfield's theme background (the gradient of
+//! Stock score and instruction cards use edition-specific typesetting.
+//! Both resolutions carry the same three theme strokes as other surfaces.
+//! Every other image starts from the playfield's theme background (the gradient of
 //! `meta`'s palette and the motif `theme.motif`, exactly as
 //! [`super::playfield_from_layout`] paints it, at the surface's own px/mm) and
 //! ends with a three-stroke trim frame in exactly `palette_color(meta, 0)`,
@@ -262,14 +264,40 @@ pub fn cabinet_art(
     cabinet: &CabinetGeometry,
     id: &str,
 ) -> Option<Image> {
+    cabinet_print(meta, theme, cabinet, id, false)
+}
+
+pub(crate) fn cabinet_print(
+    meta: &TableMeta,
+    theme: &Theme,
+    cabinet: &CabinetGeometry,
+    id: &str,
+    high: bool,
+) -> Option<Image> {
     let (index, surf) = surface(id)?;
     let (w_mm, h_mm) = surface_mm(cabinet, surf);
     let (w, h, s) = pixel_size(w_mm, h_mm);
+    let title = display_text_cut(&theme.title);
+    if matches!(surf, Surface::ApronScore | Surface::ApronInstructions)
+        && let Some(mut print) = cards::proof(
+            &title,
+            &theme.motif,
+            matches!(surf, Surface::ApronScore),
+            w,
+            h,
+            high,
+        )
+    {
+        // Apply the cabinet trim after typesetting and any reduction
+        // so each stroke retains the exact authored ink at either density.
+        frame(&mut print, pal(meta));
+        return Some(print);
+    }
     let mut rng = Pcg32::new(layout_seed(meta, &theme.motif), STREAMS[index]);
     let mut img = Image::new(w, h, ColorType::Rgb);
     background(&mut img, meta, &theme.motif, s, &mut rng);
     let p = pal(meta);
-    let title = display_text_cut(&theme.title);
+
     let print = super::poster::Print::for_motif(&theme.motif);
     match surf {
         Surface::CabinetSide(side) => {
@@ -304,14 +332,6 @@ pub fn cabinet_art(
         Surface::SpeakerPanel => speaker_panel(&mut img, &mut rng, p),
         Surface::CoinDoor => coin_door(&mut img, &mut rng, p),
         Surface::Blade(side) => blade(&mut img, &mut rng, p, side),
-        Surface::ApronScore | Surface::ApronInstructions
-            if cards::proof(
-                &mut img,
-                &title,
-                &theme.motif,
-                matches!(surf, Surface::ApronScore),
-                p,
-            ) => {}
         Surface::ApronScore => apron_card(
             &mut img,
             &mut rng,
@@ -837,6 +857,42 @@ mod tests {
                         > 8000
                 );
                 assert!(seen.insert(stock));
+            }
+        }
+    }
+
+    #[test]
+    fn stock_cards_retain_theme_trim_at_both_densities() {
+        let cab = CabinetGeometry::preset("classic_standard").unwrap();
+        let meta = TableMeta {
+            palette: vec![[7, 13, 19], [43, 81, 52], [93, 11, 111]],
+            ..apex()
+        };
+        for (title, motif) in [
+            ("Apex Circuit", "circuit"),
+            ("Night Post", "night_post"),
+            ("Deep Current", "deep_current"),
+        ] {
+            for id in ["img_apron_score", "img_apron_instructions"] {
+                for high in [false, true] {
+                    let print = cabinet_print(&meta, &theme(title, motif), &cab, id, high).unwrap();
+                    let stroke = if high { 4 } else { 1 };
+                    let w = print.width as usize;
+                    let h = print.height as usize;
+                    assert_eq!((w, h), (261 * stroke, 100 * stroke));
+                    for d in 0..3 * stroke {
+                        let ink = meta.palette[d / stroke];
+                        for (x, y) in [
+                            (w / 2, d),
+                            (w / 2, h - 1 - d),
+                            (d, h / 2),
+                            (w - 1 - d, h / 2),
+                        ] {
+                            let i = 3 * (x + w * y);
+                            assert_eq!(print.data[i..i + 3], ink, "{title} {id} at {x},{y}");
+                        }
+                    }
+                }
             }
         }
     }

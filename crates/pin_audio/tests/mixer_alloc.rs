@@ -144,3 +144,27 @@ fn timeline_chimes_loops_fades_and_resume_do_not_allocate() {
     assert_eq!(ops, 0);
     assert_eq!(mixer.active_voices(Bus::Music), 1);
 }
+
+#[test]
+fn mechanical_attacks_roll_and_overflow_do_not_allocate() {
+    use pin_audio::mechanics::Cue;
+    let (mut tx, rx) = trigger_ring(16);
+    let mut mixer = Mixer::new(MixerConfig::default(), rx);
+    let mut frames = [0.; 256];
+    let (_, allocs) = count(|| {
+        for t in 0..96 {
+            for i in 0..20 {
+                assert_eq!(tx.send_mechanical(Cue([i % 7, 128, 255, t])), i < 16);
+            }
+            assert!(tx.send(SoundTrigger {
+                sound: SoundId(1),
+                gain: 1.
+            }));
+            mixer.render(&mut frames);
+            assert!(frames.iter().all(|s| s.is_finite() && s.abs() <= 1.));
+        }
+    });
+    assert_eq!(allocs, 0);
+    assert_eq!(mixer.unknown_sounds(), 96);
+    assert_eq!(tx.dropped(), 0, "independent script ring");
+}

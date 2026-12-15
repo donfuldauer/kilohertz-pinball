@@ -145,6 +145,7 @@ local function bind_ids()
   prof_steel = pinball.profile.standard_steel
   prof_glo = pinball.profile.uv_globall
   diverter = pinball.diverter.bridge_diverter
+  light.action_ready = pinball.lamp.action_ready
   lamp_od, lamp_bridge = pinball.lamp.overdrive_lamp, pinball.lamp.bridge_lamp
   fx.callout_mode_start = pinball.sound.callout_mode_start
   fx.callout_mode_complete = pinball.sound.callout_mode_complete
@@ -186,6 +187,20 @@ local function bind_ids()
   k_mode, k_bridge, k_ready = p["mode:night_overdrive"], p.bridge_open, p.overdrive_ready
 end
 
+-- Signal the opportunity, not the physical press. A bridge shot is
+-- steady. Overdrive takes priority and pulses even with the gate open.
+local function action_light()
+  local power = 0
+  if state == GAME and not od_active then
+    if od_ready then
+      power = (ticks // 200) % 2 == 0 and 1 or 0.25
+    elseif bridge_until < 0 then
+      power = 0.6
+    end
+  end
+  pinball.set_lamp(light.action_ready, power)
+end
+
 -- The inserts chase up the field in attract. The two objectives go
 -- dark independently, then the VUK pulses to invite Night Overdrive.
 local function lights()
@@ -199,6 +214,7 @@ local function lights()
   pinball.set_lamp(light.skill_loop, ((demo and phase == 3) or ticks <= skill_until) and 1 or 0)
   pinball.set_lamp(lamp_bridge, ((demo and phase == 1) or bridge_until >= 0) and 1 or 0)
   pinball.set_lamp(lamp_od, ((demo and phase == 0) or od_ready or od_active) and 1 or 0)
+  action_light()
 end
 
 function on_init()
@@ -305,6 +321,7 @@ local function close_bridge()
   pinball.hold_coil(coil.bridge, false)
   pinball.set_lamp(lamp_bridge, 0)
   pinball.persist_set(k_bridge, 0)
+  action_light()
 end
 
 local function open_bridge()
@@ -313,6 +330,7 @@ local function open_bridge()
   pinball.hold_coil(coil.bridge, true)
   pinball.set_lamp(lamp_bridge, 1)
   pinball.persist_set(k_bridge, 1)
+  action_light()
 end
 
 local function set_ready(on)
@@ -330,6 +348,7 @@ end
 local function end_overdrive()
   if not od_active then return end
   od_active = false
+  action_light()
   pinball.play_sound(fx.callout_mode_complete, 1)
   pinball.set_gi_tint(1, 1, 1, 1)
   pinball.set_lamp(lamp_od, 0)
@@ -339,6 +358,7 @@ end
 local function start_overdrive()
   set_ready(false)
   od_active = true
+  action_light()
   save_until, skill_until = 0, -1
   pinball.play_sound(fx.callout_mode_start, 1)
   od_used = true
@@ -369,6 +389,7 @@ end
 local function check_armed()
   if newton_hit and drops_done and not od_used and not od_active then
     set_ready(true)
+    action_light()
   end
 end
 
@@ -399,6 +420,7 @@ local function end_ball()
   end_overdrive()
   set_ready(false)
   save_until, skill_until = -1, -1
+  action_light()
   if tilted then bonus = 0 end
   pinball.persist_set(k.last_bonus, bonus)
   if bonus > 0 then
@@ -426,6 +448,7 @@ local function end_ball()
     return
   end
   state = OVER
+  action_light()
   ball = 0
   games = games + 1
   -- Match the hundreds digit (switch awards are multiples of 100).

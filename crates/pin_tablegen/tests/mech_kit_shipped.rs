@@ -14,9 +14,9 @@
 mod common;
 
 use common::*;
-use pin_assetgen::{TableMeta, cli::parse_palette, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, cli::parse_palette, generate_kit_for_layout_hd};
 use pin_core::schema::table::MechDef;
-use pin_tablegen::backbox::build_from;
+use pin_tablegen::backbox::build_from_hd;
 use pin_tablegen::layout::{GeneratedTable, generate, write_bundle};
 use pin_tablegen::parts::{VisualFinding, VisualRule, validate_bundle};
 use std::collections::{BTreeMap, BTreeSet};
@@ -128,14 +128,14 @@ fn mech_findings(r: &pin_tablegen::parts::VisualReport) -> Vec<&VisualFinding> {
         .collect()
 }
 
-/// A whole bundle of shipped table `name` in `out`: `build_from` (the
+/// A whole bundle of shipped table `name` in `out`: `build_from_hd` (the
 /// `build` command) when the table has a backbox layout, else its
 /// `build.sh` steps in process: `generate_with_art` + `write_bundle`, the copied
 /// sources and `display/*.toml`, and the layout-aware asset kit and scene media.
 fn build(name: &str, out: &std::path::Path) {
     let src = shipped_dir(name);
     if src.join("backbox_layout.toml").is_file() {
-        build_from(&src, out).unwrap_or_else(|e| panic!("{name}: build: {e}"));
+        build_from_hd(&src, out).unwrap_or_else(|e| panic!("{name}: build: {e}"));
         return;
     }
     let (layout, base) = shipped(name);
@@ -169,7 +169,7 @@ fn build(name: &str, out: &std::path::Path) {
         palette: parse_palette(&base.meta.palette.join(",")).unwrap(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out)
+    generate_kit_for_layout_hd(&meta, &layout, &base, out)
         .unwrap_or_else(|e| panic!("{name}: pin_assetgen: {e}"));
 }
 

@@ -58,8 +58,22 @@ impl Plate {
         }
     }
     fn caption(&mut self, s: &str, x: i64, y: i64, k: u32, c: Ink, bg: Ink) {
+        let d = self.density();
+        let (x, y, k) = (x * d, y * d, k * d as u32);
         let f = crate::fonts::FONT_5X7;
         let w = i64::from(f.text_width(s) * k);
+        if d > 1
+            && super::caption(
+                &mut self.img,
+                s,
+                [x - w / 2, y - 7 * i64::from(k) / 2],
+                k,
+                c,
+                bg,
+            )
+        {
+            return;
+        }
         self.img
             .text(f, s, x - w / 2, y - 7 * i64::from(k) / 2, k, c, bg);
     }
@@ -126,7 +140,7 @@ impl Plate {
         }
         // Brass observation wheel with suspended enamel gondolas.
         for r in [103, 96, 75] {
-            self.img.circle(254, 211, r, 4, p.dark, 255);
+            self.circle(254, 211, r, 4, p.dark, 255);
         }
         for i in 0..16 {
             let a = i as f64 / 16.;
@@ -282,7 +296,7 @@ impl Plate {
         for i in 0..15 {
             let x = (i * 127) % 511;
             let y = 113 + (i * 173) % 225;
-            self.img.circle(x, y, 3 + i % 11, 2, p.key, 180);
+            self.circle(x, y, 3 + i % 11, 2, p.key, 180);
         }
         // Riveted diving helmet with grille and twin breathing hoses.
         self.emblem(256, 231, 131);
@@ -330,7 +344,7 @@ impl Plate {
             for i in 0..25 {
                 let y = 492 + (i * 47) % 281;
                 let px = x(55 + (i * 67) % 81);
-                self.img.circle(px, y, 3 + i % 7, 1, p.key, 135);
+                self.circle(px, y, 3 + i % 7, 1, p.key, 135);
             }
             for i in 0..4 {
                 let y = 790 + i * 15;
@@ -402,7 +416,8 @@ impl Plate {
         } else {
             self.sky(p.dark, p.shade, 1070);
         }
-        let mut stamp_art = Plate::new(p, ColorType::Rgb);
+        let d = self.density();
+        let mut stamp_art = Plate::scaled(p, 384, d as u32);
         stamp_art.vignette(era);
         // Upper panel is deliberately quiet behind the score band.
         for s in [-1, 1] {
@@ -429,7 +444,7 @@ impl Plate {
                     &mut self.img,
                     &stamp_art.img,
                     [0, 92, 512, 270],
-                    [48, 50, 379, 210],
+                    [48, 50, 379, 210].map(|v| v * d),
                     178,
                 );
                 // The title ribbon crosses this medallion below the last
@@ -532,7 +547,7 @@ impl Plate {
                         &mut self.img,
                         &stamp_art.img,
                         [0, 89, 512, 287],
-                        [70, 30, 346, 199],
+                        [70, 30, 346, 199].map(|v| v * d),
                         255,
                     );
                     self.reef();
@@ -563,7 +578,7 @@ impl Plate {
                         &mut self.img,
                         &stamp_art.img,
                         [0, 98, 512, 264],
-                        [47, 471, 377, 222],
+                        [47, 471, 377, 222].map(|v| v * d),
                         255,
                     );
                     if era == Era::Post {
@@ -625,8 +640,8 @@ impl Plate {
                             self.emblem(x, 301, 57);
                             // The caps project up the table across each dial.
                             // Hang the multiplier plaque below its rubber foot.
-                            self.img.fill_rect(x - 22, 354, x + 22, 382, p.key, 255);
-                            self.img.fill_rect(x - 20, 356, x + 20, 380, p.dark, 255);
+                            self.rect(p.key, x - 22, 354, 44, 28);
+                            self.rect(p.dark, x - 20, 356, 40, 24);
                             self.caption(code, x, 368, 3, p.light, p.dark);
                         }
                     }

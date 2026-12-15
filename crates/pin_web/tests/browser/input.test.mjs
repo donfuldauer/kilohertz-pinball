@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HID,profiles,zone,switches,cabinetControl} from '../../www/input.js';
+import {HID,profiles,zone,switches,cabinetControl,inputs} from '../../www/input.js';
 
 test('REQ-TBL-004 pre-flipper cabinet nudges and action',()=>{
   for(const side of ['left','right']){
@@ -40,4 +40,55 @@ test('REQ-WEB-023 portrait and landscape touch zones',()=>{
     assert.equal(zone(.78*w,.63*h,w,h),'right_flipper');
     assert.equal(zone(.5*w,.85*h,w,h),'launch');
   }
+});
+
+test('REQ-WEB-021 focused pad release is independent of pointer and profile bindings',t=>{
+  class Button {
+    constructor(pad){this.dataset={pad};}
+    closest(){return this;}
+  }
+  const listeners={};
+  const stage={
+    addEventListener(type,fn){listeners[type]=fn;},
+    setPointerCapture(id){assert.equal(id,7);},
+  };
+  globalThis.window=stage;
+  globalThis.document={getElementById:()=>stage,querySelector:()=>null};
+  globalThis.HTMLButtonElement=Button;
+  t.after(()=>{
+    delete globalThis.window;
+    delete globalThis.document;
+    delete globalThis.HTMLButtonElement;
+  });
+  const edges=[];
+  const pad=new Button('action'), menu=new Button();
+  const controls=inputs({config:{profile:1},playing:()=>true,ui:()=>false,
+    send:(...args)=>edges.push(args)});
+  function fire(type,timeStamp,target=pad,code='Space',repeat=false) {
+    let prevented=false;
+    listeners[type]({type,timeStamp,target,code,repeat,pointerId:7,
+      preventDefault:()=>{prevented=true;}});
+    return prevented;
+  }
+  assert.equal(fire('keydown',1,menu,'Enter'),false);
+  assert.equal(fire('keydown',2),true);
+  assert.equal(fire('keydown',3,pad,'Space',true),true);
+  fire('pointerdown',4);
+  fire('focusout',5);
+  fire('keyup',6,menu);
+  fire('pointercancel',7);
+  fire('lostpointercapture',8);
+  fire('keydown',9,pad,'Enter');
+  fire('blur',10);
+  fire('keyup',11,pad,'Enter');
+  fire('keydown',12,pad,'NumpadEnter');
+  controls.clear(13);
+  fire('keyup',14,pad,'NumpadEnter');
+  fire('keydown',15,pad,'KeyA');
+  fire('focusout',16);
+  fire('keyup',17,menu,'KeyA');
+  assert.deepEqual(edges,[
+    ['action',true,2],['action',false,7],['action',true,9],['action',false,10],
+    ['action',true,12],['action',false,13],['right_upper',true,15],['right_upper',false,17],
+  ]);
 });

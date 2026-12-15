@@ -27,8 +27,8 @@ pub use cabinet::{
     CABINET_ART, cabinet_art, cabinet_art_size_px,
 };
 pub use layout::{
-    PLAYFIELD_MAX_SIDE_PX, playfield_from_layout, playfield_px_per_mm, playfield_size_px,
-    title_band_mm,
+    PLAYFIELD_MAX_SIDE_PX, playfield_from_layout, playfield_from_layout_hd, playfield_px_per_mm,
+    playfield_size_px, title_band_mm,
 };
 pub use png::{ColorType, encode_png};
 

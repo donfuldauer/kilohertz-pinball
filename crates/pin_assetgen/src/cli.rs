@@ -2,7 +2,7 @@
 //!
 //! ```text
 //! pin_assetgen --title <t> [--palette <hex,...>] [--seed <n>] --out <dir>
-//!              [--layout <layout.toml> --table <table.toml>]
+//!              [--layout <layout.toml> --table <table.toml> [--print-density high]]
 //! ```
 //!
 //! `--palette` takes comma-separated `#rrggbb` (or `rrggbb`) colours; it
@@ -22,7 +22,7 @@ use pin_core::schema::table::TableManifest;
 
 /// Usage text.
 pub const USAGE: &str = "usage: pin_assetgen --title <t> [--palette <hex,...>] [--seed <n>] \
-     --out <dir> [--layout <layout.toml> --table <table.toml>]";
+     --out <dir> [--layout <layout.toml> --table <table.toml> [--print-density high]]";
 
 /// Largest `--layout` / `--table` file read, bytes (4 MiB).
 pub const MAX_INPUT_BYTES: u64 = 4 << 20;
@@ -36,6 +36,8 @@ pub struct Args {
     pub out: PathBuf,
     /// `--layout` and `--table`: the table the playfield art is drawn from.
     pub layout: Option<(PathBuf, PathBuf)>,
+    /// Supersample the illustrated playfield only.
+    pub high: bool,
 }
 
 /// Parses `#rrggbb` / `rrggbb`.
@@ -76,6 +78,7 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, Strin
     let mut out = None;
     let mut layout = None;
     let mut table = None;
+    let mut high = false;
     let mut it = args.into_iter();
     while let Some(arg) = it.next() {
         if arg == "--help" || arg == "-h" {
@@ -98,6 +101,13 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, Strin
             "--out" => out = Some(PathBuf::from(value()?)),
             "--layout" => layout = Some(PathBuf::from(value()?)),
             "--table" => table = Some(PathBuf::from(value()?)),
+            "--print-density" => {
+                high = match value()?.as_str() {
+                    "high" => true,
+                    "standard" => false,
+                    _ => return Err("expected --print-density high or standard".into()),
+                }
+            }
             _ => return Err(format!("unknown argument {arg:?}\n{USAGE}")),
         }
     }
@@ -112,7 +122,11 @@ pub fn parse_args<I: IntoIterator<Item = String>>(args: I) -> Result<Args, Strin
             ));
         }
     };
+    if high && layout.is_none() {
+        return Err("--print-density high requires --layout and --table".into());
+    }
     Ok(Args {
+        high,
         meta: TableMeta {
             title,
             palette,
@@ -165,7 +179,12 @@ pub fn run_status<I: IntoIterator<Item = String>>(args: I) -> Result<KitManifest
         None => generate_kit(&a.meta, &a.out),
         Some((l, t)) => {
             let (layout, table) = read_layout(l, t).map_err(|m| (1, m))?;
-            generate_kit_for_layout(&a.meta, &layout, &table, &a.out)
+            let write = if a.high {
+                crate::generate_kit_for_layout_hd
+            } else {
+                generate_kit_for_layout
+            };
+            write(&a.meta, &layout, &table, &a.out)
         }
     };
     written.map_err(|e| (1, format!("{}: {e}", a.out.display())))
@@ -177,6 +196,19 @@ mod tests {
 
     fn v(args: &[&str]) -> Vec<String> {
         args.iter().map(|s| s.to_string()).collect()
+    }
+
+    #[test]
+    fn print_density_is_optional_and_requires_the_layout_pair() {
+        let args = v(&["--title", "T", "--out", "out"]);
+        assert!(!parse_args(args.clone()).unwrap().high);
+        let mut hd = args;
+        hd.push("--print-density=high".into());
+        assert!(parse_args(hd.clone()).is_err());
+        hd.extend(v(&["--layout", "l", "--table", "t"]));
+        assert!(parse_args(hd.clone()).unwrap().high);
+        hd[4] = "--print-density=ultra".into();
+        assert!(parse_args(hd).is_err());
     }
 
     #[test]

@@ -341,6 +341,7 @@ fn build_sh_output_matches_the_helper_bundle() {
         "rules.wasm",
         "layout.toml",
         "glass.toml",
+        "action.toml",
         "backglass.toml",
         "display/scene_score.toml",
         "display/scene_night_overdrive.toml",
@@ -369,4 +370,60 @@ fn sky_deck_bundle_build_is_deterministic() {
             "{f} differs between builds"
         );
     }
+}
+
+#[test]
+fn stereo_pickup_follows_real_bat_and_playfield_contact() {
+    use pin_app::mechanical_audio::Pickup;
+    use pin_core::{InputEvent, SimStep, TICK_NS};
+    use sky_deck_support::{load_seeded, mm, only_ball, start_game};
+    on_big_stack(|| {
+        let checked = validate_table(sky_deck_bundle()).unwrap();
+        let mut pickup = Pickup::new(&checked.table.manifest);
+        let mut s = load_seeded(13);
+        s.advance(10);
+        start_game(&mut s);
+        let h = only_ball(&s);
+        let mut b = s.ball(h).unwrap();
+        b.position_m = mm(175., 240.);
+        b.position_m[2] = 0.055;
+        b.velocity_m_s = [0., -1., 0.];
+        assert!(s.set_ball_state(h, &b));
+        let mut cues = Vec::new();
+        for i in 0..230 {
+            if i == 30 {
+                b.position_m = mm(175., 240.);
+                b.angular_velocity_rad_s = [1. / 0.0135, 0., 0.];
+                assert!(s.set_ball_state(h, &b));
+            }
+            let t = s.tick() + 1;
+            let edge = InputEvent::button(t * TICK_NS, CabinetInput::LeftFlipper, i == 64);
+            let keys = if matches!(i, 64 | 130) {
+                std::slice::from_ref(&edge)
+            } else {
+                &[]
+            };
+            s.step_1ms(t, keys, &mut Default::default());
+            let before = s.state_hash();
+            pickup.observe(&s, |cue| cues.push((i, cue.0)));
+            assert_eq!(before, s.state_hash());
+        }
+        assert!(!cues.iter().any(|&(t, q)| t < 30 && q[0] == 0));
+        assert!(
+            cues.iter()
+                .any(|&(t, q)| (30..64).contains(&t) && q[0] == 0 && q[2] > 0),
+            "{cues:?}"
+        );
+        for kind in [1, 2] {
+            let mut matches = cues.iter().filter(|(_, q)| q[0] == kind);
+            let &(t, q) = matches.next().expect("full bat stroke");
+            assert!(q[1] < 128 && q[2] > 0 && matches.next().is_none());
+            assert!(if kind == 1 {
+                (64..70).contains(&t)
+            } else {
+                t > 130
+            });
+        }
+        assert!(cues.iter().any(|&(_, q)| q[0] == 4 && q[2] > 0), "{cues:?}");
+    });
 }

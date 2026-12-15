@@ -79,19 +79,24 @@ pub use video::{VideoClip, VideoFrame};
 #[cfg(test)]
 mod tests;
 
+#[cfg(not(target_arch = "wasm32"))]
+pub use backglass::render_backglass_to_image;
 pub use backglass::{
     BackglassDesc, BackglassLayer, BackglassRenderer, LAMP_REDRAW_EPSILON, LayerBlend, LayerLamp,
-    render_backglass_to_image,
 };
+#[cfg(not(target_arch = "wasm32"))]
+pub use dmd::render_dmd_to_image;
 pub use dmd::{
     DMD_128X32, DMD_192X64, DMD_BACKGROUND, DMD_DOT_RADIUS, DMD_UNLIT_LEVEL, DmdFont, DmdFrame,
     DmdGeometry, DmdRenderer, DmdSpec, dmd_dot_color, dmd_geometry, dmd_text_dots,
-    dmd_text_dots_with, dmd_tint, render_dmd_to_image,
+    dmd_text_dots_with, dmd_tint,
 };
 pub use fonts::{DisplayFonts, FONT_5X7_ASSET, FONT_8X16_ASSET, MAX_ASSETS_TOML_BYTES};
+#[cfg(not(target_arch = "wasm32"))]
+pub use lcd::render_lcd_to_image;
 pub use lcd::{
     GLYPH_ADVANCE_UNITS, GLYPH_STROKE_HALF_WIDTH, LcdDrawList, LcdItem, LcdRenderer, LcdSpec,
-    TEXT_FIT, render_lcd_to_image, vector_text_width,
+    TEXT_FIT, vector_text_width,
 };
 pub use routing::{
     ChangeTracker, DisplayContent, DisplayDirty, DisplayRoute, DisplaySet, ScoreDisplayConfig,

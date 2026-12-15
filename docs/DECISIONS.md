@@ -18733,3 +18733,200 @@ images. Under D8 the release dry run tests the benchmark scripts with fixed inpu
 Hardware measurements remain in the human queue. The standalone browser tooling
 uses the built site locally and stays outside the shipped page and its download
 budget. No new browser engine build is needed for the script tests.
+
+## 2026-12-14 — Judge the cabinet and the playable view separately (#472)
+
+**Decision.** The owner's review of Sky Deck at 4K exposed gaps in the visual
+requirements. Amend REQ-VIEW-001, REQ-VIEW-004, REQ-VIS-004 and REQ-GATE-002.
+Keep Standard as the whole playfield and backbox view, Full Machine as the check
+for legs and floor contact, and Close Playfield as the first landscape game view.
+Apply F.4a to shared presentation changes. Preserve explicit settings, camera
+margins, collision checks, the F.4 matrix and the performance target in REQ-VIS-005.
+
+**Evidence.** At revision `8865b33a`, the High Sky Deck captures from Vulkan on
+llvmpipe used tick 16933 and reported state hash `c7a05debc11b6451`. The 3840×2160
+Standard image showed a sharply bounded dark shape extending to the right across
+regularly striped boards. The dark joint below the speaker panel gave little
+indication of how the backbox was mounted. In the 1920×1080 Close Playfield view
+the lettering was distinct, yet the thin guide edges and the upper runway competed
+with printed lines. At 3840×2160 in that same player view, the pivot screws and
+individual guide rods resolved, but the sling edges still blended into the blue
+printing and the runway edge gave little indication of its height. These captures
+cannot establish how the running game selects its camera or places its overlays.
+
+**Rationale.** The reference photographs included a full cabinet, close views of
+raised metal guides and plastic assemblies, and older peg and reel machines. Visible
+edge thickness, fasteners, overlapping surfaces and local shadows distinguish an
+actual guide from its printed outline. Those cues vary with the machine's era.
+The photographs inform the physical checks without supplying artwork. A contrast
+statistic can pass on busy printing alone. A tighter crop can hide a missing joint.
+Use matched source images, a side view and a live return shot to expose these faults.
+
+**Alternatives.** Enlarging the playfield in Standard by cropping the backbox
+would lose the showcase view. Adding a global brightness or screen-coverage target
+would reward some themes and camera angles without demonstrating readable play.
+Retain automatic geometry and image checks as prerequisites. Record the separate
+visual findings and any missing hardware evidence before owner sign-off.
+
+## 2026-12-14 — Put the stock action button on top of the lockdown bar (#472)
+
+**Decision.** The owner specified an upward-facing action button. Apply that
+mount in the shared native and browser presentation for generated cabinets with
+the preset control position. Keep the lateral position and center the bezel on
+the bar's depth at its top surface. Press the cap downward while the bezel stays
+seated. The same control and travel apply at every quality level.
+
+**Rationale.** In the baseline player view the red cap projected toward the player
+below the bar's top edge. A hand resting on the bar should press from above.
+Inspect its face in Close Playfield and its travel in a three-quarter view.
+The start button and plunger still operate on the front face.
+
+**Alternatives.** Reinterpreting every authored control coordinate or rotating
+every matching GLB node would move custom controls. Preserve those placements,
+existing cabinet data, input mappings and the ordinary action switch (D11).
+Keep the control absent on period models that omit it.
+
+## 2026-12-14 — Let the table invite an action (#472)
+
+**Decision.** A generated action cap can be opaque or contain an LED driven
+by a named lamp. Use the same optional `action.toml` in native and browser
+snapshots. Keep existing press lighting when the file is absent. Give Sky
+Deck a dedicated output to distinguish opening the bridge from starting
+Night Overdrive. Check the cue before pressing and after the action is spent.
+
+**Rationale.** A lamp can tell the player which action is available before
+they touch the button. The existing script API lets the rules set mode
+priority and blink timing. The app resolves the lamp name at load, reads
+its level from each snapshot and keeps authored cabinet materials intact.
+
+**Alternatives.** Lighting the cap on a switch edge gives feedback only
+after the player presses it. General illumination can change while both
+actions are unavailable. A separate callback for the cap would duplicate
+the existing lamp controls.
+
+**Compatibility.** Bundle bytes contribute to the replay identity. Adding
+the file changes that identity and driving a new lamp changes the recorded
+snapshot state. Regenerate the affected tapes and confirm Lua and Wasm
+agreement. Tables without the file need no data migration.
+
+## 2026-12-14 — Treat apron cards as printed game instructions (#472)
+
+**Decision.** Give each of the nine reference tables two original prints in
+separate holders under the glass. Use lettering, illustrations and a layout
+suited to the period. Make the objective and credit terms easy to find from
+the player position. Check the full text in the reading view against the
+running rules. Keep each print independently replaceable on custom tables.
+
+**Rationale.** The previous cards repeated the same striped form and pixel
+lettering. Naming a mechanism gave new players little guidance on how to
+reach it. A useful instruction names a shot and explains what it earns.
+Period price artwork can also imply that a coin is required, so the card
+must make the actual cost to start clear.
+
+**Alternatives.** Enlarging the old bitmaps would preserve ambiguous wording
+and repeated layouts. A separate text panel for the reading view could drift
+from the print on the machine. Both views use the same artwork so players
+can inspect exactly what they saw through the glass.
+
+## #492 KP-202 — Reserve guest memory and tables at load
+
+**Decision.** Reserve the backing for each wasmi memory and table during
+instantiation. Each reservation uses the smaller of the declared maximum
+and the store limit, rounding the memory budget down to whole pages.
+At production limits one instance needs at most 2 MiB of linear memory
+and four tables of 65,536 four-byte references each, 3 MiB combined
+excluding allocator metadata and the existing interpreter stacks. Smaller
+declared maxima reduce that bound. The guest still sees its declared
+initial sizes and must pay for each successful growth.
+
+**Rationale.** A store size limit permits growth but does not reserve
+storage. The #492 regression on unpatched wasmi 2.0.3 counted one allocation
+in initialization, six while growing a table on switch edges and five while
+growing memory on ticks. Reserving at load removes those allocations from
+the 1 kHz thread (R4). The same guest checks previous sizes, zero-filled
+pages, retained data, callable new entries and failure at the limits on
+wasmi and Wasmtime (R3). See `third_party/wasmi_core/KHZ_PATCHES.md`.
+
+**Alternatives.** Pre-growing guest resources would change size queries,
+bounds and previous-size results. Rejecting growth would break valid games.
+The pinned API supports static host memory but has no paired reservation
+API for guest-defined memories and tables. A small patch to the storage
+constructors keeps the original growth and fuel paths.
+
+## 2026-12-14 — Size lower deck entry openings by the allowed profiles (#495)
+
+**Decision.** A recessed window is a rectangle. At load, subtract the footprint
+of each incoming transition reaching its pane, including entries from another
+nonzero layer. Expand the centre zone by the largest built-in ball radius
+allowed on both layers under `balls.restrict`. Keep a solid pane over transfers
+entirely below it. Deep Current reserves its diving bell and return route for
+the normal size range. Its main flippers leave just 31.3 mm at rest, so neither
+oversized profile has an eligible layer on this table.
+
+**Rationale.** A layer changes after the solver step. On the next step the
+new ceiling used to bounce a descending ball back out. Hosts can spawn a
+built-in profile absent from `balls.profiles`. The 39.7 mm radius of the
+largest resin ball matters at a zone edge. The existing clearance declarations
+let the author specify the route independently of the list of stocked balls.
+
+**Alternatives.** Cutting only layer-zero entries misses elevated approaches.
+Widening every opening to fit every ball changes the proven Deep Current
+return shot at tick 5400. Explicit layer restrictions preserve that shot and
+avoid changing solver rules or adding per-tick work.
+
+## 2026-12-14 — Preserve moving ball definition under glass (#491)
+
+**Decision.** Transparent passes preserve opaque depth and ball tags in HDR
+alpha when motion coverage is active. Ordinary RGBA passes keep their
+existing alpha blend. Medium and High use a 1/500 s shutter with 8 and 16
+samples respectively. Low still disables motion blur. Manual post settings
+and the 1/120 s library default are unchanged.
+
+**Rationale.** Once the cover glass stopped erasing the motion tags, the
+long exposure spread bright reflections across the ball's contact shadow.
+At 3 m/s a 1/500 s exposure spans 6 mm of a 27 mm ball. In Deep Current
+Follow Close at 1080p, tick 1217, projected travel fell from 12.35 to 2.96
+pixels. The ratio of linear light on the receiver with and without the
+ball fell from 1.049 to 0.708 on Medium and from 1.018 to 0.654 on High.
+The ball silhouette and the darker surface beneath it remain distinct.
+
+**Alternatives.** At 1/240 s the same Medium view still spread the
+highlight over 6.17 pixels and left less than 20% contact contrast. A darker
+playfield would also affect stationary scenes. Disabling blur would lose
+the cue from relative camera and ball motion.
+
+## 2026-12-14 — Guide exposed lower playfield returns through the surface (#472)
+
+**Decision.** The solver and viewer share the `through_playfield_lift`
+predicate. It selects a VUK on a nonzero layer with the scoop floor more
+than one capture radius below zero, a positive eject speed and a layer-zero
+exit above the surface directly over the cup (zero X and Y offset).
+Retain the opening and show the ball at its physical position. Brake it to
+the seat, latch even a short pulse and open the switch when the coil fires.
+Use the usual three scatter draws once. Guide the ball up against the
+table-normal component of gravity, with lateral scatter distributed along
+the tube. Release it at the mouth with the authored, scattered exit velocity
+and destination layer. Sensors still see the same handle while the guide
+takes over from free contacts.
+
+**Rationale.** In Deep Current the cup used to move the centre almost
+18 mm in the capture tick. The powered return then skipped 136.5 mm of
+clear tubing. In the seed 1 cabinet replay the cup closes at tick 7019,
+the landing lights come on with the pulse at 7420 and the ball reaches
+the lip at 7505. The 86 one-millisecond steps agree with the 85.65 ms
+flight predicted by the exit speed and rise. Peak displacement from
+capture through the first rebound is 2.01 mm per tick.
+
+**Alternatives.** A display-only animation would leave the ball free on
+the upper surface while the player still saw it in the tube. Free flight
+inside the tube would hit the shared ceiling. Applying the same model to
+offset scoops would require a physical path that those tables do not
+describe. Their concealed handoffs and scatter sequence remain unchanged.
+
+## #108 KP-027 follow-up — Rolling into a concealed scoop
+
+**Decision.** This supersedes the x/y rule of the #108 hidden ball decision only for witnessed entry. At a newly observed pin on the exact centre of an opaque cup, intersect the previous incoming motion with the lip. Require a single plausible, matching approach within 50 ms. Begin the held animation at that point and roll into the throat through a quarter turn at the existing nominal 0.6 m/s rate before the vertical descent. Use the original vertical sink for ambiguous, skipped or missing approaches. Release returns immediately to the published position. No free, ejected or visibly transported ball uses this path.
+
+**Rationale.** The solver pins a captured ball at the centre. In Sky Deck at tick 9932 of the 319-tick input cadence a 0.252 m/s approach produced an 18.05 mm one-tick jump on screen. Rolling the held ball around the mouth closes that gap. The snapshot has no generation identifier. Tracking matches the physical cup, layer, profile and position, drops history on absence or time reversal and declines ambiguous approaches.
+
+**Alternatives.** Interpolating every position could draw through a wall or streak between the ends of a subway. Changing the solver would change switch timing and replay. Both are unnecessary for the held presentation.

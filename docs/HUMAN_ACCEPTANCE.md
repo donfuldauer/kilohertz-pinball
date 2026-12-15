@@ -12,10 +12,10 @@ Inputs:
 
 Counts:
 
-- Open queue lines: 14
+- Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1272
-- Run-log rows: 1502
+- Decision entries: 1281
+- Run-log rows: 1580
 
 ## 2. Blocked and open items
 
@@ -39,6 +39,8 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - [ ] [P8 hardware] [#116] After this session, run `py -3 scripts/windows_gpu/run.py` from a clean checkout on the Windows RTX 4070 PC. Follow scripts/windows_gpu/README.md. Confirm the DX12 adapter, driver, resolution, refresh, preset and replay hash. Retain screenshots, raw frame timings and p95/p99 results for all three repeats per preset. Review the local ZIP before sharing. A dry run or software-renderer smoke check cannot validate this GPU. (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#463] Run Sky Deck on a physical Linux Vulkan system and a Mac using Metal. Follow scripts/windows_gpu/README.md. Keep the Windows RTX 4070 check above. For each machine record the revision, GPU, driver or OS build, refresh and drawable size. Retain Low, Medium and High screenshots, frame traces, repeat counts, p95 and p99. Compare 1920×1080 delivery with REQ-VIS-005 on the applicable GPU class. Mark unavailable GPU counters explicitly. (docs/HUMAN_QUEUE.md)
 - [ ] [P8 hardware] [#463] On a supported physical browser device, follow scripts/browser_gpu/README.md to run Sky Deck separately with WebGPU and WebGL2. Record the build revision, browser version, observed API, device, pixel size and refresh. Retain all three presets’ JSON traces and PNGs. Review cadence and missed draws, and record any unsupported API as unmeasured. Software rendering cannot establish hardware performance. (docs/HUMAN_QUEUE.md)
+- [ ] [P8 hardware] [#472] On the owner's displays, inspect the matched Sky Deck High originals at 1080p and 4K under SPEC F.4a. Compare Standard and Close Playfield separately. Start a fresh landscape game on native, WebGPU and WebGL2 and follow the ball from the bat to the upper deck and back. Record the actual drawable size, backend, overlay placement, any lost shot cues and any unavailable combinations. (docs/HUMAN_QUEUE.md)
+- [ ] [P8 hardware] [#490] On physical Metal verify the textured chrome receiver, emissive control, camera cuts and tracking on the integrated revision. Record backend, drawable resolution and frame timing. Use RTX 4070 as the High fidelity target. Lower hardware can use lighter presets. (docs/HUMAN_QUEUE.md)
 
 ### Blocked run-log rows
 
@@ -1330,6 +1332,15 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #277: Clock digital impulses from the first executed sample (docs/DECISIONS.md)
 - 2026-12-13: Observe complete games while bounding each rally (#124, #120) (docs/DECISIONS.md)
 - 2026-12-14: Compare GPU measurements across platforms (#463, #116) (docs/DECISIONS.md)
+- 2026-12-14: Judge the cabinet and the playable view separately (#472) (docs/DECISIONS.md)
+- 2026-12-14: Put the stock action button on top of the lockdown bar (#472) (docs/DECISIONS.md)
+- 2026-12-14: Let the table invite an action (#472) (docs/DECISIONS.md)
+- 2026-12-14: Treat apron cards as printed game instructions (#472) (docs/DECISIONS.md)
+- #492 KP-202: Reserve guest memory and tables at load (docs/DECISIONS.md)
+- 2026-12-14: Size lower deck entry openings by the allowed profiles (#495) (docs/DECISIONS.md)
+- 2026-12-14: Preserve moving ball definition under glass (#491) (docs/DECISIONS.md)
+- 2026-12-14: Guide exposed lower playfield returns through the surface (#472) (docs/DECISIONS.md)
+- #108 KP-027 follow-up: Rolling into a concealed scoop (docs/DECISIONS.md)
 
 ## 4. D33 flags
 

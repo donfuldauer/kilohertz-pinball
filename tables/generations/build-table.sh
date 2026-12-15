@@ -44,5 +44,5 @@ else
     # CI rebuilds the shared guest twice and compares both against this file.
     cp "$kit/rules.wasm" "$out/rules.wasm"
 fi
-assets --title "$title" --palette "$palette" --out "$out" --layout "$src/layout.toml" --table "$table"
+assets --title "$title" --palette "$palette" --out "$out" --layout "$src/layout.toml" --table "$table" --print-density high
 generate validate "$out"

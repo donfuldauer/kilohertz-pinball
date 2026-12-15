@@ -51,7 +51,8 @@ committed.
 | `cabinet.toml` | body, mount and playfield preset |
 | `rules-wasm/`, `rules.wasm` | matching WebAssembly rules and rebuild script |
 | `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, ramp and rail splines, layer transitions, dispensers, shots, mode, sounds, scenes, persist keys |
-| `rules.lua` | rules (integer only): attract → 3-ball game → game over, Sky Bridge, Night Overdrive |
+| `action.toml` | front button cap and its unpositioned `action_ready` lamp |
+| `rules.lua` | rules with integer scoring for attract → 3-ball game → game over, Sky Bridge, Night Overdrive |
 | `backglass.toml` | illustrated jet translite and 1920 × 1080 LCD |
 | `display/*.toml` | LCD scoring, mode, award and record scenes |
 | `build.sh` | the one-command build |
@@ -66,7 +67,7 @@ tables/sky_deck/build.sh target/sky_deck-bundle
 
 It runs `pin_tablegen` (layout → `playfield.glb` + merged `table.toml`),
 copies `rules.lua`, `rules.wasm`, `backglass.toml`, `layout.toml`,
-`glass.toml`, `cabinet.toml` and every
+`glass.toml`, `cabinet.toml`, `action.toml` and every
 file of `display/` unchanged into the bundle, runs `pin_assetgen` (illustrated
 playfield and cabinet, sounds, fonts, backglass art; title "Sky Deck", the
 table's palette, seed 0) and finally `pin_tablegen validate` (ball
@@ -110,6 +111,10 @@ record, press **A** to cycle your pilot number from 0 to 9.
 * **Match.** A match on the hundreds digit of a nonzero final score
   increments the replay counter. The table saves the high score and
   pilot number and returns to attract after four seconds.
+* **Action button.** A steady glow means the bridge can open. The light
+  pulses every 200 ms when Night Overdrive is ready, even if the bridge
+  is already open. It goes dark when the action is spent and during
+  multiball. The pilot-number control after game over stays unlit.
 * **Sky Bridge:** in normal play `action` opens the Sky Bridge Diverter for
   exactly 8.0 s (`bridge_open` = 1); a press while it is open is ignored.
   Open, a ball that makes the left ramp is carried over the bridge onto the

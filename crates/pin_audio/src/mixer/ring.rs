@@ -24,6 +24,7 @@ pub struct SoundTrigger {
 /// direct effects cannot consume a scheduled stop's capacity.
 pub fn trigger_ring(capacity: usize) -> (SoundSender, SoundReceiver) {
     let (tx, rx) = channel(capacity.max(1));
+    let (mechanical, motion) = channel(capacity.clamp(1, 256));
     let (tracks, commands) = channel(capacity.max(1));
     let clock = Arc::new(SceneClock {
         latest: AtomicU64::new(u64::MAX),
@@ -32,12 +33,14 @@ pub fn trigger_ring(capacity: usize) -> (SoundSender, SoundReceiver) {
     (
         SoundSender {
             tx,
+            mechanical,
             tracks,
             clock: Arc::clone(&clock),
             dropped: 0,
         },
         SoundReceiver {
             rx,
+            motion,
             commands,
             clock,
         },
@@ -52,12 +55,19 @@ struct SceneClock {
 /// Sim-thread end of the ring. `send` never blocks, locks or allocates.
 pub struct SoundSender {
     tx: SpscProducer<SoundTrigger>,
+    mechanical: SpscProducer<crate::mechanics::Cue>,
     tracks: SpscProducer<TrackCommand>,
     clock: Arc<SceneClock>,
     dropped: u64,
 }
 
 impl SoundSender {
+    /// Independent best-effort queue so movement cannot evict a scripted sound
+    /// or stop. The roll voice releases on its own if updates are lost.
+    pub fn send_mechanical(&mut self, cue: crate::mechanics::Cue) -> bool {
+        cue.is_valid() && self.mechanical.push(cue).is_ok()
+    }
+
     /// Dispatch a scene command in authored order. If the consumer fell
     /// behind, fail silent on its next block rather than strand a loop.
     pub fn send_track(&mut self, cmd: TrackCommand) -> bool {
@@ -111,11 +121,16 @@ impl SoundSender {
 /// Audio-thread end of the ring, owned by the [`Mixer`](super::Mixer).
 pub struct SoundReceiver {
     rx: SpscConsumer<SoundTrigger>,
+    motion: SpscConsumer<crate::mechanics::Cue>,
     commands: SpscConsumer<TrackCommand>,
     clock: Arc<SceneClock>,
 }
 
 impl SoundReceiver {
+    pub(super) fn motion(&mut self) -> Option<crate::mechanics::Cue> {
+        self.motion.pop()
+    }
+
     /// Oldest authored command, independently of direct effects.
     pub fn pop_track(&mut self) -> Option<TrackCommand> {
         self.commands.pop()

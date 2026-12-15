@@ -682,6 +682,7 @@ fn run() -> pin_testmain::Outcome {
     let mut viewports = ArrayVec::new();
     viewports.push((SurfaceRole::Playfield, Rect::new(0, 0, lw, lh)));
     let source = SurfaceSource {
+        original_plan: None,
         window: 0,
         viewports,
         // SAFETY: as above; `set_win` outlives the set.

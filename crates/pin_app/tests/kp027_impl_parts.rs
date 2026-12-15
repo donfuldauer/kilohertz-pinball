@@ -139,6 +139,36 @@ fn posed(v: &TableVisuals, i: usize, snap: &FrameStateSnapshot) -> Vec<[f32; 3]>
         .collect()
 }
 
+// Every added contour must follow the posed solver outline, even on
+// raised and sliding bats. Measure in the solver frame, independently
+// of the transform applied to the rendered mesh.
+fn check_cap(points: &[[f32; 3]], body: &pin_tablegen::parts::PartMesh, n: usize) {
+    let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+    let cap = 8 * n; // two strips of side quads, then the upper face
+    let up = body.normals[cap];
+    // Seven profiled rings with a separate normal on each face.
+    assert_eq!(points.len(), 14 * n);
+    let mut deepest = 0f32;
+    for (k, edge) in body.positions[cap..cap + n].iter().enumerate() {
+        let left = body.normals[4 * ((k + n - 1) % n)];
+        let right = body.normals[4 * k];
+        let inward = std::array::from_fn(|a| -left[a] - right[a]);
+        let inward = inward.map(|x| x / dot(inward, inward).sqrt());
+        for ring in points.chunks_exact(n) {
+            let delta = std::array::from_fn(|a| ring[k][a] - edge[a]);
+            let depth = dot(inward, delta);
+            let height = dot(up, delta);
+            let residual: [f32; 3] =
+                std::array::from_fn(|a| delta[a] - inward[a] * depth - up[a] * height);
+            assert!((0.0..=0.0036).contains(&depth));
+            assert!((-0.00134..=0.00001).contains(&height));
+            assert!(dot(residual, residual) < 1.0e-8);
+            deepest = deepest.max(depth);
+        }
+    }
+    assert!(deepest > 0.0035);
+}
+
 /// REQ-VIS-002 (acceptance: flipper contacts within 1 mm of the drawn bat):
 /// over bot play on Apex Circuit, every drawn bat body (the rest node posed
 /// by the published angle and zipper offset) is the solver's bat at that
@@ -177,11 +207,14 @@ fn req_vis_002_drawn_bat_is_the_solver_bat_in_bot_play() {
                 let cfg = &c.table.flippers[f];
                 let deg = cfg.rest_angle_deg + st.angle_rad.to_degrees();
                 let slide_mm = st.zipper_offset_m * 1.0e3;
-                let want = pin_tablegen::parts::flipper_visual(cfg, deg, slide_mm)
-                    .expect("solver bat")
-                    .bat;
+                let want =
+                    pin_tablegen::parts::flipper_visual(cfg, deg, slide_mm).expect("solver bat");
+                let edges = want.silhouette_mm.len();
+                let want = want.bat;
                 let got = posed(&v, i, &snap);
-                assert_eq!(got.len(), want.positions.len());
+                assert_eq!(got.len(), want.positions.len() + 14 * edges);
+                let (got, cap) = got.split_at(want.positions.len());
+                check_cap(cap, &want, edges);
                 for (g, w) in got.iter().zip(&want.positions) {
                     let d = (0..3).map(|k| (g[k] - w[k]).powi(2)).sum::<f32>().sqrt();
                     worst = worst.max(d);
