@@ -420,10 +420,16 @@ fn greybox_game(
 /// 29 drain at ticks 45_734 and 81_631. In the same seed-1 legacy soak,
 /// game 76 repeats the bumper loop and game 186 wedges in the sling.
 /// The single-stroke pop and resting-leaf sensor (#499) let all three
-/// games drain. Retain the bad hardware controls in separate trials.
+/// games drain. The same soak still catches game 370 coming to rest
+/// at the old upper rail. Exercise the old drive strengths separately.
 #[test]
 fn the_pre_fix_greybox_traps_are_caught_and_named() {
-    let runs = [(6u32, 320_000u64), (76, 330_000), (186, 120_000)];
+    let runs = [
+        (6u32, 320_000u64),
+        (76, 330_000),
+        (186, 120_000),
+        (370, 120_000),
+    ];
     let handles: Vec<_> = runs
         .iter()
         .map(|&(g, cap)| {
@@ -479,6 +485,15 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 assert_eq!(summary.end, GameEnd::GameOver, "game {g}: {findings:?}");
                 assert_eq!(summary.ticks, if g == 76 { 51_039 } else { 46_779 });
                 assert!(findings.is_empty(), "game {g}: {findings:?}");
+            }
+            370 => {
+                assert_eq!(summary.end, GameEnd::Stuck);
+                assert_eq!(summary.ticks, 99_241);
+                assert_eq!(findings.len(), 1, "{findings:?}");
+                let f = &findings[0];
+                assert_eq!(f.kind, FindingKind::StuckBall);
+                assert!(f.detail.contains("within one ball diameter (27 mm)"));
+                assert_eq!(f.subject, "walls[0] @ (252, 1039, 14) mm");
             }
             _ => unreachable!(),
         }
