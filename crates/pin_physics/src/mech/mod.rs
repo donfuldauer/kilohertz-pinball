@@ -34,7 +34,7 @@
 //!
 //! | kind | `position` | collider | kick model |
 //! |---|---|---|---|
-//! | bumper | ring axis on the playfield | upright steel cylinder, kinematic, static | impulse in `pre_step` while the coil is on |
+//! | bumper | ring axis on the playfield | upright steel cylinder, kinematic, static | impulse in `pre_step` on the first powered step |
 //! | sling, kickback | centre of the kicker footprint at rest; `u` = kick direction (face normal) | rubber box `thickness × length × height`, 1-DOF finite-mass slider | coil force on the slider (moving body via the seam) |
 //! | drop target | centre of the footprint | plastic box, kinematic | dropped by an impact event ≥ threshold; reset rises it kinematically |
 //! | standup target | centre of the footprint; `u` = face normal | plastic box `thickness × length × height`, static | none (switch on contact) |
@@ -65,7 +65,10 @@
 //!   force `F` drives it; the ball is pushed by the two-body contact of the
 //!   seam, so the exit speed emerges from `F`, `m`, `stroke` and the
 //!   restitution. At rest the kicker is locked (static geometry). The
-//!   switch closes on contact. Latency matters: with the defaults (60 N,
+//!   kickback switch closes on contact. The sling's leaf closes when
+//!   the ball presses the front rubber at rest. Rubber contacts during
+//!   extension and return still transfer momentum, but cannot retrigger
+//!   the coil or score again. Latency matters: with the defaults (60 N,
 //!   60 g, 12 mm) and the coil fired on the tick of the switch edge or the
 //!   next one (the engine's script latency), approaches of 0.1–3 m/s exit
 //!   at 1.80–3.35 m/s; a coil fired several ticks later can miss a fast
@@ -316,6 +319,23 @@ struct Mech {
 impl Mech {
     fn coil_on(&self) -> bool {
         self.coil_held || self.coil_ns > 0
+    }
+
+    /// A sling leaf sits behind the forward rubber, not the ends or back
+    /// of the slider. Test the surface point in both CCD and proximity
+    /// paths, including the front corners. The band must return to its
+    /// rest stop between strokes, even if a pulse ends before full travel.
+    fn senses_contact(&self, time: f32, point: Vec3) -> bool {
+        if self.kind == MechKind::Sling
+            && let Part::Slider { s, .. } = &self.part
+        {
+            let half = s.rest_box.half.x;
+            return !self.coil_on()
+                && s.x_at(time) == s.rest
+                && (point - s.rest_box.center).dot(s.axis)
+                    >= half - min_f32(CONTACT_GAP, half * 0.5);
+        }
+        true
     }
 }
 
@@ -1068,8 +1088,10 @@ impl MechSet {
         solver.balls().any(|(_, b)| {
             layer_bit(b.layer) & mask != 0
                 && solver.profiles().get(b.profile.index()).is_some_and(|p| {
-                    self.closest_point(mi, 0.0, b.position)
-                        .is_some_and(|c| c.distance - p.radius_m() <= CONTACT_GAP)
+                    self.closest_point(mi, 0.0, b.position).is_some_and(|c| {
+                        c.distance - p.radius_m() <= CONTACT_GAP
+                            && self.mechs[mi].senses_contact(0., c.point)
+                    })
                 })
         })
     }
@@ -1372,7 +1394,7 @@ impl MovingBodies for MechSet {
             return;
         }
         let m = &mut self.mechs[body];
-        m.touched = true;
+        m.touched |= m.senses_contact(time, point);
         match &mut m.part {
             Part::Slider { s, .. } => s.apply_impulse(time, impulse),
             Part::Spinner(s) => s.apply_impulse(time, point, impulse),
