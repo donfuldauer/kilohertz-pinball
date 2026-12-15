@@ -50,6 +50,7 @@ prop_compose! {
             angle_deg: a, layer, radius: b, length: c, height: d, thickness: e,
             kick_speed_m_s: f, kick_reach: g, mass_g: h, force_n: a, stroke: b,
             spring_k_n_m: c, threshold_speed_m_s: d, inertia_kg_m2: e, damping_per_s: f,
+            friction_rad_s2: g, scatter_scale: h,
             eject_speed_m_s: g, exit_layer: exit, exit_offset: h.map(|x| [x, 0.0, x]),
             auto_pull: a,
         }

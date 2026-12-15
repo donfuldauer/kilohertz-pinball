@@ -816,6 +816,12 @@ pub struct MechDef {
     /// 1/s. Spinner spin-down rate `d` (`dω/dt = −d·ω`).
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub damping_per_s: Option<f32>,
+    /// rad/s². Spinner bearing deceleration, independent of viscous damping.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub friction_rad_s2: Option<f32>,
+    /// VUK scatter multiplier, 0 (fixed) through 1 (full, the default).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub scatter_scale: Option<f32>,
     /// m/s. VUK vertical eject speed.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub eject_speed_m_s: Option<f32>,
@@ -850,6 +856,8 @@ impl MechDef {
             threshold_speed_m_s: self.threshold_speed_m_s,
             inertia_kg_m2: self.inertia_kg_m2,
             damping_per_s: self.damping_per_s,
+            friction_rad_s2: self.friction_rad_s2,
+            scatter_scale: self.scatter_scale,
             eject_speed_m_s: self.eject_speed_m_s,
             exit_layer: self.exit_layer,
             exit_offset: self.exit_offset,
@@ -893,6 +901,10 @@ pub struct MechParams {
     pub inertia_kg_m2: Option<f32>,
     /// See [`MechDef::damping_per_s`].
     pub damping_per_s: Option<f32>,
+    /// See [`MechDef::friction_rad_s2`].
+    pub friction_rad_s2: Option<f32>,
+    /// See [`MechDef::scatter_scale`].
+    pub scatter_scale: Option<f32>,
     /// See [`MechDef::eject_speed_m_s`].
     pub eject_speed_m_s: Option<f32>,
     /// See [`MechDef::exit_layer`].

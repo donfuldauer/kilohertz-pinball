@@ -261,6 +261,7 @@ impl Drop {
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Vuk {
+    scatter_scale: f32,
     position: Vec3,
     dir: Vec3,
     radius: f32,
@@ -481,6 +482,7 @@ impl MechSet {
                     }
                     zones.push(zone);
                     Part::Vuk(Vuk {
+                        scatter_scale: v.scatter_scale,
                         position: pos,
                         dir: u,
                         radius: v.radius,
@@ -1186,9 +1188,9 @@ fn scatter_exit(v: &Vuk, rng: &mut Pcg32) -> lift::Exit {
         min_f32(VUK_SCATTER_LATERAL, 0.25 * v.radius),
         0.25 * VUK_ZONE,
     );
-    let shift = signed_unit(rng) * lateral;
-    let turn = signed_unit(rng) * VUK_SCATTER_ANGLE_DEG.to_radians();
-    let gain = 1.0 + signed_unit(rng) * VUK_SCATTER_SPEED_FRAC;
+    let shift = signed_unit(rng) * lateral * v.scatter_scale;
+    let turn = signed_unit(rng) * VUK_SCATTER_ANGLE_DEG.to_radians() * v.scatter_scale;
+    let gain = 1.0 + signed_unit(rng) * VUK_SCATTER_SPEED_FRAC * v.scatter_scale;
     let side = Vec3::Z.cross(v.dir);
     let (sin, cos) = (libm::sinf(turn), libm::cosf(turn));
     let dir = v.dir * cos + side * sin;
