@@ -76,14 +76,14 @@ fn req_web_002_bundle_recovers_incomplete_stamp() {
     assert_eq!(
         cached_bundle(&base, "demo", "new", |tmp| {
             assert!(out.join("stale").exists());
-            std::fs::create_dir(tmp).unwrap();
-            std::fs::write(tmp.join("table.toml"), "new").unwrap();
-        }),
+            std::fs::write(tmp.join("table.toml"), "new")
+        })
+        .unwrap(),
         out
     );
     assert!(!out.join("stale").try_exists().unwrap());
     assert_eq!(
-        cached_bundle(&base, "demo", "new", |_| panic!("rebuilt a valid kit")),
+        cached_bundle(&base, "demo", "new", |_| panic!("rebuilt a valid kit")).unwrap(),
         out
     );
     assert_eq!(

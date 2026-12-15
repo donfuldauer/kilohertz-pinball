@@ -2228,18 +2228,16 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
-        if !self.balls.is_empty() && self.frame_textures.iter().any(Option::is_some) {
-            probes.prepare_textured_with_submit(
-                ctx,
-                &mut self.pbr,
-                &frame,
-                &self.frame_textures,
-                &self.balls,
-                submit,
-            )?;
-        } else {
-            probes.prepare_with_submit(ctx, &mut self.pbr, &frame, &self.balls, submit)?;
-        }
+        let materials = (!self.balls.is_empty() && self.frame_textures.iter().any(Option::is_some))
+            .then_some(self.frame_textures.as_slice());
+        probes.prepare_cube_with_submit(
+            ctx,
+            &mut self.pbr,
+            &frame,
+            materials,
+            &self.balls,
+            submit,
+        )?;
         self.prepared = Some((snap.tick, self.balls.len()));
         Ok(())
     }

@@ -30,6 +30,7 @@ use pin_sim::{SimConfig, Simulation};
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
+use std::{fs, io};
 
 /// The included tables (each has `rules.lua` and `rules.wasm`).
 pub const TABLES: [&str; 3] = ["apex_circuit", "sky_deck", "feature_lab"];
@@ -492,35 +493,40 @@ fn build_lua_dir(table: &str) -> PathBuf {
             .arg(format!("tables/{table}/build.sh"))
             .arg(tmp)
             .current_dir(&root)
-            .output()
-            .expect("run build.sh");
-        assert!(
-            o.status.success(),
-            "tables/{table}/build.sh failed ({}):\n{}\n{}",
-            o.status,
-            String::from_utf8_lossy(&o.stdout),
-            String::from_utf8_lossy(&o.stderr)
-        );
-    })
-}
-
-fn bundle_ready(dir: &Path) -> bool {
-    let path = dir.join("table.toml");
-    match std::fs::metadata(&path) {
-        Ok(meta) => {
-            assert!(meta.is_file(), "{} is not a file", path.display());
-            true
+            .output()?;
+        if !o.status.success() {
+            return Err(io::Error::other(format!(
+                "tables/{table}/build.sh failed ({}):\n{}\n{}",
+                o.status,
+                String::from_utf8_lossy(&o.stdout),
+                String::from_utf8_lossy(&o.stderr)
+            )));
         }
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
-        Err(e) => panic!("inspect {}: {e}", path.display()),
-    }
+        Ok(())
+    })
+    .unwrap_or_else(|e| panic!("build or publish {table}-{stamp}: {e}"))
 }
 
-fn remove_incomplete(dir: &Path) {
-    match std::fs::remove_dir_all(dir) {
-        Ok(()) => {}
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
-        Err(e) => panic!("remove {}: {e}", dir.display()),
+enum BundleState {
+    Absent,
+    Incomplete,
+    Ready,
+}
+
+// Only NotFound permits recovery. Never move a link, an unexpected file
+// or a directory whose completion marker could not be inspected.
+fn bundle_state(dir: &Path) -> io::Result<BundleState> {
+    match dir.symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(BundleState::Absent),
+        Err(e) => return Err(e),
+        Ok(m) if !m.is_dir() => return Err(io::Error::other("expected bundle directory")),
+        Ok(_) => {}
+    }
+    match dir.join("table.toml").symlink_metadata() {
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(BundleState::Incomplete),
+        Err(e) => Err(e),
+        Ok(m) if m.is_file() => Ok(BundleState::Ready),
+        Ok(_) => Err(io::Error::other("expected regular table.toml")),
     }
 }
 
@@ -528,41 +534,61 @@ pub(super) fn cached_bundle(
     base: &Path,
     table: &str,
     stamp: &str,
-    build: impl FnOnce(&Path),
-) -> PathBuf {
+    build: impl FnOnce(&Path) -> io::Result<()>,
+) -> io::Result<PathBuf> {
     let out = base.join(format!("{table}-{stamp}"));
-    if bundle_ready(&out) {
-        return out;
+    if matches!(bundle_state(&out)?, BundleState::Ready) {
+        return Ok(out);
     }
 
-    // Separate nextest processes can miss concurrently. Hold the lock until
-    // rename publishes a complete directory, then let the OS release it on
-    // close. Recheck after waiting in case another builder just finished.
-    let lock = std::fs::File::options()
+    // Nextest processes can miss concurrently. Recheck after locking and
+    // keep the lock through publication. Readers of a ready kit never wait.
+    let lock = fs::File::options()
         .create(true)
         .truncate(false)
         .read(true)
         .write(true)
-        .open(base.join(format!("{table}.lock")))
-        .expect("open bundle lock");
-    lock.lock().expect("lock bundle cache");
-    if bundle_ready(&out) {
-        return out;
+        .open(base.join(format!("{table}.lock")))?;
+    lock.lock()?;
+    if matches!(bundle_state(&out)?, BundleState::Ready) {
+        return Ok(out);
     }
-    let tmp = base.join(format!("{table}.tmp{}", std::process::id()));
-    remove_incomplete(&tmp);
-    build(&tmp);
-    assert!(
-        bundle_ready(&tmp),
-        "build omitted table.toml in {}",
-        tmp.display()
-    );
-    // A restored CI cache can contain a partial directory at this stamp.
-    // Only reclaim it under the table lock once its replacement is ready.
-    remove_incomplete(&out);
-    std::fs::rename(&tmp, &out)
-        .unwrap_or_else(|e| panic!("publish {} to {}: {e}", tmp.display(), out.display()));
-    out
+
+    // Reserve fresh names for both siblings on the same filesystem, even
+    // if an interrupted builder left scratch directories behind.
+    let stage = loop {
+        static NEXT: AtomicU64 = AtomicU64::new(0);
+        let id = NEXT.fetch_add(1, Ordering::Relaxed);
+        let path = base.join(format!("{table}.tmp{}-{id}", std::process::id()));
+        match fs::create_dir(&path) {
+            Ok(()) => break path,
+            Err(e) if e.kind() == io::ErrorKind::AlreadyExists => continue,
+            Err(e) => return Err(e),
+        }
+    };
+    let publish = || -> io::Result<()> {
+        let tmp = stage.join("new");
+        fs::create_dir(&tmp)?;
+        build(&tmp)?;
+        if !matches!(bundle_state(&tmp)?, BundleState::Ready) {
+            return Err(io::Error::other("build omitted table.toml"));
+        }
+
+        // CI can restore just the directory tree (including display/).
+        // Rename cannot replace that nonempty shell. Quarantine it only
+        // after the replacement is complete, never touching a ready kit.
+        match bundle_state(&out)? {
+            BundleState::Ready => return Ok(()),
+            BundleState::Incomplete => fs::rename(&out, stage.join("incomplete"))?,
+            BundleState::Absent => {}
+        }
+        fs::rename(&tmp, &out)
+    };
+    let result = publish();
+    let cleanup = fs::remove_dir_all(&stage);
+    result?;
+    cleanup?;
+    Ok(out)
 }
 
 /// The `rules.wasm` variant: a copy of the Lua folder whose `table.toml`
@@ -1321,4 +1347,81 @@ pub fn hostile_set() -> Vec<Hostile> {
         |_| true,
     ));
     v
+}
+
+#[cfg(test)]
+mod cache_tests {
+    use super::*;
+
+    /// REQ-WEB-002: a restored directory skeleton must not block publication.
+    #[test]
+    fn restored_tree_is_repaired_once_and_stamps_stay_isolated() -> io::Result<()> {
+        let base = scratch("restored");
+        let out = base.join("demo-a");
+        fs::create_dir_all(out.join("display"))?;
+        let built = cached_bundle(&base, "demo", "a", |tmp| {
+            fs::write(tmp.join("table.toml"), "a")
+        })?;
+        assert_eq!(built, out);
+        assert!(!out.join("display").try_exists()?);
+        let next = cached_bundle(&base, "demo", "b", |tmp| {
+            fs::write(tmp.join("table.toml"), "b")
+        })?;
+        assert_eq!(fs::read_to_string(next.join("table.toml"))?, "b");
+        let reused = cached_bundle(&base, "demo", "a", |_| panic!("rebuilt valid kit"))?;
+        assert_eq!(fs::read_to_string(reused.join("table.toml"))?, "a");
+        fs::remove_dir_all(base)
+    }
+
+    /// REQ-WEB-002: competing builders must all observe one complete kit.
+    #[test]
+    fn concurrent_misses_publish_once() -> io::Result<()> {
+        let base = scratch("builders");
+        let start = std::sync::Barrier::new(4);
+        let builds = AtomicU64::new(0);
+        std::thread::scope(|scope| {
+            for _ in 0..4 {
+                scope.spawn(|| {
+                    start.wait();
+                    let dir = cached_bundle(&base, "demo", "a", |tmp| {
+                        builds.fetch_add(1, Ordering::Relaxed);
+                        fs::write(tmp.join("table.toml"), "a")?;
+                        fs::write(tmp.join("asset"), "complete")
+                    })
+                    .unwrap();
+                    assert_eq!(fs::read_to_string(dir.join("asset")).unwrap(), "complete");
+                });
+            }
+        });
+        assert_eq!(builds.load(Ordering::Relaxed), 1);
+        fs::remove_dir_all(base)
+    }
+
+    /// REQ-WEB-002: neither a failed build nor a missing marker may publish.
+    #[test]
+    fn failed_builds_leave_destinations_untouched() -> io::Result<()> {
+        let base = scratch("failed");
+        let valid = cached_bundle(&base, "demo", "a", |tmp| {
+            fs::write(tmp.join("table.toml"), "a")
+        })?;
+        let old = base.join("demo-b/display");
+        fs::create_dir_all(&old)?;
+        assert!(
+            cached_bundle(&base, "demo", "b", |tmp| {
+                fs::write(tmp.join("table.toml"), "partial")?;
+                Err(io::Error::other("failed build"))
+            })
+            .is_err()
+        );
+        assert!(old.is_dir());
+        assert!(!base.join("demo-b/table.toml").try_exists()?);
+        assert!(cached_bundle(&base, "demo", "c", |_| Ok(())).is_err());
+        assert!(!base.join("demo-c").try_exists()?);
+        let bad_marker = base.join("demo-d/table.toml");
+        fs::create_dir_all(&bad_marker)?;
+        assert!(cached_bundle(&base, "demo", "d", |_| panic!("unexpected rebuild")).is_err());
+        assert!(bad_marker.is_dir());
+        assert_eq!(fs::read_to_string(valid.join("table.toml"))?, "a");
+        fs::remove_dir_all(base)
+    }
 }

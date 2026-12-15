@@ -452,7 +452,10 @@ impl RingCursor {
             regrow = true;
         }
         if self.head + slots > self.capacity {
+            // A previous encode may still reference slot zero. Start a
+            // fresh buffer at the same capacity on wrap, just as on growth.
             self.head = 0;
+            regrow = true;
         }
         let at = self.head;
         self.head += slots;
@@ -1036,21 +1039,6 @@ impl QuadRenderer {
         Ok(())
     }
 
-    /// Keep both texture and bind groups across same-size video samples.
-    pub(super) fn update_video(&mut self, index: usize, image: &RgbaImage) -> Result<(), GpuError> {
-        let tex = self.textures[index].texture();
-        if (tex.width(), tex.height()) != (image.width, image.height) {
-            return self.replace_image(index, image);
-        }
-        self.check_image(image)?;
-        if image.pixels.chunks_exact(4).all(|p| p[3] == 255) {
-            write_rgba8(&self.queue, tex, &image.pixels);
-        } else {
-            write_rgba8(&self.queue, tex, &image.premultiplied());
-        }
-        Ok(())
-    }
-
     /// Number of textures held (the built-in white one included).
     pub(super) fn texture_count(&self) -> usize {
         self.textures.len()
@@ -1058,13 +1046,21 @@ impl QuadRenderer {
 
     fn upload(&self, image: &RgbaImage) -> Result<wgpu::TextureView, GpuError> {
         self.check_image(image)?;
+        // Opaque video frames are already premultiplied.
+        let premultiplied;
+        let pixels = if image.pixels.chunks_exact(4).all(|p| p[3] == 255) {
+            &image.pixels
+        } else {
+            premultiplied = image.premultiplied();
+            &premultiplied
+        };
         let tex = upload_rgba8(
             &self.device,
             &self.queue,
             "display image",
             image.width,
             image.height,
-            &image.premultiplied(),
+            pixels,
         );
         Ok(tex.create_view(&Default::default()))
     }
@@ -1303,7 +1299,10 @@ mod tests {
         }
         assert_eq!(used, RING_INITIAL - 4);
         // 4 slots left: a 1-instance list needs 6, so it wraps.
-        let (at, slots) = region(c.plan(&list(1)));
+        let wrap = c.plan(&list(1));
+        assert!(matches!(wrap, RingPlan::Write { regrow: true, .. }));
+        assert_eq!(c.capacity(), RING_INITIAL);
+        let (at, slots) = region(wrap);
         assert_eq!((at, slots), (0, 6));
         assert_bound_six(&c, (at, slots), 1);
     }

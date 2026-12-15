@@ -18734,6 +18734,39 @@ Hardware measurements remain in the human queue. The standalone browser tooling
 uses the built site locally and stays outside the shipped page and its download
 budget. No new browser engine build is needed for the script tests.
 
+## #467 KP-199 — Cluster lighting separately for reflection faces
+
+**Decision** Use 4 × 4 screen tiles and 12 logarithmic slices for the 64 × 64 cube
+faces in the reflection pass. Keep a separate cache of their view-space boxes.
+The main view and general external targets retain the default grid. Reassign
+lights in input order on every view.
+
+**Rationale** Each face now has 192 candidate lists in place of 3,456. Larger
+boxes can admit extra candidates, so measure GPU time alongside CPU submission.
+The shader checks the exact distance to each light before shading. The projection
+and near and far planes still determine when to rebuild each grid.
+
+**Alternatives** A single cache would rebuild the main grid after each capture.
+Inferring probe use from resolution could change unrelated external views.
+Reducing capture frequency could delay visible lighting changes.
+
+## #467 KP-199 — Limit compact reflection grids to native Windows DX12 and Vulkan
+
+**Decision** Select the compact grid once from the active adapter backend on
+native Windows. Only DX12 and Vulkan reflection faces use it. All other paths,
+including Metal and browsers, retain the single 16 × 9 × 24 cache shared by
+main and external views. This narrows the earlier #467 decision.
+
+**Rationale** The independent M2 reverse-order comparison (#465) found that
+High median CPU encoding and submission fell from 10.703 to 8.839 ms, while
+frame P99 rose from 34.833 to 35.614 ms with nonoverlapping repeats. Medium
+showed a similar tradeoff. Matched images were identical. The cause remains
+unresolved, so the CPU savings alone do not justify enabling this on Metal.
+
+**Alternatives** A global rollout would accept the observed pacing regression.
+Selecting by OS alone would enable unmeasured Windows backends. Reconsider
+other platforms after matched hardware comparisons demonstrate stable pacing.
+
 ## 2026-12-14 — Judge the cabinet and the playable view separately (#472)
 
 **Decision.** The owner's review of Sky Deck at 4K exposed gaps in the visual
@@ -19415,6 +19448,26 @@ exercise momentum, energy, thin surfaces, switches, layer isolation,
 allocation and replay. The assembly_timeline test checks three consecutive
 transfers within 1 ms. These numerical checks do not establish material
 coefficients for a specific machine.
+
+## #467 KP-199 — Prepare and submit compact reflection probes per cube
+
+**Decision.** Keep this experiment confined to native Windows DX12 and
+Vulkan compact probes. Reject a draw only when its bounds lie wholly
+outside the face view. Keep intersecting and uncertain bounds. Prepare
+camera-independent inputs once per capture and rebuild them for the next
+cube. Compute visibility and lighting separately for each face.
+
+**Rationale.** The application records all six passes and submits once
+per cube. Separate compact resources keep later face updates from
+overwriting data needed by earlier passes before submission. All six
+faces retain their resolution, shading quality and refresh cadence.
+Main views, external views and fallback backends keep their existing paths.
+
+**Alternatives.** The per-face API still submits each face immediately
+for callers that render faces individually. With batching, CPU timing
+markers around individual faces cannot isolate submission cost per face
+or measure GPU completion. Marker overhead can affect small differences,
+so compare whole frames and check incremental savings with markers off.
 
 ## #465 — Check Metal timestamp markers before measurement
 
