@@ -487,8 +487,51 @@ fn build_lua_dir(table: &str) -> PathBuf {
     let base = Path::new(env!("CARGO_TARGET_TMPDIR")).join("spec_web_bundles");
     std::fs::create_dir_all(&base).expect("bundle cache dir");
     let stamp = bundle_stamp(&root, table);
+    cached_bundle(&base, table, &stamp, |tmp| {
+        let o = std::process::Command::new("sh")
+            .arg(format!("tables/{table}/build.sh"))
+            .arg(tmp)
+            .current_dir(&root)
+            .output()
+            .expect("run build.sh");
+        assert!(
+            o.status.success(),
+            "tables/{table}/build.sh failed ({}):\n{}\n{}",
+            o.status,
+            String::from_utf8_lossy(&o.stdout),
+            String::from_utf8_lossy(&o.stderr)
+        );
+    })
+}
+
+fn bundle_ready(dir: &Path) -> bool {
+    let path = dir.join("table.toml");
+    match std::fs::metadata(&path) {
+        Ok(meta) => {
+            assert!(meta.is_file(), "{} is not a file", path.display());
+            true
+        }
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => false,
+        Err(e) => panic!("inspect {}: {e}", path.display()),
+    }
+}
+
+fn remove_incomplete(dir: &Path) {
+    match std::fs::remove_dir_all(dir) {
+        Ok(()) => {}
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+        Err(e) => panic!("remove {}: {e}", dir.display()),
+    }
+}
+
+pub(super) fn cached_bundle(
+    base: &Path,
+    table: &str,
+    stamp: &str,
+    build: impl FnOnce(&Path),
+) -> PathBuf {
     let out = base.join(format!("{table}-{stamp}"));
-    if out.join("table.toml").is_file() {
+    if bundle_ready(&out) {
         return out;
     }
 
@@ -503,26 +546,22 @@ fn build_lua_dir(table: &str) -> PathBuf {
         .open(base.join(format!("{table}.lock")))
         .expect("open bundle lock");
     lock.lock().expect("lock bundle cache");
-    if out.join("table.toml").is_file() {
+    if bundle_ready(&out) {
         return out;
     }
     let tmp = base.join(format!("{table}.tmp{}", std::process::id()));
-    let _ = std::fs::remove_dir_all(&tmp);
-    let o = std::process::Command::new("sh")
-        .arg(format!("tables/{table}/build.sh"))
-        .arg(&tmp)
-        .current_dir(&root)
-        .output()
-        .expect("run build.sh");
+    remove_incomplete(&tmp);
+    build(&tmp);
     assert!(
-        o.status.success(),
-        "tables/{table}/build.sh failed ({}):\n{}\n{}",
-        o.status,
-        String::from_utf8_lossy(&o.stdout),
-        String::from_utf8_lossy(&o.stderr)
+        bundle_ready(&tmp),
+        "build omitted table.toml in {}",
+        tmp.display()
     );
-    assert!(tmp.join("table.toml").is_file(), "build omitted table.toml");
-    std::fs::rename(&tmp, &out).expect("publish the built bundle");
+    // A restored CI cache can contain a partial directory at this stamp.
+    // Only reclaim it under the table lock once its replacement is ready.
+    remove_incomplete(&out);
+    std::fs::rename(&tmp, &out)
+        .unwrap_or_else(|e| panic!("publish {} to {}: {e}", tmp.display(), out.display()));
     out
 }
 
