@@ -86,8 +86,7 @@ use pin_core::schema::{
 };
 use pin_core::snapshot::{FrameStateSnapshot, MAX_BALLS, MAX_DYNAMIC_MESHES};
 use pin_core::{
-    BallProfile, HostCommandQueue, HostCtx, HostView, Material, Pcg32, PhysicsDefaults,
-    ScriptError, SeedableRng,
+    BallProfile, HostCommandQueue, HostCtx, HostView, Material, Pcg32, ScriptError, SeedableRng,
 };
 use pin_input::{FlipperStage, FlipperStagingRouter, IngestConfig, InputIngest, StagingEntry};
 use pin_physics::ball::{
@@ -977,7 +976,7 @@ impl Simulation {
         }
 
         // --- Solver: gravity first, then the 2.7 hooks. ---
-        let defaults = PhysicsDefaults::builtin();
+        let defaults = table.manifest.contact_defaults();
         let mut solver_cfg = BallSolverConfig::from_defaults(&defaults);
         let attitude = playfield_attitude(&cabinet_geom);
         solver_cfg.gravity = attitude_gravity(attitude);

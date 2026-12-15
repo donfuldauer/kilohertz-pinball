@@ -30,6 +30,15 @@ with a 514 × 1070 mm main playfield.
   without excessive overlap at the landing. The contact curves, gauge
   and ball dynamics are independent of this visual setting.
 
+Both slings use 20 N coils on this wide lower playfield. The rubber
+centre post sits at (258, 100) mm, 12 mm below the resting bat tips.
+Glancing hits can rebound onto the tips. The narrower of the two
+drain paths still has 28.8 mm of clearance across the full bat sweep.
+
+A 35 mm guide beneath the upper deck carries shallow corner rebounds
+to the right return. Its lower end stops 58 mm short of the shooter
+divider, enough for two balls to pass side by side.
+
 The outer guard turns parallel to the right return 41 mm above its entrance.
 The return runs single file between the back of the sling and the
 outlane divider. The channel widens from 30 to 32 mm as it feeds the bat,
@@ -88,13 +97,13 @@ cargo run --release -p pin_sim --bin pin_sim -- soak target/sky_deck-bundle \
 
 Start a free three-ball game with **1**. Press **Space** or **Enter** to
 launch and use **Left Shift** and **Right Shift** for the lower flippers.
+**Right Shift** also fires the flipper on the elevated deck.
 In the menu, press **I** or choose **Rules & pricing** to read the cards
 under the front glass. The left card lists scoring values and the right
 card explains the objectives. Press **Esc** to return to the menu. During
 play, **T** triggers tilt.
 
-Use **Right Ctrl** for the flipper on the elevated clear deck. Press
-**A** to open the bridge or start Night Overdrive when ready. On a new
+Press **A** to open the bridge or start Night Overdrive when ready. On a new
 record, press **A** to cycle your pilot number from 0 to 9.
 
 ## Rules

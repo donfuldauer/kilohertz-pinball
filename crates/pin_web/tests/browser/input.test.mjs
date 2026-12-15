@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {HID,profiles,zone,switches,cabinetControl,inputs} from '../../www/input.js';
+import {HID,profiles,zone,switches,cabinetControl,sideGuide,inputs} from '../../www/input.js';
 
 test('REQ-TBL-004 pre-flipper cabinet nudges and action',()=>{
   for(const side of ['left','right']){
@@ -91,4 +91,20 @@ test('REQ-WEB-021 focused pad release is independent of pointer and profile bind
     ['action',true,2],['action',false,7],['action',true,9],['action',false,10],
     ['action',true,12],['action',false,13],['right_upper',true,15],['right_upper',false,17],
   ]);
+});
+
+test('REQ-WEB-021 flipper guidance follows the cabinet and keyboard profile',()=>{
+  for(const profile of [0,1]){
+    const guide=id=>sideGuide(id,true,profile);
+    assert.match(guide('apex_circuit'),/left button moves both left flippers/);
+    assert.match(guide('sky_deck'),/right button moves both right flippers/);
+    for(const id of ['apex_circuit','sky_deck','deep_current','bell_garden','solar_relay','night_post']){
+      assert.ok(guide(id).startsWith(profile?'C / 5 flip':'Left / Right Shift flip'));
+      assert.doesNotMatch(guide(id),/Ctrl/);
+    }
+    assert.match(guide('feature_lab'),/Left Ctrl flips the backbox bat/);
+    assert.match(guide('greybox'),/Left Ctrl flips the upper bat/);
+    assert.match(guide(null),profile?/Left Ctrl \/ A for separately wired/:/Left \/ Right Ctrl for separately wired/);
+    assert.match(sideGuide('penny_fair',false,profile),/nudge/);
+  }
 });

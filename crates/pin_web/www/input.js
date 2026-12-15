@@ -30,6 +30,24 @@ export function cabinetControl(name,hasBats) {
   return name;
 }
 
+// Only shipped tables have a trusted id. Custom bundles may use any staging.
+export function sideGuide(id,hasBats,profile) {
+  const sides=profile?'C / 5':'Left / Right Shift';
+  if(!hasBats)return sides+' nudge · Tap either side of the pin-board to steer';
+  const flip=sides+' flip';
+  switch(id) {
+    case 'apex_circuit': return flip+' · The left button moves both left flippers';
+    case 'sky_deck': return flip+' · The right button moves both right flippers';
+    case 'feature_lab': return flip+' · Left Ctrl flips the backbox bat';
+    case 'greybox': return flip+' · Left Ctrl flips the upper bat';
+    case 'deep_current': return flip+' on both levels';
+    case 'bell_garden':
+    case 'solar_relay':
+    case 'night_post': return flip;
+    default: return flip+' · '+(profile?'Left Ctrl / A':'Left / Right Ctrl')+' for separately wired upper flippers';
+  }
+}
+
 // Release a switch only when the last physical source lets go.
 export function switches(deliver) {
   const held = new Map();

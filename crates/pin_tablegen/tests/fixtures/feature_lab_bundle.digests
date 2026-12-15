@@ -42,8 +42,8 @@ audio/sfx_knocker.wav 33644 46b1e0a80d406497
 audio/sfx_launch.wav 38444 50d549b44d4723e0
 audio/sfx_sling.wav 15404 aa08729c53185c3a
 audio/sfx_spinner.wav 3404 1733fc5ce80fd6b4
-backbox.glb 20532 73a4e6c923213c23
-backbox_colliders.glb 16192 5442cfe489050464
+backbox.glb 20536 06c4e856a7bcf7d8
+backbox_colliders.glb 16192 973d52780a642556
 backglass/base.png 52915 a3ea959a2545d494
 backglass/logo.png 3549 463cd079eb3eddc6
 backglass/logo_mask.png 1934 3b8c69bf632b9f10
@@ -65,7 +65,7 @@ display/scene_xl_ball.toml 581 841ffdd024a83771
 fonts/dmd_5x7.png 735 15fcb68e4c707b60
 fonts/dmd_8x16.png 987 1e77f76ecfae6f2b
 glass.toml 170 1c56c107e7e92d5c
-layout.toml 8900 007200b125c477c3
+layout.toml 9492 970bcbb0d2188273
 media/feature_lab/award.kpv 6060 34590b1fad25a0c0
 media/feature_lab/intro.kpv 24154 1b34c8ebb68cd7f6
 media/feature_lab/mode.kpv 18128 5de122024e794174
@@ -75,7 +75,7 @@ media/feature_lab/sfx_award.wav 38444 f707bf6fff9d5eee
 media/feature_lab/sfx_final.wav 38444 c17310c145ee99e7
 media/feature_lab/sfx_mode.wav 48044 7c955c30b01fdb7e
 media/feature_lab/sfx_pass.wav 36044 7267069f504b7c97
-playfield.glb 370900 2461caa2db228e8a
+playfield.glb 398460 551721400b2307d4
 rules.lua 24112 e3e03cb049e96e11
 rules.wasm 21909 a885f7d85d0651de
-table.toml 17274 139344ae33999c68
+table.toml 17515 e36d75d9e2d4ab43

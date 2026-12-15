@@ -10,7 +10,7 @@
 # lifts a layer-0 ball that rises through the hole onto layer 4 (the VUK
 # itself puts its ball straight onto layer 4, just above the hole), and the
 # drain zone (80..30 mm under the drain hole) hands a ball back to layer 0,
-# which drops onto the playfield at about (387, 915).
+# which drops onto the playfield at about (399, 915).
 schema_version = 1
 
 [backbox]
@@ -44,8 +44,11 @@ width = 70.0
 coil = "bb_vuk_coil"
 switch = "bb_vuk_sw"
 
+# Two steel balls fit side by side with 10 mm to spare. The old 40 mm
+# opening let arrivals from opposite slopes form a self-supporting arch.
 [backbox.drain]
-at = 130.0
+at = 142.0
+width = 64.0
 
 # walls[0]: the floor, sloping down to the right from the entry channel to
 # the drain hole's left edge.
@@ -60,4 +63,4 @@ points = [[-115.0, 50.0], [-115.0, 0.0]]
 # walls[2]: slope right of the drain hole, so no ball rests on the shelf
 # there.
 [[backbox.walls]]
-points = [[200.0, 40.0], [150.0, 0.0]]
+points = [[200.0, 20.8], [174.0, 0.0]]

@@ -90,12 +90,13 @@ fn dive(bytes: Vec<u8>) -> Result<pin_sim::replay::Recording, String> {
     let sim = engine.sim_mut();
     let mut rec = pin_sim::replay::Recording::new(1, sim.table_hash());
     rec.ticks = 10000;
+    let lower_shot = 4224;
     let buttons = [
         (1, CabinetInput::Start),
         (500, CabinetInput::Launch),
         (650, CabinetInput::Action),
-        (2650, CabinetInput::RightFlipper),
-        (5400, CabinetInput::RightFlipper),
+        (2676, CabinetInput::RightFlipper),
+        (lower_shot, CabinetInput::RightFlipper),
     ];
     let mut frame = pin_core::FrameStateSnapshot::default();
     let mut entry = None;
@@ -116,7 +117,7 @@ fn dive(bytes: Vec<u8>) -> Result<pin_sim::replay::Recording, String> {
                 entry.get_or_insert(t);
                 // The second right press returns the ball towards the lower
                 // objectives. Confirm contact before crediting the replay.
-                if (5401..5500).contains(&t) && ball.velocity_m_s[1] < -2.0 {
+                if (lower_shot + 1..lower_shot + 100).contains(&t) && ball.velocity_m_s[1] < -2.0 {
                     lower_hit.get_or_insert(t);
                 }
                 if sim.switch_closed("cup") == Some(true) {

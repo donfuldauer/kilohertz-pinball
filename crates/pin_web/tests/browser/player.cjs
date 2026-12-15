@@ -240,6 +240,11 @@ async function catalog(page,mode) {
     assert.equal(label,name==='penny_fair'?'Nudge left':'Left flipper');
     const guide=await page.locator('#view').getAttribute('aria-label');
     assert.ok(guide.startsWith(title)&&guide.includes(name==='penny_fair'?'nudge':'flip'));
+    if(name==='apex_circuit'||name==='sky_deck'){
+      const side=name==='apex_circuit'?'left':'right';
+      assert.ok(guide.includes('both '+side+' flippers'));
+      assert.doesNotMatch(guide,/Ctrl/);
+    }
     await page.keyboard.down('Space');
     if(name==='deep_current')await page.click('[data-pad="action"]');
     await poll(page,s=>s.tick>=started.tick+300,name+' charge');

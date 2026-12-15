@@ -486,7 +486,16 @@ fn widebody_with_both_returns_and_backbox() {
     let table = read("table.toml");
     assert_eq!(table["theme"]["title"].as_str(), Some("Feature Lab"));
     let posts = layout["posts"].as_array().unwrap();
-    assert_eq!(posts.len(), 2);
+    // Two posts guard the drains. A separate third post deflects the
+    // fast left return without narrowing the multiball inlane below it.
+    let expected = [[38., 304.], [500., 308.], [38., 415.]];
+    assert_eq!(posts.len(), expected.len());
+    for (post, [x, y]) in posts.iter().zip(expected) {
+        let p = &post["position"];
+        assert_eq!([p[0].as_float().unwrap(), p[1].as_float().unwrap()], [x, y]);
+        assert_eq!(post["radius"].as_float(), Some(5.));
+        assert_eq!(post["rubber"].as_bool(), Some(true));
+    }
     for side in ["left", "right"] {
         assert!(
             manifest()

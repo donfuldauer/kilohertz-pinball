@@ -50,6 +50,7 @@ prop_compose! {
             angle_deg: a, layer, radius: b, length: c, height: d, thickness: e,
             kick_speed_m_s: f, kick_reach: g, mass_g: h, force_n: a, stroke: b,
             spring_k_n_m: c, threshold_speed_m_s: d, inertia_kg_m2: e, damping_per_s: f,
+            friction_rad_s2: g, scatter_scale: h,
             eject_speed_m_s: g, exit_layer: exit, exit_offset: h.map(|x| [x, 0.0, x]),
             auto_pull: a,
         }
@@ -228,7 +229,7 @@ proptest! {
         prop_assert!(fired.is_some());
         let b = t.get(h);
         let out = b.velocity.truncate().length();
-        prop_assert!((1.5..=4.0).contains(&out), "{}", out);
+        prop_assert!((1.0..=2.25).contains(&out), "{}", out);
         // Leaves along the line it came in (radially).
         let n = b.position.truncate().normalize();
         prop_assert!(n.dot(dir.truncate()) > 0.99);

@@ -643,10 +643,10 @@ pub const FOLLOW_CLOSE_RADIUS_M: f32 = 0.300;
 /// [`FOLLOW_CLOSE_RADIUS_M`] keep ring).
 const FOLLOW_WINDOW_CLOSE_M: f64 = 0.55;
 
-/// Give Flipper Zone the same longitudinal travel allowance as Follow
-/// Close. A half-length launch needs room for the ball and the spring lag
-/// while the lower flippers stay in view (REQ-CAM-005).
-const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = FOLLOW_WINDOW_CLOSE_M;
+/// A draining ball can hand focus to a launch already halfway up the
+/// playfield. Leave room for that ball to keep climbing while the spring
+/// catches up, with the lower flippers still visible (REQ-CAM-005).
+const FOLLOW_WINDOW_FLIPPER_ZONE_M: f64 = 0.60;
 
 /// Minimum radius of the follow window of Follow Wide (m).
 const FOLLOW_WINDOW_WIDE_M: f64 = 0.6;
@@ -1168,8 +1168,15 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Optio
         // follow point, led for Follow Close), wide enough that the speed
         // cap rarely binds in play. Centred on the aim, it keeps the fit
         // distance independent of the lead.
-        let [rx, ry] = follow_window_radii(keep, radius, aspect);
+        let [mut rx, ry] = follow_window_radii(keep, radius, aspect);
         let c = follow_aim(keep, at);
+        if keep == KeepSet::FollowRing {
+            // A drain can hand focus straight to the opposite shooter
+            // lane. Near either side, include the far rail in the fit
+            // without widening the view in the middle of the playfield.
+            let x = c[0].clamp(lo[0], hi[0]);
+            rx = rx.max((hi[0] - x).max(x - lo[0]));
+        }
         let k = 1.0 / libm::cos(core::f64::consts::PI / RING_POINTS as f64);
         for i in 0..RING_POINTS {
             let a = 2.0 * core::f64::consts::PI * i as f64 / RING_POINTS as f64;
@@ -3688,7 +3695,7 @@ mod rig_tests {
     }
 
     /// REQ-CAM-005 / #456: a drain re-target from a ball at the flippers to
-    /// a ball near the top, which then drifts (up at 1 m/s, or diagonally)
+    /// a ball near the top, which then drifts (up or down at 1 m/s, or diagonally)
     /// and is seen every 17 ms (so each frame's travel arrives at one
     /// tick), every 5 ms or every tick. On every following preset at 16:9
     /// and 9:16: every tick satisfies `check_follow_tick`; after the first
@@ -3714,14 +3721,19 @@ mod rig_tests {
                 let mut rig = CameraRig::new(f, p, aspect);
                 rig.update(0, &[low]);
                 rig.update(3_000, &[low]);
-                for (every, drift) in [
-                    (17u32, [0.0, 1.0]),
-                    (1, [0.0, 1.0]),
-                    (1, [0.6, 0.3]),
-                    (5, [-0.6, 0.6]),
+                for (every, start_y, drift) in [
+                    (17u32, 0.80, [0.0, 1.0]),
+                    (1, 0.80, [0.0, 1.0]),
+                    (1, 0.80, [0.6, 0.3]),
+                    (5, 0.80, [-0.6, 0.6]),
+                    // The widened Flipper Zone can absorb the 0.80 m handoff.
+                    // Sample the budget split on approach and a larger correction
+                    // on the return from the far orbit.
+                    (17, 0.928, [0.0, 1.0]),
+                    (17, 1.00, [0.0, -1.0]),
                 ] {
                     let mut rig = rig.clone();
-                    let mut ball: V3 = [0.05, 0.80, 0.0135];
+                    let mut ball: V3 = [0.05, start_y, 0.0135];
                     let mut seen = ball;
                     let (mut frame_moved, mut debt_start) = (0.0f64, rig.move_debt);
                     for k in 0..1700u32 {

@@ -528,8 +528,8 @@ fn follow_framing(f: &MachineFrame, cam: &PbrCamera, size: (u32, u32), ball: [f6
     }
 }
 
-/// Run the 319 ms button sequence after 3.5 s of attract, as in the Sky
-/// Deck video. Only physical start, launch and flipper/action inputs.
+/// Run the 313 ms button sequence after 3.5 s of attract.
+/// Only physical start, launch and flipper/action inputs.
 fn live_view(table: profiler_support::Table) -> (TableVisuals, FrameStateSnapshot) {
     use pin_core::{CabinetInput as Key, InputEvent, SimStep, TICK_NS};
     support::on_big_stack(move || {
@@ -560,9 +560,9 @@ fn live_view(table: profiler_support::Table) -> (TableVisuals, FrameStateSnapsho
                 .into_iter()
                 .enumerate()
                 {
-                    let on = (i as u64 + 1) * (319 / 8);
-                    if t % 319 == on || t % 319 == on + 38 {
-                        edge(k, t % 319 == on);
+                    let on = (i as u64 + 1) * (313 / 8);
+                    if t % 313 == on || t % 313 == on + 38 {
+                        edge(k, t % 313 == on);
                     }
                 }
             }
@@ -574,7 +574,7 @@ fn live_view(table: profiler_support::Table) -> (TableVisuals, FrameStateSnapsho
             let reached = match table {
                 // On the actual raised acrylic at 65 mm, not on the ramp.
                 profiler_support::Table::SkyDeck => {
-                    tick == 18_306
+                    tick == 11_660
                         && b.layer == 1
                         && (0.265..0.45).contains(&x)
                         && (0.785..0.905).contains(&y)

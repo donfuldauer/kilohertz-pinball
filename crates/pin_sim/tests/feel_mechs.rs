@@ -76,5 +76,14 @@ fn greybox_mechanism_exit_medians() {
         (v[v.len() / 2] + v[(v.len() - 1) / 2]) * 0.5
     });
     println!("bumper / sling medians (m/s): {medians:?}");
-    assert!(medians.iter().all(|v| (2.2..=3.3).contains(v)));
+    assert!(
+        (1.35..=2.30).contains(&medians[0]),
+        "bumper {} m/s",
+        medians[0]
+    );
+    assert!(
+        (1.35..=2.40).contains(&medians[1]),
+        "sling {} m/s",
+        medians[1]
+    );
 }

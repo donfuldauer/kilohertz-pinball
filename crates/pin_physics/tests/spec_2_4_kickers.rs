@@ -1,4 +1,4 @@
-//! Subphase 2.4 spec tests: slingshot (exit 1.5–4 m/s, verification 6),
+//! Subphase 2.4 spec tests: slingshot (exit 1.15–2.75 m/s, verification 6),
 //! kickback, and the spring plunger (verification 5).
 
 #[path = "spec_2_4_common.rs"]

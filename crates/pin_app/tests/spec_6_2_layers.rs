@@ -241,7 +241,7 @@ fn c3b_upper_right_flipper_shoots_deck_balls() {
                 .spawn_ball_on_layer(STEEL, 1, c, [0.0; 3])
                 .expect("spawn on the deck");
             sim.advance(1);
-            cabinet(&mut sim, CabinetInput::RightUpper, true);
+            cabinet(&mut sim, CabinetInput::RightFlipper, true);
             let mut best = (0.0f32, [0.0f32; 3]);
             for _ in 0..80 {
                 sim.advance(1);
@@ -254,7 +254,7 @@ fn c3b_upper_right_flipper_shoots_deck_balls() {
                     best = (sp, v);
                 }
             }
-            cabinet(&mut sim, CabinetInput::RightUpper, false);
+            cabinet(&mut sim, CabinetInput::RightFlipper, false);
             let along = dot(best.1, n) / best.0.max(1e-6);
             println!(
                 "upper_right strike at {frac:.1} of the bat: {:.3} m/s, direction cos to the \

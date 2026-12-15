@@ -64,15 +64,20 @@ fn sky_deck_flippers_decks_and_layers() {
         let (want_len, want_layer, want_z, want_input) = match f.id.as_str() {
             "lower_left" => (76.0, 0, 0.0, CabinetInput::LeftFlipper),
             "lower_right" => (76.0, 0, 0.0, CabinetInput::RightFlipper),
-            _ => (52.0, 1, 65.0, CabinetInput::RightUpper),
+            _ => (52.0, 1, 65.0, CabinetInput::RightFlipper),
         };
         assert_eq!(length, want_len, "{}", f.id);
         assert_eq!(f.collision_layer, want_layer, "{}", f.id);
         assert_eq!(f.base_position[2], want_z, "{}", f.id);
-        let FlipperStagingDef::DedicatedButton { input } = f.staging else {
-            panic!("{} staging", f.id)
+        let expected = if want_layer == 1 {
+            FlipperStagingDef::ParallelLinked {
+                input: want_input,
+                upper: true,
+            }
+        } else {
+            FlipperStagingDef::DedicatedButton { input: want_input }
         };
-        assert_eq!(input, want_input, "{}", f.id);
+        assert_eq!(f.staging, expected, "{}", f.id);
     }
     // The upper deck: layer 1 at 65 mm, clear acrylic (layout.toml).
     let layout = std::fs::read_to_string(sky_deck_src().join("layout.toml")).unwrap();

@@ -207,6 +207,8 @@ fn toml_def() -> MechDef {
         threshold_speed_m_s: None,
         inertia_kg_m2: None,
         damping_per_s: None,
+        friction_rad_s2: None,
+        scatter_scale: None,
         eject_speed_m_s: None,
         exit_layer: None,
         exit_offset: None,
@@ -522,7 +524,7 @@ prop_compose! {
         MechParams {
             angle_deg, layer, radius, length, height, thickness, kick_speed_m_s, kick_reach,
             mass_g, force_n, stroke, spring_k_n_m, threshold_speed_m_s, inertia_kg_m2,
-            damping_per_s, eject_speed_m_s, exit_layer, exit_offset: None, auto_pull,
+            damping_per_s, friction_rad_s2: None, scatter_scale: None, eject_speed_m_s, exit_layer, exit_offset: None, auto_pull,
         }
     }
 }

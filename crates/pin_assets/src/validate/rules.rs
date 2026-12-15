@@ -20,7 +20,7 @@ use pin_core::schema::backglass::ScoreDisplayMode;
 use pin_core::schema::table::{
     FlipperShapeDef, FlipperStagingDef, MechKind, SplineDef, SplineKind,
 };
-use pin_core::schema::{BackglassManifest, PhysicsDefaults, PhysicsParams, TableManifest};
+use pin_core::schema::{BackglassManifest, PhysicsParams, TableManifest};
 use pin_core::units::{deg_to_rad, mm_to_m, mm3_to_m};
 use pin_core::{
     CabinetInput, DiverterId, FlipperConfig, FlipperId, MagnetId, ProfileId, SceneId, SwitchId,
@@ -513,7 +513,7 @@ impl<'v> Checker<'v> {
 
     fn table(&mut self, t: &TableManifest) -> Parts {
         self.intern(t);
-        let physics = PhysicsDefaults::builtin().resolve(t.physics.as_ref());
+        let physics = t.contact_defaults().resolve(t.physics.as_ref());
 
         // Meta files.
         self.file_exists(TABLE_FILE, "meta.playfield_mesh", &t.meta.playfield_mesh);
@@ -635,10 +635,14 @@ impl<'v> Checker<'v> {
             let upper_input = matches!(
                 f.staging,
                 FlipperStagingDef::DedicatedButton { input }
-                    | FlipperStagingDef::ParallelLinked { input }
+                    | FlipperStagingDef::ParallelLinked { input, .. }
                     if matches!(input, CabinetInput::LeftUpper | CabinetInput::RightUpper)
             );
-            stages.push(if upper_input || f.collision_layer != 0 {
+            let linked_upper = matches!(
+                f.staging,
+                FlipperStagingDef::ParallelLinked { upper: true, .. }
+            );
+            stages.push(if upper_input || linked_upper || f.collision_layer != 0 {
                 FlipperStageHint::Upper
             } else {
                 FlipperStageHint::Lower

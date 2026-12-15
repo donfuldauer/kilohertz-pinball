@@ -306,7 +306,7 @@ fn flippers_shooter_lane_and_plunger_close_their_switches() {
         for (button, flipper, eos) in [
             ("left_flipper", "lower_left", "lower_left_eos"),
             ("right_flipper", "lower_right", "lower_right_eos"),
-            ("right_upper", "upper_right", "upper_right_eos"),
+            ("right_flipper", "upper_right", "upper_right_eos"),
         ] {
             let before = s.switch_hits(eos).unwrap();
             s.set_switch(button, true).unwrap();

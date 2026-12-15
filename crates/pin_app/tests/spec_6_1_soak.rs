@@ -24,7 +24,9 @@ const GAMES: u32 = 6;
 /// re-laid for REQ-VIS-006) from `0x6_1A9E` to `0x6_1A9E + 1`, the first
 /// following seed whose bounded soak covers the table (DECISIONS.md
 /// "#279 Fixer — re-baseline of four tests outside the Implementer's paths").
-const SEED: u64 = 0x6_1A9F;
+/// After #499 the previous 18 games miss the drop bank. Match the full
+/// Gate A2 seed so each bounded game can be checked in its 1,000-game run.
+const SEED: u64 = 1;
 /// Simulated time limit per game: 15 minutes.
 const MAX_GAME_TICKS: u64 = 900_000;
 

@@ -34,7 +34,7 @@
 //!
 //! | kind | `position` | collider | kick model |
 //! |---|---|---|---|
-//! | bumper | ring axis on the playfield | upright steel cylinder, kinematic, static | impulse in `pre_step` while the coil is on |
+//! | bumper | ring axis on the playfield | upright steel cylinder, kinematic, static | impulse in `pre_step` on the first powered step |
 //! | sling, kickback | centre of the kicker footprint at rest; `u` = kick direction (face normal) | rubber box `thickness × length × height`, 1-DOF finite-mass slider | coil force on the slider (moving body via the seam) |
 //! | drop target | centre of the footprint | plastic box, kinematic | dropped by an impact event ≥ threshold; reset rises it kinematically |
 //! | standup target | centre of the footprint; `u` = face normal | plastic box `thickness × length × height`, static | none (switch on contact) |
@@ -45,7 +45,10 @@
 //!
 //! * **Bumper.** The ring switch is closed on every tick in which a ball
 //!   touches the ring (an impulse on the cylinder, or a gap ≤ 0.1 mm after
-//!   the step). While the coil is on, every ball on the bumper's layer whose
+//!   the step). The first powered step is one outward stroke, even if
+//!   empty. Extending a pulse or holding the coil keeps the ring down;
+//!   the cylinder still collides, but another stroke needs an unpowered
+//!   step to rearm. On the stroke every ball on the bumper's layer whose
 //!   gap to the ring is at most `kick_reach` gets the radial velocity of a
 //!   collision with a ring moving outward at `V = kick_speed`:
 //!   `v_r' = V + e·(V − u)` (`e`: ball–steel restitution from the pair
@@ -53,7 +56,7 @@
 //!   for a ball still closing in (it rebounds off the ring first; the skirt
 //!   switch can close a tick before the ball touches). A ball with
 //!   `u ≥ V` only rebounds. The radial exit speed is therefore
-//!   `max(u, (1 + e)·V − e·u)`: between `V` and `(1 + e)·V` (1.7 and 2.72
+//!   `max(u, (1 + e)·V − e·u)`: between `V` and `(1 + e)·V` (1.10 and 1.76
 //!   m/s with the defaults and a steel ball), or the plain rebound `u` when
 //!   that is faster. It depends only on the radial
 //!   speed, so every approach angle behaves alike.
@@ -62,10 +65,13 @@
 //!   force `F` drives it; the ball is pushed by the two-body contact of the
 //!   seam, so the exit speed emerges from `F`, `m`, `stroke` and the
 //!   restitution. At rest the kicker is locked (static geometry). The
-//!   switch closes on contact. Latency matters: with the defaults (60 N,
+//!   kickback switch closes on contact. The sling's leaf closes when
+//!   the ball presses the front rubber at rest. Rubber contacts during
+//!   extension and return still transfer momentum, but cannot retrigger
+//!   the coil or score again. Latency matters: with the defaults (24 N,
 //!   60 g, 12 mm) and the coil fired on the tick of the switch edge or the
 //!   next one (the engine's script latency), approaches of 0.1–3 m/s exit
-//!   at 1.80–3.35 m/s; a coil fired several ticks later can miss a fast
+//!   within 1.15–2.75 m/s; a coil fired several ticks later can miss a fast
 //!   rebound (the ball has left the stroke) and the exit is the passive
 //!   rebound (e.g. 1.2–1.5 m/s at 4 ticks). On a flat table the kick of a
 //!   resting ball is the same in every orientation (bit-identical);
@@ -255,6 +261,7 @@ impl Drop {
 
 #[derive(Copy, Clone, Debug, PartialEq)]
 struct Vuk {
+    scatter_scale: f32,
     position: Vec3,
     dir: Vec3,
     radius: f32,
@@ -275,6 +282,7 @@ enum Part {
         ring: Cylinder,
         kick_speed: f32,
         kick_reach: f32,
+        down: bool,
     },
     Slider {
         s: Slider,
@@ -312,6 +320,23 @@ struct Mech {
 impl Mech {
     fn coil_on(&self) -> bool {
         self.coil_held || self.coil_ns > 0
+    }
+
+    /// A sling leaf sits behind the forward rubber, not the ends or back
+    /// of the slider. Test the surface point in both CCD and proximity
+    /// paths, including the front corners. The band must return to its
+    /// rest stop between strokes, even if a pulse ends before full travel.
+    fn senses_contact(&self, time: f32, point: Vec3) -> bool {
+        if self.kind == MechKind::Sling
+            && let Part::Slider { s, .. } = &self.part
+        {
+            let half = s.rest_box.half.x;
+            return !self.coil_on()
+                && s.x_at(time) == s.rest
+                && (point - s.rest_box.center).dot(s.axis)
+                    >= half - min_f32(CONTACT_GAP, half * 0.5);
+        }
+        true
     }
 }
 
@@ -380,6 +405,7 @@ impl MechSet {
                     },
                     kick_speed: b.kick_speed,
                     kick_reach: b.kick_reach,
+                    down: false,
                 },
                 KindP::Sling(p) | KindP::Kickback(p) | KindP::Plunger(p) => {
                     let plunger = matches!(kp, KindP::Plunger(_));
@@ -456,6 +482,7 @@ impl MechSet {
                     }
                     zones.push(zone);
                     Part::Vuk(Vuk {
+                        scatter_scale: v.scatter_scale,
                         position: pos,
                         dir: u,
                         radius: v.radius,
@@ -838,8 +865,17 @@ impl MechSet {
                     ring,
                     kick_speed,
                     kick_reach,
-                } if m.coil_on() => {
-                    self.kick_bumper(solver, &m, ring, kick_speed, kick_reach);
+                    down,
+                } if down != m.coil_on() => {
+                    if !down {
+                        self.kick_bumper(solver, &m, ring, kick_speed, kick_reach);
+                    }
+                    self.mechs[mi].part = Part::Bumper {
+                        ring,
+                        kick_speed,
+                        kick_reach,
+                        down: m.coil_on(),
+                    };
                 }
                 Part::Vuk(mut v) => {
                     if let Some(h) = v.held {
@@ -1054,8 +1090,10 @@ impl MechSet {
         solver.balls().any(|(_, b)| {
             layer_bit(b.layer) & mask != 0
                 && solver.profiles().get(b.profile.index()).is_some_and(|p| {
-                    self.closest_point(mi, 0.0, b.position)
-                        .is_some_and(|c| c.distance - p.radius_m() <= CONTACT_GAP)
+                    self.closest_point(mi, 0.0, b.position).is_some_and(|c| {
+                        c.distance - p.radius_m() <= CONTACT_GAP
+                            && self.mechs[mi].senses_contact(0., c.point)
+                    })
                 })
         })
     }
@@ -1150,9 +1188,9 @@ fn scatter_exit(v: &Vuk, rng: &mut Pcg32) -> lift::Exit {
         min_f32(VUK_SCATTER_LATERAL, 0.25 * v.radius),
         0.25 * VUK_ZONE,
     );
-    let shift = signed_unit(rng) * lateral;
-    let turn = signed_unit(rng) * VUK_SCATTER_ANGLE_DEG.to_radians();
-    let gain = 1.0 + signed_unit(rng) * VUK_SCATTER_SPEED_FRAC;
+    let shift = signed_unit(rng) * lateral * v.scatter_scale;
+    let turn = signed_unit(rng) * VUK_SCATTER_ANGLE_DEG.to_radians() * v.scatter_scale;
+    let gain = 1.0 + signed_unit(rng) * VUK_SCATTER_SPEED_FRAC * v.scatter_scale;
     let side = Vec3::Z.cross(v.dir);
     let (sin, cos) = (libm::sinf(turn), libm::cosf(turn));
     let dir = v.dir * cos + side * sin;
@@ -1358,7 +1396,7 @@ impl MovingBodies for MechSet {
             return;
         }
         let m = &mut self.mechs[body];
-        m.touched = true;
+        m.touched |= m.senses_contact(time, point);
         match &mut m.part {
             Part::Slider { s, .. } => s.apply_impulse(time, impulse),
             Part::Spinner(s) => s.apply_impulse(time, point, impulse),

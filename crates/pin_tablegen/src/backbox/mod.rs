@@ -1280,6 +1280,8 @@ pub fn generate_backbox(
         threshold_speed_m_s: None,
         inertia_kg_m2: None,
         damping_per_s: None,
+        friction_rad_s2: None,
+        scatter_scale: None,
         eject_speed_m_s: None,
         exit_layer: Some(layer),
         exit_offset: Some((exit - vuk).to_array()),

@@ -4,7 +4,7 @@
 //!   (layer 1) and rolls on the deck at deck height; `vuk_sw` and
 //!   `deck_opto` count it.
 //! * (b) A ball on the upper deck shot by the `upper_right` flipper (button
-//!   `right_upper`) leaves up the deck towards the drop-target bank, over a
+//!   `right_flipper`) leaves up the deck towards the drop-target bank, over a
 //!   sweep of start positions along the bat.
 //! * (c) Balls on different layers never collide: a layer-0 steel ball and
 //!   a layer-1 Glo-Ball driven through the same point (offsets, speeds and
@@ -172,7 +172,7 @@ fn upper_right_flipper_shoots_up_the_deck_towards_the_drop_bank() {
             // Let it settle against the bat for a moment (it rolls slowly
             // towards the tip).
             s.advance(10);
-            s.set_switch("right_upper", true).unwrap();
+            s.set_switch("right_flipper", true).unwrap();
             s.advance(40);
             let b = s.ball(h).unwrap();
             let v = b.velocity_m_s;
@@ -190,7 +190,7 @@ fn upper_right_flipper_shoots_up_the_deck_towards_the_drop_bank() {
                 (0.360..0.465).contains(&x_at_bank),
                 "d {d}: reaches the bank line at x {x_at_bank}"
             );
-            s.release_switch("right_upper").unwrap();
+            s.release_switch("right_flipper").unwrap();
             healthy(&s);
         }
     });
@@ -427,6 +427,37 @@ fn glancing_deck_drop_cannot_bridge_the_sling_guide() {
                 [9.333613, 8.583342, 3.1657002],
             );
             assert_both_pass_the_sling(&mut s, [steel, glo]);
+        }
+    });
+}
+
+/// Two balls entering the descending turn abreast, with slightly
+/// different speeds. A continuous tapered guide holds them indefinitely
+/// at y=766 mm. A 47 mm entry after the break traps them near y=706.
+#[test]
+fn simultaneous_orbits_can_split_before_the_inlane() {
+    on_big_stack(|| {
+        for (phase, vx, vy) in [
+            (0.0, 0.03, -0.65 + 0.12),
+            (0.005, -0.03, -0.65 + 0.12),
+            (0.015, 0.03, -0.65),
+        ] {
+            let mut s = load();
+            let left = launch_with_spin(
+                &mut s,
+                "standard_steel",
+                [0.406, 0.86, 0.0135],
+                [vx, -0.65, 0.0],
+                [0.65 / 0.0135, vx / 0.0135, 2.0],
+            );
+            let right = launch_with_spin(
+                &mut s,
+                "uv_globall",
+                [0.453, 0.86 + phase, 0.0135],
+                [vx, vy, 0.0],
+                [-vy / 0.0135, vx / 0.0135, 2.0],
+            );
+            assert_both_pass_the_sling(&mut s, [left, right]);
         }
     });
 }

@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1281
-- Run-log rows: 1580
+- Decision entries: 1291
+- Run-log rows: 1601
 
 ## 2. Blocked and open items
 
@@ -1341,6 +1341,16 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - 2026-12-14: Preserve moving ball definition under glass (#491) (docs/DECISIONS.md)
 - 2026-12-14: Guide exposed lower playfield returns through the surface (#472) (docs/DECISIONS.md)
 - #108 KP-027 follow-up: Rolling into a concealed scoop (docs/DECISIONS.md)
+- #499: One pop stroke per firing and one standard button per side (docs/DECISIONS.md)
+- #499: Sense a resting sling once and calibrate its moving face (docs/DECISIONS.md)
+- #499: Calibrate individual parts and cabinet contacts at load time (docs/DECISIONS.md)
+- #499: Feature Lab returns after bumper and slingshot calibration (docs/DECISIONS.md)
+- #499: Camera handoffs at the outlanes (docs/DECISIONS.md)
+- #499: Slow returns at the left slingshot guard (docs/DECISIONS.md)
+- #499: Sky Deck lower playfield after shared upper buttons and sling calibration (docs/DECISIONS.md)
+- #499: Guide the orbit into the right return beneath Sky Deck (docs/DECISIONS.md)
+- #499: Preserve live gameplay in regression and camera captures (docs/DECISIONS.md)
+- #499: Distinguish a curved flipper catch from a failed backbox return (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
@@ -1489,6 +1499,10 @@ Mentions of D33 in the run log, queue and decisions:
 | 14-tables | #118 KP-037 | Fixer | Opus 5.5 (T2) | 2 | done (one item open) | closed top + rules-driven orbit gate: 100 % exits and 0 findings on Expert seeds 1, 2, 3; Gate A2 dry run 26 PASS / A2.3b FAIL (deferred to #119); windowed 1201 frames; only camera_impl_replay Apex failed (0.2047 on a drain re-target) | fix paths: tables/apex_circuit/*, crates/pin_app/tests/apex_*, apex_support/flow.rs, Apex goldens; follow-up #456 KP-195 filed |
 
 | 15-acceptance | #474 | work-classifier | Codex | 1 | routed | Main Gate A3 run 49332763779 restored stale evidence in target/gate_a3_partial for Sky Deck and target/gate_a3 for play. | P4 routine T2, REQ-GATE-001. Isolate cached builds and preserve refusal of prior evidence. |
+
+| 13-machine | #499 | Implementer | Codex | 7 | **fail** | Gate A3 passed at 4e10f44c. The separate backbox test expected a passive drain. The ball returned to the main field after 940 ms and settled on the curved flipper. | Reproduced the catch locally and measured the gap to the curved surface. |
+
+| 13-machine | #499 | Implementer | Codex | 9 | **fail** | The full hosted runs at a4c826ff passed Gate A3 and exposed two stale tests. The parts check expected a rolling rail at the airborne deflector. The four existing camera paths no longer exceeded the updated framing allowance. | Check the declared glass-height guard and sample a wider range of far-orbit handoffs. |
 
 ## 6. Phase 8 checklist
 

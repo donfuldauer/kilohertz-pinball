@@ -32,6 +32,28 @@ const BOUNDED_TICKS: u64 = 20_000;
 const FULL_TICKS: u64 = 600_000;
 const RUNS: usize = 5;
 
+#[path = "windows_gpu/controls.rs"]
+mod bench_controls;
+
+/// Native and browser benchmarks need two live balls throughout the
+/// screenshot window, including the warm-up delay on a 60 Hz device.
+#[test]
+fn benchmark_capture_is_multiball() {
+    on_stack(|| {
+        let mut sim = sky_deck_support::load();
+        let mut frame = *sim.snapshot();
+        let mut events = Vec::new();
+        for tick in 1..17_000 {
+            bench_controls::inputs(tick, &mut events);
+            sim.step_1ms(tick, &events, &mut frame);
+            if tick >= 16_900 {
+                assert!(sim.balls_in_play() >= 2, "benchmark tick {tick}");
+            }
+        }
+        sky_deck_support::healthy(&sim);
+    });
+}
+
 /// The inputs of tick `t`: start, a launch every 2.5 s, and every flipper
 /// button plus the action button in a fixed rhythm of `period` ticks (five
 /// presses of 80 ticks each, evenly spread over the period). The period is
@@ -93,7 +115,7 @@ fn sky() -> Table {
     Table {
         name: "sky_deck",
         dir: sky_deck_support::sky_deck_bundle().to_path_buf(),
-        period: 319,
+        period: 314,
     }
 }
 fn lab() -> Table {
@@ -225,6 +247,93 @@ fn on_stack<R: Send + 'static>(f: impl FnOnce() -> R + Send + 'static) -> R {
     apex_support::on_big_stack(f)
 }
 
+/// One normal side button must power *both* independent coils in a game.
+/// Compare to exactly the same plunge and lead-in without that stroke.
+/// No ball placement, switch forcing, upper button or direct coil command.
+#[test]
+fn standard_side_buttons_strike_the_live_upper_feed() {
+    use CabinetInput::{LeftFlipper, LeftUpper, RightFlipper, RightUpper};
+    on_stack(|| {
+        for (table, button, press, impact, lower) in [
+            (apex(), LeftFlipper, 2656, 2674, 0usize),
+            (sky(), RightFlipper, 8160, 8179, 1usize),
+        ] {
+            let play = |strike| {
+                let mut sim = Simulation::load(&table.dir, SimConfig::default()).unwrap();
+                let mut snap = *sim.snapshot();
+                let mut edges = Vec::new();
+                let mut pre = 0;
+                let mut outgoing = [0.; 3];
+                for tick in 1..=press + 340 {
+                    edges.clear();
+                    if tick < press {
+                        // Apex only needs the plunge. Sky also plays up to
+                        // the VUK with the standard buttons and Action.
+                        inputs(tick, 313, &mut edges);
+                        edges.retain(|e| matches!(e.kind, pin_core::InputEventKind::Button{ input, .. }
+                            if !matches!(input, LeftUpper | RightUpper)
+                                && (lower == 1 || matches!(input,CabinetInput::Start|CabinetInput::Launch))));
+                    } else if strike && (tick == press || tick == press + 38) {
+                        edges.push(InputEvent::button(tick * TICK_NS, button, tick == press));
+                    }
+                    sim.step_1ms(tick, &edges, &mut snap);
+                    if tick == press - 1 {
+                        pre = sim.state_hash();
+                        assert_eq!(sim.balls_in_play(), 1);
+                    }
+                    if tick >= press {
+                        let powered = strike && tick < press + 38;
+                        for i in [lower, 2] {
+                            assert_eq!(
+                                snap.flippers[i].coil_energised, powered,
+                                "{} t={tick} coil {i}",
+                                table.name
+                            );
+                            if tick == press + 25 && strike {
+                                assert!(snap.flippers[i].angle_rad.abs() > 0.8);
+                            }
+                            if tick == press + 340 {
+                                assert!(snap.flippers[i].angle_rad.abs() < 0.001);
+                            }
+                        }
+                        assert!(!snap.flippers[1 - lower].coil_energised);
+                    }
+                    if tick == impact {
+                        let b = sim.ball(sim.ball_handles()[0]).unwrap();
+                        let [x, y, _] = b.position_m;
+                        assert_eq!(b.layer, lower as u8);
+                        if lower == 0 {
+                            assert!((0.11..0.12).contains(&x) && (0.57..0.58).contains(&y));
+                        } else {
+                            assert!((0.41..0.43).contains(&x) && (0.83..0.85).contains(&y));
+                        }
+                        outgoing = b.velocity_m_s;
+                    }
+                }
+                assert!(!sim.script_faulted());
+                for name in ["left_upper", "right_upper"] {
+                    assert_eq!(sim.switch_hits(name), Some(0));
+                }
+                (pre, outgoing)
+            };
+            let (control, rest) = play(false);
+            let (before, shot) = play(true);
+            assert_eq!(before, control);
+            eprintln!(
+                "{}: impact t={impact} rest={rest:?} stroke={shot:?}",
+                table.name
+            );
+            if lower == 0 {
+                // The plunge glances off the left heel either way.
+                // The driven bat redirects it further upfield.
+                assert!(shot[1] > 0.5 && rest[0] - shot[0] > 0.2);
+            } else {
+                assert!(shot[1] > 3. && rest[1].abs() < 0.1);
+            }
+        }
+    });
+}
+
 #[test]
 fn apex_circuit_bounded_soak_is_deterministic() {
     let t = apex();
@@ -248,8 +357,8 @@ fn feature_lab_bounded_soak_is_deterministic() {
 
 /// The same checks on runs long enough for the scripted game to have two or
 /// more balls in play at once. The 471-tick rhythm reaches multiball on
-/// Feature Lab. On Sky Deck the 319-tick rhythm starts Night Overdrive
-/// and puts the second ball in play at tick 16,783. Apex Circuit never
+/// Feature Lab. On Sky Deck the 314-tick rhythm starts Night Overdrive
+/// and puts the second ball in play at tick 25,001. Apex Circuit never
 /// serves a second ball while one is live. Its bounded test above covers
 /// it and this limitation is stated in the decision log.
 #[test]

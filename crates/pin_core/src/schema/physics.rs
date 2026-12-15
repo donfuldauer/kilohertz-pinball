@@ -151,6 +151,74 @@ manifest_io!(PhysicsDefaults);
 /// The `physics_defaults.toml` shipped at the repository root.
 pub const DEFAULT_PHYSICS_TOML: &str = include_str!("../../../../physics_defaults.toml");
 
+impl PhysicsOverrides {
+    fn apply_tilt(&self, t: &mut TiltBobDefaults) {
+        if let Some(mm) = self.tilt_bob_length_mm {
+            t.length = mm * 0.001;
+        }
+        if let Some(mm) = self.tilt_bob_gap_mm {
+            t.gap = mm * 0.001;
+        }
+        t.damping = self.tilt_bob_damping_per_s.unwrap_or(t.damping);
+        t.restitution = self.tilt_bob_restitution.unwrap_or(t.restitution);
+    }
+}
+
+impl super::TableManifest {
+    pub(super) fn validate_contact_settings(&self) -> Result<(), SchemaError> {
+        if let Some(o) = self.physics {
+            let mut t = MechDefaults::default().tilt_bob;
+            o.apply_tilt(&mut t);
+            if !(t.gap > 0.0
+                && t.gap < t.length
+                && t.length.is_finite()
+                && t.damping.is_finite()
+                && t.damping >= 0.0
+                && (0.0..=1.0).contains(&t.restitution))
+            {
+                return Err(SchemaError::Invalid(
+                    "physics: require 0 < tilt bob gap < length, nonnegative damping and restitution in 0..=1".into()));
+            }
+        }
+        for (i, pair) in self.material_pairs.iter().enumerate() {
+            let [a, b] = pair.materials;
+            if !(a.is_ball() || b.is_ball())
+                || !(0.0..=1.0).contains(&pair.restitution)
+                || !pair.friction.is_finite()
+                || pair.friction < 0.0
+            {
+                return Err(SchemaError::Invalid(format!(
+                    "material_pairs[{i}]: require a ball material, restitution in 0..=1 and finite nonnegative friction"
+                )));
+            }
+            if lookup_pair(&self.material_pairs[..i], a, b).is_some() {
+                return Err(SchemaError::Invalid(format!(
+                    "duplicate material_pairs[{i}]"
+                )));
+            }
+        }
+        Ok(())
+    }
+
+    /// Merge contact settings at load time. Replace existing entries since the
+    /// solver uses the first match. Leave every unmentioned pair unchanged.
+    pub fn contact_defaults(&self) -> PhysicsDefaults {
+        let mut defaults = PhysicsDefaults::builtin();
+        if let Some(o) = self.physics {
+            o.apply_tilt(&mut defaults.mechs.tilt_bob);
+        }
+        for pair in &self.material_pairs {
+            let [a, b] = pair.materials;
+            if let Some(old) = defaults.material_pairs.iter_mut().find(|p| p.matches(a, b)) {
+                *old = *pair;
+            } else {
+                defaults.material_pairs.push(*pair);
+            }
+        }
+        defaults
+    }
+}
+
 impl PhysicsDefaults {
     /// Parses the built-in [`DEFAULT_PHYSICS_TOML`].
     pub fn builtin() -> PhysicsDefaults {
@@ -237,7 +305,7 @@ impl Default for MechDefaults {
             bumper: BumperDefaults {
                 radius: 0.030,
                 height: 0.032,
-                kick_speed: 1.7,
+                kick_speed: 1.10,
                 kick_reach: 0.008,
             },
             sling: KickerDefaults {
@@ -245,7 +313,7 @@ impl Default for MechDefaults {
                 height: 0.025,
                 thickness: 0.010,
                 mass: 0.06,
-                force: 60.0,
+                force: 24.0,
                 stroke: 0.012,
                 spring_k: 200.0,
             },
@@ -492,6 +560,18 @@ pub struct PhysicsOverrides {
     /// See [`Tunables::flipper_coil_fall_ms`].
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub flipper_coil_fall_ms: Option<f32>,
+    /// Distance from pivot to bob centre in millimetres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_bob_length_mm: Option<f32>,
+    /// Free horizontal travel before tilt contact in millimetres.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_bob_gap_mm: Option<f32>,
+    /// Pendulum damping rate in inverse seconds.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_bob_damping_per_s: Option<f32>,
+    /// Restitution against the tilt ring.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub tilt_bob_restitution: Option<f32>,
 }
 
 /// Resolved physics parameters (defaults with overrides applied).
@@ -597,7 +677,10 @@ mod tests {
         assert!(!d.feel_windows.flipper_stroke_time_ms.contains(36.0));
         assert_eq!(
             d.feel_windows.bumper_exit_speed_m_s,
-            FeelWindow { min: 1.5, max: 4.0 }
+            FeelWindow {
+                min: 1.0,
+                max: 2.25
+            }
         );
         // The builtin profile constant agrees with the defaults file.
         assert_eq!(
@@ -745,7 +828,7 @@ mod tests {
     fn mech_defaults_match_the_shipped_section() {
         let d = PhysicsDefaults::builtin();
         assert_eq!(d.mechs, MechDefaults::default());
-        assert_eq!(d.mechs.bumper.kick_speed, 1.7);
+        assert_eq!(d.mechs.bumper.kick_speed, 1.10);
         assert_eq!(d.mechs.vuk.exit_layer, 1);
         // The section is optional: a file without it gets the same defaults.
         let i = DEFAULT_PHYSICS_TOML.find("[mechs.").unwrap();

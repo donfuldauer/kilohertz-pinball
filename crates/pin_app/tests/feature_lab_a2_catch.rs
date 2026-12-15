@@ -400,3 +400,68 @@ fn layer_4_drop_sweep_with_front_and_back_nudges() {
         }
     });
 }
+
+/// Novice game 2, tick 38600. This ball crossed the shelf but missed
+/// the generated drain by two mm as it fell through its transfer plane.
+/// A fast return must still bounce off the main playfield.
+#[test]
+fn fast_backbox_exit_stays_above_the_floor() {
+    on_big_stack(|| {
+        for vx in [1.029231, 0.92, 1.15] {
+            for vy in [-0.0635732, -0.15, 0.08] {
+                let mut sim = Simulation::load(bundle(), SimConfig::default()).unwrap();
+                let h = sim
+                    .spawn_ball_on_layer(
+                        "standard_steel",
+                        4,
+                        [0.38146546, 0.91697013, 0.119536154],
+                        [vx, vy, -0.53626686],
+                    )
+                    .unwrap();
+                let mut b = sim.ball(h).unwrap();
+                b.angular_velocity_rad_s = [0.06132205, 55.596546, -6.404857];
+                assert!(sim.set_ball_state(h, &b));
+                let mut bounced = false;
+                for _ in 0..140 {
+                    sim.advance(1);
+                    let next = sim.ball(h).expect("the ball must stay in play");
+                    let z = next.position_m[2];
+                    assert!(z > 0.012, "below the playfield at {vx},{vy}");
+                    if b.layer == 4 && next.layer == 0 {
+                        assert!((0.077..0.081).contains(&z), "late return at {z}");
+                        assert!((next.velocity_m_s[0] - b.velocity_m_s[0]).abs() < 0.001);
+                    }
+                    if next.layer == 0 && next.velocity_m_s[2] > 0. && z < 0.017 {
+                        bounced = true;
+                        break;
+                    }
+                    b = next;
+                }
+                assert!(bounced, "missed the playfield at {vx},{vy}");
+                healthy(&sim);
+            }
+        }
+    });
+}
+
+/// The catch only applies below the shelf, on the way back from layer 4.
+/// Do not transfer a ball beside the cabinet or pull a main-field ball up.
+#[test]
+fn drain_extension_is_local_and_one_way() {
+    on_big_stack(|| {
+        for (layer, x, z, expected) in [
+            (4, 0.44, 0.084, 0),
+            (4, 0.44, 0.09, 4),
+            (4, 0.36, 0.084, 4),
+            (4, 0.49, 0.084, 4),
+            (0, 0.44, 0.084, 0),
+        ] {
+            let mut sim = Simulation::load(bundle(), SimConfig::default()).unwrap();
+            let h = sim
+                .spawn_ball_on_layer("standard_steel", layer, [x, 0.91, z], [0., 0., -0.5])
+                .unwrap();
+            sim.advance(12);
+            assert_eq!(sim.ball(h).unwrap().layer, expected, "at {x},{z}");
+        }
+    });
+}
