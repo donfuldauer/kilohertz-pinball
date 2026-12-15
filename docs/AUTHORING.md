@@ -253,6 +253,77 @@ ring and 1.11 m/s on Bell Garden. A glancing shot retains its sideways
 velocity, so it can leave faster. Adjust the coil setting against several
 recorded shots, including slow entries and returns from adjacent bumpers.
 
+## Tuning slingshots and bumpers independently
+
+Edit the existing `[[mechs]]` blocks in the table source. Keep each
+device's own position, coil and switch names. These example values give
+one soft ring and one standard slingshot. The files use millimetres for
+dimensions, grams for moving mass and degrees from +X for the face normal.
+
+```toml
+[[mechs]]
+id = "north_pop"
+kind = "bumper"
+position = [190.0, 720.0, 0.0]
+coil = "north_pop_coil"
+switch = "north_skirt"
+radius = 30.0
+height = 32.0
+kick_speed_m_s = 0.85
+kick_reach = 8.0
+
+[[mechs]]
+id = "left_sling"
+kind = "sling"
+position = [100.0, 290.0, 0.0]
+angle_deg = 35.0
+coil = "left_sling_coil"
+switch = "left_rubber"
+length = 100.0
+height = 25.0
+thickness = 10.0
+mass_g = 60.0
+force_n = 24.0
+stroke = 12.0
+spring_k_n_m = 200.0
+```
+
+For a new device, declare matching coil and switch IDs and fire its coil
+from your switch rule. Omit individual settings to inherit defaults.
+The ring's reach is the extra distance beyond contact where a stroke can
+still catch the ball. A sling senses pressure on the front rubber while
+at rest. Its return spring resets the arm for the next shot. Aim the face
+toward play. A mirrored right sling in this example would use 145 degrees.
+
+Start by varying only `force_n` on one sling. Try 16 N for a softer
+response or 40 N for a stronger one. Increasing moving mass slows the
+start of travel. Longer travel gives the arm more distance to accelerate.
+A stronger spring opposes extension and speeds the return. Check short
+and glancing hits as well as full-face hits. Set pulse timing separately
+in the rules. Holding a coil past the end of travel cannot add another
+stroke. Rebuild and reload the bundle after changing the table.
+
+### Comparing a design with real hardware
+
+The [Williams Taxi manual](https://www.ipdb.org/files/2505/Williams_1988_Taxi_Manual.pdf#page=32)
+lists AE-23-800 for all three jet bumpers and AE-26-1500 for the two
+slings (printed page 29, solenoids 17–21). Stern's
+[Godzilla Pro manual](https://wp.sternpinball.com/wp-content/uploads/2022/05/Godzilla_Pro_web.pdf#page=12)
+lists 48 V 26-1200 coils for both slings and the pop. Its
+[Deadpool Pro manual](https://wp.sternpinball.com/wp-content/uploads/2018/09/Deadpool_Pro_web.pdf#page=12)
+lists 26-1200 for the two slings and side pops, and 24-940 for the bottom
+pop. The driver tables identify hardware. They give no ball exit speed.
+Linkage geometry, current, stroke, rubber and the incoming ball all matter.
+
+Mission Pinball Framework's [pop](https://missionpinball.org/latest/mechs/pop_bumpers/)
+and [sling](https://missionpinball.org/latest/mechs/slingshots/) examples
+use 23 ms and 15 ms respectively and recommend tuning power and duration
+per machine. These examples are starting points. Our effective ring speed
+and slider force are gameplay parameters. Compare ball travel over the
+same time interval using the calibration notes in
+[bumper observations](bumper-observations.tsv) and
+[sling observations](sling-observations.tsv).
+
 ## Linking an upper flipper
 
 To fire two bats with one side button, keep the lower bat's normal
