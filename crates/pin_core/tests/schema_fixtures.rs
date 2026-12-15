@@ -659,3 +659,77 @@ proptest! {
         prop_assert_eq!(parse_all(&s), [false; 4]);
     }
 }
+
+#[test]
+fn table_contact_overrides_merge_once_in_either_order_and_roundtrip() {
+    use pin_core::Material::{Rubber, Steel, Wood};
+    let text = format!(
+        "{TABLE}\n[physics]
+tilt_bob_gap_mm = 9.0
+tilt_bob_length_mm = 150.0
+tilt_bob_damping_per_s = 0.8
+tilt_bob_restitution = 0.25
+[[material_pairs]]
+materials = ['rubber', 'steel']
+friction = 0.41
+restitution = 0.55"
+    );
+    let table = TableManifest::from_toml_str(&text).unwrap();
+    assert_eq!(
+        TableManifest::from_toml_str(&table.to_toml_string().unwrap()).unwrap(),
+        table
+    );
+    let base = PhysicsDefaults::builtin();
+    let d = table.contact_defaults();
+    assert_eq!(d.material_pairs.len(), base.material_pairs.len());
+    assert_eq!(
+        d.material_pair(Steel, Wood),
+        base.material_pair(Steel, Wood)
+    );
+    assert_eq!(d.material_pair(Steel, Rubber).unwrap().friction, 0.41);
+    assert_eq!(
+        d.resolve(table.physics.as_ref()).flipper_rubber_restitution,
+        0.55
+    );
+    let bob = d.mechs.tilt_bob;
+    assert!((bob.gap - 0.009).abs() < 1e-7);
+    assert!((bob.length - 0.15).abs() < 1e-7);
+    assert_eq!((bob.damping, bob.restitution), (0.8, 0.25));
+    let mut o = table.physics.unwrap();
+    o.flipper_rubber_restitution = Some(0.67);
+    assert_eq!(d.resolve(Some(&o)).flipper_rubber_restitution, 0.67);
+}
+
+#[test]
+fn table_rejects_invalid_contacts_before_loading_the_solver() {
+    for bad in [
+        "tilt_bob_length_mm = 12",
+        "tilt_bob_gap_mm = 125",
+        "tilt_bob_length_mm = inf",
+        "tilt_bob_restitution = 1.1",
+        "tilt_bob_damping_per_s = -0.01",
+        "tilt_bob_gap_mm = nan",
+    ] {
+        assert!(
+            TableManifest::from_toml_str(&format!("{TABLE}\n[physics]\n{bad}")).is_err(),
+            "{bad}"
+        );
+    }
+    let pair = "[[material_pairs]]\nmaterials=['steel','wood']\nfriction=0.4\nrestitution=0.5";
+    for bad in [
+        pair.replace("steel", "rubber"),
+        pair.replace("0.4", "-1.0"),
+        pair.replace("0.5", "nan"),
+        pair.replace("0.5", "1.01"),
+        pair.replace("0.4", "inf"),
+        format!(
+            "{pair}\n{}",
+            pair.replace("'steel','wood'", "'wood','steel'")
+        ),
+    ] {
+        assert!(
+            TableManifest::from_toml_str(&format!("{TABLE}\n{bad}")).is_err(),
+            "{bad}"
+        );
+    }
+}
