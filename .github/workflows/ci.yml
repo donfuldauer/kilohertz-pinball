@@ -1153,6 +1153,7 @@ jobs:
               --bin pin_sim
               --test a1_gate_verdict
               --test accessors_tick_outputs
+              --test assembly_contacts
               --test autoplay_alloc
               --test autoplay_detectors
               --test autoplay_determinism
@@ -1165,6 +1166,7 @@ jobs:
               --test captive_ball_publish
               --test coil_energised_snapshot
               --test collider_material_extra
+              --test contact_surfaces
               --test deep_current
               --test feel_mechs
               --test generations
@@ -1183,6 +1185,7 @@ jobs:
               --test sim_api
               --test sim_mech_wiring
               --test sim_tick_order
+              --test sky_deck_suspension
               --test spec_2_5_alloc
               --test spec_2_5_api
               --test spec_2_5_cli
@@ -1210,6 +1213,7 @@ jobs:
               --test spec_kp101_captive_snapshot
               --test spec_kp125_feature_lab_endless
               --test spec_kp131_standup_sim
+              --test tilt_tuning
               --test vuk_remove_ball
               --test window_descent
     env:
