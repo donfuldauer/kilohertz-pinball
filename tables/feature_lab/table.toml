@@ -406,6 +406,16 @@ from_layer = 4
 to_layer = 0
 zone = { min = [45.0, 895.0, 25.0], max = [59.0, 935.0, 96.0] }
 
+# Keep the transfer plane below the shelf continuous for fast exits.
+# A ball can clear the hole and drift right of x 431 before it drops
+# to z 80. The receiver starts beside the generated drain and ends
+# in open field, short of the shooter channel at x 540.
+[[layer_transitions]]
+id = "bb_drain_right"
+from_layer = 4
+to_layer = 0
+zone = { min = [431.5, 870.0, 25.0], max = [485.0, 955.0, 80.0] }
+
 # --- Ball dispensers -----------------------------------------------------------
 
 # Serves the shooter lane above the plunger tip (the player's ball).

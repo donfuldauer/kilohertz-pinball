@@ -159,7 +159,7 @@ apex_circuit node 96 visual:flipper:right_flipper#shaft b15e4bc7e29e61bf
 apex_circuit node 97 visual:flipper:left_upper f951179fa8f09027
 apex_circuit node 98 visual:flipper:left_upper#rubber c6b07b39aa427ab5
 apex_circuit node 99 visual:flipper:left_upper#shaft 8bdfc4097ed41e9b
-feature_lab table.toml 16222 a7d4cad17f213d86
+feature_lab table.toml 16375 074feca4c294bf1a
 feature_lab node 0 floor 98a9a0eceeb81b94
 feature_lab node 1 walls[0] 0a5dce692b4a5c4d
 feature_lab node 2 walls[1] 79cff0f019ac4f04
