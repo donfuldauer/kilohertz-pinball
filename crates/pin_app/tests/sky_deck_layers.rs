@@ -437,36 +437,64 @@ fn glancing_deck_drop_cannot_bridge_the_sling_guide() {
 #[test]
 fn simultaneous_orbits_can_split_before_the_inlane() {
     on_big_stack(|| {
-        for (phase, vx, vy) in [
-            (0.0, 0.03, -0.65 + 0.12),
-            (0.005, -0.03, -0.65 + 0.12),
-            (0.015, 0.03, -0.65),
+        for (phase, vx, lag, speed) in [
+            (0.0, 0.03, 0.12, 0.70),
+            (0.005, -0.03, 0.12, 0.70),
+            (0.015, 0.03, 0.0, 0.82),
         ] {
+            let launch = |s: &mut Simulation, speed: f32| {
+                let left = launch_with_spin(
+                    s,
+                    "standard_steel",
+                    [0.406, 0.86, 0.0135],
+                    [vx, -speed, 0.0],
+                    [speed / 0.0135, vx / 0.0135, 2.0],
+                );
+                let vy = -speed + lag;
+                let right = launch_with_spin(
+                    s,
+                    "uv_globall",
+                    [0.453, 0.86 + phase, 0.0135],
+                    [vx, vy, 0.0],
+                    [-vy / 0.0135, vx / 0.0135, 2.0],
+                );
+                [left, right]
+            };
+
+            // Keep the 2 s end-to-end check for all three phasings with
+            // rolling entries that still strike the Falcon's right wing.
             let mut s = load();
-            let left = launch_with_spin(
-                &mut s,
-                "standard_steel",
-                [0.406, 0.86, 0.0135],
-                [vx, -0.65, 0.0],
-                [0.65 / 0.0135, vx / 0.0135, 2.0],
+            let pair = launch(&mut s, speed);
+            assert_both_pass_the_sling(&mut s, pair);
+            assert!(s.switch_hits("falcon_hit").unwrap() > 0);
+
+            // At the original 0.65 m/s, the Falcon deflects steel toward
+            // the sling. Both clear the orbit guards by 1439 ms, then
+            // steel rebounds near the sling and passes y=320 at 2098,
+            // 2002 and 2077 ms respectively. Bound both stages so a delay
+            // at the turn cannot hide in the extra rebound time.
+            let mut s = load();
+            let pair = launch(&mut s, 0.65);
+            s.advance(1500);
+            assert!(s.switch_hits("falcon_hit").unwrap() > 0);
+            assert!(
+                pair.iter()
+                    .all(|&h| s.ball(h).unwrap().position_m[1] < 0.40)
             );
-            let right = launch_with_spin(
-                &mut s,
-                "uv_globall",
-                [0.453, 0.86 + phase, 0.0135],
-                [vx, vy, 0.0],
-                [-vy / 0.0135, vx / 0.0135, 2.0],
-            );
-            assert_both_pass_the_sling(&mut s, [left, right]);
+            assert_pass_before(&mut s, pair, 650);
         }
     });
 }
 
 fn assert_both_pass_the_sling(s: &mut Simulation, balls: [pin_sim::BallHandle; 2]) {
+    assert_pass_before(s, balls, 2000);
+}
+
+fn assert_pass_before(s: &mut Simulation, balls: [pin_sim::BallHandle; 2], ticks: usize) {
     // Track each ball separately through the shoulder of the sling,
     // before either can disappear into the trough.
     let mut passed = [false; 2];
-    for _ in 0..2000 {
+    for _ in 0..ticks {
         s.advance(1);
         for (i, h) in balls.into_iter().enumerate() {
             if !passed[i] {

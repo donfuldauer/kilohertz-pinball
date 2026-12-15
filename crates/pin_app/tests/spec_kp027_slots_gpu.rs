@@ -22,7 +22,7 @@ mod spec_kp027_support;
 
 use pin_app::orchestrator::{TableRenderer, TableVisuals, load_checked};
 use pin_core::schema::table::MechKind;
-use pin_core::snapshot::{FrameStateSnapshot, IDENTITY_QUAT, MeshTransform};
+use pin_core::snapshot::{FrameStateSnapshot, IDENTITY_QUAT, MAX_DYNAMIC_MESHES, MeshTransform};
 use pin_render::displays::RgbaImage;
 use pin_sim::SimConfig;
 use proptest::prelude::*;
@@ -78,15 +78,36 @@ fn fixture(t: Shipped) -> &'static Fixture {
                 sim.advance(1);
             }
             let rest = *sim.snapshot();
+            let visuals = TableVisuals::of(&geom.checked);
+            // The four shipped fixtures have no motors. Sky Deck's Falcon
+            // uses one additional slot shared by all its material groups.
+            let mech_count = geom.mechs.len().min(MAX_DYNAMIC_MESHES);
+            let falcon = t == Shipped::SkyDeck;
             assert_eq!(
                 usize::from(rest.dynamic_mesh_count),
-                geom.mechs.len().min(64),
-                "{}: the simulation publishes one slot per mech (SPEC A.5)",
+                mech_count + usize::from(falcon),
+                "{}: expected one slot per mech and suspended owner (SPEC A.5)",
                 t.dir_name()
             );
+            if falcon {
+                assert_eq!(rest.dynamic_meshes()[mech_count], MeshTransform::default());
+                let mut groups = 0;
+                for (i, mesh) in visuals.meshes.iter().enumerate() {
+                    if mesh.name.starts_with("model:falcon#") {
+                        groups += 1;
+                        assert_eq!(
+                            visuals.parts.binding(i).and_then(|binding| binding.slot()),
+                            Some(mech_count),
+                            "{} should follow the Falcon suspension",
+                            mesh.name
+                        );
+                    }
+                }
+                assert!(groups >= 3, "missing Falcon material groups");
+            }
             Fixture {
                 geom,
-                visuals: TableVisuals::of(&geom.checked),
+                visuals,
                 rest,
             }
         })
@@ -533,9 +554,10 @@ fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
             0.0,
         ];
         let cam = top_down(&r, centre, f64::from(hi[1] - lo[1]) * 0.53);
-        let n = g.mechs.len().min(64);
         let rest_slots = f.rest.dynamic_meshes().to_vec();
-        let identity: Vec<MeshTransform> = (0..n)
+        let n = rest_slots.len();
+        let mech_count = g.mechs.len().min(MAX_DYNAMIC_MESHES);
+        let mut identity: Vec<MeshTransform> = (0..mech_count)
             .map(|i| match pose_rule(g.mechs[i].kind) {
                 PoseRule::Offset => MeshTransform::default(),
                 PoseRule::Pivot => MeshTransform {
@@ -545,9 +567,18 @@ fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
                 PoseRule::Identity => rest_slots[i],
             })
             .collect();
-        let posed: Vec<MeshTransform> = (0..n)
+        let mut posed: Vec<MeshTransform> = (0..mech_count)
             .map(|i| test_slot(g, i, &rest_slots[i]).unwrap_or(rest_slots[i]))
             .collect();
+        if t == Shipped::SkyDeck {
+            identity.push(MeshTransform::default());
+            // Travel 6 mm along the Falcon's 8 mm Y guide. The same
+            // nonzero transform must be ignored when its slot is unpublished.
+            posed.push(MeshTransform {
+                position_m: [0., 0.006, 0.],
+                orientation: IDENTITY_QUAT,
+            });
+        }
         let rest_img = render(ctx, &mut r, cam, &[], &with_slots(&f.rest, &rest_slots));
         let id_img = render(ctx, &mut r, cam, &[], &with_slots(&f.rest, &identity));
         let none_img = render(ctx, &mut r, cam, &[], &with_slots(&f.rest, &[]));
@@ -570,7 +601,7 @@ fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
         }
         // count = k: the first moving mech published moved, the rest of the
         // array moved but unpublished.
-        let k = (0..n)
+        let k = (0..mech_count)
             .find(|&i| test_slot(g, i, &rest_slots[i]).is_some())
             .map_or(1, |i| i + 1);
         let mut partial = with_slots(&f.rest, &posed[..k]);
@@ -592,6 +623,13 @@ fn req_vis_002_identity_and_unpublished_slots_draw_at_rest() {
             ));
         }
         let all_img = render(ctx, &mut r, cam, &[], &with_slots(&f.rest, &posed));
+        if t == Shipped::SkyDeck {
+            let mechs_only = with_slots(&f.rest, &posed[..mech_count]);
+            let without_falcon_motion = render(ctx, &mut r, cam, &[], &mechs_only);
+            if changed(&without_falcon_motion, &all_img, CHANGE_THR).count() == 0 {
+                failures.push("Sky Deck: publishing the displaced Falcon changed no pixels".into());
+            }
+        }
         let moved = changed(&rest_img, &all_img, CHANGE_THR).count();
         if moved < 100 {
             failures.push(format!(

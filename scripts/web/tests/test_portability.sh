@@ -362,16 +362,19 @@ for name in $SHELL_LIST; do
     else
       t_row "$name" "build_web.sh --dry-run on Linux" FAIL "rc=$rc $(printf '%s\n' "$out" | tail -n 2)"
     fi
-    # REQ-WEB-012: one per-package Cargo override, only on GL renderer
-    # builds. Headless compatibility and WebGPU use the standard profile.
-    knob='profile.release.package.wast.opt-level="s"'
-    if [ "$(printf '%s\n' "$out" | grep -Fc "$knob")" = 1 ] &&
-      printf '%s\n' "$out" | grep -F "$knob" | grep -q -- '--features webgl$' &&
-      printf '%s\n' "$out" | grep -- '--features webgpu$' | grep -q 'cargo build --locked'; then
-      t_row "$name" "only the GL text parser uses the size profile" PASS ""
-    else
-      t_row "$name" "GL text parser profile" FAIL "$out"
-    fi
+    # REQ-WEB-012: use the size profiles only for the GL renderer.
+    for package in wast naga pin_assets gltf-json wasmparser toml image read-fonts skrifa zip; do
+      level=z
+      if [ "$package" = wast ]; then level=s; fi
+      knob="profile.release.package.$package.opt-level=\"$level\""
+      if [ "$(printf '%s\n' "$out" | grep -Fc "$knob")" = 1 ] &&
+        printf '%s\n' "$out" | grep -F "$knob" | grep -q -- '--features webgl$' &&
+        printf '%s\n' "$out" | grep -- '--features webgpu$' | grep -q 'cargo build --locked'; then
+        t_row "$name" "only WebGL uses $knob" PASS ""
+      else
+        t_row "$name" "WebGL profile $knob" FAIL "$out"
+      fi
+    done
     if headless=$(XPATH="$RB" rsh "$name" Linux x86_64 - -- "$WEB/build_web.sh" --repo "$T_REPO" --tools "$TB/linux" --out "$TP/dist-$name" --artifact webgl --features default --dry-run 2>&1) &&
       printf '%s\n' "$headless" | grep -q 'cargo build --locked'; then
       t_row "$name" "headless default keeps the standard release profile" PASS ""

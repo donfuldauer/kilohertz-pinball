@@ -13,6 +13,7 @@
 #![cfg(feature = "gpu-tests")]
 
 mod feature_lab_support;
+mod sky_deck_support;
 mod support;
 
 use pin_app::orchestrator::{
@@ -482,4 +483,77 @@ fn subphase_5_5_backbox_drawn_in_the_backglass() {
     save(&with_img, "backglass_backbox");
     save(&raised, "backglass_backbox_bat_up");
     save(&plain, "backglass_translite_only");
+}
+
+/// REQ-VIS-001, REQ-VIS-002. Check each finish at its own projected
+/// landmark both before and after a combined slide and turn of the model.
+#[test]
+fn imported_sky_deck_falcon_follows_its_mount() {
+    let table = load(sky_deck_support::sky_deck_bundle());
+    let mut r = renderer(&table.v);
+    r.set_camera(cam_above(&r, [0.368, 0.695, 0.015], 0.158));
+    let groups: Vec<_> = table
+        .v
+        .meshes
+        .iter()
+        .enumerate()
+        .filter(|(_, m)| m.name.starts_with("model:falcon#"))
+        .map(|(i, _)| table.v.parts.binding(i).unwrap().slot().unwrap())
+        .collect();
+    assert!(groups.len() >= 3, "missing Falcon material groups");
+    let slot = groups[0];
+    assert!(groups.iter().all(|&s| s == slot));
+    assert!(slot < table.snap.dynamic_meshes().len());
+    let rest = render(&mut r, &table.snap, &[]);
+    // The published translation already contains the pivot correction.
+    // Compute expected positions independently around the actual joint.
+    let pivot = [0.368, 0.684];
+    let shifted = [0.373, 0.691];
+    let (s, c) = 0.2_f32.sin_cos();
+    let (q, w) = 0.1_f32.sin_cos();
+    let mut moved = table.snap;
+    moved.tick += 1;
+    moved.dynamic_meshes[slot].position_m = [
+        shifted[0] - c * pivot[0] + s * pivot[1],
+        shifted[1] - s * pivot[0] - c * pivot[1],
+        0.,
+    ];
+    moved.dynamic_meshes[slot].orientation = [0., 0., q, w];
+    let tilted = render(&mut r, &moved, &[]);
+    let posed = |[x, y, z]: [f32; 3]| {
+        let dx = x - pivot[0];
+        let dy = y - pivot[1];
+        [
+            shifted[0] + c * dx - s * dy,
+            shifted[1] + s * dx + c * dy,
+            z,
+        ]
+    };
+    let left = [0.348, 0.669, 0.0245];
+    let right = [0.388, 0.669, 0.0245];
+    let glass = [0.368, 0.688, 0.032];
+    let nose = [0.368, 0.711, 0.028];
+    for (frame, displaced) in [(&rest, false), (&tilted, true)] {
+        let sample = |p| mean(frame, px(&r, if displaced { posed(p) } else { p }));
+        let [port, starboard, canopy, hull] = [left, right, glass, nose].map(sample);
+        eprintln!(
+            "displaced={displaced} wings={port:?} {starboard:?} canopy={canopy:?} hull={hull:?}"
+        );
+        for wing in [port, starboard] {
+            assert!(wing[0] > wing[2] + 10.);
+        }
+        assert!(canopy[2] > canopy[0] + 10.);
+        assert!(dist(hull, canopy) > 20. && dist(hull, starboard) > 20.);
+    }
+    // On the starboard side, positive yaw adds to the forward travel.
+    // The old wing patch must be vacated, then filled again on release.
+    let at = px(&r, right);
+    let colour = mean(&rest, at);
+    assert!(dist(colour, mean(&tilted, at)) > 20.);
+    let mut released = table.snap;
+    released.tick = moved.tick + 1;
+    let restored = render(&mut r, &released, &[]);
+    assert!(dist(colour, mean(&restored, at)) < 2.);
+    save(&rest, "sky_deck_falcon");
+    save(&tilted, "sky_deck_falcon_displaced");
 }

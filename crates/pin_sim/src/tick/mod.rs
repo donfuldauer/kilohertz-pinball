@@ -148,6 +148,7 @@ impl Simulation {
         );
         if nudge != Vec3::ZERO {
             self.mechs.nudge(nudge * NUDGE_DV_PER_TICK);
+            self.springs.nudge(nudge * NUDGE_DV_PER_TICK);
         }
         self.update_switches(tick);
 
@@ -208,12 +209,13 @@ impl Simulation {
             guides: &self.guides,
             wireforms: &self.wireforms,
         };
-        self.mechs.step(
+        self.mechs.step_with_springs(
             &mut self.solver,
             &geo,
             Some(&mut self.flippers),
             DT,
             &mut self.events,
+            &mut self.springs,
         );
         self.counters.ball_events_dropped = self
             .counters
@@ -352,8 +354,13 @@ impl Simulation {
     /// The switch states: (cabinet | physics), then the forced switches.
     pub(crate) fn compose_switches(&self) -> [u64; 4] {
         let mut out = [0u64; 4];
+        // A solid target pulses for the impact tick only. Keep it out of
+        // phys_bits, which otherwise retains unowned bits across ticks.
+        let impacts = self.solver.impact_switches();
+        let bats = self.flippers.impact_switches();
+        let springs = self.springs.impact_switches();
         for (i, o) in out.iter_mut().enumerate() {
-            let raw = self.cab_bits[i] | self.phys_bits[i];
+            let raw = self.cab_bits[i] | self.phys_bits[i] | impacts[i] | bats[i] | springs[i];
             *o = (raw & !self.forced_mask[i]) | (self.forced_val[i] & self.forced_mask[i]);
         }
         out
@@ -396,7 +403,7 @@ impl Simulation {
 
     /// Step 6: the frame snapshot: the tick, the balls, the flippers, the
     /// lamps and GI, and one dynamic mesh slot per `[[mechs]]` entry in
-    /// `table.toml` order, followed by optional motor slots (64 total at most, SPEC
+    /// `table.toml` order, followed by optional motor and spring slots (64 total at most, SPEC
     /// Appendix A "Dynamic mesh slot convention", REQ-VIS-002). Each slot
     /// is rewritten every tick from the load-time slot plan:
     ///
@@ -484,6 +491,15 @@ impl Simulation {
             self.snapshot.push_dynamic_mesh(MeshTransform {
                 position_m: pivot.to_array(),
                 orientation: axis_angle_quat(Vec3::Z, yaw),
+            });
+        }
+        // Spring meshes are authored in playfield coordinates at rest.
+        // The delta includes the pivot correction so a point x moves to R*x + t.
+        for i in 0..self.springs.len() {
+            let (translation, rotation) = self.springs.pose(i);
+            self.snapshot.push_dynamic_mesh(MeshTransform {
+                position_m: translation.to_array(),
+                orientation: rotation.to_array(),
             });
         }
         self.counters.captive_balls_unpublished = self
@@ -730,6 +746,222 @@ end
         }
         std::fs::write(guard.0.join("rules.lua"), RULES).unwrap();
         guard
+    }
+
+    // §2.4–2.5. Keep the fixture's geometry and binary payload; give its
+    // existing cabinet wall a target binding, with no proximity sensor.
+    #[cfg(feature = "native-backends")]
+    fn hit_bundle(e: f32, switch: &str) -> Bundle {
+        let b = bundle();
+        let path = b.0.join("playfield.glb");
+        let data = std::fs::read(&path).unwrap();
+        let end = 20 + u32::from_le_bytes(data[12..16].try_into().unwrap()) as usize;
+        let mut doc: serde_json::Value = serde_json::from_slice(&data[20..end]).unwrap();
+        let node = doc["nodes"]
+            .as_array_mut()
+            .unwrap()
+            .iter_mut()
+            .find(|n| n["name"] == "walls[0]")
+            .unwrap();
+        node["extras"]["hit_switch"] = switch.into();
+        node["extras"]["restitution"] = e.into();
+        let mut json = serde_json::to_vec(&doc).unwrap();
+        json.resize(json.len().next_multiple_of(4), b' ');
+        let mut out = data[..20].to_vec();
+        out.extend_from_slice(&json);
+        out.extend_from_slice(&data[end..]);
+        let len = out.len() as u32;
+        out[8..12].copy_from_slice(&len.to_le_bytes());
+        out[12..16].copy_from_slice(&(json.len() as u32).to_le_bytes());
+        std::fs::write(path, out).unwrap();
+        let table = b.0.join("table.toml");
+        let mut manifest = std::fs::read_to_string(&table).unwrap();
+        manifest.push_str(
+            r#"
+[[switches]]
+id = "wall_hit"
+number = 180
+kind = "target"
+[[switches]]
+id = "other_layer"
+number = 181
+kind = "target"
+layer = 1
+"#,
+        );
+        std::fs::write(table, manifest).unwrap();
+        std::fs::write(
+            b.0.join("rules.lua"),
+            r#"
+local count = 0
+function on_switch(id, closed)
+  if closed and id == pinball.sw.wall_hit then
+    count = count + 1
+    pinball.set_score(1, count * 100)
+  end
+end
+"#,
+        )
+        .unwrap();
+        b
+    }
+
+    #[cfg(feature = "native-backends")]
+    #[test]
+    fn impact_target_rejects_incompatible_bindings() {
+        for name in [
+            "missing",
+            "other_layer",
+            "bumper_ring",
+            "trough",
+            "left_flipper",
+        ] {
+            let b = hit_bundle(0.7, name);
+            assert!(
+                Simulation::load(&b.0, crate::SimConfig::default()).is_err(),
+                "{name}"
+            );
+        }
+    }
+
+    #[cfg(feature = "native-backends")]
+    #[test]
+    fn impact_target_needs_fresh_same_layer_impacts_and_obeys_restitution() {
+        for e in [0.0, 0.25, 0.8, 1.0] {
+            let b = hit_bundle(e, "wall_hit");
+            let trial = || {
+                let mut sim = Simulation::load(&b.0, crate::SimConfig::default()).unwrap();
+                let mut out = Box::new(FrameStateSnapshot::default());
+                let mut tick = 0;
+                // Pass through on a different layer, then skim parallel on the right layer.
+                for (layer, vx) in [(1, -2.0), (0, 0.0)] {
+                    let h = sim
+                        .spawn_ball_on_layer(
+                            "standard_steel",
+                            layer,
+                            [0.016, 0.51, 0.018],
+                            [vx, 0.5, 0.0],
+                        )
+                        .unwrap();
+                    for _ in 0..4 {
+                        tick += 1;
+                        sim.step_1ms(tick, &[], &mut out);
+                    }
+                    assert_eq!(sim.switch_hits("wall_hit"), Some(0));
+                    assert!(sim.remove_ball(h));
+                }
+                for n in 1..=2 {
+                    let h = sim
+                        .spawn_ball("standard_steel", [0.016, 0.51, 0.018], [-2.0, 0.0, 0.0])
+                        .unwrap();
+                    for i in 1..=12 {
+                        tick += 1;
+                        sim.step_1ms(tick, &[], &mut out);
+                        assert_eq!(sim.switch_closed("wall_hit"), Some(i == 2));
+                        if i == 2 {
+                            let vx = sim.ball(h).unwrap().velocity_m_s[0];
+                            assert!((vx - 2.0 * e).abs() < 0.001, "e={e}, vx={vx}");
+                        }
+                    }
+                    // Includes e=0, where the ball remains against the wall.
+                    assert_eq!(sim.switch_hits("wall_hit"), Some(n));
+                    assert_eq!(sim.score(0), Some((n * 100).into()));
+                    assert!(sim.remove_ball(h));
+                }
+                sim.state_hash()
+            };
+            assert_eq!(trial(), trial());
+        }
+    }
+
+    #[cfg(feature = "native-backends")]
+    #[test]
+    fn impact_targets_on_splines_follow_geometry_order() {
+        let b = hit_bundle(0.3, "wall_hit");
+        let path = b.0.join("table.toml");
+        let mut manifest = std::fs::read_to_string(&path).unwrap();
+        manifest.push_str(
+            r#"
+[[splines]]
+id = "rails"
+kind = "wireform"
+gauge = 20.0
+points = [[350.0, 410.0, 18.0], [350.0, 510.0, 18.0], [350.0, 610.0, 18.0]]
+"#,
+        );
+        std::fs::write(path, manifest).unwrap();
+        let tuning = b.0.join("tuning.toml");
+        let config = r#"schema_version = 1
+[[splines]]
+id = "rails"
+hit_switch = "wall_hit"
+restitution = 0.8
+[[splines]]
+id = "tablegen:lanes[0].left"
+material = "rubber"
+hit_switch = "wall_hit"
+restitution = 0.5
+"#;
+        std::fs::write(&tuning, config).unwrap();
+        for (x, y, expected) in [(0.059, 0.7, 1.0), (0.376, 0.51, 1.6)] {
+            let mut sim = Simulation::load(&b.0, crate::SimConfig::default()).unwrap();
+            let mut out = Box::new(FrameStateSnapshot::default());
+            let h = sim
+                .spawn_ball("standard_steel", [x, y, 0.018], [-2.0, 0.0, 0.0])
+                .unwrap();
+            for tick in 1..=4 {
+                sim.step_1ms(tick, &[], &mut out);
+            }
+            let vx = sim.ball(h).unwrap().velocity_m_s[0];
+            assert!((vx - expected).abs() < 0.001, "x={x}, vx={vx}");
+            assert_eq!(sim.score(0), Some(100));
+        }
+        for invalid in ["missing", "tablegen:lanes[0].left"] {
+            std::fs::write(&tuning, config.replace("rails", invalid)).unwrap();
+            assert!(Simulation::load(&b.0, crate::SimConfig::default()).is_err());
+        }
+        for bad in ["-0.01", "nan", "1.1"] {
+            std::fs::write(&tuning, config.replace("0.8", bad)).unwrap();
+            assert!(Simulation::load(&b.0, crate::SimConfig::default()).is_err());
+        }
+    }
+
+    #[cfg(feature = "native-backends")]
+    #[test]
+    fn impact_target_on_a_flipper_is_independent_of_eos() {
+        let b = hit_bundle(0.3, "wall_hit");
+        let path = b.0.join("tuning.toml");
+        let config = r#"schema_version = 1
+[[flippers]]
+id = "lower_left"
+hit_switch = "wall_hit"
+"#;
+        std::fs::write(&path, config).unwrap();
+        let mut sim = Simulation::load(&b.0, crate::SimConfig::default()).unwrap();
+        let mut out = Box::new(FrameStateSnapshot::default());
+        // Descend onto the bat near its pivot, where the impulse presses
+        // the bat into its rest stop. An impact need not open the EOS.
+        sim.spawn_ball("standard_steel", [0.18, 0.135, 0.0135], [0.0, -2.0, 0.0])
+            .unwrap();
+        assert_eq!(sim.switch_closed("left_eos"), Some(true));
+        for tick in 1..=16 {
+            let ((), n, _) =
+                crate::alloc_guard::count_allocs_split(|| sim.step_1ms(tick, &[], &mut out));
+            assert_eq!(n, 0);
+            assert_eq!(sim.switch_closed("left_eos"), Some(true));
+        }
+        assert_eq!(sim.switch_hits("wall_hit"), Some(1));
+        assert_eq!(sim.switch_closed("wall_hit"), Some(false));
+        assert_eq!(sim.score(0), Some(100));
+        for invalid in [
+            config.replace("lower_left", "missing"),
+            config.replace("wall_hit", "left_eos"),
+            config.replace("wall_hit", "other_layer"),
+            format!("{config}{}", config.split_once('\n').unwrap().1),
+        ] {
+            std::fs::write(&path, invalid).unwrap();
+            assert!(Simulation::load(&b.0, crate::SimConfig::default()).is_err());
+        }
     }
 
     #[cfg(feature = "native-backends")]

@@ -23,7 +23,7 @@ use super::{
 };
 use crate::layout::{
     CliError, GENERATED_HEADER, GENERATED_PREFIX, GeneratedTable, LOCK_FILE, PLAYFIELD_FILE,
-    TABLE_FILE, generate_with_art, parse_layout,
+    TABLE_FILE, generate_from_dir, parse_layout,
 };
 use pin_assetgen::{TableMeta, generate_kit_for_layout};
 use pin_core::schema::table::TableManifest;
@@ -206,20 +206,38 @@ pub fn write_bundle_with_backbox(
         (TABLE_FILE, table_toml.as_bytes()),
     ];
     // The file guard releases the lock on return.
-    write_staged(&files, dir)
+    write_staged(&files, playfield.tuning.as_deref(), dir)
 }
 
-fn write_staged(files: &[(&str, &[u8])], dir: &Path) -> std::io::Result<()> {
+/// The caller holds the directory lock. Commit settings together with
+/// geometry so a failed update never leaves stale contact bindings.
+pub(crate) fn write_staged(
+    files: &[(&str, &[u8])],
+    tuning: Option<&[u8]>,
+    dir: &Path,
+) -> std::io::Result<()> {
+    use std::io::Write;
+    let mut entries = files.to_vec();
+    if let Some(bytes) = tuning {
+        entries.push(("tuning.toml", bytes));
+    } else if dir.join("tuning.toml").try_exists()? {
+        return Err(std::io::Error::other(
+            "output contains tuning.toml absent from source, use a clean output directory",
+        ));
+    }
+    let files = entries.as_slice();
     let tmp = |name: &str| dir.join(format!(".{name}.tablegen-tmp"));
     let bak = |name: &str| dir.join(format!(".{name}.tablegen-bak"));
-    let cleanup = || {
-        for (name, _) in files {
+    let cleanup = |n| {
+        for (name, _) in &files[..n] {
             let _ = std::fs::remove_file(tmp(name));
         }
     };
-    for (name, bytes) in files {
-        if let Err(e) = std::fs::write(tmp(name), bytes) {
-            cleanup();
+    for (i, (name, bytes)) in files.iter().enumerate() {
+        let mut f = std::fs::File::create_new(tmp(name)).inspect_err(|_| cleanup(i))?;
+        if let Err(e) = f.write_all(bytes) {
+            drop(f);
+            cleanup(i + 1);
             return Err(e);
         }
     }
@@ -252,7 +270,7 @@ fn write_staged(files: &[(&str, &[u8])], dir: &Path) -> std::io::Result<()> {
             let _ = std::fs::remove_file(dir.join(name));
         }
     }
-    cleanup();
+    cleanup(files.len());
     result
 }
 
@@ -334,8 +352,8 @@ fn build_with_density(src: &Path, out_dir: &Path, high: bool) -> Result<Vec<Stri
     let bb = parse_backbox_layout(&read_source(src, BACKBOX_LAYOUT_FILE)?)
         .map_err(|e| format!("{BACKBOX_LAYOUT_FILE}: {e}"))?;
     let backbox = generate_backbox(&bb.backbox, &base).map_err(|e| format!("backbox: {e}"))?;
-    let playfield =
-        generate_with_art(&layout, &backbox.table).map_err(|e| format!("pin_tablegen: {e}"))?;
+    let playfield = generate_from_dir(&layout, &backbox.table, src, true)
+        .map_err(|e| format!("pin_tablegen: {e}"))?;
     let mut warnings: Vec<String> = playfield.warnings.iter().map(|w| w.to_string()).collect();
     let text = merged_table_toml(&playfield, &backbox)?;
     let palette = base
@@ -498,6 +516,33 @@ mod tests {
         for bad in ["", ".", "..", "a/b.toml", "a\\b.toml"] {
             assert!(!is_plain_name(bad), "{bad:?}");
         }
+    }
+
+    #[test]
+    fn failed_tuning_update_preserves_previous_geometry_and_settings() {
+        use std::fs;
+        let dir = std::env::temp_dir().join(format!("tuning-{}", std::process::id()));
+        fs::create_dir(&dir).unwrap();
+        let old = b"schema_version = 1";
+        let new = b"schema_version = 1\n[tilt_bob]\ngap = 0.01";
+        write_staged(&[("table.toml", b"old")], Some(old), &dir).unwrap();
+        let files = [("table.toml", b"new".as_slice())];
+        let tmp = dir.join(".tuning.toml.tablegen-tmp");
+        fs::write(&tmp, b"occupied").unwrap();
+        assert!(write_staged(&files, Some(new), &dir).is_err());
+        assert_eq!(fs::read(&tmp).unwrap(), b"occupied");
+        fs::remove_file(&tmp).unwrap();
+        assert!(write_staged(&files, None, &dir).is_err());
+        let bak = dir.join(".tuning.toml.tablegen-bak");
+        fs::create_dir(&bak).unwrap();
+        assert!(write_staged(&files, Some(new), &dir).is_err());
+        assert_eq!(fs::read(dir.join("table.toml")).unwrap(), b"old");
+        assert_eq!(fs::read(dir.join("tuning.toml")).unwrap(), old);
+        fs::remove_dir(bak).unwrap();
+        write_staged(&files, Some(new), &dir).unwrap();
+        assert_eq!(fs::read(dir.join("tuning.toml")).unwrap(), new);
+        assert_eq!(fs::read(dir.join("table.toml")).unwrap(), b"new");
+        fs::remove_dir_all(dir).unwrap();
     }
 
     #[test]

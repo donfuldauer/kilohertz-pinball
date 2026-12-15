@@ -11,7 +11,7 @@
 //! `backbox_colliders.glb`, the aimed VUK and one merged `table.toml`; see
 //! [`crate::backbox::cli`]).
 
-use super::{GenError, generate, generate_with_art, parse_layout_bytes, write_bundle};
+use super::{GenError, generate_from_dir, parse_layout_bytes, write_bundle};
 use core::fmt;
 use pin_core::schema::TableManifest;
 use std::path::{Path, PathBuf};
@@ -177,11 +177,12 @@ pub fn run_cli(args: &[String]) -> Result<String, CliError> {
         None
     };
     let visual_base = backbox.as_ref().map_or(&base, |(_, bb)| &bb.table);
-    let generated = if args.art {
-        generate_with_art(&layout, visual_base)
-    } else {
-        generate(&layout, visual_base)
-    }
+    let generated = generate_from_dir(
+        &layout,
+        visual_base,
+        args.layout.parent().unwrap_or(Path::new(".")),
+        args.art,
+    )
     .map_err(|e| CliError::Failed(format!("{}: {e}", args.layout.display())))?;
     let mut out = match backbox {
         None => {
@@ -365,7 +366,7 @@ mod tests {
         let plain = run("plain", false);
         let lay = super::super::parse_layout(text).unwrap();
         let tb = TableManifest::from_toml_str(crate::layout::tests::BASE).unwrap();
-        assert_eq!(plain, generate(&lay, &tb).unwrap().glb);
+        assert_eq!(plain, crate::layout::generate(&lay, &tb).unwrap().glb);
         assert!(!String::from_utf8_lossy(&plain).contains("\"images\""));
         std::fs::remove_dir_all(&dir).unwrap();
     }

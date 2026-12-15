@@ -168,6 +168,104 @@ pub fn ribbon(points: &[[f32; 3]], closed: bool, height: f32) -> Mesh {
     m
 }
 
+/// Give a single, upward-facing deck polygon a vertical thickness, leaving
+/// the rolling surface at the authored elevation, including sloped windows.
+/// The input vertices run counterclockwise around its boundary.
+pub fn thicken_deck(mesh: &mut Mesh, thickness: f32) {
+    let count = mesh.positions.len();
+    let lower = |[x, y, z]: [f32; 3]| [x, y, z - thickness];
+    for i in 0..count {
+        mesh.vertex(lower(mesh.positions[i]), mesh.normals[i].map(|v| -v));
+    }
+    for i in (0..mesh.indices.len()).step_by(3) {
+        let [a, b, c] = [0, 1, 2].map(|k| mesh.indices[i + k] + count as u32);
+        mesh.indices.extend_from_slice(&[a, c, b]);
+    }
+    for i in 0..count {
+        let a = mesh.positions[i];
+        let b = mesh.positions[(i + 1) % count];
+        mesh.quad(lower(a), lower(b), b, a);
+    }
+}
+
+/// A closed solid centred on the wall path. Intersect the two offset lines
+/// at each bend so neighbours share welded edges. Reject mitres longer than
+/// five half-widths and thicknesses that reverse or cross a side.
+pub fn solid_wall(points: &[[f32; 3]], closed: bool, height: f32, thickness: f32) -> Option<Mesh> {
+    use super::geom;
+    use glam::DVec2;
+    let n = points.len();
+    let segments = if closed { n } else { n - 1 };
+    let pt = |i: usize| DVec2::new(f64::from(points[i][0]), f64::from(points[i][1]));
+    let mut normals = Vec::with_capacity(segments);
+    for i in 0..segments {
+        let d = pt((i + 1) % n) - pt(i);
+        let len = libm::hypot(d.x, d.y);
+        if len == 0.0 {
+            return None;
+        }
+        normals.push(DVec2::new(-d.y, d.x) / len);
+    }
+    let (mut left, mut right) = (Vec::with_capacity(n), Vec::with_capacity(n));
+    for i in 0..n {
+        let before = if !closed && i == 0 {
+            0
+        } else {
+            (i + n - 1) % n
+        };
+        let a = normals[before];
+        let b = normals[i.min(segments - 1)];
+        let denom = 1.0 + a.dot(b);
+        if denom < 0.08 {
+            return None;
+        }
+        let offset = (a + b) * (0.5 * f64::from(thickness) / denom);
+        left.push((pt(i) + offset).to_array());
+        right.push((pt(i) - offset).to_array());
+    }
+    if closed {
+        if geom::self_intersection(&left).is_some() || geom::self_intersection(&right).is_some() {
+            return None;
+        }
+        for i in 0..n {
+            for j in 0..n {
+                if geom::segments_touch(left[i], left[(i + 1) % n], right[j], right[(j + 1) % n]) {
+                    return None;
+                }
+            }
+        }
+    } else {
+        let outline: Vec<_> = left.iter().chain(right.iter().rev()).copied().collect();
+        if geom::self_intersection(&outline).is_some() {
+            return None;
+        }
+    }
+    let at = |[x, y]: [f64; 2], z| [x as f32, y as f32, z];
+    let mut mesh = Mesh::default();
+    for i in 0..segments {
+        let j = (i + 1) % n;
+        for side in [&left, &right] {
+            let d = DVec2::from_array(side[j]) - DVec2::from_array(side[i]);
+            if d.dot(pt(j) - pt(i)) <= 0. || at(side[i], 0.) == at(side[j], 0.) {
+                return None;
+            }
+        }
+        let [a, b, c, d] = [right[i], right[j], left[j], left[i]].map(|p| at(p, 0.));
+        let [e, f, g, h] = [right[i], right[j], left[j], left[i]].map(|p| at(p, height));
+        mesh.quad(a, b, f, e);
+        mesh.quad(c, d, h, g);
+        mesh.quad(e, f, g, h);
+        mesh.quad(d, c, b, a);
+        if !closed && i == 0 {
+            mesh.quad(d, a, e, h);
+        }
+        if !closed && j == n - 1 {
+            mesh.quad(b, c, g, f);
+        }
+    }
+    Some(mesh)
+}
+
 /// Samples of a spline (m) such that the polyline through them stays within
 /// [`FACET_TOLERANCE_M`] of the curve: per Bézier segment, `k` uniform steps
 /// with `max|B''| / (8 k²) ≤ tolerance`. Includes both ends (a closed
