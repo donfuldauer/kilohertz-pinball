@@ -60,7 +60,8 @@ impl Finishes {
         let (height, narrow) = match (table.meta.id.as_str(), motif, wall) {
             ("feature_lab", Some("atomic"), "1]" | "7]" | "8]" | "9]") => (0.092, false),
             ("deep_current", Some("deep_current"), "1]") => (0.100, false),
-            ("sky_deck", Some("dots"), "1]" | "2]" | "14]") => (0.100, wall == "2]"),
+            // Sky 14 has its own inset wing panel directly inside the crown.
+            ("sky_deck", Some("dots"), "1]" | "2]") => (0.100, wall == "2]"),
             ("apex_circuit", Some("circuit"), "1]") => (0.035, false),
             _ => return false,
         };
