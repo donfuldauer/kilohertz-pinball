@@ -18930,3 +18930,58 @@ describe. Their concealed handoffs and scatter sequence remain unchanged.
 **Rationale.** The solver pins a captured ball at the centre. In Sky Deck at tick 9932 of the 319-tick input cadence a 0.252 m/s approach produced an 18.05 mm one-tick jump on screen. Rolling the held ball around the mouth closes that gap. The snapshot has no generation identifier. Tracking matches the physical cup, layer, profile and position, drops history on absence or time reversal and declines ambiguous approaches.
 
 **Alternatives.** Interpolating every position could draw through a wall or streak between the ends of a subway. Changing the solver would change switch timing and replay. Both are unnecessary for the held presentation.
+
+## #499 — One pop stroke per firing and one standard button per side
+
+**Decision.** A pop ring strikes once on the first powered step and
+rearms after a full unpowered step. The cylinder remains solid. One
+stroke may strike multiple balls. A missed stroke cannot strike a ball
+that arrives later in the pulse. Set the default radial ring speed to
+1.10 m/s and the Bell Garden rings to 0.85 m/s. Preserve explicit
+overrides, tangential momentum and passive collisions. Leave slingshots
+on their existing slider model.
+
+**Rationale.** The previous 20 ms pulse could apply multiple impulses
+as long as a ball was within reach. In an Apex Circuit Expert trace
+at tick 69856, a departing ball about 4 mm clear accelerated again from
+1.70 to 2.42 m/s. A limit on total speed would also slow legitimate
+glancing shots. Changing the coil strength alone would leave the extra
+impulse in place.
+
+The [seven observations](bumper-observations.tsv) include frame indices,
+source links, point measurements and sensitivity bounds. Estimate the
+distance from a 26.99 mm ball and the apparent aspect ratio of the
+round bumper, then divide by elapsed frame time. The three Williams
+Taxi reversals with score changes gave 0.86–1.30 m/s. Four Little Chief
+reversals gave 0.77–0.90 m/s. Little Chief has no visible score in the
+sample. Neither recording includes coil telemetry. These are selected
+short paths in two older machines at about 30 fps. Perspective and
+sampling limit their precision. They cannot establish the maximum speed
+or the strength of a modern coil.
+
+In the controlled rig a ball arriving at 0.70 m/s travels outward at
+an average of 1.41 m/s over 100 ms on the revised default, compared with
+2.37 m/s on the old setting. A 0.45 m/s arrival on the softer ring gives
+1.13 m/s over 67 ms. Across 580 phase and latency cases, default radial
+exits ranged from 1.090 to 1.775 m/s. The independent 100-game Grey Box
+run (Standard, seed 1, ten ticks after closure) measured 4,206 bumper
+exits at median 1.686 m/s and 1,666 sling exits at median 2.692 m/s.
+Keep distinct checks for these populations. The 10,000-tick CLI replay
+changes from `89a81689681df122` to `80d113cd80ddbf48`. All ten native
+replays reproduced the new hash.
+
+**Controls.** Bind Apex Circuit's upper left and Sky Deck's upper right
+to their respective standard buttons. Deep Current already pairs both
+levels. An explicit upper stage on a parallel link preserves the stage
+hint on a flat playfield without moving collision geometry. Feature
+Lab's separate vertical backbox game and Grey Box's diagnostic bat retain
+their dedicated controls. Do not synthesize extra input edges in the
+host. The same table definitions drive keyboard, touch, bots and replays.
+
+**Verification.** Test the shared input through a stroke, release and
+opposite-side control. The new Sky Deck trajectory causes a steel ball
+to contact the VUK wall before landing. Check its normal rebound at that
+wall separately from three unobstructed drops, retaining the original
+flight and restitution tolerances. Regenerate adaptive recordings only
+when bot decisions change. Compare both rules engines with fixed input
+and check replay identities against the built archives.
