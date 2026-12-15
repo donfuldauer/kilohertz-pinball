@@ -19360,6 +19360,14 @@ because it samples a list with one more switch. Use the reference backend's
 transcript for the sandbox fixture. The fuel-only rewriter from 5877cef8
 produces 26,087 bytes. Keep the same per-function depth budget.
 
+Refresh the nine web recordings with the hashes of the shipped bundles.
+The finish changes affect the hashes and checksums for Apex Circuit and
+Feature Lab. Their input streams and expected simulation digests stay the
+same. The Falcon changes Sky Deck gameplay, including the bot's inputs.
+Compare the three regenerated Sky Deck recordings tick by tick between
+the native and browser players under both Lua and Wasm before updating
+the six reference digests.
+
 **Alternatives** Reusing the previous sandbox transcript would compare
 callbacks drawn from different switch lists. Hashing only the displayed
 pose would miss differences in joint rates.

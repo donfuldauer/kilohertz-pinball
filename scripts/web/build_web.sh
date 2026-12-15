@@ -161,13 +161,20 @@ cargo_features() {
   if [ "$1" = default ]; then echo ""; else echo "--no-default-features --features $1"; fi
 }
 
-# REQ-WEB-012. WebGL ships the shader translator. Optimise the WAT
-# parser, shader translation and asset loading for size on that backend.
+# REQ-WEB-012. WebGL ships the shader translator. Optimise the rules
+# parsers, shader translation and asset loading for size on that backend.
 # Keep the simulation, audio, rule interpreter and render loop on the
 # common release profile. Headless reproductions use that profile too.
 webgl_profiles='profile.release.package.wast.opt-level="s"
 profile.release.package.naga.opt-level="z"
-profile.release.package.pin_assets.opt-level="z"'
+profile.release.package.pin_assets.opt-level="z"
+profile.release.package.gltf-json.opt-level="z"
+profile.release.package.wasmparser.opt-level="z"
+profile.release.package.toml.opt-level="z"
+profile.release.package.image.opt-level="z"
+profile.release.package.read-fonts.opt-level="z"
+profile.release.package.skrifa.opt-level="z"
+profile.release.package.zip.opt-level="z"'
 compact_webgl() {
   case "$1:,$2," in
     webgl:*,webgl,*) return 0 ;;

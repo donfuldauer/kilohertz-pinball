@@ -363,8 +363,10 @@ for name in $SHELL_LIST; do
       t_row "$name" "build_web.sh --dry-run on Linux" FAIL "rc=$rc $(printf '%s\n' "$out" | tail -n 2)"
     fi
     # REQ-WEB-012: use the size profiles only for the GL renderer.
-    for knob in 'wast.opt-level="s"' 'naga.opt-level="z"' 'pin_assets.opt-level="z"'; do
-      knob="profile.release.package.$knob"
+    for package in wast naga pin_assets gltf-json wasmparser toml image read-fonts skrifa zip; do
+      level=z
+      if [ "$package" = wast ]; then level=s; fi
+      knob="profile.release.package.$package.opt-level=\"$level\""
       if [ "$(printf '%s\n' "$out" | grep -Fc "$knob")" = 1 ] &&
         printf '%s\n' "$out" | grep -F "$knob" | grep -q -- '--features webgl$' &&
         printf '%s\n' "$out" | grep -- '--features webgpu$' | grep -q 'cargo build --locked'; then
