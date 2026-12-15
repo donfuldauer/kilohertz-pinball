@@ -39,7 +39,7 @@ fn two_separate_strikes_each_close_once_despite_multiple_impulses() {
                 if t.get(h).velocity.x > before + 0.05 {
                     accelerations += 1;
                 }
-                travel = travel.max(t.mechs.slider_state(0).unwrap().0);
+                travel = pin_core::fmath::max_f32(travel, t.mechs.slider_state(0).unwrap().0);
             }
             assert_eq!(edges, 1);
             assert!(accelerations > 1, "retain repeated physical rubber impacts");
