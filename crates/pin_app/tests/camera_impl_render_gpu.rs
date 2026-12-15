@@ -394,12 +394,20 @@ fn req_cam_001_follow_close_renders_top_and_flippers() {
     for (size, an) in [((W, H), "16x9"), ((H, W), "9x16")] {
         let mut r = renderer(ctx, &v, size);
         let mut room_r = renderer(ctx, &room_only(&v), size);
-        for (fy, at) in [(0.10, "flippers"), (0.95, "top")] {
-            let ball = [
-                lo[0] + 0.45 * (hi[0] - lo[0]),
-                lo[1] + fy * (hi[1] - lo[1]),
-                0.0135,
-            ];
+        // The GLB bounds include the apron down to -41 mm. At 10% of that span
+        // y is 70.1 mm, under the 75 mm trough cover. Use physical floor coordinates
+        // (514 × 1070 mm) for both sides of the gap between the resting tips.
+        // Keep the original top probe relative to the full model bounds.
+        let top = [
+            lo[0] + 0.45 * (hi[0] - lo[0]),
+            lo[1] + 0.95 * (hi[1] - lo[1]),
+            0.0135,
+        ];
+        for (ball, at) in [
+            ([0.24672, 0.107, 0.0135], "flippers"),
+            ([0.26728, 0.107, 0.0135], "flippers_right"),
+            (top, "top"),
+        ] {
             let mut rig =
                 CameraRig::new(f, CameraPreset::FollowClose, size.0 as f32 / size.1 as f32);
             let b = [BallState {
