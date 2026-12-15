@@ -184,10 +184,12 @@ material = "acrylic"
 # Ramp on the loop's lower rail at its right end (grey-box "a1-endless-table
 # — orbit top dead spot"): no flat ledge where a slow ball can stop.
 # The descending 35 mm guide carries slow rollovers and catches faster
-# corner rebounds under the 65 mm deck. End it before the right channel:
+# corner rebounds under the 65 mm deck. Continue the lower edge to catch
+# slower glances off the shooter corner before they hit the right sling.
+# Leave 58 mm between its tip and the shooter divider at x 470:
 # two balls abreast must have room to split instead of wedging there.
 [[walls]]
-points = [[221.73027, 1024.4989], [262.0, 1034.0], [343.0, 929.0], [397.0, 829.0]]
+points = [[221.73027, 1024.4989], [262.0, 1034.0], [343.0, 929.0], [397.0, 829.0], [412.0, 801.0]]
 material = "wood"
 
 # End the orbit guard directly above the outlane divider. Keep a 32 mm
