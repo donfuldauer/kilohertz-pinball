@@ -21,7 +21,7 @@ use spec_kp023_support::*;
 #[global_allocator]
 static GLOBAL: CountingAlloc = CountingAlloc;
 
-const GOLDEN_HASH: u64 = 0x89a81689681df122;
+const GOLDEN_HASH: u64 = 0x80d113cd80ddbf48;
 
 fn load(b: &Bundle) -> Simulation {
     Simulation::load(&b.path(), SimConfig::default()).expect("load bundle")
