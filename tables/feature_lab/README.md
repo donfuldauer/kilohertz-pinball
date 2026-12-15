@@ -127,7 +127,11 @@ start the selected mode. During record entry, **A** changes your player ID.
   the sloping floor through the drain (opto `bb_drain`) back onto the
   playfield above `bumper_2`. The 64 mm opening at table x 367–431 mm
   clears two simultaneous arrivals with 10 mm to spare. The opto is
-  centred at x 399 mm. The mini-playfield drains without a flip. Safety
+  centred at x 399 mm. A fast ball can clear the shelf and travel
+  beyond x 431 mm before it reaches the transfer plane. The adjoining
+  `bb_drain_right` zone catches that flight at z 80 mm and transfers
+  the ball to the playfield with its velocity intact.
+  The mini-playfield drains without a flip. Safety
   transitions (4 -> 0) return a ball that falls back through the entry
   hole (a flipped ball that drops into the entry channel) to the
   playfield, also when it drifts towards the player or the back as it
