@@ -19241,3 +19241,23 @@ Follow Close portrait framing near the outlane to accommodate a rapid serve.
 **Alternatives.** A wider tolerance for camera jumps would hide the
 discontinuity. Accepting a single active ball would leave the benchmark
 unclear about the workload it measured.
+
+## #499 — Distinguish a curved flipper catch from a failed backbox return
+
+**Decision.** Exercise two round trips with the same steel ball spawn.
+Play the upper bat on one trip and require a drain without touching
+either lower flipper. On the other, leave the upper bat alone, check
+the returned ball against the curved right bat and flip it once. Both
+paths must return through layer 0 and reach a trough within the same
+60 seconds from launch.
+
+**Rationale.** The initial feed reached layer 0 in 940 ms. Left alone,
+the ball rolled to (297.842, 156.427) mm on the concave face. The measured
+surface gap was below 0.001 mm. A 50 ms button press sent the ball upfield
+at 4.47 m/s and it drained before 22 seconds. The alternative feed drained
+in 7.674 seconds with the lower bats at rest.
+
+**Alternatives.** A longer timeout would leave the ball cradled. A
+generic unsticking impulse would conceal a real failure away from the
+bat. The regression checks for a stationary ball in contact with the
+bat, then measures its motion after a normal cabinet input.

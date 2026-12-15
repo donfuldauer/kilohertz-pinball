@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1290
-- Run-log rows: 1596
+- Decision entries: 1291
+- Run-log rows: 1599
 
 ## 2. Blocked and open items
 
@@ -1350,6 +1350,7 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #499: Sky Deck lower playfield after shared upper buttons and sling calibration (docs/DECISIONS.md)
 - #499: Guide the orbit into the right return beneath Sky Deck (docs/DECISIONS.md)
 - #499: Preserve live gameplay in regression and camera captures (docs/DECISIONS.md)
+- #499: Distinguish a curved flipper catch from a failed backbox return (docs/DECISIONS.md)
 
 ## 4. D33 flags
 
@@ -1498,6 +1499,8 @@ Mentions of D33 in the run log, queue and decisions:
 | 14-tables | #118 KP-037 | Fixer | Opus 5.5 (T2) | 2 | done (one item open) | closed top + rules-driven orbit gate: 100 % exits and 0 findings on Expert seeds 1, 2, 3; Gate A2 dry run 26 PASS / A2.3b FAIL (deferred to #119); windowed 1201 frames; only camera_impl_replay Apex failed (0.2047 on a drain re-target) | fix paths: tables/apex_circuit/*, crates/pin_app/tests/apex_*, apex_support/flow.rs, Apex goldens; follow-up #456 KP-195 filed |
 
 | 15-acceptance | #474 | work-classifier | Codex | 1 | routed | Main Gate A3 run 49332763779 restored stale evidence in target/gate_a3_partial for Sky Deck and target/gate_a3 for play. | P4 routine T2, REQ-GATE-001. Isolate cached builds and preserve refusal of prior evidence. |
+
+| 13-machine | #499 | Implementer | Codex | 7 | **fail** | Gate A3 passed at 4e10f44c. The separate backbox test expected a passive drain. The ball returned to the main field after 940 ms and settled on the curved flipper. | Reproduced the catch locally and measured the gap to the curved surface. |
 
 ## 6. Phase 8 checklist
 
