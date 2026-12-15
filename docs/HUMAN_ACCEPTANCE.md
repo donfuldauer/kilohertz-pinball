@@ -14,8 +14,8 @@ Counts:
 
 - Open queue lines: 16
 - Resolved queue lines: 14
-- Decision entries: 1285
-- Run-log rows: 1590
+- Decision entries: 1288
+- Run-log rows: 1593
 
 ## 2. Blocked and open items
 
@@ -1345,6 +1345,9 @@ Review [the M1 tracker (#79)](https://github.com/donfuldauer/kilohertz-pinball/i
 - #499: Sense a resting sling once and calibrate its moving face (docs/DECISIONS.md)
 - #499: Calibrate individual parts and cabinet contacts at load time (docs/DECISIONS.md)
 - #499: Slow returns at the left slingshot guard (docs/DECISIONS.md)
+- #499: Sky Deck lower playfield after shared upper buttons and sling calibration (docs/DECISIONS.md)
+- #499: Guide the orbit into the right return beneath Sky Deck (docs/DECISIONS.md)
+- #499: Preserve live gameplay in regression and camera captures (docs/DECISIONS.md)
 
 ## 4. D33 flags
 

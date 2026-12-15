@@ -19145,7 +19145,7 @@ the original return avoids dependence on a subsequent sling kick.
 
 ## #499 — Preserve live gameplay in regression and camera captures
 
-**Evidence.** The old inputs could leave just one ball on the table during
+**Rationale.** The old inputs could leave just one ball on the table during
 the multiball benchmark. Some historical diagnostic seeds now drain.
 The quicker return to the shooter also revealed abrupt changes in framing.
 
