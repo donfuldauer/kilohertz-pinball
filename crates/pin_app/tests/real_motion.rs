@@ -1,6 +1,6 @@
 //! REQ-FEEL-001. Independent measurements on the shipped Sky Deck.
 //! SI throughout. The first three trials place steel on layer 0, then
-//! run the complete machine. The final drop uses cabinet inputs alone.
+//! run the complete machine. Both upper-deck drops use cabinet inputs alone.
 mod sky_deck_support;
 
 use pin_core::{CabinetInput, InputEvent, SimStep, TICK_NS, snapshot::BallState};
@@ -282,10 +282,16 @@ fn player_stroke_reaction_and_unpowered_ramp_return() {
     });
 }
 
-// The 319 ms cabinet rhythm uses the two standard side buttons only.
+// The cabinet rhythm uses the two standard side buttons only.
 // Right-hand timing is chosen at the start of a cycle so every press
 // has its matching release, even if the ball leaves the deck mid-stroke.
-fn inputs(t: u64, right: u64, out: &mut Vec<InputEvent>) {
+fn inputs(
+    t: u64,
+    period: u64,
+    frame: &pin_core::snapshot::FrameStateSnapshot,
+    right: &mut u64,
+    out: &mut Vec<InputEvent>,
+) {
     out.clear();
     let mut push = |button, down| out.push(InputEvent::button(t * TICK_NS, button, down));
     if t == 10 || t == 40 {
@@ -294,13 +300,21 @@ fn inputs(t: u64, right: u64, out: &mut Vec<InputEvent>) {
     if matches!(t % 2500, 1600 | 1630) {
         push(CabinetInput::Launch, t % 2500 == 1600);
     }
+    let slot = period / 8;
+    if t % period == 0 {
+        let deck = frame
+            .balls()
+            .iter()
+            .any(|b| b.layer == 1 && b.position_m[0] > 0.24);
+        *right = slot * if deck { 4 } else { 2 };
+    }
     for (on, button) in [
-        (39, CabinetInput::LeftFlipper),
-        (right, CabinetInput::RightFlipper),
-        (195, CabinetInput::Action),
+        (slot, CabinetInput::LeftFlipper),
+        (*right, CabinetInput::RightFlipper),
+        (5 * slot, CabinetInput::Action),
     ] {
-        if t % 319 == on || t % 319 == on + 38 {
-            push(button, t % 319 == on);
+        if t % period == on || t % period == on + slot - 1 {
+            push(button, t % period == on);
         }
     }
 }
@@ -317,16 +331,8 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
         let mut landed = 0;
         let mut magnus = false;
         let mut right = 78;
-        for tick in 1..=34_000 {
-            if tick % 319 == 0 {
-                // Follow the old deck stroke with the linked right bat.
-                let deck = frame
-                    .balls()
-                    .iter()
-                    .any(|b| b.layer == 1 && b.position_m[0] > 0.24);
-                right = if deck { 156 } else { 78 };
-            }
-            inputs(tick, right, &mut events);
+        for tick in 1..=39_300 {
+            inputs(tick, 313, &frame, &mut right, &mut events);
             let before = sim.ball_handles().into_iter().find_map(|h| {
                 let b = sim.ball(h)?;
                 (b.layer == 1 && (0.76..0.78).contains(&b.position_m[1]) && b.position_m[0] > 0.30)
@@ -357,9 +363,9 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
             ];
             assert_eq!(b.profile, start.profile);
             if start.profile == sky_deck_support::profile_id("uv_globall") {
-                // The 24 g Glo-Ball approaches the VUK pocket wall in
-                // flight. Test free flight while its bottom clears the
-                // 35 mm walls. Integrate (S/m) ω×(v0 + gt) once:
+                // The 24 g Glo-Ball clears the VUK to its right. Continue
+                // checking free flight past the 35 mm wall tops to 10 mm
+                // above the floor. Integrate (S/m) ω×(v0 + gt) once:
                 // omitted higher orders scale with (S |ω| t / m)^2.
                 let [a, beta, c] = start.angular_velocity_rad_s;
                 let k = 1e-5 / 0.024;
@@ -371,9 +377,16 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
                     velocity[i] += k * t * dv[i];
                     predicted[i] += k * t * t * dp[i] / 2.;
                 }
-                if predicted[2] - R <= 0.035 {
-                    let deflection = b.velocity_m_s[0] - vx;
-                    eprintln!("Glo-Ball clear flight {off}→{tick}, lateral Δv={deflection} m/s");
+                if predicted[2] - R <= 0.010 {
+                    // Measure sideways relative to the outgoing shot. Remove
+                    // ordinary gravitational drift down the inclined table
+                    // before projecting on its horizontal perpendicular.
+                    let dx = b.velocity_m_s[0] - vx;
+                    let dy = b.velocity_m_s[1] - (vy - gy * t);
+                    let deflection = (vx * dy - vy * dx) / vx.hypot(vy);
+                    eprintln!(
+                        "Glo-Ball clear flight {off}→{tick}, Δv=({dx},{dy}), lateral Δv={deflection} m/s"
+                    );
                     assert!(deflection.abs() > 0.0005, "no measurable Magnus response");
                     magnus = true;
                     flight = None;
@@ -383,6 +396,24 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
             }
             // Semi-implicit Euler offsets the ballistic position by at
             // most half a tick of accumulated gravitational velocity.
+            // At the first reversal the ball has already bounced. Compute
+            // the two endpoints of the semi-implicit free step independently
+            // from departure. The surface must lie *inside* this tick. The
+            // unused time carries the ball upward at a quarter of impact
+            // speed, rather than onward through the playfield.
+            if b.velocity_m_s[2] > 0. {
+                let end = predicted[2] - 0.5 * gz * t * DT;
+                let begin = end - velocity[2] * DT;
+                assert!(begin > R && end <= R, "t={tick}: z={begin}→{end}");
+                let remaining = (R - end) / -velocity[2];
+                predicted[2] = R - 0.25 * velocity[2] * remaining;
+                assert!(
+                    (predicted[2] - b.position_m[2]).abs() < 0.00001,
+                    "t={tick} expected {} observed {}",
+                    predicted[2],
+                    b.position_m[2]
+                );
+            }
             let error = std::array::from_fn(|i| b.position_m[i] - predicted[i]);
             assert!(square(error).sqrt() < 0.00065, "t={tick} {error:?}");
             if b.velocity_m_s[2] > 0. {
@@ -416,7 +447,7 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
     });
 }
 
-/// An earlier right-hand stroke produces a different, obstructed drop.
+/// A different button cadence produces a different, obstructed drop.
 /// Measure the first bounce on the back of the VUK pocket before the
 /// ball reaches the main floor. It is not a free-flight landing.
 #[test]
@@ -425,16 +456,18 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
         let mut sim = load_seeded(SEED);
         let mut frame = *sim.snapshot();
         let mut events = Vec::new();
-        for tick in 1..=14_703 {
-            inputs(tick, 78, &mut events);
+        // Delay the right stroke when the ball first reaches the deck.
+        let mut right = 80;
+        for tick in 1..=11_735 {
+            inputs(tick, 323, &frame, &mut right, &mut events);
             sim.step_1ms(tick, &events, &mut frame);
         }
         let h = only_ball(&sim);
         let exit = sim.ball(h).unwrap();
         assert_eq!(exit.layer, 1);
         assert!((exit.position_m[2] - R - 0.065).abs() < 0.0001);
-        for tick in 14_704..=14_802 {
-            inputs(tick, 78, &mut events);
+        for tick in 11_736..=11_833 {
+            inputs(tick, 323, &frame, &mut right, &mut events);
             sim.step_1ms(tick, &events, &mut frame);
             let b = sim.ball(h).unwrap();
             assert_eq!(b.layer, 0);
@@ -442,8 +475,8 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
             assert!((b.velocity_m_s[0] - exit.velocity_m_s[0]).abs() < 0.0001);
         }
         let before = sim.ball(h).unwrap();
-        inputs(14_803, 78, &mut events);
-        sim.step_1ms(14_803, &events, &mut frame);
+        inputs(11_834, 323, &frame, &mut right, &mut events);
+        sim.step_1ms(11_834, &events, &mut frame);
         let after = sim.ball(h).unwrap();
 
         // Finite 35 mm wood face (257,725) -> (312,640) mm.
@@ -464,7 +497,7 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
         assert!(residual >= 0. && (residual - rebound * (DT - toi)).abs() < 1e-5);
         assert!(after.velocity_m_s[2] < 0.);
         eprintln!(
-            "VUK face t=14802 + {} ms, normal speed {closing} to {rebound} m/s",
+            "VUK face t=11833 + {} ms, normal speed {closing} to {rebound} m/s",
             toi / DT
         );
         healthy(&sim);

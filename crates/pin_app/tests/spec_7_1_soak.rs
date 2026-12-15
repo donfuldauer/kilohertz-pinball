@@ -93,7 +93,7 @@ fn sky() -> Table {
     Table {
         name: "sky_deck",
         dir: sky_deck_support::sky_deck_bundle().to_path_buf(),
-        period: 319,
+        period: 313,
     }
 }
 fn lab() -> Table {
@@ -234,7 +234,7 @@ fn standard_side_buttons_strike_the_live_upper_feed() {
     on_stack(|| {
         for (table, button, press, impact, lower) in [
             (apex(), LeftFlipper, 2656, 2674, 0usize),
-            (sky(), RightFlipper, 14433, 14452, 1usize),
+            (sky(), RightFlipper, 11590, 11609, 1usize),
         ] {
             let play = |strike| {
                 let mut sim = Simulation::load(&table.dir, SimConfig::default()).unwrap();
@@ -247,7 +247,7 @@ fn standard_side_buttons_strike_the_live_upper_feed() {
                     if tick < press {
                         // Apex only needs the plunge. Sky also plays up to
                         // the VUK with the standard buttons and Action.
-                        inputs(tick, 319, &mut edges);
+                        inputs(tick, 313, &mut edges);
                         edges.retain(|e| matches!(e.kind, pin_core::InputEventKind::Button{ input, .. }
                             if !matches!(input, LeftUpper | RightUpper)
                                 && (lower == 1 || matches!(input,CabinetInput::Start|CabinetInput::Launch))));
@@ -335,8 +335,8 @@ fn feature_lab_bounded_soak_is_deterministic() {
 
 /// The same checks on runs long enough for the scripted game to have two or
 /// more balls in play at once. The 471-tick rhythm reaches multiball on
-/// Feature Lab. On Sky Deck the 319-tick rhythm starts Night Overdrive
-/// and puts the second ball in play at tick 28,905. Apex Circuit never
+/// Feature Lab. On Sky Deck the 313-tick rhythm starts Night Overdrive
+/// and puts the second ball in play at tick 23,670. Apex Circuit never
 /// serves a second ball while one is live. Its bounded test above covers
 /// it and this limitation is stated in the decision log.
 #[test]
