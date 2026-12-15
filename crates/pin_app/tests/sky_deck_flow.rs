@@ -412,3 +412,49 @@ fn wire_entry_requires_the_incline_and_every_tested_rollback_reaches_the_bat() {
         }
     });
 }
+
+// Same approach speed, no player input. A glance off the raised rubber
+// post should put the ball on the playable side of either resting tip.
+// Farther from the post the ball must still pass down either drain.
+#[test]
+fn centre_post_returns_glances_and_leaves_both_drains_open() {
+    on_big_stack(|| {
+        let mut s = sky_deck_support::load();
+        for profile in ["standard_steel", "uv_globall"] {
+            for (bat, direction, glance, miss) in [
+                ("lower_left", -1., 247.5, 238.),
+                ("lower_right", 1., 268.5, 277.),
+            ] {
+                let drop_at = |s: &mut Simulation, x| {
+                    s.spawn_ball(profile, sky_deck_support::mm(x, 175.), [0., -1., 0.])
+                        .unwrap()
+                };
+                let h = drop_at(&mut s, glance);
+                let mut outward = false;
+                let mut returned = false;
+                for _ in 0..160 {
+                    s.advance(1);
+                    let b = s.ball(h).expect("glancing return drained");
+                    let p = b.position_m;
+                    assert!(p[1] > 0.112, "{profile} below {bat} tip: {p:?}");
+                    outward |= direction * b.velocity_m_s[0] > 0.3;
+                    if outward
+                        && touches_flipper(&s, (bat, 76., 11., 6.5), p)
+                        && direction * b.velocity_m_s[0] < 0.
+                    {
+                        returned = true;
+                        break;
+                    }
+                }
+                assert!(returned, "{profile} did not rebound from {bat}");
+                assert!(s.remove_ball(h));
+                let before = s.counters().balls_drained;
+                let h = drop_at(&mut s, miss);
+                s.advance(250);
+                assert!(s.ball(h).is_none(), "{profile} blocked beside {bat}");
+                assert_eq!(s.counters().balls_drained, before + 1);
+                sky_deck_support::healthy(&s);
+            }
+        }
+    });
+}
