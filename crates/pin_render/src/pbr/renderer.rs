@@ -325,6 +325,52 @@ struct GpuMesh {
     /// Object-space bounding box `(min, max)` of the positions (fits the
     /// shadow map's depth range, #96 KP-016).
     bounds: ([f32; 3], [f32; 3]),
+    finite_positions: bool,
+}
+
+/// REQ-VIS-006. Bound every vertex through the same three transforms as
+/// vs_main, including w. A box outside one common side plane cannot cover
+/// a sample. No division, near/far assumptions or corner visibility test.
+fn outside_probe_face(
+    bounds: &([f32; 3], [f32; 3]),
+    model: &Mat4,
+    view: &Mat4,
+    proj: &Mat4,
+) -> bool {
+    // Even three successive four-term dot products stay below 4^3 * 1e32.
+    // Leave extreme inputs and malformed boxes to the normal draw path.
+    let safe = |v: f32| v.abs() <= 1e8;
+    let ([x, y, z], [u, v, w]) = *bounds;
+    let mut lo = [x, y, z, 1.0];
+    let mut hi = [u, v, w, 1.0];
+    if !(0..3).all(|i| safe(lo[i]) && safe(hi[i]) && lo[i] <= hi[i]) {
+        return false;
+    }
+    for matrix in [model, view, proj] {
+        let mut lower = [0.0; 4];
+        let mut upper = [0.0; 4];
+        let mut magnitude = [1.0; 4];
+        for (col, coefficients) in matrix.iter().enumerate() {
+            for (row, &k) in coefficients.iter().enumerate() {
+                if !safe(k) {
+                    return false;
+                }
+                let a = k * lo[col];
+                let b = k * hi[col];
+                lower[row] += a.min(b);
+                upper[row] += a.max(b);
+                magnitude[row] += a.abs().max(b.abs());
+            }
+        }
+        // Inflate each stage by more than the rounding error of the CPU
+        // and GPU dot products together. Sum magnitudes before cancellation.
+        for i in 0..4 {
+            let slack = 16.0 * f32::EPSILON * magnitude[i];
+            lo[i] = lower[i] - slack;
+            hi[i] = upper[i] + slack;
+        }
+    }
+    (0..2).any(|axis| lo[axis] > hi[3] || hi[axis] < -hi[3])
 }
 
 /// The world bounding box of `bounds` (object space) under the affine
@@ -988,9 +1034,20 @@ pub(crate) fn material_bind_group(
 }
 
 /// Where [`PbrRenderer::encode_impl`] draws.
-enum Dest<'a> {
+enum Dest<T> {
     Main,
-    External(&'a ExternalTarget<'a>),
+    External(T),
+    Probe(T),
+}
+
+impl<T> Dest<T> {
+    fn cull_probe(&self, metal_macos: bool) -> bool {
+        metal_macos && matches!(self, Self::Probe(_))
+    }
+}
+
+fn metal_macos(macos: bool, backend: wgpu::Backend) -> bool {
+    macos && backend == wgpu::Backend::Metal
 }
 
 fn storage_buffer(device: &wgpu::Device, label: &str, bytes: u64) -> wgpu::Buffer {
@@ -1052,6 +1109,7 @@ pub struct PbrRenderer {
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
     motion_draws: Vec<(usize, f32)>,
+    metal_macos: bool,
     cabinet_lighting: bool,
     blend_order: Vec<(f32, u32)>,
     stats: PbrStats,
@@ -1273,6 +1331,7 @@ impl PbrRenderer {
             light_list: LightList::new(),
             draw_data: Vec::new(),
             motion_draws: Vec::new(),
+            metal_macos: metal_macos(cfg!(target_os = "macos"), ctx.adapter_info().backend),
             cabinet_lighting: false,
             blend_order: Vec::new(),
             stats: PbrStats::default(),
@@ -1827,11 +1886,14 @@ impl PbrRenderer {
         };
         let mut lo = [f32::INFINITY; 3];
         let mut hi = [f32::NEG_INFINITY; 3];
+        let mut finite_positions = true;
         for v in vertices.chunks_exact(floats) {
             for a in 0..3 {
                 if v[a].is_finite() {
                     lo[a] = lo[a].min(v[a]);
                     hi[a] = hi[a].max(v[a]);
+                } else {
+                    finite_positions = false;
                 }
             }
         }
@@ -1857,6 +1919,7 @@ impl PbrRenderer {
             index_count: indices.len() as u32,
             layout,
             bounds: (lo, hi),
+            finite_positions,
         });
         id
     }
@@ -1966,7 +2029,7 @@ impl PbrRenderer {
         frame: &FrameDesc<'_>,
         target: &ExternalTarget<'_>,
     ) {
-        self.encode_probe_face(encoder, frame, target, None);
+        self.encode_impl(encoder, frame, None, None, Dest::External(target));
     }
 
     /// Material indices refer to the original draw list, including blended
@@ -1979,7 +2042,7 @@ impl PbrRenderer {
         target: &ExternalTarget<'_>,
         materials: Option<&[Option<MaterialTexturesId>]>,
     ) {
-        self.encode_impl(encoder, frame, None, materials, Dest::External(target));
+        self.encode_impl(encoder, frame, None, materials, Dest::Probe(target));
     }
 
     fn encode_impl(
@@ -1988,7 +2051,7 @@ impl PbrRenderer {
         frame: &FrameDesc<'_>,
         reflections: Option<&ReflectionBinding<'_>>,
         materials: Option<&[Option<MaterialTexturesId>]>,
-        dest: Dest<'_>,
+        dest: Dest<&ExternalTarget<'_>>,
     ) {
         let camera = frame.camera;
         // Lights: at most MAX_LIGHTS, the rest counted.
@@ -2035,7 +2098,7 @@ impl PbrRenderer {
         };
         let (w, h) = match dest {
             Dest::Main => self.size(),
-            Dest::External(t) => (t.width.max(1), t.height.max(1)),
+            Dest::External(t) | Dest::Probe(t) => (t.width.max(1), t.height.max(1)),
         };
         let uniform = FrameUniform {
             view: camera.view,
@@ -2173,7 +2236,7 @@ impl PbrRenderer {
         // No surface at the clear colour: a trail can cross it.
         let a = if coverage { 65504.0 } else { a };
         let (color_view, resolve, depth_view, pipelines, uv_pipelines, tex_pipelines) = match dest {
-            Dest::External(t) => (
+            Dest::External(t) | Dest::Probe(t) => (
                 t.color,
                 None,
                 t.depth,
@@ -2211,6 +2274,13 @@ impl PbrRenderer {
         // whether it is textured (`None`: unknown mesh, or no pipelines for
         // its layout; the draw is skipped).
         let meshes = &self.meshes;
+        let cull = dest.cull_probe(self.metal_macos);
+        let outside = |d: &DrawItem| {
+            cull && meshes.get(d.mesh.0 as usize).is_some_and(|mesh| {
+                mesh.finite_positions
+                    && outside_probe_face(&mesh.bounds, &d.model, &camera.view, &camera.proj)
+            })
+        };
         let family = |i: usize, d: &DrawItem| -> Option<((VertexLayout, bool), &Pipelines)> {
             let layout = meshes.get(d.mesh.0 as usize)?.layout;
             match (layout, material_of(i).is_some()) {
@@ -2287,7 +2357,7 @@ impl PbrRenderer {
         // winding or double-sided state does.
         let mut state: Option<((VertexLayout, bool), bool, bool)> = None;
         for (i, d) in frame.draws.iter().enumerate() {
-            if !d.transparent {
+            if !d.transparent && !outside(d) {
                 let Some((layout, family)) = family(i, d) else {
                     unbound += 1;
                     continue;
@@ -2310,6 +2380,9 @@ impl PbrRenderer {
         }
         for &(_, i) in &self.blend_order {
             let d = &frame.draws[i as usize];
+            if outside(d) {
+                continue;
+            }
             let Some((_, family)) = family(i as usize, d) else {
                 unbound += 1;
                 continue;
@@ -2543,6 +2616,75 @@ pub fn model_view_proj(camera: &PbrCamera, model: &Mat4) -> Mat4 {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    use super::super::math::{IDENTITY, perspective, translation};
+
+    #[test]
+    fn req_vis_005_only_macos_metal_probe_faces_are_culled() {
+        use wgpu::Backend::{Metal, Vulkan};
+        for (macos, backend, expected) in [
+            (true, Metal, true),
+            (true, Vulkan, false),
+            (false, Metal, false),
+        ] {
+            let enabled = metal_macos(macos, backend);
+            assert_eq!(Dest::Probe(()).cull_probe(enabled), expected);
+            assert!(!Dest::External(()).cull_probe(enabled));
+            assert!(!Dest::<()>::Main.cull_probe(enabled));
+        }
+    }
+
+    #[test]
+    fn req_vis_006_probe_sides_and_uncertain_boxes() {
+        let small = ([-0.25; 3], [0.25; 3]);
+        let reject = |bounds, model| outside_probe_face(&bounds, &model, &IDENTITY, &IDENTITY);
+        for offset in [[2., 0., 0.], [-2., 0., 0.], [0., 2., 0.], [0., -2., 0.]] {
+            assert!(reject(small, translation(offset)));
+        }
+        // Covers the face without any corners inside, or grazes the seam.
+        assert!(!reject(([-2.; 3], [2.; 3]), IDENTITY));
+        assert!(!reject(small, translation([1.25 + f32::EPSILON, 0., 0.])));
+        let proj = perspective(core::f32::consts::FRAC_PI_2, 1., 0.1, 10.);
+        assert!(!outside_probe_face(&small, &IDENTITY, &IDENTITY, &proj));
+        let away = translation([2., 0., 0.]);
+        assert!(!reject(([1.; 3], [-1.; 3]), away));
+        for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+            assert!(!reject(([bad; 3], [bad; 3]), away));
+            assert!(!reject(small, translation([2., 0., bad])));
+        }
+        // Large cancellation leaves a nominally offscreen box with
+        // insufficient precision to establish a safe rejection.
+        assert!(!outside_probe_face(
+            &small,
+            &translation([1e6, 0., 0.]),
+            &translation([-999998., 0., 0.]),
+            &IDENTITY
+        ));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn req_vis_006_probe_rejection_has_common_plane(
+            face in 0usize..6, position in proptest::array::uniform3(-5f32..5.),
+            extent in proptest::array::uniform3(0f32..2.), shear in -2f32..2.,
+        ) {
+            let camera = crate::reflections::face_camera([0.1,-0.3,0.5],face,0.01,25.);
+            let mut model = translation(position);
+            model[0][0] = -1.;
+            model[1][0] = shear;
+            let bounds = (extent.map(|r| -r),extent);
+            if outside_probe_face(&bounds,&model,&camera.view,&camera.proj) {
+                let corners: [[f32;4];8] = core::array::from_fn(|k| {
+                    let xyz = core::array::from_fn(|i| if k & (1<<i) == 0 { -extent[i] } else { extent[i] });
+                    let [x,y,z] = transform_point(&camera.view,transform_point(&model,xyz));
+                    core::array::from_fn(|i| camera.proj[0][i]*x + camera.proj[1][i]*y + camera.proj[2][i]*z + camera.proj[3][i])
+                });
+                let outside = (0..2).any(|i| corners.iter().all(|p| p[i] > p[3]) ||
+                    corners.iter().all(|p| p[i] < -p[3]));
+                proptest::prop_assert!(outside);
+            }
+        }
+    }
 
     #[test]
     fn frame_inputs_are_sanitized() {
