@@ -207,11 +207,11 @@ radius = 5.0
 rubber = true
 
 # A straight centre rebound can still strike the rubber post. The post
-# is one ball diameter below the resting tips (y 112) so a glancing
-# drain clears the bats instead of repeatedly returning to them.
+# sits 12 mm below the resting tips (y 112), close enough to return a
+# glancing ball to either bat while leaving both drain lanes open.
 [[posts]]
 # Offset 1 mm to deflect a straight centre drain instead of balancing it.
-position = [258.0, 85.0]
+position = [258.0, 100.0]
 radius = 5.0
 rubber = true
 
