@@ -13,10 +13,10 @@
 //! * [`Shipped`]: the four shipped tables, each bundle built once per test
 //!   binary into a scratch folder exactly as its `tables/<name>/build.sh`
 //!   does.
-//! * [`scene::TableGeom`]: what the bundle's glTF draws (the drawn nodes of
-//!   the brief: non-collider `visual:*`, `mech:<id>.<part>`, the flipper
-//!   bat nodes, and the deck), posed by the snapshot's slots and flipper
-//!   states.
+//! * [`scene::TableGeom`] poses the visible glTF geometry using the snapshot's
+//!   slots and flipper states. It includes non-collider `visual:*` nodes,
+//!   `mech:<id>.<part>`, flipper bats, the deck and imported `model:*`
+//!   surfaces that double as colliders.
 //! * [`games`]: the 30-game bot harness and its bounce / flipper-contact /
 //!   held-ball detectors.
 //! * `gpu` (with `gpu-tests`): renderer and image-region helpers.

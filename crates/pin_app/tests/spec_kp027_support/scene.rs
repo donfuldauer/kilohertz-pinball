@@ -9,7 +9,8 @@
 //! posed by slot `i` = the mech's `[[mechs]]` index), the flipper bat nodes
 //! (`flipper:<id>` / `visual:flipper:<id>` with `#rubber` and `#shaft`,
 //! posed by the flipper state), and the deck (`floor` and the `decks[*]`
-//! surfaces). Everything else (collider nodes such as `walls[i]`, and
+//! surfaces). Imported `model:*` primitives are themselves drawn even
+//! when also used for collision. Everything else (collider nodes such as `walls[i]`, and
 //! un-prefixed drawings) does not count.
 
 use super::Shipped;
@@ -49,6 +50,8 @@ pub enum Role {
     Deck,
     /// A moving part of mech `i` (`mech:<id>.<part>`).
     MechPart(usize),
+    /// Drawn model or visual attached to a suspension.
+    Mounted,
     /// A part of flipper bat `i` (index into [`TableGeom::bats`]).
     Bat(usize),
     /// Not a drawn node.
@@ -246,6 +249,8 @@ pub struct TableGeom {
     pub roles: Vec<Role>,
     /// Static drawn parts and the deck.
     pub grid: Grid,
+    /// Published slot and rest-space drawings of each suspension.
+    mounted: Vec<(usize, Grid)>,
     /// `[[mechs]]` in order.
     pub mechs: Vec<Mech>,
     /// Flippers with a drawn bat node (not `tablegen:backbox.*`).
@@ -396,10 +401,13 @@ impl TableGeom {
             })
             .collect();
         // Roles.
-        let roles: Vec<Role> = nodes
+        let mut roles: Vec<Role> = nodes
             .iter()
             .enumerate()
             .map(|(k, n)| {
+                if n.name.starts_with("model:") && n.alpha > 0. {
+                    return Role::Static;
+                }
                 if !n.collider {
                     if let Some(rest) = n.name.strip_prefix("mech:") {
                         // The longest mech id that prefixes `<id>.`.
@@ -435,6 +443,26 @@ impl TableGeom {
                 Role::NotDrawn
             })
             .collect();
+        // The dynamic slots follow mechs, motor discs and indexed targets.
+        // Remove mounted drawings from the static grid so a rest-pose
+        // triangle cannot explain a bounce after its owner moves away.
+        let motors = pin_assets::validate::load_motors(&vfs, &checked.table).unwrap();
+        let first = mechs.len() + motors.map_or(0, |m| m.discs.len() + m.indexed_targets.len());
+        let mut mounted = Vec::new();
+        for (i, mount) in pin_assets::validate::spring_mounts(&scene)
+            .unwrap()
+            .into_iter()
+            .enumerate()
+        {
+            let mut tris = Vec::new();
+            for k in mount.mesh_indices {
+                if roles[k] == Role::Static {
+                    roles[k] = Role::Mounted;
+                    tris.extend(nodes[k].tris.iter().map(|&t| (t, k as u32)));
+                }
+            }
+            mounted.push((first + i, Grid::new(tris, 0.03, REACH_M)));
+        }
         for m in &mut mechs {
             let pts: Vec<V3> = m
                 .parts
@@ -508,6 +536,7 @@ impl TableGeom {
             nodes,
             roles,
             grid,
+            mounted,
             mechs,
             bats,
             magnets,
@@ -552,6 +581,35 @@ impl TableGeom {
                 touch.add(node, d);
             }
         });
+        touch.best(r, drawn_gap)
+    }
+
+    /// A mounted slot publishes the full table-frame map p ↦ R·p + T.
+    /// Query the rest geometry with its inverse, rotating the impulse too.
+    pub fn mounted_touch(
+        &self,
+        c: V3,
+        r: f64,
+        n: V3,
+        snap: &FrameStateSnapshot,
+        hide: Option<&str>,
+    ) -> (f64, u32) {
+        let mut touch = Touch::default();
+        for (i, grid) in &self.mounted {
+            let slot = slot_of(snap, *i).expect("published suspension slot");
+            let [x, y, z, w] = slot.orientation;
+            let inv = [-x, -y, -z, w];
+            let centre = quat_rotate(inv, sub(c, v(slot.position_m)));
+            let normal = quat_rotate(inv, n);
+            grid.each_near(centre, |t, node| {
+                if hide.is_some_and(|h| self.node_name(node).starts_with(h)) {
+                    return;
+                }
+                if let Some(d) = cone_distance(centre, normal, t, TOUCH_CONE_COS) {
+                    touch.add(node, d);
+                }
+            });
+        }
         touch.best(r, drawn_gap)
     }
 

@@ -209,7 +209,7 @@ impl Metrics {
 pub struct Perturb {
     /// Added to every posed drawn bat, m.
     pub bat_shift_m: V3,
-    /// Static drawn nodes whose name starts with this are treated as not
+    /// Static and mounted drawn nodes whose name starts with this are treated as not
     /// drawn.
     pub hide_prefix: Option<&'static str>,
 }
@@ -609,7 +609,13 @@ fn analyse(
     let other = {
         let a = g.static_touch(c, r, n, perturb.hide_prefix);
         let b = g.mech_touch(c, r, n, &[s0, &snap, s1]);
-        if b.0 < a.0 { b } else { a }
+        let fixed_or_mech = if b.0 < a.0 { b } else { a };
+        let mounted = g.mounted_touch(c, r, n, &snap, perturb.hide_prefix);
+        if mounted.0 < fixed_or_mech.0 {
+            mounted
+        } else {
+            fixed_or_mech
+        }
     };
     let other_eff = other.0;
     // Pose each bat independently at the impulse time inferred from
