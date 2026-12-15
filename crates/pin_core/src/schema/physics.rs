@@ -237,7 +237,7 @@ impl Default for MechDefaults {
             bumper: BumperDefaults {
                 radius: 0.030,
                 height: 0.032,
-                kick_speed: 1.7,
+                kick_speed: 1.10,
                 kick_reach: 0.008,
             },
             sling: KickerDefaults {
@@ -597,7 +597,10 @@ mod tests {
         assert!(!d.feel_windows.flipper_stroke_time_ms.contains(36.0));
         assert_eq!(
             d.feel_windows.bumper_exit_speed_m_s,
-            FeelWindow { min: 1.5, max: 4.0 }
+            FeelWindow {
+                min: 1.0,
+                max: 2.25
+            }
         );
         // The builtin profile constant agrees with the defaults file.
         assert_eq!(
@@ -745,7 +748,7 @@ mod tests {
     fn mech_defaults_match_the_shipped_section() {
         let d = PhysicsDefaults::builtin();
         assert_eq!(d.mechs, MechDefaults::default());
-        assert_eq!(d.mechs.bumper.kick_speed, 1.7);
+        assert_eq!(d.mechs.bumper.kick_speed, 1.10);
         assert_eq!(d.mechs.vuk.exit_layer, 1);
         // The section is optional: a file without it gets the same defaults.
         let i = DEFAULT_PHYSICS_TOML.find("[mechs.").unwrap();

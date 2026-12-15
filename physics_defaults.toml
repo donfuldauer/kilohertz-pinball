@@ -81,7 +81,7 @@ flipper_coil_fall_ms         = { default = 2.0,    min = 0.5,    max = 8.0 }    
 [feel_windows]
 flipper_stroke_time_ms = { min = 20.0, max = 35.0 }   # unloaded, rest to EOS
 flipper_exit_speed_m_s = { min = 3.0,  max = 7.0 }    # full shot, cradled standard ball
-bumper_exit_speed_m_s  = { min = 1.5,  max = 4.0 }
+bumper_exit_speed_m_s  = { min = 1.0,  max = 2.25 }
 sling_exit_speed_m_s   = { min = 1.5,  max = 4.0 }
 
 # Kind-specific mech defaults (CR-004, Subphase 2.4), SI. A [[mechs]] entry of
@@ -91,7 +91,7 @@ sling_exit_speed_m_s   = { min = 1.5,  max = 4.0 }
 [mechs.bumper]
 radius          = 0.030     # m
 height          = 0.032     # m
-kick_speed      = 1.7       # m/s
+kick_speed      = 1.10      # m/s, radial stroke speed (not a ball speed cap)
 kick_reach      = 0.008     # m
 
 [mechs.sling]

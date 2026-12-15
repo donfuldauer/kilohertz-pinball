@@ -56,7 +56,7 @@
 //!   for a ball still closing in (it rebounds off the ring first; the skirt
 //!   switch can close a tick before the ball touches). A ball with
 //!   `u ≥ V` only rebounds. The radial exit speed is therefore
-//!   `max(u, (1 + e)·V − e·u)`: between `V` and `(1 + e)·V` (1.7 and 2.72
+//!   `max(u, (1 + e)·V − e·u)`: between `V` and `(1 + e)·V` (1.10 and 1.76
 //!   m/s with the defaults and a steel ball), or the plain rebound `u` when
 //!   that is faster. It depends only on the radial
 //!   speed, so every approach angle behaves alike.
