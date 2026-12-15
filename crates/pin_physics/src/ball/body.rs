@@ -325,12 +325,42 @@ pub enum BodyCast {
     },
 }
 
+/// Contact between two independently moving assemblies in the same body set.
+#[derive(Clone, Copy, Debug)]
+pub struct AssemblyContact {
+    /// First surface index.
+    pub a: usize,
+    /// Second surface index.
+    pub b: usize,
+    /// Time since tick start in seconds.
+    pub time: f32,
+    /// Shared world-space impulse point, metres.
+    pub point: Vec3,
+    /// Unit direction from surface A towards surface B.
+    pub normal: Vec3,
+}
+
 /// A set of rigid bodies moving during the tick (see the [module
 /// documentation](self) for the call order and guarantees).
 ///
 /// All `body` arguments are in `0..body_count()`; all `time` arguments are
 /// seconds since the start of the current tick.
 pub trait MovingBodies {
+    /// Whether this set needs the impact timeline even with no free balls.
+    fn has_assembly_pairs(&self) -> bool {
+        false
+    }
+
+    /// Earliest closing contact between distinct assemblies in [from, until].
+    /// Times are absolute within the current step. Recompute after impulses.
+    fn assembly_contact(&self, _from: f32, _until: f32) -> Option<AssemblyContact> {
+        None
+    }
+
+    /// Exchange impulses and update the remaining trajectories for a pair.
+    /// Coefficients come from the table's material pair, before overrides.
+    fn resolve_assembly(&mut self, _hit: AssemblyContact, _restitution: f32, _friction: f32) {}
+
     /// Number of bodies in the set (constant during a step).
     fn body_count(&self) -> usize;
 

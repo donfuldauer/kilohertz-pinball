@@ -23,8 +23,8 @@ use super::materials::{
     override_factors, room_key_light, room_material,
 };
 use super::mechs::{
-    BALL_MARK_COLOR, BackboxDraw, PartDraws, TableParts, ball_marks, ball_model, rest_height_m,
-    transform,
+    BALL_MARK_COLOR, BackboxDraw, PartDraws, PartMotion, SlotMotion, TableParts, ball_marks,
+    ball_model, slot_pose, transform,
 };
 use super::{FLIPPER_LINE_COLOR, default_ball_radius};
 use crate::orchestrator::hud::HudOverlay;
@@ -302,6 +302,101 @@ fn lamp_centroid(lamp: usize, meshes: &[VisualMesh]) -> Option<[f32; 3]> {
     lamp_position_is_valid(p).then_some(p)
 }
 
+/// A lamp can illuminate several groups, including stationary pieces.
+/// Cache each moving mesh's share of the vertex centroid at load time.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct MountedLamp {
+    lamp: usize,
+    rest: [f32; 3],
+    pieces: Vec<LampPiece>,
+}
+
+#[derive(Clone, Debug, PartialEq)]
+struct LampPiece {
+    slot: usize,
+    centre: [f32; 3],
+    weight: f32,
+}
+
+impl MountedLamp {
+    /// Keep authored point lights fixed even when a moving lens also
+    /// responds to the same lamp circuit.
+    fn inferred(
+        defs: &[LampDef],
+        index: impl Fn(&str) -> Option<usize>,
+        sources: &[LampSource],
+        meshes: &[VisualMesh],
+        parts: &TableParts,
+    ) -> Vec<Self> {
+        if !parts.bindings.iter().any(|b| {
+            matches!(
+                b.motion,
+                PartMotion::Mech {
+                    motion: SlotMotion::Mounted,
+                    ..
+                }
+            ) && meshes.get(b.mesh).is_some_and(|m| m.lamp.is_some())
+        }) {
+            return Vec::new();
+        }
+        defs.iter()
+            .filter(|def| def.position.is_none())
+            .filter_map(|def| {
+                let id = index(&def.id)?;
+                let source = sources.iter().find(|s| s.lamp == id)?;
+                Self::of(source, meshes, parts)
+            })
+            .collect()
+    }
+
+    fn of(source: &LampSource, meshes: &[VisualMesh], parts: &TableParts) -> Option<Self> {
+        let mut pieces = Vec::new();
+        let mut total = 0;
+        for (i, m) in meshes
+            .iter()
+            .enumerate()
+            .filter(|(_, m)| m.lamp == Some(source.lamp))
+        {
+            total += m.positions.len();
+            if let Some(PartMotion::Mech {
+                slot,
+                motion: SlotMotion::Mounted,
+            }) = parts.binding(i)
+                && let Some(centre) = lamp_centroid(source.lamp, std::slice::from_ref(m))
+            {
+                pieces.push(LampPiece {
+                    slot,
+                    centre,
+                    weight: m.positions.len() as f32,
+                });
+            }
+        }
+        if pieces.is_empty() {
+            return None;
+        }
+        for p in &mut pieces {
+            p.weight /= total as f32;
+        }
+        Some(Self {
+            lamp: source.lamp,
+            rest: source.position,
+            pieces,
+        })
+    }
+
+    fn position(&self, snap: &FrameStateSnapshot) -> [f32; 3] {
+        let mut out = self.rest;
+        for piece in &self.pieces {
+            let pose = slot_pose(SlotMotion::Mounted, piece.slot, snap.dynamic_meshes());
+            let at = transform(&pose, piece.centre);
+            for ((value, new), old) in out.iter_mut().zip(at).zip(piece.centre) {
+                *value += piece.weight * (new - old);
+            }
+        }
+        out
+    }
+}
+
 fn sub(a: [f32; 3], b: [f32; 3]) -> [f32; 3] {
     [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 }
@@ -392,7 +487,9 @@ impl TableVisuals {
             .theme
             .as_ref()
             .map(|_| finishes::Finishes::new(&table.manifest.effective_theme().palette));
-        for m in &scene.meshes {
+        // Mount ownership refers to primitive indices in the unfiltered scene.
+        let mut visual_indices = vec![None; scene.meshes.len()];
+        for (source, m) in scene.meshes.iter().enumerate() {
             if m.positions.is_empty() || m.indices.len() < 3 {
                 continue;
             }
@@ -406,8 +503,9 @@ impl TableVisuals {
                 }
             }
             let mat = m.material.and_then(|i| scene.materials.get(i));
+            let (name, tint) = mat.map_or(("", None), |g| finish_name(&g.name));
             let (kind, authored) = match mat {
-                Some(g) => library.resolve(&g.name, m.extras.lamp.is_some()),
+                Some(_) => library.resolve(name, m.extras.lamp.is_some()),
                 None => (MaterialKind::PlayfieldWood, None),
             };
             let mut material = match (mat, authored) {
@@ -470,6 +568,15 @@ impl TableVisuals {
                 material.base_color[..3].copy_from_slice(&color);
                 material.lamp_emissive = 5.0;
             }
+            // Imported model finishes have absolute linear glTF factors.
+            // Avoid multiplying their colours by the default wood shader.
+            let model = m.name.starts_with("model:");
+            if model
+                && authored.is_none()
+                && let Some(g) = mat
+            {
+                material.base_color = g.base_color;
+            }
             let double_sided = mat.is_some_and(|g| g.double_sided);
             let mut visual = VisualMesh {
                 name: m.name.clone(),
@@ -478,7 +585,7 @@ impl TableVisuals {
                 indices: m.indices.clone(),
                 model: m.transform,
                 material,
-                transparent: kind.is_transparent(),
+                transparent: kind.is_transparent() || (model && material.base_color[3] < 1.0),
                 lamp,
                 double_sided,
                 uvs,
@@ -525,9 +632,15 @@ impl TableVisuals {
                     && m.extras.material.is_none()
                     && finish.guard(&mut visual, &table.manifest, &mut images))
                 {
-                    finish.apply(&mut visual, &g.name, &mut images);
+                    finish.apply(&mut visual, name, &mut images);
                 }
             }
+            // Preserve the themed print and clear coat while applying the
+            // more specific instance colour over the base finish.
+            if let Some(rgb) = tint {
+                visual.material.base_color[..3].copy_from_slice(&rgb);
+            }
+            visual_indices[source] = Some(meshes.len());
             meshes.push(visual);
         }
         dressing::append(&table.manifest, &mut meshes, |id| {
@@ -691,14 +804,23 @@ impl TableVisuals {
         );
         let openings = super::mechs::holes_of(&table.manifest.mechs, false);
         dressing::well::install(checked, &mut meshes, &openings, &mut warnings);
+        let first_motor = table.manifest.mechs.len();
         match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
-            Ok(Some(motors)) => dressing::motors::attach(
-                &motors,
-                table.manifest.mechs.len(),
-                &mut parts,
-                &mut meshes,
-            ),
-            Ok(None) => {}
+            Ok(motors) => {
+                let mut first_spring = first_motor;
+                if let Some(motors) = motors {
+                    first_spring += motors.discs.len() + motors.indexed_targets.len();
+                    dressing::motors::attach(&motors, first_motor, &mut parts, &mut meshes);
+                }
+                parts.bind_springs(scene, &visual_indices, first_spring, &mut warnings);
+                parts.mounted_lamps = MountedLamp::inferred(
+                    &table.manifest.lamps,
+                    |name| lamp_of(name).map(|&(_, i)| usize::from(i)),
+                    &lamp_sources,
+                    &meshes,
+                    &parts,
+                );
+            }
             Err(error) => warnings.push(format!("motors: {error}")),
         }
         TableVisuals {
@@ -1092,6 +1214,7 @@ pub struct TableRenderer {
     /// The table's lamps as lights with their warm-up (REQ-VIS-004); its
     /// light list (the key lights then the lit lamps) is the frame's.
     lamps: LampLighting,
+    mounted_lamps: Vec<MountedLamp>,
     /// The balls' reflection probes (`None` if they could not be created:
     /// then `environment` only).
     probes: Option<OctahedralProbes>,
@@ -1276,7 +1399,7 @@ impl TableRenderer {
                 double_sided: m.double_sided,
             };
             match motion {
-                Some(motion) => parts.add(draw, m.model, texture, motion, rest_height_m(m)),
+                Some(motion) => parts.add(draw, m, texture, motion),
                 None => {
                     table_textures.push(texture);
                     table_draws.push((draw, m.lamp));
@@ -1350,13 +1473,12 @@ impl TableRenderer {
             };
             parts.add(
                 draw,
-                g.mesh.model,
+                &g.mesh,
                 None,
                 super::mechs::PartMotion::Flipper {
                     flipper: g.flipper,
                     body: g.body,
                 },
-                rest_height_m(&g.mesh),
             );
         }
         parts.camera_feed = visuals.parts.camera_feed.clone();
@@ -1536,6 +1658,7 @@ impl TableRenderer {
             plan,
             lights,
             lamps,
+            mounted_lamps: visuals.parts.mounted_lamps.clone(),
             probes,
             environment,
             balls: Vec::with_capacity(pin_core::snapshot::MAX_BALLS),
@@ -1917,6 +2040,12 @@ impl TableRenderer {
     /// motion-blur balls and the reflective balls (room frame).
     fn build_frame(&mut self, snap: &FrameStateSnapshot) {
         self.lamps.update(snap);
+        for lamp in &self.mounted_lamps {
+            self.lamps.move_source(
+                lamp.lamp,
+                transform_point(&self.room_from_table, lamp.position(snap)),
+            );
+        }
         self.lamps.build(&self.lights, snap.gi);
         self.draws.clear();
         self.frame_textures.clear();
@@ -1960,6 +2089,7 @@ impl TableRenderer {
         let m = self.room_from_table;
         self.parts.push_mechs(
             snap,
+            &self.lamps,
             &m,
             &self.flippers,
             &mut self.draws,
@@ -2029,6 +2159,7 @@ impl TableRenderer {
         // order), each at its published angle and zipper offset.
         self.parts.push_bats(
             snap,
+            &self.lamps,
             &m,
             &self.flippers,
             &mut self.draws,
@@ -2643,8 +2774,31 @@ fn unpack_rgba8(
     RgbaImage::from_rgba(w, h, out).ok_or_else(|| GpuError::Readback("image size".into()))
 }
 
+/// A generated finish may carry an instance sRGB colour after the
+/// library id. Ordinary glTF names (including "insert #rrggbb") are opaque.
+fn finish_name(name: &str) -> (&str, Option<[f32; 3]>) {
+    if let Some(i) = name.find('#')
+        && pin_core::schema::parts::is_valid_id(&name[..i])
+        && let Some(rgb) = lamp_parse_color(&name[i..])
+    {
+        return (&name[..i], Some(rgb));
+    }
+    (name, None)
+}
+
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn part_finish_keeps_library_identity_and_linear_tint() {
+        let (id, tint) = super::finish_name("rubber_white#ff0080");
+        assert_eq!(id, "rubber_white");
+        let [r, g, b] = tint.unwrap();
+        assert_eq!([r, g], [1., 0.]);
+        assert!((b - 0.21586).abs() < 1.0e-5);
+        for plain in ["insert #ff0080", "chrome", "#123456", "chrome#äabcd"] {
+            assert_eq!(super::finish_name(plain), (plain, None));
+        }
+    }
     use super::*;
 
     #[test]
@@ -2801,6 +2955,37 @@ mod tests {
         b2.position = Some([0.0, 0.0, 0.0]);
         let s = lamp_sources(&[b2], index_of, &meshes, &mut w);
         assert_eq!(s[0].position, [0.0; 3]);
+    }
+
+    #[test]
+    fn spring_draw_only_moves_the_inferred_share_of_a_lamp() {
+        use crate::orchestrator::view::PartBinding;
+        let mut def = lamp_def("b", LampKind::Insert);
+        let meshes = [
+            tagged_mesh(Some(1), [0.3, 0.5, 0.01]),
+            tagged_mesh(Some(1), [0.32, 0.5, 0.01]),
+        ];
+        let mut parts = TableParts::default();
+        parts.bindings.push(PartBinding {
+            mesh: 1,
+            motion: PartMotion::Mech {
+                slot: 0,
+                motion: SlotMotion::Mounted,
+            },
+        });
+        let inferred = |def: LampDef| {
+            let defs = [def];
+            let sources = lamp_sources(&defs, index_of, &meshes, &mut Vec::new());
+            MountedLamp::inferred(&defs, index_of, &sources, &meshes, &parts)
+        };
+        let lamps = inferred(def.clone());
+        let mut snap = FrameStateSnapshot::default();
+        snap.push_dynamic_mesh(Default::default());
+        let rest = lamps[0].position(&snap);
+        snap.dynamic_meshes[0].position_m[1] = 0.01;
+        assert!((lamps[0].position(&snap)[1] - rest[1] - 0.005).abs() < 1e-7);
+        def.position = Some([320., 520., 10.]);
+        assert!(inferred(def).is_empty());
     }
 
     /// REQ-VIS-004: colour (sRGB `#rrggbb` to linear, defaults per kind, a
@@ -3157,6 +3342,91 @@ mod tests {
             let shaded = render(&mut r, ctx);
             assert!(r.pbr.contact_spheres().is_empty());
             assert!(mean(&shaded, W / 2, H / 2) < mean(&bare, W / 2, H / 2));
+        }
+
+        /// The shared scene draws for shading, shadows and ball reflections
+        /// retain the same material, texture and lamp at every offset.
+        #[test]
+        fn spring_draw_keeps_texture_and_emission_at_the_published_pose() {
+            use crate::orchestrator::view::{PartBinding, PartMotion, SlotMotion};
+            let Some(ctx) = ctx() else { return };
+            let mut v = visuals(false);
+            let panel = &mut v.meshes[0];
+            panel.material = MaterialKind::LightInsert.params();
+            panel.lamp = Some(0);
+            panel.model[3] = [0.01, 0.02, 0.03, 1.];
+            panel.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            panel.base_color_image = Some(0);
+            v.images.push(ImageData {
+                width: 1,
+                height: 1,
+                rgba8: vec![255; 4],
+            });
+            v.parts.bindings.push(PartBinding {
+                mesh: 0,
+                motion: PartMotion::Mech {
+                    slot: 0,
+                    motion: SlotMotion::Mounted,
+                },
+            });
+            v.lamp_sources = lamp_sources(
+                &[lamp_def("panel", LampKind::Insert)],
+                |_| Some(0),
+                &v.meshes,
+                &mut v.warnings,
+            );
+            let source = MountedLamp::of(&v.lamp_sources[0], &v.meshes, &v.parts).unwrap();
+            v.parts.mounted_lamps.push(source);
+            let [x, y, z] = v.lamp_sources[0].position;
+            assert!((x - 0.27).abs() < 1e-7);
+            assert!((y - 0.555).abs() < 1e-7);
+            assert!((z - 0.03 - LAMP_INSERT_LIFT_M).abs() < 1e-7);
+            let mut r = renderer(ctx, &v, false);
+            let mut snap = FrameStateSnapshot::default();
+            snap.push_dynamic_mesh(Default::default());
+            r.build_frame(&snap);
+            let i = r.room_draws.len();
+            let rest = r.draws[i];
+            assert_eq!(rest.model, mul(&r.room_from_table(), &v.meshes[0].model));
+            assert_eq!(rest.emission, 0.);
+            let texture = r.frame_textures[i].expect("uploaded panel texture");
+            snap.lamps[0] = 1.;
+            snap.tick = 1000;
+            // Quarter turn about X at the panel's origin plus 6 mm along
+            // Y and 8 mm along Z. The slot translation includes p − R p.
+            let h = std::f32::consts::FRAC_1_SQRT_2;
+            snap.dynamic_meshes[0].orientation = [h, 0., 0., h];
+            snap.dynamic_meshes[0].position_m = [0., 0.056, 0.018];
+            r.build_frame(&snap);
+            let mut moved = v.meshes[0].model;
+            moved[1] = [0., 0., 1., 0.];
+            moved[2] = [0., -1., 0., 0.];
+            moved[3] = [0.01, 0.026, 0.038, 1.];
+            assert!(close(
+                &r.draws[i].model,
+                &mul(&r.room_from_table(), &moved),
+                1e-7
+            ));
+            let expected_light = transform_point(&r.room_from_table(), [x, 0.056 - z, 0.018 + y]);
+            let light = r.lamps.lamp_lights()[0].position;
+            assert!(
+                light
+                    .into_iter()
+                    .zip(expected_light)
+                    .all(|(a, b)| (a - b).abs() < 1e-6)
+            );
+            assert_eq!(r.draws[i].material, rest.material);
+            assert_eq!(r.frame_textures[i], Some(texture));
+            assert_eq!(r.draws[i].emission, r.lamp_level(0));
+            assert!(r.draws[i].emission > 0.99);
+            snap.dynamic_meshes[0] = Default::default();
+            snap.tick += 1;
+            r.build_frame(&snap);
+            assert_eq!(r.draws[i].model, rest.model);
+            assert_eq!(
+                r.lamps.lamp_lights()[0].position,
+                transform_point(&r.room_from_table(), [x, y, z])
+            );
         }
 
         /// REQ-CAM-005, REQ-WEB-015. Pan by exactly one shutter's worth of

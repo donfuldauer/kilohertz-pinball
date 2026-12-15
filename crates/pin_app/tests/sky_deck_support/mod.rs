@@ -7,7 +7,7 @@ use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_core::schema::table::TableManifest;
 use pin_sim::{BallHandle, SimConfig, Simulation};
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate_with_art, write_bundle};
+use pin_tablegen::write_bundle;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -59,8 +59,8 @@ pub fn build_sky_deck_bundle(out_dir: &Path) {
     let table_text = std::fs::read_to_string(src.join("table.toml")).expect("table.toml");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated =
-        generate_with_art(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated = pin_tablegen::layout::generate_from_dir(&layout, &base, &src, true)
+        .unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out_dir).expect("write bundle");
     for f in COPIED {
         std::fs::copy(src.join(f), out_dir.join(f)).unwrap_or_else(|e| panic!("copy {f}: {e}"));

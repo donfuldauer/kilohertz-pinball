@@ -161,14 +161,21 @@ cargo_features() {
   if [ "$1" = default ]; then echo ""; else echo "--no-default-features --features $1"; fi
 }
 
-# REQ-WEB-012. The GL renderer includes its graphics implementation in
-# Wasm. Optimise only the WAT text parser for size there. `cargo tree -i
-# wast` for this target shows it is used solely through wat by pin_web
-# during rules loading. Keep simulation, render, audio and the Wasm rule
-# interpreter at the common release settings. Historical headless
-# reproductions (--features default) do not include the GL renderer.
-parser_profile='profile.release.package.wast.opt-level="s"'
-compact_parser() {
+# REQ-WEB-012. WebGL ships the shader translator. Optimise the rules
+# parsers, shader translation and asset loading for size on that backend.
+# Keep the simulation, audio, rule interpreter and render loop on the
+# common release profile. Headless reproductions use that profile too.
+webgl_profiles='profile.release.package.wast.opt-level="s"
+profile.release.package.naga.opt-level="z"
+profile.release.package.pin_assets.opt-level="z"
+profile.release.package.gltf-json.opt-level="z"
+profile.release.package.wasmparser.opt-level="z"
+profile.release.package.toml.opt-level="z"
+profile.release.package.image.opt-level="z"
+profile.release.package.read-fonts.opt-level="z"
+profile.release.package.skrifa.opt-level="z"
+profile.release.package.zip.opt-level="z"'
+compact_webgl() {
   case "$1:,$2," in
     webgl:*,webgl,*) return 0 ;;
     *) return 1 ;;
@@ -253,7 +260,9 @@ if [ "$dry" = 1 ]; then
   for a in $artifacts; do
     eval "f=\$features_$a"
     args=
-    if compact_parser "$a" "$f"; then args=" --config '$parser_profile'"; fi
+    if compact_webgl "$a" "$f"; then
+      for profile in $webgl_profiles; do args="$args --config '$profile'"; done
+    fi
     echo "== would run (in $KHZ_WEB_REPO): env$unset_args cargo build$args --locked --release --target wasm32-unknown-unknown -p pin_web $(cargo_features "$f")"
   done
   echo "== then wasm-bindgen --target web --out-name pin_web, wasm-opt -Oz --reorder-functions, check_module.sh -> $out"
@@ -273,8 +282,8 @@ for a in $artifacts; do
   t0=$(date +%s)
   fargs=$(cargo_features "$f")
   set --
-  if compact_parser "$a" "$f"; then
-    set -- --config "$parser_profile"
+  if compact_webgl "$a" "$f"; then
+    for profile in $webgl_profiles; do set -- "$@" --config "$profile"; done
     echo "== $a: cargo $*" >> "$log"
   fi
   # shellcheck disable=SC2086  # unset_args and fargs are lists of words without spaces

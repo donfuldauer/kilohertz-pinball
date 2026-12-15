@@ -275,6 +275,7 @@ struct AutoFlip {
 struct Flipper {
     id: FlipperId,
     eos_switch: SwitchId,
+    hit_switch: Option<SwitchId>,
     layer_mask: u8,
     bat: Bat,
     base: Vec3,
@@ -561,6 +562,7 @@ pub struct FlipperSet {
     flippers: ArrayVec<Flipper, MAX_FLIPPERS>,
     tuning: FlipperTuning,
     edges: ArrayVec<EosEdge, MAX_FLIPPERS>,
+    impacts: [u64; 4],
     dt: f32,
 }
 
@@ -705,6 +707,7 @@ impl Flipper {
         Ok(Flipper {
             id,
             eos_switch: c.eos_switch,
+            hit_switch: None,
             layer_mask: layers::layer_bit(c.collision_layer),
             bat,
             base,
@@ -818,8 +821,29 @@ impl FlipperSet {
             flippers,
             tuning,
             edges: ArrayVec::new(),
+            impacts: [0; 4],
             dt: 0.0,
         })
+    }
+
+    /// Bind a fresh-impact switch once during setup. Returns false for
+    /// an unknown or already bound bat, an EOS switch or an invalid number.
+    #[must_use]
+    pub fn bind_hit_switch(&mut self, id: FlipperId, switch: SwitchId) -> bool {
+        if switch.index() >= 256 || self.flippers.iter().any(|f| f.eos_switch == switch) {
+            return false;
+        }
+        let Some(f) = self.get_mut(id).filter(|f| f.hit_switch.is_none()) else {
+            return false;
+        };
+        f.hit_switch = Some(switch);
+        true
+    }
+
+    /// Momentary switches pulsed by ball impacts during the last tick.
+    #[must_use]
+    pub fn impact_switches(&self) -> [u64; 4] {
+        self.impacts
     }
 
     /// Validate the starting torque of an authored powered stroke. A fixed
@@ -1062,9 +1086,16 @@ impl MovingBodies for FlipperSet {
         }
         self.dt = dt;
         self.edges.clear();
+        self.impacts = [0; 4];
         let tuning = self.tuning;
         for f in &mut self.flippers {
             f.begin(dt, &tuning);
+        }
+    }
+
+    fn impact(&mut self, body: usize, _: f32, _: Vec3, _: Vec3, _: f32) {
+        if let Some(s) = self.flippers.get(body).and_then(|f| f.hit_switch) {
+            self.impacts[s.index() / 64] |= 1 << (s.index() % 64);
         }
     }
 

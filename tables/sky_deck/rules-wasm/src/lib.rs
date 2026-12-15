@@ -86,6 +86,7 @@ struct Ids {
     vuk: Option<u16>,
     deck: Option<u16>,
     newton: Option<u16>,
+    falcon: Option<u16>,
     d1: Option<u16>,
     d2: Option<u16>,
     d3: Option<u16>,
@@ -170,6 +171,7 @@ impl Ids {
         vuk: None,
         deck: None,
         newton: None,
+        falcon: None,
         d1: None,
         d2: None,
         d3: None,
@@ -257,6 +259,7 @@ struct SkyDeck {
     last_ramp_made: i64,
     last_loop_entry: i64,
     newton_hit: bool,
+    falcon_hits: i64,
     /// Bit 1, 2, 4: drop_1..3 down.
     drops: i64,
     drops_done: bool,
@@ -290,7 +293,7 @@ saved_fields!(SkyDeck;
     vuk_at, drop_at, attract_at, bridge_until, last_ramp_made,
     last_loop_entry, newton_hit, drops, drops_done, od_ready, od_active,
     od_used, od_starts, glo_at, glo_after_eject, glo_rising, glo_out,
-    empty_checks, save_until, skill_until, saves, extras, bonus, extra_pending, record, pilot, replays, skill_shots,
+    empty_checks, save_until, skill_until, saves, extras, bonus, extra_pending, record, pilot, replays, skill_shots, falcon_hits,
 );
 
 /// Length of the `save_state` output buffer, bytes.
@@ -319,6 +322,7 @@ impl SkyDeck {
         last_ramp_made: LONG_AGO,
         last_loop_entry: LONG_AGO,
         newton_hit: false,
+        falcon_hits: 0,
         drops: 0,
         drops_done: false,
         od_ready: false,
@@ -367,6 +371,7 @@ impl SkyDeck {
         i.vuk = s("vuk_sw");
         i.deck = s("deck_opto");
         i.newton = s("newton_sw");
+        i.falcon = s("falcon_hit");
         i.d1 = s("drop_1_sw");
         i.d2 = s("drop_2_sw");
         i.d3 = s("drop_3_sw");
@@ -626,6 +631,7 @@ impl SkyDeck {
     fn start_game(&mut self) {
         self.state = GAME;
         self.score = 0;
+        self.falcon_hits = 0;
         self.ball = 1;
         self.tilted = false;
         self.saves = 0;
@@ -885,6 +891,15 @@ impl Rules for SkyDeck {
         } else if is(s.deck) {
             pin::play_sound(id(s.snd_bumper), 1.0);
             self.add_deck(100);
+        } else if is(s.falcon) && !self.tilted {
+            self.falcon_hits += 1;
+            self.add(500);
+            if self.falcon_hits == 3 {
+                self.add(10000);
+                pin::play_sound(id(s.fx_sfx_knocker), 1.0);
+            } else {
+                pin::play_sound(id(s.snd_bumper), 1.0);
+            }
         } else if is(s.newton) {
             pin::play_sound(id(s.snd_bumper), 1.0);
             self.add(100);
@@ -1018,14 +1033,16 @@ mod tests {
         a.pilot = 4;
         a.replays = 5;
         a.skill_shots = 6;
+        a.falcon_hits = 2;
         let mut buf = [0u8; 512];
         let n = a.encode_state(&mut buf);
         assert_eq!(n, SkyDeck::SAVED_BYTES);
-        // The layout fingerprint slot plus 37 saved slots.
-        assert_eq!(n, (1 + 37) * 8);
+        // The layout fingerprint slot plus 38 saved slots.
+        assert_eq!(n, (1 + 38) * 8);
         assert_eq!(buf[..8], SkyDeck::LAYOUT_FINGERPRINT.to_le_bytes());
         let mut b = SkyDeck::INITIAL;
         assert!(b.decode_state(&buf[..n]));
+        assert_eq!(b.falcon_hits, 2);
         assert_eq!((b.score, b.drops, b.empty_checks), (987_654, 5, 1));
         assert!(b.od_active && b.glo_out && !b.glo_rising);
         assert_eq!((b.save_until, b.skill_until), (5001, 1601));

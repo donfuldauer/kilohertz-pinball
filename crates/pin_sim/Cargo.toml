@@ -20,6 +20,8 @@ pin_assets = { path = "../pin_assets" }
 glam.workspace = true
 arrayvec.workspace = true
 libm.workspace = true
+serde.workspace = true
+toml.workspace = true
 
 # #165 KP-071 (D43, REQ-WEB-001): `native-backends` builds the built-in Lua
 # and wasmtime rules backends (pin_script's `lua` and `wasmtime` features).

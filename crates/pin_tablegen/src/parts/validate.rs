@@ -893,11 +893,18 @@ impl<'a> Ctx<'a> {
 /// The table's own resolved parts (layout-bound ones cannot be resolved
 /// without `layout.toml` and are left out); empty when they do not
 /// resolve.
-fn table_parts(table: &LoadedTable) -> Vec<ResolvedPart> {
+pub(super) fn table_parts(table: &LoadedTable) -> Vec<ResolvedPart> {
     let m = &table.manifest;
-    m.part_library()
-        .and_then(|lib| m.resolve_parts(&lib))
-        .unwrap_or_default()
+    let Ok(lib) = m.part_library() else {
+        return Vec::new();
+    };
+    let mut parts = m.resolve_parts(&lib).unwrap_or_default();
+    // The generator applies a table's kind defaults to unbound wireforms
+    // too. Use that same tube radius for the rail and headroom checks.
+    if !m.part_styles.is_empty() {
+        let _ = crate::layout::finishes::defaults(None, m, &mut parts, &lib);
+    }
+    parts
 }
 
 /// Plan half-width and drop below the centre line (m) of a ramp spline:

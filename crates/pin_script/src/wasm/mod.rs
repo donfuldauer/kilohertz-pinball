@@ -1742,9 +1742,9 @@ mod tests {
         for (table, n, sum, digest) in [
             // #119 KP-038: Apex Circuit v2 game, audio and light show.
             ("apex_circuit", 533, 2_790_065, 0xb8de_9028_f9df_f772),
-            // #472: the guest now drives the action-ready lamp. All 533
+            // #472 action-ready lamp plus the Falcon target. All 533
             // charges match the uninstrumented 0c254b6 Store on this guest.
-            ("sky_deck", 533, 1_838_282, 0x5c39_84be_0307_921b),
+            ("sky_deck", 533, 1_863_634, 0x0de6_855f_3b0e_e98b),
         ] {
             let v = production_run(table);
             assert!(!v.contains(&u64::MAX), "{table}: a callback faulted");

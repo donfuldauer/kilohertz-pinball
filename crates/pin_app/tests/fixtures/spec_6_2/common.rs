@@ -5,9 +5,8 @@
 //! `SimStep::step_1ms` path, persist keys by their position in `[persist]
 //! keys`, drains, health checks).
 //!
-//! Only `tables/sky_deck/table.toml` and `layout.toml` are read, and only by
-//! the generators (`pin_tablegen::parse_layout` / `generate`); every other
-//! source file is copied unchanged, `display/` by listing the directory.
+//! The generator reads the layout, base table and external model sources.
+//! The bundle also carries the unchanged rules and display files.
 
 #![allow(dead_code)]
 
@@ -21,7 +20,7 @@ use pin_core::sim::{SimStep, TICK_NS};
 use pin_core::snapshot::BallState;
 use pin_sim::{BallHandle, SimConfig, Simulation};
 use pin_tablegen::layout::parse_layout;
-use pin_tablegen::{generate_with_art, write_bundle};
+use pin_tablegen::write_bundle;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
 
@@ -104,8 +103,8 @@ pub fn build_sky_deck_bundle(out_dir: &Path) {
         std::fs::read_to_string(src.join("table.toml")).expect("tables/sky_deck/table.toml exists");
     let layout = parse_layout(&layout_text).expect("layout.toml parses");
     let base = TableManifest::from_toml_str(&table_text).expect("table.toml parses");
-    let generated =
-        generate_with_art(&layout, &base).unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
+    let generated = pin_tablegen::layout::generate_from_dir(&layout, &base, &src, true)
+        .unwrap_or_else(|e| panic!("pin_tablegen: {e}"));
     write_bundle(&generated, out_dir).expect("write bundle");
     for f in ["rules.lua", "backglass.toml", "layout.toml", "glass.toml"] {
         std::fs::copy(src.join(f), out_dir.join(f))

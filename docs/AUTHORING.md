@@ -2,6 +2,9 @@
 
 See [Choosing and tuning pinball parts](PARTS.md) for the hardware cross-reference, contact coefficients, tilt settings and per-device controls.
 
+See [Customizing a table](CUSTOM_PARTS.md) for import, materials, hit switches,
+levelers and tilt settings. Use [CAD export](CAD.md) to inspect the built geometry.
+
 ## `layout.toml` (input to `pin_tablegen`, PLAN.md Appendix A.3)
 
 Run `pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>`. The
