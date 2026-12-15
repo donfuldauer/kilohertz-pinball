@@ -29,6 +29,9 @@ pub struct TableManifest {
     /// Optional `[physics]` overrides of `physics_defaults.toml`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub physics: Option<PhysicsOverrides>,
+    /// Unordered ball/contact material overrides, independent of visual materials.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub material_pairs: Vec<crate::MaterialPair>,
     /// `[cabinet_switches]`: switch numbers of the reserved cabinet inputs.
     pub cabinet_switches: CabinetSwitches,
     /// `[[switches]]`.
@@ -102,6 +105,7 @@ impl Manifest for TableManifest {
                 m.validate()?;
             }
         }
+        self.validate_contact_settings()?;
         self.validate_parts()
     }
 }
