@@ -214,9 +214,11 @@ material = "wood"
 
 # walls[18] Guard 2 mm behind the back of sling_left (grey box
 # "a1-endless-table — loop 3"): a ball rolling down the left inlane cannot
-# touch the sling's back.
+# touch the sling's back. The short bevel slopes down into the lane so
+# a slow return cannot balance on the guard end. Keep the long face
+# on its original line (the same treatment as Sky Deck).
 [[walls]]
-points = [[63.87, 329.40], [124.67, 242.57]]
+points = [[65.85, 329.65], [63.87, 329.40], [124.67, 242.57]]
 material = "wood"
 
 # walls[19] Ramp on the orbit's lower rail at its right end (grey box
