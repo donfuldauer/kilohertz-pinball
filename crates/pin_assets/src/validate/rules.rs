@@ -635,10 +635,14 @@ impl<'v> Checker<'v> {
             let upper_input = matches!(
                 f.staging,
                 FlipperStagingDef::DedicatedButton { input }
-                    | FlipperStagingDef::ParallelLinked { input }
+                    | FlipperStagingDef::ParallelLinked { input, .. }
                     if matches!(input, CabinetInput::LeftUpper | CabinetInput::RightUpper)
             );
-            stages.push(if upper_input || f.collision_layer != 0 {
+            let linked_upper = matches!(
+                f.staging,
+                FlipperStagingDef::ParallelLinked { upper: true, .. }
+            );
+            stages.push(if upper_input || linked_upper || f.collision_layer != 0 {
                 FlipperStageHint::Upper
             } else {
                 FlipperStageHint::Lower

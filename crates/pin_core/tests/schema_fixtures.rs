@@ -430,6 +430,7 @@ fn flipper_def_converts_to_runtime_config() {
         (
             FlipperStagingDef::ParallelLinked {
                 input: CabinetInput::RightFlipper,
+                upper: false,
             },
             FlipperStagingMode::ParallelLinked(CabinetInput::RightFlipper),
         ),

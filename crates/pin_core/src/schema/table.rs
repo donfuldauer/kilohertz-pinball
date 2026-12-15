@@ -470,8 +470,12 @@ pub enum FlipperStagingDef {
     },
     /// Fires together with the others linked to the same button.
     ParallelLinked {
-        /// Cabinet input name.
+        /// Shared cabinet input.
         input: CabinetInput,
+        /// Mark this linked bat as upper even on the main collision layer.
+        /// Does not create a second binding or change the physical layer.
+        #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+        upper: bool,
     },
     /// Analog two-stage button.
     DualStageThreshold {
@@ -586,7 +590,7 @@ impl FlipperDef {
             FlipperStagingDef::DedicatedButton { input } => {
                 FlipperStagingMode::DedicatedButton(*input)
             }
-            FlipperStagingDef::ParallelLinked { input } => {
+            FlipperStagingDef::ParallelLinked { input, .. } => {
                 FlipperStagingMode::ParallelLinked(*input)
             }
             FlipperStagingDef::DualStageThreshold {
