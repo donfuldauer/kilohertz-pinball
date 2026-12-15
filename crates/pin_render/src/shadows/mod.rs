@@ -193,7 +193,7 @@ impl KeyLight {
         let len =
             (d[0] as f64 * d[0] as f64 + d[1] as f64 * d[1] as f64 + d[2] as f64 * d[2] as f64)
                 .sqrt();
-        if !len.is_finite() || len <= 1e-12 {
+        if !len.is_finite() || len == 0.0 {
             return None;
         }
         Some(d.map(|c| (-(c as f64) / len) as f32))
@@ -345,10 +345,11 @@ pub fn contact_visibility(
     };
     let mut key = 0.0f32;
     let mut amb = 0.0f32;
-    for s in spheres.iter().take(MAX_SHADOW_SPHERES) {
-        if !s.is_valid() {
-            continue;
-        }
+    for s in spheres
+        .iter()
+        .filter(|s| s.is_valid())
+        .take(MAX_SHADOW_SPHERES)
+    {
         if let Some(l) = to_light {
             key = key.max(sphere_key_occlusion(p, n, l, s));
         }

@@ -164,8 +164,8 @@ fn kick_exit_speed_is_in_the_feel_window_and_radial() {
         let v = o.exit.length();
         eprintln!("bumper: approach {speed:.2} m/s -> exit {v:.3} m/s");
         assert!(
-            (EXIT_MIN..=EXIT_MAX).contains(&v),
-            "approach {speed}: exit speed {v} outside {EXIT_MIN}..{EXIT_MAX}"
+            (POP_MIN..=POP_MAX).contains(&v),
+            "approach {speed}: exit speed {v} outside {POP_MIN}..{POP_MAX}"
         );
         let radial = horiz(o.position - CENTER).normalize();
         let cos = o.exit.normalize().dot(radial);
@@ -197,7 +197,7 @@ fn resting_ball_on_the_ring_is_kicked_radially_in_the_window() {
             v.length()
         );
         assert!(
-            (EXIT_MIN..=EXIT_MAX).contains(&v.length()),
+            (POP_MIN..=POP_MAX).contains(&v.length()),
             "angle {angle}: exit speed {} outside the window",
             v.length()
         );
@@ -231,7 +231,7 @@ fn rotational_symmetry_within_five_percent() {
                 "offset {offset} speed {speed}: exit {v} at direction {k} vs mean {mean} ({speeds:?})"
             );
             assert!(
-                (EXIT_MIN..=EXIT_MAX).contains(v),
+                (POP_MIN..=POP_MAX).contains(v),
                 "offset {offset} speed {speed}: exit {v} outside the window"
             );
         }
@@ -359,13 +359,13 @@ fn exit_speed_window_holds_across_an_approach_speed_sweep() {
         let speed = 0.1 * i as f32;
         let o = approach(123.0, 0.0, speed, 25);
         let v = o.exit.length();
-        if !(EXIT_MIN..=EXIT_MAX).contains(&v) {
+        if !(POP_MIN..=POP_MAX).contains(&v) {
             bad.push((speed, v));
         }
     }
     assert!(
         bad.is_empty(),
-        "(approach, exit) pairs outside {EXIT_MIN}..{EXIT_MAX} m/s: {bad:?}"
+        "(approach, exit) pairs outside {POP_MIN}..{POP_MAX} m/s: {bad:?}"
     );
 }
 
@@ -401,7 +401,7 @@ fn exit_speed_window_holds_for_every_contact_phase() {
             }
             let v = exit.expect("ball never reached the ring");
             range = (min_f32(range.0, v), max_f32(range.1, v));
-            if !(EXIT_MIN..=EXIT_MAX).contains(&v) {
+            if !(POP_MIN..=POP_MAX).contains(&v) {
                 bad.push((speed, gap, v));
             }
         }
@@ -409,7 +409,7 @@ fn exit_speed_window_holds_for_every_contact_phase() {
     eprintln!("bumper exit speed over speeds × phases: {range:?} m/s");
     assert!(
         bad.is_empty(),
-        "{} of 580 (approach m/s, start gap m, exit m/s) outside {EXIT_MIN}..{EXIT_MAX}: {bad:?}",
+        "{} of 580 (approach m/s, start gap m, exit m/s) outside {POP_MIN}..{POP_MAX}: {bad:?}",
         bad.len()
     );
 }

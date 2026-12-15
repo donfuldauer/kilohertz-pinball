@@ -1,5 +1,5 @@
 import {backend, supportsGL, playerBytes, preferences, viewIndex, showDisplays, tables, cameras, qualities} from './loader.js';
-import {inputs, standardPad, cabinetControl} from './input.js';
+import {inputs, standardPad, cabinetControl, sideGuide} from './input.js';
 import {audio} from './sound.js';
 
 const $=id=>document.getElementById(id);
@@ -43,8 +43,7 @@ function update(){
   const actionKey=config.profile?'Left Alt':'A';
   action.querySelector('kbd').textContent=actionKey;
   action.title='Table action ('+actionKey+') · See the apron for rules';
-  const sides=config.profile?'C / 5':'Left / Right Shift';
-  $('keys').textContent=sides+(hasBats?' flip · Ctrl controls upper flippers':' nudge · Tap either side of the pin-board to steer')+
+  $('keys').textContent=sideGuide(bundle?.id,hasBats,config.profile)+
     ' · '+actionKey+' acts · '+(config.profile?'S':'T')+' tilts'+
     ' · Space launches · 1 starts · V / B change the camera · M opens the quick menu';
   canvas.setAttribute('aria-label',$('title').textContent+'. '+$('keys').textContent);
@@ -212,7 +211,7 @@ function load(data){
     pad.title=hasBats?label:'Tap to move the cabinet '+side+' without flippers';
   }
   bundle=data;
-  if(data.id)config.table=data.id;
+  if(data.id && data.id!=='greybox')config.table=data.id;
   active=false;
   fault=false;
   warned=false;

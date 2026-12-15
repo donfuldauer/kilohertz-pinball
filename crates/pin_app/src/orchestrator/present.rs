@@ -685,7 +685,8 @@ pub struct SurfaceRecovery {
     pub state: CarriedState,
     /// Frames the dissolved presenter threads presented over their life,
     /// per window role (Playfield 0, Backglass 1, Score 2; #313), read
-    /// after each thread was stopped. The render thread banks them into
+    /// after each thread was stopped. A detached presenter's count
+    /// is not final and is excluded. The render thread banks them into
     /// its per-window present counters, so the counters keep rising across
     /// a device-loss rebuild.
     pub presenter_presented: [u64; 3],
@@ -693,10 +694,15 @@ pub struct SurfaceRecovery {
 
 impl SurfaceRecovery {
     /// Keeps the recovered sources current while no `AppSurfaces` exists:
-    /// a pixel-size change updates the window's source, minimise / hide
+    /// pixel and logical resizes update the window's source, minimise / hide
     /// and restore / show update [`CarriedState::minimized`].
     pub fn handle_window_event(&mut self, ev: &WindowEvent) {
         match ev.kind {
+            WindowEventKind::Resized { w, h } => {
+                if let Some(src) = self.sources.iter_mut().find(|s| s.window == ev.window) {
+                    src.resize_recovered_viewports((w, h));
+                }
+            }
             WindowEventKind::PixelSizeChanged { w, h } => {
                 if let Some(src) = self.sources.iter_mut().find(|s| s.window == ev.window) {
                     src.pixel_size = (w, h);
@@ -1089,10 +1095,12 @@ impl AppSurfaces {
                         &t.handback,
                         &mut RealClock::new(PRESENTER_JOIN_TIMEOUT),
                     );
-                    // Read after the stop: a joined thread presents no
-                    // more (#313).
-                    out.presenter_presented[role_index(role)] +=
-                        t.presenter.handoff().stats().presented;
+                    // Only a successful hand-back proves the presenter
+                    // stopped. A detached thread may still present (#313).
+                    if surface.is_some() {
+                        out.presenter_presented[role_index(role)] +=
+                            t.presenter.handoff().stats().presented;
+                    }
                     let keep_alive = t.keep_alive.take();
                     drop(t);
                     (surface, keep_alive)
@@ -1100,6 +1108,7 @@ impl AppSurfaces {
             };
             match surface {
                 Some(surface) => out.sources.push(SurfaceSource {
+                    original_plan: None,
                     window,
                     viewports: planned.iter().copied().take(3).collect::<ArrayVec<_, 3>>(),
                     surface,

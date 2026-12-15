@@ -13,7 +13,9 @@ mod common;
 use common::*;
 use pin_assets::{FlipperStageHint, Vfs, load_table};
 use pin_core::input::CabinetInput;
-use pin_core::schema::table::{FlipperShapeDef, MechKind, SplineKind, SwitchKind};
+use pin_core::schema::table::{
+    FlipperShapeDef, FlipperStagingDef, MechKind, SplineKind, SwitchKind,
+};
 use pin_sim::load::{BOUNDS_MARGIN_M, GLASS_THICKNESS_M};
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -158,6 +160,13 @@ fn three_flippers_with_the_declared_sizes() {
     assert!(
         u.base_position[1] > l.base_position[1].max(r.base_position[1]) + 100.0,
         "left_upper is up the table"
+    );
+    assert_eq!(
+        u.staging,
+        FlipperStagingDef::ParallelLinked {
+            input: CabinetInput::LeftFlipper,
+            upper: true,
+        }
     );
     // Lower / upper staging as the loader classifies it.
     for (i, f) in t.manifest.flippers.iter().enumerate() {

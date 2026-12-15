@@ -87,6 +87,8 @@ fn def(angle: f32) -> MechDef {
         threshold_speed_m_s: None,
         inertia_kg_m2: None,
         damping_per_s: None,
+        friction_rad_s2: None,
+        scatter_scale: None,
         eject_speed_m_s: None,
         exit_layer: None,
         exit_offset: None,

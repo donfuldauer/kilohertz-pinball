@@ -6,7 +6,7 @@ use pin_core::{
     TableManifest,
     input::{CabinetInput, InputEvent},
     sim::{SimStep, TICK_NS},
-    snapshot::FrameStateSnapshot,
+    snapshot::{BallState, FrameStateSnapshot},
 };
 use pin_sim::{SimConfig, Simulation};
 use std::{fs, path::Path};
@@ -32,13 +32,91 @@ fn build(dir: &Path) {
         palette: vec![[4, 14, 42], [57, 234, 216], [255, 97, 62]],
         seed: 0,
     };
-    pin_assetgen::generate_kit_for_layout(&meta, &layout, &base, dir).unwrap();
+    pin_assetgen::generate_kit_for_layout_hd(&meta, &layout, &base, dir).unwrap();
     for scene in base.scenes {
         fs::copy(src.join(&scene.file), dir.join(&scene.file)).unwrap();
     }
 }
 
-fn play(dir: &Path, action: bool) -> Vec<u64> {
+/// Include one sample before capture to catch a snap *onto* the seat, plus
+/// the first landing after leaving the guide. All samples are solver state.
+fn check_lift(samples: &[(u64, BallState, bool)]) {
+    let tick = |i: usize| samples[i].0;
+    let ball = |i: usize| samples[i].1;
+    let pos = |i| glam::Vec3::from_array(ball(i).position_m);
+    let launch = (2..samples.len()).find(|&i| !samples[i].2).unwrap();
+    let outlet = (launch..samples.len())
+        .find(|&i| ball(i).layer == 0)
+        .unwrap();
+    let seat = glam::Vec3::new(0.246, 0.790, -0.1189);
+    assert!(!samples[0].2 && samples[1].2);
+    assert!(samples[launch..].iter().all(|s| !s.2), "recapture");
+    assert!(
+        pos(1).distance(seat) > 0.015,
+        "capture must preserve approach"
+    );
+    eprintln!(
+        "seat {}",
+        tick((1..launch).find(|&i| pos(i).distance(seat) < 1e-6).unwrap())
+    );
+    assert!(tick(launch) - tick(1) >= 399);
+    assert!(pos(launch - 1).distance(seat) < 1e-6);
+    assert_eq!(ball(launch - 1).velocity_m_s, [0.; 3]);
+    let mut peak = 0.0f32;
+    for i in 1..samples.len() {
+        assert_eq!(tick(i), tick(i - 1) + 1);
+        let step = pos(i).distance(pos(i - 1));
+        if step > peak {
+            peak = step;
+        }
+        // Even 1.2 m/s +4% at the lip requires <2.1 m/s at the seat.
+        let bound = if i < launch { 0.0015 } else { 0.0021 };
+        assert!(step < bound, "jump at {}: {step} m", tick(i));
+        if i < launch {
+            assert!(pos(i).distance(seat) <= pos(i - 1).distance(seat) + 1e-6);
+        }
+    }
+    let [vx, vy, vz] = ball(outlet).velocity_m_s;
+    assert!((pos(outlet).z - 0.0176).abs() < 1e-6);
+    assert!((vz - 1.2).abs() < 1.2 * 0.04);
+    assert!(((vx * vx + vy * vy).sqrt() - vz).abs() < 1e-5);
+    let angle = libm::atan2f(vy, vx).to_degrees();
+    assert!(
+        (angle + 117.).abs() <= 4.001,
+        "authored 243° kick and scatter"
+    );
+    // Independent flight time and potential + kinetic energy across the
+    // 136.5 mm lift. The horizontal kick comes from the lip deflector.
+    let g = 9.81 * libm::cosf(6.5_f32.to_radians());
+    let rise = 0.1365;
+    let launch_speed = (vz * vz + 2. * g * rise).sqrt();
+    let time_ms = 1000. * (launch_speed - vz) / g;
+    let flight = tick(outlet) - tick(launch) + 1;
+    assert!((flight as f32 - time_ms).abs() < 1.);
+    for i in launch..outlet {
+        let [x, y, z] = ball(i).position_m;
+        let w = ball(i).velocity_m_s[2];
+        assert!(z > pos(i - 1).z && w > vz && ball(i).layer == 1);
+        assert!(libm::hypotf(x - seat.x, y - seat.y) <= 0.00301);
+        assert!((w * w + 2. * g * (z - seat.z) - launch_speed * launch_speed).abs() < 1e-4);
+    }
+    let rebound = (outlet + 1..samples.len())
+        .find(|&i| ball(i - 1).velocity_m_s[2] < -0.5 && ball(i).velocity_m_s[2] > 0.)
+        .unwrap();
+    assert!(pos(rebound).z >= 0.01349 && pos(rebound).z < 0.0145);
+    eprintln!(
+        "cup {} pulse {} lip {} ({flight} ms vs {time_ms:.3} ms) {vx:.4} {vy:.4} {vz:.4} m/s, rebound {}, peak step {:.4} mm",
+        tick(1),
+        tick(launch),
+        tick(outlet),
+        tick(rebound),
+        peak * 1000.
+    );
+}
+
+const LOWER_SHOT: u64 = 4224;
+
+fn play(dir: &Path, action: bool, flip_below: bool) -> Vec<u64> {
     use CabinetInput::*;
     let mut sim = Simulation::load(
         dir,
@@ -51,20 +129,25 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
     let mut frame = FrameStateSnapshot::default();
     let mut trace = Vec::new();
     let mut first = None;
-    let mut reached = [false; 5];
+    let mut reached = [false; 6];
     let mut landed = false;
     let mut cup = None;
+    let mut samples = Vec::new();
+    let mut previous = None;
+    let mut exit = None;
     for t in 1..=20000 {
         let event = [
             (1, Start),
             (500, Launch),
             (650, Action),
-            (2650, RightFlipper),
-            (5400, RightFlipper),
+            (2676, RightFlipper),
+            (LOWER_SHOT, RightFlipper),
         ]
         .into_iter()
         .find_map(|(tick, key)| {
-            ((key != Action || action) && (t == tick || t == tick + 65))
+            ((key != Action || action)
+                && (tick != LOWER_SHOT || flip_below)
+                && (t == tick || t == tick + 65))
                 .then(|| InputEvent::button((t - 1) * TICK_NS, key, t == tick))
         });
         sim.step_1ms(t, event.as_slice(), &mut frame);
@@ -77,6 +160,7 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
             assert_eq!((frame.lamps[46], frame.lamps[48]), (1., 0.));
         }
         if sim.persist(2) == 2 {
+            eprintln!("drain {t}");
             break;
         }
         let Some(&handle) = sim.ball_handles().first() else {
@@ -91,6 +175,14 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
                 return trace;
             }
             continue;
+        }
+        let closed = sim.switch_closed("cup") == Some(true);
+        if closed && samples.is_empty() {
+            samples.push(previous.unwrap());
+        }
+        previous = Some((t, b, closed));
+        if !samples.is_empty() && exit.is_none_or(|e| t <= e + 300) {
+            samples.push((t, b, closed));
         }
         if b.layer == 1 {
             assert!(
@@ -107,18 +199,28 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
                 assert_eq!(sim.persist(6), 1);
                 landed = true;
             }
-            if t == 5400 {
+            if t == LOWER_SHOT {
                 assert!((0.25..0.31).contains(&x) && y > 0.65);
                 assert_eq!(sim.score(0), Some(2500));
                 reached[1] = true;
             }
-            if (5401..5500).contains(&t) && b.velocity_m_s[1] < -2.0 {
+            if (LOWER_SHOT + 1..LOWER_SHOT + 100).contains(&t) && b.velocity_m_s[1] < -2.0 {
                 reached[2] = true;
             }
-            if t == 5500 {
+            if t == LOWER_SHOT + 100 {
+                // Omit only the second press. The upper shot and the first
+                // coral bell must not produce a second award on their own.
+                if !flip_below {
+                    assert!(landed && reached[1] && !reached[2]);
+                    assert_eq!(sim.score(0), Some(2500));
+                    return trace;
+                }
                 assert_eq!(sim.score(0), Some(5000));
             }
-            if sim.switch_closed("cup") == Some(true) {
+            if sim.score(0) == Some(42500) {
+                reached[5] = true;
+            }
+            if closed {
                 cup.get_or_insert(t);
                 reached[3] = true;
             }
@@ -126,6 +228,8 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
             assert!(t - cup.expect("cup precedes ascent") >= 399);
             assert!(z > 0.013 && b.velocity_m_s[2] > 0.);
             assert_eq!((frame.lamps[46], frame.lamps[48]), (1., 0.));
+            assert_eq!(sim.score(0), Some(45000));
+            exit = Some(t);
             reached[4] = true;
         }
     }
@@ -133,6 +237,7 @@ fn play(dir: &Path, action: bool) -> Vec<u64> {
         action && landed && reached.iter().all(|&b| b),
         "{reached:?}"
     );
+    check_lift(&samples);
     assert_eq!(sim.persist(2), 2, "powered return reaches ordinary drain");
     trace
 }
@@ -199,8 +304,9 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
                 build(&dir);
             }
             upper_guides(&dir);
-            play(&dir, false);
-            let lua = play(&dir, true);
+            play(&dir, false, false);
+            play(&dir, true, false);
+            let lua = play(&dir, true, true);
             let manifest = dir.join("table.toml");
             let text = fs::read_to_string(&manifest).unwrap();
             let wasm = text.replace(
@@ -209,7 +315,7 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
             );
             assert_ne!(text, wasm);
             fs::write(manifest, wasm).unwrap();
-            assert_eq!(lua, play(&dir, true));
+            assert_eq!(lua, play(&dir, true, true));
             fs::remove_dir_all(dir).unwrap();
         })
         .unwrap()

@@ -130,7 +130,8 @@ mod outline;
 mod tests;
 
 pub use cli::{
-    VUK_LATERAL_M_S, VUK_RISE_M_S, aim_backbox_vuk, build_from, parse_hex, run_build_cli, vuk_eject,
+    VUK_LATERAL_M_S, VUK_RISE_M_S, aim_backbox_vuk, build_from, build_from_hd, parse_hex,
+    run_build_cli, vuk_eject,
 };
 pub use outline::{
     MAX_OUTLINE_POINTS, MIN_OUTLINE_AREA_MM2, OUTLINE_FIT_TOLERANCE_MM, ZERO_SIZE_MM,
@@ -1279,6 +1280,8 @@ pub fn generate_backbox(
         threshold_speed_m_s: None,
         inertia_kg_m2: None,
         damping_per_s: None,
+        friction_rad_s2: None,
+        scatter_scale: None,
         eject_speed_m_s: None,
         exit_layer: Some(layer),
         exit_offset: Some((exit - vuk).to_array()),

@@ -312,6 +312,73 @@ fn forward_orbit_clears_the_newton_ball() {
     });
 }
 
+// Seed 1 Expert games 58 (t40050) and 92 (t60200) after the linked
+// controls and stock sling calibration. The fast orbit rebounds from
+// the upper right corner. The slow one just crests the return. Both
+// previously rolled over the VUK pocket and into the active right sling.
+#[test]
+fn forward_orbit_routes_corner_rebounds_and_slow_rollovers_to_the_bat() {
+    on_big_stack(|| {
+        for (position, velocity, spin) in [
+            // 20 at t104250 and 89 at t165750 with the lighter slings,
+            // plus a nearby return observed during a guard trial (15 at
+            // t71250). Each corner rebound missed the guide on the left
+            // and ricocheted off the right sling towards the drain.
+            (
+                [0.4212062, 0.8719068, 0.0135],
+                [-0.030237868, -0.56323946, 0.],
+                [41.72144, -2.239842, 43.014545],
+            ),
+            (
+                [0.4236621, 0.8331258, 0.0135],
+                [-0.037789844, -0.6086631, 0.],
+                [45.08615, -2.7992475, 29.878725],
+            ),
+            (
+                [0.4186985, 0.8648783, 0.0135],
+                [-0.018852511, -0.56701887, 0.],
+                [42.001396, -1.3964822, 55.132496],
+            ),
+            (
+                [0.30114807, 1.0523584, 0.0135],
+                [1.7975293, -0.007927207, 0.0],
+                [-33.08504, 58.271008, 80.35245],
+            ),
+            (
+                [0.18144235, 1.0387015, 0.0135],
+                [0.24363123, -0.07672324, 0.0],
+                [5.6832027, 18.046757, 35.17754],
+            ),
+        ] {
+            let mut sim = Simulation::load(sky_deck_bundle(), Default::default()).unwrap();
+            let h = sim
+                .spawn_ball("standard_steel", position, velocity)
+                .unwrap();
+            let mut b = sim.ball(h).unwrap();
+            b.angular_velocity_rad_s = spin;
+            assert!(sim.set_ball_state(h, &b));
+            let mut lane = false;
+            let mut bat = false;
+            for _ in 0..4000 {
+                sim.advance(1);
+                let b = sim.ball(h).expect("orbit drained before the right bat");
+                assert_eq!(b.layer, 0);
+                let [x, y, _] = b.position_m;
+                if (0.32..0.64).contains(&y) {
+                    assert!(x > 0.405, "missed the orbit guide at {:?}", b.position_m);
+                }
+                lane |= (0.241..0.265).contains(&y) && (0.366..0.421).contains(&x);
+                if touches_flipper(&sim, ("lower_right", 76., 11., 6.5), b.position_m) {
+                    bat = true;
+                    break;
+                }
+            }
+            assert!(lane && bat, "failed return from {position:?}");
+            sky_deck_support::healthy(&sim);
+        }
+    });
+}
+
 // Exercise the full return without using the award switch to decide
 // which balls must reach the flipper. Includes a genuine pass underneath
 // the ramp, three weak approaches and shots reaching or crossing the wire.
@@ -361,6 +428,52 @@ fn wire_entry_requires_the_incline_and_every_tested_rollback_reaches_the_bat() {
             assert_eq!(sim.switch_hits("ramp_entry"), Some(entries), "{speed} m/s");
             assert_eq!(sim.score(0), Some(award), "{speed} m/s");
             sky_deck_support::healthy(&sim);
+        }
+    });
+}
+
+// Same approach speed, no player input. A glance off the raised rubber
+// post should put the ball on the playable side of either resting tip.
+// Farther from the post the ball must still pass down either drain.
+#[test]
+fn centre_post_returns_glances_and_leaves_both_drains_open() {
+    on_big_stack(|| {
+        let mut s = sky_deck_support::load();
+        for profile in ["standard_steel", "uv_globall"] {
+            for (bat, direction, glance, miss) in [
+                ("lower_left", -1., 247.5, 238.),
+                ("lower_right", 1., 268.5, 277.),
+            ] {
+                let drop_at = |s: &mut Simulation, x| {
+                    s.spawn_ball(profile, sky_deck_support::mm(x, 175.), [0., -1., 0.])
+                        .unwrap()
+                };
+                let h = drop_at(&mut s, glance);
+                let mut outward = false;
+                let mut returned = false;
+                for _ in 0..160 {
+                    s.advance(1);
+                    let b = s.ball(h).expect("glancing return drained");
+                    let p = b.position_m;
+                    assert!(p[1] > 0.112, "{profile} below {bat} tip: {p:?}");
+                    outward |= direction * b.velocity_m_s[0] > 0.3;
+                    if outward
+                        && touches_flipper(&s, (bat, 76., 11., 6.5), p)
+                        && direction * b.velocity_m_s[0] < 0.
+                    {
+                        returned = true;
+                        break;
+                    }
+                }
+                assert!(returned, "{profile} did not rebound from {bat}");
+                assert!(s.remove_ball(h));
+                let before = s.counters().balls_drained;
+                let h = drop_at(&mut s, miss);
+                s.advance(250);
+                assert!(s.ball(h).is_none(), "{profile} blocked beside {bat}");
+                assert_eq!(s.counters().balls_drained, before + 1);
+                sky_deck_support::healthy(&s);
+            }
         }
     });
 }

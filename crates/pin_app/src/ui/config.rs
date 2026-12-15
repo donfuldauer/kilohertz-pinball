@@ -424,14 +424,10 @@ impl StagingMode {
         match self {
             StagingMode::Table => table,
             StagingMode::Dedicated => {
-                if let FlipperStagingMode::DedicatedButton(_)
-                | FlipperStagingMode::ParallelLinked(_) = table
-                {
-                    return FlipperStagingMode::DedicatedButton(match table {
-                        FlipperStagingMode::DedicatedButton(i)
-                        | FlipperStagingMode::ParallelLinked(i) => i,
-                        _ => unreachable!(),
-                    });
+                // A dedicated binding is already explicit. Split a shared
+                // side button by stage just like a dual-stage axis.
+                if let FlipperStagingMode::DedicatedButton(_) = table {
+                    return table;
                 }
                 FlipperStagingMode::DedicatedButton(match (right, stage) {
                     (false, FlipperStage::Lower) => CabinetInput::LeftFlipper,

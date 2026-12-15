@@ -44,6 +44,8 @@
 //! Everything a callback touches is created in [`WasmiBackend::new`]: the
 //! engine (one per backend, so its stack cache is never shared), the
 //! linker, the store, the typed entry points and the control globals.
+//! The store reserves backing capacity for each guest memory and table at
+//! instantiation (R4, #492). The declared minimum remains the visible size.
 //! wasmi's value stack is pre-sized (`MIN_STACK_HEIGHT_BYTES`) and its
 //! call-frame stack is grown once at load to more frames than the depth
 //! counter admits, then cached by the engine, so a callback that succeeds
@@ -60,9 +62,10 @@ use super::prescan::precheck;
 use super::{DEPTH_FAULT, MAX_TABLE_ELEMENTS, MAX_TABLES, WasmConfig, load, memory};
 use crate::NameTables;
 use crate::budget::TickBudget;
+use ::wasmi::errors::LimiterError;
 use ::wasmi::{
     Caller, CompilationMode, Config, Engine, Error, Global, Linker, Memory, Module, Mutability,
-    Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, Val, ValType,
+    ResourceLimiter, Store, StoreLimits, StoreLimitsBuilder, TrapCode, TypedFunc, Val, ValType,
 };
 use pin_core::ids::SwitchId;
 use pin_core::{HostCtx, ScriptError, SwitchEdge, TableScriptBackend};
@@ -127,15 +130,69 @@ fn config() -> Config {
 }
 
 /// The store limits of one instance, exactly as natively (D25).
-fn limits(cfg: &WasmConfig) -> StoreLimits {
-    StoreLimitsBuilder::new()
+fn limits(cfg: &WasmConfig) -> ReservedLimits {
+    let limits = StoreLimitsBuilder::new()
         .memory_size(cfg.memory_limit_bytes)
         .table_elements(MAX_TABLE_ELEMENTS)
         .tables(MAX_TABLES)
         .memories(1)
         .instances(1)
         .trap_on_grow_failure(false)
-        .build()
+        .build();
+    ReservedLimits {
+        limits,
+        // Guest memory grows only in whole 64 KiB pages (custom pages off).
+        bytes: cfg.memory_limit_bytes / 65_536 * 65_536,
+    }
+}
+
+/// The patched wasmi_core clips these load-time reservations to each
+/// declared maximum. StoreLimits still decides every size change, including
+/// denied growth returning -1 (no trap and no failure hook side effects).
+#[derive(Debug)]
+struct ReservedLimits {
+    limits: StoreLimits,
+    bytes: usize,
+}
+
+impl ResourceLimiter for ReservedLimits {
+    fn memory_reservation(&self) -> usize {
+        self.bytes
+    }
+
+    fn table_reservation(&self) -> usize {
+        MAX_TABLE_ELEMENTS
+    }
+
+    fn memory_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, LimiterError> {
+        self.limits.memory_growing(current, desired, maximum)
+    }
+
+    fn table_growing(
+        &mut self,
+        current: usize,
+        desired: usize,
+        maximum: Option<usize>,
+    ) -> Result<bool, LimiterError> {
+        self.limits.table_growing(current, desired, maximum)
+    }
+
+    fn instances(&self) -> usize {
+        self.limits.instances()
+    }
+
+    fn memories(&self) -> usize {
+        self.limits.memories()
+    }
+
+    fn tables(&self) -> usize {
+        self.limits.tables()
+    }
 }
 
 /// What a host function recorded when it failed the guest call.
@@ -153,7 +210,7 @@ struct Data {
     /// The engine-neutral host state (context, bookkeeping, names).
     core: HostCore,
     /// The store's resource limits.
-    limits: StoreLimits,
+    limits: ReservedLimits,
     /// The instance's exported memory, set before any guest code runs.
     memory: Option<Memory>,
     /// The instrumentation's fuel global, set before any guest code runs.

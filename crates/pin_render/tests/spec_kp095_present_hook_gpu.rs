@@ -102,6 +102,7 @@ fn source(
         viewports.push((SurfaceRole::Backglass, Rect::new(0, 0, lw / 2, lw * 3 / 8)));
     }
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the windows outlive every SurfaceSet built from them.

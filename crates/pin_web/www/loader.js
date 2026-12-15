@@ -53,7 +53,7 @@ export function preferences(storage, buttons, mobile) {
   return {camera:Math.max(0,camera),autoCamera:camera<0||s?.autoCamera===true,quality:index(s?.quality,3,mobile?0:1),
     profile:index(s?.profile,2), touch:typeof s?.touch==='boolean'?s.touch:true,
     muted:s?.muted===true,pip:s?.pip===true,autoPip:typeof s?.pip!=='boolean'||s?.autoPip===true,
-    table:tables.includes(s?.table)?s.table:tables[0],pad};
+    table:tables.includes(s?.table)&&s.table!=='greybox'?s.table:tables[0],pad};
 }
 
 // The attract view introduces the whole machine. Start brings a landscape

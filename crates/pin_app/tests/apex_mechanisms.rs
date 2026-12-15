@@ -120,7 +120,7 @@ fn every_switch_closes_from_ball_contact() {
         for (button, flipper, eos) in [
             ("left_flipper", "left_flipper", "left_flipper_eos"),
             ("right_flipper", "right_flipper", "right_flipper_eos"),
-            ("left_upper", "left_upper", "left_upper_eos"),
+            ("left_flipper", "left_upper", "left_upper_eos"),
         ] {
             let before = hits(&s);
             s.set_switch(button, true).unwrap();

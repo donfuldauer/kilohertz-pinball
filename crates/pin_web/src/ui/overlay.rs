@@ -196,7 +196,6 @@ impl Menu {
                             ("bell_garden", "Bell Garden", "Electromechanical"),
                             ("solar_relay", "Solar Relay", "Early solid state"),
                             ("night_post", "Night Post", "Alphanumeric"),
-                            ("greybox", "Grey Box", "Test fixture"),
                             ("open", "Load bundle…", "Local file"),
                         ] {
                             if ui.button(label).clicked() {

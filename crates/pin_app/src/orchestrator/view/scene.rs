@@ -31,7 +31,7 @@ use crate::orchestrator::hud::HudOverlay;
 use crate::orchestrator::table::{
     DisplayCommand, FlipperOutline, ValidatedTable, load_cabinet, table_lines,
 };
-use cabinet::{CabinetMotion, CabinetPart, LIT_BUTTON_EMISSIVE, part_of, translated};
+use cabinet::{CabinetMotion, CabinetPart, LIT_BUTTON_EMISSIVE, translated};
 use pin_assets::{IdKind, ImageData};
 use pin_core::LampId;
 use pin_core::input::CabinetInput;
@@ -378,6 +378,15 @@ impl TableVisuals {
         let mut images = Vec::new();
         let mut image_map = Vec::new();
         let library = TableMaterials::new(&table.manifest);
+        let mut hardware = Vec::new();
+        let period = finishes::period::Era::of(
+            &table.manifest.meta.id,
+            table
+                .manifest
+                .theme
+                .as_ref()
+                .and_then(|t| t.motif.as_deref()),
+        );
         let mut finishes = table
             .manifest
             .theme
@@ -476,14 +485,55 @@ impl TableVisuals {
                 base_color_image,
                 emissive_image,
             };
+            if authored.is_none() && m.uvs.is_empty() {
+                dressing::bats::mould(&mut visual);
+                if !m.extras.collider
+                    && m.extras.collision_layer == Some(0)
+                    && m.extras.switch.is_none()
+                    && m.extras.material.is_none()
+                    && double_sided
+                {
+                    dressing::bats::relieve(&mut visual, &table.manifest, period.is_some());
+                }
+            }
             if let (Some(finish), Some(g), None) = (&mut finishes, mat, authored) {
-                finish.apply(&mut visual, &g.name, &mut images);
+                if period.is_some()
+                    && matches!(g.name.as_str(), "wood" | "rubber" | "steel")
+                    && m.uvs.is_empty()
+                    && !m.extras.collider
+                    && m.extras.collision_layer == Some(0)
+                    && m.extras.switch.is_none()
+                    && m.extras.material.is_none()
+                {
+                    hardware.push((meshes.len(), g));
+                }
+                if !(g.name == "wood_painted"
+                    && g.normal_image.is_none()
+                    && g.metallic_roughness_image.is_none()
+                    && g.base_color == [0.024157632, 0.026241222, 0.054480277, 1.]
+                    && g.metallic == 0.
+                    && g.roughness == 0.5
+                    && g.emissive == [0.; 3]
+                    && g.base_color_image.is_none()
+                    && g.emissive_image.is_none()
+                    && double_sided
+                    && m.uvs.is_empty()
+                    && !m.extras.collider
+                    && m.extras.collision_layer == Some(0)
+                    && m.extras.lamp.is_none()
+                    && m.extras.switch.is_none()
+                    && m.extras.material.is_none()
+                    && finish.guard(&mut visual, &table.manifest, &mut images))
+                {
+                    finish.apply(&mut visual, &g.name, &mut images);
+                }
             }
             meshes.push(visual);
         }
         dressing::append(&table.manifest, &mut meshes, |id| {
             lamp_of(id).map(|&(_, index)| usize::from(index))
         });
+        dressing::contact_shade(&table.manifest, &meshes, &mut images);
         for f in &table.flippers {
             let p = f.base_position_mm.map(|v| v * 1.0e-3);
             for k in 0..3 {
@@ -618,6 +668,13 @@ impl TableVisuals {
             &mut images,
             &mut warnings,
         );
+        // Fit the apron first. Guides tucked under its cards are no
+        // longer upright ribbons and must retain the fitted profile.
+        if let (Some(era), Some(finish)) = (period, &mut finishes) {
+            for (i, g) in hardware {
+                era.finish(finish, &mut meshes[i], g, &mut images);
+            }
+        }
         let flippers = FlipperOutline::of(table);
         let mut parts = TableParts::of(checked, &meshes, &flippers, pitch_deg, &mut warnings);
         if parts.generated_cabinet
@@ -626,7 +683,14 @@ impl TableVisuals {
         {
             dressing::period::fit(kind, geometry, &mut cabinet_meshes, &mut images);
         }
-        dressing::well::install(checked, &mut meshes, &parts.holes, &mut warnings);
+        cabinet::configure_action(
+            parts.generated_cabinet,
+            &mut cabinet_meshes,
+            checked.action,
+            &mut warnings,
+        );
+        let openings = super::mechs::holes_of(&table.manifest.mechs, false);
+        dressing::well::install(checked, &mut meshes, &openings, &mut warnings);
         match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
             Ok(Some(motors)) => dressing::motors::attach(
                 &motors,
@@ -813,62 +877,13 @@ struct CabinetDraw {
     texture: Option<MaterialTexturesId>,
     /// What moves it.
     part: CabinetPart,
+    /// Commanded lamp level for a rule-controlled action lens.
+    lamp: Option<usize>,
     /// Unit travel axis (room frame).
     axis: [f32; 3],
     /// Whether its mesh has the UV vertex layout (#115 KP-034: only such a
     /// quad can show a backbox display texture).
     uv: bool,
-}
-
-/// Walnut floorboards or blue acoustic wall panels, tiled in room space.
-/// The fixed grain follows the plank. Stagger the end joints so the
-/// floor reads at both the full-machine and close camera distances.
-fn room_finish(
-    pbr: &mut PbrRenderer,
-    g: &MeshGeometry,
-    floor: bool,
-) -> Result<(MeshId, MaterialTexturesId), GpuError> {
-    const SIDE: u32 = 512;
-    let mut pixels = Vec::with_capacity((SIDE * SIDE * 4) as usize);
-    for y in 0..SIDE {
-        for x in 0..SIDE {
-            let board = x / 64;
-            let joint = (y + board * 179) % SIDE;
-            let seed = (board * 37 + 19) % 31;
-            let grain = (x * 7289 + seed * 17 + (y / 32) * 5) % 29;
-            let v = if floor {
-                if x % 64 < 2 || joint < 2 {
-                    93
-                } else {
-                    158 + seed + grain
-                }
-            } else if x % 128 < 3 || y < 2 {
-                96
-            } else {
-                185 + grain / 4
-            };
-            pixels.extend_from_slice(&[v as u8, v as u8, v as u8, 255]);
-        }
-    }
-    let id = pbr.create_material_textures(
-        Some(TextureImage {
-            width: SIDE,
-            height: SIDE,
-            rgba8: &pixels,
-            wrap: TextureWrap::Repeat,
-        }),
-        None,
-        1.0,
-    )?;
-    let uv = g
-        .positions
-        .iter()
-        .map(|p| [p[0] / 1.6, if floor { p[1] / 1.6 } else { p[2] / 1.6 }])
-        .collect::<Vec<_>>();
-    Ok((
-        pbr.upload_mesh_data_uv(&g.positions, &g.normals, &uv, &g.indices)?,
-        id,
-    ))
 }
 
 /// Material textures created so far, by `(base colour, emissive)` image
@@ -980,14 +995,30 @@ fn cabinet_draws(
     cache: &mut TextureCache,
     studio: bool,
 ) -> Vec<CabinetDraw> {
+    let mount = cabinet::action_mount(
+        visuals.parts.generated_cabinet,
+        &visuals.cabinet_meshes,
+        visuals.cabinet_geometry.as_ref(),
+    );
     let mut out = Vec::with_capacity(visuals.cabinet_meshes.len());
     for m in &visuals.cabinet_meshes {
         // At upload only. Keep the authored mesh and replay data intact.
-        let detail = visuals
+        let mut detail = visuals
             .cabinet_geometry
             .as_ref()
             .filter(|_| studio)
             .and_then(|g| legs::finish(m, g).or_else(|| front::finish(m, g, visuals)));
+        if let Some(mount) = &mount
+            && matches!(
+                m.name.as_str(),
+                "cabinet.lockdown_bar" | "cabinet.backbox.grilles"
+            )
+        {
+            cabinet::action_socket(detail.get_or_insert_with(|| m.clone()), mount);
+        }
+        if mount.is_some() && m.name == "cabinet.button.action" {
+            cabinet::action_lens(detail.get_or_insert_with(|| m.clone()));
+        }
         let m = detail.as_ref().unwrap_or(m);
         let (mesh, uv) = match upload_visual_mesh(pbr, m, true) {
             Ok(x) => x,
@@ -1001,7 +1032,7 @@ fn cabinet_draws(
         } else {
             None
         };
-        let (part, axis, _) = part_of(&m.name);
+        let (model, part, axis) = cabinet::node_mount(m, mount.as_ref());
         let mut material = m.material;
         // The stock stainless hand rest is polished brighter than the
         // side channels. Preserve custom tints, wood and authored GLBs.
@@ -1017,14 +1048,14 @@ fn cabinet_draws(
         {
             material.base_color[..3].copy_from_slice(&[0.76, 0.82, 0.89]);
         }
-        if matches!(part, CabinetPart::StartButton | CabinetPart::ActionButton) {
+        if part == CabinetPart::StartButton {
             material.lamp_emissive = LIT_BUTTON_EMISSIVE;
         }
         out.push(CabinetDraw {
             name: m.name.clone(),
             draw: DrawItem {
                 mesh,
-                model: mul(room_from_cabinet, &m.model),
+                model: mul(room_from_cabinet, model),
                 material,
                 transparent: m.transparent,
                 emission: 0.0,
@@ -1032,6 +1063,7 @@ fn cabinet_draws(
             },
             texture,
             part,
+            lamp: m.lamp,
             axis: transform_dir(room_from_cabinet, axis),
             uv,
         });
@@ -1192,18 +1224,27 @@ impl TableRenderer {
         let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
+        let has_cabinet =
+            visuals.room_from_cabinet().is_some() && !visuals.cabinet_meshes.is_empty();
+        let studio = has_cabinet && opts.shadows.enabled;
         if opts.shadows.enabled {
-            // A warm light from above the player's left shoulder. Centre
-            // the footprint in room space, including the floor and legs.
+            // Keep the original shoulder light for bare playfields. Centre
+            // the shadow footprint in room space, including floor and legs.
+            use super::materials::{STUDIO_COLOR, STUDIO_DIRECTION, STUDIO_IRRADIANCE};
+            let (direction, color, irradiance) = if studio {
+                (STUDIO_DIRECTION, STUDIO_COLOR, STUDIO_IRRADIANCE)
+            } else {
+                ([0.55, 0.35, -1.0], [1.0, 0.94, 0.86], 2.65)
+            };
             let (min, max) = plan;
             let center = transform_point(
                 &room_from_table,
                 [(min[0] + max[0]) * 0.5, (min[1] + max[1]) * 0.5, 0.0],
             );
             pbr.set_key_light(Some(KeyLight {
-                direction: [0.55, 0.35, -1.0],
-                color: [1.0, 0.94, 0.86],
-                irradiance: 2.65,
+                direction,
+                color,
+                irradiance,
                 center,
                 radius: (max[1] - min[1]).max(max[0] - min[0]).max(1.5),
             }));
@@ -1248,9 +1289,6 @@ impl TableRenderer {
         let mut room_draws = Vec::with_capacity(2);
         // With a cabinet the floor is darker (REQ-VIEW-004 tuned for the
         // machine, #114 KP-033); without one the room is as before.
-        let has_cabinet =
-            visuals.room_from_cabinet().is_some() && !visuals.cabinet_meshes.is_empty();
-        let studio = has_cabinet && opts.shadows.enabled;
         let mut room_textures = [None; 2];
         for (i, g) in [&room.floor, &room.wall].into_iter().enumerate() {
             let mut material = room_material();
@@ -1263,15 +1301,8 @@ impl TableRenderer {
                 ];
             }
             let mesh = if studio {
-                material.base_color = if i == 0 {
-                    [0.125, 0.075, 0.061, 1.0]
-                } else {
-                    [0.044, 0.076, 0.14, 1.0]
-                };
-                if i == 0 {
-                    material.roughness = 0.45;
-                }
-                let (mesh, texture) = room_finish(&mut pbr, g, i == 0)?;
+                let (mesh, texture, finish) = room::finish(&mut pbr, visuals, &room, i == 0)?;
+                material = finish;
                 room_textures[i] = Some(texture);
                 mesh
             } else {
@@ -1361,12 +1392,12 @@ impl TableRenderer {
                             .map(|i| (i, cabinet_draws[i].uv))
                     },
                 );
-                if let Some(translite) = &b.translite
+                if b.translite.is_some()
                     && let Some(scene) = &visuals.parts.backbox
                 {
                     b.bind_scene(BackboxDraw::new(
                         ctx,
-                        translite.texture.texture().format(),
+                        pin_render::displays::DISPLAY_TEXTURE_FORMAT,
                         scene,
                     ));
                 }
@@ -1410,17 +1441,7 @@ impl TableRenderer {
                     0.0,
                 ],
             );
-            for (i, l) in lights.iter_mut().enumerate() {
-                let left = i % 2 == 0;
-                l.position[0] = center[0] + if left { -0.96 } else { 0.96 };
-                l.position[2] = center[2] + 0.52;
-                l.intensity = 0.85;
-                l.color = if left {
-                    [1., 0.72, 0.48]
-                } else {
-                    [0.48, 0.72, 1.]
-                };
-            }
+            super::materials::place_studio_fills(&mut lights, center);
         } else {
             if has_cabinet {
                 // The unshadowed path still has a glass cover. Keep
@@ -1529,11 +1550,7 @@ impl TableRenderer {
             cabinet_motion: CabinetMotion::default(),
             frame_textures: Vec::new(),
             ambient: if studio {
-                Environment {
-                    sky: [0.09, 0.11, 0.18],
-                    horizon: [0.45, 0.53, 0.68],
-                    ground: [0.13, 0.09, 0.07],
-                }
+                super::materials::STUDIO_AMBIENT
             } else if has_cabinet {
                 CABINET_ROOM_ENVIRONMENT
             } else {
@@ -1609,7 +1626,9 @@ impl TableRenderer {
         self.advance_camera(camera);
     }
 
-    pub(in crate::orchestrator) fn advance_camera(&mut self, camera: PbrCamera) {
+    /// Update a continuous camera path, retaining the previous presented
+    /// view for motion blur. Use [`Self::set_camera`] on a cut.
+    pub fn advance_camera(&mut self, camera: PbrCamera) {
         self.camera_set = true;
         self.room_camera = camera;
         self.update_cameras();
@@ -1929,7 +1948,11 @@ impl TableRenderer {
             if off != 0.0 {
                 d.model = translated(&d.model, c.axis, off);
             }
-            d.emission = motion.emission(c.part);
+            d.emission = if c.part == CabinetPart::ActionButton {
+                cabinet::action_emission(&mut d.material, c.lamp, snap, motion.action)
+            } else {
+                motion.emission(c.part)
+            };
             self.draws.push(d);
             self.frame_textures.push(c.texture);
         }
@@ -2015,7 +2038,8 @@ impl TableRenderer {
 
     /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
     /// the ball reflects the room, the lit inserts and the key lights):
-    /// builds the frame and captures up to
+    /// builds the frame, updates the backbox textures before sampling
+    /// them in reflections and captures up to
     /// [`PROBE_BUDGET`](pin_render::reflections::PROBE_BUDGET) probes,
     /// submitting that GPU work on `ctx`'s queue. The next playfield frame
     /// of the same snapshot ([`encode`](Self::encode),
@@ -2056,6 +2080,13 @@ impl TableRenderer {
     ) -> Result<(), GpuError> {
         self.prepared = None;
         self.build_frame(snap);
+        // A textured probe is the first consumer of the in-world displays.
+        // Waiting for the main pass reflects blank textures on frame one
+        // and the preceding score or lamp state on later changes. The
+        // per-snapshot cache keeps the main pass from submitting twice.
+        if self.probes.is_some() && !self.balls.is_empty() {
+            self.update_backbox_displays(snap);
+        }
         let Some(probes) = &mut self.probes else {
             return Ok(());
         };
@@ -2066,7 +2097,18 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
-        probes.prepare_with_submit(ctx, &mut self.pbr, &frame, &self.balls, submit)?;
+        if !self.balls.is_empty() && self.frame_textures.iter().any(Option::is_some) {
+            probes.prepare_textured_with_submit(
+                ctx,
+                &mut self.pbr,
+                &frame,
+                &self.frame_textures,
+                &self.balls,
+                submit,
+            )?;
+        } else {
+            probes.prepare_with_submit(ctx, &mut self.pbr, &frame, &self.balls, submit)?;
+        }
         self.prepared = Some((snap.tick, self.balls.len()));
         Ok(())
     }
@@ -2148,7 +2190,8 @@ impl TableRenderer {
 
     /// Sets whether the cabinet's start and action buttons are held
     /// (REQ-VIEW-005): from the next frame a held button is pressed in by
-    /// its 4 mm travel (along cabinet `+y`) and lit. Default: both up.
+    /// 4 mm and lit. Start presses along +y, the generated lockdown bar
+    /// action switch along -z. Both are released by default.
     pub fn set_cabinet_buttons(&mut self, start: bool, action: bool) {
         self.cabinet_buttons = (start, action);
     }
@@ -3114,6 +3157,150 @@ mod tests {
             let shaded = render(&mut r, ctx);
             assert!(r.pbr.contact_spheres().is_empty());
             assert!(mean(&shaded, W / 2, H / 2) < mean(&bare, W / 2, H / 2));
+        }
+
+        /// REQ-CAM-005, REQ-WEB-015. Pan by exactly one shutter's worth of
+        /// travel. A tracked ball stays sharp, while cutting to the same view
+        /// keeps the ball's full untracked streak.
+        #[test]
+        fn req_web_015_tracking_preserves_shutter_history_until_a_cut() {
+            let Some(ctx) = ctx() else { return };
+            let mut r = renderer(ctx, &visuals(false), false);
+            let m = r.room_from_table();
+            let camera = |x| {
+                PbrCamera::look_at(
+                    transform_point(&m, [x, 0.535, 0.3135]),
+                    transform_point(&m, [x, 0.535, 0.0135]),
+                    transform_dir(&m, [0., 1., 0.]),
+                    40f32.to_radians(),
+                    W as f32 / H as f32,
+                    0.01,
+                    10.,
+                )
+            };
+            let dx = 0.02;
+            let velocity = dx / r.post.config().motion_blur.shutter_s;
+            let mut snap = FrameStateSnapshot::default();
+            snap.push_ball(pin_core::snapshot::BallState {
+                position_m: [0.26, 0.535, 0.0135],
+                velocity_m_s: [velocity, 0., 0.],
+                ..Default::default()
+            });
+            let draw = |r: &mut TableRenderer| {
+                let view = r.post.output_view().clone();
+                let mut encoder = ctx.device().create_command_encoder(&Default::default());
+                r.encode_playfield(ctx.queue(), &mut encoder, &view, &snap);
+                ctx.queue().submit([encoder.finish()]);
+                r.post.stats().max_blur_px
+            };
+            r.set_camera(camera(0.26 - dx));
+            let untracked = draw(&mut r);
+            assert!(untracked > 5.);
+            r.advance_camera(camera(0.26));
+            assert_eq!(draw(&mut r), 0.);
+            r.set_camera(camera(0.26 + dx));
+            assert!((draw(&mut r) - untracked).abs() < 0.01);
+            r.resize(W + 30, H + 20).unwrap();
+            r.advance_camera(camera(0.26 + 2. * dx));
+            assert!(draw(&mut r) > 5.);
+        }
+
+        /// REQ-VIS-005. Matched geometry, camera, lights and chrome. Only
+        /// the albedo or emissive texture changes between each exposure.
+        #[test]
+        fn req_vis_005_chrome_reflects_art_and_emissive_panels() {
+            let Some(ctx) = ctx() else { return };
+            let mut v = visuals(false);
+            let floor = &mut v.meshes[0];
+            floor.uvs = vec![[0., 0.], [1., 0.], [1., 1.], [0., 1.]];
+            floor.material.base_color = [1.; 4];
+            floor.base_color_image = Some(0);
+            let mut panel = floor.clone();
+            panel.name = "display".into();
+            panel.positions = vec![
+                [0.20, 0.57, 0.],
+                [0.32, 0.57, 0.],
+                [0.32, 0.57, 0.09],
+                [0.20, 0.57, 0.09],
+            ];
+            panel.normals = vec![[0., -1., 0.]; 4];
+            panel.material.base_color = [0., 0., 0., 1.];
+            panel.base_color_image = None;
+            panel.emissive_image = Some(1);
+            // Leave a hole in the bindings and change the submission order.
+            let mut spacer = panel.clone();
+            spacer.emissive_image = None;
+            spacer.transparent = true;
+            spacer.model[3][0] = 1.;
+            v.meshes.extend([spacer, panel]);
+            for rgba8 in [vec![255, 0, 0, 255], vec![0, 255, 0, 255]] {
+                v.images.push(ImageData {
+                    width: 1,
+                    height: 1,
+                    rgba8,
+                });
+            }
+            let mut r = renderer(ctx, &v, false);
+            let m = r.room_from_table();
+            let at = [0.26, 0.535, 0.0135];
+            r.set_camera(PbrCamera::look_at(
+                transform_point(&m, [0.17, 0.465, 0.1135]),
+                transform_point(&m, at),
+                [0., 0., 1.],
+                30f32.to_radians(),
+                W as f32 / H as f32,
+                0.01,
+                10.,
+            ));
+            let mut snap = FrameStateSnapshot::default();
+            snap.push_ball(pin_core::snapshot::BallState {
+                position_m: at,
+                ..Default::default()
+            });
+            let art = r.table_textures[0].take().unwrap();
+            let light = r.table_textures[2].take().unwrap();
+            let mut paint = |r: &mut TableRenderer, floor, panel| {
+                r.table_textures[0] = floor;
+                r.table_textures[2] = panel;
+                snap.tick += 100;
+                let start = std::time::Instant::now();
+                let image = r.render_to_image(ctx, &[], &snap).unwrap();
+                eprintln!("chrome frame + readback {:?}", start.elapsed());
+                image
+            };
+            // Count chroma shifts well inside the ~21 px ball radius.
+            let shifted = |a: &RgbaImage, b: &RgbaImage, channel: usize| {
+                let mut n = 0;
+                for j in -16_i32..=16 {
+                    for i in -16_i32..=16 {
+                        if i * i + j * j > 16 * 16 {
+                            continue;
+                        }
+                        let chroma = |image| {
+                            let p =
+                                pixel(image, (W as i32 / 2 + i) as u32, (H as i32 / 2 + j) as u32);
+                            i32::from(p[channel]) - i32::from(p[1 - channel])
+                        };
+                        n += usize::from(chroma(b) - chroma(a) > 35);
+                    }
+                }
+                n
+            };
+            let plain = paint(&mut r, None, None);
+            let printed = paint(&mut r, Some(art), None);
+            let lit = paint(&mut r, Some(art), Some(light));
+            assert_eq!(r.frame_textured_draws(), 2);
+            assert_eq!(r.reflection_stats().total_updates, 3);
+            assert_eq!(r.probe_slot(0), Some(0));
+            let red = shifted(&plain, &printed, 0);
+            let green = shifted(&printed, &lit, 1);
+            r.probes = None;
+            let bare = paint(&mut r, None, None);
+            let env = paint(&mut r, Some(art), Some(light));
+            let no_red = shifted(&bare, &env, 0);
+            let no_green = shifted(&bare, &env, 1);
+            eprintln!("floor {red} vs {no_red}, panel {green} vs {no_green}");
+            assert!(red > no_red + 10 && green > no_green + 10);
         }
 
         /// REQ-VIS-004. A texture anywhere in the scene used to drop the

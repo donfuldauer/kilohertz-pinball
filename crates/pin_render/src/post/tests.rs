@@ -380,3 +380,6 @@ fn req_cam_005_chain_camera_history() {
     chain.resize(w, h).unwrap();
     assert_eq!(run(&mut chain, &cur).blurred_balls, 1);
 }
+
+#[cfg(all(feature = "gpu-tests", not(target_arch = "wasm32")))]
+mod coverage;

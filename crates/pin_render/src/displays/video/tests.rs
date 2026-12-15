@@ -255,7 +255,15 @@ fn gpu_video_channels_repeat_fallback_and_texture_bound() {
         let list = lcd(&m, t);
         renderer.set_draw_list(ctx.queue(), &list);
         assert!(!renderer.set_draw_list(ctx.queue(), &list));
-        let image = render_lcd_to_image(ctx, spec, &list, &ImageSet::new(), 160, 90).unwrap();
+        let image = crate::displays::quad::render_offscreen(ctx, 160, 90, |encoder, view| {
+            renderer.encode(
+                encoder,
+                view,
+                (160, 90),
+                crate::topology::Rect::new(0, 0, 160, 90),
+            );
+        })
+        .unwrap();
         let matrix = render_dmd_to_image(ctx, rgb(), &dots(&d, t), 640, 160).unwrap();
         for (img, x, y) in [(&image, 4, 4), (&matrix, 2, 2)] {
             let color = img.pixel(x, y);
@@ -303,8 +311,12 @@ fn hd_stream_seeks_off_thread_and_survives_bank_replacement() {
             .len(),
         1
     );
+    let cache = copy.videos.0.as_ref().unwrap().cache.as_ref().unwrap();
+    let during_decode = cache.pause_miss(0);
     assert!(copy.videos.sample(0, "media/a.kpv", 360).is_none());
-    lib.load_videos(|_, _| Ok(clip()), &mut warnings);
+    during_decode(&mut || lib.load_videos(|_, _| Ok(clip()), &mut warnings));
+    let old = copy.videos.sample(0, "media/a.kpv", 360).unwrap();
+    assert!(old.image().pixel(1279, 719)[1] > 250);
     assert_eq!(
         lib.videos
             .sample(0, "media/a.kpv", 0)
@@ -313,13 +325,11 @@ fn hd_stream_seeks_off_thread_and_survives_bank_replacement() {
             .width,
         4
     );
-    let start = std::time::Instant::now();
-    loop {
-        if let Some(frame) = copy.videos.sample(0, "media/a.kpv", 360) {
-            assert!(frame.image().pixel(1279, 719)[1] > 250);
-            break;
-        }
-        assert!(start.elapsed() < std::time::Duration::from_secs(30));
-        std::thread::sleep(std::time::Duration::from_millis(10));
-    }
+
+    let during_seek = cache.pause_miss(0);
+    assert!(copy.videos.sample(0, "media/a.kpv", 80).is_none());
+    during_seek(&mut || {
+        assert_eq!(copy.videos.sample(0, "media/a.kpv", 360).unwrap(), old);
+    });
+    assert_eq!(copy.videos.sample(0, "media/a.kpv", 360).unwrap(), old);
 }

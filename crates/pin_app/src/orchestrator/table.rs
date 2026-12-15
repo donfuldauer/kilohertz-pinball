@@ -57,10 +57,15 @@ use std::sync::mpsc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
 
+mod action;
+pub use action::{ActionCap, ActionLed};
+
 /// A bundle that passed [`validate_table`].
 pub struct ValidatedTable {
     /// The validated manifests (SI).
     pub table: LoadedTable,
+    /// Stock action-button appearance. None preserves legacy press lighting.
+    pub action: Option<ActionCap>,
     /// The playfield glTF.
     pub scene: GltfScene,
     /// Non-fatal findings: manifest warnings (`file: path: message`), then
@@ -264,6 +269,7 @@ pub fn validate_table(bundle: &Path) -> Result<ValidatedTable, String> {
 pub fn validate_snapshot(name: &str, snapshot: BundleSnapshot) -> Result<ValidatedTable, String> {
     let vfs = snapshot.vfs();
     let table = load_table(vfs).map_err(|e| format!("table {name}: {e}"))?;
+    let action = action::load(vfs, &table.ids).map_err(|e| format!("table {name}: {e}"))?;
     let scene = load_gltf(vfs, &table.manifest.meta.playfield_mesh)
         .map_err(|e| format!("table {name}: {e}"))?;
     // A generated backbox's colliders (layer 4) carry the VUK exit surface.
@@ -280,6 +286,7 @@ pub fn validate_snapshot(name: &str, snapshot: BundleSnapshot) -> Result<Validat
     warnings.extend(report.warnings.iter().map(clearance_line));
     Ok(ValidatedTable {
         table,
+        action,
         scene,
         warnings,
         snapshot,
@@ -363,6 +370,7 @@ pub struct TableSim {
     sim: Simulation,
     haptics: Option<HapticsProducer<HapticsTelemetryEvent>>,
     sounds: Option<SoundSender>,
+    motion: Option<crate::mechanical_audio::Pickup>,
     timeline: pin_audio::scene::Scheduler,
     displays: Option<HapticsProducer<DisplayCommand>>,
     rumble: Option<HapticsProducer<HapticEvent>>,
@@ -460,6 +468,7 @@ impl TableSim {
             sim,
             haptics,
             sounds: None,
+            motion: None,
             timeline: pin_audio::scene::Scheduler::default(),
             displays: None,
             rumble: None,
@@ -604,6 +613,11 @@ impl SimStep for TableSim {
         }
         if let Some(s) = self.sounds.as_mut() {
             push_sounds(&self.sim, s);
+            if let Some(motion) = &mut self.motion {
+                motion.observe(&self.sim, |cue| {
+                    s.send_mechanical(cue);
+                });
+            }
         }
         self.dispatch_audio();
         if let Some(d) = self.displays.as_mut() {
@@ -994,6 +1008,10 @@ pub fn load_app_table_with_budget(
                 .with_sounds(stx)
                 .with_timeline(timeline)
                 .with_displays(dtx),
+        );
+        let (lo, hi) = visuals.plan_bounds();
+        sim.motion = Some(
+            crate::mechanical_audio::Pickup::new(&checked.table.manifest).with_bounds(lo[0], hi[0]),
         );
         let flipper_coils: Vec<(FlipperId, CoilId)> = checked
             .table

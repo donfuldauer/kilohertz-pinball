@@ -58,7 +58,7 @@ pub enum TableFeature {
     LuaRules,
     /// Rules in WebAssembly.
     WasmRules,
-    /// Upper flippers (a flipper staged from an upper button or above layer 0).
+    /// Upper flippers (upper input, linked upper bat, or raised layer).
     UpperFlippers,
     /// Curved "banana" flippers.
     BananaFlippers,

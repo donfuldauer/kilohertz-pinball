@@ -310,7 +310,7 @@ fn a_ball_dropping_out_of_the_entry_hole_towards_the_back_returns_to_the_playfie
 /// The 4 -> 0 zones `table.toml` defines (PR #142: `bb_catch` split at
 /// y 955 into `bb_catch` and `bb_catch_back`, and the five cups around the
 /// generated entry zone).
-const CATCHES: [&str; 8] = [
+const CATCHES: [&str; 9] = [
     "bb_catch",
     "bb_catch_back",
     "bb_cup_left",
@@ -319,6 +319,7 @@ const CATCHES: [&str; 8] = [
     "bb_cup_right",
     "bb_cup_floor",
     "bb_catch_left",
+    "bb_drain_right",
 ];
 
 /// The catch zones stay clear of the generated transitions and inside the

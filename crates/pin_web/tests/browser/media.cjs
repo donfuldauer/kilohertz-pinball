@@ -88,5 +88,6 @@ module.exports=async function media(browser,url,mode) {
     });
     assert.match(restored.warning,/display video .*probe\.kpv/);
     assert.deepEqual([restored.after,restored.tick,restored.tracks],['',0,0]);
+    await require("./mechanics.cjs")(page,mode);
   } finally {await page.close();}
 };

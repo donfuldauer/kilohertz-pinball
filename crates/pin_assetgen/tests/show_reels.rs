@@ -142,6 +142,24 @@ fn early_machines_have_distinct_pcm_and_fixed_legends() {
         write_scene_media(&table, &dir).unwrap();
         let path = dir.join(&table.sounds[0].file);
         check_audio(&path, false);
+        if name == "bell_garden" {
+            // One scoring pulse should have a throw and a return. Leave
+            // space for the chime instead of ratcheting repeatedly.
+            let pcm: Vec<i16> = hound::WavReader::open(&path)
+                .unwrap()
+                .samples()
+                .map(Result::unwrap)
+                .collect();
+            let peak = |lo: usize, hi: usize| {
+                pcm[lo * 24..hi * 24]
+                    .iter()
+                    .map(|s| s.unsigned_abs())
+                    .max()
+                    .unwrap()
+            };
+            assert!(peak(0, 24) > 3000 && peak(44, 72) > 3000);
+            assert!(peak(100, 285) < 64);
+        }
         assert!(samples.insert(fs::read(path).unwrap()));
         if name == "night_post" {
             check_audio(&dir.join("media/night_post/music_post.wav"), false);

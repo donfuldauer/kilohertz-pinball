@@ -65,7 +65,7 @@ fn bumper_kick_is_in_the_feel_window_and_symmetric() {
     for k in 0..16 {
         let a = k as f32 * core::f32::consts::TAU / 16.0 + 0.1;
         let (_, out, radial) = bumper_shot(a, 1.0);
-        assert!((1.5..=4.0).contains(&out), "exit {out} at angle {a}");
+        assert!((1.0..=2.25).contains(&out), "exit {out} at angle {a}");
         assert!(radial > 0.97 * out, "leaves radially: {radial} of {out}");
         speeds.push(out);
     }
@@ -80,7 +80,10 @@ fn bumper_exit_speed_over_approach_speeds() {
     for speed in [0.3f32, 0.6, 1.0, 1.5, 2.0] {
         let (_, out, _) = bumper_shot(0.7, speed);
         println!("bumper: approach {speed} m/s -> exit {out:.3} m/s");
-        assert!((1.5..=4.0).contains(&out), "exit {out} at approach {speed}");
+        assert!(
+            (1.0..=2.25).contains(&out),
+            "exit {out} at approach {speed}"
+        );
     }
 }
 
@@ -145,7 +148,7 @@ fn sling_exit_speed_is_in_the_feel_window() {
             let out = sling_shot(inc, speed);
             println!("sling: approach {speed} m/s at {inc} rad -> exit {out:.3} m/s");
             assert!(
-                (1.5..=4.0).contains(&out),
+                (1.15..=2.75).contains(&out),
                 "exit {out} (approach {speed}, {inc} rad)"
             );
         }
@@ -187,7 +190,7 @@ fn sling_window_over_approach_speed_phase_and_latency() {
             for delay in 0..2 {
                 let out = sling_phase(speed, 0.002 + g as f32 * 0.00037, delay);
                 assert!(
-                    (1.5..=4.0).contains(&out),
+                    (1.15..=2.75).contains(&out),
                     "exit {out} (approach {speed}, gap {g}, delay {delay})"
                 );
                 lo = min_f32(lo, out);
@@ -197,3 +200,146 @@ fn sling_window_over_approach_speed_phase_and_latency() {
     }
     println!("sling exit over 0.2–3 m/s, 6 phases, coil 0–1 ticks late: {lo:.3}..{hi:.3} m/s");
 }
+
+fn pop() -> MechSpec {
+    MechSpec::new(MechKind::Bumper, Vec3::ZERO)
+        .with_coil(COIL)
+        .with_switch(SwitchId(RING))
+}
+
+#[test]
+fn a_single_stroke_reaches_both_balls_but_not_a_late_arrival() {
+    let mut t = Table::new(&[pop()], world(&[]), 0.0);
+    let d = 0.030 + radius(STEEL);
+    let left = t.ball(-d, 0., Vec3::ZERO);
+    let right = t.ball(d, 0., Vec3::ZERO);
+    let late = t.ball(0., d + 0.012, -Vec3::Y);
+    t.mechs.fire_coil(COIL, 20);
+    t.tick();
+    assert!(t.get(right).velocity.x > 1.0 && t.get(left).velocity.x < -1.0);
+    let mut contact = false;
+    for _ in 0..16 {
+        t.tick();
+        assert!(t.mechs.coil_on(COIL));
+        contact |= t.closed(RING);
+    }
+    assert!(contact, "a late ball should reach the actual ring");
+    assert!(
+        (0.0..1.0).contains(&t.get(late).velocity.y),
+        "passive rebound"
+    );
+}
+
+#[test]
+fn pulse_and_held_bumper_have_the_same_return_as_a_single_impulse() {
+    // Four mm of free travel, as in a tight rebound against a post. A
+    // stroke drives the ball out, the wall returns it during the pulse.
+    let path = |ms, hold| {
+        let wall = (v(0.066, 0., 0.), v(0.005, 0.1, 0.05), 1);
+        let mut t = Table::new(&[pop()], world(&[wall]), 0.);
+        let h = t.ball(0.030 + radius(STEEL), 0., Vec3::ZERO);
+        t.mechs.fire_coil(COIL, ms);
+        if hold {
+            t.mechs.hold_coil(COIL, true);
+        }
+        let mut samples = Vec::new();
+        for tick in 0..40 {
+            if tick == 5 && ms > 1 {
+                t.mechs.fire_coil(COIL, 20);
+            }
+            t.tick();
+            samples.push((t.get(h).position, t.get(h).velocity, t.closed(RING)));
+        }
+        samples
+    };
+    let impulse = path(1, false);
+    assert!(impulse[0].1.x > 1.0);
+    // Steel on wood returns at e = 0.25, with minor rolling losses.
+    assert!(
+        impulse
+            .iter()
+            .any(|s| (s.1.x / impulse[0].1.x + 0.25).abs() < 0.01)
+    );
+    assert!(impulse[1..].iter().any(|s| s.2), "ball returns to ring");
+    for hold in [false, true] {
+        for (i, (sample, expected)) in path(20, hold).iter().zip(&impulse).enumerate() {
+            assert_eq!(
+                sample,
+                expected,
+                "powered again at tick {}, held={hold}",
+                i + 1
+            );
+        }
+    }
+}
+
+#[test]
+fn held_empty_stroke_cannot_kick_until_released_and_rearmed() {
+    let mut t = Table::new(&[pop()], world(&[]), 0.);
+    t.mechs.hold_coil(COIL, true);
+    t.tick();
+    let h = t.ball(0.030 + radius(STEEL), 0., Vec3::ZERO);
+    t.mechs.fire_coil(COIL, 20);
+    t.tick();
+    assert!(t.get(h).velocity.length() < 0.01);
+    assert!(t.closed(RING));
+    t.mechs.hold_coil(COIL, false);
+    t.tick();
+    t.mechs.fire_coil(COIL, 20);
+    t.tick();
+    assert!(t.get(h).velocity.x > 1.0);
+}
+
+#[test]
+fn a_fast_glance_keeps_its_tangential_speed_and_can_outrun_the_ring() {
+    let run = |pulse| {
+        let mut t = Table::new(&[pop()], world(&[]), 0.);
+        let h = t.ball(0.030 + radius(STEEL), 0., v(3., 5., 0.));
+        t.mechs.fire_coil(COIL, pulse);
+        t.tick();
+        t.get(h).velocity
+    };
+    let fast = run(20);
+    assert!(fast.y > 4.99);
+    assert_eq!(
+        fast,
+        run(0),
+        "no impulse or speed limiter beyond the stroke"
+    );
+}
+
+#[test]
+fn calibrated_strokes_match_slow_reversals_and_preserve_authored_power() {
+    // Compare travel over the observed interval, rather than instantaneous
+    // velocity at the point of contact. See #499 in DECISIONS for the
+    // frame measurements, camera scale and endpoint uncertainty.
+    let travel = |approach: f32, stroke: Option<f32>, ticks: u16| {
+        let mut spec = pop();
+        spec.params.kick_speed_m_s = stroke;
+        let mut t = Table::new(&[spec], world(&[]), 0.);
+        let h = t.ball(0.030 + radius(STEEL) + 0.0002, 0., -Vec3::X * approach);
+        t.tick();
+        assert!(t.closed(RING));
+        let x = t.get(h).position.x;
+        t.mechs.fire_coil(COIL, 20);
+        for _ in 0..ticks {
+            t.tick();
+        }
+        (t.get(h).position.x - x) / (DT * f32::from(ticks))
+    };
+    let standard = travel(0.7, None, 100);
+    let electromechanical = travel(0.45, Some(0.85), 67);
+    let aftermarket = travel(0.7, Some(1.7), 100);
+    println!("mean outward m/s: default {standard}, EM {electromechanical}, custom {aftermarket}");
+    assert!((0.96..=1.92).contains(&standard));
+    assert!((0.56..=1.42).contains(&electromechanical));
+    assert!(electromechanical < standard);
+    assert!(aftermarket > 2.25, "no clipping of explicit ring speed");
+    for i in 2..=30 {
+        let exit = travel(i as f32 * 0.1, Some(0.85), 6);
+        assert!((0.75..=2.25).contains(&exit), "EM exit {exit}");
+    }
+}
+
+#[path = "mech_bumper/sling.rs"]
+mod sling;

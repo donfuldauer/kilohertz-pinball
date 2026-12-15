@@ -268,3 +268,75 @@ proptest! {
         }
     }
 }
+
+/// SPEC §4, KP-206. Two simultaneous captures must release on their
+/// respective coil ticks, with the same scatter in either firing order.
+#[test]
+fn kp206_independent_ejects_replay_at_the_selected_ticks() {
+    let run = |release: [usize; 2]| {
+        let p = v(0.2, 0.2, 0.);
+        let mut t = Table::new(&[vuk(Vec3::ZERO, 1, None), vuk(p, 2, None)], world(&[]), 0.);
+        t.mechs.set_scatter_seed(77);
+        let balls = [t.ball(0., 0., Vec3::ZERO), t.ball(p.x, p.y, Vec3::ZERO)];
+        let mut exits = [None; 2];
+        for tick in 0..12 {
+            for (i, &release_tick) in release.iter().enumerate() {
+                if tick == release_tick {
+                    t.mechs.fire_coil(CoilId(i as u16 + 1), 1);
+                }
+            }
+            t.tick();
+            for (i, &release_tick) in release.iter().enumerate() {
+                let id = i as u16 + 1;
+                assert_eq!(t.closed(id), tick < release_tick);
+                assert_eq!(
+                    t.mechs.vuk_ball(i),
+                    (tick < release_tick).then_some(balls[i])
+                );
+                let opened = (SwitchId(id), pin_core::SwitchEdge::Opened);
+                assert_eq!(t.mechs.edges().contains(&opened), tick == release_tick);
+                if tick == release_tick {
+                    let ball = t.get(balls[i]);
+                    assert!(ball.velocity.z > 0.);
+                    exits[i] = Some((
+                        ball.position.to_array().map(f32::to_bits),
+                        ball.velocity.to_array().map(f32::to_bits),
+                    ));
+                }
+            }
+        }
+        exits
+    };
+    let reference = run([2, 8]);
+    assert!(reference.iter().all(Option::is_some));
+    assert_eq!(reference, run([2, 8]));
+    assert_eq!(reference, run([8, 2]));
+    assert_eq!(reference, run([2, 2]));
+    assert_eq!(run([2, 12]), [reference[0], None]);
+}
+
+#[test]
+fn scale_controls_all_three_variations_without_changing_their_sequence() {
+    let series = |scale| {
+        let mut spec = vuk(Vec3::ZERO, 1, None);
+        spec.params.scatter_scale = scale;
+        let mut t = Table::new(&[spec], world(&[]), 0.);
+        t.mechs.set_scatter_seed(42);
+        (0..8)
+            .map(|_| eject_once(&mut t, 0, Vec3::ZERO, 1))
+            .collect::<Vec<_>>()
+    };
+    let original = ejects(Some(42), 8, None);
+    assert_eq!(series(Some(1.)), original);
+    let fixed = series(Some(0.));
+    assert!(fixed.windows(2).all(|p| p[0] == p[1]));
+    let (x, angle, gain) = decompose(&fixed[0]);
+    assert!(x.abs() < SLACK_M && angle.abs() < 0.001 && (gain - 1.).abs() < SLACK_M_S);
+    for (half, full) in series(Some(0.5)).iter().zip(&original) {
+        let (hx, ha, hg) = decompose(half);
+        let (x, a, g) = decompose(full);
+        assert!((hx - x * 0.5).abs() < SLACK_M);
+        assert!((ha - a * 0.5).abs() < 0.001);
+        assert!((hg - (1. + g) * 0.5).abs() < SLACK_M_S);
+    }
+}

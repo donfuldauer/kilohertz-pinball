@@ -864,16 +864,39 @@ mod debug_frame_gpu {
 /// cannot address the clustered tables. Keep the actual display resolution.
 #[test]
 fn req_web_013_downlevel_limits_preserve_resolution() {
-    for storage in [0, 1, 2] {
+    for storage in [0, 1, 2, 3, 4, 8] {
         let mut adapter = wgpu::Limits::downlevel_defaults();
         adapter.max_storage_buffers_per_shader_stage = storage;
+        adapter.max_storage_buffers_in_vertex_stage = storage;
+        adapter.max_storage_buffers_in_fragment_stage = storage;
         adapter.max_texture_dimension_2d = 8192;
         let request = device_request(wgpu::Features::empty(), &adapter, wgpu::Features::empty());
-        let base = if storage < 2 {
-            wgpu::Limits::downlevel_webgl2_defaults()
-        } else {
-            wgpu::Limits::downlevel_defaults()
-        };
-        assert_eq!(request.limits, base.using_resolution(adapter));
+        let requested = request.limits.max_storage_buffers_per_shader_stage;
+        assert!(requested <= storage);
+        assert!(request.limits.check_limits(&adapter));
+        assert_eq!(requested >= 2, storage >= 2);
+        assert_eq!(request.limits.max_texture_dimension_2d, 8192);
+    }
+}
+
+#[cfg(feature = "gpu-tests")]
+#[test]
+fn cancelling_readback_releases_pending_and_completed_maps() {
+    let Some(ctx) = shared_context_for_tests("cancel_readback") else {
+        return;
+    };
+    let device = ctx.device();
+    let buf = filled_map_buffer(device, ctx.queue(), 64);
+    for wait in [false, true, true] {
+        buf.map_async(wgpu::MapMode::Read, .., |_| {});
+        {
+            let _guard = ReadMapping(&buf);
+            if wait {
+                wait_for_device(device, READBACK_WAIT_TIMEOUT).unwrap();
+                assert!(buffer_is_mapped(&buf));
+            }
+        }
+        wait_for_device(device, READBACK_WAIT_TIMEOUT).unwrap();
+        assert!(!buffer_is_mapped(&buf));
     }
 }

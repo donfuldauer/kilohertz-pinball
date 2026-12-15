@@ -390,6 +390,55 @@ fn req_web_005_hex_numerals_are_correctly_rounded() {
     assert!(bad.is_empty(), "{bad:#?}");
 }
 
+/// REQ-WEB-005, #493. Each hex place shifts the leading one by four
+/// bits. Check both directions of cancellation on native and wasm32.
+#[test]
+fn req_web_005_hex_exponents_cancel_long_mantissas() {
+    let l = lua();
+    let check = |s: String, want: f64| {
+        let label = &s[s.len().saturating_sub(20)..];
+        // KHZ caps the runtime tonumber scan at 200 bytes. The source
+        // lexer still uses the shared reader on the full numeral.
+        let literal = eval(&l, &format!("({s})"));
+        assert_eq!(float_bits(&literal, label), want.to_bits(), "...{label}");
+        if s.len() <= 200 {
+            assert_eq!(float_bits(&tonumber(&l, &s), label), want.to_bits());
+        }
+        l.gc_collect().unwrap();
+    };
+    let zeros = "0".repeat(25_000);
+    let overflow = format!("0x0.{zeros}1p1000080");
+    assert!(matches!(tonumber(&l, &overflow), Value::Nil));
+    check(overflow, f64::INFINITY);
+    check(format!("-0x1{zeros}0p-1000080"), -0.0);
+    let digits = "9".repeat(195);
+    check(format!("0x1p+{digits}"), f64::INFINITY);
+    check(format!("0x1p-{digits}"), 0.0);
+    assert!(matches!(
+        tonumber(&l, &format!("0x1p{digits}x")),
+        Value::Nil
+    ));
+    let huge = "9".repeat(2_000);
+    check(format!("-0x0.{zeros}1p+{huge}"), f64::NEG_INFINITY);
+    check(format!("0x1{zeros}0p-{huge}"), 0.0);
+    check(format!("-0x0p{huge}"), -0.0);
+
+    // Beyond the old six-digit prefix, preserve exact cancellation and
+    // rounding at the normal, subnormal and overflow boundaries.
+    let zeros = "0".repeat(250_000);
+    for (power, want) in [
+        (-1075, 0.0),
+        (-1074, f64::from_bits(1)),
+        (-1022, f64::MIN_POSITIVE),
+        (0, 1.0),
+        (1023, f64::from_bits(0x7fe0_0000_0000_0000)),
+        (1024, f64::INFINITY),
+    ] {
+        check(format!("0x0.{zeros}1p+{}", 1_000_004 + power), want);
+        check(format!("-0x1{zeros}0p-{}", 1_000_004 - power), -want);
+    }
+}
+
 /// REQ-WEB-005, KHZ 30: invalid numerals give nil (Lua 5.4 rules); a hex
 /// numeral without `.` or `p` is an integer (wrapping), as in stock Lua.
 #[test]

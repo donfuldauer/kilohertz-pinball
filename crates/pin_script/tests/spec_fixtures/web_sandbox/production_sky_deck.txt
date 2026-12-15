@@ -1,5 +1,5 @@
 sky_deck load=Ok(()) callbacks=533 faults=0
-sky_deck #0 t=0 Init=ok q=6645bbd995466b9a rng=9e74b5f90063d179 mem=1179648 scores=[]
+sky_deck #0 t=0 Init=ok q=757d4a02bc01f702 rng=9e74b5f90063d179 mem=1179648 scores=[]
 sky_deck #1 t=1 Switch(118, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 sky_deck #2 t=1 Switch(16, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 sky_deck #3 t=1 Tick=ok q=b0f026bdabd255f8 rng=9e74b5f90063d179 mem=1179648 scores=[(0, 0)]
@@ -531,9 +531,9 @@ sky_deck #528 t=199 Tick=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 
 sky_deck #529 t=200 Switch(178, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 sky_deck #530 t=200 Switch(71, true)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
 sky_deck #531 t=200 Switch(20, false)=ok q=ea85384df5f9dd35 rng=9e74b5f90063d179 mem=1179648 scores=[]
-sky_deck #532 t=200 Tick=ok q=3ff07453b9a1a842 rng=9e74b5f90063d179 mem=1179648 scores=[]
+sky_deck #532 t=200 Tick=ok q=e35d9a732ed483d8 rng=9e74b5f90063d179 mem=1179648 scores=[]
 sky_deck record p=0 F=1
-sky_deck record p=1 F=3435
+sky_deck record p=1 F=3671
 sky_deck no_init record p=0 F=1
-sky_deck no_init record p=1 F=3224
-sky_deck no_init record p=532 F=3339
+sky_deck no_init record p=1 F=3266
+sky_deck no_init record p=532 F=3586

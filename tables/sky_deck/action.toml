@@ -1,0 +1,7 @@
+schema_version = 1
+color = "#c21b26"
+
+[led]
+lamp = "action_ready"
+color = "#ffd250"
+intensity = 2.0

@@ -330,3 +330,51 @@ acceptance of these requests.
 | CR-020 | c29e00c4 and baf5f9e7, measured flipper defaults and corresponding expectation |
 | CR-021 and CR-022 | a8369501, optional motor schema. ca30fb09 includes the public `MotorManifest::check()` validation wrapper and the physics and simulation consumers. |
 | CR-023 | d3bad1b6, signed deck pitch and window, with 579b2011 for direct Rust literals |
+
+### CR-024 — Same-side flipper staging
+
+- **Requested by** #499, cabinet input and table authors.
+- **Status** Open for combined integration in #500, e3e40e96 and 988a48b9.
+- **Kind** Breaking for Rust constructors and exhaustive patterns. Additive on disk.
+- **Items** `schema::table::FlipperStagingDef::ParallelLinked`, Appendix A.
+- **Change** Add `upper: bool` beside `input`. Omit false when writing and default to false when reading.
+- **Why** An elevated bat role can share the lower bat's button even on one collision layer.
+- **Affected crates** pin_core, pin_assets, pin_physics, pin_sim, pin_app and pin_web. Exercise both sides, dedicated controls and legacy links.
+- **Workaround meanwhile** Keep the prior dedicated inputs on main until the linked tables and consumers land together.
+
+### CR-025 — Pop and sling calibration
+
+- **Requested by** #499, physics calibration.
+- **Status** Open for combined integration in #500, 8d62ed8f and c9ccaa2e.
+- **Kind** Breaking for trajectories and replays. No schema change.
+- **Items** `physics_defaults.toml`, Appendix C.
+- **Change** Bumper kick speed 1.7 → 1.10 m/s and sling force 60 → 24 N. Replace the shared 1.5–4.0 m/s feel interval with 1.0–2.25 for pops and 1.15–2.75 for slings.
+- **Why** The two devices transfer energy differently. Check timed departures separately against tracked reversals.
+- **Affected crates** pin_core, pin_physics, pin_sim, pin_app and pin_web. Update deterministic traces together.
+- **Workaround meanwhile** Keep previous defaults and their replay expectations together on main.
+
+### CR-026 — Table contacts and tilt
+
+- **Requested by** #499, custom table physics.
+- **Status** Open for combined integration in #500, f744c0c7, 5f4e6fba and 75d294dd.
+- **Kind** Breaking for exhaustive Rust literals. Additive on disk.
+- **Items** `schema::table::TableManifest` and `schema::physics::PhysicsOverrides`, Appendix A.
+- **Change** Add `material_pairs: Vec<MaterialPair>` (empty by default) and optional f32 fields `tilt_bob_length_mm`, `tilt_bob_gap_mm`, `tilt_bob_damping_per_s` and `tilt_bob_restitution`. Resolve settings through `contact_defaults(&self) -> PhysicsDefaults`.
+- **Why** A table can change impact, sliding and nudge sensitivity independently. Check malformed pairs and compare matched drops and nudges.
+- **Affected crates** pin_core, pin_assets, pin_tablegen, pin_physics, pin_sim, pin_app and pin_web.
+- **Workaround meanwhile** Use global defaults until the loader and runtime merge together.
+
+### CR-027 — Spinner and lift adjustments
+
+- **Requested by** #499, mechanism authors.
+- **Status** Open for combined integration in #500, 4ad7196d and 75d294dd.
+- **Kind** Breaking for exhaustive Rust literals. Additive on disk.
+- **Items** `schema::table::{MechDef, MechParams}`, Appendix A.
+- **Change** Add `friction_rad_s2: Option<f32>` for spinners and `scatter_scale: Option<f32>` for vertical up-kickers. Absence preserves the prior behavior.
+- **Why** Authors need different spin decay and lift consistency for individual assemblies. Test both spinner directions and three scatter settings.
+- **Affected crates** pin_core, pin_assets, pin_physics and pin_sim.
+- **Workaround meanwhile** Keep the existing bearing and scatter defaults on main.
+
+The owner requested one follow-up PR for #499. As with CR-018 through CR-023,
+acceptance of these requests depends on the combined merge with their consumers.
+The request records were added during review, after implementation.

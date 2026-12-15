@@ -326,6 +326,9 @@ pub(super) fn rescale_viewports(
     out
 }
 
+/// Unscaled logical viewports and the window size they were authored for.
+pub type ViewportPlan = (ArrayVec<(SurfaceRole, Rect), 3>, (u32, u32));
+
 /// One window's surface as handed from the main thread to the render thread.
 pub struct SurfaceSource {
     /// Index of the window in `TopologyPlan::windows` (as in [`WindowEvent`]).
@@ -335,7 +338,10 @@ pub struct SurfaceSource {
     pub viewports: ArrayVec<(SurfaceRole, Rect), 3>,
     /// The surface (created with [`create_surface`]).
     pub surface: wgpu::Surface<'static>,
-    /// Logical window size (the plan's bounds).
+    /// Set to `None` for a fresh window. A recovered window keeps this
+    /// plan for subsequent resizes, avoiding accumulated rounding errors.
+    pub original_plan: Option<ViewportPlan>,
+    /// Current logical window size (the bounds of `viewports`).
     pub logical_size: (u32, u32),
     /// Drawable size in physical pixels.
     pub pixel_size: (u32, u32),
@@ -347,6 +353,16 @@ pub struct SurfaceSource {
 }
 
 impl SurfaceSource {
+    /// Track a logical resize while a dissolved set is awaiting recovery.
+    /// Only debug surfaces carry logical viewports scaled at resize time.
+    /// Table-view sources keep the authored plan and scale directly to pixels.
+    pub fn resize_recovered_viewports(&mut self, size: (u32, u32)) {
+        if let Some((planned, from)) = &self.original_plan {
+            self.logical_size = size;
+            self.viewports = rescale_viewports(planned, *from, size);
+        }
+    }
+
     /// The window's primary role (the playfield if no viewport is listed).
     pub fn role(&self) -> SurfaceRole {
         self.viewports
@@ -635,12 +651,17 @@ impl Presenter {
     /// handed back. `None` when the thread panicked (its surface was dropped
     /// while unwinding) or did not stop in time (it is detached and drops
     /// the surface itself, before its window guard).
-    fn stop_and_take_surface(&mut self) -> Option<wgpu::Surface<'static>> {
+    fn stop_and_take_surface(
+        &mut self,
+        timeout: std::time::Duration,
+    ) -> (Option<wgpu::Surface<'static>>, PresenterFrames) {
         self.tx = None;
-        if self.join(PRESENTER_JOIN_TIMEOUT) {
-            self.handback.take()
+        let finished = self.join(timeout);
+        let n = self.presented.load(Ordering::Acquire);
+        if finished {
+            (self.handback.take(), PresenterFrames::Complete(n))
         } else {
-            None
+            (None, PresenterFrames::Partial(n))
         }
     }
 
@@ -709,7 +730,7 @@ struct Slot {
     viewports: ArrayVec<(SurfaceRole, Rect), 3>,
     /// Viewports and logical size as planned; resizes rescale from these
     /// (not from the current rectangles, so rounding does not accumulate).
-    planned: (ArrayVec<(SurfaceRole, Rect), 3>, (u32, u32)),
+    planned: ViewportPlan,
     choice: PresentChoice,
     format: wgpu::TextureFormat,
     /// How display layers reach this surface's frames.
@@ -1148,7 +1169,9 @@ impl SurfaceSet {
             self.slots.push(Slot {
                 window: src.window,
                 role,
-                planned: (src.viewports.clone(), src.logical_size),
+                planned: src
+                    .original_plan
+                    .unwrap_or_else(|| (src.viewports.clone(), src.logical_size)),
                 viewports: src.viewports,
                 choice,
                 format: draw_format,
@@ -1185,9 +1208,8 @@ impl SurfaceSet {
     }
 
     /// [`into_sources`](Self::into_sources) that also reports, per
-    /// presenter thread, the frames it presented over its life (#313),
-    /// read once the thread was stopped, so a per-window present count
-    /// kept across a device-loss rebuild loses none of its frames.
+    /// presenter thread, its final frame count after joining (#313) or
+    /// a partial snapshot if the presenter had to be detached.
     pub fn dissolve(mut self) -> DissolvedSet {
         // No surface is released here: each goes into the recovery vector.
         // Close all the hand-offs before waiting on any presenter.
@@ -1201,6 +1223,7 @@ impl SurfaceSet {
             let Slot {
                 window,
                 role,
+                planned,
                 viewports,
                 logical_size,
                 pixel_size,
@@ -1216,13 +1239,14 @@ impl SurfaceSet {
                 // `p` drops (with any surface a late thread leaves in its
                 // hand-back slot) while `keep_alive` is still held.
                 Present::Thread(mut p) => {
-                    let surface = p.stop_and_take_surface();
-                    presenter_frames.push((role, p.presented.load(Ordering::Acquire)));
+                    let (surface, count) = p.stop_and_take_surface(PRESENTER_JOIN_TIMEOUT);
+                    presenter_frames.push((role, count));
                     surface
                 }
             };
             match surface {
                 Some(surface) => back.push(SurfaceSource {
+                    original_plan: Some(planned),
                     window,
                     viewports,
                     surface,
@@ -1642,6 +1666,15 @@ pub struct LostSurface {
     pub keep_alive: Option<WindowGuard>,
 }
 
+/// A presenter's frame counter at shutdown.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PresenterFrames {
+    /// The thread has terminated. Its lifetime count can be carried forward.
+    Complete(u64),
+    /// A detached thread may still finish a frame after this snapshot.
+    Partial(u64),
+}
+
 /// A dissolved [`SurfaceSet`] ([`SurfaceSet::dissolve`], #313): the
 /// surfaces handed back, the windows whose surface was lost, and the frames
 /// each presenter thread presented over its life.
@@ -1651,10 +1684,8 @@ pub struct DissolvedSet {
     pub sources: Vec<SurfaceSource>,
     /// Every window whose surface could not be handed back.
     pub lost: Vec<LostSurface>,
-    /// `(role, presented)` of every presenter thread, in source order:
-    /// the frames it presented, read after it was stopped (joined, or
-    /// detached after [`PRESENTER_JOIN_TIMEOUT`]).
-    pub presenter_frames: Vec<(SurfaceRole, u64)>,
+    /// Every presenter thread in source order, including timed-out ones.
+    pub presenter_frames: Vec<(SurfaceRole, PresenterFrames)>,
 }
 
 /// Why [`SurfaceSet::try_new`] failed: the error, every source handed
@@ -2281,19 +2312,25 @@ mod retire_tests {
         let (tx, rx) = sync_channel::<PresentJob>(1);
         let (finish, wait) = sync_channel(1);
         let (done, finished) = sync_channel(1);
+        let counter = Arc::new(AtomicU64::new(7));
+        let worker = counter.clone();
         let mut p = presenter(
             tx,
             std::thread::spawn(move || {
                 assert!(rx.recv().is_err());
                 wait.recv().unwrap();
+                worker.fetch_add(1, Ordering::Release);
                 done.send(()).unwrap();
             }),
         );
-        p.tx = None;
-        assert!(!p.join(std::time::Duration::ZERO));
+        p.presented = counter.clone();
+        let (surface, sample) = p.stop_and_take_surface(std::time::Duration::ZERO);
+        assert!(surface.is_none());
+        assert_eq!(sample, PresenterFrames::Partial(7));
         assert!(p.handle.is_none());
         drop(p);
         finish.send(()).unwrap();
         finished.recv().unwrap();
+        assert_eq!(counter.load(Ordering::Acquire), 8);
     }
 }

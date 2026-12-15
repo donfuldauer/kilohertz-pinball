@@ -8,6 +8,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 pub mod dof;
+pub mod mechanical_audio;
 #[cfg(not(target_arch = "wasm32"))]
 pub mod orchestrator;
 #[cfg(not(target_arch = "wasm32"))]

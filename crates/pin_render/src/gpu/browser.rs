@@ -140,6 +140,7 @@ pub async fn read_buffer_async(
     device: &wgpu::Device,
     buffer: &wgpu::Buffer,
 ) -> Result<Vec<u8>, GpuError> {
+    let window = web_sys::window().ok_or_else(|| GpuError::Readback("missing window".into()))?;
     let shared = Arc::new(Mutex::new(None));
     let notify = Arc::clone(&shared);
     buffer
@@ -147,7 +148,7 @@ pub async fn read_buffer_async(
         .map_async(wgpu::MapMode::Read, move |result| {
             *notify.lock().unwrap() = Some(result);
         });
-    let window = web_sys::window().ok_or_else(|| GpuError::Readback("missing window".into()))?;
+    let _mapping = super::ReadMapping(buffer);
     loop {
         device
             .poll(wgpu::PollType::Poll)
@@ -172,7 +173,6 @@ pub async fn read_buffer_async(
         .get_mapped_range()
         .map_err(|e| GpuError::Readback(e.to_string()))?
         .to_vec();
-    buffer.unmap();
     Ok(bytes)
 }
 

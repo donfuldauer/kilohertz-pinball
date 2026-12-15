@@ -568,7 +568,16 @@ fn check_preset(
                     Some(reason) => {
                         match reason {
                             Exempt::Identity => n_identity += 1,
-                            Exempt::Fast => n_fast += 1,
+                            Exempt::Fast => {
+                                n_fast += 1;
+                                // On these shipped replays even a rapid launch
+                                // after a handoff must stay smooth in Flipper Zone.
+                                if p == CameraPreset::FlipperZone && sh > SHIFT_LIMIT {
+                                    failures.push(format!(
+                                        "{name} aspect={aspect}: fast Flipper Zone shift {sh} (tick {tick})"
+                                    ));
+                                }
+                            }
                         }
                         run += 1;
                         max_run = max_run.max(run);
@@ -669,16 +678,9 @@ fn check_preset(
 /// 0 exempt frames on every view).
 const MAX_EXEMPT_GREYBOX: u32 = 0;
 
-/// Most exempt frames per preset and aspect on Apex Circuit: 3, the
-/// measured count of the views that see the most (Flipper Zone and Follow
-/// Wide at 16:9: the Identity re-targets at ticks 10626, 34501 and 54021;
-/// Follow Close sees one, 54021 at 16:9 and 40227 at 9:16; Flipper Zone
-/// and Follow Wide at 9:16 none) in the deterministic (R3) recording, with
-/// no margin. Tightened from 4 (one view seeing all four distinct
-/// re-targets) after the rig's per-tick budget (#456) and re-measured
-/// (DECISIONS.md "#118 KP-037 — Camera rig re-target absorbed from
-/// #456"). The Identity frames stay exempt where the hard guarantee wins:
-/// the new lowest ball is outside the previous camera's kept area.
+/// Keep the three-frame ceiling established by #456. The newer stream
+/// includes a handoff from a draining ball to a fast launch on the other
+/// side, which must also meet the Flipper Zone shift check above.
 const MAX_EXEMPT_APEX_CIRCUIT: u32 = 3;
 
 /// Most exempt frames per preset and aspect on Sky Deck: 0 (measured: 0
@@ -804,6 +806,35 @@ fn kept_edge_y(f: &MachineFrame, cam: &PbrCamera, x: f64, y0: f64) -> f64 {
 /// A resting ball at table point `(x, y)` (m).
 fn ball_at(x: f32, y: f32) -> BallState {
     moving_ball([x, y, 0.0135], [0.0; 3])
+}
+
+/// The Feature Lab left outlane at tick 39435 handed off to a ball in
+/// the opposite shooter lane at tick 39451. A fresh serve must already
+/// be visible in portrait before the spring starts to pan. Mirror the
+/// handoff so neither side gets special treatment.
+#[test]
+fn req_cam_005_portrait_outlane_to_opposite_serve() {
+    let f = MachineFrame::from_table(
+        ([0.0, 0.0], [0.584, 1.07]),
+        6.5,
+        &CabinetGeometry::default_preset().unwrap(),
+    );
+    for (drain, serve) in [(0.016, 0.562), (0.568, 0.022)] {
+        let mut rig = CameraRig::new(f, CameraPreset::FollowClose, 9.0 / 16.0);
+        for k in 0..=120u64 {
+            rig.update(k * 1000 / 60, &[ball_at(drain, 0.336)]);
+        }
+        let mut prev = rig.camera();
+        let point = [f64::from(serve), 0.158, 0.0135];
+        assert!(ndc_max(&f, &prev, point) <= BALL_GUARANTEE_NDC);
+        for k in 121..=180u64 {
+            rig.update(k * 1000 / 60, &[ball_at(serve, 0.158)]);
+            let cam = rig.camera();
+            assert!(ndc_max(&f, &cam, point) <= BALL_GUARANTEE_NDC);
+            assert!(frame_shift(&f, &prev, &cam) <= SHIFT_LIMIT);
+            prev = cam;
+        }
+    }
 }
 
 /// REQ-CAM-005 extreme case "a new lowest ball far away": the tracked ball

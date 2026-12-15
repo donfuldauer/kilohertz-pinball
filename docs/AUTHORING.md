@@ -1,5 +1,7 @@
 # Table authoring rules
 
+See [Choosing and tuning pinball parts](PARTS.md) for the hardware cross-reference, contact coefficients, tilt settings and per-device controls.
+
 ## `layout.toml` (input to `pin_tablegen`, PLAN.md Appendix A.3)
 
 Run `pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>`. The
@@ -192,6 +194,13 @@ is compiled; a module over any limit is a load error naming the limit.
 
 ## Bundles
 
+Build the table before packing it. Put `table.toml`, the rules and the generated
+assets at the archive root with their relative paths intact. Desktop can open
+the resulting directory or archive with `pin_app --table <path>`. On the web,
+choose **Load bundle** or drop a single ZIP archive (`.pinbundle` or `.zip`)
+of at most 32 MiB. Unpack a distribution archive first and select the table
+inside. The player does not need the build scripts.
+
 - **One zip, nothing around it.** A bundle zip must end with its end-of-central-
   directory record: trailing bytes after it are refused, and an archive with
   prepended data (a self-extractor) is not a bundle and is refused. The check
@@ -232,6 +241,132 @@ is compiled; a module over any limit is a load error naming the limit.
   as before.
   (DECISIONS.md "4.3 — Procedural table generator (`pin_tablegen::layout`)")
 
+## Tuning pop bumpers
+
+A bumper fires once when its coil energizes. Hold time keeps the ring down.
+An unpowered simulation step lets it rearm. A longer pulse cannot deliver
+additional blows to a ball that returns during that pulse.
+
+Set `kick_speed_m_s` on the bumper's `[[mechs]]` entry to choose the
+effective radial speed of its moving ring. The default is 1.10 m/s. Bell
+Garden uses 0.85 m/s for a softer kick. A ball approaching squarely at
+0.70 m/s with restitution 0.60 leaves at about 1.51 m/s on the default
+ring and 1.11 m/s on Bell Garden. A glancing shot retains its sideways
+velocity, so it can leave faster. Adjust the coil setting against several
+recorded shots, including slow entries and returns from adjacent bumpers.
+
+## Spinner drag and vertical up-kicker accuracy
+
+Set these optional fields on the individual `[[mechs]]` entry.
+
+- For `kind = "spinner"`, try `friction_rad_s2 = 25.0` to model freer
+  bearings. The default is 60 rad/s². A finite nonnegative value sets
+  the constant deceleration opposing either direction of rotation.
+  The separate `damping_per_s` term removes speed in proportion to
+  angular velocity. To isolate bearing drag, set damping to zero and
+  measure the speed loss as the blade passes its hanging position.
+- For `kind = "vuk"`, try `scatter_scale = 0.5` to halve the variation
+  in lateral exit position, horizontal aim and launch speed. Use a finite
+  value from 0 (repeatable exit) to 1 (default). At full scale the limits
+  are 3 mm sideways, 4° either way and ±4% speed. Lateral variation is
+  also limited to a quarter of the cup radius before scaling. Each release
+  consumes the same three seeded draws even at zero. Check several
+  releases for clearance and unintended loops, especially at zero.
+
+Existing TOML files need no edits. Rust callers constructing `MechDef`
+or `MechParams` with full literals can use `None` for both fields to
+retain the stock settings.
+
+## Tuning slingshots and bumpers independently
+
+Edit the existing `[[mechs]]` blocks in the table source. Keep each
+device's own position, coil and switch names. These example values give
+one soft ring and one standard slingshot. The files use millimetres for
+dimensions, grams for moving mass and degrees from +X for the face normal.
+
+```toml
+[[mechs]]
+id = "north_pop"
+kind = "bumper"
+position = [190.0, 720.0, 0.0]
+coil = "north_pop_coil"
+switch = "north_skirt"
+radius = 30.0
+height = 32.0
+kick_speed_m_s = 0.85
+kick_reach = 8.0
+
+[[mechs]]
+id = "left_sling"
+kind = "sling"
+position = [100.0, 290.0, 0.0]
+angle_deg = 35.0
+coil = "left_sling_coil"
+switch = "left_rubber"
+length = 100.0
+height = 25.0
+thickness = 10.0
+mass_g = 60.0
+force_n = 24.0
+stroke = 12.0
+spring_k_n_m = 200.0
+```
+
+For a new device, declare matching coil and switch IDs and fire its coil
+from your switch rule. Omit individual settings to inherit defaults.
+The ring's reach is the extra distance beyond contact where a stroke can
+still catch the ball. A sling senses pressure on the front rubber while
+at rest. Its return spring resets the arm for the next shot. Aim the face
+toward play. A mirrored right sling in this example would use 145 degrees.
+
+Start by varying only `force_n` on one sling. Try 16 N for a softer
+response or 40 N for a stronger one. Increasing moving mass slows the
+start of travel. Longer travel gives the arm more distance to accelerate.
+A stronger spring opposes extension and speeds the return. Check short
+and glancing hits as well as full-face hits. Set pulse timing separately
+in the rules. Holding a coil past the end of travel cannot add another
+stroke. Rebuild and reload the bundle after changing the table.
+
+### Comparing a design with real hardware
+
+The [Williams Taxi manual](https://www.ipdb.org/files/2505/Williams_1988_Taxi_Manual.pdf#page=32)
+lists AE-23-800 for all three jet bumpers and AE-26-1500 for the two
+slings (printed page 29, solenoids 17–21). Stern's
+[Godzilla Pro manual](https://wp.sternpinball.com/wp-content/uploads/2022/05/Godzilla_Pro_web.pdf#page=12)
+lists 48 V 26-1200 coils for both slings and the pop. Its
+[Deadpool Pro manual](https://wp.sternpinball.com/wp-content/uploads/2018/09/Deadpool_Pro_web.pdf#page=12)
+lists 26-1200 for the two slings and side pops, and 24-940 for the bottom
+pop. The driver tables identify hardware. They give no ball exit speed.
+Linkage geometry, current, stroke, rubber and the incoming ball all matter.
+
+Mission Pinball Framework's [pop](https://missionpinball.org/latest/mechs/pop_bumpers/)
+and [sling](https://missionpinball.org/latest/mechs/slingshots/) examples
+use 23 ms and 15 ms respectively and recommend tuning power and duration
+per machine. These examples are starting points. Our effective ring speed
+and slider force are gameplay parameters. Compare ball travel over the
+same time interval using the calibration notes in
+[bumper observations](bumper-observations.tsv) and
+[sling observations](sling-observations.tsv).
+
+## Linking an upper flipper
+
+To fire two bats with one side button, keep the lower bat's normal
+`DedicatedButton` binding and give the upper bat its own coil and end-of-stroke
+switch. In the upper bat's `[[flippers]]` entry, use the same cabinet input.
+
+```toml
+staging = { type = "ParallelLinked", input = "left_flipper", upper = true }
+```
+
+Apex Circuit uses this arrangement on the left. Sky Deck uses
+`right_flipper` on the right. Both bats respond on press and release.
+The `upper` flag identifies the upper stage for calibration and table
+metadata even when both bats are on the same surface. Collision layers
+still describe physical surfaces. Existing linked entries can omit the
+flag. An upper input or a nonzero layer still implies an upper stage.
+For independent buttons, keep `DedicatedButton` with `left_upper` or
+`right_upper`, as on the Grey Box diagnostic.
+
 ## Geometry
 
 - **Rolling surfaces are single colliders or triangle meshes.** Never build a
@@ -249,6 +384,103 @@ is compiled; a module over any limit is a load error naming the limit.
   off -Z) use a fixed frame instead of the shortest-rotation one. Use exactly -Z
   rather than a nearly -Z normal.
   (DECISIONS.md "Orchestrator — 2.6 review B1 is a 2.3 defect; fixed under 2.6")
+
+## Higher-resolution playfield prints
+
+The illustrated reference tables build `art/playfield.png` at up to 2 pixels/mm,
+with a 2048-pixel maximum side. The standard 514 × 1070 mm print is 984 × 2048
+pixels and Feature Lab's 584 × 1070 mm print is 1118 × 2048. Rebuild the kit to
+update its matching `assets.toml` digest. The image ID, mesh UVs, physical
+dimensions and switch positions stay the same.
+
+To use this in a new table, choose a `[theme]` motif of `circuit`, `dots`,
+`atomic`, `penny_fair`, `bell_garden`, `solar_relay`, `night_post` or
+`deep_current`. Add `--print-density high` to your usual `pin_assetgen`
+command with `--layout` and `--table`, or to `pin_tablegen build` for the
+combined backbox builder. For example, run the following from a table's
+source directory, directing generated assets to a separate output directory.
+
+```sh
+pin_assetgen --title "My Table" --layout layout.toml --table table.toml \
+  --print-density high --out ../generated-kit
+```
+
+Rust callers can use `pin_assetgen::generate_kit_for_layout_hd` and
+`pin_tablegen::backbox::build_from_hd`. Omit the option or use
+`--print-density standard` for the default 1 pixel/mm grid, capped at
+2048 pixels. Generic motifs retain this grid. Keep hand-painted assets in
+your source directory when regenerating a kit.
+
+## Action button
+
+The switch and the light are independent. Keep the ordinary action switch
+for input. To keep the original press lighting, omit `action.toml`. For an
+opaque red cap that never lights, put just these two lines in `action.toml`
+next to `table.toml` and copy the file into the root of the finished bundle.
+
+```toml
+schema_version = 1
+color = "#c21b26"
+```
+
+To add a built-in amber LED, append this section to the same file.
+
+```toml
+[led]
+lamp = "action_ready"
+color = "#ffd250"
+intensity = 2.0
+```
+
+Both colors are sRGB. The cap retains its base color with the lamp off.
+The renderer multiplies the lamp level (0 to 1) by the intensity for the
+emitted light. Use 0.0 to disable emission. Pressing the cap still moves it.
+
+Use an existing table lamp ID or declare a separate output in `table.toml`.
+Sky Deck uses the following unpositioned insert to avoid adding a light
+on the playfield. Choose an unused number on your table.
+
+```toml
+[[lamps]]
+id = "action_ready"
+number = 55
+kind = "insert"
+response = "led"
+color = "#ffd250"
+```
+
+Call a helper like this from your rules on each tick, including attract and
+game over. Pass the current simulation tick and your own state flags.
+The equivalent Wasm rules write the same levels to the same lamp.
+
+```lua
+local function show_action(tick, playing, bridge_available, overdrive_ready)
+  local level = 0
+  if playing and overdrive_ready then
+    level = (tick // 200) % 2 == 0 and 1.0 or 0.25
+  elseif playing and bridge_available then
+    level = 0.6
+  end
+  pinball.set_lamp(pinball.lamp.action_ready, level)
+end
+```
+
+In Sky Deck the pulsing cue takes priority over the steady bridge cue.
+Clear both flags when neither action is available. Returning to zero
+prevents a stale invitation after the player spends the opportunity.
+
+Native and browser table validation require UTF-8, at most 4096 bytes,
+version 1 and exactly six hexadecimal digits after each `#`. All fields
+in each supplied section are required. Unknown fields fail validation.
+Use a nonblank lamp ID of at most 128 UTF-8 bytes matching a declared lamp
+with a snapshot slot. Use a finite intensity from 0.0 through 8.0.
+For an `action.toml` lamp error, check the ID in the packaged table,
+including case. Rebuild recordings after changing the bundle.
+
+This finish applies to the generated cap, including custom positions.
+A custom `cabinet.glb` keeps its own materials. A period model that omits
+the control stays unchanged. In either case a supplied finish has no
+effect and the app warns about it.
 
 ## Front apron cards
 
@@ -281,10 +513,40 @@ Changes to its price or scoring text have no effect on game rules.
 Draw upright from the player's perspective, top row toward the backbox.
 Use a 5:2 landscape image, for example 1000 × 400 pixels, with contrasting
 ink and a small margin on all sides. The classic kit generates 261 × 100
-pixels. Standard tables show 150 × 60 mm cards between 41 and 101 mm from
+pixels by default. For the nine stock title and motif pairs,
+`--print-density high` renders both cards at four times the native
+dimensions (1044 × 400 in the classic kit). This applies to stock layouts
+257–512 pixels wide and 100 pixels tall at native size. Custom titles
+retain the generic card layout. The stock cards use Ubuntu Light from
+`epaint_default_fonts`, © Canonical Ltd., under the
+[Ubuntu Font Licence 1.0](../crates/pin_web/www/Ubuntu-Font-Licence.txt).
+Only the printed pixels are part of a table kit.
+
+Standard tables show 150 × 60 mm cards between 41 and 101 mm from
 the front edge, at a height of 44 mm, inclined with the playfield. Leave
 the area behind the lower flippers clear. Small floors shrink the mounts
 proportionally. The assembly has no physics or switch geometry.
+
+### Clearance at the flipper pivots
+
+For a custom table, leave room for the bat, rubber and guide trim throughout
+the full stroke. Check the resting and raised bat from the side as well as
+from the player’s position. Keep the guide face aligned with its collider
+where the ball can touch it.
+
+Several stock layouts extend a drain divider to the centre of the flipper
+shaft. When loading those layouts, the renderer ends each visible divider
+17 or 20.4 mm short of the pivot and caps its height at 32 mm. On Sky Deck
+it trims 3.5 mm from the lower end of the right inlane guide. These cuts
+leave the bat free to rotate. The collider continues into the heel where
+a rolling 27 mm ball cannot reach the guide face. The renderer retains the
+original contact line and fits the steel edge to the shorter face.
+
+This fitting applies to the generated plain wall meshes at the stock
+pivots on Grey Box, Apex Circuit, Feature Lab, Sky Deck, Bell Garden,
+Solar Relay, Night Post and Deep Current. Use your own table ID when
+adapting a stock layout. The engine does not automatically calculate
+new clearances for custom bat profiles or guides.
 
 ## Sound and video scenes
 
@@ -353,6 +615,20 @@ movie. Use `--no-score` for full-bleed video or edit the scene to add an inset c
 A positive `duration_ms` returns to the score view at expiry or wraps if `repeat = true`.
 Zero duration keeps the scene until replaced. Changing a scene does not change the physical
 panel chosen in `backglass.toml`.
+
+### Check the timing in play
+
+For a worked example, open [Sky Deck’s Night Overdrive scene](../tables/sky_deck/display/scene_night_overdrive.toml).
+Its clock starts when the rules show the scene. The mode clip and `sfx_mode`
+start together. At 360 ms the score appears and `sfx_pass` starts on a second
+track. At 1460 ms `sfx_award` uses the first track. Check these offsets only
+while this scene remains active. Compare the requested cues with the first
+presented frame and the audio output. Note the frame and audio buffer intervals.
+
+For your own scene, try an early interruption and a retrigger. Confirm that
+the expected tracks stop or persist, the new scene starts at zero and the
+live score stays current. Pause midway and resume. On the web, also hide and
+restore the tab. Finally switch tables and listen for any leftover audio.
 
 ### Hardware behavior
 
@@ -552,9 +828,19 @@ to layer 1, allowing clearance over the entire bat sweep and ball path.
 
 Use a gated passage into a `[[layer_transitions]]` zone. Place the zone inside
 the gate so a ball rolling across the window cannot change floors. Hand off GI
-and objective lamps at the descent switch. A lower `vuk` with `exit_layer = 0`
-and an `exit_offset` reaching above the window returns the captured ball when
-its coil pulses. Restore the upper lights on return. Check from player and side
-views that the ball clears the gate, drops onto the lower floor, responds to
-both bats and returns through the lift. Track the same ball handle through
-each transfer and verify simultaneous upper and lower shots remain isolated.
+and objective lamps at the descent switch.
+
+For a visible powered return, use a vertical up-kicker (`vuk`) on a nonzero
+layer. Place the cup more than its capture radius below the main surface.
+Set `exit_layer = 0`, both horizontal components of `exit_offset` to zero
+and `eject_speed_m_s` to a positive value. The cup height plus the vertical
+offset must be above zero. For example, [Deep Current’s lift](../tables/generations/deep_current/table.toml)
+starts at −132.4 mm and uses `exit_offset = [0.0, 0.0, 150.0]`, placing the
+exit at +17.6 mm. Keep the vertical path clear and restore the upper lights
+on return.
+
+Use [Deep Current’s input sequence](../tables/generations/deep_current/README.md)
+as a starting point. Watch the gate, descent, lower flippers, cup and powered
+rise from the player and side views. Track the same ball handle through each
+transfer. Repeat with the gate closed and verify that the ball stays on top.
+Simultaneous shots on opposite sides of the sealed window must remain isolated.

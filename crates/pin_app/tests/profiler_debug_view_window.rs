@@ -66,6 +66,7 @@ fn source(
     let mut viewports = ArrayVec::new();
     viewports.push((role, Rect::new(0, 0, lw, lh)));
     SurfaceSource {
+        original_plan: None,
         window: index,
         viewports,
         // SAFETY: the keeper owns the windows until the end of the test,

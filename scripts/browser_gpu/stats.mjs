@@ -18,7 +18,7 @@ export function controls() {
   press('start', 10, 30);
   for (let t = 1600; t < 55000; t += 2500) press('launch', t, 30);
   const keys = ['left_flipper', 'right_flipper', 'left_upper', 'right_upper', 'action'];
-  for (let t = 0; t < 55000; t += 319) {
+  for (let t = 0; t < 55000; t += 305) {
     keys.forEach((key, index) => press(key, t + 39 * (index + 1), 38));
   }
   return events.sort((a, b) => a[2] - b[2]);

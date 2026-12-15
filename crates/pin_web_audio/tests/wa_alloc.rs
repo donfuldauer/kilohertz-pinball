@@ -117,3 +117,22 @@ fn scene_channels_never_allocate_in_live_audio() {
     });
     assert_eq!(n, 0);
 }
+
+/// REQ-WEB-022. No allocation when physical impacts, rolling updates and
+/// invalid records share the worklet's fixed command staging area.
+#[test]
+fn mechanical_batches_do_not_allocate_when_the_ring_overflows() {
+    let mut mixer = WebMixer::new(48_000, 128, 8, 1).unwrap();
+    for (i, record) in mixer.cmd_buffer()[..1024].chunks_exact_mut(4).enumerate() {
+        record.copy_from_slice(&[(i % 8) as u8, 128, 220, 0]);
+    }
+    let ((dropped, rejected), allocations) = count(|| {
+        for _ in 0..64 {
+            mixer.submit_mechanics(1024);
+            mixer.render(128).unwrap();
+        }
+        (mixer.dropped(), mixer.rejected())
+    });
+    assert_eq!(allocations, 0);
+    assert!(dropped > 0 && rejected > 0);
+}

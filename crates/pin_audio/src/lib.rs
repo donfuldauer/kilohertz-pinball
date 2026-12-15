@@ -7,6 +7,7 @@
 //!   callout ducking, WAV/Vorbis decoding and an SDL3 output stream (the
 //!   output stream only with the default cargo feature `sdl`).
 
+pub mod mechanics;
 pub mod mixer;
 pub mod scene;
 pub mod ssf;

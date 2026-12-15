@@ -334,11 +334,17 @@ impl ShadowResources {
         &self.spheres[..self.sphere_count]
     }
 
-    /// Stores the first [`MAX_SHADOW_SPHERES`] of `spheres`.
+    /// Stores the first valid [`MAX_SHADOW_SPHERES`] of `spheres`.
     pub(crate) fn set_spheres(&mut self, spheres: &[ShadowSphere]) {
-        let n = spheres.len().min(MAX_SHADOW_SPHERES);
-        self.spheres[..n].copy_from_slice(&spheres[..n]);
-        self.sphere_count = n;
+        self.sphere_count = 0;
+        for s in spheres
+            .iter()
+            .filter(|s| s.is_valid())
+            .take(MAX_SHADOW_SPHERES)
+        {
+            self.spheres[self.sphere_count] = *s;
+            self.sphere_count += 1;
+        }
     }
 }
 

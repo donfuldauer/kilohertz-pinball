@@ -125,6 +125,10 @@ fn ns(dt: f32) -> u64 {
 }
 
 impl Motor {
+    pub(super) fn owns_switch(&self, id: SwitchId) -> bool {
+        matches!(&self.rotor, Rotor::Tower { switches, .. } if switches.contains(&id))
+    }
+
     pub fn on(&self) -> bool {
         self.held || self.pulse_ns > 0
     }

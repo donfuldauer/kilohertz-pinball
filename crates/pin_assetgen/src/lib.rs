@@ -420,6 +420,7 @@ fn render(
     p: &Planned,
     layout: Option<LayoutSource<'_>>,
     cabinet: &CabinetSource,
+    high: bool,
 ) -> std::io::Result<Vec<u8>> {
     let rate = sounds::KIT_SAMPLE_RATE;
     let wav = |s: Option<Vec<f32>>| s.and_then(|s| sounds::encode_wav(&s, rate));
@@ -440,11 +441,18 @@ fn render(
         Source::BackglassLogoMask => backglass(art::ColorType::Gray, art::translite_logo_mask),
         Source::Playfield => art::playfield(meta).to_png(),
         Source::PlayfieldLayout => {
-            layout.and_then(|(l, t)| art::playfield_from_layout(meta, l, t).to_png())
+            let draw = if high {
+                art::playfield_from_layout_hd
+            } else {
+                art::playfield_from_layout
+            };
+            layout.and_then(|(l, t)| draw(meta, l, t).to_png())
         }
         Source::Insert(text) => art::insert_label(meta, text).to_png(),
-        Source::Cabinet(id) => art::cabinet_art(meta, &cabinet.theme, &cabinet.cabinet, id)
-            .and_then(|img| img.to_png()),
+        Source::Cabinet(id) => {
+            art::cabinet::cabinet_print(meta, &cabinet.theme, &cabinet.cabinet, id, high)
+                .and_then(|img| img.to_png())
+        }
     };
     bytes.ok_or_else(|| invalid(&p.id))
 }
@@ -453,7 +461,7 @@ fn render(
 /// kit files are overwritten, other files are left alone), writes
 /// `<out_dir>/assets.toml` and returns the manifest.
 pub fn generate_kit(meta: &TableMeta, out_dir: &Path) -> std::io::Result<KitManifest> {
-    write_kit(meta, out_dir, None)
+    write_kit(meta, out_dir, None, false)
 }
 
 /// [`generate_kit`] for a table with a layout: the same files, ids, paths
@@ -472,7 +480,29 @@ pub fn generate_kit_for_layout(
     table: &pin_core::schema::table::TableManifest,
     out_dir: &Path,
 ) -> std::io::Result<KitManifest> {
-    let kit = write_kit(meta, out_dir, Some((layout, table)))?;
+    generate_layout(meta, layout, table, out_dir, false)
+}
+
+/// Like [`generate_kit_for_layout`] with the illustrated playfield drawn at
+/// [`art::playfield_from_layout_hd`] density. Stock apron cards also render
+/// at four times their native dimensions. Asset IDs are unchanged.
+pub fn generate_kit_for_layout_hd(
+    meta: &TableMeta,
+    layout: &pin_core::schema::LayoutManifest,
+    table: &pin_core::schema::table::TableManifest,
+    out_dir: &Path,
+) -> std::io::Result<KitManifest> {
+    generate_layout(meta, layout, table, out_dir, true)
+}
+
+fn generate_layout(
+    meta: &TableMeta,
+    layout: &pin_core::schema::LayoutManifest,
+    table: &pin_core::schema::table::TableManifest,
+    out_dir: &Path,
+    high: bool,
+) -> std::io::Result<KitManifest> {
+    let kit = write_kit(meta, out_dir, Some((layout, table)), high)?;
     media::write_scene_media(table, out_dir)?;
     Ok(kit)
 }
@@ -481,6 +511,7 @@ fn write_kit(
     meta: &TableMeta,
     out_dir: &Path,
     layout: Option<LayoutSource<'_>>,
+    high: bool,
 ) -> std::io::Result<KitManifest> {
     let cabinet = cabinet_source(meta, layout.map(|(_, t)| t))?;
     std::fs::create_dir_all(out_dir)?;
@@ -489,7 +520,7 @@ fn write_kit(
         if layout.is_some() && matches!(p.source, Source::Playfield) {
             p.source = Source::PlayfieldLayout;
         }
-        let bytes = render(meta, &p, layout, &cabinet)?;
+        let bytes = render(meta, &p, layout, &cabinet, high)?;
         let mut target = out_dir.to_path_buf();
         for part in p.path.split('/') {
             target.push(part);

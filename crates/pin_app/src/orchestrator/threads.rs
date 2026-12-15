@@ -62,8 +62,8 @@ use pin_core::{FrameStateSnapshot, InputEvent, SimStep, TripleBuffer, TripleRead
 use pin_input::haptics::HapticsConsumer;
 use pin_render::debug::{Camera, DebugLine, DebugLines, snapshot_lines};
 use pin_render::gpu::{
-    DissolvedSet, GpuContext, GpuOptions, LostSurface, SurfaceOptions, SurfaceSet, SurfaceSource,
-    recreate_surface, wait_for_device, wgpu,
+    DissolvedSet, GpuContext, GpuOptions, LostSurface, PresenterFrames, SurfaceOptions, SurfaceSet,
+    SurfaceSource, recreate_surface, wait_for_device, wgpu,
 };
 use pin_render::topology::{SurfaceRole, WindowEvent, WindowEventKind};
 use std::sync::OnceLock;
@@ -1438,8 +1438,12 @@ fn debug_set_recovery(set: SurfaceSet) -> SurfaceRecovery {
         presenter_frames,
     } = set.dissolve();
     let mut presenter_presented = [0u64; 3];
-    for (role, n) in presenter_frames {
-        presenter_presented[role_index(role)] += n;
+    for (role, sample) in presenter_frames {
+        // Timed-out presenters are unrecovered below. Their counts may
+        // still change, so never bank a partial snapshot as a final total.
+        if let PresenterFrames::Complete(n) = sample {
+            presenter_presented[role_index(role)] += n;
+        }
     }
     SurfaceRecovery {
         sources,
@@ -1521,6 +1525,7 @@ fn recreate_sources(
     let (sources, lost, note) = recreate_each(sources, |src| {
         let role = src.role();
         let SurfaceSource {
+            original_plan,
             window,
             viewports,
             surface,
@@ -1534,6 +1539,7 @@ fn recreate_sources(
         // DX12 / Vulkan (`SurfaceRecreation::due`).
         match unsafe { recreate_surface(instance, surface) } {
             Ok(surface) => Ok(SurfaceSource {
+                original_plan,
                 window,
                 viewports,
                 surface,

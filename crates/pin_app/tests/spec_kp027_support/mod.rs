@@ -28,7 +28,7 @@ pub mod geom;
 pub mod gpu;
 pub mod scene;
 
-use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::layout::parse_layout;
 use pin_tablegen::{generate_with_art, write_bundle};
@@ -102,7 +102,7 @@ fn parse_hex(c: &str) -> [u8; 3] {
 }
 
 /// Builds the bundle of `t` into `out_dir`, as `tables/<name>/build.sh`
-/// does: Feature Lab through `pin_tablegen::backbox::build_from` (the
+/// does: Feature Lab through `pin_tablegen::backbox::build_from_hd` (the
 /// `pin_tablegen build` command); the others through `generate_with_art`
 /// and `write_bundle`, the rules, backglass, layout, glass and display
 /// scenes copied (and `rules.wasm` when committed), then the placeholder
@@ -110,7 +110,7 @@ fn parse_hex(c: &str) -> [u8; 3] {
 pub fn build_bundle(t: Shipped, out_dir: &Path) {
     let src = t.src();
     if t == Shipped::FeatureLab {
-        pin_tablegen::backbox::build_from(&src, out_dir)
+        pin_tablegen::backbox::build_from_hd(&src, out_dir)
             .unwrap_or_else(|e| panic!("feature_lab build: {e}"));
         return;
     }
@@ -143,7 +143,7 @@ pub fn build_bundle(t: Shipped, out_dir: &Path) {
         palette: base.meta.palette.iter().map(|c| parse_hex(c)).collect(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir (tests never share one).

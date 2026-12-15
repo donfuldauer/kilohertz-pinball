@@ -6,7 +6,7 @@
 
 pub mod flow;
 
-use pin_assetgen::{TableMeta, generate_kit_for_layout};
+use pin_assetgen::{TableMeta, generate_kit_for_layout_hd};
 use pin_core::schema::table::TableManifest;
 use pin_sim::Simulation;
 use pin_tablegen::layout::parse_layout;
@@ -51,7 +51,7 @@ pub const COPIED: [&str; 5] = [
 /// `tables/apex_circuit/build.sh` does): `pin_tablegen` generates
 /// `playfield.glb` and the merged `table.toml`, the rules, backglass,
 /// layout, glass, cabinet and display scenes are copied, and the placeholder
-/// kit (`pin_assetgen::generate_kit_for_layout`, the table's `[theme]` title
+/// kit (`pin_assetgen::generate_kit_for_layout_hd`, the table's `[theme]` title
 /// and palette, as `build.sh` passes them) adds the sounds, fonts and art.
 pub fn build_apex_bundle(out_dir: &Path) {
     let src = apex_src();
@@ -74,7 +74,7 @@ pub fn build_apex_bundle(out_dir: &Path) {
         palette: theme.palette.clone(),
         seed: 0,
     };
-    generate_kit_for_layout(&meta, &layout, &base, out_dir).expect("placeholder kit");
+    generate_kit_for_layout_hd(&meta, &layout, &base, out_dir).expect("placeholder kit");
 }
 
 /// A fresh scratch directory under the target dir (tests never share one).

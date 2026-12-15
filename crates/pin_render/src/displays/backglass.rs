@@ -1,6 +1,8 @@
 //! Backglass: layered translite art with lamp-driven masks and flashers.
 
-use super::quad::{Blend, QuadDraw, QuadInstance, QuadRenderer, WHITE, render_offscreen};
+#[cfg(not(target_arch = "wasm32"))]
+use super::quad::render_offscreen;
+use super::quad::{Blend, QuadDraw, QuadInstance, QuadRenderer, WHITE};
 use super::routing::fit_aspect;
 use super::{DisplayError, RgbaImage};
 use crate::gpu::{GpuContext, GpuError};
@@ -286,6 +288,7 @@ impl BackglassRenderer {
 
 /// Renders `desc` with `lamps` filling a `width × height` image
 /// (`Rgba8Unorm`, viewport = whole image) and reads it back.
+#[cfg(not(target_arch = "wasm32"))]
 pub fn render_backglass_to_image(
     ctx: &GpuContext,
     desc: &BackglassDesc,

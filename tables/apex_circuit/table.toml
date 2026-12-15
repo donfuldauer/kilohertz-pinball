@@ -549,7 +549,7 @@ rest_angle_deg = -35.0
 sweep_angle_deg = 50.0
 eos_angle_fraction = 0.92
 shape = { type = "StraightCapsule", length = 55.0, base_radius = 9.0, tip_radius = 5.5 }
-staging = { type = "DedicatedButton", input = "left_upper" }
+staging = { type = "ParallelLinked", input = "left_flipper", upper = true }
 
 # --- Wireform ramp and layer transitions -------------------------------------
 

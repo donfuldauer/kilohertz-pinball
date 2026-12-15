@@ -134,8 +134,9 @@ fn c2_flippers() {
     );
     assert_eq!(
         u.staging,
-        FlipperStagingDef::DedicatedButton {
-            input: CabinetInput::RightUpper
+        FlipperStagingDef::ParallelLinked {
+            input: CabinetInput::RightFlipper,
+            upper: true,
         }
     );
     // Runtime configs agree, and the lower pair is staged lower.
@@ -144,6 +145,8 @@ fn c2_flippers() {
         assert_eq!(t.flippers[i].collision_layer, f.collision_layer);
         if f.id.starts_with("lower_") {
             assert_eq!(t.flipper_stages[i], FlipperStageHint::Lower, "{}", f.id);
+        } else {
+            assert_eq!(t.flipper_stages[i], FlipperStageHint::Upper, "{}", f.id);
         }
     }
 }

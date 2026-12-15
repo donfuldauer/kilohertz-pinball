@@ -54,6 +54,8 @@ struct Frustum {
     /// symmetric grid exactly `tan(fov_y/2)·aspect` and `tan(fov_y/2)`).
     kx: f32,
     ky: f32,
+    // Keep the original f32 multiplication order for symmetric cameras.
+    aspect: Option<f32>,
     near: f32,
     far: f32,
 }
@@ -71,6 +73,7 @@ impl Frustum {
             sy: 0.0,
             kx: tan_half_y * aspect,
             ky: tan_half_y,
+            aspect: Some(aspect),
             near,
             far,
         }
@@ -94,6 +97,7 @@ impl Frustum {
             sy,
             kx,
             ky,
+            aspect: None,
             near,
             far,
         })
@@ -282,8 +286,19 @@ impl ClusterGrid {
         if !(depth >= f.near && depth <= f.far) {
             return None;
         }
-        let ndc_x = p[0] / (depth * f.kx) - f.sx;
-        let ndc_y = p[1] / (depth * f.ky) - f.sy;
+        let half_height = depth * f.ky;
+        let half_width = f.aspect.map_or(depth * f.kx, |aspect| half_height * aspect);
+        let project = |v: f32, extent: f32, scale: f32, shift: f32| {
+            if extent.is_finite() && extent > 0.0 {
+                v / extent - shift
+            } else {
+                // Finite projection terms can still overflow their product
+                // with depth. Re-evaluate the projection in wider precision.
+                (f64::from(v) * f64::from(scale) / f64::from(depth) - f64::from(shift)) as f32
+            }
+        };
+        let ndc_x = project(p[0], half_width, f.a, f.sx);
+        let ndc_y = project(p[1], half_height, f.b, f.sy);
         if !(ndc_x.abs() <= 1.0 && ndc_y.abs() <= 1.0) {
             return None;
         }
@@ -440,6 +455,31 @@ pub fn assign_lights(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn review497_lookup_handles_overflow_in_horizontal_extent() {
+        let mut proj = perspective(1., 1., 8., 9.);
+        proj[0][0] = f32::MIN_POSITIVE;
+        proj[2][0] = 0.125;
+        let grid = ClusterGrid::from_projection([8, 1, 1], &proj, 8., 9.);
+        // Projected x is 2/8 - 1/8, at the middle of column four.
+        assert_eq!(
+            grid.cluster_of([f32::from_bits(0x7f00_0000), 0., -8.]),
+            Some(4)
+        );
+    }
+
+    #[test]
+    fn review497_symmetric_lookup_keeps_old_product_order() {
+        let grid = ClusterGrid::new([16, 1, 1], 0.9, 1.5, 0.05, 20.);
+        let x = f32::from_bits(0x3ec2_c48a);
+        let old = x / ((2.1 * (0.9f32 / 2.).tan()) * 1.5);
+        assert_eq!(
+            grid.cluster_of([x, 0., -2.1]),
+            Some(((old + 1.) * 8.) as usize)
+        );
+    }
+
     use super::*;
     use crate::pbr::math::look_at;
 

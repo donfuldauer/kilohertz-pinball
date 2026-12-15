@@ -17,7 +17,7 @@ mkdir -p "$1"
 out=$(CDPATH='' cd -- "$1" && pwd)
 cargo run -q -p pin_tablegen -- "$src/layout.toml" --table "$src/table.toml" --out "$out" --playfield-art
 mkdir -p "$out/display"
-cp "$src/rules.lua" "$src/backglass.toml" "$src/layout.toml" "$src/glass.toml" "$src/cabinet.toml" "$out/"
+cp "$src/rules.lua" "$src/backglass.toml" "$src/layout.toml" "$src/glass.toml" "$src/cabinet.toml" "$src/action.toml" "$out/"
 cp "$src"/display/*.toml "$out/display/"
 # The Wasm port of the rules (Subphase 6.3) rides along unconditionally when
 # it is committed; table.toml still selects rules.lua. The bundle stays
@@ -27,6 +27,6 @@ if [ -f "$src/rules.wasm" ]; then
 else
   rm -f "$out/rules.wasm"
 fi
-cargo run -q -p pin_assetgen -- --title "Sky Deck" --palette "#091532,#203973,#58e7ff,#ae8cff,#ffcc66" --out "$out" --layout "$src/layout.toml" --table "$src/table.toml"
+cargo run -q -p pin_assetgen -- --title "Sky Deck" --palette "#091532,#203973,#58e7ff,#ae8cff,#ffcc66" --out "$out" --layout "$src/layout.toml" --table "$src/table.toml" --print-density high
 cargo run -q -p pin_tablegen -- validate "$out"
 echo "sky_deck bundle: $out"

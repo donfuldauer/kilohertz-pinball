@@ -43,6 +43,8 @@ struct Slot {
     next: Option<Sample>,
     #[cfg(not(target_arch = "wasm32"))]
     pending: Option<Request>,
+    #[cfg(all(test, not(target_arch = "wasm32")))]
+    pause: Option<WorkerPause>,
 }
 
 type Slots = Arc<Mutex<[Slot; SLOTS]>>;
@@ -70,7 +72,7 @@ impl Cache {
                 .spawn(move || {
                     while rx.recv().is_ok() {
                         for i in 0..SLOTS {
-                            let request = worker.lock().expect("video slots")[i].pending.take();
+                            let request = worker.lock().expect("video slots")[i].pending.clone();
                             if let Some(request) = request {
                                 decode_pair(&worker, i, request, &generation);
                             }
@@ -100,6 +102,12 @@ impl Cache {
             .as_ref()
             .filter(|s| s.request.matches(&request))
         {
+            // Returning to the displayed frame cancels both queued and
+            // in-flight seeks. Their results must never evict this hit.
+            #[cfg(not(target_arch = "wasm32"))]
+            {
+                state.pending = None;
+            }
             return hit.frame.clone();
         }
         #[cfg(target_arch = "wasm32")]
@@ -136,23 +144,31 @@ fn decode_pair(slots: &Slots, slot: usize, request: Request, revision: &AtomicU3
     {
         let mut guard = slots.lock().expect("video slots");
         let state = &mut guard[slot];
-        if state
-            .current
-            .as_ref()
-            .is_some_and(|s| s.request.matches(&request))
-        {
-            return;
-        }
-        if state
+        let ready = state
             .next
             .as_ref()
-            .is_some_and(|s| s.request.matches(&request))
-        {
+            .is_some_and(|s| s.request.matches(&request));
+        if ready {
+            // The request may have changed since the worker woke up.
+            if !state.wants(&request) {
+                return;
+            }
             state.current = state.next.take();
+            state.pending = None;
         } else {
+            #[cfg(test)]
+            let pause = state.pause.take();
             drop(guard);
+            #[cfg(test)]
+            let _completion = pause.map(WorkerPause::wait);
             let sample = request.decode();
-            slots.lock().expect("video slots")[slot].current = Some(sample);
+            let mut guard = slots.lock().expect("video slots");
+            let state = &mut guard[slot];
+            if !state.wants(&sample.request) {
+                return;
+            }
+            state.current = Some(sample);
+            state.pending = None;
         }
     }
     revision.fetch_add(1, std::sync::atomic::Ordering::Release);
@@ -160,5 +176,53 @@ fn decode_pair(slots: &Slots, slot: usize, request: Request, revision: &AtomicU3
         let sample = next.decode();
         slots.lock().expect("video slots")[slot].next = Some(sample);
         revision.fetch_add(1, std::sync::atomic::Ordering::Release);
+    }
+}
+
+#[cfg(not(target_arch = "wasm32"))]
+impl Slot {
+    fn wants(&self, request: &Request) -> bool {
+        self.pending.as_ref().is_some_and(|r| r.matches(request))
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+use std::sync::mpsc::{self, Receiver, Sender};
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+struct WorkerPause {
+    started: Sender<()>,
+    resume: Receiver<()>,
+    finished: Sender<()>,
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl WorkerPause {
+    fn wait(self) -> Sender<()> {
+        self.started.send(()).unwrap();
+        let _ = self.resume.recv();
+        // Dropping the sender signals completion, including a stale result.
+        self.finished
+    }
+}
+
+#[cfg(all(test, not(target_arch = "wasm32")))]
+impl Cache {
+    /// Pause a cold miss after the worker picks it up but before decoding.
+    pub(super) fn pause_miss(&self, slot: usize) -> impl FnOnce(&mut dyn FnMut()) {
+        let (started, ready) = mpsc::channel();
+        let (release, resume) = mpsc::channel();
+        let (finished, done) = mpsc::channel();
+        self.slots.lock().unwrap()[slot].pause = Some(WorkerPause {
+            started,
+            resume,
+            finished,
+        });
+        move |during| {
+            ready.recv().unwrap();
+            during();
+            release.send(()).unwrap();
+            assert!(done.recv().is_err());
+        }
     }
 }
