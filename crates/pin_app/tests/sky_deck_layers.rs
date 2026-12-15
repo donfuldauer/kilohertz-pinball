@@ -431,6 +431,37 @@ fn glancing_deck_drop_cannot_bridge_the_sling_guide() {
     });
 }
 
+/// Two balls entering the descending turn abreast, with slightly
+/// different speeds. A continuous tapered guide holds them indefinitely
+/// at y=766 mm. A 47 mm entry after the break traps them near y=706.
+#[test]
+fn simultaneous_orbits_can_split_before_the_inlane() {
+    on_big_stack(|| {
+        for (phase, vx, vy) in [
+            (0.0, 0.03, -0.65 + 0.12),
+            (0.005, -0.03, -0.65 + 0.12),
+            (0.015, 0.03, -0.65),
+        ] {
+            let mut s = load();
+            let left = launch_with_spin(
+                &mut s,
+                "standard_steel",
+                [0.406, 0.86, 0.0135],
+                [vx, -0.65, 0.0],
+                [0.65 / 0.0135, vx / 0.0135, 2.0],
+            );
+            let right = launch_with_spin(
+                &mut s,
+                "uv_globall",
+                [0.453, 0.86 + phase, 0.0135],
+                [vx, vy, 0.0],
+                [-vy / 0.0135, vx / 0.0135, 2.0],
+            );
+            assert_both_pass_the_sling(&mut s, [left, right]);
+        }
+    });
+}
+
 fn assert_both_pass_the_sling(s: &mut Simulation, balls: [pin_sim::BallHandle; 2]) {
     // Track each ball separately through the shoulder of the sling,
     // before either can disappear into the trough.

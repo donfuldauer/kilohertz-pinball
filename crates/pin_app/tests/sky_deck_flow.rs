@@ -312,6 +312,54 @@ fn forward_orbit_clears_the_newton_ball() {
     });
 }
 
+// Seed 1 Expert games 58 (t40050) and 92 (t60200) after the linked
+// controls and stock sling calibration. The fast orbit rebounds from
+// the upper right corner. The slow one just crests the return. Both
+// previously rolled over the VUK pocket and into the active right sling.
+#[test]
+fn forward_orbit_routes_corner_rebounds_and_slow_rollovers_to_the_bat() {
+    on_big_stack(|| {
+        for (position, velocity, spin) in [
+            (
+                [0.30114807, 1.0523584, 0.0135],
+                [1.7975293, -0.007927207, 0.0],
+                [-33.08504, 58.271008, 80.35245],
+            ),
+            (
+                [0.18144235, 1.0387015, 0.0135],
+                [0.24363123, -0.07672324, 0.0],
+                [5.6832027, 18.046757, 35.17754],
+            ),
+        ] {
+            let mut sim = Simulation::load(sky_deck_bundle(), Default::default()).unwrap();
+            let h = sim
+                .spawn_ball("standard_steel", position, velocity)
+                .unwrap();
+            let mut b = sim.ball(h).unwrap();
+            b.angular_velocity_rad_s = spin;
+            assert!(sim.set_ball_state(h, &b));
+            let mut lane = false;
+            let mut bat = false;
+            for _ in 0..4000 {
+                sim.advance(1);
+                let b = sim.ball(h).expect("orbit drained before the right bat");
+                assert_eq!(b.layer, 0);
+                let [x, y, _] = b.position_m;
+                if (0.32..0.64).contains(&y) {
+                    assert!(x > 0.405, "missed the orbit guide at {:?}", b.position_m);
+                }
+                lane |= (0.241..0.265).contains(&y) && (0.366..0.421).contains(&x);
+                if touches_flipper(&sim, ("lower_right", 76., 11., 6.5), b.position_m) {
+                    bat = true;
+                    break;
+                }
+            }
+            assert!(lane && bat, "failed return from {position:?}");
+            sky_deck_support::healthy(&sim);
+        }
+    });
+}
+
 // Exercise the full return without using the award switch to decide
 // which balls must reach the flipper. Includes a genuine pass underneath
 // the ramp, three weak approaches and shots reaching or crossing the wire.
