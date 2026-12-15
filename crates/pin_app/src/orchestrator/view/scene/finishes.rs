@@ -88,7 +88,7 @@ impl Finishes {
         }
         period::trim(m, &mut self.remaining_lips, narrow);
         m.material.base_color = [1.; 4];
-        m.material.metallic = 0.68;
+        m.material.metallic = 0.72;
         m.material.roughness = 0.38;
         m.material.clearcoat = 0.12;
         self.bind(m, images, Print::Guard);
