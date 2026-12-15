@@ -281,12 +281,41 @@ fn mirror(m0: i32, n: i32, edge: f32) -> i32 {
     return clamp(m, 0, n - 1);
 }
 
+// On Metal keep the common interior free of mirror arithmetic. With
+// n = ceil(edge), round(2 * edge) >= 2*n - 2. Both reflection rules
+// therefore leave [0, n-2] unchanged. Keep the original fractional-edge
+// handling for the last texel, even when all taps are in range.
+fn interior(center: vec2<i32>, size: vec2<i32>, lo: i32, hi: i32) -> bool {
+    return all(center >= vec2<i32>(lo)) && all(center + vec2<i32>(hi) < size - vec2<i32>(1));
+}
+
+// Preserve each multiply-add in row-major order, including across rows.
+fn down_row(acc: vec3<f32>, p: vec2<i32>, wy: f32) -> vec3<f32> {
+    let w = vec3<f32>(1.0, 5.0, 10.0) * (wy / 32.0);
+    var a = acc + w.x * textureLoad(tex_a, p + vec2<i32>(-2, 0), 0).rgb;
+    a = a + w.y * textureLoad(tex_a, p + vec2<i32>(-1, 0), 0).rgb;
+    a = a + w.z * textureLoad(tex_a, p, 0).rgb;
+    a = a + w.z * textureLoad(tex_a, p + vec2<i32>(1, 0), 0).rgb;
+    a = a + w.y * textureLoad(tex_a, p + vec2<i32>(2, 0), 0).rgb;
+    return a + w.x * textureLoad(tex_a, p + vec2<i32>(3, 0), 0).rgb;
+}
+
 // Downsample of tex_a into a ceil(size / 2) target.
 @fragment
 fn fs_down(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let src = vec2<i32>(textureDimensions(tex_a));
-    let edge = vec2<f32>(level_edge(src.x, post.image.x), level_edge(src.y, post.image.y));
     let i = vec2<i32>(floor(frag.xy));
+    let c = 2 * i;
+    if (METAL_BLOOM && interior(c, src, 2, 3)) {
+        var a = down_row(vec3<f32>(0.0), c + vec2<i32>(0, -2), 1.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, -1), 5.0 / 32.0);
+        a = down_row(a, c, 10.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, 1), 10.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, 2), 5.0 / 32.0);
+        a = down_row(a, c + vec2<i32>(0, 3), 1.0 / 32.0);
+        return vec4<f32>(a, 1.0);
+    }
+    let edge = vec2<f32>(level_edge(src.x, post.image.x), level_edge(src.y, post.image.y));
     var acc = vec3<f32>(0.0);
     for (var ky = -2; ky <= 3; ky = ky + 1) {
         let sy = mirror(2 * i.y + ky, src.y, edge.y);
@@ -299,11 +328,31 @@ fn fs_down(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     return vec4<f32>(acc, 1.0);
 }
 
+// 2*b6(parity - 2*offset) for offsets -1, 0 and 1.
+fn up_weights(p: i32) -> vec3<f32> {
+    let even = vec3<f32>(5.0, 10.0, 1.0) / 16.0;
+    return select(even, even.zyx, (p & 1) != 0);
+}
+
+fn up_row(acc: vec3<f32>, p: vec2<i32>, w: vec3<f32>) -> vec3<f32> {
+    var a = acc + w.x * textureLoad(tex_b, p + vec2<i32>(-1, 0), 0).rgb;
+    a = a + w.y * textureLoad(tex_b, p, 0).rgb;
+    return a + w.z * textureLoad(tex_b, p + vec2<i32>(1, 0), 0).rgb;
+}
+
 // Upsample of tex_b (the coarser level) at fine texel `p`: per axis, the
 // three coarse texels whose kernel reaches `p`, weight 2·b6 (a coarse
 // texel covers two fine ones).
 fn upsample_b(p: vec2<i32>) -> vec3<f32> {
     let coarse = vec2<i32>(textureDimensions(tex_b));
+    let c = p >> vec2<u32>(1u);
+    if (METAL_BLOOM && interior(c, coarse, 1, 1)) {
+        let x = up_weights(p.x);
+        let y = up_weights(p.y);
+        var a = up_row(vec3<f32>(0.0), c + vec2<i32>(0, -1), x * y.x);
+        a = up_row(a, c, x * y.y);
+        return up_row(a, c + vec2<i32>(0, 1), x * y.z);
+    }
     let fine = vec2<i32>(textureDimensions(tex_a));
     let edge = 0.5 * vec2<f32>(level_edge(fine.x, post.image.x), level_edge(fine.y, post.image.y));
     var acc = vec3<f32>(0.0);

@@ -380,6 +380,91 @@ fn bloom_is_energy_conserving_at_every_position_and_odd_size() {
     }
 }
 
+/// SPEC §5.2, REQ-VIS-005. Check individual halo pixels against the
+/// separable binomial impulse response (DECISIONS 5.2 B1/N1). A constant
+/// field or a total-energy test cannot detect a misplaced tap.
+#[test]
+fn bloom_impulses_match_two_level_kernel_near_high_edges() {
+    // Build a one-dimensional analysis filter and its doubled transpose
+    // on a mirrored lattice. Fold indices after selecting the six taps.
+    fn axis(n: usize, source: usize) -> [Vec<f64>; 2] {
+        fn filter(input: &[f64], size: usize, twice_edge: usize, up: bool) -> Vec<f64> {
+            let sample = |i: isize| {
+                let j = if i < 0 { -1 - i } else { i } as usize;
+                input[j.min(twice_edge - 1 - j)]
+            };
+            (0..size)
+                .map(|i| {
+                    let mut sum = 0.0;
+                    for (k, weight) in [1., 5., 10., 10., 5., 1.].into_iter().enumerate() {
+                        let offset = k as isize - 2;
+                        let p = i as isize;
+                        if !up {
+                            sum += weight * sample(2 * p + offset) / 32.0;
+                        } else if (p - offset) % 2 == 0 {
+                            sum += weight * sample((p - offset) / 2) / 16.0;
+                        }
+                    }
+                    sum
+                })
+                .collect()
+        }
+        let mut impulse = vec![0.; n];
+        impulse[source] = 1.;
+        let half = filter(&impulse, n.div_ceil(2), 2 * n, false);
+        let quarter = filter(&half, n.div_ceil(4), n, false);
+        // n = 4m or 4m−1. The quarter-level high edge rounds to
+        // the boundary m in both cases (nearest even half-texel).
+        let wide = filter(&quarter, half.len(), 2 * quarter.len(), true);
+        [filter(&half, n, n, true), filter(&wide, n, n, true)]
+    }
+
+    let Some(ctx) = ctx() else { return };
+    let cam = camera();
+    let frame = PostFrame {
+        camera: &cam,
+        balls: &[],
+    };
+    let mut cfg = PostConfig::neutral();
+    cfg.bloom = BloomConfig {
+        threshold: 0.0,
+        knee: 0.0,
+        firefly_clamp: 0.0,
+        intensity: 0.5,
+        radius: 0.5,
+        max_levels: 2,
+        ..BloomConfig::default()
+    };
+    for (w, h) in [(96, 64), (95, 63)] {
+        let mut c = chain(ctx, w, h, cfg);
+        for (x, y) in [(w - 9, h - 8), (w - 4, h - 3), (w - 1, h - 2)] {
+            let img = flat(
+                w,
+                h,
+                |i, j| if (i, j) == (x, y) { [16.; 3] } else { [0.; 3] },
+            );
+            let input = HdrInput::from_image(ctx, &img).unwrap();
+            let out = c.render_to_hdr(ctx, &input.view, &frame).unwrap();
+            assert_eq!(c.stats().bloom_levels, 2);
+            let [ax, bx] = axis(w as usize, x as usize);
+            let [ay, by] = axis(h as usize, y as usize);
+            for j in h - 14..h {
+                for i in w - 14..w {
+                    let direct = if (i, j) == (x, y) { 8.0 } else { 0.0 };
+                    let want = direct
+                        + 4.0 * (ax[i as usize] * ay[j as usize] + bx[i as usize] * by[j as usize]);
+                    let got = f64::from(out.at(i, j)[0]);
+                    // Half-float intermediates and subnormal flush.
+                    assert!(
+                        (got - want).abs() <= 0.005 * want + 0.0001,
+                        "{w}×{h} source ({x},{y}) at ({i},{j}) got {got}, expected {want}"
+                    );
+                }
+            }
+        }
+    }
+}
+
 fn rgb(p: [f32; 4]) -> [f32; 3] {
     [p[0], p[1], p[2]]
 }

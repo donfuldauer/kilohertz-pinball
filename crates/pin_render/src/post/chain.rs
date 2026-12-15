@@ -15,8 +15,23 @@ fn motion_tag(index: usize) -> f32 {
     -128.0 - index as f32
 }
 
-/// The post shader module.
-const POST_SOURCE: &str = include_str!("shaders/post.wgsl");
+// Keep the inventory directly translatable by naga without resolving overrides.
+const POST_SOURCE: &str = concat!(
+    "const METAL_BLOOM = false;\n",
+    include_str!("shaders/post.wgsl")
+);
+const METAL_POST_SOURCE: &str = concat!(
+    "const METAL_BLOOM = true;\n",
+    include_str!("shaders/post.wgsl")
+);
+
+fn post_source(macos: bool, backend: wgpu::Backend) -> &'static str {
+    if macos && backend == wgpu::Backend::Metal {
+        METAL_POST_SOURCE
+    } else {
+        POST_SOURCE
+    }
+}
 
 /// `(name, WGSL source)` of every 5.2 shader module, each complete on its
 /// own (for naga validation): the post chain and the probe remap.
@@ -407,7 +422,9 @@ impl PostChain {
         });
         let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("post_chain"),
-            source: wgpu::ShaderSource::Wgsl(POST_SOURCE.into()),
+            source: wgpu::ShaderSource::Wgsl(
+                post_source(cfg!(target_os = "macos"), ctx.adapter_info().backend).into(),
+            ),
         });
         let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("post"),
@@ -863,6 +880,56 @@ impl PostChain {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    // SPEC 5.2, REQ-VIS-005. The specialized variant is private to Metal.
+    #[test]
+    fn metal_bloom_shader_selection_and_validation() {
+        use naga::valid::{Capabilities, ValidationFlags, Validator};
+        use wgpu::Backend::{Metal, Vulkan};
+        assert_eq!(post_source(false, Metal), POST_SOURCE);
+        assert_eq!(post_source(true, Vulkan), POST_SOURCE);
+        let src = post_source(true, Metal);
+        assert_ne!(src, POST_SOURCE);
+        let module = naga::front::wgsl::parse_str(src)
+            .unwrap_or_else(|e| panic!("{}", e.emit_to_string(src)));
+        let info = Validator::new(ValidationFlags::all(), Capabilities::empty())
+            .validate(&module)
+            .unwrap();
+        naga::back::msl::write_string(&module, &info, &Default::default(), &Default::default())
+            .unwrap();
+    }
+
+    // SPEC 5.2. Check both kernel footprints against the mirror boundary,
+    // including deep levels where the final texel is almost wholly outside.
+    #[test]
+    fn bloom_interior_taps_and_weights() {
+        for full in (1_i32..=129).chain([1919, 1920, 4608, 16383, 65535]) {
+            let mut size = full;
+            let mut edge = full as f32;
+            while size > 1 {
+                let half = (size + 1) / 2;
+                for (n, extent, offsets) in [(size, edge, -2..=3), (half, edge * 0.5, -1..=1)] {
+                    let limit = (2.0 * extent).round_ties_even() as i32;
+                    for center in 0..n {
+                        if center + offsets.start() >= 0 && center + offsets.end() < n - 1 {
+                            for delta in offsets.clone() {
+                                let tap = center + delta;
+                                assert!(tap >= 0 && 2 * tap < limit);
+                            }
+                        }
+                    }
+                }
+                size = half;
+                edge *= 0.5;
+            }
+        }
+        let binomial = [1, 5, 10, 10, 5, 1];
+        for (parity, weights) in [(0, [10, 20, 2]), (1, [2, 20, 10])] {
+            for (delta, weight) in (-1..=1).zip(weights) {
+                assert_eq!(weight, 2 * binomial[(parity - 2 * delta + 2) as usize]);
+            }
+        }
+    }
 
     #[test]
     fn half_float_encoding_round_trips() {
