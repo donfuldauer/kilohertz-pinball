@@ -9,7 +9,7 @@
 //! `pin_tablegen validate <bundle>`: loads a bundle and checks that every
 //! declared ball fits its geometry (see `pin_tablegen::clearance`).
 
-mod cad;
+use pin_tablegen::interchange as cad;
 
 fn main() {
     let args: Vec<String> = std::env::args().skip(1).collect();

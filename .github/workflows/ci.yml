@@ -113,7 +113,7 @@ jobs:
                 # DOF bridge: its own tree.
                 case "$f" in
                   crates/pin_render/* | crates/pin_app/* | *.wgsl | .config/nextest.toml | \
-                  crates/pin_tablegen/* | crates/pin_assetgen/* | scripts/real_shots/* | tables/*) gpu=true ;;
+                  crates/pin_engine/* | crates/pin_tablegen/* | crates/pin_assetgen/* | scripts/real_shots/* | tables/*) gpu=true ;;
                 esac
                 case "$f" in
                   tools/dof_bridge/*) dof=true ;;
@@ -147,7 +147,7 @@ jobs:
           echo "code=$code gpu=$gpu dof=$dof aarch64=$aarch64 webaudio=$webaudio"
 
   # GPU-free crates (PLAN.md §2.3 rule 3): pin_core, pin_physics, pin_input,
-  # pin_script, pin_assets, pin_tablegen, pin_sim (+ pin_assetgen, a GPU-free tool).
+  # pin_script, pin_assets, pin_tablegen, pin_sim, pin_engine (+ pin_assetgen, a GPU-free tool).
   core-tests:
     name: core-tests (${{ matrix.target }})
     needs: changes
@@ -249,6 +249,10 @@ jobs:
         run: |
           df -h /
           du -sh target 2>/dev/null || echo "no target dir"
+
+      - name: Check standalone game and CAD engine
+        if: runner.os == 'Linux'
+        run: bash scripts/check_engine.sh
 
       - name: cargo clippy -D warnings (tests/spec_ci)
         if: runner.os == 'Linux'

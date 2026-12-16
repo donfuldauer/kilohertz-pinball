@@ -96,6 +96,8 @@ The core path (Lua, straight flippers, probes, UDP telemetry) never depends on a
 
 ### 2.1 Cargo Workspace
 
+`pin_engine` is the public Rust entry point for standalone virtual games and physical table CAD. A custom host must be able to generate and validate geometry, load a bundle, drive the 1 kHz simulation and consume its outputs without linking a reference application, renderer, UI toolkit or audio device layer. Geometry and clearance checks must also work with all rules runtimes disabled. Reusable behavior belongs in the engine libraries. The desktop (`pin_app`) and browser (`pin_web`, `pin_web_audio`) reference implementations own platform integration, clocks, device I/O and presentation. The platform thread models below apply to those hosts. See [Embedding](EMBEDDING.md).
+
 The workspace layout and crate map are in `docs/DEVELOPMENT.md`, "Workspace and crate map".
 
 ### 2.2 Thread Model (D6, D7, D19)

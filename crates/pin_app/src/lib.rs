@@ -1,4 +1,4 @@
-//! `pin_app`: Kilohertz Pinball application (library half).
+//! `pin_app`: Kilohertz Pinball desktop reference player (library half).
 //!
 //! The modules live in a library target so integration tests (SDL headless
 //! tests in `tests/`) can use them; `main.rs` is a thin binary on top

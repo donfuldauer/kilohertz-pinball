@@ -1,6 +1,6 @@
 [package]
 name = "pin_app"
-description = "Kilohertz Pinball application binary."
+description = "Kilohertz Pinball desktop reference player."
 version = "0.1.0"
 edition.workspace = true
 rust-version.workspace = true
@@ -24,11 +24,13 @@ libm.workspace = true
 # output stream: the audio sink is a null sink until the output is wired).
 # pin_audio moved here from [dev-dependencies] (3.5 DOF fixtures still use it).
 pin_tablegen = { path = "../pin_tablegen" }
+pin_engine = { path = "../pin_engine", default-features = false }
 pin_sim = { path = "../pin_sim", default-features = false }
 
 # Browser builds share the validated table, camera and scene renderer.
 # Native threads, script defaults, SDL and the filesystem UI stay native.
 [target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+pin_engine = { path = "../pin_engine" }
 pin_sim = { path = "../pin_sim" }
 pin_input = { path = "../pin_input" }
 sdl3.workspace = true

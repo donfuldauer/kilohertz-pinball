@@ -83,6 +83,7 @@ jobs:
             crates/pin_core/**
             crates/pin_physics/**
             crates/pin_input/**
+            crates/pin_engine/**
             crates/pin_sim/**
             crates/pin_script/**
             crates/pin_assets/**

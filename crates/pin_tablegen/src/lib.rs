@@ -15,6 +15,8 @@
 pub mod backbox;
 pub mod cabinet;
 pub mod clearance;
+#[path = "cad.rs"]
+pub mod interchange;
 pub mod layout;
 pub mod parts;
 

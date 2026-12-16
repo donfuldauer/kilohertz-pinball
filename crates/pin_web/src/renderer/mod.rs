@@ -1,16 +1,16 @@
 //! The canvas presents the same validated scene, display routes and cameras
 //! as the desktop app. Browser code owns scheduling, never a presenter thread.
-use pin_app::orchestrator::table::{DisplayCommand, validate_snapshot};
+use pin_app::orchestrator::table::DisplayCommand;
 use pin_app::orchestrator::view::{
     CameraPreset, CameraRig, MachineFrame, TableRenderOptions, TableRenderer, TableVisuals,
     filter_pip_routes, routes_for_window,
 };
 use pin_core::{FrameStateSnapshot, SceneId};
+use pin_engine::{BundleSnapshot, validate_snapshot};
 use pin_render::gpu::{CanvasSurface, take_deferred_scope_errors, wgpu};
 use pin_render::post::RenderQuality;
 use pin_render::topology::{Rect, SurfaceRole};
 use pin_render::ui::{OverlayFrame, OverlayPainter};
-use pin_sim::load::BundleSnapshot;
 use std::sync::{
     Arc,
     atomic::{AtomicBool, Ordering},

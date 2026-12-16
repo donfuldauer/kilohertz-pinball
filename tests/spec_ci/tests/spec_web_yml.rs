@@ -23,7 +23,7 @@ const WEB_JOBS: [&str; 7] = [
 ];
 
 /// The web path list of the brief (deliverable 1).
-const WEB_PATHS: [&str; 23] = [
+const WEB_PATHS: [&str; 24] = [
     "crates/pin_web/**",
     "crates/pin_web_audio/**",
     "crates/pin_audio/**",
@@ -37,6 +37,7 @@ const WEB_PATHS: [&str; 23] = [
     "crates/pin_core/**",
     "crates/pin_physics/**",
     "crates/pin_input/**",
+    "crates/pin_engine/**",
     "crates/pin_sim/**",
     "crates/pin_script/**",
     "crates/pin_assets/**",
@@ -905,6 +906,7 @@ fn check_changes_behaviour(text: &str) -> Check {
         "crates/pin_core/src/schema/table.rs",
         "crates/pin_physics/src/lib.rs",
         "crates/pin_input/src/lib.rs",
+        "crates/pin_engine/src/portable.rs",
         "crates/pin_sim/src/load/mod.rs",
         "crates/pin_script/src/lua.rs",
         "crates/pin_assets/src/lib.rs",

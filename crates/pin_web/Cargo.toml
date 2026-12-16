@@ -1,6 +1,6 @@
 [package]
 name = "pin_web"
-description = "The browser engine module (D43): bundle loader with the web limits, simulation with the Lua or wasmi rules backend, headless replay and the wasm32 exports."
+description = "The browser reference player (D43): bundle loader with the web limits, simulation with the Lua or wasmi rules backend, headless replay and the wasm32 exports."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
@@ -21,12 +21,13 @@ default = ["lua", "wasmi"]
 webgpu = ["lua", "wasmi", "dep:egui", "dep:epaint_default_fonts", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgpu", "dep:wasm-bindgen-futures"]
 webgl = ["lua", "wasmi", "dep:egui", "dep:epaint_default_fonts", "dep:pin_audio", "dep:pin_render", "dep:pin_app", "pin_render/webgl", "dep:wasm-bindgen-futures"]
 # The vendored Lua 5.4 (KHZ 1-38). On wasm32 it needs KHZ_WASI_SYSROOT (wasi-sdk 32).
-lua = ["pin_script/lua"]
+lua = ["pin_engine/lua"]
 # The wasmi rules backend running the load-time instrumented module (D10),
 # plus `wat` for `.wat` entries and the adversarial corpus.
-wasmi = ["pin_script/wasmi", "dep:wat"]
+wasmi = ["pin_engine/wasmi", "dep:wat"]
 
 [dependencies]
+pin_engine = { path = "../pin_engine", default-features = false }
 pin_core.workspace = true
 # No default features: no wasmtime, notify or native Lua backend in the web
 # engine; the rules backend is supplied through `load_from_vfs_with_script`.

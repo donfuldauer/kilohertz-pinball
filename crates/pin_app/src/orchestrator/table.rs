@@ -1,5 +1,5 @@
 //! Loading a table bundle into the engine (Subphase 6.0): the bundle is
-//! copied once into an immutable in-memory [`BundleSnapshot`]; manifest
+//! copied once into an immutable in-memory [`pin_engine::BundleSnapshot`]; manifest
 //! validation and the 2.8 clearance validator (every declared ball profile)
 //! run on that snapshot, and [`Simulation::load_snapshot`] builds the
 //! simulation from the same snapshot, so a bundle replaced on disk between
@@ -18,7 +18,7 @@ use super::trace::FlipperBindings;
 use super::view::TableVisuals;
 #[cfg(not(target_arch = "wasm32"))]
 use crate::ui::{TableEntry, scan_tables};
-use pin_assets::{GltfScene, LoadedTable, load_gltf, load_table};
+use pin_assets::{GltfScene, LoadedTable, load_gltf};
 #[cfg(not(target_arch = "wasm32"))]
 use pin_audio::mixer::{
     DecodeBudget, MixerConfig, SoundReceiver, SoundSender, SoundTrigger, StreamedTrack,
@@ -33,17 +33,16 @@ use pin_core::input::HapticsTelemetryEvent;
 use pin_core::schema::table::TableManifest;
 #[cfg(not(target_arch = "wasm32"))]
 use pin_core::{CoilId, FlipperId, FrameStateSnapshot, InputEvent, SimStep, SoundId};
+pub use pin_engine::{ActionCap, ActionLed, ValidatedTable, validate_snapshot};
+#[cfg(not(target_arch = "wasm32"))]
+use pin_engine::{SimConfig, Simulation};
+#[cfg(not(target_arch = "wasm32"))]
+pub use pin_engine::{load_checked, validate_table};
 #[cfg(not(target_arch = "wasm32"))]
 use pin_input::haptics::{
     DEFAULT_HAPTICS_RING_CAPACITY, HapticsConsumer, HapticsProducer, haptics_ring,
 };
 use pin_render::debug::DebugLine;
-use pin_sim::load::BundleSnapshot;
-#[cfg(not(target_arch = "wasm32"))]
-use pin_sim::{SimConfig, Simulation};
-use pin_tablegen::clearance::{
-    ClearanceError, load_backbox_colliders, validate_clearance_with_backbox,
-};
 #[cfg(not(target_arch = "wasm32"))]
 use std::cell::Cell;
 #[cfg(not(target_arch = "wasm32"))]
@@ -56,25 +55,6 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
 #[cfg(not(target_arch = "wasm32"))]
 use std::thread::JoinHandle;
-
-mod action;
-pub use action::{ActionCap, ActionLed};
-
-/// A bundle that passed [`validate_table`].
-pub struct ValidatedTable {
-    /// The validated manifests (SI).
-    pub table: LoadedTable,
-    /// Stock action-button appearance. None preserves legacy press lighting.
-    pub action: Option<ActionCap>,
-    /// The playfield glTF.
-    pub scene: GltfScene,
-    /// Non-fatal findings: manifest warnings (`file: path: message`), then
-    /// clearance warnings (feature, name, profile and the finding).
-    pub warnings: Vec<String>,
-    /// The in-memory copy of the bundle that was validated; build the
-    /// simulation from it ([`load_checked`]), never from the path again.
-    pub snapshot: BundleSnapshot,
-}
 
 /// The cabinet of a bundle as the renderer draws it (#114 KP-033,
 /// REQ-CAB-001, REQ-CAB-003, REQ-CAB-004): the resolved geometry and the
@@ -234,76 +214,6 @@ pub(crate) fn load_glb_bytes(name: &str, glb: &[u8]) -> Result<GltfScene, String
     load_gltf(&vfs, name).map_err(|e| e.to_string())
 }
 
-fn clearance_line(e: &ClearanceError) -> String {
-    format!(
-        "{} {} ({} ball): {}",
-        e.feature.label(),
-        e.name,
-        e.profile,
-        e.to_validation_error()
-    )
-}
-
-/// Copies `bundle` (folder, `.zip` or `.pinbundle`) into an immutable
-/// in-memory [`BundleSnapshot`] (each file read once) and validates that
-/// copy with [`validate_snapshot`].
-///
-/// # Errors
-/// A message naming the bundle and every problem: manifest errors as
-/// `file: path: message`, clearance errors as `<feature> <name> (<profile>
-/// ball): <file>: <path>: <message>`.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn validate_table(bundle: &Path) -> Result<ValidatedTable, String> {
-    let name = bundle.display().to_string();
-    let snapshot = BundleSnapshot::capture(bundle).map_err(|e| format!("table {name}: {e}"))?;
-    validate_snapshot(&name, snapshot)
-}
-
-/// Validates `snapshot` (named `name` in messages): its manifests
-/// (`pin_assets::load_table`), the playfield glTF and the 2.8 clearance
-/// validator (`pin_tablegen::clearance`) for every declared ball profile.
-/// Everything is read from the snapshot.
-///
-/// # Errors
-/// As [`validate_table`].
-pub fn validate_snapshot(name: &str, snapshot: BundleSnapshot) -> Result<ValidatedTable, String> {
-    let vfs = snapshot.vfs();
-    let table = load_table(vfs).map_err(|e| format!("table {name}: {e}"))?;
-    let action = action::load(vfs, &table.ids).map_err(|e| format!("table {name}: {e}"))?;
-    let scene = load_gltf(vfs, &table.manifest.meta.playfield_mesh)
-        .map_err(|e| format!("table {name}: {e}"))?;
-    // A generated backbox's colliders (layer 4) carry the VUK exit surface.
-    let backbox = load_backbox_colliders(vfs).map_err(|e| format!("table {name}: {e}"))?;
-    let report = validate_clearance_with_backbox(&table, &scene, backbox.as_ref());
-    if !report.is_ok() {
-        let lines: Vec<String> = report.errors.iter().map(clearance_line).collect();
-        return Err(format!(
-            "table {name}: clearance check failed:\n  {}",
-            lines.join("\n  ")
-        ));
-    }
-    let mut warnings: Vec<String> = table.warnings.iter().map(ToString::to_string).collect();
-    warnings.extend(report.warnings.iter().map(clearance_line));
-    Ok(ValidatedTable {
-        table,
-        action,
-        scene,
-        warnings,
-        snapshot,
-    })
-}
-
-/// Builds the [`Simulation`] from the snapshot `checked` was validated on
-/// ([`Simulation::load_snapshot`]); the bundle path is not touched again.
-///
-/// # Errors
-/// The [`pin_sim::SimError`] text.
-#[cfg(not(target_arch = "wasm32"))]
-pub fn load_checked(checked: &ValidatedTable, cfg: SimConfig) -> Result<Simulation, String> {
-    Simulation::load_snapshot(&checked.snapshot, cfg)
-        .map_err(|e| format!("table {:?}: {e}", checked.table.manifest.meta.name.as_str()))
-}
-
 /// [`validate_table`], then [`load_checked`] on the same snapshot (the path
 /// is opened once). Warnings are printed to stderr (`pin_app: table
 /// warning: ...`). This is the engine's table load path (`pin_app --table
@@ -317,8 +227,7 @@ pub fn load_validated(bundle: &Path, cfg: SimConfig) -> Result<Simulation, Strin
     for w in &checked.warnings {
         eprintln!("pin_app: table warning: {w}");
     }
-    Simulation::load_snapshot(&checked.snapshot, cfg)
-        .map_err(|e| format!("table {}: {e}", bundle.display()))
+    load_checked(&checked, cfg)
 }
 
 /// A display update from the sim thread to the render thread (the score
@@ -856,7 +765,7 @@ pub fn table_lines(scene: &GltfScene, max: usize) -> Vec<DebugLine> {
 /// (about 70 KiB by value) is moved through several frames while it is
 /// built and wrapped, which overflows a 1 MiB main-thread stack (Windows).
 #[cfg(not(target_arch = "wasm32"))]
-pub const SIM_STACK_BYTES: usize = pin_sim::cli::SIM_THREAD_STACK_BYTES;
+pub const SIM_STACK_BYTES: usize = pin_engine::SIM_THREAD_STACK_BYTES;
 
 /// Runs `f` on a new thread with a [`SIM_STACK_BYTES`] stack and returns
 /// its result (a panic in `f` is resumed on the caller).
