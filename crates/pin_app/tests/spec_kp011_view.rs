@@ -290,7 +290,25 @@ fn req_vis_001_apex_player_view_matches_with_reversed_winding_copies() {
 
     let opaque_doubled = with_opaque_reversed_winding_copies(&visuals);
     let all_replaced = with_replaced_reversed_winding(&visuals);
+    // On M2 Metal even identical geometry changed between frames two and
+    // three, then stabilized. Use a fixed warm-up before comparing winding
+    // and check that a repeat of the original passes the same pixel metric.
+    let mac_metal = cfg!(target_os = "macos") && ctx.adapter_info().backend == wgpu::Backend::Metal;
+    if mac_metal {
+        for _ in 0..4 {
+            render_player_view(ctx, &visuals, VIEW_W, VIEW_H);
+        }
+    }
     let (hdr_orig, ldr_orig) = render_player_view(ctx, &visuals, VIEW_W, VIEW_H);
+    if mac_metal {
+        let (hdr_repeat, ldr_repeat) = render_player_view(ctx, &visuals, VIEW_W, VIEW_H);
+        let (ldr, _, hdr, _) = diff_pct(&hdr_orig, &hdr_repeat, &ldr_orig, &ldr_repeat);
+        assert_eq!(
+            (ldr, hdr),
+            (0, 0),
+            "Metal player view changed with identical geometry after warm-up"
+        );
+    }
     let (hdr_opq_dbl, ldr_opq_dbl) = render_player_view(ctx, &opaque_doubled, VIEW_W, VIEW_H);
     let (hdr_all_rep, ldr_all_rep) = render_player_view(ctx, &all_replaced, VIEW_W, VIEW_H);
 

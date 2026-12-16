@@ -19483,3 +19483,78 @@ and ball clearance.
 **Alternatives.** Hosts could assemble the lower-level crates directly.
 That would require each host to reproduce the validation sequence and
 backend selection, increasing the risk of inconsistent results.
+
+## #465 — Check Metal timestamp markers before measurement
+
+**Decision.** Test the benchmark's actual marker scheme on macOS Metal when the
+device advertises timestamp queries and a usable period. Require 32 valid pairs
+around scratch buffer clears before enabling GPU timing for the entire run.
+If a preflight pair fails validation, retain the host measurements and mark
+GPU and reflection timings unavailable. Abort on a failed readback, device
+loss or an invalid pair in a measured pass.
+
+**Rationale.** At 8e2cdca9 Metal reported a positive period, but the first Low
+pass produced an invalid pair at both requested sizes. The feature flag and
+period alone cannot establish that the marker scheme works. Selecting the
+timing source before recording keeps all repeats and presets comparable.
+
+**Alternatives.** Disabling timestamps on all Metal devices would discard
+usable data. Dropping invalid samples or substituting zeros would distort
+percentiles and counts of frames over budget.
+
+## #465 — Metal probe visibility and bloom after #500
+
+**Decision.** On macOS Metal, skip a reflection draw only when the entire
+transformed mesh bound is outside a common side plane. Keep uncertain
+cases. Retain the order and original indices of surviving draws, every
+probe update and the existing submissions. Main views and general
+external targets keep their original draw lists.
+
+Specialize Metal bloom for interior taps, retaining the original mirror
+logic at the edges and the kernel weights and order throughout. Select
+a separate composite when bloom is off. Keep resolution, antialiasing
+and frame queue depth unchanged.
+
+Use the updated table and 305-tick input cycle for both sides of each
+M2 comparison. Match physical drawable, FIFO, Standard camera, sample
+counts and capture tick. Treat host intervals as a pacing metric because
+they include waits for presentation.
+
+**Rationale.** The earlier scene has different lighting, geometry and
+replay inputs. The 1080p Medium capture differed in one channel by one
+8-bit level at (821, 1051). This also occurred with bloom alone. All
+other matched captures were byte-identical. Accept this rounding-scale
+difference for the visual comparison while keeping all existing image
+thresholds and simulation checks unchanged.
+
+**Alternatives.** Using the expanded composite even with bloom disabled
+produced a native Low repeat at 33.15 ms in the first combined trial.
+The separate composite brought all three repeat medians below 16.65 ms.
+Exclude the earlier transient attachment trial because it missed the
+performance target.
+
+## #501 — Establish a stable Metal comparison before testing winding
+
+**Decision.** Before measuring winding on macOS Metal, render the
+original scene four times. Use a fixed count independent of the images.
+Require a second identical original to have zero differing pixels under
+the existing metric. Keep all winding comparisons and negative controls.
+This affects test setup only.
+
+Record the three missing Metal ray-query references from the
+pre-optimization renderer after the analytic checks. Apply the existing
+Vulkan limits to Metal. Run these checks when the adapter supports queries.
+
+**Rationale.** The Metal leg of main run 49499822170 changed 323 of
+320000 HDR pixels for both reversed-winding variants on the Apple
+Paravirtual device. Even an unchanged draw list and uploads on a physical
+M2 changed 13 LDR and 14 HDR pixels from the second to third frame.
+Frames three through nine matched. The exact driver mechanism is unknown.
+In ten separate M2 trial processes the warmed comparisons had no
+differing pixels. The M2 also exposed ray queries. The baseline and
+optimized diagnostics matched byte for byte.
+
+**Alternatives.** Comparing the first frames could attribute changes in
+an unchanged scene to winding. Relaxing the tolerance would hide that
+instability. A fixed warmup and a repeated original check expose any
+remaining variation before the winding comparison.

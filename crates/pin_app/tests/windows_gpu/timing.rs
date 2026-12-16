@@ -63,7 +63,34 @@ impl Timings {
         self.used = 0;
     }
 
+    // Metal may expose a timestamp period but return unusable pairs for
+    // empty compute passes. Exercise the same markers before any timed run.
+    #[cfg(target_os = "macos")]
+    pub fn markers_work(ctx: &GpuContext) -> bool {
+        let scratch = ctx.device().create_buffer(&wgpu::BufferDescriptor {
+            label: Some("timestamp preflight"),
+            size: 4 * 1024 * 1024,
+            usage: wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let mut timer = Self::new(ctx, 32);
+        for _ in 0..32 {
+            let mut encoder = ctx.device().create_command_encoder(&Default::default());
+            encoder.clear_buffer(&scratch, 0, None);
+            timer.submit(ctx, encoder.finish());
+            timer.resolve(ctx);
+        }
+        let valid = timer.try_finish(ctx).is_some();
+        assert!(!ctx.device_lost());
+        valid
+    }
+
     pub fn finish(self, ctx: &GpuContext) -> Vec<(u64, u64)> {
+        self.try_finish(ctx)
+            .expect("invalid or missing GPU timestamp pair")
+    }
+
+    fn try_finish(self, ctx: &GpuContext) -> Option<Vec<(u64, u64)>> {
         let n = self.resolved.size();
         let dst = staging(ctx, n);
         let mut encoder = ctx.device().create_command_encoder(&Default::default());
@@ -80,11 +107,10 @@ impl Timings {
                     .map(|pair| {
                         let t = |i| u64::from_le_bytes(pair[i..i + 8].try_into().unwrap());
                         gpu_sample_ns(t(0), t(8), period)
-                            .expect("invalid or missing GPU timestamp pair")
                     })
-                    .collect();
+                    .collect::<Option<_>>()?;
                 let total = stamps.iter().sum::<u64>();
-                (total, total - stamps.last().unwrap())
+                Some((total, total - stamps.last().unwrap()))
             })
             .collect()
     }
