@@ -530,7 +530,7 @@ fn bundle_state(dir: &Path) -> io::Result<BundleState> {
     }
 }
 
-fn cached_bundle(
+pub(super) fn cached_bundle(
     base: &Path,
     table: &str,
     stamp: &str,

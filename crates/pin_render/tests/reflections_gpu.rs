@@ -1020,3 +1020,65 @@ mod probe_visibility {
         );
     }
 }
+
+/// SPEC §5.1–5.2, REQ-VIS-001/005/006. A lamp straddles the +Z/+X
+/// seam. Its backing panel spans the whole +Z face with all corners
+/// outside that face. Draw the nearer lamp first to exercise depth.
+#[test]
+fn probe_seam_preserves_foreground_and_spanning_background() {
+    let Some(ctx) = ctx() else { return };
+    let mut pbr = PbrRenderer::new(ctx, 64, 64).unwrap();
+    let (sphere, quad) = upload(&mut pbr);
+    let lamp = |x: f32, z: f32, side: f32, color: [f32; 4]| {
+        // Rotate the quad half a turn around X to face the probe.
+        let mut model = scale_translation(side, [x, 0.0, BALL_R + z]);
+        model[1][1] = -side;
+        model[2][2] = -side;
+        let mut item = DrawItem::new(quad, model, MaterialKind::LightInsert);
+        item.material.base_color = color;
+        item.material.gi_emissive = 0.0;
+        item.emission = 1.0;
+        item
+    };
+    let draws = [
+        DrawItem::new(
+            sphere,
+            scale_translation(1.0, BALL),
+            MaterialKind::ChromeSteel,
+        ),
+        lamp(0.1, 0.1, 0.12, [0.0, 1.0, 0.0, 1.0]),
+        lamp(0.0, 0.2, 1.2, [1.0, 0.0, 0.0, 1.0]),
+    ];
+    let cam = insert_camera();
+    let mut frame = FrameDesc::new(&cam, &[], &draws);
+    frame.environment = Environment::BLACK;
+    let mut probes = OctahedralProbes::new(ctx, &pbr, ProbeConfig::default()).unwrap();
+    probes
+        .prepare(
+            ctx,
+            &mut pbr,
+            &frame,
+            &[ReflectiveBall {
+                position: BALL,
+                radius: BALL_R,
+                draw: 0,
+            }],
+        )
+        .unwrap();
+    let map = probes.read_probe(ctx, 0).unwrap();
+    // The near green lamp covers x/z = 0.4..1.6. The red panel behind
+    // covers -3..3. Both faces must show both colours.
+    let intensity = MaterialKind::LightInsert.params().lamp_emissive;
+    for (slope, channel) in [(0.0, 0), (0.8, 1), (1.0, 1), (1.2, 1), (2.2, 0)] {
+        let [x, y] =
+            oct_encode(norm([slope, 0.0, 1.0])).map(|v| (v * PROBE_RESOLUTION as f32) as u32);
+        let pixel = map.at(x, y);
+        for (k, &value) in pixel[..3].iter().enumerate() {
+            let expected = if k == channel { intensity } else { 0.0 };
+            assert!(
+                (value - expected).abs() < 0.02,
+                "x/z={slope} channel {k} expected {expected}, got {pixel:?}"
+            );
+        }
+    }
+}

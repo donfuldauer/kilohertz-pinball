@@ -61,6 +61,42 @@ fn req_web_002_bundle_stamp_tracks_generator_inputs() {
     std::fs::remove_dir_all(root).unwrap();
 }
 
+/// REQ-WEB-002. A partial restore must not block publication or displace
+/// other kits already in use by readers.
+#[test]
+fn req_web_002_bundle_recovers_incomplete_stamp() {
+    let base = scratch("partial_bundle");
+    let out = base.join("demo-new");
+    let other = base.join("demo-old");
+    std::fs::create_dir(&out).unwrap();
+    std::fs::write(out.join("stale"), "partial").unwrap();
+    std::fs::create_dir(&other).unwrap();
+    std::fs::write(other.join("table.toml"), "old").unwrap();
+
+    assert_eq!(
+        cached_bundle(&base, "demo", "new", |tmp| {
+            assert!(out.join("stale").exists());
+            std::fs::write(tmp.join("table.toml"), "new")
+        })
+        .unwrap(),
+        out
+    );
+    assert!(!out.join("stale").try_exists().unwrap());
+    assert_eq!(
+        cached_bundle(&base, "demo", "new", |_| panic!("rebuilt a valid kit")).unwrap(),
+        out
+    );
+    assert_eq!(
+        std::fs::read_to_string(out.join("table.toml")).unwrap(),
+        "new"
+    );
+    assert_eq!(
+        std::fs::read_to_string(other.join("table.toml")).unwrap(),
+        "old"
+    );
+    std::fs::remove_dir_all(base).unwrap();
+}
+
 /// REQ-WEB-002. Equal replay hashes alone cannot detect missing textures,
 /// cabinet metadata or artwork generated without the playfield layout.
 /// Compare the browser fixtures with the shipping build.sh output.

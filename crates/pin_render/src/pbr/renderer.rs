@@ -330,6 +330,51 @@ struct GpuMesh {
     finite_positions: bool,
 }
 
+/// REQ-VIS-006. Bound every vertex through the same three transforms as
+/// vs_main, including w. A box outside one common side plane cannot cover
+/// a sample. No division, near/far assumptions or corner visibility test.
+fn outside_probe_face(
+    bounds: &([f32; 3], [f32; 3]),
+    model: &Mat4,
+    view: &Mat4,
+    proj: &Mat4,
+) -> bool {
+    // Even three successive four-term dot products stay below 4^3 * 1e32.
+    // Leave extreme inputs and malformed boxes to the normal draw path.
+    let safe = |v: f32| v.abs() <= 1e8;
+    let ([x, y, z], [u, v, w]) = *bounds;
+    let mut lo = [x, y, z, 1.0];
+    let mut hi = [u, v, w, 1.0];
+    if !(0..3).all(|i| safe(lo[i]) && safe(hi[i]) && lo[i] <= hi[i]) {
+        return false;
+    }
+    for matrix in [model, view, proj] {
+        let mut lower = [0.0; 4];
+        let mut upper = [0.0; 4];
+        let mut magnitude = [1.0; 4];
+        for (col, coefficients) in matrix.iter().enumerate() {
+            for (row, &k) in coefficients.iter().enumerate() {
+                if !safe(k) {
+                    return false;
+                }
+                let a = k * lo[col];
+                let b = k * hi[col];
+                lower[row] += a.min(b);
+                upper[row] += a.max(b);
+                magnitude[row] += a.abs().max(b.abs());
+            }
+        }
+        // Inflate each stage by more than the rounding error of the CPU
+        // and GPU dot products together. Sum magnitudes before cancellation.
+        for i in 0..4 {
+            let slack = 16.0 * f32::EPSILON * magnitude[i];
+            lo[i] = lower[i] - slack;
+            hi[i] = upper[i] + slack;
+        }
+    }
+    (0..2).any(|axis| lo[axis] > hi[3] || hi[axis] < -hi[3])
+}
+
 fn mesh_bounds(vertices: &[f32], floats: usize) -> ([f32; 3], [f32; 3], bool) {
     let mut lo = [f32::INFINITY; 3];
     let mut hi = [f32::NEG_INFINITY; 3];
@@ -1014,10 +1059,16 @@ fn compact_probes(native_windows: bool, backend: wgpu::Backend) -> bool {
     native_windows && matches!(backend, wgpu::Backend::Dx12 | wgpu::Backend::Vulkan)
 }
 
+fn metal_macos(macos: bool, backend: wgpu::Backend) -> bool {
+    macos && backend == wgpu::Backend::Metal
+}
+
 /// Where [`PbrRenderer::encode_impl`] draws.
 enum Dest<T> {
     Main,
     External(T),
+    // A full-grid face with conservative side-plane rejection only.
+    MetalProbe(T),
     Probe {
         target: T,
         first: bool,
@@ -1026,16 +1077,22 @@ enum Dest<T> {
 }
 
 impl<T> Dest<T> {
-    fn probe_face(target: T, compact: bool, face: usize, batch: bool) -> Self {
+    fn probe_face(target: T, compact: bool, metal: bool, face: usize, batch: bool) -> Self {
         if compact {
             Self::Probe {
                 target,
                 first: face == 0,
                 slot: batch.then_some(face),
             }
+        } else if metal {
+            Self::MetalProbe(target)
         } else {
             Self::External(target)
         }
+    }
+
+    fn cull_metal_probe(&self) -> bool {
+        matches!(self, Self::MetalProbe(_))
     }
 
     fn compact_grid(&self) -> bool {
@@ -1049,7 +1106,7 @@ impl<T> Dest<T> {
     fn probe_clip(&self, camera: &PbrCamera) -> Option<ProbeClip> {
         match self {
             Self::Probe { .. } => ProbeClip::new(camera),
-            Self::External(_) | Self::Main => None,
+            Self::External(_) | Self::MetalProbe(_) | Self::Main => None,
         }
     }
 }
@@ -1254,6 +1311,7 @@ pub struct PbrRenderer {
     meshes: Vec<GpuMesh>,
     grids: ClusterGrids,
     compact_probes: bool,
+    metal_macos: bool,
     assignment: ClusterAssignment,
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
@@ -1478,6 +1536,7 @@ impl PbrRenderer {
             draw_bind,
             meshes: Vec::new(),
             grids: ClusterGrids::default(),
+            metal_macos: metal_macos(cfg!(target_os = "macos"), ctx.adapter_info().backend),
             compact_probes: compact_probes(
                 cfg!(all(target_os = "windows", not(target_arch = "wasm32"))),
                 ctx.adapter_info().backend,
@@ -2272,7 +2331,8 @@ impl PbrRenderer {
                 clear: [0.0; 4],
                 ..frame
             };
-            let dest = Dest::probe_face(target, self.compact_probes, index, batch);
+            let dest =
+                Dest::probe_face(target, self.compact_probes, self.metal_macos, index, batch);
             self.encode_impl(encoder, &face, None, materials, dest);
             index += 1;
         }
@@ -2328,7 +2388,9 @@ impl PbrRenderer {
         };
         let (w, h) = match dest {
             Dest::Main => self.size(),
-            Dest::External(t) | Dest::Probe { target: t, .. } => (t.width.max(1), t.height.max(1)),
+            Dest::External(t) | Dest::MetalProbe(t) | Dest::Probe { target: t, .. } => {
+                (t.width.max(1), t.height.max(1))
+            }
         };
         let uniform = FrameUniform {
             view: camera.view,
@@ -2496,7 +2558,7 @@ impl PbrRenderer {
         // No surface at the clear colour: a trail can cross it.
         let a = if coverage { 65504.0 } else { a };
         let (color_view, resolve, depth_view, pipelines, uv_pipelines, tex_pipelines) = match dest {
-            Dest::External(t) | Dest::Probe { target: t, .. } => (
+            Dest::External(t) | Dest::MetalProbe(t) | Dest::Probe { target: t, .. } => (
                 t.color,
                 None,
                 t.depth,
@@ -2550,11 +2612,17 @@ impl PbrRenderer {
         // Check only after family selection so unknown meshes and missing
         // pipelines still count as skipped. Keep original draw indices.
         let clip = dest.probe_clip(camera);
+        let metal = dest.cull_metal_probe();
         let outside_probe = |d: &DrawItem| {
-            clip.as_ref().is_some_and(|clip| {
-                let mesh = &meshes[d.mesh.0 as usize];
-                mesh.finite_positions && clip.outside(&d.model, &mesh.bounds)
-            })
+            if !metal && clip.is_none() {
+                return false;
+            }
+            let mesh = &meshes[d.mesh.0 as usize];
+            mesh.finite_positions
+                && match &clip {
+                    Some(clip) => clip.outside(&d.model, &mesh.bounds),
+                    None => outside_probe_face(&mesh.bounds, &d.model, &camera.view, &camera.proj),
+                }
         };
         let reflection_group = match (&dest, reflections) {
             (Dest::Main, Some(r)) => r.bind_group,
@@ -2883,6 +2951,80 @@ pub fn model_view_proj(camera: &PbrCamera, model: &Mat4) -> Mat4 {
 mod tests {
     use super::*;
 
+    use super::super::math::{IDENTITY, perspective, translation};
+
+    #[test]
+    fn req_vis_005_only_macos_metal_probe_faces_are_culled() {
+        use wgpu::Backend::{Metal, Vulkan};
+        for (macos, backend, expected) in [
+            (true, Metal, true),
+            (true, Vulkan, false),
+            (false, Metal, false),
+        ] {
+            let enabled = metal_macos(macos, backend);
+            let face = Dest::probe_face((), false, enabled, 1, true);
+            assert_eq!(face.cull_metal_probe(), expected);
+            assert!(!face.compact_grid());
+            assert!(!face.reuse_probe_scene());
+            let camera = crate::reflections::face_camera([0.0; 3], 1, 0.01, 10.0);
+            assert!(face.probe_clip(&camera).is_none());
+            assert!(!Dest::External(()).cull_metal_probe());
+            assert!(!Dest::<()>::Main.cull_metal_probe());
+        }
+    }
+
+    #[test]
+    fn req_vis_006_probe_sides_and_uncertain_boxes() {
+        let small = ([-0.25; 3], [0.25; 3]);
+        let reject = |bounds, model| outside_probe_face(&bounds, &model, &IDENTITY, &IDENTITY);
+        for offset in [[2., 0., 0.], [-2., 0., 0.], [0., 2., 0.], [0., -2., 0.]] {
+            assert!(reject(small, translation(offset)));
+        }
+        // Covers the face without any corners inside, or grazes the seam.
+        assert!(!reject(([-2.; 3], [2.; 3]), IDENTITY));
+        assert!(!reject(small, translation([1.25 + f32::EPSILON, 0., 0.])));
+        let proj = perspective(core::f32::consts::FRAC_PI_2, 1., 0.1, 10.);
+        assert!(!outside_probe_face(&small, &IDENTITY, &IDENTITY, &proj));
+        let away = translation([2., 0., 0.]);
+        assert!(!reject(([1.; 3], [-1.; 3]), away));
+        for bad in [f32::NAN, f32::INFINITY, f32::MAX] {
+            assert!(!reject(([bad; 3], [bad; 3]), away));
+            assert!(!reject(small, translation([2., 0., bad])));
+        }
+        // Large cancellation leaves a nominally offscreen box with
+        // insufficient precision to establish a safe rejection.
+        assert!(!outside_probe_face(
+            &small,
+            &translation([1e6, 0., 0.]),
+            &translation([-999998., 0., 0.]),
+            &IDENTITY
+        ));
+    }
+
+    proptest::proptest! {
+        #[test]
+        fn req_vis_006_probe_rejection_has_common_plane(
+            face in 0usize..6, position in proptest::array::uniform3(-5f32..5.),
+            extent in proptest::array::uniform3(0f32..2.), shear in -2f32..2.,
+        ) {
+            let camera = crate::reflections::face_camera([0.1,-0.3,0.5],face,0.01,25.);
+            let mut model = translation(position);
+            model[0][0] = -1.;
+            model[1][0] = shear;
+            let bounds = (extent.map(|r| -r),extent);
+            if outside_probe_face(&bounds,&model,&camera.view,&camera.proj) {
+                let corners: [[f32;4];8] = core::array::from_fn(|k| {
+                    let xyz = core::array::from_fn(|i| if k & (1<<i) == 0 { -extent[i] } else { extent[i] });
+                    let [x,y,z] = transform_point(&camera.view,transform_point(&model,xyz));
+                    core::array::from_fn(|i| camera.proj[0][i]*x + camera.proj[1][i]*y + camera.proj[2][i]*z + camera.proj[3][i])
+                });
+                let outside = (0..2).any(|i| corners.iter().all(|p| p[i] > p[3]) ||
+                    corners.iter().all(|p| p[i] < -p[3]));
+                proptest::prop_assert!(outside);
+            }
+        }
+    }
+
     /// SPEC 5.1/5.2, REQ-VIS-005: an external view is never a compact
     /// probe merely because it has the same dimensions as a cube face.
     #[test]
@@ -2902,9 +3044,9 @@ mod tests {
             (false, Gl, false),
         ] {
             let compact = compact_probes(native_windows, backend);
-            let face = Dest::probe_face((), compact, 0, false);
+            let face = Dest::probe_face((), compact, false, 0, false);
             assert!(!face.reuse_probe_scene());
-            let next = Dest::probe_face((), compact, 1, false);
+            let next = Dest::probe_face((), compact, false, 1, false);
             assert_eq!(next.reuse_probe_scene(), expected);
             assert_eq!(next.compact_grid(), expected);
             let camera = crate::reflections::face_camera([0.0; 3], 0, 0.01, 10.0);
@@ -2936,11 +3078,11 @@ mod tests {
         limits.max_storage_buffer_binding_size -= 1;
         assert!(!cube_fits(&limits, 192));
         for i in 0..6 {
-            let dest = Dest::probe_face((), true, i, true);
+            let dest = Dest::probe_face((), true, false, i, true);
             assert!(matches!(dest, Dest::Probe { slot: Some(s), .. } if s == i));
             assert_eq!(dest.reuse_probe_scene(), i != 0);
             assert!(matches!(
-                Dest::probe_face((), true, i, false),
+                Dest::probe_face((), true, false, i, false),
                 Dest::Probe { slot: None, .. }
             ));
         }
