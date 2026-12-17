@@ -3,13 +3,9 @@
 # height is the glass underside above the playfield surface, mm, and must be
 # at least the table geometry's max z.
 #
-# v2: walls and guides inside the cabinet are 35 mm tall (layout.toml
-# wall_height) and no longer seal against the glass (the old 90 mm walls
-# under a 112 mm glass did). Only the cabinet's outer wall (layout walls[0],
-# table.toml part `cabinet_wall`) rises to the glass. The tallest geometry is
-# the deck rails on the upper deck (30 + 35 = 65 mm) and the clear covers
-# over the top of the wire and the deck (z 60); 90 mm leaves a ball diameter
-# plus 1 mm (the clearance validator's headroom, 28 mm) over a cover, so a
-# ball that ever got onto one moves freely.
+# Only the perimeter reaches the glass. The 65 mm ramp enclosure
+# and the 66 mm crown of the entrance arch prevent lofted balls from
+# passing into the wire lane. The glass leaves 30 mm over the clear
+# covers at z = 60 mm, more than the 28 mm clearance requirement.
 schema_version = 1
 height = 90.0

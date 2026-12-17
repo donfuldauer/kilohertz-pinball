@@ -22,7 +22,9 @@
 //!    [`BloomConfig::intensity`] of it moves, the rest stays. The total
 //!    luminance is unchanged up to border losses.
 //! 3. **Tone mapping** — ACES filmic fit ([`aces_film`]) or a linear clamp,
-//!    then the sRGB curve unless the output format encodes it.
+//!    then the sRGB curve unless the output format encodes it. When
+//!    magnifying for display without bloom, the filmic path interpolates
+//!    square roots of tone-mapped values to limit glare at dark edges.
 //!
 //! Anti-aliasing is MSAA 4× in the PBR pass ([`AaMode`]), applied by
 //! [`FrameRenderer`], which also runs the reflection probes.
@@ -92,10 +94,10 @@ pub enum ToneMap {
 
 /// Velocity-based motion blur of the balls.
 ///
-/// Known limitation (deferred, issue #14): blur is drawn from each ball's projected disc, so it
-/// also appears where the ball is hidden behind geometry. Fixing it needs visible ball coverage,
-/// i.e. a new depth-test or object-mask input to the post chain. Revisit during render polish, or
-/// earlier if the artefact is visible in a gate screenshot or reported by a player.
+/// [`FrameRenderer`] and the playfield tag visible fragments in the HDR
+/// intermediate. A trail can sample those fragments and reach farther
+/// surfaces. Standalone HDR inputs have no tags and use the projected
+/// discs alone. The background hidden by a disc is estimated at its rim.
 #[derive(Copy, Clone, Debug, PartialEq)]
 pub struct MotionBlurConfig {
     /// Blur on.

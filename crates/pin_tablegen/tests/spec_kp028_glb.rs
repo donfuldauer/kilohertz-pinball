@@ -47,31 +47,6 @@ fn write_and_load(
     scene
 }
 
-/// Node name -> whether its primitives carry TEXCOORD_0 (from the JSON).
-fn texcoord_nodes(json: &Json) -> Vec<(String, bool)> {
-    let meshes = json.get("meshes").map(Json::arr).unwrap_or(&[]);
-    json.get("nodes")
-        .map(Json::arr)
-        .unwrap_or(&[])
-        .iter()
-        .filter_map(|n| {
-            let mi = n.idx("mesh")?;
-            let name = n.get("name").and_then(Json::str).unwrap_or("").to_owned();
-            let has = meshes[mi]
-                .get("primitives")
-                .map(Json::arr)
-                .unwrap_or(&[])
-                .iter()
-                .any(|p| {
-                    p.get("attributes")
-                        .and_then(|a| a.get("TEXCOORD_0"))
-                        .is_some()
-                });
-            Some((name, has))
-        })
-        .collect()
-}
-
 /// REQ-VIS-003 (brief 2): `floor` and every `decks[N]` node have TEXCOORD_0
 /// with u = x / width, v = 1 - y / length (to 1e-5, every vertex; floor
 /// corners (0,1) (1,1) (1,0) (0,0)); `visual:` and every other node have

@@ -59,15 +59,16 @@ impl Era {
         } else if stock("visual:posts[")
             && ((g.name == "steel" && factors == ([0.62, 0.62, 0.64, 1.], 1., 0.25))
                 || (g.name == "rubber" && factors == ([0.02, 0.02, 0.02, 1.], 0., 0.9)))
-            && cylinder(m)
+            && let Some(profile) = cylinder(m)
         {
             // The cap is its own chrome screw. Shade its shoulder and the
             // ferrules on the barrel without enlarging the contact cylinder.
             let height = m.positions[1][2];
+            let [x, _, radius] = profile;
             m.uvs = m
                 .positions
                 .iter()
-                .map(|p| [0.5, 1. - p[2] / height])
+                .map(|p| [0.5 + (p[0] - x) / (2. * radius), 1. - p[2] / height])
                 .collect();
             for n in m
                 .normals
@@ -78,7 +79,8 @@ impl Era {
             {
                 *n = super::super::normalize([n[0], n[1], 0.065]);
             }
-            kit.bind(m, images, Print::Pillar(self));
+            kit.bind(m, images, Print::Pillar(self, g.name == "steel"));
+            kit.mount(m, profile);
         } else {
             return false;
         }
@@ -125,14 +127,29 @@ impl Era {
         base.map(|v| (v as f32 * (0.62 + z * 0.52) + grain * depth) as u8)
     }
 
-    pub(super) fn pillar(self, y: f32) -> Ink {
+    pub(super) fn pillar(self, x: f32, y: f32, steel: bool) -> Ink {
         let z = (1. - y) * 0.5;
-        if (0.09..0.25).contains(&z) || (0.8..0.84).contains(&z) || (0.93..0.96).contains(&z) {
+        if x > 0.56 {
+            super::pressings::seat_ink(self.metal(), y)
+        } else if steel {
+            // Solid pegs have a burnished band at ball height, without
+            // the dark compression ring fitted to rubber posts.
+            let value = if (0.115..0.195).contains(&z) || z > 0.95 {
+                1.05
+            } else if z < 0.055 || (0.885..0.92).contains(&z) {
+                0.4
+            } else {
+                0.81 + 0.05 * (145. * y).sin()
+            };
+            self.metal().map(|v| (v as f32 * value) as u8)
+        } else if (0.09..0.25).contains(&z) || (0.8..0.84).contains(&z) || (0.93..0.96).contains(&z)
+        {
             [29, 29, 33]
         } else if !(0.07..=0.86).contains(&z) || (0.28..0.33).contains(&z) {
             self.metal()
         } else if self == Self::Brass {
-            [172, 112, 58]
+            let grain = (52. * x + 2. * (6. * y).sin()).sin() * 6. + (17. * x + 3. * y).cos() * 8.;
+            [172., 112., 58.].map(|v| (v + grain) as u8)
         } else if (0.63..0.685).contains(&z) {
             IVORY
         } else if self == Self::Enamel {
@@ -146,6 +163,10 @@ impl Era {
 // Validate the generated ribbon and lathed mesh topology before changing
 // either the material or geometry. Hand-modelled replacements pass through.
 pub(super) fn ribbon(m: &VisualMesh, remaining: usize) -> bool {
+    guide_strip(m, remaining, 0.012)
+}
+
+pub(super) fn guide_strip(m: &VisualMesh, remaining: usize, min_span: f32) -> bool {
     let n = m.positions.len() / 4;
     let fitted = m.positions.len() % 4 == 2;
     if n == 0
@@ -177,36 +198,63 @@ pub(super) fn ribbon(m: &VisualMesh, remaining: usize) -> bool {
             && a[..2] == d[..2]
             && b[..2] == c[..2]
             && (0.032..=0.1).contains(&d[2])
-            && (0.012..=3.).contains(&(b[0] - a[0]).hypot(b[1] - a[1]))
+            && (min_span..=3.).contains(&(b[0] - a[0]).hypot(b[1] - a[1]))
     })
 }
 
-fn cylinder(m: &VisualMesh) -> bool {
+// The post, washer and contact shade share a centre and radius.
+// The same extrusion is used for the much shorter stud cap.
+pub(in super::super) fn cylinder(m: &VisualMesh) -> Option<[f32; 3]> {
     let n = m.positions.len() / 3;
     if !(16..=128).contains(&n)
         || !n.is_multiple_of(4)
         || n * 3 != m.positions.len()
         || n * 9 - 6 != m.indices.len()
-        || !(0.032..=0.1).contains(&m.positions[1][2])
+        || m.model != super::super::IDENTITY
+        || m.normals.len() != m.positions.len()
     {
-        return false;
+        return None;
     }
     let h = m.positions[1][2];
-    let [x0, y, _] = m.positions[0];
+    let [x0, y, z] = m.positions[0];
     let radius = (x0 - m.positions[n][0]) * 0.5;
+    // The low-profile lab posts are 29 mm to the screw seat.
+    let post_height = |h: f32| (0.032..=0.1).contains(&h) || (h - 0.029).abs() < 1e-6;
+    let stock = if m.name.ends_with("#cap") {
+        matches!(n, 28 | 36 | 40)
+            && post_height(z)
+            && (h - z - 0.0015).abs() < 1e-6
+            && (0.0029..=0.0055).contains(&radius)
+    } else {
+        z == 0. && post_height(h) && (0.001..=0.100).contains(&radius)
+    };
+    let top = 2 * n as u32;
+    if !stock
+        || !m.indices[6 * n..]
+            .chunks_exact(3)
+            .enumerate()
+            .all(|(k, face)| {
+                let j = top + k as u32 + 1;
+                face == [top, j, j + 1]
+            })
+    {
+        return None;
+    }
     let x = x0 - radius;
-    (0..n).all(|k| {
-        let i = k as u32 * 2;
-        let j = (i + 2) % (n as u32 * 2);
-        let a = m.positions[k * 2];
-        let b = m.positions[k * 2 + 1];
-        a[2] == 0.
-            && ((a[0] - x).hypot(a[1] - y) - radius).abs() < 1e-6
-            && b[2] == h
-            && a[..2] == b[..2]
-            && b == m.positions[2 * n + k]
-            && m.indices[k * 6..k * 6 + 6] == [i, j, j + 1, i, j + 1, i + 1]
-    })
+    (0..n)
+        .all(|k| {
+            let i = k as u32 * 2;
+            let j = (i + 2) % (n as u32 * 2);
+            let a = m.positions[k * 2];
+            let b = m.positions[k * 2 + 1];
+            a[2] == z
+                && ((a[0] - x).hypot(a[1] - y) - radius).abs() < 1e-6
+                && b[2] == h
+                && a[..2] == b[..2]
+                && b == m.positions[2 * n + k]
+                && m.indices[k * 6..k * 6 + 6] == [i, j, j + 1, i, j + 1, i + 1]
+        })
+        .then_some([x, y, radius])
 }
 
 pub(super) fn trim(m: &mut VisualMesh, remaining: &mut usize, narrow: bool) {

@@ -251,7 +251,10 @@ fn req_build_005_apex_circuit_resolves_layout_elements_plus_visual_parts() {
     let (name, _, _) = TABLES[APEX];
     let (t, l) = load(APEX);
     assert_eq!(l.playfield.wall_height, 35.0);
-    let parts = check_layout_elements(name, &t, &l, &[(0, 90.0)], false);
+    // The three ramp guards back the entry arch. A ball can pass under
+    // the arch, but must not escape over the walls on either side.
+    let guards = [(0, 90.0), (9, 65.0), (10, 65.0), (11, 65.0)];
+    let parts = check_layout_elements(name, &t, &l, &guards, false);
     let n = l.walls.len()
         + l.posts.len()
         + l.lanes.len()
@@ -357,16 +360,31 @@ fn req_build_005_sky_and_lab_round_trip_and_resolve_their_parts() {
             + l.ramps.len()
             + l.decks.len()
             + l.inserts.len();
-        let rods = usize::from(name == "sky_deck");
-        if rods == 1 {
+        let mut spline_parts = 0;
+        if name == "sky_deck" {
             let ramp = parts
                 .iter()
                 .find(|p| p.bind.as_deref() == Some("splines:ramp_wire"))
                 .unwrap();
             assert_eq!(ramp.kind, PartKind::Wireform);
             assert_eq!(ramp.fields.tube_radius, Some(1.25));
+            spline_parts += 1;
+            for (bind, height) in [
+                ("splines:ramp_return_left", 2.5),
+                ("splines:ramp_return_right", 2.5),
+                ("splines:landing_left", 12.0),
+                ("splines:landing_crown", 9.0),
+            ] {
+                let guard = parts
+                    .iter()
+                    .find(|p| p.bind.as_deref() == Some(bind))
+                    .unwrap();
+                assert_eq!(guard.kind, PartKind::LaneGuide);
+                assert_eq!(guard.fields.height, Some(height), "{bind}");
+                spline_parts += 1;
+            }
         }
-        assert_eq!(parts.len(), n + bulbs + bats + 2 + rods, "{name}");
+        assert_eq!(parts.len(), n + bulbs + bats + 2 + spline_parts, "{name}");
         for (kind, count) in [
             (PartKind::GiBulb, bulbs),
             (PartKind::FlipperBat, bats),

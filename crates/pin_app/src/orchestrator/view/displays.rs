@@ -195,7 +195,7 @@ pub(crate) struct BackboxDisplays {
     /// The cabinet samples a fixed-format texture. Dedicated displays may
     /// use another format, so their pipeline cannot be reused here.
     scene: Option<BackboxDraw>,
-    last_balls: Vec<[f32; 3]>,
+    last_balls: Vec<pin_render::backbox::BackboxBall>,
     last_angles: Vec<Option<f32>>,
     /// The translite on [`BACKBOX_TRANSLITE_NODE`].
     pub(crate) translite: Option<BackboxQuad<BackglassTexture>>,

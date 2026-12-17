@@ -1,7 +1,7 @@
 //! Same button edges as scripts/browser_gpu/stats.mjs.
 use pin_core::{CabinetInput, InputEvent, TICK_NS};
 
-const PERIOD: u64 = 305;
+const PERIOD: u64 = 328;
 
 pub fn inputs(t: u64, out: &mut Vec<InputEvent>) {
     out.clear();

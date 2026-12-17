@@ -362,14 +362,29 @@ for name in $SHELL_LIST; do
     else
       t_row "$name" "build_web.sh --dry-run on Linux" FAIL "rc=$rc $(printf '%s\n' "$out" | tail -n 2)"
     fi
-    # REQ-WEB-012: use the size profiles only for the GL renderer.
-    for package in wast naga pin_assets gltf-json wasmparser toml image read-fonts skrifa zip; do
+    # REQ-WEB-012. Only the font pipeline uses compact code on both.
+    font_args=
+    for package in harfrust read-fonts skrifa; do
+      knob="profile.release.package.$package.opt-level=\"z\""
+      font_args="$font_args --config '$knob'"
+      if [ "$(printf '%s\n' "$out" | grep -Fc "$knob")" = 2 ] &&
+        printf '%s\n' "$out" | grep -F "$knob" | grep -q -- '--features webgl$'; then
+        t_row "$name" "both renderers use $knob" PASS ""
+      else
+        t_row "$name" "font profile $knob" FAIL "$out"
+      fi
+    done
+    if printf '%s\n' "$out" | grep -- '--features webgpu$' | grep -qF "cargo build$font_args --locked"; then
+      t_row "$name" "WebGPU overrides only the font pipeline" PASS ""
+    else
+      t_row "$name" "WebGPU profiles" FAIL "$out"
+    fi
+    for package in wast naga pin_assets gltf-json gltf wasmparser toml image serde_json png zune-jpeg zip; do
       level=z
       if [ "$package" = wast ]; then level=s; fi
       knob="profile.release.package.$package.opt-level=\"$level\""
       if [ "$(printf '%s\n' "$out" | grep -Fc "$knob")" = 1 ] &&
-        printf '%s\n' "$out" | grep -F "$knob" | grep -q -- '--features webgl$' &&
-        printf '%s\n' "$out" | grep -- '--features webgpu$' | grep -q 'cargo build --locked'; then
+        printf '%s\n' "$out" | grep -F "$knob" | grep -q -- '--features webgl$'; then
         t_row "$name" "only WebGL uses $knob" PASS ""
       else
         t_row "$name" "WebGL profile $knob" FAIL "$out"

@@ -616,6 +616,34 @@ fn req_vis_001_gate_copies_its_bound_colliders() {
     assert!(e.to_string().contains("3000"), "{e}");
 }
 
+/// The pivot of a hanging gate can be well above the playfield, which
+/// itself may be on a raised deck. Ignore unreferenced and invalid faces.
+#[test]
+fn req_vis_002_gate_feet_rest_on_the_bound_deck() {
+    let mut gate = def(MechKind::Gate);
+    gate.position = Some([200.0, 500.0, 124.0]);
+    let wall = BoundCollider {
+        name: &gate.id,
+        positions: &[
+            [0.20, 0.48, 0.060],
+            [0.20, 0.52, 0.060],
+            [0.20, 0.52, 0.095],
+            [0.20, 0.48, 0.095],
+            [0.20, 0.48, 0.000],
+        ],
+        normals: &[],
+        indices: &[0, 1, 2, 0, 2, 3, 4, 0, 99],
+    };
+    for (colliders, floor) in [(&[wall][..], 0.060), (&[][..], 0.124)] {
+        let parts = mech_visual(&gate, &MechDefaults::default(), &[], colliders).unwrap();
+        let feet = parts.iter().find(|p| p.name.ends_with("#bracket")).unwrap();
+        assert_eq!(feet.mesh.indices.len(), 12);
+        for p in &feet.mesh.positions {
+            assert!((f64::from(p[2]) - floor - Z_DECAL).abs() < SLACK_M, "{p:?}");
+        }
+    }
+}
+
 /// A part bound to the mech (`bind = "<id>"` or `"mechs:<id>"`) gives
 /// the main piece its material; otherwise the kit's default.
 #[test]

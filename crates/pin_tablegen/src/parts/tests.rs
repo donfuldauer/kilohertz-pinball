@@ -734,12 +734,12 @@ fn req_vis_001_generator_draws_every_covered_part() {
     assert!(report.is_ok(), "{:#?}", report.errors);
 }
 
-/// REQ-VIS-001 sim neutrality: for every shipped table the collider nodes
-/// (indeed every node of before) and `table.toml` are exactly what `main`
-/// generated. Method: the colliders-only generator is pinned to `main`'s
-/// `playfield.glb` and `table.toml` digests (length, FNV-1a-64; computed on
-/// origin/main 44a5bd5 from `tables/<name>/build.sh`), and the full
-/// generator's non-visual nodes and materials equal it node for node.
+/// REQ-VIS-001 sim neutrality. Pin the colliders-only `playfield.glb` and
+/// `table.toml` by length and FNV-1a-64, then compare the full generator's
+/// non-visual nodes and materials node for node. Initial digests came from
+/// `tables/<name>/build.sh` at 44a5bd5. For the new guides and gate pivots,
+/// reproduce the previous values with the unmodified generator at
+/// 166b04d39dff before measuring the revised table sources with it.
 #[test]
 fn req_vis_001_shipped_tables_keep_their_colliders() {
     fn fnv(b: &[u8]) -> u64 {
@@ -749,11 +749,11 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
     }
     let tables = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables");
     type Digest = (usize, u64);
-    let shipped: [(&str, Digest, Option<Digest>); 4] = [
+    let shipped: [(&str, Digest, Digest); 4] = [
         (
             "greybox",
             (143_896, 0xe3df_d499_9591_acd8),
-            Some((13_032, 0x1714_428c_24cc_fc0a)),
+            (13_032, 0x1714_428c_24cc_fc0a),
         ),
         (
             "apex_circuit",
@@ -762,18 +762,23 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             // its coil; CI fix: lamp colours, `gi_top_left` and the sling
             // plastics in table.toml), re-recorded from the unchanged
             // generator.
-            (178_948, 0x89b8_dc20_8398_84e0),
-            Some((23_132, 0x0254_173c_1937_1faa)),
+            (178_948, 0x36b7_f868_2872_8bf9),
+            // The raised gate changes only the manifest in collider-only output.
+            (23_693, 0x83b3_befe_a951_de84),
         ),
         (
             "sky_deck",
-            (183_500, 0x5bc8_3aea_f9fa_6eef),
+            (185_040, 0x7f58_0552_0eef_b985),
             // The Falcon adds one target switch to the 2694c433 manifest.
             // Plain generation does not read the optional model file.
-            Some((20_570, 0x09d2_57b5_6a7e_b6ab)),
+            (21_938, 0xc887_bc98_77c5_007e),
         ),
-        // The bundle's table.toml also has the backbox's entries.
-        ("feature_lab", (70_976, 0x98a5_65b1_736a_ebee), None),
+        // Pin the raised gate before the backbox entries are merged.
+        (
+            "feature_lab",
+            (70_976, 0x98a5_65b1_736a_ebee),
+            (16_408, 0xca13_0e5c_0758_e19a),
+        ),
     ];
     for (name, glb, toml) in shipped {
         let dir = tables.join(name);
@@ -786,10 +791,8 @@ fn req_vis_001_shipped_tables_keep_their_colliders() {
             glb,
             "{name}: main's playfield.glb"
         );
-        if let Some(t) = toml {
-            let bytes = before.table_toml.as_bytes();
-            assert_eq!((bytes.len(), fnv(bytes)), t, "{name}: main's table.toml");
-        }
+        let bytes = before.table_toml.as_bytes();
+        assert_eq!((bytes.len(), fnv(bytes)), toml, "{name}: main's table.toml");
         let after = generate(&layout, &base).unwrap();
         assert_eq!(after.table_toml, before.table_toml, "{name}");
         assert_eq!(after.table, before.table, "{name}");

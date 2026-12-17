@@ -258,6 +258,57 @@ fn exit_table_counts_good_outcomes() {
     }
 }
 
+/// A travelling ball can still lose the left outlane. These rolling
+/// approaches have the same slope. The outside ball catches the bevel
+/// earlier and takes the inlane, the later glance loses the save.
+#[test]
+fn left_lip_splits_rolling_feeds_even_with_a_second_ball() {
+    on_big_stack(|| {
+        let mut sim = pin_sim::Simulation::load(apex_bundle(), Default::default()).unwrap();
+        for pair in [false, true] {
+            for speed in [0.45, 0.90, 1.35, 1.80, 2.25] {
+                for start in [38, 42, 46, 48, 50, 54, 56] {
+                    let mut live = Vec::new();
+                    let vx = -0.35 * speed;
+                    for d in [0., 0.035] {
+                        if d > 0. && !pair {
+                            break;
+                        }
+                        let p = [start as f32 * 0.001 + d * 0.35, 0.406 + d, 0.0135];
+                        let h = sim
+                            .spawn_ball("standard_steel", p, [vx, -speed, 0.])
+                            .unwrap();
+                        let mut b = sim.ball(h).unwrap();
+                        b.angular_velocity_rad_s = [speed / 0.0135, vx / 0.0135, 0.];
+                        assert!(sim.set_ball_state(h, &b));
+                        live.push(h);
+                    }
+                    let mut crossing = None;
+                    for _ in 0..3000 {
+                        sim.advance(1);
+                        let [x, y, _] = sim.ball(live[0]).unwrap().position_m;
+                        if y < 0.250 {
+                            // The centre of the diagonal divider at y = 250 mm.
+                            let wall = 0.036 + (0.29346 - y) * (119.68 / 121.46);
+                            assert!((x - wall).abs() > 0.013);
+                            crossing = Some(x > wall);
+                            break;
+                        }
+                    }
+                    assert_eq!(
+                        crossing,
+                        Some(start < 50 || (start == 50 && speed > 0.45)),
+                        "x {start}, speed {speed}, pair {pair}"
+                    );
+                    for h in live {
+                        let _ = sim.remove_ball(h);
+                    }
+                }
+            }
+        }
+    });
+}
+
 /// An airborne shot can clear the 35 mm orbit guide. The outer rail used
 /// to leave a pocket tapering to one ball diameter near y = 893 mm. Three
 /// of these flights settled at (13.50, 893.24) for at least 12 seconds.
@@ -328,6 +379,115 @@ fn airborne_powerball_returns_from_the_launch_corner() {
                 x < 0.320 && y > 1.0,
                 "expected a leftward return across the top, got ({x}, {y}), dx {dx}"
             );
+        }
+    });
+}
+
+/// REQ-VIS-006. Lofted steel balls reached the playfield *inside* the
+/// wireform without passing through the entry zone. Cover both recorded
+/// approaches, the far side of the shooter lane and the other two walls.
+#[test]
+fn lofts_cannot_enter_the_wire_lane_through_the_sides() {
+    on_big_stack(|| {
+        let mut sim = pin_sim::Simulation::load(apex_bundle(), Default::default()).unwrap();
+        for (p, v, w) in [
+            // Expert seed 1, game 82, tick 82942, and seed 2, game 62, tick 59712.
+            (
+                [0.39266303, 0.46945912, 0.036531873],
+                [2.5283916, 2.0979567, 0.6208936],
+                [24.477566, 2.2008896, 67.27727],
+            ),
+            (
+                [0.39738744, 0.46831527, 0.03901061],
+                [2.458541, 1.7931712, 0.63089424],
+                [16.996363, 3.0716114, 56.022408],
+            ),
+            // Both ricochets, starting just after the outer cabinet wall.
+            (
+                [0.48953336, 0.5823564, 0.055306505],
+                [-0.6320977, 1.4003098, -0.00093055516],
+                [23.307014, 9.015847, -50.747025],
+            ),
+            (
+                [0.48940003, 0.5628025, 0.058222253],
+                [-0.6146352, 1.1135216, 0.001497291],
+                [15.85815, 11.2648945, -58.635635],
+            ),
+            ([0.396, 0.678, 0.056], [1.55, 0.53, -0.12], [12.5, 51., 24.]),
+            ([0.447, 0.988, 0.058], [0.11, -1.45, -0.15], [-52., 2., 49.]),
+        ] {
+            let h = sim.spawn_ball("standard_steel", p, v).unwrap();
+            let mut b = sim.ball(h).unwrap();
+            b.angular_velocity_rad_s = w;
+            assert!(sim.set_ball_state(h, &b));
+            for _ in 0..2000 {
+                sim.advance(1);
+                let b = sim.ball(h).expect("loft stayed on the playfield");
+                let [x, y, _] = b.position_m;
+                assert_eq!(b.layer, 0, "unexpected promotion from {p:?}");
+                assert!(
+                    !(0.425..=0.465).contains(&x) || !(0.595..=0.940).contains(&y),
+                    "crossed into ramp from {p:?} at {b:?}"
+                );
+                if y < 0.420 || x < 0.300 {
+                    break;
+                }
+            }
+            assert!(sim.remove_ball(h));
+        }
+    });
+}
+
+/// Exercise the arch from both sides of the 31 mm opening. A rolling
+/// shot must reach the deck. A high shot must rebound or drop low enough
+/// to take the ordinary ramp entry, never coast through the drawn wire.
+#[test]
+fn ramp_arch_passes_rolling_entries_and_rejects_high_lofts() {
+    on_big_stack(|| {
+        let mut sim = pin_sim::Simulation::load(apex_bundle(), Default::default()).unwrap();
+        for vz in [-0.5, 0., 0.5] {
+            for vy in [1., 3., 6.] {
+                for z in [
+                    13.5, 15., 18., 19.5, 21., 24., 27., 32., 40., 50., 62., 70., 76.,
+                ] {
+                    let h = sim
+                        .spawn_ball("standard_steel", [0.445, 0.550, z * 0.001], [0., vy, vz])
+                        .unwrap();
+                    let mut b = sim.ball(h).unwrap();
+                    b.angular_velocity_rad_s[0] = -vy / 0.0135;
+                    assert!(sim.set_ball_state(h, &b));
+                    let mut entered = false;
+                    let mut returned = false;
+                    for _ in 0..2000 {
+                        sim.advance(1);
+                        let b = sim.ball(h).expect("ramp trial stayed in play");
+                        entered |= b.layer == 2;
+                        if b.layer == 1 {
+                            assert!(entered);
+                            break;
+                        }
+                        assert!(
+                            b.layer == 2 || b.position_m[1] < 0.595,
+                            "passed through ramp: {b:?}"
+                        );
+                        if b.position_m[1] < 0.540 {
+                            returned = true;
+                            break;
+                        }
+                    }
+                    if z == 13.5 && vz == 0. {
+                        assert_eq!(sim.ball(h).unwrap().layer, 1, "vy={vy}");
+                    }
+                    if z >= 62. {
+                        assert!(!entered, "overflew arch at {z} mm");
+                    }
+                    assert!(
+                        returned || sim.ball(h).unwrap().layer == 1,
+                        "stalled: vy={vy} vz={vz} z={z}"
+                    );
+                    assert!(sim.remove_ball(h));
+                }
+            }
         }
     });
 }

@@ -4,6 +4,18 @@
 use super::*;
 use pin_core::schema::table::MechKind;
 
+pub(super) const DECK_WIRE: [Point; 9] = [
+    [175., 560., -6.],
+    [175., 615., 0.],
+    [175., 670., 8.],
+    [175., 725., 20.],
+    [175., 780., 36.],
+    [175., 835., 51.],
+    [175., 870., 61.],
+    [175., 900., 66.3],
+    [175., 925., 66.7],
+];
+
 impl Kit {
     pub(super) fn hardware(&mut self, table: &TableManifest) {
         // These named assemblies belong to the opted-in scenery layouts.
@@ -76,22 +88,30 @@ impl Kit {
                 point(u, v, 42.3),
             );
         }
-        for u in [-39., 39.] {
+        for u in [-38., 34.] {
+            // Tie the elevated wing to the stationary 25.3 mm cover
+            // below. The shoe slides under the cover. Each standoff
+            // ends 0.2 mm short of the guide lip and the folded strap
+            // clears its 35 mm crown before crossing to the screw.
+            self.rod(STEEL, 2.3, point(u, -2., 25.3), point(u, -2., 35.6));
+            self.slab(
+                STEEL,
+                35.3,
+                1.3,
+                &outline(&[[u - 3., -19.], [u + 3., -19.], [u + 3., 0.5], [u - 3., 0.5]]),
+            );
             let [a, b] = p(u, -19.);
-            self.rod(BLACK, 6.5, [a, b, 39.1], [a, b, 40.7]);
-            self.stud(a, b, 40.8);
+            self.rod(BLACK, 6.5, [a, b, 38.4], [a, b, 40.7]);
+            self.stud(a, b, 40.7);
         }
         // A fine rolled edge with exposed rubber below. It moves only
         // with the fixed cover, independent of the active kicker.
         self.rod(STEEL, 2.35, point(-47., -9., 39.4), point(47., -9., 39.4));
-        self.face(
+        self.slab(
             IVORY,
-            &[
-                point(-47., -16., 39.2),
-                point(47., -16., 39.2),
-                point(47., -12., 39.2),
-                point(-47., -12., 39.2),
-            ],
+            38.4,
+            1.,
+            &outline(&[[-46., -16.], [41., -16.], [41., -11.], [-46., -11.]]),
         );
     }
 
@@ -178,23 +198,87 @@ impl Kit {
 }
 
 impl Kit {
-    pub(super) fn threshold(&mut self) {
+    // At z = 0.1 mm the two 2.5 mm wires emerge between y = 605.2
+    // and 625.9 mm. Press a shallow rolled lip into the entry plate
+    // around each cutout. Leave the centre of the plate unobstructed.
+    pub(super) fn wire_slots(&mut self, [centre, zero]: [f32; 2]) {
+        for x in [centre - 6.5, centre + 6.5] {
+            let rim = |a: f32, b: f32, z: f32| -> [Point; 12] {
+                std::array::from_fn(|i| {
+                    let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_6).sin_cos();
+                    [x + a * c, zero + 0.5 + b * s, z]
+                })
+            };
+            let slot = rim(1.9, 12.5, 0.15);
+            let edge = rim(2.6, 13.5, 0.34);
+            self.face(BLACK, &slot);
+            for i in 0..12 {
+                let j = (i + 1) % 12;
+                self.face(STEEL, &[slot[i], edge[i], edge[j], slot[j]]);
+            }
+        }
+    }
+
+    // Spot-weld the elevated tracks to shallow, folded saddles. The
+    // outer tabs land on the side guides. The 3.4 mm jog in the centre
+    // clears the 1.7 mm of ball that hangs below the running lines.
+    pub(super) fn saddles(&mut self) {
+        let profile = [
+            (-19.6, 1.1),
+            (-6.5, 1.1),
+            (-4., 3.4),
+            (4., 3.4),
+            (6.5, 1.1),
+            (19.6, 1.1),
+        ];
+        for span in DECK_WIRE[3..].windows(3) {
+            let [x, y, z] = span[1];
+            let grade = (span[2][2] - span[0][2]) / (span[2][1] - span[0][1]);
+            let fold = |(u, v): (f32, f32), d: f32, h: f32| [x + u, y + d, z - v + d * grade - h];
+            for segment in profile.windows(2) {
+                let (a, b) = (segment[0], segment[1]);
+                self.face(
+                    STEEL,
+                    &[
+                        fold(a, -3., 0.),
+                        fold(b, -3., 0.),
+                        fold(b, 3., 0.),
+                        fold(a, 3., 0.),
+                    ],
+                );
+                for d in [-3., 3.] {
+                    let (a, b) = if d < 0. { (a, b) } else { (b, a) };
+                    self.face(
+                        STEEL,
+                        &[
+                            fold(a, d, 0.7),
+                            fold(b, d, 0.7),
+                            fold(b, d, 0.),
+                            fold(a, d, 0.),
+                        ],
+                    );
+                }
+            }
+        }
+    }
+
+    pub(super) fn threshold(&mut self, [centre, entry]: [f32; 2]) {
         // Two pressed channels and a flush leading rebate. The wires rise
         // out of this sheet; keep the intervening contact area clear.
-        for x in [161., 189.] {
+        for x in [centre - 14., centre + 14.] {
             for (dx, w, c) in [(-1., 2., BLACK), (1., 0.8, IVORY)] {
                 let a = x + dx;
                 self.face(
                     c,
                     &[
-                        [a, 534., 0.2],
-                        [a + w, 534., 0.2],
-                        [a + w, 649., 0.2],
-                        [a, 649., 0.2],
+                        [a, entry + 9., 0.2],
+                        [a + w, entry + 9., 0.2],
+                        [a + w, entry + 124., 0.2],
+                        [a, entry + 124., 0.2],
                     ],
                 );
             }
-            for y in [529., 653.] {
+            for y in [entry + 4., entry + 128.] {
                 let cap: [Point; 8] = std::array::from_fn(|i| {
                     let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
                     [x + c * 2.4, y + s * 2.4, 0.23]
@@ -214,10 +298,10 @@ impl Kit {
         self.face(
             STEEL,
             &[
-                [155.5, 525., 0.11],
-                [194.5, 525., 0.11],
-                [194.5, 526.8, 0.24],
-                [155.5, 526.8, 0.24],
+                [centre - 19.5, entry, 0.11],
+                [centre + 19.5, entry, 0.11],
+                [centre + 19.5, entry + 1.8, 0.24],
+                [centre - 19.5, entry + 1.8, 0.24],
             ],
         );
     }

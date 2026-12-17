@@ -37,6 +37,25 @@ fn normalize(v: [f32; 3]) -> Option<[f32; 3]> {
     (l.is_finite() && l > 1e-12).then(|| [v[0] / l, v[1] / l, v[2] / l])
 }
 
+/// Plane equation and affine UV rows for a luminous quad. The normal
+/// points into the panel. Dot the last two rows with a homogeneous point
+/// on its plane to recover texture coordinates, even for a tilted panel.
+pub(super) fn panel_coordinates(corners: [[f32; 3]; 3]) -> Option<[[f32; 4]; 3]> {
+    let [origin, right, down] = corners;
+    let u = sub(right, origin);
+    let v = sub(down, origin);
+    let area = cross(u, v);
+    let n = normalize(area)?;
+    let scale = dot(area, n).recip();
+    let row = |axis: [f32; 3]| [axis[0], axis[1], axis[2], -dot(origin, axis)];
+    let rows = [
+        row(n),
+        row(cross(v, n).map(|x| x * scale)),
+        row(cross(n, u).map(|x| x * scale)),
+    ];
+    rows.iter().flatten().all(|x| x.is_finite()).then_some(rows)
+}
+
 /// `a · b`.
 pub fn mul(a: &Mat4, b: &Mat4) -> Mat4 {
     let mut out = [[0.0f32; 4]; 4];

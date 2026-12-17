@@ -10,6 +10,29 @@ use sky_deck_support::{sky_deck_bundle, sky_deck_src};
 /// Ball diameter, mm.
 const D: f32 = 27.0;
 
+/// Count the complete installation. The carrier, stays and rolled
+/// backs need the exported moving blade and guide geometry to appear.
+#[test]
+fn req_tbl_001_scenery_budget_includes_the_fitted_bridge() {
+    use pin_app::orchestrator::{TableVisuals, validate_table};
+    sky_deck_support::on_big_stack(|| {
+        let checked = validate_table(sky_deck_bundle()).unwrap();
+        let view = TableVisuals::of(&checked);
+        let meshes = &view.meshes;
+        let arm = meshes
+            .iter()
+            .find(|m| m.name == "mech:bridge_blade.arm")
+            .unwrap();
+        // The rectangular blade has 12 triangles. A working slide
+        // carries a shaft in the same moving draw.
+        assert!(arm.indices.len() / 3 > 12);
+        let scenery = meshes.iter().filter(|m| m.name.starts_with("scenery_"));
+        assert_eq!(scenery.clone().count(), 6);
+        let triangles = scenery.map(|m| m.indices.len() / 3).sum::<usize>();
+        assert!(triangles < 8000, "{triangles} scenic triangles");
+    });
+}
+
 fn layout() -> LayoutManifest {
     let text = std::fs::read_to_string(sky_deck_src().join("layout.toml")).unwrap();
     LayoutManifest::from_toml_str(&text).unwrap()
@@ -291,6 +314,82 @@ fn f1_arrow_insert_in_front_of_every_shot() {
         });
         assert!(ok, "{lamp} at {:?} is not in front of {shot}", ins.position);
     }
+}
+
+#[test]
+fn bridge_blade_clears_the_built_scenery_for_its_whole_stroke() {
+    use pin_app::orchestrator::{TableVisuals, validate_table};
+    use pin_render::pbr::math::transform_point;
+    use std::f32::consts::FRAC_1_SQRT_2;
+
+    // Clip each triangle to the swept box. Checking vertices alone misses a
+    // long rail straddling the slot. Coordinates are in the slide's frame.
+    fn intersects(tri: [[f32; 3]; 3]) -> bool {
+        let bounds = [(-6.8, 42.8), (-14.8, 14.8), (77.2, 90.8)];
+        for (i, &(lo, hi)) in bounds.iter().enumerate() {
+            if tri.iter().all(|p| p[i] < lo) || tri.iter().all(|p| p[i] > hi) {
+                return false;
+            }
+        }
+        let mut polygon = tri.to_vec();
+        for (i, &(lo, hi)) in bounds.iter().enumerate() {
+            for (sign, end) in [(1., lo), (-1., hi)] {
+                let mut prev = *polygon.last().unwrap();
+                let mut clipped = Vec::new();
+                for p in polygon {
+                    let a = sign * (prev[i] - end);
+                    let b = sign * (p[i] - end);
+                    if (a >= 0.) != (b >= 0.) {
+                        let t = a / (a - b);
+                        clipped.push([0, 1, 2].map(|k| prev[k] + t * (p[k] - prev[k])));
+                    }
+                    if b >= 0. {
+                        clipped.push(p);
+                    }
+                    prev = p;
+                }
+                if clipped.is_empty() {
+                    return false;
+                }
+                polygon = clipped;
+            }
+        }
+        true
+    }
+
+    // A 12 × 28 × 12 mm head centred at u=0 slides forward 36 mm.
+    // Require at least 0.8 mm of clearance, including the bolts and
+    // the rolled trim added by the renderer after loading the glTF.
+    let scene = sky_deck_support::on_big_stack(|| {
+        TableVisuals::of(&validate_table(sky_deck_bundle()).unwrap())
+    });
+    let mut moving = 0;
+    for m in &scene.meshes {
+        let local = |p| {
+            let [x, y, z] = transform_point(&m.model, p).map(|q| q * 1000.);
+            let (dx, dy) = (x - 137.3, y - 989.7);
+            [(dx - dy) * FRAC_1_SQRT_2, (dx + dy) * FRAC_1_SQRT_2, z]
+        };
+        if m.name == "mech:bridge_blade.arm" {
+            // At full extension at least 5 mm of shaft stays in the
+            // sleeve, whose open end is at u=-8 mm.
+            let rear = m
+                .positions
+                .iter()
+                .map(|&p| local(p)[0])
+                .fold(f32::INFINITY, f32::min);
+            assert!((rear + 36. + 13.).abs() < 0.01, "shaft rear {rear}");
+            moving += 1;
+        } else if m.name == "mech:bridge_blade.rubber" {
+            moving += 1;
+        } else {
+            for tri in m.indices.chunks_exact(3) {
+                let p = [0, 1, 2].map(|i| local(m.positions[tri[i] as usize]));
+                assert!(!intersects(p), "{} in blade sweep: {p:?}", m.name);
+            }
+        }
+    }
+    assert_eq!(moving, 2);
 }
 
 #[test]

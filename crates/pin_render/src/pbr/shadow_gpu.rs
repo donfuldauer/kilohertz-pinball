@@ -108,6 +108,13 @@ pub(crate) fn build_frame(
                 pass = Some(f);
             }
         }
+        // The cabinet key is centred over the playfield. Pass its focus
+        // to both main and reflection views in the unused axis components.
+        if k.center.iter().all(|v| v.is_finite()) {
+            u.right[3] = k.center[0];
+            u.up[3] = k.center[1];
+            u.forward[3] = k.center[2];
+        }
     }
     if main && settings.contact_active() {
         let mut n = 0usize;

@@ -9,21 +9,23 @@ use crate::pbr::{HDR_FORMAT, HdrImage, PbrCamera};
 /// Most balls motion-blurred per frame (further balls are drawn sharp).
 pub const MAX_BLUR_BALLS: usize = 16;
 
-// Exactly representable in f16. Keep the tags in a narrow band so
-// resolving a mixed MSAA edge against geometry cannot tag a different ball.
+// Match receiver_depth in post.wgsl. These sixteen values are exact
+// in f16. Even 3/4 of the most negative tag mixed with a non-negative
+// receiver is greater than -13. A quarter sample against a background
+// up to 5 m away still has a negative sign.
 fn motion_tag(index: usize) -> f32 {
-    -128.0 - index as f32
+    -16.0 - index as f32 * 0.0625
 }
 
 // Keep the inventory directly translatable by naga without resolving overrides.
-const POST_SOURCE: &str = concat!(
+const POST_SOURCE: &str = shader_text!(concat!(
     "const METAL_BLOOM = false;\n",
     include_str!("shaders/post.wgsl")
-);
-const METAL_POST_SOURCE: &str = concat!(
+));
+const METAL_POST_SOURCE: &str = shader_text!(concat!(
     "const METAL_BLOOM = true;\n",
     include_str!("shaders/post.wgsl")
-);
+));
 
 fn metal_post(macos: bool, backend: wgpu::Backend) -> bool {
     macos && backend == wgpu::Backend::Metal

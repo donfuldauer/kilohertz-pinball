@@ -33,7 +33,7 @@
 //!   offset along the unit slide axis.
 //! * Balls ([`ball_model`]): the published orientation (normalised; the
 //!   identity for a zero or non-finite quaternion) times the radius, with
-//!   two dark marks ([`ball_marks`]) so the rotation shows.
+//!   two dark marks in the ball shader so the rotation shows.
 //! * Held balls ([`HoleTracker`]): a ball held by a `vuk` mech (scoop,
 //!   saucer, VUK) is drawn sinking into the hole and is hidden once below
 //!   the playfield, until it leaves the hole.
@@ -51,7 +51,8 @@ use pin_core::schema::table::{MechDef, MechKind};
 use pin_core::snapshot::FrameStateSnapshot;
 use pin_core::snapshot::{BallState, MAX_BALLS, MAX_DYNAMIC_MESHES, MeshTransform};
 use pin_render::backbox::{
-    BackboxLighting, BackboxMesh, BackboxRenderer, BackboxScene, BackboxView, DEFAULT_PLANE_DEPTH,
+    BackboxBall, BackboxFinish, BackboxLighting, BackboxMesh, BackboxRenderer, BackboxScene,
+    BackboxView, DEFAULT_PLANE_DEPTH,
 };
 use pin_render::gpu::{GpuContext, wgpu};
 use pin_render::pbr::math::{IDENTITY, mul};
@@ -99,14 +100,6 @@ const MAX_MOUNT_TRANSLATION_M: f32 = 36.0;
 /// the smallest bias measured to show the deck over the whole footprint
 /// (10 µm), a fifth of the 0.5 mm visual / collision tolerance.
 pub const DROP_DEPTH_BIAS_M: f32 = 1.0e-4;
-/// Angular radius (rad) of each of the two dark marks on a ball (about its
-/// local `±y` axis) that make its rotation visible.
-pub const BALL_MARK_RADIUS_RAD: f32 = 0.3;
-/// Linear base colour of the ball marks (a near-black matte rubber).
-pub const BALL_MARK_COLOR: [f32; 4] = [0.02, 0.02, 0.02, 1.0];
-/// Radius of the ball marks' sphere relative to the ball (just outside the
-/// ball's surface, so the marks never z-fight it).
-pub const BALL_MARK_LIFT: f32 = 1.012;
 
 /// How a moving mech node follows its dynamic-mesh slot (SPEC Appendix A.5;
 /// DECISIONS "#163 gate round 8 — dynamic mesh slot meaning"): the per-kind
@@ -1008,50 +1001,10 @@ pub fn ball_model(p: [f32; 3], r: f32, q: [f32; 4]) -> Mat4 {
     m
 }
 
-/// The two dark marks of a ball (unit-ball object space): spherical caps
-/// of angular radius [`BALL_MARK_RADIUS_RAD`] about `+y` and `−y`, on a
-/// sphere [`BALL_MARK_LIFT`] in radius, so the ball's rotation is visible
-/// (REQ-VIS-002). Drawn with the ball's model matrix.
-pub fn ball_marks() -> MeshGeometry {
-    const RINGS: u32 = 4;
-    const SEGMENTS: u32 = 16;
-    let mut g = MeshGeometry::default();
-    for sign in [1.0f32, -1.0] {
-        let base = g.positions.len() as u32;
-        // Apex, then rings of SEGMENTS vertices.
-        g.positions.push([0.0, sign * BALL_MARK_LIFT, 0.0]);
-        g.normals.push([0.0, sign, 0.0]);
-        for r in 1..=RINGS {
-            let t = BALL_MARK_RADIUS_RAD * r as f32 / RINGS as f32;
-            let (st, ct) = t.sin_cos();
-            for s in 0..SEGMENTS {
-                let phi = core::f32::consts::TAU * s as f32 / SEGMENTS as f32;
-                let (sp, cp) = phi.sin_cos();
-                let n = [st * sp, sign * ct, st * cp];
-                g.normals.push(n);
-                g.positions.push(n.map(|v| v * BALL_MARK_LIFT));
-            }
-        }
-        let ring = |r: u32, s: u32| base + 1 + (r - 1) * SEGMENTS + s % SEGMENTS;
-        let mut tri = |a: u32, b: u32, c: u32| {
-            // Counter-clockwise seen from outside for both caps.
-            if sign > 0.0 {
-                g.indices.extend_from_slice(&[a, b, c]);
-            } else {
-                g.indices.extend_from_slice(&[a, c, b]);
-            }
-        };
-        for s in 0..SEGMENTS {
-            tri(base, ring(1, s), ring(1, s + 1));
-        }
-        for r in 1..RINGS {
-            for s in 0..SEGMENTS {
-                tri(ring(r, s), ring(r + 1, s), ring(r + 1, s + 1));
-                tri(ring(r, s), ring(r + 1, s + 1), ring(r, s + 1));
-            }
-        }
-    }
-    g
+/// The two local Y poles carry the spin marks in the surface shader.
+/// Sharing this mesh keeps the markings flush, including at the silhouette.
+pub(super) fn ball_sphere() -> MeshGeometry {
+    MeshGeometry::uv_sphere(1.0, 48, 24)
 }
 
 /// Per-hole state of the [`HoleTracker`].
@@ -1416,7 +1369,7 @@ pub(super) struct BackboxDraw {
     /// Its placement in the table frame.
     pub placement: Option<BackboxPlacement>,
     /// The frame's balls in the backbox frame (reused buffer).
-    pub balls: Vec<[f32; 3]>,
+    pub balls: Vec<BackboxBall>,
 }
 
 impl BackboxDraw {
@@ -1438,7 +1391,7 @@ impl BackboxDraw {
                     // A frontal strip inside the trim illuminates the
                     // flipper without flattening the side walls.
                     renderer.set_lighting(BackboxLighting {
-                        key_dir: [-0.08, -1.0, 0.13],
+                        key_dir: [-0.18, -1.0, 0.51],
                         ambient: 0.45,
                     });
                 }
@@ -1472,10 +1425,21 @@ impl BackboxDraw {
         self.balls.clear();
         if let Some(p) = self.placement {
             for b in snap.balls().iter().filter(|b| b.layer == self.layer) {
-                self.balls.push(p.backbox_point(b.position_m));
+                let finish = match super::materials::ball_material(b.profile) {
+                    pin_render::pbr::MaterialKind::UvEmissive => {
+                        BackboxFinish::Fluorescent(snap.gi)
+                    }
+                    pin_render::pbr::MaterialKind::CeramicPearl => BackboxFinish::Pearl,
+                    _ => BackboxFinish::Chrome,
+                };
+                self.balls.push(BackboxBall {
+                    center: p.backbox_point(b.position_m),
+                    radius_m: super::default_ball_radius(b.profile),
+                    finish,
+                });
             }
         }
-        self.renderer.set_balls(&self.balls);
+        self.renderer.set_profiled_balls(&self.balls);
     }
 
     /// Whether a ball is drawn in the backbox instead of the playfield.
@@ -1947,12 +1911,20 @@ mod tests {
             transform(&ball_model([0.1, 0.2, 0.3], 0.5, [0.0; 4]), [1.0, 0.0, 0.0]),
             [0.6, 0.2, 0.3]
         );
-        let g = ball_marks();
+        // Both marked poles are on the actual ball. Check the radius
+        // and winding across the whole surface, including the marked caps.
+        let g = ball_sphere();
+        for sign in [1.0, -1.0] {
+            let pole = [0.0, sign, 0.0];
+            assert!(g.positions.iter().any(|&p| close(p, pole, 1e-5)));
+            assert!(g.positions.iter().filter(|p| p[1] * sign > 0.98).count() > 4);
+        }
+        assert_eq!(g.positions, g.normals);
         assert_eq!(g.positions.len(), g.normals.len());
         assert!(g.indices.iter().all(|&i| (i as usize) < g.positions.len()));
         assert!(g.positions.iter().all(|p| {
             let r = (p[0] * p[0] + p[1] * p[1] + p[2] * p[2]).sqrt();
-            (r - BALL_MARK_LIFT).abs() < 1e-5 && p[1].abs() > 0.9
+            (r - 1.0).abs() < 1e-5
         }));
         // Outward winding: every face normal points away from the centre.
         for t in g.indices.chunks_exact(3) {

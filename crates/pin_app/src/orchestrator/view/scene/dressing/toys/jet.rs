@@ -240,20 +240,6 @@ impl Kit {
         }
     }
 
-    // Printed runway marks are single layers of ink, not raised obstacles.
-    pub(super) fn ink(&mut self, c: usize, x: f32, y: f32, z: f32, w: f32, d: f32) {
-        let (w, d) = (w * 0.5, d * 0.5);
-        self.face(
-            c,
-            &[
-                [x - w, y - d, z],
-                [x + w, y - d, z],
-                [x + w, y + d, z],
-                [x - w, y + d, z],
-            ],
-        );
-    }
-
     // Machined shoulder and collars, adjoining faces omitted.
     pub(super) fn pillar(&mut self, y: f32) {
         let ring = |r: f32, z: f32| -> [Point; 10] {
@@ -283,22 +269,29 @@ impl Kit {
     }
 
     pub(super) fn socket(&mut self, x: f32, y: f32, z: f32) {
-        let ring = |r: f32, d: f32| -> [Point; 12] {
+        let ring = |r: f32, d: f32| -> [Point; 8] {
             std::array::from_fn(|i| {
-                let (s, c) = (i as f32 * std::f32::consts::TAU / 12.).sin_cos();
+                let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_4).sin_cos();
                 [x + r * c, y + r * s, z + d]
             })
         };
         self.face(BLACK, &ring(4.7, 0.12));
         let base = ring(4., 0.);
         let head = ring(3., 0.92);
-        for i in 0..12 {
-            let j = (i + 1) % 12;
+        for i in 0..8 {
+            let j = (i + 1) % 8;
             self.face(STEEL, &[base[i], base[j], head[j], head[i]]);
+            let n = |p: Point| normalize([p[0] - x, p[1] - y, 4. / 0.92]);
+            let normals = &mut self.parts[STEEL].normals;
+            let first = normals.len() - 4;
+            normals[first..].copy_from_slice(&[n(base[i]), n(base[j]), n(base[j]), n(base[i])]);
         }
         self.face(STEEL, &head);
-        let hex = ring(1.6, 1.);
-        self.face(BLACK, &[hex[0], hex[2], hex[4], hex[6], hex[8], hex[10]]);
+        let hex: [Point; 6] = std::array::from_fn(|i| {
+            let (s, c) = (i as f32 * std::f32::consts::FRAC_PI_3).sin_cos();
+            [x + 1.6 * c, y + 1.6 * s, z + 1.]
+        });
+        self.face(BLACK, &hex);
     }
 }
 

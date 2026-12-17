@@ -442,15 +442,16 @@ impl MenuController {
         if screen.w <= screen.h || screen.h < 64 {
             return None;
         }
-        // Reserve a centred strip 0.78 window-heights wide for the
-        // machine (the wide body's width plus perspective and margins).
-        // Cap the displays in ultra-wide windows so the stack still fits.
+        // Keep 0.38 window-heights clear on each side of the centre
+        // line for the wide body and perspective. In a nearly square
+        // window, scale the outer margin with the remaining space so
+        // it doesn't eat into the live mini-playfield. Cap the displays
+        // in ultra-wide windows so the stack still fits.
         let w = screen.w as f32;
         let h = screen.h as f32;
-        let pad = (screen.h / 48).max(1) as i32;
-        let width = ((w - 0.78 * h) * 0.5 - pad as f32)
-            .min(0.22 * w)
-            .min(0.6 * h);
+        let gutter = w * 0.5 - 0.38 * h;
+        let pad = (gutter / 16.).min(h / 48.).max(1.) as i32;
+        let width = (gutter - pad as f32).min(0.22 * w).min(0.6 * h);
         if width < 8. || width / w < super::config::MIN_PIP_WIDTH {
             return None;
         }
@@ -897,6 +898,9 @@ mod tests {
             assert!(menu.config().show_pip && !path.exists());
             let (_, bg) = plan.find(SurfaceRole::Backglass).unwrap();
             let (_, score) = plan.find(SurfaceRole::Score).unwrap();
+            if w == 801 {
+                assert!(bg.w >= 90 && score.w >= 90);
+            }
             assert!(bg.bottom() < i64::from(score.y));
             for r in [bg, score] {
                 assert!(r.x as f32 >= 0.5 * w as f32 + 0.38 * h as f32);

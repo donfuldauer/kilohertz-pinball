@@ -1,7 +1,7 @@
 //! Soft occlusion from fixed fittings only. Baked into the renderer's copy
 //! of the printed wood once, before mip generation. Moving assemblies and
 //! light-dependent shadows remain entirely in the dynamic lighting pass.
-use super::super::ImageData;
+use super::super::{ImageData, finishes::period};
 use super::{IDENTITY, TableManifest, VisualMesh};
 
 struct Mask {
@@ -43,7 +43,11 @@ pub(in super::super) fn contact_shade(
 ) {
     // Require the authored scenery opt-in and a dedicated, stock-size
     // floor print. Never touch shared images or a material override.
-    if !meshes.iter().any(|m| m.name == "scenery_0")
+    let era = period::Era::of(
+        &table.meta.id,
+        table.theme.as_ref().and_then(|t| t.motif.as_deref()),
+    );
+    if (era.is_none() && !meshes.iter().any(|m| m.name == "scenery_0"))
         || table.materials.iter().any(|m| m.id == "playfield_art")
     {
         return;
@@ -63,6 +67,7 @@ pub(in super::super) fn contact_shade(
     let width = match table.meta.id.as_str() {
         "sky_deck" | "apex_circuit" => 514,
         "feature_lab" => 584,
+        _ if era.is_some() => 514,
         _ => return,
     };
     let (w, h) = (image.width as usize, image.height as usize);
@@ -91,6 +96,18 @@ pub(in super::super) fn contact_shade(
         mask.line([257., 778.], [257., 1000.], 26., 57.);
         mask.line([321., 785.], [321., 1010.], 58., 46.);
         mask.line([41., 875.], [129., 875.], 44., 52.);
+    }
+    // Derive this footprint from the fixed cylinder at deck level.
+    for [x, y, radius] in meshes
+        .iter()
+        .filter(|m| m.name.starts_with("posts[") && m.name.ends_with(']'))
+        .filter_map(period::cylinder)
+        .take(64)
+    {
+        if (0.003..=0.012).contains(&radius) {
+            let q = [x * 1000., y * 1000.];
+            mask.line(q, q, radius * 1000. + 9., 156.);
+        }
     }
     // Only the fixed bands and hinge bushings cast a stationary
     // footprint. Neither the moving kickers nor the bats do.

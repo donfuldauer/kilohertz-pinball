@@ -17,13 +17,17 @@ fn browser_fragment(clip: vec4<f32>, color: vec4<f32>) -> BrowserFragment {
 
 @fragment
 fn fs_browser_opaque(in: VsOut, @builtin(front_facing) front: bool) -> BrowserFragment {
-    let s = shade(in, front, in.clip.xy);
-    return browser_fragment(in.clip, vec4<f32>(s.color, scene_alpha(in.view_depth)));
+    return browser_fragment(in.clip, opaque(in, front, vec2<f32>(0.0)));
+}
+
+@fragment
+fn fs_browser_ball(in: VsOut, @builtin(front_facing) front: bool) -> BrowserFragment {
+    return browser_fragment(in.clip, opaque(in, front, draw.sphere.xy));
 }
 
 @fragment
 fn fs_browser_blended(in: VsOut, @builtin(front_facing) front: bool) -> BrowserFragment {
-    let s = shade(in, front, in.clip.xy);
+    let s = shade(in, front, draw.sphere.xy);
     return browser_fragment(in.clip, vec4<f32>(s.color, s.alpha));
 }
 

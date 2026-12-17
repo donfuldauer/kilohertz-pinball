@@ -605,6 +605,15 @@ kind = "guide"
 layer = 1
 points = [[460.0, 940.0, 30.0], [460.0, 905.0, 30.0], [460.0, 870.0, 30.0]]
 
+# A 31 mm opening admits a rolling ball with 4 mm to spare. A loft
+# too high for the entry zone (centre above 20 mm) meets steel before
+# the wire starts at y = 595. The 35 mm guide ends at z = 66 mm.
+[[splines]]
+id = "ramp_entry_arch"
+kind = "guide"
+layer = 0
+points = [[425.0, 594.5, 31.0], [445.0, 594.5, 31.0], [465.0, 594.5, 31.0]]
+
 # The end of the wire: the ball (centre at the deck's rest height there)
 # rolls onto the deck.
 [[layer_transitions]]
@@ -845,7 +854,10 @@ auto_pull = 0.9
 id = "walls[24]"
 kind = "gate"
 coil = "orbit_gate_coil"
-position = [402.5, 961.0, 0.0]
+# Overhead pin parallel to the sloping gate, normal pointing up the orbit.
+position = [402.5, 961.0, 64.0]
+angle_deg = 75.06858
+length = 46.572525
 
 # --- Coverage declarations (2.9 soak harness, Gate A2) ---------------------------
 
@@ -1089,6 +1101,13 @@ color = "#0b132b"
 height = 90.0
 
 [[part_styles]]
+id = "apex_ramp_wall"
+kind = "wall"
+material = "wood_painted"
+color = "#1c2541"
+height = 65.0
+
+[[part_styles]]
 id = "apex_bat"
 kind = "flipper_bat"
 material = "plastic_white"
@@ -1111,13 +1130,32 @@ id = "apex_cover"
 kind = "deck"
 material = "acrylic_clear"
 
-# The cabinet's outer wall rises to the glass (glass.toml, 90 mm); every
-# other wall and guide is 35 mm (REQ-VIS-006).
+# Only the perimeter meets the glass at 90 mm. The ramp walls reach
+# the deck rails' 65 mm crown. A 27 mm ball cannot clear them via
+# the 25 mm slot, even if lofted from the shooter lane (REQ-VIS-006).
 [[parts]]
 id = "cabinet_wall"
 kind = "wall"
 style = "apex_cabinet_wall"
 bind = "walls[0]"
+
+[[parts]]
+id = "ramp_left_wall"
+kind = "wall"
+style = "apex_ramp_wall"
+bind = "walls[9]"
+
+[[parts]]
+id = "ramp_right_wall"
+kind = "wall"
+style = "apex_ramp_wall"
+bind = "walls[10]"
+
+[[parts]]
+id = "ramp_top_wall"
+kind = "wall"
+style = "apex_ramp_wall"
+bind = "walls[11]"
 
 # Flipper bats and rubbers.
 [[parts]]

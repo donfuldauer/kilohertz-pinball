@@ -84,7 +84,12 @@ impl Well {
         x - r > a && x + r < c && y - r > b && y + r < d
     }
 
-    fn cutouts(&self, transitions: &[TransitionSi], holes: &[Hole]) -> (Vec<Ring>, Vec<Ring>) {
+    fn cutouts(
+        &self,
+        transitions: &[TransitionSi],
+        holes: &[Hole],
+        bell: bool,
+    ) -> (Vec<Ring>, Vec<Ring>) {
         let mut ports = Vec::new();
         let mut cups = Vec::new();
         for t in transitions
@@ -96,7 +101,11 @@ impl Well {
             let [u, v, _] = t.zone_max_m;
             let centre = [(x + u) * 500., (y + v) * 500.];
             let radius = ((u - x).max(v - y) * 500. + 2.).clamp(18., 42.);
-            if self.contains(centre, radius + 1.) {
+            // The centre sensor is smaller than the transfer chute. Allow
+            // for the whole sphere at every position between the guides.
+            if bell && t.name == "diving_bell" {
+                ports.push(bell_port());
+            } else if self.contains(centre, radius + 1.) {
                 ports.push(circle(centre, radius));
             }
         }
@@ -128,10 +137,14 @@ impl Well {
                 let mut upper = face
                     .iter()
                     .map(|p| p.map(|x| x * 1000.))
-                    .filter(|p| p[2] > self.height(p[1]) + 10. && p[2] < -1.);
-                if let (Some(a), Some(b), None) = (upper.next(), upper.next(), upper.next())
-                    && a != b
+                    .filter(|p| p[2] > self.height(p[1]) + 10. && p[2] < -0.45);
+                if let (Some(mut a), Some(mut b), None) = (upper.next(), upper.next(), upper.next())
                 {
+                    a[2] = a[2].min(-1.6);
+                    b[2] = b[2].min(-1.6);
+                    if a == b {
+                        continue;
+                    }
                     kit.rod(STEEL, 1., a, b);
                     budget -= 1;
                     if budget == 0 {
@@ -174,14 +187,14 @@ impl Well {
             kit.face(PAINT, &[[x, y, z], [u, v, w], [u, v, 0.], [x, y, 0.]]);
             // Recessed edge, brushed trim and a narrow light pipe mounted
             // below the acrylic rather than on the rolling surface.
-            kit.rod(BLACK, 4.2, [x, y, -3.8], [u, v, -3.8]);
-            kit.rod(STEEL, 2.2, [x, y, -1.8], [u, v, -1.8]);
+            kit.rod(BLACK, 4.2, [x, y, -4.6], [u, v, -4.6]);
+            kit.rod(STEEL, 2.2, [x, y, -2.3], [u, v, -2.3]);
             kit.rod(LENS, 1.1, [x, y, -7.5], [u, v, -7.5]);
             kit.rod(STEEL, 1.6, [x, y, z + 3.], [u, v, w + 3.]);
             for t in [0.04, 0.5, 0.96] {
                 let a = x + (u - x) * t;
                 let b = y + (v - y) * t;
-                kit.stud(a, b, -0.9);
+                kit.stud(a, b, -1.7);
                 kit.rod(STEEL, 2.8, [a, b, self.height(b)], [a, b, -6.]);
                 kit.rod(AMBER, 3., [a, b, -16.], [a, b, -11.]);
             }
@@ -189,8 +202,125 @@ impl Well {
         for ring in ports {
             for (&[x, y], &[u, v]) in ring.iter().zip(ring.iter().cycle().skip(1)) {
                 kit.face(BLACK, &[[x, y, -5.], [u, v, -5.], [u, v, 0.], [x, y, 0.]]);
-                kit.rod(STEEL, 1.0, [x, y, -0.5], [u, v, -0.5]);
+                kit.rod(STEEL, 1.0, [x, y, -1.05], [u, v, -1.05]);
             }
+        }
+    }
+}
+
+// Rounded rout between the outer housing (66 mm) and the skirt
+// (56 mm). Its ferrule sits outside the inner faces on all four sides.
+fn bell_port() -> Ring {
+    let mut arc = [[23., -30.], [26.5, -29.], [29., -26.5], [30., -23.]];
+    let mut ring = Vec::with_capacity(16);
+    for _ in 0..4 {
+        ring.extend(arc.map(|[u, v]| [246. + u, 320. + v]));
+        arc = arc.map(|[u, v]| [-v, u]);
+    }
+    ring
+}
+
+struct Bell {
+    flap: usize,
+    front: usize,
+    shell: usize,
+}
+
+impl Bell {
+    fn fit(
+        well: &Well,
+        meshes: &[VisualMesh],
+        flap: usize,
+        transitions: &[TransitionSi],
+    ) -> Option<Self> {
+        if well.layer != 1
+            || !well.contains([246., 320.], 36.)
+            || meshes[flap].name != "mech:walls[8].flap"
+            || !transitions.iter().take(8).any(|t| {
+                t.name == "diving_bell"
+                    && t.from_layer == 0
+                    && t.to_layer == 1
+                    && t.zone_min_m
+                        .iter()
+                        .zip([231., 306., 0.])
+                        .all(|(x, y)| (x * 1000. - y).abs() < 0.01)
+                    && t.zone_max_m
+                        .iter()
+                        .zip([261., 335., 35.])
+                        .all(|(x, y)| (x * 1000. - y).abs() < 0.01)
+            })
+        {
+            return None;
+        }
+        let includes = |i: usize, [x, y, z]: [f32; 3]| {
+            meshes[i].positions.iter().any(|p| {
+                (p[0] * 1000. - x).abs() < 0.01
+                    && (p[1] * 1000. - y).abs() < 0.01
+                    && (p[2] * 1000. - z).abs() < 0.01
+            })
+        };
+        let sheet = |name, n| {
+            meshes.iter().position(|m| {
+                m.name == name
+                    && super::gates::plain(m)
+                    && m.indices.len() == n
+                    && m.positions.len() <= n
+            })
+        };
+        let shell = sheet("visual:walls[9]", 18)?;
+        for x in [213., 279.] {
+            for z in [0., 36.] {
+                if !includes(flap, [x, 287., z])
+                    || !includes(shell, [x, 353., z])
+                    || !includes(shell, [x, 287., z])
+                {
+                    return None;
+                }
+            }
+        }
+        let front = sheet("visual:hood_3", 12)?;
+        for x in [218., 246., 274.] {
+            for z in [-8., 28.] {
+                if !includes(front, [x, 292., z]) {
+                    return None;
+                }
+            }
+        }
+        Some(Self { flap, front, shell })
+    }
+
+    fn fit_housing(&self, kit: &mut Kit, meshes: &mut [VisualMesh]) {
+        // The top 28 mm of the lower-layer check plate is the back of
+        // the gate. It closes as the ball enters the descent layer.
+        // Only the lip below the pane stays fixed while it is open.
+        for p in &mut meshes[self.front].positions {
+            p[2] = p[2].min(0.);
+        }
+        std::mem::swap(&mut kit.parts[STEEL], &mut meshes[self.flap]);
+        // Fold one sheet from the front hem to the inside of the
+        // housing. Share edges at the bends to avoid coplanar caps.
+        for edge in [[287., 0.], [292., 0.], [292., 28.], [289., 28.]].windows(2) {
+            let [[y, z], [v, h]] = [edge[0], edge[1]];
+            kit.face(
+                STEEL,
+                &[[218., y, z], [218., v, h], [274., v, h], [274., y, z]],
+            );
+        }
+        std::mem::swap(&mut kit.parts[STEEL], &mut meshes[self.flap]);
+        let m = &mut meshes[self.shell].material;
+        m.metallic = 0.52;
+        m.base_color = [0.05, 0.22, 0.30, 1.];
+        m.roughness = 0.34;
+        for x in [215.5, 276.5] {
+            kit.block(PAINT, [x, 320., 27.], [4.8, 66., 8.]);
+            kit.rod(STEEL, 1.5, [x, 287., 36.], [x, 353., 36.]);
+            kit.rod(STEEL, 1.5, [x, 350., 0.], [x, 350., 35.]);
+            kit.stud(x, 350., 36.);
+        }
+        kit.block(PAINT, [246., 350.5, 27.], [56., 4.8, 8.]);
+        kit.rod(STEEL, 1.2, [218., 349., 28.], [274., 349., 28.]);
+        for h in [1.8, 36.] {
+            kit.rod(STEEL, 1.5, [213., 353., h], [279., 353., h]);
         }
     }
 }
@@ -228,6 +358,7 @@ pub(in super::super) fn install(
     checked: &ValidatedTable,
     meshes: &mut Vec<VisualMesh>,
     holes: &[Hole],
+    gate: Option<usize>,
     warnings: &mut Vec<String>,
 ) {
     let candidate = meshes
@@ -264,7 +395,8 @@ pub(in super::super) fn install(
         return;
     }
     for well in wells {
-        let (ports, cups) = well.cutouts(&checked.table.transitions, holes);
+        let bell = gate.and_then(|i| Bell::fit(&well, meshes, i, &checked.table.transitions));
+        let (ports, cups) = well.cutouts(&checked.table.transitions, holes, bell.is_some());
         let Some((positions, indices)) = apertures::panel(well.bounds, &ports) else {
             warnings.push("overlapping playfield window ports".into());
             continue;
@@ -273,6 +405,9 @@ pub(in super::super) fn install(
         well.dress(&mut kit, &ports);
         well.trim_guides(&mut kit, meshes, &checked.table.splines);
         well.sleeves(&mut kit, &cups);
+        if let Some(bell) = bell {
+            bell.fit_housing(&mut kit, meshes);
+        }
         let mut pane = kit.parts[PAINT].clone();
         pane.name = format!("window:{}:acrylic", well.layer);
         pane.material = MaterialKind::ClearAcrylic.params();
@@ -383,6 +518,7 @@ mod tests {
                 radius_m: 0.023,
                 layer: 1,
             }],
+            false,
         );
         let (glass, gi) = apertures::panel(well.bounds, &ports).unwrap();
         let (deck, di) = apertures::panel(well.bounds, &cups).unwrap();
@@ -402,6 +538,38 @@ mod tests {
                 .flatten()
                 .all(|x| x.is_finite())
         );
+    }
+
+    #[test]
+    fn the_whole_ball_fits_between_the_entrance_guides() {
+        let (d, meshes) = sample();
+        let well = Well::resolve(&d, 0, &meshes).unwrap();
+        let t = TransitionSi {
+            name: "diving_bell".into(),
+            from_layer: 0,
+            to_layer: 1,
+            zone_min_m: [0.231, 0.306, 0.],
+            zone_max_m: [0.261, 0.335, 0.035],
+        };
+        let (ports, _) = well.cutouts(&[t], &[], true);
+        let (pane, ix) = apertures::panel(well.bounds, &ports).unwrap();
+        // Extremal centres against two guides at once, plus the off-axis
+        // descent on the real cabinet-input path at tick 2807.
+        for [x, y] in [
+            [231.5, 305.5],
+            [231.5, 334.5],
+            [260.5, 305.5],
+            [260.5, 334.5],
+            [255.6553, 306.0751],
+        ] {
+            for j in 0..72 {
+                let (s, c) = (j as f32 * std::f32::consts::TAU / 72.).sin_cos();
+                assert!(!covers(&pane, &ix, [x + 13.5 * c, y + 13.5 * s]));
+            }
+        }
+        for edge in [[214., 320.], [278., 320.], [246., 288.], [246., 352.]] {
+            assert!(covers(&pane, &ix, edge));
+        }
     }
 
     #[test]

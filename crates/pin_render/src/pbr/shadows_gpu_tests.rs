@@ -855,3 +855,269 @@ fn review497_half_strength_is_midway_for_cabinet_lighting() {
         );
     }
 }
+
+/// A nearly specular sphere maps a solid angle dΩ around the light to
+/// R² dΩ / 4 of projected area. With fixed irradiance its raw HDR sum
+/// should scale with the square of its pixel radius, even at showcase
+/// size. Sample eighth-pixel motion and reverse the source direction.
+/// An unresolved point light instead disappears between pixel centres.
+#[test]
+fn req_vis_004_steel_reflection_tracks_light_and_survives_subpixel_motion() {
+    let Some(ctx) = gpu("steel_reflection") else {
+        return;
+    };
+    const SIDE: u32 = 96;
+    let mut r = PbrRenderer::new(ctx, SIDE, SIDE).unwrap();
+    r.set_cabinet_lighting(true);
+    let ball = r
+        .upload_ball_sphere(&MeshGeometry::uv_sphere(1.0, 48, 24))
+        .unwrap();
+    let cam = PbrCamera::look_at(
+        [0., 0., 2.],
+        [0.; 3],
+        [0., 1., 0.],
+        16f32.to_radians(),
+        1.,
+        0.1,
+        10.,
+    );
+    let unit = project(&cam, SIDE, SIDE, [1., 0., 0.])[0] - SIDE as f32 * 0.5;
+    for sign in [-1., 1.] {
+        let key = KeyLight {
+            direction: [-0.6 * sign, 0.25, -1.],
+            color: [1.; 3],
+            irradiance: 2.,
+            center: [0.; 3],
+            radius: 1.,
+        };
+        for radius in [5., 13., 26.] {
+            let mut lo = f32::INFINITY;
+            let mut hi = 0.0f32;
+            for step in 0..8 {
+                let shift = step as f32 * 0.125;
+                let mut draw = opaque(
+                    ball,
+                    scale_translation(radius / unit, [shift / unit, 0., 0.]),
+                );
+                draw.material = MaterialKind::ChromeSteel.params();
+                let draws = [draw];
+                let scene = black_frame(&cam, &draws);
+                // Isolate the key panel from the room reflected in the steel.
+                r.set_key_light(None);
+                let off = r.render_to_image(ctx, &scene).unwrap();
+                r.set_key_light(Some(key));
+                let im = r.render_to_image(ctx, &scene).unwrap();
+                let mut flux = 0.;
+                let mut moment = 0.;
+                for (i, p) in im.pixels.iter().enumerate() {
+                    let x = (i % SIDE as usize) as f32 + 0.5 - SIDE as f32 * 0.5 - shift;
+                    let reflected = lum(*p) - lum(off.pixels[i]);
+                    flux += reflected;
+                    moment += reflected * x;
+                }
+                let relative = flux / (0.94 * 2.0 * radius * radius * 0.25);
+                let centre = moment * sign / (flux * radius);
+                assert!((0.82..1.20).contains(&relative), "flux {relative}");
+                assert!((0.19..0.33).contains(&centre), "centroid {centre}");
+                lo = lo.min(relative);
+                hi = hi.max(relative);
+            }
+            assert!(hi - lo < 0.08, "subpixel flicker {lo}..{hi}");
+        }
+    }
+}
+
+/// A thin luminous strip two texels across in the cube capture, much
+/// less than one pixel across in the reflection. Move the camera by a
+/// pixel while sampling the same probe. The reflected energy should
+/// follow the solid angle of the strip and stay visible between pixels.
+#[test]
+fn req_vis_004_subpixel_strip_in_captured_steel_reflection() {
+    use crate::reflections::{OctahedralProbes, ProbeConfig, ReflectionSource, ReflectiveBall};
+
+    let Some(ctx) = gpu("captured_strip") else {
+        return;
+    };
+    const SIDE: u32 = 64;
+    let mut r = PbrRenderer::new(ctx, SIDE, SIDE).unwrap();
+    r.set_cabinet_lighting(true);
+    r.set_key_light(None);
+    let ball = r
+        .upload_ball_sphere(&MeshGeometry::uv_sphere(1.0, 48, 24))
+        .unwrap();
+    // Half extents at unit distance. Ω = 4 atan(ab / sqrt(1 + a² + b²)).
+    let (a, b) = (0.03125, 0.625);
+    let strip = r.upload_mesh(&cuboid([2. * a, 2. * b, 0.01])).unwrap();
+    let quarter_omega = (a * b / (1. + a * a + b * b).sqrt()).atan();
+    let cam = PbrCamera::look_at(
+        [0., 0., 4.],
+        [0.; 3],
+        [0., 1., 0.],
+        6f32.to_radians(),
+        1.,
+        0.1,
+        10.,
+    );
+    let unit = project(&cam, SIDE, SIDE, [1., 0., 0.])[0] - SIDE as f32 * 0.5;
+    // The strip behind the ball maps to the very rim. Samples outside
+    // the silhouette must not repeat this strip all around the ball.
+    for (radius, side) in [(4., 1.), (6., 1.), (13., 1.), (6., -1.), (13., -1.)] {
+        let mut light = opaque(strip, scale_translation(1., [0., 0., side * 1.005]));
+        light.material.emissive = [1.; 3];
+        light.emission = 1.;
+        let mut draw = opaque(ball, scale_translation(radius / unit, [0.; 3]));
+        draw.material = MaterialKind::ChromeSteel.params();
+        let target = ReflectiveBall {
+            position: [0.; 3],
+            radius: radius / unit,
+            draw: 0,
+        };
+        let mut probes = OctahedralProbes::new(ctx, &r, ProbeConfig::default()).unwrap();
+        probes
+            .prepare(ctx, &mut r, &black_frame(&cam, &[draw, light]), &[target])
+            .unwrap();
+        let expected = quarter_omega * radius * radius * 0.94 * (1. - draw.material.roughness);
+        let mut lo = f32::INFINITY;
+        let mut hi = 0.0f32;
+        for step in 0..8 {
+            let mut shifted = cam;
+            shifted.proj[2][0] -= 2. * step as f32 * 0.125 / SIDE as f32;
+            let image = r
+                .render_reflected_to_image(
+                    ctx,
+                    &black_frame(&shifted, &[draw]),
+                    Some(&probes.binding()),
+                )
+                .unwrap();
+            let relative = image.pixels.iter().copied().map(lum).sum::<f32>() / expected;
+            assert!(relative.is_finite());
+            lo = lo.min(relative);
+            hi = hi.max(relative);
+        }
+        let detail = format!("{lo}..{hi} at {radius} px, side {side}");
+        assert!(lo > 0.65 && hi < 1.35, "flux {detail}");
+        // At grazing angles part of the footprint lies outside the
+        // tessellated silhouette. Allow for the missing coverage there.
+        let limit = if side > 0. { 0.20 } else { 0.35 };
+        assert!(hi - lo < limit, "flicker {detail}");
+    }
+}
+
+/// A regular mesh, a ball and another regular mesh in a single pass.
+/// Give them identical geometry, surface properties, winding and culling.
+/// Only the middle mesh should show a dark pole against white emission.
+#[test]
+fn req_vis_002_ball_finish_switches_between_otherwise_identical_draws() {
+    let Some(ctx) = gpu("ball_finish_switch") else {
+        return;
+    };
+    const SIDE: u32 = 41;
+    const W: u32 = 3 * SIDE;
+    let mut r = PbrRenderer::new(ctx, W, SIDE).unwrap();
+    let sphere = MeshGeometry::uv_sphere(1.0, 48, 24);
+    let regular = r.upload_mesh(&sphere).unwrap();
+    let marked = r.upload_marked_ball_sphere(&sphere).unwrap();
+    let cam = PbrCamera::look_at(
+        [0., 0., 2.],
+        [0.; 3],
+        [0., 1., 0.],
+        1.5f32.to_radians(),
+        3.,
+        0.1,
+        10.,
+    );
+    let unit = project(&cam, W, SIDE, [1., 0., 0.])[0] - W as f32 * 0.5;
+    let scale = 14. / unit;
+    for samples in [1, 4] {
+        r.set_msaa_samples(samples).unwrap();
+        for winding in [1., -1.] {
+            for double_sided in [false, true] {
+                let draws = [-1., 0., 1.].map(|i| {
+                    let x = i * SIDE as f32 / unit;
+                    let mut model = scale_translation(scale, [x, 0., 0.]);
+                    model[0][0] *= winding;
+                    model[1] = [0., 0., scale, 0.];
+                    model[2] = [0., -scale, 0., 0.];
+                    let mut draw = opaque(if i == 0. { marked } else { regular }, model);
+                    draw.material.emissive = [1.; 3];
+                    draw.double_sided = double_sided;
+                    draw
+                });
+                let image = r.render_to_image(ctx, &black_frame(&cam, &draws)).unwrap();
+                let y = SIDE / 2;
+                let [left, mid, right] =
+                    [0, 1, 2].map(|i| lum(image.pixels[(y * W + i * SIDE + SIDE / 2) as usize]));
+                assert!(
+                    left > 0.99 && (0.05..0.25).contains(&mid) && right > 0.99,
+                    "{samples}x, winding {winding}, double sided {double_sided}: {left} {mid} {right}"
+                );
+            }
+        }
+    }
+}
+
+/// Face either spin mark towards a narrow-angle camera, illuminate the
+/// surface uniformly, and move it across a pixel. For an orthographic
+/// sphere, integrating exp(-(1 - cos θ) / v) over the projected disc gives
+/// 2πR²(v - v²) to exponential precision. Check this independently of the
+/// actual cabinet reflections, including when the mark is subpixel.
+#[test]
+fn req_vis_002_spin_marks_follow_both_poles_and_keep_their_area() {
+    let Some(ctx) = gpu("spin_marks") else {
+        return;
+    };
+    const SIDE: u32 = 65;
+    let mut r = PbrRenderer::new(ctx, SIDE, SIDE).unwrap();
+    let sphere = MeshGeometry::uv_sphere(1.0, 48, 24);
+    let plain = r.upload_ball_sphere(&sphere).unwrap();
+    let marked = r.upload_marked_ball_sphere(&sphere).unwrap();
+    let cam = PbrCamera::look_at(
+        [0., 0., 2.],
+        [0.; 3],
+        [0., 1., 0.],
+        1.5f32.to_radians(),
+        1.,
+        0.1,
+        10.,
+    );
+    let unit = project(&cam, SIDE, SIDE, [1., 0., 0.])[0] - SIDE as f32 * 0.5;
+    let center = (SIDE * SIDE / 2) as usize;
+    let mut render = |id, model| {
+        let mut draw = opaque(id, model);
+        draw.material.emissive = [1.; 3];
+        r.render_to_image(ctx, &black_frame(&cam, &[draw])).unwrap()
+    };
+    let side = render(marked, scale_translation(25. / unit, [0.; 3]));
+    assert!(lum(side.pixels[center]) > 0.99);
+    for sign in [-1., 1.] {
+        for radius in [4., 8., 25.] {
+            let scale = radius / unit;
+            for phase in 0..4 {
+                let shift = phase as f32 * 0.25 / unit;
+                let mut model = scale_translation(scale, [shift, shift, 0.]);
+                model[1] = [0., 0., sign * scale, 0.];
+                model[2] = [0., -sign * scale, 0., 0.];
+                let off = render(plain, model);
+                let on = render(marked, model);
+                if radius == 25. && phase == 0 {
+                    // At the pole, one angular radius out and well beyond.
+                    assert!((0.08..0.13).contains(&lum(on.pixels[center])));
+                    assert!((0.61..0.72).contains(&lum(on.pixels[center + 5])));
+                    assert!(lum(on.pixels[center + 14]) > 0.99);
+                }
+                let area: f32 = off
+                    .pixels
+                    .iter()
+                    .zip(on.pixels)
+                    .map(|(&a, b)| lum(a) - lum(b))
+                    .sum();
+                let expected = 0.91 * std::f32::consts::TAU * radius * radius * 0.02 * 0.98;
+                eprintln!("mark {sign} R{radius} phase{phase} {area} vs {expected}");
+                assert!(
+                    (area / expected - 1.0).abs() < 0.08,
+                    "{sign} R{radius} phase {phase}: {area} vs {expected}"
+                );
+            }
+        }
+    }
+}

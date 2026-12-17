@@ -1021,6 +1021,58 @@ mod gpu_tests {
         }
     }
 
+    /// A row of thin vertical strokes on an oblique print. Each pixel
+    /// spans one texel across the strokes and eight along them. Resolve
+    /// the two-pixel strokes, while still averaging fine lines along the
+    /// compressed direction. Green is solid to catch sampling dropouts.
+    #[test]
+    fn req_vis_003_oblique_print_keeps_detail_on_the_short_axis() {
+        let Some(ctx) = gpu("oblique_print") else {
+            return;
+        };
+        let mut r = PbrRenderer::new(ctx, SIZE, SIZE).unwrap();
+        let mesh = upload_uv_quad(&mut r, 1.0);
+        let cam = camera_at(0.5 * SIZE as f32 / (64. * (FOV_DEG.to_radians() * 0.5).tan()));
+        let data: Vec<_> = (0..512_u32)
+            .flat_map(|y| {
+                (0..64).flat_map(move |x| [255 * ((x / 2) % 2), 255, 255 * (y % 2) as u8, 255])
+            })
+            .collect();
+        let tex = TextureImage {
+            width: 64,
+            height: 512,
+            rgba8: &data,
+            wrap: TextureWrap::Clamp,
+        };
+        let id = r.create_material_textures(Some(tex), None, 0.).unwrap();
+        let draws = [quad_draw(mesh, [1.; 3])];
+        let mut f = frame(&cam, &[], &draws);
+        f.environment = Environment {
+            sky: [1.; 3],
+            horizon: [1.; 3],
+            ground: [1.; 3],
+        };
+        for cabinet in [false, true] {
+            r.set_cabinet_lighting(cabinet);
+            let im = r.render_textured_to_image(ctx, &f, &[Some(id)]).unwrap();
+            for y in 20..76 {
+                for x in 20..76 {
+                    let [red, green, blue, _] = im.at(x, y);
+                    let expected = if cabinet {
+                        0.25 + 0.5 * ((x / 2) % 2) as f32
+                    } else {
+                        0.5
+                    };
+                    assert!(
+                        (red - expected).abs() < 0.02,
+                        "pixel {x},{y}: {red} vs {expected}"
+                    );
+                    assert!((green - 1.).abs() < 0.01 && (blue - 0.5).abs() < 0.01);
+                }
+            }
+        }
+    }
+
     /// 7c (REQ-VIS-003): a minified 1-pixel black / white checker (512²
     /// texels on 16×16 pixels, 32 texels per pixel), as emissive
     /// and as lit base colour: region mean 0.5 ± 2 % of the decoded-white

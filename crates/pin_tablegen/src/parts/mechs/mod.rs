@@ -49,7 +49,7 @@ mod tests;
 
 use super::{BACKBOX_PREFIX, PartMesh, PartsError, VISUAL_PREFIX};
 use crate::layout::mesh::Mesh;
-use pin_core::fmath::max_f64;
+use pin_core::fmath::{max_f64, min_f64};
 use pin_core::schema::parts::{PartKind, ResolvedPart, Shape};
 use pin_core::schema::physics::{KickerDefaults, MechDefaults};
 use pin_core::schema::table::{MagnetDef, MechDef, MechKind, TableManifest};
@@ -1058,6 +1058,14 @@ fn hinged(
     };
     let foot = 2.0e-3;
     if m.kind == MechKind::Gate {
+        // A hanging gate's position is its hinge, often well above the
+        // deck. Seat the feet at the bottom of the copied wall. Only
+        // referenced, drawable triangles can define that datum. With no
+        // wall (or a hinge at deck level) keep the original frame.
+        let mut f = f;
+        for p in &moving.positions {
+            f.o[2] = min_f64(f.o[2], f64::from(p[2]));
+        }
         let mut bracket = plate(&f, [-foot, foot], [-w - 2.0 * foot, -w], Z_DECAL);
         append(
             &mut bracket,

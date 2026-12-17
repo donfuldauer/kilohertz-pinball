@@ -1108,7 +1108,15 @@ fn keep_points(frame: &MachineFrame, keep: KeepSet, at: &FollowAt, window: Optio
             pts.extend(&box_corners(&frame.cabinet_box));
             pts.extend(&box_corners(&frame.backbox_box));
         }
-        KeepSet::Playfield => pts.extend(&playfield),
+        KeepSet::Playfield => {
+            pts.extend(&playfield);
+            // A fit to the flat print cuts off the ball at the rear of a
+            // raised return. Reserve 100 mm above the back edge for the
+            // return and guard, less on short playfields. The front edge and
+            // the true table aspect still constrain the same fit.
+            let z = 0.100_f64.min(0.09 * l);
+            pts.extend(&[frame.room([lo[0], hi[1], z]), frame.room([hi[0], hi[1], z])]);
+        }
         KeepSet::PlayfieldLeftSide => {
             pts.extend(&playfield);
             pts.extend(&box_corners(&frame.left_side));

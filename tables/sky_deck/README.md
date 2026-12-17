@@ -5,7 +5,8 @@ with a 514 × 1070 mm main playfield.
 
 * **Main deck** (layer 0, z 0): two 76 mm lower flippers, two slingshots,
   inlanes and guarded outlanes, a rubber centre post between the drain
-  channels, a two-switch trough, a shooter lane with plunger and auto-plunger, a centre VUK in a V pocket,
+  channels, a two-switch trough, a shooter lane with plunger and auto-plunger,
+  a centre VUK in a flared pocket,
   the suspended Falcon, the captive Newton ball ("Reactor Core" guard) and an upper-left
   wrap-around loop.
 * **Upper deck** (layer 1, z 65 mm, clear acrylic) at the upper right: a
@@ -16,7 +17,11 @@ with a 514 × 1070 mm main playfield.
 * **Left ramp** (wireform, layer 1) up to a landing at the deck height with
   the **Sky Bridge Diverter**: open, its blade turns the ball onto the Sky
   Bridge and the upper deck; closed, the ball stops at the landing's top
-  rail and rolls back down the ramp to the main deck. The entry opto trips at the start
+  rail and normally rolls back down the ramp to the main deck. The drive
+  slides through a slot in the left guide. The bridge remains open to
+  lateral movement and ball-to-ball contacts even with the blade home.
+  A second pair of rails above the sides keeps lofted returns on the wire.
+  The entry opto trips at the start
   of the rising wire. A ball passing under the ramp or rolling back
   before reaching the wire scores no ramp points. Every switch of the
   ramp (`ramp_entry`, `ramp_made`) is before the fork. The ramp, landing,
@@ -37,13 +42,18 @@ drain paths still has 28.8 mm of clearance across the full bat sweep.
 
 A 35 mm guide beneath the upper deck carries shallow corner rebounds
 to the right return. Its lower end stops 58 mm short of the shooter
-divider, enough for two balls to pass side by side.
+divider, enough for two balls to pass side by side. A short deflector
+can bank the inside ball into the Falcon. It opens from 30 to 43 mm
+from the shooter divider. The next guide starts 116 mm farther down,
+leaving room for a second drop to pass a rebound off the wing. The
+entrance to that turn is 33 mm wide.
 
-The outer guard turns parallel to the right return 41 mm above its entrance.
 The return runs single file between the back of the sling and the
 outlane divider. The channel widens from 30 to 32 mm as it feeds the bat,
-so two balls cannot form an arch in a narrowing throat. At the left orbit,
-the inner and outer screens follow the backs of the rolling rails. Each
+so two balls cannot form an arch in a narrowing throat. Behind the left
+sling, a steel tip on the wooden guide lets following balls file into the
+inlane and deflects a ball arriving alongside back onto the playfield. At the left
+orbit the inner and outer screens follow the backs of the rolling rails. Each
 leaves only 22 mm under the glass, less than the 27 mm ball diameter,
 to keep a high cross shot out of the cavities behind the rails.
 
@@ -56,6 +66,7 @@ committed.
 | File | What |
 | --- | --- |
 | `models.toml`, `falcon.obj` | Falcon geometry, finishes, suspension and impact switch binding |
+| `falcon.svg`, `falcon.png` | Editable Falcon paint sheet and its 512 × 512 export |
 | `layout.toml` | `pin_tablegen` layout: walls, loop lane, ramp, landing, upper deck |
 | `glass.toml` | playfield glass underside, 122 mm, with 35 mm interior guides and 100 mm shooter and orbit screens |
 | `cabinet.toml` | body, mount and playfield preset |
@@ -114,12 +125,24 @@ VUK. The tail sits across x = 338…398 mm at y = 660 mm. A central hit
 pushes the aircraft upfield. Hit the left and right ends to see it turn
 in opposite directions. A glance off a wing can push it sideways.
 
+The right wall of the VUK folds back above its mouth. The bend guides
+descending balls into single file beside the left wing. From below, the
+two flared faces still funnel a shot towards the scoop at (257, 692) mm.
+
 The [model source](falcon.obj) is a closed delta wing with a blue canopy,
 white nose, gold wing panels and dark exhausts. The shape measures
 60 × 64 × 32 mm. Its four finishes move together on one carriage.
 The [suspension](models.toml) uses a 280 g moving mass and a pivot at
 [368, 684, 15] mm on layer 0. The nose is at y = 724 mm at rest, well
-below the upper deck entrance at y = 770 mm.
+below the upper deck entrance at y = 770 mm. Both shoulders slope back
+1 mm from the tip so a slow return can roll off either side.
+
+The [paint sheet](falcon.svg) uses one drawing unit per millimetre. The top,
+tail and side projections have their own UVs. The nose and canopy share
+smooth shading normals, with a hard edge at the skirt. The four finishes
+share a single embedded image. To repaint the target, edit the SVG and run
+`inkscape falcon.svg --export-filename=falcon.png` from this directory.
+The table build uses the checked-in PNG directly.
 
 | Axis | Travel each way | Stiffness | Damping |
 | --- | --- | --- | --- |

@@ -463,6 +463,40 @@ fn req_cam_007_static_presets_keep_in_frame_on_all_tables_and_aspects() {
     }
 }
 
+/// A ball can cross the top of the picture even with all four corners
+/// of the print visible. Test the sphere against the top frustum plane
+/// at the orbit, the raised return and the high rollback off the ramp.
+#[test]
+fn req_cam_007_playfield_views_keep_the_raised_ball_in_frame() {
+    let f = frame_of(tables().iter().find(|t| t.name == "sky_deck").unwrap());
+    for preset in [
+        CameraPreset::HighOverhead,
+        CameraPreset::TopDown,
+        CameraPreset::ClosePlayfield,
+    ] {
+        for (aspect, label) in ASPECTS {
+            let cam = CameraRig::static_camera(&f, preset, aspect);
+            let plane = cam
+                .view_proj()
+                .map(|column| LIMIT * f64::from(column[3]) - f64::from(column[1]));
+            let len = plane[..3].iter().map(|x| x * x).sum::<f64>().sqrt();
+            for centre in [
+                [0.295, 1.056, 0.0135],
+                [0.347, 1.024, 0.0785],
+                [0.292, 1.0265, 0.080],
+                [0.175, 0.9855, 0.0965],
+            ] {
+                let [_, y, _, w] = clip(&cam, room(&f, centre));
+                let clearance = (LIMIT * w - y) / len;
+                assert!(
+                    clearance >= 0.0135,
+                    "{preset:?} {label} {centre:?} at {clearance}"
+                );
+            }
+        }
+    }
+}
+
 /// REQ-CAM-001 #6 Close Playfield: where the plan is height-limited it
 /// spans at least 90 % of the frame height, otherwise at least 90 % of the
 /// width.

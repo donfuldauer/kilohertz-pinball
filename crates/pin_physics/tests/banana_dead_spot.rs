@@ -305,7 +305,13 @@ fn every_step_of_the_down_table_sweep_has_a_cause() {
         "D2: flip −9 ms: impacts at ticks {:?}, stop reached within 1 mm of the ball {}×, rebound {:.3} m/s; flip −8 ms: impacts at {:?}, rebound {:.3} m/s",
         early.impacts, early.stopped_short, early.rebound, late.impacts, late.rebound
     );
-    assert_eq!((early.impacts.len(), late.impacts.len()), (2, 4));
+    // Same two versus four impacts after resolving the tangential
+    // impulse and bat recoil together. Pin both histories and speeds
+    // so an equal shift of the two shots cannot hide in the difference.
+    assert_eq!(early.impacts, [56, 64]);
+    assert_eq!(late.impacts, [56, 63, 66, 67]);
     assert_eq!(early.stopped_short, 0);
-    assert!((0.74..0.75).contains(&(late.rebound - early.rebound)));
+    assert!((early.rebound - 2.893).abs() < 0.001);
+    assert!((late.rebound - 3.326).abs() < 0.001);
+    assert!((0.43..0.44).contains(&(late.rebound - early.rebound)));
 }

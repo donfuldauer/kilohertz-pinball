@@ -251,8 +251,8 @@ pub struct BotConfig {
     /// the planned shot, a shaky one often lands a different one.
     /// With centred reactions a ball first seen closer than the lead time
     /// advances the plan by that shortfall, down to an immediate press.
-    /// The 10–25 ms range varies contact around the middle of the
-    /// 21 ms stroke, giving both straight and cross-table shots.
+    /// A 21 ms stroke reaches half sweep about 15 ms after the press.
+    /// Centre the 8–22 ms window on that lead with a 30 ms horizon.
     pub flip_delay_ms: (u32, u32),
     /// How the skill's reaction error is drawn around the planned press.
     pub reaction: ReactionDraw,
@@ -291,7 +291,7 @@ impl Default for BotConfig {
     fn default() -> Self {
         Self {
             lead_ms: 30,
-            flip_delay_ms: (10, 25),
+            flip_delay_ms: (8, 22),
             reaction: ReactionDraw::Centred,
             flip_hold_ms: (100, 180),
             cooldown_ms: 80,
@@ -1485,7 +1485,9 @@ mod tests {
     #[test]
     fn default_flip_timing_is_the_calibrated_window() {
         let c = BotConfig::default();
-        assert_eq!(c.flip_delay_ms, (10, 25));
+        assert_eq!(c.flip_delay_ms, (8, 22));
+        let (early, late) = c.flip_delay_ms;
+        assert_eq!(c.lead_ms - (early + late) / 2, 15);
         assert_eq!(c.reaction, ReactionDraw::Centred);
         assert_eq!(c.lead_ms, 30);
     }

@@ -1,9 +1,9 @@
 # Sky Deck playfield glass. pin_sim reads this optional bundle file
 # (pin_core GlassManifest, CR-007); height is the glass underside above the
 # playfield surface, mm, and must be at least the table geometry's max z
-# (here the upper deck, the Sky Bridge and the flipper on it, z 65 mm).
+# including the elevated deck and guards.
 #
-# The perimeter meets the glass. Interior guides are 35 mm high.
+# The perimeter meets the glass. The raised ramp rails top out at 107 mm.
 # A ball on the 65 mm deck has 30 mm overhead and cannot pass through
 # the 22 mm gap above the deck rails.
 schema_version = 1

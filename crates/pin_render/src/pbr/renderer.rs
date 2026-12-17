@@ -134,6 +134,26 @@ impl DrawItem {
         self.double_sided = double_sided;
         self
     }
+
+    /// Set the fraction of a ball's surface still above the lip of a
+    /// capture cup. Below the equator the lining progressively conceals
+    /// the ball. Only for meshes uploaded as ball spheres.
+    pub fn set_ball_exposure(&mut self, fraction: f32) {
+        let u = if fraction.is_finite() {
+            fraction.clamp(0.0, 1.0)
+        } else {
+            1.0
+        };
+        self.material.base_color[3] = u;
+        self.transparent = u < 0.5;
+    }
+
+    /// Radius of the widest section of the ball above the entrance.
+    /// For a cap of height h = 2ru below the equator this is √(2rh − h²).
+    pub fn ball_shadow_radius(&self, radius: f32) -> f32 {
+        let u = self.material.base_color[3].clamp(0.0, 0.5);
+        radius * (4.0 * u * (1.0 - u)).sqrt()
+    }
 }
 
 /// Everything one frame needs.
@@ -317,7 +337,8 @@ enum VertexLayout {
 const UV_VERTEX_FLOATS: usize = 3 + 3 + 2 + 4;
 
 struct GpuMesh {
-    ball: bool,
+    /// None for ordinary geometry. A plain ball has zero mark variance.
+    ball_mark_variance: Option<f32>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -484,10 +505,15 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
 /// front faces culled), then front faces (`front`), so the far side
 /// of a closed transparent mesh is always under its near side.
 struct PipelineSet {
-    opaque: wgpu::RenderPipeline,
-    opaque_double_sided: wgpu::RenderPipeline,
+    opaque: Opaque,
+    ball: Option<Opaque>,
     blended: Blended,
     over_motion: Blended,
+}
+
+struct Opaque {
+    front: wgpu::RenderPipeline,
+    double_sided: wgpu::RenderPipeline,
 }
 
 struct Blended {
@@ -524,141 +550,173 @@ fn determinant(m: &Mat4) -> f32 {
         + m[2][0] * (m[0][1] * m[1][2] - m[0][2] * m[1][1])
 }
 
-/// The pipelines of the position + normal layout (24-byte stride, `vs_main`).
-fn make_pipelines(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    module: &wgpu::ShaderModule,
-    samples: u32,
-) -> Pipelines {
-    make_layout_pipelines(
-        device,
-        layout,
-        module,
-        samples,
-        VertexLayout::PositionNormal,
-        false,
-    )
-}
-
-/// The pipelines of `vertex` (identical except for the vertex stage).
-/// `textured` (UV layout only, #93 KP-013) selects the entry points that
-/// sample the material textures of group 3 (`vs_main_tex`,
-/// `fs_opaque_tex`, `fs_blended_tex`).
-fn make_layout_pipelines(
-    device: &wgpu::Device,
-    layout: &wgpu::PipelineLayout,
-    module: &wgpu::ShaderModule,
+/// One vertex layout and sample count. Specialize the opaque pass for
+/// ball meshes only when uploaded. Ordinary scenes and reflection probes
+/// without a ball never have to compile that entry point.
+struct PipelineBuilder<'a> {
+    device: &'a wgpu::Device,
+    layout: &'a wgpu::PipelineLayout,
+    module: &'a wgpu::ShaderModule,
     samples: u32,
     vertex: VertexLayout,
     textured: bool,
-) -> Pipelines {
-    const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
-        wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
-    const UV_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
-        0 => Float32x3,
-        1 => Float32x3,
-        2 => Float32x2,
-        3 => Float32x4
-    ];
-    let (vs_entry, stride, attributes, prefix): (_, u64, &[wgpu::VertexAttribute], _) = match vertex
-    {
-        VertexLayout::PositionNormal => ("vs_main", 24, &ATTRIBUTES, ""),
-        VertexLayout::PositionNormalUvTangent => (
-            "vs_main_uv",
-            (UV_VERTEX_FLOATS * 4) as u64,
-            &UV_ATTRIBUTES,
-            "uv ",
-        ),
-    };
-    let (vs_entry, fs_opaque, fs_blended, prefix) = if textured {
-        ("vs_main_tex", "fs_opaque_tex", "fs_blended_tex", "tex ")
-    } else {
-        (vs_entry, "fs_opaque", "fs_blended", prefix)
-    };
-    let (fs_opaque, fs_blended) = match (cfg!(target_arch = "wasm32") && samples == 1, textured) {
-        (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
-        (true, false) => ("fs_browser_opaque", "fs_browser_blended"),
-        (false, _) => (fs_opaque, fs_blended),
-    };
-    let make = |label: &str,
-                entry: &str,
-                front_face: wgpu::FrontFace,
-                cull_mode: Option<wgpu::Face>,
-                blend_mask: Option<wgpu::ColorWrites>| {
+}
+
+impl<'a> PipelineBuilder<'a> {
+    fn plain(
+        device: &'a wgpu::Device,
+        layout: &'a wgpu::PipelineLayout,
+        module: &'a wgpu::ShaderModule,
+        samples: u32,
+    ) -> Self {
+        Self {
+            device,
+            layout,
+            module,
+            samples,
+            vertex: VertexLayout::PositionNormal,
+            textured: false,
+        }
+    }
+
+    fn browser_depth(&self) -> bool {
+        cfg!(target_arch = "wasm32") && self.samples == 1
+    }
+
+    fn make(
+        &self,
+        label: &str,
+        entry: &str,
+        front_face: wgpu::FrontFace,
+        cull_mode: Option<wgpu::Face>,
+        blend_mask: Option<wgpu::ColorWrites>,
+    ) -> wgpu::RenderPipeline {
+        const ATTRIBUTES: [wgpu::VertexAttribute; 2] =
+            wgpu::vertex_attr_array![0 => Float32x3, 1 => Float32x3];
+        const UV_ATTRIBUTES: [wgpu::VertexAttribute; 4] = wgpu::vertex_attr_array![
+            0 => Float32x3,
+            1 => Float32x3,
+            2 => Float32x2,
+            3 => Float32x4
+        ];
+        let (vs_entry, stride, attributes, prefix): (_, u64, &[wgpu::VertexAttribute], _) =
+            match self.vertex {
+                VertexLayout::PositionNormal => ("vs_main", 24, &ATTRIBUTES, ""),
+                VertexLayout::PositionNormalUvTangent => (
+                    "vs_main_uv",
+                    (UV_VERTEX_FLOATS * 4) as u64,
+                    &UV_ATTRIBUTES,
+                    "uv ",
+                ),
+            };
+        let (vs_entry, prefix) = if self.textured {
+            ("vs_main_tex", "tex ")
+        } else {
+            (vs_entry, prefix)
+        };
         let blended = blend_mask.is_some();
         let label = format!("{prefix}{label}");
-        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
-            label: Some(&label),
-            layout: Some(layout),
-            vertex: wgpu::VertexState {
-                module,
-                entry_point: Some(vs_entry),
-                compilation_options: Default::default(),
-                buffers: &[Some(wgpu::VertexBufferLayout {
-                    array_stride: stride,
-                    step_mode: wgpu::VertexStepMode::Vertex,
-                    attributes,
-                })],
-            },
-            primitive: wgpu::PrimitiveState {
-                topology: wgpu::PrimitiveTopology::TriangleList,
-                front_face,
-                cull_mode,
-                ..Default::default()
-            },
-            depth_stencil: Some(wgpu::DepthStencilState {
-                format: DEPTH_FORMAT,
-                depth_write_enabled: Some(!blended),
-                depth_compare: Some(wgpu::CompareFunction::Less),
-                stencil: Default::default(),
-                bias: Default::default(),
-            }),
-            multisample: wgpu::MultisampleState {
-                count: samples,
-                ..Default::default()
-            },
-            fragment: Some(wgpu::FragmentState {
-                module,
-                entry_point: Some(entry),
-                compilation_options: Default::default(),
-                targets: &[Some(wgpu::ColorTargetState {
-                    format: HDR_FORMAT,
-                    blend: blended.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
-                    write_mask: blend_mask.unwrap_or(wgpu::ColorWrites::ALL),
-                })],
-            }),
-            multiview_mask: None,
-            cache: None,
-        })
-    };
-    let blended = |front, mask| Blended {
-        back: make(
-            "pbr blended back",
-            fs_blended,
-            front,
-            Some(wgpu::Face::Front),
-            Some(mask),
-        ),
-        front: make(
-            "pbr blended front",
-            fs_blended,
-            front,
-            Some(wgpu::Face::Back),
-            Some(mask),
-        ),
-    };
-    let set = |front: wgpu::FrontFace| PipelineSet {
-        opaque: make("pbr opaque", fs_opaque, front, Some(wgpu::Face::Back), None),
-        opaque_double_sided: make("pbr opaque double-sided", fs_opaque, front, None, None),
-        blended: blended(front, wgpu::ColorWrites::ALL),
-        // Glass uses source alpha for colour blending, but the destination
-        // alpha stores exact visibility tags/depth until the motion pass.
-        over_motion: blended(front, wgpu::ColorWrites::COLOR),
-    };
-    Pipelines {
-        ccw: set(wgpu::FrontFace::Ccw),
-        cw: set(wgpu::FrontFace::Cw),
+        self.device
+            .create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+                label: Some(&label),
+                layout: Some(self.layout),
+                vertex: wgpu::VertexState {
+                    module: self.module,
+                    entry_point: Some(vs_entry),
+                    compilation_options: Default::default(),
+                    buffers: &[Some(wgpu::VertexBufferLayout {
+                        array_stride: stride,
+                        step_mode: wgpu::VertexStepMode::Vertex,
+                        attributes,
+                    })],
+                },
+                primitive: wgpu::PrimitiveState {
+                    topology: wgpu::PrimitiveTopology::TriangleList,
+                    front_face,
+                    cull_mode,
+                    ..Default::default()
+                },
+                depth_stencil: Some(wgpu::DepthStencilState {
+                    format: DEPTH_FORMAT,
+                    depth_write_enabled: Some(!blended),
+                    depth_compare: Some(wgpu::CompareFunction::Less),
+                    stencil: Default::default(),
+                    bias: Default::default(),
+                }),
+                multisample: wgpu::MultisampleState {
+                    count: self.samples,
+                    ..Default::default()
+                },
+                fragment: Some(wgpu::FragmentState {
+                    module: self.module,
+                    entry_point: Some(entry),
+                    compilation_options: Default::default(),
+                    targets: &[Some(wgpu::ColorTargetState {
+                        format: HDR_FORMAT,
+                        blend: blended.then_some(wgpu::BlendState::PREMULTIPLIED_ALPHA_BLENDING),
+                        write_mask: blend_mask.unwrap_or(wgpu::ColorWrites::ALL),
+                    })],
+                }),
+                multiview_mask: None,
+                cache: None,
+            })
+    }
+
+    fn opaque(&self, front: wgpu::FrontFace, entry: &str) -> Opaque {
+        Opaque {
+            front: self.make("pbr opaque", entry, front, Some(wgpu::Face::Back), None),
+            double_sided: self.make("pbr opaque double-sided", entry, front, None, None),
+        }
+    }
+
+    fn ensure_balls(&self, pipelines: &mut Pipelines) {
+        if pipelines.ccw.ball.is_some() {
+            return;
+        }
+        let entry = if self.browser_depth() {
+            "fs_browser_ball"
+        } else {
+            "fs_ball"
+        };
+        pipelines.ccw.ball = Some(self.opaque(wgpu::FrontFace::Ccw, entry));
+        pipelines.cw.ball = Some(self.opaque(wgpu::FrontFace::Cw, entry));
+    }
+
+    fn build(&self) -> Pipelines {
+        let (fs_opaque, fs_blended) = match (self.browser_depth(), self.textured) {
+            (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
+            (true, false) => ("fs_browser_opaque", "fs_browser_blended"),
+            (false, true) => ("fs_opaque_tex", "fs_blended_tex"),
+            (false, false) => ("fs_opaque", "fs_blended"),
+        };
+        let blended = |front, mask| Blended {
+            back: self.make(
+                "pbr blended back",
+                fs_blended,
+                front,
+                Some(wgpu::Face::Front),
+                Some(mask),
+            ),
+            front: self.make(
+                "pbr blended front",
+                fs_blended,
+                front,
+                Some(wgpu::Face::Back),
+                Some(mask),
+            ),
+        };
+        let set = |front: wgpu::FrontFace| PipelineSet {
+            opaque: self.opaque(front, fs_opaque),
+            ball: None,
+            blended: blended(front, wgpu::ColorWrites::ALL),
+            // Glass uses source alpha for colour blending, but the destination
+            // alpha stores exact visibility tags/depth until the motion pass.
+            over_motion: blended(front, wgpu::ColorWrites::COLOR),
+        };
+        Pipelines {
+            ccw: set(wgpu::FrontFace::Ccw),
+            cw: set(wgpu::FrontFace::Cw),
+        }
     }
 }
 
@@ -815,11 +873,14 @@ pub(crate) fn check_stage_limits(limits: &wgpu::Limits) -> Result<(), GpuError> 
 }
 
 /// The uniform of group 3: `scale[0]` = emissive scale, `scale[1]` =
-/// normal scale, `scale[2]` = occlusion strength, `scale[3]` unused.
+/// normal scale, `scale[2]` = occlusion strength, `scale[3]` = use the two
+/// colour slots for reflections of live panels in a transparent pane.
 #[repr(C)]
 #[derive(Copy, Clone, bytemuck::Pod, bytemuck::Zeroable)]
 struct MaterialTexUniform {
     scale: [f32; 4],
+    // Per panel, a world-space plane equation and two UV rows.
+    panels: [[[f32; 4]; 3]; 2],
 }
 
 /// The format of the colour material textures (base colour, emissive): an
@@ -969,6 +1030,7 @@ impl TextureDefaults {
                 (&white_data, &clamp),
             ],
             [0.0, 1.0, 1.0, 0.0],
+            None,
         );
         TextureDefaults {
             layout,
@@ -992,14 +1054,18 @@ impl TextureDefaults {
 
 /// One group 3: `[(view, sampler); 5]` in the order base colour,
 /// emissive, normal, metallic-roughness, occlusion, and the
-/// [`MaterialTexUniform`] `scale`.
+/// [`MaterialTexUniform`] factors and optional panel projections.
 pub(crate) fn material_bind_group(
     device: &wgpu::Device,
     layout: &wgpu::BindGroupLayout,
     textures: [(&wgpu::TextureView, &wgpu::Sampler); 5],
     scale: [f32; 4],
+    panels: Option<[[[f32; 4]; 3]; 2]>,
 ) -> wgpu::BindGroup {
-    let uniform = MaterialTexUniform { scale };
+    let uniform = MaterialTexUniform {
+        scale,
+        panels: panels.unwrap_or_default(),
+    };
     let buffer = device.create_buffer_init(&wgpu::util::BufferInitDescriptor {
         label: Some("pbr material textures"),
         contents: bytemuck::bytes_of(&uniform),
@@ -1317,7 +1383,7 @@ pub struct PbrRenderer {
     draw_data: Vec<DrawUniform>,
     motion_draws: Vec<(usize, f32)>,
     cabinet_lighting: bool,
-    blend_order: Vec<(f32, u32)>,
+    blend_order: Vec<(bool, f32, u32)>,
     stats: PbrStats,
     /// Key light, shadow map and contact spheres (#96 KP-016).
     shadows: ShadowResources,
@@ -1467,7 +1533,7 @@ impl PbrRenderer {
             ],
             immediate_size: 0,
         });
-        let pipelines = make_pipelines(device, &pipeline_layout, &module, 1);
+        let pipelines = PipelineBuilder::plain(device, &pipeline_layout, &module, 1).build();
         let frame_buffer = device.create_buffer(&wgpu::BufferDescriptor {
             label: Some("pbr frame"),
             size: core::mem::size_of::<FrameUniform>() as u64,
@@ -1746,12 +1812,13 @@ impl PbrRenderer {
             return Ok(());
         }
         if samples > 1 && self.msaa_pipelines.is_none() {
-            self.msaa_pipelines = Some(make_pipelines(
-                &self.device,
-                &self.pipeline_layout,
-                &self.module,
-                samples,
-            ));
+            let builder =
+                PipelineBuilder::plain(&self.device, &self.pipeline_layout, &self.module, samples);
+            let mut pipelines = builder.build();
+            if self.pipelines.ccw.ball.is_some() {
+                builder.ensure_balls(&mut pipelines);
+            }
+            self.msaa_pipelines = Some(pipelines);
         }
         self.samples = samples;
         self.ensure_uv_pipelines();
@@ -1772,14 +1839,12 @@ impl PbrRenderer {
             return;
         }
         let make = |samples| {
-            make_layout_pipelines(
-                &self.device,
-                &self.pipeline_layout,
-                &self.module,
-                samples,
-                VertexLayout::PositionNormalUvTangent,
-                false,
-            )
+            PipelineBuilder {
+                vertex: VertexLayout::PositionNormalUvTangent,
+                textured: false,
+                ..PipelineBuilder::plain(&self.device, &self.pipeline_layout, &self.module, samples)
+            }
+            .build()
         };
         if self.uv_pipelines.is_none() {
             self.uv_pipelines = Some(make(1));
@@ -1796,14 +1861,12 @@ impl PbrRenderer {
             return;
         }
         let make = |samples| {
-            make_layout_pipelines(
-                &self.device,
-                &self.pipeline_layout,
-                &self.module,
-                samples,
-                VertexLayout::PositionNormalUvTangent,
-                true,
-            )
+            PipelineBuilder {
+                vertex: VertexLayout::PositionNormalUvTangent,
+                textured: true,
+                ..PipelineBuilder::plain(&self.device, &self.pipeline_layout, &self.module, samples)
+            }
+            .build()
         };
         if self.tex_pipelines.is_none() {
             self.tex_pipelines = Some(make(1));
@@ -1987,6 +2050,7 @@ impl PbrRenderer {
                 set.occlusion_strength,
                 0.0,
             ],
+            None,
         );
         self.materials.push(group);
         self.ensure_tex_pipelines();
@@ -2031,12 +2095,29 @@ impl PbrRenderer {
         self.upload_mesh_data(&mesh.positions, &mesh.normals, &mesh.indices)
     }
 
-    /// Uploads a ball sphere. Its GI-driven fluorescence, if present,
-    /// follows the optical thickness of the ball. Other surfaces keep
-    /// the uniform emission of their authored materials.
+    /// Uploads a ball sphere centred on its local origin. Its GI-driven
+    /// fluorescence follows its optical thickness. Polished steel can
+    /// reflect the cabinet key as a finite panel, filtered over a pixel.
     pub fn upload_ball_sphere(&mut self, mesh: &MeshGeometry) -> Result<MeshId, GpuError> {
         let id = self.upload_mesh(mesh)?;
-        self.meshes[id.0 as usize].ball = true;
+        self.meshes[id.0 as usize].ball_mark_variance = Some(0.0);
+        // As with UV layouts, compile once during upload, before drawing.
+        // Single-sample pipelines also serve probes when MSAA is on.
+        let build = |samples| {
+            PipelineBuilder::plain(&self.device, &self.pipeline_layout, &self.module, samples)
+        };
+        build(1).ensure_balls(&mut self.pipelines);
+        if let Some(pipelines) = &mut self.msaa_pipelines {
+            build(4).ensure_balls(pipelines);
+        }
+        Ok(id)
+    }
+
+    /// A ball with two visible rotation marks around its local Y axis.
+    pub fn upload_marked_ball_sphere(&mut self, mesh: &MeshGeometry) -> Result<MeshId, GpuError> {
+        let id = self.upload_ball_sphere(mesh)?;
+        // At 0.2 rad from a pole the attenuation falls to 1/e.
+        self.meshes[id.0 as usize].ball_mark_variance = Some(0.020);
         Ok(id)
     }
 
@@ -2118,7 +2199,7 @@ impl PbrRenderer {
             });
         let id = MeshId(self.meshes.len() as u32);
         self.meshes.push(GpuMesh {
-            ball: false,
+            ball_mark_variance: None,
             vertices,
             indices: index_buffer,
             index_count: indices.len() as u32,
@@ -2448,20 +2529,16 @@ impl PbrRenderer {
                 .and_then(|r| r.draw_layers.get(i).copied())
                 .filter(|&l| l != NO_PROBE)
                 .map_or(0.0, |l| l as f32 + 1.0);
+            let ball = self
+                .meshes
+                .get(d.mesh.0 as usize)
+                .and_then(|m| m.ball_mark_variance);
             self.draw_data.push(DrawUniform {
                 model: d.model,
                 normal_matrix: normal_matrix(&d.model),
                 material: d.material,
                 emission: [d.emission, slot, f32::from(coverage), 0.0],
-                sphere: [
-                    f32::from(
-                        d.material.gi_emissive > 0.0
-                            && self.meshes.get(d.mesh.0 as usize).is_some_and(|m| m.ball),
-                    ),
-                    0.0,
-                    0.0,
-                    0.0,
-                ],
+                sphere: [f32::from(ball.is_some()), ball.unwrap_or(0.0), 0.0, 0.0],
                 _pad: [[0.0; 4]; 2],
             });
         }
@@ -2542,17 +2619,25 @@ impl PbrRenderer {
         coverage: bool,
     ) {
         let camera = frame.camera;
-        // Blended draws back to front (by the view depth of the origin).
+        // Resolve balls sinking into opaque cups before any glass over
+        // them. A sheet can have its origin at the foot of the cabinet
+        // even where the sheet itself is closer than the ball. Within
+        // each group blend back to front by view depth as usual.
         self.blend_order.clear();
         for (i, d) in frame.draws.iter().enumerate() {
             if d.transparent {
                 let p =
                     transform_point(&camera.view, [d.model[3][0], d.model[3][1], d.model[3][2]]);
-                self.blend_order.push((-p[2], i as u32));
+                let sinking = d.material.base_color[3] < 0.5
+                    && self
+                        .meshes
+                        .get(d.mesh.0 as usize)
+                        .is_some_and(|mesh| mesh.ball_mark_variance.is_some());
+                self.blend_order.push((sinking, -p[2], i as u32));
             }
         }
         self.blend_order
-            .sort_by(|a, b| b.0.total_cmp(&a.0).then(a.1.cmp(&b.1)));
+            .sort_by(|a, b| b.0.cmp(&a.0).then(b.1.total_cmp(&a.1)).then(a.2.cmp(&b.2)));
 
         let [r, g, b, a] = frame.clear.map(|c| f64::from(sanitize_non_negative(c)));
         // No surface at the clear colour: a trail can cross it.
@@ -2596,17 +2681,13 @@ impl PbrRenderer {
         // whether it is textured (`None`: unknown mesh, or no pipelines for
         // its layout; the draw is skipped).
         let meshes = &self.meshes;
-        let family = |i: usize, d: &DrawItem| -> Option<((VertexLayout, bool), &Pipelines)> {
+        let family = |i: usize, d: &DrawItem| -> Option<&Pipelines> {
             let layout = meshes.get(d.mesh.0 as usize)?.layout;
             match (layout, material_of(i).is_some()) {
-                (VertexLayout::PositionNormalUvTangent, true) => {
-                    tex_pipelines.map(|p| ((layout, true), p))
-                }
+                (VertexLayout::PositionNormalUvTangent, true) => tex_pipelines,
                 (_, true) => None,
-                (VertexLayout::PositionNormal, false) => Some(((layout, false), pipelines)),
-                (VertexLayout::PositionNormalUvTangent, false) => {
-                    uv_pipelines.map(|p| ((layout, false), p))
-                }
+                (VertexLayout::PositionNormal, false) => Some(pipelines),
+                (VertexLayout::PositionNormalUvTangent, false) => uv_pipelines,
             }
         };
         // Check only after family selection so unknown meshes and missing
@@ -2683,37 +2764,40 @@ impl PbrRenderer {
             pass.draw_indexed(0..mesh.index_count, 0, 0..1);
             true
         };
-        // Opaque draws: the pipeline changes only when the vertex layout,
-        // winding or double-sided state does.
-        let mut state: Option<((VertexLayout, bool), bool, bool)> = None;
+        // Track the selected pipeline itself. Successive meshes can
+        // differ only in the ball finish, even with identical layouts.
+        let mut bound = None;
         for (i, d) in frame.draws.iter().enumerate() {
             if !d.transparent {
-                let Some((layout, family)) = family(i, d) else {
+                let Some(family) = family(i, d) else {
                     unbound += 1;
                     continue;
                 };
                 if outside_probe(d) {
                     continue;
                 }
-                let mirrored = is_mirrored(&d.model);
-                let next = (layout, mirrored, d.double_sided);
-                if state != Some(next) {
-                    state = Some(next);
-                    let set = family.for_model(&d.model);
-                    let pipeline = if d.double_sided {
-                        &set.opaque_double_sided
-                    } else {
-                        &set.opaque
-                    };
+                let set = family.for_model(&d.model);
+                let opaque = set
+                    .ball
+                    .as_ref()
+                    .filter(|_| meshes[d.mesh.0 as usize].ball_mark_variance.is_some())
+                    .unwrap_or(&set.opaque);
+                let pipeline = if d.double_sided {
+                    &opaque.double_sided
+                } else {
+                    &opaque.front
+                };
+                if bound != Some(pipeline) {
+                    bound = Some(pipeline);
                     pass.set_pipeline(pipeline);
                 }
                 bind_material(&mut pass, i);
                 draw(&mut pass, i, d);
             }
         }
-        for &(_, i) in &self.blend_order {
+        for &(_, _, i) in &self.blend_order {
             let d = &frame.draws[i as usize];
-            let Some((_, family)) = family(i as usize, d) else {
+            let Some(family) = family(i as usize, d) else {
                 unbound += 1;
                 continue;
             };
@@ -2952,6 +3036,24 @@ mod tests {
     use super::*;
 
     use super::super::math::{IDENTITY, perspective, translation};
+
+    #[test]
+    fn a_sinking_ball_shades_the_cup_only_as_far_as_it_protrudes() {
+        let mut ball = DrawItem::new(MeshId(0), IDENTITY, MaterialKind::ChromeSteel);
+        let r = 0.0135;
+        for (u, expected, blended) in [
+            (1.5, 1.0, false),
+            (0.5, 1.0, false),
+            (0.25, 0.75_f32.sqrt(), true),
+            (0.1, 0.6, true),
+            (-0.1, 0.0, true),
+            (f32::NAN, 1.0, false),
+        ] {
+            ball.set_ball_exposure(u);
+            assert!((ball.ball_shadow_radius(r) - r * expected).abs() < 1e-8);
+            assert_eq!(ball.transparent, blended);
+        }
+    }
 
     #[test]
     fn req_vis_005_only_macos_metal_probe_faces_are_culled() {

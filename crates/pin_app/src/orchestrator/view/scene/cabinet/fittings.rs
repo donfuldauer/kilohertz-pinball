@@ -566,8 +566,10 @@ pub(in super::super) fn fit(m: &VisualMesh, g: &CabinetGeometry) -> Option<Visua
         "cabinet.backbox.translite_frame" => {
             case.speakers(&mut out, Batch::Mesh);
             out.material.base_color = [0.080, 0.096, 0.120, 1.];
-            out.material.roughness = 0.36;
-            out.material.metallic = 0.55;
+            // The grille receives a satin powder coat. Its 1.6 mm wires
+            // project to less than one pixel at Standard in a 1080p window.
+            out.material.roughness = 0.61;
+            out.material.metallic = 0.12;
         }
         "cabinet.rail.left" => rail(g, &mut out, -1.),
         "cabinet.rail.right" => rail(g, &mut out, 1.),

@@ -68,7 +68,9 @@ fn launch_dead_bounce() {
         use CabinetInput::{Launch, RightFlipper, Start};
         // Repeat with the launch button and a manual plunge. Neither run
         // touches a bat until 25 ms before the predicted passive impact.
-        for (manual, decision, transfer) in [(false, 2694, 333), (true, 7290, 356)] {
+        // The manual shot hits at 4313 ms and 4718 ms. With the new
+        // pocket geometry the old 63.2% shot drains before the transfer.
+        for (manual, decision, transfer) in [(false, 2694, 333), (true, 4288, 430)] {
             for flip in [false, true] {
                 let mut s = load_seeded(SEED);
                 for (t, down) in [(10, true), (40, false)] {
@@ -76,7 +78,7 @@ fn launch_dead_bounce() {
                     edge(&mut s, Start, down);
                 }
                 if manual {
-                    for (t, pull) in [(500, 0.632), (1100, 0.)] {
+                    for (t, pull) in [(500, 0.6395), (1100, 0.)] {
                         s.advance(t - s.tick() - 1);
                         let axis = pin_core::input::CabinetAxis::Plunger;
                         let e = InputEvent::axis(t * TICK_NS, axis, pull);
@@ -193,6 +195,71 @@ fn play(x: f32, speed: f32, mut held: bool, edges: &[usize], end: usize) -> Run 
         made: s.switch_hits("ramp_made").unwrap(),
         vuk: s.switch_hits("vuk_sw").unwrap(),
     }
+}
+
+/// An isolated impact and a driven re-strike are different events.
+/// Start with the same oblique rolling feed and vary only the release.
+/// See the side-by-side observations in docs/FIDELITY.md.
+#[test]
+fn powered_bat_can_catch_up_after_recoil() {
+    on_big_stack(|| {
+        let run = |release: usize| {
+            let mut s = load_seeded(SEED);
+            s.advance(10);
+            start_game(&mut s);
+            let h = only_ball(&s);
+            let mut b = s.ball(h).unwrap();
+            assert_eq!(b.profile, profile_id("standard_steel"));
+            b.position_m = mm(219., 177.);
+            b.velocity_m_s = [-0.60, -0.65, 0.];
+            b.angular_velocity_rad_s = [0.65 / 0.0135, -0.60 / 0.0135, 0.];
+            assert!(s.set_ball_state(h, &b));
+            let mut f = vec![sample(&s)];
+            let mut hits = vec![];
+            for tick in 1..=50 {
+                if release != 0 && (tick == 1 || tick == release) {
+                    edge(&mut s, CabinetInput::LeftFlipper, tick == 1);
+                } else {
+                    s.advance(1);
+                }
+                assert_eq!(only_ball(&s), h);
+                f.push(sample(&s));
+                for strike in s
+                    .strikes()
+                    .filter(|e| e.material == pin_core::Material::Rubber)
+                {
+                    assert!(strike.mech.is_none() && strike.speed > 0.5);
+                    assert!(gap_mm(&f[tick], 151.).abs() < 2.);
+                    assert!(f[tick].v[1] - f[tick - 1].v[1] > 0.15);
+                    hits.push(tick);
+                }
+            }
+            healthy(&s);
+            (hits, f)
+        };
+        let (passive, rest) = run(0);
+        assert_eq!(passive, [41]);
+        assert!(rest.iter().all(|a| a.omega == 0.));
+        let (hits, driven) = run(51);
+        assert_eq!(hits, [17, 23, 26]);
+        assert!(driven[16].omega > 65. && driven[17].omega < -10.);
+        assert!(driven[18].omega.abs() < 1. && driven[22].omega > 60.);
+        assert!(gap_mm(&driven[19], 151.) > 3.);
+        assert!(gap_mm(&driven[24], 151.) > 2.);
+        assert!(driven[28].angle > 19.9_f32.to_radians());
+        assert!((3.6..3.8).contains(&driven[34].v[1]));
+        for (release, expected, speed) in [
+            (18, &[17][..], 1.56),
+            (20, &[17, 29], 1.74),
+            (24, &[17, 23], 2.84),
+        ] {
+            let (hits, f) = run(release);
+            assert_eq!(f[release - 1].p, driven[release - 1].p);
+            assert_eq!(f[release - 1].v, driven[release - 1].v);
+            assert_eq!(hits, expected, "release {release}");
+            assert!((f[34].v[1] - speed).abs() < 0.02);
+        }
+    });
 }
 
 #[test]
@@ -382,7 +449,10 @@ fn trap_roll_and_reflip() {
         );
         assert!(f[UP + 950].p[1] < 125. && control.vuk == 0);
         let mut xs = Vec::new();
-        for delay in [729, 730, 731, 745, 760, 761, 762] {
+        // Sweep every millisecond across both edges. A ball riding the
+        // accelerating rubber used to jump backwards in aim at a tick
+        // boundary, even though a few well-spaced samples looked ordered.
+        for delay in 729..=781 {
             let press = UP + delay;
             let run = play(175., 1.2, false, &[24, UP, press], press + 230);
             assert_eq!(run.frames[press - 1].p, f[press - 1].p);
@@ -392,7 +462,7 @@ fn trap_roll_and_reflip() {
             xs.push(x);
             let end = shot.last().unwrap();
             let in_cup = (end.p[0] - 257.).hypot(end.p[1] - 692.) < 1.;
-            let hit = (730..=761).contains(&delay);
+            let hit = (745..=780).contains(&delay);
             eprintln!(
                 "reflip +{delay} ms: x(y=400)={x} VUK={} end={end:?}",
                 run.vuk
@@ -448,7 +518,7 @@ fn drop_catch() {
         assert!(held[150].p[1] > 250. && held[150].v[1] > 0.7);
         assert!(early[200].p[1] < 120. && early[200].p[0] > 230.);
         let mut supported = Vec::new();
-        for release in 27..=32 {
+        for release in 19..=34 {
             let f = at(release);
             let hit = f
                 .windows(2)
@@ -461,15 +531,20 @@ fn drop_catch() {
                 f[150]
             );
             assert!(hit > release && a.angle > 0. && a.omega < 0. && gap_mm(a, 151.).abs() < 1.5);
-            assert!(f[hit..150].iter().all(|p| p.v[1] < 0.1));
+            if release <= 32 {
+                assert!(f[hit..150].iter().all(|p| p.v[1] < 0.1));
+            } else {
+                assert!(f[hit..150].iter().any(|p| p.v[1] > 0.2));
+                assert!(f[150..=180].iter().any(|p| gap_mm(p, 151.) > 20.));
+            }
             if f[150..=180].iter().all(|p| {
                 p.angle < -0.5 && p.v[0].hypot(p.v[1]) < 0.3 && gap_mm(p, 151.).abs() < 1.5
             }) {
                 supported.push(release);
             }
         }
-        // The later controls also slow down, but rebound clear of the
-        // rubber. Speed on its own would misclassify them as controllable.
-        assert_eq!(supported, [27, 28, 29]);
+        // At 19 ms the ball rolls too fast. At 33 and 34 ms its
+        // speed alone would count a catch while it rebounds clear.
+        assert_eq!(supported, (20..=32).collect::<Vec<_>>());
     });
 }

@@ -9,7 +9,7 @@
 //!   playfield, the glass and the tallest part fit the cabinet.
 //! * SPEC A.5, Appendix F.3: the table has a `[theme]`.
 //! * REQ-VIS-006: every wall, post and guide inside the cabinet is drawn and
-//!   collided 35 mm tall (at least 1.2 ball diameters, 32.4 mm), only the
+//!   collided at its authored height (35 mm, 65 mm around the ramp). Only the
 //!   cabinet's outer wall rises to the glass, and no ramp, wireform or deck
 //!   passes over a layer-0 wall (the minimum clearance over every wall under
 //!   one, which must be at least a ball diameter, is reported); the glass
@@ -146,9 +146,9 @@ fn table_has_a_theme() {
     assert!(build.contains("\"$src/cabinet.toml\""));
 }
 
-/// REQ-VIS-006: walls, posts and guides are 35 mm (at least 32.4 mm, 1.2
-/// ball diameters) and no taller; only the cabinet's outer wall rises to
-/// the glass; the glass clears every drawn or collided part.
+/// REQ-VIS-006: check the style of every wall and post down to 0.01 mm.
+/// Only the perimeter reaches the glass. A lofted steel ball cannot
+/// fit through the gap between the ramp enclosure and the glass.
 #[test]
 fn req_vis_006_real_wall_heights() {
     let l = layout();
@@ -163,11 +163,15 @@ fn req_vis_006_real_wall_heights() {
     for (name, top) in &parts {
         if name == "walls[0]" {
             assert!((top - glass).abs() < 0.01, "outer wall to the glass: {top}");
-        } else {
+        } else if matches!(name.as_str(), "walls[9]" | "walls[10]" | "walls[11]") {
             assert!(
-                *top >= 1.2 * D - 0.01 && *top <= 35.01,
-                "{name}: {top} mm (35 mm style height)"
+                (top - 65.).abs() < 0.01,
+                "{name}: {top} mm (ramp enclosure)"
             );
+            assert!((0.0..D).contains(&(glass - top)), "{name}: {glass} - {top}");
+        } else {
+            assert!((top - 35.).abs() < 0.01, "{name}: {top} mm (default style)");
+            assert!(*top >= 1.2 * D, "{name} below rolling clearance");
         }
     }
     // Drawn as tall as collided.

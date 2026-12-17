@@ -9,6 +9,8 @@
 //! example, never from this crate's code, and since KP-028 (#109) they are
 //! the `pin_tablegen build` output (the art `playfield.glb` and the layout
 //! `art/playfield.png`).
+//! Keep checking those bytes with the historical gate. The current gate
+//! moves the bracket and its manifest entry, covered separately below.
 
 use pin_core::schema::table::TableManifest;
 use pin_tablegen::backbox::{
@@ -92,8 +94,7 @@ fn files(root: &Path) -> BTreeMap<String, Vec<u8>> {
 }
 
 /// The golden digests: relative path -> (length, FNV-1a-64).
-fn golden() -> BTreeMap<String, (usize, u64)> {
-    let text = include_str!("fixtures/feature_lab_bundle.digests");
+fn digests(text: &str) -> BTreeMap<String, (usize, u64)> {
     let out: BTreeMap<String, (usize, u64)> = text
         .lines()
         .filter(|l| !l.trim().is_empty())
@@ -112,17 +113,31 @@ fn golden() -> BTreeMap<String, (usize, u64)> {
     out
 }
 
+/// The generator at 166b04d39dff reproduced all 81 historical digests.
+/// Use its GLB with a 70 mm bracket at deck level, and its manifest
+/// with the pivot raised. Only the XY positions of the eight feet
+/// vertices of `visual:mech:walls[16]#bracket` change in the GLB.
+fn raised_gate_golden() -> BTreeMap<String, (usize, u64)> {
+    let mut current = digests(include_str!("fixtures/feature_lab_bundle.digests"));
+    let gate = digests(include_str!("fixtures/feature_lab_gate.digests"));
+    assert_eq!(gate.len(), 2);
+    for file in ["playfield.glb", "table.toml"] {
+        *current.get_mut(file).unwrap() = gate[file];
+    }
+    current
+}
+
 /// `pin_tablegen build <feature_lab> --out <dir>`, then build.sh's
 /// `rules.wasm` copy step.
-fn build_lab_with_cli(dir: &Path) {
+fn build_lab_with_cli(src: &Path, dir: &Path) {
     let o = run([
         "build".as_ref(),
-        feature_lab_src().as_os_str(),
+        src.as_os_str(),
         "--out".as_ref(),
         dir.as_os_str(),
     ]);
     assert!(o.status.success(), "build failed: {}", stderr(&o));
-    let wasm = feature_lab_src().join("rules.wasm");
+    let wasm = src.join("rules.wasm");
     if wasm.is_file() {
         std::fs::copy(&wasm, dir.join("rules.wasm")).unwrap();
     }
@@ -133,9 +148,37 @@ fn build_lab_with_cli(dir: &Path) {
 /// the build is deterministic.
 #[test]
 fn feature_lab_bundle_is_byte_identical_to_the_parent_commit() {
-    let golden = golden();
+    let src = scratch("fl_parent");
+    copy_tree(&feature_lab_src(), &src);
+    let manifest = src.join("table.toml");
+    let mut table =
+        TableManifest::from_toml_str(&std::fs::read_to_string(&manifest).unwrap()).unwrap();
+    let gate = table
+        .mechs
+        .iter_mut()
+        .find(|m| m.id == "walls[16]")
+        .unwrap();
+    assert_eq!(gate.position, Some([540., 965., 64.]));
+    assert_eq!(gate.angle_deg, Some(180.));
+    assert_eq!(gate.length, Some(70.));
+    gate.position = Some([540., 965., 0.]);
+    gate.angle_deg = None;
+    gate.length = None;
+    std::fs::write(manifest, table.to_toml_string().unwrap()).unwrap();
+    check_bundle(
+        &src,
+        &digests(include_str!("fixtures/feature_lab_bundle.digests")),
+    );
+}
+
+#[test]
+fn feature_lab_raised_gate_matches_the_pinned_deck_mount_and_hinge() {
+    check_bundle(&feature_lab_src(), &raised_gate_golden());
+}
+
+fn check_bundle(src: &Path, golden: &BTreeMap<String, (usize, u64)>) {
     let a = scratch("fl_a");
-    build_lab_with_cli(&a);
+    build_lab_with_cli(src, &a);
     let got = files(&a);
     for name in golden.keys() {
         assert!(got.contains_key(name), "missing file {name}");
@@ -148,7 +191,7 @@ fn feature_lab_bundle_is_byte_identical_to_the_parent_commit() {
         assert_eq!(fnv1a64(bytes), hash, "{name}: FNV-1a-64 differs");
     }
     let b = scratch("fl_b");
-    build_lab_with_cli(&b);
+    build_lab_with_cli(src, &b);
     assert_eq!(files(&b), got, "two builds differ");
 }
 
@@ -162,7 +205,7 @@ fn build_from_equals_the_command() {
     sorted.sort();
     assert_eq!(warnings, sorted);
     let b = scratch("fl_cmd");
-    build_lab_with_cli(&b);
+    build_lab_with_cli(&feature_lab_src(), &b);
     let mut lib = files(&a);
     lib.remove("rules.wasm");
     let mut cmd = files(&b);
@@ -261,7 +304,7 @@ fn backbox_option_writes_backbox_files() {
     assert!(vuk.angle_deg.is_some());
     assert!(vuk.kick_speed_m_s.is_some());
     // The written files are the Feature Lab bundle's.
-    let golden = golden();
+    let golden = raised_gate_golden();
     for f in [
         "table.toml",
         "playfield.glb",

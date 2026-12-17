@@ -6,7 +6,12 @@ use super::{IDENTITY, MaterialKind, VisualMesh, cross, lamp_parse_color, normali
 use pin_core::{TableManifest, schema::parts::PartKind};
 pub(super) mod apron;
 pub(super) mod bats;
+mod bridge;
 mod cards;
+mod circuit;
+#[cfg(test)]
+mod clearance;
+pub(in super::super) mod gates;
 mod hardware;
 mod occlusion;
 pub(super) use occlusion::contact_shade;
@@ -26,11 +31,40 @@ const PAINT: usize = 3;
 const LENS: usize = 4;
 const AMBER: usize = 5;
 
+// A change anywhere in the interpolant can move the wire at a slot or
+// change the bank over a fixed saddle. Only fit the stock assemblies.
+fn stock_wire(table: &TableManifest, layer: u8, knots: &[Point]) -> bool {
+    table.splines.iter().any(|s| {
+        s.id == "ramp_wire"
+            && s.kind == pin_core::schema::table::SplineKind::Wireform
+            && s.layer == layer
+            && s.gauge == Some(13.)
+            && s.roll_deg.is_none()
+            && s.points == knots
+    })
+}
+
 #[derive(Clone, Copy, PartialEq)]
-enum Model {
+pub(super) enum Model {
     Circuit,
     Deck,
     Lab,
+}
+
+pub(super) fn scenery(table: &TableManifest) -> Option<(Model, Point)> {
+    let (model, id) = match table.meta.id.as_str() {
+        "apex_circuit" => (Model::Circuit, "scenery_apex_circuit"),
+        "sky_deck" => (Model::Deck, "scenery_sky_deck"),
+        "feature_lab" => (Model::Lab, "scenery_feature_lab"),
+        _ => return None,
+    };
+    let paint = table
+        .part_styles
+        .iter()
+        .find(|s| s.id == id && s.kind == PartKind::Plastic)
+        .and_then(|s| s.color.as_deref())
+        .and_then(lamp_parse_color)?;
+    Some((model, paint))
 }
 
 pub(super) fn append(
@@ -38,19 +72,7 @@ pub(super) fn append(
     out: &mut Vec<VisualMesh>,
     lookup: impl Fn(&str) -> Option<usize>,
 ) {
-    let (model, id) = match table.meta.id.as_str() {
-        "apex_circuit" => (Model::Circuit, "scenery_apex_circuit"),
-        "sky_deck" => (Model::Deck, "scenery_sky_deck"),
-        "feature_lab" => (Model::Lab, "scenery_feature_lab"),
-        _ => return,
-    };
-    let Some(paint) = table
-        .part_styles
-        .iter()
-        .find(|s| s.id == id && s.kind == PartKind::Plastic)
-        .and_then(|s| s.color.as_deref())
-        .and_then(lamp_parse_color)
-    else {
+    let Some((model, paint)) = scenery(table) else {
         return;
     };
     let mut kit = Kit::new(paint);
@@ -80,6 +102,9 @@ pub(super) fn append(
                 m.clearcoat = 0.38;
                 m.clearcoat_roughness = 0.23;
                 m.roughness = 0.21;
+                if mesh.name == "decks[2]" && mesh.model == IDENTITY {
+                    kit.outlet(table);
+                }
             }
             // Folded sheet at the mouth is the original collision deck,
             // down to its 0.1 mm height. Do not bridge the exit below it.
@@ -92,7 +117,11 @@ pub(super) fn append(
                 p.base_color = [0.56, 0.62, 0.69, 1.];
                 p.metallic = 0.76;
                 p.roughness = 0.31;
-                kit.threshold();
+                kit.threshold([175., 525.]);
+                if stock_wire(table, 1, &hardware::DECK_WIRE) {
+                    kit.wire_slots([175., 615.]);
+                    kit.saddles();
+                }
             }
             if !table.materials.iter().any(|m| m.id == "wood_painted")
                 && out
@@ -101,14 +130,15 @@ pub(super) fn append(
             {
                 kit.guard();
             }
+            kit.slide(table, out);
             kit.jet();
         }
         Model::Lab => kit.robot(),
     }
-    if model != Model::Lab {
-        kit.ramp(model);
-    } else {
-        kit.elevator();
+    match model {
+        Model::Lab => kit.elevator(),
+        Model::Circuit if circuit::fitted(table) => kit.enclosure(),
+        _ => kit.ramp(model),
     }
     let rear = kit.rails(model);
     kit.parts[AMBER].lamp = lookup(rear);
@@ -211,6 +241,14 @@ impl Kit {
     }
 
     fn prism<const N: usize>(&mut self, c: usize, r: f32, a: Point, b: Point) {
+        let [lo, hi] = self.tube::<N>(c, r, a, b);
+        self.face(c, &hi);
+        self.face(c, &lo);
+    }
+
+    // Callers fitting stock into other hardware only close exposed
+    // ends. The two rims are already wound for their respective caps.
+    fn tube<const N: usize>(&mut self, c: usize, r: f32, a: Point, b: Point) -> [[Point; N]; 2] {
         let dir = normalize(sub(b, a));
         let axis = if dir[2].abs() > 0.95 {
             [1., 0., 0.]
@@ -238,9 +276,8 @@ impl Kit {
             let start = normals.len() - 4;
             normals[start..].copy_from_slice(&[n, next, next, n]);
         }
-        self.face(c, &h);
         l.reverse();
-        self.face(c, &l);
+        [l, h]
     }
     fn stud(&mut self, x: f32, y: f32, z: f32) {
         // Rolled edge and shallow chamfer over a black washer. Omit
@@ -275,6 +312,20 @@ impl Kit {
             );
         }
     }
+    // Flush paint, diffuser lenses and runway markings.
+    fn ink(&mut self, c: usize, x: f32, y: f32, z: f32, w: f32, d: f32) {
+        let (w, d) = (w * 0.5, d * 0.5);
+        self.face(
+            c,
+            &[
+                [x - w, y - d, z],
+                [x + w, y - d, z],
+                [x + w, y + d, z],
+                [x - w, y + d, z],
+            ],
+        );
+    }
+
     fn apron(&mut self, model: Model) {
         // Return behind the lower flippers. The overhang clears the
         // normal ball and stops short of the XL lane on Feature Lab.
@@ -297,7 +348,7 @@ impl Kit {
         self.block(STEEL, [257., 57., 40.], [122., 4., 2.]);
         for i in -4..=4 {
             let x = 257. + i as f32 * 11.;
-            self.block(PAINT, [x, 32., 40.], [7., 28., 1.]);
+            self.ink(PAINT, x, 32., 40.25, 7., 28.);
         }
         for x in [196., 318.] {
             self.rod(STEEL, 3., [x, 57., 40.], [x, 92., 40.]);
@@ -307,7 +358,7 @@ impl Kit {
     fn orbit(&mut self, model: Model) {
         // Loop runs through (36,780) between the orbit guide rails.
         for x in [15., 57.] {
-            self.rod(STEEL, 3., [x, 780., 0.], [x, 780., 48.]);
+            self.tube::<6>(STEEL, 3., [x, 780., 0.], [x, 780., 48.]);
             self.rod(PAINT, 4., [x, 780., 31.], [x, 780., 42.]);
         }
         self.block(BLACK, [36., 780., 45.], [55., 19., 8.]);
@@ -325,7 +376,7 @@ impl Kit {
                 } else {
                     LENS
                 };
-                self.block(c, [x, 780. + j * 4., 53.], [9., 7., 1.]);
+                self.ink(c, x, 780. + j * 4., 53.2, 9., 7.);
             }
         }
     }
@@ -373,6 +424,15 @@ impl Kit {
                 (880., 52.),
             ]
         };
+        let channel = |kit: &mut Kit, c, r, a: Point, b: Point| {
+            let [near, far] = kit.tube::<6>(c, r, a, b);
+            if a[1] == rails[0].0 {
+                kit.face(c, &near);
+            }
+            if b[1] == rails[rails.len() - 1].0 {
+                kit.face(c, &far);
+            }
+        };
         for sign in [-1., 1.] {
             let x = x + sign * 20.;
             for w in rails.windows(2) {
@@ -389,15 +449,28 @@ impl Kit {
                         [x - 3.5, b.0, b.1 - 9.],
                     ],
                 );
-                self.rod(STEEL, 2.4, [x, a.0, a.1], [x, b.0, b.1]);
-                self.rod(PAINT, 3., [x, a.0, a.1 - 7.], [x, b.0, b.1 - 7.]);
+                // Only the two ends of each continuous channel are open.
+                channel(self, STEEL, 2.4, [x, a.0, a.1], [x, b.0, b.1]);
+                channel(self, PAINT, 3., [x, a.0, a.1 - 7.], [x, b.0, b.1 - 7.]);
             }
             for &(y, z) in rails {
                 let foot = (z - 18.).max(30.);
-                self.block(BLACK, [x, y, foot - 1.], [9., 12., 2.]);
-                self.block(STEEL, [x, y, foot + 1.], [7., 10., 1.]);
-                self.rod(STEEL, 2.8, [x, y, foot], [x, y, z + 2.]);
-                self.rod(AMBER, 3., [x, y, z + 2.], [x, y, z + 5.]);
+                self.block(BLACK, [x, y, foot - 1.], [9., 12., 3.]);
+                // A flush insert on the foot. Omit the buried back
+                // and edges under the post and the rolled channels.
+                let top = foot + 2.1;
+                self.face(
+                    STEEL,
+                    &[
+                        [x - 3.5, y - 5., top],
+                        [x + 3.5, y - 5., top],
+                        [x + 3.5, y + 5., top],
+                        [x - 3.5, y + 5., top],
+                    ],
+                );
+                self.tube::<6>(STEEL, 2.8, [x, y, foot], [x, y, z + 2.]);
+                let [_, cap] = self.tube::<6>(AMBER, 3., [x, y, z + 2.], [x, y, z + 5.]);
+                self.face(AMBER, &cap);
             }
         }
         if deck {
@@ -427,7 +500,8 @@ impl Kit {
                             [edge, a, za - 2.],
                         ],
                     );
-                    self.rod(
+                    channel(
+                        self,
                         STEEL,
                         1.75,
                         [edge, a, base(za) + 2.],
@@ -443,7 +517,7 @@ impl Kit {
                             [edge, b, zb - 2.],
                         ],
                     );
-                    self.rod(IVORY, 1.8, [outer, a, za - 3.], [outer, b, zb - 3.]);
+                    channel(self, IVORY, 1.8, [outer, a, za - 3.], [outer, b, zb - 3.]);
                 }
                 self.rod(STEEL, 2.5, [edge, 900., 69.], [edge, 925., 62.]);
             }

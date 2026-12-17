@@ -78,20 +78,20 @@ material = "wood"
 
 # Guard 2 mm behind the back of sling_left (grey-box Gate A1 fix
 # "a1-endless-table — loop 3"): a ball rolling down the left inlane never
-# touches the sling's back. A short bevel rises toward the sling tip
-# to guide a slow ball off the exposed end into the lane. Keep the
-# long straight face on its original line.
+# touches the sling's back. Keep this section wooden to feed the bat
+# and fit a steel end to the turn (the last wall below).
 [[walls]]
-points = [[65.85, 329.65], [63.87, 329.40], [124.67, 242.57]]
+points = [[63.87, 329.40], [124.67, 242.57]]
 material = "wood"
 
 # --- Centre VUK pocket ------------------------------------------------------------
 
-# A V opening down the table (mouth x 202..312 at y 640, apex (257, 725)).
-# A ball shot into it is funnelled to the scoop (vuk mech at (257, 692),
-# capture radius 18 mm); a ball coming down from above glances off its back.
+# Flared mouth x 202..312 at y 640. The lower faces aim at the scoop
+# (257, 692), capture radius 18 mm. Fold the right wall out at the back
+# to feed two descending balls in single file beside the moving wing.
+# The exposed bank below the fold still runs on the line to (257, 725).
 [[walls]]
-points = [[202.0, 640.0], [257.0, 725.0], [312.0, 640.0]]
+points = [[202.0, 640.0], [257.0, 725.0], [312.0, 715.0], [290.0, 674.0], [312.0, 640.0]]
 material = "wood"
 
 # --- Left ramp (wireform `ramp_wire`, layer 1) -------------------------------
@@ -192,10 +192,11 @@ material = "acrylic"
 points = [[221.73027, 1024.4989], [262.0, 1034.0], [343.0, 929.0], [397.0, 829.0], [412.0, 801.0]]
 material = "wood"
 
-# End the orbit guard directly above the outlane divider. Keep a 32 mm
-# opening for the outlane and a 32 mm lane leading down to the right bat.
+# Start the bank 13 mm below the return tip. A pair arriving at the
+# turn cannot lean on this slope directly across from the tip.
+# End the guard 32 mm above the outlane divider.
 [[walls]]
-points = [[470.0, 634.0], [439.0, 576.0], [439.0, 522.0]]
+points = [[470.0, 591.0], [439.0, 543.0], [439.0, 522.0]]
 material = "wood"
 
 [[posts]]
@@ -264,11 +265,11 @@ size = 16.0
 points = [[300.0, 1070.0], [258.67, 1065.96]]
 material = "wood"
 
-# After the open relief above the right sling, collect the orbit in a
-# single-file entrance 31 mm wide against the shooter divider. The bend
-# follows the opposing orbit guard into the right inlane.
+# The wing and the return entrance are more than two ball diameters
+# apart. Collect the orbit below the deck drops, with 33 mm to the
+# shooter divider for a single ball to enter the turn.
 [[walls]]
-points = [[439.0, 700.0], [423.0, 644.0], [397.0, 569.0], [397.0, 558.0], [409.0, 535.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
+points = [[437.0, 604.0], [397.0, 569.0], [397.0, 558.0], [409.0, 535.0], [409.0, 465.0], [403.13, 329.40], [342.33, 242.57]]
 material = "wood"
 
 # Acrylic lip behind the orbit's outer steel guide. The rail still carries
@@ -277,3 +278,17 @@ material = "wood"
 [[walls]]
 points = [[0.0, 814.0], [16.0, 850.0], [20.0, 880.0], [31.0, 922.0], [42.0, 960.0], [55.0, 988.0], [72.0, 1017.0], [91.0, 1038.0], [112.0, 1050.0], [139.0, 1062.0], [181.0, 1070.0]]
 material = "acrylic"
+
+# Angle the deflector away from the shooter divider as the balls drop.
+# The inside ball can bank into the Falcon. Leaving the space below
+# this guide open lets a second drop pass the rebound.
+[[walls]]
+points = [[440.0, 748.0], [427.0, 720.0]]
+material = "wood"
+
+# Steel end of the left sling guide. A broad lip could hold a ball
+# against a second one at the divider. The steep, short end lets a
+# crossing ball glance off the shoulder while the first rolls through.
+[[walls]]
+points = [[67.5, 345.5], [63.87, 329.40]]
+material = "steel"

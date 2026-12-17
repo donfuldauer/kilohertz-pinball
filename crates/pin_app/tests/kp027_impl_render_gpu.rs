@@ -390,6 +390,47 @@ fn req_vis_007_held_ball_hidden_then_drawn_on_eject() {
     save(&ejected, "held_ejected");
 }
 
+/// REQ-VIS-007. Follow a centred capture from the first held frame. At
+/// 0.6 mm/ms the equator crosses the lip at 22.5 ms and the top at 45 ms.
+/// Compare to the real empty cup including any light reflected by the glass.
+#[test]
+fn req_vis_007_the_lining_replaces_the_ball_without_a_flash() {
+    let table = load(sky_deck_support::sky_deck_bundle());
+    let [x, y, z] = table.v.parts.holes[0].floor_m;
+    let p = [x, y, z + 0.0135];
+    let mut r = renderer(&table.v);
+    r.set_camera(cam_above(&r, p, 0.2));
+    let empty = render(&mut r, &table.snap, &[]);
+    let mut held = table.snap;
+    held.push_ball(ball_at(p, [0., 0., 0., 1.]));
+    // The projected radius at the entrance is about 22 px.
+    let change = |a: &RgbaImage, b: &RgbaImage| {
+        let mut sum = 0u32;
+        for y in H / 2 - 22..H / 2 + 22 {
+            for x in W / 2 - 22..W / 2 + 22 {
+                let i = (4 * (y * W + x)) as usize;
+                for k in i..i + 3 {
+                    sum += u32::from(a.pixels[k].abs_diff(b.pixels[k]));
+                }
+            }
+        }
+        sum as f32 / (44. * 44. * 3.)
+    };
+    let [first, before, after, deep, last, gone] = [0, 22, 23, 36, 46, 47].map(|ms| {
+        held.tick = 1000 + ms;
+        render(&mut r, &held, &[])
+    });
+    let initial = change(&first, &empty);
+    let middle = change(&after, &empty);
+    let late = change(&deep, &empty);
+    let equator_step = change(&before, &after);
+    let hide_step = change(&last, &gone);
+    eprintln!("held {initial} → {middle} → {late}, steps {equator_step}, {hide_step}");
+    assert!(initial > 16. && middle > 5. && middle < initial);
+    assert!(late < middle && equator_step < 8.);
+    assert!(hide_step < 2. && change(&last, &empty) < 2.);
+}
+
 /// Subphase 5.5 (checklist 5): the Feature Lab backglass shows the backbox
 /// scene composited over the translite: many pixels differ from the
 /// translite-only frame, the scene region is not uniform, and the backbox

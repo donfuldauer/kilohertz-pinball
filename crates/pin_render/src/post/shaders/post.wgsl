@@ -3,7 +3,7 @@
 // (6x6 binomial downsample), fs_up (binomial upsample + level blend),
 // fs_composite (bloom composite, tone mapping, sRGB). Group 0: the frame
 // uniform; group 1: the pass inputs (tex_a, tex_b, and a linear clamp
-// sampler the bloom no longer uses: every pass reads with textureLoad).
+// sampler for subpixel motion; the bloom uses textureLoad).
 
 const MAX_BLUR_BALLS: u32 = 16u;
 
@@ -62,10 +62,11 @@ fn segment_distance(p: vec2<f32>, a: vec2<f32>, b: vec2<f32>) -> f32 {
     return length(p - (a + ab * t));
 }
 
-// HDR alpha stores a positive depth or an exact per-ball tag. Untagged
-// mixed samples and tags without a valid projection block the trail.
+// HDR alpha stores a positive view depth or the exact f16 tag of an
+// opaque ball fragment (motion_tag in chain.rs). Unrecognised negative
+// values conservatively block the trail.
 fn receiver_depth(alpha: f32) -> f32 {
-    let index = -128.0 - alpha;
+    let index = (-16.0 - alpha) / 0.0625;
     if (index >= 0.0 && index < f32(MAX_BLUR_BALLS)) {
         let b = post.balls[u32(index)];
         if (b.disp.z == alpha) { return b.center_radius.w; }
@@ -73,11 +74,22 @@ fn receiver_depth(alpha: f32) -> f32 {
     return alpha;
 }
 
-// Background behind a ball disc at `p`: the image where the line through
-// `p` along `dir` leaves the disc, averaged over both exits.
+fn scene_at(p: vec2<f32>) -> vec4<f32> {
+    let hi = vec2<i32>(textureDimensions(tex_a)) - vec2<i32>(1);
+    return textureLoad(tex_a, clamp(vec2<i32>(floor(p)), vec2<i32>(0), hi), 0);
+}
+
+// The radial exit is the closest estimate of the hidden background,
+// especially when crossing a printed stripe or the edge of a guide.
+// If blocked, try the two exits along the direction of travel.
 fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>, depth: f32) -> vec3<f32> {
     let pc = p - c;
     let d2 = dot(pc, pc);
+    if (depth > 0.0 && d2 > 0.0) {
+        let outside = p + max(1.5, r + 1.15 - sqrt(d2)) * normalize(pc);
+        let edge = scene_at(outside);
+        if (receiver_depth(edge.a) > depth) { return edge.rgb; }
+    }
     if (d2 >= r * r) {
         return load_a(vec2<i32>(floor(p)));
     }
@@ -85,9 +97,8 @@ fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>, depth: f32) ->
     let s = sqrt(max(projection * projection - (d2 - r * r), 0.0));
     let e1 = p + dir * (-projection + s + 1.5);
     let e2 = p + dir * (-projection - s - 1.5);
-    let hi = vec2<i32>(textureDimensions(tex_a)) - vec2<i32>(1);
-    let a = textureLoad(tex_a, clamp(vec2<i32>(floor(e1)), vec2<i32>(0), hi), 0);
-    let b = textureLoad(tex_a, clamp(vec2<i32>(floor(e2)), vec2<i32>(0), hi), 0);
+    let a = scene_at(e1);
+    let b = scene_at(e2);
     if (depth > 0.0) {
         // Never spread an occluder's colour onto the visible half of a
         // ball. With both exits blocked keep this fragment sharp.
@@ -98,6 +109,45 @@ fn background(p: vec2<f32>, c: vec2<f32>, r: f32, dir: vec2<f32>, depth: f32) ->
         if (b_blocked) { return a.rgb; }
     }
     return 0.5 * (a.rgb + b.rgb);
+}
+
+// A 4x MSAA silhouette can contain both the ball and a more distant
+// surface. Keeping these pixels sharp leaves a stationary outline across
+// the streak. Accept a destination only between a fully visible sample of
+// this ball and a demonstrably farther receiver. Return that background
+// and a blend weight, or a negative weight for an ambiguous boundary.
+fn mixed_rim(p: vec2<f32>, alpha: f32, ball: BlurBall) -> vec4<f32> {
+    let blocked = vec4<f32>(-1.0);
+    let radial = p - ball.center_radius.xy;
+    let dist = length(radial);
+    if (alpha <= -13.0 || alpha >= 0.0 || dist < 0.5 ||
+        abs(dist - ball.center_radius.z) > 1.5) { return blocked; }
+    let axis = radial / dist;
+    let tag = ball.disp.z;
+    let depth = ball.center_radius.w;
+    let edge = scene_at(p + 1.3 * axis);
+    if (edge.a <= depth || scene_at(p - 1.3 * axis).a != tag) { return blocked; }
+
+    // alpha = coverage * tag + (1 - coverage) * receiver depth.
+    // Allow for f16 rounding (half an ulp below 13 is 0.00390625).
+    // Reject discontinuities in the far surface as well as near rails.
+    let f = 0.25 * round(4.0 * (alpha - edge.a) / (tag - edge.a));
+    if (f <= 0.0 || f >= 1.0 || alpha - 0.004 <= mix(depth, tag, f) ||
+        abs(alpha - mix(edge.a, tag, f)) > 0.020) { return blocked; }
+
+    // Tangential motion leaves coverage nearly unchanged. Resolve only
+    // as the edge sweeps across the pixel along its normal.
+    let travel = abs(dot(axis, ball.disp.xy));
+    return vec4<f32>(edge.rgb, smoothstep(0.25, 2.5, travel));
+}
+
+// With no bloom we can tone map before magnifying a small image. Filter
+// in approximately perceptual space so one hot reflection cannot whiten
+// adjacent dark type or the gaps between rails. Keep linear and HDR
+// output and the bloom pyramid in scene space.
+fn scale_display() -> bool {
+    return post.image.z > 0.0 && all(post.image.xy * post.image.zw < vec2<f32>(1.0))
+        && post.flags.w < 0.5 && post.flags.z < 0.5 && post.params.w < 0.5;
 }
 
 @fragment
@@ -117,6 +167,8 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     // deepest in, in disc radii).
     var bg = color;
     var bg_rank = 1.0e30;
+    var weight = 1.0;
+    var rim_tag = 0.0;
     for (var k = 0u; k < count; k = k + 1u) {
         let ball = post.balls[k];
         let c = ball.center_radius.xy;
@@ -126,18 +178,18 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         if (len < 1e-3 || r <= 0.0) {
             continue;
         }
-        // Pixels the disc sweeps over the shutter: a capsule.
-        if (segment_distance(p, c - 0.5 * d, c + 0.5 * d) > r + 1.0) {
+        // Leave room for off-axis projection and the antialiased rim.
+        // Exact tags below decide which fragments can actually move.
+        if (segment_distance(p, c - 0.5 * d, c + 0.5 * d) > r + 2.5) {
             continue;
         }
-        // Never smear the scene under a projected disc. A destination
-        // inside the disc must belong to the actual ball. Outside it, a
-        // trail may land on more distant geometry but never on the front
-        // rail, a closer ball, or a mixed silhouette sample.
         let tag = ball.disp.z;
-        if (tag != 0.0 && scene.a != tag &&
-            (receiver_depth(scene.a) <= ball.center_radius.w || distance(p, c) <= r)) {
-            continue;
+        let depth = ball.center_radius.w;
+        let mixed = tag != 0.0 && scene.a != tag && receiver_depth(scene.a) <= depth;
+        var ground = vec4<f32>(scene.rgb, 1.0);
+        if (mixed) {
+            ground = mixed_rim(p, scene.a, ball);
+            if (ground.a < 0.0) { continue; }
         }
         hits[n] = k;
         n = n + 1u;
@@ -145,7 +197,12 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
         let rank = dot(pc, pc) / (r * r);
         if (rank < bg_rank) {
             bg_rank = rank;
-            bg = background(p, c, r, d / len, select(0.0, ball.center_radius.w, tag != 0.0));
+            bg = ground.rgb;
+            weight = ground.a;
+            rim_tag = select(0.0, tag, mixed);
+            if (tag == 0.0 || scene.a == tag) {
+                bg = background(p, c, r, d / len, select(0.0, ball.center_radius.w, tag != 0.0));
+            }
         }
     }
     if (n > 0u) {
@@ -157,6 +214,7 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
             var on_ball = false;
             var best = 1.0e30;
             var src = vec2<f32>(0.0);
+            var tag = 0.0;
             for (var j = 0u; j < n; j = j + 1u) {
                 let ball = post.balls[hits[j]];
                 let c = ball.center_radius.xy;
@@ -171,27 +229,39 @@ fn fs_blur(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
                 // Two balls over p at the same time: the one p is deepest
                 // in wins (there is no depth here), whatever their order.
                 let rank = d2 / (r * r);
-                if (d2 < r * r && rank < best) {
-                    // The shutter may sample only visible fragments of
-                    // this ball. Fully hidden draws have no such samples.
-                    if (ball.disp.z != 0.0 &&
-                        textureLoad(tex_a, vec2<i32>(qp), 0).a != ball.disp.z) {
+                if ((ball.disp.z != 0.0 || d2 < r * r) && rank < best) {
+                    // A mixed pixel may retain its own colour during
+                    // the shutter. Never move that mixture elsewhere.
+                    let same = rim_tag == ball.disp.z && all(qp == floor(p));
+                    if (ball.disp.z != 0.0 && !same && scene_at(q).a != ball.disp.z) {
                         continue;
                     }
                     on_ball = true;
                     best = rank;
-                    src = qp;
+                    src = q;
+                    tag = ball.disp.z;
                 }
             }
+            var sample_color = bg;
             if (on_ball) {
-                acc = acc + load_a(vec2<i32>(src));
-            } else {
-                acc = acc + bg;
+                sample_color = scene_at(src).rgb;
+                if (tag != 0.0 && any(floor(src) != floor(p))) {
+                    // Filter subpixel glints only inside one visible ball.
+                    // At a boundary keep the checked texel.
+                    let uv = src / vec2<f32>(textureDimensions(tex_a));
+                    let filtered = textureSampleLevel(tex_a, lin, uv, 0.0);
+                    if (filtered.a == tag) { sample_color = filtered.rgb; }
+                }
             }
+            acc += sample_color;
         }
-        color = acc / f32(samples);
+        color = mix(color, acc / f32(samples), weight);
     }
-    return vec4<f32>(clean(color * exposure), 1.0);
+    let exposed = clean(color * exposure);
+    if (scale_display()) {
+        return vec4<f32>(sqrt(aces_film(exposed)), 1.0);
+    }
+    return vec4<f32>(exposed, 1.0);
 }
 
 // ---- 2. bloom ---------------------------------------------------------------
@@ -408,6 +478,8 @@ fn composite_output(c: vec3<f32>) -> vec4<f32> {
     var mapped: vec3<f32>;
     if (post.params.w > 0.5) {
         mapped = clamp(c, vec3<f32>(0.0), vec3<f32>(1.0));
+    } else if (scale_display()) {
+        mapped = c * c;
     } else {
         mapped = aces_film(c);
     }

@@ -51,7 +51,7 @@ struct Draw {
     // x: lamp emission level (0..1); y: reflection probe (0 = placeholder
     // environment, k + 1 = probe layer k, 5.2); z: motion coverage enabled; w: ball tag.
     emission: vec4<f32>,
-    // x: fluorescent sphere, yzw: reserved.
+    // x: registered ball sphere, y: polar mark variance, zw: reserved.
     sphere: vec4<f32>,
 };
 
@@ -80,6 +80,7 @@ struct ShadowUniform {
     // rgb: key-light radiance (colour x irradiance).
     key_radiance: vec4<f32>,
     // Light-space axes (world, unit): right, up, forward (travel).
+    // Their w components hold the key centre in world space.
     right: vec4<f32>,
     up: vec4<f32>,
     forward: vec4<f32>,
@@ -175,19 +176,95 @@ fn env_irradiance(n: vec3<f32>) -> vec3<f32> {
     return mix(lower, upper, t);
 }
 
-// Two luminous strips above the rails, a dark ceiling and the bright
-// seam between the side panels and the floor. Convolve with an angular
-// window for rough metal. Keep the existing captured probes on balls.
-fn cabinet_reflection(dir: vec3<f32>, roughness: f32, env: vec3<f32>) -> vec3<f32> {
+// A smooth band between inner and outer radii has area inner+outer.
+// Convolving the two edges independently preserves that integral even
+// when a leaning rail subtends a fraction of a pixel. The derivative of
+// smoothstep over width w has variance w²/20. Add the pixel's
+// variance (slope²/12) before converting back to width.
+fn reflected_band(d: f32, inner: f32, outer: f32, slope2: f32) -> f32 {
+    let half_band = 0.5 * (outer + inner);
+    let width = outer - inner;
+    let soft = 0.5 * sqrt(width * width + (20.0 / 12.0) * slope2);
+    return smoothstep(-soft, soft, d + half_band) - smoothstep(-soft, soft, d - half_band);
+}
+
+// Overhead strips, a dark ceiling and the seam below the side panels.
+fn cabinet_reflection(dir: vec3<f32>, roughness: f32, env: vec3<f32>, slope2: vec2<f32>) -> vec3<f32> {
     let wide = 0.05 + 0.18 * roughness;
-    let x = abs(dir.x);
-    let stripe = (1.0 - smoothstep(0.02, wide, abs(x - 0.56)))
-        * smoothstep(0.04, 0.26, dir.z);
-    let trim = 1.0 - smoothstep(0.015, wide, abs(dir.z + 0.19));
-    let band = 1.0 - smoothstep(0.0, 0.08 + wide, abs(dir.z - 0.33));
+    let stripe = (reflected_band(dir.x - 0.56, 0.02, wide, slope2.x)
+                + reflected_band(dir.x + 0.56, 0.02, wide, slope2.x))
+               * smoothstep(0.04, 0.26, dir.z);
+    let trim = reflected_band(dir.z + 0.19, 0.015, wide, slope2.y);
+    let band = reflected_band(dir.z - 0.33, 0.0, 0.08 + wide, slope2.y);
     let tint = mix(vec3<f32>(1.0, 0.64, 0.31), vec3<f32>(0.26, 0.65, 1.0),
                    smoothstep(-0.36, 0.36, dir.x));
     return env * (0.24 + 1.5 * band) + (stripe * 5.0 + trim * 2.5) * tint;
+}
+
+// A polished sphere reflects 4 pi steradians over its projected disc.
+// At radius r pixels a pixel therefore covers about 4/r² steradians.
+// Integrate on the screen before octahedral mapping. A footprint can
+// cross the atlas fold, where filtering linearly in UV would sample
+// an entirely different part of the room.
+fn sphere_environment(dir: vec3<f32>, pixel: f32, normal: vec3<f32>, view: vec3<f32>) -> vec3<f32> {
+    let dx = dpdx(dir);
+    let dy = dpdy(dir);
+    if (pixel == 0.0) {
+        return mirror_radiance(dir);
+    }
+    if (draw.emission.y >= 0.5) {
+        let slot = min(u32(draw.emission.y - 0.5), max(textureNumLayers(probe_atlas), 1u) - 1u);
+        let side = f32(textureDimensions(probe_atlas, 0).x);
+        // A texel averages 4 pi / side². Cap the grid on small balls
+        // and taper to one sample as the probe is magnified.
+        let n = clamp(ceil(side * pixel / sqrt(PI)), 1.0, 8.0);
+        // Project the pixel on the unit disc perpendicular to the eye
+        // ray. Reconstruct the sphere at each sample. A linear change of
+        // reflection direction leaves gaps even at the pole of a small
+        // sphere and folds over at the rim.
+        let basis = transpose(frame.view);
+        let right = basis[0].xyz;
+        let up = basis[1].xyz;
+        let x = (right - dot(right, view) * view) * pixel;
+        let y = (up - dot(up, view) * view) * pixel;
+        let disk = normal - dot(normal, view) * view;
+        var sum = vec3<f32>(0.0);
+        var count = 0.0;
+        for (var i = 0; i < i32(n); i++) {
+            for (var j = 0; j < i32(n); j++) {
+                let uv = vec2<f32>(f32(i), f32(j)) + 0.5;
+                let rel = uv / n - 0.5;
+                // Rotate the grid so each axis gets n² distinct phases.
+                let offset = rel + vec2<f32>(rel.y, -rel.x) / n;
+                let pt = disk + x * offset.x + y * offset.y;
+                // The normal is pt + sqrt(z2) * view. Discard samples
+                // outside the disc. Clamping them to its edge would
+                // repeat a single ray from behind the ball.
+                let z2 = 1.0 - dot(pt, pt);
+                if (z2 > 0.0) {
+                    sum += probe_radiance((2.0 * z2 - 1.0) * view + (2.0 * sqrt(z2)) * pt, slot);
+                    count += 1.0;
+                }
+            }
+        }
+        if (count == 0.0) { return probe_radiance(dir, slot); }
+        return sum / count;
+    }
+    // The low tier has no probe. Convolve both edges of the room's
+    // bright strips with the reflected footprint, as for the key.
+    let blur = max(vec2<f32>(0.05), sqrt(dx.xz * dx.xz + dy.xz * dy.xz) * 0.94);
+    let u = vec2<f32>(abs(dir.x) - 0.56, dir.z + 0.19);
+    let lines = smoothstep(-blur, blur, u + 0.045) - smoothstep(-blur, blur, u - 0.045);
+    let stripe = lines.x * smoothstep(0.04, 0.26, dir.z);
+    let tint = mix(vec3<f32>(1.0, 0.64, 0.31), vec3<f32>(0.26, 0.65, 1.0),
+                   smoothstep(-0.36, 0.36, dir.x));
+    let band = 1.0 - smoothstep(0.0, 0.21, abs(dir.z - 0.33));
+    // Downward rays see the lit playfield. Approximate its diffuse
+    // bounce when the reflection capture is unavailable. Keep the
+    // specular strips independent of this soft fill.
+    let room = env_radiance(dir) * (0.24 + 0.76 * band);
+    let table = mix(room, env_irradiance(dir), smoothstep(0.3, 0.8, -dir.z));
+    return table + (stripe + lines.y * 0.5) * tint * 1.25;
 }
 
 // Cluster of a fragment (pixel position, view depth); same formulas as
@@ -218,7 +295,19 @@ struct SurfaceBrdf {
     cc_alpha: f32,
     clearcoat: f32,
     wrap: f32,
+    steel: bool,
 };
+
+// Polished iron has a shallow dip just before grazing. The sixth-order
+// Lazanyi-Schlick term is fitted to Fe with projected-disc weighting,
+// preserving both Fresnel endpoints. See docs/FIDELITY.md.
+fn surface_fresnel(f0: vec3<f32>, f90: f32, cosine: f32, steel: bool) -> vec3<f32> {
+    let f = f_schlick(f0, f90, cosine);
+    if (!steel) { return f; }
+    let u = 1.0 - cosine;
+    let correction = vec3<f32>(3.054, 2.974, 2.511) * (cosine * u * pow5(u));
+    return max(vec3<f32>(0.0), f - correction);
+}
 
 // Reflected radiance per unit incident radiance from unit direction `l`
 // (toward the light): Cook-Torrance + wrapped Lambert under a clear coat.
@@ -232,7 +321,7 @@ fn direct_lobe(s: SurfaceBrdf, l: vec3<f32>) -> vec3<f32> {
     let n_o_h = clamp(dot(s.n, h), 0.0, 1.0);
     let v_o_h = clamp(dot(s.v, h), 0.0, 1.0);
 
-    let f = f_schlick(s.f0, s.f90, v_o_h);
+    let f = surface_fresnel(s.f0, s.f90, v_o_h, s.steel);
     let spec = f * (d_ggx(n_o_h, s.alpha) * v_smith_ggx(s.n_o_v, n_o_l, s.alpha) * n_o_l);
     let diff = (vec3<f32>(1.0) - s.f_view) * s.diffuse * (wrapped_n_o_l(n_o_l_signed, s.wrap) / PI);
     var lobe = diff + spec;
@@ -240,6 +329,27 @@ fn direct_lobe(s: SurfaceBrdf, l: vec3<f32>) -> vec3<f32> {
     let spec_c = d_ggx(n_o_h, s.cc_alpha) * v_smith_ggx(s.n_o_v, n_o_l, s.cc_alpha) * fc * n_o_l;
     lobe = lobe * (1.0 - s.fc_view) + vec3<f32>(spec_c);
     return lobe;
+}
+
+// The cabinet key is a luminous panel. A point-source GGX lobe on polished
+// steel is much smaller than a pixel, so a rolling ball can go from grey to
+// a single saturated pixel and back. Use an equal-area projection around
+// the light and filter both edges of the panel by a pixel on the sphere. The
+// integral stays constant as the two edges of a narrow reflection overlap.
+fn panel_reflection(dir: vec3<f32>, footprint: f32) -> f32 {
+    // Build the basis from the light, including unshadowed probe views
+    // where no shadow map (and hence no light-space basis) is bound.
+    let key = shadow.key_dir.xyz;
+    let axis = select(vec3<f32>(0.0, 0.0, 1.0), vec3<f32>(0.0, 1.0, 0.0), abs(key.z) > 0.99);
+    let right = normalize(cross(axis, key));
+    let up = cross(key, right);
+    let facing = dot(dir, key);
+    let p = vec2<f32>(dot(dir, right), dot(dir, up)) * sqrt(2.0 / (1.0 + max(facing, 0.0)));
+    let half_size = vec2<f32>(0.36, 0.135);
+    let edge = vec2<f32>(footprint);
+    let window = smoothstep(-edge, edge, p + half_size)
+        - smoothstep(-edge, edge, p - half_size);
+    return select(0.0, window.x * window.y / (4.0 * half_size.x * half_size.y), facing > 0.0);
 }
 
 // The fade of the contact terms with distance `x` from a sphere of
@@ -307,10 +417,17 @@ fn shadow_map_visibility(p: vec3<f32>, n: vec3<f32>) -> vec2<f32> {
     let base = clip.z + (shadow.params.y * nd - shadow.params.x - margin) * scale;
     let k = i32(shadow.map.z);
     let step_uv = shadow.map.y;
+    // The body is far above the room floor, producing a much wider
+    // penumbra there than on the playfield. Spread the existing taps,
+    // rotating the kernel to avoid steps along the edges of the case.
+    let floor = frame.env_sky.w > 0.5 && p.z < 0.001 && n.z > 0.95;
     var sum = 0.0;
     for (var j = -k; j <= k; j = j + 1) {
         for (var i = -k; i <= k; i = i + 1) {
-            let o = vec2<f32>(f32(i), f32(j));
+            var o = vec2<f32>(f32(i), f32(j));
+            if (floor) {
+                o = vec2<f32>(o.x - 0.43 * o.y, o.y + 0.43 * o.x) * (0.095 / max(f32(k) * texel, 1e-6));
+            }
             let tuv = uv + o * step_uv;
             // Light-space metres: +i along right, +j along -up (v down).
             let ref_depth = base + (g.x * o.x - g.y * o.y) * texel * scale;
@@ -358,12 +475,12 @@ struct Shaded {
     alpha: f32,
 };
 
-fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
+fn shade(in: VsOut, front: bool, ball: vec2<f32>) -> Shaded {
     let n_geo = geometric_normal(in.world_normal);
     return shade_surface(
         in,
         front,
-        frag_xy,
+        ball,
         max(draw.base_color.rgb, vec3<f32>(0.0)),
         max(draw.emissive_metallic.rgb, vec3<f32>(0.0)),
         draw.emissive_metallic.w,
@@ -371,6 +488,7 @@ fn shade(in: VsOut, front: bool, frag_xy: vec2<f32>) -> Shaded {
         n_geo,
         n_geo,
         1.0,
+        vec4<f32>(0.0),
     );
 }
 
@@ -397,7 +515,7 @@ fn geometric_normal(world_normal: vec3<f32>) -> vec3<f32> {
 fn shade_surface(
     in: VsOut,
     front: bool,
-    frag_xy: vec2<f32>,
+    ball: vec2<f32>,
     base: vec3<f32>,
     emissive: vec3<f32>,
     metallic_in: f32,
@@ -405,6 +523,7 @@ fn shade_surface(
     n_front: vec3<f32>,
     n_geo_front: vec3<f32>,
     occlusion: f32,
+    panel: vec4<f32>,
 ) -> Shaded {
     var n = n_front;
     var n_geo = n_geo_front;
@@ -418,11 +537,23 @@ fn shade_surface(
 
     let metallic = clamp(metallic_in, 0.0, 1.0);
     let roughness = clamp(roughness_in, MIN_ROUGHNESS, 1.0);
-    let alpha = roughness * roughness;
     let specular = max(draw.surface.y, 0.0);
     let clearcoat = clamp(draw.surface.z, 0.0, 1.0);
     let cc_roughness = clamp(draw.surface.w, MIN_ROUGHNESS, 1.0);
-    let cc_alpha = cc_roughness * cc_roughness;
+    // Integrate narrow reflections over the range of surface normals
+    // seen by a pixel. The variance of a linear slope across one
+    // pixel is slope²/12. Add twice that variance to the GGX lobe
+    // width squared. Limit the contribution of discontinuities at
+    // silhouettes. Keep the analytic sphere filter independent.
+    var alpha = roughness * roughness;
+    var cc_alpha = cc_roughness * cc_roughness;
+    if (frame.env_sky.w > 0.5 && ball.x == 0.0) {
+        let dx = dpdx(n);
+        let dy = dpdy(n);
+        let variance = min(0.35, (dot(dx, dx) + dot(dy, dy)) / 6.0);
+        alpha = min(1.0, sqrt(alpha * alpha + variance));
+        cc_alpha = min(1.0, sqrt(cc_alpha * cc_alpha + variance));
+    }
     let transmission = clamp(draw.extra.x, 0.0, 1.0);
     let wrap = clamp(draw.extra.y, 0.0, 1.0);
 
@@ -433,7 +564,9 @@ fn shade_surface(
     // base layer under the coat are scaled by what the specular / coat
     // Fresnel lets through at n.v (not v.h, which let the grazing albedo
     // exceed 1).
-    let f_view = f_schlick(f0, f90, n_o_v);
+    let cabinet = frame.env_sky.w > 0.5;
+    let steel = cabinet && ball.x > 0.0 && metallic > 0.9 && roughness < 0.3;
+    let f_view = surface_fresnel(f0, f90, n_o_v, steel);
     let fc_view = f_schlick_scalar(0.04, 1.0, n_o_v) * clearcoat;
 
     var brdf: SurfaceBrdf;
@@ -449,10 +582,20 @@ fn shade_surface(
     brdf.cc_alpha = cc_alpha;
     brdf.clearcoat = clearcoat;
     brdf.wrap = wrap;
+    brdf.steel = steel;
 
-    let cabinet = frame.env_sky.w > 0.5;
+    let refl = reflect(-v, n);
+    var footprint = 0.0;
+    if (steel) {
+        let radius = length(in.world_pos - draw.model[3].xyz);
+        let proj = abs(frame.proj[1].y);
+        footprint = min(0.45, 2.0 * max(0.0, in.view_depth) * frame.screen.w / max(1e-6, proj * radius));
+        // Side softboxes also have finite angular width. Filter the direct
+        // specular lobe without blurring the ball's captured surroundings.
+        brdf.alpha = max(alpha, 0.065 + 0.4 * footprint);
+    }
     var color = vec3<f32>(0.0);
-    let range = light_range(frag_xy, in.view_depth);
+    let range = light_range(in.clip.xy, in.view_depth);
     let count = min(range.y, MAX_LIGHTS);
     for (var k = 0u; k < count; k = k + 1u) {
         let li = light_index(range.x + k);
@@ -541,21 +684,52 @@ fn shade_surface(
         if (key_on) {
             // Map and analytic visibility combine with min, not a product.
             let vis = min(map_vis, key_vis);
-            color = color + direct_lobe(brdf, l) * (max(shadow.key_radiance.rgb, vec3<f32>(0.0)) * vis);
+            var response = direct_lobe(brdf, l);
+            if (steel) {
+                response = f_view * panel_reflection(refl, footprint * 1.44 + 2.0 * alpha + 0.02);
+            }
+            if (cabinet) {
+                // Most of the pool from the overhead key falls on the
+                // game. More distant room surfaces see weaker direct
+                // illumination. Their own sconces and toe lights stay local.
+                let centre = vec3<f32>(shadow.right.w, shadow.up.w, shadow.forward.w);
+                let cone = 1.0 - smoothstep(0.55, 2.1, length(p.xy - centre.xy));
+                let height = 1.0 - smoothstep(0.15, 0.8, centre.z - p.z);
+                response *= 0.12 + 0.88 * height * cone;
+            }
+            color = color + response * (max(shadow.key_radiance.rgb, vec3<f32>(0.0)) * vis);
         }
     }
 
     // Ambient from the placeholder environment.
-    let refl = reflect(-v, n);
-    let f_amb = f_schlick_roughness(f0, f90, n_o_v, roughness);
-    var spec_env = mix(mirror_radiance(refl), env_irradiance(refl), roughness);
-    if (cabinet && metallic > 0.3 && draw.emission.y == 0.0) {
-        spec_env = mix(spec_env, cabinet_reflection(refl, roughness, spec_env),
-                       metallic * (1.0 - roughness));
+    let f_amb = select(f_schlick_roughness(f0, f90, n_o_v, roughness), f_view, steel);
+    var mirrored: vec3<f32>;
+    if (cabinet && ball.x > 0.0) {
+        mirrored = sphere_environment(refl, footprint, n, v);
+    } else {
+        mirrored = mirror_radiance(refl);
     }
+    let sx = dpdx(in.world_normal);
+    let sy = dpdy(in.world_normal);
+    // Differentiate the interpolated normal before normalising and
+    // reflecting. A finite difference of reflected rays on a two-pixel
+    // wire can miss the entire sweep between them.
+    let inv_scale = 1.0 / max(0.00001, length(in.world_normal));
+    let nx = (sx - dot(sx, n) * n) * inv_scale;
+    let ny = (sy - dot(sy, n) * n) * inv_scale;
+    var spec_env = mix(mirrored, env_irradiance(refl), roughness);
+    if (cabinet && !steel && metallic > 0.3 && draw.emission.y == 0.0) {
+        let rx = 2.0 * (dot(n, v) * nx + dot(nx, v) * n).xz;
+        let ry = 2.0 * (dot(n, v) * ny + dot(ny, v) * n).xz;
+        spec_env = mix(spec_env, cabinet_reflection(refl, roughness, spec_env, rx * rx + ry * ry),
+                       metallic * (1.0 - sqrt(alpha)));
+    }
+    // Only replace the incident environment ray. The glass still uses
+    // its ordinary Fresnel response, transmission and direct lighting.
+    spec_env = mix(spec_env, panel.rgb, panel.a);
     var ambient = diffuse * env_irradiance(n) * (vec3<f32>(1.0) - f_amb) + spec_env * f_amb;
     let fc_amb = f_schlick_scalar(0.04, 1.0, n_o_v) * clearcoat;
-    let cc_env = mix(mirror_radiance(refl), env_irradiance(refl), cc_roughness);
+    let cc_env = mix(mirrored, env_irradiance(refl), cc_roughness);
     ambient = ambient * (1.0 - fc_amb) + cc_env * fc_amb;
     var occ = occlusion;
     if (shadow_bits != 0u) {
@@ -569,7 +743,7 @@ fn shade_surface(
     let gi = max(frame.gi.rgb, vec3<f32>(0.0)) * max(frame.gi.w, 0.0);
     color = color + emissive;
     var fluorescence = max(draw.extra.z, 0.0);
-    if (draw.sphere.x > 0.0) {
+    if (ball.x > 0.0) {
         // In a unit sphere the half-chord along the view ray is N.V.
         // Integrating a fluorescent core fading as (1 - radius²)
         // along that chord gives (N.V)³ relative to the centre.
@@ -578,6 +752,30 @@ fn shade_surface(
     color = color + gi * fluorescence;
     color = color + base * (max(draw.extra.w, 0.0) * clamp(draw.emission.x, 0.0, 1.0));
 
+    // Two dark spin marks. h is half the squared chord to the nearer
+    // pole. Approximate the projected pixel with the mean of its two
+    // tangent-plane variances (box variance = width² / 12). As the mark
+    // broadens, scale its peak to keep the integrated attenuation fixed.
+    if (ball.y > 0.0) {
+        let axis = draw.model[1].xyz / max(1e-8, length(draw.model[1].xyz));
+        let pixel = (dot(nx, nx) + dot(ny, ny)) / 24.0;
+        let core = ball.y;
+        let variance = core + pixel;
+        let h = max(0.0, 1.0 - abs(dot(n, axis)));
+        color *= 1.0 - 0.91 * (core / variance) * exp(-h / variance);
+    }
+
+    // Inside a capture cup approximate the available light and its
+    // reflection with one exposed-area factor each. Once the equator
+    // passes the lip, fade into the actual lining. Only the front
+    // surface contributes to the premultiplied result.
+    var cover = 1.0;
+    if (ball.x > 0.0 && draw.base_color.a < 1.0) {
+        let u = clamp(draw.base_color.a, 0.0, 1.0);
+        cover = smoothstep(0.0, 0.5, u) * select(0.0, 1.0, front);
+        color *= u * u * cover;
+    }
+
     // NaN and overflow guard (the HDR target is 16-bit float).
     color = select(color, vec3<f32>(0.0), color != color);
     color = clamp(color, vec3<f32>(0.0), vec3<f32>(MAX_RADIANCE));
@@ -585,7 +783,7 @@ fn shade_surface(
     let f_avg = (f_amb.x + f_amb.y + f_amb.z) / 3.0;
     var out: Shaded;
     out.color = color;
-    out.alpha = clamp(1.0 - transmission * (1.0 - f_avg), 0.0, 1.0);
+    out.alpha = cover * clamp(1.0 - transmission * (1.0 - f_avg), 0.0, 1.0);
     return out;
 }
 
@@ -596,16 +794,28 @@ fn scene_alpha(depth: f32) -> f32 {
     return select(1.0, coverage, draw.emission.z > 0.0);
 }
 
+// A constant zero lets the compiler remove the ball's reflection filter,
+// conductor fit and spin marks from the bulk of the table. Both opaque
+// paths keep identical depth and motion encoding.
+fn opaque(in: VsOut, front: bool, ball: vec2<f32>) -> vec4<f32> {
+    let s = shade(in, front, ball);
+    return vec4<f32>(s.color, scene_alpha(in.view_depth));
+}
+
 @fragment
 fn fs_opaque(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let s = shade(in, front, in.clip.xy);
-    return vec4<f32>(s.color, scene_alpha(in.view_depth));
+    return opaque(in, front, vec2<f32>(0.0));
+}
+
+@fragment
+fn fs_ball(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    return opaque(in, front, draw.sphere.xy);
 }
 
 // Premultiplied output: blend with src One, dst OneMinusSrcAlpha.
 @fragment
 fn fs_blended(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
-    let s = shade(in, front, in.clip.xy);
+    let s = shade(in, front, draw.sphere.xy);
     return vec4<f32>(s.color, s.alpha);
 }
 
@@ -616,9 +826,17 @@ fn fs_blended(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec
 // texture (G = roughness, B = metallic) and an occlusion texture
 // (R = occlusion, 1 = unoccluded). Every texture has a full mip chain and
 // a trilinear sampler. Only the *_tex entry points read group 3.
+struct Panel {
+    plane: vec4<f32>,
+    u: vec4<f32>,
+    v: vec4<f32>,
+};
+
 struct MaterialTex {
-    // x: emissive scale; y: normal scale; z: occlusion strength; w unused.
+    // x: emissive scale; y: normal scale; z: occlusion strength; w: mirror.
     scale: vec4<f32>,
+    artwork: Panel,
+    score: Panel,
 };
 
 @group(3) @binding(0) var base_color_tex: texture_2d<f32>;
@@ -703,33 +921,99 @@ fn perturb_normal(n: vec3<f32>, tangent: vec4<f32>, n_ts: vec3<f32>) -> vec3<f32
     return select(perturbed, n, identity);
 }
 
-// Samples the draw's textures (in uniform control flow, before any
-// branch) and shades: base = draw base colour x base texture RGB,
-// emissive = draw emissive + emissive texture RGB x scale, metallic =
-// draw metallic x MR.b, roughness = draw roughness x MR.g, the normal
-// from the normal map, occlusion = 1 + strength (occlusion.r - 1).
+// Oblique prints (apron cards, cabinet lettering) can cover many
+// texels across a pixel but less than one along it. Filter along the
+// major axis of the projected texel ellipse, up to 4:1, and select the
+// mip level from the minor axis. Keep the ordinary trilinear path on
+// unlit previews and use one tap for magnification or circular footprints.
+fn print_colour(uv: vec2<f32>) -> vec3<f32> {
+    if (frame.env_sky.w < 0.5) {
+        return textureSample(base_color_tex, base_color_sampler, uv).rgb;
+    }
+    let size = vec2<f32>(textureDimensions(base_color_tex, 0));
+    let x = dpdx(uv) * size;
+    let y = dpdy(uv) * size;
+    // Eigenvalues of J Jᵀ give the squared lengths of the two axes.
+    let diag = x * x + y * y;
+    let cross_term = x.x * x.y + y.x * y.y;
+    let gap = length(vec2<f32>(diag.x - diag.y, 2.0 * cross_term));
+    let major = 0.5 * (diag.x + diag.y + gap);
+    let minor = max(max(major - gap, major / 16.0), 1.0);
+    let lod = 0.5 * log2(minor);
+    if (major < 1.1 * minor) {
+        return textureSampleLevel(base_color_tex, base_color_sampler, uv, lod).rgb;
+    }
+    let axis = select(vec2<f32>(cross_term, major - diag.x), vec2<f32>(major - diag.y, cross_term), diag.x > diag.y);
+    let step = normalize(axis) / size * sqrt((major - minor) / 60.0);
+    return 0.25 * (
+        textureSampleLevel(base_color_tex, base_color_sampler, uv - step * 3.0, lod).rgb
+        + textureSampleLevel(base_color_tex, base_color_sampler, uv - step, lod).rgb
+        + textureSampleLevel(base_color_tex, base_color_sampler, uv + step, lod).rgb
+        + textureSampleLevel(base_color_tex, base_color_sampler, uv + step * 3.0, lod).rgb);
+}
+
+// Project the reflected ray onto an actual backbox quad. A zero plane
+// disables a missing display. Reject back faces and intersections behind
+// the glass. Filter the boundary by the footprint of one screen pixel.
+fn panel_uv(panel: Panel, p: vec3<f32>, ray: vec3<f32>) -> vec3<f32> {
+    let facing = dot(panel.plane.xyz, ray);
+    let t = -dot(panel.plane, vec4<f32>(p, 1.0)) / max(facing, 1e-5);
+    let point = vec4<f32>(p + ray * t, 1.0);
+    let uv = vec2<f32>(dot(panel.u, point), dot(panel.v, point));
+    let edge = min(uv, vec2<f32>(1.0) - uv);
+    let fade = clamp(edge / max(fwidth(uv), vec2<f32>(0.0001)) + 0.5, vec2<f32>(0.0), vec2<f32>(1.0));
+    return vec3<f32>(uv, select(0.0, fade.x * fade.y, facing > 1e-5 && t > 0.0));
+}
+
+fn reflected_panels(in: VsOutTex, n: vec3<f32>, scale: f32) -> vec4<f32> {
+    let incoming = in.world_pos - frame.camera_pos.xyz;
+    let ray = reflect(incoming / max(length(incoming), 1e-6), n);
+    let a = panel_uv(material_tex.artwork, in.world_pos, ray);
+    let b = panel_uv(material_tex.score, in.world_pos, ray);
+    // The reflected images are a little softer than the direct ones.
+    let art = textureSampleBias(base_color_tex, base_color_sampler, a.xy, 1.25).rgb;
+    let score = textureSampleBias(emissive_tex, emissive_sampler, b.xy, 1.25).rgb;
+    // Only the outside of the upward-facing sheet gets the reflection.
+    // Repeating it on the underside would give a double image.
+    let weight = select(0.0, max(a.z, b.z), n.z > 0.5 && dot(n, incoming) < 0.0);
+    return vec4<f32>(scale * select(art, score, b.z > a.z), weight);
+}
+
 fn shade_textured(in: VsOutTex, front: bool) -> Shaded {
-    let base_sample = textureSample(base_color_tex, base_color_sampler, in.uv).rgb;
-    let emissive_sample = textureSample(emissive_tex, emissive_sampler, in.uv).rgb;
-    let normal_sample = textureSample(normal_tex, normal_sampler, in.uv).rgb;
-    let mr_sample = textureSample(metallic_roughness_tex, metallic_roughness_sampler, in.uv);
-    let occlusion_sample = textureSample(occlusion_tex, occlusion_sampler, in.uv).r;
-    let base = max(draw.base_color.rgb, vec3<f32>(0.0)) * max(base_sample, vec3<f32>(0.0));
-    let scale = max(material_tex.scale.x, 0.0);
-    let emissive = max(draw.emissive_metallic.rgb, vec3<f32>(0.0)) + max(emissive_sample, vec3<f32>(0.0)) * scale;
-    let metallic = draw.emissive_metallic.w * mr_sample.b;
-    let roughness = draw.surface.x * mr_sample.g;
-    let n_ts = decode_normal(normal_sample, max(material_tex.scale.y, 0.0));
     let n_geo = geometric_normal(in.world_normal);
-    let n = perturb_normal(n_geo, in.world_tangent, n_ts);
-    let strength = clamp(material_tex.scale.z, 0.0, 1.0);
-    let occlusion = clamp(1.0 + strength * (occlusion_sample - 1.0), 0.0, 1.0);
+    var n = n_geo;
+    var base = max(draw.base_color.rgb, vec3<f32>(0.0));
+    var emissive = max(draw.emissive_metallic.rgb, vec3<f32>(0.0));
+    var metallic = draw.emissive_metallic.w;
+    var roughness = draw.surface.x;
+    var occlusion = 1.0;
+    var panel = vec4<f32>(0.0);
+    let scale = max(material_tex.scale.x, 0.0);
+    // Uniform per draw so texture derivatives remain well defined.
+    if (material_tex.scale.w > 0.5) {
+        panel = reflected_panels(in, n_geo, scale);
+    } else {
+        let base_sample = print_colour(in.uv);
+        let emissive_sample = textureSample(emissive_tex, emissive_sampler, in.uv).rgb;
+        let normal_sample = textureSample(normal_tex, normal_sampler, in.uv).rgb;
+        let mr_sample = textureSample(metallic_roughness_tex, metallic_roughness_sampler, in.uv);
+        let occlusion_sample = textureSample(occlusion_tex, occlusion_sampler, in.uv).r;
+        base *= max(base_sample, vec3<f32>(0.0));
+        emissive += max(emissive_sample, vec3<f32>(0.0)) * scale;
+        metallic *= mr_sample.b;
+        roughness *= mr_sample.g;
+        let n_ts = decode_normal(normal_sample, max(material_tex.scale.y, 0.0));
+        n = perturb_normal(n_geo, in.world_tangent, n_ts);
+        let strength = clamp(material_tex.scale.z, 0.0, 1.0);
+        occlusion = clamp(1.0 + strength * (occlusion_sample - 1.0), 0.0, 1.0);
+    }
     var v: VsOut;
     v.clip = in.clip;
     v.world_pos = in.world_pos;
     v.world_normal = in.world_normal;
     v.view_depth = in.view_depth;
-    return shade_surface(v, front, in.clip.xy, base, emissive, metallic, roughness, n, n_geo, occlusion);
+    // Ball meshes have position and normal only.
+    return shade_surface(v, front, vec2<f32>(0.0), base, emissive, metallic, roughness, n, n_geo, occlusion, panel);
 }
 
 @fragment

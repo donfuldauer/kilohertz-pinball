@@ -45,8 +45,11 @@
 //!    [`closest_point`](MovingBodies::closest_point),
 //!    [`cast_sphere`](MovingBodies::cast_sphere),
 //!    [`velocity_at`](MovingBodies::velocity_at),
-//!    [`inverse_mass_at`](MovingBodies::inverse_mass_at). They take `&self`
-//!    and answer from the current prediction. They never change it.
+//!    [`inverse_mass_at`](MovingBodies::inverse_mass_at) and optionally
+//!    [`free_axis_at`](MovingBodies::free_axis_at). They take `&self` and
+//!    answer from the current prediction. A support that opts into
+//!    [`drive_substep`](MovingBodies::drive_substep) can revise that
+//!    prediction at each drive impulse.
 //! 3. **Impulses.** [`apply_impulse(body, time, point, impulse)`](MovingBodies::apply_impulse)
 //!    tells the body it received `impulse` (N·s, world space) at `point` at
 //!    `time`. The body keeps its trajectory on `[0, time]` and
@@ -161,11 +164,12 @@
 //!   converges over the following sweeps; this is harmless.
 //! * **Own restitution.** [`MovingBodies::restitution`] (default `None`)
 //!   replaces the pair table's restitution for impacts on the body.
-//! * **One-shot impacts are not exactly `e·approach`.** The friction
-//!   reaction of an impact is applied to the body after the normal impulse
-//!   and can change the body's normal velocity at the contact (a rotor hit
-//!   off its line of centres), so the post-impact relative normal speed
-//!   differs slightly from `e ×` the approach speed.
+//! * **Recoil.** A body with a single free axis may supply its full
+//!   response at a point. The initial impulse then solves restitution and
+//!   friction together, including spin and the change in surface velocity
+//!   due to the friction reaction. Otherwise the solver uses directional
+//!   inverse masses. In that case the friction reaction after a normal
+//!   impulse can change the relative normal speed, particularly near stops.
 //! * **Pinned and cradled balls.** A ball squeezed between a body and other
 //!   surfaces often uses up its 12 events per sub-step; it then waits (does
 //!   not move, is not cast against bodies) until its next sub-step boundary,
@@ -217,7 +221,13 @@
 //!   accumulated-impulse (projected Gauss–Seidel) solve. Penetration is
 //!   projected out by moving the ball (bodies are never moved by position
 //!   correction).
-//! * **The two-body impulse** (PLAN.md §3.3). With `w_n` =
+//! * **Free-axis contact.** On its first push the ball and the part
+//!   exchange a single impulse. The solver eliminates the normal impulse
+//!   using the relative separation target, then resolves the two-dimensional
+//!   slip within the Coulomb cone. It limits friction if needed to avoid
+//!   supplying work or exceeding the normal impulse cap. Subsequent sweeps
+//!   and contacts constrained by stops use the directional solve below.
+//! * **The directional two-body impulse** (PLAN.md §3.3). With `w_n` =
 //!   [`inverse_mass_at`](MovingBodies::inverse_mass_at) along the normal
 //!   impulse change the body receives (`−n`, or `+n` when taken back), the normal impulse is `J = (u_target − u_n) / (1/m + w_n)` on the
 //!   relative normal velocity `u_n = (v_ball − v_body(point))·n`, and `−J·n`
@@ -302,6 +312,59 @@ pub struct BodyPoint {
     /// Signed distance from the query point to the surface along `normal`,
     /// metres (negative inside the body).
     pub distance: f32,
+}
+
+/// Single-axis mobility at a contact point. A world-space impulse `J` on
+/// the part changes its generalized speed by `direction · J / inertia`.
+/// Its point velocity then changes by `direction` times that speed change,
+/// provided it remains free of its stops.
+#[derive(Copy, Clone, Debug, PartialEq)]
+pub struct FreeAxis {
+    /// Surface velocity per unit generalized speed. This is the unit travel
+    /// direction of a slider or `axis × (point − pivot)` of a rotor.
+    pub direction: Vec3,
+    /// Mass in kg (slider) or moment of inertia in kg·m² (rotor).
+    pub inertia: f32,
+    /// Lower and upper bounds on the speed *change* that preserve free
+    /// motion for the rest of the tick. Use ±infinity without stops.
+    pub free_range: (f32, f32),
+}
+
+impl FreeAxis {
+    /// A part between stops, a nonnegative distance from each one.
+    pub(crate) fn bounded(
+        direction: Vec3,
+        inertia: f32,
+        speed: f32,
+        (back, forward): (f32, f32),
+        remaining: f32,
+    ) -> Self {
+        let limit = |distance: f32| {
+            if distance <= 0.0 {
+                0.0
+            } else if remaining > 0.0 {
+                distance / remaining
+            } else {
+                f32::INFINITY
+            }
+        };
+        Self {
+            direction,
+            inertia,
+            free_range: (-limit(back) - speed, limit(forward) - speed),
+        }
+    }
+
+    fn permits(self, impulse: Vec3, normal: Vec3, reported: f32) -> bool {
+        let arm = self.direction.dot(normal);
+        let mobility = arm * arm / self.inertia;
+        let delta = self.direction.dot(impulse) / self.inertia;
+        // Prefer the directional solve for one-sided stops and owners
+        // reporting additional compliance.
+        (mobility - reported).abs() <= 1.0e-3 * reported
+            && self.free_range.0 < delta
+            && delta < self.free_range.1
+    }
 }
 
 /// Result of [`MovingBodies::cast_sphere`].
@@ -416,6 +479,28 @@ pub trait MovingBodies {
     /// when the normal impulse grows, `+n` when it is taken back (`n` points
     /// from the body to the ball), the slip direction for friction.
     fn inverse_mass_at(&self, body: usize, time: f32, point: Vec3, direction: Vec3) -> f32;
+
+    /// Optional single-axis mobility at a free contact, for simultaneously
+    /// resolving friction, recoil and restitution. A stop, a kinematic part
+    /// or a multi-axis response returns `None` and uses the directional
+    /// [`inverse_mass_at`](MovingBodies::inverse_mass_at) solve.
+    fn free_axis_at(&self, _body: usize, _time: f32, _point: Vec3) -> Option<FreeAxis> {
+        None
+    }
+
+    /// Optional subdivision of a driven support's motion. After
+    /// `begin_tick`, the solver can offer a shorter initial drive interval
+    /// `[0, end]` when a ball rides this body. Return false to keep the
+    /// original prediction. To accept, replace the initial drive impulse
+    /// with the shorter one and return true. The solver then calls this
+    /// once per remaining interval `[time, end]` before the contacts at
+    /// `time`, with each interval starting at the preceding end. Continue
+    /// from the current state, including all intervening impulses. Only
+    /// the initial return value is used. Inputs and outputs stay on the
+    /// original tick and other parts of the set retain their predictions.
+    fn drive_substep(&mut self, _body: usize, _time: f32, _end: f32) -> bool {
+        false
+    }
 
     /// The body received `impulse` (N·s) at `point` at `time`: re-predict
     /// `[time, dt]` (see the module documentation, step 3). The new velocity
@@ -648,7 +733,48 @@ pub(super) fn solve_body_contact(
     let k_ball = 1.0 / m;
     let mut moved = false;
 
-    if wn == 0.0 && wt == 0.0 && st.k <= k_ball {
+    // A new free-axis contact admits a joint impulse. Later sweeps
+    // adjust it against the other contacts using the accumulated solve.
+    if target_normal_speed >= 0.0
+        && un < 0.0
+        && *acc == super::contact::ContactImpulse::default()
+        && st.k == 0.0
+        && !st.cycling
+        && let Some(axis) = set.free_axis_at(body, time, point)
+        && let Some(j) = super::coupled::free_impact(
+            sphere,
+            ball,
+            ball.velocity - vs,
+            n,
+            k,
+            target_normal_speed,
+            (axis.direction, axis.inertia),
+        )
+        && axis.permits(-(n * j.normal + j.tangent), n, wn)
+    {
+        let impulse = n * j.normal + j.tangent;
+        ball.velocity += impulse / m;
+        ball.angular_velocity += (rc.cross(j.tangent) + j.rolling) / sphere.inertia();
+        set.apply_impulse(body, time, point, -impulse);
+        *acc = j;
+        // As in observe(), take back any overshoot caused by a body
+        // moving more than it reported. Here normal, shear and torque
+        // belong to one impulse, so scale them all by the same amount.
+        let expected = target_normal_speed - un;
+        let actual = (ball.velocity - set.velocity_at(body, time, point)).dot(n) - un;
+        if actual.is_finite() && actual > 1.001 * expected + FRICTION_SEPARATION_TOLERANCE {
+            st.k = actual / j.normal;
+            let keep = expected / actual;
+            set.apply_impulse(body, time, point, impulse * (1.0 - keep));
+            acc.normal *= keep;
+            acc.tangent *= keep;
+            acc.rolling *= keep;
+            ball.velocity = before.0 + impulse * (keep / m);
+            ball.angular_velocity =
+                before.1 + (rc.cross(acc.tangent) + acc.rolling) / sphere.inertia();
+        }
+        moved = true;
+    } else if wn == 0.0 && wt == 0.0 && st.k <= k_ball {
         // Kinematic here: exactly a static surface moving with the body.
         let start = *acc;
         solve_surface_contact(ball, sphere, n, vs, k, target_normal_speed, acc);
@@ -908,6 +1034,29 @@ mod tests {
             // Opposite to the impulse, as if 0.08 kg.
             self.v -= impulse / 0.08;
         }
+    }
+
+    #[test]
+    fn the_full_impulse_must_remain_inside_both_stops() {
+        // This part can lose 3 or gain 2 units of speed before hitting
+        // a stop. Both shear and the normal force can move it.
+        let axis = FreeAxis::bounded(Vec3::new(1.0, 2.0, 0.0), 1.0, 1.0, (2.0, 3.0), 1.0);
+        assert!(axis.permits(Vec3::X, Vec3::X, 1.0));
+        assert!(axis.permits(-Vec3::X, Vec3::X, 1.0));
+        assert!(!axis.permits(Vec3::X + Vec3::Y, Vec3::X, 1.0));
+        assert!(!axis.permits(-Vec3::X - Vec3::Y, Vec3::X, 1.0));
+        // A directional mass that disagrees with the claimed free
+        // inertia also requires the directional solver.
+        assert!(!axis.permits(-Vec3::X, Vec3::X, 0.0));
+        assert!(!axis.permits(Vec3::X, Vec3::X, 2.0));
+    }
+
+    #[test]
+    fn a_directional_owner_does_not_opt_into_axis_or_drive_updates() {
+        let mut owner = Contrary { v: Vec3::X };
+        assert!(owner.free_axis_at(0, 0.0, Vec3::Y).is_none());
+        assert!(!owner.drive_substep(0, 0.0, 0.0001));
+        assert_eq!(owner.velocity_at(0, 0.0, Vec3::Y), Vec3::X);
     }
 
     #[test]

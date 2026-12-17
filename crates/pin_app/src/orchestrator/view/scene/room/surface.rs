@@ -6,8 +6,8 @@ use pin_render::pbr::MaterialTextureSet;
 
 const LENGTH: f32 = 4.8;
 const WIDTH: f32 = 6.4;
-const SIDE: u32 = 512;
-const BOARD: u32 = 8; // 64 strips of 100 mm walnut flooring.
+const SIDE: u32 = 1024;
+const BOARD: u32 = SIDE / 64; // 64 strips of 100 mm walnut flooring.
 
 fn noise(mut v: u32) -> f32 {
     v = (v ^ (v >> 16)).wrapping_mul(0x7feb352d);
@@ -20,8 +20,8 @@ fn noise(mut v: u32) -> f32 {
 /// grain origin. The thin V-groove covers only part of an edge texel.
 fn walnut(x: u32, y: u32) -> ([u8; 4], u8) {
     let course = x / BOARD;
-    let first = 130 + (noise(course + 81) * 54.) as u32;
-    let second = first + 170;
+    let first = 260 + (noise(course + 81) * 108.) as u32;
+    let second = first + 340;
     let t = (y + (noise(course + 713) * SIDE as f32) as u32) % SIDE;
     let (cut, start, end) = if t < first {
         (0, 0, first)
@@ -36,15 +36,15 @@ fn walnut(x: u32, y: u32) -> ([u8; 4], u8) {
     let along = (t - start) as f32 / (end - start) as f32 - noise(id + 109);
     // Flat-sawn cathedral arcs and narrower, darker latewood. Fine pores
     // run with the fibres, breaking up locally over ~75 mm.
-    let across = u as f32 - 8. * h;
-    let ring = (across * across * 0.18 + along * along * 174. + 0.9).sqrt();
-    let phase = (ring * (0.71 + h * 0.31)).fract();
-    let pore = noise(x * SIDE + t / 8);
+    let across = u as f32 * 0.5 - 8. * h + 0.8 * along;
+    let ring = (across * across * 0.67 + along * along * 12. + 0.9).sqrt();
+    let phase = (ring * (0.76 + h * 0.36)).fract();
+    let pore = noise(x * SIDE + t / 15);
     let fibre = noise(x + id * SIDE);
     let tone = noise(id + 31);
     let groove = if u == 0 || t == start { 1. } else { 0. };
-    let value = 166. + 23. * tone + 9. * fibre + 5. * pore - 12. * phase * phase - 22. * groove;
-    let roughness = 178. + 42. * h + 14. * fibre + 18. * groove;
+    let value = 164. + 29. * tone + 13. * fibre + 9. * pore - 23. * phase * phase - 26. * groove;
+    let roughness = 165. + 49. * h + 15. * fibre + 24. * groove;
     (
         [
             value as u8,
@@ -124,6 +124,45 @@ impl Contacts {
     }
 }
 
+// The cabinet hides a broad patch of sky between the feet. Retain
+// both pitch and roll of the bottom panel, including unequal leg lengths.
+struct Underside([[f32; 3]; 4]);
+
+impl Underside {
+    fn new(g: &CabinetGeometry) -> Self {
+        let [x, y, z, _] = cabinet::room_from_cabinet(g)[3];
+        let w = g.body.width * 0.5;
+        let d = g.body.length;
+        Self([[-w, 0.], [w, 0.], [w, d], [-w, d]].map(|[u, v]| {
+            let h = g.body_bottom_height_mm(f64::from(u), f64::from(v));
+            [
+                x + u * 0.001,
+                y + v * 0.001,
+                (z + h as f32 * 0.001).max(0.05),
+            ]
+        }))
+    }
+
+    fn visibility(&self, x: f32, y: f32) -> f32 {
+        // Lambert's cosine-weighted solid angle. Each oriented edge
+        // sweeps a sector on the unit sphere. Its projected area is
+        // half the angle times the vertical component of its normal.
+        let rays = self.0.map(|p| sub(p, [x, y, 0.]));
+        let mut projected = 0.;
+        let mut a = rays[3];
+        for b in rays {
+            let [u, v, w] = cross(a, b);
+            let sine = (u * u + v * v + w * w).sqrt();
+            let cosine = a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+            if sine > 0. {
+                projected += w / sine * sine.atan2(cosine);
+            }
+            a = b;
+        }
+        (1. - projected / std::f32::consts::TAU).clamp(0., 1.)
+    }
+}
+
 fn image(width: u32, pixels: &[u8], wrap: TextureWrap) -> TextureImage<'_> {
     TextureImage {
         width,
@@ -136,29 +175,45 @@ fn image(width: u32, pixels: &[u8], wrap: TextureWrap) -> TextureImage<'_> {
 fn floor_maps(
     pbr: &mut PbrRenderer,
     contacts: Contacts,
+    cabinet: Option<Underside>,
     cx: f32,
     cy: f32,
 ) -> Result<MaterialTexturesId, GpuError> {
     let count = (SIDE * SIDE) as usize;
     let mut wood = Vec::with_capacity(count * 4);
     let mut satin = Vec::with_capacity(count);
-    let mut ao = Vec::with_capacity(count * 4);
+    let mut ao = Vec::with_capacity(count);
+    let mut normal = Vec::with_capacity(count * 4);
     let offset = |i| (i as f32 + 0.5) / SIDE as f32 - 0.5;
     for y in 0..SIDE {
         for x in 0..SIDE {
             let (rgb, r) = walnut(x, y);
             wood.extend_from_slice(&rgb);
+            // A shallow bevel on either side of each joint breaks up
+            // the specular image of the room lights. Grain continues
+            // parallel to the board. UV tangents point along x and y.
+            let bevel = match x % BOARD {
+                0 => -10.,
+                n if n == BOARD - 1 => 10.,
+                _ => 0.,
+            };
+            let fibre = (noise(x * SIDE + y / 31) - 0.5) * 4.;
+            normal.extend_from_slice(&[(128.5 + bevel + fibre) as u8, 128, 255, 255]);
             if (x | y) & 1 == 0 {
                 satin.extend_from_slice(&[255, r, 255, 255]);
+                let wx = cx + (offset(x) + 0.5 / SIDE as f32) * WIDTH;
+                let wy = cy + (offset(y) + 0.5 / SIDE as f32) * LENGTH;
+                let ambient = contacts.visibility(wx, wy)
+                    * cabinet.as_ref().map_or(1., |c| c.visibility(wx, wy));
+                ao.extend_from_slice(&[(255. * ambient) as u8, 255, 255, 255]);
             }
-            let v = contacts.visibility(cx + offset(x) * WIDTH, cy + offset(y) * LENGTH);
-            ao.extend_from_slice(&[(255. * v) as u8, 255, 255, 255]);
         }
     }
     pbr.create_material_textures_pbr(&MaterialTextureSet {
         base_color: Some(image(SIDE, &wood, TextureWrap::Repeat)),
         metallic_roughness: Some(image(SIDE / 2, &satin, TextureWrap::Repeat)),
-        occlusion: Some(image(SIDE, &ao, TextureWrap::Clamp)),
+        occlusion: Some(image(SIDE / 2, &ao, TextureWrap::Clamp)),
+        normal: Some(image(SIDE, &normal, TextureWrap::Repeat)),
         ..Default::default()
     })
 }
@@ -174,10 +229,11 @@ pub(in super::super) fn finish(
     let cx = (g.positions[0][0] + g.positions[2][0]) * 0.5;
     let cy = (g.positions[0][1] + g.positions[2][1]) * 0.5;
     let id = if floor {
-        material.base_color = [0.103, 0.064, 0.051, 1.];
-        material.roughness = 0.68;
+        material.base_color = [0.115, 0.071, 0.054, 1.];
+        material.roughness = 0.52;
         material.specular = 0.65;
-        floor_maps(pbr, Contacts::new(visuals, room), cx, cy)?
+        let cabinet = visuals.cabinet_geometry.as_ref().map(Underside::new);
+        floor_maps(pbr, Contacts::new(visuals, room), cabinet, cx, cy)?
     } else {
         material.base_color = [0.034, 0.048, 0.072, 1.];
         material.roughness = 0.88;
@@ -211,6 +267,44 @@ mod tests {
     use super::*;
     use crate::orchestrator::table::load_glb_bytes;
     use pin_core::schema::cabinet::preset_ids;
+
+    #[test]
+    fn req_vis_004_floor_visibility_matches_area_integration() {
+        // Independent midpoint quadrature over the tilted panel:
+        // dF = cos(floor) cos(panel) dA / (pi distance²).
+        for id in preset_ids() {
+            let g = CabinetGeometry::preset(id).unwrap();
+            let panel = Underside::new(&g);
+            let [a, b, _, d] = panel.0;
+            let (du, dv) = (sub(b, a), sub(d, a));
+            let n = cross(du, dv);
+            assert!(n[2] > 0.);
+            let bx = (a[0] + b[0]) * 0.5;
+            let by = (a[1] + d[1]) * 0.5;
+            for [x, y] in [[bx, by], [bx, a[1]], [b[0], by], [a[0], d[1]], [1.5, 2.]] {
+                let mut blocked = 0.;
+                const N: usize = 48;
+                for i in 0..N {
+                    for j in 0..N {
+                        let u = (i as f32 + 0.5) / N as f32;
+                        let v = (j as f32 + 0.5) / N as f32;
+                        let p = std::array::from_fn(|k| a[k] + u * du[k] + v * dv[k]);
+                        let [l, m, h] = sub(p, [x, y, 0.]);
+                        let r2 = l * l + m * m + h * h;
+                        blocked += h * (n[0] * l + n[1] * m + n[2] * h) / (r2 * r2);
+                    }
+                }
+                let expected = 1. - blocked / ((N * N) as f32 * std::f32::consts::PI);
+                let actual = panel.visibility(x, y);
+                assert!(
+                    (expected - actual).abs() < 0.0003,
+                    "{id} {x},{y}: {actual} vs {expected}"
+                );
+            }
+            assert!(panel.visibility(bx, by) < panel.visibility(b[0], by));
+            assert!(panel.visibility(1.5, 2.) > 0.95);
+        }
+    }
 
     #[test]
     fn req_vis_004_ambient_contact_follows_each_fitted_leveler() {

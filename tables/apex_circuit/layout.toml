@@ -5,7 +5,7 @@
 # The lower flippers, slingshots, left orbit, bumpers, drop bank and lock
 # scoop keep the Subphase 6.1 geometry (the grey box's Gate A1 geometry and
 # the "a1-endless-table" fixes, docs/DECISIONS.md). New in v2
-# (docs/DECISIONS.md "#118 KP-037 — ..."): real wall heights (35 mm; only
+# (docs/DECISIONS.md "#118 KP-037 — ..."): real wall heights (35 mm by default, only
 # the cabinet's outer wall rises to the glass), an outlane beside each inlane
 # behind a rubber post (with a lip that turns a ball rolling down the side
 # wall into the inlane), the ramp moved 20 mm right into a walled enclosure
@@ -24,10 +24,9 @@
 # guide (walls[22]) runs down to the right inlane's mouth.
 schema_version = 1
 
-# Walls, posts and lane guides are 35 mm tall (REQ-VIS-006: at least 1.2
-# ball diameters, 32.4 mm, where a guide contains a rolling ball). Only the
-# cabinet's outer wall (walls[0]) rises to the glass (table.toml part
-# `cabinet_wall`, glass.toml).
+# The default 35 mm exceeds 1.2 ball diameters (REQ-VIS-006). The
+# ramp enclosure (walls[9..11]) uses the 65 mm style in table.toml.
+# Only the cabinet's outer wall (walls[0]) rises to the glass.
 [playfield]
 width = 514.0
 length = 1070.0
@@ -233,12 +232,12 @@ material = "wood"
 points = [[221.73027, 1024.4989], [262.0, 1034.0], [380.0, 967.0]]
 material = "wood"
 
-# walls[20], walls[21] Outlane lips. The short left lip leaves a 56 mm
-# mouth to the post. A side feed can now drain there unless the player
-# nudges it clear. The right lip keeps its 30 mm throat beneath the
+# walls[20], walls[21] Outlane lips. The left tip extends 6 mm further
+# down the cabinet, leaving 50 mm to the rubber post. Shallow approaches
+# can still drain there. The right lip keeps its 30 mm throat beneath the
 # dedicated ramp return, which feeds the right inlane.
 [[walls]]
-points = [[0.0, 420.0], [17.0, 356.0]]
+points = [[0.0, 420.0], [19.0, 350.0]]
 material = "wood"
 
 [[walls]]

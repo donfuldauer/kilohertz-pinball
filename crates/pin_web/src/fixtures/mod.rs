@@ -437,7 +437,7 @@ impl GameOpSink for Sink<'_> {
 }
 
 /// Records `ticks` ticks of autoplay bot games (Standard skill) on `t`'s
-/// Lua bundle through the web loader: game 0 of [`BOT_SEED`], then a new
+/// Lua bundle through the web loader: game 5 of [`BOT_SEED`], then a new
 /// bot (next game seed) whenever a game ends (5 s without a ball after one
 /// was seen, or 10 s without any ball), so the recording spans games.
 ///
@@ -446,7 +446,11 @@ impl GameOpSink for Sink<'_> {
 pub fn bot_recording(t: &BuiltTable, ticks: u64) -> Result<GameRecording, String> {
     let info = TableInfo::load(&t.dir).map_err(|e| e.to_string())?;
     let soak = SoakConfig::default();
-    let sim_seed = game_seed(BOT_SEED, 0);
+    // The first shared start with at least as many operations on each
+    // table as before the contact changes. Keep the seed, skill and
+    // 60-second duration. Game zero now yields just 796 bytes on Apex.
+    const FIRST_GAME: u32 = 5;
+    let sim_seed = game_seed(BOT_SEED, FIRST_GAME);
     let mut engine = load_bundle_with(
         t.lua_zip.clone(),
         SimConfig {
@@ -463,7 +467,7 @@ pub fn bot_recording(t: &BuiltTable, ticks: u64) -> Result<GameRecording, String
             .with_table(&info)
             .with_config(soak.bot)
     };
-    let mut g = 0u32;
+    let mut g = FIRST_GAME;
     let mut bot = new_bot(g);
     let (mut idle, mut bot_start) = (0u64, 0u64);
     while sim.tick() < ticks {

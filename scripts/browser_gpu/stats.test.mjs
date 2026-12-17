@@ -62,14 +62,14 @@ test('all six smoke windows required, smoke cannot be relabeled as a benchmark',
   }
 });
 
-test('warm start mirrors Sky Deck 305 ms button timing and fits the player queue', () => {
+test('warm start mirrors Sky Deck 328 ms button timing and fits the player queue', () => {
   const events = controls();
   const initial = events.filter(e => e[2] <= snapshotTick);
   assert.ok(initial.length < 1024 && initial.length > 500);
   assert.equal(snapshotTick, 16900);
   assert.deepEqual(events.filter(e => e[0] === 'left_flipper').slice(0, 4), [
     ['left_flipper', true, 39], ['left_flipper', false, 77],
-    ['left_flipper', true, 344], ['left_flipper', false, 382],
+    ['left_flipper', true, 367], ['left_flipper', false, 405],
   ]);
   assert.deepEqual(initial.slice(0, 4), [
     ['start', true, 10], ['left_flipper', true, 39], ['start', false, 40], ['left_flipper', false, 77],

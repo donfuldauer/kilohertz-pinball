@@ -2,8 +2,13 @@
 //! share one texture per finish per table. They follow the existing meshes,
 //! including their animated transforms, without another draw or shader.
 use super::{ImageData, VisualMesh};
+use pin_assets::gltf::PbrMaterial;
+use pin_core::{TableManifest, schema::PartLibrary};
 
 pub(super) mod period;
+mod pressings;
+#[cfg(test)]
+mod tests;
 
 type Ink = [u8; 3];
 const IVORY: Ink = [252, 246, 221];
@@ -14,6 +19,9 @@ const SIDE: u32 = 128;
 #[derive(Clone, Copy, PartialEq)]
 enum Print {
     Bumper,
+    Cup,
+    Ring,
+    Sling,
     Wing,
     Bat,
     Rim,
@@ -22,36 +30,157 @@ enum Print {
     Post,
     Band,
     Rail,
-    Guard,
+    Guard(Option<Ink>),
     Guide(period::Era),
-    Pillar(period::Era),
+    Pillar(period::Era, bool),
 }
 
 pub(super) struct Finishes {
     accent: Ink,
     trim: Ink,
+    stock: Option<PartLibrary>,
     images: Vec<(Print, usize)>,
     remaining_lips: usize,
+    remaining_rings: usize,
+    remaining_seats: usize,
 }
 
 impl Finishes {
+    pub(super) fn for_table(table: &TableManifest, era: Option<period::Era>) -> Self {
+        Self {
+            stock: if super::dressing::scenery(table).is_some() || era.is_some() {
+                PartLibrary::builtin().ok()
+            } else {
+                None
+            },
+            ..Self::new(&table.effective_theme().palette)
+        }
+    }
+
     pub(super) fn new(palette: &[Ink]) -> Self {
         Self {
             accent: palette.get(2).copied().unwrap_or([245, 74, 36]),
             trim: palette.get(3).copied().unwrap_or([78, 198, 248]),
+            stock: None,
             images: Vec::new(),
             // Bound extra geometry even for untrusted custom tables.
             remaining_lips: 1024,
+            remaining_rings: 4,
+            remaining_seats: 32,
         }
+    }
+
+    // Only form the untextured, unmodified kit. A replacement material,
+    // a per-part colour or a different profile keeps its own finish.
+    pub(super) fn form(
+        &mut self,
+        m: &mut VisualMesh,
+        table: &TableManifest,
+        g: &PbrMaterial,
+        images: &mut Vec<ImageData>,
+    ) -> bool {
+        if m.name.starts_with("visual:walls[") {
+            return g.metallic == 0. && g.roughness == 0.5 && self.sheet(m, table, g, images);
+        }
+        let post = m.name.starts_with("visual:posts[");
+        let cup = m.name.starts_with("visual:mech:") && m.name.ends_with("#cup");
+        if !(post
+            || cup
+            || m.name.starts_with("mech:bumper_")
+            || m.name.starts_with("visual:mech:sling_"))
+        {
+            return false;
+        }
+        let Some(def) = self.stock.as_ref().and_then(|lib| lib.material(&g.name)) else {
+            return false;
+        };
+        if g.metallic != def.metallic
+            || g.roughness != def.roughness
+            || !matches_paint(g, &def.base_color)
+        {
+            return false;
+        }
+        let id = g.name.as_str();
+        if cup && id == "plastic_black" && pressings::cup(m) {
+            self.bind(m, images, Print::Cup);
+        } else if pressings::sling(m, id) {
+            self.bind(m, images, Print::Sling);
+        } else if id == "chrome" && self.remaining_rings > 0 && pressings::bumper_ring(m) {
+            self.remaining_rings -= 1;
+            self.bind(m, images, Print::Ring);
+        } else if post
+            && ((id == "chrome" && m.name.ends_with("#cap"))
+                || (id == "rubber_white" && m.name.ends_with(']')))
+            && let Some(profile) = period::cylinder(m)
+        {
+            self.apply(m, id, images);
+            if id == "chrome" {
+                pressings::stud(m, profile);
+            } else {
+                self.mount(m, profile);
+            }
+        } else {
+            return false;
+        }
+        true
+    }
+
+    // Keep the stock guide finish usable with both generator formats.
+    // The newer kit encodes the body colour in the material name and
+    // repeats it as a linear factor. Leave re-coloured meshes alone.
+    fn sheet(
+        &mut self,
+        m: &mut VisualMesh,
+        table: &TableManifest,
+        g: &PbrMaterial,
+        images: &mut Vec<ImageData>,
+    ) -> bool {
+        if g.name == "wood_painted" {
+            return g.base_color == [0.024157632, 0.026241222, 0.054480277, 1.]
+                && self.guard(m, table, images);
+        }
+        if self.stock.is_none() {
+            return false;
+        }
+        let (id, motif) = (
+            table.meta.id.as_str(),
+            table.theme.as_ref().and_then(|t| t.motif.as_deref()),
+        );
+        let expected = match (id, motif) {
+            ("apex_circuit", Some("circuit")) => "#1c2541",
+            ("sky_deck", Some("dots")) => "#203973",
+            ("feature_lab", Some("atomic")) => "#223e67",
+            ("deep_current", Some("deep_current")) => "#0a2545",
+            _ => return false,
+        };
+        if g.name.strip_prefix("wood_painted") != Some(expected) || !matches_paint(g, expected) {
+            return false;
+        }
+        self.fold(
+            m,
+            table,
+            images,
+            pin_core::schema::parts::parse_color(expected),
+        )
+    }
+
+    fn guard(
+        &mut self,
+        m: &mut VisualMesh,
+        table: &TableManifest,
+        images: &mut Vec<ImageData>,
+    ) -> bool {
+        self.fold(m, table, images, None)
     }
 
     // Form the exposed ends and top of stock sheet-metal guards.
     // The cabinet perimeter reaches the glass and gets no additional lip.
-    pub(super) fn guard(
+    fn fold(
         &mut self,
         m: &mut VisualMesh,
-        table: &pin_core::TableManifest,
+        table: &TableManifest,
         images: &mut Vec<ImageData>,
+        paint: Option<Ink>,
     ) -> bool {
         let Some(wall) = m.name.strip_prefix("visual:walls[") else {
             return false;
@@ -63,10 +192,34 @@ impl Finishes {
             // Sky 14 has its own inset wing panel directly inside the crown.
             ("sky_deck", Some("dots"), "1]" | "2]") => (0.100, wall == "2]"),
             ("apex_circuit", Some("circuit"), "1]") => (0.035, false),
+            // The lower stock guides reach 35 mm, or 32 mm under
+            // the apron. Exclude perimeter, acrylics and tall shields.
+            (_, _, w)
+                if paint.is_some()
+                    && w.strip_suffix(']')
+                        .and_then(|v| v.parse::<u16>().ok())
+                        .is_some_and(|i| i > 0)
+                    && m.positions.get(2).is_some_and(|p| {
+                        (p[2] - 0.035).abs() < 1e-6 || (p[2] - 0.032).abs() < 1e-6
+                    }) =>
+            {
+                (m.positions[2][2], false)
+            }
             _ => return false,
         };
+        // The two jogs in the right return are 7.07 mm (Circuit)
+        // and 11 mm (Deck). Each has room for the 5 mm end fold.
+        // A 2 mm mounting tab behind a sling does not.
+        let min_span = if matches!(
+            (table.meta.id.as_str(), wall),
+            ("apex_circuit", "10]") | ("sky_deck", "19]")
+        ) {
+            0.007
+        } else {
+            0.012
+        };
         if m.model != super::IDENTITY
-            || !period::ribbon(m, self.remaining_lips)
+            || !period::guide_strip(m, self.remaining_lips, min_span)
             || !m.positions.len().is_multiple_of(4)
             || !m
                 .positions
@@ -89,9 +242,10 @@ impl Finishes {
         period::trim(m, &mut self.remaining_lips, narrow);
         m.material.base_color = [1.; 4];
         m.material.metallic = 0.72;
-        m.material.roughness = 0.38;
-        m.material.clearcoat = 0.12;
-        self.bind(m, images, Print::Guard);
+        m.material.roughness = 0.54;
+        m.material.clearcoat = 0.08;
+        m.material.clearcoat_roughness = 0.45;
+        self.bind(m, images, Print::Guard(paint));
         true
     }
 
@@ -171,8 +325,16 @@ impl Finishes {
             p.clearcoat = 0.36;
             return;
         }
-        // The layout ramp sleeve is outside the part-kit wireform
-        // on some tables. Keep the exported steel colour and mapping.
+        // A solid round wire has no painted web or darkened foot.
+        // Keep the narrow, bright crest on the part kit's actual tube.
+        if material == "chrome" && name == "visual:ramp_wire" {
+            p.base_color = [0.75, 0.80, 0.87, 1.];
+            p.metallic = 0.70;
+            p.roughness = 0.36;
+            p.clearcoat = 0.;
+            return;
+        }
+        // A freestanding layout rail keeps the exported steel colour.
         if material == "steel" && name.starts_with("ramps[") {
             p.roughness = 0.6;
             return;
@@ -192,7 +354,9 @@ impl Finishes {
                 return;
             }
             "rubber_white" if name.starts_with("visual:posts[") => Print::Post,
-            "rubber_black" if name.starts_with("visual:flipper:") && name.ends_with("#rubber") => {
+            "rubber_black" | "rubber_red"
+                if name.starts_with("visual:flipper:") && name.ends_with("#rubber") =>
+            {
                 Print::Band
             }
             "plastic_white" if name.starts_with("visual:flipper:") => Print::Bat,
@@ -235,16 +399,17 @@ impl Finishes {
             p.metallic = 0.72;
             p.roughness = 0.21;
             p.clearcoat = 0.24;
+        } else if print == Print::Band {
+            // Preserve the kit's rubber colour, including the red
+            // replacement band on Apex Circuit.
+            p.roughness = 0.56;
+            p.clearcoat = 0.06;
         } else {
             p.clearcoat = 0.65;
             p.clearcoat_roughness = 0.25;
             p.roughness = 0.31;
             p.base_color = [1.0; 4];
             p.subsurface = 0.12;
-        }
-        if print == Print::Band {
-            p.roughness = 0.52;
-            p.clearcoat = 0.08;
         }
         m.uvs = uvs;
         if print == Print::Rail {
@@ -253,7 +418,20 @@ impl Finishes {
         self.bind(m, images, print);
     }
 
+    fn mount(&mut self, m: &mut VisualMesh, profile: [f32; 3]) {
+        if self.remaining_seats > 0 && pressings::seat(m, profile) {
+            self.remaining_seats -= 1;
+        }
+    }
+
     fn bind(&mut self, m: &mut VisualMesh, images: &mut Vec<ImageData>, print: Print) {
+        // Reserve the far strip of both post prints for the countersunk
+        // seat. The barrel spans the full height of the texture.
+        if matches!(print, Print::Post | Print::Pillar(..)) {
+            for uv in &mut m.uvs {
+                uv[0] *= 0.72;
+            }
+        }
         let index = match self.images.iter().find(|(k, _)| *k == print) {
             Some((_, index)) => *index,
             None => {
@@ -290,7 +468,21 @@ impl Finishes {
         let r2 = a * a + b * b;
         match print {
             Print::Guide(era) => era.guide(x, y),
-            Print::Pillar(era) => era.pillar(y),
+            Print::Pillar(era, steel) => era.pillar(x, y, steel),
+            Print::Sling => pressings::sling_ink(x, y, self.trim),
+            Print::Cup => pressings::cup_ink(x, y),
+            Print::Ring => {
+                // A pressed chrome striking band between the skirt
+                // seat and the narrow recess under the rolled lip.
+                let h = (1. - y) * 0.5;
+                if h < 0.10 || (0.73..0.84).contains(&h) {
+                    [52, 61, 75]
+                } else if !(0.20..0.67).contains(&h) {
+                    [239, 243, 251]
+                } else {
+                    [148, 162, 182]
+                }
+            }
             Print::Bumper => {
                 // Concentric moulded lip, veneered ring and eight bright
                 // petals around the central starburst.
@@ -331,7 +523,9 @@ impl Finishes {
                 // A turned ferrule, dark compression ring and warm nylon
                 // shoulder. The projecting rubber ring is a separate mesh.
                 let h = (1.0 - y) * 0.5;
-                if (0.30..0.48).contains(&h) || !(0.05..0.95).contains(&h) {
+                if x > 0.56 {
+                    pressings::seat_ink(SILVER, y)
+                } else if (0.30..0.48).contains(&h) || !(0.05..0.95).contains(&h) {
                     INK
                 } else if (0.12..0.27).contains(&h) || (0.50..0.73).contains(&h) {
                     self.accent
@@ -342,14 +536,13 @@ impl Finishes {
                 }
             }
             Print::Band => {
-                // Raking bands on the exposed tyre, in the local frame
-                // of the flipper so both the raised and resting bat read.
+                // Only the moulding's relief modulates the material.
                 if b > 0.84 {
-                    [59, 10, 11]
+                    [132; 3]
                 } else if b < 0.24 {
-                    [241, 59, 36]
+                    [255; 3]
                 } else {
-                    [197, 24, 14]
+                    [227; 3]
                 }
             }
             Print::Rim => {
@@ -357,17 +550,19 @@ impl Finishes {
                 let t = u.clamp(0., 76.);
                 let d = 11. - 4.5 * t / 76. - (u - t).hypot(y * 11.);
                 if d < 0.45 {
-                    [120, 16, 18]
+                    [22, 23, 29]
                 } else if d < 1.2 {
-                    [249, 74, 43]
+                    [75, 79, 87]
                 } else if d < 2.3 {
-                    [190, 21, 17]
+                    [31, 32, 38]
                 } else if d < 2.8 {
                     [147, 119, 108]
                 } else if d < 3.3 {
                     [255, 255, 252]
-                } else if (10.0..58.0).contains(&u) && b < 0.075 {
-                    [208, 197, 178]
+                } else if (4.4..5.6).contains(&u.hypot(y * 11.)) {
+                    [130, 122, 111]
+                } else if (u - u.clamp(10., 58.)).hypot(y * 11.) < 1.05 {
+                    if y > 0.025 { [255; 3] } else { [199, 190, 172] }
                 } else {
                     IVORY
                 }
@@ -401,19 +596,25 @@ impl Finishes {
                     SILVER
                 }
             }
-            Print::Guard => {
+            Print::Guard(paint) => {
                 // The same atlas covers the satin face, recessed crease
                 // below the fold, polished crown and returned end hems.
                 let h = (1. - y) * 0.5;
                 if x > 0.56 {
-                    SILVER.map(|v| (v as f32 * (0.22 + 0.95 * h)) as u8)
+                    // A narrow burnished line at the apex of the fold,
+                    // with a satin finish on both shoulders.
+                    let ridge = (1. - 24. * (1. - h)).max(0.);
+                    let gain = 0.17 + 0.65 * h.sqrt() + 0.36 * ridge;
+                    SILVER.map(|v| (v as f32 * gain) as u8)
                 } else if (0.888..0.922).contains(&h) || h < 0.06 {
                     INK
                 } else if (0.86..0.888).contains(&h) || (0.085..0.105).contains(&h) {
                     SILVER
                 } else {
-                    let shade = 76. + 55. * h + 3. * (155. * y + 2. * x).sin();
-                    [shade as u8, (shade + 14.) as u8, (shade + 28.) as u8]
+                    let grain = 3. * (155. * y + 2. * x).sin();
+                    paint
+                        .unwrap_or([131, 145, 159])
+                        .map(|v| (v as f32 * (0.58 + 0.48 * h) + grain) as u8)
                 }
             }
             Print::Rail => {
@@ -424,6 +625,15 @@ impl Finishes {
             }
         }
     }
+}
+
+fn matches_paint(g: &PbrMaterial, paint: &str) -> bool {
+    g.base_color[3] == 1.
+        && super::lamp_parse_color(paint).is_some_and(|rgb| {
+            rgb.iter()
+                .zip(g.base_color)
+                .all(|(a, b)| (a - b).abs() < 1e-6)
+        })
 }
 
 // A projected straight capsule spans pivot radius + length + tip
@@ -524,6 +734,29 @@ fn project(points: &[[f32; 3]], print: Print) -> Option<Vec<[f32; 2]>> {
     )
 }
 
+// A pressed corner has a common cut plane on both sides of its bend.
+// The sum of the two unit normals divided by 1 + cos(angle) projects
+// to exactly one radius on each side. Avoid long spikes on a reversal
+// and leave short pieces, discontinuities and notched ends square.
+fn mitre(prev: [f32; 3], p: [f32; 3], next: [f32; 3]) -> Option<[f32; 2]> {
+    if prev[2] != p[2] || p[2] != next[2] {
+        return None;
+    }
+    let normal = |a: [f32; 3], b: [f32; 3]| {
+        let dx = b[0] - a[0];
+        let dy = b[1] - a[1];
+        let len = dx.hypot(dy);
+        (0.007..=3.).contains(&len).then(|| [-dy / len, dx / len])
+    };
+    let a = normal(prev, p)?;
+    let b = normal(p, next)?;
+    let d = 1. + a[0] * b[0] + a[1] * b[1];
+    let short = (p[0] - prev[0]).hypot(p[1] - prev[1]) < 0.012
+        || (p[0] - next[0]).hypot(p[1] - next[1]) < 0.012;
+    // A short span leaves under two millimetres after the end fold.
+    (d >= if short { 1.5 } else { 0.5 }).then(|| [(a[0] + b[0]) / d, (a[1] + b[1]) / d])
+}
+
 /// The generated playfield walls are vertical quads in the order
 /// low A, low B, high B, high A. Roll a narrow steel lip over the top
 /// edge. Keep its crown within the wall height and the original strip in
@@ -535,18 +768,19 @@ fn roll_lips(
     fitted: bool,
     narrow: bool,
 ) {
-    // Profile offsets in units of the 2.5 mm radius. Use symmetric
-    // texture coordinates, with the same tint at both crowns.
-    const SECTION: [(f32, f32, f32); 9] = [
-        (-1.0, -1.5, 0.98),
-        (-1.0, 0.0, 0.68),
-        (-0.866, 0.5, 0.42),
-        (-0.5, 0.866, 0.16),
-        (0.0, 1.0, 0.0),
-        (0.5, 0.866, 0.16),
-        (0.866, 0.5, 0.42),
-        (1.0, 0.0, 0.68),
-        (1.0, -1.5, 0.98),
+    // A pressed crown above two straight flanges. |x|³ + z³ = 1
+    // gives a broader highlight than a circular bead in the same
+    // envelope. Entries are offset, height, unit normal and texture V.
+    const SECTION: [(f32, f32, f32, f32, f32); 9] = [
+        (-1., -1.5, -1., 0., 0.98),
+        (-1., 0., -1., 0., 0.68),
+        (-0.909, 0.630, -0.9013, 0.4333, 0.42),
+        (-0.630, 0.909, -0.4333, 0.9013, 0.16),
+        (0., 1., 0., 1., 0.),
+        (0.630, 0.909, 0.4333, 0.9013, 0.16),
+        (0.909, 0.630, 0.9013, 0.4333, 0.42),
+        (1., 0., 1., 0., 0.68),
+        (1., -1.5, 1., 0., 0.98),
     ];
     // A return under the apron has two extra vertices marking the
     // tray edge. Terminate the trim there, above the original face.
@@ -579,17 +813,32 @@ fn roll_lips(
             b[0] -= 0.00075;
             b[1] += 0.00075;
         }
+        let square = [-dy / length, dx / length];
+        let start_cut = if i >= 4 && m.positions[i - 2] == a {
+            mitre(m.positions[i - 1], a, m.positions[i + 2])
+        } else {
+            None
+        };
+        let end_cut = if i + 4 < n && m.positions[i + 7] == b {
+            mitre(a, b, m.positions[i + 6])
+        } else {
+            None
+        };
+        let ends = [
+            (a, start_cut.unwrap_or(square)),
+            (b, end_cut.unwrap_or(square)),
+        ];
         let start = m.positions.len() as u32;
-        for (j, (radial, height, v)) in SECTION.iter().copied().enumerate() {
-            let nx = -dy / length * radial;
-            let ny = dx / length * radial;
-            for [x, y, z] in [a, b] {
+        for (j, (radial, height, side, up, v)) in SECTION.iter().copied().enumerate() {
+            let nx = -dy / length * side;
+            let ny = dx / length * side;
+            for ([x, y, z], [u, v_axis]) in ends {
                 m.positions.push([
-                    x + radius * nx,
-                    y + radius * ny,
+                    x + radius * u * radial,
+                    y + radius * v_axis * radial,
                     z + radius * (height - 1.0),
                 ]);
-                m.normals.push([nx, ny, height.max(0.)]);
+                m.normals.push([nx, ny, up]);
                 m.uvs.push([0.5, v]);
             }
             if j > 0 {
@@ -609,7 +858,9 @@ fn roll_lips(
                 let k = start as usize + j * 2 + side;
                 m.positions.push(m.positions[k]);
                 m.normals.push([sign * dx / length, sign * dy / length, 0.]);
-                m.uvs.push([0.5, 0.65]);
+                // Carry the polish around the corner. The normal still
+                // changes abruptly at this planar end.
+                m.uvs.push(m.uvs[k]);
                 if j >= 2 {
                     let last = cap + j as u32;
                     m.indices.extend(if side == 0 {
@@ -623,7 +874,10 @@ fn roll_lips(
         // A shadowed mounting channel where the metal enters the wood.
         // Keep the flush skirt clear of the ends of the lane. Lower
         // rails only, never span a transfer window or a raised wireform.
-        if low_a[2] == 0. && low_b[2] == 0. && length > 0.012 && m.name.starts_with("visual:walls[")
+        if low_a[2] == 0.
+            && low_b[2] == 0.
+            && length >= 0.007
+            && m.name.starts_with("visual:walls[")
         {
             for hand in [-1., 1.] {
                 let start = m.positions.len() as u32;
@@ -633,12 +887,9 @@ fn roll_lips(
                     (0.003, 0.0003, 0.35),
                 ] {
                     let w = if narrow { w * 0.25 } else { w };
-                    for [x, y, _] in [a, b] {
-                        m.positions.push([
-                            x - dy / length * w * hand,
-                            y + dx / length * w * hand,
-                            h,
-                        ]);
+                    for ([x, y, _], [u, v_axis]) in ends {
+                        m.positions
+                            .push([x + u * w * hand, y + v_axis * w * hand, h]);
                         m.normals.push([0., 0., 1.]);
                         m.uvs.push([0.5, v]);
                     }

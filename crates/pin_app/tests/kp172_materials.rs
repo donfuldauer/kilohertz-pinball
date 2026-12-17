@@ -88,6 +88,35 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
             .meshes
             .iter()
             .filter(|mesh| !mesh.positions.is_empty() && mesh.indices.len() >= 3);
+        // The kit supplies a second, concentric copy of this wireform.
+        // The chrome rails must replace exactly one stock steel sleeve.
+        let mut sleeves = drawn.clone().filter(|m| m.name == "ramps[0]");
+        let sleeve = sleeves.next().unwrap();
+        assert!(sleeves.next().is_none());
+        assert!(!view.meshes.iter().any(|m| m.name == sleeve.name));
+        let mut rails = view.meshes.iter().filter(|m| m.name == "visual:ramp_wire");
+        let wire = rails.next().unwrap();
+        assert!(rails.next().is_none());
+        assert_eq!(wire.indices, sleeve.indices);
+        assert_eq!(wire.positions.len(), sleeve.positions.len());
+        assert_eq!(wire.normals.len(), wire.positions.len());
+        let radius = wire.positions[0]
+            .iter()
+            .zip(sleeve.positions[0])
+            .map(|(v, u)| (v - u).powi(2))
+            .sum::<f32>()
+            .sqrt();
+        assert!(radius <= 0.000251);
+        for (i, p) in wire.positions.iter().enumerate() {
+            // Remove the tube radius difference along the surface normal
+            // before comparing paths to within one micrometre.
+            for (j, &v) in p.iter().enumerate() {
+                let expected = v + radius * wire.normals[i][j];
+                assert!((expected - sleeve.positions[i][j]).abs() <= 1e-6);
+                assert!((wire.normals[i][j] - sleeve.normals[i][j]).abs() < 1e-5);
+            }
+        }
+        let drawn = drawn.filter(|m| m.name != sleeve.name);
         assert!(view.meshes.len() >= drawn.clone().count());
         let mut caps = Vec::new();
         let mut bats = 0;
@@ -194,8 +223,20 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
             } else {
                 assert!(m.indices.starts_with(&src.indices));
                 if m.positions.len() > src.positions.len() {
-                    rails += 1;
-                    assert!(m.is_textured() && m.material.metallic >= 0.7);
+                    assert!(m.is_textured(), "{}", m.name);
+                    if m.name.starts_with("visual:posts[") && m.name.ends_with(']') {
+                        // The 12-sided washer shares the rubber barrel's
+                        // draw. The rubber must remain a dielectric.
+                        assert_eq!(m.material.metallic, 0.);
+                        assert_eq!(m.positions.len() - src.positions.len(), 24);
+                        assert_eq!(m.indices.len() - src.indices.len(), 72);
+                        for p in &m.positions[src.positions.len()..] {
+                            assert!((0.00012..=0.00045).contains(&p[2]));
+                        }
+                    } else {
+                        assert!(m.material.metallic >= 0.7, "{}", m.name);
+                        rails += usize::from(m.name.starts_with("visual:walls["));
+                    }
                 }
             }
             if m.positions.len() > src.positions.len() {

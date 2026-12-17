@@ -22,11 +22,36 @@ pub const BACKBOX_DEPTH_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Depth
 pub const MAX_BACKBOX_BALLS: usize = 16;
 /// Radius of a drawn ball, m (the standard 27 mm ball).
 pub const BALL_RADIUS_M: f32 = 0.0135;
-/// Colour of a drawn ball (display-encoded).
+/// Colour of an unlit steel ball (display-encoded).
 pub const BALL_COLOR: [f32; 4] = [0.80, 0.80, 0.84, 1.0];
+
+/// A ball in the mini-playfield's frame. All three fields affect the
+/// cached backglass image, including the tint of a fluorescent ball.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct BackboxBall {
+    /// Scene-space centre in metres.
+    pub center: [f32; 3],
+    /// Radius in metres.
+    pub radius_m: f32,
+    /// Optical response on the backglass.
+    pub finish: BackboxFinish,
+}
+
+/// Counterparts of the three ball finishes on the main playfield.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum BackboxFinish {
+    /// Polished steel.
+    Chrome,
+    /// White ceramic or resin.
+    Pearl,
+    /// Fluorescent plastic, with the current linear GI tint and intensity.
+    Fluorescent([f32; 4]),
+}
+
 /// Byte stride of one draw's uniforms (the largest
 /// `min_uniform_buffer_offset_alignment` wgpu allows).
 const DRAW_STRIDE: u64 = 256;
+const DRAW_SIZE: u64 = std::mem::offset_of!(DrawUniform, _pad) as u64;
 
 /// Per-draw uniforms (`Draw` in the WGSL), padded to [`DRAW_STRIDE`].
 #[repr(C)]
@@ -36,7 +61,8 @@ struct DrawUniform {
     normal: Mat4,
     color: [f32; 4],
     light: [f32; 4],
-    _pad: [f32; 24],
+    ball: [f32; 4],
+    _pad: [f32; 20],
 }
 
 const SCENE_WGSL: &str = r#"
@@ -45,6 +71,9 @@ struct Draw {
     normal: mat4x4<f32>,
     color: vec4<f32>,
     light: vec4<f32>,
+    // Centre-to-eye vector in ball radii. w = 0 for scenery, 1 for
+    // steel, 2 for pearl and 3 for fluorescent plastic.
+    ball: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> draw: Draw;
@@ -62,10 +91,48 @@ fn vs_scene(@location(0) p: vec3<f32>, @location(1) n: vec3<f32>) -> VsOut {
     return out;
 }
 
+// The backglass is a small, display-encoded surface. Reflect a broad
+// window, the box key and two narrow side lights in scene space. Filter
+// their lobes by the reflected pixel footprint, retaining the energy
+// when the ball is only a few pixels across.
+fn sphere(n: vec3<f32>) -> vec3<f32> {
+    let v = normalize(draw.ball.xyz - n);
+    let r = reflect(-v, n);
+    let dx = dpdx(r);
+    let dy = dpdy(r);
+    let variance = min((dot(dx, dx) + dot(dy, dy)) / 24.0, 0.25);
+    let width = 0.037 + variance;
+    let key = exp((dot(r, draw.light.xyz) - 1.0) / width) * (0.037 / width);
+    let nv = max(dot(n, v), 0.0);
+    let nl = max(dot(n, draw.light.xyz), 0.0);
+    var rgb: vec3<f32>;
+    if (draw.ball.w == 1.0) {
+        let strip = vec2<f32>(abs(r.x) - 0.90, r.y + 0.39);
+        let w = 0.008 + variance;
+        let sides = exp(-0.5 * dot(strip, strip) / w) * (0.008 / w);
+        let window = max(-r.y, 0.0);
+        // The backlit panel also appears around the outer edge. Its
+        // reflection separates the ball from the dark printing.
+        let panel = smoothstep(-0.1, 0.52, r.y) * smoothstep(-0.72, 0.12, r.x - 0.68 * r.z);
+        rgb = vec3<f32>(0.026, 0.033, 0.048) + vec3<f32>(0.46, 0.44, 0.41) * window * window
+            + vec3<f32>(0.13, 0.17, 0.21) * panel
+            + vec3<f32>(2.1 * key) + vec3<f32>(0.91, 1.04, 1.22) * sides;
+    } else if (draw.ball.w == 2.0) {
+        rgb = vec3<f32>(0.86, 0.85, 0.82) * (0.23 + 0.64 * nl) + vec3<f32>(0.45 * key);
+    } else {
+        // Same fluorescent chord integral as the playfield.
+        rgb = vec3<f32>(0.024 + 0.26 * key) + draw.color.rgb * (nv * nv * nv);
+    }
+    return sqrt(clamp(rgb, vec3<f32>(0.0), vec3<f32>(1.0)));
+}
+
 // Two-sided Lambert with an ambient floor: k = a + (1 − a)·max(n·l, 0).
 // The colour is display-encoded; the result is opaque (alpha 1).
 @fragment
 fn fs_scene(in: VsOut, @builtin(front_facing) front: bool) -> @location(0) vec4<f32> {
+    if (draw.ball.w > 0.0 && draw.light.w < 1.0) {
+        return vec4<f32>(sphere(normalize(in.normal)), 1.0);
+    }
     var k = draw.light.w;
     let len = length(in.normal);
     if (len > 1.0e-6) {
@@ -83,7 +150,7 @@ const COMPOSITE_WGSL: &str = r#"
 struct Comp {
     origin: vec2<f32>,
     srgb: f32,
-    _pad: f32,
+    scale: f32,
 };
 
 @group(0) @binding(0) var src: texture_2d<f32>;
@@ -102,18 +169,34 @@ fn vs_full(@builtin(vertex_index) i: u32) -> @builtin(position) vec4<f32> {
 }
 
 // Premultiplied "over" of the offscreen backbox image placed at `origin`
-// (target pixels), 1:1. Display-encoded → linear for *Srgb targets, as the
-// display quads do.
+// (target pixels). Small insets resolve a higher resolution drawing
+// here, including the coverage of fine rails and the moving ball.
 @fragment
 fn fs_composite(@builtin(position) pos: vec4<f32>) -> @location(0) vec4<f32> {
     let dims = vec2<i32>(textureDimensions(src));
-    let t = vec2<i32>(floor(pos.xy - comp.origin));
+    let n = i32(comp.scale);
+    let t = vec2<i32>(floor(pos.xy - comp.origin)) * n;
     if (any(t < vec2<i32>(0, 0)) || any(t >= dims)) {
         discard;
     }
-    let c = textureLoad(src, t, 0);
-    if (comp.srgb > 0.5) {
-        return vec4<f32>(srgb_to_linear(clamp(c.rgb, vec3<f32>(0.0), vec3<f32>(1.0))), c.a);
+    var c: vec4<f32>;
+    if (n == 1) {
+        c = textureLoad(src, t, 0);
+    } else {
+        // Each sample is opaque or clear. Undo the sphere's square
+        // root encoding before averaging its highlights. Premultiply
+        // after encoding the mean of the covered samples.
+        var sum = vec4<f32>(0.0);
+        for (var y = 0; y < n; y++) {
+            for (var x = 0; x < n; x++) {
+                let tap = textureLoad(src, t + vec2<i32>(x, y), 0);
+                sum += tap * tap;
+            }
+        }
+        c = sqrt(sum * sum.a) / (comp.scale * comp.scale);
+    }
+    if (comp.srgb > 0.5 && c.a > 0.0) {
+        return vec4<f32>(srgb_to_linear(c.rgb / c.a) * c.a, c.a);
     }
     return c;
 }
@@ -243,7 +326,7 @@ pub struct BackboxRenderer {
     dynamic: Vec<Mat4>,
     visible: Vec<bool>,
     ball: GpuMesh,
-    balls: Vec<[f32; 3]>,
+    balls: Vec<BackboxBall>,
     view: BackboxView,
     lighting: BackboxLighting,
     target: Option<Offscreen>,
@@ -265,7 +348,9 @@ impl BackboxRenderer {
         for m in &scene.meshes {
             meshes.push(upload(device, &m.name, &m.geometry)?);
         }
-        let ball = upload(device, "ball", &MeshGeometry::uv_sphere(1.0, 24, 16))?;
+        // A 4K backglass can give a 27 mm ball a radius of 66 px.
+        // Each equatorial chord then misses the circle by <0.15 px.
+        let ball = upload(device, "ball", &MeshGeometry::uv_sphere(1.0, 48, 32))?;
 
         let scene_module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("backbox scene"),
@@ -279,7 +364,7 @@ impl BackboxRenderer {
                 ty: wgpu::BindingType::Buffer {
                     ty: wgpu::BufferBindingType::Uniform,
                     has_dynamic_offset: true,
-                    min_binding_size: wgpu::BufferSize::new(160),
+                    min_binding_size: wgpu::BufferSize::new(DRAW_SIZE),
                 },
                 count: None,
             }],
@@ -413,7 +498,7 @@ impl BackboxRenderer {
                 resource: wgpu::BindingResource::Buffer(wgpu::BufferBinding {
                     buffer: &draw_buffer,
                     offset: 0,
-                    size: wgpu::BufferSize::new(160),
+                    size: wgpu::BufferSize::new(DRAW_SIZE),
                 }),
             }],
         });
@@ -505,12 +590,25 @@ impl BackboxRenderer {
     /// The balls to draw this frame (scene frame centres, m; at most
     /// [`MAX_BACKBOX_BALLS`], non-finite ones skipped).
     pub fn set_balls(&mut self, centres: &[[f32; 3]]) {
+        self.replace_balls(centres.iter().map(|&center| BackboxBall {
+            center,
+            radius_m: BALL_RADIUS_M,
+            finish: BackboxFinish::Chrome,
+        }));
+    }
+
+    /// Set the visible balls including their sizes and finishes.
+    pub fn set_profiled_balls(&mut self, balls: &[BackboxBall]) {
+        self.replace_balls(balls.iter().copied());
+    }
+
+    fn replace_balls(&mut self, balls: impl Iterator<Item = BackboxBall>) {
         self.balls.clear();
-        for c in centres {
-            if self.balls.len() < MAX_BACKBOX_BALLS && c.iter().all(|v| v.is_finite()) {
-                self.balls.push(*c);
-            }
-        }
+        self.balls.extend(balls.filter(|b| {
+            b.center.iter().all(|v| v.is_finite())
+                && b.radius_m.is_finite() && b.radius_m > 0.0
+                && !matches!(b.finish, BackboxFinish::Fluorescent(gi) if !gi.iter().all(|x| x.is_finite()))
+        }).take(MAX_BACKBOX_BALLS));
     }
 
     fn ensure_target(&mut self, size: (u32, u32)) -> Result<(), GpuError> {
@@ -608,18 +706,29 @@ impl BackboxRenderer {
                 normal: normal_matrix(&model),
                 color: self.colors[i],
                 light,
-                _pad: [0.0; 24],
+                ball: [0.; 4],
+                _pad: [0.0; 20],
             });
             order.push((i, None));
         }
         for (k, c) in self.balls.iter().enumerate() {
-            let model = scale_translation(BALL_RADIUS_M, *c);
+            let model = scale_translation(c.radius_m, c.center);
+            let (kind, color) = match c.finish {
+                BackboxFinish::Chrome => (1., BALL_COLOR),
+                BackboxFinish::Pearl => (2., [0.94, 0.93, 0.91, 1.]),
+                BackboxFinish::Fluorescent([r, g, b, power]) => {
+                    let [r, g, b] = [r, g, b].map(|x| x.max(0.) * power.max(0.) * 1.5);
+                    (3., [r, g, b, 1.])
+                }
+            };
+            let [x, y, z] = std::array::from_fn(|i| (self.view.eye[i] - c.center[i]) / c.radius_m);
             self.draws.push(DrawUniform {
                 mvp: mul(&vp, &model),
                 normal: normal_matrix(&model),
-                color: BALL_COLOR,
+                color,
                 light,
-                _pad: [0.0; 24],
+                ball: [x, y, z, kind],
+                _pad: [0.0; 20],
             });
             order.push((usize::MAX, Some(k)));
         }
@@ -689,6 +798,17 @@ impl BackboxRenderer {
         target_size: (u32, u32),
         rect: Rect,
     ) {
+        self.composite(encoder, view, target_size, rect, 1);
+    }
+
+    fn composite(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view: &wgpu::TextureView,
+        target_size: (u32, u32),
+        rect: Rect,
+        scale: u32,
+    ) {
         let Some(target) = &self.target else {
             return;
         };
@@ -703,7 +823,7 @@ impl BackboxRenderer {
             rect.x as f32,
             rect.y as f32,
             if self.srgb { 1.0 } else { 0.0 },
-            0.0f32,
+            scale as f32,
         ];
         encode_upload(
             &self.device,
@@ -782,8 +902,8 @@ fn encode_upload(
 
 /// Records a backglass with its backbox into `viewport` of `view` (a texture
 /// of `target_size`): letterbox and the first `behind` translite layers, the
-/// backbox scene (rendered at the translite's on-screen size with its own
-/// camera) composited over them, then the remaining layers over it.
+/// backbox scene (with its own camera) composited over them, then the
+/// remaining layers over it.
 /// `behind` comes from [`super::manifest_layers_behind`].
 #[allow(clippy::too_many_arguments)] // the backglass encode arguments plus the backbox
 pub fn encode_backglass_with_backbox(
@@ -802,8 +922,13 @@ pub fn encode_backglass_with_backbox(
     let (aw, ah) = backglass.aspect();
     let art = fit_aspect(viewport, aw, ah);
     if art.w > 0 && art.h > 0 {
-        backbox.encode_scene(encoder, (art.w, art.h))?;
-        backbox.encode_composite(encoder, view, target_size, art);
+        // At 90 px across a steel ball spans just four pixels. Resolve
+        // geometry in the existing pass, up to 4x per axis for small
+        // insets. Bound the longer side of a supersampled target to
+        // 1024 px. Full-size displays keep their native resolution.
+        let scale = (1024 / art.w.max(art.h)).clamp(1, 4);
+        backbox.encode_scene(encoder, (art.w * scale, art.h * scale))?;
+        backbox.composite(encoder, view, target_size, art, scale);
     }
     backglass.encode_layers(
         encoder,

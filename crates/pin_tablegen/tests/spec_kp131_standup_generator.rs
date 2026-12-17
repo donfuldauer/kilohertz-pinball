@@ -306,10 +306,8 @@ fn req_vis_001_hostile_parameters_are_generator_errors_naming_the_mech() {
 
 // ------------------------------------------------------------------ neutrality
 
-/// Parses `fixtures/feature_lab_bundle.digests` (read-only): the
-/// `(length, digest)` of `name`.
-fn pinned(name: &str) -> (usize, u64) {
-    let text = include_str!("fixtures/feature_lab_bundle.digests");
+/// Parses the pinned (length, digest) of `name`.
+fn pinned(text: &str, name: &str) -> (usize, u64) {
     for l in text.lines() {
         let f: Vec<&str> = l.split(' ').collect();
         if f.len() == 3 && f[0] == name {
@@ -352,21 +350,29 @@ fn req_vis_001_no_shipped_table_has_a_standup_target() {
 }
 
 /// REQ-VIS-001 (sim neutrality): the Feature Lab `playfield.glb` has the
-/// length and FNV-1a-64 pinned in `fixtures/feature_lab_bundle.digests`
+/// length and FNV-1a-64 pinned for both the original and hanging gates
 /// (the `pin_tablegen build` output, which maps the playfield art since
 /// KP-028 (#109): `generate_with_art`).
 #[test]
 fn req_vis_001_feature_lab_playfield_matches_the_pinned_digest() {
-    let (len, hash) = pinned("playfield.glb");
-    let (l, t) = shipped("feature_lab");
+    let (l, mut t) = shipped("feature_lab");
     // The pinned build includes the backbox entrance cup on layer zero.
     let source = shipped_dir("feature_lab").join("backbox_layout.toml");
     let bb = pin_tablegen::backbox::parse_backbox_layout(&std::fs::read_to_string(source).unwrap())
         .expect("backbox layout");
-    let merged = pin_tablegen::backbox::generate_backbox(&bb.backbox, &t).expect("backbox");
-    let g = generate_with_art(&l, &merged.table).expect("generate_with_art");
-    assert_eq!(g.glb.len(), len, "playfield.glb length");
-    assert_eq!(fnv1a64(&g.glb), hash, "playfield.glb FNV-1a-64");
+    let check = |t: &TableManifest, digests| {
+        let (len, hash) = pinned(digests, "playfield.glb");
+        let merged = pin_tablegen::backbox::generate_backbox(&bb.backbox, t).expect("backbox");
+        let g = generate_with_art(&l, &merged.table).expect("generate_with_art");
+        assert_eq!(g.glb.len(), len, "playfield.glb length");
+        assert_eq!(fnv1a64(&g.glb), hash, "playfield.glb FNV-1a-64");
+    };
+    check(&t, include_str!("fixtures/feature_lab_gate.digests"));
+    let gate = t.mechs.iter_mut().find(|m| m.id == "walls[16]").unwrap();
+    gate.position = Some([540., 965., 0.]);
+    gate.angle_deg = None;
+    gate.length = None;
+    check(&t, include_str!("fixtures/feature_lab_bundle.digests"));
 }
 
 fn plain_digest(m: &MeshData) -> Vec<u8> {

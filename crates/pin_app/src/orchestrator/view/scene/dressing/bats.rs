@@ -229,6 +229,15 @@ pub(in super::super) fn mould(m: &mut VisualMesh) {
             lower = upper + n;
         }
     }
+    // The last row belongs to the inner cap fan, with a separate normal
+    // from the groove. Crown the screw more strongly than the moulded
+    // plastic. The end of a moving bat now carries the reflection with it.
+    if !tyre {
+        let bevel = if strip == 1 { 0.10 } else { 0.55 };
+        for (normal, edge) in m.normals[lower..].iter_mut().zip(outward) {
+            *normal = normalize(std::array::from_fn(|i| up[i] + bevel * edge[i]));
+        }
+    }
 }
 
 #[cfg(test)]

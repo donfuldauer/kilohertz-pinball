@@ -14,7 +14,60 @@ use super::renderer::{PbrRenderer, material_bind_group};
 use super::texture::MaterialTexturesId;
 use crate::gpu::GpuError;
 
+/// An emissive panel seen in a plane mirror. The corner order matches
+/// the image as seen from its front. All positions are in world metres.
+pub struct ReflectedPanel<'a> {
+    /// Live sRGB view, subject to the external emissive texture checks.
+    pub image: &'a wgpu::TextureView,
+    /// Top-left, top-right and bottom-left corners.
+    pub corners: [[f32; 3]; 3],
+}
+
 impl PbrRenderer {
+    /// Bind up to two live display images for reflection by a transparent
+    /// pane. The two colour slots carry the actual lit images, so the
+    /// reflection follows animation without a copy or another render pass.
+    /// Missing panels leave the environment visible.
+    pub fn create_material_textures_glass(
+        &mut self,
+        panels: [Option<ReflectedPanel<'_>>; 2],
+        radiance: f32,
+    ) -> Result<MaterialTexturesId, GpuError> {
+        if !radiance.is_finite() || radiance < 0.0 {
+            return Err(GpuError::InvalidArgument(
+                "invalid reflected radiance".into(),
+            ));
+        }
+        let d = &self.textures;
+        let mut views = [&d.white; 2];
+        let mut rows = [[[0.; 4]; 3]; 2];
+        for (i, panel) in panels.into_iter().enumerate() {
+            if let Some(panel) = panel {
+                check_external_texture(panel.image.texture())?;
+                rows[i] = super::math::panel_coordinates(panel.corners)
+                    .ok_or_else(|| GpuError::InvalidArgument("invalid display plane".into()))?;
+                views[i] = panel.image;
+            }
+        }
+        let id = u32::try_from(self.materials.len())
+            .map_err(|_| GpuError::InvalidArgument("too many material texture sets".into()))?;
+        self.materials.push(material_bind_group(
+            &self.device,
+            &d.layout,
+            [
+                (views[0], &d.clamp),
+                (views[1], &d.clamp),
+                (&d.flat_normal, &d.clamp),
+                (&d.white_data, &d.clamp),
+                (&d.white_data, &d.clamp),
+            ],
+            [radiance, 1.0, 1.0, 1.0],
+            Some(rows),
+        ));
+        self.ensure_tex_pipelines();
+        Ok(MaterialTexturesId(id))
+    }
+
     /// Creates the material textures of a textured draw whose emissive
     /// texture is the live GPU texture behind `emissive` (#115 KP-034,
     /// REQ-VIEW-002): its linear RGB × `emissive_scale` is added to the
@@ -73,6 +126,7 @@ impl PbrRenderer {
                 (&d.white_data, &d.clamp),
             ],
             [emissive_scale, 1.0, 1.0, 0.0],
+            None,
         );
         self.materials.push(group);
         self.ensure_tex_pipelines();
@@ -288,6 +342,105 @@ mod gpu_tests {
                 "{format:?} (srgb view {srgb_view}): worst channel difference {worst}"
             );
         }
+    }
+
+    /// A mirror in z=0 viewed from (x,-2,2), looking at the origin.
+    /// The reflected centre ray hits a vertical panel at (-x/2,1,1).
+    /// Translation across the glass must select a different image, then
+    /// the unlit room. Only the Fresnel share of radiance reaches the eye.
+    #[test]
+    fn glass_reflects_live_displays_at_the_specular_angle() {
+        let Some(ctx) = shared_context_for_tests("glass_reflects_live_displays") else {
+            return;
+        };
+        const SIDE: u32 = 65;
+        let mut renderer = PbrRenderer::new(ctx, SIDE, SIDE).unwrap();
+        let source = |px| {
+            solid_texture(
+                ctx,
+                4,
+                px,
+                wgpu::TextureFormat::Rgba8UnormSrgb,
+                false,
+                wgpu::TextureUsages::TEXTURE_BINDING,
+            )
+        };
+        let red = source([255, 0, 0, 255]);
+        let blue = source([0, 0, 255, 255]);
+        let a = red.create_view(&Default::default());
+        let b = blue.create_view(&Default::default());
+        let panel = |image, x: f32| super::ReflectedPanel {
+            image,
+            corners: [
+                [x - 0.14, 1., 1.20],
+                [x + 0.14, 1., 1.20],
+                [x - 0.14, 1., 0.80],
+            ],
+        };
+        let id = renderer
+            .create_material_textures_glass([Some(panel(&a, 0.)), Some(panel(&b, 0.4))], 1.5)
+            .unwrap();
+        let q = MeshGeometry::quad(1.);
+        let uvs: Vec<_> = q.positions.iter().map(|p| [p[0], p[1]]).collect();
+        let mesh = renderer
+            .upload_mesh_data_uv(&q.positions, &q.normals, &uvs, &q.indices)
+            .unwrap();
+        let draws = [DrawItem {
+            mesh,
+            model: IDENTITY,
+            material: super::super::MaterialKind::Glass.params(),
+            transparent: true,
+            emission: 0.,
+            double_sided: false,
+        }];
+        let mut reflected = |x| {
+            let camera = PbrCamera::look_at(
+                [x, -2., 2.],
+                [0.; 3],
+                [0., 0., 1.],
+                30f32.to_radians(),
+                1.,
+                0.05,
+                100.,
+            );
+            let frame = FrameDesc {
+                camera: &camera,
+                lights: &[],
+                draws: &draws,
+                environment: Environment::BLACK,
+                gi: [0.; 4],
+                clear: [0., 0., 0., 1.],
+            };
+            let image = renderer
+                .render_textured_to_image(ctx, &frame, &[Some(id)])
+                .unwrap();
+            image.pixels[(SIDE * SIDE / 2) as usize]
+        };
+        let check = |px: [f32; 4], bright: usize| {
+            for (i, &v) in px[..3].iter().enumerate() {
+                if i == bright {
+                    // 4% normal incidence, about 4.2% here, times 1.5.
+                    assert!((0.060..0.067).contains(&v), "reflected {px:?}");
+                } else {
+                    assert!(v.abs() < 0.0001, "unexpected reflection {px:?}");
+                }
+            }
+        };
+        check(reflected(0.), 0);
+        check(reflected(-0.8), 2);
+        check(reflected(0.8), 3);
+        // A changed frame must be visible through the same material.
+        ctx.queue().write_texture(
+            red.as_image_copy(),
+            &[0, 255, 0, 255].repeat(16),
+            wgpu::TexelCopyBufferLayout {
+                offset: 0,
+                bytes_per_row: Some(16),
+                rows_per_image: None,
+            },
+            red.size(),
+        );
+        check(reflected(0.), 1);
     }
 
     /// #115 KP-034: bad arguments are `GpuError::InvalidArgument` and

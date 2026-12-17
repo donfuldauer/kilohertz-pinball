@@ -23,8 +23,8 @@ use super::materials::{
     override_factors, room_key_light, room_material,
 };
 use super::mechs::{
-    BALL_MARK_COLOR, BackboxDraw, PartDraws, PartMotion, SlotMotion, TableParts, ball_marks,
-    ball_model, slot_pose, transform,
+    BackboxDraw, PartDraws, PartMotion, SlotMotion, TableParts, ball_model, ball_sphere, slot_pose,
+    transform,
 };
 use super::{FLIPPER_LINE_COLOR, default_ball_radius};
 use crate::orchestrator::hud::HudOverlay;
@@ -64,8 +64,10 @@ mod cabinet;
 mod dressing;
 mod finishes;
 mod front;
+mod glass;
 mod legs;
 mod room;
+mod wires;
 
 /// One mesh of the table.
 #[derive(Clone, Debug, PartialEq)]
@@ -486,9 +488,10 @@ impl TableVisuals {
             .manifest
             .theme
             .as_ref()
-            .map(|_| finishes::Finishes::new(&table.manifest.effective_theme().palette));
+            .map(|_| finishes::Finishes::for_table(&table.manifest, period));
         // Mount ownership refers to primitive indices in the unfiltered scene.
         let mut visual_indices = vec![None; scene.meshes.len()];
+        let kit_wire = wires::replacement(&table.manifest, scene);
         for (source, m) in scene.meshes.iter().enumerate() {
             if m.positions.is_empty() || m.indices.len() < 3 {
                 continue;
@@ -503,11 +506,17 @@ impl TableVisuals {
                 }
             }
             let mat = m.material.and_then(|i| scene.materials.get(i));
-            let (name, tint) = mat.map_or(("", None), |g| finish_name(&g.name));
+            let (name, mut tint) = mat.map_or(("", None), |g| finish_name(&g.name));
             let (kind, authored) = match mat {
                 Some(_) => library.resolve(name, m.extras.lamp.is_some()),
                 None => (MaterialKind::PlayfieldWood, None),
             };
+            if m.name.starts_with("ramps[")
+                && let (Some(kit), Some(g), None) = (kit_wire, mat, authored)
+                && wires::duplicate(m, g, kit)
+            {
+                continue;
+            }
             let mut material = match (mat, authored) {
                 (_, Some(def)) => override_factors(def),
                 (Some(g), None) => MaterialParams::from_gltf_factors(
@@ -614,12 +623,8 @@ impl TableVisuals {
                 {
                     hardware.push((meshes.len(), g));
                 }
-                if !(g.name == "wood_painted"
-                    && g.normal_image.is_none()
+                if g.normal_image.is_none()
                     && g.metallic_roughness_image.is_none()
-                    && g.base_color == [0.024157632, 0.026241222, 0.054480277, 1.]
-                    && g.metallic == 0.
-                    && g.roughness == 0.5
                     && g.emissive == [0.; 3]
                     && g.base_color_image.is_none()
                     && g.emissive_image.is_none()
@@ -630,8 +635,12 @@ impl TableVisuals {
                     && m.extras.lamp.is_none()
                     && m.extras.switch.is_none()
                     && m.extras.material.is_none()
-                    && finish.guard(&mut visual, &table.manifest, &mut images))
+                    && finish.form(&mut visual, &table.manifest, g, &mut images)
                 {
+                    // On a two-finish guide the instance colour is already
+                    // in the painted web. Leave the folded steel bare.
+                    tint = None;
+                } else {
                     finish.apply(&mut visual, name, &mut images);
                 }
             }
@@ -803,7 +812,8 @@ impl TableVisuals {
             &mut warnings,
         );
         let openings = super::mechs::holes_of(&table.manifest.mechs, false);
-        dressing::well::install(checked, &mut meshes, &openings, &mut warnings);
+        let gate = dressing::gates::hang(&table.manifest, &mut meshes);
+        dressing::well::install(checked, &mut meshes, &openings, gate, &mut warnings);
         let first_motor = table.manifest.mechs.len();
         match pin_assets::validate::load_motors(checked.snapshot.vfs(), table) {
             Ok(motors) => {
@@ -1141,6 +1151,9 @@ fn cabinet_draws(
         if mount.is_some() && m.name == "cabinet.button.action" {
             cabinet::action_lens(detail.get_or_insert_with(|| m.clone()));
         }
+        if studio && m.name == glass::COVER && m.transparent && !m.is_textured() {
+            glass::prepare(detail.get_or_insert_with(|| m.clone()));
+        }
         let m = detail.as_ref().unwrap_or(m);
         let (mesh, uv) = match upload_visual_mesh(pbr, m, true) {
             Ok(x) => x,
@@ -1252,8 +1265,6 @@ pub struct TableRenderer {
     room_draws: Vec<DrawItem>,
     room_textures: [Option<MaterialTexturesId>; 2],
     ball_mesh: MeshId,
-    /// The balls' marks (REQ-VIS-002: rotation shows).
-    mark_mesh: MeshId,
     /// The moving parts (mech nodes, bats) and the held-ball rule (#108).
     parts: PartDraws,
     /// The `[backbox]` scene composited into the backglass (Subphase 5.5).
@@ -1406,8 +1417,9 @@ impl TableRenderer {
                 }
             }
         }
-        let ball_mesh = pbr.upload_ball_sphere(&MeshGeometry::uv_sphere(1.0, 24, 12))?;
-        let mark_mesh = pbr.upload_mesh(&ball_marks())?;
+        // At 4K a close-up ball spans tens of pixels. Bound the silhouette
+        // error as the ball rotates and its tessellation turns with it.
+        let ball_mesh = pbr.upload_marked_ball_sphere(&ball_sphere())?;
         let room = room_geometry(&room_from_table, visuals.bounds);
         let mut room_draws = Vec::with_capacity(2);
         // With a cabinet the floor is darker (REQ-VIEW-004 tuned for the
@@ -1533,6 +1545,9 @@ impl TableRenderer {
                     c.draw.transparent = false;
                     c.draw.emission = 0.0;
                     c.texture = Some(material);
+                }
+                if studio && visuals.parts.generated_cabinet {
+                    glass::bind(&mut pbr, visuals, &mut cabinet_draws, &b);
                 }
                 b
             }
@@ -1682,7 +1697,6 @@ impl TableRenderer {
             room_draws,
             room_textures,
             ball_mesh,
-            mark_mesh,
             parts,
             backbox,
             flippers: visuals.flippers.clone(),
@@ -2119,6 +2133,12 @@ impl TableRenderer {
             });
             let kind = ball_material(b.profile);
             let mut ball = DrawItem::new(self.ball_mesh, model, kind);
+            if kind == MaterialKind::ChromeSteel {
+                // In the metallic workflow this is normal-incidence
+                // reflectance in linear RGB. Approximate bearing steel
+                // by polished iron under D65 (docs/FIDELITY.md).
+                ball.material.base_color = [0.530, 0.513, 0.494, 1.];
+            }
             if kind == MaterialKind::UvEmissive {
                 // The polished resin shell reflects the live table lights
                 // independently of the GI-driven fluorescent core.
@@ -2126,11 +2146,10 @@ impl TableRenderer {
                 ball.material.clearcoat = 1.0;
                 ball.material.clearcoat_roughness = 0.12;
             }
+            // The area of a spherical cap is proportional to its height.
+            // Track the fraction above the entrance as the ball sinks.
+            ball.set_ball_exposure(1.0 + (at[2] - b.position_m[2]) / (2.0 * r));
             self.draws.push(ball);
-            self.frame_textures.push(None);
-            let mut mark = DrawItem::new(self.mark_mesh, model, MaterialKind::Rubber);
-            mark.material.base_color = BALL_MARK_COLOR;
-            self.draws.push(mark);
             self.frame_textures.push(None);
             // Motion blur projects through the room camera: room position
             // and velocity.
@@ -2140,8 +2159,8 @@ impl TableRenderer {
             self.motion.push(mb);
         }
         if self.pbr.shadow_settings().enabled {
-            // Exactly the visible balls (including the sink animation)
-            // in the same room frame and with the same profile radii.
+            // Only the exposed part of a sinking ball shades the rim.
+            // Keep its full radius for reflections, position and motion.
             const _: () = assert!(pin_core::snapshot::MAX_BALLS <= MAX_SHADOW_SPHERES);
             let mut spheres = [ShadowSphere {
                 center: [0.0; 3],
@@ -2150,7 +2169,7 @@ impl TableRenderer {
             for (sphere, ball) in spheres.iter_mut().zip(&self.balls) {
                 *sphere = ShadowSphere {
                     center: ball.position,
-                    radius: ball.radius,
+                    radius: self.draws[ball.draw].ball_shadow_radius(ball.radius),
                 };
             }
             self.pbr.set_contact_spheres(&spheres[..self.balls.len()]);
@@ -2353,7 +2372,7 @@ impl TableRenderer {
 
     /// The draws of the last built frame (room frame): the static table
     /// meshes, the floor and back wall, the cabinet nodes, the moving mech
-    /// nodes posed from their slots, each drawn ball followed by its marks,
+    /// nodes posed from their slots, the balls with their orientation marks,
     /// the bats' rubbers and shafts, then the bat bodies last (one per
     /// flipper with a bat, `FlipperId` order; #108 KP-027).
     pub fn frame_draws(&self) -> &[DrawItem] {
@@ -2390,13 +2409,12 @@ impl TableRenderer {
             snap.gi,
             self.ambient,
         );
-        // Each ball and its orientation mark share one motion sample.
         self.post.set_motion_draws(
             &mut self.pbr,
             self.balls
                 .iter()
                 .enumerate()
-                .flat_map(|(i, ball)| [(ball.draw, i), (ball.draw + 1, i)]),
+                .map(|(i, ball)| (ball.draw, i)),
         );
         let binding = match &self.probes {
             Some(p) if prepared == Some((snap.tick, self.balls.len())) => p.binding(),

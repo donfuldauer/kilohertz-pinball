@@ -72,7 +72,7 @@ requires no local scripts or filesystem API.
   is no audio playback, interactive UI polling or menu rendering. Like the
   [native benchmark](../../crates/pin_app/tests/windows_gpu/main.rs), the
   script starts at tick 10, launches at 1600 and every 2500 ticks thereafter,
-  and pulses the lower bats, upper bats and action button every 305 ticks.
+  and pulses the lower bats, upper bats and action button every 328 ticks.
   All scripted edges are included in the JSON.
 * Each repeat loads the table afresh and advances at 1 ms resolution to
   tick 16,900. Each quality gets a separate PNG from the first repeat's

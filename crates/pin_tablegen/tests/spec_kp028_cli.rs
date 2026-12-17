@@ -31,9 +31,9 @@ fn ok(o: &Output, what: &str) {
 }
 
 /// REQ-VIS-003 (brief 5): `--playfield-art` writes a glb referencing
-/// `art/playfield.png` with TEXCOORD_0; without the flag the glb has
-/// neither; with the flag the glb equals `generate_with_art`'s, without it
-/// `generate`'s.
+/// `art/playfield.png` with TEXCOORD_0 on the floor and decks. Without
+/// the flag those surfaces have neither. Textured model primitives keep
+/// their own UVs in both builds. Compare each GLB with the library's.
 #[test]
 fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
     for name in SHIPPED {
@@ -55,7 +55,28 @@ fn req_vis_003_playfield_art_flag_selects_generate_with_art() {
             !jwo.contains("art/playfield.png"),
             "{name}: plain glb names the art"
         );
-        assert!(!jwo.contains("TEXCOORD_0"), "{name}: plain glb has UVs");
+        let mut expected = Vec::new();
+        if name == "sky_deck" {
+            expected.extend((0..4).map(|i| format!("model:falcon#{i}")));
+        }
+        for (glb, text, art) in [(&gwo, &jwo, false), (&gw, &jw, true)] {
+            if art {
+                expected.push("floor".to_owned());
+                expected.extend((0..layout.decks.len()).map(|i| format!("decks[{i}]")));
+            }
+            expected.sort();
+            let mut owners: Vec<_> = texcoord_nodes(&glb_json(glb))
+                .into_iter()
+                .filter_map(|(node, has)| has.then_some(node))
+                .collect();
+            owners.sort();
+            assert_eq!(owners, expected, "{name}: UV owners, art = {art}");
+            assert_eq!(
+                text.matches("TEXCOORD_0").count(),
+                expected.len(),
+                "{name}: UV sets, art = {art}"
+            );
+        }
         let lib_art = pin_tablegen::layout::generate_from_dir(&layout, &table, &src, true).unwrap();
         let lib_plain =
             pin_tablegen::layout::generate_from_dir(&layout, &table, &src, false).unwrap();

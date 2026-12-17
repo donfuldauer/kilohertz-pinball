@@ -47,6 +47,32 @@ impl Kit {
             }
         }
     }
+    // Fold each spring clip over the diffuser and its two rolled
+    // edges, returning under the lower rail. The top tongue is held
+    // by the existing socket on the deck. Leave the 43 mm truss clear.
+    fn clip(&mut self, x: f32) {
+        for (color, radius, offset) in [(BLACK, 3.6, 0.), (STEEL, 2.3, 0.35)] {
+            let profile = [
+                [763., 50. - offset],
+                [760.6 - offset, 52.],
+                [760.6 - offset, 63.6],
+                [762.6, 65.12 + offset],
+                [775., 65.05],
+            ];
+            for pair in profile.windows(2) {
+                let [[a, b], [c, d]] = [pair[0], pair[1]];
+                self.face(
+                    color,
+                    &[
+                        [x - radius, a, b],
+                        [x + radius, a, b],
+                        [x + radius, c, d],
+                        [x - radius, c, d],
+                    ],
+                );
+            }
+        }
+    }
     fn bridge(&mut self) {
         // The load-bearing feet are on the shooter divider. Across
         // the lower loop use a suspended truss with 43 mm headroom.
@@ -95,6 +121,9 @@ impl Kit {
             for i in 0..6 {
                 let x = start + 12. + i as f32 * 32.;
                 self.socket(x, y, 65.);
+                if y < 800. {
+                    self.clip(x);
+                }
                 // Continuous folded steel web. Every valley is at least
                 // 43 mm above the lower orbit and both ends enter the beam.
                 for (a, b) in [(x - 2., x + 14.), (x + 30., x + 14.)] {

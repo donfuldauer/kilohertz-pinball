@@ -513,7 +513,10 @@ auto_pull = 0.9
 id = "walls[16]"
 kind = "gate"
 coil = "lane_gate_coil"
-position = [540.0, 965.0, 0.0]
+# Pivot along the lane divider. The flap lifts towards the orbit.
+position = [540.0, 965.0, 64.0]
+angle_deg = 180.0
+length = 70.0
 
 # --- Coverage declarations (2.9 soak harness) ----------------------------------
 

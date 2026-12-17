@@ -288,6 +288,42 @@ fn half_mask(w: u32, h: u32) -> RgbaImage {
 }
 
 #[test]
+fn small_backglass_integrates_the_print_and_mask_together() {
+    let Some(ctx) = ctx("small_backglass_integrates_the_print_and_mask_together") else {
+        return;
+    };
+    // A bright line at the left of every group of six columns. Centre
+    // sampling misses it completely. Only half the stripes coincide with
+    // the light mask, which blocks all the intervening black columns too.
+    let (w, h) = (192, 144);
+    let mut image = solid(w, h, [0, 0, 0, 255]);
+    let mut mask = solid(w, h, [0, 0, 0, 255]);
+    for (i, px) in image.pixels.chunks_exact_mut(4).enumerate() {
+        if i.is_multiple_of(6) {
+            px[..3].fill(240);
+            if (i / w as usize).is_multiple_of(2) {
+                mask.pixels[4 * i] = 255;
+            }
+        }
+    }
+    let mut desc = BackglassDesc {
+        layers: vec![BackglassLayer { image, lamp: None }],
+    };
+    let print = render_backglass_to_image(ctx, &desc, &[], 32, 24).unwrap();
+    desc.layers[0].lamp = Some(LayerLamp {
+        lamp: LampId(0),
+        mask,
+        blend: LayerBlend::Over,
+    });
+    let lit = render_backglass_to_image(ctx, &desc, &[1.], 32, 24).unwrap();
+    for (art, expected) in [(print, 40), (lit, 20)] {
+        for p in art.pixels.chunks_exact(4) {
+            assert!(p[0].abs_diff(expected) <= 5, "{p:?} expected {expected}");
+        }
+    }
+}
+
+#[test]
 fn lamp_mask_blending_is_linear_and_local() {
     let Some(ctx) = ctx("lamp_mask_blending_is_linear_and_local") else {
         return;

@@ -64,7 +64,7 @@ struct VsOut {
     @builtin(position) pos: vec4<f32>,
     @location(0) uv: vec2<f32>,
     @location(1) color: vec4<f32>,
-    @location(2) params: vec4<f32>,
+    @location(2) @interpolate(flat) params: vec4<f32>,
 };
 
 @vertex
@@ -81,6 +81,12 @@ fn vs(@builtin(vertex_index) vi: u32, inst: Inst) -> VsOut {
     out.uv = mix(inst.uv.xy, inst.uv.zw, k);
     out.color = inst.color;
     out.params = inst.params;
+    if (inst.params.x == 1.0 || inst.params.x == 2.0) {
+        // One footprint for the entire quad. Per-fragment derivatives
+        // can round to different sample counts on adjacent pixels.
+        let size = max(abs(inst.rect.zw - inst.rect.xy), vec2<f32>(1.0));
+        out.params = vec4<f32>(inst.params.xy, abs(inst.uv.zw - inst.uv.xy) / size);
+    }
     return out;
 }
 
@@ -131,18 +137,40 @@ fn glyph_dist(g: i32, p: vec2<f32>) -> f32 {
     return d;
 }
 
+// A backglass can shrink from 512 x 384 to a few dozen pixels. One
+// bilinear lookup then misses entire lines of print. Integrate the
+// premultiplied light within the pixel, masking before the average.
+// Use level zero explicitly so no derivative is taken in the loop.
+fn translite(uv: vec2<f32>, pixel: vec2<f32>, masked: bool) -> vec4<f32> {
+    let dim = max(textureDimensions(image), textureDimensions(mask));
+    let span = pixel * vec2<f32>(dim);
+    if (all(span <= vec2<f32>(2.0))) {
+        let c = textureSampleLevel(image, samp, uv, 0.0);
+        if (!masked) { return c; }
+        return c * textureSampleLevel(mask, samp, uv, 0.0).r;
+    }
+    let count = clamp(round(span), vec2<f32>(1.0), vec2<f32>(6.0));
+    var sum = vec4<f32>(0.0);
+    for (var y = 0; y < i32(count.y); y++) {
+        for (var x = 0; x < i32(count.x); x++) {
+            let p = uv + ((vec2<f32>(f32(x), f32(y)) + 0.5) / count - 0.5) * pixel;
+            var layer = textureSampleLevel(image, samp, p, 0.0);
+            if (masked) {
+                layer *= textureSampleLevel(mask, samp, p, 0.0).r;
+            }
+            sum += layer;
+        }
+    }
+    return sum / (count.x * count.y);
+}
+
 @fragment
 fn fs(in: VsOut) -> @location(0) vec4<f32> {
-    // Texture sampling stays in uniform control flow for every mode.
-    let img = textureSample(image, samp, in.uv);
-    let m = textureSample(mask, samp, in.uv).r;
     let mode = i32(in.params.x + 0.5);
     var c = in.color;
     let edge = clamp(fwidth(in.uv.y)*0.65,0.001,0.06);
-    if (mode == 1) {
-        c = img * in.color;
-    } else if (mode == 2) {
-        c = img * in.color * m;
+    if (mode == 1 || mode == 2) {
+        c = translite(in.uv, in.params.zw, mode == 2) * in.color;
     } else if (mode == 3) {
         let d = glyph_dist(i32(in.params.y + 0.5), in.uv);
         let cov = clamp(0.5 - (d - STROKE_HALF_WIDTH) * in.params.z, 0.0, 1.0);

@@ -90,7 +90,7 @@ fn dive(bytes: Vec<u8>) -> Result<pin_sim::replay::Recording, String> {
     let sim = engine.sim_mut();
     let mut rec = pin_sim::replay::Recording::new(1, sim.table_hash());
     rec.ticks = 10000;
-    let lower_shot = 4224;
+    let lower_shot = 4206;
     let buttons = [
         (1, CabinetInput::Start),
         (500, CabinetInput::Launch),

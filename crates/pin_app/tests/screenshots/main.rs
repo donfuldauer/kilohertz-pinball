@@ -177,7 +177,13 @@ fn score_texture(ctx: &GpuContext, renderer: &TableRenderer, tick: u64) -> RgbaI
     }
 }
 
-fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) {
+fn capture(
+    path: &Path,
+    out: &Path,
+    size: (u32, u32),
+    presets: &[CameraPreset],
+    quality: RenderQuality,
+) {
     let (width, height) = size;
     let sdl = sdl3::init().unwrap();
     let video = sdl.video().unwrap();
@@ -222,15 +228,14 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         visuals.cabinet_geometry.as_ref().unwrap(),
     );
     let cabinet = regions::room_cabinet(&visuals).expect("cabinet geometry");
-    let quality = RenderQuality::Medium.settings();
     let mut renderer = TableRenderer::new(
         &ctx,
         config.format,
         size,
         &visuals,
         TableRenderOptions {
-            shadows: quality.shadows,
-            quality: Some(RenderQuality::Medium),
+            shadows: quality.settings().shadows,
+            quality: Some(quality),
             ..Default::default()
         },
     )
@@ -255,7 +260,7 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         .render_to_image(&ctx, &[], &empty)
         .unwrap()
         .pixel(width / 2, height / 2);
-    for (i, &preset) in presets.iter().enumerate() {
+    for &preset in presets {
         pump.pump_events();
         let mut rig = CameraRig::new(frame, preset, width as f32 / height as f32);
         let ball = snap.balls()[live];
@@ -265,19 +270,22 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         let cam = rig.camera();
         renderer.set_camera(cam);
         let before = renderer.render_to_image(&ctx, &[], &empty).unwrap();
+        if quality == RenderQuality::High {
+            renderer.prepare_reflections(&ctx, &snap).unwrap();
+        }
         let image = present(&ctx, &surface, &mut renderer, &snap);
+        let i = CameraPreset::DESKTOP
+            .iter()
+            .position(|&p| p == preset)
+            .unwrap();
         let label = format!("{:02}-{width}x{height}", i + 1);
         eprintln!(
-            "{} {label} {} Medium tick {} ball {:?}",
+            "{} {label} {} {quality:?} tick {} ball {:?}",
             path.display(),
             preset.name(),
             snap.tick,
             ball.position_m
         );
-        image::RgbaImage::from_raw(width, height, image.pixels.clone())
-            .unwrap()
-            .save(out.join(format!("{label}.png")))
-            .unwrap();
         readability::machine_details(
             &visuals,
             &frame,
@@ -289,6 +297,10 @@ fn capture(path: &Path, out: &Path, size: (u32, u32), presets: &[CameraPreset]) 
         metrics::check(
             &image, &before, &texture, &frame, &cabinet, &cam, preset, &ball, clear,
         );
+        image::RgbaImage::from_raw(width, height, image.pixels)
+            .unwrap()
+            .save(out.join(format!("{label}.png")))
+            .unwrap();
     }
 }
 
@@ -304,7 +316,43 @@ fn appendix_f4() {
         let out = root.join("screenshots").join(table);
         std::fs::create_dir_all(&out).unwrap();
         let path = root.join("bundles").join(table);
-        capture(&path, &out, (1920, 1080), &CameraPreset::DESKTOP);
-        capture(&path, &out, (1080, 1920), &[CameraPreset::Standard]);
+        capture(
+            &path,
+            &out,
+            (1920, 1080),
+            &CameraPreset::DESKTOP,
+            RenderQuality::Medium,
+        );
+        capture(
+            &path,
+            &out,
+            (1080, 1920),
+            &[CameraPreset::Standard],
+            RenderQuality::Medium,
+        );
     }
+}
+
+/// F.4a. Retain the same single-ball state at both native resolutions.
+/// Keep these files separate from the F.4 medium-quality reference set.
+#[test]
+#[ignore = "F.4a comparison needs a 3840x2160 Xvfb and Sky Deck bundle"]
+fn appendix_f4a() {
+    let root = std::env::var_os("PIN_A3").expect("set PIN_A3 to a directory with bundles/sky_deck");
+    let root = Path::new(&root);
+    let path = root.join("bundles/sky_deck");
+    let out = root.join("high/sky_deck");
+    std::fs::create_dir_all(&out).unwrap();
+    use CameraPreset::*;
+    let views = [
+        Standard,
+        ClosePlayfield,
+        LeftThreeQuarter,
+        RightThreeQuarter,
+        FullMachine,
+        FlipperZone,
+        FollowClose,
+    ];
+    capture(&path, &out, (3840, 2160), &views[..2], RenderQuality::High);
+    capture(&path, &out, (1920, 1080), &views, RenderQuality::High);
 }

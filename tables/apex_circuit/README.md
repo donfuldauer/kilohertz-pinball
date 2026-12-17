@@ -41,10 +41,10 @@ grey box's Gate A1 geometry (`tables/greybox`). It has:
 
 See `docs/DECISIONS.md` for the design choices behind #118.
 
-Walls, posts and guides are 35 mm tall (REQ-VIS-006); only the cabinet's
-outer wall rises to the 90 mm glass. No ramp, wireform or deck passes over a
-wall, and no playfield ball can get under the wire or the deck (they are
-inside the ramp enclosure), so no ball is ever drawn through them.
+Walls, posts and guides default to 35 mm (REQ-VIS-006). The ramp has
+65 mm sides and a 31 mm entrance under a steel arch. A 27 mm ball can
+roll onto the wire. Lofted shots cannot clear the sides or pass above
+the entrance. Only the outer wall reaches the 90 mm playfield glass.
 
 Only the sources live here. The generated `playfield.glb`, the merged
 `table.toml` and the generated art and sounds are build output and are not
@@ -53,7 +53,7 @@ committed.
 | File | What |
 | --- | --- |
 | `layout.toml` | `pin_tablegen` layout: walls, posts, orbit lane, right-orbit corridor, top lanes, ramp enclosure, upper deck, inserts |
-| `glass.toml` | playfield glass underside, 90 mm (over the 35 mm walls; the tallest parts are the ramp covers and deck rails) |
+| `glass.toml` | playfield glass underside, 90 mm (30 mm above the clear ramp covers) |
 | `cabinet.toml` | the `classic_standard` cabinet preset, nothing overridden |
 | `table.toml` | base manifest: switches, coils, lamps, flippers, mechs, magnet, ramp spline, layer transitions, dispenser, shots, modes, sounds, scenes, persist keys, theme, part styles and parts |
 | `rules.lua` | rules (integer only) |

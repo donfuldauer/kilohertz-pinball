@@ -231,7 +231,8 @@ impl MaterialKind {
 #[repr(C)]
 #[derive(Copy, Clone, Debug, PartialEq, bytemuck::Pod, bytemuck::Zeroable)]
 pub struct MaterialParams {
-    /// Linear RGB albedo / metal reflectance; alpha unused (1).
+    /// Linear RGB albedo / metal reflectance. Alpha is 1 except on a ball
+    /// sinking into a cup (see [`super::DrawItem::set_ball_exposure`]).
     pub base_color: [f32; 4],
     /// Constant emitted radiance (linear RGB, e.g. the glTF emissive
     /// factor).

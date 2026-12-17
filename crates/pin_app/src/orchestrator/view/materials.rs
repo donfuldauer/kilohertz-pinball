@@ -247,11 +247,9 @@ pub(super) fn key_lights(min: [f32; 3], max: [f32; 3]) -> Vec<PointLight> {
         .collect()
 }
 
-// Cabinet studio, in room coordinates. Keep the ceiling key on the player’s side:
-// the horizontal reflection goes towards the backbox, out of the player’s
-// sight line. Aim along the cabinet to keep the lateral shadow within
-// the footprint of the machine when seen from the front.
-pub(super) const STUDIO_DIRECTION: [f32; 3] = [0.035, 0.68, -1.0];
+// Mount the key above the player's right shoulder. A diagonal shadow
+// separates the ball from tall playfield parts even in a side view.
+pub(super) const STUDIO_DIRECTION: [f32; 3] = [-0.60, 0.25, -1.0];
 pub(super) const STUDIO_COLOR: [f32; 3] = [1.0, 0.91, 0.79];
 pub(super) const STUDIO_IRRADIANCE: f32 = 2.05;
 

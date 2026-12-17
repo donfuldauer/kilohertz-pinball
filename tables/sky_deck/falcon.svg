@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     width="512" height="512" viewBox="0 0 96 96">
+  <title>Sky Deck • Falcon target</title>
+  <desc>One unit per millimetre. Plan at upper left, skirts at right, tail below.</desc>
+  <defs>
+    <linearGradient id="pearl">
+      <stop stop-color="#658097"/>
+      <stop offset=".15" stop-color="#a8bece"/>
+      <stop offset=".38" stop-color="#f8fbfa"/>
+      <stop offset=".56" stop-color="#e5f0f6"/>
+      <stop offset=".82" stop-color="#b4c9d5"/>
+      <stop offset="1" stop-color="#6f89a5"/>
+    </linearGradient>
+    <linearGradient id="foil" x2=".25" y2="1">
+      <stop stop-color="#e58424"/>
+      <stop offset=".54" stop-color="#ffd354"/>
+      <stop offset=".75" stop-color="#ffbb31"/>
+      <stop offset="1" stop-color="#d67818"/>
+    </linearGradient>
+    <linearGradient id="glaze" x1=".15" y1=".08" x2=".54" y2="1">
+      <stop stop-color="#092d62"/>
+      <stop offset=".37" stop-color="#1685b5"/>
+      <stop offset=".52" stop-color="#47e1fc"/>
+      <stop offset=".64" stop-color="#2499bf"/>
+      <stop offset="1" stop-color="#0e2452"/>
+    </linearGradient>
+    <linearGradient id="case" x2="0" y2="1">
+      <stop stop-color="#415473"/>
+      <stop offset=".23" stop-color="#25385a"/>
+      <stop offset=".72" stop-color="#121934"/>
+      <stop offset="1" stop-color="#192539"/>
+    </linearGradient>
+    <linearGradient id="machined" x2=".45" y2="1">
+      <stop stop-color="#f0f8ff"/>
+      <stop offset=".48" stop-color="#8baabf"/>
+      <stop offset=".5" stop-color="#44567b"/>
+      <stop offset="1" stop-color="#b7d3e4"/>
+    </linearGradient>
+    <g id="bolt">
+      <circle r=".64" fill="#172a44"/>
+      <circle cy="-.11" r=".39" fill="#d8e9f4"/>
+    </g>
+    <g id="louvres" stroke-width=".82" stroke-linecap="round">
+      <path d="M0 0h4 M0 1.6h4 M0 3.2h4 M0 4.8h4" stroke="#a5c4de"/>
+      <path d="M0 -.32h4 M0 1.28h4 M0 2.88h4 M0 4.48h4" stroke="#0a162b"/>
+    </g>
+    <!-- One swept wing, including the outer rail, flap and a split chevron. -->
+    <g id="wing" stroke-linejoin="round">
+      <path d="M8 30 32 54V69H8Z" fill="#162748"/>
+      <path d="M8 29 20 41 27.7 50.5 30 67H8Z" fill="url(#foil)" stroke="#fff2ab" stroke-width=".55"/>
+      <path d="M9 36 23 50 25 64H15L10 59Z" fill="none" stroke="#a05026" stroke-width=".34"/>
+      <path d="M12 45 23 56H12Z" fill="#ffda72"/>
+      <path d="M13 52 21 60H18L13 55Z" fill="#faf5dc"/>
+      <path d="M13 46 27 60H23L13 50Z" fill="#182c55"/>
+      <path d="M12.8 43.7 24.2 55.1" stroke="#fffae4" stroke-width="1.1"/>
+      <path d="M17.7 43 26 51 28 61H31V67H12V61H24.3L23.1 52Z" fill="#152443"/>
+      <path d="M19.5 44.9 24.9 50.8 26.6 59.1" fill="none" stroke="#78ecff" stroke-width="1.05"/>
+      <path d="M10.6 39 12.1 49 12.1 65" stroke="#fff2ab" fill="none" stroke-width=".6"/>
+      <path d="M12 62H26 M12 65H26" stroke="#89a1b5" stroke-width=".5"/>
+      <path d="M14 63.4H24" stroke="#070e20" stroke-dasharray="1.3 .7" stroke-width="1.3"/>
+      <use xlink:href="#bolt" x="15" y="58.4"/>
+      <use xlink:href="#bolt" x="28" y="63"/>
+      <path d="M8.8 37 10 52 10 66" fill="none" stroke="#84512a" stroke-width=".75"/>
+    </g>
+    <g id="shoulder">
+      <path d="M.2 10Q5.6 19 6.5 33L7.4 48V59" fill="none" stroke="#677e91" stroke-width=".35"/>
+      <path d="M8.7 25 7.7 38 8.4 53 10 56V28Z" fill="#2d4168"/>
+      <path d="M8 40 8.6 50" stroke="#74e6fb" stroke-width=".63"/>
+      <use xlink:href="#bolt" x="6.9" y="27"/>
+      <use xlink:href="#bolt" x="7.5" y="54.5"/>
+      <path d="M3 55H6V61H3Z" fill="#213150"/>
+      <use xlink:href="#louvres" transform="translate(3.5 56) scale(.5 .83)"/>
+    </g>
+    <g id="engine">
+      <circle r="8.2" fill="#152441" stroke="#0b1122" stroke-width=".9"/>
+      <circle r="7.5" fill="url(#machined)"/>
+      <circle r="6" fill="#17273f" stroke="#e0edf4" stroke-width=".42"/>
+      <circle r="5.25" fill="#081129" stroke="#71849e" stroke-width="1.05" stroke-dasharray="1.05 .78"/>
+      <circle r="3.8" fill="#632e30" stroke="#db682b" stroke-width=".6"/>
+      <circle r="2.8" fill="#f79930" stroke="#ffe585" stroke-width=".8"/>
+      <circle r="1.8" fill="#ffefc6"/>
+    </g>
+  </defs>
+
+  <path fill="#17243e" d="M0 0H96V96H0Z"/>
+  <g transform="translate(32 0)">
+    <use xlink:href="#wing"/>
+    <use xlink:href="#wing" transform="scale(-1 1)"/>
+    <path d="M0 0 8 10 10.8 27 9.1 43V64H-9.1V43L-10.8 27-8 10Z" fill="url(#pearl)"/>
+    <use xlink:href="#shoulder"/>
+    <use xlink:href="#shoulder" transform="scale(-1 1)"/>
+    <path d="M-6 13Q0 10.5 6 13 M-7 18Q0 15.5 7 18" stroke="#53667e" fill="none" stroke-width=".42"/>
+    <path d="M-5.4 10Q0 8.8 5.4 10L2 0H-2Z" fill="#233456"/>
+    <path d="M-5 11Q0 9.9 5 11" stroke="#ffc347" stroke-width="1.3" fill="none"/>
+    <path d="M0 17.2 2.6 21 .65 20.1 0 23 -.65 20.1-2.6 21Z" fill="#213860"/>
+    <!-- A wraparound canopy with two panes and a rubber seal. -->
+    <path d="M0 24Q6.4 25 6.5 42V51Q0 54.4-6.5 51V42Q-6.4 25 0 24Z"
+          fill="url(#glaze)" stroke="#0e2241" stroke-width="1.15"/>
+    <path d="M-4.6 46V38Q-4 28-1 27L-2.8 39Z" fill="#d6fcff"/>
+    <path d="M3.8 32Q5.9 42 4.8 49L3 50Z" fill="#1e5079"/>
+    <path d="M-5.5 35Q0 31 5.5 35 M-6.2 47Q0 44 6.2 47" stroke="#143456" stroke-width="1" fill="none"/>
+    <path d="M-5.5 34.6Q0 30.6 5.5 34.6 M-6.2 46.6Q0 43.6 6.2 46.6" stroke="#def4ff" stroke-width=".4" fill="none"/>
+    <path d="M-9 60-5 61H5L9 60V68H-9Z" fill="url(#case)"/>
+    <path d="M-8 61H-6V65H-8Z M6 61H8V65H6Z" fill="#67efff"/>
+    <path d="M-4.5 62H4.5L3.3 65H-3.3Z" fill="#09182f"/>
+  </g>
+  <!-- Tail and lower cushion, facing the bats. -->
+  <g transform="translate(0 70)">
+    <path d="M0 -2H64V26H0Z" fill="url(#case)"/>
+    <path d="M0 .3H64 M0 18.6H64" stroke="#91b2ce" stroke-width=".65"/>
+    <path d="M0 2H64" stroke="#ffc44f" stroke-width="1.35"/>
+    <path d="M0 20H64V24H0Z" fill="#0c152a"/>
+    <path d="M0 21H64 M0 23H64" stroke="#2e3a51" stroke-width=".64"/>
+    <use xlink:href="#engine" x="20" y="10"/>
+    <use xlink:href="#engine" x="44" y="10"/>
+    <use xlink:href="#louvres" x="5" y="7.7"/>
+    <use xlink:href="#louvres" x="55" y="7.7"/>
+    <path d="M29 7H35L32 13Z" stroke="#82ecff" fill="#1d5275" stroke-width=".8"/>
+    <path d="M31 16H33" stroke="#ffcc53" stroke-width="2"/>
+    <use xlink:href="#bolt" x="6.8" y="4"/>
+    <use xlink:href="#bolt" x="57.2" y="4"/>
+    <use xlink:href="#bolt" x="6.8" y="16"/>
+    <use xlink:href="#bolt" x="57.2" y="16"/>
+  </g>
+  <g transform="translate(68 66) rotate(-90)">
+    <path d="M-2 -2H66V28H-2Z" fill="url(#case)"/>
+    <path d="M-2 3H66 M-2 6H66" stroke="#0c152a" stroke-width="2"/>
+    <path d="M-2 21H21L29 14H50L58 19H66" stroke="#fdb839" stroke-width="2.6" fill="none"/>
+    <path d="M-2 18.5H21L29 11.5H50L58 16.5H66" stroke="#86ebff" stroke-width=".7" fill="none"/>
+    <use xlink:href="#louvres" x="7" y="10"/>
+    <use xlink:href="#louvres" x="13" y="10"/>
+    <use xlink:href="#bolt" x="3" y="14"/>
+    <use xlink:href="#bolt" x="21" y="14"/>
+    <use xlink:href="#bolt" x="30" y="19"/>
+    <use xlink:href="#bolt" x="49" y="19"/>
+    <use xlink:href="#bolt" x="60" y="11"/>
+  </g>
+</svg>

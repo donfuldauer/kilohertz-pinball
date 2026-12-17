@@ -201,6 +201,45 @@ fn play(mount: Option<&str>, wasm: bool) -> f32 {
 }
 
 #[test]
+fn slow_deck_returns_roll_off_both_sides_of_the_nose() {
+    on_sim_thread(|| {
+        let dir = scratch_dir("falcon_nose");
+        let slot = build(&dir, None, false, false);
+        let mut sim = Simulation::load(&dir.join("bundle"), Default::default()).unwrap();
+        // Seed 1, novice 488, tick 34829. After bouncing under the
+        // upper deck the ball rolled back into a 2 mm flat. It then
+        // stayed at y = 737.1 mm until the 10 s stuck limit.
+        for side in [-1., 1.] {
+            for speed in [0.35526156, 0.075, 0.55] {
+                let p = [0.368 + side * 0.00071317, 0.73758364, 0.0135];
+                let vx = -side * 0.0003235853;
+                let h = sim
+                    .spawn_ball("standard_steel", p, [vx, -speed, 0.])
+                    .unwrap();
+                let mut b = sim.ball(h).unwrap();
+                b.angular_velocity_rad_s = [speed / 0.0135, vx / 0.0135, -side * 0.4402853];
+                assert!(sim.set_ball_state(h, &b));
+                let mut compression = 0.0_f32;
+                for _ in 0..150 {
+                    advance(&mut sim, 10);
+                    let (y, _) = check_pose(&sim, slot, None);
+                    compression = pin_core::fmath::max_f32(compression, -y);
+                    b = sim.ball(h).unwrap();
+                    if b.position_m[1] < 0.675 {
+                        break;
+                    }
+                }
+                assert!(compression > 0.00001, "missed the sprung target");
+                assert!(b.position_m[1] < 0.675 && b.velocity_m_s[1] < 0., "{b:?}");
+                assert!(side * (b.position_m[0] - 0.368) > 0.043, "{b:?}");
+                assert!(sim.remove_ball(h));
+                advance(&mut sim, 730);
+            }
+        }
+    });
+}
+
+#[test]
 fn four_mounts_transfer_different_momentum_with_identical_awards() {
     on_sim_thread(|| {
         assert!(is_installed());

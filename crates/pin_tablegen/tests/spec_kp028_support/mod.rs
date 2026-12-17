@@ -908,6 +908,31 @@ pub fn glb_json_text(glb: &[u8]) -> String {
     String::from_utf8_lossy(&glb[20..20 + len]).into_owned()
 }
 
+/// Node name -> whether its primitives carry TEXCOORD_0 (from the JSON).
+pub fn texcoord_nodes(json: &Json) -> Vec<(String, bool)> {
+    let meshes = json.get("meshes").map(Json::arr).unwrap_or(&[]);
+    json.get("nodes")
+        .map(Json::arr)
+        .unwrap_or(&[])
+        .iter()
+        .filter_map(|n| {
+            let mi = n.idx("mesh")?;
+            let name = n.get("name").and_then(Json::str).unwrap_or("").to_owned();
+            let has = meshes[mi]
+                .get("primitives")
+                .map(Json::arr)
+                .unwrap_or(&[])
+                .iter()
+                .any(|p| {
+                    p.get("attributes")
+                        .and_then(|a| a.get("TEXCOORD_0"))
+                        .is_some()
+                });
+            Some((name, has))
+        })
+        .collect()
+}
+
 /// Whether `name` is `decks[N]`.
 pub fn is_deck(name: &str) -> bool {
     name.strip_prefix("decks[")

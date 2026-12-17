@@ -41,6 +41,7 @@ use super::contact::{
     solve_ball_contact, solve_surface_contact, sphere_toi,
 };
 use super::newton::{MAX_CHAIN_BALLS, NewtonChain};
+use super::rail;
 use super::types::{
     Ball, BallEvent, BallEvents, BallHandle, BallSolverConfig, ExternalForce, ForceContext,
     Geometry, IMPACT_REPORT_SPEED, ImpactTarget, MAX_BALLS, Magnet, MagnetState, Sensor,
@@ -102,7 +103,7 @@ const TRAVEL_FRACTION: f32 = 0.25;
 /// tick-start sub-step grid; larger ones refine it when a body speeds up
 /// (see `BallSolver::refine_substeps`).
 const REFINE_MIN_RADIUS: f32 = 0.0135;
-/// Same, while the ball is near a wireform (rails have no sphere cast).
+/// Same, while the ball is near a wireform (to track curved rails).
 const RAIL_TRAVEL_FRACTION: f32 = 1.0 / 16.0;
 /// Capacity of `StaticWorld::sphere_contacts` (not re-exported by `world`).
 const MAX_SPHERE_CONTACTS: usize = 16;
@@ -120,7 +121,17 @@ type Aabb = (Vec3, Vec3);
 /// An entry is *established* once it has been seen at two consecutive
 /// sub-step boundaries or was hit during the current sub-step: only then is
 /// a new impact in that direction a continuing contact.
-type TouchSet = ArrayVec<(Vec3, bool), MAX_TOUCH>;
+type TouchSet = ArrayVec<(Vec3, Support), MAX_TOUCH>;
+
+/// An impact may establish a direction for contact solving, but a ball
+/// that just bounced is not yet being carried by a moving part. Record
+/// that only when a boundary saw continuing contact with the part.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum Support {
+    New,
+    Established,
+    Carried,
+}
 
 /// Whether the set has any entry along `n`.
 fn touches(set: &TouchSet, n: Vec3) -> bool {
@@ -129,18 +140,19 @@ fn touches(set: &TouchSet, n: Vec3) -> bool {
 
 /// Whether the set has an established entry along `n`.
 fn rests_on(set: &TouchSet, n: Vec3) -> bool {
-    set.iter().any(|(t, est)| *est && t.dot(n) > PERSIST_COS)
+    set.iter()
+        .any(|(t, state)| *state != Support::New && t.dot(n) > PERSIST_COS)
 }
 
-fn add_touch(set: &mut TouchSet, n: Vec3, established: bool) {
+fn add_touch(set: &mut TouchSet, n: Vec3, state: Support) {
     if let Some(entry) = set.iter_mut().find(|(t, _)| t.dot(n) > PERSIST_COS) {
-        entry.1 |= established;
+        entry.1 = entry.1.max(state);
         return;
     }
     if set.is_full() {
         set.remove(0);
     }
-    set.push((n, established));
+    set.push((n, state));
 }
 
 /// [`sphere_toi`] for spheres that may rest on each other: a pair within
@@ -224,12 +236,19 @@ enum StaticEvent {
     World(SphereHit),
     /// Guide index and its contact; `None` = the cast only advanced.
     Guide(usize, Option<GuideHit>),
+    Wireform(usize, rail::Hit),
     /// Chain index and captive-ball index.
     Chain(usize, usize),
     /// Body set, body, and the contact (point, normal); `None` = the cast
     /// only advanced.
     Body(usize, usize, Option<(Vec3, Vec3)>),
 }
+
+/// A driven body can deliver appreciable work to a ball it is carrying in
+/// one millisecond. Resolve its drive in short constant-velocity segments on
+/// the same impact timeline. This bound also limits the additional casts of
+/// balls that are *not* in contact. See the timestep study in the tests.
+const DRIVE_STEPS: u32 = 16;
 
 /// The moving bodies lent to one step.
 struct Bodies<'s, 'b> {
@@ -241,6 +260,10 @@ struct Bodies<'s, 'b> {
     /// `MAX_BODY_SOLVES_PER_BALL`) and in all (`MAX_BODY_SOLVES_PER_TICK`).
     solves: [u32; MAX_BALLS],
     total: u32,
+    /// Each body appears at most once, even if several balls ride it.
+    drives: ArrayVec<(usize, usize), { MAX_BALLS * MAX_TOUCH }>,
+    drive_steps: u32,
+    drive_dt: f32,
 }
 
 impl Bodies<'_, '_> {
@@ -429,6 +452,7 @@ enum Next {
     Static(usize),
     Pair(usize, usize),
     Assembly(usize, AssemblyContact),
+    Drive,
 }
 
 /// The ball dynamics core. See the [module documentation](crate::ball).
@@ -443,6 +467,9 @@ pub struct BallSolver {
     guided: [bool; MAX_BALLS],
     /// Directions in which each ball is currently supported.
     touch: [TouchSet; MAX_BALLS],
+    /// One bit per other ball in contact. Direction alone cannot tell a
+    /// continuing contact from a second strike after a wall or sling hit.
+    touching_balls: [u16; MAX_BALLS],
     /// Contact impulses of each ball's last boundary solve.
     warm: [WarmList; MAX_BALLS],
     /// Compensation term of the position sums (Kahan), so that the many
@@ -532,6 +559,7 @@ impl BallSolver {
             slots: [None; MAX_BALLS],
             guided: [false; MAX_BALLS],
             touch: std::array::from_fn(|_| ArrayVec::new()),
+            touching_balls: [0; MAX_BALLS],
             warm: std::array::from_fn(|_| ArrayVec::new()),
             carry: [Vec3::ZERO; MAX_BALLS],
             last_position: [Vec3::ZERO; MAX_BALLS],
@@ -589,6 +617,7 @@ impl BallSolver {
         self.slots[i] = Some(ball);
         self.guided[i] = false;
         self.touch[i].clear();
+        self.touching_balls[i] = 0;
         self.warm[i].clear();
         self.carry[i] = Vec3::ZERO;
         self.last_position[i] = ball.position;
@@ -604,6 +633,7 @@ impl BallSolver {
         let i = usize::from(h.0);
         self.guided[i] = true;
         self.touch[i].clear();
+        self.touching_balls[i] = 0;
         self.warm[i].clear();
         self.carry[i] = Vec3::ZERO;
     }
@@ -672,8 +702,8 @@ impl BallSolver {
         let Some(b) = self.ball(h) else { return false };
         let i = usize::from(h.0);
         self.last_position[i] == b.position
-            && self.touch[i].iter().any(|(normal, established)| {
-                *established && normal.z > 0.5 && b.velocity.dot(*normal).abs() < 0.05
+            && self.touch[i].iter().any(|(normal, state)| {
+                *state != Support::New && normal.z > 0.5 && b.velocity.dot(*normal).abs() < 0.05
             })
     }
 
@@ -1165,7 +1195,21 @@ impl BallSolver {
             return false;
         }
         self.slots[i] = Some(ball);
-        if !persistent && out.approach_speed >= IMPACT_REPORT_SPEED {
+        if !persistent {
+            self.report_surface(i, target, switch, out.approach_speed, events);
+        }
+        true
+    }
+
+    fn report_surface(
+        &mut self,
+        i: usize,
+        target: ImpactTarget,
+        switch: Option<SwitchId>,
+        approach: f32,
+        events: &mut BallEvents,
+    ) {
+        if approach >= IMPACT_REPORT_SPEED {
             // Record independently of the bounded diagnostics queue.
             if let Some(s) = switch {
                 self.impact_switches[s.index() / 64] |= 1 << (s.index() % 64);
@@ -1173,10 +1217,56 @@ impl BallSolver {
             events.push(BallEvent::Impact {
                 ball: BallHandle(i as u8),
                 other: target,
-                normal_speed: out.approach_speed,
+                normal_speed: approach,
             });
         }
+    }
+
+    /// A simultaneous landing is one strike against one wireform. The
+    /// larger incoming normal speed drives the switch and event.
+    fn rail_pair(
+        &mut self,
+        i: usize,
+        sc: &Scratch,
+        wi: usize,
+        feet: [rail::Foot; 2],
+        min: f32,
+        events: &mut BallEvents,
+    ) -> bool {
+        let target = ImpactTarget::Wireform(wi);
+        let (switch, restitution) = self.wireform_response.get(wi).copied().unwrap_or_default();
+        let mut k = self.surface_coefficients(sc.pidx, self.wireform_material(wi));
+        if let Some(e) = restitution {
+            k.restitution = e;
+        }
+        let vs = feet.map(|f| self.surface_velocity_at(target, f.point));
+        let Some(ball) = self.slots[i].as_mut() else {
+            return false;
+        };
+        let Some(speed) = rail::resolve(ball, sc.body, feet.map(|f| f.normal), vs, k, min) else {
+            return false;
+        };
+        self.report_surface(i, target, switch, speed, events);
         true
+    }
+
+    /// Require both rows so clearing one on slot reuse or capture is
+    /// sufficient to forget all its partners.
+    fn pair_held(&self, i: usize, j: usize) -> bool {
+        const {
+            assert!(MAX_BALLS <= u16::BITS as usize);
+        }
+        self.touching_balls[i] & (1 << j) != 0 && self.touching_balls[j] & (1 << i) != 0
+    }
+
+    fn release_pair(&mut self, i: usize, j: usize) {
+        self.touching_balls[i] &= !(1 << j);
+        self.touching_balls[j] &= !(1 << i);
+    }
+
+    fn mark_pair(&mut self, i: usize, j: usize) {
+        self.touching_balls[i] |= 1 << j;
+        self.touching_balls[j] |= 1 << i;
     }
 
     /// Balls `i` and `j`, along their current line of centres.
@@ -1399,10 +1489,22 @@ impl BallSolver {
             if self.wireform_mask(wi) & mask == 0 || !near(bounds.wires.get(wi), pos, pos, pad) {
                 continue;
             }
-            for cp in wire.closest_on_rails(pos, None) {
+            let feet = wire.closest_on_rails(pos, None);
+            // A glancing impact can arrive within one broad contact skin
+            // of a boundary before the other rail is there. Use a tighter
+            // threshold for the first foot, then collect its neighbour.
+            let active = feet.iter().any(|cp| cp.distance - r <= rail::ROOT_EPS);
+            for cp in feet {
                 let gap = cp.distance - r;
                 if gap <= TOUCH_TOL && cp.distance > 1.0e-9 {
                     let normal = (pos - cp.point) / cp.distance;
+                    let persistent = touches(own, normal);
+                    // A fast ball moving almost parallel to a wire can stay
+                    // in the broad touch band for several boundaries before
+                    // its first contact. Leave fresh gaps to the cast.
+                    if !persistent && (!active || gap > ACTIVE_EPS) {
+                        continue;
+                    }
                     add(Contact {
                         normal,
                         point: cp.point,
@@ -1412,7 +1514,7 @@ impl BallSolver {
                             ImpactTarget::Wireform(wi),
                             self.wireform_material(wi),
                         ),
-                        persistent: touches(own, normal),
+                        persistent,
                         target: 0.0,
                         acc: ContactImpulse::default(),
                         body: BodyContactState::NEW,
@@ -1463,13 +1565,15 @@ impl BallSolver {
             let gap = d - r - sc[j].body.radius;
             if gap <= TOUCH_TOL && d > 1.0e-9 {
                 let normal = (pos - other_pos) / d;
+                let persistent = self.pair_held(i, j)
+                    && (touches(own, normal) || touches(&self.touch[j], -normal));
                 add(Contact {
                     normal,
                     point: other_pos + normal * sc[j].body.radius,
                     depth: -gap,
                     active_eps: TOUCH_TOL,
                     kind: ContactKind::Ball(j),
-                    persistent: touches(own, normal) || touches(&self.touch[j], -normal),
+                    persistent,
                     target: 0.0,
                     acc: ContactImpulse::default(),
                     body: BodyContactState::NEW,
@@ -1528,6 +1632,7 @@ impl BallSolver {
         for c in &contacts {
             if let ContactKind::Ball(j) = c.kind {
                 self.advance_ball(j, sc[i].t, sc);
+                self.mark_pair(i, j);
             }
         }
         let Some(mut ball) = self.slots[i] else {
@@ -1538,7 +1643,14 @@ impl BallSolver {
         // The directions that support the ball from now on.
         self.touch[i].clear();
         for c in &contacts {
-            add_touch(&mut self.touch[i], c.normal, c.persistent);
+            let state = if !c.persistent {
+                Support::New
+            } else if matches!(c.kind, ContactKind::Surface(ImpactTarget::Body { .. }, _)) {
+                Support::Carried
+            } else {
+                Support::Established
+            };
+            add_touch(&mut self.touch[i], c.normal, state);
         }
 
         // Position correction. `delta` is the displacement so far, so that
@@ -1646,12 +1758,33 @@ impl BallSolver {
     ) {
         let me = sc[i];
         let min = IMPACT_REPORT_SPEED;
-        for c in contacts {
+        let mut iter = contacts.iter().peekable();
+        while let Some(c) = iter.next() {
             if c.depth < -c.active_eps || c.persistent {
                 continue;
             }
             match c.kind {
                 ContactKind::Surface(target, material) => {
+                    if let ImpactTarget::Wireform(wi) = target
+                        && let Some(d) = iter.peek()
+                        && c.kind.same(&d.kind)
+                        && !d.persistent
+                        && d.depth >= -d.active_eps
+                        && self.rail_pair(
+                            i,
+                            &me,
+                            wi,
+                            [c, d].map(|e| rail::Foot {
+                                normal: e.normal,
+                                point: e.point,
+                            }),
+                            min,
+                            events,
+                        )
+                    {
+                        iter.next();
+                        continue;
+                    }
                     self.surface_hit(
                         i, &me, c.normal, c.point, target, material, false, min, bodies, events,
                     );
@@ -2019,6 +2152,18 @@ impl BallSolver {
                 _ => {}
             }
         }
+        for (wi, wire) in geo.wireforms.iter().enumerate() {
+            if moving
+                && self.wireform_mask(wi) & mask != 0
+                && near(bounds.wires.get(wi), pos, end, r + ACTIVE_EPS)
+                && let Some((time, hit)) =
+                    rail::cast(wire, pos, r, v, limit, ACTIVE_EPS, REST_SLOP_SPEED)
+                && (time < limit || best.is_none())
+            {
+                limit = time;
+                best = Some(StaticEvent::Wireform(wi, hit));
+            }
+        }
         for (ci, chain) in self.chains.iter().enumerate() {
             let rc = chain.ball_radius();
             if !moving || chain.layer_mask() & mask == 0 || rc.is_nan() || rc <= 0.0 {
@@ -2097,7 +2242,7 @@ impl BallSolver {
     ) -> bool {
         let me = sc[i];
         let resting = rests_on(&self.touch[i], normal);
-        add_touch(&mut self.touch[i], normal, true);
+        add_touch(&mut self.touch[i], normal, Support::Established);
         let list = &mut lists[i];
         let known = list.iter().position(|c| {
             matches!(c.kind, ContactKind::Surface(t, _) if t == target)
@@ -2235,6 +2380,32 @@ impl BallSolver {
                 );
                 impulse = applied;
             }
+            StaticEvent::Wireform(wi, hit) => {
+                let a = hit.first;
+                if let Some(b) = hit.second
+                    && !rests_on(&self.touch[i], a.normal)
+                    && !rests_on(&self.touch[i], b.normal)
+                    && self.rail_pair(i, &me, wi, [a, b], 0., events)
+                {
+                    add_touch(&mut self.touch[i], a.normal, Support::Established);
+                    add_touch(&mut self.touch[i], b.normal, Support::Established);
+                    impulse = true;
+                } else {
+                    let material = self.wireform_material(wi);
+                    impulse = self.surface_event(
+                        i,
+                        a.normal,
+                        a.point,
+                        ImpactTarget::Wireform(wi),
+                        material,
+                        sc,
+                        lists,
+                        bodies,
+                        events,
+                    );
+                    applied = impulse;
+                }
+            }
             StaticEvent::Guide(gi, Some(hit)) => {
                 let material = self.guide_material(gi);
                 let gap = self.slots[i].map_or(0.0, |b| {
@@ -2282,7 +2453,7 @@ impl BallSolver {
                         let persistent = rests_on(&self.touch[i], normal);
                         applied = self.chain_hit(i, &me, ci, bi, normal, persistent, 0.0, events);
                         impulse = applied;
-                        add_touch(&mut self.touch[i], normal, true);
+                        add_touch(&mut self.touch[i], normal, Support::Established);
                         // Nothing to apply: the captive moves away at least as
                         // fast as the ball follows. If it still has the speed
                         // it advanced with this tick, its position already
@@ -2336,11 +2507,12 @@ impl BallSolver {
             let d = offset.length();
             if d > 1.0e-9 {
                 let normal = offset / d;
-                let persistent =
-                    rests_on(&self.touch[i], normal) || rests_on(&self.touch[j], -normal);
+                let persistent = self.pair_held(i, j)
+                    && (rests_on(&self.touch[i], normal) || rests_on(&self.touch[j], -normal));
                 applied = self.pair_hit(i, j, sc, persistent, 0.0, events);
-                add_touch(&mut self.touch[i], normal, true);
-                add_touch(&mut self.touch[j], -normal, true);
+                self.mark_pair(i, j);
+                add_touch(&mut self.touch[i], normal, Support::Established);
+                add_touch(&mut self.touch[j], -normal, Support::Established);
             }
         }
         if applied {
@@ -2354,6 +2526,71 @@ impl BallSolver {
             // rounding: neither can make progress against the other now.
             sc[i].frozen = true;
             sc[j].frozen = true;
+        }
+    }
+
+    /// Ask the owners of supports to divide the tick's drive, when they
+    /// can. Giving a carried ball the whole kick at once can open a gap as
+    /// it rolls around the tip. The next kick then looks like a fresh
+    /// impact, even though contact was continuous on a finer time grid.
+    ///
+    /// Use the same support directions as the resting solve. Also catch a
+    /// ball starting at rest on the bat: near-zero relative speed within
+    /// one tick's drift at the separating speed. This only changes the
+    /// integration grid. The usual skins and casts still decide contact.
+    fn plan_drive(&self, sc: &mut [Scratch; MAX_BALLS], bodies: &mut Bodies<'_, '_>) {
+        if bodies.drive_steps <= 1 {
+            return;
+        }
+        let drift = max_f32(TOUCH_TOL, IMPACT_REPORT_SPEED * self.tick_dt);
+        for (si, set) in bodies.sets.iter_mut().enumerate() {
+            for body in 0..set.body_count() {
+                if bodies.drives.is_full() {
+                    return;
+                }
+                if set.max_surface_speed(body) <= 0.0 {
+                    continue;
+                }
+                let bounds = set.swept_bounds(body);
+                let mask = set.layer_mask(body);
+                // Classify all the balls against the same prediction,
+                // before the owner divides this body's initial kick.
+                let mut riders = [false; MAX_BALLS];
+                for (i, state) in sc.iter().enumerate() {
+                    let (Some(ball), true) = (self.slots[i], state.active) else {
+                        continue;
+                    };
+                    let pad = state.body.radius + drift;
+                    if mask & layers::layer_bit(ball.layer) == 0
+                        || !near(Some(&bounds), ball.position, ball.position, pad)
+                    {
+                        continue;
+                    }
+                    let Some(cp) = set.closest_point(body, 0.0, ball.position) else {
+                        continue;
+                    };
+                    if !cp.distance.is_finite() || cp.distance > pad || !cp.normal.is_finite() {
+                        continue;
+                    }
+                    let supported = self.last_position[i] == ball.position
+                        && self.touch[i].iter().any(|(n, state)| {
+                            *state == Support::Carried && n.dot(cp.normal) > WARM_COS
+                        });
+                    let speed =
+                        (ball.velocity - set.velocity_at(body, 0.0, cp.point)).dot(cp.normal);
+                    riders[i] = supported || speed.abs() <= IMPACT_REPORT_SPEED;
+                }
+                if !riders.contains(&true) || !set.drive_substep(body, 0.0, bodies.drive_dt) {
+                    continue;
+                }
+                bodies.drives.push((si, body));
+                for (state, riding) in sc.iter_mut().zip(riders) {
+                    if riding && state.n_sub < bodies.drive_steps {
+                        state.n_sub = bodies.drive_steps;
+                        state.h = bodies.drive_dt;
+                    }
+                }
+            }
         }
     }
 
@@ -2484,12 +2721,17 @@ impl BallSolver {
                 sc[i].t0 = 0.0;
                 sc[i].cache = Cache::Dirty;
             }
+            let drive_steps = max_substeps.min(DRIVE_STEPS);
             let mut ctx = Bodies {
                 sets: &mut *bodies,
                 moved: false,
                 solves: [0; MAX_BALLS],
                 total: 0,
+                drives: ArrayVec::new(),
+                drive_steps,
+                drive_dt: dt / drive_steps as f32,
             };
+            self.plan_drive(&mut sc, &mut ctx);
             self.run_timeline(geo, &bounds, dt, &mut sc, &mut ctx, events);
             self.body_solves = ctx.solves;
         } else {
@@ -2539,6 +2781,10 @@ impl BallSolver {
         let mut upcoming: Option<(usize, AssemblyContact)> = None;
         let mut budget =
             pair_budget + (total_substeps + 1) * (2 * u32::from(MAX_EVENTS_PER_SUBSTEP) + 4);
+        // The initial segment was applied in plan_drive, the remaining
+        // ones each consume one event, shared across all supported bodies.
+        let mut pulse = 1;
+        budget += bodies.drive_steps - 1;
         loop {
             let mut best_time = dt;
             let mut best = Next::End;
@@ -2580,11 +2826,20 @@ impl BallSolver {
                         continue;
                     };
                     if a.layer != b.layer {
+                        self.release_pair(i, j);
                         continue;
                     }
                     let vb = if sc[j].frozen { Vec3::ZERO } else { b.velocity };
                     let pb = self.position_at(&b, &sc[j], now);
                     let rsum = sc[i].body.radius + sc[j].body.radius;
+                    // Between events the difference of the two positions
+                    // is linear, so the greatest separation is at an
+                    // endpoint. Check it here at every change of velocity,
+                    // even when neither ball has a sub-step boundary.
+                    let release = rsum + TOUCH_TOL;
+                    if self.pair_held(i, j) && pa.distance_squared(pb) > release * release {
+                        self.release_pair(i, j);
+                    }
                     if let Some(t) = sphere_toi_resting(pa - pb, va - vb, rsum, best_time - now)
                         && now + t < best_time
                     {
@@ -2619,9 +2874,31 @@ impl BallSolver {
                 best = Next::Assembly(index, hit);
             }
 
+            // At equal times update the drive before collecting contacts.
+            if !bodies.drives.is_empty() && pulse < bodies.drive_steps {
+                let time = pulse as f32 * bodies.drive_dt;
+                if time <= best_time {
+                    best = Next::Drive;
+                    best_time = time;
+                }
+            }
             // Only the balls that take part in the event move to it.
             now = max_f32(now, best_time);
             match best {
+                Next::Drive => {
+                    pulse += 1;
+                    let end = if pulse == bodies.drive_steps {
+                        dt
+                    } else {
+                        pulse as f32 * bodies.drive_dt
+                    };
+                    for &(si, b) in &bodies.drives {
+                        bodies.sets[si].drive_substep(b, now, end);
+                    }
+                    // As after any other impulse, invalidate the cached
+                    // casts against the old trajectories.
+                    bodies.moved = true;
+                }
                 Next::End => {
                     complete = true;
                     break;

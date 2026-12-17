@@ -1,6 +1,6 @@
 //! REQ-FEEL-001. Independent measurements on the shipped Sky Deck.
 //! SI throughout. The first three trials place steel on layer 0, then
-//! run the complete machine. Both upper-deck drops use cabinet inputs alone.
+//! run the complete machine. The upper-deck drops use cabinet inputs alone.
 mod sky_deck_support;
 
 use pin_core::{CabinetInput, InputEvent, SimStep, TICK_NS, snapshot::BallState};
@@ -330,11 +330,21 @@ fn upper_deck_roll_off_is_a_ballistic_drop() {
     // With the Falcon below the return, some trajectories hit the
     // model before the floor. Exercise three distinct clear steel shots,
     // then two multiball games with opposite signs of Magnus deflection.
-    for period in [329, 340, 341] {
+    for period in [314, 340, 378] {
         check_returns(period, 10_000, 0, 0);
     }
-    check_returns(325, 20_000, 21, -1);
-    check_returns(325, 20_000, 26, 1);
+    check_returns(220, 20_000, 64, -1);
+    check_returns(220, 20_000, 56, 1);
+}
+
+// Keep the steel return identical through landing. Vary the upper-right
+// stroke thereafter for two signs of clear deflection and one edge hit.
+fn deck_stroke(tick: u64, delay: u64) -> u64 {
+    match tick {
+        ..12_000 => 0,
+        12_000..=13_774 => 11,
+        _ => delay,
+    }
 }
 
 fn check_returns(period: u64, end: u64, deck_delay: u64, spin_sign: i32) {
@@ -348,9 +358,7 @@ fn check_returns(period: u64, end: u64, deck_delay: u64, spin_sign: i32) {
         let mut magnus = 0;
         let mut right = period / 8 * 2;
         for tick in 1..=end {
-            // Keep the opening strokes identical in the multiball trials.
-            // After 12 s delay only the upper-deck right stroke.
-            let delay = if tick >= 12_000 { deck_delay } else { 0 };
+            let delay = deck_stroke(tick, deck_delay);
             inputs(tick, period, &frame, &mut right, delay, &mut events);
             let before = sim.ball_handles().into_iter().find_map(|h| {
                 let b = sim.ball(h)?;
@@ -470,9 +478,72 @@ fn check_returns(period: u64, end: u64, deck_delay: u64, spin_sign: i32) {
         }
         assert_eq!(magnus, spin_sign.abs(), "{period}: spinning returns");
         assert!(
-            landed >= 1 && flight.is_none(),
+            landed == 1 && flight.is_none(),
             "{period}: {landed} complete upper-deck returns"
         );
+        healthy(&sim);
+    });
+}
+
+/// With the 62 ms delay the Glo-Ball grazes the top of the folded
+/// pocket. A 2D infinite wall or a floor bounce would give a different
+/// impulse. Measure in the plane perpendicular to the wooden edge.
+#[test]
+fn spinning_drop_grazes_the_top_edge_of_the_pocket() {
+    on_big_stack(|| {
+        let mut sim = load_seeded(SEED);
+        let mut frame = *sim.snapshot();
+        let mut events = Vec::new();
+        let mut right = 54;
+        for tick in 1..=17_917 {
+            inputs(
+                tick,
+                220,
+                &frame,
+                &mut right,
+                deck_stroke(tick, 62),
+                &mut events,
+            );
+            sim.step_1ms(tick, &events, &mut frame);
+        }
+        let uv = sky_deck_support::profile_id("uv_globall");
+        let h = sim
+            .ball_handles()
+            .into_iter()
+            .find(|&h| sim.ball(h).unwrap().profile == uv)
+            .unwrap();
+        let before = sim.ball(h).unwrap();
+        inputs(17_918, 220, &frame, &mut right, 62, &mut events);
+        sim.step_1ms(17_918, &events, &mut frame);
+        let after = sim.ball(h).unwrap();
+
+        // Edge from (257,725,35) to (312,715,35) mm. The signed
+        // horizontal gap and height above the edge are orthogonal.
+        let length = 0.055_f32.hypot(0.010);
+        let across = |[x, y, _]: [f32; 3]| (0.010 * x + 0.055 * y) / length;
+        let [x, y, z] = before.position_m;
+        let offset = [x - 0.257, y - 0.725, z - 0.035];
+        let along = (0.055 * offset[0] - 0.010 * offset[1]) / length;
+        assert!((R..length - R).contains(&along));
+        let (gap, height) = (across(offset), offset[2]);
+        assert!(gap < R && height > 0. && gap.hypot(height) > R);
+        let (gy, gz) = gravity();
+        let [vx, vy, vz] = before.velocity_m_s;
+        let incoming = [vx, vy - gy * DT, vz - gz * DT];
+        let (u, w) = (across(incoming), incoming[2]);
+        // Intersect the centre ray with the radius-R cylinder about
+        // the edge. Spin alters velocity by under 0.0001 m/s this tick.
+        let a = u * u + w * w;
+        let b = gap * u + height * w;
+        let c = gap * gap + height * height - R * R;
+        let toi = c / (-b + (b * b - a * c).sqrt());
+        assert!((0.0..DT).contains(&toi));
+        let normal = |v: [f32; 3]| (across(v) * (gap + u * toi) + v[2] * (height + w * toi)) / R;
+        let closing = -normal(incoming);
+        let rebound = normal(after.velocity_m_s);
+        assert!(closing > 0.6 && (rebound / closing - 0.35).abs() < 0.005);
+        assert!(after.velocity_m_s[1] > 0. && after.velocity_m_s[2] < 0.);
+        assert!(after.position_m[2] > 0.035);
         healthy(&sim);
     });
 }
@@ -487,17 +558,17 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
         let mut frame = *sim.snapshot();
         let mut events = Vec::new();
         // Delay the right stroke when the ball first reaches the deck.
-        let mut right = 80;
-        for tick in 1..=8_455 {
-            inputs(tick, 321, &frame, &mut right, 0, &mut events);
+        let mut right = 82;
+        for tick in 1..=8_451 {
+            inputs(tick, 334, &frame, &mut right, 0, &mut events);
             sim.step_1ms(tick, &events, &mut frame);
         }
         let h = only_ball(&sim);
         let exit = sim.ball(h).unwrap();
         assert_eq!(exit.layer, 1);
         assert!((exit.position_m[2] - R - 0.065).abs() < 0.0001);
-        for tick in 8_456..=8_553 {
-            inputs(tick, 321, &frame, &mut right, 0, &mut events);
+        for tick in 8_452..=8_553 {
+            inputs(tick, 334, &frame, &mut right, 0, &mut events);
             sim.step_1ms(tick, &events, &mut frame);
             let b = sim.ball(h).unwrap();
             assert_eq!(b.layer, 0);
@@ -505,16 +576,16 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
             assert!((b.velocity_m_s[0] - exit.velocity_m_s[0]).abs() < 0.0001);
         }
         let before = sim.ball(h).unwrap();
-        inputs(8_554, 321, &frame, &mut right, 0, &mut events);
+        inputs(8_554, 334, &frame, &mut right, 0, &mut events);
         sim.step_1ms(8_554, &events, &mut frame);
         let after = sim.ball(h).unwrap();
 
-        // Finite 35 mm wood face (257,725) -> (312,640) mm.
-        let length = 0.055_f32.hypot(0.085);
-        let normal = |[x, y, _]: [f32; 3]| (0.085 * x + 0.055 * y) / length;
+        // Finite 35 mm wood face below the fold (290,674) -> (312,640) mm.
+        let length = 0.022_f32.hypot(0.034);
+        let normal = |[x, y, _]: [f32; 3]| (0.034 * x + 0.022 * y) / length;
         let gap = |[x, y, z]: [f32; 3]| {
-            let p = [x - 0.257, y - 0.725, z];
-            let along = (0.055 * p[0] - 0.085 * p[1]) / length;
+            let p = [x - 0.290, y - 0.674, z];
+            let along = (0.022 * p[0] - 0.034 * p[1]) / length;
             assert!((0.0..length).contains(&along) && (R..0.035).contains(&z));
             normal(p) - R
         };
@@ -531,5 +602,143 @@ fn early_deck_stroke_rebounds_from_the_vuk_wall_in_flight() {
             toi / DT
         );
         healthy(&sim);
+    });
+}
+
+// A hit on the underside of the glass. Both shots are sliding fast
+// enough to use the full friction impulse. Compare normal restitution,
+// the ratio of impulses and the time left to fall in the impact tick.
+fn check_glass_hit(before: BallState, after: BallState) {
+    let (gy, gz) = gravity();
+    let [u, v, w] = before.velocity_m_s;
+    let [vx, vy, vz] = after.velocity_m_s;
+    let lid = 0.122 - R;
+    let normal = w - gz * DT;
+    let toi = (lid - before.position_m[2]) / normal;
+    assert!(normal > 0.19 && (0.0..DT).contains(&toi));
+    assert!((-vz / normal - 0.45).abs() < 0.001);
+    let tangent = (vx - u).hypot(vy - v + gy * DT);
+    assert!((tangent / (normal - vz) - 0.15).abs() < 0.001);
+    assert!((after.position_m[2] - (lid + vz * (DT - toi))).abs() < 1e-5);
+}
+
+// A launched shot with substantial axial spin reaches the high end of
+// the wire in flight. The former short left rail let this ball bank over
+// the bridge even with the blade at rest. Keep every button edge identical
+// except for Action. Include both the linked upper stroke and the return.
+#[test]
+fn spinning_ramp_shot_takes_the_selected_route() {
+    use CabinetInput::{Action, Launch, LeftFlipper, RightFlipper, Start};
+    // Standard 937, seed 1 with nudging off. Add the gate selection
+    // and an upper stroke in the middle of its 12 ms hitting window.
+    let presses = [
+        (121, 221, Start),
+        (1330, 1868, Launch),
+        (3713, 4267, Launch),
+        (5767, 6469, Launch),
+        (7888, 9130, RightFlipper),
+        (11_455, 11_620, RightFlipper),
+        (11_879, 11_944, Action),
+        (12_074, 12_309, LeftFlipper),
+        (14_251, 14_344, RightFlipper),
+    ];
+    on_big_stack(move || {
+        for open in [false, true] {
+            let mut sim = load_seeded(2_243_109_707_722_953_116);
+            let upper = sim.ids().flipper("upper_right").unwrap();
+            let mut frame = *sim.snapshot();
+            let mut ball = None;
+            let mut last: Option<BallState> = None;
+            let mut entered = false;
+            let mut reached = false;
+            let mut glass_hits = 0;
+            let mut crossed = false;
+            let mut struck = false;
+            let mut returned = false;
+            for t in 1..=14_800 {
+                let edge = presses.iter().find_map(|&(a, b, k)| {
+                    ((k != Action || open) && (t == a || t == b))
+                        .then(|| InputEvent::button(t * TICK_NS, k, t == a))
+                });
+                sim.step_1ms(t, edge.as_slice(), &mut frame);
+                if t == 1000 {
+                    ball = Some(only_ball(&sim));
+                }
+                // The first trip to the upper deck goes through the
+                // centre scoop. The same steel goes up the wire later.
+                if (3413..=7413).contains(&t) {
+                    let held = sim.ball(ball.unwrap()).expect("lost in the scoop");
+                    assert_eq!(held.layer, 0);
+                    assert!((held.position_m[0] - 0.257).abs() < 1e-6);
+                    assert!((held.position_m[1] - 0.692).abs() < 1e-6);
+                } else if t == 7414 {
+                    assert_eq!(sim.ball(ball.unwrap()).unwrap().layer, 1);
+                }
+                if t < 12_075 {
+                    continue;
+                }
+                let b = sim.ball(ball.unwrap()).expect("lost the launched steel");
+                let [x, y, z] = b.position_m;
+                let [vx, vy, _] = b.velocity_m_s;
+                assert_eq!(
+                    frame
+                        .balls()
+                        .iter()
+                        .filter(|s| s.position_m == b.position_m)
+                        .count(),
+                    1
+                );
+                if let Some(prev) = last.replace(b) {
+                    let step = std::array::from_fn(|i| b.position_m[i] - prev.position_m[i]);
+                    assert!(square(step) < 0.005_f32.powi(2), "jump at {t}: {step:?}");
+                    assert!(z + R <= 0.12201, "above glass at {t}");
+                    if prev.position_m[2] > 0.108
+                        && prev.velocity_m_s[2] > 0.
+                        && b.velocity_m_s[2] < 0.
+                    {
+                        check_glass_hit(prev, b);
+                        glass_hits += 1;
+                    }
+                    if b.layer == 1 && !entered {
+                        assert!(x < 0.190 && (0.550..0.575).contains(&y) && vy > 3.);
+                        entered = true;
+                    }
+                    if entered && !returned {
+                        if !reached && y > 0.925 {
+                            assert!(vy > 2.5 && z > 0.083 && b.angular_velocity_rad_s[2] < -100.);
+                            assert_eq!(sim.switch_hits("ramp_entry"), Some(1));
+                            assert_eq!(sim.switch_hits("ramp_made"), Some(1));
+                            reached = true;
+                        }
+                        if b.layer == 0 {
+                            assert!(reached && vy < 0.);
+                            if open {
+                                assert!(
+                                    crossed && struck && x > 0.300 && (0.760..0.775).contains(&y)
+                                );
+                                assert!(z > 0.077);
+                            } else {
+                                assert!((0.160..0.190).contains(&x) && y < 0.550 && z < 0.015);
+                            }
+                            returned = true;
+                        } else if open {
+                            crossed |= reached && x > 0.250 && y > 0.915 && z > 0.078;
+                            struck |= crossed
+                                && (0.340..0.445).contains(&x)
+                                && (0.775..0.830).contains(&y)
+                                && prev.velocity_m_s[1] < -0.1
+                                && vy > 0.2
+                                && vx < -0.5
+                                && (160.0..200.0).contains(&sim.flipper_set().angle_deg(upper));
+                        } else {
+                            assert!(x < 0.205, "crossed with blade retracted at {t}: {b:?}");
+                        }
+                    }
+                }
+            }
+            assert!(returned, "no return with open={open}");
+            assert_eq!(glass_hits, 1, "open={open}");
+            healthy(&sim);
+        }
     });
 }

@@ -409,7 +409,10 @@ staging = { type = "DedicatedButton", input = "right_flipper" }
 id = "walls[8]"
 kind = "gate"
 coil = "gate"
-position = [246.0, 287.0, 0.0]
+# A raised hinge swings the flap back over the diving bell.
+position = [246.0, 287.0, 64.0]
+angle_deg = 90.0
+length = 66.0
 
 [[layer_transitions]]
 id = "diving_bell"

@@ -118,7 +118,7 @@ counters means no measured probe work. Partial timestamp rows fail validation.
 ## Reading the traces
 
 The renderer uses the Standard camera and identical precomputed snapshots
-and display commands from the 305-tick Sky Deck input sequence. At rounded
+and display commands from the 328-tick Sky Deck input sequence. At rounded
 display frequency H it samples tick `14000 + floor(1000 × frame / H)`, warms
 up for 2H frames and measures 20H frames. Wall time varies with throughput.
 Low uses half scene resolution on each axis. Medium and High use full scale.

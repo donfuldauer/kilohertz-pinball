@@ -545,6 +545,130 @@ fn backbox_mini_playfield_bat_and_ball_are_visible_with_their_own_perspective() 
 }
 
 #[test]
+fn backbox_keeps_the_projected_size_and_finish_of_a_ball() {
+    let Some(ctx) = ctx("backbox_keeps_the_projected_size_and_finish_of_a_ball") else {
+        return;
+    };
+    let view = mini_view();
+    let mut renderer = BackboxRenderer::new(
+        ctx,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &BackboxScene::default(),
+        view,
+    )
+    .unwrap();
+    let (w, h) = (320, 240);
+    let mut render = |radius_m, finish| {
+        renderer.set_profiled_balls(&[BackboxBall {
+            center: view.target,
+            radius_m,
+            finish,
+        }]);
+        renderer.render_scene_to_image(ctx, w, h).unwrap()
+    };
+    // At the optical axis a sphere subtends 2 asin(r / distance).
+    let focal = (h as f32 * 0.5) / (view.fov_y * 0.5).tan();
+    let distance = view.target[1] - view.eye[1];
+    for r in [0.00794, BALL_RADIUS_M, 0.0397] {
+        let img = render(r, BackboxFinish::Pearl);
+        let diameter = 2. * focal * r / (distance * distance - r * r).sqrt();
+        let pixels = (0..w).filter(|&x| img.pixel(x, h / 2)[3] != 0).count();
+        assert!(
+            (pixels as f32 - diameter).abs() < 1.2,
+            "{pixels} vs {diameter}"
+        );
+    }
+    let steel = render(BALL_RADIUS_M, BackboxFinish::Chrome);
+    let mut peak = 0;
+    let mut dark = 0;
+    for px in steel.pixels.chunks_exact(4).filter(|p| p[3] == 255) {
+        peak = peak.max(px[1]);
+        dark += usize::from(px[1] < 100);
+    }
+    assert!(
+        peak > 230 && dark > 12,
+        "steel peak {peak}, {dark} dark pixels"
+    );
+    let glow = |power| BackboxFinish::Fluorescent([0.02, 0.12, 1., power]);
+    let off = render(BALL_RADIUS_M, glow(0.));
+    let on = render(BALL_RADIUS_M, glow(1.));
+    let center = mean(&on, 160., 120., 1);
+    let unlit = mean(&off, 160., 120., 1);
+    assert!(center[2] > 240. && center[2] > center[0] + 120.);
+    assert!(center[2] > unlit[2] + 120.);
+    assert!(mean(&on, 166., 120., 0)[2] < center[2] - 75.);
+}
+
+#[test]
+fn tiny_moving_ball_keeps_its_area_as_it_crosses_pixels() {
+    let Some(ctx) = ctx("tiny_moving_ball_keeps_its_area_as_it_crosses_pixels") else {
+        return;
+    };
+    let view = mini_view();
+    let mut bb = BackboxRenderer::new(
+        ctx,
+        wgpu::TextureFormat::Rgba8Unorm,
+        &BackboxScene::default(),
+        view,
+    )
+    .unwrap();
+    // Uniform colour isolates coverage. A ball just over four pixels
+    // across on the small HUD grows to nearly 24 px on the largest inset.
+    bb.set_lighting(BackboxLighting::UNLIT);
+    let desc = BackglassDesc {
+        layers: vec![BackglassLayer {
+            image: solid(96, 72, [0, 0, 0, 255]),
+            lamp: None,
+        }],
+    };
+    let range = view.target[1] - view.eye[1];
+    for (w, tolerance_px) in [(96, 0.045), (280, 0.065), (420, 0.12), (512, 0.12)] {
+        let h = w * 3 / 4;
+        let f = h as f32 * 0.5 / (0.5 * view.fov_y).tan();
+        let r = f * BALL_RADIUS_M / (range * range - BALL_RADIUS_M * BALL_RADIUS_M).sqrt();
+        let area = std::f32::consts::PI * r * r;
+        let mut error = 0.;
+        for step in 0..=8 {
+            let phase = step as f32 / 8.;
+            let mut pos = view.target;
+            pos[0] += phase * range / f;
+            bb.set_balls(&[pos]);
+            let img =
+                render_backglass_with_backbox_to_image(ctx, &desc, 1, &mut bb, &[], w, h).unwrap();
+            let red = img.pixels.chunks_exact(4).map(|p| f32::from(p[0]));
+            let energy = red.clone().sum::<f32>() / (255. * BALL_COLOR[0]);
+            assert!(
+                (energy / area - 1.).abs() < 0.05,
+                "width {w}, step {step}: {energy} vs {area}"
+            );
+            assert!(red.filter(|v| (10.0..194.0).contains(v)).count() >= 5);
+            // Across this one-pixel shift the projected ellipse differs
+            // from the on-axis circle by <0.001 px. Compare 16x16 area
+            // samples at the edge, counting errors of either sign.
+            let cx = w as f32 * 0.5 + phase;
+            let cy = h as f32 * 0.5;
+            for y in (cy - r) as u32..(cy + r).ceil() as u32 {
+                for x in (cx - r) as u32..(cx + r).ceil() as u32 {
+                    let mut inside = 0;
+                    for j in 0..16 {
+                        for i in 0..16 {
+                            let dx = x as f32 + (i as f32 + 0.5) / 16. - cx;
+                            let dy = y as f32 + (j as f32 + 0.5) / 16. - cy;
+                            inside += i32::from(dx * dx + dy * dy <= r * r);
+                        }
+                    }
+                    let observed = f32::from(img.pixel(x, y)[0]) / (255. * BALL_COLOR[0]);
+                    error += (observed - inside as f32 / 256.).abs();
+                }
+            }
+        }
+        // Symmetric difference in area divided by total circumference.
+        let displacement = error / (9. * std::f32::consts::TAU * r);
+        assert!(displacement < tolerance_px, "width {w}: {displacement} px");
+    }
+}
+
+#[test]
 fn backbox_golden_reels_and_mini_playfield_composited_with_the_translite() {
     let Some(ctx) = ctx("backbox_golden_reels_and_mini_playfield_composited_with_the_translite")
     else {

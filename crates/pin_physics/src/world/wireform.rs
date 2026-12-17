@@ -285,7 +285,7 @@ impl Wireform {
         ]
     }
 
-    fn closest_on_rail(&self, p: Vec3, t0: f32, side: f32) -> ClosestPoint {
+    pub(crate) fn closest_on_rail(&self, p: Vec3, t0: f32, side: f32) -> ClosestPoint {
         let max_t = self.centerline.max_t();
         let mut t = t0;
         let (mut best_t, mut best_point, mut best_d2) = (t0, Vec3::ZERO, f32::INFINITY);
@@ -314,9 +314,19 @@ impl Wireform {
                 break;
             }
         }
-        let (x, _) = self.rail_state(t, side);
+        let (x, dx) = self.rail_state(t, side);
         let d2 = x.distance_squared(p);
-        if d2 <= best_d2 {
+        // Distance is stationary to first order near the foot. Quantized
+        // coordinates can make an unpolished iterate appear closer than
+        // the final root, skewing the contact normal at speed. Prefer a
+        // converged root when the difference is within roundoff.
+        let magnitude = |v: Vec3| max_f32(max_f32(v.x.abs(), v.y.abs()), v.z.abs());
+        let tol = 4.0 * f32::EPSILON * max_f32(magnitude(p), magnitude(x));
+        if d2 <= best_d2
+            || ((t - best_t).abs() < 0.001
+                && (x - p).dot(dx).abs() <= tol * dx.length()
+                && d2 - best_d2 <= 2.0 * tol * best_d2.sqrt())
+        {
             best_d2 = d2;
             best_t = t;
             best_point = x;

@@ -377,7 +377,7 @@ fn greybox_game(
     Vec<pin_sim::autoplay::Finding>,
 ) {
     let c = SoakConfig {
-        games: 1000,
+        games: 1000.max(game + 1),
         seed: 1,
         skill: SkillLevel::Standard,
         threads: 1,
@@ -421,7 +421,9 @@ fn greybox_game(
 /// game 76 repeats the bumper loop and game 186 wedges in the sling.
 /// The single-stroke pop and resting-leaf sensor (#499) let all three
 /// games drain. The same soak still catches game 370 coming to rest
-/// at the old upper rail. Exercise the old drive strengths separately.
+/// at the old upper rail. With finite bat recoil, game 370 drains too.
+/// Continuing the same seed stream reproduces that stop in game 2165.
+/// Exercise the old drive strengths separately.
 #[test]
 fn the_pre_fix_greybox_traps_are_caught_and_named() {
     let runs = [
@@ -429,6 +431,7 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
         (76, 330_000),
         (186, 120_000),
         (370, 120_000),
+        (2165, 120_000),
     ];
     let handles: Vec<_> = runs
         .iter()
@@ -469,7 +472,8 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 // breaks, and the game drains to game_over well before the
                 // cap with no EndlessBall and nothing naming the VUK.
                 assert_eq!(summary.end, GameEnd::GameOver, "game 6: {findings:?}");
-                assert_eq!(summary.ticks, 60_595, "game 6 end tick");
+                assert_eq!(summary.ticks, 36_255, "game 6 end tick");
+                assert!(findings.is_empty(), "game 6: {findings:?}");
                 assert!(
                     findings.iter().all(|f| f.kind != FindingKind::EndlessBall),
                     "game 6: {findings:?}"
@@ -481,19 +485,27 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                     "game 6: {findings:?}"
                 );
             }
-            76 | 186 => {
+            76 | 186 | 370 => {
                 assert_eq!(summary.end, GameEnd::GameOver, "game {g}: {findings:?}");
-                assert_eq!(summary.ticks, if g == 76 { 51_039 } else { 46_779 });
+                let expected = match g {
+                    76 => 77_410,
+                    186 => 36_391,
+                    _ => 69_137,
+                };
+                assert_eq!(summary.ticks, expected, "game {g} end tick");
                 assert!(findings.is_empty(), "game {g}: {findings:?}");
             }
-            370 => {
+            2165 => {
                 assert_eq!(summary.end, GameEnd::Stuck);
-                assert_eq!(summary.ticks, 99_241);
+                assert_eq!(summary.ticks, 52_894);
                 assert_eq!(findings.len(), 1, "{findings:?}");
                 let f = &findings[0];
                 assert_eq!(f.kind, FindingKind::StuckBall);
-                assert!(f.detail.contains("within one ball diameter (27 mm)"));
-                assert_eq!(f.subject, "walls[0] @ (252, 1039, 14) mm");
+                assert_eq!(f.tick, summary.ticks);
+                assert!(f.detail.contains(
+                    "within one ball diameter (27 mm) of (245, 1039, 14) mm for 10001 ms"
+                ));
+                assert_eq!(f.subject, "walls[0] @ (219, 1038, 14) mm");
             }
             _ => unreachable!(),
         }
@@ -520,14 +532,24 @@ fn legacy_drives_reproduce_the_endless_bumper_loop() {
         manifest = manifest.replace(&key, &format!("{key}\n{setting}"));
     }
     std::fs::write(path, manifest).unwrap();
-    let (summary, findings) = on_sim_thread(move || greybox_game(&dir, 76, 330_000));
+    let (summary, findings) = on_sim_thread(move || {
+        let (previous, findings) = greybox_game(&dir, 76, 330_000);
+        assert_eq!(previous.end, GameEnd::GameOver);
+        assert_eq!(previous.ticks, 198_598);
+        assert!(findings.is_empty(), "{findings:?}");
+        greybox_game(&dir, 221, 330_000)
+    });
     assert_eq!(summary.end, GameEnd::MaxTicks);
+    assert_eq!(summary.ticks, 330_000);
+    assert_eq!(findings.len(), 1, "{findings:?}");
     let loops: Vec<_> = findings
         .iter()
         .filter(|f| f.kind == FindingKind::EndlessBall)
         .collect();
     assert_eq!(loops.len(), 1, "{findings:?}");
+    assert_eq!(loops[0].tick, 317_048);
     assert!(loops[0].detail.contains("longer than the 300000 ms limit"));
+    assert!(loops[0].detail.contains("bumper_1_ring x692"));
     assert_eq!(loops[0].subject, "bumper_1_ring");
 }
 

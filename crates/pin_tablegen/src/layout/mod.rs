@@ -1744,20 +1744,23 @@ mod art_tests {
     /// recorded from origin/main 18d6ef8 before #109 changed the writer.
     /// Recomputed for the layouts at 2694c433 with authored finishes
     /// (DECISIONS.md, "Common part finishes") and Sky Deck's falcon_hit.
-    /// The collider-only GLBs match 2694c433 on all four tables.
+    /// The unmodified generator at 166b04d39dff reproduced the prior
+    /// digests. For the new hanging gates it generated the GLB with
+    /// the bracket at deck level and the manifest with the pivot at
+    /// 64 mm. Both runs used the new guide layouts.
     const PRE_ART_DIGESTS: [(&str, &str, &str); 4] = [
         // #118 KP-037: re-recorded for the Apex Circuit v2 sources (fix
         // round 2: the closed top, the right-orbit gate and its coil; CI
         // fix: lamp colours, `gi_top_left` and the sling plastics moved).
         (
             "apex_circuit",
-            "9ce008d1bee2bdb3548d4f033e74bc556416d8635f50e65c970de0ebf52868f6",
-            "6fe520170de8ce8100af97144ee2a2cbab705571627e57295e24bfd59712cfa1",
+            "b283875f4c3ecdefa2bda2e0a1dc62867b1a7522f2b5d5235e0ab9c6338bd5d6",
+            "ba5a82d0b2867e9b1f1a7aca76edd9543b957aefd7a63467fee4934c05abccd4",
         ),
         (
             "sky_deck",
-            "e9afe94cdb99763ac18c680e5276021f678a132408a0f7eb3408c0bdf6fb68fc",
-            "012751052c7765bbce30868ba9f1b2797ac8c2e49f8bd8745dbd410c7c5ba1cd",
+            "25ca7894e393cc84ea2d27ff045c1ddf3007fe51e66ace361916af982488932e",
+            "f65e38452174b90481113043a73027845cc78f18a5b60e7452ffcc3a0da811fe",
         ),
         (
             "greybox",
@@ -1766,8 +1769,8 @@ mod art_tests {
         ),
         (
             "feature_lab",
-            "4e41d4520165139aaca06a1723b1adaf9b53d07f918408e7af9a7e21c34ce493",
-            "95eda848aaca3eff794a101539843396134a55e597fe18d73e316117c2af8517",
+            "b9a38187f9600fb57ca944c82c683cc77991c3d324649953140b710a9f1a0328",
+            "32ffa78b14b2e2278580eb0249f0103cb56b162c9f11b4a3e92600509005fad6",
         ),
     ];
 

@@ -402,6 +402,101 @@ fn simultaneous_deck_and_orbit_returns_clear_the_right_guards() {
     });
 }
 
+/// Seed 1, Novice 901 at tick 90630. Both balls are airborne after the
+/// deck drop. The leading ball glanced off the wing and held the other
+/// against the return guide at (401, 688) and (425, 700) mm.
+#[test]
+fn paired_deck_drops_clear_the_wing_and_return_guide() {
+    on_big_stack(|| {
+        for (rear, front) in [
+            ("standard_steel", "uv_globall"),
+            ("uv_globall", "standard_steel"),
+        ] {
+            for dx in [-0.001, 0.0, 0.001] {
+                for dy in [-0.001, 0.0, 0.001] {
+                    let mut s = load();
+                    let trailing = launch_with_spin(
+                        &mut s,
+                        rear,
+                        [0.40826342 + dx, 0.7275928 + dy, 0.037699282],
+                        [0.20095728, -0.51159704, -0.88697267],
+                        [30.410347, 14.885724, 4.446938],
+                    );
+                    let leading = launch_with_spin(
+                        &mut s,
+                        front,
+                        [0.3900077, 0.7061299, 0.018860945],
+                        [0.07241204, -0.4267622, -0.2288136],
+                        [26.342747, 5.364216, -1.6111798],
+                    );
+                    assert_pass_before(&mut s, [trailing, leading], 2500);
+                }
+            }
+        }
+    });
+}
+
+/// Standard 451, seed 1 at tick 21760. The steel has just bounced on the
+/// playfield and the Glo-Ball is still falling. The straight deflector
+/// let one settle on the return tip and hold the other at the shooter wall.
+#[test]
+fn following_drop_clears_the_shooter_divider() {
+    on_big_stack(|| {
+        for (front, rear) in [
+            ("standard_steel", "uv_globall"),
+            ("uv_globall", "standard_steel"),
+        ] {
+            for dx in [-0.001, 0.0, 0.001] {
+                for dv in [-0.030, 0.0, 0.030] {
+                    let mut s = load();
+                    let leading = launch_with_spin(
+                        &mut s,
+                        front,
+                        [0.40346295, 0.7326654, 0.014685893],
+                        [0.1471408, -0.3357236, 0.24253213],
+                        [24.539371, 10.899318, 25.585764],
+                    );
+                    let trailing = launch_with_spin(
+                        &mut s,
+                        rear,
+                        [0.40128243 + dx, 0.76347834, 0.07645037],
+                        [0.20498186 + dv, -0.31574547, -0.19474965],
+                        [21.756496, 15.531328, -20.73116],
+                    );
+                    assert_pass_before(&mut s, [leading, trailing], 2500);
+                }
+            }
+        }
+    });
+}
+
+/// Standard 224, seed 1 at tick 224820. With the return starting just
+/// below the wing, the lighter ball on the bevel held the heavier one
+/// against the moving wing. Start before either ball touches down.
+#[test]
+fn leading_ball_cannot_prop_up_a_second_drop_on_the_wing() {
+    on_big_stack(|| {
+        for (dx, dy) in [(0., 0.), (0.001, -0.001), (-0.001, 0.001)] {
+            let mut s = load();
+            let steel = launch_with_spin(
+                &mut s,
+                "standard_steel",
+                [0.39028877 + dx, 0.75090355 + dy, 0.0695068],
+                [0.19907191, -0.46407092, -0.4138297],
+                [30.922424, 14.792099, -4.231259],
+            );
+            let glo = launch_with_spin(
+                &mut s,
+                "uv_globall",
+                [0.39844775, 0.7197791, 0.026086139],
+                [0.11440303, -0.5390989, -1.0063075],
+                [31.514278, 8.441225, 8.521072],
+            );
+            assert_both_pass_the_sling(&mut s, [steel, glo]);
+        }
+    });
+}
+
 /// Standard 885 at tick 43200. A falling Glo-Ball strikes rolling steel
 /// before the guard. They wedged on the guide tip and the opposing bevel
 /// at (409.2, 544.9) and (436.2, 545.4) mm with both velocities zero.
@@ -833,6 +928,237 @@ fn landing_material_faces_meet_the_bridge_at_collision_height() {
     }
 }
 
+const RETURN_PAIRS: [(&str, &str); 4] = [
+    ("standard_steel", "uv_globall"),
+    ("uv_globall", "standard_steel"),
+    ("standard_steel", "standard_steel"),
+    ("uv_globall", "uv_globall"),
+];
+
+/// Novice 177, seed 1 at tick 72100. Steel caught up to the slower
+/// Glo-Ball on the back of the VUK. The pair formed an arch between
+/// the wood and the moving wing. Test both orders and equal masses.
+#[test]
+fn descending_pair_files_past_the_scoop_and_wing() {
+    on_big_stack(|| {
+        for (rear, front) in RETURN_PAIRS {
+            for dx in [0., -0.004, 0.004] {
+                let mut s = load();
+                let trailing = launch_with_spin(
+                    &mut s,
+                    rear,
+                    [0.33922687 + dx, 0.7992789, 0.0135],
+                    [0.033467475, -0.4317772, 0.],
+                    [31.983494, 2.479072, 0.],
+                );
+                let leading = launch_with_spin(
+                    &mut s,
+                    front,
+                    [0.34981412, 0.73307496, 0.0135],
+                    [-0.17872502, -0.035516288, -1.5521984e-10],
+                    [12.086902, -10.768202, 7.5459967],
+                );
+                let mut cleared = [false; 2];
+                for _ in 0..1500 {
+                    s.advance(1);
+                    for (i, h) in [trailing, leading].into_iter().enumerate() {
+                        if !cleared[i] {
+                            let [x, y, _] = s.ball(h).unwrap().position_m;
+                            if y < 0.580 {
+                                assert!((0.270..0.430).contains(&x), "wrong lane {x}");
+                                cleared[i] = true;
+                            }
+                        }
+                    }
+                    if cleared == [true; 2] {
+                        break;
+                    }
+                }
+                assert_eq!(cleared, [true; 2], "{rear} behind {front}, dx={dx}");
+                healthy(&s);
+            }
+        }
+    });
+}
+
+#[derive(Clone, Copy)]
+enum Exit {
+    Inlane,
+    Playfield,
+}
+
+// Keep both balls in play through the throat. Track the two exits
+// independently, before either ball can hit the bat or drain.
+#[track_caller]
+fn check_left_return(s: &mut Simulation, balls: [pin_sim::BallHandle; 2], second: Exit) {
+    let mut exited = [false; 2];
+    for _ in 0..1500 {
+        s.advance(1);
+        for (i, route) in [Exit::Inlane, second].into_iter().enumerate() {
+            if exited[i] {
+                continue;
+            }
+            let [x, y, _] = s.ball(balls[i]).unwrap().position_m;
+            if y < 0.240 || x > 0.150 {
+                match route {
+                    Exit::Inlane => assert!(y < 0.240 && (0.096..0.114).contains(&x), "{x}, {y}"),
+                    Exit::Playfield => assert!(x > 0.150 && y > 0.240, "{x}, {y}"),
+                }
+                exited[i] = true;
+                assert!(s.remove_ball(balls[i]));
+            }
+        }
+        if exited == [true; 2] {
+            healthy(s);
+            return;
+        }
+    }
+    panic!("left sling held a return: {:?}", balls.map(|h| s.ball(h)));
+}
+
+/// Static equilibrium found by perturbing return 416. Both balls are
+/// supported by the floor. The lighter one also bears on the steel tip
+/// and the other on the wooden divider. Test that a real nudge breaks
+/// the arch without a timer, a scripted eject or a tilt.
+#[test]
+fn digital_nudges_release_a_pair_balanced_at_the_sling() {
+    use pin_core::{CabinetAxis, InputEvent, SimStep, TICK_NS};
+    use pin_input::{DIGITAL_NUDGE_MS, DIGITAL_NUDGE_STRENGTH};
+
+    on_big_stack(|| {
+        let mut s = load();
+        let initial = [
+            ("uv_globall", [0.061015416, 0.35734057, 0.0135]),
+            ("standard_steel", [0.044946715, 0.37903842, 0.0135]),
+        ];
+        let pair = initial.map(|(profile, pos)| s.spawn_ball(profile, pos, [0.; 3]).unwrap());
+        s.advance(1_000);
+        for (h, (_, pos)) in pair.into_iter().zip(initial) {
+            let p = s.ball(h).unwrap().position_m;
+            assert!(
+                p.into_iter()
+                    .zip(pos)
+                    .all(|(x, x0)| (x - x0).abs() < 0.0001),
+                "{p:?}"
+            );
+        }
+        let mut pending = pair.to_vec();
+        let mut snap = Default::default();
+        for ms in 0..2_000 {
+            let edge = match ms % 250 {
+                0 => Some(-DIGITAL_NUDGE_STRENGTH),
+                DIGITAL_NUDGE_MS => Some(0.),
+                _ => None,
+            };
+            let time = s.tick() * TICK_NS;
+            let input = edge
+                .filter(|_| ms < 750)
+                .map(|value| InputEvent::axis(time, CabinetAxis::NudgeX, value));
+            s.step_1ms(s.tick() + 1, input.as_slice(), &mut snap);
+            assert!(!s.mech_set().tilt_closed());
+            pending.retain(|&h| {
+                let [x, y, _] = s.ball(h).unwrap().position_m;
+                if y < 0.24 || x > 0.15 {
+                    assert!(s.remove_ball(h));
+                    return false;
+                }
+                true
+            });
+        }
+        assert!(
+            pending.is_empty(),
+            "still held after three taps: {pending:?}"
+        );
+        healthy(&s);
+    });
+}
+
+/// Expert 416, seed 1 at tick 55970. Two slowly descending balls held
+/// each other on the end of the left guard and the opposite divider.
+/// Either ball alone could pass. Keep the recorded approach and vary
+/// both the offset and which profile leads.
+#[test]
+fn following_balls_clear_the_left_sling_together() {
+    on_big_stack(|| {
+        let mut s = load();
+        for (lead, trail) in RETURN_PAIRS {
+            for dx in [0., -0.004, 0.004] {
+                let a = launch_with_spin(
+                    &mut s,
+                    lead,
+                    [0.058632676 + dx, 0.3594914, 0.0135],
+                    [0.04336069, -0.14720742, 0.],
+                    [10.904254, 3.2119029, -0.13332188],
+                );
+                let b = launch_with_spin(
+                    &mut s,
+                    trail,
+                    [0.054764673 + dx, 0.3883406, 0.0135],
+                    [0.034040883, -0.18790925, 1.0671375e-10],
+                    [13.919203, 2.5215468, 6.619195],
+                );
+                check_left_return(&mut s, [a, b], Exit::Inlane);
+            }
+        }
+    });
+}
+
+/// Expert 861, seed 1 at tick 88700. A wider bend passed the two
+/// following balls but caught these arrivals side by side. The inside
+/// ball should reach the bat while its neighbour clears the sling.
+#[test]
+fn side_by_side_returns_split_at_the_left_sling() {
+    on_big_stack(|| {
+        let mut s = load();
+        for (left, right) in RETURN_PAIRS {
+            for dx in [0., -0.001, 0.001] {
+                let a = launch_with_spin(
+                    &mut s,
+                    left,
+                    [0.044842664, 0.3843194, 0.0135],
+                    [0.007754638, -0.19821084, 0.],
+                    [14.682283, 0.5744176, 0.86109084],
+                );
+                let b = launch_with_spin(
+                    &mut s,
+                    right,
+                    [0.08037581 + dx, 0.38339198, 0.0135],
+                    [-0.22461565, -0.46235552, 8.246026e-11],
+                    [34.248558, -16.638197, -9.466922],
+                );
+                check_left_return(&mut s, [a, b], Exit::Playfield);
+            }
+        }
+    });
+}
+
+/// Expert 508, seed 1 at tick 152500. The steel ball came down across
+/// the shoulder and held the lighter one against the divider at y=378 mm.
+/// A single guide has to pass these two approaches as well as Expert 861.
+#[test]
+fn crossing_return_glances_off_the_left_guide() {
+    on_big_stack(|| {
+        let mut s = load();
+        for (left, right) in RETURN_PAIRS {
+            let a = launch_with_spin(
+                &mut s,
+                left,
+                [0.051345125, 0.4035603, 0.0135],
+                [0.026733126, -0.09524126, 1.9402568e-10],
+                [7.0549088, 1.9802316, -3.3566635],
+            );
+            let b = launch_with_spin(
+                &mut s,
+                right,
+                [0.10416637, 0.4142272, 0.0135],
+                [-0.23461121, -0.30893487, 0.],
+                [22.884064, -17.378609, -10.663335],
+            );
+            check_left_return(&mut s, [a, b], Exit::Playfield);
+        }
+    });
+}
+
 /// Novice 658. The Glo-Ball banked off the left divider, rolled back
 /// uphill, then balanced over the end of the sling guard for 10 seconds.
 /// Keep both the recorded bank and slow approach. The latter also probes
@@ -906,4 +1232,62 @@ fn assert_left_inlane_return(s: &mut Simulation, h: pin_sim::BallHandle) {
         }
     }
     panic!("failed to clear the sling: {initial:?} -> {:?}", s.ball(h));
+}
+
+// Expert game 49, seed 1, t=274851 in the high-backstop trial. The
+// rebound reaches 107.8 mm above the playfield. The side sheet alone
+// let it clear the wire and enter the sling lane at y=756 mm. Repeat
+// from the recorded state and its mirror to isolate both return rails.
+#[test]
+fn lofted_rollback_stays_between_the_wire_sides() {
+    on_big_stack(|| {
+        let mut sim = load();
+        let layer = guide_layer("ramp_return_left");
+        for side in [-1., 1.] {
+            for dx in [-0.001, 0., 0.001] {
+                for dv in [-0.060, 0., 0.060] {
+                    for down in [-0.3, 0., 0.3] {
+                        for lift in [-0.085, 0., 0.085] {
+                            let p = [0.175 + side * (0.00029263 + dx), 0.9861959, 0.09582322];
+                            let v = [
+                                side * (-0.16176172 + dv),
+                                -1.6018283 + down,
+                                0.48858857 + lift,
+                            ];
+                            let h = sim
+                                .spawn_ball_on_layer("standard_steel", layer, p, v)
+                                .unwrap();
+                            let mut b = sim.ball(h).unwrap();
+                            b.angular_velocity_rad_s = [-36.19175, 0., -11.982349 * side];
+                            assert!(sim.set_ball_state(h, &b));
+                            for _ in 0..3000 {
+                                sim.advance(1);
+                                let next = sim.ball(h).expect("lost on the wire");
+                                let [x, y, z] = next.position_m;
+                                assert!(z < 0.1086, "through glass: {p:?} {v:?} {next:?}");
+                                if (0.560..0.905).contains(&y) {
+                                    assert!(
+                                        (0.1555..0.1945).contains(&x),
+                                        "over the side: {p:?} {v:?} {next:?}"
+                                    );
+                                }
+                                b = next;
+                                if b.layer == 0 {
+                                    break;
+                                }
+                            }
+                            assert!(
+                                b.layer == 0
+                                    && b.position_m[1] < 0.560
+                                    && (0.154..0.196).contains(&b.position_m[0]),
+                                "missed the mouth: {p:?} {v:?} {b:?}"
+                            );
+                            assert!(sim.remove_ball(h));
+                        }
+                    }
+                }
+            }
+        }
+        healthy(&sim);
+    });
 }

@@ -293,11 +293,18 @@ pub(super) fn finish(m: &VisualMesh, g: &CabinetGeometry) -> Option<VisualMesh> 
         "shaft" => {
             corner.steel(&mut out);
             out.double_sided = true;
-            let mut base = m.material.base_color;
-            for c in &mut base[..3] {
-                *c = *c * 0.09 + 0.025;
+            // The steel form may be powder coated, painted, brushed or
+            // plated. Use the actual finish and tint of the GLB. Treating
+            // dark paint as bare metal also tints away its reflections.
+            if m.material.metallic < 0.5 {
+                out.material.clearcoat = 0.50;
+                out.material.clearcoat_roughness = 0.34;
             }
-            (base, 0.74, 0.31)
+            (
+                m.material.base_color,
+                m.material.metallic,
+                m.material.roughness,
+            )
         }
         "bracket" => {
             corner.bolts(&mut out);

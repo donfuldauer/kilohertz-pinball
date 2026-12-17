@@ -245,9 +245,9 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
         // Sample a continuous emitter inside the trim and the toe light
         // under the pilaster. Keep the diffuser itself out of the hot spot.
         block(glass, [x, wall - 0.173, 0.110], [0.116, 0.023, 0.013]);
-        for (z, power) in [(0.11, 0.036), (0.65, 0.074), (0.88, 0.082), (1.11, 0.074)] {
+        for (z, power) in [(0.11, 0.062), (0.65, 0.31), (0.88, 0.36), (1.11, 0.31)] {
             room.lamps
-                .push(PointLight::new([x, wall - 0.405, z], color, power, 1.45));
+                .push(PointLight::new([x, wall - 0.465, z], color, power, 1.66));
         }
         // Alternating recessed acoustic battens behind the lamp.
         for i in 0..16 {
@@ -274,8 +274,8 @@ fn fixtures(cx: f32, wall: f32) -> Joinery {
             room.lamps.push(PointLight::new(
                 [lx - side * 0.078, wall - dy, 0.235],
                 [1., 0.64, 0.36],
-                0.038,
-                0.77,
+                0.12,
+                0.85,
             ));
         }
         cushion(
@@ -433,20 +433,8 @@ pub(super) fn furnish(
         (f.leather, [0.018, 0.030, 0.042, 1.], 0.56, 0., [0.; 3]),
         (f.dark, [0.012, 0.016, 0.022, 1.], 0.65, 0., [0.; 3]),
         (f.brass, [0.26, 0.148, 0.065, 1.], 0.45, 0.82, [0.; 3]),
-        (
-            f.amber,
-            [0.15, 0.04, 0.02, 1.],
-            0.5,
-            0.,
-            [0.43, 0.20, 0.061],
-        ),
-        (
-            f.cyan,
-            [0.014, 0.045, 0.14, 1.],
-            0.5,
-            0.,
-            [0.076, 0.22, 0.362],
-        ),
+        (f.amber, [0.15, 0.04, 0.02, 1.], 0.5, 0., [1.9, 0.78, 0.24]),
+        (f.cyan, [0.014, 0.045, 0.14, 1.], 0.5, 0., [0.31, 0.82, 1.6]),
     ] {
         draws.push(DrawItem {
             mesh: pbr.upload_mesh(&mesh)?,

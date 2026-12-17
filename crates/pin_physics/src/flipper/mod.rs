@@ -47,7 +47,10 @@
 //!   build-up, fast collapse). A linear approximation to solenoid pull
 //!   scales the torque by the insertion of the plunger, from 22% of
 //!   peak at full extension to full force at the end stop. The return
-//!   spring always pushes toward rest.
+//!   spring always pushes toward rest. With a carried ball, the solver
+//!   divides the drive into short intervals and updates the coil lag,
+//!   plunger insertion and EOS target at each interval. The cabinet
+//!   receives the switch state at the usual end of the tick.
 //! * **Stops.** Rest and end angle are rigid one-sided stops. A bat that
 //!   reaches a stop leaves it with `stop_restitution` times its arrival
 //!   speed; pushed against a stop it is immovable in that direction.
@@ -56,7 +59,8 @@
 //!   with `u₀` = [`FlipperTuning::rubber_loss_speed_m_s`] (the seam's
 //!   `MovingBodies::restitution` hook). Friction comes from the material-pair
 //!   table (the bat is [`Material::Rubber`]). The bat reports its true
-//!   one-sided inverse mass.
+//!   one-sided inverse mass. Between stops the ball and bat exchange a
+//!   joint normal and friction impulse including off-axis recoil.
 //! * **Zipper.** The pivot slides along `zipper_slide_axis_mm` (direction
 //!   and extent) at `zipper_slide_speed_mm_s`; the slide is motor-driven
 //!   (the ball cannot push it back).
@@ -70,7 +74,7 @@ pub use shape::{
     BatMotion, BatPoint, BatShape, STOP_ANGLE_TOLERANCE, StraightCapsule, world_closest_point,
 };
 
-use crate::ball::{BodyCast, BodyPoint, MovingBodies};
+use crate::ball::{BodyCast, BodyPoint, FreeAxis, MovingBodies};
 use crate::flipper_banana::{BananaError, CurvedBanana};
 use crate::quat_ops;
 use crate::world::layers;
@@ -316,6 +320,12 @@ struct Flipper {
     drive_work: f64,
 
     // Prediction of the current tick.
+    /// State before the initial drive impulse, in case the solver
+    /// replaces it with a sequence of shorter intervals.
+    start_work: f64,
+    start_coil: f32,
+    /// Time of the next drive impulse, or the tick end.
+    drive_end: f32,
     /// Net drive torque of this tick (coil × pull − spring), in travel direction.
     drive: f32,
     /// Its angular acceleration, `drive / inertia`.
@@ -448,10 +458,10 @@ impl Flipper {
         }
     }
 
-    fn begin(&mut self, dt: f32, tuning: &FlipperTuning) {
+    fn torque(&mut self, dt: f32, q: f32, tuning: &FlipperTuning) {
         let target = if !self.energised() {
             0.0
-        } else if self.eos_closed {
+        } else if eos_is_closed(q, self.eos_travel) {
             self.power_torque
         } else {
             self.hold_torque
@@ -475,26 +485,21 @@ impl Flipper {
         // near the end of the stroke. Normalize by the swept angle so
         // the peak power torque remains the table's specified limit.
         let pull = if self.travel > 0.0 {
-            REST_PULL + 0.78 * (self.q / self.travel).clamp(0.0, 1.0)
+            REST_PULL + 0.78 * (q / self.travel).clamp(0.0, 1.0)
         } else {
             1.0
         };
         self.drive = self.coil_torque * pull - self.spring_torque;
         self.accel = self.drive / self.inertia;
-        // The drive acts as one angular impulse at the start of the tick
-        // (semi-implicit Euler), so that a ball resting on the bat feels the
-        // whole tick's push in one contact solve. Its work is the kinetic
-        // energy that impulse adds.
-        let kicked = self.omega + self.accel * dt;
-        self.start_segment(0.0, self.q, kicked, dt);
-        // A bat pressed on its stop takes the impulse without moving: the
-        // stop does no work and neither does the drive.
-        if self.seg_w != 0.0 || self.omega != 0.0 {
-            self.drive_work += 0.5
-                * f64::from(self.inertia)
-                * (f64::from(kicked) * f64::from(kicked)
-                    - f64::from(self.omega) * f64::from(self.omega));
-        }
+    }
+
+    fn begin(&mut self, dt: f32, tuning: &FlipperTuning) {
+        self.start_coil = self.coil_torque;
+        self.torque(dt, self.q, tuning);
+        // Predict one semi-implicit Euler step. A carried ball may
+        // instead need several shorter ones on the impact timeline.
+        self.start_work = self.drive_work;
+        self.kick(0.0, dt, self.q, self.omega);
 
         let goal = if self.zipper_closed {
             self.slide_extent
@@ -504,6 +509,19 @@ impl Flipper {
         let step = self.slide_speed * dt;
         let move_by = (goal - self.slide).clamp(-step, step);
         self.slide_v = move_by / dt;
+    }
+
+    fn kick(&mut self, time: f32, end: f32, q: f32, before: f32) {
+        self.drive_end = end;
+        let kicked = before + self.accel * (end - time);
+        self.start_segment(time, q, kicked, end);
+        // Count only the work of the drive. Pressing against a stop
+        // without moving does no work.
+        if self.seg_w != 0.0 || before != 0.0 {
+            self.drive_work += 0.5
+                * f64::from(self.inertia)
+                * (f64::from(kicked) * f64::from(kicked) - f64::from(before) * f64::from(before));
+        }
     }
 
     fn end(&mut self, dt: f32) {
@@ -740,6 +758,9 @@ impl Flipper {
             slide: 0.0,
             eos_closed: eos_is_closed(0.0, eos_travel),
             drive_work: 0.0,
+            start_work: 0.0,
+            start_coil: 0.0,
+            drive_end: 0.0,
             drive: 0.0,
             accel: 0.0,
             seg_t: 0.0,
@@ -1036,9 +1057,9 @@ impl FlipperSet {
     }
 
     /// Work coil and spring have done on the bat since construction, joules.
-    /// The drive acts as one angular impulse `τ·dt` per tick; its work is
-    /// the kinetic energy that impulse adds, `τ·dt·(ω_before + ω_after)/2`
-    /// (negative while the drive brakes the bat; at most `τ·Δθ` in a tick
+    /// Each angular drive impulse `τ·h` does work equal to the kinetic
+    /// energy it adds, `τ·h·(ω_before + ω_after)/2`, summed across the
+    /// drive intervals (negative while braking, at most `τ·Δθ` in a step
     /// without ball contact). Nothing is counted while the drive only
     /// presses the bat on a stop, including the tick in which a ball knocks
     /// a held bat off it (that tick's hold impulse is left out, so the sum
@@ -1164,6 +1185,50 @@ impl MovingBodies for FlipperSet {
         arm * arm / f.inertia
     }
 
+    fn free_axis_at(&self, body: usize, time: f32, point: Vec3) -> Option<FreeAxis> {
+        let f = &self.flippers[body];
+        if f.phase != Phase::Free {
+            return None;
+        }
+        let pivot = f.base + f.slide_dir * (f.slide + f.slide_v * time);
+        let q = f.q_at(time);
+        Some(FreeAxis::bounded(
+            f.axis.cross(point - pivot) * f.sign,
+            f.inertia,
+            f.seg_w,
+            (
+                q - STOP_ANGLE_TOLERANCE,
+                f.travel - q - STOP_ANGLE_TOLERANCE,
+            ),
+            f.drive_end - time,
+        ))
+    }
+
+    fn drive_substep(&mut self, body: usize, time: f32, end: f32) -> bool {
+        let f = &mut self.flippers[body];
+        if time == 0.0 {
+            if f.seg_w == 0.0 || f.accel == 0.0 {
+                return false;
+            }
+            // Replace the original drive, including its recorded work.
+            f.drive_work = f.start_work;
+            f.coil_torque = f.start_coil;
+            f.torque(end - time, f.q, &self.tuning);
+            f.kick(time, end, f.q, f.omega);
+        } else {
+            let q = f.q_at(time);
+            f.torque(end - time, q, &self.tuning);
+            if f.phase == Phase::Free {
+                f.kick(time, end, q, f.w_at(time));
+            } else {
+                // The stop keeps the arrival momentum for end_tick's
+                // bounce. The coil still follows its changing target.
+                f.drive_end = end;
+            }
+        }
+        true
+    }
+
     /// The rubber's restitution: `rubber_restitution`, reduced with the
     /// approach speed by `rubber_damping`
     /// ([`FlipperTuning::rubber_loss_speed_m_s`]). Replaces the pair table's
@@ -1187,8 +1252,8 @@ impl MovingBodies for FlipperSet {
     }
 
     fn apply_impulse(&mut self, body: usize, time: f32, point: Vec3, impulse: Vec3) {
-        let dt = self.dt;
         let f = &mut self.flippers[body];
+        let dt = f.drive_end;
         let delta = f.arm(time, point, impulse) / f.inertia;
         if delta == 0.0 || !delta.is_finite() {
             return;
@@ -1700,6 +1765,44 @@ mod tests {
         let probe = m.to_world(time, Vec3::new(along, 0.05, 0.01));
         let cp = s.closest_point(0, time, probe).unwrap();
         (cp.point, cp.normal)
+    }
+
+    #[test]
+    fn free_axis_matches_recoil_in_both_directions_and_disengages_at_stops() {
+        for sign in [-1.0, 1.0] {
+            let mut cfg = config();
+            cfg.sweep_angle_deg *= sign;
+            let mut set = FlipperSet::new(&[cfg]).unwrap();
+            set.begin_tick(DT);
+            let (p, _) = on_top(&set, 0.0, 0.04);
+            assert!(set.free_axis_at(0, 0.0, p).is_none());
+            set.end_tick(DT);
+            set.set_energised(ID, true);
+            for _ in 0..16 {
+                set.advance(DT);
+            }
+            let time = 0.5 * DT;
+            set.begin_tick(DT);
+            let (p, n) = on_top(&set, time, 0.04);
+            let axis = set.free_axis_at(0, time, p).unwrap();
+            let before = set.velocity_at(0, time, p);
+            for direction in [n, -n] {
+                let mut trial = set.clone();
+                let push = direction * 0.01;
+                let delta = axis.direction.dot(push) / axis.inertia;
+                assert!(delta > axis.free_range.0 && delta < axis.free_range.1);
+                trial.apply_impulse(0, time, p, push);
+                let recoil = trial.velocity_at(0, time, p) - before;
+                assert!((recoil - axis.direction * delta).length() < 1.0e-6);
+            }
+            set.end_tick(DT);
+            for _ in 0..120 {
+                set.advance(DT);
+            }
+            set.begin_tick(DT);
+            let (p, _) = on_top(&set, 0.0, 0.04);
+            assert!(set.free_axis_at(0, 0.0, p).is_none());
+        }
     }
 
     #[test]

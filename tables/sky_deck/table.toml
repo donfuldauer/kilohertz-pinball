@@ -339,6 +339,22 @@ kind = "guide"
 layer = 1
 points = [[194.5, 530.0, -12.0], [194.5, 555.0, -12.0], [194.5, 580.0, -9.8], [194.5, 605.0, -7.1], [194.5, 630.0, -3.8], [194.5, 655.0, -0.2], [194.5, 680.0, 4.2], [194.5, 705.0, 9.6], [194.5, 730.0, 15.5], [194.5, 755.0, 22.7], [194.5, 780.0, 30.0], [194.5, 805.0, 36.8], [194.5, 830.0, 43.6], [194.5, 855.0, 50.7], [194.5, 880.0, 56.8], [194.5, 905.0, 60.4]]
 
+# A high, spinning rollback can skim the glass and clear the tops of the
+# side sheets. Fit a 2.5 mm return rail above each, following the same bend.
+# The largest opening below either rail is about 24 mm. The deck
+# below the wire stays open to the main playfield.
+[[splines]]
+id = "ramp_return_left"
+kind = "guide"
+layer = 1
+points = [[155.5, 630.0, 49.5], [157.5, 655.0, 55.5], [157.5, 680.0, 61.5], [155.5, 705.0, 67.5], [155.5, 730.0, 74.5], [155.5, 755.0, 81.5], [155.5, 780.0, 88.5], [155.5, 805.0, 93.5], [155.5, 830.0, 97.5], [155.5, 855.0, 100.5], [155.5, 880.0, 102.5], [155.5, 905.0, 104.5]]
+
+[[splines]]
+id = "ramp_return_right"
+kind = "guide"
+layer = 1
+points = [[194.5, 630.0, 49.5], [194.5, 655.0, 55.5], [194.5, 680.0, 61.5], [194.5, 705.0, 67.5], [194.5, 730.0, 74.5], [194.5, 755.0, 81.5], [194.5, 780.0, 88.5], [194.5, 805.0, 93.5], [194.5, 830.0, 97.5], [194.5, 855.0, 100.5], [194.5, 880.0, 102.5], [194.5, 905.0, 104.5]]
+
 # Landing rails (layer 1, on the landing surface at z 65). Left side and
 # top closed; the right side opens onto the Sky Bridge above y 930. #279
 # (Gate A2): the wire's rail ends (y 925, z 66.7, 1.7 mm above the
@@ -350,17 +366,27 @@ points = [[194.5, 530.0, -12.0], [194.5, 555.0, -12.0], [194.5, 580.0, -9.8], [1
 # against it meets the wire's end about 2 mm right of the left rail and
 # rolls in between both rails, down the wire, while a ball going up the
 # landing (x 161.5..188.5) still passes clear of it.
+# Carry the guide right up to the backstop. The old free end at y 975
+# kicked a spinning ball across the bridge with the blade at rest.
+# Two chrome strips at z 65..77 and 91..100 leave a 14 mm slot for the
+# blade. A 27 mm ball cannot pass through it or over the crown.
 [[splines]]
 id = "landing_left"
 kind = "guide"
 layer = 1
-points = [[155.0, 905.0, 65.0], [157.0, 925.0, 65.0], [157.0, 975.0, 65.0]]
+points = [[155.0, 905.0, 65.0], [157.0, 925.0, 65.0], [157.0, 950.0, 65.0], [157.0, 975.0, 65.0], [157.0, 1000.0, 65.0]]
+
+[[splines]]
+id = "landing_crown"
+kind = "guide"
+layer = 1
+points = [[155.0, 905.0, 91.0], [157.0, 925.0, 91.0], [157.0, 950.0, 91.0], [157.0, 975.0, 91.0], [157.0, 1000.0, 91.0]]
 
 [[splines]]
 id = "landing_top"
 kind = "guide"
 layer = 1
-points = [[158.0, 1000.0, 65.0], [181.5, 1000.0, 65.0], [205.0, 1000.0, 65.0]]
+points = [[157.0, 1000.0, 65.0], [181.5, 1000.0, 65.0], [205.0, 1000.0, 65.0]]
 
 [[splines]]
 id = "landing_right"
@@ -688,24 +714,23 @@ coil = "bridge_coil"
 position = [175.0, 950.0, 65.0]
 layer = 1
 
-# The Sky Bridge Diverter's blade: a 50 mm x 12 mm rubber blade on the
-# landing (layer 1, z 65) that slides 50 mm along 315 degrees. Retracted
-# (coil off) it sits up and left of the ball's path up the landing (x
-# 161.5..188.5); held out (coil on) its face crosses the path at 45 degrees
-# and turns a ball coming up the landing to the right, onto the Sky Bridge.
-# Heavy and slow (500 g, 20 N): it reaches the stop in about 0.05 s and a
-# ball barely moves it.
+# A 28 mm face on a 36 mm slide along 315 degrees. Its working plane is
+# unchanged. The shorter arm clears the backstop and allows the drive to
+# sit inside the outer orbit wall. The arm travels through the slot in
+# the left guide with 1 mm clearance above and below. The retracted face
+# stays outside the landing. At the stop it turns an uphill ball to the
+# right onto the Sky Bridge. A 20 N coil drives 500 g in about 43 ms.
 [[mechs]]
 id = "bridge_blade"
 kind = "kickback"
 coil = "bridge_coil"
-position = [132.4, 1004.6, 65.0]
+position = [137.3, 989.7, 78.0]
 angle_deg = 315.0
 layer = 1
-length = 50.0
+length = 28.0
 thickness = 12.0
-height = 25.0
-stroke = 50.0
+height = 12.0
+stroke = 36.0
 mass_g = 500.0
 force_n = 20.0
 spring_k_n_m = 20.0
@@ -914,6 +939,30 @@ material = "rubber_white"
 id = "lane_guide"
 kind = "lane_guide"
 material = "chrome"
+
+[[parts]]
+id = "wire_edge_left"
+kind = "lane_guide"
+bind = "splines:ramp_return_left"
+overrides = { height = 2.5 }
+
+[[parts]]
+id = "wire_edge_right"
+kind = "lane_guide"
+bind = "splines:ramp_return_right"
+overrides = { height = 2.5 }
+
+[[parts]]
+id = "blade_sill"
+kind = "lane_guide"
+bind = "splines:landing_left"
+overrides = { height = 12.0 }
+
+[[parts]]
+id = "blade_crown"
+kind = "lane_guide"
+bind = "splines:landing_crown"
+overrides = { height = 9.0 }
 
 [[part_styles]]
 id = "slingshot"
@@ -1131,9 +1180,8 @@ id = "sfx_final"
 file = "media/sky_deck/sfx_final.wav"
 bus = "sfx"
 
-# Draw 2.5 mm polished rods around the zero-thickness wire contacts. At
-# the landing, a falling ball can compress into the contact by 0.6 mm
-# before the solver lifts it back onto the rail (Standard game 15).
+# Draw 2.5 mm polished rods around the zero-thickness wire contacts.
+# The two running lines share the load on a centred landing.
 [[parts]]
 id = "wire_rails"
 kind = "wireform"

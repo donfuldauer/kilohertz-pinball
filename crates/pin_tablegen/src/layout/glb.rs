@@ -333,7 +333,12 @@ pub(super) fn write_textured(
         json_nodes.push_str("}}");
     }
     let mut mats = String::new();
-    let mut texture_index = usize::from(art.is_some());
+    // Finishes on a moving part can share a paint sheet but have different
+    // metal and roughness factors. Intern validated PNGs by exact bytes,
+    // keeping first material order and the optional floor texture at zero.
+    let mut shared = std::collections::BTreeMap::new();
+    let mut sheets = Vec::new();
+    let first = usize::from(art.is_some());
     for (i, mat) in materials.iter().enumerate() {
         if i > 0 {
             mats.push(',');
@@ -342,9 +347,13 @@ pub(super) fn write_textured(
         json_str(&mut mats, &mat.name);
         mats.push_str(",\"pbrMetallicRoughness\":{\"baseColorFactor\":");
         json_f32s(&mut mats, &mat.base_color);
-        if models.images.contains_key(&i) {
+        if let Some(bytes) = models.images.get(&i) {
+            let texture_index = shared.entry(bytes).or_insert_with(|| {
+                let index = first + sheets.len();
+                sheets.push(bytes);
+                index
+            });
             let _ = write!(mats, r#","baseColorTexture":{{"index":{texture_index}}}"#);
-            texture_index += 1;
         }
         mats.push_str(",\"metallicFactor\":");
         json_f32(&mut mats, mat.metallic);
@@ -371,9 +380,10 @@ pub(super) fn write_textured(
         json_f32(&mut mats, ART_ROUGHNESS);
         mats.push_str("},\"doubleSided\":true}");
     }
-    if texture_index > 0 {
+    let count = first + sheets.len();
+    if count > 0 {
         textures.push_str(r#""textures":["#);
-        for index in 0..texture_index {
+        for index in 0..count {
             if index > 0 {
                 textures.push(',');
             }
@@ -385,7 +395,7 @@ pub(super) fn write_textured(
             json_str(&mut textures, &art.image_uri);
             textures.push('}');
         }
-        for (i, bytes) in models.images.values().enumerate() {
+        for (i, bytes) in sheets.into_iter().enumerate() {
             if art.is_some() || i > 0 {
                 textures.push(',');
             }

@@ -132,6 +132,7 @@ mod warmup;
 pub use cluster::{
     ClusterAssignment, ClusterGrid, DEFAULT_CLUSTER_DIMS, MAX_CLUSTER_DIM, assign_lights,
 };
+pub use external_texture::ReflectedPanel;
 pub use light::{LIGHT_OFF_LEVEL, LampLight, LightList, PointLight, build_light_list};
 pub use material::{MaterialKind, MaterialParams};
 pub use math::PbrCamera;
@@ -154,10 +155,10 @@ const BRDF_SOURCE: &str = include_str!("shaders/brdf.wgsl");
 
 /// The forward shading module (the BRDF library, the reflection-source
 /// include of 5.2, then the bindings and entry points `vs_main`,
-/// `vs_main_uv` (the UV + tangent vertex), `fs_opaque`, `fs_blended`, and
+/// `vs_main_uv` (the UV + tangent vertex), `fs_opaque`, `fs_ball`, `fs_blended`, and
 /// the textured `vs_main_tex`, `fs_opaque_tex`, `fs_blended_tex` of #93
 /// KP-013, which sample the full texture set of #94 KP-014).
-pub(crate) const FORWARD_SOURCE: &str = concat!(
+pub(crate) const FORWARD_SOURCE: &str = shader_text!(concat!(
     include_str!("shaders/brdf.wgsl"),
     "\n",
     include_str!("shaders/reflection.wgsl"),
@@ -165,9 +166,9 @@ pub(crate) const FORWARD_SOURCE: &str = concat!(
     include_str!("shaders/clustered.wgsl"),
     include_str!("shaders/forward.wgsl"),
     include_str!("shaders/browser_depth.wgsl")
-);
+));
 
-pub(crate) const FORWARD_GL_SOURCE: &str = concat!(
+pub(crate) const FORWARD_GL_SOURCE: &str = shader_text!(concat!(
     include_str!("shaders/brdf.wgsl"),
     "\n",
     include_str!("shaders/reflection.wgsl"),
@@ -175,7 +176,7 @@ pub(crate) const FORWARD_GL_SOURCE: &str = concat!(
     include_str!("shaders/all_lights.wgsl"),
     include_str!("shaders/forward.wgsl"),
     include_str!("shaders/browser_depth.wgsl")
-);
+));
 
 /// `(name, WGSL source)` of every shader module, each complete on its own
 /// (for naga validation and translation).
@@ -226,11 +227,13 @@ mod tests {
             "vs_main",
             "vs_main_uv",
             "fs_opaque",
+            "fs_ball",
             "fs_blended",
             "vs_main_tex",
             "fs_opaque_tex",
             "fs_blended_tex",
             "fs_browser_opaque",
+            "fs_browser_ball",
             "fs_browser_blended",
             "fs_browser_opaque_tex",
             "fs_browser_blended_tex",

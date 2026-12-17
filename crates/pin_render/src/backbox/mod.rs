@@ -17,7 +17,7 @@
 //!   ([`ToyRig`]: score reels and eased mechanism channels).
 //! * GPU: [`BackboxRenderer`] (offscreen colour + depth target sized from the
 //!   backglass art rectangle, cleared transparent, depth-tested, two-sided
-//!   Lambert with an ambient floor) and [`encode_backglass_with_backbox`] /
+//!   Lambert scenery and reflective or luminous balls) and [`encode_backglass_with_backbox`] /
 //!   `render_backglass_with_backbox_to_image` (native only).
 //!
 //! # Depth compositing (DECISIONS.md "5.5 — Backbox depth compositing")
@@ -49,8 +49,9 @@ mod toys;
 #[cfg(not(target_arch = "wasm32"))]
 pub use renderer::render_backglass_with_backbox_to_image;
 pub use renderer::{
-    BACKBOX_COLOR_FORMAT, BACKBOX_DEPTH_FORMAT, BALL_COLOR, BALL_RADIUS_M, BackboxLighting,
-    BackboxRenderer, MAX_BACKBOX_BALLS, encode_backglass_with_backbox, shader_sources,
+    BACKBOX_COLOR_FORMAT, BACKBOX_DEPTH_FORMAT, BALL_COLOR, BALL_RADIUS_M, BackboxBall,
+    BackboxFinish, BackboxLighting, BackboxRenderer, MAX_BACKBOX_BALLS,
+    encode_backglass_with_backbox, shader_sources,
 };
 pub use scene::{
     BACKBOX_FAR_M, BACKBOX_NEAR_M, BackboxMesh, BackboxScene, BackboxView, DEFAULT_PLANE_DEPTH,

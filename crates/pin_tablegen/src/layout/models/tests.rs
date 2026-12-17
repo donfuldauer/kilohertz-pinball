@@ -148,7 +148,7 @@ material = "wood"
         "f -3//1 -2//1 -1//1",
         "vt 0 1\nvt 0.5 0.25\nvt 1 1\nf -3/1/1 -2/2/1 -1/3/1",
     );
-    fs::write(dir.join("test.obj"), uv_obj).unwrap();
+    fs::write(dir.join("test.obj"), &uv_obj).unwrap();
     generate(&textured).unwrap();
     fs::create_dir_all(out.join("art")).unwrap();
     fs::copy(&texture, out.join("art/playfield.png")).unwrap();
@@ -167,6 +167,41 @@ material = "wood"
             .unwrap();
         assert_eq!(loaded.images[tex].rgba8, [10, 20, 30, 255]);
         assert_eq!(loaded.images.len(), 1 + usize::from(art));
+    }
+    // The same sheet on two finishes, followed by a different sheet.
+    // Keep an external floor image at slot zero even if its bytes match.
+    image::RgbaImage::from_raw(1, 1, vec![80, 60, 40, 255])
+        .unwrap()
+        .save(dir.join("other.png"))
+        .unwrap();
+    fs::write(
+        dir.join("test.obj"),
+        uv_obj.replace(
+            "usemtl chrome\nf 3 2 1",
+            "usemtl foil\nf 3/3 2/2 1/1\nusemtl glass\nf 2/2 1/1 3/3",
+        ),
+    )
+    .unwrap();
+    let shared = format!(
+        "{textured}\n[[finishes]]\nid='foil'\nbase_color_texture='test.png'\n\
+         base_color=[1.0,1.0,1.0,1.0]\nmetallic=0.8\nroughness=0.4\n\
+         [[finishes]]\nid='glass'\nbase_color_texture='other.png'\n\
+         base_color=[1.0,1.0,1.0,1.0]\nmetallic=0.0\nroughness=0.1\n"
+    );
+    generate(&shared).unwrap();
+    for art in [true, false] {
+        let bundle = generate_from_dir(&layout, &base, &dir, art).unwrap();
+        crate::layout::write_bundle(&bundle, &out).unwrap();
+        let loaded = load_gltf(&Vfs::open(&out).unwrap(), "playfield.glb").unwrap();
+        let finish = |name: &str| loaded.materials.iter().find(|m| m.name == name).unwrap();
+        let i = usize::from(art);
+        assert_eq!(loaded.images.len(), i + 2);
+        assert_eq!(finish("paint").base_color_image, Some(i));
+        assert_eq!(finish("foil").base_color_image, Some(i));
+        assert_eq!(finish("foil").metallic, 0.8);
+        assert_eq!(finish("glass").base_color_image, Some(i + 1));
+        assert_eq!(loaded.images[i].rgba8, [10, 20, 30, 255]);
+        assert_eq!(loaded.images[i + 1].rgba8, [80, 60, 40, 255]);
     }
     fs::remove_dir_all(dir).unwrap();
 }
