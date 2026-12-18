@@ -78,8 +78,11 @@ by a polling `/automation` job. The `run-plan` skill loops over every ready issu
   untrusted tables stay untrusted (R11); evidence for what a player sees and touches: the D30
   image-test order and the real windowed app, never headless only (R12). `pin_core` contracts
   change only through `contracts/CHANGE_REQUESTS.md` (R2).
-- Record ambiguous choices and judgement calls in `docs/DECISIONS.md` (your recommendation is the
-  decision) and continue (R8). `docs/HUMAN_QUEUE.md` is only for P8 items a person must do
+- **The agent decides (R8).** No decision is left for a person. Wherever there is doubt, a
+  question or a trade-off, make the best decision for the good of the game engine, act on it and
+  continue; never ask, offer options to pick from, or hold work for a person's view. Record
+  ambiguous choices and judgement calls in `docs/DECISIONS.md` (your recommendation is the
+  decision). `docs/HUMAN_QUEUE.md` is only for P8 items a person must do
   (`- [P8 <kind>] [<id>] <text>`).
 - No third-party pinball names (manufacturers, machines, games, products, websites) in planning
   text: SPEC, issues, DECISIONS.md entries, briefs (DECISIONS.md "Planning — No third-party names

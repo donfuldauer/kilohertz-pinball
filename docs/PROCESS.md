@@ -30,7 +30,7 @@ issues; its record stays in `docs/RUN_LOG.md`. Where older text (SPEC §4, the r
 | `docs/PROCESS.md` | This file. | A person, or a PR the person asked for (P8). |
 | `docs/BRIEF_TEMPLATE.md` | The delegation brief every agent receives. | Changed together with this file or the agent definitions. |
 | `docs/DECISIONS.md` | Every ambiguity or judgement call an agent resolved, with rationale; the recommendation recorded there is the decision (R8). Also the decision history of the v1–v5 build. | Any agent (R8). Append only. |
-| `docs/HUMAN_QUEUE.md` | Only the P8 items: things a person must do or decide, one line each, `- [P8 <kind>] [<id>] <text>`. Never judgement calls (those are decisions, R8) and never a request to close a review thread. Older lines stay as struck-through history with their disposition. | Any agent. Append only; resolved lines are struck through with the resolution and a link. |
+| `docs/HUMAN_QUEUE.md` | Only the P8 items: actions only a person can carry out (never decisions, R8), one line each, `- [P8 <kind>] [<id>] <text>`. Never judgement calls (those are decisions, R8) and never a request to close a review thread. Older lines stay as struck-through history with their disposition. | Any agent. Append only; resolved lines are struck through with the resolution and a link. |
 | `docs/RUN_LOG.md` | One row per unit-of-work attempt, plus phase gates, merges and `[Fable wanted]` notes. | The Orchestrator. Append only. |
 | `contracts/CHANGE_REQUESTS.md` | Requests to change a contract (P3) after its owning unit merged (R2). | Any agent. Append only. |
 | `docs/briefs/` | Delegation briefs worth keeping (a phase-wide `COMMON.md`, long briefs). The Wave 5 and 6 briefs stay as history. | Work-classifier output, saved by the Orchestrator. |
@@ -154,14 +154,24 @@ which is made in the windowed harness in the units SPEC gives (presented frames,
 Solver code must not branch on named behaviours ("live catch", "powerball"). Tests assert
 emergent results across parameter sweeps.
 
-### R8. Never wait on a person (D28)
+### R8. The agent decides; never wait on a person (D28)
+No decision is left for a person. Wherever there is doubt, a question, a trade-off or missing
+evidence, the agent makes the best decision it can for the good of the game engine (what makes
+it more correct, more faithful, more robust and better to play), acts on it and carries on. It
+does not ask, does not offer options for someone to pick from, does not park the work "until a
+person confirms", and does not describe its choice as provisional pending a person's view. When
+evidence is missing, it gathers what it can itself, decides on what it has, and says what the
+decision rests on. This holds for every role, every session and every kind of work here:
+planning, design, physics and visual tuning, fixes, reviews and gates. The owner can overrule any
+decision afterwards; that is never a reason to wait for one.
+
 When a brief is ambiguous, or a judgement call is needed, choose the option most consistent with
 SPEC, the issue and `docs/DECISIONS.md`; record it in `docs/DECISIONS.md` as
 `## <work item> — <title>` with **Decision**, **Rationale**, **Alternatives**; continue. An
 agent's recommendation on a judgement call is the decision: it is recorded once, is final, needs
 no confirmation, and is not added to `docs/HUMAN_QUEUE.md`. Only a later DECISIONS.md entry (or
 the repository owner) changes it. `docs/HUMAN_QUEUE.md` is kept only for the P8 items an agent
-cannot do or decide itself. Consequently: a `[Fable wanted]` note goes in the unit's
+cannot physically or administratively do itself; it never holds a decision. Consequently: a `[Fable wanted]` note goes in the unit's
 `docs/RUN_LOG.md` row; a CodeRabbit that is rate-limited or never reviews a gate is an `unreviewed` gate's RUN_LOG row (P6); a unit that fails P7 is
 marked `blocked` in RUN_LOG with the `status:blocked-failure` label and an issue comment with the
 failure history; a deferred review finding becomes a new `work-unit` issue or a DECISIONS.md
@@ -808,8 +818,9 @@ second gate and does not wait.
 
 The run is unattended except for these. They are the only items ever added to
 `docs/HUMAN_QUEUE.md`, one line each, `- [P8 <kind>] [<id>] <text>`, where `<id>` is the work item
-that raised it (`KP-NNN`, `#<issue>` or `PR #<n>`). They never block independent work. Judgement
-calls are decisions (R8).
+that raised it (`KP-NNN`, `#<issue>` or `PR #<n>`). They never block independent work. Every one is
+an action only a person can carry out; none is a decision. Judgement calls are the agent's to
+make (R8).
 
 - `spec`: edits to `docs/SPEC.md` (except the additive schema documentation of P1) or to this
   file;

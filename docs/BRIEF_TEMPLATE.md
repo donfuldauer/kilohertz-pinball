@@ -65,7 +65,8 @@ GATE / DONE WHEN
    A2 or A3 when the change touches what they measure>
 
 WHEN SOMETHING IS UNCLEAR
-  Choose the option most consistent with SPEC, the issue and the decision-log excerpts below,
+  You decide; no decision is left for a person (R8). Make the best decision for the good of the
+  game engine. Choose the option most consistent with SPEC, the issue and the decision-log excerpts below,
   record it in docs/DECISIONS.md as `## <work item> — <title>` with Decision / Rationale /
   Alternatives (the recommendation is the decision, R8) and continue. Do not wait.
   Do not add a docs/HUMAN_QUEUE.md line unless it is a PROCESS.md P8 item

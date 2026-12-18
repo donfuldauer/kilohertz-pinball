@@ -1016,5 +1016,6 @@ in tests or fixtures and none changed what the ball does.
 - **Coverage.** The coverage tool is not installed. The three fixes
   touch two tests, six fixtures and one scenery builder.
 - **Fast rebounds from static rubber.** The filmed contacts stop at
-  1.21 m/s. A calibrated high-speed recording above 2 m/s would settle
-  whether a post loses rebound with speed.
+  1.21 m/s, so nothing here measures a post above that speed. The
+  fixed 0.65 stays: it sits inside the measured spread, and a loss law
+  with no measurement behind it would change every recorded shot.
