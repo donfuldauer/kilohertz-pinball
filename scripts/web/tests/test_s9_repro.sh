@@ -9,7 +9,7 @@
 # it) and compares the sha256; without it, it prints one INFO line and adds no table row.
 # AC5(i) itself is met on the current tree by repro_paths.sh (two --no-remap builds from empty
 # target directories give the same sha256) and test_wasm_env.sh (--no-remap = S9's flags);
-# DECISIONS "#178 KP-084 — S9's module ...". The same-host reproducibility of --no-remap on the
+# (issue #178, KP-084). The same-host reproducibility of --no-remap on the
 # current tree is repro_paths.sh's.
 set -u
 # shellcheck source=/dev/null  # sibling common.sh, checked as its own file
@@ -20,9 +20,9 @@ CHECK="AC5(i) build_web.sh --no-remap reproduces S9's module (88e06b16...) for S
 
 tree=${KHZ_WEB_S9_TREE:-}
 if [ -z "$tree" ]; then
-  # Opt-in only (DECISIONS "#178 KP-084 — S9's module ..."): S9's scratch tree is not in the
+  # Opt-in only (issue #178, KP-084): S9's scratch tree is not in the
   # repository, so AC5(i) is met on the current tree by repro_paths.sh's no-remap row.
-  echo "INFO test_s9_repro: S9 tree not provided; S9-byte comparison not run, see DECISIONS #178 KP-084 — S9's module (set KHZ_WEB_S9_TREE=<dir> to run it)"
+  echo "INFO test_s9_repro: S9 tree not provided; S9-byte comparison not run, see issue #178 KP-084 (set KHZ_WEB_S9_TREE=<dir> to run it)"
   exit 0
 fi
 

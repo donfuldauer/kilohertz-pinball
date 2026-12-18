@@ -575,7 +575,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
 | `web.yml` `web-browser` | web paths | REQ-WEB-015. For each shipped `.pinbundle`, `web-parity` captures a native 640×360 frame on lavapipe. Chromium renders the same archive through WebGPU and WebGL2, checks playfield detail and compares each frame with its native reference. The two browser frames may differ by more than 2 in an RGB channel on at most 4 pixels, with a peak difference of 26. |
 | `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary-x86_64` and `web-engines-summary-aarch64`). |
-| `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow or `docs/DECISIONS.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision file. |
+| `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml` or the workflow; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.
 
@@ -628,6 +628,13 @@ gate.
   the final verdict. A play artifact alone cannot pass A3. Its
   latency part reuses the windowed harness (`windowed.yml`, `scripts/windowed/run.sh` and the
   `--latency-trace` file; see "Windowed latency harness").
+- **Gate review base** (no script reads it): the base of a gate review is the reviewed head named
+  in the closing comment of the previous gate review PR (`docs/PROCESS.md` P6), never a repository
+  file. Find it with
+  `gh api -X GET "repos/donfuldauer/kilohertz-pinball/issues/<review-pr>/comments?per_page=100"`
+  and read the closing comment's `Reviewed head: <sha>` line (add `&page=2` and so on when the
+  review PR has more than 100 comments). A tool that needs the base takes it as an explicit input,
+  `--base <sha>` or the environment variable `GATE_BASE`; no script's self-test calls the network.
 - **Windowed latency harness** (KP-002): `scripts/windowed/run.sh [<out_dir>]`, run
   by `windowed.yml`; see the next section.
 

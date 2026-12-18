@@ -11,8 +11,7 @@ name: diag-gpu-warp (KP-100 / #209 srgb_blend_gpu, KP-119 / #257 profiler_gpu)
 # debug layer), pageheap (cdb with full page heap) and, only when named, contended (as-is with two
 # more copies of the exe running at the same time). A failing test is the datum, so every
 # diagnostic step finishes green and only infrastructure errors fail the run.
-# Not referenced from ci.yml and not a required check (DECISIONS.md "#209 KP-100 — diagnostic
-# workflow design", "#257 KP-119 — diagnostic workflow parameterised for profiler_gpu"). The push
+# Not referenced from ci.yml and not a required check (issues #209 KP-100 and #257 KP-119). The push
 # trigger only matches issue/209-* and issue/257-* branches and this file. A push has no inputs:
 # issue/209-* runs srgb_blend_gpu in as-is,serial,validation,pageheap and issue/257-* runs
 # profiler_gpu in as-is,serial, both with 200 runs per mode.
@@ -79,7 +78,7 @@ jobs:
         run: |
           set -euo pipefail
           if [ "$EVENT_NAME" = "push" ]; then
-            # A push has no inputs: the branch decides (DECISIONS.md #257 KP-119).
+            # A push has no inputs: the branch decides (issue #257, KP-119).
             case "$REF_NAME" in
               issue/209-*) target=srgb_blend_gpu; modes="as-is,serial,validation,pageheap"; runs=200 ;;
               issue/257-*) target=profiler_gpu; modes="as-is,serial"; runs=200 ;;

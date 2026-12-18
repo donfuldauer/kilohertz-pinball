@@ -134,7 +134,7 @@ WO=${KHZ_BINARYEN:-}/bin/wasm-opt
 # One variable per artifact: the pin_web feature list it builds with (`--no-default-features
 # --features <list>`). The render features `webgpu` / `webgl` come with the web render units;
 # until pin_web declares them, both artifacts build the engine without a renderer
-# (DECISIONS.md "#178 KP-084 — Artifacts before the render features").
+# (issue #178, KP-084: artifacts before the render features).
 has_feature() {
   awk -v f="$1" '
     /^\[features\]/ { s = 1; next }

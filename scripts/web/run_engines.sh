@@ -5,8 +5,7 @@
 # pin_web_bg.wasm, run in the pinned native Linux engine shells, must give the committed goldens and the
 # native reference lines. Ported from spike S10's run_engines.sh (history only); #365 KP-157 added
 # the per-tick budget units (adv) and the JavaScriptCore interpreter tiers. What of the spike is
-# not here, and why: docs/DECISIONS.md "#184 KP-090 — web-engines subset" and the "#365 KP-157"
-# entries.
+# not here, and why: issues #184 (KP-090, the web-engines subset) and #365 (KP-157).
 #
 # usage: sh scripts/web/run_engines.sh fetch [--tools DIR] [--lock FILE]
 #        sh scripts/web/run_engines.sh run [--pkg DIR] [--out DIR] [--tools DIR] [--engines LIST]

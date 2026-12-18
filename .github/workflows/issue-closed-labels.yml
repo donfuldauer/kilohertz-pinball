@@ -3,8 +3,8 @@ name: Issue closed status labels
 # When a `work-unit` issue closes (normally through a merged PR's `Closes #<N>`), drop the status
 # labels that only make sense on an open issue: `in-progress`, `ready` and `blocked`. Agent
 # sessions used to do this after the merge and were often refused by their permission policy, which
-# left closed issues labelled `in-progress` (DECISIONS.md "Process — Label changes go through
-# scripts/issue_labels.py"). `status:blocked-failure` is kept: a person clears it. Never checks out
+# left closed issues labelled `in-progress` (docs/PROCESS.md P1
+# "Labels"). `status:blocked-failure` is kept: a person clears it. Never checks out
 # or runs repository code.
 
 on:

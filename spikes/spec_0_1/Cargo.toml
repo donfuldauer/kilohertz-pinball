@@ -7,7 +7,7 @@ version = "0.0.0"
 edition = "2024"
 publish = false
 license = "MIT OR Apache-2.0"
-description = "Conformance checks for versions.toml, docs/DECISIONS.md and the spikes CI workflow"
+description = "Conformance checks for versions.toml and the spikes CI workflow"
 
 [workspace]
 

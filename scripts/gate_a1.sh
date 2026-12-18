@@ -31,8 +31,7 @@
 #      switch coverage, p99.9 tick < 0.35 ms at every skill; median ball
 #      time 15..=120 s judged at `standard` only (the other medians are
 #      reported). Judged by `pin_sim soak --gate a1`.
-# The flipper dead-spot depth (<= 25 %) is REPORTED, not gating (DECISIONS
-# "Orchestrator - Gate A1: the 25 % dead-spot depth is reported ..."); the
+# The flipper dead-spot depth (<= 25 %) is REPORTED, not gating (a decision of the Gate A1 work); the
 # lines come from spec_2_3_criteria and flipper_criteria with --nocapture.
 set -euo pipefail
 

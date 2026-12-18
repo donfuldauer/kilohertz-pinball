@@ -1099,8 +1099,7 @@ class WorkflowTextTest(unittest.TestCase):
         self.assertNotIn("branches", on)
         for path in ("scripts/package.py", "scripts/tests/**", "tables/**",
                      "scripts/windows_gpu/**", "scripts/browser_gpu/**",
-                     "tools/dof_bridge/**", "crates/pin_app/**", ".github/workflows/release.yml",
-                     "docs/DECISIONS.md", "docs/RUN_LOG.md"):
+                     "tools/dof_bridge/**", "crates/pin_app/**", ".github/workflows/release.yml"):
             self.assertIn(f'      - "{path}"', on)
         self.assertRegex(on, r"(?m)^      version:$")
         self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}\n", text)

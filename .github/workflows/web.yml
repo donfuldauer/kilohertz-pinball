@@ -15,7 +15,7 @@ name: web
 #                    corpora and probes, the startup self-test (Linux artifact).
 #   web-engines      SpiderMonkey (x86_64 and aarch64) and JavaScriptCore (x86_64) on the Linux
 #                    artifact: scripts/web/run_engines.sh.
-# Path filter: the `changes` job (DECISIONS.md "#184 KP-090 — path filter"): pull requests and
+# Path filter: the `changes` job (issue #184, KP-090): pull requests and
 # pushes to main run the web jobs only when a file of WEB_PATHS changed (fail closed: any doubt
 # runs them); schedule and workflow_dispatch always run them. Job-level `if:` (a skipped job
 # reports success), never `paths-ignore`.
@@ -24,7 +24,7 @@ on:
   push:
     branches: [main]
   schedule:
-    # Weekly, Monday 03:41 UTC (DECISIONS.md "#184 KP-090 — path filter"): catches runner-image,
+    # Weekly, Monday 03:41 UTC (issue #184, KP-090): catches runner-image,
     # shell-host and download-site drift while nothing in the web paths changes.
     - cron: "41 3 * * 1"
   workflow_dispatch:

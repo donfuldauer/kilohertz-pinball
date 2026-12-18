@@ -1,5 +1,5 @@
-//! DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)", checked against
-//! `.github/workflows/ci.yml`, `.config/nextest.toml`, docs/DEVELOPMENT.md and docs/DECISIONS.md.
+//! "CI — nextest and main-only slow-test tier (amends D40)", checked against
+//! `.github/workflows/ci.yml`, `.config/nextest.toml` and docs/DEVELOPMENT.md.
 //!
 //! D40 as amended: the Linux `core-tests` and `gpu-tests` jobs run their tests with
 //! cargo-nextest at an exact version; on pull requests `core-tests` uses the `pr` profile, which
@@ -9,8 +9,6 @@
 
 use spec_ci::*;
 
-/// The DECISIONS.md heading of this amendment.
-const DECISION: &str = "## CI — nextest and main-only slow-test tier (amends D40)";
 /// The GPU-free crate set of `core-tests` (R5).
 const GPU_FREE: &str = "--workspace --exclude pin_render --exclude pin_audio --exclude pin_app";
 /// The GPU crate set of `gpu-tests`.
@@ -772,8 +770,7 @@ fn nextest_toml_has_no_list_wrapper() {
 }
 
 /// D40 amendment, deliverable 4: the docs. The ci.yml header names nextest, the pr profile and
-/// the DECISIONS entry; DECISIONS.md has the entry with the red-main rule, the slow tier and
-/// the pin; DEVELOPMENT.md documents the local commands and the install.
+/// the amendment's title; DEVELOPMENT.md documents the local commands and the install.
 #[test]
 fn docs_record_the_amendment() {
     let pin = pinned_nextest();
@@ -792,31 +789,6 @@ fn docs_record_the_amendment() {
         "red main stops merges",
     ] {
         assert!(header.contains(want), "ci.yml header lacks `{want}`");
-    }
-    let decisions = read("docs/DECISIONS.md");
-    let at = decisions
-        .find(&format!("\n{DECISION}\n"))
-        .expect("DECISIONS.md has the amendment entry");
-    let entry = &decisions[at + 1..];
-    let entry = &entry[..entry[3..].find("\n## ").map_or(entry.len(), |n| n + 3)];
-    for want in [
-        "**Decision",
-        "**Rationale",
-        "**Alternatives",
-        "red `main`",
-        "PROCESS.md P6",
-        pin.as_str(),
-        "PROPTEST_CASES",
-        "doctest",
-        "default-filter",
-        "test-group",
-    ] {
-        assert!(entry.contains(want), "DECISIONS entry lacks `{want}`");
-    }
-    for e in slow_tier() {
-        let what = e.test.clone().unwrap_or_else(|| e.binary_id.clone());
-        let leaf = what.rsplit("::").next().unwrap();
-        assert!(entry.contains(leaf), "DECISIONS entry does not list {what}");
     }
     let dev = read("docs/DEVELOPMENT.md");
     for want in [

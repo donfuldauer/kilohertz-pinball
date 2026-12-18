@@ -34,8 +34,6 @@ on:
       - "crates/pin_sim/tests/generation_support/**"
       - "crates/pin_sim/tests/deep_current.rs"
       - ".github/workflows/release.yml"
-      - "docs/DECISIONS.md"
-      - "docs/RUN_LOG.md"
   workflow_dispatch:
     inputs:
       version:

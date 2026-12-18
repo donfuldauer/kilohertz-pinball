@@ -12,7 +12,7 @@
 #             inside the checkout, target <work>/b_a_much_longer_target_directory_name
 #   (i)  same host: two `build_web.sh --no-remap` builds (S9's exact flags) of checkout a, each
 #        from an empty target directory, give the same sha256: S9's reproducibility claim on the
-#        current tree (DECISIONS "#178 KP-084 — S9's module ..."; the literal S9-byte comparison
+#        current tree (issue #178, KP-084; the literal S9-byte comparison
 #        is the opt-in test_s9_repro.sh).
 # Prints the module and glue sha256 of every variant (the current-tree reference hashes, remap
 # and no-remap). Only the webgpu artifact is built (the webgl one uses the same features until

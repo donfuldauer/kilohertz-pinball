@@ -3,7 +3,7 @@ name: ci
 # Subphase 1.2: CI matrix skeleton for the root workspace (PLAN.md §4, 1.2).
 # Targets: x86_64-pc-windows-msvc, x86_64-unknown-linux-gnu, aarch64-apple-darwin.
 #
-# D40 (amended by DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)"): pull
+# D40 (amended by "CI — nextest and main-only slow-test tier (amends D40)", described in docs/DEVELOPMENT.md): pull
 # requests run the Linux set only (fmt, Linux clippy, core-tests, replay-hash; the lavapipe GPU
 # tests, the DOF bridge, the qemu-user replay-hash-aarch64 and the Chromium web-audio-browser only
 # when their paths change). The Linux core-tests and gpu-tests and the Windows/macOS gpu-tests-cross
@@ -40,14 +40,14 @@ permissions:
 env:
   CARGO_TERM_COLOR: always
   RUST_BACKTRACE: "1"
-  # Headless SDL hints (DECISIONS.md 0.1). SDL_VIDEO_DRIVER=dummy is set per job:
+  # Headless SDL hints (dependency spike 0.1). SDL_VIDEO_DRIVER=dummy is set per job:
   # gpu-tests runs under a real (Xvfb) display on Linux instead.
   SDL_AUDIO_DRIVER: dummy
   SDL_JOYSTICK_ALLOW_BACKGROUND_EVENTS: "1"
   # Exact toolchain from versions.toml [toolchain]; bump it there and in the
-  # dtolnay/rust-toolchain@<version> lines together (DECISIONS.md "Orchestrator — 1.2 review B1").
+  # dtolnay/rust-toolchain@<version> lines together.
   RUST_VERSION: "1.97.0"
-  # Exact cargo-nextest for the Linux core-tests and gpu-tests and the gpu-tests-cross job (DECISIONS.md "CI — nextest and
+  # Exact cargo-nextest for the Linux core-tests and gpu-tests and the gpu-tests-cross job ("CI — nextest and
   # main-only slow-test tier (amends D40)"); .config/nextest.toml `nextest-version` names the same.
   NEXTEST_VERSION: "0.9.152"
 
@@ -222,7 +222,7 @@ jobs:
           df -h /
           du -sh target 2>/dev/null || echo "no target dir"
 
-      # D40 as amended (DECISIONS.md "CI — nextest and main-only slow-test tier (amends D40)"):
+      # D40 as amended ("CI — nextest and main-only slow-test tier (amends D40)"):
       # the same GPU-free crate set under cargo-nextest. Pull requests use the `pr` profile of
       # .config/nextest.toml, which leaves out the documented slow tier; pushes to main and
       # workflow_dispatch use the default profile, the full set. Exactly one of the two runs.
@@ -446,8 +446,7 @@ jobs:
           du -sh target 2>/dev/null || echo "no target dir"
 
       # pin_render's adapter-dependent tests are behind its `gpu-tests` feature (Subphase 1.4).
-      # cargo-nextest, default profile (the full set, no slow tier here) on every event (DECISIONS.md
-      # "CI — nextest and main-only slow-test tier (amends D40)"). The tests that open a window or
+      # cargo-nextest, default profile (the full set, no slow tier here) on every event ("CI — nextest and main-only slow-test tier (amends D40)"). The tests that open a window or
       # an adapter are in the `gpu-serial` test group of .config/nextest.toml (one at a time on
       # lavapipe and Xvfb); the rest run in parallel. The GPU crates have no runnable doctests
       # (only `toml`, `text` and `ignore` blocks), so there is no `cargo test --doc` step here.
@@ -947,8 +946,7 @@ jobs:
   # dispatch; aggregated by pr-checks. PIN_REQUIRE_BROWSER=1 turns a missing node, Playwright,
   # Chromium or wasm32 target into a failure instead of a skip, and the log is also checked for
   # `SKIPPED wa_browser` (defence in depth). Playwright is installed outside the repository
-  # (RUNNER_TEMP) and found through NODE_PATH. The wasm is built with default flags (DECISIONS.md
-  # "#180 - Web audio wasm built with default flags"): no RUSTFLAGS, no +simd128.
+  # (RUNNER_TEMP) and found through NODE_PATH. The wasm is built with default flags (issue #180): no RUSTFLAGS, no +simd128.
   web-audio-browser:
     name: web-audio-browser (node 22, Chromium, wasm32)
     needs: changes
