@@ -4,29 +4,15 @@ Local comparison against `166b04d39dff`. The reference views use original table
 art. The sources linked here are inspection references only. Distances below are
 in playfield coordinates, with +Y upfield, unless marked as image coordinates.
 
-## Checkpoint
+## Status
 
-Local work paused before final acceptance. The isolated contact checks,
-filmed comparison, repeated shots, release images and live checks below
-are the basis for resuming. The three A2 shards each completed 3,000
-games and reproduced 20 of 20 sampled replays. All nine Sky Deck High
-release captures matched the final comparison images pixel for pixel.
-Both browser backends passed replay parity. The 60-test display group
-passed after the drum comparison described below.
-
-Resume with these checks before deciding whether further changes pay off.
-
-1. Finish native display and sound timing. The first capture with the
-   machine otherwise idle had inconsistent host and SDL timestamp
-   brackets. Check event delivery against presentation times before
-   reporting offsets. Repeat the isolated small-screen frame-time tests.
-2. Run the local A3 capture and combined verdict with all three soaks.
-   Inspect the 117 views and repeat the final live motion checks in
-   Appendix F.4a. Label software-renderer timing separately from real
-   hardware measurements.
-3. Complete application and browser coverage, the final workspace
-   checks and independent verification. Recheck changed shots against
-   the original controls and update the local comparison report.
+The isolated contact checks, filmed comparisons, repeated shots, release
+images and live checks below were completed at `cf02d5de7d9f` and repeated
+on a second machine with a clean build. The results at that revision are
+in [the final checks](#final-checks). A further filmed comparison of
+passive rubber found no reason to change the rebound model. The three
+items that this software-rendered, headless machine cannot settle are
+listed there as unverified.
 
 ## Evaluation procedure
 
@@ -164,6 +150,39 @@ frames 1010–1055 at 29.97 Hz also shows a hold, release and reflip, too
 coarsely sampled to set a millisecond timing window. A calibrated two-axis
 recording and independent trigger remain necessary for the position and drift
 comparison in [the physical shot protocol](../scripts/real_shots/README.md).
+
+### Passive rubber
+
+The flipper rubber loses rebound as the approach gets faster. Posts and
+resting bands use the fixed 0.65 from the material table. Test that
+difference against film before changing either. Use the same oblique
+clip, plane and scale as the free rolling comparison below. Track every
+frame. Subtract a temporal median of 16 frames spread over ±45, cap the
+summed RGB difference at 120, correlate with a 10 px disc and a negative
+surround out to 16 px, and refine the peak with a quadratic on each axis.
+Convert centres to millimetres on the ball-centre plane.
+
+For frame i take the incoming velocity from i−3 to i−1 and the outgoing
+velocity from i+1 to i+3. Keep a candidate when both pairs of single-frame
+velocities agree within 0.25 m/s, the velocity changes by at least
+0.5 m/s and the approach exceeds 0.25 m/s. Use the direction of the
+velocity change as the contact normal. Open each of the 34 candidates and
+keep those where the ball meets a white ring or band away from a bumper
+skirt, kicking rubber, bat, gate or metal. [Thirteen remain](rubber-observations.tsv).
+The last two columns give the 10th and 90th percentile of the ratio when
+every centre moves independently by 1 px (standard deviation, 2,000 draws).
+
+Normal approach speeds ran from 0.35 to 1.21 m/s. The outgoing to incoming
+ratio had median 0.60, mean 0.56 and standard deviation 0.19, from 0.29 to
+0.88. The fixed 0.65 lies inside the 10–90% range of five individual
+contacts and inside the spread of the set. The five contacts above
+0.6 m/s gave 0.31, 0.60, 0.62, 0.73 and 0.77, and the eight slower ones
+0.29 to 0.88, so there is no visible trend over this range. A stretched
+band gives more at midspan than beside its post, which a single
+coefficient cannot reproduce. The clip has no approach above 1.3 m/s, and
+at 30 Hz a faster ball leaves too few frames between contacts. Keep the
+table value. A speed-dependent law for static rubber needs a calibrated
+high-speed recording of a fast ball against a post.
 
 ### Free rolling in the open field
 
@@ -951,3 +970,51 @@ Apex Circuit F3 and Sky Deck F6 controls. The best edge RMS moved from
 Bicubic gave 39.72 and 26.75. Retain the single bilinear sample after
 tone mapping, preserving the soft limit on the influence of bright
 reflections. Small labels and subpixel geometry remain resolution-limited.
+
+## Final checks
+
+These results are for a clean Linux build with software Vulkan and no
+display, sound device or browser toolchain. Evidence is in
+`target/gate_a3/`.
+
+| Check | Result |
+| --- | --- |
+| Gate A3 at `cf02d5de7d9f` | Pass. 117 views, readiness, bundle and negative checks. |
+| Gate A2 inside A3 | Pass. Nine 1,000-game runs across three tables and three skills, no findings. 20 of 20 sampled replays identical per table. |
+| Input to picture | 161 presses, none stalled, at most 2 frames to photon, 60,000 ticks with none dropped. |
+| Tick cost in play | 99th percentile 18 to 23 µs. |
+| Physics tests | 133 test programs, no failures. |
+| Tests that need no GPU | 4,860 passed, 25 ignored, none failed. |
+| GPU, audio and app tests | 3,842 passed, 17 ignored. Four failed at the checkpoint, all stale tests or references (below). |
+| Format and lint | Clean, including the GPU feature set. |
+| High frames | Two 4K and seven 1080p Sky Deck frames and their 1:1 crops inspected. No defect found. |
+| Shot in motion | 18 frames from flipper stroke to the upper deck at 1 ms steps. Coherent. |
+
+Three defects in the checkpoint surfaced in these runs. All three were
+in tests or fixtures and none changed what the ball does.
+
+- Six replay recordings for Apex Circuit and Feature Lab carried the
+  table hash from before the last edits to those tables. They were
+  regenerated. The inputs are byte-identical and only the hash and the
+  checksum changed.
+- The material test expected the plain orbit gate flap. It now accepts
+  the slotted sheet that hangs from the pin, and checks that the
+  original outline survives.
+- Sky Deck's scenery was 8,057 triangles against a limit of 8,000. The
+  caps on the underside of the sling window surrounds and screw bosses
+  rest on a plate and cannot be seen. Removing them leaves 7,977.
+  The limit is unchanged.
+
+### Unverified
+
+- **Display and sound timing on real hardware.** This machine has no
+  monitor or sound device. The key-to-photon figures here (median
+  233 ms through a software rasterizer) say nothing about a real GPU.
+- **Browser parity.** No WebAssembly toolchain is installed. The browser
+  code is unchanged since the checkpoint, where parity passed.
+- **Ray-traced clearcoat.** The software Vulkan driver has no ray query.
+- **Coverage.** The coverage tool is not installed. The three fixes
+  touch two tests, six fixtures and one scenery builder.
+- **Fast rebounds from static rubber.** The filmed contacts stop at
+  1.21 m/s. A calibrated high-speed recording above 2 m/s would settle
+  whether a post loses rebound with speed.
