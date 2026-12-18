@@ -5,7 +5,7 @@ See [Choosing and tuning pinball parts](PARTS.md) for the hardware cross-referen
 See [Customizing a table](CUSTOM_PARTS.md) for import, materials, hit switches,
 levelers and tilt settings. Use [CAD export](CAD.md) to inspect the built geometry.
 
-## `layout.toml` (input to `pin_tablegen`, PLAN.md Appendix A.3)
+## `layout.toml` (input to `pin_tablegen`)
 
 Run `pin_tablegen <layout.toml> --table <table.toml> --out <bundle_dir>`. The
 base `table.toml` holds switches, coils, lamps, rules and hand-made splines;
@@ -772,8 +772,28 @@ GENERATION_BUNDLES="$PWD/target/eras" cargo test -p pin_sim --test generations -
 
 Copy [Deep Current's motor manifest](../tables/generations/deep_current/motors.toml)
 to the bundle root. Remove any unwanted assembly. The file may contain up to eight
-motors and must fit in 64 KiB. See [SPEC A.3b](SPEC.md#a3b-motorstoml-optional-bundle-file-cr-021-and-cr-022)
-for limits and orientation conventions.
+motors and must fit in 64 KiB. The limits and orientation conventions:
+
+- `schema_version = 1`. Both arrays, `[[discs]]` and `[[indexed_targets]]`, are
+  optional; a missing file adds no bodies, switches or slots.
+- Each body has a unique `id`, a declared `coil`, a `position` in mm (absolute
+  coordinate limit 5000 mm) and an optional collision `layer` (0–7, default 0).
+  Drive it with the existing coil pulse and hold commands.
+- A disc's centre lies on the playing surface. `radius` is 10–125 mm, the `rpm`
+  magnitude 1–360 about +Z, and `spin_up_ms` (spin-up and run-down) 10–10,000 ms.
+- An indexed target pivots around its base centre. Its square is 12–150 mm wide
+  (`width`) and 10–200 mm tall (`height`). The live face points at `angle_deg`
+  in −360..360, measured counter-clockwise from +X. A rising coil edge at rest
+  starts a 90° positive rotation lasting `step_ms`, 80–5000 ms. Only the
+  presented face scores at a detent. The four `switches` are distinct, listed in
+  activation order. A player cannot skip a detent by holding the coil on.
+- Both mechanisms need clearance for their entire swept volumes.
+- Dynamic snapshot slots after the ordinary mechs hold the discs, then the
+  targets, in declaration order; a manifest whose slots exceed the snapshot
+  capacity is rejected. Each published position is the absolute pivot in metres,
+  and its quaternion rotates local +X around +Z. The target's first face is local
+  +X, the next local −Y. The initial angle is included in the published target
+  orientation.
 
 1. Set each pivot in millimetres at its deck surface and match the collision
    layer. Leave room for the disc radius or the square bank's half diagonal

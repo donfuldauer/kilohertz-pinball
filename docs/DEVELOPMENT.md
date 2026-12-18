@@ -148,7 +148,7 @@ kilohertz-pinball/
 │   ├── THREAT_MODEL.md            # Untrusted bundles and accepted risks
 │   └── briefs/                    # Kept delegation briefs (wave5/, wave6/ are history)
 ├── scripts/                       # gate_a1.sh · gate_a2.sh · gate_a2_verdict.py · human_acceptance.py
-│                                  # package.py · req_coverage.py · tests/ (unittest suites)
+│                                  # package.py · tests/ (unittest suites)
 │   └── web/                       # Browser build (POSIX sh): lib.sh · tools.lock · fetch_tools.sh · wasm_env.sh
 │                                  # build_web.sh · check_module.sh · size_report.sh · serve.cjs · tests/ (run_all.sh)
 ├── spikes/                        # Subphase 0.1 dependency probes (separate workspace) and spec_0_1 log tests
@@ -517,7 +517,6 @@ The full web build's host requirements are unchanged.
 
 Workflows live in `.github/workflows/`. The single required status check on `main` is
 **`pr-checks`** (PROCESS.md P6 routine step 3); changing that set is a repository setting (P8).
-`req-coverage` is advisory: it is not in `pr-checks` and blocks nothing.
 
 **D40 split.** Pull requests run the Linux set only: `fmt`, `clippy` (Linux), `core-tests`
 (Linux), `replay-hash` (Linux), and `gpu-tests` (lavapipe), `dof-bridge`, `replay-hash-aarch64`
@@ -554,7 +553,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 
 | Workflow / job | Runs | What it does |
 |---|---|---|
-| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`, except `docs/SPEC.md`, which a compiled test reads), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`, `.config/nextest.toml`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
+| `ci.yml` `changes` | always | Lists changed files (merge base, `--no-renames`, fail closed). Outputs `code` (false only when every file is `*.md` or `.coderabbit.yaml`), `gpu` (`crates/pin_render/*`, `crates/pin_app/*`, `*.wgsl`, `.config/nextest.toml`), `dof` (`tools/dof_bridge/*`) `webaudio` (`crates/pin_web_audio/*`, `crates/pin_audio/*`, `crates/pin_core/*`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`) and `aarch64` (`crates/pin_core`, `pin_physics`, `pin_input`, `pin_sim`, `pin_script`, `pin_assets`, `third_party/lua-src`, `tables`, `Cargo.toml`, `Cargo.lock`, `versions.toml`, `ci.yml`, `scripts/ci/replay_hash_assert.sh`); all true on push and dispatch. |
 | `ci.yml` `fmt` | code | `cargo fmt --all --check`, and for `tests/spec_ci`. |
 | `ci.yml` `clippy` / `clippy-cross` | code; cross on main | `cargo clippy --workspace --all-targets -- -D warnings` on Linux; Windows MSVC and macOS arm64 on main. |
 | `ci.yml` `core-tests` / `core-tests-cross` | code; cross on main | GPU-free crates (`--workspace --exclude pin_render --exclude pin_audio --exclude pin_app`). Linux: `cargo nextest run --profile pr` on pull requests (slow tier left out) and `cargo nextest run --profile default` (full set) on push and dispatch, then `cargo test --doc` for the doctests; also `tests/spec_ci` clippy and tests, and clippy and unit tests of `third_party/lua-src` (`cargo test`). Windows and macOS (`core-tests-cross`, main only): `cargo test`. |
@@ -564,7 +563,6 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `ci.yml` `web-audio-browser` | PRs touching the `webaudio` paths; every push to `main`; dispatch | REQ-WEB-022 (D43): node 22, Playwright (exact pin, installed under `$RUNNER_TEMP`, found through `NODE_PATH`) and Chromium; builds `pin_web_audio` for `wasm32-unknown-unknown` (release, default flags), clippy on its lib for that target, then `cargo test -p pin_web_audio` with `PIN_REQUIRE_BROWSER=1`, failing if the log shows `SKIPPED wa_browser` or no `PASS`. |
 | `ci.yml` `dof-bridge` | code and dof | `dotnet build` and every `tools/dof_bridge/tests/*/*.csproj` on Windows; .NET coverage reported. |
 | `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only -p <crate>` per leg of an eight-leg matrix: one leg per core crate for six crates, and `pin_sim` split by test target into `pin_sim-slow` (`drop_reset_escape`, `autoplay_fixtures`) and `pin_sim-rest` (lib, bin and every other target; spec_ci checks the two cover each `crates/pin_sim/tests/*.rs` exactly once). pin_sim legs are predicted at about 16-21 min (was 22-27 as one leg), the others at 11 min or less, all inside a 40-minute timeout with at least 25 % headroom; non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
-| `ci.yml` `req-coverage` | every pull request (documentation-only too), push to `main`, dispatch | `python3 scripts/req_coverage.py` with `permissions: contents: read, issues: read` and `GH_TOKEN: ${{ github.token }}`: every SPEC REQ ID is named by a `work-unit` issue. Advisory, not in `pr-checks`; becoming required is a P8 setting decision (KP-045). |
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
 | `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`, `web-audio-browser`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
 | `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `human_acceptance.py --check` as a warning, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
@@ -992,7 +990,6 @@ are work-unit issues.
 | Final acceptance generator | `scripts/human_acceptance.py` | 7.2; new layout KP-044 (#125) |
 | Gate A2 runner and verdict | `scripts/gate_a2.sh`, `scripts/gate_a2_verdict.py` | Gate A2 runner (PR #61) |
 | Gate A3 runner | `scripts/gate_a3.sh`, `scripts/gate_a3/run.py` | KP-043 (#124) |
-| Plan traceability check | `scripts/req_coverage.py` | process migration; advisory CI job `req-coverage` (KP-045, #126) |
 
 ## Cache and fixture paths
 

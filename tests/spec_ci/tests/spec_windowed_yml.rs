@@ -81,7 +81,7 @@ fn pull_request_paths_cover_every_crate_the_lockfile_the_tables_the_scripts_and_
     assert!(matches("crates/pin_sim/src/load/mod.rs"));
     assert!(matches("Cargo.lock"));
     assert!(matches("scripts/windowed/run.sh"));
-    assert!(!matches("docs/SPEC.md"));
+    assert!(!matches("docs/AUTHORING.md"));
 }
 
 #[test]

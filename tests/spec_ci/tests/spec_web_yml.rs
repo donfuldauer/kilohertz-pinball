@@ -933,7 +933,7 @@ fn check_changes_behaviour(text: &str) -> Check {
         }
     }
     for unrelated in [
-        &["docs/SPEC.md"][..],
+        &["docs/AUTHORING.md"][..],
         &["docs/DEVELOPMENT.md", "crates/pin_editor/src/lib.rs"][..],
         &[".github/workflows/ci.yml", "crates/pin_webx/a.rs"][..],
     ] {
@@ -942,7 +942,7 @@ fn check_changes_behaviour(text: &str) -> Check {
             return Err(format!("pull request changing {unrelated:?}: web={web}"));
         }
     }
-    let (web, args) = run_changes(text, "push", Some(&["docs/SPEC.md"]), "p0");
+    let (web, args) = run_changes(text, "push", Some(&["docs/AUTHORING.md"]), "p0");
     if web != "false" || !args.contains("p0..a2") {
         return Err(format!("push of docs only: web={web}, git {args}"));
     }
@@ -951,7 +951,7 @@ fn check_changes_behaviour(text: &str) -> Check {
         return Err(format!("push of pin_sim: web={web}"));
     }
     let zeros = "0000000000000000000000000000000000000000";
-    if run_changes(text, "push", Some(&["docs/SPEC.md"]), zeros).0 != "true" {
+    if run_changes(text, "push", Some(&["docs/AUTHORING.md"]), zeros).0 != "true" {
         return Err("push without a before commit does not fail closed".into());
     }
     if run_changes(text, "pull_request", None, "x").0 != "true" {
@@ -961,7 +961,7 @@ fn check_changes_behaviour(text: &str) -> Check {
         return Err("an empty diff does not fail closed".into());
     }
     for ev in ["schedule", "workflow_dispatch"] {
-        if run_changes(text, ev, Some(&["docs/SPEC.md"]), "x").0 != "true" {
+        if run_changes(text, ev, Some(&["docs/AUTHORING.md"]), "x").0 != "true" {
             return Err(format!("{ev} does not always run the web jobs"));
         }
     }
@@ -1280,7 +1280,7 @@ fn run_changes_is_correct_under_concurrent_calls_req_web_024() {
             let text = std::sync::Arc::clone(&text);
             std::thread::spawn(move || {
                 let (file, want) = if t % 2 == 0 {
-                    ("docs/SPEC.md", "false")
+                    ("docs/AUTHORING.md", "false")
                 } else {
                     ("crates/pin_sim/src/lib.rs", "true")
                 };

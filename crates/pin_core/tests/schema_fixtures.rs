@@ -28,14 +28,6 @@ fn parse_all(s: &str) -> [bool; 4] {
 }
 
 #[test]
-fn fixtures_are_the_appendix_examples_verbatim() {
-    let plan = include_str!("../../../docs/SPEC.md");
-    for f in [TABLE, BACKGLASS, LAYOUT] {
-        assert!(plan.contains(f), "fixture differs from SPEC.md Appendix A");
-    }
-}
-
-#[test]
 fn parallel_link_upper_role_is_optional_and_local_to_that_binding() {
     let linked = TABLE.replace("DedicatedButton", "ParallelLinked");
     for upper in [false, true] {

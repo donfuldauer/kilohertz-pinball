@@ -54,8 +54,7 @@ env:
 jobs:
   # Docs-only PRs skip the heavy jobs below. Skipping is done with a job-level `if:` (a skipped
   # job reports success, so required checks stay satisfied), not `paths-ignore` on the triggers
-  # (which would leave required checks pending). Docs files are `**/*.md` and `.coderabbit.yaml`;
-  # docs/SPEC.md counts as code because crates/pin_core/tests/schema_fixtures.rs include_str!s it.
+  # (which would leave required checks pending). Docs files are `**/*.md` and `.coderabbit.yaml`.
   # Pushes and workflow_dispatch always run everything (gpu, dof, aarch64 and webaudio default to true). The diff is from the merge base
   # (three dots), so later changes on the base branch are not counted, and --no-renames lists
   # both the old and new path of a rename, so renaming a .rs file to .md still counts as code.
@@ -102,7 +101,6 @@ jobs:
               webaudio=false
               while IFS= read -r -d '' f; do
                 case "$f" in
-                  docs/SPEC.md) code=true ;;
                   *.md | .coderabbit.yaml) ;;
                   *) code=true ;;
                 esac
@@ -1280,24 +1278,6 @@ jobs:
             rate=$(sed -n 's/.*<coverage line-rate="\([0-9.]*\)".*/\1/p' "$f" | head -n 1)
             echo "::notice title=dof-bridge coverage::$f line-rate $rate"
           done
-
-  # Advisory plan-traceability check (KP-045, DESIGN.md D-M4): every REQ ID in docs/SPEC.md is
-  # named by a `work-unit` issue body. Runs on every pull request, documentation-only ones
-  # included (no `if`, no `needs`). Deliberately not in `pr-checks` needs, so it blocks nothing;
-  # making it required is a P8 setting decision (docs/HUMAN_QUEUE.md).
-  req-coverage:
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    permissions:
-      contents: read
-      issues: read
-    steps:
-      - uses: actions/checkout@v5
-
-      - name: Trace every SPEC REQ ID to a work-unit issue
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/req_coverage.py
 
   # The single required status check for the `main` ruleset (PLAN §2.7 step 5, D40). A matrix job
   # skipped by its job-level `if` is reported under its unexpanded name

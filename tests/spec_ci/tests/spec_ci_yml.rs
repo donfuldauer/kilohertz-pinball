@@ -200,8 +200,8 @@ fn path_gated_jobs_follow_the_changes_outputs() {
         "changes step must read NUL-separated paths (git diff -z) so quoted paths cannot miss globs"
     );
     assert!(
-        text.contains("docs/SPEC.md) code=true"),
-        "docs-only skip must stay"
+        text.contains("case \"$f\" in\n                  *.md | .coderabbit.yaml) ;;\n"),
+        "docs-only skip must stay, with no documentation file listed as code before it"
     );
 }
 
@@ -1278,16 +1278,11 @@ fn pr_checks_aggregates_exactly_the_pr_set_and_always_runs() {
     assert!(j.runner_labels().contains(&"ubuntu-latest".to_owned()));
 }
 
-/// Jobs that run on pull requests but are advisory by decision: KP-045 (DESIGN.md D-M4).
-/// Making one required is a repository setting (P8), so they stay out of `pr-checks` needs.
-const ADVISORY_JOBS: [&str; 1] = ["req-coverage"];
-
 #[test]
 fn every_pull_request_job_is_wired_into_pr_checks() {
     let needs = job("pr-checks").needs();
     for j in ci().jobs() {
-        if j.id == "pr-checks" || j.id.ends_with("-cross") || ADVISORY_JOBS.contains(&j.id.as_str())
-        {
+        if j.id == "pr-checks" || j.id.ends_with("-cross") {
             continue;
         }
         let runs_on_pr = !skips_pull_requests(&j)
@@ -1304,69 +1299,15 @@ fn every_pull_request_job_is_wired_into_pr_checks() {
     }
 }
 
-/// KP-045 / DESIGN.md D-M4: the advisory `req-coverage` job exists with a read-only token.
+/// `pr-checks` needs are exactly the pull-request set (`PR_SET`).
 #[test]
-fn req_coverage_job_exists_with_read_only_permissions() {
-    let j = job("req-coverage");
-    assert_eq!(j.runner_labels(), vec!["ubuntu-latest".to_owned()]);
-    let t = j.timeout_minutes().expect("timeout-minutes");
-    assert!((1..=15).contains(&t), "timeout-minutes = {t}");
-    let text = job_text("req-coverage");
-    let start = text
-        .find("\n    permissions:")
-        .expect("job-level permissions")
-        + 1;
-    let perms: Vec<&str> = text[start..]
-        .lines()
-        .skip(1)
-        .take_while(|l| l.starts_with("      ") && !l.trim().is_empty())
-        .map(str::trim)
-        .collect();
-    assert_eq!(perms, vec!["contents: read", "issues: read"], "{text}");
-    assert!(!text.contains("write"), "no write permission:\n{text}");
-    assert!(!text.contains("pull_request_target"));
-    assert_eq!(
-        j.step_env("scripts/req_coverage.py", "GH_TOKEN").as_deref(),
-        Some("${{ github.token }}"),
-        "the script step gets GH_TOKEN from github.token"
-    );
-}
-
-/// KP-045 / DESIGN.md D-M4: the job runs the script on every pull request, documentation-only
-/// ones included.
-#[test]
-fn req_coverage_job_runs_the_script_on_every_pull_request() {
-    let j = job("req-coverage");
-    let scripts = j.run_scripts();
-    assert_eq!(
-        scripts,
-        vec![normalize_script("python3 scripts/req_coverage.py")]
-    );
-    assert!(
-        !j.raw_run_scripts()[0].contains("${{"),
-        "no expression interpolation inside the script"
-    );
-    assert!(j.needs().is_empty(), "needs: {:?}", j.needs());
-    assert_eq!(j.condition(), None, "no job-level if");
-    assert!(!skips_pull_requests(&j));
-    assert!(
-        j.uses().iter().any(|u| u.starts_with("actions/checkout@")),
-        "checkout"
-    );
-}
-
-/// KP-045 / DESIGN.md D-M4: `req-coverage` is advisory; `pr-checks` needs are unchanged from
-/// main (the issue text's list of 7 omits `replay-hash-aarch64`, DECISIONS.md "#126 KP-045").
-#[test]
-fn req_coverage_is_advisory_and_pr_checks_needs_are_unchanged() {
+fn pr_checks_needs_are_unchanged() {
     let j = job("pr-checks");
     let mut needs = j.needs();
     needs.sort();
     let mut want: Vec<String> = PR_SET.iter().map(|s| (*s).to_owned()).collect();
     want.sort();
     assert_eq!(needs, want);
-    assert!(!needs.iter().any(|n| n == "req-coverage"));
-    assert!(!job_text("pr-checks").contains("req-coverage"));
 }
 
 fn pr_checks_script() -> String {
@@ -1902,7 +1843,6 @@ fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
         "coverage",
         "dof-bridge",
         "web-audio-browser",
-        "req-coverage",
         "pr-checks",
     ]
     .iter()
