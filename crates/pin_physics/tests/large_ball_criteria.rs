@@ -125,7 +125,7 @@ fn c1_head_on_exchange_matches_the_two_body_formula() {
     );
     let (mat_m, mat_x) = (p[MINI.index()].material, p[XL.index()].material);
     let table_e = config()
-        .pairs
+        .ball_pairs
         .iter()
         .find(|q| q.materials == [mat_m, mat_x] || q.materials == [mat_x, mat_m])
         .map_or(
@@ -150,8 +150,8 @@ fn c1_head_on_exchange_matches_the_two_body_formula() {
             f64::from(s.ball(hm).unwrap().velocity.x),
             f64::from(s.ball(hx).unwrap().velocity.x),
         );
-        // Restitution from the configuration (pair table, else the lower
-        // profile value; faded in above the impact report speed), not from
+        // Restitution from the configuration (ball-on-ball table, else the
+        // lower profile value; faded in above the impact report speed), not from
         // the result: both velocities must agree with it.
         let v1 = f64::from(speed);
         assert!(e > 0.0 && e <= 1.0, "e {e}");

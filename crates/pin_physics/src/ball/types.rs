@@ -6,7 +6,7 @@ use glam::{Quat, Vec3};
 use pin_core::fmath::max_f32;
 use pin_core::ids::{ProfileId, SwitchId};
 use pin_core::snapshot::BallState;
-use pin_core::{BallProfile, MaterialPair, PhysicsDefaults};
+use pin_core::{BallProfile, Material, MaterialPair, PhysicsDefaults};
 
 use crate::world::{ColliderHandle, GuideCurve, StaticWorld, Wireform};
 
@@ -82,6 +82,13 @@ pub struct BallSolverConfig {
     pub gravity: Vec3,
     /// Material-pair table (restitution and friction per unordered pair).
     pub pairs: Vec<MaterialPair>,
+    /// Ball-on-ball table: restitution and friction between two free balls,
+    /// or a free ball and a captive ball, or two captive balls, by the two
+    /// ball materials. A combination missing here falls back to
+    /// [`Self::pairs`]. The material-pair table cannot hold these: its
+    /// steel–steel row is a steel ball on a steel wire or guide, a much
+    /// less elastic contact than two hardened balls.
+    pub ball_pairs: Vec<MaterialPair>,
     /// Rolling resistance coefficient (dimensionless, Appendix C).
     pub rolling_resistance: f32,
     /// Safety cap on the CCD sub-steps of one ball per tick.
@@ -93,7 +100,8 @@ pub struct BallSolverConfig {
 }
 
 impl BallSolverConfig {
-    /// Gravity (0, 0, −9.81), the pair table, rolling resistance and
+    /// Gravity (0, 0, −9.81), the pair table, [`DEFAULT_BALL_PAIRS`],
+    /// rolling resistance and
     /// magnet remanence τ (`magnet_remanence_tau_ms` / 1000) of `d`, and 64
     /// sub-steps at most.
     #[must_use]
@@ -101,12 +109,48 @@ impl BallSolverConfig {
         Self {
             gravity: Vec3::new(0.0, 0.0, -9.81),
             pairs: d.material_pairs.clone(),
+            ball_pairs: DEFAULT_BALL_PAIRS.to_vec(),
             rolling_resistance: d.tunables.rolling_resistance.default,
             max_substeps: 64,
             magnet_remanence_tau_s: d.tunables.magnet_remanence_tau_ms.default * 1.0e-3,
         }
     }
 }
+
+const fn ball_pair(a: Material, b: Material, restitution: f32, friction: f32) -> MaterialPair {
+    MaterialPair {
+        materials: [a, b],
+        restitution,
+        friction,
+    }
+}
+
+/// Default ball-on-ball restitution and friction for every unordered pair of
+/// ball materials (engineering starting points, not measurements; listed in
+/// the `# ball_pair` comment lines of `physics_defaults.toml`, which a test
+/// keeps equal to this table).
+///
+/// Two hardened steel balls rebound with a restitution of about 0.9 at
+/// pinball speeds, far above a steel ball on a thin steel wire or guide
+/// (0.60 in the material-pair table). Ceramic is as hard and slightly more
+/// elastic; phenolic resin balls rebound best of all and slide on each other
+/// with little friction; plastic balls are softer and lossier. No value
+/// exceeds 0.95.
+pub const DEFAULT_BALL_PAIRS: [MaterialPair; 10] = {
+    use Material::{Ceramic, Plastic, Resin, Steel};
+    [
+        ball_pair(Steel, Steel, 0.90, 0.15),
+        ball_pair(Steel, Ceramic, 0.90, 0.15),
+        ball_pair(Steel, Plastic, 0.80, 0.20),
+        ball_pair(Steel, Resin, 0.88, 0.12),
+        ball_pair(Ceramic, Ceramic, 0.92, 0.12),
+        ball_pair(Ceramic, Plastic, 0.80, 0.20),
+        ball_pair(Ceramic, Resin, 0.88, 0.12),
+        ball_pair(Plastic, Plastic, 0.78, 0.25),
+        ball_pair(Plastic, Resin, 0.80, 0.20),
+        ball_pair(Resin, Resin, 0.93, 0.06),
+    ]
+};
 
 /// An electromagnet (PLAN.md §3.2):
 /// `F = c · P · K_coil · d̂ / max(d³, d_min³)` within `range`.
@@ -422,6 +466,46 @@ mod tests {
         assert_eq!(c.rolling_resistance, 0.002);
         assert_eq!(c.max_substeps, 64);
         assert_eq!(c.pairs.len(), d.material_pairs.len());
+        assert_eq!(c.ball_pairs, DEFAULT_BALL_PAIRS.to_vec());
         assert!((c.magnet_remanence_tau_s - 0.060).abs() < 1e-7);
+    }
+
+    /// The ball-on-ball table covers every unordered pair of ball materials
+    /// exactly once, stays physical (restitution in 0..=0.95, friction
+    /// nonnegative) and equals the `# ball_pair` lines documented in the
+    /// shipped `physics_defaults.toml`.
+    #[test]
+    fn default_ball_pairs_cover_every_ball_combination_and_match_the_toml() {
+        for (i, a) in Material::BALL.into_iter().enumerate() {
+            for b in Material::BALL.into_iter().skip(i) {
+                let rows = DEFAULT_BALL_PAIRS
+                    .iter()
+                    .filter(|p| p.matches(a, b))
+                    .count();
+                assert_eq!(rows, 1, "{a:?}–{b:?}");
+            }
+        }
+        for p in DEFAULT_BALL_PAIRS {
+            assert!(p.materials.iter().all(|m| m.is_ball()), "{p:?}");
+            assert!((0.0..=0.95).contains(&p.restitution), "{p:?}");
+            assert!(p.friction >= 0.0 && p.friction.is_finite(), "{p:?}");
+        }
+        let documented: Vec<MaterialPair> = pin_core::schema::physics::DEFAULT_PHYSICS_TOML
+            .lines()
+            .filter_map(|l| l.trim().strip_prefix("# ball_pair "))
+            .map(|l| {
+                let f: Vec<&str> = l.split_whitespace().collect();
+                assert_eq!(f.len(), 4, "{l}");
+                MaterialPair {
+                    materials: [
+                        Material::from_name(f[0]).unwrap(),
+                        Material::from_name(f[1]).unwrap(),
+                    ],
+                    restitution: f[2].parse().unwrap(),
+                    friction: f[3].parse().unwrap(),
+                }
+            })
+            .collect();
+        assert_eq!(documented, DEFAULT_BALL_PAIRS.to_vec());
     }
 }

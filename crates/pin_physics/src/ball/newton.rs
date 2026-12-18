@@ -22,6 +22,10 @@ pub(crate) const CHAIN_TOUCH: f32 = 2.0e-5;
 /// ball rests at an end stop under gravity").
 pub(crate) const REST_SPEED: f32 = 1.0e-3;
 
+/// Floor sliding friction μ a chain uses until a solver binds it to the
+/// profile's ball–wood pair (the solver's fallback friction).
+const DEFAULT_FLOOR_FRICTION: f32 = 0.2;
+
 /// Iteration budget of the end-stop event time search
 /// (`NewtonChain::end_stop_time`); fixed for determinism.
 const END_STOP_ITERATIONS: u32 = 8;
@@ -58,17 +62,37 @@ impl std::error::Error for NewtonError {}
 
 /// Captive balls on a spline path. Each ball has one degree of freedom (its
 /// curve parameter); touching neighbours exchange impulses along the path.
+///
+/// Each ball also carries a spin, kept as its rolling surface speed `w = ω r`
+/// about the axis that rolls it along the path. A rolling ball has `w` equal
+/// to its path speed `u`. Impacts (a free ball, a neighbour, an end stop) act
+/// through the ball's centre and change `u` only, so a struck ball slides;
+/// floor friction `μ g_n` then decelerates `u` and spins `w` up
+/// (`du = -μ g_n dt`, `dw = 5/2 μ g_n dt` for a solid sphere) until the two
+/// meet. Angular momentum about the floor contact, `m r (u + 2/5 w)`, changes
+/// only through gravity along the path, so the ball ends up rolling at
+/// `(5 u + 2 w) / 7`: a ball struck from rest rolls at 5/7 of the struck
+/// speed, and its kinetic energy `m u² / 2 + m w² / 5` never grows. (Without
+/// the spin a struck ball would roll at the full struck speed and gain the
+/// rotational energy of rolling for free.)
 #[derive(Clone, Debug)]
 pub struct NewtonChain {
     path: CubicSpline,
     profile: ProfileId,
     t: ArrayVec<f32, MAX_CHAIN_BALLS>,
     speed: ArrayVec<f32, MAX_CHAIN_BALLS>,
+    /// Rolling surface speed `ω r` of each ball, m/s (equal to `speed` while
+    /// the ball rolls).
+    spin: ArrayVec<f32, MAX_CHAIN_BALLS>,
     /// Ball radius and mass; set when the chain is added to a solver.
     radius: f32,
     mass: f32,
-    /// Restitution between two captive balls, and of the path's end stops.
+    /// Restitution between two captive balls.
     restitution: f32,
+    /// Restitution of the path's end stops.
+    stop_restitution: f32,
+    /// Sliding friction μ between a ball and the floor under its path.
+    floor_friction: f32,
     layer_mask: u8,
 }
 
@@ -105,18 +129,23 @@ impl NewtonChain {
         }
         let mut t = ArrayVec::new();
         let mut speed = ArrayVec::new();
+        let mut spin = ArrayVec::new();
         for &p in params_t {
             t.push(p);
             speed.push(0.0);
+            spin.push(0.0);
         }
         Ok(Self {
             path,
             profile,
             t,
             speed,
+            spin,
             radius: 0.0,
             mass: 1.0,
             restitution: 0.0,
+            stop_restitution: 0.0,
+            floor_friction: DEFAULT_FLOOR_FRICTION,
             layer_mask: layers::ALL,
         })
     }
@@ -158,20 +187,32 @@ impl NewtonChain {
         self.speed[i]
     }
 
+    /// Rolling surface speed `ω r` of ball `i`, m/s, in the sense of
+    /// [`Self::ball_speed`] (panics if out of range). It equals the path
+    /// speed while the ball rolls; after an impact the two differ until floor
+    /// friction has brought the ball back to rolling. The ball's kinetic
+    /// energy is `m (u² / 2 + w² / 5)` with `u` the path speed and `w` this.
+    #[must_use]
+    pub fn ball_spin_speed(&self, i: usize) -> f32 {
+        self.spin[i]
+    }
+
     /// World position of ball `i` (panics if out of range).
     #[must_use]
     pub fn ball_position(&self, i: usize) -> Vec3 {
         self.path.point(self.t[i])
     }
 
-    /// Sets the path speed of ball `i` (a coil or script strike). Unknown
-    /// indices and non-finite speeds are ignored. The impulse travels
-    /// through touching neighbours during the next solver step.
+    /// Sets the path speed of ball `i` (a coil or script strike), rolling:
+    /// the spin is set to match. Unknown indices and non-finite speeds are
+    /// ignored. The impulse travels through touching neighbours during the
+    /// next solver step.
     pub fn strike(&mut self, i: usize, speed_along_path: f32) {
-        if let Some(s) = self.speed.get_mut(i)
+        if let (Some(s), Some(w)) = (self.speed.get_mut(i), self.spin.get_mut(i))
             && speed_along_path.is_finite()
         {
             *s = speed_along_path;
+            *w = speed_along_path;
         }
     }
 
@@ -192,10 +233,24 @@ impl NewtonChain {
         self.radius
     }
 
+    /// Sets the ball size and mass, and `restitution` for both ball–ball
+    /// contacts and the end stops (see [`Self::bind_contacts`]).
     pub(crate) fn bind(&mut self, radius: f32, mass: f32, restitution: f32) {
         self.radius = radius;
         self.mass = mass;
         self.restitution = restitution.clamp(0.0, 1.0);
+        self.stop_restitution = self.restitution;
+    }
+
+    /// Sets the end-stop restitution and the floor sliding friction μ
+    /// (non-finite or negative μ counts as 0).
+    pub(crate) fn bind_contacts(&mut self, stop_restitution: f32, floor_friction: f32) {
+        self.stop_restitution = stop_restitution.clamp(0.0, 1.0);
+        self.floor_friction = if floor_friction.is_finite() {
+            max_f32(floor_friction, 0.0)
+        } else {
+            0.0
+        };
     }
 
     pub(crate) fn mass(&self) -> f32 {
@@ -429,6 +484,7 @@ impl NewtonChain {
     /// A tolerance contact can dissipate speed, but must not lift a ball.
     fn settle(&mut self, i: usize, u: f32, gravity: Vec3) {
         self.speed[i] = 0.0;
+        self.spin[i] = 0.0;
         if (u < 0.0 && i == 0) || (u > 0.0 && i + 1 == self.len()) {
             let end = self.stop_t(u);
             if end != self.t[i] && gravity.dot(self.path.point(end) - self.ball_position(i)) >= 0.0
@@ -460,7 +516,7 @@ impl NewtonChain {
                     self.settle(i, u, gravity);
                     continue;
                 }
-                self.speed[i] = -self.restitution * u;
+                self.speed[i] = -self.stop_restitution * u;
             }
             self.t[i] = t1.clamp(0.0, max_t);
         }
@@ -494,7 +550,7 @@ impl NewtonChain {
                 if u.abs() <= rest_i {
                     self.settle(i, u, gravity);
                 } else {
-                    self.speed[i] = -self.restitution * u;
+                    self.speed[i] = -self.stop_restitution * u;
                 }
                 any = true;
             }
@@ -596,12 +652,13 @@ impl NewtonChain {
         }
     }
 
-    /// Advances the chain by `dt`: gravity along the path (rolling, hence
-    /// the factor 5/7), rolling resistance with static hold, impulse
-    /// transmission between touching balls, motion with 1D continuous
-    /// collision detection, and overlap correction.
+    /// Advances the chain by `dt`: gravity along the path and floor friction
+    /// ([`Self::slide_or_roll`]), impulse transmission between touching
+    /// balls, motion with 1D continuous collision detection, and overlap
+    /// correction.
     ///
-    /// End stops reflect a ball's path speed with the chain restitution,
+    /// End stops reflect a ball's path speed with the end-stop restitution
+    /// (its spin is kept: the stop acts through the ball's centre),
     /// except at rest speed: a ball that reaches a stop, or is at one (within
     /// [`CHAIN_TOUCH`]) with its speed pointing into it, no faster than its
     /// rest speed `REST_SPEED + |5/7 g_along dt|` (the speed gravity gives it
@@ -610,25 +667,66 @@ impl NewtonChain {
     /// order of the chain. A ball at rest on a stop under gravity so
     /// stays at rest, and a bouncing ball settles there once its bounces have
     /// decayed (SPEC §3, Subphase 2.2; KP-102).
+    /// Gravity along the path and floor friction for ball `i` over `dt`;
+    /// returns the ball's rest speed for this step (see [`Self::advance`]).
+    ///
+    /// A rolling ball (spin equal to path speed) accelerates at
+    /// `5/7 g_along`, less the rolling resistance with static hold, and stays
+    /// rolling. A sliding ball accelerates at the full `g_along` while floor
+    /// friction `μ g_n` (`g_n` the gravity across the path) opposes its slip
+    /// `u - w` and spins it up at `5/2 μ g_n`; when the slip would change
+    /// sign within the step the ball rolls from then on at
+    /// `(5 u + 2 w) / 7 + 5/7 g_along dt`, which keeps the angular momentum
+    /// about the floor contact exact.
+    fn slide_or_roll(&mut self, i: usize, dt: f32, gravity: Vec3, rolling_resistance: f32) -> f32 {
+        let tan = self.tangent(i);
+        let along = gravity.dot(tan);
+        let across = (gravity - tan * along).length();
+        let gain = (5.0 / 7.0) * along * dt;
+        let roll = |u: f32| {
+            let hold = (5.0 / 7.0) * max_f32(rolling_resistance, 0.0) * across * dt;
+            if u.abs() <= hold {
+                0.0
+            } else {
+                u - hold.copysign(u)
+            }
+        };
+        let rest = |dv: f32| {
+            if dv.is_finite() {
+                REST_SPEED + dv.abs()
+            } else {
+                REST_SPEED
+            }
+        };
+        let (u, w) = (self.speed[i], self.spin[i]);
+        let slip = u - w;
+        if slip == 0.0 || slip.is_nan() {
+            let rolled = roll(u + gain);
+            self.speed[i] = rolled;
+            self.spin[i] = rolled;
+            return rest(gain);
+        }
+        let fric = (self.floor_friction * across * dt).copysign(slip);
+        let slid = u + along * dt - fric;
+        let spun = w + 2.5 * fric;
+        let next_slip = slid - spun;
+        if next_slip.is_finite() && next_slip * slip > 0.0 {
+            self.speed[i] = slid;
+            self.spin[i] = spun;
+            rest(along * dt)
+        } else {
+            let rolled = roll((5.0 * u + 2.0 * w) / 7.0 + gain);
+            self.speed[i] = rolled;
+            self.spin[i] = rolled;
+            rest(gain)
+        }
+    }
+
     pub(crate) fn advance(&mut self, dt: f32, gravity: Vec3, rolling_resistance: f32) {
         let n = self.len();
         let mut rest = [REST_SPEED; MAX_CHAIN_BALLS];
         for (i, rest_i) in rest.iter_mut().enumerate().take(n) {
-            let tan = self.tangent(i);
-            let along = gravity.dot(tan);
-            let across = (gravity - tan * along).length();
-            let gain = (5.0 / 7.0) * along * dt;
-            if gain.is_finite() {
-                *rest_i = REST_SPEED + gain.abs();
-            }
-            let mut u = self.speed[i] + gain;
-            let hold = (5.0 / 7.0) * max_f32(rolling_resistance, 0.0) * across * dt;
-            u = if u.abs() <= hold {
-                0.0
-            } else {
-                u - hold.copysign(u)
-            };
-            self.speed[i] = u;
+            *rest_i = self.slide_or_roll(i, dt, gravity, rolling_resistance);
         }
         self.resolve_touching();
         let mut remaining = dt;
@@ -1455,9 +1553,12 @@ mod tests {
     /// impact speed (to 1e-5 m/s), repeatedly, and, unless elastic (which
     /// only the rolling hold slows), finally rests on the stop.
     ///
-    /// Gravity is applied at the start of a step ([`NewtonChain::advance`]),
-    /// so the impact speed in the step that bounces is the previous speed
-    /// plus that step's gain, less the rolling hold.
+    /// Gravity and floor friction act at the start of a step
+    /// ([`NewtonChain::advance`]), so the impact speed in the step that
+    /// bounces is what that step's start gave the ball: a ball that bounced
+    /// off a stop before arrives sliding, not rolling. The impact speed is
+    /// taken from a twin of the chain with elastic stops (identical up to the
+    /// bounce, which sends it back at exactly its impact speed).
     #[test]
     fn real_impact_at_the_low_stop_still_reflects_kp102() {
         let g = table_gravity(6.5);
@@ -1466,17 +1567,18 @@ mod tests {
                 let mut c = table_chain(90.0, 0.0, e);
                 let tan = c.tangent(0);
                 let along = g.dot(tan);
-                let across = (g - tan * along).length();
                 let gain = (5.0 / 7.0) * along * 1.0e-3;
-                let hold = (5.0 / 7.0) * RR * across * 1.0e-3;
                 c.strike(0, u0);
                 let mut bounces = 0;
                 for _ in 0..10_000 {
                     let before = c.ball_speed(0);
+                    let mut elastic = c.clone();
+                    elastic.stop_restitution = 1.0;
                     c.advance(1.0e-3, g, RR);
+                    elastic.advance(1.0e-3, g, RR);
                     let after = c.ball_speed(0);
                     if before < 0.0 && after > 0.0 {
-                        let impact = -(before + gain) - hold;
+                        let impact = elastic.ball_speed(0);
                         assert!(
                             (after - e * impact).abs() <= 1.0e-5,
                             "u0 {u0} e {e} bounce {bounces}: {after} after an impact at {impact}"
@@ -1775,6 +1877,161 @@ mod tests {
             let total = p0.distance(c.ball_position(0));
             let expect = a * dt * dt * 210.0;
             assert!((total - expect).abs() <= 1.0e-3 * expect, "e {e}: {total}");
+        }
+    }
+
+    /// A straight path of `length` metres rising at `pitch` (radians) along
+    /// +x, centres at height R above the floor, under gravity -z. Parameter
+    /// 0..20, uniform.
+    fn ramp(length: f32, pitch: f32) -> CubicSpline {
+        let dir = Vec3::new(libm::cosf(pitch), 0.0, libm::sinf(pitch));
+        let pts: Vec<Vec3> = (0..=20)
+            .map(|k| Vec3::new(0.0, 0.0, R) + dir * (length * k as f32 / 20.0))
+            .collect();
+        CubicSpline::interpolate(&pts).unwrap()
+    }
+
+    const G_DOWN: Vec3 = Vec3::new(0.0, 0.0, -9.81);
+    const FLOOR_MU: f32 = 0.2;
+
+    /// One captive ball at parameter `t` of a [`ramp`] of `length`, bound
+    /// like a steel chain (ball–ball 0.9, stop 0.6, floor μ 0.2) and given an
+    /// impulse `u0` along the path from rest (a hit through its centre, which
+    /// adds no spin).
+    fn struck_on_ramp(length: f32, t: f32, pitch: f32, u0: f32) -> NewtonChain {
+        let mut c = NewtonChain::new(ramp(length, pitch), ProfileId(0), &[t]).unwrap();
+        c.bind(R, 0.08, 0.9);
+        c.bind_contacts(0.6, FLOOR_MU);
+        c.add_speed(0, u0);
+        assert_eq!(c.ball_spin_speed(0), 0.0, "an impulse adds no spin");
+        c
+    }
+
+    /// Kinetic energy per unit mass of ball `i`: `u²/2 + w²/5`.
+    fn specific_kinetic(c: &NewtonChain, i: usize) -> f64 {
+        let (u, w) = (f64::from(c.ball_speed(i)), f64::from(c.ball_spin_speed(i)));
+        0.5 * u * u + 0.2 * w * w
+    }
+
+    /// A captive ball struck from rest on a level path slides, then rolls
+    /// at 5/7 of the struck speed (angular momentum about the floor contact
+    /// is conserved while friction acts), after a slide of
+    /// `2 u0 / (7 μ g)`; its kinetic energy decreases every step on the way.
+    #[test]
+    fn struck_captive_on_a_level_path_settles_to_five_sevenths() {
+        for &u0 in &[0.2f32, 0.5, 1.0, 2.0, 3.0] {
+            for sign in [1.0f32, -1.0] {
+                // Mid-path of 6 m: the slide (at most 1.2 m) reaches no stop.
+                let mut c = struck_on_ramp(6.0, 10.0, 0.0, sign * u0);
+                let mut energy = specific_kinetic(&c, 0);
+                let mut ticks = 0;
+                while c.ball_speed(0) != c.ball_spin_speed(0) {
+                    c.advance(1.0e-3, G_DOWN, RR);
+                    let e = specific_kinetic(&c, 0);
+                    assert!(e < energy, "u0 {u0}: energy {e} >= {energy}");
+                    energy = e;
+                    ticks += 1;
+                    assert!(ticks < 10_000, "u0 {u0}: never rolled");
+                }
+                let ratio = c.ball_speed(0) / (sign * u0);
+                // One rolling-resistance hold step at most is taken off.
+                let hold = 5.0 / 7.0 * RR * 9.81 * 1.0e-3 / u0;
+                assert!(
+                    (ratio - 5.0 / 7.0).abs() <= 1.0e-4 + hold,
+                    "u0 {u0}: rolls at {ratio} of the struck speed"
+                );
+                let want = 2.0 * u0 / (7.0 * FLOOR_MU * 9.81);
+                let slide = ticks as f32 * 1.0e-3;
+                assert!(
+                    (slide - want).abs() <= 1.0e-3,
+                    "u0 {u0}: slid {slide} s, expected {want} s"
+                );
+            }
+        }
+    }
+
+    /// Struck up a slope, a captive ball never climbs higher than its struck
+    /// kinetic energy allows: `g h <= u0² / 2` (it reached `0.7 u0² / g`
+    /// when an impulse set it rolling at the full struck speed).
+    #[test]
+    fn struck_captive_on_a_slope_gains_no_height() {
+        for &pitch_deg in &[3.0f32, 6.5, 15.0, 30.0] {
+            let pitch = pitch_deg.to_radians();
+            for &u0 in &[0.2f32, 0.5, 1.0, 2.0, 3.0] {
+                // 12 m long: even at 3° the top is out of reach.
+                let mut c = struck_on_ramp(12.0, 0.01, pitch, u0);
+                let z0 = c.ball_position(0).z;
+                let mut top = z0;
+                for _ in 0..8000 {
+                    c.advance(1.0e-3, G_DOWN, RR);
+                    top = max_f32(top, c.ball_position(0).z);
+                }
+                let h = top - z0;
+                let bound = 0.5 * u0 * u0 / 9.81;
+                println!(
+                    "pitch {pitch_deg}° u0 {u0}: climbed {:.4} of the energy bound",
+                    h / bound
+                );
+                assert!(
+                    h <= bound * (1.0 + 1.0e-3),
+                    "pitch {pitch_deg}° u0 {u0}: climbed {h} m, bound {bound} m"
+                );
+                // It did climb: the slide loses energy, not all of it.
+                assert!(h > 0.3 * bound, "pitch {pitch_deg}° u0 {u0}: {h} m");
+            }
+        }
+    }
+
+    /// Mechanical energy (kinetic plus potential, per unit mass) of a struck
+    /// captive ball, up and down slopes, over the slide and the roll after
+    /// it: lower when the ball starts rolling and at the end than when it
+    /// was struck, and never higher from one step to the next by more than
+    /// the semi-implicit Euler error of the step, `½ |g_along| μ g_n dt²`
+    /// (positions advance with the end-of-step speed), plus rounding of the
+    /// f32 height. On a level path that error is zero.
+    #[test]
+    fn struck_captive_mechanical_energy_never_grows() {
+        let dt = 1.0e-3f64;
+        for &pitch_deg in &[0.0f32, 6.5, 15.0] {
+            let pitch = pitch_deg.to_radians();
+            let along = 9.81 * f64::from(libm::sinf(pitch));
+            let normal = 9.81 * f64::from(libm::cosf(pitch));
+            let step_tol = 0.5 * along * f64::from(FLOOR_MU) * normal * dt * dt + 1.0e-6;
+            for &u0 in &[0.2f32, 1.0, 3.0] {
+                for sign in [1.0f32, -1.0] {
+                    // Mid-path of 6 m: no stop is reached.
+                    let mut c = struck_on_ramp(6.0, 10.0, pitch, sign * u0);
+                    let total = |c: &NewtonChain| {
+                        specific_kinetic(c, 0) + 9.81 * f64::from(c.ball_position(0).z)
+                    };
+                    let start = total(&c);
+                    let mut prev = start;
+                    let mut at_roll = None;
+                    for tick in 0..900 {
+                        c.advance(1.0e-3, G_DOWN, RR);
+                        let e = total(&c);
+                        assert!(
+                            e <= prev + step_tol,
+                            "pitch {pitch_deg}° u0 {} tick {tick}: {e} > {prev}",
+                            sign * u0
+                        );
+                        prev = e;
+                        if at_roll.is_none() && c.ball_speed(0) == c.ball_spin_speed(0) {
+                            at_roll = Some(e);
+                        }
+                    }
+                    let rolled = at_roll.expect("the ball rolls");
+                    assert!(rolled < start && prev < start, "pitch {pitch_deg}° u0 {u0}");
+                    // The slide took 2/7 of the struck energy, as on a
+                    // level floor (gravity's work aside): a struck energy
+                    // u0²/2 leaves at most 5/14 u0² on rolling.
+                    if pitch_deg == 0.0 {
+                        let left = rolled - 9.81 * f64::from(c.ball_position(0).z);
+                        let want = 5.0 / 14.0 * f64::from(u0 * u0);
+                        assert!(left <= want * (1.0 + 1e-4), "u0 {u0}: {left} vs {want}");
+                    }
+                }
+            }
         }
     }
 }

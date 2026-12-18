@@ -13,7 +13,8 @@ use glam::{Quat, Vec3};
 use pin_core::fmath::max_f32;
 use pin_core::{BallProfile, Material, SwitchId};
 use pin_physics::ball::{
-    Ball, BallEvent, BallHandle, ExternalForce, ImpactTarget, Magnet, Sensor, SensorKind,
+    Ball, BallEvent, BallHandle, BallSolver, BallSolverConfig, ExternalForce, ImpactTarget, Magnet,
+    Sensor, SensorKind,
 };
 use pin_physics::world::{
     CubicSpline, GuideCurve, StaticShape, StaticWorld, StaticWorldBuilder, Wireform, layers,
@@ -406,9 +407,13 @@ fn rolling_ball_on_flat_floor_loses_energy_monotonically() {
 
 /// Normal restitution off a flat surface of `mat`, gravity off, 2 m/s head-on.
 fn rebound(name: &str, mat: Option<Material>) -> (f32, Vec<BallEvent>) {
+    rebound_in(solver_with_gravity(Vec3::ZERO), name, mat)
+}
+
+/// [`rebound`] in solver `s` (no gravity).
+fn rebound_in(mut s: BallSolver, name: &str, mat: Option<Material>) -> (f32, Vec<BallEvent>) {
     let world = floor_world();
     let g = geo(&world);
-    let mut s = solver_with_gravity(Vec3::ZERO);
     assert_eq!(world.collider_count(), 1);
     if let Some(m) = mat {
         // The first (only) collider has insertion index 0; obtain its handle
@@ -501,15 +506,19 @@ fn restitution_comes_from_material_pair_table() {
 #[test]
 fn missing_pair_falls_back_to_profile_restitution() {
     let d = defaults();
-    // resin–rubber and ceramic–steel are not in the table.
+    // The shipped table has every ball/surface pair, so the pair is removed
+    // from the solver's configuration to exercise the fallback.
     for (name, mat) in [
         ("jumbo_xl_resin", Material::Rubber),
         ("ceramic_powerball", Material::Steel),
         ("ceramic_powerball", Material::Acrylic),
     ] {
         let p = profile(name);
-        assert!(d.material_pair(p.material, mat).is_none());
-        let (got, _) = rebound(name, Some(mat));
+        let mut cfg = BallSolverConfig::from_defaults(&d);
+        cfg.gravity = Vec3::ZERO;
+        cfg.pairs.retain(|q| !q.matches(p.material, mat));
+        assert!(pin_core::materials::lookup_pair(&cfg.pairs, p.material, mat).is_none());
+        let (got, _) = rebound_in(BallSolver::new(cfg, &profiles()), name, Some(mat));
         assert!(
             (got - p.restitution).abs() <= 0.02,
             "{name} on {mat:?}: rebound {got}, profile restitution {}",

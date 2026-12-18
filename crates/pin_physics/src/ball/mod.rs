@@ -45,7 +45,7 @@ pub use dispenser::{DISPENSER_CAPACITY, Dispenser};
 pub use newton::{MAX_CHAIN_BALLS, NewtonChain, NewtonError};
 pub use solver::BallSolver;
 pub use types::{
-    Ball, BallEvent, BallEvents, BallHandle, BallSolverConfig, ExternalForce, ForceContext,
-    Geometry, IMPACT_REPORT_SPEED, ImpactTarget, MAX_BALL_EVENTS, MAX_BALLS, Magnet, MagnetState,
-    Sensor, SensorKind, SurfaceVelocity,
+    Ball, BallEvent, BallEvents, BallHandle, BallSolverConfig, DEFAULT_BALL_PAIRS, ExternalForce,
+    ForceContext, Geometry, IMPACT_REPORT_SPEED, ImpactTarget, MAX_BALL_EVENTS, MAX_BALLS, Magnet,
+    MagnetState, Sensor, SensorKind, SurfaceVelocity,
 };

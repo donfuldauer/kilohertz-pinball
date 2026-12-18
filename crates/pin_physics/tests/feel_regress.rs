@@ -228,6 +228,17 @@ fn req_feel_002_c_normal_restitution_matches_the_pair_table() {
         (STEEL_BALL, Material::Plastic),
         (RESIN, Material::Wood),
         (STEEL_BALL, Material::Acrylic),
+        // The remaining ball/surface combinations, so none falls back to
+        // the profile's free restitution.
+        (CERAMIC, Material::Steel),
+        (CERAMIC, Material::Plastic),
+        (CERAMIC, Material::Acrylic),
+        (PLASTIC, Material::Plastic),
+        (PLASTIC, Material::Acrylic),
+        (RESIN, Material::Rubber),
+        (RESIN, Material::Steel),
+        (RESIN, Material::Plastic),
+        (RESIN, Material::Acrylic),
     ];
     assert_eq!(cases.len(), d.material_pairs.len(), "every pair is covered");
     for (profile, material) in cases {

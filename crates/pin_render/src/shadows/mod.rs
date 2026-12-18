@@ -9,7 +9,9 @@
 //! bias maths ([`receiver_plane_gradient`], [`biased_receiver_depth`]), the
 //! PCF weights ([`pcf_weights`]) and a CPU reference of the sphere
 //! occlusion ([`sphere_key_occlusion`], [`sphere_ambient_occlusion`],
-//! [`contact_visibility`]) that the WGSL in `pbr/shaders/forward.wgsl`
+//! [`contact_visibility`]) and of the point-light ball shadows
+//! ([`sphere_point_occlusion`], [`point_shadow_spheres`],
+//! [`point_light_visibility`]) that the WGSL in `pbr/shaders/forward.wgsl`
 //! mirrors term for term.
 //!
 //! # Conventions
@@ -307,6 +309,138 @@ pub fn sphere_key_occlusion(
     let s = (d2 - t * t).max(0.0).sqrt();
     let w = (CONTACT_PENUMBRA_SLOPE * t).max(CONTACT_MIN_PENUMBRA * r);
     (1.0 - smoothstep(r, r + w, s)) * contact_window(t, r)
+}
+
+/// Radius (metres) of the spherical bulb a point light stands for in the
+/// ball shadows: a small insert or GI lamp, 4 to 6 mm.
+pub const POINT_SHADOW_BULB_RADIUS: f32 = 0.005;
+/// Most balls tested per point light and receiver (the first ones within
+/// reach, in sphere order).
+pub const POINT_SHADOW_SPHERES: usize = 4;
+/// Distance (metres) from the ball centre where its point-light shadow
+/// starts to fade.
+pub const POINT_SHADOW_FADE_START: f32 = 0.09;
+/// Distance (metres) from the ball centre beyond which it casts no
+/// point-light shadow (keeps the per-light cost bounded).
+pub const POINT_SHADOW_REACH: f32 = 0.15;
+
+/// `a > b`, false when either is NaN (so a NaN input reads as "no
+/// shadow" in the point-light helpers).
+fn above(a: f32, b: f32) -> bool {
+    a > b
+}
+
+/// Reach of `sphere`'s point-light shadow at receiver `p` (unit normal
+/// `n`): `1 - smoothstep(POINT_SHADOW_FADE_START, POINT_SHADOW_REACH, |c -
+/// p|)`, and 0 when the centre is not in front of the receiver's tangent
+/// plane (CPU reference of `point_shadow_reach` in the forward shader).
+pub fn point_shadow_reach(p: [f32; 3], n: [f32; 3], sphere: &ShadowSphere) -> f32 {
+    let pc = sub(sphere.center, p);
+    if !above(dot(n, pc), 0.0) {
+        return 0.0;
+    }
+    1.0 - smoothstep(
+        POINT_SHADOW_FADE_START,
+        POINT_SHADOW_REACH,
+        dot(pc, pc).sqrt(),
+    )
+}
+
+/// Fraction (0..1) of a spherical bulb of radius
+/// [`POINT_SHADOW_BULB_RADIUS`] centred on `light` that `sphere` hides from
+/// receiver `p` (unit normal `n`), times [`point_shadow_reach`] (CPU
+/// reference of `sphere_point_occlusion` in the forward shader).
+///
+/// Seen from `p` the bulb is a disc of angular radius `b = atan(R_bulb /
+/// |light - p|)`, the ball one of angular radius `s = asin(r / |c - p|)`,
+/// their centres `a` apart. Fully apart (`a >= s + b`): 0. Concentric: the
+/// covered fraction `min(1, s² / b²)`, so 1 (the umbra) behind a ball that
+/// looks larger than the bulb. In between the overlap falls as `1 -
+/// smoothstep(|s - b|, s + b, a)`: the penumbra. No shadow when the ball
+/// centre is not between the receiver and the light along the ray
+/// (`0 < t < |light - p|`) or `p` is inside the ball.
+pub fn sphere_point_occlusion(
+    p: [f32; 3],
+    n: [f32; 3],
+    light: [f32; 3],
+    sphere: &ShadowSphere,
+) -> f32 {
+    let r = sphere.radius;
+    let pc = sub(sphere.center, p);
+    let pl = sub(light, p);
+    let dl = dot(pl, pl).sqrt();
+    let dc2 = dot(pc, pc);
+    if !above(dl, 1e-6) || !above(dc2, r * r) {
+        return 0.0;
+    }
+    let t = dot(pc, pl) / dl;
+    if !above(t, 0.0) || !above(dl, t) {
+        return 0.0;
+    }
+    let dc = dc2.sqrt();
+    let apart = (dc2 - t * t).max(0.0).sqrt().atan2(t);
+    let ball = (r / dc).min(1.0).asin();
+    let bulb = (POINT_SHADOW_BULB_RADIUS / dl).atan();
+    let cover = ((ball * ball) / (bulb * bulb)).min(1.0);
+    let overlap = 1.0 - smoothstep((ball - bulb).abs(), ball + bulb, apart);
+    cover * overlap * point_shadow_reach(p, n, sphere)
+}
+
+/// The balls the shader tests for point-light shadows at receiver `p`
+/// (unit normal `n`): the first [`POINT_SHADOW_SPHERES`] of the first
+/// [`MAX_SHADOW_SPHERES`] valid `spheres` with a non-zero
+/// [`point_shadow_reach`], in order.
+pub fn point_shadow_spheres(
+    p: [f32; 3],
+    n: [f32; 3],
+    spheres: &[ShadowSphere],
+) -> ([ShadowSphere; POINT_SHADOW_SPHERES], usize) {
+    let mut near = [ShadowSphere {
+        center: [0.0; 3],
+        radius: 0.0,
+    }; POINT_SHADOW_SPHERES];
+    let mut count = 0;
+    for s in spheres
+        .iter()
+        .filter(|s| s.is_valid())
+        .take(MAX_SHADOW_SPHERES)
+    {
+        if count < POINT_SHADOW_SPHERES && point_shadow_reach(p, n, s) > 0.0 {
+            near[count] = *s;
+            count += 1;
+        }
+    }
+    (near, count)
+}
+
+/// The visibility (0..1) of the point light at `light` from receiver `p`
+/// (unit normal `n`), as the forward shader computes it for the light's
+/// direct term: `min(mix(1, isotropic, strength), 1 - strength ·
+/// max_i sphere_point_occlusion)` over [`point_shadow_spheres`]. The
+/// isotropic factor is the projected-solid-angle loss of the bounce from
+/// the field around the ball (the shader's `visible²` in the cabinet,
+/// `visible` elsewhere, `visible = 1 - clamp(Σ ambient occlusion, 0, 1)`);
+/// taking the darker of the two never darkens a light twice.
+pub fn point_light_visibility(
+    p: [f32; 3],
+    n: [f32; 3],
+    light: [f32; 3],
+    spheres: &[ShadowSphere],
+    strength: f32,
+    isotropic: f32,
+) -> f32 {
+    let strength = if strength.is_nan() {
+        1.0
+    } else {
+        strength.clamp(0.0, 1.0)
+    };
+    let (near, count) = point_shadow_spheres(p, n, spheres);
+    let occ = near[..count]
+        .iter()
+        .map(|s| sphere_point_occlusion(p, n, light, s))
+        .fold(0.0f32, f32::max);
+    let iso = 1.0 + strength * (isotropic - 1.0);
+    iso.min(1.0 - strength * occ)
 }
 
 /// Ambient occlusion (0..1) of receiver `p` with unit normal `n` by

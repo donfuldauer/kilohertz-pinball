@@ -81,7 +81,9 @@ impl ExternalForce for SpinHook {
 }
 
 fn table() -> FlipperTable {
-    let mut t = FlipperTable::new(4);
+    // All six starting balls: with the ball-on-ball and material-pair
+    // tables the first four settle away from the bats after a few hits.
+    let mut t = FlipperTable::new(6);
     t.solver.add_external_force(Box::new(SpinHook {
         calls: [0; MAX_BALLS],
     }));

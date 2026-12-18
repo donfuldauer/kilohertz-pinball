@@ -53,6 +53,10 @@ struct Draw {
     emission: vec4<f32>,
     // x: registered ball sphere, y: polar mark variance, zw: reserved.
     sphere: vec4<f32>,
+    // Lit-insert hotspot: world centre xyz, radius w (InsertHotspot).
+    insert: vec4<f32>,
+    // x: hotspot gain (0 = uniform lamp emission), yzw unused.
+    insert_gain: vec4<f32>,
 };
 
 @group(0) @binding(0) var<uniform> frame: Frame;
@@ -67,6 +71,13 @@ const CONTACT_CUTOFF: f32 = 4.0;
 const CONTACT_PENUMBRA_SLOPE: f32 = 0.5;
 const CONTACT_MIN_PENUMBRA: f32 = 0.1;
 const MAX_RECEIVER_SLOPE: f32 = 4.0;
+// Point-light ball shadows: the bulb is a sphere of this radius (metres);
+// at most POINT_SHADOW_SPHERES balls within POINT_SHADOW_REACH of a
+// receiver are tested per light, fading out from POINT_SHADOW_FADE_START.
+const POINT_SHADOW_BULB_RADIUS: f32 = 0.005;
+const POINT_SHADOW_SPHERES: u32 = 4u;
+const POINT_SHADOW_FADE_START: f32 = 0.09;
+const POINT_SHADOW_REACH: f32 = 0.15;
 // Bits of shadow.flags.x.
 const SHADOW_KEY_LIGHT: u32 = 1u;
 const SHADOW_MAP: u32 = 2u;
@@ -352,6 +363,26 @@ fn panel_reflection(dir: vec3<f32>, footprint: f32) -> f32 {
     return select(0.0, window.x * window.y / (4.0 * half_size.x * half_size.y), facing > 0.0);
 }
 
+// Relative lamp emission at the rim of a lit insert (INSERT_RIM on the CPU).
+const INSERT_RIM: f32 = 0.35;
+
+// Radial profile of a lit insert, 1 at the centre and INSERT_RIM at the
+// rim (insert_profile on the CPU).
+fn insert_profile(rho: f32) -> f32 {
+    let u = 1.0 - clamp(rho * rho, 0.0, 1.0);
+    return INSERT_RIM + (1.0 - INSERT_RIM) * u * u;
+}
+
+// The lamp-emission scale of a hotspot draw at `p`; its area mean over the
+// insert is 1, so the insert emits as much light as a uniform one.
+fn insert_scale(p: vec3<f32>) -> f32 {
+    let gain = draw.insert_gain.x;
+    if (!(gain > 0.0) || !(draw.insert.w > 0.0)) {
+        return 1.0;
+    }
+    return gain * insert_profile(length(p - draw.insert.xyz) / draw.insert.w);
+}
+
 // The fade of the contact terms with distance `x` from a sphere of
 // radius `r` (1 up to CONTACT_FADE_START r, 0 from CONTACT_CUTOFF r).
 fn contact_window(x: f32, r: f32) -> f32 {
@@ -375,6 +406,48 @@ fn sphere_key_occlusion(p: vec3<f32>, n: vec3<f32>, l: vec3<f32>, sph: vec4<f32>
     let s = sqrt(max(d2 - t * t, 0.0));
     let w = max(CONTACT_PENUMBRA_SLOPE * t, CONTACT_MIN_PENUMBRA * r);
     return (1.0 - smoothstep(r, r + w, s)) * contact_window(t, r);
+}
+
+// Reach of a ball's point-light shadow at receiver `p` (normal `n`): 1
+// within POINT_SHADOW_FADE_START of the centre, 0 from POINT_SHADOW_REACH
+// on, and 0 when the centre is behind the receiver's tangent plane.
+fn point_shadow_reach(p: vec3<f32>, n: vec3<f32>, sph: vec4<f32>) -> f32 {
+    let pc = sph.xyz - p;
+    if (!(dot(n, pc) > 0.0)) {
+        return 0.0;
+    }
+    return 1.0 - smoothstep(POINT_SHADOW_FADE_START, POINT_SHADOW_REACH, length(pc));
+}
+
+// Fraction (0..1) of a spherical bulb at `light` hidden from receiver `p`
+// by the sphere `sph`: both are discs on the receiver's sky, the bulb of
+// angular radius b = atan(bulb radius / distance), the ball of angular
+// radius s = asin(r / distance), their centres an angle a apart. Fully
+// apart (a >= s + b): 0. Concentric: the covered fraction min(1, s²/b²)
+// (1 in the umbra of a ball larger than the bulb). Between |s - b| and
+// s + b the overlap falls off as a smoothstep: the penumbra. Times the
+// reach fade. No shadow when the ball is not between the receiver and
+// the light, or the receiver is inside the ball.
+fn sphere_point_occlusion(p: vec3<f32>, n: vec3<f32>, light: vec3<f32>, sph: vec4<f32>) -> f32 {
+    let r = sph.w;
+    let pc = sph.xyz - p;
+    let pl = light - p;
+    let dl = length(pl);
+    let dc2 = dot(pc, pc);
+    if (!(dl > 1e-6) || !(dc2 > r * r)) {
+        return 0.0;
+    }
+    let t = dot(pc, pl) / dl;
+    if (!(t > 0.0) || !(t < dl)) {
+        return 0.0;
+    }
+    let dc = sqrt(dc2);
+    let apart = atan2(sqrt(max(dc2 - t * t, 0.0)), t);
+    let ball = asin(min(r / dc, 1.0));
+    let bulb = atan(POINT_SHADOW_BULB_RADIUS / dl);
+    let cover = min(1.0, (ball * ball) / (bulb * bulb));
+    let overlap = 1.0 - smoothstep(abs(ball - bulb), ball + bulb, apart);
+    return cover * overlap * point_shadow_reach(p, n, sph);
 }
 
 // Sphere ambient occlusion (0..1): (r^2 / d^2) max(n . dir_to_centre, 0),
@@ -595,6 +668,50 @@ fn shade_surface(
         brdf.alpha = max(alpha, 0.065 + 0.4 * footprint);
     }
     var color = vec3<f32>(0.0);
+    // The ball contact terms (#96 KP-016), gathered before the point
+    // lights: each light combines them with its own ball shadow.
+    let shadow_bits = shadow.flags.x;
+    let key_on = (shadow_bits & SHADOW_KEY_LIGHT) != 0u;
+    let contact_on = (shadow_bits & SHADOW_CONTACT) != 0u;
+    let strength = select(0.0, clamp(shadow.params.z, 0.0, 1.0), contact_on);
+    var key_occ = 0.0;
+    var amb_occ = 0.0;
+    var near: array<vec4<f32>, 4>;
+    var near_count = 0u;
+    if (contact_on) {
+        let count = min(shadow.flags.w, MAX_SHADOW_SPHERES);
+        for (var k = 0u; k < count; k = k + 1u) {
+            let sph = shadow.spheres[k];
+            if (key_on) {
+                key_occ = max(key_occ, sphere_key_occlusion(in.world_pos, n_geo, shadow.key_dir.xyz, sph));
+            }
+            amb_occ = amb_occ + sphere_ambient_occlusion(in.world_pos, n_geo, sph);
+            if (near_count < POINT_SHADOW_SPHERES && point_shadow_reach(in.world_pos, n_geo, sph) > 0.0) {
+                near[near_count] = sph;
+                near_count = near_count + 1u;
+            }
+        }
+    }
+    // The room's broad fill and the cluster of playfield bulbs see less
+    // of the receiver next to a ball (the projected solid angle). In the
+    // cabinet the strip lights' bounce off the adjacent field is lost on
+    // both legs (visible²); the indirect fill weighs the tight crevice
+    // more (visible³). Each point light is also shadowed explicitly, so
+    // its direct light keeps only the bounce legs (visible² in the
+    // cabinet, visible elsewhere) and takes the darker of that and its
+    // own shadow: it is never darkened twice. Strength bounds the total.
+    let visible = 1.0 - clamp(amb_occ, 0.0, 1.0);
+    var local = visible;
+    var direct_local = visible;
+    var ambient_vis = visible * visible * visible;
+    if (cabinet) {
+        let fill = visible * visible;
+        local *= fill;
+        direct_local = fill;
+        ambient_vis *= fill;
+    }
+    let iso = mix(1.0, local, strength);
+    let iso_direct = mix(1.0, direct_local, strength);
     let range = light_range(in.clip.xy, in.view_depth);
     let count = min(range.y, MAX_LIGHTS);
     for (var k = 0u; k < count; k = k + 1u) {
@@ -614,7 +731,15 @@ fn shade_surface(
         let ratio = d / r;
         let w = clamp(1.0 - ratio * ratio * ratio * ratio, 0.0, 1.0);
         let radiance = light.color_intensity.rgb * (light.color_intensity.w * w * w / max(d2, 1e-4));
-        color = color + direct_lobe(brdf, l) * radiance;
+        var occ = 0.0;
+        for (var j = 0u; j < POINT_SHADOW_SPHERES; j = j + 1u) {
+            if (j >= near_count) {
+                break;
+            }
+            occ = max(occ, sphere_point_occlusion(in.world_pos, n_geo, light.position_range.xyz, near[j]));
+        }
+        let vis = min(iso_direct, 1.0 - strength * occ);
+        color = color + direct_lobe(brdf, l) * radiance * vis;
         // A small bulb is surrounded by a translucent diffuser. Unlike
         // the bare point source, this also illuminates a surface at grazing
         // incidence. Integrate over a finite footprint with a soft edge.
@@ -624,18 +749,16 @@ fn shade_surface(
             let fade = 0.0016 / (0.0016 + d2);
             let scatter = light.color_intensity.rgb * (light.color_intensity.w * 145.0 * edge * w * w);
             let exposure = 0.13 + 0.87 * smoothstep(-0.55, 0.30, dot(n, l));
-            color += scatter * (fade * fade * exposure) * (vec3<f32>(0.46) + diffuse * 2.2);
+            color += scatter * (fade * fade * exposure * iso) * (vec3<f32>(0.46) + diffuse * 2.2);
         }
     }
 
     // The key light and the contact shadows (#96 KP-016): one flag test
     // when shadows and the key light are off.
     var contact_ambient = 1.0;
-    let shadow_bits = shadow.flags.x;
     if (shadow_bits != 0u) {
         let p = in.world_pos;
         let l = shadow.key_dir.xyz;
-        let key_on = (shadow_bits & SHADOW_KEY_LIGHT) != 0u;
         var map_vis = 1.0;
         if (key_on && (shadow_bits & SHADOW_MAP) != 0u) {
             let visibility = shadow_map_visibility(p, n_geo);
@@ -644,42 +767,14 @@ fn shade_surface(
             contact_ambient = mix(0.28, 1.0, visibility.y);
         }
         var key_vis = 1.0;
-        if ((shadow_bits & SHADOW_CONTACT) != 0u) {
-            let strength = clamp(shadow.params.z, 0.0, 1.0);
-            var key_occ = 0.0;
-            var amb_occ = 0.0;
-            let count = min(shadow.flags.w, MAX_SHADOW_SPHERES);
-            for (var k = 0u; k < count; k = k + 1u) {
-                let sph = shadow.spheres[k];
-                if (key_on) {
-                    key_occ = max(key_occ, sphere_key_occlusion(p, n_geo, l, sph));
-                }
-                amb_occ = amb_occ + sphere_ambient_occlusion(p, n_geo, sph);
-            }
+        if (contact_on) {
             key_vis = 1.0 - strength * key_occ;
-            // The room's broad fill and the cluster of playfield bulbs
-            // see less of the receiver next to a ball. Reuse the projected
-            // solid angle for the cluster rather than tracing every light.
-            // Weight the indirect fill more strongly in the tight crevice.
-            // Both terms disappear smoothly at the contact cutoff. Emission
-            // and the explicitly shadowed key are added independently below.
-            let visible = 1.0 - clamp(amb_occ, 0.0, 1.0);
-            var local = visible;
-            var ambient = visible * visible * visible;
             if (cabinet) {
-                // The cabinet's broad strip lights illuminate both the
-                // lacquer and the adjacent field it reflects. Approximate
-                // the loss of this local fill by the visibility of both
-                // legs of the bounce. For the key, bound the penumbra
-                // instead of multiplying overlapping shadow terms.
-                let fill = visible * visible;
-                local *= fill;
-                ambient *= fill;
-                key_vis = min(key_vis, mix(1.0, fill, strength));
+                // For the key, bound the penumbra instead of multiplying
+                // overlapping shadow terms.
+                key_vis = min(key_vis, mix(1.0, visible * visible, strength));
             }
-            // Strength bounds total attenuation, including the bounce.
-            color *= mix(1.0, local, strength);
-            contact_ambient *= mix(1.0, ambient, strength);
+            contact_ambient *= mix(1.0, ambient_vis, strength);
         }
         if (key_on) {
             // Map and analytic visibility combine with min, not a product.
@@ -750,7 +845,7 @@ fn shade_surface(
         fluorescence *= n_o_v * n_o_v * n_o_v;
     }
     color = color + gi * fluorescence;
-    color = color + base * (max(draw.extra.w, 0.0) * clamp(draw.emission.x, 0.0, 1.0));
+    color = color + base * (max(draw.extra.w, 0.0) * clamp(draw.emission.x, 0.0, 1.0) * insert_scale(in.world_pos));
 
     // Two dark spin marks. h is half the squared chord to the nearer
     // pole. Approximate the projected pixel with the mean of its two

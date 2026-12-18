@@ -73,6 +73,10 @@ const PERSIST_COS: f32 = 0.94;
 const FALLBACK_FRICTION: f32 = 0.2;
 /// Impacts a ball may have per sub-step before it waits for its next one.
 const MAX_EVENTS_PER_SUBSTEP: u8 = 12;
+/// Times per tick a ball that used up its impacts next to a moving body
+/// may have its next sub-step boundary brought forward (see
+/// `BallSolver::early_boundary`).
+const MAX_EARLY_BOUNDARIES: u8 = 4;
 /// Captive balls a ball may pass per sub-step (see `Scratch::passed`)
 /// before it waits for its next one.
 const MAX_PASSED_CAPTIVES: usize = 4;
@@ -299,6 +303,8 @@ struct Scratch {
     t0: f32,
     events: u8,
     frozen: bool,
+    /// Boundaries brought forward this tick (`BallSolver::early_boundary`).
+    early: u8,
     /// Captive balls (chain, ball, path speed bits) whose cast this ball
     /// reached with nothing to apply: the captive moves away from it at
     /// least as fast as it follows. The casts skip them until the ball's
@@ -332,6 +338,7 @@ impl Scratch {
         t0: 0.0,
         events: 0,
         frozen: false,
+        early: 0,
         passed: [(0, 0, 0); MAX_PASSED_CAPTIVES],
         n_passed: 0,
         cache: Cache::Free,
@@ -462,6 +469,9 @@ pub struct BallSolver {
     pdata: Vec<ProfileData>,
     /// (restitution, friction) per material pair, if the table has it.
     pair_table: [[Option<(f32, f32)>; MATERIALS]; MATERIALS],
+    /// (restitution, friction) between two balls, per pair of ball
+    /// materials, if the configuration has it.
+    ball_table: [[Option<(f32, f32)>; MATERIALS]; MATERIALS],
     slots: [Option<Ball>; MAX_BALLS],
     /// Handles moved by guides for the coming step, still present for sensors.
     guided: [bool; MAX_BALLS],
@@ -531,6 +541,12 @@ impl BallSolver {
             pair_table[a][b] = Some((p.restitution, p.friction));
             pair_table[b][a] = Some((p.restitution, p.friction));
         }
+        let mut ball_table = [[None; MATERIALS]; MATERIALS];
+        for p in cfg.ball_pairs.iter().rev() {
+            let (a, b) = (p.materials[0] as usize, p.materials[1] as usize);
+            ball_table[a][b] = Some((p.restitution, p.friction));
+            ball_table[b][a] = Some((p.restitution, p.friction));
+        }
         let pdata = profiles
             .iter()
             .map(|p| {
@@ -556,6 +572,7 @@ impl BallSolver {
             profiles: profiles.to_vec(),
             pdata,
             pair_table,
+            ball_table,
             slots: [None; MAX_BALLS],
             guided: [false; MAX_BALLS],
             touch: std::array::from_fn(|_| ArrayVec::new()),
@@ -868,14 +885,21 @@ impl BallSolver {
         self.surface_velocity = s;
     }
 
-    /// Adds a chain of captive balls and returns its index. The ball size,
-    /// mass and ball–ball restitution come from the chain's profile; a chain
-    /// with an unknown profile never moves or collides.
+    /// Adds a chain of captive balls and returns its index. The ball size
+    /// and mass come from the chain's profile, the restitution between two
+    /// captive balls from the ball-on-ball table, the end stops' restitution
+    /// from the ball material on steel (a stop is a metal post or bracket)
+    /// and the floor friction under the path from the ball material on wood
+    /// (the playfield). A chain with an unknown profile never moves or
+    /// collides.
     pub fn add_newton_chain(&mut self, mut chain: NewtonChain) -> usize {
+        let pidx = chain.profile().index();
         if let Some(p) = self.profile_data(chain.profile()).copied() {
-            let e = self.pair_table[p.material as usize][p.material as usize]
-                .map_or(p.restitution, |(e, _)| e);
+            let e = self.ball_coefficients(pidx, pidx).restitution;
+            let stop = self.surface_coefficients(pidx, Material::Steel).restitution;
+            let floor = self.surface_coefficients(pidx, Material::Wood).friction;
             chain.bind(p.body.radius, p.body.mass, e);
+            chain.bind_contacts(stop, floor);
         }
         let mut speeds = [0.0; MAX_CHAIN_BALLS];
         for (k, s) in speeds.iter_mut().enumerate().take(chain.len()) {
@@ -933,9 +957,13 @@ impl BallSolver {
         }
     }
 
+    /// Ball-on-ball coefficients: the ball-on-ball table first, then the
+    /// material-pair table, then the lower profile restitution.
     fn ball_coefficients(&self, pa: usize, pb: usize) -> ContactCoefficients {
         let (a, b) = (&self.pdata[pa], &self.pdata[pb]);
-        let (restitution, friction) = self.pair_table[a.material as usize][b.material as usize]
+        let (ma, mb) = (a.material as usize, b.material as usize);
+        let (restitution, friction) = self.ball_table[ma][mb]
+            .or(self.pair_table[ma][mb])
             .unwrap_or((min_f32(a.restitution, b.restitution), FALLBACK_FRICTION));
         ContactCoefficients {
             restitution,
@@ -2926,6 +2954,13 @@ impl BallSolver {
                     self.pair_event(i, j, sc, events);
                 }
             }
+            if (0..MAX_BALLS).any(|j| self.early_boundary_due(j, now, dt, &sc[j], bodies)) {
+                for j in 0..MAX_BALLS {
+                    let added = self.early_boundary(j, now, dt, sc);
+                    budget =
+                        budget.saturating_add(added * (2 * u32::from(MAX_EVENTS_PER_SUBSTEP) + 4));
+                }
+            }
             if self.chain_speed_changed {
                 // A chain impulse (event or boundary) changed a captive's
                 // speed at `now`: a ball that passed a captive may now be
@@ -2969,6 +3004,82 @@ impl BallSolver {
                 self.advance_ball(i, dt, sc);
             }
         }
+    }
+
+    /// Whether frozen ball `i` may have its next boundary brought forward to
+    /// `now` ([`Self::early_boundary`]): active, frozen, its last boundary
+    /// before `now`, time left in the tick, and fewer than
+    /// [`MAX_EARLY_BOUNDARIES`] such boundaries this tick.
+    fn early_boundary_allowed(s: &Scratch, now: f32, dt: f32) -> bool {
+        if !s.active || !s.frozen || s.early >= MAX_EARLY_BOUNDARIES || s.k == 0 {
+            return false;
+        }
+        let last = s.t0 + (s.k - 1) as f32 * s.h;
+        let remaining = dt - now;
+        last < now && remaining > 0.0
+    }
+
+    /// Whether frozen ball `i`, next to a body that moves this tick, calls
+    /// for early boundaries ([`Self::early_boundary`]).
+    fn early_boundary_due(
+        &self,
+        i: usize,
+        now: f32,
+        dt: f32,
+        s: &Scratch,
+        bodies: &Bodies<'_, '_>,
+    ) -> bool {
+        if !Self::early_boundary_allowed(s, now, dt) {
+            return false;
+        }
+        let Some(ball) = self.slots[i] else {
+            return false;
+        };
+        let mask = layers::layer_bit(ball.layer);
+        let reach = 2.0 * s.body.radius;
+        bodies.sets.iter().any(|set| {
+            (0..set.body_count()).any(|b| {
+                set.layer_mask(b) & mask != 0
+                    && set.max_surface_speed(b) > 0.0
+                    && near(
+                        Some(&set.swept_bounds(b)),
+                        ball.position,
+                        ball.position,
+                        reach,
+                    )
+            })
+        })
+    }
+
+    /// A ball that has used up its impacts for the sub-step (or met such a
+    /// ball) waits, frozen, for its next boundary, where all its touching
+    /// contacts are solved together. A chain of touching balls (a column on
+    /// a floor, a group pressed by a bat) can spend that budget on one
+    /// disturbance running back and forth through it, one pair at a time; a
+    /// body moving next to a frozen ball then keeps moving into it until the
+    /// boundary. When that is the case ([`Self::early_boundary_due`] for
+    /// some ball), every frozen ball that may
+    /// ([`Self::early_boundary_allowed`]) gets its boundary now instead: the
+    /// rest of the tick is regridded with one more boundary, the first at
+    /// `now`. Returns the number of boundaries added to ball `i` (0 or 1).
+    fn early_boundary(&self, i: usize, now: f32, dt: f32, sc: &mut [Scratch; MAX_BALLS]) -> u32 {
+        let s = sc[i];
+        if !Self::early_boundary_allowed(&s, now, dt) {
+            return 0;
+        }
+        let remaining = dt - now;
+        let left = s.n_sub.saturating_sub(s.k);
+        let h = remaining / (left + 1) as f32;
+        if h.is_nan() || h <= 0.0 {
+            return 0;
+        }
+        // Boundaries at now, now + h, ..., the last interval ends at dt.
+        sc[i].t0 = now;
+        sc[i].h = h;
+        sc[i].k = 0;
+        sc[i].n_sub = left + 1;
+        sc[i].early += 1;
+        1
     }
 
     /// After a body changed its trajectory at `now` (Subphase 2.8): a ball

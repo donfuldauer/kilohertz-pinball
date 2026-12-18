@@ -217,11 +217,12 @@ fn ball_ball_impact_event_and_no_overlap() {
         }
     }
     assert!(seen, "no ball-ball impact event");
-    // Equal masses, steel–steel restitution 0.6: v_a = 0.2, v_b = 0.8.
+    // Equal masses, steel ball-on-ball restitution 0.9 (two hardened balls,
+    // not the 0.6 of a ball on a steel wire): v_a = 0.05, v_b = 0.95.
     let va = s.ball(ha).unwrap().velocity.x;
     let vb = s.ball(hb).unwrap().velocity.x;
     assert!(
-        (va - 0.2).abs() < 0.02 && (vb - 0.8).abs() < 0.02,
+        (va - 0.05).abs() < 0.02 && (vb - 0.95).abs() < 0.02,
         "va {va} vb {vb}"
     );
     let d = s.ball(hb).unwrap().position - s.ball(ha).unwrap().position;

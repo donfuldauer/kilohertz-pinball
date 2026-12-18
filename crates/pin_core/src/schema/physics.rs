@@ -623,15 +623,32 @@ mod tests {
     #[test]
     fn builtin_matches_appendix_c() {
         let d = PhysicsDefaults::builtin();
-        assert_eq!(d.material_pairs.len(), 10);
+        // Every ball material on every surface material a table can produce
+        // (rubber, wood, steel, plastic, acrylic) has exactly one row: 4 × 5
+        // combinations, with steel–plastic and plastic–steel the same row.
+        assert_eq!(d.material_pairs.len(), 19);
+        for ball in Material::BALL {
+            for surface in [
+                Material::Rubber,
+                Material::Wood,
+                Material::Steel,
+                Material::Plastic,
+                Material::Acrylic,
+            ] {
+                assert!(
+                    d.material_pair(ball, surface).is_some(),
+                    "{ball:?}–{surface:?}"
+                );
+            }
+        }
         let p = d.material_pair(Material::Rubber, Material::Steel).unwrap();
         assert_eq!((p.restitution, p.friction), (0.65, 0.80));
         let p = d.material_pair(Material::Resin, Material::Wood).unwrap();
         assert_eq!((p.restitution, p.friction), (0.30, 0.22));
-        assert!(
-            d.material_pair(Material::Acrylic, Material::Resin)
-                .is_none()
-        );
+        let p = d.material_pair(Material::Acrylic, Material::Resin).unwrap();
+        assert_eq!((p.restitution, p.friction), (0.47, 0.15));
+        // Two surface materials never meet: no pair without a ball material.
+        assert!(d.material_pair(Material::Rubber, Material::Wood).is_none());
         let t = d.tunables;
         assert_eq!(
             (
@@ -848,9 +865,11 @@ mod tests {
         let b = d.material_pair(Material::Acrylic, Material::Steel).unwrap();
         assert_eq!(a, b);
         assert_eq!((a.restitution, a.friction), (0.45, 0.15));
-        // Only steel gained an acrylic pair.
+        // The other ball materials have their own acrylic rows, distinct
+        // from the steel one.
         for m in [Material::Ceramic, Material::Plastic, Material::Resin] {
-            assert!(d.material_pair(m, Material::Acrylic).is_none(), "{m:?}");
+            let p = d.material_pair(m, Material::Acrylic).unwrap();
+            assert_ne!(p, a, "{m:?}");
         }
         // Exactly one row names the pair, so duplicate detection still
         // passes on the shipped file, and repeating it (either order) fails.

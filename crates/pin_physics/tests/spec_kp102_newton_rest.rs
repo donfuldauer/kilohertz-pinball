@@ -41,11 +41,12 @@ struct Trace {
     energy: Vec<f64>,
 }
 
-/// Mechanical energy per unit mass. The captive is a rolling ball (gravity
-/// along the path accelerates it at 5/7 of the along-path component, SPEC
-/// Subphase 2.2), so its kinetic energy is (1/2)(1 + 2/5) v^2 = 0.7 v^2.
-fn energy(g: Vec3, speed: f32, pos: Vec3) -> f64 {
-    0.7 * f64::from(speed) * f64::from(speed) - f64::from(g.dot(pos))
+/// Mechanical energy per unit mass of a captive ball with path speed `speed`
+/// and rolling surface speed `spin` (a solid sphere: translation u²/2 plus
+/// rotation w²/5; 0.7 v² while it rolls, u = w = v).
+fn energy(g: Vec3, speed: f32, spin: f32, pos: Vec3) -> f64 {
+    let (u, w) = (f64::from(speed), f64::from(spin));
+    0.5 * u * u + 0.2 * w * w - f64::from(g.dot(pos))
 }
 
 /// Runs one captive ball for `ticks` steps; `strike` is applied before tick 1.
@@ -75,7 +76,7 @@ fn run(pitch: f32, angle: f32, t0_frac: f32, strike: Option<f32>, ticks: usize) 
         tr.t.push(t);
         tr.speed.push(u);
         tr.pos.push(q);
-        tr.energy.push(energy(g, u, q));
+        tr.energy.push(energy(g, u, ch.ball_spin_speed(0), q));
     };
     rec(&s, &mut tr);
     for _ in 0..ticks {

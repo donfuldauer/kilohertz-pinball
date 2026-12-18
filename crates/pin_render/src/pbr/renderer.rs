@@ -1,6 +1,7 @@
 //! GPU side: the clustered forward renderer drawing into a linear HDR target.
 
 use super::cluster::{ClusterAssignment, ClusterGrids, DEFAULT_CLUSTER_DIMS, assign_lights};
+use super::insert::InsertHotspot;
 use super::light::{LightList, PointLight};
 use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
@@ -316,7 +317,9 @@ struct DrawUniform {
     material: MaterialParams,
     emission: [f32; 4],
     sphere: [f32; 4],
-    _pad: [[f32; 4]; 2],
+    /// Insert hotspot: world centre xyz and radius w; then gain x (0 = a
+    /// uniform emission), yzw unused (`Draw.insert*` in `forward.wgsl`).
+    insert: [[f32; 4]; 2],
 }
 
 const _: () = assert!(core::mem::size_of::<DrawUniform>() as u64 == DRAW_STRIDE);
@@ -339,6 +342,8 @@ const UV_VERTEX_FLOATS: usize = 3 + 3 + 2 + 4;
 struct GpuMesh {
     /// None for ordinary geometry. A plain ball has zero mark variance.
     ball_mark_variance: Option<f32>,
+    /// Radial lamp-emission profile of a lit insert (object space).
+    insert: Option<InsertHotspot>,
     vertices: wgpu::Buffer,
     indices: wgpu::Buffer,
     index_count: u32,
@@ -965,23 +970,92 @@ fn solid_texture(
     )
 }
 
-/// The material sampler of `wrap`: linear magnification, minification and
-/// mip filtering, no anisotropy.
-fn material_sampler(device: &wgpu::Device, wrap: TextureWrap) -> wgpu::Sampler {
+/// The draw uniform of an insert hotspot under `model`: the world centre
+/// and radius (the object radius times the model's mean axis scale, exact
+/// for rotations with uniform scale) and the gain.
+pub(crate) fn insert_uniform(model: &Mat4, h: &InsertHotspot) -> [[f32; 4]; 2] {
+    let c = transform_point(model, h.center);
+    let scale = (0..3)
+        .map(|k| {
+            (model[k][0] * model[k][0] + model[k][1] * model[k][1] + model[k][2] * model[k][2])
+                .sqrt()
+        })
+        .sum::<f32>()
+        / 3.0;
+    let radius = h.radius * scale;
+    if !(radius > 0.0 && radius.is_finite() && c.iter().all(|v| v.is_finite())) {
+        return [[0.0; 4]; 2];
+    }
+    [[c[0], c[1], c[2], radius], [h.gain, 0.0, 0.0, 0.0]]
+}
+
+/// Largest hardware anisotropy requested for material textures.
+pub(crate) const MATERIAL_ANISOTROPY: u16 = 16;
+
+/// The material anisotropy of an adapter: [`MATERIAL_ANISOTROPY`] on a GPU,
+/// 1 on a CPU (software) adapter. A software rasteriser's anisotropic path
+/// spreads its probes over at least a texel even when a texture is
+/// magnified (measured on lavapipe: an 11 % error at the centre of a
+/// magnified texel), and costs CPU time that the lean software preset
+/// does not have.
+pub(crate) fn adapter_anisotropy(info: &wgpu::AdapterInfo) -> u16 {
+    if crate::gpu::is_cpu_adapter(info) {
+        1
+    } else {
+        MATERIAL_ANISOTROPY
+    }
+}
+
+/// The anisotropy clamp a sampler with these filters may use (`wanted`,
+/// at least 1): wgpu rejects any clamp above 1 unless magnification,
+/// minification and mip filters are all linear, so other combinations get
+/// a clamp of 1. Adapters without anisotropic filtering (some WebGL2
+/// contexts) silently use 1 in wgpu itself.
+pub(crate) fn anisotropy_for(
+    mag: wgpu::FilterMode,
+    min: wgpu::FilterMode,
+    mip: wgpu::MipmapFilterMode,
+    wanted: u16,
+) -> u16 {
+    let linear = mag == wgpu::FilterMode::Linear
+        && min == wgpu::FilterMode::Linear
+        && mip == wgpu::MipmapFilterMode::Linear;
+    if linear { wanted.max(1) } else { 1 }
+}
+
+/// The material sampler descriptor of `wrap`: linear magnification,
+/// minification and mip filtering with hardware anisotropic filtering up
+/// to `anisotropy` ([`adapter_anisotropy`]), which keeps oblique prints on
+/// the playfield sharp along the view direction.
+pub(crate) fn material_sampler_descriptor(
+    wrap: TextureWrap,
+    anisotropy: u16,
+) -> wgpu::SamplerDescriptor<'static> {
     let mode = match wrap {
         TextureWrap::Repeat => wgpu::AddressMode::Repeat,
         TextureWrap::Clamp => wgpu::AddressMode::ClampToEdge,
     };
-    device.create_sampler(&wgpu::SamplerDescriptor {
+    let (mag, min, mip) = (
+        wgpu::FilterMode::Linear,
+        wgpu::FilterMode::Linear,
+        wgpu::MipmapFilterMode::Linear,
+    );
+    wgpu::SamplerDescriptor {
         label: Some("pbr material sampler"),
         address_mode_u: mode,
         address_mode_v: mode,
         address_mode_w: mode,
-        mag_filter: wgpu::FilterMode::Linear,
-        min_filter: wgpu::FilterMode::Linear,
-        mipmap_filter: wgpu::MipmapFilterMode::Linear,
+        mag_filter: mag,
+        min_filter: min,
+        mipmap_filter: mip,
+        anisotropy_clamp: anisotropy_for(mag, min, mip, anisotropy),
         ..Default::default()
-    })
+    }
+}
+
+/// The material sampler of `wrap` ([`material_sampler_descriptor`]).
+fn material_sampler(device: &wgpu::Device, wrap: TextureWrap, anisotropy: u16) -> wgpu::Sampler {
+    device.create_sampler(&material_sampler_descriptor(wrap, anisotropy))
 }
 
 /// The shared resources of group 3: the default textures (white base
@@ -1002,7 +1076,7 @@ pub(crate) struct TextureDefaults {
 }
 
 impl TextureDefaults {
-    fn new(device: &wgpu::Device, queue: &wgpu::Queue) -> TextureDefaults {
+    fn new(device: &wgpu::Device, queue: &wgpu::Queue, anisotropy: u16) -> TextureDefaults {
         let layout = texture_layout(device);
         let colour = MATERIAL_TEXTURE_FORMAT;
         let data = DATA_TEXTURE_FORMAT;
@@ -1017,8 +1091,8 @@ impl TextureDefaults {
         let flat_normal =
             solid_texture(device, queue, "pbr default normal", FLAT_NORMAL_TEXEL, data);
         let white_data = solid_texture(device, queue, "pbr default data", [255; 4], data);
-        let repeat = material_sampler(device, TextureWrap::Repeat);
-        let clamp = material_sampler(device, TextureWrap::Clamp);
+        let repeat = material_sampler(device, TextureWrap::Repeat, anisotropy);
+        let clamp = material_sampler(device, TextureWrap::Clamp, anisotropy);
         let none = material_bind_group(
             device,
             &layout,
@@ -1361,6 +1435,8 @@ pub struct PbrRenderer {
     tex_msaa_pipelines: Option<Pipelines>,
     /// Group 3 defaults and shared samplers.
     pub(crate) textures: TextureDefaults,
+    /// Anisotropy clamp of the material samplers ([`adapter_anisotropy`]).
+    material_anisotropy: u16,
     /// Group 3 of each [`MaterialTexturesId`] (index = id).
     pub(crate) materials: Vec<wgpu::BindGroup>,
     samples: u32,
@@ -1522,7 +1598,8 @@ impl PbrRenderer {
         });
         let reflection_layout = reflection_layout(device);
         let no_reflections = empty_reflections(device, &reflection_layout);
-        let textures = TextureDefaults::new(device, ctx.queue());
+        let textures =
+            TextureDefaults::new(device, ctx.queue(), adapter_anisotropy(&ctx.adapter_info()));
         let pipeline_layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
             label: Some("pbr"),
             bind_group_layouts: &[
@@ -1582,6 +1659,7 @@ impl PbrRenderer {
             uv_msaa_pipelines: None,
             tex_pipelines: None,
             tex_msaa_pipelines: None,
+            material_anisotropy: adapter_anisotropy(&ctx.adapter_info()),
             textures,
             materials: Vec::new(),
             samples: 1,
@@ -1904,8 +1982,8 @@ impl PbrRenderer {
     /// Each present image is uploaded as `Rgba8UnormSrgb` (the shader
     /// samples linear RGB) with the full mip chain of
     /// [`generate_mips`]`(.., srgb = true)` and a trilinear sampler
-    /// (linear magnification, minification and mip filter, no anisotropy)
-    /// with the image's [`TextureWrap`] on both axes. A missing base colour
+    /// (linear magnification, minification and mip filter, 16x anisotropic
+    /// filtering) with the image's [`TextureWrap`] on both axes. A missing base colour
     /// is a 1×1 white texture, a missing emissive a 1×1 black one.
     ///
     /// The same as [`create_material_textures_pbr`](Self::create_material_textures_pbr)
@@ -1943,7 +2021,7 @@ impl PbrRenderer {
     /// metallic-roughness and occlusion are data textures, `Rgba8Unorm`
     /// with [`generate_mips`]`(.., srgb = false)` (normal-map mips are
     /// averaged in value space; the shader renormalises after sampling).
-    /// Every texture has a trilinear sampler (no anisotropy) with its
+    /// Every texture has a trilinear sampler (16x anisotropic) with its
     /// image's [`TextureWrap`]. Missing images are 1×1 defaults that leave
     /// the uniform material unchanged: white base colour, black emissive,
     /// normal `(128, 128, 255, 255)`, metallic-roughness and occlusion
@@ -2113,6 +2191,22 @@ impl PbrRenderer {
         Ok(id)
     }
 
+    /// The hardware anisotropy of the material samplers: 16 on a GPU, 1 on
+    /// a CPU (software) adapter.
+    pub fn material_anisotropy(&self) -> u16 {
+        self.material_anisotropy
+    }
+
+    /// Gives `mesh` a radial lamp-emission profile (see [`InsertHotspot`]):
+    /// its lamp emission is brightest at the hotspot centre and dims toward
+    /// the rim, with the same area mean as the uniform emission. `None`
+    /// restores the uniform emission. Unknown ids are ignored.
+    pub fn set_insert_hotspot(&mut self, mesh: MeshId, hotspot: Option<InsertHotspot>) {
+        if let Some(m) = self.meshes.get_mut(mesh.0 as usize) {
+            m.insert = hotspot;
+        }
+    }
+
     /// A ball with two visible rotation marks around its local Y axis.
     pub fn upload_marked_ball_sphere(&mut self, mesh: &MeshGeometry) -> Result<MeshId, GpuError> {
         let id = self.upload_ball_sphere(mesh)?;
@@ -2200,6 +2294,7 @@ impl PbrRenderer {
         let id = MeshId(self.meshes.len() as u32);
         self.meshes.push(GpuMesh {
             ball_mark_variance: None,
+            insert: None,
             vertices,
             indices: index_buffer,
             index_count: indices.len() as u32,
@@ -2529,17 +2624,18 @@ impl PbrRenderer {
                 .and_then(|r| r.draw_layers.get(i).copied())
                 .filter(|&l| l != NO_PROBE)
                 .map_or(0.0, |l| l as f32 + 1.0);
-            let ball = self
-                .meshes
-                .get(d.mesh.0 as usize)
-                .and_then(|m| m.ball_mark_variance);
+            let mesh = self.meshes.get(d.mesh.0 as usize);
+            let ball = mesh.and_then(|m| m.ball_mark_variance);
+            let insert = mesh
+                .and_then(|m| m.insert)
+                .map_or([[0.0; 4]; 2], |h| insert_uniform(&d.model, &h));
             self.draw_data.push(DrawUniform {
                 model: d.model,
                 normal_matrix: normal_matrix(&d.model),
                 material: d.material,
                 emission: [d.emission, slot, f32::from(coverage), 0.0],
                 sphere: [f32::from(ball.is_some()), ball.unwrap_or(0.0), 0.0, 0.0],
-                _pad: [[0.0; 4]; 2],
+                insert,
             });
         }
         if coverage {
@@ -3036,6 +3132,49 @@ mod tests {
     use super::*;
 
     use super::super::math::{IDENTITY, perspective, translation};
+
+    /// Material samplers ask for 16x anisotropy on a GPU (1 on a software
+    /// adapter), and only with all three filters linear (any other
+    /// combination would be an invalid wgpu descriptor, also on WebGL2).
+    #[test]
+    fn material_sampler_anisotropy_only_with_linear_filters() {
+        use wgpu::{FilterMode as F, MipmapFilterMode as M};
+        let adapter = |device_type| wgpu::AdapterInfo::new(device_type, wgpu::Backend::Vulkan);
+        assert_eq!(
+            adapter_anisotropy(&adapter(wgpu::DeviceType::DiscreteGpu)),
+            16
+        );
+        assert_eq!(
+            adapter_anisotropy(&adapter(wgpu::DeviceType::IntegratedGpu)),
+            16
+        );
+        assert_eq!(adapter_anisotropy(&adapter(wgpu::DeviceType::Cpu)), 1);
+        for wrap in [TextureWrap::Repeat, TextureWrap::Clamp] {
+            assert_eq!(material_sampler_descriptor(wrap, 1).anisotropy_clamp, 1);
+            assert_eq!(material_sampler_descriptor(wrap, 0).anisotropy_clamp, 1);
+            let d = material_sampler_descriptor(wrap, MATERIAL_ANISOTROPY);
+            assert_eq!(d.anisotropy_clamp, 16);
+            assert_eq!(
+                (d.mag_filter, d.min_filter, d.mipmap_filter),
+                (F::Linear, F::Linear, M::Linear)
+            );
+            assert!(d.compare.is_none());
+            let mode = if wrap == TextureWrap::Repeat {
+                wgpu::AddressMode::Repeat
+            } else {
+                wgpu::AddressMode::ClampToEdge
+            };
+            assert_eq!([d.address_mode_u, d.address_mode_v], [mode, mode]);
+        }
+        for mag in [F::Nearest, F::Linear] {
+            for min in [F::Nearest, F::Linear] {
+                for mip in [M::Nearest, M::Linear] {
+                    let all = mag == F::Linear && min == F::Linear && mip == M::Linear;
+                    assert_eq!(anisotropy_for(mag, min, mip, 16), if all { 16 } else { 1 });
+                }
+            }
+        }
+    }
 
     #[test]
     fn a_sinking_ball_shades_the_cup_only_as_far_as_it_protrudes() {

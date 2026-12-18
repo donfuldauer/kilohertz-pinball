@@ -907,3 +907,48 @@ fn roll_lips(
         *remaining -= 1;
     }
 }
+
+/// Largest height spread (metres, table frame) of a flush insert: flat in
+/// the deck it is set into.
+const FLUSH_INSERT_THICKNESS: f32 = 0.0005;
+
+/// Whether `m` is a flush lamp insert: an opaque, lamp-driven emitter
+/// lying flat in a deck (every vertex within [`FLUSH_INSERT_THICKNESS`]
+/// in height and every normal facing up in the table frame). Bulbs, domes,
+/// lenses and lit buttons are not.
+pub(crate) fn is_flush_insert(m: &VisualMesh) -> bool {
+    // False for a NaN emission too.
+    let emits = m.material.lamp_emissive > 0.0;
+    if m.lamp.is_none() || !emits || m.transparent || m.positions.is_empty() {
+        return false;
+    }
+    let world = |p: [f32; 3]| pin_render::pbr::math::transform_point(&m.model, p);
+    let (mut lo, mut hi) = (f32::INFINITY, f32::NEG_INFINITY);
+    for &p in &m.positions {
+        let z = world(p)[2];
+        lo = lo.min(z);
+        hi = hi.max(z);
+    }
+    let origin = world([0.0; 3]);
+    let up = m.normals.iter().all(|&n| {
+        let w = world(n);
+        let d = [w[0] - origin[0], w[1] - origin[1], w[2] - origin[2]];
+        let len = (d[0] * d[0] + d[1] * d[1] + d[2] * d[2]).sqrt();
+        len > 0.0 && d[2] / len > 0.99
+    });
+    hi - lo <= FLUSH_INSERT_THICKNESS && up
+}
+
+/// Flush lamp inserts sit under the playfield's lacquer: give one without
+/// a clear coat of its own the playfield's ([`MaterialKind::PlayfieldWood`]
+/// clear coat and its roughness), so lit or dark it shows the same glossy
+/// highlight as the field around it. Returns whether it changed.
+pub(crate) fn lacquer_flush_insert(m: &mut VisualMesh) -> bool {
+    if !is_flush_insert(m) || m.material.clearcoat > 0.0 {
+        return false;
+    }
+    let wood = pin_render::pbr::MaterialKind::PlayfieldWood.params();
+    m.material.clearcoat = wood.clearcoat;
+    m.material.clearcoat_roughness = wood.clearcoat_roughness;
+    true
+}

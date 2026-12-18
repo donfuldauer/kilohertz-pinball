@@ -1121,3 +1121,86 @@ fn req_vis_002_spin_marks_follow_both_poles_and_keep_their_area() {
         }
     }
 }
+
+/// A ball shadows a low point light with a soft analytic shadow, and the
+/// forward shader's visibility equals the CPU reference
+/// (`shadows::point_light_visibility`) at floor points spanning the umbra,
+/// the penumbra and the lit floor: the ratio of the contact-strength-1
+/// render to the strength-0 render of a white Lambert floor lit by that
+/// light alone is the light's visibility.
+#[test]
+fn point_light_ball_shadow_matches_cpu_reference() {
+    use super::shadows::{contact_visibility, point_light_visibility};
+    let Some(ctx) = gpu("point_light_ball_shadow") else {
+        return;
+    };
+    const W: u32 = 480;
+    const H: u32 = 360;
+    let mut r = PbrRenderer::new(ctx, W, H).unwrap();
+    let floor = r.upload_mesh(&MeshGeometry::quad(1.0)).unwrap();
+    let cam = PbrCamera::look_at(
+        [-0.04, -0.10, 0.26],
+        [-0.04, 0.0, 0.0],
+        [0.0, 0.0, 1.0],
+        40f32.to_radians(),
+        W as f32 / H as f32,
+        0.01,
+        2.0,
+    );
+    let ball = ShadowSphere {
+        center: [0.0, 0.0, R],
+        radius: R,
+    };
+    r.set_contact_spheres(&[ball]);
+    let light_pos = [0.06, 0.0, 0.03];
+    let lights = [super::PointLight::new(light_pos, [1.0; 3], 0.05, 1.0)];
+    let draws = [opaque(floor, IDENTITY)];
+    let mut f = black_frame(&cam, &draws);
+    f.lights = &lights;
+    let [off, on] = [0.0, 1.0].map(|contact_strength| {
+        r.set_shadow_settings(ShadowSettings {
+            contact_strength,
+            ..enabled(ShadowFilter::Hard, 512)
+        });
+        r.render_to_image(ctx, &f).unwrap()
+    });
+    save(&on, "kp016_point_light_ball_shadow.png");
+    let up = [0.0, 0.0, 1.0];
+    let cpu = |p: [f32; 3]| {
+        let (_, visible) = contact_visibility(p, up, None, &[ball], 1.0);
+        point_light_visibility(p, up, light_pos, &[ball], 1.0, visible)
+    };
+    let (mut umbra, mut penumbra, mut lit) = (0, 0, 0);
+    for i in 0..=60 {
+        for j in -14..=14 {
+            let q = [-0.13 + 0.0022 * i as f32, 0.004 * j as f32, 0.0];
+            let [fx, fy] = project(&cam, W, H, q);
+            let (x, y) = (fx as u32, fy as u32);
+            let base = lum(off.at(x, y));
+            assert!(base > 1e-3, "floor not lit at {q:?}");
+            let gpu_vis = lum(on.at(x, y)) / base;
+            let want = cpu(q);
+            // The pixel centre is within a pixel (< 1.5 mm here) of q.
+            let spread = [[1.5e-3, 0.0], [-1.5e-3, 0.0], [0.0, 1.5e-3], [0.0, -1.5e-3]]
+                .iter()
+                .map(|d| (cpu([q[0] + d[0], q[1] + d[1], 0.0]) - want).abs())
+                .fold(0.0f32, f32::max);
+            assert!(
+                (gpu_vis - want).abs() <= spread + 0.02,
+                "{q:?}: shader {gpu_vis:.4} vs reference {want:.4} (spread {spread:.4})"
+            );
+            if want < 0.05 {
+                umbra += 1;
+            } else if want < 0.95 {
+                penumbra += 1;
+            } else if want == 1.0 {
+                lit += 1;
+            }
+        }
+    }
+    eprintln!("point-light shadow samples: umbra {umbra}, penumbra {penumbra}, lit {lit}");
+    assert!(
+        umbra >= 10 && penumbra >= 20 && lit >= 50,
+        "{umbra} {penumbra} {lit}"
+    );
+}

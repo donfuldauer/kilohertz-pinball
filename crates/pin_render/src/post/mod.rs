@@ -26,8 +26,14 @@
 //!    magnifying for display without bloom, the filmic path interpolates
 //!    square roots of tone-mapped values to limit glare at dark edges.
 //!
-//! Anti-aliasing is MSAA 4× in the PBR pass ([`AaMode`]), applied by
-//! [`FrameRenderer`], which also runs the reflection probes.
+//! 4. **Post anti-aliasing** (optional, [`AaMode::Fxaa`]) — a luma-based
+//!    edge filter on the tone-mapped, display-encoded image: it finds the
+//!    direction and the span of each contrast edge and resamples the pixel
+//!    across the edge by its estimated coverage.
+//!
+//! Anti-aliasing is MSAA 4× in the PBR pass or the post filter
+//! ([`AaMode`]); MSAA is applied by [`FrameRenderer`], which also runs the
+//! reflection probes.
 //!
 //! # Parts
 //! * GPU-free: [`PostConfig`] and its parts, [`aces_film`],
@@ -129,13 +135,20 @@ pub enum AaMode {
     /// MSAA 4× in the PBR pass, hardware-resolved.
     #[default]
     Msaa4,
+    /// One PBR sample, then a luma-based post filter after tone mapping
+    /// (fast approximate anti-aliasing). Smooths stair-stepped geometric
+    /// edges at the cost of one full-screen pass; fine one-pixel detail
+    /// such as print and text strokes keeps its contrast. Applies when the
+    /// chain writes its tone-mapped output at the scene's own size (not to
+    /// the HDR readback or a magnified output).
+    Fxaa,
 }
 
 impl AaMode {
     /// PBR sample count of this mode.
     pub const fn samples(self) -> u32 {
         match self {
-            AaMode::Off => 1,
+            AaMode::Off | AaMode::Fxaa => 1,
             AaMode::Msaa4 => 4,
         }
     }

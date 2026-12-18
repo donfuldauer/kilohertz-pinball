@@ -378,3 +378,46 @@ acceptance of these requests.
 The owner requested one follow-up PR for #499. As with CR-018 through CR-023,
 acceptance of these requests depends on the combined merge with their consumers.
 The request records were added during review, after implementation.
+
+### CR-028 — Remaining ball/surface material pairs
+
+- **Requested by** local physics-fidelity work item (ball contact fidelity), task executor.
+- **Status** Open; in the working tree with its consumer tests.
+- **Kind** Additive, data only. No Rust type, field or key changes.
+- **Items** `physics_defaults.toml` (nine new `[[material_pairs]]` rows); tests in
+  `crates/pin_core/src/schema/physics.rs` (pair count 10 → 19; every ball material on every
+  surface material a table can produce has a row; the steel–acrylic test now expects the other
+  ball materials' own acrylic rows).
+- **Change** New rows (restitution / friction): ceramic–steel 0.62/0.15, ceramic–plastic
+  0.52/0.20, ceramic–acrylic 0.47/0.15, plastic–plastic 0.45/0.25, plastic–acrylic 0.48/0.20,
+  resin–rubber 0.72/0.75, resin–steel 0.62/0.15, resin–plastic 0.52/0.20, resin–acrylic
+  0.47/0.15. Engineering starting points chosen next to the existing pairs.
+- **Why** A ceramic, plastic or resin ball on steel, plastic, acrylic (or a resin ball on rubber)
+  had no pair and fell back to the profile's free restitution (0.78 ceramic, 0.84 plastic, 0.80
+  resin) with friction 0.2, far livelier than the same ball on the neighbouring pairs.
+- **Affected crates** none break. Behaviour changes only for non-steel balls on those surfaces;
+  steel-ball contacts are unchanged.
+- **Workaround meanwhile** none.
+
+### CR-029 — Ball-on-ball material pairs
+
+- **Requested by** local physics-fidelity work item (ball contact fidelity), task executor.
+- **Status** Open (proposal). Local workaround in place, no `pin_core` change made.
+- **Kind** Additive on disk; breaking only for exhaustive `PhysicsDefaults` struct literals
+  (none exist outside `pin_core`).
+- **Items** `schema::physics::PhysicsDefaults`, `physics_defaults.toml`.
+- **Change** Add `#[serde(default)] pub ball_pairs: Vec<MaterialPair>` (TOML `[[ball_pairs]]`,
+  same row format as `[[material_pairs]]`, both materials must be ball materials, unordered,
+  duplicates rejected) holding restitution and friction between two balls; optionally the same
+  list on `TableManifest` for per-table overrides, merged like `material_pairs`.
+- **Why** Ball-on-ball contact (two free balls, a free ball on a captive ball, two captive balls)
+  looked up the material-pair table, so two steel balls rebounded at the steel–steel 0.60 meant
+  for a steel ball on a wire or guide. Hardened balls rebound at about 0.9. The material-pair
+  table cannot hold both values for one material pair.
+- **Affected crates** pin_core (type), pin_physics (`BallSolverConfig::from_defaults` would read
+  it), pin_sim (table overrides, if adopted).
+- **Workaround meanwhile** `pin_physics::ball::DEFAULT_BALL_PAIRS` holds the ten ball-material
+  combinations (steel–steel 0.90/0.15 and the rest), `BallSolverConfig::ball_pairs` carries them
+  into the solver, and `physics_defaults.toml` lists them as `# ball_pair` comment lines that a
+  `pin_physics` unit test keeps equal to the constant. When the CR lands, `from_defaults` reads
+  the new section and the comment lines become rows.

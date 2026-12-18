@@ -159,8 +159,11 @@ fn test_slot(g: &TableGeom, i: usize, rest: &MeshTransform) -> Option<MeshTransf
         MechKind::Bumper => t([0.004, 0.0, 0.0]),
         // The flap turned 90° about its pivot axis (across the lane).
         MechKind::Spinner => rot([-u[1], u[0], 0.0], 90.0),
-        // Swung 60° about the hinge.
-        MechKind::Gate | MechKind::Diverter => rot([0.0, 0.0, 1.0], 60.0),
+        // A gate swung 60° about its hinge axis −(z × u), across the lane
+        // (the pivot unchanged).
+        MechKind::Gate => rot([u[1], -u[0], 0.0], 60.0),
+        // A diverter blade swung 60° about its vertical hinge.
+        MechKind::Diverter => rot([0.0, 0.0, 1.0], 60.0),
         // The cradle frame (a full transform) moved 15 mm across and swung
         // 60° (within ±π/2) about −(z × u).
         MechKind::NewtonBall => {
@@ -199,43 +202,97 @@ fn z_range(g: &TableGeom, i: usize) -> (f64, f64) {
 
 /// The moving parts of mech `i` posed by `slot` (independent maths; `rest`
 /// is the published rest slot).
-fn posed_tris(g: &TableGeom, i: usize, slot: &MeshTransform, rest: &MeshTransform) -> Vec<Tri> {
+fn posed_tris(
+    g: &TableGeom,
+    i: usize,
+    drawn: &TableVisuals,
+    slot: &MeshTransform,
+    rest: &MeshTransform,
+) -> Vec<Tri> {
     let rule = pose_rule(g.mechs[i].kind);
-    g.mechs[i]
-        .parts
-        .iter()
-        .flat_map(|&k| g.nodes[k].tris.iter())
+    rest_tris(g, i, drawn)
+        .into_iter()
         .map(|t| t.map(|p| pose_point(rule, slot, rest, p)))
         .collect()
 }
 
-fn rest_tris(g: &TableGeom, i: usize) -> Vec<Tri> {
-    g.mechs[i]
-        .parts
+/// The moving part of mech `i` at rest: its part nodes from the bundle.
+/// A gate is drawn as the scene dresses it, which for a gate hung from an
+/// overhead hinge is a slotted sheet with the straps and knuckles that
+/// link it to the hinge; those links move with the flap, so the drawn
+/// mesh of the same name (from `drawn`) stands in for the bundle node.
+fn rest_tris(g: &TableGeom, i: usize, drawn: &TableVisuals) -> Vec<Tri> {
+    let m = &g.mechs[i];
+    m.parts
         .iter()
-        .flat_map(|&k| g.nodes[k].tris.iter().copied())
+        .flat_map(|&k| {
+            let node = &g.nodes[k];
+            let dressed = (m.kind == MechKind::Gate)
+                .then(|| drawn_tris(drawn, |name| name == node.name))
+                .filter(|t| !t.is_empty());
+            dressed.unwrap_or_else(|| node.tris.clone())
+        })
         .collect()
+}
+
+/// The world-space triangles of the drawn table meshes whose name passes
+/// `keep`.
+fn drawn_tris(drawn: &TableVisuals, keep: impl Fn(&str) -> bool) -> Vec<Tri> {
+    drawn
+        .meshes
+        .iter()
+        .filter(|mesh| keep(&mesh.name))
+        .flat_map(|mesh| {
+            mesh.indices.chunks_exact(3).filter_map(|t| {
+                let p = |k: u32| {
+                    let q = mesh.positions.get(k as usize)?;
+                    Some(apply_point(&mesh.model, v(*q)))
+                };
+                Some([p(t[0])?, p(t[1])?, p(t[2])?])
+            })
+        })
+        .collect()
+}
+
+/// The deck plane of mech `i`: its position height, except for a gate or
+/// diverter, whose position is its hinge (above the deck for a gate hung
+/// from an overhead pin): there it is the part's lowest point when lower.
+fn deck_z(g: &TableGeom, i: usize) -> f64 {
+    let z = g.mechs[i].position_m[2];
+    match g.mechs[i].kind {
+        MechKind::Gate | MechKind::Diverter => z.min(z_range(g, i).0),
+        _ => z,
+    }
 }
 
 /// The triangles that can be seen from above: those reaching more than
 /// 0.1 mm above the mech's own deck plane (a part sunk below its deck, or
 /// level with it, is hidden by it; flush details lie 0.2 to 0.4 mm above).
 fn above_deck(g: &TableGeom, i: usize, tris: Vec<Tri>) -> Vec<Tri> {
-    let z = g.mechs[i].position_m[2] + 0.0001;
+    let z = deck_z(g, i) + 0.0001;
     tris.into_iter()
         .filter(|t| t.iter().any(|p| p[2] > z))
         .collect()
 }
 
 /// The mech's own static details standing above its deck (cover, cap,
-/// body, bracket, pivot rod): they hide the moving parts under them.
-fn occluders(g: &TableGeom, i: usize) -> Vec<Tri> {
+/// body, bracket, pivot rod): they hide the moving parts under them. A
+/// gate's details are taken as drawn (the dressing hangs its hinge pin
+/// and bearings on them), as for its moving part in [`rest_tris`].
+fn occluders(g: &TableGeom, i: usize, drawn: &TableVisuals) -> Vec<Tri> {
     let prefix = format!("visual:mech:{}#", g.mechs[i].id);
-    let z = g.mechs[i].position_m[2] + 0.002;
+    let z = deck_z(g, i) + 0.002;
+    let raised = |tris: &[Tri]| tris.iter().flatten().any(|p| p[2] > z);
+    if g.mechs[i].kind == MechKind::Gate {
+        let tris = drawn_tris(drawn, |name| name.starts_with(&prefix));
+        if !tris.is_empty() {
+            return if raised(&tris) { tris } else { Vec::new() };
+        }
+    }
     g.nodes
         .iter()
         .filter(|n| n.name.starts_with(&prefix))
-        .filter(|n| n.tris.iter().flatten().any(|p| p[2] > z))
+        .filter(|n| raised(&n.tris))
         .flat_map(|n| n.tris.iter().copied())
         .collect()
 }
@@ -379,12 +436,12 @@ fn req_vis_002_slots_move_each_mech_kind() {
             let cam = tilted(&r, c, rad * 1.5 + 0.01, 15.0);
             let a = render(ctx, &mut r, cam, &[], &rest);
             let b = render(ctx, &mut r, cam, &[], &posed);
-            let m_rest = Mask::of_tris(&r, &above_deck(g, i, rest_tris(g, i)));
+            let m_rest = Mask::of_tris(&r, &above_deck(g, i, rest_tris(g, i, &f.visuals)));
             let m_posed = Mask::of_tris(
                 &r,
-                &above_deck(g, i, posed_tris(g, i, &slot, &rest_slots[i])),
+                &above_deck(g, i, posed_tris(g, i, &f.visuals, &slot, &rest_slots[i])),
             );
-            let m_occl = Mask::of_tris(&r, &occluders(g, i));
+            let m_occl = Mask::of_tris(&r, &occluders(g, i, &f.visuals));
             let m_balls = ball_mask(&r, g, &rest);
             let name = format!(
                 "slot_{}_{}",
@@ -464,7 +521,7 @@ fn req_vis_002_dropped_target_shows_the_deck() {
             let deck = render(ctx, &mut r, cam, &[], &at(-0.5));
             // Diagnostic only: 2 mm deeper than the contract's depth.
             let deeper = render(ctx, &mut r, cam, &[], &at(-depth - 0.002));
-            let foot = Mask::of_tris(&r, &rest_tris(g, i)).erode(2);
+            let foot = Mask::of_tris(&r, &rest_tris(g, i, &f.visuals)).erode(2);
             let n = foot.count();
             let tag = format!("{} drop target {}", t.dir_name(), g.mechs[i].id);
             save(

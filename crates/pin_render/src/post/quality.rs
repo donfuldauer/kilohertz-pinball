@@ -9,7 +9,8 @@ use crate::pbr::{ShadowFilter, ShadowSettings};
 pub enum RenderQuality {
     /// Software and integrated graphics. Half-size scene, native UI.
     Low,
-    /// Native resolution with bloom, light blur and reflections.
+    /// Native resolution with bloom, light blur, reflections and post
+    /// anti-aliasing.
     #[default]
     Medium,
     /// Native resolution with 4× MSAA and soft shadows.
@@ -48,7 +49,7 @@ impl RenderQuality {
                 (512, ShadowFilter::Hard, 1024, 256)
             }
             Self::Medium => {
-                post.aa = AaMode::Off;
+                post.aa = AaMode::Fxaa;
                 post.bloom.max_levels = 4;
                 post.motion_blur.samples = 8;
                 (1024, ShadowFilter::Pcf3x3, 2048, 512)
@@ -98,7 +99,13 @@ mod tests {
         assert_eq!(medium.post.motion_blur.samples, 8);
         assert_eq!(high.post.motion_blur.samples, 16);
         assert!(medium.probe_captures && high.probe_captures);
+        assert_eq!(high.post.aa, AaMode::Msaa4);
         assert_eq!(high.post.aa.samples(), 4);
+        // The automatic preset on real GPUs gets the post filter (one PBR
+        // sample); Low stays without anti-aliasing.
+        assert_eq!(medium.post.aa, AaMode::Fxaa);
+        assert_eq!(medium.post.aa.samples(), 1);
+        assert_eq!(low.post.aa, AaMode::Off);
         for [a, b] in [[low, medium], [medium, high]] {
             assert!(a.texture_cap < b.texture_cap && a.display_cap < b.display_cap);
             assert!(a.shadows.enabled && a.shadows.map_size < b.shadows.map_size);

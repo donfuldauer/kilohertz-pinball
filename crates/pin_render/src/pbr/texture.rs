@@ -72,7 +72,7 @@ pub struct MaterialTexturesId(pub(crate) u32);
 /// `(0, 0)` = the top-left corner, v down as in glTF) and carry their own
 /// [`TextureWrap`]. Each gets a full mip chain ([`generate_mips`]) and a
 /// trilinear sampler (linear magnification, minification and mip filter,
-/// no anisotropy).
+/// 16x anisotropic filtering).
 ///
 /// Colour textures (`base_color`, `emissive`) are display-encoded sRGB:
 /// uploaded as `Rgba8UnormSrgb`, mips averaged in linear light. Data
@@ -1025,6 +1025,11 @@ mod gpu_tests {
     /// spans one texel across the strokes and eight along them. Resolve
     /// the two-pixel strokes, while still averaging fine lines along the
     /// compressed direction. Green is solid to catch sampling dropouts.
+    /// The plain sampled path (no cabinet lighting) blurs the strokes to
+    /// 0.5 with isotropic trilinear filtering; on a GPU adapter the
+    /// material sampler's 16x hardware anisotropy resolves them instead
+    /// (each pixel shows its own stroke: 0 or 1). The cabinet path keeps
+    /// its own filter.
     #[test]
     fn req_vis_003_oblique_print_keeps_detail_on_the_short_axis() {
         let Some(ctx) = gpu("oblique_print") else {
@@ -1058,13 +1063,15 @@ mod gpu_tests {
             for y in 20..76 {
                 for x in 20..76 {
                     let [red, green, blue, _] = im.at(x, y);
-                    let expected = if cabinet {
-                        0.25 + 0.5 * ((x / 2) % 2) as f32
+                    let (expected, tolerance) = if cabinet {
+                        (0.25 + 0.5 * ((x / 2) % 2) as f32, 0.02)
+                    } else if r.material_anisotropy() > 1 {
+                        (((x / 2) % 2) as f32, 0.05)
                     } else {
-                        0.5
+                        (0.5, 0.02)
                     };
                     assert!(
-                        (red - expected).abs() < 0.02,
+                        (red - expected).abs() < tolerance,
                         "pixel {x},{y}: {red} vs {expected}"
                     );
                     assert!((green - 1.).abs() < 0.01 && (blue - 0.5).abs() < 0.01);

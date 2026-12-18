@@ -15,6 +15,11 @@ fn rig(other: &str) -> BallSolver {
     let mut cfg = BallSolverConfig::from_defaults(&PhysicsDefaults::builtin());
     cfg.gravity = Vec3::ZERO;
     cfg.rolling_resistance = 0.0;
+    // These collision histories (wall distance, return trip, a reported
+    // third impact) were laid out for the restitution of the material-pair
+    // table; with no ball-on-ball table the solver falls back to it. The
+    // ball-on-ball values themselves are covered by `ball_contact_fidelity`.
+    cfg.ball_pairs.clear();
     let balls =
         ["standard_steel", other].map(|id| pin_core::profiles::builtin_profile(id).unwrap());
     BallSolver::new(cfg, &balls)

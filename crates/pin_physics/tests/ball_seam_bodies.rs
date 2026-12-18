@@ -783,7 +783,9 @@ fn conservative_cast_edge_cases() {
 // ------------------------------------------------------------ determinism
 
 fn table_run() -> (u64, Vec<u32>, usize) {
-    let mut t = FlipperTable::new(4);
+    // All six starting balls: with the ball-on-ball and material-pair
+    // tables the first four settle away from the bats after a few hits.
+    let mut t = FlipperTable::new(6);
     let mut ev = BallEvents::new();
     let mut hash = 0xcbf2_9ce4_8422_2325u64;
     let mut body_hits = 0;

@@ -2,7 +2,7 @@
 
 #[cfg(not(target_arch = "wasm32"))]
 use super::LdrImage;
-use super::{PostConfig, PostFrame, ToneMap, screen_motion_between};
+use super::{AaMode, PostConfig, PostFrame, ToneMap, screen_motion_between};
 use crate::gpu::{GpuContext, GpuError};
 use crate::pbr::{HDR_FORMAT, HdrImage, PbrCamera};
 
@@ -65,10 +65,13 @@ struct PostUniform {
     /// Image width and height (px), unused, unused: the bloom levels find
     /// where the image edge falls on their texel grid.
     image: [f32; 4],
+    /// x: post anti-aliasing on (1) or off (0): the composite writes the
+    /// display-encoded colour with its luma for the filter pass. yzw unused.
+    aa: [f32; 4],
     balls: [BlurBall; MAX_BLUR_BALLS],
 }
 
-const _: () = assert!(core::mem::size_of::<PostUniform>() == 64 + 32 * MAX_BLUR_BALLS);
+const _: () = assert!(core::mem::size_of::<PostUniform>() == 80 + 32 * MAX_BLUR_BALLS);
 
 /// Post chain counters.
 #[derive(Copy, Clone, Debug, Default, PartialEq)]
@@ -228,6 +231,9 @@ struct Targets {
     up: Vec<Level>,
     ldr: Level,
     hdr: Level,
+    /// Input of the post anti-aliasing pass (display-encoded colour, luma
+    /// in alpha); only allocated while [`AaMode::Fxaa`] is configured.
+    aa: Option<Level>,
 }
 
 /// Size of the next bloom level: `ceil(n / 2)` (an odd last row or column
@@ -265,6 +271,7 @@ fn make_targets(
     h: u32,
     max_levels: u32,
     output: wgpu::TextureFormat,
+    post_aa: bool,
 ) -> Targets {
     let n = bloom_levels(w, h, max_levels);
     let size = |i: usize| level_size(w, h, i);
@@ -289,6 +296,7 @@ fn make_targets(
         up,
         ldr: level(device, "post ldr", w, h, output),
         hdr: level(device, "post hdr out", w, h, HDR_FORMAT),
+        aa: post_aa.then(|| level(device, "post aa input", w, h, HDR_FORMAT)),
     }
 }
 
@@ -332,6 +340,7 @@ pub struct PostChain {
     up: wgpu::RenderPipeline,
     composite: Composite<wgpu::RenderPipeline>,
     no_bloom: Option<Composite<wgpu::RenderPipeline>>,
+    fxaa: wgpu::RenderPipeline,
     targets: Targets,
     stats: PostStats,
     /// The camera of the previous presented frame (see [`PostChain::encode`]).
@@ -502,12 +511,14 @@ impl PostChain {
                     hdr: pipeline("post no bloom hdr", "fs_no_bloom", HDR_FORMAT),
                 },
             ),
+            fxaa: pipeline("post fxaa", "fs_fxaa", output_format),
             targets: make_targets(
                 device,
                 width,
                 height,
                 config.bloom.max_levels,
                 output_format,
+                config.aa == AaMode::Fxaa,
             ),
             config,
             uniform,
@@ -532,10 +543,12 @@ impl PostChain {
         &self.config
     }
 
-    /// Replaces the configuration (the bloom chain is rebuilt when
-    /// `bloom.max_levels` changes).
+    /// Replaces the configuration (the size-dependent targets are rebuilt
+    /// when `bloom.max_levels` changes or post anti-aliasing is switched).
     pub fn set_config(&mut self, config: PostConfig) {
-        let rebuild = config.bloom.max_levels != self.config.bloom.max_levels;
+        let post_aa = config.aa == AaMode::Fxaa;
+        let rebuild = config.bloom.max_levels != self.config.bloom.max_levels
+            || post_aa != self.targets.aa.is_some();
         self.config = config;
         if rebuild {
             let (w, h) = self.size();
@@ -545,6 +558,7 @@ impl PostChain {
                 h,
                 config.bloom.max_levels,
                 self.output_format,
+                post_aa,
             );
         }
     }
@@ -569,6 +583,7 @@ impl PostChain {
                 height,
                 self.config.bloom.max_levels,
                 self.output_format,
+                self.config.aa == AaMode::Fxaa,
             );
         }
         self.prev_camera = None;
@@ -756,6 +771,7 @@ impl PostChain {
                 if b.enabled { 1.0 } else { 0.0 },
             ],
             image: [w as f32, h as f32, 0.0, 0.0],
+            aa: [0.0; 4],
             balls,
         }
     }
@@ -795,6 +811,12 @@ impl PostChain {
                 uniform.image[2] = 1.0 / size.width as f32;
                 uniform.image[3] = 1.0 / size.height as f32;
             }
+        }
+        // Post anti-aliasing runs on the tone-mapped image at scene size:
+        // not for the HDR readback, nor when the composite magnifies.
+        let post_aa = !hdr_out && uniform.image[2] == 0.0 && self.targets.aa.is_some();
+        if post_aa {
+            uniform.aa[0] = 1.0;
         }
         self.queue
             .write_buffer(&self.uniform, 0, bytemuck::bytes_of(&uniform));
@@ -839,15 +861,29 @@ impl PostChain {
             &t.up[0].view
         };
         let g = self.bind(&t.scene.view, finest);
-        let pipeline = self
-            .composite
-            .select(self.no_bloom.as_ref(), bloom_on, hdr_out);
         let target = if hdr_out {
             &t.hdr.view
         } else {
             output.unwrap_or(&t.ldr.view)
         };
-        self.pass(encoder, "post composite", pipeline, &g, target);
+        match t.aa.as_ref().filter(|_| post_aa) {
+            Some(aa) => {
+                // The half-float pipeline writes the encoded colour and its
+                // luma (uniform aa.x); the filter pass writes the output.
+                let pipeline = self
+                    .composite
+                    .select(self.no_bloom.as_ref(), bloom_on, true);
+                self.pass(encoder, "post composite", pipeline, &g, &aa.view);
+                let g = self.bind(&aa.view, &aa.view);
+                self.pass(encoder, "post fxaa", &self.fxaa, &g, target);
+            }
+            None => {
+                let pipeline = self
+                    .composite
+                    .select(self.no_bloom.as_ref(), bloom_on, hdr_out);
+                self.pass(encoder, "post composite", pipeline, &g, target);
+            }
+        }
     }
 
     /// Runs the chain on `input` into the chain's own output and reads it

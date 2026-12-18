@@ -48,9 +48,9 @@ use pin_render::gpu::LayerTarget;
 use pin_render::gpu::{GpuContext, GpuError, LayerCompositor, wgpu};
 use pin_render::pbr::math::{IDENTITY, mul, transform_point};
 use pin_render::pbr::{
-    DrawItem, Environment, FrameDesc, KeyLight, MAX_SHADOW_SPHERES, MaterialKind, MaterialParams,
-    MaterialTexturesId, MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight, ShadowSettings,
-    ShadowSphere, TextureImage, TextureWrap,
+    DrawItem, Environment, FrameDesc, InsertHotspot, KeyLight, MAX_SHADOW_SPHERES, MaterialKind,
+    MaterialParams, MaterialTexturesId, MeshGeometry, MeshId, PbrCamera, PbrRenderer, PointLight,
+    ShadowSettings, ShadowSphere, TextureImage, TextureWrap,
 };
 use pin_render::post::{MotionBall, PostChain, PostConfig, PostFrame, RenderQuality};
 use pin_render::reflections::{
@@ -649,6 +649,7 @@ impl TableVisuals {
             if let Some(rgb) = tint {
                 visual.material.base_color[..3].copy_from_slice(&rgb);
             }
+            finishes::lacquer_flush_insert(&mut visual);
             visual_indices[source] = Some(meshes.len());
             meshes.push(visual);
         }
@@ -1103,16 +1104,25 @@ fn upload_visual_mesh(
     uv: bool,
 ) -> Result<(MeshId, bool), GpuError> {
     let has_uvs = !m.uvs.is_empty() && m.uvs.len() == m.positions.len();
-    if has_uvs
-        && (uv || m.is_textured())
-        && let Ok(id) = pbr.upload_mesh_data_uv(&m.positions, &m.normals, &m.uvs, &m.indices)
-    {
-        return Ok((id, true));
+    let uploaded = if has_uvs && (uv || m.is_textured()) {
+        pbr.upload_mesh_data_uv(&m.positions, &m.normals, &m.uvs, &m.indices)
+            .ok()
+            .map(|id| (id, true))
+    } else {
+        None
+    };
+    let (id, textured) = match uploaded {
+        Some(done) => done,
+        None => (
+            pbr.upload_mesh_data(&m.positions, &m.normals, &m.indices)?,
+            false,
+        ),
+    };
+    // A lit flush insert glows brightest over its lamp (same total light).
+    if finishes::is_flush_insert(m) {
+        pbr.set_insert_hotspot(id, InsertHotspot::from_triangles(&m.positions, &m.indices));
     }
-    Ok((
-        pbr.upload_mesh_data(&m.positions, &m.normals, &m.indices)?,
-        false,
-    ))
+    Ok((id, textured))
 }
 
 /// Uploads the cabinet meshes of `visuals` (UV meshes where they have

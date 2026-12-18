@@ -184,6 +184,17 @@ fn capture(
     presets: &[CameraPreset],
     quality: RenderQuality,
 ) {
+    capture_with(path, out, size, presets, quality, None);
+}
+
+fn capture_with(
+    path: &Path,
+    out: &Path,
+    size: (u32, u32),
+    presets: &[CameraPreset],
+    quality: RenderQuality,
+    compare: Option<&Path>,
+) {
     let (width, height) = size;
     let sdl = sdl3::init().unwrap();
     let video = sdl.video().unwrap();
@@ -301,6 +312,68 @@ fn capture(
             .unwrap()
             .save(out.join(format!("{label}.png")))
             .unwrap();
+    }
+    if let Some(dir) = compare {
+        // A fixed pose: the ball at rest beside a lit insert, every lamp on,
+        // seen from a close camera. No physics runs for it.
+        let q = format!("{quality:?}").to_lowercase();
+        for (i, &preset) in CameraPreset::DESKTOP.iter().enumerate() {
+            let src = out.join(format!("{:02}-{width}x{height}.png", i + 1));
+            if presets.contains(&preset) {
+                std::fs::copy(&src, dir.join(format!("{q}_F{}.png", i + 1))).unwrap();
+            }
+        }
+        let mut lit = snap;
+        lit.lamps = [1.0; pin_core::snapshot::MAX_LAMPS];
+        let r = pin_app::orchestrator::default_ball_radius(lit.balls[live].profile);
+        lit.balls[live].position_m = [0.257 + 0.026, 0.285, r];
+        lit.balls[live].velocity_m_s = [0.0; 3];
+        // A close camera in front of and above the ball, looking at the
+        // gap between ball and insert.
+        let room = |p: [f64; 3]| regions::apply_point(&frame.room_from_table, p).map(|v| v as f32);
+        let target = [0.257 + 0.012, 0.285, 0.004];
+        let eye = room([target[0] - 0.02, target[1] - 0.10, target[2] + 0.085]);
+        let origin = room(target);
+        let lift = room([target[0], target[1], target[2] + 1.0]);
+        let up = std::array::from_fn(|k| lift[k] - origin[k]);
+        renderer.set_camera(pin_render::pbr::PbrCamera::look_at(
+            eye,
+            origin,
+            up,
+            32f32.to_radians(),
+            width as f32 / height as f32,
+            0.01,
+            30.,
+        ));
+        if quality == RenderQuality::High {
+            renderer.prepare_reflections(&ctx, &lit).unwrap();
+        }
+        let image = present(&ctx, &surface, &mut renderer, &lit);
+        image::RgbaImage::from_raw(width, height, image.pixels)
+            .unwrap()
+            .save(dir.join(format!("{q}_insert_ball.png")))
+            .unwrap();
+    }
+}
+
+/// Local fidelity comparison: Sky Deck at Medium and High, the F1, F6 and
+/// F10 views and a lit-insert close-up, saved as `<quality>_<view>.png` in
+/// `PIN_FID_OUT`. Bundles come from `PIN_A3/bundles`.
+#[test]
+#[ignore = "needs a 1920x1080 Xvfb, lavapipe and a built Sky Deck bundle"]
+fn fidelity_compare() {
+    let root = std::env::var_os("PIN_A3").expect("set PIN_A3 to a directory with bundles/sky_deck");
+    let dir = std::env::var_os("PIN_FID_OUT").expect("set PIN_FID_OUT");
+    let dir = Path::new(&dir);
+    std::fs::create_dir_all(dir).unwrap();
+    let root = Path::new(&root);
+    let path = root.join("bundles/sky_deck");
+    use CameraPreset::*;
+    let views = [Standard, ClosePlayfield, LeftThreeQuarter];
+    for quality in [RenderQuality::Medium, RenderQuality::High] {
+        let out = root.join(format!("fid/{quality:?}/sky_deck"));
+        std::fs::create_dir_all(&out).unwrap();
+        capture_with(&path, &out, (1920, 1080), &views, quality, Some(dir));
     }
 }
 

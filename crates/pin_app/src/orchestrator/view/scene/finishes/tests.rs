@@ -461,3 +461,60 @@ proptest::proptest! {
         }
     }
 }
+
+/// Flush lamp inserts carry the playfield's lacquer (its clear coat and
+/// clear-coat roughness) and nothing else gains it: not a mesh without a
+/// lamp, not a raised lamp dome, not a transparent lens, and not an insert
+/// that already has its own clear coat. `MaterialKind::params` stays as it
+/// is: the lacquer is applied to the resolved mesh only.
+#[test]
+fn flush_lamp_inserts_get_the_playfield_lacquer_only() {
+    let (_, scene) = generated!("sky_deck");
+    let wood = MaterialKind::PlayfieldWood.params();
+    let insert_params = MaterialKind::LightInsert.params();
+    assert_eq!(insert_params.clearcoat, 0.0);
+    let mut inserts = 0;
+    for m in &scene.meshes {
+        if m.indices.len() < 3 || m.material.is_none() || m.positions.is_empty() {
+            continue;
+        }
+        let (mut v, _) = part(&scene, &m.name);
+        v.material = insert_params;
+        if m.name.starts_with("inserts[") {
+            v.lamp = Some(0);
+            assert!(is_flush_insert(&v), "{} not flush", m.name);
+            assert!(lacquer_flush_insert(&mut v));
+            assert_eq!(v.material.clearcoat, wood.clearcoat);
+            assert_eq!(v.material.clearcoat_roughness, wood.clearcoat_roughness);
+            assert_eq!(v.material.lamp_emissive, insert_params.lamp_emissive);
+            // Already lacquered: unchanged.
+            assert!(!lacquer_flush_insert(&mut v));
+            // A lens over the lamp is not an insert face.
+            let mut lens = part(&scene, &m.name).0;
+            lens.material = insert_params;
+            lens.lamp = Some(0);
+            lens.transparent = true;
+            assert!(!lacquer_flush_insert(&mut lens));
+            inserts += 1;
+        } else {
+            let before = v.material;
+            assert!(!lacquer_flush_insert(&mut v), "{} lacquered", m.name);
+            assert_eq!(v.material, before);
+        }
+    }
+    assert_eq!(inserts, 7, "Sky Deck has seven inserts");
+    // A lamp dome: lamp-driven but not flat.
+    let mut dome = mesh(
+        "visual:lamp:dome",
+        PartMesh {
+            positions: vec![[0.0, 0.0, 0.0], [0.01, 0.0, 0.0], [0.0, 0.0, 0.008]],
+            normals: vec![[0.0, -1.0, 0.0]; 3],
+            indices: vec![0, 1, 2],
+            material: "dome".into(),
+        },
+    );
+    dome.material = insert_params;
+    dome.lamp = Some(1);
+    assert!(!lacquer_flush_insert(&mut dome));
+    assert_eq!(dome.material.clearcoat, 0.0);
+}

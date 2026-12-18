@@ -118,6 +118,7 @@
 
 mod cluster;
 mod external_texture;
+mod insert;
 mod light;
 mod material;
 pub mod math;
@@ -133,6 +134,7 @@ pub use cluster::{
     ClusterAssignment, ClusterGrid, DEFAULT_CLUSTER_DIMS, MAX_CLUSTER_DIM, assign_lights,
 };
 pub use external_texture::ReflectedPanel;
+pub use insert::{INSERT_RIM, InsertHotspot, insert_profile};
 pub use light::{LIGHT_OFF_LEVEL, LampLight, LightList, PointLight, build_light_list};
 pub use material::{MaterialKind, MaterialParams};
 pub use math::PbrCamera;

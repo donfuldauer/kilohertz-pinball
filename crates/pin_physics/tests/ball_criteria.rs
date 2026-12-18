@@ -440,7 +440,8 @@ fn drop_bounce_follows_the_pair_table() {
 
 #[test]
 fn missing_pair_falls_back_to_profile_restitution() {
-    // Resin on acrylic is not in the table: profile restitution 0.80.
+    // Resin on acrylic taken out of the table (the shipped table has every
+    // ball/surface pair): profile restitution 0.80.
     let mut b = StaticWorldBuilder::new();
     let c = b.add_collider(
         cuboid(v(0.0, 0.0, -0.05), v(1.0, 1.0, 0.05)),
@@ -451,7 +452,10 @@ fn missing_pair_falls_back_to_profile_restitution() {
     let geo = Geometry::new(&world);
     let xl = ProfileId(6);
     let r = radius(xl);
-    let mut s = solver();
+    let mut cfg = config();
+    cfg.pairs
+        .retain(|p| !p.matches(Material::Resin, Material::Acrylic));
+    let mut s = BallSolver::new(cfg, &profiles());
     s.set_collider_material(c, Material::Acrylic);
     let h = s.add_ball(Ball::new(xl, v(0.0, 0.0, r + 0.1))).unwrap();
     let mut ev = BallEvents::new();

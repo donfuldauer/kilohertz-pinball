@@ -422,7 +422,8 @@ fn greybox_game(
 /// The single-stroke pop and resting-leaf sensor (#499) let all three
 /// games drain. The same soak still catches game 370 coming to rest
 /// at the old upper rail. With finite bat recoil, game 370 drains too.
-/// Continuing the same seed stream reproduces that stop in game 2165.
+/// Continuing the same seed stream reproduced that stop in game 2165;
+/// since the ball contact fidelity change it is game 521 that stops there.
 /// Exercise the old drive strengths separately.
 #[test]
 fn the_pre_fix_greybox_traps_are_caught_and_named() {
@@ -431,7 +432,7 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
         (76, 330_000),
         (186, 120_000),
         (370, 120_000),
-        (2165, 120_000),
+        (521, 120_000),
     ];
     let handles: Vec<_> = runs
         .iter()
@@ -472,7 +473,9 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
                 // breaks, and the game drains to game_over well before the
                 // cap with no EndlessBall and nothing naming the VUK.
                 assert_eq!(summary.end, GameEnd::GameOver, "game 6: {findings:?}");
-                assert_eq!(summary.ticks, 36_255, "game 6 end tick");
+                // 36_255 before the ball contact fidelity change (ball-on-ball
+                // restitution, sliding struck captive, full material pairs).
+                assert_eq!(summary.ticks, 31_361, "game 6 end tick");
                 assert!(findings.is_empty(), "game 6: {findings:?}");
                 assert!(
                     findings.iter().all(|f| f.kind != FindingKind::EndlessBall),
@@ -488,24 +491,27 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
             76 | 186 | 370 => {
                 assert_eq!(summary.end, GameEnd::GameOver, "game {g}: {findings:?}");
                 let expected = match g {
-                    76 => 77_410,
-                    186 => 36_391,
-                    _ => 69_137,
+                    // 77_410 before the ball contact fidelity change.
+                    76 => 68_841,
+                    // 36_391 before the ball contact fidelity change.
+                    186 => 77_947,
+                    // 69_137 before the ball contact fidelity change.
+                    _ => 53_589,
                 };
                 assert_eq!(summary.ticks, expected, "game {g} end tick");
                 assert!(findings.is_empty(), "game {g}: {findings:?}");
             }
-            2165 => {
+            521 => {
                 assert_eq!(summary.end, GameEnd::Stuck);
-                assert_eq!(summary.ticks, 52_894);
+                assert_eq!(summary.ticks, 49_967);
                 assert_eq!(findings.len(), 1, "{findings:?}");
                 let f = &findings[0];
                 assert_eq!(f.kind, FindingKind::StuckBall);
                 assert_eq!(f.tick, summary.ticks);
                 assert!(f.detail.contains(
-                    "within one ball diameter (27 mm) of (245, 1039, 14) mm for 10001 ms"
+                    "within one ball diameter (27 mm) of (257, 1039, 14) mm for 10001 ms"
                 ));
-                assert_eq!(f.subject, "walls[0] @ (219, 1038, 14) mm");
+                assert_eq!(f.subject, "walls[0] @ (249, 1039, 14) mm");
             }
             _ => unreachable!(),
         }
@@ -513,7 +519,12 @@ fn the_pre_fix_greybox_traps_are_caught_and_named() {
 }
 
 /// Replay the high-power loop using table overrides, without changing
-/// the pinned bundle, engine defaults, ball-age threshold or bot.
+/// the pinned bundle, engine defaults, ball-age threshold or bot. Besides
+/// the old drive strengths, the overrides restore the contact values the
+/// loop was found with for the ball/surface pairs added by the ball contact
+/// fidelity change (before it those contacts used the profile's free
+/// restitution and friction 0.2); without them no game of the first 1000
+/// loops.
 #[test]
 fn legacy_drives_reproduce_the_endless_bumper_loop() {
     let dir = sim_support::scratch_dir("legacy_drives");
@@ -531,13 +542,30 @@ fn legacy_drives_reproduce_the_endless_bumper_loop() {
         assert_eq!(manifest.matches(&key).count(), 1);
         manifest = manifest.replace(&key, &format!("{key}\n{setting}"));
     }
+    for (a, b, e) in [
+        ("ceramic", "steel", 0.78),
+        ("ceramic", "plastic", 0.78),
+        ("ceramic", "acrylic", 0.78),
+        ("plastic", "plastic", 0.84),
+        ("plastic", "acrylic", 0.84),
+        ("resin", "rubber", 0.80),
+        ("resin", "steel", 0.80),
+        ("resin", "plastic", 0.80),
+        ("resin", "acrylic", 0.80),
+    ] {
+        manifest.push_str(&format!(
+            "\n[[material_pairs]]\nmaterials = [\"{a}\", \"{b}\"]\nrestitution = {e}\nfriction = 0.2\n"
+        ));
+    }
     std::fs::write(path, manifest).unwrap();
     let (summary, findings) = on_sim_thread(move || {
         let (previous, findings) = greybox_game(&dir, 76, 330_000);
         assert_eq!(previous.end, GameEnd::GameOver);
-        assert_eq!(previous.ticks, 198_598);
+        // 198_598 before the ball contact fidelity change.
+        assert_eq!(previous.ticks, 57_868);
         assert!(findings.is_empty(), "{findings:?}");
-        greybox_game(&dir, 221, 330_000)
+        // Game 221 before the ball contact fidelity change.
+        greybox_game(&dir, 396, 330_000)
     });
     assert_eq!(summary.end, GameEnd::MaxTicks);
     assert_eq!(summary.ticks, 330_000);
@@ -547,7 +575,7 @@ fn legacy_drives_reproduce_the_endless_bumper_loop() {
         .filter(|f| f.kind == FindingKind::EndlessBall)
         .collect();
     assert_eq!(loops.len(), 1, "{findings:?}");
-    assert_eq!(loops[0].tick, 317_048);
+    assert_eq!(loops[0].tick, 306_034);
     assert!(loops[0].detail.contains("longer than the 300000 ms limit"));
     assert!(loops[0].detail.contains("bumper_1_ring x692"));
     assert_eq!(loops[0].subject, "bumper_1_ring");

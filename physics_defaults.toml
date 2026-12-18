@@ -64,6 +64,76 @@ materials = ["steel", "acrylic"]
 restitution = 0.45
 friction = 0.15
 
+# The remaining ball material on every surface material a table can produce
+# (rubber, wood, steel, plastic, acrylic), so that no ball/surface contact
+# falls back to the profile's free restitution. Engineering starting points,
+# not measurements, chosen next to the pairs above: ceramic is as hard as
+# steel and a little more elastic (ceramic–steel near steel–steel,
+# ceramic–acrylic near steel–acrylic); a plastic ball on plastic is lossier
+# than a steel ball on plastic; phenolic resin sits between steel and ceramic
+# (resin–rubber between steel–rubber and ceramic–rubber).
+[[material_pairs]]
+materials = ["ceramic", "steel"]
+restitution = 0.62
+friction = 0.15
+
+[[material_pairs]]
+materials = ["ceramic", "plastic"]
+restitution = 0.52
+friction = 0.20
+
+[[material_pairs]]
+materials = ["ceramic", "acrylic"]
+restitution = 0.47
+friction = 0.15
+
+[[material_pairs]]
+materials = ["plastic", "plastic"]
+restitution = 0.45
+friction = 0.25
+
+[[material_pairs]]
+materials = ["plastic", "acrylic"]
+restitution = 0.48
+friction = 0.20
+
+[[material_pairs]]
+materials = ["resin", "rubber"]
+restitution = 0.72
+friction = 0.75
+
+[[material_pairs]]
+materials = ["resin", "steel"]
+restitution = 0.62
+friction = 0.15
+
+[[material_pairs]]
+materials = ["resin", "plastic"]
+restitution = 0.52
+friction = 0.20
+
+[[material_pairs]]
+materials = ["resin", "acrylic"]
+restitution = 0.47
+friction = 0.15
+
+# Ball on ball (free balls, a free ball on a captive ball, two captive balls).
+# The steel–steel pair above is a steel ball on a steel wire or guide; two
+# hardened balls rebound far better (about 0.9 at pinball speeds), so ball
+# contacts use their own table. It is built into pin_physics
+# (`DEFAULT_BALL_PAIRS`) until the file gains a section for it; a test keeps
+# these lines equal to it. Format: materials, restitution, friction.
+# ball_pair steel steel 0.90 0.15
+# ball_pair steel ceramic 0.90 0.15
+# ball_pair steel plastic 0.80 0.20
+# ball_pair steel resin 0.88 0.12
+# ball_pair ceramic ceramic 0.92 0.12
+# ball_pair ceramic plastic 0.80 0.20
+# ball_pair ceramic resin 0.88 0.12
+# ball_pair plastic plastic 0.78 0.25
+# ball_pair plastic resin 0.80 0.20
+# ball_pair resin resin 0.93 0.06
+
 [tunables]
 flipper_inertia              = { default = 1.02e-4, min = 0.5e-4, max = 3.0e-4 }  # kg·m², 76 mm bat
 flipper_power_torque         = { default = 3.0,    min = 0.6,    max = 3.0 }     # N·m

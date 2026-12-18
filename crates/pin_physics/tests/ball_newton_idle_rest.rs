@@ -150,33 +150,62 @@ fn captive_placed_higher_settles_at_the_low_end() {
 /// time it comes back it bounces off the low stop with `e` times its
 /// impact speed (to 1e-5 m/s), and it finishes at rest on the stop.
 ///
-/// The impact speed of the step that bounces is the previous speed plus
-/// the step's gravity gain along the path less the rolling hold (the chain
-/// applies both at the start of the step).
+/// The impact speed of the step that bounces is what the start of that step
+/// gave the ball (the chain applies gravity, floor friction and the rolling
+/// hold there): a ball that bounced off a stop before keeps its spin and
+/// arrives sliding, not rolling.
 #[test]
 fn real_impact_at_the_low_stop_reflects_with_the_chain_restitution() {
     let e = steel_restitution();
     let g = gravity(6.5);
     let rr = config().rolling_resistance;
+    // Floor friction under the path: the steel–wood pair.
+    let mu = config()
+        .pairs
+        .iter()
+        .find(|q| q.matches(pin_core::Material::Steel, pin_core::Material::Wood))
+        .unwrap()
+        .friction;
     let (mut s, c) = table(6.5, 90.0, 0.0);
     let tan = s.newton_chain(c).path().tangent(0.0).normalize();
     let along = g.dot(tan);
+    let across = (g - tan * along).length();
     let gain = 5.0 / 7.0 * along * DT;
-    let hold = 5.0 / 7.0 * rr * (g - tan * along).length() * DT;
+    let hold = 5.0 / 7.0 * rr * across * DT;
+    // The speed the start of a step gives a ball at path speed `u` with
+    // rolling surface speed `w`: rolling, gravity at 5/7 less the hold;
+    // sliding, full gravity and floor friction against the slip, until the
+    // slip would turn, then rolling at (5u + 2w)/7.
+    let start_of_step = |u: f32, w: f32| -> f32 {
+        let roll = |v: f32| v - hold.copysign(v);
+        let slip = u - w;
+        if slip == 0.0 {
+            return roll(u + gain);
+        }
+        let fric = (mu * across * DT).copysign(slip);
+        let slid = u + along * DT - fric;
+        let spun = w + 2.5 * fric;
+        if (slid - spun) * slip > 0.0 {
+            slid
+        } else {
+            roll((5.0 * u + 2.0 * w) / 7.0 + gain)
+        }
+    };
     s.newton_chain_mut(c).strike(0, 1.0);
-    let mut prev = 1.0f32;
+    let mut prev = (1.0f32, 1.0f32);
     let mut bounces = 0;
     run(&mut s, 10 * TICKS_PER_S, |tick, s| {
-        let u = s.newton_chain(c).ball_speed(0);
-        if prev < 0.0 && u > 0.0 {
-            let impact = -(prev + gain) - hold;
+        let ch = s.newton_chain(c);
+        let u = ch.ball_speed(0);
+        if prev.0 < 0.0 && u > 0.0 {
+            let impact = -start_of_step(prev.0, prev.1);
             assert!(
                 (u - e * impact).abs() <= 1.0e-5,
                 "tick {tick}: {u} m/s after an impact at {impact} m/s (e {e})"
             );
             bounces += 1;
         }
-        prev = u;
+        prev = (u, ch.ball_spin_speed(0));
     });
     assert!(bounces >= 3, "{bounces} bounces");
     let ch = s.newton_chain(c);

@@ -21,7 +21,9 @@ mod support;
 use common::{DT, L, R, Scene, v};
 use glam::{Quat, Vec3};
 use pin_core::{FlipperConfig, Material, PhysicsDefaults};
-use pin_physics::ball::{Ball, BallEvents, BallHandle, BallSolver, ExternalForce, Geometry};
+use pin_physics::ball::{
+    Ball, BallEvents, BallHandle, BallSolver, BallSolverConfig, ExternalForce, Geometry,
+};
 use pin_physics::flipper::FlipperTuning;
 use pin_physics::world::{StaticShape, StaticWorld, StaticWorldBuilder, layers};
 use std::sync::Arc;
@@ -232,14 +234,19 @@ fn req_feel_002_c_normal_restitution_matches_pair_table() {
 }
 
 /// REQ-FEEL-002 (c): two standard steel balls meeting head-on (no gravity)
-/// at a closing speed of 0.1–5 m/s separate with the steel–steel
+/// at a closing speed of 0.1–5 m/s separate with the steel ball-on-ball
 /// restitution ±0.005.
 #[test]
 fn req_feel_002_c_ball_ball_restitution_matches_pair_table() {
-    let e = PhysicsDefaults::builtin()
-        .material_pair(Material::Steel, Material::Steel)
+    // Two balls use the ball-on-ball table (two hardened balls), not the
+    // steel–steel material pair of a ball on a wire or guide.
+    let e = BallSolverConfig::from_defaults(&PhysicsDefaults::builtin())
+        .ball_pairs
+        .iter()
+        .find(|p| p.matches(Material::Steel, Material::Steel))
         .expect("steel–steel")
         .restitution;
+    assert_eq!(e, 0.90);
     let (world, _) = slab(v(0.01, 0.01, 0.01));
     let mut out = Vec::new();
     for u in APPROACH {

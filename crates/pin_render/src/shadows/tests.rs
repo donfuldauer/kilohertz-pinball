@@ -469,3 +469,176 @@ fn review497_small_key_and_invalid_sphere_prefix() {
         (0.5, 0.5)
     );
 }
+
+/// Point-light ball shadow, analytic cases: a receiver straight behind
+/// the ball from a small bulb is in the umbra (fully occluded); off to the
+/// side beyond the sum of the angular radii it is lit (exactly 0); in
+/// between the occlusion falls through the penumbra. A bulb that looks
+/// larger than the ball is only partly covered (s² / b²). No shadow from a
+/// ball beyond the light, behind the receiver's plane or out of reach.
+#[test]
+fn point_light_ball_shadow_umbra_penumbra_and_lit() {
+    let r = 0.0135;
+    let ball = ShadowSphere {
+        center: [0.0, 0.0, r],
+        radius: r,
+    };
+    let up = [0.0, 0.0, 1.0];
+    let light = [0.06, 0.0, 0.03];
+    // The ray from the light through the ball centre meets the floor here.
+    let s = light[2] / (light[2] - r);
+    let hit = [light[0] - s * light[0], 0.0, 0.0];
+    assert_eq!(sphere_point_occlusion(hit, up, light, &ball), 1.0);
+    // Walk sideways (along y) from the umbra into the light.
+    let mut last = 1.0f32;
+    let mut saw_penumbra = false;
+    for k in 0..=200 {
+        let p = [hit[0], 0.0004 * k as f32, 0.0];
+        let o = sphere_point_occlusion(p, up, light, &ball);
+        assert!((0.0..=1.0).contains(&o));
+        assert!(o <= last + 1e-6, "not monotone at {p:?}: {last} -> {o}");
+        saw_penumbra |= o > 0.05 && o < 0.95;
+        last = o;
+    }
+    assert!(saw_penumbra);
+    assert_eq!(last, 0.0);
+    // Lit: the bulb's and the ball's angular discs do not overlap.
+    let p = [hit[0], 0.06, 0.0];
+    let pc = [
+        ball.center[0] - p[0],
+        ball.center[1] - p[1],
+        ball.center[2] - p[2],
+    ];
+    let pl = [light[0] - p[0], light[1] - p[1], light[2] - p[2]];
+    let ang = |a: [f32; 3], b: [f32; 3]| (dot(a, b) / (dot(a, a) * dot(b, b)).sqrt()).acos();
+    let sum =
+        (r / dot(pc, pc).sqrt()).asin() + (POINT_SHADOW_BULB_RADIUS / dot(pl, pl).sqrt()).atan();
+    assert!(ang(pc, pl) > sum);
+    assert_eq!(sphere_point_occlusion(p, up, light, &ball), 0.0);
+    // A large, distant bulb behind a small far ball: partial cover s²/b².
+    let tiny = ShadowSphere {
+        center: [0.0, 0.0, 0.08],
+        radius: 0.0015,
+    };
+    let above = [0.0, 0.0, 0.16];
+    let o = sphere_point_occlusion([0.0; 3], up, above, &tiny);
+    let ball_ang = (0.0015f32 / 0.08).asin();
+    let bulb_ang = (POINT_SHADOW_BULB_RADIUS / 0.16).atan();
+    assert!((o - (ball_ang * ball_ang) / (bulb_ang * bulb_ang)).abs() < 1e-5);
+    assert!(o > 0.1 && o < 0.5);
+    // Ball beyond the light, light below the receiver plane, receiver
+    // inside the ball, ball out of reach: nothing.
+    assert_eq!(
+        sphere_point_occlusion(hit, up, [0.0, 0.0, 0.005], &ball),
+        0.0
+    );
+    assert_eq!(
+        sphere_point_occlusion([0.0, 0.0, 2.0 * r], up, light, &ball),
+        0.0
+    );
+    assert_eq!(sphere_point_occlusion([0.0, 0.0, r], up, light, &ball), 0.0);
+    let far = [-POINT_SHADOW_REACH - 0.01, 0.0, 0.0];
+    assert_eq!(
+        sphere_point_occlusion(far, up, [0.5, 0.0, 0.03], &ball),
+        0.0
+    );
+    assert_eq!(point_shadow_reach(far, up, &ball), 0.0);
+    // Visibility: the darker of the explicit shadow and the isotropic
+    // factor (never their product); strength scales it linearly.
+    assert_eq!(
+        point_light_visibility(hit, up, light, &[ball], 1.0, 1.0),
+        0.0
+    );
+    assert_eq!(
+        point_light_visibility(hit, up, light, &[ball], 0.5, 0.0),
+        0.5
+    );
+    assert_eq!(
+        point_light_visibility(hit, up, light, &[ball], 0.0, 0.0),
+        1.0
+    );
+    let p = [hit[0], 0.06, 0.0];
+    assert_eq!(point_light_visibility(p, up, light, &[ball], 1.0, 0.7), 0.7);
+}
+
+/// Only the first POINT_SHADOW_SPHERES valid balls within reach are
+/// tested, in order, as in the shader.
+#[test]
+fn point_light_shadow_sphere_selection_is_bounded_and_ordered() {
+    let up = [0.0, 0.0, 1.0];
+    let at = |x: f32| ShadowSphere {
+        center: [x, 0.0, 0.0135],
+        radius: 0.0135,
+    };
+    let bad = ShadowSphere {
+        center: [0.0, 0.0, 0.0135],
+        radius: f32::NAN,
+    };
+    let spheres = [
+        bad,
+        at(0.5),
+        at(0.01),
+        at(0.02),
+        at(0.03),
+        at(0.04),
+        at(0.05),
+    ];
+    let (near, count) = point_shadow_spheres([0.0; 3], up, &spheres);
+    assert_eq!(count, POINT_SHADOW_SPHERES);
+    assert_eq!(near.map(|s| s.center[0]), [0.01, 0.02, 0.03, 0.04]);
+    let (_, none) = point_shadow_spheres([0.0; 3], [0.0, 0.0, -1.0], &spheres);
+    assert_eq!(none, 0);
+}
+
+/// The WGSL point-shadow code uses the CPU reference's constants and
+/// terms.
+#[test]
+fn point_light_shadow_shader_mirrors_cpu_reference() {
+    let src = include_str!("../pbr/shaders/forward.wgsl");
+    for needle in [
+        format!("POINT_SHADOW_BULB_RADIUS: f32 = {POINT_SHADOW_BULB_RADIUS}"),
+        format!("POINT_SHADOW_SPHERES: u32 = {POINT_SHADOW_SPHERES}u"),
+        format!("POINT_SHADOW_FADE_START: f32 = {POINT_SHADOW_FADE_START}"),
+        format!("POINT_SHADOW_REACH: f32 = {POINT_SHADOW_REACH}"),
+        "var near: array<vec4<f32>, 4>;".to_string(),
+        "let apart = atan2(sqrt(max(dc2 - t * t, 0.0)), t);".to_string(),
+        "let ball = asin(min(r / dc, 1.0));".to_string(),
+        "let bulb = atan(POINT_SHADOW_BULB_RADIUS / dl);".to_string(),
+        "let cover = min(1.0, (ball * ball) / (bulb * bulb));".to_string(),
+        "let overlap = 1.0 - smoothstep(abs(ball - bulb), ball + bulb, apart);".to_string(),
+        "return cover * overlap * point_shadow_reach(p, n, sph);".to_string(),
+        "1.0 - smoothstep(POINT_SHADOW_FADE_START, POINT_SHADOW_REACH, length(pc))".to_string(),
+        "let vis = min(iso_direct, 1.0 - strength * occ);".to_string(),
+    ] {
+        assert!(src.contains(&needle), "forward.wgsl lacks `{needle}`");
+    }
+}
+
+proptest! {
+    #![proptest_config(ProptestConfig::with_cases(256))]
+
+    /// Point-light occlusion is in 0..1, never darkens a receiver whose
+    /// light is not behind the ball, and the visibility never falls below
+    /// 1 − strength.
+    #[test]
+    fn point_light_shadow_bounds(
+        p in prop::array::uniform3(-0.2f32..0.2),
+        light in prop::array::uniform3(-0.3f32..0.3),
+        c in prop::array::uniform3(-0.1f32..0.1),
+        r in 0.001f32..0.03,
+        strength in 0.0f32..1.0,
+        iso in 0.0f32..1.0,
+    ) {
+        let up = [0.0, 0.0, 1.0];
+        let ball = ShadowSphere { center: c, radius: r };
+        let o = sphere_point_occlusion(p, up, light, &ball);
+        prop_assert!((0.0..=1.0).contains(&o), "{o}");
+        let pl = sub(light, p);
+        let pc = sub(c, p);
+        if dot(pc, pl) <= 0.0 || dot(up, pc) <= 0.0 {
+            prop_assert_eq!(o, 0.0);
+        }
+        let v = point_light_visibility(p, up, light, &[ball], strength, iso);
+        prop_assert!(v >= 1.0 - strength - 1e-6 && v <= 1.0, "{v}");
+    }
+}
