@@ -1,8 +1,8 @@
 //! Contract (DECISIONS.md "Process — One decision log and a P8-only queue (D41
 //! superseded)"): `docs/DECISIONS.md` is the single live decision log and
-//! `docs/HUMAN_QUEUE.md` holds only P8 items (PROCESS.md P8). The per-unit
-//! folders of D41, `docs/decisions/` and `docs/queue/`, were merged into those
-//! two files and no longer exist.
+//! the P8-only queue file was deleted. The per-unit
+//! folders of D41, `docs/decisions/` and `docs/queue/`, were merged into the log and
+//! no longer exist.
 
 use proptest::prelude::*;
 use regex::Regex;
@@ -11,7 +11,6 @@ use std::collections::BTreeSet;
 use std::sync::LazyLock;
 
 const LOG: &str = "docs/DECISIONS.md";
-const QUEUE: &str = "docs/HUMAN_QUEUE.md";
 
 /// Last section of the log as it was frozen on 2026-11-18 (D41). The sections
 /// before it keep their original layout; every section after it follows the
@@ -194,7 +193,7 @@ fn per_unit_folders_are_gone() {
     for dir in ["docs/decisions", "docs/queue"] {
         assert!(
             !repo_root().join(dir).exists(),
-            "{dir} must not exist: its content belongs in {LOG} / {QUEUE}"
+            "{dir} must not exist: its content belongs in {LOG}"
         );
     }
 }
@@ -203,13 +202,6 @@ fn per_unit_folders_are_gone() {
 fn decision_log_is_single_live_and_well_formed() {
     if let Err(e) = check_log(&read_repo_file(LOG)) {
         panic!("{LOG}: {e}");
-    }
-}
-
-#[test]
-fn queue_holds_only_p8_items() {
-    if let Err(e) = check_queue(&read_repo_file(QUEUE)) {
-        panic!("{QUEUE}: {e}");
     }
 }
 

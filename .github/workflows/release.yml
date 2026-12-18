@@ -2,10 +2,8 @@ name: release
 
 # Subphase 7.2: release packaging (PLAN 7.2). Three trigger modes:
 #   * pull_request (paths below): the `dry-run` job only, on Linux (D40). It runs the
-#     Python and browser benchmark script tests, checks docs/HUMAN_ACCEPTANCE.md is current (a stale
-#     file is a warning annotation, never a failure; the Orchestrator regenerates it after
-#     the last run-log row), and runs scripts/package.py --dry-run for Linux with real
-#     bundles from release table builders. Nothing is uploaded.
+#     Python and browser benchmark script tests and runs scripts/package.py --dry-run for
+#     Linux with real bundles from release table builders. Nothing is uploaded.
 #   * workflow_dispatch (optional `version` input): `verify` builds and tests the whole
 #     workspace in release with zero warnings on Windows x64, Linux x64, macOS arm64 and
 #     macOS x86_64 (the Intel slice is cross-built and tested under Rosetta 2 on the arm64
@@ -25,7 +23,6 @@ on:
   pull_request:
     paths:
       - "scripts/package.py"
-      - "scripts/human_acceptance.py"
       - "scripts/tests/**"
       - "scripts/real_shots/**"
       - "scripts/windows_gpu/**"
@@ -37,8 +34,6 @@ on:
       - "crates/pin_sim/tests/generation_support/**"
       - "crates/pin_sim/tests/deep_current.rs"
       - ".github/workflows/release.yml"
-      - "docs/HUMAN_ACCEPTANCE.md"
-      - "docs/HUMAN_QUEUE.md"
       - "docs/DECISIONS.md"
       - "docs/RUN_LOG.md"
   workflow_dispatch:
@@ -116,17 +111,6 @@ jobs:
       - name: Python script tests (scripts/tests)
         shell: bash
         run: python3 -m unittest discover -s scripts/tests -p '*_test.py'
-
-      # Stale is a warning, never a failure (decision 2026-11-20-7.2): every PR that adds a
-      # queue or decision line changes the rendering; the Orchestrator regenerates the file.
-      - name: docs/HUMAN_ACCEPTANCE.md is current (warning only)
-        continue-on-error: true
-        shell: bash
-        run: |
-          if ! python3 scripts/human_acceptance.py --check; then
-            echo "::warning title=HUMAN_ACCEPTANCE.md stale::run python3 scripts/human_acceptance.py and commit docs/HUMAN_ACCEPTANCE.md (the Orchestrator regenerates it after the last run-log row)"
-            exit 1
-          fi
 
       # Real bundles from release table builders (run by package.py); the engine executable is a
       # placeholder here, since the release build of pin_app runs in `verify` and `package`
@@ -603,5 +587,5 @@ jobs:
           cat assets/SHA256SUMS
           notes="Kilohertz Pinball $VERSION (draft prerelease built by the release workflow).
 
-          These artifacts are unsigned: no Authenticode, no macOS Developer ID and no notarization (the macOS app has an ad-hoc signature only). The Windows DOF bridge is unverified on hardware (D33). Ray-query reflections are off by default. The web zip is the unsigned static site plus serve.cjs, to be served locally. Verify downloads against SHA256SUMS. Publish this draft by hand after Phase 8 acceptance (docs/HUMAN_ACCEPTANCE.md)."
+          These artifacts are unsigned: no Authenticode, no macOS Developer ID and no notarization (the macOS app has an ad-hoc signature only). The Windows DOF bridge is unverified on hardware (D33). Ray-query reflections are off by default. The web zip is the unsigned static site plus serve.cjs, to be served locally. Verify downloads against SHA256SUMS. Publish this draft by hand after the release checks."
           gh release create "$GITHUB_REF_NAME" --draft --prerelease --verify-tag --repo "$GITHUB_REPOSITORY" --title "Kilohertz Pinball $VERSION (draft, unsigned)" --notes "$notes" assets/*

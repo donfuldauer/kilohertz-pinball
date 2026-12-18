@@ -188,8 +188,6 @@ class LayoutTest(PackageCase):
         paths = [f["path"] for f in self.manifest()["files"]]
         want = {"kilohertz-pinball", "LICENSE-MIT", "LICENSE-APACHE", "README.md"}
         want |= {f"tables/{t}.pinbundle" for t in TABLES}
-        if (REPO / "docs" / "HUMAN_ACCEPTANCE.md").is_file():
-            want.add("docs/HUMAN_ACCEPTANCE.md")
         self.assertEqual(set(paths), want)
         self.assertEqual(stat.S_IMODE((pkg / "kilohertz-pinball").stat().st_mode), 0o755)
         self.assertEqual((pkg / "kilohertz-pinball").read_bytes(), self.exe.read_bytes())
@@ -1099,10 +1097,10 @@ class WorkflowTextTest(unittest.TestCase):
         self.assertRegex(on, r"(?m)^  workflow_dispatch:$")
         self.assertRegex(on, r"(?m)^  push:\n    tags: \['v\*'\]$")
         self.assertNotIn("branches", on)
-        for path in ("scripts/package.py", "scripts/human_acceptance.py", "scripts/tests/**", "tables/**",
+        for path in ("scripts/package.py", "scripts/tests/**", "tables/**",
                      "scripts/windows_gpu/**", "scripts/browser_gpu/**",
                      "tools/dof_bridge/**", "crates/pin_app/**", ".github/workflows/release.yml",
-                     "docs/HUMAN_ACCEPTANCE.md", "docs/HUMAN_QUEUE.md", "docs/DECISIONS.md", "docs/RUN_LOG.md"):
+                     "docs/DECISIONS.md", "docs/RUN_LOG.md"):
             self.assertIn(f'      - "{path}"', on)
         self.assertRegex(on, r"(?m)^      version:$")
         self.assertIn("group: ${{ github.workflow }}-${{ github.ref }}\n", text)
@@ -1122,9 +1120,7 @@ class WorkflowTextTest(unittest.TestCase):
         self.assertIn("python3 -m unittest discover -s scripts/tests -p '*_test.py'", jobs["dry-run"])
         self.assertLess(jobs["dry-run"].index("uses: actions/setup-node@v4"),
                         jobs["dry-run"].index("run: node --test scripts/browser_gpu/*.test.mjs"))
-        self.assertIn("scripts/human_acceptance.py --check", jobs["dry-run"])
-        self.assertIn("continue-on-error: true", jobs["dry-run"])
-        self.assertIn("::warning", jobs["dry-run"])
+        self.assertNotIn("human_acceptance", jobs["dry-run"])
         self.assertIn("--target x86_64-unknown-linux-gnu", jobs["dry-run"])
         self.assertIn("--dry-run", jobs["dry-run"])
         # unzip -d creates the leaf only. The parent is absent on a clean runner.

@@ -147,7 +147,7 @@ kilohertz-pinball/
 │   ├── TELEMETRY_PROTOCOL.md      # UDP telemetry protocol v1
 │   ├── THREAT_MODEL.md            # Untrusted bundles and accepted risks
 │   └── briefs/                    # Kept delegation briefs (wave5/, wave6/ are history)
-├── scripts/                       # gate_a1.sh · gate_a2.sh · gate_a2_verdict.py · human_acceptance.py
+├── scripts/                       # gate_a1.sh · gate_a2.sh · gate_a2_verdict.py
 │                                  # package.py · tests/ (unittest suites)
 │   └── web/                       # Browser build (POSIX sh): lib.sh · tools.lock · fetch_tools.sh · wasm_env.sh
 │                                  # build_web.sh · check_module.sh · size_report.sh · serve.cjs · tests/ (run_all.sh)
@@ -172,7 +172,7 @@ kilohertz-pinball/
 │   └── pin_testmain/   # Dev-only: libtest-compatible arguments for `harness = false` test targets
 ├── tests/
 │   ├── spec_ci/        # Standalone crate: workflow conformance (ci.yml, spikes.yml, …) and the proptest tripwire
-│   └── spec_7_2/       # Python spec tests: packaging, release workflow, acceptance generator
+│   └── spec_7_2/       # Python spec tests: packaging, release workflow
 ├── third_party/
 │   ├── lua-src/        # Vendored Lua 5.4.9 build crate with hardening patches (KHZ_PATCHES.md); workspace-excluded standalone package
 │   ├── lewton/         # Vendored Ogg Vorbis decoder with hardening patches (KHZ_PATCHES.md)
@@ -565,7 +565,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `ci.yml` `coverage` | push and dispatch | `cargo llvm-cov --summary-only -p <crate>` per leg of an eight-leg matrix: one leg per core crate for six crates, and `pin_sim` split by test target into `pin_sim-slow` (`drop_reset_escape`, `autoplay_fixtures`) and `pin_sim-rest` (lib, bin and every other target; spec_ci checks the two cover each `crates/pin_sim/tests/*.rs` exactly once). pin_sim legs are predicted at about 16-21 min (was 22-27 as one leg), the others at 11 min or less, all inside a 40-minute timeout with at least 25 % headroom; non-gating (`continue-on-error`); floors are enforced by the work-verifier. |
 | `ci.yml` `gate-a1` | dispatch only | `scripts/gate_a1.sh`, soak reports uploaded. |
 | `ci.yml` `pr-checks` | always | Aggregates `changes`, `fmt`, `clippy`, `core-tests`, `replay-hash`, `replay-hash-aarch64`, `gpu-tests`, `dof-bridge`, `web-audio-browser`: fails if `changes` did not succeed or any needed job failed or was cancelled (success and skipped pass). The required check. |
-| `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `human_acceptance.py --check` as a warning, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
+| `release.yml` | PRs touching packaging paths; dispatch; `v*` tag push (owner only) | PR: `dry-run` (script unittest suites, `package.py --dry-run` with real bundles). Dispatch or tag: `verify` (release build and tests with zero warnings on Windows x64, Linux x64, macOS arm64 and x86_64; the x86_64 macOS leg also runs `scripts/ci/replay_hash_assert.sh` under Rosetta 2 and asserts the replay-hash golden), `package`, and on a tag a draft prerelease. Never publishes (P8). |
 | `rules-wasm.yml` | PRs and main pushes touching rule ports, `pin_script` or the parity tests | Builds every guest twice in fresh directories and checks both copies against committed bytes, including shared and game-specific guests in `tables/generations/`. Runs guest formatting, Clippy and tests, checks the assembled games and compares Lua and Wasm play. |
 | `soak.yml` | weekly, dispatch, main pushes touching sim, physics, script, app or tables | `cargo test --release -p pin_app --test profiler_soak -- --ignored` on each OS: 10-minute multiball replays per table, `SOAK_HASH` lines compared across OSes (report only). |
 | `windowed.yml` | PRs touching `crates/`, `Cargo.toml`, `Cargo.lock`, `tables/`, `scripts/windowed/` or the workflow; every push to `main`; dispatch | The windowed latency harness (KP-002): the release `pin_app` with the grey-box table for 60 s under Xvfb on lavapipe (`LP_NUM_THREADS=2`), flipper presses through XTest, checks a to d on its latency trace (see "Windowed latency harness"). Artifact `windowed-latency`. Not in `pr-checks`: it becomes required only when the owner makes it a required check (P8 setting). |
@@ -575,7 +575,7 @@ run may merge until it is green (PROCESS.md P6). The `*-cross` jobs, `coverage` 
 | `web.yml` `web-parity` | web paths | Node (REQ-WEB-002, -003, -024) on the `web-dist-linux` artifact, both artifacts: `parity_node.mjs` in golden mode and in the native mode (20/20 each, alloc check, stream check), `probes_node.mjs`, `selftest_node.mjs`; fails on a `SKIPPED` line. |
 | `web.yml` `web-browser` | web paths | REQ-WEB-015. For each shipped `.pinbundle`, `web-parity` captures a native 640×360 frame on lavapipe. Chromium renders the same archive through WebGPU and WebGL2, checks playfield detail and compares each frame with its native reference. The two browser frames may differ by more than 2 in an RGB channel on at most 4 pixels, with a peak difference of 26. |
 | `web.yml` `web-engines` | web paths, weekly schedule, dispatch | JavaScriptCore (default, `bbq`, `omg`, `ipint`, `nojit`) and SpiderMonkey (default, `baseline`, `ion`) (REQ-WEB-024, REQ-WEB-003): `run_engines.sh fetch` (shells cached by `engines.lock`), `run_engines.sh run` with `PAR=2` and its full default plan (parity cases, corpora, self-test, micro-test, per-tick budget cases) on the WebGPU artifact; fails on any `FAIL` line; uploads `summary.md` and the logs (`web-engines-summary-x86_64` and `web-engines-summary-aarch64`). |
-| `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow, `docs/DECISIONS.md` or `docs/HUMAN_QUEUE.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision and queue files. |
+| `spikes.yml` | pushes and PRs touching `spikes/**`, `versions.toml`, the workflow or `docs/DECISIONS.md`; dispatch | The 0.1 spikes on three OSes, and the `spec_0_1` tests of the decision file. |
 
 `tests/spec_ci` asserts the workflow structure; a workflow change updates it in the same PR.
 
@@ -987,7 +987,6 @@ are work-unit issues.
 | Release workflow and package layout | `.github/workflows/release.yml`, `scripts/package.py` | 7.2 |
 | Rule ports and their workflow | `tables/*/rules-wasm`, `.github/workflows/rules-wasm.yml` | 6.3 |
 | Soak workflow | `.github/workflows/soak.yml` | 7.1 |
-| Final acceptance generator | `scripts/human_acceptance.py` | 7.2; new layout KP-044 (#125) |
 | Gate A2 runner and verdict | `scripts/gate_a2.sh`, `scripts/gate_a2_verdict.py` | Gate A2 runner (PR #61) |
 | Gate A3 runner | `scripts/gate_a3.sh`, `scripts/gate_a3/run.py` | KP-043 (#124) |
 

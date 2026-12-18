@@ -42,7 +42,7 @@ The engine was built by autonomous coding agents in 10 waves (0 to 9), with one 
 | `tables/greybox/` | Milestone M1 grey-box table: `table.toml`, `layout.toml`, `rules.lua`, backglass and display scenes, `build.sh` to assemble a bundle. See [`tables/greybox/README.md`](tables/greybox/README.md). |
 | `tests/spec_ci/` | Standalone crate that checks `.github/workflows/*.yml` conform to the CI spec and guards the proptest workaround. |
 | `tools/dof_bridge/` | Windows-only .NET 8 companion that turns UDP telemetry into DirectOutput Framework updates. |
-| `scripts/` | Gate runners [`gate_a1.sh`](scripts/gate_a1.sh) and [`gate_a2.sh`](scripts/gate_a2.sh), release packaging (`package.py`) and the acceptance-checklist generator (`human_acceptance.py`). See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md). |
+| `scripts/` | Gate runners [`gate_a1.sh`](scripts/gate_a1.sh) and [`gate_a2.sh`](scripts/gate_a2.sh) and release packaging (`package.py`). See [`docs/DEVELOPMENT.md`](docs/DEVELOPMENT.md). |
 | `third_party/` | Vendored `lua-src` (Lua 5.4.9) and `lewton` (Ogg Vorbis) with Kilohertz hardening patches (`KHZ_PATCHES.md` in each). |
 | `physics_defaults.toml` | Global physics tunables; data-only tuning happens here. |
 | `versions.toml` | Dependency pins and toolchain version produced by the Subphase 0.1 spikes. |
@@ -85,7 +85,7 @@ The plan is the set of GitHub issues labelled `work-unit`, one issue per pull re
 - [**M1 — Play experience (#79)**](https://github.com/donfuldauer/kilohertz-pinball/issues/79): what the owner's first final-acceptance session found: a perspective 3D view of a whole machine with its cabinet and backbox, camera presets, every part drawn where the simulation has it, flipper response within two display frames, feel defaults in the middle of their windows, the three tables redesigned, and Gate A3 (the play-experience gate in the real windowed app). Final human acceptance is repeated after M1.
 - [**M2 — Backlog (#80)**](https://github.com/donfuldauer/kilohertz-pinball/issues/80): deferred work carried over from the old human queue.
 
-Each issue lists its dependencies, its requirements in plain words, deliverables, acceptance criteria and owned paths. Items only a person can do (repository settings, hardware checks, real assets, publishing a release, licensing) are the open `P8` lines in [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md).
+Each issue lists its dependencies, its requirements in plain words, deliverables, acceptance criteria and owned paths. Items only a person can do (repository settings, hardware checks, real assets, publishing a release, licensing) are the open issues labelled `human`.
 
 ## Browser version
 
@@ -256,8 +256,6 @@ The project is built by AI coding agents under [`docs/PROCESS.md`](docs/PROCESS.
 | [`docs/BRIEF_TEMPLATE.md`](docs/BRIEF_TEMPLATE.md) | The delegation brief every agent receives. |
 | [`docs/DECISIONS.md`](docs/DECISIONS.md) | Every decision an agent or the owner made, with rationale. |
 | [`docs/RUN_LOG.md`](docs/RUN_LOG.md) | Every work attempt, review round, gate result and merge. |
-| [`docs/HUMAN_QUEUE.md`](docs/HUMAN_QUEUE.md) | Items only a person can do or decide. |
-| [`docs/HUMAN_ACCEPTANCE.md`](docs/HUMAN_ACCEPTANCE.md) | The final human acceptance checklist (generated). |
 | [`docs/CUSTOM_PARTS.md`](docs/CUSTOM_PARTS.md) | Customize parts, import models, compare surface, spring and multi-axis mounts, score hits, level the cabinet and tune the tilt bob with Sky Deck. |
 | [`docs/CAD.md`](docs/CAD.md) | Export the built playfield to DXF and inspect dimensions and spring travel in a CSV inventory. |
 | [`docs/AUTHORING.md`](docs/AUTHORING.md) | How to author tables with `layout.toml` and `pin_tablegen`. |

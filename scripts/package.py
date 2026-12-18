@@ -3,8 +3,8 @@
 
 Builds one platform package: the engine executable (renamed
 ``kilohertz-pinball[.exe]``), all shipped tables as deterministic ``.pinbundle``
-zip archives in ``tables/`` beside the executable, the licences, the README,
-``docs/HUMAN_ACCEPTANCE.md`` (when present) and, for Windows only, the DOF
+zip archives in ``tables/`` beside the executable, the licences, the README
+and, for Windows only, the DOF
 bridge in ``dof_bridge/`` marked "unverified on hardware" (D33).
 
 Usage::
@@ -18,8 +18,8 @@ Targets and package layouts (``<out>/kilohertz-pinball-<version>-<platform>/``):
 
 * ``x86_64-pc-windows-msvc`` -> ``windows-x64``: ``kilohertz-pinball.exe``,
   ``tables/<name>.pinbundle``, ``dof_bridge/`` (publish output plus
-  ``UNVERIFIED.txt``), ``LICENSE-MIT``, ``LICENSE-APACHE``, ``README.md``,
-  ``docs/HUMAN_ACCEPTANCE.md``; archived as ``.zip``.
+  ``UNVERIFIED.txt``), ``LICENSE-MIT``, ``LICENSE-APACHE``, ``README.md``;
+  archived as ``.zip``.
 * ``x86_64-unknown-linux-gnu`` -> ``linux-x64``: the same without
   ``dof_bridge/`` and without ``.exe``; archived as ``.tar.gz``.
 * ``universal-apple-darwin`` -> ``macos-universal``:
@@ -120,7 +120,6 @@ UNVERIFIED_TEXT = (
     "DirectOutput Framework devices. Use it at your own risk and report results.\n"
 )
 DOC_FILES = ("LICENSE-MIT", "LICENSE-APACHE", "README.md")
-OPTIONAL_DOC_FILES = ("docs/HUMAN_ACCEPTANCE.md",)
 MANIFEST_NAME = "PACKAGE_MANIFEST.json"
 
 # Deterministic archive settings (A7, A8).
@@ -606,7 +605,6 @@ def plan(target, version, dof_dir):
     paths = [exe_relpath(target)]
     paths += [f"{tables_relpath(target)}/{name}.pinbundle" for name in TABLES]
     paths += list(DOC_FILES)
-    paths += [d for d in OPTIONAL_DOC_FILES if (REPO / d).is_file()]
     if target == MACOS:
         paths.append(f"{APP_NAME}/Contents/Info.plist")
     if target == WINDOWS:
@@ -636,11 +634,6 @@ def assemble(pkg, target, version, exe, bundles, dof_dir):
         if not src.is_file():
             raise PackagingError(f"{src}: required release file is missing")
         shutil.copyfile(src, pkg / doc)
-    for doc in OPTIONAL_DOC_FILES:
-        src = REPO / doc
-        if src.is_file():
-            (pkg / doc).parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(src, pkg / doc)
     if target == MACOS:
         (pkg / APP_NAME / "Contents" / "Info.plist").write_bytes(info_plist(version))
     if target == WINDOWS:

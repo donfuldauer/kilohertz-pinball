@@ -113,11 +113,9 @@ Rules run under the sandbox and budgets below. Each rule names the
 - **Memory guidance.** Under the engine config a script that keeps more than
   about 1.2 MB live while allocating about 1.6 MB of garbage per tick faults
   (a full collection costs heap/64), and 60 strings of 65 KB in one callback
-  exceed the instruction budget. This figure comes from the 4.2 review note in
-  `docs/HUMAN_QUEUE.md` (moved to issue #127); `docs/DECISIONS.md` holds no
-  section with the 1.2 MB and 1.6 MB figures, so the measurements that are in
-  it follow.
-  (HUMAN_QUEUE.md "[4.2 review, non-blocking] Table authors", no DECISIONS.md section)
+  exceed the instruction budget. This figure comes from the 4.2 review note (moved to
+  issue #127); `docs/DECISIONS.md` holds no section with the 1.2 MB and 1.6 MB
+  figures, so the measurements that are in it follow.
 - **Measured heap behaviour.** In real allocator bytes, a script that fills
   tables per tick had a live heap of 1 419 345 B after 14 000 tables and
   1 579 451 B after 16 000, which is 517 701 B below the 2 MiB cap, and jumped
@@ -210,7 +208,7 @@ inside. The player does not need the build scripts.
   looks at exactly one end record, so a comment that contains the signature
   does not confuse it. To repair a file that has data in front of the
   archive, run `zip -A <file>` (this repair advice comes from
-  `docs/HUMAN_QUEUE.md`, moved to issue #127).
+  a review note, moved to issue #127).
   (DECISIONS.md "4.1 — fix task H, review round 1 (B1–B4 and follow-ups)")
 - **A collider's physics material comes from its glTF material name.** Every
   collider node (extras `collider: true`) gets the physics material named by
