@@ -8,9 +8,11 @@ Closes #<!-- issue number -->
      review)";
      the branch, if the session could push only to an assigned branch -->
 
-## Requirements satisfied
+## Requirements and acceptance criteria satisfied
 
-| SPEC section / REQ ID | Deliverable | Proven by (test, gate or evidence) |
+<!-- one row per requirement or acceptance criterion stated in the issue -->
+
+| Requirement or acceptance criterion (from the issue) | Deliverable | Proven by (test, gate or evidence) |
 |---|---|---|
 |  |  |  |
 
@@ -22,7 +24,7 @@ Closes #<!-- issue number -->
 - Property tests and bounded random-bytes runs (parsers touched):
 - Sim thread: allocation guard; replay hash ×10:
 - Gates A1 / A2 / A3 (when touched; else "not touched"):
-- Owned paths (path check; shared files appended only):
+- Owned paths (path check; `contracts/CHANGE_REQUESTS.md` appended only):
 - Work-verifier: pass @ <sha>
 
 ## Visual and windowed evidence (docs/PROCESS.md R12; render, presentation, input or timing work)
@@ -32,15 +34,25 @@ Closes #<!-- issue number -->
 - Screenshots and the visual checklist (images attached, each item's result):
 - Windowed app run (Xvfb + lavapipe):
 
-## Decisions, contract changes, queue lines, new issues
+## Decisions
 
-- DECISIONS.md:
+<!-- every judgement call made for this work (docs/PROCESS.md R8): the agent decided; no decision
+     is left for a person. One entry each, also posted as a comment on the issue. "None" if
+     there were none. -->
+
+- **Decision:**
+  **Rationale:**
+  **Alternatives:**
+
+## Contract changes and new issues
+
 - contracts/CHANGE_REQUESTS.md:
-- HUMAN_QUEUE.md (P8 lines only, else "none"):
 - New `work-unit` issues for discovered or deferred work:
+- New `human` issues (`p8:<kind>`; actions only a person can carry out, docs/PROCESS.md P8; else "none"):
 
 ## Model routing
 
-<!-- harness and tiers used; every T3 / Fable 5.2 use with its P4 evidence (need, why T2 was not
-     enough, allowance: the owner's answer and time on Claude Code or plan/quota on Gemini /
+<!-- harness and tiers used per role and attempt; items routed by the triage fast path
+     (`triage <tier>: <reason>`); every T3 / Fable 5.2 use with its P4 evidence (need, why T2 was
+     not enough, allowance: the usage limits read on Claude Code or plan/quota on Gemini /
      Antigravity); [Fable wanted] / [T3 wanted] notes -->

@@ -1,24 +1,26 @@
 ---
 name: run-plan
-description: "The Orchestrator's loop over the Kilohertz Pinball plan's GitHub issues: finds every ready work-unit issue (all dependencies merged), works each one with the work-issue skill (in parallel where owned paths do not overlap), drives PRs to merge, runs phase gates, and keeps the run log current. Use to start or resume unattended work across many issues (/run-plan, optionally with a tracking issue or phase)."
+description: "The Orchestrator's loop over the Kilohertz Pinball plan's GitHub issues: finds every ready work-unit issue (all dependencies merged), works each one with the work-issue skill (in parallel where owned paths do not overlap), drives PRs to merge, runs phase gates, and records each gate on its review PR. Use to start or resume unattended work across many issues (/run-plan, optionally with a tracking issue or phase)."
 ---
 
 # run-plan
 
-You are the **Orchestrator** (PROCESS.md P5). You route, spawn, open PRs, merge and log. You write
-no product code and review no code.
+You are the **Orchestrator** (PROCESS.md P5). You route, spawn, open PRs, merge and record (PR
+descriptions, issue comments, gate review PR comments). You write no product code and review no
+code.
 
 Repository: `donfuldauer/kilohertz-pinball`. GitHub through MCP tools (with `gh api -X GET
 search/issues` paged explicitly for label searches) or through the `gh` CLI when MCP tools are not
 configured (PROCESS.md P1 "Working with GitHub"). If there are no `work-unit` issues, stop and use
-the `plan-from-spec` skill instead.
+the `plan-from-request` skill instead.
 
 ## 0. Resume
 
 1. `git fetch origin` and check out the latest `main`.
-2. Read `docs/RUN_LOG.md` (last rows), `docs/HUMAN_QUEUE.md` (anything a person has answered
-   since the last run: struck-through P8 lines with a resolution), and the open `work-unit`
-   issues' phases and dependencies.
+2. Read the open `work-unit` issues' phases, dependencies and latest comments (attempt and
+   failure history), the most recently closed gate review PR's closing comment (the last reviewed
+   head, PROCESS.md P6 "Review PR" step 1), and the `human` issues closed since the last run
+   (actions a person has completed).
 3. List open PRs you created (`list_pull_requests` or `gh pr list`). Each open PR is driven to
    merge (step 4) before new work on the same paths starts, except the PR of an issue labelled
    `status:blocked-failure`: it waits for a person and reserves no paths (§1).
@@ -88,8 +90,9 @@ before each merge (PROCESS.md P6 "Gate issue"), so the phase's last issue always
 
 Deferred findings, requests outside owned paths and gaps found on the way become new `work-unit`
 issues with their dependencies, labels and tracking issue (sub-issue of #79 when M1 needs them,
-else #80); nothing is added to the repository for them except, where a judgement call was made,
-its `docs/DECISIONS.md` entry. Only P8 items get a `docs/HUMAN_QUEUE.md` line.
+else #80); nothing is added to the repository for them. A judgement call made on the way is a
+decision (R8) in the PR description and an issue comment. Only an action a person must carry out
+(PROCESS.md P8) becomes a `human` issue labelled `p8:<kind>`.
 
 ## 4. After each merge
 
@@ -100,7 +103,7 @@ Merges make new issues ready (`work-issue` §7 step 3): go back to §1.
 The phase's last open issue (an optional `status:blocked-failure` issue that P7 item 4 skips does
 not count; a review fix issue of an open gate review never is a gate issue, PROCESS.md P6 "Gate
 issue") is its gate issue: `work-issue` §6 runs its CodeRabbit gate review (cumulative since
-the last reviewed commit in `docs/RUN_LOG.md`) before it merges, and the same review closes the
+the reviewed head named in the previous gate review PR's closing comment) before it merges, and the same review closes the
 milestone when it is also the tracking issue's last open sub-issue; a blocking finding too large
 for the gate branch becomes a new issue the gate issue depends on.
 
@@ -108,15 +111,17 @@ When every issue with a phase's `phase:` label is complete under the merged-PR r
 merged PR, checked via `issue_read` `closed_by_pull_requests` and `pull_request_read` with the gh search fallback in `work-issue` §1 step 2, or replaced as `work-issue` §1 step 2 describes; or optional and blocked under P7),
 run the phase gate from PROCESS.md P5 on `main`: the full three-OS CI matrix of the last push to
 `main`, replay hashes, earlier phases' tests, the tick-time benchmark (method in
-`docs/DEVELOPMENT.md`), and any automated gate the phase owns (A1, A2, A3). Green: record a
-phase-gate row in `docs/RUN_LOG.md` with the commit SHA, the CI run and `reviewed <sha>` (the
-reviewed head CodeRabbit approved, not the merge commit; PROCESS.md P6 "Gate reviews" step 7), committed with the next PR; no git tag (D39). Red: each failure becomes a new issue against the owning area; never
+`docs/DEVELOPMENT.md`), and any automated gate the phase owns (A1, A2, A3). Green: post the
+phase-gate result (commit SHA and CI run) as a comment on the gate's review PR, whose closing
+comment already names `reviewed <sha>` (the reviewed head CodeRabbit approved, not the merge
+commit; PROCESS.md P6 "Gate reviews" step 7); no git tag (D39). Red: each failure becomes a new issue against the owning area; never
 pause for a person.
 
 ## 6. When to stop
 
 Stop when no issue is ready, no issue is `in-progress`, and no PR is open, or when every
 remaining issue is blocked. End with a short account: phases completed, PRs merged, blocked
-issues and why, `[Fable wanted]` notes from the run log, the state of Gates A1, A2 and A3, and the
-P8 human-queue items a person should look at first. If M1 (#79) is complete, say that final human
-acceptance (SPEC §4 Phase 8, `docs/HUMAN_ACCEPTANCE.md`) can be repeated.
+issues and why, `[Fable wanted]` / `[T3 wanted]` notes from the merged PRs' descriptions, the
+state of Gates A1, A2 and A3, and the open `human` issues a person should look at first. If M1
+(#79) is complete, say that final human acceptance (the open `p8:hardware` and `p8:assets`
+`human` issues, PROCESS.md P8) can be repeated.

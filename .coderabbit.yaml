@@ -3,8 +3,8 @@
 # Review rhythm: GATE REVIEWS ONLY. CodeRabbit does not review routine unit-of-work PRs; they merge
 # on green `pr-checks`, `main` CI and `work-verifier` (P5 unit gate). CodeRabbit reviews only at
 # the completion of a phase or milestone, on a review-only "gate review" PR whose head is the gate
-# issue's branch and whose base is `review-base/<gate>` (the last reviewed commit, recorded in
-# docs/RUN_LOG.md), so the review covers every change merged since the previous gate
+# issue's branch and whose base is `review-base/<gate>` (the last reviewed commit, named in the
+# closing comment of the previous gate review PR), so the review covers every change merged since the previous gate
 # (docs/PROCESS.md P6 "Gate reviews").
 # The Orchestrator requests each pass explicitly with `@coderabbitai full review` (first pass) and
 # `@coderabbitai review` (after fix pushes); nothing is reviewed automatically.
@@ -100,7 +100,7 @@ reviews:
         fast-math or FMA, libm for transcendentals, randomness only from the sim-owned seeded PCG,
         integer-only table rules logic. R7: no branches on named behaviours in solver code.
         R2: pin_core changes only through contracts/CHANGE_REQUESTS.md. SI units internally
-        (docs/SPEC.md §3.1, D17). R11: table bundles are untrusted; parsers must not panic on
+        (D17). R11: table bundles are untrusted; parsers must not panic on
         hostile input, and the Lua/Wasm sandbox, budgets, memory caps and zip limits stay intact.
     - path: "crates/pin_tablegen/src/layout/mod.rs"
       instructions: >-
@@ -125,8 +125,9 @@ reviews:
         assertions first, a regression snapshot only after them, never a snapshot alone.
     - path: "docs/**"
       instructions: >-
-        Planning, process, and decision records; flag only substantive contradictions with
-        docs/SPEC.md or docs/PROCESS.md, broken commands/links, or schema/format violations
-        (e.g. docs/DECISIONS.md and docs/HUMAN_QUEUE.md contracts). Skip prose phrasing nits.
+        Process, developer and author documentation; flag only substantive contradictions with
+        docs/PROCESS.md or the code, broken commands/links, or schema/format violations. No
+        repository document holds requirements, decisions or work records (they live in issues
+        and PRs). Skip prose phrasing nits.
 chat:
   auto_reply: true

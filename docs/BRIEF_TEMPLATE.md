@@ -1,10 +1,11 @@
 # Delegation Brief Template
 
 The work-classifier fills this in for each delegation (PROCESS.md P4, P5), and the Orchestrator
-passes it verbatim to the named agent. A brief must be usable without access to `docs/SPEC.md`,
-the GitHub issue, `docs/DEVELOPMENT.md` or `docs/PROCESS.md`: everything the agent needs is
-pasted in. Briefs worth keeping (a phase-wide `COMMON.md`, long briefs) are saved under
-`docs/briefs/<phase>/`. This template replaces SPEC Appendix D (formerly PLAN Appendix D).
+passes it verbatim to the named agent. A brief must be usable without access to the GitHub
+issue, `docs/DEVELOPMENT.md` or `docs/PROCESS.md`: everything the agent needs is pasted in. The
+issue states its own requirements, deliverables and acceptance criteria; the brief carries them
+in full. Briefs worth keeping (a phase-wide `COMMON.md`, long briefs) are saved under
+`docs/briefs/<phase>/`.
 
 ```text
 WORK ITEM <#issue or finding id>: <title>   AGENT: task-executor | work-verifier | issue-investigator
@@ -13,15 +14,14 @@ MODEL: <Haiku 5.5 | Sonnet 5.5 | Opus 5.5 | Fable 5.2 — or Flash-Lite | Flash 
 BRANCH: <branch>   BASE: main   PR: <number or "not yet open">
 
 ISSUE: #<n> <url>   PLAN ID: KP-<NNN>   PHASE: <phase:NN-name>   TRACKING ISSUE: <#79 M1 | #80 M2>
-REQUIREMENTS: <the issue's Requirements list: SPEC sections (for example "SPEC §4 Subphase 2.5,
-               Verification 1") and REQ IDs (for example "REQ-LAT-004, SPEC §7.5")>
+REQUIREMENTS: <the issue's stated requirements and deliverables, in full (as written in the issue)>
 
 OWNED PATHS (you may modify only these):
   <paths from the issue; split so Implementer and Independent Tester do not overlap>
-  Shared append-only files every issue may append to: docs/DECISIONS.md, docs/HUMAN_QUEUE.md
-  (P8 lines only), docs/RUN_LOG.md (Orchestrator), contracts/CHANGE_REQUESTS.md.
+  Append-only for every issue: contracts/CHANGE_REQUESTS.md (R2); new exact pins in the root
+  Cargo.toml under a comment naming the issue.
 DO NOT TOUCH:
-  <paths, especially contracts owned by other units: crates/pin_core/, SPEC Appendix A schemas,
+  <paths, especially contracts owned by other units: crates/pin_core/, the file schemas,
    physics_defaults.toml, the spec-test paths of the other role>
 READ-ONLY CONTEXT:
   <public APIs of dependency issues and subphases, with signatures>
@@ -30,18 +30,19 @@ GOAL
   <one paragraph on the result, not the method>
 
 REQUIREMENTS / DELIVERABLES
-  <numbered, each testable, each tagged with the SPEC section or REQ ID it implements.
+  <the issue's requirements and deliverables, numbered, each testable, stated in full.
    For a CodeRabbit finding: the quoted comment, thread URL, file:lines, and what "fixed" means.>
 
 CONTRACTS YOU MUST HONOUR
-  <SPEC §3 and Appendix A–C excerpts (and §7, Appendix E–F for presentation work), and the
-   contracts from docs/DEVELOPMENT.md "Contracts and owners", inlined in full>
+  <the contracts the work touches (pin_core types, file schemas, protocols), from the code and
+   docs/DEVELOPMENT.md "Contracts and owners", and the decisions recorded on the issue and its
+   earlier PRs that bind the work, inlined in full>
 
 RULES
   <PROCESS.md P2 rules R1–R12, inlined in full>
 
 TESTS REQUIRED
-  <tests to add or update, each naming the SPEC section or REQ ID it covers; property tests for
+  <tests to add or update, each naming the requirement or acceptance criterion it covers; property tests for
    stated invariants; bounded random-bytes runs for touched parsers; existing suites that must
    still pass>
 
@@ -56,7 +57,7 @@ VERIFICATION CRITERIA
   <the issue's acceptance criteria, verbatim, with tolerances>
 
 VISUAL CHECKLIST (render and presentation work only; otherwise "not applicable")
-  <what a correct image must show (SPEC Appendix F.4 where it applies), the analytic pixel
+  <what a correct image must show (as the issue states it), the analytic pixel
    assertions that come first, the images the verifier must open, and the windowed-app run
    (Xvfb + lavapipe) for input, timing or presentation changes (R12)>
 
@@ -65,12 +66,14 @@ GATE / DONE WHEN
    A2 or A3 when the change touches what they measure>
 
 WHEN SOMETHING IS UNCLEAR
-  Choose the option most consistent with SPEC, the issue and the decision-log excerpts below,
-  record it in docs/DECISIONS.md as `## <work item> — <title>` with Decision / Rationale /
-  Alternatives (the recommendation is the decision, R8) and continue. Do not wait.
-  Do not add a docs/HUMAN_QUEUE.md line unless it is a PROCESS.md P8 item
-  (`- [P8 <kind>] [<id>] <text>`, kinds setting, hardware, assets, release, spec, legal).
-  <relevant DECISIONS.md excerpts and SPEC §0 decision rows (D1–D33)>
+  The agent decides (R8): no decision is left for a person. Decide for the good of the game
+  engine, choosing the option most consistent with the issue and the decisions quoted below;
+  when evidence is missing, gather what you can and decide on what you have. Report it as a
+  decision (Decision / Rationale / Alternatives) in your report, for the PR description and an
+  issue comment, and continue. Never ask, never offer options, never wait. An action only a
+  person can carry out (PROCESS.md P8 kinds setting, hardware, assets, release, legal) goes in
+  your report as a "suggested human issue"; a judgement call never does.
+  <decisions recorded on the issue and its earlier PRs that bear on the work, quoted>
 
 ROLE-SPECIFIC
   Implementer:        deliver code + unit tests; public rustdoc for every public item; do not
@@ -80,8 +83,8 @@ ROLE-SPECIFIC
                       alone; report any API mismatch instead of reading the code.
   Fixer:              smallest change that meets "fixed"; regression test; name the thread(s).
                       Do not reply to or resolve threads; the Orchestrator does (P6 "Gate reviews" step 4).
-  Verifier:           re-run every gate step; trace each requirement and REQ ID to a passing
-                      test; open the rendered images and walk the visual checklist; no style or
+  Verifier:           re-run every gate step; trace each requirement and acceptance criterion
+                      to a passing test or its R12 evidence; open the rendered images and walk the visual checklist; no style or
                       design opinions (CodeRabbit reviews the PR).
   Investigator:       reproduce, root-cause, verdict, fix plan; change no repository files.
 

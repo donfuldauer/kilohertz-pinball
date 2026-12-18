@@ -8,7 +8,7 @@
   `AGENTS.md` directly and treats `@./AGENTS.md` above as a path reference (avoiding duplicate
   context); Gemini CLI inlines `AGENTS.md` via `@./AGENTS.md`.
 - **Skills:** workspace skills live in `.agents/skills/` (discovered by both Antigravity and
-  Gemini CLI): `work-issue`, `run-plan`, `plan-from-spec` and `triage` forward to the canonical
+  Gemini CLI): `work-issue`, `run-plan`, `plan-from-request` and `triage` forward to the canonical
   Markdown definitions in `.claude/skills/`, and `pr-watch` (`.agents/skills/pr-watch/SKILL.md`)
   is the Gemini / Antigravity-specific PR check-in loop (CI on every PR, CodeRabbit findings on
   gate review PRs).
