@@ -121,6 +121,7 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
         let mut caps = Vec::new();
         let mut bats = 0;
         let mut rails = 0;
+        let mut gates = 0;
         for (src, m) in drawn.zip(&view.meshes) {
             assert_eq!(m.name, src.name);
             if src.name == "floor" {
@@ -154,6 +155,30 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
                 );
                 continue;
             }
+            if matches!(
+                m.name.as_str(),
+                "mech:walls[24].flap" | "visual:mech:walls[24]#bracket"
+            ) {
+                // The orbit gate hangs from a 64 mm pin. A slotted sheet
+                // replaces the plain flap and the bearings extend the
+                // bracket. Both stay bare steel and keep every original
+                // corner. The fit is checked in `dressing::gates`.
+                assert!(m.positions.len() > src.positions.len(), "{}", m.name);
+                assert!(!m.is_textured() && m.material.metallic == 1., "{}", m.name);
+                for want in &src.positions {
+                    assert!(
+                        m.positions
+                            .iter()
+                            .any(|got| (0..3).all(|k| (got[k] - want[k]).abs() < 1.0e-5)),
+                        "{}: lost {want:?}",
+                        m.name
+                    );
+                }
+                assert_eq!(m.normals.len(), m.positions.len());
+                assert!(m.indices.iter().all(|&i| (i as usize) < m.positions.len()));
+                gates += 1;
+                continue;
+            }
             if matches!(m.name.as_str(), "visual:walls[5]" | "visual:walls[6]") {
                 // Only the pivot ends move, along the same guide, before
                 // the rolled edge is formed. Check all four ribbon corners.
@@ -185,7 +210,7 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
                 }
                 assert!(m.positions.len() > 4);
             } else {
-                assert!(m.positions.starts_with(&src.positions));
+                assert!(m.positions.starts_with(&src.positions), "{}", m.name);
             }
             if m.name.starts_with("visual:flipper:") {
                 // The tyre joins the same two edges. On the bat and
@@ -261,6 +286,7 @@ fn themed_hardware_reuses_prints_while_retaining_original_surfaces() {
         assert!(caps.len() >= 2 && caps.iter().all(|c| *c == caps[0]));
         assert!(bats >= 2);
         assert!(rails >= 3);
+        assert_eq!(gates, 2);
         let image = &view.images[caps[0]];
         assert!(
             image

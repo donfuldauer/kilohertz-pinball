@@ -80,7 +80,9 @@ impl Kit {
         for i in -1..=1 {
             let u = i as f32 * 10. - 6.;
             let v = if i == 0 { -36. } else { -34. };
-            self.rod(BLACK, 5., point(u, v, 39.5), point(u, v, 40.8));
+            // The surround sits on the stripe, so only its upper rim is closed.
+            let [_, top] = self.tube::<10>(BLACK, 5., point(u, v, 39.5), point(u, v, 40.8));
+            self.face(BLACK, &top);
             self.rod(
                 if i == 0 { AMBER } else { LENS },
                 3.5,
@@ -101,7 +103,8 @@ impl Kit {
                 &outline(&[[u - 3., -19.], [u + 3., -19.], [u + 3., 0.5], [u - 3., 0.5]]),
             );
             let [a, b] = p(u, -19.);
-            self.rod(BLACK, 6.5, [a, b, 38.4], [a, b, 40.7]);
+            let [_, top] = self.tube::<10>(BLACK, 6.5, [a, b, 38.4], [a, b, 40.7]);
+            self.face(BLACK, &top);
             self.stud(a, b, 40.7);
         }
         // A fine rolled edge with exposed rubber below. It moves only
