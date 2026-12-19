@@ -34,6 +34,7 @@ use pin_audio::mixer::{
     Bus, DecodeBudget, DecodeError, Mixer, MixerConfig, STREAM_RING_FRAMES, Sample, SoundReceiver,
     StreamedTrack, decode_with_budget, open_stream, trigger_ring,
 };
+use pin_audio::report::{MixTiming, OutputReport};
 use pin_audio::ssf::{CHANNELS, SsfConfig, SsfMixer};
 use pin_audio::telemetry::{
     DEFAULT_TELEMETRY_RING_CAPACITY, DatagramBatch, GI_COUNT, HapticsTelemetryEvent, MAGNET_COUNT,
@@ -342,6 +343,12 @@ pub trait AudioSink: Send {
 
     /// Takes one interleaved block of `channels` channels.
     fn write(&mut self, block: &[f32], channels: usize);
+
+    /// Reporting only: the block just written consumed `commands` pending
+    /// sound commands ([`Mixer::pending_immediate`] before the render). A
+    /// device sink records its command-to-mix timing
+    /// ([`pin_audio::report::MixTiming`]); the default does nothing.
+    fn mixed(&mut self, _commands: usize) {}
 }
 
 /// Discards every block (headless, or no output device), counting frames.
@@ -452,6 +459,8 @@ unsafe impl Sync for RawStream {}
 pub struct DeviceStream {
     owner: Option<sdl3::audio::AudioStreamOwner>,
     shared: Arc<RawStream>,
+    report: OutputReport,
+    timing: Arc<MixTiming>,
 }
 
 /// Queued audio a [`DeviceSink`] keeps in the device stream, in blocks
@@ -480,17 +489,86 @@ impl DeviceStream {
             .map_err(|e| e.to_string())?;
         owner.resume().map_err(|e| e.to_string())?;
         let shared = Arc::new(RawStream(owner.raw()));
+        let report = output_report(shared.0, sample_rate);
+        let timing = Arc::new(MixTiming::new());
         let sink = DeviceSink {
             stream: Arc::clone(&shared),
             target_bytes: (DEVICE_QUEUE_BLOCKS * AUDIO_BLOCK_FRAMES * CHANNELS * 4) as i32,
+            bytes_per_second: u64::from(sample_rate) * (CHANNELS * 4) as u64,
+            queued_before: 0,
+            timing: Arc::clone(&timing),
         };
         Ok((
             DeviceStream {
                 owner: Some(owner),
                 shared,
+                report,
+                timing,
             },
             sink,
         ))
+    }
+
+    /// The output as opened: device, backend buffer, engine block and queue
+    /// ([`OutputReport::line`] is the startup log line).
+    pub fn report(&self) -> &OutputReport {
+        &self.report
+    }
+
+    /// The command-to-mix and mix-to-output figures the audio thread
+    /// recorded so far, as the shutdown log line (read after the audio
+    /// thread was joined for the whole run).
+    pub fn timing_line(&self) -> String {
+        self.timing.summary().line(self.report.device_latency_us())
+    }
+}
+
+/// A C string from SDL, or `"?"`.
+fn sdl_str(p: *const core::ffi::c_char) -> String {
+    if p.is_null() {
+        return "?".to_owned();
+    }
+    // SAFETY: SDL returns a NUL-terminated string valid until the next call
+    // on this thread; it is copied at once.
+    unsafe { core::ffi::CStr::from_ptr(p) }
+        .to_string_lossy()
+        .into_owned()
+}
+
+/// What SDL reports about the device `stream` plays on (main thread, at
+/// open; reporting only).
+fn output_report(stream: *mut sdl3::sys::audio::SDL_AudioStream, sample_rate: u32) -> OutputReport {
+    use sdl3::sys::audio as a;
+    // SAFETY: `stream` is the live stream just opened; these calls only read
+    // SDL's device state and are thread-safe.
+    let (device, driver, spec, frames) = unsafe {
+        let dev = a::SDL_GetAudioStreamDevice(stream);
+        let mut spec = a::SDL_AudioSpec {
+            format: a::SDL_AudioFormat::default(),
+            channels: 0,
+            freq: 0,
+        };
+        let mut frames: core::ffi::c_int = 0;
+        if !a::SDL_GetAudioDeviceFormat(dev, &mut spec, &mut frames) {
+            frames = 0;
+        }
+        (
+            sdl_str(a::SDL_GetAudioDeviceName(dev)),
+            sdl_str(a::SDL_GetCurrentAudioDriver()),
+            spec,
+            frames,
+        )
+    };
+    OutputReport {
+        device,
+        driver,
+        stream_rate: sample_rate,
+        stream_channels: CHANNELS as u32,
+        device_rate: u32::try_from(spec.freq).unwrap_or(0),
+        device_channels: u32::try_from(spec.channels).unwrap_or(0),
+        device_buffer_frames: u32::try_from(frames).unwrap_or(0),
+        block_frames: AUDIO_BLOCK_FRAMES as u32,
+        queue_target_frames: (DEVICE_QUEUE_BLOCKS * AUDIO_BLOCK_FRAMES) as u32,
     }
 }
 
@@ -509,6 +587,12 @@ impl Drop for DeviceStream {
 pub struct DeviceSink {
     stream: Arc<RawStream>,
     target_bytes: i32,
+    /// Bytes of one second of the stream (timing reports).
+    bytes_per_second: u64,
+    /// Bytes queued in the stream at the last [`AudioSink::wants_block`]
+    /// (timing reports: the audio ahead of the next block).
+    queued_before: i32,
+    timing: Arc<MixTiming>,
 }
 
 impl AudioSink for DeviceSink {
@@ -524,7 +608,17 @@ impl AudioSink for DeviceSink {
         // SAFETY: the stream is alive while this sink exists (DeviceStream
         // leaks it otherwise); SDL_GetAudioStreamQueued is thread-safe.
         let queued = unsafe { sdl3::sys::audio::SDL_GetAudioStreamQueued(self.stream.0) };
+        self.queued_before = queued;
         queued >= 0 && queued < self.target_bytes
+    }
+
+    fn mixed(&mut self, commands: usize) {
+        let ahead_us = u64::try_from(self.queued_before)
+            .ok()
+            .map(|b| b.saturating_mul(1_000_000) / self.bytes_per_second.max(1));
+        // SAFETY: SDL_GetTicksNS has no preconditions and is thread-safe.
+        let now = unsafe { sdl3::sys::timer::SDL_GetTicksNS() };
+        self.timing.record(now, commands, ahead_us);
     }
 
     fn write(&mut self, block: &[f32], channels: usize) {

@@ -1172,8 +1172,11 @@ fn audio_thread(cfg: AudioConfig, shutdown: &AtomicBool, stats: &OrchestratorSta
             if sink.paced() && !sink.wants_block() {
                 break;
             }
+            // Reporting only: the commands this render consumes.
+            let commands = engine.mixer().pending_immediate();
             let block = engine.render_block();
             sink.write(block, CHANNELS);
+            sink.mixed(commands);
             stats
                 .audio_frames
                 .fetch_add(AUDIO_BLOCK_FRAMES as u64, Ordering::Relaxed);
@@ -3830,5 +3833,60 @@ mod tests {
             let reason = ctx.device_lost_reason().unwrap_or_default();
             assert!(reason.starts_with("Destroyed"), "loss reason {reason:?}");
         }
+    }
+
+    /// Audio timing reports: the audio thread tells its sink how many sound
+    /// commands each render consumed (the direct triggers and mechanical
+    /// cues pending before the render); later renders consumed none.
+    #[test]
+    fn audio_thread_reports_the_commands_each_render_consumed() {
+        struct Recorder(Arc<Mutex<Vec<usize>>>);
+        impl AudioSink for Recorder {
+            fn name(&self) -> &'static str {
+                "recorder"
+            }
+            fn write(&mut self, _: &[f32], _: usize) {}
+            fn mixed(&mut self, commands: usize) {
+                self.0
+                    .lock()
+                    .unwrap_or_else(std::sync::PoisonError::into_inner)
+                    .push(commands);
+            }
+        }
+        let seen = Arc::new(Mutex::new(Vec::new()));
+        let (mut tx, rx) = pin_audio::mixer::trigger_ring(8);
+        for _ in 0..2 {
+            assert!(tx.send(pin_audio::mixer::SoundTrigger {
+                sound: pin_core::SoundId(0),
+                gain: 1.0,
+            }));
+        }
+        assert!(tx.send_mechanical(pin_audio::mechanics::Cue::roll(1, 2)));
+        let cfg = AudioConfig {
+            sounds: Some(rx),
+            sink: Some(Box::new(Recorder(Arc::clone(&seen)))),
+            ..AudioConfig::default()
+        };
+        let shutdown = AtomicBool::new(false);
+        let stats = OrchestratorStats::default();
+        std::thread::scope(|s| {
+            s.spawn(|| audio_thread(cfg, &shutdown, &stats));
+            // No clock: wait until three blocks were reported.
+            while seen
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner)
+                .len()
+                < 3
+            {
+                std::thread::yield_now();
+            }
+            shutdown.store(true, Ordering::Release);
+        });
+        let seen = seen
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .clone();
+        assert_eq!(seen[0], 3, "{seen:?}");
+        assert!(seen[1..].iter().all(|&c| c == 0), "{seen:?}");
     }
 }

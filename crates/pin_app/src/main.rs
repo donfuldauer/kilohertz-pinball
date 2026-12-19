@@ -244,7 +244,10 @@ fn audio_output(
         return (None, Box::new(NullSink::default()));
     }
     match DeviceStream::open(platform.audio(), mixer.sample_rate) {
-        Ok((owner, sink)) => (Some(owner), Box::new(sink)),
+        Ok((owner, sink)) => {
+            eprintln!("pin_app: {}", owner.report().line());
+            (Some(owner), Box::new(sink))
+        }
         Err(e) => {
             eprintln!("pin_app: no audio output device ({e}); audio goes to the null sink");
             (None, Box::new(NullSink::default()))
@@ -2067,7 +2070,11 @@ fn run_app(args: &[String]) -> Result<(), String> {
         .map(|dest| summary_line(&dest, &collected)),
         _ => None,
     };
-    // The audio thread is joined: the device stream can go.
+    // The audio thread is joined: report its timing, then the device stream
+    // can go.
+    if let Some(device) = &audio_device {
+        eprintln!("pin_app: {}", device.timing_line());
+    }
     drop(audio_device);
     // The main thread's own guards: from here only a detached presenter can
     // still hold a window.
