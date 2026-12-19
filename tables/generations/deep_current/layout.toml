@@ -27,33 +27,61 @@ material = "wood"
 points = [[0.0, 895.0], [72.0, 811.0]]
 material = "wood"
 
-# The lower guides stop at the pivot shoulders. The apron rails lead
-# the centre drain into the trough beneath the bats.
+# The inlane guides run from the outlane dividers to the pivot shoulders.
+# The short apron rails split the centre drain from the outlane floors;
+# all three lead to the trough beneath the bats. Each rail starts 17 mm
+# below its pivot, clear of the swinging bat; a ball cannot pass between
+# the rail and the bat's heel.
 
 [[walls]]
-points = [[0.0, 388.0], [155.0, 172.0]]
+points = [[40.0, 332.3], [155.0, 172.0]]
 material = "wood"
 
 [[walls]]
-points = [[470.0, 388.0], [315.0, 172.0]]
+points = [[434.0, 337.8], [315.0, 172.0]]
 material = "wood"
 
 [[walls]]
-points = [[160.0, 150.0], [175.0, 10.0]]
+points = [[161.81, 133.1], [166.0, 94.0]]
 material = "wood"
 
 [[walls]]
-points = [[310.0, 150.0], [295.0, 10.0]]
+points = [[308.19, 133.1], [304.0, 94.0]]
 material = "wood"
 
 # Three-sided diving bell. Wall 8 is the solenoid-operated entrance.
+# The back of the bell is a single 18.4 degree slope, so a ball dropping
+# onto it from above always rolls off. A face square to the slope would
+# hold it in exact balance, and a symmetric peak would balance it on the
+# ridge.
 [[walls]]
 points = [[213.0, 287.0], [279.0, 287.0]]
 material = "steel"
 
 [[walls]]
-points = [[213.0, 287.0], [213.0, 353.0], [279.0, 353.0], [279.0, 287.0]]
+points = [[213.0, 287.0], [213.0, 353.0], [279.0, 375.0], [279.0, 287.0]]
 material = "steel"
+
+# An outlane outside each inlane. A ball that drops between the side wall
+# and a divider rolls down its floor into the trough. The left divider
+# stands higher than the inlane guide, so a weak backhand that rolls up the
+# guide comes back to the flipper. The right one rises past the point where
+# the plunge crosses the table, so the plunge feeds the right inlane.
+[[walls]]
+points = [[0.0, 125.0], [180.0, 0.0]]
+material = "wood"
+
+[[walls]]
+points = [[40.0, 332.3], [40.0, 460.0]]
+material = "wood"
+
+[[walls]]
+points = [[470.0, 125.0], [290.0, 0.0]]
+material = "wood"
+
+[[walls]]
+points = [[434.0, 337.8], [434.0, 560.0]]
+material = "wood"
 
 # The far end of the lower floor is 95.2 mm below its near edge.
 [[decks]]
@@ -94,6 +122,28 @@ rubber = true
 [[posts]]
 position = [350.0, 890.0]
 radius = 9.0
+rubber = true
+
+# Rubber posts cap the outlane dividers. The bumps on the side walls
+# knock a ball rolling down a wall off it, so only some reach an outlane.
+[[posts]]
+position = [40.0, 460.0]
+radius = 6.0
+rubber = true
+
+[[posts]]
+position = [434.0, 560.0]
+radius = 6.0
+rubber = true
+
+[[posts]]
+position = [465.0, 620.0]
+radius = 5.0
+rubber = true
+
+[[posts]]
+position = [5.0, 480.0]
+radius = 5.0
 rubber = true
 
 [[inserts]]

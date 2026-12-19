@@ -54,11 +54,14 @@ def check_latency(folder):
 
 
 # A2 always distinguishes an incomplete table set from a passing gate.
-# Each matrix row must be incomplete solely because of the other two tables.
-# Reassemble the original reports and run the unmodified A2 verdict over all
-# three. Neither a partial job nor its local verdict can mark A3 as passed.
-# A2 qualifies the three long-play tables independently of the F.4 roster.
-SOAK_TABLES = ("apex_circuit", "feature_lab", "sky_deck")
+# Each matrix row must be incomplete solely because of the other tables the
+# A2 verdict requires. Reassemble the original reports and run the unmodified
+# A2 verdict over all of them. Neither a partial job nor its local verdict can
+# mark A3 as passed. A2 qualifies the long-play tables independently of the
+# F.4 roster; Deep Current is soaked and judged with them, beyond the three
+# tables the A2 verdict requires.
+SOAK_TABLES = ("apex_circuit", "deep_current", "feature_lab", "sky_deck")
+A2_REQUIRED = runpy.run_path(str(ROOT / "scripts/gate_a2_verdict.py"))["REQUIRED_TABLES"]
 FULL = dict(DRY="0", GAMES="1000", REPLAYS="20", READINESS="1", SEED="1", PATTERN_TICKS="60000")
 
 
@@ -71,7 +74,7 @@ def soak_parameters(tables):
 
 
 def verify_partial(path, table, revision):
-    missing = ", ".join(t for t in SOAK_TABLES if t != table)
+    missing = ", ".join(t for t in A2_REQUIRED if t != table)
     verdict = (path / "gate_a2_verdict.txt").read_text().splitlines()
     require(verdict and verdict[-1] == "GATE A2 INCOMPLETE: tables not run: " + missing
             and not any(line.startswith("FAIL\t") for line in verdict), f"{table}: soak failed")

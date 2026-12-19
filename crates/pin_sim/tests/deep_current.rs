@@ -38,6 +38,35 @@ fn build(dir: &Path) {
     }
 }
 
+/// A fresh bundle in a temporary folder: the prebuilt one when
+/// `GENERATION_BUNDLES` names it (checked against the committed rules),
+/// else built from the sources.
+fn bundle(tag: &str) -> std::path::PathBuf {
+    let dir = std::env::temp_dir().join(format!("deep-current-{tag}-{}", std::process::id()));
+    if let Some(root) = std::env::var_os("GENERATION_BUNDLES") {
+        let source = Path::new(&root).join("deep_current");
+        for (file, expected) in [
+            (
+                "rules.wasm",
+                include_bytes!("../../../tables/generations/deep_current/rules.wasm").as_slice(),
+            ),
+            (
+                "rules.lua",
+                include_bytes!("../../../tables/generations/deep_current/rules.lua").as_slice(),
+            ),
+        ] {
+            assert!(
+                fs::read(source.join(file)).unwrap() == expected,
+                "Deep Current: stale {file}"
+            );
+        }
+        generation_support::copy_bundle(&source, &dir);
+    } else {
+        build(&dir);
+    }
+    dir
+}
+
 /// Include one sample before capture to catch a snap *onto* the seat, plus
 /// the first landing after leaving the guide. All samples are solver state.
 fn check_lift(samples: &[(u64, BallState, bool)]) {
@@ -114,7 +143,7 @@ fn check_lift(samples: &[(u64, BallState, bool)]) {
     );
 }
 
-const LOWER_SHOT: u64 = 4206;
+const LOWER_SHOT: u64 = 3940;
 
 fn play(dir: &Path, action: bool, flip_below: bool) -> Vec<u64> {
     use CabinetInput::*;
@@ -140,7 +169,7 @@ fn play(dir: &Path, action: bool, flip_below: bool) -> Vec<u64> {
             (1, Start),
             (500, Launch),
             (650, Action),
-            (2676, RightFlipper),
+            (2508, RightFlipper),
             (LOWER_SHOT, RightFlipper),
         ]
         .into_iter()
@@ -279,30 +308,7 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
     std::thread::Builder::new()
         .stack_size(16 * 1024 * 1024)
         .spawn(|| {
-            let dir = std::env::temp_dir().join(format!("deep-current-{}", std::process::id()));
-            if let Some(root) = std::env::var_os("GENERATION_BUNDLES") {
-                let source = Path::new(&root).join("deep_current");
-                for (file, expected) in [
-                    (
-                        "rules.wasm",
-                        include_bytes!("../../../tables/generations/deep_current/rules.wasm")
-                            .as_slice(),
-                    ),
-                    (
-                        "rules.lua",
-                        include_bytes!("../../../tables/generations/deep_current/rules.lua")
-                            .as_slice(),
-                    ),
-                ] {
-                    assert!(
-                        fs::read(source.join(file)).unwrap() == expected,
-                        "Deep Current: stale {file}"
-                    );
-                }
-                generation_support::copy_bundle(&source, &dir);
-            } else {
-                build(&dir);
-            }
+            let dir = bundle("replay");
             upper_guides(&dir);
             play(&dir, false, false);
             play(&dir, true, false);
@@ -321,4 +327,181 @@ fn real_launch_gate_descent_lower_shot_and_powered_return() {
         .unwrap()
         .join()
         .unwrap();
+}
+
+const BALL_RADIUS_MM: f64 = 13.5;
+
+fn segment_distance(p: [f64; 2], a: [f64; 2], b: [f64; 2]) -> f64 {
+    let (dx, dy) = (b[0] - a[0], b[1] - a[1]);
+    let len2 = dx * dx + dy * dy;
+    let t = if len2 > 0. {
+        (((p[0] - a[0]) * dx + (p[1] - a[1]) * dy) / len2).clamp(0., 1.)
+    } else {
+        0.
+    };
+    libm::hypot(p[0] - a[0] - t * dx, p[1] - a[1] - t * dy)
+}
+
+/// Where a ball at `x_mm` rests against the up-table side of the bell (the
+/// layout's `walls[9]`), table frame, m: the lowest centre above the wall
+/// that clears it by a ball radius plus 0.01 mm.
+fn on_the_bell_back(dir: &Path, x_mm: f64) -> [f32; 3] {
+    let layout =
+        pin_tablegen::layout::parse_layout(&fs::read_to_string(dir.join("layout.toml")).unwrap())
+            .unwrap();
+    let pts: Vec<[f64; 2]> = layout.walls[9]
+        .points
+        .iter()
+        .map(|p| [f64::from(p[0]), f64::from(p[1])])
+        .collect();
+    let top = pts
+        .iter()
+        .map(|p| p[1])
+        .fold(f64::NEG_INFINITY, pin_core::fmath::max_f64);
+    let mut y = 280.;
+    while y < top
+        || pts
+            .windows(2)
+            .any(|w| segment_distance([x_mm, y], w[0], w[1]) < BALL_RADIUS_MM + 0.01)
+    {
+        y += 0.01;
+    }
+    [(x_mm * 1e-3) as f32, (y * 1e-3) as f32, 0.0135]
+}
+
+/// Runs until the ball at `handle` is gone or more than a ball diameter from
+/// `start`, up to `ticks`; `Some(tick)` when it got free.
+fn freed(
+    sim: &mut Simulation,
+    handle: pin_sim::BallHandle,
+    start: [f32; 3],
+    ticks: u64,
+    mut input: impl FnMut(u64) -> Option<InputEvent>,
+) -> Option<u64> {
+    let mut frame = FrameStateSnapshot::default();
+    for t in 1..=ticks {
+        let event = input(t);
+        sim.step_1ms(t, event.as_slice(), &mut frame);
+        assert!(!sim.script_faulted(), "tick {t}: {:?}", sim.script_error());
+        let Some(b) = sim.ball(handle) else {
+            return Some(t);
+        };
+        let p = glam::Vec3::from_array(b.position_m);
+        if p.distance(glam::Vec3::from_array(start)) > 0.027 {
+            return Some(t);
+        }
+    }
+    None
+}
+
+/// The up-table side of the bell sheds a ball that comes to rest on it, at
+/// either end and in the middle (a face square to the slope would hold it
+/// in exact balance).
+#[test]
+fn a_ball_at_rest_on_the_back_of_the_bell_rolls_off() {
+    let dir = bundle("bell");
+    let mut stuck = Vec::new();
+    for x in [216., 246., 276.] {
+        let mut sim = Simulation::load(&dir, SimConfig::default()).unwrap();
+        let start = on_the_bell_back(&dir, x);
+        let ball = sim.spawn_ball("standard_steel", start, [0.; 3]).unwrap();
+        let t = freed(&mut sim, ball, start, 3000, |_| None);
+        eprintln!("bell back x {x} mm, rest {start:?}: freed at {t:?}");
+        if t.is_none() {
+            stuck.push(start);
+        }
+    }
+    assert!(
+        stuck.is_empty(),
+        "balls at rest stay on the bell: {stuck:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The rules search for a ball no switch can see. A ball resting on top of
+/// the tower, in a started game with no other input, is freed within 12 s.
+#[test]
+fn ball_search_frees_a_ball_resting_on_the_tower() {
+    let dir = bundle("tower");
+    let mut stuck = Vec::new();
+    for x in [0.330, 0.346, 0.362] {
+        let mut sim = Simulation::load(&dir, SimConfig::default()).unwrap();
+        let start = [x, 0.946, 0.0135];
+        let ball = sim.spawn_ball("standard_steel", start, [0.; 3]).unwrap();
+        let t = freed(&mut sim, ball, start, 12_000, |t| {
+            (t == 1 || t == 66)
+                .then(|| InputEvent::button((t - 1) * TICK_NS, CabinetInput::Start, t == 1))
+        });
+        eprintln!("tower top x {x} m: freed at {t:?}");
+        if t.is_none() {
+            stuck.push(start);
+        }
+    }
+    assert!(
+        stuck.is_empty(),
+        "balls at rest stay on the tower: {stuck:?}"
+    );
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// A soak finding names the motor a ball rests against, not the nearest
+/// layout post.
+#[test]
+fn findings_name_the_tower_and_the_disc() {
+    let dir = bundle("names");
+    let info = pin_sim::autoplay::TableInfo::load(&dir).unwrap();
+    for x in [0.330, 0.346, 0.362] {
+        let subject = info.subject_at(glam::Vec3::new(x, 0.946, 0.0135));
+        assert!(subject.starts_with("tower @"), "{subject}");
+    }
+    let subject = info.subject_at(glam::Vec3::new(0.170, 0.905, 0.0135));
+    assert!(subject.starts_with("current @"), "{subject}");
+    fs::remove_dir_all(dir).unwrap();
+}
+
+/// The apron rails below the bats stay clear of each bat through its whole
+/// stroke in plan, and start close enough to the pivot that no ball fits
+/// between a rail and the bat's heel.
+#[test]
+fn apron_rails_clear_the_bats_and_close_the_heel() {
+    use pin_core::schema::table::FlipperShapeDef;
+    let src = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../tables/generations/deep_current");
+    let table =
+        TableManifest::from_toml_str(&fs::read_to_string(src.join("table.toml")).unwrap()).unwrap();
+    let layout =
+        pin_tablegen::layout::parse_layout(&fs::read_to_string(src.join("layout.toml")).unwrap())
+            .unwrap();
+    for (wall, bat) in [(6, 0), (7, 1)] {
+        let f = &table.flippers[bat];
+        let FlipperShapeDef::StraightCapsule {
+            length,
+            base_radius,
+            tip_radius,
+        } = f.shape
+        else {
+            panic!("bat {bat} is not a straight capsule");
+        };
+        let pts = &layout.walls[wall].points;
+        let [a, b] = [pts[0], pts[1]].map(|p| [f64::from(p[0]), f64::from(p[1])]);
+        let pivot = [f64::from(f.base_position[0]), f64::from(f.base_position[1])];
+        let mut gap = f64::INFINITY;
+        for i in 0..=100 {
+            let angle =
+                f64::from(f.rest_angle_deg) + f64::from(f.sweep_angle_deg) * f64::from(i) / 100.;
+            let (s, c) = libm::sincos(angle.to_radians());
+            for j in 0..=200 {
+                let t = f64::from(j) / 200.;
+                let along = f64::from(length) * t;
+                let r = f64::from(base_radius) + f64::from(tip_radius - base_radius) * t;
+                let p = [pivot[0] + c * along, pivot[1] + s * along];
+                gap = pin_core::fmath::min_f64(gap, segment_distance(p, a, b) - r);
+            }
+        }
+        assert!(gap > 0.5, "walls[{wall}] is {gap} mm from bat {bat}");
+        let heel = libm::hypot(a[0] - pivot[0], a[1] - pivot[1]) - f64::from(base_radius);
+        assert!(
+            heel < 2. * BALL_RADIUS_MM,
+            "walls[{wall}] leaves {heel} mm at the heel of bat {bat}"
+        );
+    }
 }

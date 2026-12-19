@@ -4,7 +4,10 @@ local ATTRACT, GAME, OVER = 0, 1, 2
 local state, score, ball, dives, mask = ATTRACT, 0, 0, 0, 0
 local diving, open, eject, scene_until, drain = false, false, -1, -1, -1
 local sw, coil, lamp, scene, key, feed, steel, ping
-local faces, bells, kickers = {}, {}, {}
+local faces, bells, kickers, cabinet = {}, {}, {}, {}
+-- Ball search: the tick a playfield switch last closed.
+local quiet = 0
+local SEARCH_AFTER, SEARCH_EVERY = 6000, 2000
 
 local function bind()
   sw, coil, lamp = pinball.sw, pinball.coil, pinball.lamp
@@ -14,10 +17,14 @@ local function bind()
   faces[1], faces[2], faces[3], faces[4] = sw.face1, sw.face2, sw.face3, sw.face4
   bells[1], bells[2], bells[3] = sw.score01, sw.score02, sw.score03
   kickers[1], kickers[2], kickers[3] = coil.bumper_1_coil, coil.bumper_2_coil, coil.bumper_3_coil
+  for _, name in ipairs({"start", "launch", "action", "left_flipper", "right_flipper",
+      "left_upper", "right_upper", "tilt"}) do
+    cabinet[sw[name]] = true
+  end
 end
 
 function on_save_state()
-  return {state, score, ball, dives, mask, diving, open, eject, scene_until, drain}
+  return {state, score, ball, dives, mask, diving, open, eject, scene_until, drain, quiet}
 end
 
 function on_restore_state(v)
@@ -25,6 +32,7 @@ function on_restore_state(v)
   if type(v) ~= "table" then return end
   state, score, ball, dives, mask = v[1], v[2], v[3], v[4], v[5]
   diving, open, eject, scene_until, drain = v[6], v[7], v[8], v[9], v[10]
+  quiet = v[11] or 0
 end
 
 local function gate(on)
@@ -66,6 +74,7 @@ end
 
 local function serve()
   ball, mask = ball + 1, 0
+  quiet = pinball.tick()
   status(GAME)
   update()
   level(false)
@@ -101,6 +110,7 @@ end
 
 function on_switch(id, closed)
   if not closed then return end
+  if not cabinet[id] then quiet = pinball.tick() end
   if id == sw.start and state ~= GAME then
     ball, score, dives, scene_until = 0, 0, 0, -1
     pinball.set_score(1, 0)
@@ -153,8 +163,24 @@ function on_switch(id, closed)
   end
 end
 
+-- Ball search. A ball resting where no switch can see it (on top of the
+-- tower, say) is freed by indexing the tower: after 6 s with no playfield
+-- switch closing, pulse it every 2 s until one does. Cabinet buttons do not
+-- count.
+local function search(t)
+  if state ~= GAME then
+    quiet = t
+    return
+  end
+  local idle = t - quiet
+  if idle >= SEARCH_AFTER and (idle - SEARCH_AFTER) % SEARCH_EVERY == 0 then
+    pinball.pulse_coil(coil.advance, 20)
+  end
+end
+
 function on_tick()
   local t = pinball.tick()
+  search(t)
   if t == eject then
     eject = -1
     pinball.pulse_coil(coil.lift, 20)

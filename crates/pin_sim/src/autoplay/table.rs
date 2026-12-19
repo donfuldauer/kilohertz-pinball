@@ -5,13 +5,14 @@
 //! Everything here is setup-time data in SI units (D17): flipper geometry
 //! and buttons for the bot, switch kinds and positions for coverage and the
 //! stuck-ball exemptions, shots and modes for coverage, and the named
-//! features (switches, mechs, magnets, dispensers, flipper pivots, layout
-//! walls and posts) a finding's subject is named after.
+//! features (switches, mechs, magnets, dispensers, flipper pivots, the
+//! discs and indexed targets of `motors.toml`, layout walls and posts) a
+//! finding's subject is named after.
 
 use glam::{Vec2, Vec3};
 use pin_assets::{IdKind, Vfs, load_table};
 use pin_core::flipper::{FlipperShape, FlipperStagingMode};
-use pin_core::fmath::min_f32;
+use pin_core::fmath::{max_f32, min_f32};
 use pin_core::ids::{FlipperId, SwitchId};
 use pin_core::input::CabinetInput;
 use pin_core::schema::LayoutManifest;
@@ -110,8 +111,15 @@ pub struct ModeInfo {
 pub enum FeatureShape {
     /// A point on the playfield, m.
     Point(Vec2),
-    /// A polyline (wall), m.
+    /// A polyline (wall, or the closed outline of an indexed target), m.
     Polyline(Vec<Vec2>),
+    /// A round plate (a driven disc): distance 0 anywhere on it.
+    Disc {
+        /// Centre, m.
+        centre: Vec2,
+        /// Radius, m.
+        radius: f32,
+    },
 }
 
 /// A named table feature a finding can point at.
@@ -129,6 +137,7 @@ impl Feature {
     pub fn distance(&self, p: Vec2) -> f32 {
         match &self.shape {
             FeatureShape::Point(c) => p.distance(*c),
+            FeatureShape::Disc { centre, radius } => max_f32(p.distance(*centre) - radius, 0.0),
             FeatureShape::Polyline(pts) => {
                 let mut best = f32::INFINITY;
                 for w in pts.windows(2) {
@@ -141,6 +150,24 @@ impl Feature {
             }
         }
     }
+}
+
+/// The closed plan outline (five points, the first repeated) of a square
+/// of side `width` centred on `centre` with one face normal at `angle_deg`
+/// (counter-clockwise from +X). A quarter-turn leaves it unchanged, so it
+/// holds at every detent of an indexed target.
+#[must_use]
+pub fn square_outline(centre: Vec2, width: f32, angle_deg: f32) -> Vec<Vec2> {
+    let a = angle_deg.to_radians();
+    let h = 0.5 * width;
+    let u = Vec2::new(libm::cosf(a), libm::sinf(a)) * h;
+    let v = Vec2::new(-u.y, u.x);
+    let mut pts: Vec<Vec2> = [u + v, -u + v, -u - v, u - v]
+        .into_iter()
+        .map(|c| centre + c)
+        .collect();
+    pts.push(pts[0]);
+    pts
 }
 
 /// Distance from `p` to the segment `a`–`b`.
@@ -314,6 +341,27 @@ impl TableInfo {
                 shape: point([p[0] * 1.0e-3, p[1] * 1.0e-3, p[2] * 1.0e-3]),
             });
         }
+        if let Some(motors) = pin_assets::validate::load_motors(&vfs, &table).map_err(sim_err)? {
+            for d in &motors.discs {
+                features.push(Feature {
+                    name: d.id.clone(),
+                    shape: FeatureShape::Disc {
+                        centre: Vec2::new(d.position[0], d.position[1]) * 1.0e-3,
+                        radius: d.radius * 1.0e-3,
+                    },
+                });
+            }
+            for t in &motors.indexed_targets {
+                features.push(Feature {
+                    name: t.id.clone(),
+                    shape: FeatureShape::Polyline(square_outline(
+                        Vec2::new(t.position[0], t.position[1]) * 1.0e-3,
+                        t.width * 1.0e-3,
+                        t.angle_deg,
+                    )),
+                });
+            }
+        }
         if vfs.exists("layout.toml") {
             let text = String::from_utf8(vfs.read("layout.toml")?).map_err(sim_err)?;
             let layout = LayoutManifest::from_toml_str(&text).map_err(sim_err)?;
@@ -474,6 +522,48 @@ mod tests {
             shape: FeatureShape::Polyline(vec![Vec2::ZERO]),
         };
         assert!((one.distance(Vec2::new(0.0, 3.0)) - 3.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn a_disc_is_at_distance_zero_anywhere_on_its_plate() {
+        let f = Feature {
+            name: "current".into(),
+            shape: FeatureShape::Disc {
+                centre: Vec2::new(0.147, 0.905),
+                radius: 0.045,
+            },
+        };
+        assert_eq!(f.distance(Vec2::new(0.147, 0.905)), 0.0);
+        assert_eq!(f.distance(Vec2::new(0.180, 0.905)), 0.0);
+        assert!((f.distance(Vec2::new(0.147, 0.970)) - 0.020).abs() < 1e-6);
+    }
+
+    #[test]
+    fn an_indexed_target_outline_is_its_closed_square_at_any_detent() {
+        let c = Vec2::new(0.346, 0.905);
+        let a = square_outline(c, 0.055, -90.0);
+        assert_eq!(a.len(), 5);
+        assert_eq!(a[0], a[4]);
+        for p in &a {
+            let off = (*p - c).abs();
+            assert!(
+                (off.x - 0.0275).abs() < 1e-6 && (off.y - 0.0275).abs() < 1e-6,
+                "{p}"
+            );
+        }
+        let f = Feature {
+            name: "tower".into(),
+            shape: FeatureShape::Polyline(a),
+        };
+        // A ball resting on the up-table face, 13.5 mm from it.
+        assert!((f.distance(Vec2::new(0.362, 0.946)) - 0.0135).abs() < 1e-6);
+        for turn in [0.0, 90.0, 180.0, 270.0] {
+            let g = Feature {
+                name: "tower".into(),
+                shape: FeatureShape::Polyline(square_outline(c, 0.055, turn)),
+            };
+            assert!((g.distance(Vec2::new(0.362, 0.946)) - 0.0135).abs() < 1e-6);
+        }
     }
 
     #[test]

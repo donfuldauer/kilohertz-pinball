@@ -3,6 +3,20 @@ use pin_guest_sdk::{self as pin, Kind, Rules};
 const ATTRACT: i64 = 0;
 const GAME: i64 = 1;
 const OVER: i64 = 2;
+/// Ball search starts after this long without a playfield switch, ms.
+const SEARCH_AFTER: i64 = 6000;
+/// Then it indexes the tower this often, ms.
+const SEARCH_EVERY: i64 = 2000;
+const CABINET: [&str; 8] = [
+    "start",
+    "launch",
+    "action",
+    "left_flipper",
+    "right_flipper",
+    "left_upper",
+    "right_upper",
+    "tilt",
+];
 
 fn key(name: &str) -> u16 {
     pin::persist_key(name).unwrap()
@@ -37,7 +51,8 @@ struct Game {
     eject: i64,
     scene_until: i64,
     drain: i64,
-    blob: [u8; 80],
+    quiet: i64,
+    blob: [u8; 88],
 }
 impl Game {
     const NEW: Self = Self {
@@ -51,7 +66,8 @@ impl Game {
         eject: -1,
         scene_until: -1,
         drain: -1,
-        blob: [0; 80],
+        quiet: 0,
+        blob: [0; 88],
     };
     fn gate(&mut self, on: bool) {
         self.open = on.into();
@@ -80,6 +96,7 @@ impl Game {
     fn serve(&mut self) {
         self.ball += 1;
         self.mask = 0;
+        self.quiet = pin::tick();
         self.status(GAME);
         self.update();
         self.level(false);
@@ -115,7 +132,18 @@ impl Game {
             self.scene_until = -1;
         }
     }
-    fn fields(&mut self) -> [&mut i64; 10] {
+    /// Ball search: see rules.lua.
+    fn search(&mut self, t: i64) {
+        if self.state != GAME {
+            self.quiet = t;
+            return;
+        }
+        let idle = t - self.quiet;
+        if idle >= SEARCH_AFTER && (idle - SEARCH_AFTER) % SEARCH_EVERY == 0 {
+            pulse("advance", 20);
+        }
+    }
+    fn fields(&mut self) -> [&mut i64; 11] {
         [
             &mut self.state,
             &mut self.score,
@@ -127,6 +155,7 @@ impl Game {
             &mut self.eject,
             &mut self.scene_until,
             &mut self.drain,
+            &mut self.quiet,
         ]
     }
 }
@@ -143,6 +172,9 @@ impl Rules for Game {
             return;
         }
         let hit = |name: &str| pin::sw(name) == Some(id);
+        if !CABINET.into_iter().any(hit) {
+            self.quiet = pin::tick();
+        }
         if hit("start") && self.state != GAME {
             self.ball = 0;
             self.score = 0;
@@ -197,6 +229,7 @@ impl Rules for Game {
     }
     fn on_tick(&mut self) {
         let t = pin::tick();
+        self.search(t);
         if t == self.eject {
             self.eject = -1;
             pulse("lift", 20);

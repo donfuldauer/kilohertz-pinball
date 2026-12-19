@@ -8,7 +8,7 @@
 # the final line) and "$OUT/gate_a2_table.txt" before the final line is
 # printed. Exit 0 only for "GATE A2: PASS" (or a dry run without FAIL).
 #
-#   scripts/gate_a2.sh                       full gate (3 tables x 3 skills x 1000 games)
+#   scripts/gate_a2.sh                       full gate (4 tables x 3 skills x 1000 games)
 #   DRY=1 TABLES="apex_circuit" scripts/gate_a2.sh   smoke run
 #   scripts/gate_a2.sh --verdict-only OUT    recompute the verdict from OUT's artifacts
 #
@@ -20,7 +20,9 @@
 #            at most 18; leading zeros are ignored: SEED=08 is 8)
 # THREADS    soak worker threads (default 2)
 # TABLES     space-separated table directory names (default: every tables/*/
-#            with a build.sh except greybox; greybox runs only when named)
+#            with a build.sh except greybox, plus the soaked generation tables
+#            in SOAK_GENERATIONS; greybox runs only when named). A name that is
+#            not a tables/<name> folder is looked up under tables/generations/.
 # REPLAYS    sampled replays per table (default 20; DRY: 3; at most GAMES): the
 #            standard soak records the bot input of games floor(i*GAMES/REPLAYS),
 #            i = 0..REPLAYS-1, and each is replayed without the bot (A2.4c)
@@ -133,11 +135,20 @@ if [ -z "$avail_kb" ] || [ "$avail_kb" -lt $((4 * 1024 * 1024)) ]; then
   exit 1
 fi
 
+# Generation tables soaked by default (tables/generations/<name>).
+SOAK_GENERATIONS="deep_current"
+# The source folder of table $1: tables/<name>, else tables/generations/<name>.
+table_src() {
+  if [ -d "tables/$1" ]; then echo "tables/$1"; else echo "tables/generations/$1"; fi
+}
 if [ -z "${TABLES:-}" ]; then
   TABLES=""
   for d in tables/*/; do
     t="$(basename "$d")"
     if [ -f "tables/$t/build.sh" ] && [ "$t" != "greybox" ]; then TABLES="$TABLES $t"; fi
+  done
+  for t in $SOAK_GENERATIONS; do
+    if [ -f "tables/generations/$t/build.sh" ]; then TABLES="$TABLES $t"; fi
   done
 fi
 # Fixed order (D9): sorted, unique.
@@ -241,10 +252,11 @@ for t in $TABLES; do
   mkdir -p "$tlogs"
   echo "== [$t] building the bundle"
   rc=0
-  if [ -f "tables/$t/build.sh" ]; then
-    "tables/$t/build.sh" "$tdir/bundle" >"$tlogs/build.log" 2>&1 || rc=$?
+  src="$(table_src "$t")"
+  if [ -f "$src/build.sh" ]; then
+    "$src/build.sh" "$tdir/bundle" >"$tlogs/build.log" 2>&1 || rc=$?
   else
-    echo "no tables/$t/build.sh" >"$tlogs/build.log"
+    echo "no $src/build.sh" >"$tlogs/build.log"
     rc=127
   fi
   echo "$rc" >"$tdir/build.rc"
