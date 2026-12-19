@@ -365,7 +365,10 @@ your current session:
    For a split missed gate, print the same snapshot for each area PR `<R>` in place of `<P>`,
    with the gate-head check runs of §1 in place of `statusCheckRollup`.
    When the wakeup notification arrives, go back to §1 and act on the updated state. Repeat until
-   §2 holds (or stop after a reasonable retry limit on stalled checks and report to the user; a CodeRabbit rate limit is never a stop: §3.D).
+   §2 holds. A stalled check is never a stop: a job cancelled because no hosted runner was
+   acquired is a runner hold (`docs/PROCESS.md` P6 "Merge conditions"; re-run its failed jobs at
+   most once an hour and keep checking in), a running job ends at its `timeout-minutes` and is
+   then handled as a failure under §3.A, and a CodeRabbit rate limit is handled by §3.D.
 3. **Unattended monitoring across sessions (Antigravity App):**
    The owner can configure a persistent `/automation` job that periodically runs `pr-watch` on open
    PRs.

@@ -73,8 +73,9 @@ not yet open), for the shared paths, and those issues keep their claims (its red
 exception). Go through the
 candidates in plan order (ascending `KP-NNN`): start a candidate if its owned paths overlap no
 reservation, and reserve its paths before considering the next candidate (so of two overlapping
-ready issues the earlier one starts). Stop at a sensible parallelism (default 3 at once; the
-agent environment has 4 cores, `docs/DEVELOPMENT.md`).
+ready issues the earlier one starts). Run up to four at once: the agent environment (4 cores,
+15 GB RAM) is sized for four units of work with the cargo settings of `docs/DEVELOPMENT.md`
+"Agent environment"; start fewer only when free disk space is short (the same section).
 
 ## 2. Per issue
 
