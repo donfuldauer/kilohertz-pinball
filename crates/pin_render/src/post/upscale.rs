@@ -105,7 +105,7 @@ pub enum Upscaler {
     /// sharpening); above 100 % a display-value box filter in that pass.
     Bilinear,
     /// Edge-adaptive spatial upscaler (area filter above 100 %) followed by
-    /// contrast-adaptive sharpening (see the [module docs](self)).
+    /// contrast-adaptive sharpening (see the [module docs](crate::post)).
     #[default]
     EdgeAdaptive,
 }
