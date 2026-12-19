@@ -280,7 +280,10 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Issue #565: 60 min (was 45). Main run 50542090833 and run 50483733172 cancelled the Windows
+    # leg at the 45-min cap (46.2 / 46.3 min, build 25-27 min, every test that ran passed);
+    # successes reached 44.8 min. 60 is 1.30x the worst observed; the 35-min build step stays.
+    timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
@@ -343,7 +346,9 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && needs.changes.outputs.gpu == 'true'
     runs-on: ${{ matrix.os }}
-    timeout-minutes: 45
+    # Issue #565: 60 min (was 45). Run 49401556706 hit the 45-min cap on lavapipe 2/3 (a 16-min
+    # apt install); successes reached 42.4 min. 60 is 1.33x the worst observed.
+    timeout-minutes: 60
     # Each Linux partition sets only its own output. The aggregate checks
     # that exactly one partition ran the real_flipper::single_stroke exporter.
     outputs:
@@ -499,11 +504,11 @@ jobs:
     needs: changes
     if: needs.changes.outputs.code == 'true' && github.event_name != 'pull_request'
     runs-on: ${{ matrix.os }}
-    # Issue #433 (KP-185): the cap is 60 min for this main-only job (every other job stays at
-    # <= 45). Cache eviction under the 10 GB repository limit made run 48744893248 cold: 2 min
-    # set-up + 21 min build + ~20 min tests + 5 min save reserve is ~48 min, over 45. At 60 the
-    # cold test step gets ~31 min. The longer reference games now need three
-    # disjoint nextest partitions on Windows to fit that budget. Each runner
+    # Issue #433 (KP-185): the cap is 60 min for this main-only job (as for core-tests-cross and
+    # the Linux gpu-tests since #565). Cache eviction under the 10 GB repository limit made run
+    # 48744893248 cold: 2 min set-up + 21 min build + ~20 min tests + 5 min save reserve is
+    # ~48 min, over 45. At 60 the cold test step gets ~31 min. The longer reference games now
+    # need three disjoint nextest partitions on Windows to fit that budget. Each runner
     # keeps its own gpu-serial group, with the same cache and build limits.
     timeout-minutes: 60
     strategy:
