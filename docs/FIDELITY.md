@@ -1109,5 +1109,79 @@ changes makes no difference. The state is identical through tick
 15,974, which includes all the single-ball play, and the fixed-pattern
 recording with one steel ball is unchanged.
 
-Still open: the full gate with soaks on this batch, a run on a hardware
-GPU, and an independent verification.
+### Full pass on a Windows machine
+
+A Ryzen 5800X with an RTX 4070, Windows 11. The gate ran in WSL (Ubuntu,
+Xvfb, software Vulkan) at `428e237f`, the environment the reference
+images come from. Lint and tests also ran natively, with the GPU tests
+on the RTX 4070.
+
+| Check | Result |
+| --- | --- |
+| Gate A3 with soaks, WSL | Pass. Views, readiness, bundles and negative checks. |
+| Gate A2 inside A3 | Pass. Nine 1,000-game runs. No stuck, endless or escaped ball. 20 of 20 sampled replays identical per table. |
+| Long balls | Two in 9,000 games, both Sky Deck at expert skill: one ball stayed in play past five minutes while hitting a normal spread of switches. The checkpoint run had none. |
+| Tick cost in play | 99th percentile 18.7 to 28.2 µs across the nine soaks, in WSL with two threads. The checkpoint measured 18 to 23 µs on a different machine. |
+| Input to picture, WSL | 163 presses, none stalled, at most 2 frames to photon, no tick dropped. |
+| Format and lint | Clean. Clippy also clean natively, including the GPU feature set. |
+| Tests that need no GPU, native | 4,853 passed, 25 ignored, none failed. |
+| GPU, audio and app tests, RTX 4070 | 3,804 passed and one failed of 3,805. No image comparison failed. |
+
+The one failure was the check that each table's committed rules file
+matches a rebuild. On a Windows host the two `generations` rebuilds
+differed by two bytes each, a backslash in an embedded source path. The
+rebuild scripts now remap the whole path and the check passes on both
+hosts with the committed files unchanged.
+
+A first gate run dropped 83 of 60,001 ticks (0.138% against a limit of
+0.1%) while a native test run was using eight cores. Repeated on an
+idle machine it dropped none. The limit is unchanged.
+
+The workspace format check cannot run natively: the command line
+exceeds the Windows length limit. It ran in WSL.
+
+### Seen on hardware
+
+DX12 on the RTX 4070, presenting to a 1280 by 720 virtual display at
+60 Hz. No monitor is attached, so nothing here measures light leaving a
+panel. Captures and scripts are in `target/fidelity-step3/`.
+
+- **Anisotropic filtering.** 16x is in effect and makes no visible
+  difference. Gradient RMS in the far third of the print is 28.84
+  against 28.38 at 1x, and the shimmer index is 0.394 against 0.395.
+  The lit print is sampled at an explicit mip level through its own
+  four-tap filter, which hardware anisotropy cannot act on.
+- **Medium in the live window.** In five regions the presented frame
+  is closer to the offscreen Medium frame (mean difference 2.95 to
+  6.19) than to the same frame without anti-aliasing (3.95 to 7.24).
+  Thin wires and the title survive. Apron card text is illegible at
+  720p on every preset.
+- **Lamp shadows.** Correct and invisible at play size. A shadow
+  darkens the playfield by 3 to 4% at the median, and 4 to 9 pixels fall
+  below 0.9 at the 1080p player view. No pixel is shadowed twice. A
+  12 mm source in place of 5 mm changes nothing measurable: the lamps
+  are dim, the shadow term is not weak.
+- **Insert hotspot.** Centre to rim is 1.53 in close-up against 1.06
+  when uniform, with the mean kept. At the 1080p player view an insert
+  is 4 to 7 pixels in radius.
+- **Frame pacing.** 60.00 frames per second on every preset. GPU time
+  per frame is 0.22, 1.04 and 1.53 ms on Low, Medium and High.
+- **Input timing.** Key to present is 20 to 24 ms at the median and 36
+  to 38 ms at the 99th percentile, with no tick dropped. A press reaches
+  the simulation within 0.16 ms of being sent.
+- **Key timestamps on Windows.** The windowing library stamps keyboard
+  messages from the 15.6 ms system tick, so each stamp is up to 15.6 ms
+  early. The app's forwarding figure read 6.4 ms at the median and
+  15.15 ms at most against a 10 ms limit, and some presses were counted
+  as three frames. With raw keyboard input the figure is 0.14 and
+  0.18 ms and no press takes three frames. The flip itself was never
+  late. To be fixed in the next batch.
+- **Sound.** A device opened. The app does not report its name, block
+  size or latency, so sound timing was not measured.
+
+The earlier before-and-after frames labelled as lit had every lamp
+dark. They show the room, floor and ball reflection and nothing about
+lamps.
+
+Still open: an independent verification, and a native Windows driver
+for the windowed latency test, which depends on Xvfb and X tools.
