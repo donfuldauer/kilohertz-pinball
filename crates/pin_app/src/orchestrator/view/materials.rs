@@ -337,22 +337,31 @@ pub const MAX_LAMP_COORD_M: f32 = 100.0;
 /// Intensity of an insert's light at full level (irradiance at 1 m, the
 /// `pin_render` light units: `C · I / d²` at distance `d`).
 ///
-/// 0.0015: 0.6 (about half of what a table key light gives the playfield)
-/// at 5 cm, 0.15 at 10 cm and 2.4 at 2.5 cm, so a ball rolling past an
-/// insert or the playfield next to it is clearly tinted in the insert's
-/// colour while the tint is gone a few centimetres further on; never a
-/// white-out except right on the insert, where the insert's own emission
-/// dominates anyway.
-pub const INSERT_LIGHT_INTENSITY: f32 = 0.0015;
+/// 0.0025: 1.0 at 5 cm (below what a table key light gives the
+/// playfield), 0.25 at 10 cm. The light sits 4 mm above the print, so on
+/// the print itself it is the insert's diffuse pool
+/// ([`pin_render::pbr::lamp_pool_radiance`]) that counts: in cabinet
+/// lighting, with the studio key, the lit insert gives a mid-grey print
+/// about 0.9 times its key-lit radiance 3 cm away and a twenty-fifth of
+/// it 8 cm away. A ball between the insert and the print therefore
+/// darkens its shadow there clearly while the pool is gone a few
+/// centimetres further on. The earlier 0.0015 gave 60 % of that pool, and
+/// a ball shadow under a lit insert darkened by under 10 % in captures at
+/// play size. Higher values (0.0034 was tried) clip a dim red insert's
+/// own surface under its light before full level, which hides an
+/// incandescent insert's last warm-up steps.
+pub const INSERT_LIGHT_INTENSITY: f32 = 0.0025;
 
 /// Intensity of a GI lamp's light at full level and full GI tint
-/// (irradiance at 1 m): 0.006 gives 2.4 at 5 cm, 0.6 at 10 cm and 0.15 at
-/// 20 cm, which brightens the playfield along a string by about as much as
-/// a key light (warmer when the GI tint is warm) without washing it out.
-pub const GI_LIGHT_INTENSITY: f32 = 0.006;
+/// (irradiance at 1 m): 0.012 gives 1.2 at 10 cm, 0.3 at 20 cm and 0.075
+/// at 40 cm, which brightens the playfield along a string by about as much
+/// as a key light (warmer when the GI tint is warm) and lets a ball cast a
+/// visible shadow from the lamp beside it, without washing the print out
+/// (raised from 0.006 with the insert, keeping GI above an insert).
+pub const GI_LIGHT_INTENSITY: f32 = 0.012;
 
 /// Intensity of a flasher's light at full level (irradiance at 1 m): 0.05,
-/// eight times a GI lamp and 33 times an insert, so a firing flasher is by
+/// four times a GI lamp and 20 times an insert, so a firing flasher is by
 /// far the brightest light near it (5 at 10 cm, 0.56 at 30 cm).
 pub const FLASHER_LIGHT_INTENSITY: f32 = 0.05;
 
@@ -808,6 +817,48 @@ mod tests {
         // The flasher default is a cool white: blue ≥ green ≥ red.
         let c = DEFAULT_FLASHER_COLOR;
         assert!(c[2] >= c[1] && c[1] >= c[0] && c[0] > 0.5);
+    }
+
+    /// Lamp calibration against the studio key in cabinet lighting: on a
+    /// mid-grey print (diffuse albedo 0.4) at the key's incidence, a lit
+    /// insert's pool 3 cm away is at least 0.8 of the key-lit radiance (so
+    /// a ball blocking it darkens its shadow by over 15 % even when it
+    /// hides only 40 % of the glow) and at most 0.1 of it 8 cm away (a
+    /// local pool, not a wash); a GI lamp at 10 cm adds at least 2 %; right
+    /// beside an insert (1 cm) the pool and key together stay below 4 times
+    /// the key alone on a bright print (albedo 0.8), short of a blow-out
+    /// through the tonemapper's shoulder.
+    #[test]
+    fn lamp_pool_calibration_against_the_key() {
+        use pin_render::pbr::lamp_pool_radiance;
+        let key = |albedo: f32| {
+            let l = STUDIO_DIRECTION;
+            let n_dot_l = -l[2] / (l[0] * l[0] + l[1] * l[1] + l[2] * l[2]).sqrt();
+            STUDIO_IRRADIANCE * n_dot_l * albedo / std::f32::consts::PI
+        };
+        let pool = |i: f32, range: f32, lateral: f32, lift: f32, albedo: f32| {
+            let d = lateral.hypot(lift);
+            lamp_pool_radiance(i, range, d, lift / d, albedo)
+        };
+        let insert = |lateral: f32, albedo: f32| {
+            pool(
+                INSERT_LIGHT_INTENSITY,
+                INSERT_LIGHT_RANGE_M,
+                lateral,
+                LAMP_INSERT_LIFT_M,
+                albedo,
+            )
+        };
+        let near = insert(0.03, 0.4) / key(0.4);
+        let far = insert(0.08, 0.4) / key(0.4);
+        let gi = pool(GI_LIGHT_INTENSITY, GI_LIGHT_RANGE_M, 0.10, 0.01, 0.4) / key(0.4);
+        let beside = (insert(0.01, 0.8) + key(0.8)) / key(0.8);
+        assert!(near >= 0.8, "insert pool at 3 cm: {near} of the key");
+        assert!(far <= 0.1, "insert pool at 8 cm: {far} of the key");
+        assert!(gi >= 0.02, "GI pool at 10 cm: {gi} of the key");
+        assert!(beside < 4.0, "beside an insert: {beside} times the key");
+        // A ball hiding 40 % of the glow 3 cm away darkens by over 15 %.
+        assert!(0.4 * near / (1.0 + near) > 0.15);
     }
 
     /// REQ-VIS-004: `#rrggbb` (sRGB) to linear RGB; anything else is `None`.

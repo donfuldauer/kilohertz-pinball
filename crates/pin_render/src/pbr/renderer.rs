@@ -6,8 +6,10 @@ use super::light::{LightList, PointLight};
 use super::material::{MaterialKind, MaterialParams};
 use super::math::{Mat4, PbrCamera, mul, normal_matrix, transform_point};
 use super::mesh::{MeshGeometry, generate_tangents, validate_mesh, validate_uv_mesh};
-use super::shadow_gpu::{SHADOW_UNIFORM_BYTES, ShadowResources, build_frame};
-use super::shadows::{KeyLight, ShadowSettings, ShadowSphere};
+use super::shadow_gpu::{
+    SHADOW_UNIFORM_BYTES, ShadowResources, add_focus, add_reflections, build_frame,
+};
+use super::shadows::{KeyLight, ShadowDetail, ShadowSettings, ShadowSphere};
 use super::texture::{
     MAX_TEXTURE_SIDE, MaterialTextureSet, MaterialTexturesId, MipLevel, TextureImage, TextureWrap,
     generate_mips, validate_rgba8, validate_set_scalars,
@@ -354,6 +356,9 @@ struct GpuMesh {
     /// The shadow fit skips nonfinite components. Such a partial box must
     /// never be used to discard a draw.
     finite_positions: bool,
+    /// Transparent draws of this mesh cast tinted key-light shadows
+    /// ([`PbrRenderer::set_mesh_casts_shadow`]).
+    casts_shadow: bool,
 }
 
 /// REQ-VIS-006. Bound every vertex through the same three transforms as
@@ -512,6 +517,9 @@ fn make_targets(device: &wgpu::Device, width: u32, height: u32, samples: u32) ->
 struct PipelineSet {
     opaque: Opaque,
     ball: Option<Opaque>,
+    /// Opaque draws that cover only the samples their mask names
+    /// ([`PbrRenderer::set_sample_masks`]); multisampled sets only.
+    masked: Option<Opaque>,
     blended: Blended,
     over_motion: Blended,
 }
@@ -542,6 +550,23 @@ impl Pipelines {
             &self.ccw
         }
     }
+}
+
+/// Every sample of a 4× multisampled pixel.
+const ALL_SAMPLES: u32 = 0xF;
+
+/// The sample mask of draw `i` of the last uploaded frame (0: all
+/// samples, an ordinary draw).
+fn sample_mask(draws: &[DrawUniform], i: usize) -> u32 {
+    draws.get(i).map_or(0, |d| d.sphere[2] as u32)
+}
+
+/// Whether draw `i` is drawn in a pass that cannot split samples (the
+/// shadow maps): every ordinary draw, and of a swept draw's copies only
+/// the one covering sample 0.
+fn casts_once(draws: &[DrawUniform], i: usize) -> bool {
+    let mask = sample_mask(draws, i);
+    mask == 0 || mask & 1 != 0
 }
 
 /// `true` when the upper 3×3 block of `model` has a negative determinant.
@@ -687,6 +712,21 @@ impl<'a> PipelineBuilder<'a> {
         pipelines.cw.ball = Some(self.opaque(wgpu::FrontFace::Cw, entry));
     }
 
+    /// Builds the sample-masked opaque pipelines of a multisampled set
+    /// once, when a frame first has swept draws.
+    fn ensure_masked(&self, pipelines: &mut Pipelines) {
+        if pipelines.ccw.masked.is_some() || self.samples == 1 || self.browser_depth() {
+            return;
+        }
+        let entry = if self.textured {
+            "fs_opaque_tex_masked"
+        } else {
+            "fs_opaque_masked"
+        };
+        pipelines.ccw.masked = Some(self.opaque(wgpu::FrontFace::Ccw, entry));
+        pipelines.cw.masked = Some(self.opaque(wgpu::FrontFace::Cw, entry));
+    }
+
     fn build(&self) -> Pipelines {
         let (fs_opaque, fs_blended) = match (self.browser_depth(), self.textured) {
             (true, true) => ("fs_browser_opaque_tex", "fs_browser_blended_tex"),
@@ -713,6 +753,7 @@ impl<'a> PipelineBuilder<'a> {
         let set = |front: wgpu::FrontFace| PipelineSet {
             opaque: self.opaque(front, fs_opaque),
             ball: None,
+            masked: None,
             blended: blended(front, wgpu::ColorWrites::ALL),
             // Glass uses source alpha for colour blending, but the destination
             // alpha stores exact visibility tags/depth until the motion pass.
@@ -848,10 +889,10 @@ fn texture_layout(device: &wgpu::Device) -> wgpu::BindGroupLayout {
     })
 }
 
-/// Sampled textures the forward fragment stage binds: the shadow map
-/// (group 0, #96 KP-016), the reflection atlas (group 2) and the five
-/// material textures (group 3).
-pub(crate) const FRAGMENT_SAMPLED_TEXTURES: u32 = 7;
+/// Sampled textures the forward fragment stage binds: the shadow map, the
+/// focus map and the transmittance map (group 0, #96 KP-016), the
+/// reflection atlas (group 2) and the five material textures (group 3).
+pub(crate) const FRAGMENT_SAMPLED_TEXTURES: u32 = 9;
 
 /// Samplers the forward fragment stage binds: the shadow comparison
 /// sampler (group 0, #96 KP-016), the reflection sampler (group 2) and
@@ -1458,6 +1499,9 @@ pub struct PbrRenderer {
     light_list: LightList,
     draw_data: Vec<DrawUniform>,
     motion_draws: Vec<(usize, f32)>,
+    /// Draws that cover only some samples (draw index, sample mask), kept
+    /// until replaced ([`PbrRenderer::set_sample_masks`]).
+    sample_masks: Vec<(usize, u32)>,
     cabinet_lighting: bool,
     blend_order: Vec<(bool, f32, u32)>,
     stats: PbrStats,
@@ -1575,6 +1619,27 @@ impl PbrRenderer {
                 ty: wgpu::BindingType::Sampler(wgpu::SamplerBindingType::Comparison),
                 count: None,
             },
+            // The playfield focus map and the transmittance map.
+            wgpu::BindGroupLayoutEntry {
+                binding: 7,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Depth,
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
+            wgpu::BindGroupLayoutEntry {
+                binding: 8,
+                visibility: wgpu::ShaderStages::FRAGMENT,
+                ty: wgpu::BindingType::Texture {
+                    sample_type: wgpu::TextureSampleType::Float { filterable: false },
+                    view_dimension: wgpu::TextureViewDimension::D2,
+                    multisampled: false,
+                },
+                count: None,
+            },
         ]);
         if !clustered(device) {
             entries.retain(|e| !matches!(e.binding, 2 | 3));
@@ -1689,6 +1754,7 @@ impl PbrRenderer {
             light_list: LightList::new(),
             draw_data: Vec::new(),
             motion_draws: Vec::new(),
+            sample_masks: Vec::new(),
             cabinet_lighting: false,
             blend_order: Vec::new(),
             stats: PbrStats::default(),
@@ -1734,6 +1800,14 @@ impl PbrRenderer {
                 binding: 6,
                 resource: wgpu::BindingResource::Sampler(&shadows.sampler),
             },
+            wgpu::BindGroupEntry {
+                binding: 7,
+                resource: wgpu::BindingResource::TextureView(shadows.bound_focus_view()),
+            },
+            wgpu::BindGroupEntry {
+                binding: 8,
+                resource: wgpu::BindingResource::TextureView(shadows.bound_transmit_view()),
+            },
         ]);
         if !clustered(device) {
             entries.retain(|e| !matches!(e.binding, 2 | 3));
@@ -1774,11 +1848,133 @@ impl PbrRenderer {
     /// the map is released and a 1×1 dummy is bound, no shadow pass runs
     /// and the contact shadows are off.
     pub fn set_shadow_settings(&mut self, settings: ShadowSettings) {
-        let settings = settings.clamped();
+        self.apply_shadows(settings.clamped(), self.shadows.detail);
+    }
+
+    /// Sets the playfield shadow detail ([`ShadowDetail`], stored
+    /// [`clamped`](ShadowDetail::clamped)): with shadows enabled, a key
+    /// light and a focus box ([`set_shadow_focus`](Self::set_shadow_focus)),
+    /// `focus` adds a second `Depth32Float` map of the room map's size
+    /// fitted to the box, `soft` filters it with contact hardening, and
+    /// `transmissive` adds an `Rgba16Float` transmittance map of the same
+    /// size into which transparent draws cast tinted partial shadows.
+    /// [`ShadowDetail::OFF`] (the default) leaves the shading exactly as
+    /// without it.
+    pub fn set_shadow_detail(&mut self, detail: ShadowDetail) {
+        self.apply_shadows(self.shadows.settings, detail);
+    }
+
+    /// The current (clamped) playfield shadow detail.
+    pub fn shadow_detail(&self) -> ShadowDetail {
+        self.shadows.detail
+    }
+
+    /// Sets the world box (`(min, max)`) the focus map covers, usually the
+    /// playfield and what stands on it; `None` (the default) disables the
+    /// focus map. A box that is not finite or inverted is ignored the same
+    /// way.
+    pub fn set_shadow_focus(&mut self, focus: Option<([f32; 3], [f32; 3])>) {
+        self.shadows.focus_box = focus;
+    }
+
+    /// Draws that cover only some samples of each pixel, as (index into
+    /// [`FrameDesc::draws`], mask of samples 0..=3), kept until replaced;
+    /// every other draw covers all samples. A part moving during the
+    /// exposure is drawn once per instant of the exposure, each copy on
+    /// its own sample, so the resolved pixel averages the instants with
+    /// the depth test of each: motion blur that stays exact where the part
+    /// passes in front of or behind other geometry. With 4× MSAA
+    /// ([`sample_masks_supported`](Self::sample_masks_supported)) masked
+    /// draws use pipelines that write their mask; otherwise (one sample,
+    /// reflection probes) and in the shadow maps only the copy covering
+    /// sample 0 is drawn, as an ordinary draw. A copy with mask 0 covers
+    /// every sample. Copies of one draw at the same pose resolve to exactly
+    /// the image of a single draw.
+    /// The masked pipelines are built the first time masks are set with
+    /// 4× MSAA on.
+    pub fn set_sample_masks(&mut self, masks: &[(usize, u32)]) {
+        self.sample_masks.clear();
+        self.sample_masks
+            .extend(masks.iter().map(|&(i, m)| (i, m & ALL_SAMPLES)));
+        if !masks.is_empty() && self.sample_masks_supported() {
+            self.ensure_masked_pipelines();
+        }
+    }
+
+    /// Whether masked draws ([`set_sample_masks`](Self::set_sample_masks))
+    /// split samples: the main pass is 4× multisampled.
+    pub fn sample_masks_supported(&self) -> bool {
+        self.samples == 4 && self.msaa_pipelines.is_some()
+    }
+
+    /// Builds the masked pipelines of every multisampled family present.
+    fn ensure_masked_pipelines(&mut self) {
+        let builder = |vertex, textured| PipelineBuilder {
+            vertex,
+            textured,
+            ..PipelineBuilder::plain(
+                &self.device,
+                &self.pipeline_layout,
+                &self.module,
+                self.samples,
+            )
+        };
+        let families = [
+            (
+                &mut self.msaa_pipelines,
+                VertexLayout::PositionNormal,
+                false,
+            ),
+            (
+                &mut self.uv_msaa_pipelines,
+                VertexLayout::PositionNormalUvTangent,
+                false,
+            ),
+            (
+                &mut self.tex_msaa_pipelines,
+                VertexLayout::PositionNormalUvTangent,
+                true,
+            ),
+        ];
+        for (pipelines, vertex, textured) in families {
+            if let Some(p) = pipelines {
+                builder(vertex, textured).ensure_masked(p);
+            }
+        }
+    }
+
+    /// Whether glossy coats (clear-coated materials) mirror the balls:
+    /// the contact spheres ([`set_contact_spheres`](Self::set_contact_spheres)),
+    /// so only with contact shadows on and only in the main pass. Each
+    /// coated fragment traces its reflected ray against the spheres and
+    /// sees the nearest ball's steel, the room it reflects, instead of the
+    /// environment, its rim spread over the ray's pixel footprint and the
+    /// coat's lobe. Off by default (the shading is then unchanged).
+    pub fn set_coat_reflections(&mut self, on: bool) {
+        self.shadows.reflections = on;
+    }
+
+    /// Whether glossy coats mirror the balls
+    /// ([`set_coat_reflections`](Self::set_coat_reflections)).
+    pub fn coat_reflections(&self) -> bool {
+        self.shadows.reflections
+    }
+
+    /// Whether transparent draws of `mesh` cast tinted key-light shadows
+    /// (default `true`). A sheet whose attenuation is already part of the
+    /// key light's calibration, such as the cover glass over the whole
+    /// playfield, opts out. Unknown ids are ignored.
+    pub fn set_mesh_casts_shadow(&mut self, mesh: MeshId, casts: bool) {
+        if let Some(m) = self.meshes.get_mut(mesh.0 as usize) {
+            m.casts_shadow = casts;
+        }
+    }
+
+    fn apply_shadows(&mut self, settings: ShadowSettings, detail: ShadowDetail) {
         let max_side = self.device.limits().max_texture_dimension_2d;
         if self
             .shadows
-            .apply(&self.device, &self.draw_layout, settings, max_side)
+            .apply(&self.device, &self.draw_layout, settings, detail, max_side)
         {
             self.rebuild_frame_bind();
             // Every cube bind group also references the old shadow view.
@@ -2301,6 +2497,7 @@ impl PbrRenderer {
             layout,
             bounds: (lo, hi),
             finite_positions,
+            casts_shadow: true,
         });
         id
     }
@@ -2638,6 +2835,11 @@ impl PbrRenderer {
                 insert,
             });
         }
+        for &(index, mask) in &self.sample_masks {
+            if let Some(draw) = self.draw_data.get_mut(index) {
+                draw.sphere[2] = (mask & ALL_SAMPLES) as f32;
+            }
+        }
         if coverage {
             for (index, tag) in self.motion_draws.drain(..) {
                 if let Some(draw) = self.draw_data.get_mut(index) {
@@ -2687,7 +2889,7 @@ impl PbrRenderer {
             }
         }
         let map_size = self.shadows.map.as_ref().map_or(0, |m| m.size);
-        let shadow_frame = build_frame(
+        let mut shadow_frame = build_frame(
             &self.shadows.settings,
             self.shadows.key_light.as_ref(),
             self.shadows.spheres(),
@@ -2695,6 +2897,14 @@ impl PbrRenderer {
             map_size,
             bounds,
         );
+        let focus_size = self.shadows.focus_map.as_ref().map_or(0, |m| m.size);
+        add_focus(
+            &mut shadow_frame,
+            &self.shadows.detail,
+            self.shadows.focus_box,
+            focus_size,
+        );
+        add_reflections(&mut shadow_frame, self.shadows.reflections);
         self.queue.write_buffer(
             &self.shadows.buffer,
             0,
@@ -2702,6 +2912,14 @@ impl PbrRenderer {
         );
         if shadow_frame.pass.is_some() {
             self.encode_shadow_pass(encoder, frame);
+        }
+        if let Some(f) = shadow_frame.focus {
+            self.queue.write_buffer(
+                &self.shadows.focus_buffer,
+                0,
+                bytemuck::bytes_of(&f.view_proj),
+            );
+            self.encode_focus_passes(encoder, frame);
         }
     }
 
@@ -2777,6 +2995,7 @@ impl PbrRenderer {
         // whether it is textured (`None`: unknown mesh, or no pipelines for
         // its layout; the draw is skipped).
         let meshes = &self.meshes;
+        let draw_data = &self.draw_data;
         let family = |i: usize, d: &DrawItem| -> Option<&Pipelines> {
             let layout = meshes.get(d.mesh.0 as usize)?.layout;
             match (layout, material_of(i).is_some()) {
@@ -2873,11 +3092,21 @@ impl PbrRenderer {
                     continue;
                 }
                 let set = family.for_model(&d.model);
-                let opaque = set
-                    .ball
-                    .as_ref()
-                    .filter(|_| meshes[d.mesh.0 as usize].ball_mark_variance.is_some())
-                    .unwrap_or(&set.opaque);
+                let mask = sample_mask(draw_data, i);
+                let opaque = if mask != 0 {
+                    match &set.masked {
+                        Some(masked) => masked,
+                        // One copy stands for the swept draw where samples
+                        // cannot be split (probes, one sample).
+                        None if mask & 1 != 0 => &set.opaque,
+                        None => continue,
+                    }
+                } else {
+                    set.ball
+                        .as_ref()
+                        .filter(|_| meshes[d.mesh.0 as usize].ball_mark_variance.is_some())
+                        .unwrap_or(&set.opaque)
+                };
                 let pipeline = if d.double_sided {
                     &opaque.double_sided
                 } else {
@@ -2947,12 +3176,105 @@ impl PbrRenderer {
         pass.set_bind_group(0, &self.shadows.pass_bind, &[]);
         let mut bound: Option<VertexLayout> = None;
         for (i, d) in frame.draws.iter().enumerate() {
-            if d.transparent {
+            if d.transparent || !casts_once(&self.draw_data, i) {
                 continue;
             }
             let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
                 continue;
             };
+            if bound != Some(mesh.layout) {
+                bound = Some(mesh.layout);
+                pass.set_pipeline(match mesh.layout {
+                    VertexLayout::PositionNormal => &pipelines.position_normal,
+                    VertexLayout::PositionNormalUvTangent => &pipelines.uv_tangent,
+                });
+            }
+            pass.set_bind_group(1, &self.draw_bind, &[(i as u64 * DRAW_STRIDE) as u32]);
+            pass.set_vertex_buffer(0, mesh.vertices.slice(..));
+            pass.set_index_buffer(mesh.indices.slice(..), wgpu::IndexFormat::Uint32);
+            pass.draw_indexed(0..mesh.index_count, 0, 0..1);
+        }
+    }
+
+    /// Records the focus map's depth-only pass (the opaque draws, as
+    /// [`encode_shadow_pass`](Self::encode_shadow_pass)) and, with a
+    /// transmittance map, the transmittance pass of the transparent draws
+    /// whose mesh casts shadows (cleared to white at depth 0, tested
+    /// against the focus map).
+    fn encode_focus_passes(&self, encoder: &mut wgpu::CommandEncoder, frame: &FrameDesc<'_>) {
+        let (Some(map), Some(pipelines)) = (&self.shadows.focus_map, &self.shadows.pipelines)
+        else {
+            return;
+        };
+        {
+            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+                label: Some("pbr shadow focus"),
+                color_attachments: &[],
+                depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                    view: &map.view,
+                    depth_ops: Some(wgpu::Operations {
+                        load: wgpu::LoadOp::Clear(1.0),
+                        store: wgpu::StoreOp::Store,
+                    }),
+                    stencil_ops: None,
+                }),
+                timestamp_writes: None,
+                occlusion_query_set: None,
+                multiview_mask: None,
+            });
+            pass.set_bind_group(0, &self.shadows.focus_pass_bind, &[]);
+            self.record_shadow_draws(&mut pass, frame, pipelines, |d, _| !d.transparent);
+        }
+        let (Some(transmit), Some(tp)) = (&self.shadows.transmit, &self.shadows.transmit_pipelines)
+        else {
+            return;
+        };
+        let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
+            label: Some("pbr shadow transmit"),
+            color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                view: &transmit.view,
+                depth_slice: None,
+                resolve_target: None,
+                ops: wgpu::Operations {
+                    load: wgpu::LoadOp::Clear(wgpu::Color {
+                        r: 1.0,
+                        g: 1.0,
+                        b: 1.0,
+                        a: 0.0,
+                    }),
+                    store: wgpu::StoreOp::Store,
+                },
+            })],
+            depth_stencil_attachment: Some(wgpu::RenderPassDepthStencilAttachment {
+                view: &map.view,
+                depth_ops: None,
+                stencil_ops: None,
+            }),
+            timestamp_writes: None,
+            occlusion_query_set: None,
+            multiview_mask: None,
+        });
+        pass.set_bind_group(0, &self.shadows.focus_pass_bind, &[]);
+        self.record_shadow_draws(&mut pass, frame, tp, |d, m| d.transparent && m.casts_shadow);
+    }
+
+    /// Draws the `frame` draws `keep` selects with the shadow `pipelines`
+    /// (group 1 at each draw's dynamic offset).
+    fn record_shadow_draws(
+        &self,
+        pass: &mut wgpu::RenderPass<'_>,
+        frame: &FrameDesc<'_>,
+        pipelines: &super::shadow_gpu::ShadowPipelines,
+        keep: impl Fn(&DrawItem, &GpuMesh) -> bool,
+    ) {
+        let mut bound: Option<VertexLayout> = None;
+        for (i, d) in frame.draws.iter().enumerate() {
+            let Some(mesh) = self.meshes.get(d.mesh.0 as usize) else {
+                continue;
+            };
+            if !keep(d, mesh) || !casts_once(&self.draw_data, i) {
+                continue;
+            }
             if bound != Some(mesh.layout) {
                 bound = Some(mesh.layout);
                 pass.set_pipeline(match mesh.layout {

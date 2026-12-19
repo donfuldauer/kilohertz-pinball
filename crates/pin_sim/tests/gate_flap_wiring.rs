@@ -147,3 +147,113 @@ fn a_flap_bound_to_a_wall_blocks_a_ball_from_its_other_side() {
         assert_eq!(closed, 0, "the switch closed with the flap shut");
     });
 }
+
+/// Where the slot of mech `gate` puts the flap's free edge: the published
+/// rotation applied to the hanging edge `L` below the published pin.
+fn drawn_edge(sim: &Simulation, gate: usize, flap: f32) -> (glam::Vec3, glam::Vec3) {
+    let s = sim.snapshot().dynamic_meshes()[gate];
+    let pin = glam::Vec3::from_array(s.position_m);
+    let q = glam::Quat::from_array(s.orientation);
+    (pin, pin + q * glam::Vec3::new(0.0, 0.0, -flap))
+}
+
+/// Where the simulated flap's free edge is: `L` from the pin along
+/// `u·sin φ − z·cos φ`, `u = z × axis` the free direction.
+fn simulated_edge(sim: &Simulation, gate: usize, flap: f32) -> (glam::Vec3, glam::Vec3, f32) {
+    let (angle, _) = sim.mech_set().gate_state(gate).unwrap();
+    let (pin, axis) = sim.mech_set().gate_pivot_axis(gate).unwrap();
+    let u = glam::Vec3::Z.cross(axis);
+    let edge = pin + (u * libm::sinf(angle) - glam::Vec3::Z * libm::cosf(angle)) * flap;
+    (pin, edge, angle)
+}
+
+/// The drawn flap follows the simulated one: a ball rolling through
+/// swings it open, and every tick the gate's dynamic mesh slot puts the
+/// flap's free edge where the simulation has it (within 1 µm), about the
+/// simulation's own pin.
+#[test]
+fn the_drawn_flap_follows_the_flap_a_ball_swings() {
+    let b = bundle("gate_flap_drawn");
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        sim.advance(200);
+        let gate = gate_index(&sim);
+        sim.spawn_ball("standard_steel", [0.140, 0.80, 0.0135], [0.0, -1.0, 0.0])
+            .unwrap();
+        let mut widest = 0.0f32;
+        for t in 0..600 {
+            sim.advance(1);
+            let (pin, edge) = drawn_edge(&sim, gate, 0.030);
+            let (want_pin, want_edge, angle) = simulated_edge(&sim, gate, 0.030);
+            assert!((pin - want_pin).length() < 1.0e-6, "tick {t}: pin {pin}");
+            assert!(
+                (edge - want_edge).length() < 1.0e-6,
+                "tick {t}: edge {edge} vs {want_edge} at {angle} rad"
+            );
+            widest = max_f32(widest, angle);
+        }
+        // Visibly deflected: the edge swung through more than 30 degrees.
+        assert!(widest > 0.5, "the flap barely moved: {widest} rad");
+    });
+}
+
+/// A coil gate with a flap: the coil lifts it over its pull-in rather than
+/// in one step, and the slot follows every intermediate angle.
+#[test]
+fn the_drawn_flap_follows_the_coil_lift() {
+    let extra = r#"
+[[coils]]
+id = "gate_coil"
+number = 4
+kind = "kicker"
+
+[[switches]]
+id = "act_gate"
+number = 30
+kind = "leaf"
+layer = 0
+"#;
+    let table = fixture_table_toml()
+        + extra
+        + &PASSIVE.replace(
+            "switch = \"gate_sw\"",
+            "switch = \"gate_sw\"\ncoil = \"gate_coil\"",
+        );
+    let rules = "function on_switch(id, closed)\n  if id == pinball.sw.act_gate then\n    \
+                 pinball.hold_coil(pinball.coil.gate_coil, closed)\n  end\nend\n\
+                 function on_tick() end\n";
+    let b = fixture_variant(
+        "gate_flap_coil_drawn",
+        &[
+            ("table.toml", Some(table.as_bytes())),
+            ("rules.lua", Some(rules.as_bytes())),
+        ],
+    );
+    on_sim_thread(move || {
+        let mut sim = Simulation::load(&b, SimConfig::default()).unwrap();
+        sim.advance(200);
+        let gate = gate_index(&sim);
+        sim.set_switch("act_gate", true).unwrap();
+        let mut partway = 0;
+        let mut last = 0.0f32;
+        for t in 0..80 {
+            sim.advance(1);
+            let (_, edge) = drawn_edge(&sim, gate, 0.030);
+            let (_, want, angle) = simulated_edge(&sim, gate, 0.030);
+            assert!((edge - want).length() < 1.0e-6, "tick {t}: {angle} rad");
+            if angle > 0.2 && angle < 1.5 {
+                partway += 1;
+            }
+            last = angle;
+        }
+        assert!(partway >= 2, "the lift was drawn in {partway} steps");
+        assert!(last > 1.7, "held open at {last} rad");
+        sim.set_switch("act_gate", false).unwrap();
+        for t in 0..400 {
+            sim.advance(1);
+            let (_, edge) = drawn_edge(&sim, gate, 0.030);
+            let (_, want, _) = simulated_edge(&sim, gate, 0.030);
+            assert!((edge - want).length() < 1.0e-6, "fall tick {t}");
+        }
+    });
+}

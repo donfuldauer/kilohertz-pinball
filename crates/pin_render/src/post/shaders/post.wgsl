@@ -25,7 +25,8 @@ struct Post {
     // scene width and height, inverse output size when upscaling.
     image: vec4<f32>,
     // x: post anti-aliasing (1: the composite writes the display-encoded
-    // colour and its luma for fs_fxaa), yzw unused.
+    // colour and its luma for fs_fxaa), y: dither the 8-bit output (0/1),
+    // zw unused.
     aa: vec4<f32>,
     balls: array<BlurBall, 16>,
 };
@@ -475,7 +476,34 @@ fn scattered(p: vec2<i32>, scene: vec3<f32>) -> vec3<f32> {
     return clean(scene - k * bloom_bright(scene) + k * upsample_b(p));
 }
 
-fn composite_output(c: vec3<f32>) -> vec4<f32> {
+// A fixed integer hash per pixel (the same in every frame).
+fn pixel_hash(v: u32) -> u32 {
+    let s = v * 747796405u + 2891336453u;
+    let w = ((s >> ((s >> 28u) + 4u)) ^ s) * 277803737u;
+    return (w >> 22u) ^ w;
+}
+
+// The display-encoded colour `e` (0..1) of pixel `p` before 8-bit
+// rounding: plus triangular noise of +-1 code per channel (the difference
+// of two uniform variables), which keeps the expected rounded value equal
+// to the exact one and removes the steps of dim gradients. The noise
+// fades out within one code of 0 and 1, so black and white stay exact.
+fn dither_output(e: vec3<f32>, p: vec2<f32>) -> vec3<f32> {
+    if (post.aa.y < 0.5) {
+        return e;
+    }
+    let q = vec2<u32>(p);
+    let a = pixel_hash(q.x + pixel_hash(q.y));
+    let b = pixel_hash(a ^ 0x9e3779b9u);
+    let shift = vec3<u32>(0u, 10u, 20u);
+    let u = (vec3<f32>((vec3<u32>(a) >> shift) & vec3<u32>(1023u)) + 0.5) / 1024.0;
+    let v = (vec3<f32>((vec3<u32>(b) >> shift) & vec3<u32>(1023u)) + 0.5) / 1024.0;
+    let c = clamp(e, vec3<f32>(0.0), vec3<f32>(1.0));
+    let room = clamp(min(c, vec3<f32>(1.0) - c) * 255.0, vec3<f32>(0.0), vec3<f32>(1.0));
+    return c + (u - v) * room / 255.0;
+}
+
+fn composite_output(c: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
     if (post.flags.z > 0.5) {
         return vec4<f32>(c, 1.0);
     }
@@ -494,7 +522,7 @@ fn composite_output(c: vec3<f32>) -> vec4<f32> {
         return vec4<f32>(encoded, fxaa_luma_of(encoded));
     }
     if (post.flags.y > 0.5) {
-        mapped = srgb_encode(mapped);
+        mapped = dither_output(srgb_encode(mapped), frag);
     }
     return vec4<f32>(mapped, 1.0);
 }
@@ -503,9 +531,9 @@ fn composite_output(c: vec3<f32>) -> vec4<f32> {
 @fragment
 fn fs_no_bloom(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     if (post.image.z > 0.0) {
-        return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb);
+        return composite_output(textureSampleLevel(tex_a, lin, frag.xy * post.image.zw, 0.0).rgb, frag.xy);
     }
-    return composite_output(load_a(vec2<i32>(floor(frag.xy))));
+    return composite_output(load_a(vec2<i32>(floor(frag.xy))), frag.xy);
 }
 
 // tex_a = the exposed, blurred scene; tex_b = the finest bloom level.
@@ -529,7 +557,7 @@ fn fs_composite(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     } else if (post.flags.w > 0.5) {
         c = scattered(p, c);
     }
-    return composite_output(c);
+    return composite_output(c, frag.xy);
 }
 
 // ---- 4. post anti-aliasing ----------------------------------------------
@@ -578,9 +606,9 @@ fn fxaa_at(uv: vec2<f32>) -> f32 {
 
 // Encoded colour to the output: as is when the shader encodes, decoded
 // to linear when the target is an sRGB format (the hardware re-encodes).
-fn fxaa_output(encoded: vec3<f32>) -> vec4<f32> {
+fn fxaa_output(encoded: vec3<f32>, frag: vec2<f32>) -> vec4<f32> {
     if (post.flags.y > 0.5) {
-        return vec4<f32>(encoded, 1.0);
+        return vec4<f32>(dither_output(encoded, frag), 1.0);
     }
     let c = clamp(encoded, vec3<f32>(0.0), vec3<f32>(1.0));
     let lo = c / 12.92;
@@ -602,7 +630,7 @@ fn fs_fxaa(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let lo = min(min(min(n, s), min(e, w)), m);
     let range = hi - lo;
     if (range < max(FXAA_EDGE_THRESHOLD_MIN, hi * FXAA_EDGE_THRESHOLD)) {
-        return fxaa_output(centre.rgb);
+        return fxaa_output(centre.rgb, frag.xy);
     }
     let nw = fxaa_tap(p + vec2<i32>(-1, -1));
     let ne = fxaa_tap(p + vec2<i32>(1, -1));
@@ -635,7 +663,7 @@ fn fs_fxaa(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     let across = select(vec2<i32>(1, 0), vec2<i32>(0, 1), horizontal) * select(1, -1, pair_n);
     let beyond = fxaa_tap(p + 2 * across);
     if (ridge || abs(beyond - m) < 0.25 * gradient) {
-        return fxaa_output(centre.rgb);
+        return fxaa_output(centre.rgb, frag.xy);
     }
 
     let pos_m = (vec2<f32>(p) + vec2<f32>(0.5)) * inv;
@@ -685,5 +713,5 @@ fn fs_fxaa(@builtin(position) frag: vec4<f32>) -> @location(0) vec4<f32> {
     } else {
         pos.x += shift * length_sign;
     }
-    return fxaa_output(textureSampleLevel(tex_a, lin, pos, 0.0).rgb);
+    return fxaa_output(textureSampleLevel(tex_a, lin, pos, 0.0).rgb, frag.xy);
 }

@@ -917,6 +917,48 @@ impl Default for TableRenderOptions {
     }
 }
 
+/// Height (m) above the playfield that the playfield shadow map covers:
+/// ramps, toys and the ball on them.
+pub const SHADOW_FOCUS_HEIGHT_M: f32 = 0.10;
+
+/// Margin (m) around the playfield plan in the playfield shadow map.
+pub const SHADOW_FOCUS_MARGIN_M: f32 = 0.02;
+
+/// The room-frame box the playfield shadow map is fitted to: the plan
+/// `(min, max)` (table frame, m) grown by [`SHADOW_FOCUS_MARGIN_M`], from
+/// the playfield to [`SHADOW_FOCUS_HEIGHT_M`] above it, through
+/// `room_from_table`. `None` for a plan or transform that is not finite.
+pub fn playfield_shadow_focus(
+    (min, max): ([f32; 2], [f32; 2]),
+    room_from_table: &Mat4,
+) -> Option<([f32; 3], [f32; 3])> {
+    let m = SHADOW_FOCUS_MARGIN_M;
+    let (lo, hi) = (
+        [min[0] - m, min[1] - m, 0.0],
+        [max[0] + m, max[1] + m, SHADOW_FOCUS_HEIGHT_M],
+    );
+    let mut out = ([f32::INFINITY; 3], [f32::NEG_INFINITY; 3]);
+    for k in 0..8 {
+        let p = transform_point(
+            room_from_table,
+            [
+                if k & 1 == 0 { lo[0] } else { hi[0] },
+                if k & 2 == 0 { lo[1] } else { hi[1] },
+                if k & 4 == 0 { lo[2] } else { hi[2] },
+            ],
+        );
+        // `f32::min` drops a NaN: reject non-finite corners explicitly.
+        if !p.iter().all(|c| c.is_finite()) {
+            return None;
+        }
+        for (a, c) in p.into_iter().enumerate() {
+            out.0[a] = out.0[a].min(c);
+            out.1[a] = out.1[a].max(c);
+        }
+    }
+    Some(out)
+}
+
 fn scene_size(quality: Option<RenderQuality>, width: u32, height: u32) -> (u32, u32) {
     match quality {
         Some(RenderQuality::Low) => (width.div_ceil(2), height.div_ceil(2)),
@@ -1172,6 +1214,11 @@ fn cabinet_draws(
                 continue;
             }
         };
+        // The key light's irradiance is what reaches the playfield through
+        // the cover glass: the glass casts no extra shadow.
+        if m.name == glass::COVER {
+            pbr.set_mesh_casts_shadow(mesh, false);
+        }
         let texture = if uv {
             mesh_textures(pbr, m, images, cache)
         } else {
@@ -1282,6 +1329,9 @@ pub struct TableRenderer {
     flippers: Vec<FlipperOutline>,
     draws: Vec<DrawItem>,
     motion: Vec<MotionBall>,
+    /// The swept bat copies of the last built frame (draw index, sample
+    /// mask; [`PartDraws::push_bats`]).
+    sample_masks: Vec<(usize, u32)>,
     displays: DisplaySet,
     score: Option<ScoreDisplayModel>,
     /// The displays on the 3D backbox (#115 KP-034; empty when not shown).
@@ -1365,6 +1415,9 @@ impl TableRenderer {
         pbr.set_msaa_samples(opts.post.aa.samples())?;
         let mut post = PostChain::new(ctx, rw, rh, format)?;
         post.set_config(opts.post);
+        if let Some(q) = quality {
+            post.set_dither(q.dither);
+        }
         let images = capped_images(&visuals.images, quality.map_or(u32::MAX, |q| q.texture_cap));
         let plan = visuals.plan_bounds();
         let room_from_table = room_from_plan(sanitize_pitch_deg(visuals.pitch_deg), plan);
@@ -1393,6 +1446,11 @@ impl TableRenderer {
                 radius: (max[1] - min[1]).max(max[0] - min[0]).max(1.5),
             }));
             pbr.set_shadow_settings(opts.shadows);
+            if let Some(q) = quality {
+                pbr.set_shadow_detail(q.shadow_detail);
+                pbr.set_coat_reflections(q.coat_reflections);
+            }
+            pbr.set_shadow_focus(playfield_shadow_focus(plan, &room_from_table));
         }
         let mut table_draws = Vec::with_capacity(visuals.meshes.len());
         let mut table_textures = Vec::with_capacity(visuals.meshes.len());
@@ -1712,6 +1770,7 @@ impl TableRenderer {
             flippers: visuals.flippers.clone(),
             draws: Vec::new(),
             motion: Vec::new(),
+            sample_masks: Vec::new(),
             displays,
             score,
             backbox_displays,
@@ -2185,15 +2244,27 @@ impl TableRenderer {
             self.pbr.set_contact_spheres(&spheres[..self.balls.len()]);
         }
         // The bats last: details, then one body per flipper (`FlipperId`
-        // order), each at its published angle and zipper offset.
+        // order), each at its published angle and zipper offset. A bat
+        // turning during the balls' motion-blur exposure is drawn once per
+        // MSAA sample along its arc (4× MSAA only).
+        let blur = self.post.config().motion_blur;
+        let shutter = if blur.enabled && self.pbr.sample_masks_supported() {
+            blur.shutter_s
+        } else {
+            0.0
+        };
+        self.sample_masks.clear();
         self.parts.push_bats(
             snap,
             &self.lamps,
             &m,
             &self.flippers,
+            shutter,
             &mut self.draws,
             &mut self.frame_textures,
+            &mut self.sample_masks,
         );
+        self.pbr.set_sample_masks(&self.sample_masks);
     }
 
     /// Brings the balls' reflection probes up to date for `snap` (REQ-VIS-004:
@@ -2387,6 +2458,15 @@ impl TableRenderer {
     /// flipper with a bat, `FlipperId` order; #108 KP-027).
     pub fn frame_draws(&self) -> &[DrawItem] {
         &self.draws
+    }
+
+    /// The swept bat copies of the last built frame, as (index into
+    /// [`frame_draws`](Self::frame_draws), MSAA sample mask): a bat turning
+    /// during the motion-blur exposure is drawn once per sample at the
+    /// angles of [`bat_sweep`](super::mechs::bat_sweep). Empty when no bat
+    /// turns, without motion blur, or without 4× MSAA.
+    pub fn frame_sample_masks(&self) -> &[(usize, u32)] {
+        &self.sample_masks
     }
 
     /// How many draws of the last built frame are textured (REQ-VIS-003,
@@ -4117,5 +4197,25 @@ mod tests {
             // edge is higher on screen than its front edge.
             assert!(project(&lines, [0.26, 1.07, 0.0]).1 < project(&lines, [0.26, 0.0, 0.0]).1);
         }
+    }
+
+    /// The playfield shadow map's box: the plan grown by the margin, from
+    /// the playfield up to the focus height, carried into the room frame;
+    /// `None` for non-finite input.
+    #[test]
+    fn playfield_shadow_focus_box() {
+        let t = pin_render::pbr::math::translation([1.0, 2.0, 0.8]);
+        let (lo, hi) = playfield_shadow_focus(([0.0, 0.0], [0.5, 1.1]), &t).unwrap();
+        let m = SHADOW_FOCUS_MARGIN_M;
+        let want_lo = [1.0 - m, 2.0 - m, 0.8];
+        let want_hi = [1.5 + m, 3.1 + m, 0.8 + SHADOW_FOCUS_HEIGHT_M];
+        for a in 0..3 {
+            assert!((lo[a] - want_lo[a]).abs() < 1e-5, "{lo:?}");
+            assert!((hi[a] - want_hi[a]).abs() < 1e-5, "{hi:?}");
+        }
+        assert!(playfield_shadow_focus(([0.0, f32::NAN], [0.5, 1.1]), &t).is_none());
+        let mut bad = t;
+        bad[3][0] = f32::INFINITY;
+        assert!(playfield_shadow_focus(([0.0, 0.0], [0.5, 1.1]), &bad).is_none());
     }
 }

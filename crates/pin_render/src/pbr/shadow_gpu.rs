@@ -6,7 +6,8 @@
 use super::math::Mat4;
 use super::renderer::DEPTH_FORMAT;
 use super::shadows::{
-    KeyLight, LightFrame, MAX_SHADOW_SPHERES, ShadowSettings, ShadowSphere, fit_light_frame,
+    KeyLight, LightFrame, MAX_BLOCKER_DISTANCE, MAX_SHADOW_SPHERES, ShadowDetail, ShadowSettings,
+    ShadowSphere, fit_focus_frame, fit_light_frame,
 };
 
 /// The depth-only shadow shader (`vs_shadow`).
@@ -16,6 +17,19 @@ pub(crate) const SHADOW_SOURCE: &str = include_str!("shaders/shadow.wgsl");
 pub(crate) const FLAG_KEY_LIGHT: u32 = 1;
 pub(crate) const FLAG_MAP: u32 = 2;
 pub(crate) const FLAG_CONTACT: u32 = 4;
+/// The focus map is bound and fitted ([`ShadowDetail::focus`]).
+pub(crate) const FLAG_FOCUS: u32 = 8;
+/// Contact-hardening filtering of the focus map ([`ShadowDetail::soft`]).
+pub(crate) const FLAG_SOFT: u32 = 16;
+/// The transmittance map is bound ([`ShadowDetail::transmissive`]).
+pub(crate) const FLAG_TRANSMIT: u32 = 32;
+/// Glossy coats reflect the contact spheres (the balls).
+pub(crate) const FLAG_REFLECT: u32 = 64;
+
+/// Format of the transmittance map: RGB the product of the transmissive
+/// faces in front of the opaque focus map, A the light-space clip depth of
+/// the farthest one (blended with `Max`).
+pub(crate) const TRANSMIT_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Rgba16Float;
 
 /// Group 0 binding 4 (`ShadowUniform` in `forward.wgsl`).
 #[repr(C)]
@@ -34,11 +48,20 @@ pub(crate) struct ShadowUniform {
     /// `FLAG_*` bits, unused, unused, sphere count.
     pub(crate) flags: [u32; 4],
     pub(crate) spheres: [[f32; 4]; MAX_SHADOW_SPHERES],
+    /// World → focus-map clip (same depth row as `light_view_proj`).
+    pub(crate) focus_view_proj: Mat4,
+    /// Focus map texel edge (metres), texel edge in uv, key light size
+    /// (`tan θ`), blocker search radius (metres).
+    pub(crate) focus: [f32; 4],
+    /// The clip-depth slab of the focus box (min, max) plus a margin of
+    /// the blocker search depth; receivers outside it (the room floor far
+    /// below the playfield) use the room map. zw unused.
+    pub(crate) focus_depth: [f32; 4],
 }
 
 /// Bytes of [`ShadowUniform`].
 pub(crate) const SHADOW_UNIFORM_BYTES: u64 = core::mem::size_of::<ShadowUniform>() as u64;
-const _: () = assert!(SHADOW_UNIFORM_BYTES == 448);
+const _: () = assert!(SHADOW_UNIFORM_BYTES == 544);
 
 const IDENTITY: Mat4 = super::math::IDENTITY;
 
@@ -55,6 +78,9 @@ impl ShadowUniform {
         map: [0.0; 4],
         flags: [0; 4],
         spheres: [[0.0; 4]; MAX_SHADOW_SPHERES],
+        focus_view_proj: IDENTITY,
+        focus: [0.0; 4],
+        focus_depth: [0.0; 4],
     };
 }
 
@@ -64,6 +90,8 @@ impl ShadowUniform {
 pub(crate) struct ShadowFrame {
     pub(crate) uniform: ShadowUniform,
     pub(crate) pass: Option<LightFrame>,
+    /// The focus map's frame when its pass runs ([`add_focus`]).
+    pub(crate) focus: Option<LightFrame>,
 }
 
 /// Builds the frame's shadow uniform (GPU-free, unit-tested).
@@ -134,7 +162,73 @@ pub(crate) fn build_frame(
     u.params[1] = settings.normal_bias;
     u.params[2] = settings.contact_strength;
     u.flags[0] = bits;
-    ShadowFrame { uniform: u, pass }
+    ShadowFrame {
+        uniform: u,
+        pass,
+        focus: None,
+    }
+}
+
+/// Turns on the balls' reflections in glossy coats ([`FLAG_REFLECT`])
+/// when `on` and the frame carries contact spheres (the main pass with
+/// contact shadows): the forward shader mirrors exactly those spheres.
+pub(crate) fn add_reflections(frame: &mut ShadowFrame, on: bool) {
+    if on && frame.uniform.flags[0] & FLAG_CONTACT != 0 {
+        frame.uniform.flags[0] |= FLAG_REFLECT;
+    }
+}
+
+/// Adds the focus map to `frame` (GPU-free, unit-tested): when the room
+/// map's pass runs, `detail.focus` is on, a focus map of `map_size` texels
+/// exists and `focus_box` fits ([`fit_focus_frame`]), sets
+/// [`FLAG_FOCUS`] (with [`FLAG_SOFT`] / [`FLAG_TRANSMIT`] as `detail`
+/// asks), the focus view-projection and its texel sizes, the light size
+/// and the blocker search radius (`light_size · MAX_BLOCKER_DISTANCE`).
+pub(crate) fn add_focus(
+    frame: &mut ShadowFrame,
+    detail: &ShadowDetail,
+    focus_box: Option<([f32; 3], [f32; 3])>,
+    map_size: u32,
+) {
+    let detail = detail.clamped();
+    let (Some(wide), Some(focus_box)) = (frame.pass.as_ref(), focus_box) else {
+        return;
+    };
+    if !detail.focus || map_size == 0 {
+        return;
+    }
+    let Some(f) = fit_focus_frame(wide, focus_box, map_size) else {
+        return;
+    };
+    let u = &mut frame.uniform;
+    u.flags[0] |= FLAG_FOCUS;
+    if detail.soft {
+        u.flags[0] |= FLAG_SOFT;
+    }
+    if detail.transmissive {
+        u.flags[0] |= FLAG_TRANSMIT;
+    }
+    u.focus_view_proj = f.view_proj;
+    u.focus = [
+        f.texel_world,
+        1.0 / map_size as f32,
+        detail.light_size,
+        detail.light_size * MAX_BLOCKER_DISTANCE,
+    ];
+    let (lo, hi) = focus_box;
+    let mut z = [f32::INFINITY, f32::NEG_INFINITY];
+    for k in 0..8 {
+        let p = [
+            if k & 1 == 0 { lo[0] } else { hi[0] },
+            if k & 2 == 0 { lo[1] } else { hi[1] },
+            if k & 4 == 0 { lo[2] } else { hi[2] },
+        ];
+        let c = f.project(p)[2];
+        z = [z[0].min(c), z[1].max(c)];
+    }
+    let pad = MAX_BLOCKER_DISTANCE / f.depth_range();
+    u.focus_depth = [z[0] - pad, z[1] + pad, 0.0, 0.0];
+    frame.focus = Some(f);
 }
 
 /// The depth-only pipelines of the two vertex layouts (24- and 48-byte
@@ -197,6 +291,85 @@ fn make_pipelines(
     }
 }
 
+/// The pipelines of the transmittance pass (two vertex strides): each
+/// transmissive face multiplies its [`sheet_transmittance`] into the
+/// colour and raises the alpha to its clip depth (`Max`), depth-tested
+/// against the opaque focus map without writing it.
+///
+/// [`sheet_transmittance`]: super::shadows::sheet_transmittance
+fn make_transmit_pipelines(
+    device: &wgpu::Device,
+    pass_layout: &wgpu::BindGroupLayout,
+    draw_layout: &wgpu::BindGroupLayout,
+) -> ShadowPipelines {
+    let module = device.create_shader_module(wgpu::ShaderModuleDescriptor {
+        label: Some("pbr shadow transmit"),
+        source: wgpu::ShaderSource::Wgsl(SHADOW_SOURCE.into()),
+    });
+    let layout = device.create_pipeline_layout(&wgpu::PipelineLayoutDescriptor {
+        label: Some("pbr shadow transmit"),
+        bind_group_layouts: &[Some(pass_layout), Some(draw_layout)],
+        immediate_size: 0,
+    });
+    const ATTRIBUTES: [wgpu::VertexAttribute; 1] = wgpu::vertex_attr_array![0 => Float32x3];
+    let make = |label: &str, stride: u64| {
+        device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
+            label: Some(label),
+            layout: Some(&layout),
+            vertex: wgpu::VertexState {
+                module: &module,
+                entry_point: Some("vs_shadow"),
+                compilation_options: Default::default(),
+                buffers: &[Some(wgpu::VertexBufferLayout {
+                    array_stride: stride,
+                    step_mode: wgpu::VertexStepMode::Vertex,
+                    attributes: &ATTRIBUTES,
+                })],
+            },
+            primitive: wgpu::PrimitiveState {
+                topology: wgpu::PrimitiveTopology::TriangleList,
+                cull_mode: None,
+                ..Default::default()
+            },
+            depth_stencil: Some(wgpu::DepthStencilState {
+                format: DEPTH_FORMAT,
+                depth_write_enabled: Some(false),
+                depth_compare: Some(wgpu::CompareFunction::Less),
+                stencil: Default::default(),
+                bias: Default::default(),
+            }),
+            multisample: Default::default(),
+            fragment: Some(wgpu::FragmentState {
+                module: &module,
+                entry_point: Some("fs_transmit"),
+                compilation_options: Default::default(),
+                targets: &[Some(wgpu::ColorTargetState {
+                    format: TRANSMIT_FORMAT,
+                    blend: Some(wgpu::BlendState {
+                        color: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::Zero,
+                            dst_factor: wgpu::BlendFactor::Src,
+                            operation: wgpu::BlendOperation::Add,
+                        },
+                        alpha: wgpu::BlendComponent {
+                            src_factor: wgpu::BlendFactor::One,
+                            dst_factor: wgpu::BlendFactor::One,
+                            operation: wgpu::BlendOperation::Max,
+                        },
+                    }),
+                    write_mask: wgpu::ColorWrites::ALL,
+                })],
+            }),
+            multiview_mask: None,
+            cache: None,
+        })
+    };
+    ShadowPipelines {
+        position_normal: make("pbr shadow transmit", 24),
+        uv_tangent: make("pbr shadow transmit uv", 48),
+    }
+}
+
 /// An allocated shadow map.
 pub(crate) struct ShadowMap {
     pub(crate) size: u32,
@@ -218,6 +391,51 @@ pub(crate) struct ShadowResources {
     pass_layout: wgpu::BindGroupLayout,
     pub(crate) pass_bind: wgpu::BindGroup,
     pub(crate) pipelines: Option<ShadowPipelines>,
+    /// Playfield detail (clamped) and the focus box it is fitted to.
+    pub(crate) detail: ShadowDetail,
+    pub(crate) focus_box: Option<([f32; 3], [f32; 3])>,
+    /// Glossy coats reflect the balls ([`add_reflections`]).
+    pub(crate) reflections: bool,
+    /// The focus map (same size as the room map) while `detail.focus`.
+    pub(crate) focus_map: Option<ShadowMap>,
+    /// The transmittance map ([`TRANSMIT_FORMAT`], same size) while
+    /// `detail.transmissive`.
+    pub(crate) transmit: Option<ShadowMap>,
+    dummy_transmit: wgpu::TextureView,
+    /// The focus passes' view-projection (group 0 binding 0 of the shadow
+    /// pipelines).
+    pub(crate) focus_buffer: wgpu::Buffer,
+    pub(crate) focus_pass_bind: wgpu::BindGroup,
+    pub(crate) transmit_pipelines: Option<ShadowPipelines>,
+}
+
+fn transmit_texture(
+    device: &wgpu::Device,
+    label: &str,
+    size: u32,
+    render: bool,
+) -> wgpu::TextureView {
+    let mut usage = wgpu::TextureUsages::TEXTURE_BINDING;
+    if render {
+        usage |= wgpu::TextureUsages::RENDER_ATTACHMENT;
+    }
+    device
+        .create_texture(&wgpu::TextureDescriptor {
+            texture_binding_view_dimension: None,
+            label: Some(label),
+            size: wgpu::Extent3d {
+                width: size,
+                height: size,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: TRANSMIT_FORMAT,
+            usage,
+            view_formats: &[],
+        })
+        .create_view(&wgpu::TextureViewDescriptor::default())
 }
 
 fn depth_texture(device: &wgpu::Device, label: &str, size: u32, render: bool) -> wgpu::TextureView {
@@ -284,6 +502,20 @@ impl ShadowResources {
                 resource: buffer.as_entire_binding(),
             }],
         });
+        let focus_buffer = device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("pbr shadow focus"),
+            size: 64,
+            usage: wgpu::BufferUsages::UNIFORM | wgpu::BufferUsages::COPY_DST,
+            mapped_at_creation: false,
+        });
+        let focus_pass_bind = device.create_bind_group(&wgpu::BindGroupDescriptor {
+            label: Some("pbr shadow focus pass"),
+            layout: &pass_layout,
+            entries: &[wgpu::BindGroupEntry {
+                binding: 0,
+                resource: focus_buffer.as_entire_binding(),
+            }],
+        });
         ShadowResources {
             settings: ShadowSettings::OFF,
             key_light: None,
@@ -299,7 +531,30 @@ impl ShadowResources {
             pass_layout,
             pass_bind,
             pipelines: None,
+            detail: ShadowDetail::OFF,
+            reflections: false,
+            focus_box: None,
+            focus_map: None,
+            transmit: None,
+            dummy_transmit: transmit_texture(device, "pbr shadow transmit dummy", 1, false),
+            focus_buffer,
+            focus_pass_bind,
+            transmit_pipelines: None,
         }
+    }
+
+    /// The view bound at group 0 binding 7: the focus map, or the 1×1
+    /// dummy depth texture.
+    pub(crate) fn bound_focus_view(&self) -> &wgpu::TextureView {
+        self.focus_map.as_ref().map_or(&self.dummy, |m| &m.view)
+    }
+
+    /// The view bound at group 0 binding 8: the transmittance map, or its
+    /// 1×1 dummy.
+    pub(crate) fn bound_transmit_view(&self) -> &wgpu::TextureView {
+        self.transmit
+            .as_ref()
+            .map_or(&self.dummy_transmit, |m| &m.view)
     }
 
     /// The view bound at group 0 binding 5: the map, or the 1×1 dummy.
@@ -311,29 +566,66 @@ impl ShadowResources {
     /// `min(map_size, max_side)` when enabled and the size changed, drops
     /// it when disabled, builds the pipelines on the first enable. Returns
     /// whether the bound view changed (group 0 must be rebuilt).
+    ///
+    /// `detail` (clamped) adds the focus map (`focus`) and the
+    /// transmittance map (`transmissive`), both of the room map's size,
+    /// and drops them when off.
     pub(crate) fn apply(
         &mut self,
         device: &wgpu::Device,
         draw_layout: &wgpu::BindGroupLayout,
         settings: ShadowSettings,
+        detail: ShadowDetail,
         max_side: u32,
     ) -> bool {
         self.settings = settings;
+        self.detail = detail.clamped();
         if !settings.enabled {
-            return self.map.take().is_some();
+            let a = self.map.take().is_some();
+            let b = self.focus_map.take().is_some();
+            let c = self.transmit.take().is_some();
+            return a || b || c;
         }
         if self.pipelines.is_none() {
             self.pipelines = Some(make_pipelines(device, &self.pass_layout, draw_layout));
         }
         let size = settings.map_size.min(prev_power_of_two(max_side.max(1)));
-        if self.map.as_ref().is_some_and(|m| m.size == size) {
-            return false;
+        let mut changed = false;
+        if !self.map.as_ref().is_some_and(|m| m.size == size) {
+            self.map = Some(ShadowMap {
+                size,
+                view: depth_texture(device, "pbr shadow map", size, true),
+            });
+            changed = true;
         }
-        self.map = Some(ShadowMap {
-            size,
-            view: depth_texture(device, "pbr shadow map", size, true),
-        });
-        true
+        if !self.detail.focus {
+            changed |= self.focus_map.take().is_some();
+        } else if !self.focus_map.as_ref().is_some_and(|m| m.size == size) {
+            self.focus_map = Some(ShadowMap {
+                size,
+                view: depth_texture(device, "pbr shadow focus map", size, true),
+            });
+            changed = true;
+        }
+        if !self.detail.transmissive {
+            changed |= self.transmit.take().is_some();
+        } else {
+            if self.transmit_pipelines.is_none() {
+                self.transmit_pipelines = Some(make_transmit_pipelines(
+                    device,
+                    &self.pass_layout,
+                    draw_layout,
+                ));
+            }
+            if !self.transmit.as_ref().is_some_and(|m| m.size == size) {
+                self.transmit = Some(ShadowMap {
+                    size,
+                    view: transmit_texture(device, "pbr shadow transmit map", size, true),
+                });
+                changed = true;
+            }
+        }
+        changed
     }
 
     /// The contact spheres currently set.
@@ -374,6 +666,58 @@ mod tests {
         }
     }
 
+    /// The playfield focus map: flags follow the detail; it is fitted only
+    /// with a room map, a box and `focus`; its depth slab holds every
+    /// corner of the box with the blocker-search margin and leaves out a
+    /// receiver far below it (the room floor keeps the room map).
+    #[test]
+    fn focus_frame_flags_and_depth_slab() {
+        let k = key();
+        let on = ShadowSettings {
+            enabled: true,
+            ..ShadowSettings::OFF
+        };
+        let room = Some(([-1.0, -1.0, -0.9], [1.0, 1.0, 0.2]));
+        let focus = ([-0.3, -0.5, 0.0], [0.3, 0.5, 0.1]);
+        let detail = ShadowDetail {
+            focus: true,
+            soft: true,
+            light_size: 0.1,
+            transmissive: true,
+        };
+        let mut f = build_frame(&on, Some(&k), &[], true, 1024, room);
+        add_focus(&mut f, &ShadowDetail::OFF, Some(focus), 1024);
+        assert!(f.focus.is_none());
+        assert_eq!(
+            f.uniform.flags[0] & (FLAG_FOCUS | FLAG_SOFT | FLAG_TRANSMIT),
+            0
+        );
+        add_focus(&mut f, &detail, None, 1024);
+        assert!(f.focus.is_none());
+        let mut off = build_frame(&ShadowSettings::OFF, Some(&k), &[], true, 0, room);
+        add_focus(&mut off, &detail, Some(focus), 1024);
+        assert!(off.focus.is_none());
+        add_focus(&mut f, &detail, Some(focus), 1024);
+        assert_eq!(
+            f.uniform.flags[0] & (FLAG_FOCUS | FLAG_SOFT | FLAG_TRANSMIT),
+            FLAG_FOCUS | FLAG_SOFT | FLAG_TRANSMIT
+        );
+        let ff = f.focus.as_ref().unwrap();
+        let [lo, hi, ..] = f.uniform.focus_depth;
+        let pad = MAX_BLOCKER_DISTANCE / ff.depth_range();
+        for p in [focus.0, focus.1, [0.3, -0.5, 0.0], [-0.3, 0.5, 0.1]] {
+            let z = ff.project(p)[2];
+            assert!(
+                z >= lo + 0.99 * pad && z <= hi - 0.99 * pad,
+                "{z} in {lo}..{hi}"
+            );
+        }
+        let floor = ff.project([0.0, 0.0, -0.8])[2];
+        assert!(floor > hi, "floor {floor} beyond {hi}");
+        assert_eq!(f.uniform.focus[2], 0.1);
+        assert_eq!(f.uniform.focus[1], 1.0 / 1024.0);
+    }
+
     /// REQ-VIS-004: everything off gives the all-zero flags the forward
     /// shader tests once (byte-identical off).
     #[test]
@@ -398,6 +742,42 @@ mod tests {
     /// REQ-VIS-004: the key light alone is an unshadowed directional
     /// light; enabled with a map adds the map; spheres add the contact
     /// term (main pass only); probe faces get the unshadowed key light.
+    /// Coat reflections need the contact spheres: the flag is set only
+    /// when asked for and the frame carries spheres (the main pass with
+    /// contact shadows), and it adds nothing else.
+    #[test]
+    fn coat_reflections_follow_the_contact_spheres() {
+        let k = key();
+        let on = ShadowSettings {
+            enabled: true,
+            ..ShadowSettings::OFF
+        };
+        let ball = ShadowSphere {
+            center: [0.0, 0.0, 0.01],
+            radius: 0.01,
+        };
+        let bounds = Some(([-0.5, -0.5, 0.0], [0.5, 0.5, 0.1]));
+        let with = build_frame(&on, Some(&k), &[ball], true, 1024, bounds);
+        assert_ne!(with.uniform.flags[0] & FLAG_CONTACT, 0);
+        let mut f = with;
+        add_reflections(&mut f, false);
+        assert_eq!(f, with);
+        add_reflections(&mut f, true);
+        assert_eq!(f.uniform.flags[0], with.uniform.flags[0] | FLAG_REFLECT);
+        f.uniform.flags[0] &= !FLAG_REFLECT;
+        assert_eq!(f, with);
+        for spheres in [&[][..], &[ball][..]] {
+            for (main, settings) in [(true, ShadowSettings::OFF), (false, on)] {
+                let mut f = build_frame(&settings, Some(&k), spheres, main, 1024, bounds);
+                add_reflections(&mut f, true);
+                assert_eq!(f.uniform.flags[0] & FLAG_REFLECT, 0);
+            }
+        }
+        let mut f = build_frame(&on, Some(&k), &[], true, 1024, bounds);
+        add_reflections(&mut f, true);
+        assert_eq!(f.uniform.flags[0] & FLAG_REFLECT, 0);
+    }
+
     #[test]
     fn req_vis_004_flags_follow_settings() {
         let k = key();

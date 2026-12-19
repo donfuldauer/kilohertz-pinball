@@ -30,6 +30,13 @@
 
 use crate::pbr::math::Mat4;
 
+pub mod soft;
+pub use soft::{
+    KEY_LIGHT_SIZE, MAX_BLOCKER_DISTANCE, MAX_LIGHT_SIZE, MAX_PENUMBRA_TEXELS, POOL_SOURCE_RADIUS,
+    ShadowDetail, TRANSMIT_BIAS, fit_focus_frame, penumbra_half_width, penumbra_texels,
+    sheet_transmittance, sphere_area_occlusion,
+};
+
 /// The shadow-map filter (REQ-VIS-004): box-weighted percentage-closer
 /// filtering with texel-sized steps, each tap a bilinear hardware
 /// comparison.
@@ -326,7 +333,7 @@ pub const POINT_SHADOW_REACH: f32 = 0.15;
 
 /// `a > b`, false when either is NaN (so a NaN input reads as "no
 /// shadow" in the point-light helpers).
-fn above(a: f32, b: f32) -> bool {
+pub(crate) fn above(a: f32, b: f32) -> bool {
     a > b
 }
 
@@ -365,25 +372,7 @@ pub fn sphere_point_occlusion(
     light: [f32; 3],
     sphere: &ShadowSphere,
 ) -> f32 {
-    let r = sphere.radius;
-    let pc = sub(sphere.center, p);
-    let pl = sub(light, p);
-    let dl = dot(pl, pl).sqrt();
-    let dc2 = dot(pc, pc);
-    if !above(dl, 1e-6) || !above(dc2, r * r) {
-        return 0.0;
-    }
-    let t = dot(pc, pl) / dl;
-    if !above(t, 0.0) || !above(dl, t) {
-        return 0.0;
-    }
-    let dc = dc2.sqrt();
-    let apart = (dc2 - t * t).max(0.0).sqrt().atan2(t);
-    let ball = (r / dc).min(1.0).asin();
-    let bulb = (POINT_SHADOW_BULB_RADIUS / dl).atan();
-    let cover = ((ball * ball) / (bulb * bulb)).min(1.0);
-    let overlap = 1.0 - smoothstep((ball - bulb).abs(), ball + bulb, apart);
-    cover * overlap * point_shadow_reach(p, n, sphere)
+    sphere_area_occlusion(p, n, light, sphere, POINT_SHADOW_BULB_RADIUS)
 }
 
 /// The balls the shader tests for point-light shadows at receiver `p`

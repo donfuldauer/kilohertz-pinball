@@ -105,49 +105,62 @@ mod tests {
     use pin_core::schema::physics::PhysicsDefaults;
     use pin_tablegen::parts::{BoundCollider, mech_visual};
 
+    /// The table manifest, the gate mech and its generated meshes.
+    fn stock(name: &str, wall: usize, height: f32) -> (TableManifest, Vec<VisualMesh>) {
+        let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tables")
+            .join(name);
+        let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
+        let table = TableManifest::from_toml_str(&read("table.toml")).unwrap();
+        let layout = pin_tablegen::layout::parse_layout(&read("layout.toml")).unwrap();
+        let gate = table
+            .mechs
+            .iter()
+            .find(|m| m.kind == MechKind::Gate)
+            .unwrap()
+            .clone();
+        assert_eq!(gate.id, format!("walls[{wall}]"));
+        let &[[a, b], [u, v]] = layout.walls[wall].points.as_slice() else {
+            panic!("{name} gate")
+        };
+        let vertices =
+            [[a, b, 0.], [u, v, 0.], [u, v, height], [a, b, height]].map(|p| p.map(|x| x * 0.001));
+        let bound = BoundCollider {
+            name: &gate.id,
+            positions: &vertices,
+            normals: &[],
+            indices: &[0, 1, 2, 0, 2, 3],
+        };
+        let meshes: Vec<_> = mech_visual(&gate, &PhysicsDefaults::builtin().mechs, &[], &[bound])
+            .unwrap()
+            .into_iter()
+            .map(|part| {
+                let mut m = Kit::new([0.; 3]).parts[STEEL].clone();
+                m.name = part.name;
+                m.positions = part.mesh.positions;
+                m.indices = part.mesh.indices;
+                m.normals = part.mesh.normals;
+                m
+            })
+            .collect();
+        (table, meshes)
+    }
+
+    const STOCK: [(&str, usize, f32); 3] = [
+        ("apex_circuit", 24, 35.),
+        ("feature_lab", 16, 35.),
+        ("generations/deep_current", 8, 36.),
+    ];
+
     #[test]
     fn open_gates_clear_the_rolling_ball_across_the_whole_span() {
-        for (name, wall, height) in [
-            ("apex_circuit", 24, 35.),
-            ("feature_lab", 16, 35.),
-            ("generations/deep_current", 8, 36.),
-        ] {
-            let dir = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
-                .join("../../tables")
-                .join(name);
-            let read = |f: &str| std::fs::read_to_string(dir.join(f)).unwrap();
-            let table = TableManifest::from_toml_str(&read("table.toml")).unwrap();
-            let layout = pin_tablegen::layout::parse_layout(&read("layout.toml")).unwrap();
+        for (name, wall, height) in STOCK {
+            let (table, mut meshes) = stock(name, wall, height);
             let gate = table
                 .mechs
                 .iter()
                 .find(|m| m.kind == MechKind::Gate)
                 .unwrap();
-            assert_eq!(gate.id, format!("walls[{wall}]"));
-            let &[[a, b], [u, v]] = layout.walls[wall].points.as_slice() else {
-                panic!("{name} gate")
-            };
-            let vertices = [[a, b, 0.], [u, v, 0.], [u, v, height], [a, b, height]]
-                .map(|p| p.map(|x| x * 0.001));
-            let bound = BoundCollider {
-                name: &gate.id,
-                positions: &vertices,
-                normals: &[],
-                indices: &[0, 1, 2, 0, 2, 3],
-            };
-            let mut meshes: Vec<_> =
-                mech_visual(gate, &PhysicsDefaults::builtin().mechs, &[], &[bound])
-                    .unwrap()
-                    .into_iter()
-                    .map(|part| {
-                        let mut m = Kit::new([0.; 3]).parts[STEEL].clone();
-                        m.name = part.name;
-                        m.positions = part.mesh.positions;
-                        m.indices = part.mesh.indices;
-                        m.normals = part.mesh.normals;
-                        m
-                    })
-                    .collect();
             let feet = meshes
                 .iter()
                 .find(|m| m.name.ends_with("#bracket"))
@@ -181,6 +194,66 @@ mod tests {
                 let [a, b, h] = p.map(|k| k * 1000.);
                 let open = z + (h - z) * cos + ((a - x) * dx + (b - y) * dy) * sin;
                 assert!(open > 30., "{name} gate at {open} mm");
+            }
+        }
+    }
+
+    /// The hung flap is drawn where the simulated flap is. The simulation
+    /// hangs a `radius` (63 mm) wire flap from a pin at the mech position
+    /// lifted by `height` (0), turning about `−(z × u)`, and publishes the
+    /// pin and the right-handed rotation by the flap angle in the gate's
+    /// slot (checked against `gate_state` in pin_sim's
+    /// `gate_flap_wiring`). Posed by such a slot at every angle from
+    /// hanging to the 100° open stop, the hung flap's lower hem stays in
+    /// the simulated flap's plane (within the 0.9 mm hem rod) at the flap's
+    /// length from the pin (the drawn 64 mm against the 63 mm wire, so
+    /// within 1.5 mm).
+    #[test]
+    fn the_hung_flap_follows_the_simulated_flap() {
+        use crate::orchestrator::view::{SlotMotion, slot_pose};
+        use pin_core::snapshot::MeshTransform;
+        let dot = |a: [f32; 3], b: [f32; 3]| a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
+        for (name, wall, height) in STOCK {
+            let (table, mut meshes) = stock(name, wall, height);
+            let i = hang(&table, &mut meshes).expect("stock gate");
+            let gate = table
+                .mechs
+                .iter()
+                .find(|m| m.kind == MechKind::Gate)
+                .unwrap();
+            assert_eq!(gate.radius, Some(63.), "{name} flap length");
+            assert_eq!(gate.height, Some(0.), "{name} pin lift");
+            let pin = gate.position.unwrap().map(|v| v * 0.001);
+            let (s, c) = gate.angle_deg.unwrap().to_radians().sin_cos();
+            let u = [c, s, 0.];
+            let axis = [s, -c, 0.];
+            let hem: Vec<[f32; 3]> = meshes[i]
+                .positions
+                .iter()
+                .copied()
+                .filter(|p| p[2] < 2.5e-3)
+                .collect();
+            assert!(hem.len() >= 8, "{name} hem");
+            for step in 0..=20 {
+                let phi = 100f32.to_radians() * step as f32 / 20.;
+                let (sh, ch) = (0.5 * phi).sin_cos();
+                let slot = MeshTransform {
+                    position_m: pin,
+                    orientation: [axis[0] * sh, axis[1] * sh, 0., ch],
+                };
+                let m = slot_pose(SlotMotion::Hinge, 0, &[slot]);
+                let along = [u[0] * phi.sin(), u[1] * phi.sin(), -phi.cos()];
+                let normal = [u[0] * phi.cos(), u[1] * phi.cos(), phi.sin()];
+                for p in &hem {
+                    let q: [f32; 3] = std::array::from_fn(|r| {
+                        (0..3).map(|k| m[k][r] * p[k]).sum::<f32>() + m[3][r]
+                    });
+                    let d = sub(q, pin);
+                    let off = dot(d, normal).abs() * 1000.;
+                    let len = dot(d, along) * 1000.;
+                    assert!(off < 1.0, "{name} {phi} rad: hem {off} mm off the flap");
+                    assert!((len - 63.).abs() < 1.5, "{name} {phi} rad: hem at {len} mm");
+                }
             }
         }
     }

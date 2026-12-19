@@ -1,7 +1,7 @@
 //! Shared render budgets for native and browser players (REQ-VIS-005).
 
 use super::{AaMode, PostConfig};
-use crate::pbr::{ShadowFilter, ShadowSettings};
+use crate::pbr::{ShadowDetail, ShadowFilter, ShadowSettings};
 
 /// A complete scene budget. Saved as `low`, `medium`, or `high`.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
@@ -24,6 +24,15 @@ pub struct QualitySettings {
     pub post: PostConfig,
     /// Directional and analytic contact shadows.
     pub shadows: ShadowSettings,
+    /// Playfield shadow detail: the focus map, contact hardening and the
+    /// tinted shadows of transmissive casters (off on Low, whose budget
+    /// has no room for the extra passes).
+    pub shadow_detail: ShadowDetail,
+    /// Glossy coats (the playfield lacquer) mirror the balls (off on Low).
+    pub coat_reflections: bool,
+    /// Dither the 8-bit output ([`PostChain::set_dither`](super::PostChain::set_dither);
+    /// off on Low).
+    pub dither: bool,
     /// Capture per-ball reflections rather than the room environment.
     pub probe_captures: bool,
     /// Longest side of material images on the GPU, in pixels.
@@ -69,6 +78,14 @@ impl RenderQuality {
                 filter,
                 ..ShadowSettings::OFF
             },
+            shadow_detail: ShadowDetail {
+                focus: self != Self::Low,
+                soft: self != Self::Low,
+                transmissive: self != Self::Low,
+                ..ShadowDetail::OFF
+            },
+            coat_reflections: self != Self::Low,
+            dither: self != Self::Low,
             probe_captures: self != Self::Low,
             texture_cap,
             display_cap,
@@ -99,6 +116,10 @@ mod tests {
         assert_eq!(medium.post.motion_blur.samples, 8);
         assert_eq!(high.post.motion_blur.samples, 16);
         assert!(medium.probe_captures && high.probe_captures);
+        // The balls mirrored in the playfield lacquer on Medium and High.
+        assert!(!low.coat_reflections && medium.coat_reflections && high.coat_reflections);
+        // The dithered 8-bit output on Medium and High.
+        assert!(!low.dither && medium.dither && high.dither);
         assert_eq!(high.post.aa, AaMode::Msaa4);
         assert_eq!(high.post.aa.samples(), 4);
         // The automatic preset on real GPUs gets the post filter (one PBR
@@ -106,6 +127,13 @@ mod tests {
         assert_eq!(medium.post.aa, AaMode::Fxaa);
         assert_eq!(medium.post.aa.samples(), 1);
         assert_eq!(low.post.aa, AaMode::Off);
+        // Playfield shadow detail on Medium and High only.
+        assert_eq!(low.shadow_detail, crate::pbr::ShadowDetail::OFF);
+        for preset in [medium, high] {
+            let d = preset.shadow_detail;
+            assert!(d.focus && d.soft && d.transmissive);
+            assert_eq!(d.clamped(), d);
+        }
         for [a, b] in [[low, medium], [medium, high]] {
             assert!(a.texture_cap < b.texture_cap && a.display_cap < b.display_cap);
             assert!(a.shadows.enabled && a.shadows.map_size < b.shadows.map_size);

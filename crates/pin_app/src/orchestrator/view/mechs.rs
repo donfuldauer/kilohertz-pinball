@@ -49,7 +49,7 @@ use pin_assets::{GltfScene, IdKind, LoadedTable};
 use pin_core::schema::physics::MechDefaults;
 use pin_core::schema::table::{MechDef, MechKind};
 use pin_core::snapshot::FrameStateSnapshot;
-use pin_core::snapshot::{BallState, MAX_BALLS, MAX_DYNAMIC_MESHES, MeshTransform};
+use pin_core::snapshot::{BallState, MAX_BALLS, MAX_DYNAMIC_MESHES, MAX_FLIPPERS, MeshTransform};
 use pin_render::backbox::{
     BackboxBall, BackboxFinish, BackboxLighting, BackboxMesh, BackboxRenderer, BackboxScene,
     BackboxView, DEFAULT_PLANE_DEPTH,
@@ -964,6 +964,54 @@ pub fn rest_height_m(mesh: &VisualMesh) -> f32 {
     if hi >= lo { hi - lo } else { 0.0 }
 }
 
+/// Copies a turning bat is drawn as: one per sample of the 4× MSAA pass.
+pub const BAT_SWEEP_COPIES: usize = 4;
+
+/// Smallest turn over the exposure (rad) drawn swept: below it the tip of
+/// a 10 cm bat moves less than 0.1 mm, and the bat is drawn once, exactly
+/// as at rest.
+pub const MIN_BAT_SWEEP_RAD: f32 = 1.0e-3;
+
+/// Largest turn drawn over one exposure (rad): the copies of a bat at its
+/// fastest (about 135 rad/s) over the 2 ms exposure of the quality
+/// presets. Four copies spread over it are under 5 mm apart at the tip of
+/// a 70 mm bat, so they blend into one streak; a longer exposure is
+/// shortened to it rather than drawn as separate ghosts.
+pub const MAX_BAT_SWEEP_RAD: f32 = 0.3;
+
+/// The angles a bat published at `angle_rad`, turning at `omega_rad_s`
+/// (the snapshot's angle and angular velocity of the same tick), is drawn
+/// at over an exposure of `shutter_s` that ends at the published pose:
+/// copy `k` at the instant `(k + ½)/BAT_SWEEP_COPIES` of the exposure back
+/// from its end, `angle − Δ·(k + ½)/4` with the turn `Δ = ω·shutter`
+/// (at most [`MAX_BAT_SWEEP_RAD`] either way), so copy 0 is nearest the
+/// published pose. Each angle is kept between rest (0) and `reach_rad`
+/// (the farthest angle the bat has been published at, the end of its
+/// travel) and the published angle, so a bat bouncing off its stop is
+/// never drawn past it. `None` (draw the bat once, at `angle_rad`) when
+/// the turn `|ω·shutter|` is below [`MIN_BAT_SWEEP_RAD`] (a bat at rest)
+/// or an input is not finite.
+pub fn bat_sweep(
+    angle_rad: f32,
+    omega_rad_s: f32,
+    shutter_s: f32,
+    reach_rad: f32,
+) -> Option<[f32; BAT_SWEEP_COPIES]> {
+    let sweep = omega_rad_s * shutter_s;
+    if !(angle_rad.is_finite() && sweep.is_finite() && reach_rad.is_finite())
+        || sweep.abs() < MIN_BAT_SWEEP_RAD
+    {
+        return None;
+    }
+    let lo = reach_rad.min(0.0).min(angle_rad);
+    let hi = reach_rad.max(0.0).max(angle_rad);
+    let sweep = sweep.clamp(-MAX_BAT_SWEEP_RAD, MAX_BAT_SWEEP_RAD);
+    Some(core::array::from_fn(|k| {
+        let t = (k as f32 + 0.5) / BAT_SWEEP_COPIES as f32;
+        (angle_rad - sweep * t).clamp(lo, hi)
+    }))
+}
+
 /// The table-frame pose of a bat node of flipper `f` authored at rest (in
 /// world space, zipper not slid): a rotation by `angle_rad` (the published
 /// angle from rest, `FlipperState::angle_rad`, counter-clockwise about the
@@ -1223,6 +1271,10 @@ pub(super) struct PartDraws {
     pub tracker: HoleTracker,
     /// Where each ball is drawn this frame (`None`: hidden).
     pub ball_at: [Option<[f32; 3]>; MAX_BALLS],
+    /// The farthest published angle of each flipper so far (rad, signed),
+    /// the end of its travel once it has made one stroke: a swept bat is
+    /// never drawn past it ([`bat_sweep`]).
+    pub bat_reach: [f32; MAX_FLIPPERS],
 }
 
 impl PartDraws {
@@ -1285,34 +1337,82 @@ impl PartDraws {
     }
 
     /// Appends the bat draws of `snap` (details, then the bodies last, one
-    /// per flipper in `FlipperId` order).
+    /// per flipper in `FlipperId` order). With `shutter_s` > 0, a bat
+    /// turning during that exposure is drawn as [`BAT_SWEEP_COPIES`] copies
+    /// at the angles of [`bat_sweep`], copy `k` on MSAA sample `k`: each
+    /// pushes `(draw index, 1 << k)` to `masks`. A bat at rest (or turning
+    /// by less than [`MIN_BAT_SWEEP_RAD`]) is drawn once, as without the
+    /// shutter.
+    #[allow(clippy::too_many_arguments)]
     pub fn push_bats(
-        &self,
+        &mut self,
         snap: &FrameStateSnapshot,
         lamps: &LampLighting,
         room_from_table: &Mat4,
         flippers: &[FlipperOutline],
+        shutter_s: f32,
         draws: &mut Vec<DrawItem>,
         textures: &mut Vec<Option<MaterialTexturesId>>,
+        masks: &mut Vec<(usize, u32)>,
     ) {
-        Self::push(
-            &self.bat_details,
-            snap,
-            lamps,
-            room_from_table,
-            flippers,
-            draws,
-            textures,
-        );
-        Self::push(
-            &self.bat_bodies,
-            snap,
-            lamps,
-            room_from_table,
-            flippers,
-            draws,
-            textures,
-        );
+        for st in snap.flippers() {
+            if let Some(r) = self.bat_reach.get_mut(usize::from(st.id.0))
+                && st.angle_rad.is_finite()
+                && st.angle_rad.abs() > r.abs()
+            {
+                *r = st.angle_rad;
+            }
+        }
+        for list in [&self.bat_details, &self.bat_bodies] {
+            for p in list {
+                let PartMotion::Flipper { flipper, .. } = p.motion else {
+                    continue;
+                };
+                let (Some(f), Some(st)) = (
+                    flippers.get(flipper),
+                    snap.flippers()
+                        .iter()
+                        .find(|s| usize::from(s.id.0) == flipper),
+                ) else {
+                    Self::push(
+                        core::slice::from_ref(p),
+                        snap,
+                        lamps,
+                        room_from_table,
+                        flippers,
+                        draws,
+                        textures,
+                    );
+                    continue;
+                };
+                let reach = self.bat_reach.get(flipper).copied().unwrap_or(0.0);
+                let Some(angles) =
+                    bat_sweep(st.angle_rad, st.angular_velocity_rad_s, shutter_s, reach)
+                else {
+                    Self::push(
+                        core::slice::from_ref(p),
+                        snap,
+                        lamps,
+                        room_from_table,
+                        flippers,
+                        draws,
+                        textures,
+                    );
+                    continue;
+                };
+                let mut d = p.draw;
+                if let Some(lamp) = p.lamp {
+                    lamps.illuminate(lamp, snap.gi, &mut d);
+                }
+                for (k, a) in angles.into_iter().enumerate() {
+                    let pose = bat_pose(f, a, st.zipper_offset_m);
+                    d.model = mul(room_from_table, &mul(&pose, &p.table_model));
+                    masks.push((draws.len(), 1 << k));
+                    draws.push(d);
+                    textures.push(p.texture);
+                }
+            }
+        }
     }
 
     fn push(
@@ -1481,6 +1581,89 @@ mod tests {
         let u = unit3(axis).unwrap();
         let (s, c) = (0.5 * a).sin_cos();
         [u[0] * s, u[1] * s, u[2] * s, c]
+    }
+
+    /// A bat at rest, or turning by less than the threshold over the
+    /// exposure, is drawn once; so is one with no shutter or a non-finite
+    /// input.
+    #[test]
+    fn a_resting_bat_is_not_swept() {
+        assert_eq!(bat_sweep(0.0, 0.0, 0.002, 0.9), None);
+        assert_eq!(bat_sweep(0.9, 0.0, 0.002, 0.9), None);
+        assert_eq!(bat_sweep(0.4, 0.49, 0.002, 0.9), None);
+        assert_eq!(bat_sweep(0.4, 100.0, 0.0, 0.9), None);
+        assert_eq!(bat_sweep(f32::NAN, 100.0, 0.002, 0.9), None);
+        assert_eq!(bat_sweep(0.4, f32::INFINITY, 0.002, 0.9), None);
+        assert_eq!(bat_sweep(0.4, 100.0, 0.002, f32::NAN), None);
+        assert!(bat_sweep(0.4, 0.5, 0.002, 0.9).is_some());
+    }
+
+    /// A rising bat (ω = 100 rad/s, 2 ms exposure, Δ = 0.2 rad) is drawn at
+    /// the instants (k + ½)/4 of the exposure back from the published
+    /// angle: 0.475, 0.425, 0.375, 0.325 rad; a falling bat mirrors it.
+    #[test]
+    fn a_turning_bat_is_drawn_along_its_arc() {
+        let a = bat_sweep(0.5, 100.0, 0.002, 0.9).unwrap();
+        for (k, want) in [0.475f32, 0.425, 0.375, 0.325].into_iter().enumerate() {
+            assert!((a[k] - want).abs() < 1e-6, "{a:?}");
+        }
+        let b = bat_sweep(0.5, -100.0, 0.002, 0.9).unwrap();
+        for (k, want) in [0.525f32, 0.575, 0.625, 0.675].into_iter().enumerate() {
+            assert!((b[k] - want).abs() < 1e-6, "{b:?}");
+        }
+    }
+
+    /// A long exposure is shortened to the largest drawn turn.
+    #[test]
+    fn a_long_exposure_is_shortened() {
+        let a = bat_sweep(0.8, 135.0, 1.0 / 60.0, 0.9).unwrap();
+        let spread = a[0] - a[3];
+        assert!((spread - 0.75 * MAX_BAT_SWEEP_RAD).abs() < 1e-6, "{a:?}");
+    }
+
+    /// The copies never leave the travel: a bat just off rest is not drawn
+    /// below rest, a bat bouncing back off its stop is not drawn past the
+    /// stop (the farthest angle published), and a right-hand bat (negative
+    /// angles) mirrors both.
+    #[test]
+    fn swept_copies_stay_within_the_travel() {
+        let a = bat_sweep(0.05, 100.0, 0.002, 0.0).unwrap();
+        assert!(a.iter().all(|&x| (0.0..=0.05).contains(&x)), "{a:?}");
+        assert_eq!(a[3], 0.0);
+        let b = bat_sweep(0.86, -20.0, 0.002, 0.873).unwrap();
+        assert!(b.iter().all(|&x| (0.86..=0.873).contains(&x)), "{b:?}");
+        let c = bat_sweep(-0.86, 20.0, 0.002, -0.873).unwrap();
+        assert!(c.iter().all(|&x| (-0.873..=-0.86).contains(&x)), "{c:?}");
+        let d = bat_sweep(-0.05, -100.0, 0.002, 0.0).unwrap();
+        assert!(d.iter().all(|&x| (-0.05..=0.0).contains(&x)), "{d:?}");
+    }
+
+    proptest! {
+        /// Every copy lies between the published angle and where the bat
+        /// was `ω·shutter` earlier, within the travel, in order from the
+        /// published pose back.
+        #[test]
+        fn swept_copies_are_ordered_along_the_arc(
+            angle in -1.2f32..1.2,
+            omega in -200.0f32..200.0,
+            reach in -1.2f32..1.2,
+        ) {
+            let shutter = 0.002;
+            if let Some(a) = bat_sweep(angle, omega, shutter, reach) {
+                let lo = reach.min(0.0).min(angle);
+                let hi = reach.max(0.0).max(angle);
+                let back = angle - (omega * shutter).clamp(-MAX_BAT_SWEEP_RAD, MAX_BAT_SWEEP_RAD);
+                for w in a.windows(2) {
+                    prop_assert!((w[1] - w[0]) * omega <= 1e-6);
+                }
+                for &x in &a {
+                    prop_assert!(x >= lo && x <= hi);
+                    prop_assert!(x >= angle.min(back) - 1e-6 && x <= angle.max(back) + 1e-6);
+                }
+            } else {
+                prop_assert!((omega * shutter).abs() < MIN_BAT_SWEEP_RAD);
+            }
+        }
     }
 
     fn outline(base: [f32; 3], normal: [f32; 3], rest: f32) -> FlipperOutline {
