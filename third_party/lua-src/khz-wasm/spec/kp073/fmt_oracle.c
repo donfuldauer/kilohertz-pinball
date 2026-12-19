@@ -1,4 +1,4 @@
-/* KP-073 (#167), REQ-WEB-005: the C library's printf as a format oracle.
+/* KP-073 (#167): the C library's printf as a format oracle.
  * Reads lines "<format>\t<16 hex digits: the double's bits>" from stdin and
  * writes "<format>\t<bits>\t<snprintf(format, x)>" for each. Used natively
  * (glibc) to generate spec_fixtures/kp073/format_a_expected.txt and to check

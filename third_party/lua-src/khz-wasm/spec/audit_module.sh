@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KP-072 (#166) module audit, REQ-WEB-011: builds the scratch audit module
+# KP-072 (#166) module audit: builds the scratch audit module
 # (build_module.sh: pin_script --no-default-features --features lua for
 # wasm32-unknown-unknown, release, +simd128, 4 MiB stack), then checks it with
 # audit_wasm.rs (wasmparser 0.261.0): every import listed, 0 from `env`, 0 from
@@ -66,7 +66,7 @@ fi
 echo "== module: $W"
 echo "sha256: $(sha256sum "$W" | cut -d' ' -f1)"
 echo "size: $(stat -c %s "$W") bytes"
-echo "== audit (REQ-WEB-011)"
+echo "== audit"
 # The scratch crate uses no wasm-bindgen and no extern block, so it adds no
 # import of its own: no --allow-import is passed and every import is a
 # violation.

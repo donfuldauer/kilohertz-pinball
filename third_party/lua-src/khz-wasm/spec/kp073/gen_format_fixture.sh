@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KP-073 (#167), REQ-WEB-005, D10 KHZ 30: regenerates
+# KP-073 (#167), KHZ 30: regenerates
 # crates/pin_script/tests/spec_fixtures/kp073/format_a_expected.txt, the
 # expected '%a'-family strings of spec_kp073_numbers.rs (brief req 3b), from
 # glibc's snprintf (fmt_oracle.c built natively with gcc on x86_64-linux).

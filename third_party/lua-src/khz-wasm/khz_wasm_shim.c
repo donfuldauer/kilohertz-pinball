@@ -3,7 +3,7 @@
  * What it is for: the browser build of the engine module links the vendored
  * Lua (with its KHZ patches) compiled against a wasi-libc sysroot, but the
  * module must import nothing from the host except its own wasm-bindgen glue
- * (REQ-WEB-011: no env.*, no wasi_*). This file closes the gaps:
+ * (no env.*, no wasi_*). This file closes the gaps:
  *
  * - liolib.c, loslib.c, loadlib.c and ldblib.c are not compiled for this
  *   target (src/lib.rs): the sandbox never opens io, os, package or debug,

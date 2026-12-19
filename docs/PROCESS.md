@@ -15,13 +15,6 @@ and process decisions; they point to no document, and this file holds the full t
 process rule. Where older text (`contracts/CHANGE_REQUESTS.md`, code comments, git history) says
 *wave* or *subphase gate*, this process says *phase* and *unit gate*.
 
-**Transition note.** `docs/SPEC.md`, `docs/HUMAN_QUEUE.md`, `docs/HUMAN_ACCEPTANCE.md`,
-`docs/DECISIONS.md` and `docs/RUN_LOG.md` are being removed from the repository (tracking issue
-#545); git history keeps them, none of them is a source of truth, and no agent reads or writes
-them. The latest reviewed head recorded in `docs/RUN_LOG.md` is `00f0434` (the `11-contracts`
-gate, review PR #269): it is the base of the next gate review (P6 "Review PR" step 1) until a gate
-review PR closed under this process names a newer reviewed head.
-
 ---
 
 ## P1. Sources of truth
@@ -646,8 +639,8 @@ the previous gate review. Git tags are not used (D39), so the reviewed commit is
    reviewed head of that gate's review: the commit CodeRabbit's approving review covered on its
    review PR (`commit.oid` of that review, which is the review PR's `headRefOid` at approval), or,
    for a split review, the gate-head SHA its area PRs record as built-from. If no review PR closed
-   under this rule names one, the base is `00f0434` (the `11-contracts` gate, review PR #269; the
-   "Transition note" above). Push a branch `review-base/<gate>` at that commit.
+   under this rule names one, the base is `00f0434` (the `11-contracts` gate, review PR #269, the
+   latest gate reviewed before this process). Push a branch `review-base/<gate>` at that commit.
 2. **Open.** Once the gate issue's own PR passes its verifier, open a second PR with the gate
    issue's branch as head and `review-base/<gate>` as base, titled
    `Gate review: <phase or milestone> (do not merge)`, whose body links the gate issue's PR, lists

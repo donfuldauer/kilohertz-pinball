@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# KP-073 (#167), REQ-WEB-005, D9: validates the NATIVE dumps of
+# KP-073 (#167): validates the NATIVE dumps of
 # spec_kp073_dumps.rs against independent oracles before their digests are
 # trusted as the golden (spec_fixtures/kp073/dump_digests.txt):
 #   - format dump: Python '%'-formatting (decimal conversions, tostring) and

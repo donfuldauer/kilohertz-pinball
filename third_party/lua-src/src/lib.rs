@@ -199,7 +199,7 @@ impl Build {
                 libs.push("setjmp".to_string());
             }
             _ if target == "wasm32-unknown-unknown" => {
-                // KHZ 29 (web, D10, REQ-WEB-005, REQ-WEB-011): the browser build.
+                // KHZ 29 (web): the browser build.
                 // Compiled against a wasi-libc sysroot (`KHZ_WASI_SYSROOT`, wasi-sdk's
                 // share/wasi-sysroot) with a clang whose WebAssembly backend lowers
                 // setjmp/longjmp to Wasm exception handling (LLVM >= 19: the
@@ -376,7 +376,7 @@ impl<T, E: Error> ErrorContext<T> for Result<T, E> {
 const WASM_EXCLUDED_SOURCES: &[&str] = &["liolib.c", "loslib.c", "loadlib.c", "ldblib.c"];
 
 /// KHZ 29: the `-wasm-use-legacy-eh` value for `KHZ_WASM_LEGACY_EH` (`None` when
-/// unset). Unset means `true` (legacy Wasm EH, REQ-WEB-011); only exactly `true` or
+/// unset). Unset means `true` (legacy Wasm EH); only exactly `true` or
 /// `false` is accepted, so a typo never silently selects the other EH encoding.
 fn legacy_eh_value(value: Option<&str>) -> Result<&'static str, String> {
     match value {
@@ -547,7 +547,7 @@ mod tests {
             .collect()
     }
 
-    /// D9, REQ-WEB-005 (sorted source list): the compiled file list is sorted and
+    /// Sorted source list: the compiled file list is sorted and
     /// the same whatever order the directory's files were written in (the file
     /// system's listing order must not reach the archive or the module bytes).
     #[test]
@@ -583,7 +583,7 @@ mod tests {
         assert_eq!(lists[0], lists[2]);
     }
 
-    /// REQ-WEB-011, D9: the wasm32 exclude list leaves out exactly liolib.c,
+    /// The wasm32 exclude list leaves out exactly liolib.c,
     /// loslib.c, loadlib.c and ldblib.c (the rest stays sorted); an empty list, as
     /// on every native target, compiles them all.
     #[test]
@@ -615,7 +615,7 @@ mod tests {
         assert!(sorted_sources(&d.0.join("missing"), "c", &[]).is_err());
     }
 
-    /// REQ-WEB-011: `KHZ_WASM_LEGACY_EH` unset selects legacy Wasm EH; exactly
+    /// `KHZ_WASM_LEGACY_EH` unset selects legacy Wasm EH; exactly
     /// "true" or "false" is accepted and anything else is an error.
     #[test]
     fn legacy_eh_parsing() {

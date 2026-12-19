@@ -1,4 +1,4 @@
-//! KP-072 (#166) module audit, REQ-WEB-011 (SPEC §4 Phase 9): "The engine
+//! KP-072 (#166) module audit of the engine requirement: "The engine
 //! module imports only from its wasm-bindgen glue (no env.*, no wasi_*), uses
 //! legacy Wasm EH only, has no relaxed-SIMD opcode and validates with the
 //! pinned feature list."

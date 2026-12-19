@@ -1,14 +1,14 @@
 # Pinned dependency versions — produced by Subphase 0.1 (dependency spikes).
 #
 # Every entry in [crates] is a version that built and passed its spike in
-# spikes/ (see docs/DECISIONS.md "0.1 — Dependency spike results").
+# spikes/ (see the 0.1 dependency spike issue).
 # Subphase 1.1 copies these into the root [workspace.dependencies] unchanged.
 # spikes/dep_smoke/tests/versions.rs asserts this file agrees with
 # spikes/Cargo.toml and spikes/Cargo.lock.
 
 [toolchain]
 # Minimum toolchain: wasmtime 50 declares rust-version 1.97. CI uses
-# dtolnay/rust-toolchain@<this exact version> (pinned; see DECISIONS.md "Orchestrator — 1.2 review B1").
+# dtolnay/rust-toolchain@<this exact version> (pinned).
 rust = "1.97.0"
 edition = "2024"
 
@@ -45,7 +45,7 @@ egui = "=0.37.0"
 egui-wgpu = "=0.37.0"        # #265: local wgpu 31 adaptation (third_party/egui-wgpu)
 libm = "=0.2.16"
 
-# Web engine (#164 KP-070; DECISIONS.md "#164 KP-070 — Web dependency pins").
+# Web engine (#164 KP-070: web dependency pins).
 wasmi = "=2.0.3"             # the web Wasm backend (D10); default features off, see [features]
 wasmparser = "=0.261.0"      # the pre-compile scan; the version wasmtime 50.0.1 resolves
 wasm-encoder = "=0.261.0"    # same wasm-tools release as wasmparser
@@ -96,5 +96,5 @@ Linux present-mode probing needs an X server: tests run under xvfb-run.
 """
 web_tools = """
 Browser build tool pins (wasi-sdk, binaryen, wasm-bindgen-cli, wasm-tools, node) live in
-scripts/web/tools.lock, keyed by build platform (#178 KP-084, D43, REQ-WEB-026).
+scripts/web/tools.lock, keyed by build platform (#178 KP-084).
 """

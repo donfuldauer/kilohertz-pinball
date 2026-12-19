@@ -1276,6 +1276,35 @@ jobs:
             echo "::notice title=dof-bridge coverage::$f line-rate $rate"
           done
 
+  # Process guard: the specification and record documents are gone from the repository (tracking
+  # issue #545). Fails if any of the five deleted files exists again or any tracked file cites
+  # one (scripts/citation_check.py). No `changes` dependency and no path filter: it runs on every
+  # pull request, documentation-only ones included, because documents are exactly what it checks.
+  citation-guard:
+    name: citation-guard
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Deleted documents must stay deleted
+        shell: bash
+        run: |
+          set -euo pipefail
+          bad=0
+          for f in docs/SPEC.md docs/HUMAN_QUEUE.md docs/HUMAN_ACCEPTANCE.md docs/DECISIONS.md docs/RUN_LOG.md; do
+            if [ -e "$f" ]; then
+              echo "::error file=$f::$f was removed from the repository and must not reappear"
+              bad=1
+            fi
+          done
+          exit "$bad"
+
+      - name: No citations of the deleted documents
+        run: python3 -I scripts/citation_check.py
+
   # The single required status check for the `main` ruleset (step 5). A matrix job
   # skipped by its job-level `if` is reported under its unexpanded name
   # (`gpu-tests (${{ matrix.target }}, ...)`), so requiring the real names would stay pending on
@@ -1296,6 +1325,7 @@ jobs:
       - gpu-tests
       - dof-bridge
       - web-audio-browser
+      - citation-guard
     if: always()
     runs-on: ubuntu-latest
     timeout-minutes: 5

@@ -125,26 +125,12 @@ class CitationCheckTest(unittest.TestCase):
         self.assertNotIn("a.md:1:", out)
         self.assertIn("2 citation(s)", err)
 
-    def test_transition_note_is_the_only_allowed_part_of_process_md(self):
-        process = (
-            "# Process\n\n"
-            "**Transition note.** `docs/SPEC.md` and `docs/RUN_LOG.md` are being removed\n"
-            "(tracking issue), REQ-ABC-001 included.\n\n"
-            "Later text cites docs/DECISIONS.md again.\n"
-        )
-        r = self.repo({"docs/PROCESS.md": process})
-        code, out, _ = r.run("--list")
-        self.assertEqual(code, 1, out)
-        self.assertIn("docs/PROCESS.md:6: Later text", out)
-        allowed = [l for l in out.splitlines() if "allowed (Transition note" in l]
-        self.assertEqual(len(allowed), 2, out)
-
-    def test_allow_listed_file_line_and_pending_path(self):
+    def test_allow_listed_file_line_and_data_path(self):
         r = self.repo(
             {
                 "tests/spec_ci/tests/spec_spikes_yml.rs": '"docs/DECISIONS.md",\n',
                 "crates/pin_web/tests/browser/floors.test.mjs": "test('REQ-WEB-014 floors', () => {});\n",
-                "third_party/lua-src/src/lib.rs": "// REQ-WEB-011\n",
+                "physics_defaults.toml": "# PLAN.md Appendix C\n",
                 "tables/apex_circuit/table.toml": "# REQ-TBL-002\n",
                 "scripts/other.py": "# REQ-WEB-011\n",
             }
@@ -155,8 +141,20 @@ class CitationCheckTest(unittest.TestCase):
         code, out, _ = r.run("--list")
         self.assertIn("allowed (asserts the spikes workflow filters", out)
         self.assertIn("allowed (node test title with a requirement id)", out)
-        self.assertIn("allowed (pending, outside the owned paths", out)
+        self.assertIn("allowed (embedded (include_str!) and hashed", out)
         self.assertIn("allowed (table source copied verbatim", out)
+
+    def test_vendored_files_and_the_transition_note_are_no_longer_exempt(self):
+        r = self.repo(
+            {
+                "third_party/lua-src/src/lib.rs": "// REQ-WEB-011\n",
+                "docs/PROCESS.md": "**Transition note.** docs/SPEC.md is being removed.\n",
+            }
+        )
+        code, out, _ = r.run()
+        self.assertEqual(code, 1, out)
+        self.assertIn("third_party/lua-src/src/lib.rs:1:", out)
+        self.assertIn("docs/PROCESS.md:1:", out)
 
     def test_a_node_test_title_pattern_does_not_exempt_other_lines(self):
         r = self.repo(

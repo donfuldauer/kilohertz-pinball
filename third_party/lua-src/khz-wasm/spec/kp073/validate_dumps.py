@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""KP-073 (#167), REQ-WEB-005, D9, KHZ 30/36: validates the NATIVE format and
+"""KP-073 (#167), KHZ 30/36: validates the NATIVE format and
 parse dumps of spec_kp073_dumps.rs against independent oracles, line by line.
 
 usage: python3 -I validate_dumps.py <dump dir> <fmt_oracle output>

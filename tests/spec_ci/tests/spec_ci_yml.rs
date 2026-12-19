@@ -1243,7 +1243,7 @@ fn cargo_commands_in_ci_exist_in_the_brief() {
 }
 
 /// The Linux/PR-set job ids that `pr-checks` aggregates.
-const PR_SET: [&str; 9] = [
+const PR_SET: [&str; 10] = [
     "changes",
     "fmt",
     "clippy",
@@ -1253,6 +1253,7 @@ const PR_SET: [&str; 9] = [
     "gpu-tests",
     "dof-bridge",
     "web-audio-browser",
+    "citation-guard",
 ];
 
 #[test]
@@ -1335,14 +1336,14 @@ fn pr_checks_script_requires_changes_to_succeed() {
 }
 
 /// Run the extracted script with a NEEDS fixture; the exit code.
-fn run_pr_checks(results: [(&str, &str); 9]) -> Option<i32> {
+fn run_pr_checks(results: [(&str, &str); 10]) -> Option<i32> {
     run_pr_checks_with_trace(
         results,
         r#"{"trace1":"valid","trace2":"absent","trace3":"absent"}"#,
     )
 }
 
-fn run_pr_checks_with_trace(results: [(&str, &str); 9], traces: &str) -> Option<i32> {
+fn run_pr_checks_with_trace(results: [(&str, &str); 10], traces: &str) -> Option<i32> {
     let body: Vec<String> = results
         .iter()
         .map(|&(k, v)| {
@@ -1365,8 +1366,8 @@ fn run_pr_checks_with_trace(results: [(&str, &str); 9], traces: &str) -> Option<
         .code()
 }
 
-fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str); 9] {
-    let mut out = [("", ""); 9];
+fn fixture(over: &[(&str, &str)], default: &str) -> [(&'static str, &'static str); 10] {
+    let mut out = [("", ""); 10];
     for (i, id) in PR_SET.iter().enumerate() {
         let r = over
             .iter()
@@ -1428,6 +1429,15 @@ fn pr_checks_script_exit_codes() {
     assert_ne!(
         run_pr_checks(fixture(&[("replay-hash-aarch64", "cancelled")], "success")),
         Some(0)
+    );
+    // citation-guard (#551): failed or cancelled fails; it is never skipped by `changes`.
+    assert_eq!(
+        run_pr_checks(fixture(&[("citation-guard", "failure")], "success")),
+        Some(1)
+    );
+    assert_eq!(
+        run_pr_checks(fixture(&[("citation-guard", "cancelled")], "success")),
+        Some(1)
     );
     // web-audio-browser (#252): skipped passes, failed or cancelled fails.
     assert_eq!(
@@ -1842,6 +1852,7 @@ fn kp059_adds_no_job_and_leaves_pr_checks_needs_unchanged() {
         "coverage",
         "dof-bridge",
         "web-audio-browser",
+        "citation-guard",
         "pr-checks",
     ]
     .iter()
@@ -2269,4 +2280,87 @@ fn gpu_tests_has_line_tables_debug_and_disk_reports() {
             "the {name}-tests report needs df -h / and du -sh target:\n{step}"
         );
     }
+}
+
+/// #551 (KP-253): the `citation-guard` job exists, checks the five deleted file names, runs the
+/// citation script, needs nothing and carries no `if:` (so the `changes` filter cannot skip it, and
+/// documentation-only pull requests run it), reads the repository only, and `pr-checks` needs it.
+#[test]
+fn citation_guard_job_checks_files_runs_script_and_gates_pr_checks() {
+    let j = job("citation-guard");
+    let script = j.script();
+    for f in [
+        "docs/SPEC.md",
+        "docs/HUMAN_QUEUE.md",
+        "docs/HUMAN_ACCEPTANCE.md",
+        "docs/DECISIONS.md",
+        "docs/RUN_LOG.md",
+    ] {
+        assert!(
+            script.contains(f),
+            "citation-guard does not check {f}:\n{script}"
+        );
+    }
+    assert!(
+        j.run_scripts()
+            .iter()
+            .any(|s| s.trim() == "python3 -I scripts/citation_check.py"),
+        "citation-guard must run `python3 -I scripts/citation_check.py`"
+    );
+    assert!(
+        j.needs().is_empty(),
+        "citation-guard must not need `changes`"
+    );
+    assert_eq!(
+        j.condition(),
+        None,
+        "citation-guard must not be conditional"
+    );
+    let text = job_text("citation-guard");
+    assert!(
+        text.contains("permissions:\n      contents: read"),
+        "citation-guard needs `permissions: contents: read`"
+    );
+    assert!(
+        job("pr-checks")
+            .needs()
+            .contains(&"citation-guard".to_owned())
+    );
+}
+
+/// #551 (KP-253): the file check of `citation-guard` fails when a deleted document exists and
+/// passes when none does, run for real in a scratch directory.
+#[test]
+fn citation_guard_file_check_fails_when_a_deleted_document_reappears() {
+    let step = job("citation-guard")
+        .raw_run_scripts()
+        .into_iter()
+        .find(|s| s.contains("docs/SPEC.md"))
+        .expect("file check step");
+    let dir = std::env::temp_dir().join(format!("kp551_guard_{}", std::process::id()));
+    std::fs::create_dir_all(dir.join("docs")).unwrap();
+    let run = || {
+        std::process::Command::new("bash")
+            .arg("-c")
+            .arg(&step)
+            .current_dir(&dir)
+            .output()
+            .expect("bash")
+            .status
+            .code()
+    };
+    assert_eq!(run(), Some(0), "clean tree must pass");
+    for f in [
+        "SPEC",
+        "HUMAN_QUEUE",
+        "HUMAN_ACCEPTANCE",
+        "DECISIONS",
+        "RUN_LOG",
+    ] {
+        let p = dir.join("docs").join(format!("{f}.md"));
+        std::fs::write(&p, "x").unwrap();
+        assert_eq!(run(), Some(1), "docs/{f}.md present must fail");
+        std::fs::remove_file(&p).unwrap();
+    }
+    std::fs::remove_dir_all(&dir).unwrap();
 }

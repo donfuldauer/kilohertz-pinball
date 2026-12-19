@@ -5,7 +5,7 @@ Usage:
     python3 -I scripts/citation_check.py [--list] [--root DIR]
 
 The repository holds no specification, decision log, run log, human queue or acceptance sheet
-(docs/PROCESS.md, "Transition note"). Comments, docs and scripts must not cite them. This script
+(docs/PROCESS.md). Comments, docs and scripts must not cite them. This script
 scans every file `git ls-files` lists under the root (the repository root by default) and flags:
 
 * the file names `docs/SPEC.md`, `SPEC.md`, `PLAN.md`, `HUMAN_QUEUE.md`, `HUMAN_ACCEPTANCE.md`,
@@ -21,15 +21,16 @@ reason each is exempt, so a reviewer can see what the allow-list covers.
 Allow-list (kept small; every entry names its reason):
 
 * this script and its test (they spell the patterns);
-* the Transition note of docs/PROCESS.md (one paragraph; the process rewrite removes it);
 * files that name a removed file on purpose or hold data that a test asserts byte for byte:
   the spikes workflow-filter test (it asserts the removed files stay out of the path filters), the
   spike log-split test data, and the data fixtures listed in `ALLOW_FILES`;
 * bundled, embedded and pinned data files (`ALLOW_DATA_PATHS`): a comment edit moves a digest;
+* the guard's own list of the five deleted files (the `citation-guard` job and its spec_ci test);
 * single lines whose text a test asserts (`ALLOW_LINES`): test titles that embed a requirement id
-  (renaming them would change test ids and filters), and strings another test compares;
-* `PENDING_OUTSIDE_OWNED_PATHS`: vendored and pinned files outside the paths the removal unit
-  owned. The follow-up that cleans them empties this list; nothing else may be added to it.
+  (renaming them would change test ids and filters), and strings another test compares.
+
+The CI job `citation-guard` (.github/workflows/ci.yml) runs this script on every pull request and
+also fails when any of the five deleted files exists again.
 """
 
 from __future__ import annotations
@@ -86,6 +87,7 @@ for _name in (
 ALLOW_DATA_PATHS = [
     (r"^tables/[^/]+/[^/]+\.(?:toml|lua)$", "table source copied verbatim into the bundles the digest tests pin"),
     (r"^crates/pin_core/data/[^/]+\.toml$", "embedded data file (include_str!)"),
+    (r"^physics_defaults\.toml$", "embedded (include_str!) and hashed into the web bundle stamp and the table bundle digests"),
     (r"^crates/pin_input/profiles/[^/]+\.toml$", "embedded input profile (include_str!)"),
     (r"^scripts/web/engines/adv/[^/]+\.(?:wat|lua)$", "engine test input whose digests the per-tick budget cases pin"),
     (r"^scripts/web/(?:engines/engines|tools)\.lock$", "pin files read by the web scripts and used as cache keys"),
@@ -100,60 +102,34 @@ ALLOW_LINES = [
     (r"^crates/pin_tablegen/src/parts/validate\.rs$", r"REQ-VIS-006 requires", "message that tests.rs asserts contains the id"),
     (r"^crates/pin_tablegen/src/parts/tests\.rs$", r'contains\("REQ-VIS-006"\)', "asserts the validator message above"),
     (r"^crates/pin_web_audio/tests/spec_kp086/page/index\.html$", r"REQ-WEB-022", "browser test page title"),
+    (r"^\.github/workflows/ci\.yml$", r"^\s*for f in docs/SPEC\.md ", "the citation-guard job's list of the deleted files"),
+    (r"^tests/spec_ci/tests/spec_ci_yml\.rs$", r'^\s*"docs/(?:SPEC|HUMAN_QUEUE|HUMAN_ACCEPTANCE|DECISIONS|RUN_LOG)\.md",$', "the citation-guard test's list of the deleted files"),
+    (r"^tests/spec_ci/tests/spec_ci_yml\.rs$", r'contains\("docs/SPEC\.md"\)', "the citation-guard test finds the file-check step"),
+    (r"^third_party/lua-src/khz-wasm/spec/kp073/gen_format_fixture\.sh$", r"echo \"# KP-073 \(#167\) REQ-WEB-005", "header line that must equal the first line of the golden format_a_expected.txt it regenerates"),
 ]
 
-# Outside the paths the removal unit owned (vendored code, pinned data). A follow-up empties these.
-PENDING_OUTSIDE_OWNED_PATHS = [
-    (r"^third_party/(?!.*KHZ_PATCHES\.md$)", "vendored and third-party harness files"),
-    (r"^versions\.toml$", "root pin file"),
-    (r"^physics_defaults\.toml$", "embedded defaults file read at build time"),
-]
-
-PROCESS_NOTE_MARKER = "**Transition note.**"
-
-
-def process_note_lines(lines: list[str]) -> set[int]:
-    """Line numbers (1-based) of the Transition note paragraph of docs/PROCESS.md."""
-    out: set[int] = set()
-    inside = False
-    for n, line in enumerate(lines, 1):
-        if not inside and line.startswith(PROCESS_NOTE_MARKER):
-            inside = True
-        if inside:
-            if not line.strip():
-                break
-            out.add(n)
-    return out
-
-
-def allow_reason(path: str, line: str, n: int, note: set[int]) -> str | None:
+def allow_reason(path: str, line: str) -> str | None:
     """Why the hit at `path:n` is exempt, or None when it is a violation."""
     if path in SELF:
         return "the checker and its test spell the patterns"
     if path in ALLOW_FILES:
         return ALLOW_FILES[path]
-    if path == "docs/PROCESS.md" and n in note:
-        return "Transition note (removed by the process rewrite)"
     for path_re, reason in ALLOW_DATA_PATHS:
         if re.search(path_re, path):
             return reason
     for path_re, line_re, reason in ALLOW_LINES:
         if re.search(path_re, path) and re.search(line_re, line):
             return reason
-    for path_re, reason in PENDING_OUTSIDE_OWNED_PATHS:
-        if re.search(path_re, path):
-            return "pending, outside the owned paths: " + reason
     return None
 
 
 def scan_text(path: str, text: str) -> list[tuple[int, str, str | None]]:
     """Every citation line of `text` as (line number, line, allow reason or None)."""
     lines = text.split("\n")
-    note = process_note_lines(lines) if path == "docs/PROCESS.md" else set()
     hits = []
     for n, line in enumerate(lines, 1):
         if any(p.search(line) for p in PATTERNS):
-            hits.append((n, line.rstrip(), allow_reason(path, line, n, note)))
+            hits.append((n, line.rstrip(), allow_reason(path, line)))
     return hits
 
 
