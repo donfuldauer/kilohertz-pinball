@@ -11,7 +11,9 @@ a price card and instructions. Play is free.
    for 1,000 to 4,000 points. Its four faces index one quarter-turn per hit.
 2. A tower hit or the Action button opens the diving bell. Shoot through
    the lit centre gate between the lower flippers. The surface lights dim
-   when the steel ball drops into the chamber.
+   when the steel ball drops into the chamber. From the second ball until
+   your first dive, each ball starts with the bell open for 10 s. Every
+   dive turns the tower to its next face.
 3. Gravity now pulls the ball away from you. Use the same left and right
    buttons to bat it back towards the three coral bells. Each hit pays
    2,500. Hit all three on one ball for another 25,000. The set resets and

@@ -7,6 +7,9 @@ const OVER: i64 = 2;
 const SEARCH_AFTER: i64 = 6000;
 /// Then it indexes the tower this often, ms.
 const SEARCH_EVERY: i64 = 2000;
+/// From the second ball until the first dive of a game, each ball starts
+/// with the dive lit for this long, ms.
+const LIT_FOR: i64 = 10000;
 const CABINET: [&str; 8] = [
     "start",
     "launch",
@@ -52,7 +55,10 @@ struct Game {
     scene_until: i64,
     drain: i64,
     quiet: i64,
-    blob: [u8; 88],
+    /// The tick the ball-start dive goes out, or -1 when the gate is not on
+    /// that timer.
+    lit_until: i64,
+    blob: [u8; 96],
 }
 impl Game {
     const NEW: Self = Self {
@@ -67,10 +73,12 @@ impl Game {
         scene_until: -1,
         drain: -1,
         quiet: 0,
-        blob: [0; 88],
+        lit_until: -1,
+        blob: [0; 96],
     };
     fn gate(&mut self, on: bool) {
         self.open = on.into();
+        self.lit_until = -1;
         hold("gate", on);
         lamp("dive", on);
     }
@@ -101,6 +109,10 @@ impl Game {
         self.update();
         self.level(false);
         hold("disk_on", true);
+        if self.ball > 1 && self.dives == 0 {
+            self.gate(true);
+            self.lit_until = pin::tick() + LIT_FOR;
+        }
         pin::spawn_ball(
             pin::id_of(Kind::Dispenser, "feed").unwrap(),
             pin::id_of(Kind::Profile, "standard_steel").unwrap(),
@@ -126,6 +138,8 @@ impl Game {
     fn descend(&mut self) {
         if self.diving == 0 {
             self.dives += 1;
+            // The dive turns the tower to its next face.
+            pulse("advance", 20);
             self.update();
             self.level(true);
             show("scene_dive");
@@ -143,7 +157,7 @@ impl Game {
             pulse("advance", 20);
         }
     }
-    fn fields(&mut self) -> [&mut i64; 11] {
+    fn fields(&mut self) -> [&mut i64; 12] {
         [
             &mut self.state,
             &mut self.score,
@@ -156,6 +170,7 @@ impl Game {
             &mut self.scene_until,
             &mut self.drain,
             &mut self.quiet,
+            &mut self.lit_until,
         ]
     }
 }
@@ -187,7 +202,7 @@ impl Rules for Game {
         } else if self.state == GAME {
             if hit("launch") {
                 pulse("plunger_coil", 300);
-            } else if hit("action") && self.diving == 0 && self.open == 0 {
+            } else if hit("action") && self.diving == 0 && (self.open == 0 || self.lit_until >= 0) {
                 self.gate(true);
             } else if hit("descent") {
                 self.descend();
@@ -230,6 +245,9 @@ impl Rules for Game {
     fn on_tick(&mut self) {
         let t = pin::tick();
         self.search(t);
+        if t == self.lit_until {
+            self.gate(false);
+        }
         if t == self.eject {
             self.eject = -1;
             pulse("lift", 20);
